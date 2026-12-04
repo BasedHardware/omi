@@ -2,6 +2,7 @@ package batchfollow
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
@@ -24,6 +25,14 @@ func (s Store) LoadPart(ctx context.Context, g queue.Guarded, snapshot batch.Pro
 	})
 	if err != nil {
 		return batch.FollowupPart{}, err
+	}
+	assignment.ID.Authority.ConversationIDs = slices.Clone(assignment.ID.Authority.ConversationIDs)
+	for _, value := range field[[]any](raw, "privacy_conversation_ids") {
+		id, ok := value.(string)
+		if !ok || id == "" {
+			return batch.FollowupPart{}, batch.ErrProjectionInvariant
+		}
+		assignment.ID.Authority.ConversationIDs = append(assignment.ID.Authority.ConversationIDs, id)
 	}
 	part = batch.FollowupPartFromAssignment(batch.FollowupRequest{Snapshot: snapshot, Assignment: assignment})
 	part.SpeakerScope = field[string](raw, "speaker_scope")

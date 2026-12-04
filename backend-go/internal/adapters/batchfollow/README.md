@@ -19,6 +19,11 @@ sequence-specific completion obligation when the shell has not already queued it
 | Recheck source deletion before publishing playback or arming enrichment. Stage absence before copying is an ordinary no-audio result. | `utils/batch_pipeline/projection_followup.py:697-735,907-946`, `database/batch_pipeline_privacy.py:883-950`, `utils/batch_pipeline/projection.py:1450-1455` | `TestLoadPartRequiresAllAssignmentReceipts`, `TestSourceDeletedDuringCopySuppressesPublication`, `TestSourceDeletedAtManifestWriteSuppressesPublication`, `TestStagedGenerationRemovedBeforePublicationSuppressesPublication` |
 | Retire quiet checks only while they are no longer owed. Index from current state and invalidate people stats. Mark v3 pending before dispatch, then use the same task name on retry. | `database/conversations.py:6002-6032`, `database/quiet_check_retirement.py:98-132`, `utils/conversations/v3/triggers.py:55-83`, `database/conversations_v3.py:1678-1720` | `TestAssignmentEffectsConvergeBeforeEnrichment` |
 
+The assignment receipt writer supplies `incoming_segment_count` so the
+playback worker can tell a full part from a partial merge, `speaker_scope`
+when assignment used a custom scope, and `privacy_conversation_ids` for
+sources outside the unit's intake authority.
+
 Wire the stage-qualified owner and ledger collections, the verified receipt
 loader, the same protected waveform and private Opus/manifest codecs, the
 current-state index/cache client, and the named task client. Tests use a

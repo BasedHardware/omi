@@ -342,6 +342,9 @@ func survivorRanges(part batch.FollowupPart, origin float64, segments []json.Raw
 			ranges = append(ranges, AudioRange{from - part.CaptureAt, to - part.CaptureAt, stamp})
 		}
 	}
+	if matched > 0 && part.IncomingSegments < 1 {
+		return nil, batch.ErrProjectionInvariant
+	}
 	if matched > 0 && matched == part.IncomingSegments {
 		return []AudioRange{{start - part.CaptureAt, end - part.CaptureAt, start}}, nil
 	}
