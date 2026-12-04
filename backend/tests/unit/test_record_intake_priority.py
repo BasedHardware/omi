@@ -129,3 +129,30 @@ def test_classification_never_promotes_already_lower_priority(monkeypatch):
         record_barrier={'finished_at': datetime.fromtimestamp(NOW - 120, timezone.utc)},
     )
     assert admit.call_args.args[1][0].priority == Priority.DEEP
+
+
+@pytest.mark.parametrize(
+    'age,enabled,expected',
+    [
+        (601, True, Priority.FRESH),
+        (1800, True, Priority.FRESH),
+        (1801, True, Priority.RECENT),
+        (601, False, Priority.RECENT),
+    ],
+)
+def test_delayed_native_gpu_admission_keeps_bounded_fresh_priority(age, enabled, expected, monkeypatch):
+    monkeypatch.setenv('RECORD_INTAKE_EXTENDED_FRESH_ENABLED', str(enabled).lower())
+    item, binding = native('delayed', NOW - age)
+    admit = Mock()
+    monkeypatch.setattr(record_provider, 'admit', admit)
+    finished_at = datetime.fromtimestamp(NOW - age, timezone.utc)
+    record_provider.admit_record_units(
+        object(),
+        [item],
+        binding,
+        NOW,
+        policy=resolve_batch_policy('synthetic'),
+        record_barrier={'finished_at': finished_at},
+    )
+    assert admit.call_args.args[1][0].priority == expected
+    assert record_intake_priority(finished_at, NOW) == Priority.RECENT  # Provider window.

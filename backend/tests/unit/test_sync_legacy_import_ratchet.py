@@ -45,6 +45,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -316,6 +317,10 @@ def deleted_artifact_references():
             except UnicodeDecodeError:
                 continue
             relative = path.relative_to(BACKEND_DIR).as_posix()
+            if name.endswith(('.yaml', '.yml')):
+                # A deploy manifest may name a retired key only as a bare list item, which is how
+                # `forbidden_env` makes every deploy remove it (SCA-6792). Setting it still fails.
+                source = '\n'.join(line for line in source.splitlines() if not re.match(r'\s*- [A-Z0-9_]+\s*$', line))
             if name == module_path.rsplit('/', 1)[1] or any(needle in source for needle in needles):
                 found.append(relative)
             if name.endswith('.py') and module.rsplit('.', 1)[1] in source:

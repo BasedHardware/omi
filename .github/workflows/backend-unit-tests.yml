@@ -234,7 +234,13 @@ jobs:
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 1
-          filter: blob:none
+          # Unit contracts read across the repo. Keep their source tree and omit firmware and UI evidence.
+          sparse-checkout: |
+            /*
+            !/.agent-artifacts/
+            !/omi/
+            !/omiGlass/
+          sparse-checkout-cone-mode: false
 
       - name: Download backend unit changed-file list
         if: needs.ci-tier.outputs.unit_has_changed_files == 'true'
