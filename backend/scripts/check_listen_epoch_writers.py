@@ -88,10 +88,6 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "Updates the `apps` collection doc (apps.py:337-339). 'status' is the app approval state",
     ),
-    'backend/database/apps.py::complete_mcp_oauth_authorization': _writer(
-        NOT_LIVE,
-        'The transaction writes only the `apps` doc app_ref (apps.py:278, 290)',
-    ),
     'backend/database/batch_pipeline_coalescing.py::enqueue': _writer(
         NOT_LIVE,
         "Tx.put targets the batch-pipeline store collections (coalesce_*, intakes, content) at batch_pipeline_coalescing.py:106-128. 'status' sits on the content receipt",
