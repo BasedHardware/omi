@@ -670,9 +670,9 @@ class Pump:
                         self.authorize_compute = compute_client_from_env()
                 except Exception:
                     pass  # Missing configuration is a policy denial, never GPU permission.
+                sent = time.monotonic()
                 if self.authorize_compute:
                     calls = -(-len(required) // ADMISSION_LEASES_PER_CALL)
-                    sent = time.monotonic()
                     try:
                         receipt = await asyncio.wait_for(
                             self._authorize_flight_timed(required),
