@@ -82,7 +82,7 @@ def test_serial_recheck_observes_every_stage_once(monkeypatch):
     pump = pump_for(authorize)
     held = pump._admission_locks.setdefault('owner0', [threading.Lock(), 1])
     held[0].acquire()
-    releaser = threading.Timer(0.05, held[0].release)
+    releaser = threading.Timer(0.2, held[0].release)
     before = stage_snapshot()
     releaser.start()
     try:
@@ -96,7 +96,7 @@ def test_serial_recheck_observes_every_stage_once(monkeypatch):
     lock = after['lock'][1] - before['lock'][1]
     http = after['http'][1] - before['http'][1]
     total = after['total'][1] - before['total'][1]
-    assert lock >= 0.04
+    assert lock >= 0.1
     assert http >= 0.025
     assert after['overlap_wait'][1] - before['overlap_wait'][1] == 0
     assert total >= lock + http
@@ -140,7 +140,7 @@ def test_within_ttl_splits_at_the_boundary():
     ttl = module.DISPATCH_PERMIT_TTL_SECONDS
     assert ttl == 15
     granted = lease('unit0', token='lease-a')
-    pump._remember_grants([granted], {'unit0'}, 100.0)
+    pump._remember_grants([granted], {'unit0': 100.0})
     cases = [
         ([granted], 100.0 + ttl, 'true'),
         ([granted], 100.0 + ttl + 0.001, 'false'),
@@ -159,17 +159,55 @@ def test_within_ttl_splits_at_the_boundary():
 def test_first_grant_is_kept_and_memo_is_bounded():
     pump = pump_for(None)
     first = lease('unit0', token='lease-a')
-    pump._remember_grants([first], {'unit0'}, 100.0)
-    pump._remember_grants([first], {'unit0'}, 200.0)
+    pump._remember_grants([first], {'unit0': 100.0})
+    pump._remember_grants([first], {'unit0': 200.0})
     assert pump._admission_grants[('unit0', 'lease-a')] == 100.0
     # A held unit is never remembered as granted.
-    pump._remember_grants([lease('unit1')], {'unit0'}, 100.0)
+    pump._remember_grants([lease('unit1')], {'unit0': 100.0})
     assert ('unit1', 'token') not in pump._admission_grants
     many = [lease(f'unit{n}', token=f't{n}') for n in range(module.ADMISSION_GRANTS_MEMO + 50)]
-    pump._remember_grants(many, {v.item.segment_id for v in many}, 300.0)
+    pump._remember_grants(many, {v.item.segment_id: 300.0 for v in many})
     assert len(pump._admission_grants) == module.ADMISSION_GRANTS_MEMO
     pump._forget_grants(many)
     assert not pump._admission_grants
+
+
+def test_snapshot_counts_a_stage_still_open_at_timeout():
+    """A timed-out recheck still reports the lock or HTTP wait its leaf is in."""
+    waits = module._AdmissionWaits()
+    waits.add('lock', 0.5)
+    waits.begin('http')
+    time.sleep(0.05)
+    seconds = waits.snapshot()
+    assert seconds['lock'] == 0.5
+    assert seconds['http'] >= 0.04
+
+
+def test_unknown_admission_stage_is_refused():
+    with pytest.raises(ValueError):
+        module._AdmissionWaits().add('queue', 1.0)
+
+
+@pytest.mark.asyncio
+async def test_each_grant_is_stamped_by_its_own_admission_call(monkeypatch):
+    """Serialized calls for one owner: later grants keep their own, later time."""
+    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
+
+    def authorize(leases):
+        time.sleep(0.1)
+        return {'allowed': [v.item.segment_id for v in leases]}
+
+    pump = pump_for(authorize)
+    leases = [lease(f'unit{n}', token=f't{n}') for n in range(module.ADMISSION_LEASES_PER_CALL * 3)]
+    granted_at = {}
+    start = time.monotonic()
+    await pump._authorize_flight_timed(leases, observed=granted_at)
+    pump._remember_grants(leases, granted_at)
+    times = sorted({pump._admission_grants[(v.item.segment_id, v.token)] for v in leases})
+    # One shared owner serializes three calls; each grant carries its own call's time.
+    assert len(times) == 3
+    assert times[0] - start >= 0.09
+    assert times[1] - times[0] >= 0.09 and times[2] - times[1] >= 0.09
 
 
 class RecheckingWorker:
@@ -228,7 +266,8 @@ def test_admission_result_is_identical_with_metrics(monkeypatch, telemetry):
         monkeypatch.setattr(worker_metrics.DISPATCH_ADMISSION_WAIT, 'labels', broken)
         monkeypatch.setattr(worker_metrics.DISPATCH_RECHECK, 'labels', broken)
     pump = pump_for(mixed_reply)
-    pump._remember_grants(leases, {v.item.segment_id for v in leases}, time.monotonic())
+    now = time.monotonic()
+    pump._remember_grants(leases, {v.item.segment_id: now for v in leases})
     assert pump._authorize_dispatch(leases, unused_loop()) == baseline
     assert baseline['allowed'] == ['unit0', 'unit2', 'unit4', 'unit6']
     # Every owner lock taken for the recheck was released.

@@ -80,19 +80,41 @@ ADMISSION_GRANTS_MEMO = 1024
 class _AdmissionWaits:
     """Seconds per stage for one dispatch recheck; HTTP leaves may add from pool threads."""
 
-    __slots__ = ('_guard', '_seconds')
+    __slots__ = ('_guard', '_seconds', '_open')
 
     def __init__(self):
         self._guard = threading.Lock()
         self._seconds: dict[str, float] = {}
+        self._open: dict[object, tuple[str, float]] = {}
+
+    def begin(self, stage: str) -> object:
+        """Start a stage; a recheck that times out still counts it up to the snapshot."""
+        if stage not in worker_metrics.DISPATCH_ADMISSION_STAGES:
+            raise ValueError(f'unknown dispatch admission stage {stage!r}')
+        key = object()
+        with self._guard:
+            self._open[key] = (stage, time.monotonic())
+        return key
+
+    def end(self, key: object) -> None:
+        with self._guard:
+            opened = self._open.pop(key, None)
+        if opened is not None:
+            self.add(opened[0], time.monotonic() - opened[1])
 
     def add(self, stage: str, seconds: float) -> None:
+        if stage not in worker_metrics.DISPATCH_ADMISSION_STAGES:
+            raise ValueError(f'unknown dispatch admission stage {stage!r}')
         with self._guard:
             self._seconds[stage] = self._seconds.get(stage, 0.0) + seconds
 
     def snapshot(self) -> dict[str, float]:
+        now = time.monotonic()
         with self._guard:
-            return dict(self._seconds)
+            seconds = dict(self._seconds)
+            for stage, opened in self._open.values():
+                seconds[stage] = seconds.get(stage, 0.0) + now - opened
+            return seconds
 
 
 async def _drain_task(task):
@@ -392,7 +414,7 @@ class Pump:
         self, leases: list[LeasedWork], expired: threading.Event | None = None, observed=None, waits=None
     ) -> dict:
         """One fail-closed HTTP leaf; serialize shared owners across all flights."""
-        waited = time.monotonic() if waits is not None else 0.0
+        waiting = waits.begin('lock') if waits is not None else None
         owners = sorted({v.item.owner_id for v in leases})
         with self._admission_lock_guard:
             entries = []
@@ -405,17 +427,17 @@ class Pump:
                 for _, entry in entries:
                     stack.enter_context(entry[0])
                 if waits is not None:
-                    waits.add('lock', time.monotonic() - waited)
+                    waits.end(waiting)
                 if expired is not None and expired.is_set():
                     return {}
                 try:
                     authorize = self.authorize_compute
-                    asked = time.monotonic() if waits is not None else 0.0
+                    asking = waits.begin('http') if waits is not None else None
                     try:
                         part = (authorize(leases) or {}) if authorize else {}
                     finally:
                         if waits is not None:
-                            waits.add('http', time.monotonic() - asked)
+                            waits.end(asking)
                     if observed is not None:
                         # Observe each grant at the actual HTTP leaf. The executor and
                         # event loop may deliver its result after other GPU work.
@@ -446,13 +468,17 @@ class Pump:
             held_reason.update(part.get('held_reason', {}))
         return {'allowed': allowed, 'retry_after': retry_after, 'held_reason': held_reason}
 
-    def _remember_grants(self, leases: list[LeasedWork], allowed, sent: float) -> None:
-        """Keep the first grant time per (segment, lease) for recheck telemetry."""
+    def _remember_grants(self, leases: list[LeasedWork], granted_at: dict[str, float]) -> None:
+        """Keep the first grant time per (segment, lease) for recheck telemetry.
+
+        Times come from the HTTP leaf that returned each grant, so neither the owner-lock
+        wait nor an earlier serialized call in the same flight ages a grant."""
         try:
             with self._admission_grants_guard:
                 for lease in leases:
-                    if lease.item.segment_id in allowed:
-                        self._admission_grants.setdefault((lease.item.segment_id, lease.token), sent)
+                    at = granted_at.get(lease.item.segment_id)
+                    if at is not None:
+                        self._admission_grants.setdefault((lease.item.segment_id, lease.token), at)
                 while len(self._admission_grants) > ADMISSION_GRANTS_MEMO:
                     self._admission_grants.popitem(last=False)
         except Exception:
@@ -564,9 +590,9 @@ class Pump:
         stale = {segment for segment, answered in observed.items() if answered < handoff} if handoff else set()
         return result, stale
 
-    async def _authorize_flight_timed(self, leases: list[LeasedWork]) -> dict:
+    async def _authorize_flight_timed(self, leases: list[LeasedWork], observed=None) -> dict:
         with self.timings.measure('admission'):
-            return await self._authorize_flight(leases)
+            return await self._authorize_flight(leases, observed=observed)
 
     async def _authorize_flight(
         self, leases: list[LeasedWork], expired: threading.Event | None = None, observed=None, waits=None
@@ -670,12 +696,12 @@ class Pump:
                         self.authorize_compute = compute_client_from_env()
                 except Exception:
                     pass  # Missing configuration is a policy denial, never GPU permission.
-                sent = time.monotonic()
+                granted_at: dict[str, float] = {}
                 if self.authorize_compute:
                     calls = -(-len(required) // ADMISSION_LEASES_PER_CALL)
                     try:
                         receipt = await asyncio.wait_for(
-                            self._authorize_flight_timed(required),
+                            self._authorize_flight_timed(required, observed=granted_at),
                             timeout=ADMISSION_CALL_TIMEOUT_SECONDS * calls,
                         )
                     except Exception as error:
@@ -685,7 +711,7 @@ class Pump:
                     worker_metrics.admission('unconfigured')
                 permitted = set(receipt.get('allowed') or [])
                 if permitted:
-                    self._remember_grants(required, permitted, sent)
+                    self._remember_grants(required, {k: v for k, v in granted_at.items() if k in permitted})
                 retries = receipt.get('retry_after') or {}
                 held_reason = receipt.get('held_reason') or {}
                 for lease in required:
