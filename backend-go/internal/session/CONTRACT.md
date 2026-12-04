@@ -15,6 +15,12 @@ issues a short-lived owner assertion for the UID authenticated by the phone
 endpoint. The existing batch GPU plane uses `GO_BATCH_COMPUTE_AUDIENCE` and
 `GO_BATCH_COMPUTE_SUBJECT`.
 
+The edge splits decoded audio into requests capped at 156 MiB. Each request
+can include the full set of chunk keys as `chunk_keys` to append to the same
+upload handle. Workerd verifies that the request's chunks belong to that set.
+The handle uses the sorted, unique keys and the edge returns it after every
+request has a receipt. Replaying a part reuses the committed chunks.
+
 Use the GPU worker's artifact bucket and namespace for
 `GO_BATCH_SESSION_BUCKET` and `GO_BATCH_SESSION_NAMESPACE`. The bucket's
 session prefix lifecycle is the cleanup backstop. Vendor routes use the

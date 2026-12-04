@@ -1,7 +1,10 @@
 """K0 payload, lost responses and unchanged unpinned admission."""
 
+import asyncio
 from dataclasses import replace
+import hashlib
 import json
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -11,7 +14,8 @@ from database.batch_engine_pin import EnginePin
 from database.batch_pipeline_intake import admit
 from database.batch_pipeline_staging import artifact_id
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction
-from utils.batch_pipeline import go_engine, intake, scheduler
+from utils.batch_pipeline import go_engine, go_session, go_session_intake, intake, scheduler
+from utils.batch_pipeline.audio import audio_unit, RATE
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
 from utils.batch_pipeline.scheduler import owner_key
@@ -179,6 +183,98 @@ def test_unpinned_intake_has_identical_documents_response_bytes_and_reads(monkey
     edge = run(lambda *a, **kw: go_engine.attempt_python_admission(admit, *a, **kw))
     assert baseline == edge
     assert baseline[3].count(('owners', KEY)) == 1
+
+
+def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_UNIT_SECONDS', '7200')
+    monkeypatch.setattr(go_engine, 'switch_open', lambda: True)
+    monkeypatch.setattr(go_session_intake, 'select_intake_route', lambda *args, **kwargs: (None, False, None))
+    posts = []
+
+    def decode(max_seconds):
+        assert max_seconds == 3600
+        unit = audio_unit(100, bytes(2 * RATE * int(max_seconds)))
+        for offset in range(0, 7200, int(max_seconds)):
+            yield replace(unit, capture_at=100 + offset)
+
+    def workerd(method, path, uid, body, *, byok):
+        assert (method, path, uid, byok) == ('POST', go_session.ADMISSION_PATH, OWNER, False)
+        assert len(body) <= go_session.MAX_ADMISSION_BYTES < (160 << 20)
+        end = body.index(b',"chunks":[')
+        envelope = json.loads(body[:end] + b'}')
+        metadata = body[body.rfind(b'","capture_at"') + 2 :]
+        posts.append((envelope, json.loads(b'{' + metadata[:-2])))
+        handle = hashlib.sha256(''.join(envelope['chunk_keys']).encode()).hexdigest()
+        return {
+            'version': 1,
+            'disposition': 'accepted' if len(posts) == 1 else 'cache_hit',
+            'upload_id': 'bp_go_' + handle,
+        }
+
+    monkeypatch.setattr(go_session, '_call', workerd)
+    response = asyncio.run(
+        go_session_intake.admit_session_upload(
+            OWNER,
+            ['two-hour.bin'],
+            decode,
+            EnginePin('go', 1),
+            SimpleNamespace(generation=0),
+            staged_work()[0],
+            POLICY,
+            'multi',
+            'omi',
+            None,
+            False,
+            'backfill',
+            None,
+            intake_context=None,
+            store=None,
+            vendor_table=False,
+            unsupported=False,
+        )
+    )
+    payload = json.loads(response.body)
+    assert response.status_code == 202 and payload['total_segments'] == 2
+    assert len(posts) == 2 and posts[0][0] == posts[1][0]
+    assert len(posts[0][0]['chunk_keys']) == 2
+    assert [metadata['capture_at'] for _, metadata in posts] == [100, 3700]
+    assert payload['job_id'] == 'bp_go_' + hashlib.sha256(''.join(posts[0][0]['chunk_keys']).encode()).hexdigest()
+
+
+def test_go_pinned_intake_refuses_private_cloud_sync_off_before_decoding(monkeypatch):
+    store = MemoryStore()
+    monkeypatch.setattr(intake, 'current_stage', lambda: 'test')
+    monkeypatch.setattr(intake, 'FirestoreStore', lambda namespace: store)
+    monkeypatch.setattr(intake, 'shadow_from_env', lambda store: store)
+    monkeypatch.setattr(intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid: intake.LegacySyncMode.DARK)
+    monkeypatch.setattr(intake, 'requires_python_byok', lambda user: False)
+
+    def authorize(store, seed, *, snapshots):
+        snapshots['user'] = {'private_cloud_sync_enabled': False}
+        return SimpleNamespace(generation=0)
+
+    monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
+    response = asyncio.run(
+        intake.accept_upload(
+            uid=OWNER,
+            job_id='original',
+            content_id='content',
+            paths=['synthetic.bin'],
+            lane='backfill',
+            recording_age_seconds=None,
+            source='omi',
+            should_lock=False,
+            conversation_id=None,
+            client_device_id=None,
+            client_platform=None,
+            intake_context={'_go_session_pin': EnginePin('go', 1)},
+            decode=lambda _: pytest.fail('privacy denial reached decoding'),
+            policy=POLICY,
+        )
+    )
+    assert response.status_code == 409
+    assert json.loads(response.body)['code'] == 'sync_batch_privacy_blocked'
 
 
 @pytest.mark.parametrize(

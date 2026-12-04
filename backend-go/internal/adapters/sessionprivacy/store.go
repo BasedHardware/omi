@@ -81,10 +81,18 @@ func (s Store) Apply(ctx context.Context, notice Notice) error {
 		return errors.New("invalid owner privacy notice")
 	}
 	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock("+ownerLockKey+")", notice.UID); err != nil {
+			return err
+		}
 		result, err := tx.Exec(ctx, applyNotice, notice.UID, notice.Revision, notice.Generation,
 			notice.MemoToken, notice.Refused, notice.Deleting)
 		if err != nil || result.RowsAffected() == 0 {
 			return err
+		}
+		if notice.Refused {
+			if err := fenceReservations(ctx, tx, notice.UID); err != nil {
+				return err
+			}
 		}
 		if notice.Deleting {
 			_, err = tx.Exec(ctx, enqueuePurge, notice.UID, "")
@@ -93,4 +101,21 @@ func (s Store) Apply(ctx context.Context, notice Notice) error {
 		}
 		return err
 	})
+}
+
+func fenceReservations(ctx context.Context, tx pgx.Tx, uid string) error {
+	// Revoke unpaid leases so they can resume if the owner becomes eligible
+	// again. An authorized call may have crossed the paid boundary already.
+	_, err := tx.Exec(ctx, `WITH fenced AS (
+		UPDATE session_chunks SET
+			state=CASE WHEN authorized_at IS NULL THEN 'pending' ELSE 'failed' END,
+			lease_until=NULL,paid=(authorized_at IS NOT NULL),
+			settled_at=CASE WHEN authorized_at IS NOT NULL THEN statement_timestamp() END,
+			reservation=CASE WHEN authorized_at IS NOT NULL THEN reservation END,
+			reserved_at=CASE WHEN authorized_at IS NOT NULL THEN reserved_at END
+		WHERE uid=$1 AND state='reserved' RETURNING uid,paid
+	)
+	INSERT INTO owner_usage(uid,paid_calls) SELECT uid,count(*) FROM fenced WHERE paid GROUP BY uid
+	ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+excluded.paid_calls`, uid)
+	return err
 }

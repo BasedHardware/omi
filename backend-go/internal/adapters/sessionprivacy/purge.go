@@ -19,10 +19,15 @@ func (s Store) EnqueueConversation(ctx context.Context, uid, conversation string
 	if !ValidID(uid) || !ValidID(conversation) {
 		return errors.New("invalid conversation purge identity")
 	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO session_privacy_purges(uid,conversation_id) VALUES ($1,$2)
-		ON CONFLICT (uid,conversation_id) DO UPDATE SET inferred=false
-		WHERE session_privacy_purges.inferred`, uid, conversation)
-	return err
+	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock("+ownerLockKey+")", uid); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO session_privacy_purges(uid,conversation_id) VALUES ($1,$2)
+			ON CONFLICT (uid,conversation_id) DO UPDATE SET inferred=false
+			WHERE session_privacy_purges.inferred`, uid, conversation)
+		return err
+	})
 }
 
 // A purge excludes in-progress uploads for the same owner, including GCS
@@ -47,11 +52,13 @@ func (s Store) Admit(ctx context.Context, uid string, spans []Capture, gap float
 			return err
 		}
 		var erased bool
-		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_owner_privacy WHERE uid=$1 AND deleting)
+		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_owner_privacy WHERE uid=$1 AND refused)
 			OR EXISTS (SELECT FROM session_privacy_purges p
 				CROSS JOIN unnest($2::double precision[], $3::double precision[], $5::text[]) AS span(start_s, end_s, target)
                 WHERE p.uid=$1 AND ((span.target<>'' AND span.target=p.conversation_id)
-                    OR (span.target='' AND p.capture_start_s <= span.end_s+$4 AND p.capture_end_s >= span.start_s-$4)))`,
+                    OR (span.target='' AND p.conversation_id<>'' AND (
+                        p.fenced_at IS NULL AND (p.capture_start_s IS NULL OR p.capture_end_s IS NULL)
+                        OR p.capture_start_s <= span.end_s+$4 AND p.capture_end_s >= span.start_s-$4))))`,
 			uid, starts, ends, gap, targets).Scan(&erased)
 		if err != nil {
 			return err

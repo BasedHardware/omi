@@ -40,6 +40,7 @@ from config.request_clock import context_fields
 from config.stt_cap_dispatch import offline_enforcement_enabled
 from config.stt_provider_policy import normalized_stt_language, PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL
 from database import batch_pipeline_allowance_hold as allowance_hold
+from database.batch_account_authority_schema import account_recording_policy_denies
 from database.batch_engine_pin import EnginePin, read_pin, requires_python_byok
 from database import record_wal_duplicate as wal_duplicate
 from database import record_wal_handoff as wal_receipts
@@ -933,6 +934,8 @@ async def accept_upload(
                         db_executor, store.run, lambda tx: read_pin(tx.get('owners', owner_key(uid)))
                     )
                 if pin.admits_go:
+                    if account_recording_policy_denies(user):
+                        raise BatchPrivacyBlocked('recording_policy_changed')
                     phase = 'go_session_admit'
                     return await admit_session_upload(
                         uid,

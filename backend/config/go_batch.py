@@ -1,6 +1,9 @@
 """Process configuration for the Go batch session and compute transports."""
 
+import logging
 import os
+
+logger = logging.getLogger(__name__)
 
 
 def workerd_url() -> str:
@@ -20,6 +23,11 @@ def session_log_configured() -> bool:
 
 
 def compute_endpoint() -> tuple[str, str] | None:
-    if os.getenv('BATCH_PIPELINE_GO_COMPUTE_ENABLED') == '1':
-        return os.getenv('BATCH_PIPELINE_GO_COMPUTE_URL', ''), os.getenv('BATCH_PIPELINE_GO_COMPUTE_AUDIENCE', '')
-    return None
+    if os.getenv('BATCH_PIPELINE_GO_COMPUTE_ENABLED') != '1':
+        return None
+    url = os.getenv('BATCH_PIPELINE_GO_COMPUTE_URL', '').strip()
+    audience = os.getenv('BATCH_PIPELINE_GO_COMPUTE_AUDIENCE', '').strip()
+    if not url or not audience:
+        logger.warning('Go batch compute disabled: URL and OIDC audience are required')
+        return None
+    return url, audience

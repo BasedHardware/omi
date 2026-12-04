@@ -70,3 +70,70 @@ func TestPackedClaimAndOnePaidGrantAfterLostResponse(t *testing.T) {
 		t.Fatalf("usage and revision: %v %d %d %v", seconds, calls, revision, setupErr)
 	}
 }
+
+func TestExpireAuthorizedSettlesPaidFailureOnce(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		c := addComputeChunk(t, s, a, 100, session.GPU)
+		claims, err := s.Claim(ctx, session.GPU, 1, 10, time.Minute)
+		if err != nil || len(claims) != 1 {
+			t.Fatalf("claim = %+v, %v", claims, err)
+		}
+		token := claims[0].Reservation()
+		if granted, err := s.Authorize(ctx, a, c.Key, token); err != nil || !granted {
+			t.Fatalf("authorize = %t, %v", granted, err)
+		}
+		if _, err := s.pool.Exec(ctx, "UPDATE session_chunks SET lease_until=clock_timestamp() WHERE chunk_key=$1", c.Key); err != nil {
+			return err
+		}
+		for range 2 {
+			if err := s.ExpireAuthorized(ctx); err != nil {
+				return err
+			}
+		}
+		if changed, err := s.Settle(ctx, a, c.Key, token, session.Result{Paid: true}); err != nil || changed {
+			t.Fatalf("late settlement = %t, %v", changed, err)
+		}
+		row, err := s.Lookup(ctx, a, c.Key)
+		if err != nil || row.State != session.Failed || !row.Paid {
+			t.Fatalf("expired row = %+v, %v", row, err)
+		}
+		status, err := s.Status(ctx, a, c.Key.UploadID())
+		if err != nil || status.Status != "failed" || status.Processed != 1 {
+			t.Fatalf("expired upload status = %+v, %v", status, err)
+		}
+		rowSession, _, err := readSession(ctx, s.pool, a.Tenant(), c.SessionID, false)
+		if err != nil || !rowSession.DrainedEmpty {
+			t.Fatalf("session remains blocked = %+v, %v", rowSession, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPaidCalls(t, s, 1)
+}
+
+func addComputeChunk(t *testing.T, s *Store, a queue.Admitting, capture float64, route session.Route) session.Chunk {
+	t.Helper()
+	uid := a.Tenant()
+	key := session.Key(uid, capture, sha256.Sum256([]byte("clip")))
+	c, _, err := s.Admit(t.Context(), a, session.Chunk{UID: uid, Key: key, CaptureStart: capture, CaptureEnd: capture + 1,
+		State: session.Pending, Route: route, Object: session.ObjectRef{URI: "gs://test/a", Generation: 7}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func assertPaidCalls(t *testing.T, s *Store, want int) {
+	t.Helper()
+	var calls int
+	var seconds float64
+	err := s.pool.QueryRow(t.Context(), "SELECT paid_calls,speech_seconds FROM owner_usage WHERE uid='owner'").Scan(&calls, &seconds)
+	if err != nil || calls != want || seconds != 0 {
+		t.Fatalf("paid usage = %d calls and %v seconds, %v", calls, seconds, err)
+	}
+}

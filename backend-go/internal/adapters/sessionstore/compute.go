@@ -47,6 +47,7 @@ func (s *Store) claim(ctx context.Context, route session.Route, limit, backfill 
 		SELECT c.uid,c.session_id,COALESCE(c.metadata->'fresh'='true'::jsonb,false) AS fresh
 		FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t USING(uid)
 		WHERE s.deleted_at IS NULL AND c.route=$1 AND c.capture_end_s-c.capture_start_s <= $3
+		  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
 		  AND c.ready_at <= statement_timestamp() AND c.authorized_at IS NULL AND c.attempts < $6
           AND (c.allowance_deadline IS NULL OR c.allowance_deadline>statement_timestamp())
 		  AND (c.state='pending' OR (c.state='reserved' AND c.lease_until<=statement_timestamp()))
@@ -112,9 +113,23 @@ func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.Id
 		FROM sessions s WHERE c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved'
 		  AND c.lease_until>statement_timestamp() AND c.authorized_at IS NULL
 		  AND s.uid=c.uid AND s.session_id=c.session_id AND s.deleted_at IS NULL
+		  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
           AND (c.route<>'gpu' OR EXISTS (SELECT FROM queue_tenants t WHERE t.uid=c.uid AND t.entitlement_check_at IS NULL))`,
 		a.Tenant(), key, token)
 	return tag.RowsAffected() == 1, err
+}
+
+// ExpireAuthorized settles abandoned paid reservations once, even if no
+// compute workers are polling for their route.
+func (s *Store) ExpireAuthorized(ctx context.Context) error {
+	_, err := s.pool.Exec(ctx, `WITH expired AS (
+		UPDATE session_chunks SET state='failed',lease_until=NULL,settled_at=statement_timestamp(),paid=true
+		WHERE state='reserved' AND authorized_at IS NOT NULL AND lease_until<=statement_timestamp()
+		RETURNING uid
+	)
+	INSERT INTO owner_usage(uid,paid_calls) SELECT uid,count(*) FROM expired GROUP BY uid ORDER BY uid
+	ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+excluded.paid_calls`)
+	return err
 }
 
 // Release can only reopen a reservation that never crossed the paid boundary.

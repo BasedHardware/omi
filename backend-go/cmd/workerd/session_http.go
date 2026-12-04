@@ -44,10 +44,11 @@ type sessionAudioWire struct {
 }
 
 type sessionAdmissionWire struct {
-	Version int                `json:"version"`
-	Files   int                `json:"total_files"`
-	Lane    string             `json:"lane"`
-	Chunks  []sessionAudioWire `json:"chunks"`
+	Version int                      `json:"version"`
+	Files   int                      `json:"total_files"`
+	Lane    string                   `json:"lane"`
+	Keys    []session.IdempotencyKey `json:"chunk_keys"`
+	Chunks  []sessionAudioWire       `json:"chunks"`
 }
 
 type sessionOwnerProof struct {
@@ -108,10 +109,16 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, uid string) {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, sessionUploadLimit))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&wire) != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) ||
-		wire.Version != 1 || len(wire.Chunks) == 0 || len(wire.Chunks) > 128 || wire.Files < 1 ||
+		wire.Version != 1 || len(wire.Chunks) == 0 || len(wire.Chunks) > 128 || len(wire.Keys) > 128 || wire.Files < 1 ||
 		(wire.Lane != "fresh" && wire.Lane != "backfill") {
 		batchComputeError(w, http.StatusUnprocessableEntity)
 		return
+	}
+	for _, key := range wire.Keys {
+		if !sessionstore.ValidKey(key) {
+			batchComputeError(w, http.StatusUnprocessableEntity)
+			return
+		}
 	}
 	input, spans, validationErr := s.admissionChunks(wire.Chunks)
 	if validationErr != nil {
@@ -123,7 +130,7 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, uid string) {
 	var receipt session.UploadReceipt
 	upload := func() error {
 		var err error
-		receipt, err = s.intake.AdmitUpload(ctx, uid, input, session.UploadDetails{Files: wire.Files, Lane: wire.Lane})
+		receipt, err = s.intake.AdmitUpload(ctx, uid, input, session.UploadDetails{Files: wire.Files, Lane: wire.Lane, Keys: wire.Keys})
 		return err
 	}
 	err := s.admitUpload(ctx, uid, spans, session.CaptureGap.Seconds(), upload)

@@ -26,6 +26,12 @@ func TestPurgeKeepsRowsUntilObjectsAreGoneAndFencesReplay(t *testing.T) {
 	if err := s.EnqueueConversation(ctx, "owner", "conv"); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.Admit(ctx, "owner", []Capture{{Start: 1, End: 2}}, 0, func() error {
+		t.Fatal("targetless capture admitted before the deletion range was known")
+		return nil
+	}); !errors.Is(err, queue.ErrErased) {
+		t.Fatalf("admission before purge = %v", err)
+	}
 	verify := func(context.Context, string, string) (bool, error) {
 		t.Fatal("trusted post-commit deletion must not need rediscovery")
 		return false, nil
@@ -41,6 +47,9 @@ func TestPurgeKeepsRowsUntilObjectsAreGoneAndFencesReplay(t *testing.T) {
 	}
 	if worked, err := s.Purge(ctx, remove, verify); !worked || err != nil {
 		t.Fatalf("fence: %t %v", worked, err)
+	}
+	if err := s.Admit(ctx, "owner", []Capture{{Start: 100, End: 101}}, 0, func() error { return nil }); err != nil {
+		t.Fatalf("admission outside the fenced range = %v", err)
 	}
 	if worked, err := s.Purge(ctx, remove, verify); !worked || !errors.Is(err, storageDown) {
 		t.Fatalf("failed deletion: %t %v", worked, err)

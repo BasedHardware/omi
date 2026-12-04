@@ -129,6 +129,13 @@ func (s *Store) lockAdmission(ctx context.Context, tx pgx.Tx, uid string) error 
 	if _, err := tx.Exec(ctx, "SELECT uid FROM queue_tenants WHERE uid=$1 FOR NO KEY UPDATE", uid); err != nil {
 		return err
 	}
+	var refused bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_owner_privacy WHERE uid=$1 AND refused)`, uid).Scan(&refused); err != nil {
+		return err
+	}
+	if refused {
+		return queue.ErrErased
+	}
 	return nil
 }
 

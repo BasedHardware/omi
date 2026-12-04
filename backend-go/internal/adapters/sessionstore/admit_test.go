@@ -3,6 +3,7 @@ package sessionstore
 import (
 	"crypto/sha256"
 	"errors"
+	"os"
 	"sync"
 	"testing"
 
@@ -29,6 +30,13 @@ func testStore(t *testing.T) (*Store, *queue.Store) {
 		t.Fatal(err)
 	}
 	if err := s.Ready(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	privacySchema, err := os.ReadFile("../sessionprivacy/migrations/002_privacy.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), string(privacySchema)); err != nil {
 		t.Fatal(err)
 	}
 	return s, h.Store

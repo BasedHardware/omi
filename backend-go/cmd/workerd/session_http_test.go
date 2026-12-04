@@ -6,15 +6,22 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -63,6 +70,21 @@ func TestSessionOwnerProofBindsMethodAndPath(t *testing.T) {
 }
 
 func TestSessionVADRecordsQuietPCMAndKeepsSpeech(t *testing.T) {
+	wav := silentSessionWAV()
+	duration, quiet, err := inspectSessionWAV(wav)
+	if duration != 2.0/16000 || !quiet || err != nil {
+		t.Fatalf("quiet PCM: %v %v %v", duration, quiet, err)
+	}
+	wav[len(wav)-1] = 0xff
+	if _, quiet, err := inspectSessionWAV(wav); quiet || err != nil {
+		t.Fatalf("speech PCM: %v %v", quiet, err)
+	}
+	if _, _, err := inspectSessionWAV(wav[:len(wav)-1]); err == nil {
+		t.Fatal("truncated audio accepted")
+	}
+}
+
+func silentSessionWAV() []byte {
 	var wav bytes.Buffer
 	wav.WriteString("RIFF")
 	put := func(n uint32) { wav.Write(binary.LittleEndian.AppendUint32(nil, n)) }
@@ -76,16 +98,82 @@ func TestSessionVADRecordsQuietPCMAndKeepsSpeech(t *testing.T) {
 	wav.WriteString("data")
 	put(4)
 	put(0)
-	duration, quiet, err := inspectSessionWAV(wav.Bytes())
-	if duration != 2.0/16000 || !quiet || err != nil {
-		t.Fatalf("quiet PCM: %v %v %v", duration, quiet, err)
+	return wav.Bytes()
+}
+
+func openSessionHTTPTestStores(t *testing.T) (*sessionstore.Store, sessionprivacy.Store, *pgxpool.Pool, *queue.Store) {
+	t.Helper()
+	ctx := t.Context()
+	h := queuetest.Open(t, queuetest.Policy())
+	pool, err := pgxpool.New(ctx, h.URL)
+	if err != nil {
+		t.Fatal(err)
 	}
-	wav.Bytes()[wav.Len()-1] = 0xff
-	if _, quiet, err := inspectSessionWAV(wav.Bytes()); quiet || err != nil {
-		t.Fatalf("speech PCM: %v %v", quiet, err)
+	t.Cleanup(pool.Close)
+	store := sessionstore.New(pool, h.Store)
+	if err := store.Migrate(ctx); err != nil {
+		t.Fatal(err)
 	}
-	if _, _, err := inspectSessionWAV(wav.Bytes()[:wav.Len()-1]); err == nil {
-		t.Fatal("truncated audio accepted")
+	privacy := sessionprivacy.New(pool)
+	if err := privacy.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return store, privacy, pool, h.Store
+}
+
+func TestSessionAdmissionAppendsToOneHandleAcrossRequests(t *testing.T) {
+	ctx := t.Context()
+	store, privacy, _, q := openSessionHTTPTestStores(t)
+	edge := sessionHTTP{queue: q, store: store, intake: session.Intake{Queue: q, Store: store}, admitUpload: privacy.Admit}
+	const uid = "owner"
+	audio := silentSessionWAV()
+	manifest := []session.IdempotencyKey{
+		session.Key(uid, 100, sha256.Sum256(audio)),
+		session.Key(uid, 3700, sha256.Sum256(audio)),
+	}
+	post := func(capture float64) *httptest.ResponseRecorder {
+		t.Helper()
+		body, err := json.Marshal(sessionAdmissionWire{Version: 1, Files: 1, Lane: "backfill", Keys: manifest,
+			Chunks: []sessionAudioWire{{Bytes: audio, Capture: capture, Route: session.GPU, Meta: session.Metadata{EngineEpoch: 1}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := httptest.NewRecorder()
+		edge.admit(response, httptest.NewRequestWithContext(ctx, http.MethodPost, sessionAdmissionPath, bytes.NewReader(body)), uid)
+		return response
+	}
+	if response := post(3800); response.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("admission of unlisted chunk = %d %s", response.Code, response.Body)
+	}
+	var handle string
+	for i, capture := range []float64{100, 3700, 100} {
+		response := post(capture)
+		var receipt struct {
+			Handle      string `json:"upload_id"`
+			Disposition string `json:"disposition"`
+		}
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &receipt) != nil {
+			t.Fatalf("admission %d = %d %s", i, response.Code, response.Body)
+		}
+		if i == 0 {
+			handle = receipt.Handle
+		}
+		want := "accepted"
+		if i == 2 {
+			want = "cache_hit"
+		}
+		if handle == "" || receipt.Handle != handle || receipt.Disposition != want {
+			t.Fatalf("admission %d = %+v, want %s / %s", i, receipt, handle, want)
+		}
+	}
+	resp := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, sessionStatusPath+handle, nil)
+	req.SetPathValue("handle", handle)
+	edge.status(resp, req, uid)
+	var status sessionstore.UploadStatus
+	if resp.Code != http.StatusOK || json.Unmarshal(resp.Body.Bytes(), &status) != nil ||
+		status.Total != 2 || status.Processed != 2 || status.Files != 1 || status.Status != "completed" {
+		t.Fatalf("upload status = %d %s", resp.Code, resp.Body)
 	}
 }
 

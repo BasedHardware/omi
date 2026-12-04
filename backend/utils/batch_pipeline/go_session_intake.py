@@ -72,27 +72,30 @@ async def admit_session_upload(
             ),
             decoder=upload_decoder(uid, device, intake_context),
         )
-    maximum = provider_config().max_unit_seconds
-    iterator = decoder(maximum)
-    chunks = []
+    maximum = min(provider_config().max_unit_seconds, go_session.MAX_ADMISSION_UNIT_SECONDS)
+    upload = await run_blocking(sync_executor, go_session.Upload, uid)
     try:
-        while unit := await run_blocking(sync_executor, next_unit, iterator):
-            if len(chunks) >= 128:
-                raise ValueError('capture bundle exceeds the session chunk limit')
-            capture = getattr(unit, 'stored_capture_at', None)
-            if capture is None:
-                capture = unit.capture_at
-            evidence_fields = {}
-            if provider:
-                from config.batch_pipeline_vendor_failover import min_speech_seconds
-                from utils.batch_pipeline.recovery_disposition import inspect_audio
+        iterator = decoder(maximum)
+        try:
+            while unit := await run_blocking(sync_executor, next_unit, iterator):
+                capture = getattr(unit, 'stored_capture_at', None)
+                if capture is None:
+                    capture = unit.capture_at
+                evidence_fields = {}
+                if provider:
+                    from config.batch_pipeline_vendor_failover import min_speech_seconds
+                    from utils.batch_pipeline.recovery_disposition import inspect_audio
 
-                item = replace(seed, capture_at=capture, duration_seconds=unit.duration_seconds)
-                _, _, spans = await run_blocking(sync_executor, inspect_audio, item, unit.wav)
-                seconds = sum(span['end'] - span['start'] for span in spans)
-                evidence_fields = {'vendor_spans': spans, 'vendor_skip': not spans or seconds < min_speech_seconds()}
-            chunks.append(
-                go_session.chunk(
+                    item = replace(seed, capture_at=capture, duration_seconds=unit.duration_seconds)
+                    _, _, spans = await run_blocking(sync_executor, inspect_audio, item, unit.wav)
+                    seconds = sum(span['end'] - span['start'] for span in spans)
+                    evidence_fields = {
+                        'vendor_spans': spans,
+                        'vendor_skip': not spans or seconds < min_speech_seconds(),
+                    }
+                await run_blocking(
+                    sync_executor,
+                    upload.add,
                     unit.wav,
                     capture,
                     route.provider_service if provider else 'gpu',
@@ -109,13 +112,14 @@ async def admit_session_upload(
                         **evidence_fields,
                     },
                 )
-            )
+        finally:
+            if hasattr(iterator, 'close'):
+                await run_blocking(sync_executor, iterator.close)
+        if not upload:
+            return covered_response()
+        receipt = await run_blocking(sync_executor, upload.submit, len(paths), lane)
     finally:
-        if hasattr(iterator, 'close'):
-            await run_blocking(sync_executor, iterator.close)
-    if not chunks:
-        return covered_response()
-    receipt = await run_blocking(sync_executor, go_session.submit, uid, chunks, len(paths), lane, byok=False)
+        await run_blocking(sync_executor, upload.close)
     if evidence is not None and receipt['disposition'] == 'accepted':
         evidence.batch_accepted = True
     return start_response(
@@ -123,7 +127,7 @@ async def admit_session_upload(
             'job_id': receipt['upload_id'],
             'status': 'queued',
             'total_files': len(paths),
-            'total_segments': len(chunks),
+            'total_segments': len(upload),
             'poll_after_ms': 3000,
             'lane': lane,
         }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
@@ -32,6 +33,9 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 	q := h.Store
 	s := sessionstore.New(pool, q)
 	if err := s.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := sessionprivacy.New(pool).Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
 	db := docstoretest.Open(t)

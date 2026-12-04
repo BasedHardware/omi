@@ -39,6 +39,8 @@ type Intake struct {
 type UploadDetails struct {
 	Files int
 	Lane  string
+	// Keys is the complete manifest when an upload arrives in several requests.
+	Keys []IdempotencyKey
 }
 
 // UploadReceipt identifies an admitted upload and reports whether it inserted a chunk.
@@ -78,6 +80,14 @@ func (s Intake) AdmitUpload(ctx context.Context, uid string, input []Audio, deta
 		if !in.Silent {
 			chunks[i].State, chunks[i].Route = Pending, in.Route
 		}
+	}
+	if len(details.Keys) > 0 {
+		for _, key := range keys {
+			if !slices.Contains(details.Keys, key) {
+				return UploadReceipt{}, ErrInvalid
+			}
+		}
+		keys = details.Keys
 	}
 	handle := uploadHandle(keys)
 	receipt := UploadReceipt{Handle: handle}

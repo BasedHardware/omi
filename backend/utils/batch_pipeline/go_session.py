@@ -5,7 +5,9 @@ import hashlib
 import hmac
 import json
 import re
+import struct
 import time
+from tempfile import TemporaryFile
 from urllib.parse import urlsplit
 
 import requests
@@ -14,6 +16,11 @@ from google.oauth2.id_token import fetch_id_token
 
 from config.go_batch import session_edge_key, session_log_configured, workerd_endpoint
 from utils.batch_pipeline.go_engine import GoAdmissionUnavailable
+
+ADMISSION_PATH = '/internal/batch/session-admissions'
+MAX_ADMISSION_BYTES = 156 << 20  # Leave headroom below workerd's 160 MiB body cap.
+MAX_ADMISSION_UNIT_SECONDS = 3600  # Mono PCM16 at 16 kHz plus base64 fits in one request.
+MAX_UPLOAD_CHUNKS = 128
 
 
 def owner_pin(uid):
@@ -44,8 +51,65 @@ def _b64(raw):
     return base64.urlsafe_b64encode(raw).decode().rstrip('=')
 
 
-def chunk(audio, capture_at, route, metadata):
-    return {'wav': base64.b64encode(audio).decode(), 'capture_at': capture_at, 'route': route, 'meta': metadata}
+def _json_bytes(value):
+    return json.dumps(value, separators=(',', ':'), allow_nan=False).encode()
+
+
+class Upload:
+    """Spool decoded chunks until the complete set of keys is known."""
+
+    def __init__(self, uid):
+        self.uid = uid
+        self._owner = uid.encode()
+        self._file = TemporaryFile()
+        self._chunks: list[tuple[str, int]] = []
+
+    def add(self, audio, capture_at, route, metadata):
+        if len(self._chunks) >= MAX_UPLOAD_CHUNKS:
+            raise ValueError('capture bundle exceeds the session chunk limit')
+        # Matches session.Key, including the canonical representation of -0.0.
+        key = hashlib.sha256(
+            struct.pack('>Q', len(self._owner))
+            + self._owner
+            + struct.pack('>d', capture_at + 0.0)
+            + hashlib.sha256(audio).digest()
+        ).hexdigest()
+        prefix = b'{"wav":"'
+        suffix = b'",' + _json_bytes({'capture_at': capture_at, 'route': route, 'meta': metadata})[1:]
+        wav = base64.b64encode(audio)
+        self._file.write(prefix)
+        self._file.write(wav)
+        self._file.write(suffix)
+        self._chunks.append((key, len(prefix) + len(wav) + len(suffix)))
+
+    def __len__(self):
+        return len(self._chunks)
+
+    def close(self):
+        self._file.close()
+
+    def submit(self, total_files, lane):
+        keys = sorted({key for key, _ in self._chunks})
+        digest = keys[0] if len(keys) == 1 else hashlib.sha256(''.join(keys).encode()).hexdigest()
+        handle = 'bp_go_' + digest
+        envelope = _json_bytes({'version': 1, 'total_files': total_files, 'lane': lane, 'chunk_keys': keys})
+        head, tail = envelope[:-1] + b',"chunks":[', b']}'
+        budget = MAX_ADMISSION_BYTES - len(head) - len(tail)
+        if any(length > budget for _, length in self._chunks):
+            raise GoAdmissionUnavailable('session chunk exceeds the admission body limit')
+        self._file.seek(0)
+        part = []
+        remaining = budget
+        accepted = False
+        for _, length in self._chunks:
+            if length + bool(part) > remaining:
+                accepted = _submit(self.uid, b''.join([head, b','.join(part), tail]), handle) or accepted
+                part.clear()
+                remaining = budget
+            part.append(self._file.read(length))
+            remaining -= length + (len(part) > 1)
+        accepted = _submit(self.uid, b''.join([head, b','.join(part), tail]), handle) or accepted
+        return {'upload_id': handle, 'disposition': 'accepted' if accepted else 'cache_hit'}
 
 
 def _call(method, path, uid, payload=None, *, byok=None):
@@ -74,8 +138,12 @@ def _call(method, path, uid, payload=None, *, byok=None):
         with requests.request(
             method,
             origin + path,
-            json=payload,
-            headers={'Authorization': 'Bearer ' + token, 'X-Omi-Session-Owner': f'{subject}.{proof}'},
+            data=payload,
+            headers={
+                'Authorization': 'Bearer ' + token,
+                'X-Omi-Session-Owner': f'{subject}.{proof}',
+                'Content-Type': 'application/json',
+            },
             timeout=(3, 30),
             allow_redirects=False,
             stream=True,
@@ -95,23 +163,16 @@ def _call(method, path, uid, payload=None, *, byok=None):
         raise GoAdmissionUnavailable('session workerd request unavailable') from None
 
 
-def submit(uid, chunks, total_files, lane, *, byok):
-    reply = _call(
-        'POST',
-        '/internal/batch/session-admissions',
-        uid,
-        {'version': 1, 'chunks': chunks, 'total_files': total_files, 'lane': lane},
-        byok=byok,
-    )
+def _submit(uid, body, handle):
+    reply = _call('POST', ADMISSION_PATH, uid, body, byok=False)
     if (
         reply is None
         or reply.get('version') != 1
         or reply.get('disposition') not in {'accepted', 'cache_hit'}
-        or not isinstance(reply.get('upload_id'), str)
-        or not is_handle(reply['upload_id'])
+        or reply.get('upload_id') != handle
     ):
         raise GoAdmissionUnavailable('session admission has no accepted receipt')
-    return reply
+    return reply['disposition'] == 'accepted'
 
 
 def status(uid, handle):
