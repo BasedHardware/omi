@@ -87,6 +87,9 @@ func (s Admission) admitScoped(ctx context.Context, sc *queue.Scope, upload Uplo
 	if prepared.Disposition != rules.Accepted && prepared.Disposition != rules.CacheHit {
 		return prepared, nil
 	}
+	if prepared.UploadID == "" || prepared.Digest != digest || len(prepared.Units) != len(upload.Units) {
+		return retry, ErrAdmissionReceipt
+	}
 	return s.bind(ctx, a, authority, prepared, now)
 }
 

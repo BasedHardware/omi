@@ -112,7 +112,8 @@ func (s Admission) preparedAuthority(ctx context.Context, g queue.Guarded, owner
 	if err != nil {
 		return Authority{}, fmt.Errorf("read prepared authority: %w", err)
 	}
-	if authority.Owner != owner || authority.UploadID != uploadID || authority.ContentID == "" {
+	if authority.Owner != owner || authority.UploadID != uploadID || authority.ContentID == "" ||
+		authority.PrivacyGeneration != decision.Units[0].Unit.PrivacyGeneration {
 		return Authority{}, ErrAdmissionReceipt
 	}
 	return authority, nil
