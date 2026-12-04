@@ -97,23 +97,7 @@ func prepare(ctx context.Context, tx pgx.Tx, owner batch.Owner, upload batch.Upl
 		return rules.AdmissionDecision{}, fmt.Errorf("read batch intake: %w", err)
 	}
 	if err == nil {
-		if digest != decision.Digest {
-			return rules.AdmissionDecision{Disposition: rules.Busy, UploadID: uploadID}, nil
-		}
-		if state == "fenced" {
-			return rules.AdmissionDecision{}, queue.ErrErased
-		}
-		stored, readErr := readPrepared(ctx, tx, owner, uploadID)
-		if readErr != nil {
-			return rules.AdmissionDecision{}, readErr
-		}
-		if fenceErr := checkIntakeFence(ctx, tx, owner, generation, uploadID, upload.ConversationID, stored.Units); fenceErr != nil {
-			return rules.AdmissionDecision{}, fenceErr
-		}
-		if state == "admitted" {
-			stored.Disposition = rules.CacheHit
-		}
-		return stored, nil
+		return replayPreparation(ctx, tx, owner, upload.ConversationID, generation, uploadID, state, digest == decision.Digest)
 	}
 	if decision.Disposition == rules.CacheHit {
 		return rules.AdmissionDecision{}, queue.ErrAbsent
@@ -139,6 +123,24 @@ func prepare(ctx context.Context, tx pgx.Tx, owner batch.Owner, upload batch.Upl
 		}
 	}
 	return decision, nil
+}
+
+func replayPreparation(ctx context.Context, tx pgx.Tx, owner batch.Owner, conversation string, generation int64,
+	uploadID, state string, sameDigest bool) (rules.AdmissionDecision, error) {
+	if !sameDigest {
+		return rules.AdmissionDecision{Disposition: rules.Busy, UploadID: uploadID}, nil
+	}
+	stored, err := readPrepared(ctx, tx, owner, uploadID)
+	if err != nil {
+		return rules.AdmissionDecision{}, err
+	}
+	if err := checkIntakeFence(ctx, tx, owner, generation, uploadID, conversation, stored.Units); err != nil {
+		return rules.AdmissionDecision{}, err
+	}
+	if state == "admitted" {
+		stored.Disposition = rules.CacheHit
+	}
+	return stored, nil
 }
 
 func conversationIDs(conversation string, u batch.Unit) []string {
@@ -256,13 +258,24 @@ func (s *Store) PreparedAuthority(ctx context.Context, g queue.Guarded, owner ba
 	}
 	authority := batch.Authority{Owner: owner, UploadID: uploadID}
 	err := s.ownerTx(ctx, owner, false, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `SELECT content_id,privacy_generation,ARRAY(
-            SELECT DISTINCT subject COLLATE "C" FROM batch_units u,unnest(u.conversation_ids) subject
-            WHERE u.uid=$1 AND u.engine_epoch=$2 AND u.upload_id=$3 ORDER BY subject COLLATE "C"
-        ) FROM batch_uploads
-        WHERE uid=$1 AND engine_epoch=$2 AND upload_id=$3 AND content_id IS NOT NULL AND state<>'fenced'`,
-			owner.ID, owner.Epoch, uploadID).Scan(&authority.ContentID, &authority.PrivacyGeneration, &authority.ConversationIDs)
-		return absent(err)
+		err := tx.QueryRow(ctx, `SELECT content_id,privacy_generation FROM batch_uploads
+            WHERE uid=$1 AND engine_epoch=$2 AND upload_id=$3 AND content_id IS NOT NULL AND state<>'fenced'`,
+			owner.ID, owner.Epoch, uploadID).Scan(&authority.ContentID, &authority.PrivacyGeneration)
+		if err != nil {
+			return absent(err)
+		}
+		authority.ConversationIDs, err = preparedSubjects(ctx, tx, owner, uploadID)
+		return err
 	})
 	return authority, err
+}
+
+// preparedSubjects is the union of the frozen upload and sibling identities.
+func preparedSubjects(ctx context.Context, tx pgx.Tx, owner batch.Owner, uploadID string) ([]string, error) {
+	var subjects []string
+	err := tx.QueryRow(ctx, `SELECT ARRAY(
+        SELECT DISTINCT subject COLLATE "C" FROM batch_units u,unnest(u.conversation_ids) subject
+        WHERE u.uid=$1 AND u.engine_epoch=$2 AND u.upload_id=$3 ORDER BY subject COLLATE "C"
+    )`, owner.ID, owner.Epoch, uploadID).Scan(&subjects)
+	return subjects, err
 }

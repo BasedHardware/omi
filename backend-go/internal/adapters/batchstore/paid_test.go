@@ -36,10 +36,10 @@ func (p paidProbe) Work(ctx context.Context, run *queue.Run) queue.Outcome {
 		result := batch.ResultReceipt{Operation: request.Operation, Outcome: rules.Success,
 			Object: batch.ObjectRef{URI: "gs://fixture/paid-result", Generation: 4}}
 		settled := batch.PaidOperation{State: batch.PaidCommitted, Receipt: &result}
-		if err := p.store.Settle(ctx, g, request, settled); err != nil {
+		if err = p.store.Settle(ctx, g, request, settled); err != nil {
 			return err
 		}
-		if err := p.store.Settle(ctx, g, request, settled); err != nil {
+		if err = p.store.Settle(ctx, g, request, settled); err != nil {
 			return err
 		}
 		recovered, err := p.store.Reserve(ctx, g, request)
@@ -51,7 +51,7 @@ func (p paidProbe) Work(ctx context.Context, run *queue.Run) queue.Outcome {
 			return errors.New("settled operation did not recover its first receipt")
 		}
 		result.Object.Generation++
-		if err := p.store.Settle(ctx, g, request, settled); !errors.Is(err, ErrConflict) {
+		if err = p.store.Settle(ctx, g, request, settled); !errors.Is(err, ErrConflict) {
 			return errors.New("a conflicting paid receipt replaced the first receipt")
 		}
 		return nil

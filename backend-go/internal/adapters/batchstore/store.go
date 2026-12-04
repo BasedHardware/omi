@@ -2,6 +2,7 @@
 package batchstore
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -204,9 +205,22 @@ func (s *Store) AdmissionNow(ctx context.Context, a queue.Admitting) (time.Time,
 
 // sameReceipt compares value data, including optional evidence, across decoded retries.
 func sameReceipt(left, right batch.ResultReceipt) bool {
-	a, aErr := json.Marshal(left)
-	b, bErr := json.Marshal(right)
-	return aErr == nil && bErr == nil && string(a) == string(b)
+	a, aErr := canonicalJSON(left.LanguageReceipt)
+	b, bErr := canonicalJSON(right.LanguageReceipt)
+	left.LanguageReceipt, right.LanguageReceipt = a, b
+	encodedLeft, leftErr := json.Marshal(left)
+	encodedRight, rightErr := json.Marshal(right)
+	return aErr == nil && bErr == nil && leftErr == nil && rightErr == nil && bytes.Equal(encodedLeft, encodedRight)
+}
+
+func canonicalJSON(raw []byte) ([]byte, error) {
+	var value any
+	if len(raw) != 0 {
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(value)
 }
 
 var (

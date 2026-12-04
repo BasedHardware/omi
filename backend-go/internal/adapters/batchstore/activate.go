@@ -3,6 +3,7 @@ package batchstore
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -53,6 +54,15 @@ func (s *Store) activateUpload(ctx context.Context, tx pgx.Tx, receipt batch.Adm
 	}
 	if generation != auth.PrivacyGeneration || digest != receipt.Digest || (content != nil && *content != auth.ContentID) {
 		return ErrConflict
+	}
+	if content != nil {
+		subjects, subjectErr := preparedSubjects(ctx, tx, auth.Owner, auth.UploadID)
+		if subjectErr != nil {
+			return subjectErr
+		}
+		if !slices.Equal(subjects, auth.ConversationIDs) {
+			return ErrConflict
+		}
 	}
 	decision, err := readPrepared(ctx, tx, auth.Owner, auth.UploadID)
 	if err != nil {
