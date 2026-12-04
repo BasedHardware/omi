@@ -1,0 +1,131 @@
+{
+  "name": "sync_safety_copy_repeats_live",
+  "description": "A live session drops mid-conversation and the pendant's safety copy of the same audio syncs in a minute later. Cloud audio is off, so recording A is the live lane: a minute of talk, then three live lines over 60-90 s, then the stream ends. Sync fragment F is the device's copy of 60-93.5 s, transcribed again with different line breaks (the shape of a 2026-11-28 local capture, in placeholder words): its first line stops on a misheard word, its second straddles two live lines and ends on a misheard word, its third is the tail of a live line, and its fourth repeats the last live line and then carries 3 s of speech live never heard. Home must show the speech once: A's lines, plus the seven words only the copy holds. Before CONVERSATIONS_V3_SYNC_REPEAT_DEDUPE all four copy lines showed beside A's; with it off they still do.",
+  "account": {
+    "private_cloud_sync_enabled": false
+  },
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "A",
+      "origin": "O",
+      "session": "S1",
+      "audio": [
+        0,
+        90
+      ],
+      "transcript_at": 90,
+      "speech": [
+        {
+          "fill": [
+            0.5,
+            56
+          ],
+          "every": 4,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00"
+          ]
+        },
+        {
+          "at": 60.0,
+          "end": 67.28,
+          "speaker": "SPEAKER_00",
+          "is_user": false,
+          "text": "Lantern lantern harbor maple pebble orchard canvas meadow copper willow saffron beacon thistle juniper quarry marble hazel tundra velvet cobalt fennel."
+        },
+        {
+          "at": 72.34,
+          "end": 82.46,
+          "speaker": "SPEAKER_00",
+          "is_user": false,
+          "text": "Maple orchard quarry beacon copper meadow hazel lantern juniper velvet tundra pebble saffron thistle canvas willow harbor cobalt marble fennel."
+        },
+        {
+          "at": 84.79,
+          "end": 89.72,
+          "speaker": "SPEAKER_00",
+          "is_user": false,
+          "text": "Hazel pebble marble lantern tundra copper orchard velvet beacon meadow willow juniper saffron quarry."
+        }
+      ]
+    }
+  ],
+  "sync": [
+    {
+      "id": "F",
+      "origin": "O",
+      "audio": [
+        60,
+        93.5
+      ],
+      "arrives_at": 120,
+      "speech": [
+        {
+          "at": 60.39,
+          "end": 63.1,
+          "speaker": "SPEAKER_00",
+          "is_user": false,
+          "text": "Lantern lantern harbor maple pebble orchard canvas meadow copper fennel"
+        },
+        {
+          "at": 62.99,
+          "end": 73.01,
+          "speaker": "SPEAKER_00",
+          "is_user": false,
+          "text": "Willow saffron beacon thistle juniper quarry marble hazel tundra velvet cobalt fennel. Maple orchard quarry cobalt."
+        },
+        {
+          "at": 74.79,
+          "end": 82.09,
+          "speaker": "SPEAKER_00",
+          "is_user": false,
+          "text": "Copper meadow hazel lantern juniper velvet tundra pebble saffron thistle canvas willow harbor cobalt marble fennel."
+        },
+        {
+          "at": 85.32,
+          "end": 92.97,
+          "speaker": "SPEAKER_00",
+          "is_user": false,
+          "text": "Hazel pebble marble lantern tundra copper orchard velvet beacon meadow willow juniper saffron quarry. Fennel thistle juniper harbor maple cobalt lantern"
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "label": "speech_shown_once",
+      "conversation_of": "A",
+      "recordings_include": [
+        "A",
+        "F"
+      ],
+      "holders": 1
+    },
+    {
+      "label": "on_home",
+      "conversation_of": "A",
+      "recordings_include": [
+        "A",
+        "F"
+      ],
+      "visible": true,
+      "on_home": true
+    },
+    {
+      "label": "safety_copy_not_repeated",
+      "conversation_of": "A",
+      "recordings_include": [
+        "A",
+        "F"
+      ],
+      "lines": 18,
+      "max_words": 202
+    }
+  ]
+}

@@ -27,10 +27,11 @@ class ConnectorAccess {
 
 /// Carries existing raw grant snapshots alongside validated connector metadata.
 class McpOauthGrants {
-  const McpOauthGrants({required this.grants, this.chatGptAccess});
+  const McpOauthGrants({required this.grants, this.chatGptAccess, this.claudeAccess});
 
   final List<Map<String, dynamic>> grants;
   final ConnectorAccess? chatGptAccess;
+  final ConnectorAccess? claudeAccess;
 
   factory McpOauthGrants.fromJson(Map<String, dynamic> json) {
     final access = json['connector_access'];
@@ -41,6 +42,7 @@ class McpOauthGrants {
             if (grant is Map<String, dynamic>) grant,
       ],
       chatGptAccess: ConnectorAccess.fromJson(access is Map ? access['chatgpt'] : null),
+      claudeAccess: ConnectorAccess.fromJson(access is Map ? access['claude'] : null),
     );
   }
 }

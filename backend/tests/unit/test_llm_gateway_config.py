@@ -31,12 +31,12 @@ def test_loads_default_gateway_config():
 def test_gateway_route_overrides_do_not_change_the_legacy_model_profile():
     config = load_gateway_config(prod_mode=True)
 
-    assert get_model('conv_discard') == 'gpt-5-nano'
+    assert get_model('conv_discard') == LUNA_MODEL
     assert get_model('memories') == LUNA_MODEL
     assert get_model('fair_use') == LUNA_MODEL
     assert get_model('chat_agent') == LUNA_MODEL
 
-    assert config.route_artifacts['route.conv_discard.model_config.001'].primary.model == 'gpt-5-nano'
+    assert config.route_artifacts['route.conv_discard.model_config.001'].primary.model == LUNA_MODEL
     assert config.route_artifacts['route.memories.model_config.001'].primary.model == LUNA_MODEL
     assert config.route_artifacts['route.fair_use.model_config.001'].primary.model == LUNA_MODEL
     assert config.route_artifacts['route.chat_agent.model_config.001'].primary.provider == 'openai'
@@ -321,3 +321,24 @@ def route_artifact(route_artifact_id: str, *, model: str = 'gpt-4.1-mini') -> di
 def write_yaml(path: Path, payload: dict) -> None:
     with path.open('w', encoding='utf-8') as handle:
         yaml.safe_dump(payload, handle, sort_keys=False)
+
+
+def test_v3_lanes_preserve_legacy_catalog_and_separate_foreground_tier():
+    from llm_gateway.gateway.executor import DEFAULT_FLEX_FIRST_LANES
+
+    config = load_gateway_config(prod_mode=True)
+    assert 'conversation_v3_summary' not in get_all_configured_features()
+    for feature, effort in [
+        ('conversation_v3_live_title', 'none'),
+        ('conversation_v3_outline', 'none'),
+        ('conversation_v3_summary', 'low'),
+        ('conversation_v3_summary_open', 'low'),
+    ]:
+        lane = config.lanes['omi:auto:' + feature.replace('_', '-')]
+        route = config.route_artifacts[lane.active_route]
+        assert route.primary.model == LUNA_MODEL
+        assert route.provider_options['reasoning_effort'] == effort
+        assert lane.capabilities.structured_output != StructuredOutputMode.NONE
+    # Neither summary lane tries Flex first; both stay separate lanes so background and on-open usage are metered apart.
+    assert 'omi:auto:conversation-v3-summary' not in DEFAULT_FLEX_FIRST_LANES
+    assert 'omi:auto:conversation-v3-summary-open' not in DEFAULT_FLEX_FIRST_LANES

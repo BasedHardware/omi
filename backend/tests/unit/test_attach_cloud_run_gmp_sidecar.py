@@ -1387,7 +1387,34 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
                 return False
         return True
 
-    assert kept('privacy_negative_lookup_total')
+    for name in ('privacy_negative_lookup_total', 'omi_batch_projection_native_audio_prefetch_total'):
+        assert kept(name), name
+    for name in (
+        'omi_record_wal_handoff_sample_attempts_total',
+        'omi_record_wal_handoff_sample_io_total',
+        'omi_pipeline_record_wait_answers_total',
+        'omi_pipeline_record_wait_memo_hits_total',
+    ):
+        assert kept(name), name
+    assert not kept('omi_pipeline_record_wait_unreviewed_total')
+    assert not kept('omi_batch_projection_native_audio_prefetch_unreviewed_total')
+    # Pre-unit holds and strict election must survive every later drop rule.
+    for name in (
+        'omi_batch_upload_coalescing_total',
+        'omi_batch_upload_coalescing_scan_total',
+        'omi_batch_upload_coalescing_scan_seconds_bucket',
+        'omi_batch_upload_coalescing_scan_seconds_sum',
+        'omi_batch_upload_coalescing_scan_seconds_count',
+        'omi_batch_upload_coalescing_scan_last_success_seconds',
+        'omi_batch_leader_lease_total',
+    ):
+        assert kept(name), name
+        labels = {'__name__': name}
+        for rule in rules:
+            if rule['action'] == 'drop':
+                value = ';'.join(labels.get(label, '') for label in rule['sourceLabels'])
+                assert not re.fullmatch(rule['regex'], value), f'Cloud Run drops {name}'
+    assert not kept('omi_batch_upload_coalescing_unreviewed_total')
     # The existing dev/prod sync exporter is the authoritative bridge consumer.
     for env in ('dev', 'prod'):
         exporter = yaml.safe_load(
@@ -1402,6 +1429,12 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
             if family.endswith('_'):
                 assert kept(family + 'duration_seconds_bucket')
     assert kept('omi_batch_projection_drains_skipped_total')
+    # The finish-backoff re-enable bar and its reads-per-completion alert read these two; only
+    # backend-integration runs the finish sweep, so a drop here makes both read 'no data'.
+    assert kept('omi_batch_projection_finish_reads_total')
+    assert kept('omi_batch_projection_finish_completed_total')
+    assert kept('omi_batch_projection_finish_classified_total')
+    assert kept('omi_batch_projection_finish_classification_failures_total')
     assert kept('omi_batch_projection_claim_busy_backoffs_total')
     assert kept('omi_batch_projection_privacy_blocked_stops_total')
     assert kept('omi_batch_projection_privacy_backoffs_total')
@@ -1438,9 +1471,11 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
         'omi_summary_debt_expired_seen',
         'omi_summary_debt_near_expiry_admitted',
         'omi_summary_debt_repair_total',
+        'omi_summary_debt_repair_discovery_total',
         'omi_summary_debt_oldest_age_seconds',
         'omi_summary_debt_sample_timestamp_seconds',
         'omi_live_session_transcript_outcome_total',
+        'omi_sync_future_capture_recovery_total',
         'omi_firestore_documents_per_operation_bucket',
         # Cost lever G1: Parakeet pool request time by caller.
         'omi_parakeet_request_seconds_bucket',
@@ -1454,6 +1489,7 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
         # Firestore writes: billed writes by collection, caller and origin (write probe).
         'omi_firestore_billed_writes_total',
         'omi_firestore_billed_writes_by_caller_total',
+        'omi_firestore_billed_writes_by_origin_total',
         'omi_firestore_write_caller_label_overflow_total',
         'omi_firestore_ambiguous_commit_writes_total',
         'omi_firestore_noop_writes_by_caller_total',
@@ -1483,8 +1519,8 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
         'conversation_llm_input_dedupe_misses_total',
         'conversation_llm_input_dedupe_checkpoint_errors_total',
         # Enrichment LLM cost/usage (SCA-2067, 2026-11-13): the SCA-1960 guardrail
-        # regression readout — attributable calls, shaped input tokens, notes-agent
-        # cost and episode-moment cost. Estimates, not billed dollars.
+        # regression readout — attributable calls, shaped input tokens and notes-agent
+        # cost. Estimates, not billed dollars.
         'omi_conversation_llm_calls_total',
         'omi_shaped_agent_input_tokens_total',
         'omi_notes_agent_runs_total',
@@ -1493,9 +1529,6 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
         'omi_notes_agent_estimated_cost_usd_sum',
         'omi_notes_agent_tokens_total',
         'omi_notes_agent_transport_skips_total',
-        'omi_episode_moment_cost_usd_total',
-        'omi_episode_moment_tokens_total',
-        'omi_episode_moment_updates_total',
     ):
         assert kept(name), name
     for component in ('sync', 'summary_delivery', 'storage'):
@@ -1515,16 +1548,24 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
     assert shared['spec']['endpoints'][0]['interval'] == '60s'
     assert shared['spec']['endpoints'][0]['metricRelabeling'][0]['regex'] == (
         'omi_.*|omi_listen_server_batch_suppression_total|listen_quiet_check_.*|conversation_llm_input_dedupe_.*'
-        '|privacy_(checks|check_calls|check_reads|decision_mismatch|shadow_checks|memo_requests|memo_ineligible|ttl_cache|negative_lookup)_total'
+        '|privacy_(checks|check_calls|check_reads|decision_mismatch|decision_comparison|owner_comparison|owner_shadow_error|shadow_checks|memo_requests|memo_ineligible|ttl_cache|ttl_cache_switch_reads|negative_lookup)_total|privacy_ttl_cache_disabled'
+        '|bpp_(check|full_walk_reads)_total|bpp_full_walk_docs_(bucket|count|sum)'
+        '|bpp_cert_(decision|fallback|hit|mint|global_epoch_fetch|precall_observed|precall_dispatch)_total|bpp_cert_(global_epoch_state|mode|inflight)|bpp_global_epoch_seen'
     )
     # The privacy shadow kill switch reads these from Cloud Run (cl2-infracost 2026-11-04).
     for name in (
         'privacy_decision_mismatch_total',
+        'privacy_decision_comparison_total',
+        'privacy_owner_comparison_total',
+        'privacy_owner_shadow_error_total',
+        'privacy_ttl_cache_disabled',
+        'privacy_ttl_cache_switch_reads_total',
         'privacy_shadow_checks_total',
         'privacy_ttl_cache_total',
         'privacy_negative_lookup_total',
     ):
         assert re.fullmatch(shared['spec']['endpoints'][0]['metricRelabeling'][0]['regex'], name)
+        assert kept(name), name
     assert re.fullmatch(
         shared['spec']['endpoints'][0]['metricRelabeling'][0]['regex'], 'omi_listen_preview_batch_custody_total'
     )
@@ -1557,3 +1598,60 @@ def test_prepared_config_rejects_aliases_before_cloud_calls(monkeypatch, version
     )
     with pytest.raises(SystemExit, match='positive numeric version'):
         module.main()
+
+
+@pytest.mark.parametrize('profile', ('sidecar', 'sync', 'projection_pump'))
+def test_conversation_latency_producer_samples_survive_sidecar_relabeling(profile):
+    config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
+    endpoint = config['spec']['endpoints'][0]
+    # The pump also projects batch transcripts, but does not own v3 admission, grouping or summaries.
+    histograms = [
+        'omi_batch_pipeline_admitted_to_text_by_priority_seconds',
+        'omi_batch_pipeline_sync_tail_admitted_to_text_seconds',
+        'omi_batch_pipeline_sync_tail_pcm_end_to_text_seconds',
+    ]
+    counters = ['omi_batch_pipeline_sync_tail_sibling_order_total']
+    if profile != 'projection_pump':
+        counters += [
+            'omi_batch_pipeline_sync_priority_assigned_total',
+            'omi_batch_pipeline_sync_tail_priority_candidates_total',
+        ]
+    if profile != 'projection_pump':
+        histograms += [
+            'omi_conversations_v3_end_or_landing_to_summary_seconds',
+            'omi_conversations_v3_end_to_summary_by_arm_seconds',
+            'omi_conversations_v3_finish_to_visible_by_arm_seconds',
+            'omi_conversations_v3_end_to_done_shown_seconds',
+            'omi_conversations_v3_end_request_to_summary_seconds',
+            'omi_conversations_v3_end_request_to_summary_by_arm_seconds',
+            'omi_conversations_v3_end_request_to_title_seconds',
+            'omi_conversations_v3_end_request_to_title_by_arm_seconds',
+            'omi_conversations_v3_end_tap_to_request_seconds',
+            'omi_conversations_v3_end_tap_to_request_by_arm_seconds',
+            'omi_conversations_v3_end_tap_to_summary_seconds',
+            'omi_conversations_v3_end_tap_to_summary_by_arm_seconds',
+            'omi_conversations_v3_end_tap_to_title_seconds',
+            'omi_conversations_v3_end_tap_to_title_by_arm_seconds',
+            'omi_conversations_v3_speech_gap_seconds',
+            'omi_conversations_v3_group_max_speech_gap_seconds',
+        ]
+        counters += ['omi_conversations_v3_summary_wait_total', 'omi_conversations_v3_fast_finish_skipped_total']
+        counters += ['omi_conversations_v3_end_request_matches_total', 'omi_conversations_v3_end_request_taps_total']
+
+    if profile == 'sync':
+        histograms += [
+            'omi_conversations_v3_finish_landing_to_builder_seconds',
+            'omi_conversations_v3_finish_landing_to_release_by_arm_seconds',
+        ]
+        counters += [
+            'omi_conversations_v3_finish_landing_wakes_total',
+            'omi_conversations_v3_finish_landing_held_cuts_total',
+            'omi_conversations_v3_finish_landing_extra_tasks_total',
+        ]
+
+    samples = counters + [f'{family}_{suffix}' for family in histograms for suffix in ('bucket', 'count', 'sum')]
+    for sample in samples:
+        for rule in endpoint['metricRelabeling']:
+            value = ';'.join(sample if label == '__name__' else '' for label in rule['sourceLabels'])
+            matched = re.fullmatch(rule['regex'], value) is not None
+            assert matched == (rule['action'] == 'keep'), (profile, sample, rule['action'])

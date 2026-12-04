@@ -26,6 +26,18 @@ def jobs(text):
 PR_SCHEMA_WRITERS = {"gcp_firestore_indexes.yml"}
 
 INTENTIONAL_BUDGET_CHANGES = {
+    # #26303 adds the advisory Pipeline Lab Scenarios job to the hermetic workflow: the committed lab
+    # scenarios twice each on a local emulator and a Redis service. Budgeted in ci-budget.yaml (p50 7).
+    ("backend-hermetic-e2e.yml", "pipeline-lab-scenarios", "runs-on"): "ubuntu-latest",
+    ("backend-hermetic-e2e.yml", "pipeline-lab-scenarios", "timeout-minutes"): "25",
+    # Lane 8 adds a port-map job to the reusable workflow. It is skipped on
+    # the pinned nightly, and its PR and main-push budget is fixed here.
+    ("backend-go-checks.yml", "port-tasks", "runs-on"): "ubuntu-latest",
+    ("backend-go-checks.yml", "port-tasks", "timeout-minutes"): "90",
+    ("backend-go-checks.yml", "port-task-tests", "runs-on"): "ubuntu-latest",
+    ("backend-go-checks.yml", "port-task-tests", "timeout-minutes"): "15",
+    # #25814 adds locked Python setup and an emulator replay to the Go check.
+    ("backend-go-checks.yml", "check", "timeout-minutes"): "30",
     # iOS Compile Check: the 40-min ceiling sat below the measured cold path
     # (39:25 real steps + ~1 min post-job Post Setup Flutter cache save, run
     # 39634604539 attempt 1), cancelling a healthy cold job after every real
@@ -35,8 +47,20 @@ INTENTIONAL_BUDGET_CHANGES = {
     # path — main's healthy runs took 27-29.6 min (run 41736391155: 29:36 for
     # 8207 tests) — so run 41693050609 was cancelled at the cap with all 7842
     # executed tests passing and ~360 unexecuted, failing Mobile Release
-    # Eligibility downstream. 40 restores wedge headroom; budget_p50 stays 17.
-    ("mobile-app-checks.yml", "analyze-and-test", "timeout-minutes"): "40",
+    # Eligibility downstream. 40 restored wedge headroom; budget_p50 stays 17.
+    # 2026-12-02: the healthy path grew to 32:48-39:26 whole-job (suite alone
+    # 26:31-34:51 plus ~1 min far-timezone verification; runs 46847539169,
+    # 46850536550, 46883833443, 46948021123 attempt 2), so 40 sat at the
+    # observed maximum: four attempts were cancelled at 40:11-40:30 with
+    # "All tests passed!" already printed. 50 restores headroom above that
+    # path; budget_p50 stays 17.
+    ("mobile-app-checks.yml", "analyze-and-test", "timeout-minutes"): "50",
+    # SCA-3899 splits the far-timezone pass into one job per zone so each suite
+    # owns a 60-minute ceiling. The sequential pair spent 59m51s of steps on
+    # top of a 2m36s prelude on the 2026-11-23 scheduled run (45113684750) and
+    # was cancelled at the cap after both steps had passed.
+    ("mobile-app-checks.yml", "dart-tests-pago-pago", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "dart-tests-pago-pago", "timeout-minutes"): "60",
     # Backend unit shard: the 15-min job ceiling includes runner setup, but
     # the step regression budget excludes it, leaving 180s for setup.
     # Setup measured 73-92s typical, 227s worst (run 39741901310 attempt 2:
@@ -59,6 +83,9 @@ INTENTIONAL_BUDGET_CHANGES = {
     # the 720s step line and scaled the p50 forecast to 6; the 900s budget
     # still bounds every shard with headroom.
     ("backend-unit-tests.yml", "backend-unit-shard", "timeout-minutes"): "30",
+    # SCA-3508: job 142419256104 hit the 20m ceiling after 18m57s of proofs.
+    # Give the shared PR/nightly job five more minutes with the same proof list.
+    ("backend-emulator-proofs.yml", "emulator-proofs", "timeout-minutes"): "25",
     # 2026-11-03 checkout stalls (run 41672443108): a trickling depth-one
     # fetch exceeded 300s without tripping Git's low-speed retry. Increase the
     # four test jobs' checkout caps 5->10 minutes and preserve test headroom
@@ -117,8 +144,14 @@ class WorkflowTests(unittest.TestCase):
             text = (WORKFLOWS / filename).read_text()
             with self.subTest(workflow=filename):
                 self.assertIn("  workflow_call:", text)
-                self.assertEqual(len(re.findall(r"uses: actions/checkout@", text)),
-                                 text.count("ref: ${{ inputs.nightly_main_sha || github.sha }}"))
+                checkout_scope = text
+                if filename == "backend-go-checks.yml":
+                    # Main-push port processing and pull-request scoping are
+                    # event-specific. Only the reusable check job participates
+                    # in the pinned nightly checkout contract.
+                    checkout_scope = jobs(text)["check"]
+                self.assertEqual(len(re.findall(r"uses: actions/checkout@", checkout_scope)),
+                                 checkout_scope.count("ref: ${{ inputs.nightly_main_sha || github.sha }}"))
                 # Scripts that read GITHUB_SHA see the workflow-file commit, not the checkout.
                 if "preflight_public_build_config.py" in text:
                     self.assertIn('--ref "${{ inputs.nightly_main_sha || github.sha }}"', text)
@@ -139,8 +172,12 @@ class WorkflowTests(unittest.TestCase):
                 continue
             baseline = shown.stdout
             before, after = jobs(baseline), jobs((WORKFLOWS / filename).read_text())
-            self.assertEqual(set(before), set(after), filename)
-            for name in before:
+            approved_jobs = {
+                name for workflow, name, field in INTENTIONAL_BUDGET_CHANGES
+                if workflow == filename and field == "runs-on"
+            }
+            self.assertEqual(set(before) | approved_jobs, set(after), filename)
+            for name in after:
                 for field in ("runs-on", "timeout-minutes"):
                     pattern = rf"(?m)^    {field}:.*$"
                     after_values = re.findall(pattern, after[name])
@@ -148,7 +185,7 @@ class WorkflowTests(unittest.TestCase):
                     if pinned is not None:
                         self.assertEqual([f"    {field}: {pinned}"], after_values, (filename, name, field))
                         continue
-                    self.assertEqual(re.findall(pattern, before[name]), after_values, (filename, name, field))
+                    self.assertEqual(re.findall(pattern, before.get(name, "")), after_values, (filename, name, field))
 
 
 if __name__ == "__main__":

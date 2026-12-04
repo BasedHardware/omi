@@ -81,11 +81,30 @@ sent and clients must not retry:
   item leaves no row and is **not** emitted by the sync feed. Rows that
   persist with `deleted: true` (soft tombstones written by retirement
   flows) are emitted with `deleted: true` so clients can reconcile them.
-- **Conversations / memories**: both models persist soft-delete tombstone
-  rows (discarded/deleted markers), so deletes **are** recorded — but
-  their `updated_since` feeds are unsupported (400) and the plain list
-  cursors already skip tombstones. Clients must re-fetch or reconcile on
-  their own cadence; no deletes are silently claimed covered today.
+- **Conversations**: every user deletion writes a content-free tombstone
+  to `users/{uid}/deleted_conversations` with a real `deleted_at`. The
+  deletion feed serves them in `(deleted_at ASC, id ASC)` order, the same
+  keyset contract as the action-item feed:
+  `GET /v1/mcp/conversations/deleted?deleted_since=<ISO 8601 with offset>`
+  (body: array of `{id, deleted_at}`, paging in `X-Next-Cursor`) and the MCP
+  tool `get_deleted_conversations`. `deleted_since` is inclusive and
+  removal is idempotent. `deleted_at` is stamped when the delete is
+  requested, not when the tombstone commits, so resume from
+  `watermark − 60 seconds` and deduplicate by `id` (the action-item feed's
+  rule). Only a timestamp `deleted_at` is read; tombstones without one
+  predate the feed and are not listed. Edits are still not feedable (see
+  above).
+- **What the conversation feed does not list**: sources absorbed by a
+  user merge (`perform_merge_async`, `delete_merged_source`) are removed
+  without a tombstone, and a sync-merge donor whose tombstone write failed
+  (`delete_conversation_with_sync_sources` logs and continues) is removed
+  without one too. The feed is therefore a fast path, not the whole truth:
+  clients that keep copies also reconcile held ids on their own cadence
+  with `get_conversations_by_ids` (MCP; `not_found` lists ids that are
+  gone) or `GET /v1/mcp/conversations/{id}` (404).
+- **Memories**: historical memory deletes are hard deletes and deletion
+  receipts are deliberately non-enumerable, so there is no memory deletion
+  feed; clients must reconcile on their own cadence.
 
 ## Conversation detail bounds
 
@@ -95,6 +114,37 @@ characters. When output is clipped, the additive `truncated` field is
 `true`; `speaker_name` is populated on each segment, and `apps_results` is
 preserved. List/search responses stay lean: no transcript, no photos, and
 `apps_results` projected from the card field paths.
+
+## Verbatim transcripts in the list (`include_transcript`)
+
+`GET /v1/mcp/conversations?include_transcript=true` returns the same card page,
+newest first, with each card's transcript attached: `transcript_segments`
+(`speaker_name` populated) under the detail route's per-conversation bounds,
+and `truncated` when that transcript was clipped. With transcripts the page
+holds at most 100 cards and stops early once its transcripts reach 1,000,000
+characters; `X-Next-Cursor` then
+resumes at the first card not returned, so paging to the end covers every
+listed conversation. A locked card carries `transcript_error: "paid_plan_required"`
+and no transcript; a card deleted between the two reads carries
+`transcript_error: "not_found"`. Without the parameter the response is
+unchanged.
+
+The MCP tool `get_conversations` takes the same `include_transcript`, plus
+`format`, `max_segments` and `max_chars` per card; it pages within the tool's
+120000-character response budget and gives each clipped card a
+`transcript_next_cursor` for `get_conversation_by_id`.
+
+Sync recipe for clients that keep a verbatim copy: page the list with
+`include_transcript=true` from the newest card back to a few days before the
+newest card you already hold, dedupe by `id`, and apply the deletion feed
+below. The list holds only completed conversations ordered by `created_at`,
+so a long conversation, or audio the pendant syncs late, completes after
+newer cards and lands behind your watermark; the overlap window catches it.
+Completed conversations can still change (edits, reprocessing) without a
+feed, so also re-read held ids on your own cadence.
+
+Transcript documents are read in batches of 10 (REST) or 5 (MCP) as cards are
+admitted, so a page that stops early does not read the whole card page.
 
 ## Read correctness and coverage (wave 2)
 

@@ -7,7 +7,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
-from config.episodes import home_step_projection_enabled
+from config.home import home_step_projection_enabled
 from utils.conversations import home_step
 
 from google.cloud import firestore

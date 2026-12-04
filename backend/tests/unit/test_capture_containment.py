@@ -82,6 +82,12 @@ def row(id, source, start=0, end=600, segments=None, **extra):
     }
 
 
+def test_parked_capture_is_ineligible_even_with_contained_speech():
+    pendant, laptop = complementary_pair()
+    decision = cc.measure_capture_containment(pendant, {**laptop, 'deferred': True})
+    assert not decision.would_join and decision.reason == 'ineligible'
+
+
 def test_complementary_pair_joins_in_both_orders_and_symmetric_rule_cannot():
     pendant, laptop = complementary_pair()
     assert not measure_shared_speech(pendant['transcript_segments'], laptop['transcript_segments']).confirms()
@@ -338,9 +344,10 @@ def test_naive_windows_are_treated_as_utc():
     assert cc.measure_capture_containment(pendant, laptop).would_join
 
 
-def test_mode_defaults_shadow_and_fails_closed(monkeypatch):
+def test_mode_defaults_off_and_fails_closed(monkeypatch):
+    # Retired 2026-11-28 (David, card:prod-shadows-settled-retire-the-dead): unset is off.
     monkeypatch.delenv(cc.MODE_ENV, raising=False)
-    assert cc.capture_group_containment_mode() == 'shadow'
+    assert cc.capture_group_containment_mode() == 'off'
     for value, expected in (('ON', 'on'), ('off', 'off'), ('', 'off'), ('typo', 'off'), (' shadow ', 'shadow')):
         monkeypatch.setenv(cc.MODE_ENV, value)
         assert cc.capture_group_containment_mode() == expected

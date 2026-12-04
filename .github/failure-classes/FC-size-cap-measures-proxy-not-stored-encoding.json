@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "FC-size-cap-measures-proxy-not-stored-encoding",
+  "family": "cross-boundary-contract",
+  "violated_contract": "A size cap that protects a storage limit must measure the bytes the writer actually stores (its compression, encryption and sidecars). A per-item uncompressed proxy several times the stored size splits ordinary content, such as a long conversation cut mid-speech at a quarter of the field limit.",
+  "canonical_prevention": "Keep the conservative, monotone proxy as the cutting mechanism, sized so ordinary content stays whole, and add a second monotone budget for every storage capacity the larger unit could exceed (here the speaker-evidence fallback's caps), so a longer row never loses what main's smaller rows keep. Size every row with the writer's codec before writing and write exactly those bytes; a row that would not store plans its stretch with the original budget without shrinking a published row. Size-check later appends into locked rows and route overflow into a continuation. Test ordinary content stays whole across live passes, identical per-line evidence versus the original budget, incompressible content, late appends and the two-hour cap.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_conversations_v3_engine.py",
+    "backend/tests/unit/test_conversations_v3_live_passes.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/database/conversations_v3.py",
+    "backend/database/conversations_v3_row_codec.py",
+    "backend/utils/conversations/v3/locked_append.py",
+    "backend/utils/conversations/v3/planner.py",
+    "backend/utils/conversations/v3/service.py",
+    "backend/utils/conversations/v3/size_check.py"
+  ],
+  "status": "open"
+}

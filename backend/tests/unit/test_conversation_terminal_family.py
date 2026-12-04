@@ -2,15 +2,23 @@
 
 import copy
 import inspect
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from google.cloud.firestore_v1 import _helpers
 
-from database import conversations as db
+from database import conversations as db, recurring_voice_privacy
+from database.conversation_processing_result import update_fields
 from models.conversation_enums import ConversationStatus as Status
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from utils.conversations import lifecycle, terminal_relevance
+from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.conversations.relevance import RelevanceDecision
 from utils.conversations.relevance_rules import RULES_VERSION
+
+# persist_processed_conversation lazily imports speaker_resolution_inputs on its
+# first call; load it at collection so the first case's CPU guard measures the test.
+import utils.conversations.speaker_resolution_inputs  # noqa: E402,F401
 from utils.conversations.transcript_hash import transcript_sha256_for_binding
 
 PATH = ('users', 'synthetic', 'conversations', 'capture')
@@ -45,8 +53,6 @@ def store(monkeypatch):
         monkeypatch.setattr(db, name, lambda *a, **k: None)
     monkeypatch.setattr(db, '_stage_notes_identity', lambda *a, **k: None)
     monkeypatch.setattr(db, '_reapply_current_manual_assignments', lambda *a, **k: None)
-    from database import recurring_voice_privacy
-
     monkeypatch.setattr(recurring_voice_privacy, 'filter_processing_write', lambda *a: None)
     monkeypatch.setattr(db.summary_delivery, 'merge_result', lambda *a: None)
     monkeypatch.setattr(db.summary_delivery, 'emit_result', lambda *a: None)
@@ -125,8 +131,6 @@ def test_core_does_not_mutate_inputs_or_run_hooks(store, monkeypatch):
     def forbidden(*a, **k):
         pytest.fail('pure core called an IO/metric/quiet hook')
 
-    from utils.conversations import terminal_relevance
-
     monkeypatch.setattr(terminal_relevance, 'stamp_terminal_decision', forbidden)
     monkeypatch.setattr(db, 'restore_quiet_check_in_transaction', forbidden)
     current, extra = copy.deepcopy(store.rows[PATH]), {'language': 'en'}
@@ -149,6 +153,33 @@ def test_core_does_not_mutate_inputs_or_run_hooks(store, monkeypatch):
     assert (current, extra) == before
     assert store.transactions == []
     assert db.claim_conversation_status_in_txn(current, expected_status='merging', claimed_status='completed') is None
+
+
+@pytest.mark.parametrize(
+    'current_status,updates,expected',
+    [
+        ('queued', {}, 'completed'),
+        ('leased', {}, 'completed'),
+        ('dead_letter', {}, None),
+        ('blocked_byok', {}, None),
+        ('queued', {'discarded': False}, None),
+        ('queued', {'finalization_revision': 3}, None),
+    ],
+)
+def test_discard_settles_only_its_queued_finalization_projection(store, current_status, updates, expected):
+    current = {
+        **store.rows[PATH],
+        'discarded': True,
+        'finalization_job_id': 'bound-job',
+        'finalization_revision': 2,
+        'finalization_status': current_status,
+    }
+    patch = db.claim_conversation_status_in_txn(
+        current, expected_status='processing', claimed_status='completed', extra_updates=updates, allow_discarded=True
+    )
+    assert patch is not None
+    assert patch.get('finalization_status') == expected
+    assert current['finalization_status'] == current_status
 
 
 @pytest.mark.parametrize('family', sorted(db.TERMINAL_FAILURE_FAMILIES) + [None])
@@ -195,6 +226,87 @@ def test_persist_flips_content_and_status_in_one_write(store):
     assert observed == [True]
 
 
+@pytest.mark.parametrize('mode', ['off', 'on'])
+def test_persist_never_writes_v3_processing_state_from_its_snapshot(store, monkeypatch, mode):
+    # A user retry snapshots the row, begin_processing then owes it a pass (pending, writing). The result
+    # carries the snapshot's values; writing them back cleared the obligation, so a failed settle left the
+    # row at 'writing' forever.
+    monkeypatch.setenv('CONVERSATION_TERMINAL_FAMILY_MODE', mode)
+    store.rows[PATH].update(v3_derived=True, v3_process_pending=True, tile_state='writing', summary_covers_through=None)
+    stale = {
+        'status': 'completed',
+        'title': 'new content',
+        'v3_process_pending': False,
+        'tile_state': 'done',
+        'summary_covers_through': NOW,
+    }
+    assert persist(stale)
+    patch = store.transactions[-1].updates[0][1]
+    assert patch['title'] == 'new content'
+    assert not {'tile_state', 'v3_process_pending', 'summary_covers_through'} & set(patch)
+    assert store.rows[PATH]['v3_process_pending'] is True
+    assert store.rows[PATH]['tile_state'] == 'writing'
+
+
+@pytest.mark.parametrize('mode', ['off', 'on'])
+@pytest.mark.parametrize(
+    'existing, patch, visible',
+    [
+        ({'recording': True, 'home_hidden': True}, {'recording': False}, False),
+        ({'recording': False, 'home_hidden': True}, {'home_hidden': False}, True),
+    ],
+)
+def test_persist_writes_home_visibility_with_its_source_flags(store, monkeypatch, mode, existing, patch, visible):
+    monkeypatch.setenv('CONVERSATION_TERMINAL_FAMILY_MODE', mode)
+    store.rows[PATH].update(existing)
+    tx = store.transaction()
+    monkeypatch.setattr(store, 'transaction', lambda: tx)
+    if mode == 'off':
+        monkeypatch.setattr(tx, 'set', lambda ref, data, *, merge: tx.sets.append((ref.path, data)))
+
+    assert persist(patch)
+    [(path, payload)] = tx.sets + tx.updates
+    assert path == PATH
+    assert {key: payload[key] for key in patch} == patch
+    assert payload['home_list_visible'] is visible
+
+
+@pytest.mark.parametrize('mode', ['off', 'on'])
+def test_persist_without_a_source_flag_writes_no_home_visibility(store, monkeypatch, mode):
+    """A processing result that changes neither flag must not restamp (SCA-4102 F4)."""
+    monkeypatch.setenv('CONVERSATION_TERMINAL_FAMILY_MODE', mode)
+    store.rows[PATH].update({'recording': True})
+    tx = store.transaction()
+    monkeypatch.setattr(store, 'transaction', lambda: tx)
+    if mode == 'off':
+        monkeypatch.setattr(tx, 'set', lambda ref, data, *, merge: tx.sets.append((ref.path, data)))
+
+    assert persist({'status': 'completed', 'title': 'new content'})
+    [(path, payload)] = tx.sets + tx.updates
+    assert path == PATH
+    assert 'home_list_visible' not in payload
+
+
+@pytest.mark.parametrize('mode', ['off', 'on'])
+@pytest.mark.parametrize('moved', [False, True])
+def test_persist_restamps_only_when_created_at_moves(store, monkeypatch, mode, moved):
+    """A moved created_at can cross the Home index cutoff; an echoed one must not write the bit."""
+    monkeypatch.setenv('CONVERSATION_TERMINAL_FAMILY_MODE', mode)
+    store.rows[PATH].update({'recording': True})
+    tx = store.transaction()
+    monkeypatch.setattr(store, 'transaction', lambda: tx)
+    if mode == 'off':
+        monkeypatch.setattr(tx, 'set', lambda ref, data, *, merge: tx.sets.append((ref.path, data)))
+    created_at = store.rows[PATH].get('created_at') or NOW
+    store.rows[PATH]['created_at'] = created_at
+    assert persist({'title': 'new content', 'created_at': created_at + timedelta(seconds=30) if moved else created_at})
+    [(_, payload)] = tx.sets + tx.updates
+    if moved:
+        assert payload['home_list_visible'] is False
+    else:
+        assert 'home_list_visible' not in payload
+
+
 @pytest.mark.parametrize(
     'existing',
     [
@@ -205,6 +317,8 @@ def test_persist_flips_content_and_status_in_one_write(store):
 )
 def test_flag_off_persist_write_golden(store, monkeypatch, existing):
     monkeypatch.setenv('CONVERSATION_TERMINAL_FAMILY_MODE', 'off')
+    # The legacy merge is also what the SCA-3508 kill switch restores.
+    monkeypatch.setenv('BPP_FENCE_PRECONDITION_EXEMPT', 'false')
     captured = []
     # StrictFirestore deliberately does not simulate general merge=True. Record
     # the exact legacy storage call rather than weakening its semantics.
@@ -213,7 +327,15 @@ def test_flag_off_persist_write_golden(store, monkeypatch, existing):
     monkeypatch.setattr(tx, 'set', lambda ref, data, **kwargs: captured.append((ref.path, data, kwargs)))
     store.rows[PATH].update(existing)
     assert persist({'status': 'completed', 'structured': {'title': 'legacy'}})
-    golden = {'id': 'capture', 'status': 'completed', 'structured': {'title': 'legacy'}}
+    changed_at = captured[0][1]['title_changed_at']
+    assert isinstance(changed_at, datetime) and changed_at.tzinfo is not None
+    golden = {
+        'id': 'capture',
+        'status': 'completed',
+        'structured': {'title': 'legacy'},
+        'title_change_reason': 'initial_title',
+        'title_changed_at': changed_at,
+    }
     if existing.get('sync_relevance_user_kept'):
         golden.update(sync_relevance_user_kept=True, discarded=False, sync_relevance='keep')
     assert captured == [(PATH, golden, {'merge': True})]
@@ -267,10 +389,6 @@ def test_user_reprocess_commits_restore_authority_with_completion(store):
 @pytest.mark.parametrize('trigger', ['server_recovery', 'silent_backfill', 'user_reprocess', 'backlog_choice'])
 @pytest.mark.parametrize('restored', [False, True])
 def test_retry_triggers_never_replace_explicit_restore_authority(store, trigger, restored):
-    from utils.conversations.relevance import RelevanceDecision
-    from utils.conversations.processing_trigger import ProcessingTrigger
-    from utils.conversations import lifecycle
-
     store.rows[PATH].update(status='failed', discarded=True)
     decision = RelevanceDecision('keep', 'policy', 'explicit_retry', ProcessingTrigger(trigger)).as_record()
     payload = {'id': 'capture', 'status': 'completed', 'discarded': False, 'relevance_decision': decision}
@@ -304,7 +422,7 @@ def test_update_mask_matches_legacy_merge_including_empty_maps_and_literal_keys(
     payload = {'structured': {'title': 'notes', 'kept': {}}, 'literal.dot': {'back`tick': 2}, 'list': [1, 2]}
     merge = _helpers.pbs_for_set_with_merge('projects/demo/databases/(default)/documents/users/u', payload, True)[0]
     update = _helpers.pbs_for_update(
-        'projects/demo/databases/(default)/documents/users/u', db._processing_result_update_fields(payload), None
+        'projects/demo/databases/(default)/documents/users/u', update_fields(payload), None
     )[0]
     assert set(merge.update_mask.field_paths) == set(update.update_mask.field_paths)
     assert merge.update.fields == update.update.fields
@@ -318,7 +436,7 @@ def test_mode_default_and_operator_kill_switch(monkeypatch, mode, expected):
         monkeypatch.delenv('CONVERSATION_TERMINAL_FAMILY_MODE', raising=False)
     else:
         monkeypatch.setenv('CONVERSATION_TERMINAL_FAMILY_MODE', mode)
-    assert db._terminal_family_serving('synthetic') is expected
+    assert db.terminal_settled.serving('synthetic') is expected
 
 
 @pytest.mark.parametrize('reason', ['terminal_failure', 'completed_status_regression'])
@@ -381,6 +499,7 @@ def test_completed_row_cannot_regress_but_flag_off_keeps_legacy_write(store, mon
     before = metric._value.get()
     payload = {'status': status, 'title': 'deferred content'}
     if mode == 'off':
+        monkeypatch.setenv('BPP_FENCE_PRECONDITION_EXEMPT', 'false')  # pins the legacy merge (SCA-3508 kill switch)
         captured = []
         tx = store.transaction()
         monkeypatch.setattr(store, 'transaction', lambda: tx)
@@ -416,3 +535,12 @@ def test_refusal_metric_reason_is_a_closed_vocabulary():
     before = metric._value.get()
     db._record_terminal_claim_refusal('success', 'unexpected free text')
     assert metric._value.get() == before + 1
+
+
+def test_flag_off_with_masked_writes_uses_existing_row_update(store, monkeypatch):
+    """SCA-3508 step a: flag off, kill switch on -> masked update with merge leaves."""
+    monkeypatch.setenv('CONVERSATION_TERMINAL_FAMILY_MODE', 'off')
+    monkeypatch.delenv('BPP_FENCE_PRECONDITION_EXEMPT', raising=False)
+    store.rows[PATH]['status'] = 'in_progress'
+    assert persist({'status': 'processing', 'title': 'masked'})
+    assert store.rows[PATH]['title'] == 'masked' and store.rows[PATH]['status'] == 'processing'

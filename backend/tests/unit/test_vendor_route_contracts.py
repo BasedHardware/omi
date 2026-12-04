@@ -82,8 +82,8 @@ def test_vendor_capability_is_code_owned_policy_admission():
     for service in c.VENDOR_SERVICES:
         assert c.route_capable(service, 'en') == provider_is_enabled(service, STTServingSurface.PRERECORDED)
     assert not c.route_capable('deepgram', 'en')
-    # Pinned on purpose: Soniox failover comes from slice D's reviewed prerecorded admission, not a table
-    # edit; tables still mark it failover_only (RouteConfig), so selection never picks it as cheapest.
+    # Pinned on purpose: Soniox capability comes from slice D's reviewed prerecorded admission, not a table
+    # edit. Whether it starts units or only takes failover is the table's failover_only choice.
     assert c.route_capable('soniox', 'en')
     assert c.route_capable('gpu', None)  # unknown is multi, which Parakeet serves
     assert not c.route_capable('gpu', 'ja')
@@ -142,7 +142,6 @@ MALFORMED = {
     'bool price': _mutate(('routes', 'modulate', 'price_usd_per_audio_hour'), True),
     'gpu spend cap': _mutate(('routes', 'gpu', 'daily_audio_hours_cap'), 10.0),
     'gpu failover only': _mutate(('routes', 'gpu', 'failover_only'), True),
-    'soniox chosen as primary': _mutate(('routes', 'soniox', 'failover_only'), False),
     'speaker turns kept': _mutate(('routes', 'modulate', 'speaker_turns'), 'keep'),
     'cheapest without price': _mutate(('routes', 'gpu', 'price_usd_per_audio_hour'), None),
     'no rows': _mutate(('rows',), []),
@@ -185,12 +184,18 @@ def test_malformed_with_no_last_valid_serves_builtin(junk):
     assert c.RouteTableLadder().resolve(junk) == (c.BUILTIN_TABLE, VendorRouteTableOutcome.BUILTIN)
 
 
+def test_a_table_may_start_units_on_soniox():
+    table = copy.deepcopy(_table())
+    table['routes']['soniox']['failover_only'] = False
+    assert not c.RouteTable.from_dict(table).routes['soniox'].failover_only
+
+
 def test_ladder_configured_then_last_valid_then_unset_is_builtin():
     ladder = c.RouteTableLadder()
     table, outcome = ladder.resolve(_table())
     assert outcome is VendorRouteTableOutcome.CONFIGURED and table.table_version == '2026-11-01a'
     broken = copy.deepcopy(_table())
-    broken['routes']['soniox']['failover_only'] = False
+    broken['routes']['gpu']['failover_only'] = True
     assert ladder.resolve(broken) == (table, VendorRouteTableOutcome.LAST_VALID)
     # Unset (or the kill switch) is deliberate: builtin, and last-valid survives for the next malformed read.
     assert ladder.resolve(None) == (c.BUILTIN_TABLE, VendorRouteTableOutcome.BUILTIN)
@@ -286,6 +291,7 @@ def test_billable_bound_holds_for_every_sequence():
 
 def test_attempt_round_trips_and_rejects_inconsistent_records():
     attempt = _attempt(1, 'modulate', Outcome.ERROR_5XX)
+    assert 'eligible_at' not in attempt.to_dict()  # historical attempts remain unknown
     assert c.VendorAttempt.from_dict(attempt.to_dict()) == attempt
     bad = {**attempt.to_dict(), 'settled_at': None}
     with pytest.raises(ValueError):
@@ -381,9 +387,11 @@ def test_flag_names_are_owned_by_one_slice():
 def test_metric_names_are_frozen_kept_and_backed_by_collectors():
     names = {value for key, value in vars(c).items() if key.startswith('METRIC_')}
     # 15 frozen by slice A + 2 GPU-overflow gauges (slice B follow-up) + the overflow-spend counter
-    # (#24637, read by the omi-batch-vendor-overflow-spend alert).
-    assert len(names) == 18
+    # (#24637, read by the omi-batch-vendor-overflow-spend alert) + the short-speech skip counter
+    # + the overflow-pump diversion and slot-wait counters (SCA-5986).
+    assert len(names) == 21
     assert c.METRIC_OVERFLOW_AUDIO in names
+    assert {c.METRIC_OVERFLOW_DIVERTED, c.METRIC_SLOT_WAITS} <= names
     assert all(name.startswith('omi_batch_pipeline_vendor_') for name in names)
     collected = {collector._name for collector in m.COLLECTORS}
     assert {name.removesuffix('_total') for name in names} == collected

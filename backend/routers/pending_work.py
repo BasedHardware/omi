@@ -1,6 +1,7 @@
 """Filter-independent processing projection and owner-only recovery endpoints."""
 
 from __future__ import annotations
+from utils.conversations.layer import read_product as read_product_conversation
 
 import hashlib
 import logging
@@ -11,7 +12,7 @@ from fastapi.responses import JSONResponse, Response
 from google.cloud import firestore
 
 from config.app_channel import APP_CHANNEL_HEADER
-from config.episodes import client_channel_admitted, home_step_projection_enabled
+from config.home import home_step_projection_enabled
 from config.home_processing import ownership_enabled
 from database import processing_attention as store
 from database import sync_jobs
@@ -25,32 +26,25 @@ from models.pending_work import (
     SeenRequest,
 )
 from utils.other import endpoints as auth
-from utils.episodes import home_processing
 
 router = APIRouter(tags=['processing'])
+
+# Released apps still send these headers. Episodes are retired (SCA-5535), so no live
+# episode owns a recording and both are ignored; they stay declared so the spec is unchanged.
+OWNERSHIP_HEADER = 'X-Omi-Home-Ownership'
 
 
 @router.get('/v1/pending-work', response_model=PendingWorkSnapshot, response_model_exclude_unset=True)
 def pending_work(
     uid: str = Depends(auth.get_current_user_uid),
     channel: Optional[str] = Header(None, alias=APP_CHANNEL_HEADER),
-    home_ownership: Optional[str] = Header(None, alias=home_processing.OWNERSHIP_HEADER),
+    home_ownership: Optional[str] = Header(None, alias=OWNERSHIP_HEADER),
 ):
     attention = store.list_items(uid, limit=store.LIMIT)
-    owner = home_processing.live_owner(uid) if home_ownership == '1' and client_channel_admitted(channel) else None
-    represented: set[str] = set((owner or {}).get('conversation_ids') or ())
-
-    def excluded(row: dict[str, Any]) -> bool:
-        if not home_processing.owns_recording(owner, row):
-            return False
-        represented.add(row['id'])  # Include temporal attach gaps in sync dedupe.
-        return True
-
-    conversations = store.pending_conversations(uid, exclude=excluded) if owner else store.pending_conversations(uid)
+    conversations = store.pending_conversations(uid)
     if ownership_enabled(uid):
-        represented.update(cid for item in conversations for cid in item['conversation_ids'])
+        represented = {cid for item in conversations for cid in item['conversation_ids']}
         syncs = sync_jobs.pending_sync_jobs(uid, listed_conversation_ids=represented)
-        syncs = home_processing.suppress_owned_syncs(uid, syncs, owner, represented)
     else:
         syncs = sync_jobs.pending_sync_jobs(uid)
     return {
@@ -78,7 +72,7 @@ def _run(uid: str, item_id: str, operation: dict[str, Any], background_tasks: Ba
     from utils.conversations.factory import deserialize_conversation
 
     try:
-        raw = conversations_db.get_conversation(uid, operation['conversation_id'])
+        raw = read_product_conversation(conversations_db.get_conversation, uid, operation['conversation_id'])
         if not raw or conversations_db.is_soft_deleted(raw) or store.generation(raw) != operation['generation']:
             store.finish(uid, operation, 'failed', item_id)
             operation['state'] = 'failed'

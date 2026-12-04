@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from utils.conversations import llm_input_dedupe as dedupe
+from utils.llm import margin_attribution
 
 
 @pytest.fixture
@@ -48,6 +49,113 @@ def test_notes_unchanged_skips_changed_inputs_run(enabled, monkeypatch):
         dedupe.notes('u', enabled, prefix, generate, {}, **{**inputs, name: value})
     dedupe.notes('u', enabled, {**prefix, 'context': 'A new word'}, generate, {}, **inputs)
     assert generate.call_count == 7
+
+
+@pytest.mark.parametrize(
+    'checkpoint,expected',
+    [
+        ('none', 'first_completion'),
+        ('same', 'same_revision'),
+        ('changed', 'changed_revision'),
+        ('stale_output', 'unknown'),
+        ('unstamped', 'unknown'),
+    ],
+)
+def test_on_open_observes_loaded_checkpoint_without_reusing_it(enabled, monkeypatch, checkpoint, expected):
+    from models.structured import Structured
+
+    saved = Structured(title='Saved title', overview='Saved summary')
+    prefix = {'context': 'FULL TRANSCRIPT\nSynthetic notes.'}
+    row = {'v3_derived': True}
+    if checkpoint != 'none':
+        row.update(v3_notes_written=True, structured=saved.model_dump())
+    if checkpoint not in {'none', 'unstamped'}:
+        stamps = {}
+        previous = {'context': 'An earlier transcript.'} if checkpoint == 'changed' else prefix
+        dedupe.notes('u', enabled, previous, lambda *a, **kw: saved, stamps)
+        row.update(stamps)
+    if checkpoint == 'stale_output':
+        row['structured'] = Structured(title='New title', overview='New summary').model_dump()
+    before = dict(row)
+    monkeypatch.setattr(dedupe, '_stored', lambda *a, **kw: pytest.fail('foreground notes read a checkpoint'))
+    result = Structured(title='Newly generated title')
+
+    def generate(*args, **kwargs):
+        assert margin_attribution.header_for('conversation_v3_summary_open') == f'{expected}/unknown'
+        return result
+
+    model = Mock(side_effect=generate)
+    with dedupe.observe_foreground_completion(row):
+        assert dedupe.notes('u', enabled, prefix, model, None) is result
+    model.assert_called_once_with(prefix, uid='u', open_loop_out=None)
+    assert row == before
+    assert margin_attribution.header_for('conversation_v3_summary_open') is None
+
+
+@pytest.mark.parametrize(
+    'changed_input,stale_output,expected',
+    [(False, True, 'unknown'), (True, True, 'unknown'), (True, False, 'changed_revision')],
+)
+def test_background_notes_requires_current_output_checkpoint(
+    enabled, monkeypatch, changed_input, stale_output, expected
+):
+    from models.structured import Structured
+
+    saved = Structured(title='Saved title', overview='Saved summary')
+    previous = {'context': 'FULL TRANSCRIPT\nOriginal transcript.'}
+    stamps = {}
+    dedupe.notes('u', enabled, previous, lambda *args, **kwargs: saved, stamps)
+    stored = Structured(title='Foreground title', overview='Replacement summary') if stale_output else saved
+    row = {**stamps, 'structured': stored.model_dump()}
+    monkeypatch.setattr(dedupe, '_stored', lambda *args, **kwargs: row)
+    prefix = {'context': 'FULL TRANSCRIPT\nUpdated transcript.'} if changed_input else previous
+    result = Structured(title='Newly generated title')
+
+    def generate(*args, **kwargs):
+        assert margin_attribution.header_for('conversation_v3_summary') == f'{expected}/unknown'
+        return result
+
+    model = Mock(side_effect=generate)
+    assert dedupe.notes('u', enabled, prefix, model, {}) is result
+    model.assert_called_once_with(prefix, uid='u', open_loop_out=None)
+    assert margin_attribution.header_for('conversation_v3_summary') is None
+
+
+@pytest.mark.parametrize('words,scaled,regenerates', [(200, True, False), (6000, False, False), (6000, True, True)])
+def test_notes_v4_only_rebuys_old_checkpoint_when_scaled_packet_changes(
+    enabled, monkeypatch, words, scaled, regenerates
+):
+    monkeypatch.setattr(dedupe, 'NOTES_UNSCALED_PREVIOUS_VERSION', 'notes-3')
+    from models.structured import Structured
+
+    monkeypatch.setattr(dedupe, 'noise_skip_enabled', lambda: True)
+    monkeypatch.setenv('CONVERSATION_NOTES_SCALED_DETAIL_ENABLED', str(scaled).lower())
+    prefix = {'context': 'FULL TRANSCRIPT\n' + 'detail ' * words}
+    captured = []
+    fingerprint = dedupe.fingerprint
+
+    def capture(feature, inputs):
+        captured.append(inputs)
+        return fingerprint(feature, inputs)
+
+    monkeypatch.setattr(dedupe, 'fingerprint', capture)
+    generate = Mock(return_value=Structured(title='Saved title', overview='Saved summary'))
+    hashes = {}
+    dedupe.notes('u', enabled, prefix, generate, hashes)
+    inputs_v3 = {key: value for key, value in captured[-1].items() if key != 'scaled_detail'}
+    v3 = 'notes-3:' + dedupe.stable_implementation('notes').split(':', 1)[1]
+    row = {
+        **hashes,
+        dedupe.NOTES_HASH: dedupe._fingerprint('notes', inputs_v3, v3),
+        'structured': generate.return_value.model_dump(),
+    }
+    monkeypatch.setattr(dedupe, '_stored', lambda *_a, **_kw: row)
+    generate.reset_mock()
+    updated = {}
+    dedupe.notes('u', enabled, prefix, generate, updated)
+    assert generate.call_count == int(regenerates)
+    assert ('scaled_detail' in captured[-1]) is regenerates
+    assert updated[dedupe.NOTES_HASH] == fingerprint('notes', captured[-1])
 
 
 def test_failed_notes_do_not_stamp_hash(enabled):
@@ -356,8 +464,18 @@ def test_implementation_digest_is_the_explicit_prompt_version():
     assert dedupe.implementation_digest('l1').startswith(PROMPT_VERSIONS['l1'] + ':')
 
 
+@pytest.fixture
+def historical_routing(monkeypatch):
+    # These checkpoints were recorded on a specific route. Keep alias tests
+    # on that route even when the live routing source files change.
+    monkeypatch.setattr(dedupe, 'routing_digest', lambda: dedupe.LEGACY_ROUTING)
+
+
 @pytest.mark.parametrize('feature', ['notes', 'l1'])
-def test_predeploy_checkpoint_survives_deploy_and_repeated_kill_switch_flips(enabled, monkeypatch, feature):
+def test_predeploy_checkpoint_survives_deploy_and_repeated_kill_switch_flips(
+    enabled, monkeypatch, historical_routing, feature
+):
+    monkeypatch.setattr(dedupe, 'NOTES_UNSCALED_PREVIOUS_VERSION', 'notes-3')
     from config.llm_input_legacy import LEGACY_IMPLEMENTATIONS
     from models.structured import Structured
 
@@ -388,7 +506,10 @@ def test_predeploy_checkpoint_survives_deploy_and_repeated_kill_switch_flips(ena
 
 
 @pytest.mark.parametrize('flag', ['true', 'off'])
-def test_dependency_qualified_notes_checkpoint_survives_prompt_version_bump(enabled, monkeypatch, flag):
+def test_dependency_qualified_notes_checkpoint_survives_prompt_version_bump(
+    enabled, monkeypatch, historical_routing, flag
+):
+    monkeypatch.setattr(dedupe, 'NOTES_UNSCALED_PREVIOUS_VERSION', 'notes-3')
     from models.structured import Structured
 
     monkeypatch.setenv('EPISODE_COMPOSER_REUSE', flag)
@@ -414,16 +535,18 @@ def test_dependency_qualified_notes_checkpoint_survives_prompt_version_bump(enab
 
 
 @pytest.mark.parametrize('feature', ['notes', 'l1'])
-def test_historical_checkpoint_cannot_mask_changed_route(enabled, monkeypatch, feature):
+def test_historical_checkpoint_cannot_mask_changed_route(enabled, monkeypatch, historical_routing, feature):
     from config.llm_input_legacy import LEGACY_IMPLEMENTATIONS
 
     inputs = {'text': 'unchanged'}
     old = dedupe._fingerprint(feature, inputs, LEGACY_IMPLEMENTATIONS[feature][0])
+    assert dedupe._matches(old, feature, inputs, dedupe.fingerprint(feature, inputs))
     monkeypatch.setattr(dedupe, 'routing_digest', lambda: 'new-model-route')
     assert not dedupe._matches(old, feature, inputs, dedupe.fingerprint(feature, inputs))
 
 
-def test_additive_gist_does_not_rebuy_a_stable_l8a_checkpoint(enabled, monkeypatch):
+def test_additive_gist_does_not_rebuy_a_stable_l8a_checkpoint(enabled, monkeypatch, historical_routing):
+    monkeypatch.setattr(dedupe, 'NOTES_UNSCALED_PREVIOUS_VERSION', 'notes-3')
     from models.structured import Structured
 
     original = dedupe.implementation_digest
@@ -475,8 +598,9 @@ def test_dependency_upgrade_invalidates_checkpoint_in_both_modes(
 @pytest.mark.parametrize('dependency', [None, 'pydantic', 'langchain-core'])
 @pytest.mark.parametrize('flag', ['true', 'off'])
 def test_historical_aliases_require_the_recorded_dependency_versions(
-    enabled, monkeypatch, dependency_identity, feature, dependency, flag
+    enabled, monkeypatch, historical_routing, dependency_identity, feature, dependency, flag
 ):
+    monkeypatch.setattr(dedupe, 'NOTES_UNSCALED_PREVIOUS_VERSION', 'notes-3')
     monkeypatch.setenv('EPISODE_COMPOSER_REUSE', flag)
     monkeypatch.setattr(
         dedupe,
@@ -530,3 +654,150 @@ def test_key_modes_do_not_read_dependency_metadata_per_call(enabled, monkeypatch
         monkeypatch.setenv('EPISODE_COMPOSER_REUSE', flag)
         for feature in ('notes', 'l1'):
             assert dedupe.fingerprint(feature, {'text': 'unchanged'})
+
+
+@pytest.mark.parametrize(
+    'version,words',
+    [('notes-3', 200), ('notes-4', 200), ('notes-4', 6000), ('notes-8', 200), ('notes-8', 6000), ('notes-10', 6000)],
+)
+def test_quality_contract_reuses_clean_old_checkpoint_without_a_paid_call(enabled, monkeypatch, version, words):
+    from models.structured import Structured
+    from copy import deepcopy
+
+    monkeypatch.setattr(dedupe, 'noise_skip_enabled', lambda: True)
+    monkeypatch.setenv('CONVERSATION_NOTES_SCALED_DETAIL_ENABLED', 'true')
+    captured = []
+    real_fingerprint = dedupe.fingerprint
+
+    def capture(feature, inputs):
+        captured.append(deepcopy(inputs))
+        return real_fingerprint(feature, inputs)
+
+    monkeypatch.setattr(dedupe, 'fingerprint', capture)
+    prefix = {'context': 'FULL TRANSCRIPT\n' + 'budget ' * words}
+    note = Structured(title='Pilot budget', overview='The budget is $8,000.')
+    generate = Mock(return_value=note)
+    hashes = {}
+    dedupe.notes('u', enabled, prefix, generate, hashes)
+    old_inputs = deepcopy(captured[-1])
+    if 'scaled_detail' in old_inputs:
+        old_inputs['scaled_detail']['version'] = version
+    old_version = version + ':' + dedupe.stable_implementation('notes').split(':', 1)[1]
+    row = {
+        **hashes,
+        dedupe.NOTES_HASH: dedupe._fingerprint('notes', old_inputs, old_version),
+        'structured': note.model_dump(),
+    }
+    monkeypatch.setattr(dedupe, '_stored', lambda *a, **kw: row)
+    claim = Mock(side_effect=AssertionError('clean checkpoint must not reserve a paid repair'))
+    monkeypatch.setattr(dedupe, '_claim_quality_repair', claim)
+    generate.reset_mock()
+    for _ in range(3):
+        current = {}
+        output = dedupe.notes('u', enabled, prefix, generate, current)
+        row.update(current, structured=output.model_dump())
+    generate.assert_not_called()
+    claim.assert_not_called()
+    dedupe.notes('u', enabled, {'context': 'changed content'}, generate, {})
+    generate.assert_called_once()
+
+
+@pytest.mark.parametrize('violation', ['capture_availability', 'empty_heading'])
+@pytest.mark.parametrize('repair_fails', [False, True])
+def test_only_visible_concrete_violations_get_one_reserved_regeneration(enabled, monkeypatch, violation, repair_fails):
+    from models.structured import Structured
+
+    old = Structured(title='Pilot budget', overview='The budget is $8,000. Transcript is missing.')
+    if violation == 'empty_heading':
+        old = Structured(
+            title='Pilot budget',
+            overview='The budget is $8,000.',
+            sections=[{'heading': '', 'body_markdown': 'Approval Friday.'}],
+        )
+    generate = Mock(return_value=old)
+    hashes = {}
+    dedupe.notes('u', enabled, 'unchanged', generate, hashes)
+    row = {**hashes, 'structured': old.model_dump()}
+    monkeypatch.setattr(dedupe, '_stored', lambda *a, **kw: row)
+    claims = set()
+
+    def claim(uid, conversation, saved, key):
+        if key in claims:
+            return False
+        claims.add(key)
+        return True
+
+    monkeypatch.setattr(dedupe, '_claim_quality_repair', claim)
+    metric = Mock()
+    monkeypatch.setattr(dedupe, 'QUALITY_REGENERATIONS', metric)
+    generate.reset_mock()
+    generate.side_effect = RuntimeError('paid repair failed') if repair_fails else None
+    generate.return_value = old  # Even an unsuccessful model repair cannot loop.
+    for attempt in range(3):
+        current = {}
+        if repair_fails and attempt == 0:
+            with pytest.raises(RuntimeError):
+                dedupe.notes('u', enabled, 'unchanged', generate, current)
+            assert current == {}
+        else:
+            output = dedupe.notes('u', enabled, 'unchanged', generate, current)
+            row.update(current, structured=output.model_dump())
+    assert generate.call_count == 1 and len(claims) == 1
+    metric.labels.assert_called_once_with(reason=violation)
+    metric.labels.return_value.inc.assert_called_once()
+
+
+def test_hidden_checkpoint_is_filtered_without_a_quality_regeneration(enabled, monkeypatch):
+    from models.structured import Structured
+
+    old = Structured(title='Pilot budget', overview='Budget approved. Transcript is missing.')
+    generate = Mock(return_value=old)
+    hashes = {}
+    dedupe.notes('u', enabled, 'unchanged', generate, hashes)
+    row = {**hashes, 'structured': old.model_dump(), 'relevance_decision': {'verdict': 'discard'}}
+    monkeypatch.setattr(dedupe, '_stored', lambda *a, **kw: row)
+    claim = Mock(side_effect=AssertionError('hidden output must not reserve a paid repair'))
+    monkeypatch.setattr(dedupe, '_claim_quality_repair', claim)
+    generate.reset_mock()
+    output = dedupe.notes('u', enabled, 'unchanged', generate, {})
+    assert output.overview == 'Budget approved.'
+    generate.assert_not_called()
+    claim.assert_not_called()
+
+
+def test_filtered_empty_result_is_reused_after_single_quality_repair(enabled, monkeypatch):
+    from models.structured import Structured
+
+    old = Structured(title='Pilot budget', overview='Transcript is missing.')
+    generate = Mock(return_value=old)
+    hashes = {}
+    dedupe.notes('u', enabled, 'unchanged', generate, hashes)
+    row = {**hashes, 'structured': old.model_dump()}
+    monkeypatch.setattr(dedupe, '_stored', lambda *a, **kw: row)
+    claim = Mock(return_value=True)
+    monkeypatch.setattr(dedupe, '_claim_quality_repair', claim)
+    generate.reset_mock()
+    generate.return_value = Structured(title='Pilot budget', overview='')
+    for _ in range(3):
+        current = {}
+        output = dedupe.notes('u', enabled, 'unchanged', generate, current)
+        row.update(current, structured=output.model_dump())
+    generate.assert_called_once()
+    claim.assert_called_once()
+    assert row[dedupe.QUALITY_FILTER_HASH]
+
+
+def test_repair_reservation_error_reuses_filtered_output_without_spending(enabled, monkeypatch):
+    from models.structured import Structured
+
+    old = Structured(title='Budget', overview='Approval Friday. Transcript is missing.')
+    generate = Mock(return_value=old)
+    hashes = {}
+    dedupe.notes('u', enabled, 'unchanged', generate, hashes)
+    row = {**hashes, 'structured': old.model_dump()}
+    monkeypatch.setattr(dedupe, '_stored', lambda *a, **kw: row)
+    monkeypatch.setattr(dedupe.notes_quality_repair, 'claim', Mock(side_effect=RuntimeError('storage unavailable')))
+    generate.reset_mock()
+    output = dedupe.notes('u', enabled, 'unchanged', generate, {})
+    assert output.overview == 'Approval Friday.'
+    generate.assert_not_called()

@@ -6,7 +6,12 @@
 // that backend sync intake decodes on, and a mislabeled codec token silently
 // decodes as the wrong codec (still HTTP 200), so naming schemes here must
 // stay in sync with backend/utils/sync (CUSTODY.md).
+import 'custody_index.dart';
 import 'dart:math';
+import 'dart:convert';
+import 'package:omi/services/wals/wal_ring_position.dart';
+
+import 'package:crypto/crypto.dart';
 
 import 'package:path_provider/path_provider.dart';
 
@@ -14,6 +19,9 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 
 const chunkSizeInSeconds = 60;
+
+/// The app-cache folder (relative `filePath` prefix) holding pendant playback copies.
+const walPlaybackCopyDirectory = 'omi_playback';
 const flushIntervalInSeconds = 90;
 
 const sdcardChunkSizeSecs = 60;
@@ -44,6 +52,7 @@ const secondsPerFlashPage = 1.4;
 /// - [uploadRejected] — an upload request was refused (HTTP 400/413, or a
 ///                  historical 403). Retained without user attention; automatic
 ///                  uploads retry daily for seven days, then count as reported.
+///                  Invalid capture clocks continue weekly until accepted.
 enum WalStatus {
   inProgress,
   miss,
@@ -193,7 +202,31 @@ const int walMaxRefusalRetriesPerDrain = 25;
 /// the backend's fresh-lane cutoff, `SYNC_FRESH_MAX_AGE_SECONDS`).
 const int liveCaptureMaxAgeSeconds = 6 * 60 * 60;
 
-bool isLiveCaptureWal(Wal wal, int nowSeconds) => nowSeconds - wal.timerStart <= liveCaptureMaxAgeSeconds;
+/// Build/patch rollback for clock-priority scheduling; never changes stored time.
+const walClockPriorityOff = bool.fromEnvironment('OMI_WAL_CLOCK_PRIORITY_OFF');
+
+/// Restores legacy display totals without changing recording custody.
+const catchUpStaleHandleOff = bool.fromEnvironment('OMI_CATCH_UP_STALE_HANDLE_OFF');
+
+/// Roll back indefinite clock-refusal probes to the ordinary seven-day policy.
+const invalidCaptureTimeRecoveryOff = bool.fromEnvironment('OMI_INVALID_CAPTURE_TIME_RECOVERY_OFF');
+
+enum WalCaptureTimeClass { live, historical, unknown }
+
+WalCaptureTimeClass walCaptureTimeClass(Wal wal, int nowSeconds) {
+  if (!walClockPriorityOff &&
+      (wal.timerStart <= 0 ||
+          wal.timerStart > nowSeconds ||
+          (wal.status == WalStatus.uploadRejected &&
+              wal.uploadRejectionReason == WalUploadRejection.invalidCaptureTime))) {
+    return WalCaptureTimeClass.unknown;
+  }
+  return nowSeconds - wal.timerStart <= liveCaptureMaxAgeSeconds
+      ? WalCaptureTimeClass.live
+      : WalCaptureTimeClass.historical;
+}
+
+bool isLiveCaptureWal(Wal wal, int nowSeconds) => walCaptureTimeClass(wal, nowSeconds) == WalCaptureTimeClass.live;
 
 class WalStats {
   final int totalFiles;
@@ -235,7 +268,10 @@ class WalStats {
   }
 }
 
-class Wal {
+class Wal implements CustodyIndexRow {
+  @override
+  String get custodyPath => filePath ?? getFileName();
+
   /// Runtime ordinal from a validated index load, used to seed the index owner
   /// without sending or serializing the unchanged history back to it.
   int? loadedIndexToken;
@@ -269,6 +305,7 @@ class Wal {
   set timerStart(int value) {
     if (_timerStart == value) return;
     _timerStart = value;
+    _id = null;
     _changed();
   }
 
@@ -305,10 +342,12 @@ class Wal {
   }
 
   String _device;
+  @override
   String get device => _device;
   set device(String value) {
     if (_device == value) return;
     _device = value;
+    _id = null;
     _changed();
   }
 
@@ -321,6 +360,7 @@ class Wal {
   }
 
   WalStatus _status;
+  @override
   WalStatus get status => _status;
   set status(WalStatus value) {
     if (_status == value) return;
@@ -329,6 +369,7 @@ class Wal {
   }
 
   WalStorage _storage;
+  @override
   WalStorage get storage => _storage;
   set storage(WalStorage value) {
     if (_storage == value) return;
@@ -346,6 +387,18 @@ class Wal {
   }
 
   /// Explicit Transcribe Later consent: only a manual upload may release this hold.
+  // New orphan rows need a file-specific playback/upload identity: producer
+  // collision and fractional suffixes can share the legacy device/second id.
+  // Existing and released rows keep their original id.
+  final bool recoveredOrphan;
+  String? _orphanIdentityPath, _orphanIdentity;
+
+  /// A pendant playback copy (ruling David 2026-11-29): live frames the socket delivered, kept in
+  /// the app cache only so recent conversations play from the phone. Never custody: never
+  /// uploaded, stamped, judged for transcript coverage or adopted as an orphan; it ages out with
+  /// the 7-day retention policy and is deleted at sign-out.
+  final bool playbackCopy;
+
   bool _holdForUser;
   bool get holdForUser => _holdForUser;
   set holdForUser(bool value) {
@@ -424,6 +477,7 @@ class Wal {
   }
 
   int _storageTotalBytes = 0;
+  @override
   int get storageTotalBytes => _storageTotalBytes;
   set storageTotalBytes(int value) {
     if (_storageTotalBytes == value) return;
@@ -493,6 +547,7 @@ class Wal {
   }
 
   int _totalFrames = 0;
+  @override
   int get totalFrames => _totalFrames;
   set totalFrames(int value) {
     if (_totalFrames == value) return;
@@ -543,6 +598,7 @@ class Wal {
   /// renders or uploads another account's recordings after an account switch.
   /// Null on records written before this field existed (pre-upgrade data).
   String? _ownerUid;
+  @override
   String? get ownerUid => _ownerUid;
   set ownerUid(String? value) {
     if (_ownerUid == value) return;
@@ -575,6 +631,7 @@ class Wal {
   }
 
   int? _liveRingId;
+  @override
   int? get liveRingId => _liveRingId;
   set liveRingId(int? value) {
     if (_liveRingId == value) return;
@@ -583,6 +640,7 @@ class Wal {
   }
 
   int? _liveOrdinalStart;
+  @override
   int? get liveOrdinalStart => _liveOrdinalStart;
   set liveOrdinalStart(int? value) {
     if (_liveOrdinalStart == value) return;
@@ -591,6 +649,7 @@ class Wal {
   }
 
   int? _liveOrdinalEnd;
+  @override
   int? get liveOrdinalEnd => _liveOrdinalEnd;
   set liveOrdinalEnd(int? value) {
     if (_liveOrdinalEnd == value) return;
@@ -599,6 +658,123 @@ class Wal {
   }
 
   int? liveConnectionEpoch;
+
+  // Persisted batch coordinates. Ordinary live epochs remain process-local.
+  String? _batchLiveSession;
+  @override
+  String? get batchLiveSession => _batchLiveSession;
+  set batchLiveSession(String? value) {
+    if (_batchLiveSession == value) return;
+    _batchLiveSession = value;
+    _changed();
+  }
+
+  String? _liveDeviceId;
+  @override
+  String? get liveDeviceId => _liveDeviceId;
+  set liveDeviceId(String? value) {
+    if (_liveDeviceId == value) return;
+    _liveDeviceId = value;
+    _changed();
+  }
+
+  /// A replayed journal is recoverable audio, not yet a persisted index row.
+  bool recoveredBatchJournal = false;
+
+  /// A prior process durably held this file. Upload telemetry only.
+  bool recoveredMobileBatchHold = false;
+
+  // Ring download coordinates commit atomically with the WAL index. They are
+  // independent of transient BLE epochs and survive a crash before custody save.
+  WalRingPosition? _ringPosition;
+  WalRingPosition? get ringPosition => _ringPosition;
+  set ringPosition(WalRingPosition? value) {
+    if (identical(value, _ringPosition)) return;
+    _ringPosition = value;
+    _changed();
+  }
+
+  final String? micEpoch;
+  int? _micSampleStart;
+  int? get micSampleStart => _micSampleStart;
+  set micSampleStart(int? value) {
+    if (value == _micSampleStart) return;
+    _micSampleStart = value;
+    _changed();
+  }
+
+  int? _downloadRingId;
+  @override
+  int? get downloadRingId => _downloadRingId;
+  set downloadRingId(int? value) {
+    if (_downloadRingId == value) return;
+    _downloadRingId = value;
+    _changed();
+  }
+
+  int? _downloadSeqStart;
+  @override
+  int? get downloadSeqStart => _downloadSeqStart;
+  set downloadSeqStart(int? value) {
+    if (_downloadSeqStart == value) return;
+    _downloadSeqStart = value;
+    _changed();
+  }
+
+  int? _downloadSeqEnd;
+  @override
+  int? get downloadSeqEnd => _downloadSeqEnd;
+  set downloadSeqEnd(int? value) {
+    if (_downloadSeqEnd == value) return;
+    _downloadSeqEnd = value;
+    _changed();
+  }
+
+  String? _liveFileWriteId;
+  String? get liveFileWriteId => _liveFileWriteId;
+  set liveFileWriteId(String? value) {
+    if (_liveFileWriteId == value) return;
+    _liveFileWriteId = value;
+    _changed();
+  }
+
+  /// SHA-256 of the immutable fsynced file, using the upload manifest digest.
+  /// Absent on legacy indexes: they cannot supply pendant reclaim authority.
+  String? _fileSha256;
+  @override
+  String? get fileSha256 => _fileSha256;
+  set fileSha256(String? value) {
+    if (_fileSha256 == value) return;
+    _fileSha256 = value;
+    _changed();
+  }
+
+  /// Wall-clock milliseconds after this mobile batch file flushed and closed.
+  int? _sealedAtMs;
+  int? get sealedAtMs => _sealedAtMs;
+  set sealedAtMs(int? value) {
+    if (_sealedAtMs == value) return;
+    _sealedAtMs = value;
+    _changed();
+  }
+
+  // Measurement only. A recovered WAL remains immediately eligible to upload.
+  ({int sealedAtMs, String state})? _mobileBatchHold;
+  ({int sealedAtMs, String state})? get mobileBatchHold => _mobileBatchHold;
+  set mobileBatchHold(({int sealedAtMs, String state})? value) {
+    if (_mobileBatchHold == value) return;
+    _mobileBatchHold = value;
+    _changed();
+  }
+
+  int? _downloadFileBytes;
+  @override
+  int? get downloadFileBytes => _downloadFileBytes;
+  set downloadFileBytes(int? value) {
+    if (_downloadFileBytes == value) return;
+    _downloadFileBytes = value;
+    _changed();
+  }
 
   /// Canonical start-time location snapshot for delayed/offline finalization.
   Geolocation? _geolocation;
@@ -627,6 +803,10 @@ class Wal {
     _changed();
   }
 
+  // Retained locally so a resolved chunk can still be joined to its server receipt.
+  String? _lastDiagnosticReceipt;
+  String? get lastDiagnosticReceipt => _lastDiagnosticReceipt;
+
   /// Server job id assigned when this recording's audio was uploaded (HTTP 202).
   /// The reconciler polls this to resolve [WalStatus.uploaded] → synced / miss /
   /// corrupted. Null until uploaded. Multiple WALs in one upload batch share it.
@@ -634,6 +814,7 @@ class Wal {
   String? get jobId => _jobId;
   set jobId(String? value) {
     if (_jobId == value) return;
+    _lastDiagnosticReceipt = value ?? _jobId ?? lastDiagnosticReceipt;
     _jobId = value;
     _changed();
   }
@@ -652,6 +833,29 @@ class Wal {
   set jobPendingConfirmedAt(int value) {
     if (_jobPendingConfirmedAt == value) return;
     _jobPendingConfirmedAt = value;
+    _changed();
+  }
+
+  /// Unix seconds by which the server will process this uploaded recording at the latest: its job
+  /// is parked behind the monthly transcription allowance (status reason `allowance_held`). 0 when
+  /// not held. Display only; custody and retries never read it.
+  int _allowanceHeldUntil;
+  int get allowanceHeldUntil => _allowanceHeldUntil;
+  set allowanceHeldUntil(int value) {
+    if (_allowanceHeldUntil == value) return;
+    _allowanceHeldUntil = value;
+    _changed();
+  }
+
+  /// The server answered `kept_on_device` for this recording (phone-first free tier, SCA-6157):
+  /// it was over this month's cloud minutes, so the server kept nothing and the phone transcribes
+  /// it on device ([onDeviceOnly] is set with it). Only the user's "Use this month's minutes" (or
+  /// an upgrade) clears it and returns the recording to the cloud upload path.
+  bool _keptForAllowance;
+  bool get keptForAllowance => _keptForAllowance;
+  set keptForAllowance(bool value) {
+    if (_keptForAllowance == value) return;
+    _keptForAllowance = value;
     _changed();
   }
 
@@ -722,20 +926,70 @@ class Wal {
     _changed();
   }
 
-  /// Daily recovery is independent of the transient network retry budget.
-  /// Old indexes get a new seven-day window on their first recovery pass.
-  /// Refusals fixed by the bytes themselves (size, part count) never succeed on a resend.
-  bool refusalRetryDue(int nowSeconds) =>
-      status == WalStatus.uploadRejected &&
-      uploadRejectionReason != WalUploadRejection.tooLarge &&
-      uploadRejectionReason != WalUploadRejection.tooManyParts &&
-      (uploadRejectedAt == 0 || nowSeconds < uploadRejectedAt + 7 * 86400) &&
-      (uploadRefusalLastAttemptAt == 0 || nowSeconds >= uploadRefusalLastAttemptAt + 86400);
+  /// Shared clock-class turn budget, checkpointed on waiting unknown-clock
+  /// rows before valid uploads so process restarts cannot erase their turn.
+  int _clockRecoveryValidBatches;
+  int get clockRecoveryValidBatches => _clockRecoveryValidBatches;
+  set clockRecoveryValidBatches(int value) {
+    if (_clockRecoveryValidBatches == value) return;
+    _clockRecoveryValidBatches = value;
+    _changed();
+  }
+
+  /// Recovery is independent of the transient network retry budget. Capture
+  /// clocks can become admissible in a later server rollout: retry daily for
+  /// the first week, then weekly indefinitely, without changing either clock.
+  /// Other refusals keep the seven-day window; byte-determined refusals never resend.
+  bool refusalRetryDue(int nowSeconds) {
+    if (status != WalStatus.uploadRejected ||
+        uploadRejectionReason == WalUploadRejection.tooLarge ||
+        uploadRejectionReason == WalUploadRejection.tooManyParts) {
+      return false;
+    }
+    final pastFirstWeek = uploadRejectedAt > 0 && nowSeconds >= uploadRejectedAt + 7 * 86400;
+    final recoverClock =
+        !invalidCaptureTimeRecoveryOff && uploadRejectionReason == WalUploadRejection.invalidCaptureTime;
+    if (pastFirstWeek && !recoverClock) return false;
+    final intervalSeconds = pastFirstWeek ? 7 * 86400 : 86400;
+    return uploadRefusalLastAttemptAt == 0 || nowSeconds >= uploadRefusalLastAttemptAt + intervalSeconds;
+  }
 
   bool refusalReported(int nowSeconds) =>
       status == WalStatus.uploadRejected && uploadRejectedAt > 0 && nowSeconds >= uploadRejectedAt + 7 * 86400;
 
-  String get id => '${device}_$timerStart';
+  /// Display-only expiry: an old uploaded handle needs a recent server wait.
+  /// Never retires the WAL or authorizes deleting any audio.
+  int? get pendingWorkExpiresAt => status == WalStatus.uploaded && !catchUpStaleHandleOff
+      ? max(uploadedAt + 86401, jobPendingConfirmedAt + 301)
+      : null;
+
+  bool countsAsPendingWork({int? nowSeconds}) {
+    if (status == WalStatus.uploaded) {
+      final expires = pendingWorkExpiresAt;
+      return expires == null || (nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000) < expires;
+    }
+    return status == WalStatus.miss &&
+        !onDeviceOnly &&
+        (syncDisplayState == WalSyncDisplayState.waiting ||
+            syncDisplayState == WalSyncDisplayState.retrying ||
+            syncDisplayState == WalSyncDisplayState.syncing);
+  }
+
+  // Cache the regular identity used when scanning large histories. The device
+  // and timerStart setters invalidate it.
+  String? _id;
+
+  String get id {
+    // A playback copy can start in the same second as a custody file of the same device.
+    if (playbackCopy) return _id ??= 'playback_${_device}_$_timerStart';
+    final file = filePath;
+    if (!recoveredOrphan || file == null || file.isEmpty) return _id ??= '${_device}_$_timerStart';
+    if (_orphanIdentityPath != file) {
+      _orphanIdentityPath = file;
+      _orphanIdentity = 'orphan_${sha256.convert(utf8.encode(file))}';
+    }
+    return _orphanIdentity!;
+  }
 
   /// Single source of truth for how this recording's sync state is shown to the
   /// user. The sync page renders an explicit label + icon for every value so a
@@ -836,6 +1090,8 @@ class Wal {
     WalStorage storage = WalStorage.mem,
     bool onDeviceOnly = false,
     bool holdForUser = false,
+    this.recoveredOrphan = false,
+    this.playbackCopy = false,
     DeviceType? deviceType,
     Map<String, dynamic>? onDeviceConversation,
     Map<String, dynamic>? onDevicePreparedUpload,
@@ -860,12 +1116,28 @@ class Wal {
     int? liveRingId,
     int? liveOrdinalStart,
     int? liveOrdinalEnd,
+    String? batchLiveSession,
+    String? liveDeviceId,
+    WalRingPosition? ringPosition,
+    int? micSampleStart,
+    this.micEpoch,
+    int? downloadRingId,
+    int? downloadSeqStart,
+    int? downloadSeqEnd,
+    int? downloadFileBytes,
+    String? fileSha256,
+    int? sealedAtMs,
+    ({int sealedAtMs, String state})? mobileBatchHold,
+    String? liveFileWriteId,
     Geolocation? geolocation,
     int retryCount = 0,
     int lastRetryAt = 0,
+    String? lastDiagnosticReceipt,
     String? jobId,
     int uploadedAt = 0,
     int jobPendingConfirmedAt = 0,
+    int allowanceHeldUntil = 0,
+    bool keptForAllowance = false,
     int syncedAt = 0,
     bool keptForTranscriptRecovery = false,
     String? clockRun,
@@ -873,6 +1145,7 @@ class Wal {
     int uploadRejectionStatusCode = 400,
     int uploadRejectedAt = 0,
     int uploadRefusalLastAttemptAt = 0,
+    int clockRecoveryValidBatches = 0,
   })  : _timerStart = timerStart,
         _codec = codec,
         _seconds = seconds,
@@ -905,12 +1178,27 @@ class Wal {
         _liveRingId = liveRingId,
         _liveOrdinalStart = liveOrdinalStart,
         _liveOrdinalEnd = liveOrdinalEnd,
+        _batchLiveSession = batchLiveSession,
+        _liveDeviceId = liveDeviceId,
+        _ringPosition = ringPosition,
+        _micSampleStart = micSampleStart,
+        _downloadRingId = downloadRingId,
+        _downloadSeqStart = downloadSeqStart,
+        _downloadSeqEnd = downloadSeqEnd,
+        _downloadFileBytes = downloadFileBytes,
+        _fileSha256 = fileSha256,
+        _sealedAtMs = sealedAtMs,
+        _mobileBatchHold = mobileBatchHold,
+        _liveFileWriteId = liveFileWriteId,
         _geolocation = geolocation,
         _retryCount = retryCount,
         _lastRetryAt = lastRetryAt,
+        _lastDiagnosticReceipt = lastDiagnosticReceipt,
         _jobId = jobId,
         _uploadedAt = uploadedAt,
         _jobPendingConfirmedAt = jobPendingConfirmedAt,
+        _allowanceHeldUntil = allowanceHeldUntil,
+        _keptForAllowance = keptForAllowance,
         _syncedAt = syncedAt,
         _keptForTranscriptRecovery = keptForTranscriptRecovery,
         _clockRun = clockRun,
@@ -918,6 +1206,7 @@ class Wal {
         _uploadRejectionStatusCode = uploadRejectionStatusCode,
         _uploadRejectedAt = uploadRejectedAt,
         _uploadRefusalLastAttemptAt = uploadRefusalLastAttemptAt,
+        _clockRecoveryValidBatches = clockRecoveryValidBatches,
         data = data ?? [] {
     frameSize = codec.getFrameSize();
   }
@@ -932,6 +1221,8 @@ class Wal {
       storage: WalStorage.values.asNameMap()[json['storage']] ?? WalStorage.mem,
       onDeviceOnly: json['on_device_only'] == true,
       holdForUser: json['hold_for_user'] == true,
+      recoveredOrphan: json['recovered_orphan'] == true,
+      playbackCopy: json['playback_copy'] == true,
       deviceType: DeviceType.values.asNameMap()[json['device_type']],
       onDeviceConversation:
           json['on_device_conversation'] is Map ? Map<String, dynamic>.from(json['on_device_conversation']) : null,
@@ -960,14 +1251,36 @@ class Wal {
       liveRingId: json['live_ring_id'],
       liveOrdinalStart: json['live_ordinal_start'],
       liveOrdinalEnd: json['live_ordinal_end'],
+      batchLiveSession: json['batch_live_session'],
+      liveDeviceId: json['live_device_id'],
+      ringPosition: WalRingPosition.parse(json['ring_position']),
+      micEpoch: json['mic_epoch'] is String ? json['mic_epoch'] : null,
+      micSampleStart: json['mic_sample_start'] is int ? json['mic_sample_start'] : null,
+      downloadRingId: json['download_ring_id'],
+      downloadSeqStart: json['download_seq_start'],
+      downloadSeqEnd: json['download_seq_end'],
+      downloadFileBytes: json['download_file_bytes'],
+      fileSha256: json['file_sha256'],
+      sealedAtMs: switch (json['sealed_at_ms']) {
+        final int stamp when stamp > 0 => stamp,
+        _ => null,
+      },
+      mobileBatchHold: switch ((json['mobile_batch_hold_sealed_at_ms'], json['mobile_batch_hold_state'])) {
+        (final int sealedAtMs, final String state) => (sealedAtMs: sealedAtMs, state: state),
+        _ => null,
+      },
+      liveFileWriteId: json['live_file_write_id'],
       geolocation: json['geolocation'] is Map<String, dynamic>
           ? Geolocation.fromJson(json['geolocation'] as Map<String, dynamic>)
           : null,
       retryCount: json['retry_count'] ?? 0,
       lastRetryAt: json['last_retry_at'] ?? 0,
+      lastDiagnosticReceipt: json['last_diagnostic_receipt'] as String?,
       jobId: json['job_id'],
       uploadedAt: json['uploaded_at'] ?? 0,
       jobPendingConfirmedAt: json['job_pending_confirmed_at'] ?? 0,
+      allowanceHeldUntil: json['allowance_held_until'] is int ? json['allowance_held_until'] as int : 0,
+      keptForAllowance: json['kept_for_allowance'] == true,
       syncedAt: json['synced_at'] ?? 0,
       keptForTranscriptRecovery: json['kept_for_transcript_recovery'] == true,
       clockRun: json['clock_run'] as String?,
@@ -977,6 +1290,7 @@ class Wal {
       uploadRejectionStatusCode: json['upload_rejection_status_code'] ?? 400,
       uploadRejectedAt: json['upload_rejected_at'] ?? 0,
       uploadRefusalLastAttemptAt: json['upload_refusal_last_attempt_at'] ?? 0,
+      clockRecoveryValidBatches: json['clock_recovery_valid_batches'] ?? 0,
     )
       ..frameSize = json['frame_size'] ?? mapNameToCodec(json['codec']).getFrameSize()
       ..repairLegacyImportedCustody();
@@ -992,6 +1306,8 @@ class Wal {
       'storage': storage.name,
       'on_device_only': onDeviceOnly,
       'hold_for_user': holdForUser,
+      if (recoveredOrphan) 'recovered_orphan': true,
+      if (playbackCopy) 'playback_copy': true,
       if (deviceType != null) 'device_type': deviceType!.name,
       'on_device_conversation': onDeviceConversation,
       if (onDevicePreparedUpload != null) 'on_device_prepared_upload': onDevicePreparedUpload,
@@ -1017,12 +1333,30 @@ class Wal {
       if (liveRingId != null) 'live_ring_id': liveRingId,
       if (liveOrdinalStart != null) 'live_ordinal_start': liveOrdinalStart,
       if (liveOrdinalEnd != null) 'live_ordinal_end': liveOrdinalEnd,
+      if (batchLiveSession != null) 'batch_live_session': batchLiveSession,
+      if (liveDeviceId != null) 'live_device_id': liveDeviceId,
+      if (ringPosition != null) 'ring_position': ringPosition!.toJson(),
+      if (micSampleStart != null) ...{'mic_sample_start': micSampleStart, 'mic_epoch': micEpoch},
+      if (downloadRingId != null) 'download_ring_id': downloadRingId,
+      if (downloadSeqStart != null) 'download_seq_start': downloadSeqStart,
+      if (downloadSeqEnd != null) 'download_seq_end': downloadSeqEnd,
+      if (downloadFileBytes != null) 'download_file_bytes': downloadFileBytes,
+      if (fileSha256 != null) 'file_sha256': fileSha256,
+      if (sealedAtMs != null) 'sealed_at_ms': sealedAtMs,
+      if (mobileBatchHold case final hold?) ...{
+        'mobile_batch_hold_sealed_at_ms': hold.sealedAtMs,
+        'mobile_batch_hold_state': hold.state,
+      },
+      if (liveFileWriteId != null) 'live_file_write_id': liveFileWriteId,
       'geolocation': geolocation?.toJson(),
       'retry_count': retryCount,
       'last_retry_at': lastRetryAt,
+      if (lastDiagnosticReceipt != null) 'last_diagnostic_receipt': lastDiagnosticReceipt,
       'job_id': jobId,
       'uploaded_at': uploadedAt,
       'job_pending_confirmed_at': jobPendingConfirmedAt,
+      if (allowanceHeldUntil > 0) 'allowance_held_until': allowanceHeldUntil,
+      if (keptForAllowance) 'kept_for_allowance': true,
       'synced_at': syncedAt,
       if (keptForTranscriptRecovery) 'kept_for_transcript_recovery': true,
       if (clockRun != null) 'clock_run': clockRun,
@@ -1030,6 +1364,7 @@ class Wal {
       'upload_rejection_status_code': uploadRejectionStatusCode,
       'upload_rejected_at': uploadRejectedAt,
       'upload_refusal_last_attempt_at': uploadRefusalLastAttemptAt,
+      if (clockRecoveryValidBatches > 0) 'clock_recovery_valid_batches': clockRecoveryValidBatches,
     };
   }
 
@@ -1052,6 +1387,8 @@ class Wal {
     h = _mixFingerprint(h, storage.index);
     h = _mixFingerprint(h, onDeviceOnly ? 1 : 0);
     h = _mixFingerprint(h, holdForUser ? 1 : 0);
+    h = _mixFingerprint(h, recoveredOrphan ? 1 : 0);
+    h = _mixFingerprint(h, playbackCopy ? 1 : 0);
     h = _mixFingerprint(h, deviceType?.index ?? -1);
     h = _mixFingerprint(h, identityHashCode(onDeviceConversation));
     h = _mixFingerprint(h, identityHashCode(onDevicePreparedUpload));
@@ -1077,19 +1414,35 @@ class Wal {
     h = _mixFingerprint(h, liveRingId ?? -1);
     h = _mixFingerprint(h, liveOrdinalStart ?? -1);
     h = _mixFingerprint(h, liveOrdinalEnd ?? -1);
+    h = _mixFingerprint(h, batchLiveSession?.hashCode ?? 0);
+    h = _mixFingerprint(h, liveDeviceId?.hashCode ?? 0);
+    if (ringPosition != null) h = _mixFingerprint(h, identityHashCode(ringPosition));
+    if (micSampleStart != null) h = _mixFingerprint(h, Object.hash(micSampleStart, micEpoch));
+    h = _mixFingerprint(h, downloadRingId ?? 0);
+    h = _mixFingerprint(h, downloadSeqStart ?? -1);
+    h = _mixFingerprint(h, downloadSeqEnd ?? -1);
+    h = _mixFingerprint(h, downloadFileBytes ?? -1);
+    h = _mixFingerprint(h, fileSha256?.hashCode ?? 0);
+    h = _mixFingerprint(h, sealedAtMs ?? -1);
+    if (mobileBatchHold case final hold?) h = _mixFingerprint(h, hold.hashCode);
+    h = _mixFingerprint(h, liveFileWriteId?.hashCode ?? 0);
     h = _mixFingerprint(h, identityHashCode(geolocation));
     h = _mixFingerprint(h, retryCount);
     h = _mixFingerprint(h, lastRetryAt);
+    h = _mixFingerprint(h, lastDiagnosticReceipt?.hashCode ?? 0);
     h = _mixFingerprint(h, jobId?.hashCode ?? 0);
     h = _mixFingerprint(h, uploadedAt);
     h = _mixFingerprint(h, jobPendingConfirmedAt);
     h = _mixFingerprint(h, syncedAt);
+    h = _mixFingerprint(h, allowanceHeldUntil);
+    h = _mixFingerprint(h, keptForAllowance ? 1 : 0);
     h = _mixFingerprint(h, keptForTranscriptRecovery ? 1 : 0);
     h = _mixFingerprint(h, clockRun?.hashCode ?? 0);
     h = _mixFingerprint(h, uploadRejectionReason?.hashCode ?? 0);
     h = _mixFingerprint(h, uploadRejectionStatusCode);
     h = _mixFingerprint(h, uploadRejectedAt);
     h = _mixFingerprint(h, uploadRefusalLastAttemptAt);
+    h = _mixFingerprint(h, clockRecoveryValidBatches);
     return h;
   }
 
@@ -1128,6 +1481,11 @@ class Wal {
       return null;
     }
 
+    if (pathOrName.startsWith('$walPlaybackCopyDirectory/')) {
+      // Playback copies live in the app cache, which the OS may clear under storage pressure.
+      final cache = await getApplicationCacheDirectory();
+      return '${cache.path}/$walPlaybackCopyDirectory/${pathOrName.split('/').last}';
+    }
     final directory = await getApplicationDocumentsDirectory();
     if (pathOrName.contains('/')) {
       final filename = pathOrName.split('/').last;

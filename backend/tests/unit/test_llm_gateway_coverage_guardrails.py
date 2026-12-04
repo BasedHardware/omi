@@ -82,6 +82,16 @@ DIRECT_PROVIDER_ALLOWLIST = {
     # (OpenAI-compatible surface); these never reach a provider directly.
     DirectUse('utils/llm/gateway_client.py', 'AsyncOpenAI'),
     DirectUse('utils/llm/gateway_client.py', 'OpenAI'),
+    # summary_embeddings.py is the single bounded embedding request the episode
+    # composer makes for owner-memory retrieval. It enforces the generated-compute
+    # budget and resolves the BYOK key before any IO, and routes through the
+    # gateway whenever gateway feature mode is on (production). The direct client
+    # is the non-gateway (dev/local) branch only: same provider, key custody and
+    # model as clients.py OpenAIEmbeddings, with SDK retries off and the caller's
+    # absolute deadline. It lives outside clients.py so the notes routing digest
+    # and paid checkpoints stay unchanged (#25340). Both branches are exercised by
+    # tests/unit/test_episode_summary_provider_bounds.py.
+    DirectUse('utils/llm/summary_embeddings.py', 'AsyncOpenAI'),
     DirectUse('utils/retrieval/agentic.py', 'anthropic_client.messages'),
     DirectUse('routers/omni_relay.py', 'GEMINI_API_KEY'),
     DirectUse('routers/omni_relay.py', 'OPENAI_API_KEY'),
@@ -243,11 +253,13 @@ def test_generated_gateway_lanes_apply_only_declared_gateway_route_overrides():
         assert route.provider_options == expected_options
 
 
-def test_persona_auth_tiers_resolve_to_fixed_gateway_models():
+def test_persona_auth_tiers_keep_distinct_reasoning_efforts():
     overrides = load_generated_route_overrides()
 
-    assert overrides['persona_chat'].primary.model == 'gpt-5-nano'
+    assert overrides['persona_chat'].primary.model == LUNA_MODEL
+    assert overrides['persona_chat'].provider_options['reasoning_effort'] == 'low'
     assert overrides['persona_chat_premium'].primary.model == LUNA_MODEL
+    assert overrides['persona_chat_premium'].provider_options['reasoning_effort'] == 'medium'
 
 
 def test_every_gpt5_generated_lane_pins_an_explicit_reasoning_effort():

@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, cast
 
 from google.cloud.firestore_v1.base_query import BaseCompositeFilter, FieldFilter
+from google.cloud.firestore_v1.field_path import FieldPath
 from google.cloud.firestore import ArrayUnion, ArrayRemove, transactional
 
 
@@ -34,6 +35,20 @@ def _typed_doc(doc: Any) -> Dict[str, Any]:
 apps_collection = 'plugins_data'
 app_analytics_collection = 'plugins'
 testers_collection = 'testers'
+APP_SUBSCRIPTION_IDS_FIELD = 'paid_app_subscription_ids'
+
+
+def record_paid_app_subscription_id(uid: str, app_id: str, subscription_id: str) -> None:
+    """Persist each acknowledged checkout without overwriting earlier purchases or recreating a deleted user."""
+    field = FieldPath(APP_SUBSCRIPTION_IDS_FIELD, app_id).to_api_repr()
+    get_firestore_client().collection('users').document(uid).update({field: ArrayUnion([subscription_id])})
+
+
+def get_paid_app_subscription_ids(uid: str, app_id: str) -> list[str]:
+    field = FieldPath(APP_SUBSCRIPTION_IDS_FIELD, app_id).to_api_repr()
+    snapshot = get_firestore_client().collection('users').document(uid).get(field_paths=[field])
+    app_ids = (_typed_doc(snapshot).get(APP_SUBSCRIPTION_IDS_FIELD) or {}).get(app_id) or []
+    return [subscription_id for subscription_id in app_ids if isinstance(subscription_id, str) and subscription_id]
 
 
 def get_app_by_id_db(app_id: str) -> Optional[Dict[str, Any]]:
@@ -56,8 +71,7 @@ def get_audio_apps_count(app_ids: List[str]) -> int:
 def get_private_apps_db(uid: str) -> List[Dict[str, Any]]:
     filters = [FieldFilter('uid', '==', uid), FieldFilter('private', '==', True)]
     private_apps = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters)).stream()
-    data = [_typed_doc(doc) for doc in private_apps]
-    return data
+    return [_typed_doc(doc) for doc in private_apps]
 
 
 # This returns public unapproved apps of all users
@@ -553,8 +567,7 @@ def get_omi_personas_by_uid_db(uid: str) -> List[Dict[str, Any]]:
     if not docs:
         return []
     typed_docs = [_typed_doc(doc) for doc in docs]
-    docs_out = [d for d in typed_docs if 'omi' in d.get('connected_accounts', [])]
-    return docs_out
+    return [d for d in typed_docs if 'omi' in d.get('connected_accounts', [])]
 
 
 def get_omi_persona_apps_by_uid_db(uid: str) -> List[Dict[str, Any]]:
@@ -563,8 +576,7 @@ def get_omi_persona_apps_by_uid_db(uid: str) -> List[Dict[str, Any]]:
     docs = persona_ref.get()
     if not docs:
         return []
-    docs_out = [_typed_doc(doc) for doc in docs]
-    return docs_out
+    return [_typed_doc(doc) for doc in docs]
 
 
 def update_persona_in_db(persona_data: Dict[str, Any]) -> None:

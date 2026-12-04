@@ -21,6 +21,22 @@ Infrastructure failures on mobile-app-checks.yml:
   job after every real step passed. 50 is the asserted budget: above that
   cold path with wedge headroom, while the CI budget check counts p50
   (19), not the ceiling.
+* Dart Analyze & Tests ceiling. The analyzer ratchet plus the full Flutter
+  suite plus the ~1 min far-timezone verification measured 32:48-39:26 on
+  healthy 2026-12-02 runs, so the 40-minute cap sat at the observed maximum:
+  four PR attempts were cancelled at 40:11-40:30 with "All tests passed!"
+  already printed (46847539169 attempt 2), and Mobile Release Eligibility
+  reported the healthy suite as failed until a rerun finished under the cap.
+  50 is the asserted budget, above the measured path with wedge headroom;
+  budget_p50 stays 17.
+* PostHog Android SDK drift. posthog_flutter 5.28.0 compiles its Kotlin
+  against the PostHog Android 3.x API, but both the plugin and app declared
+  the closed range [3.51.0,4.0.0], which Gradle reads as including 4.0.0.
+  posthog-android 4.0.0 (core 7.0.0) published 2026-11-20 and removed
+  PostHogOnFeatureFlags, RRStyle and getFeatureFlagPayload, so
+  :posthog_flutter:compileDebugKotlin failed on main (run 44867593537).
+  The root build must force a 3.x release on every project, because the
+  plugin resolves its own compile classpath.
 """
 
 from pathlib import Path
@@ -32,6 +48,13 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "mobile-app-checks.yml"
 BUILD_GRADLE_PATH = REPO_ROOT / "app" / "android" / "app" / "build.gradle"
+ROOT_BUILD_GRADLE_PATH = REPO_ROOT / "app" / "android" / "build.gradle"
+
+POSTHOG_ANDROID_FORCE_RE = re.compile(
+    r"force\s+'com\.posthog:posthog-android:([0-9][0-9.]*)'"
+)
+# Closed range: Gradle's `]` is inclusive, so this admits the 4.0.0 major.
+POSTHOG_ANDROID_CLOSED_RANGE = "[3.51.0,4.0.0]"
 
 # Jobs whose Gradle configure resolves ndkVersion and therefore must
 # preinstall the pinned NDK instead of relying on AGP's unretried download.
@@ -41,6 +64,7 @@ NDK_CACHE_PATH = "/usr/local/lib/android/sdk/ndk/${{ env.NDK_VERSION }}"
 NDK_CACHE_KEY = "${{ runner.os }}-android-ndk-${{ env.NDK_VERSION }}"
 NDK_INSTALL_RUN = 'install_android_ndk.py --ndk-version "$NDK_VERSION"'
 IOS_COLD_PATH_TIMEOUT_MINUTES = 50
+ANALYZE_AND_TEST_TIMEOUT_MINUTES = 50
 
 BUILD_GRADLE_NDK_PIN_RE = re.compile(
     r'ndkVersion\s+System\.getenv\(\)\["NDK_VERSION"\]\s*\?:\s*"([0-9][0-9.]*)"'
@@ -70,6 +94,15 @@ class MobileCIInfraGuardTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.doc = load_workflow()
         cls.jobs = cls.doc["jobs"]
+
+    def test_required_mobile_aggregate_runs_on_merge_group_and_uses_full_group_diff(self) -> None:
+        self.assertEqual(self.doc["on"]["merge_group"], {"types": ["checks_requested"]})
+        action = (REPO_ROOT / ".github/actions/detect-changes/action.yml").read_text(encoding="utf-8")
+        self.assertIn("github.event.merge_group.base_sha", action)
+        self.assertIn("PUSH_BEFORE_SHA: ${{ github.event.before }}", action)
+        self.assertIn("DIFF_BASE=\"$PUSH_BEFORE_SHA\"", action)
+        self.assertIn("DIFF_BASE=\"$MERGE_GROUP_BASE_SHA\"", action)
+        self.assertEqual(str(self.jobs["mobile-release-eligibility"].get("if")), "${{ always() }}")
 
     def test_gradle_jobs_pin_java_before_flutter_setup(self) -> None:
         for job_id in NDK_JOBS:
@@ -165,6 +198,48 @@ class MobileCIInfraGuardTests(unittest.TestCase):
             "steps + ~1 min post-job cache save, run 39634604539 attempt 1) or a healthy "
             "cold job is cancelled after every real step passes; re-measure before changing",
         )
+
+    def test_analyze_and_test_timeout_covers_the_measured_ceiling(self) -> None:
+        timeout = self.jobs["analyze-and-test"]["timeout-minutes"]
+        self.assertEqual(
+            ANALYZE_AND_TEST_TIMEOUT_MINUTES,
+            timeout,
+            "Dart Analyze & Tests' ceiling must stay above the measured path "
+            "(32:48-39:26 whole job on 2026-12-02 runs 46847539169, 46850536550, "
+            "46883833443 and 46948021123 attempt 2; the 40-minute cap cancelled "
+            "four attempts at 40:11-40:30 after the suite had already printed "
+            "'All tests passed'), or a healthy suite is reported as failed by "
+            "Mobile Release Eligibility until a rerun comes in under the cap; "
+            "re-measure before changing",
+        )
+
+    def test_posthog_android_sdk_is_forced_below_4(self) -> None:
+        root_gradle = ROOT_BUILD_GRADLE_PATH.read_text(encoding="utf-8")
+        match = POSTHOG_ANDROID_FORCE_RE.search(root_gradle)
+        self.assertIsNotNone(
+            match,
+            "app/android/build.gradle must force com.posthog:posthog-android to a 3.x "
+            "release: posthog_flutter 5.28.0 compiles against the 3.x API, and the "
+            "plugin's own [3.51.0,4.0.0] range admits 4.0.0 (run 44867593537)",
+        )
+        self.assertEqual(
+            "3",
+            match.group(1).split(".")[0],
+            "posthog-android 4.0.0 (core 7.0.0) removed PostHogOnFeatureFlags, RRStyle "
+            "and getFeatureFlagPayload, which posthog_flutter 5.28.0 imports",
+        )
+        for path in (ROOT_BUILD_GRADLE_PATH, BUILD_GRADLE_PATH):
+            code = "\n".join(
+                line
+                for line in path.read_text(encoding="utf-8").splitlines()
+                if not line.lstrip().startswith("//")
+            )
+            self.assertNotIn(
+                POSTHOG_ANDROID_CLOSED_RANGE,
+                code,
+                f"{path.relative_to(REPO_ROOT)}: the closed range "
+                f"{POSTHOG_ANDROID_CLOSED_RANGE} includes 4.0.0; use an exact 3.x pin",
+            )
 
 
 if __name__ == "__main__":

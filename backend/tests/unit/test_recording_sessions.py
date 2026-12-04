@@ -668,9 +668,9 @@ def _stored_conversation_with_audio(audio_files: list[dict[str, Any]]) -> dict[s
     )
 
 
-def test_empty_cleanup_publishes_the_snapshot_it_deleted(recording_store):
+@pytest.mark.parametrize('audio_files', [[], [{'path': 'chunks/uid/conversation/0.wav'}]])
+def test_empty_cleanup_publishes_the_snapshot_it_deleted(recording_store, monkeypatch, audio_files):
     conversation_path = ('users', 'uid', 'conversations', 'conversation')
-    audio_files = [{'path': 'chunks/uid/conversation/0.wav'}]
     recording_store.documents[conversation_path] = _stored_conversation_with_audio(audio_files)
     recording_sessions.create_or_get_recording_session(
         'uid', 'recording', 'conversation', firestore_client=recording_store
@@ -685,6 +685,11 @@ def test_empty_cleanup_publishes_the_snapshot_it_deleted(recording_store):
         deleted_conversation=captured,
     )
 
+    if audio_files:
+        # Registered audio is protected independently of transactional detach.
+        assert deleted is False and conversation_path in recording_store.documents
+        assert captured == {}
+        return
     assert deleted is True
     assert conversation_path not in recording_store.documents
     # Physical cleanup can only see the row through this snapshot; the document

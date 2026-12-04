@@ -43,6 +43,10 @@ def legacy_offline_spend_policy():
         yield
 
 
+# Legacy suites exercise the shipped episode/capture shape. V3 contracts opt
+# in explicitly and verify the per-owner stage/kill-switch matrix.
+os.environ.setdefault('CONVERSATIONS_V3', 'off')
+
 from tests.unit.memory_import_isolation import (  # noqa: F401 — re-export for test modules
     AutoMockModule as _AutoMockModule,
     install_database_client_stub,
@@ -329,3 +333,15 @@ def empty_rollout_cohorts(monkeypatch):
     monkeypatch.setattr(cohorts, '_members_resolver', members)
     monkeypatch.setattr(cohorts, '_load_resolver', lambda _uid: None)
     monkeypatch.setattr(cohorts, '_warm_resolver', warm)
+
+
+@pytest.fixture
+def public_dns(monkeypatch):
+    """Resolve every host to one public address, so the outbound SSRF guard
+    (utils.http_client.safe_request_target) passes in tests that mock httpx."""
+    import socket
+
+    monkeypatch.setattr(
+        'utils.http_client.socket.getaddrinfo',
+        lambda host, port, *args, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 0))],
+    )

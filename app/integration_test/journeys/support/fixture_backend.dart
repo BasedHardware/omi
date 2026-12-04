@@ -51,6 +51,11 @@ class JourneyFixtureBackend {
   /// route does for a meeting with no approved frames or with the account setting off.
   final Map<String, Map<String, dynamic>> screenFrameSets = {};
 
+  /// Playback answers by conversation id for `GET /v1/sync/audio/<id>/urls`, in that route's wire
+  /// shape (`audio_files`, `conversation_audio`). Their signed URLs point nowhere: a journey or audit
+  /// that presses Play fakes the native player. A conversation without one answers 404.
+  final Map<String, Map<String, dynamic>> audioUrls = {};
+
   /// Bytes served at `<baseUrl>fixture-images/<name>`: synthetic stand-ins for signed storage URLs.
   final Map<String, List<int>> images = {};
 
@@ -153,6 +158,15 @@ class JourneyFixtureBackend {
       return;
     }
     if (await _handleScreenFrames(req, method, path)) return;
+    if (method == 'GET' && path.startsWith('/v1/sync/audio/') && path.endsWith('/urls')) {
+      final id = path.substring('/v1/sync/audio/'.length, path.length - '/urls'.length);
+      final answer = audioUrls[id];
+      req.response.statusCode = answer == null ? 404 : 200;
+      req.response.headers.contentType = ContentType.json;
+      req.response.write(jsonEncode(answer ?? {'error': 'no fixture audio', 'id': id}));
+      await req.response.close();
+      return;
+    }
     if (method == 'GET' && path.startsWith('/v1/conversations/')) {
       final id = path.substring('/v1/conversations/'.length).split('/').first;
       final match = conversations.where((c) => c['id'] == id).toList();

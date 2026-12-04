@@ -8,6 +8,14 @@ polls GET /v2/sync-local-files/{job_id} until the job reaches a terminal status.
 v1 remains completely unchanged.
 """
 
+from pathlib import Path
+from types import SimpleNamespace
+
+from routers import (
+    enrichment as real_enrichment_adapter,
+)  # noqa: F401 - retain the canonical adapter across package stubs
+from utils.batch_pipeline import upload_entitlement as real_upload_entitlement  # noqa: F401 - CPU boundary dependency
+
 from utils.sync import size_telemetry  # noqa: F401 - retain real scoped telemetry across legacy package stubs
 from utils.sync import repeat_work_metrics  # noqa: F401 - retain real telemetry across legacy package stubs
 from utils.other import owned_paths  # noqa: F401 - retain real scratch guard across legacy package stubs
@@ -17,7 +25,6 @@ from utils import dream_vocabulary  # noqa: F401 - retain shared keyterms across
 from utils import firestore_document_size  # noqa: F401 - retain pure size estimate across legacy package stubs
 from utils.enrichment import admission  # noqa: F401 - retain shared custody types across package stubs
 from utils.conversations import size_limit as actual_size_limit
-from utils.conversations import episode_attach_key  # noqa: F401 - retain pure identity across legacy package stubs
 from utils import manual_speaker_assignments  # noqa: F401 - retain pure policy across legacy package stubs
 from utils.stt import speaker_identity  # noqa: F401 - retain allocator across legacy package stubs
 from utils.stt import sync_speaker_evidence  # noqa: F401 - retain pure evidence policy across legacy package stubs
@@ -1293,14 +1300,6 @@ def _install_sync_observability_stubs(saved_modules):
     )
     sys.modules['utils.metrics'] = MagicMock(OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL=MagicMock())
 
-    # The pipeline schedules the episodes finalize hook at module scope; the
-    # fire-and-forget hook itself is no sync-coordinator concern, so the whole
-    # package stubs like observability above (MagicMock('utils') is not a package).
-    saved_modules.setdefault('utils.episodes', sys.modules.get('utils.episodes'))
-    episodes_pkg = types.ModuleType('utils.episodes')
-    episodes_pkg.__path__ = []  # type: ignore[attr-defined]
-    sys.modules['utils.episodes'] = episodes_pkg
-    install_package_submodule_stubs('utils.episodes', saved_modules)
     return fallback_mod
 
 
@@ -1526,9 +1525,15 @@ class TestAsyncCoordinatorBehavioral:
         # Keep SyncLane real: V2 responses serialize lane as a str-enum value, and a
         # MagicMock lane fails response validation. lanes.py is stdlib-only.
         sys.modules['utils.sync.lanes'] = actual_sync_lanes
-        from testing.import_isolation import register_pure_relevance_modules
+        from testing.import_isolation import load_module_fresh, register_pure_relevance_modules
 
         register_pure_relevance_modules(saved_modules)
+        for leaf in ('end_checkpoint_receipt', 'end_checkpoint'):
+            name = f'utils.conversations.{leaf}'
+            saved_modules.setdefault(name, sys.modules.get(name))
+            path = Path(__file__).resolve().parents[2] / 'utils' / 'conversations' / f'{leaf}.py'
+            module = load_module_fresh(name, str(path))
+            setattr(sys.modules['utils.conversations'], leaf, module)
         sys.modules['utils.conversations.location'].async_resolve_geolocation = _passthrough_resolve_geolocation
         sys.modules['utils.multipart'].MultipartMaxPartSizeRoute = APIRoute
         sys.modules['utils.multipart'].SYNC_AUDIO_MAX_PART_SIZE = 200 * 1024 * 1024
@@ -1676,6 +1681,7 @@ class TestAsyncCoordinatorBehavioral:
         module = importlib.util.module_from_spec(spec)
 
         spec.loader.exec_module(module)
+        module.upload_entitlement = SimpleNamespace(classify=lambda _uid: 'unknown')
 
         pipeline_mod = sys.modules['utils.sync.pipeline']
 
@@ -3634,9 +3640,15 @@ class TestV2EndpointExecution:
         # Keep SyncLane real: V2 responses serialize lane as a str-enum value, and a
         # MagicMock lane fails response validation. lanes.py is stdlib-only.
         sys.modules['utils.sync.lanes'] = actual_sync_lanes
-        from testing.import_isolation import register_pure_relevance_modules
+        from testing.import_isolation import load_module_fresh, register_pure_relevance_modules
 
         register_pure_relevance_modules(saved_modules)
+        for leaf in ('end_checkpoint_receipt', 'end_checkpoint'):
+            name = f'utils.conversations.{leaf}'
+            saved_modules.setdefault(name, sys.modules.get(name))
+            path = Path(__file__).resolve().parents[2] / 'utils' / 'conversations' / f'{leaf}.py'
+            module = load_module_fresh(name, str(path))
+            setattr(sys.modules['utils.conversations'], leaf, module)
         sys.modules['utils.conversations.location'].async_resolve_geolocation = _passthrough_resolve_geolocation
         sys.modules['utils.multipart'].MultipartMaxPartSizeRoute = APIRoute
         sys.modules['utils.multipart'].SYNC_AUDIO_MAX_PART_SIZE = 200 * 1024 * 1024
@@ -4079,6 +4091,78 @@ class TestV2EndpointExecution:
         await module._renew_custody_lease('synthetic', 'record')
         forbidden.assert_not_awaited()
 
+    @staticmethod
+    def _capture_end_payload(**changes):
+        base = dict(
+            recording_session_id='session',
+            end_type='user_initiated',
+            last_speech_at=1000.0,
+            end_decided_at=1002.0,
+            sent_at=1010.0,
+            pending_wals=0,
+        )
+        return SimpleNamespace(**{**base, **changes})
+
+    @pytest.mark.parametrize(
+        'stored, accepted, retry', [('stored', True, False), ('duplicate', True, False), ('unbound', False, True)]
+    )
+    async def test_capture_end_stores_the_marker_and_types_the_ledger_end(
+        self, sync_endpoint_module, monkeypatch, stored, accepted, retry
+    ):
+        _, _, module = sync_endpoint_module
+        monkeypatch.delenv('SYNC_UPLOAD_WATERMARK_ENABLED', raising=False)
+        saved, ended = [], []
+        module.capture_end_db = SimpleNamespace(
+            store=lambda uid, session, marker: saved.append((uid, session, marker)) or (stored, 'conversation')
+        )
+        module.pipeline_ledger = SimpleNamespace(record_end=lambda uid, cid, **kw: ended.append((uid, cid, kw)))
+
+        async def run(executor, fn, *args, **kwargs):
+            return fn(*args, **kwargs)
+
+        module.run_blocking = run
+        result = await module.record_sync_capture_end(self._capture_end_payload(), uid='synthetic')
+        assert (result.accepted, result.retry) == (accepted, retry)
+        uid, session, marker = saved[0]
+        assert (uid, session, marker['end_type'], marker['pending_wals']) == (
+            'synthetic',
+            'session',
+            'user_initiated',
+            0,
+        )
+        if stored == 'stored':
+            assert ended[0][:2] == ('synthetic', 'conversation')
+            assert ended[0][2]['end_at'] == marker['end_at'] and ended[0][2]['last_speech_at'] == 1000.0
+        else:
+            assert not ended
+
+    async def test_capture_end_refuses_a_malformed_marker_and_reports_a_store_outage(
+        self, sync_endpoint_module, monkeypatch
+    ):
+        _, _, module = sync_endpoint_module
+        monkeypatch.delenv('SYNC_UPLOAD_WATERMARK_ENABLED', raising=False)
+        module.capture_end_db = SimpleNamespace(store=MagicMock(side_effect=OSError('synthetic')))
+
+        async def run(executor, fn, *args, **kwargs):
+            return fn(*args, **kwargs)
+
+        module.run_blocking = run
+        with pytest.raises(HTTPException) as error:
+            await module.record_sync_capture_end(self._capture_end_payload(last_speech_at=9999.0), uid='synthetic')
+        assert error.value.status_code == 422
+        module.capture_end_db.store.assert_not_called()
+        with pytest.raises(HTTPException) as error:
+            await module.record_sync_capture_end(self._capture_end_payload(), uid='synthetic')
+        assert error.value.status_code == 503
+
+    async def test_capture_end_kill_switch_stores_nothing(self, sync_endpoint_module, monkeypatch):
+        _, _, module = sync_endpoint_module
+        monkeypatch.setenv('SYNC_UPLOAD_WATERMARK_ENABLED', 'false')
+        module.capture_end_db = SimpleNamespace(store=MagicMock())
+        result = await module.record_sync_capture_end(self._capture_end_payload(), uid='synthetic')
+        assert (result.accepted, result.retry) == (False, False)
+        module.capture_end_db.store.assert_not_called()
+
     @pytest.fixture
     def sync_endpoint_module(self):
         """Keep real router import/setup outside the endpoint execution budget."""
@@ -4091,6 +4175,8 @@ class TestV2EndpointExecution:
             )
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
+            module.upload_entitlement = SimpleNamespace(classify=lambda _uid: 'unknown')
+            module.retained_source_offsets = MagicMock(return_value={})  # Fake staged paths have no source bytes.
             gc.collect()
             yield saved, jobs, module
         finally:
@@ -4157,9 +4243,7 @@ class TestConversationFinalizerExecutor:
 
     def test_process_conversation_uses_postprocess_bulkhead(self):
         source = self._read_finalizer_source()
-        assert re.search(
-            r'run_blocking\(\s+lifecycle_executor\(uid\),\s+process_with_episode_budget,\s+process_conversation', source
-        )
+        assert re.search(r'run_blocking\(\s+lifecycle_executor\(uid\),\s+process_conversation,', source)
         # The selector preserves the original bulkhead outside the serve cohort.
         from utils.executors import lifecycle_executor, postprocess_executor
 

@@ -36,8 +36,65 @@ def _restore(saved):
 async def _upload(module, BytesIO):
     from starlette.datastructures import UploadFile
 
-    upload = UploadFile(filename='omi_1792152000.bin', file=BytesIO(b'\x00' * 10))
+    upload = UploadFile(filename=f'omi_{int(module.time.time())}.bin', file=BytesIO(b'\x00' * 10))
     return await module.sync_local_files_v2(files=[upload], uid='test-uid')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('mode', [ON, DRAINING, DARK])
+async def test_router_rejects_duplicate_cancelled_content_before_archiving(monkeypatch, mode):
+    from unittest.mock import MagicMock
+
+    module, saved, _, BytesIO = _router()
+    try:
+        monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: mode)
+        row = {'status': 'owner_cancelled', 'dispatch_protocol': 'stt_cap_hold_v1', 'job_id': 'held-job'}
+        monkeypatch.setattr(legacy_dark, 'read_ledger_row', lambda uid, content_id: row)
+        module.archive_mobile_batch_raw_files = MagicMock()
+        module.create_sync_job = MagicMock()
+        response = await _upload(module, BytesIO)
+        assert response.status_code == 202
+        assert json.loads(response.body)['reason_code'] == 'owner_cancelled'
+        assert json.loads(response.body)['job_id'] == 'held-job'
+        module.archive_mobile_batch_raw_files.assert_not_called()
+        module.create_sync_job.assert_not_called()
+    finally:
+        _restore(saved)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('admission', ['batch', 'legacy', 'dark'])
+async def test_router_erases_request_archives_when_cancel_wins_after_the_precheck(monkeypatch, admission):
+    from unittest.mock import AsyncMock, MagicMock
+
+    from utils.batch_pipeline.live_upload import RecordUploadRoute
+
+    module, saved, _, BytesIO = _router()
+    try:
+        mode = DARK if admission == 'dark' else ON
+        row = {'status': 'owner_cancelled', 'dispatch_protocol': 'stt_cap_hold_v1', 'job_id': 'held-job'}
+        monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: mode)
+        monkeypatch.setattr(legacy_dark, 'read_ledger_row', MagicMock(side_effect=[None, row]))
+        if admission == 'batch':
+            module.registered_record_response = AsyncMock(return_value=RecordUploadRoute.BATCH)
+            module.accept_batch_upload = AsyncMock(
+                return_value=module.owner_cancelled_response('held-job', total_files=1, lane='fresh')
+            )
+        if admission == 'legacy':
+            module.claim_sync_content = MagicMock(return_value={'outcome': 'owner_cancelled', 'job_id': 'held-job'})
+        archive_paths = ['raw-sync/test-uid/new-attempt']
+        module.archive_mobile_batch_raw_files = MagicMock(return_value=archive_paths)
+        module.delete_rejected_upload_archives = MagicMock()
+
+        response = await _upload(module, BytesIO)
+
+        assert response.status_code == 202
+        assert json.loads(response.body)['reason_code'] == 'owner_cancelled'
+        request_job = module.archive_mobile_batch_raw_files.call_args.args[2]['sync_job_id']
+        assert request_job != 'held-job'
+        module.delete_rejected_upload_archives.assert_called_once_with('test-uid', request_job, archive_paths)
+    finally:
+        _restore(saved)
 
 
 @pytest.mark.asyncio
@@ -113,7 +170,8 @@ async def test_router_admits_a_rehomed_final_pass_owner_to_batch(monkeypatch, mo
     module, saved, jobs, BytesIO = _router()
     try:
         monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: mode)
-        monkeypatch.setattr(legacy_dark, 'read_ledger_row', MagicMock(side_effect=AssertionError('fence ran')))
+        monkeypatch.setattr(legacy_dark, 'read_ledger_row', lambda uid, content_id: None)
+        monkeypatch.setattr(legacy_dark, 'fence_decision', MagicMock(side_effect=AssertionError('fallback fence ran')))
         module.registered_record_response = AsyncMock(return_value=RecordUploadRoute.BATCH)
         module.accept_batch_upload = AsyncMock(
             return_value=module.JSONResponse(status_code=202, content={'job_id': 'bp_1', 'status': 'queued'})
@@ -203,6 +261,7 @@ async def test_dark_sweep_stops_claims_but_keeps_enrichment_repair(monkeypatch):
         repair = MagicMock(return_value={'repaired': 2, 'error': 0})
         monkeypatch.setattr(reprocess, 'sweep', repair)
         module.summary_repair_enabled = lambda: False
+        module.first_week_enabled = lambda: False
         response = await module.sweep_sync_backfill_sequencer(0)
         assert response.status_code == 200
         outcomes = json.loads(response.body)['outcomes']

@@ -5,7 +5,7 @@ from itertools import cycle
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from tests.support.firestore_query_drivers import DriverEntry, CoveredByEntry, ref_collection
+from tests.support.firestore_query_drivers import DriverEntry, CoveredByEntry, CallerProfile, ref_collection
 
 
 def _projection_debt_on(client):
@@ -20,15 +20,54 @@ def _repair_age_orders(client):
     return patch.object(refactor_modes, 'record_seal_repair_age_order', side_effect=cycle((False, True)))
 
 
-def _poll_skip_modes(client):
-    from database import batch_pipeline_store
+def _direct_live_ready_transaction(client):
+    from utils.batch_pipeline import live_ready
 
-    return patch.object(batch_pipeline_store, 'held_poll_skip_enabled', side_effect=cycle((False, True)))
+    return patch.object(live_ready, 'transactional', lambda read: read)
 
 
 def entries():
     namespaces = ['batch_pipeline_prod', 'batch_pipeline_dev']
     return (
+        CoveredByEntry(
+            'database.batch_pipeline_store.FirestoreStore.protected_retries',
+            covered_by=('database.batch_pipeline_store.protected_capture_page',),
+            reason='thin adapter forwards the bounded capture-clock builder with the owning namespace and transaction',
+            expect_observed=False,
+            body_digest='b55d2960c94057cb8df9b9cdd2e7728b6af63728bc0a2cb6f5bd333efed443a2',
+        ),
+        CoveredByEntry(
+            'database.batch_pipeline_store.FirestoreTransaction.protected_ready',
+            covered_by=('database.batch_pipeline_store.protected_capture_page',),
+            reason='thin adapter forwards the bounded capture-clock builder with the owning namespace and transaction',
+            expect_observed=False,
+            body_digest='c722019b927498cd74c6d5c4d3e52506c4e1318ef5ae74da4ddd17af978ae564',
+        ),
+        DriverEntry(
+            'database.batch_pipeline_store.protected_capture_page',
+            domains={'namespace': namespaces, 'after': [None, [2900000.0, 'previous']]},
+            profiles=(
+                CallerProfile('ready', {'state': ['ready'], 'owner_key': ['owner-hash'], 'priority': [1, 2]}),
+                CallerProfile('retry', {'state': ['retry'], 'owner_key': [None], 'priority': [None]}),
+            ),
+            neutrals={
+                'now': (3000000.0, 'capture window only'),
+                'limit': (25, 'bounded page only'),
+                'transaction': (None, 'transaction binding only'),
+            },
+        ),
+        DriverEntry(
+            'database.record_wal_handoff.pending_sample',
+            domains={'namespace': namespaces},
+        ),
+        DriverEntry(
+            'database.batch_pipeline_delivered_share.delivered_share_page',
+            domains={'namespace': namespaces},
+            neutrals={
+                'now': (2000000000.0, 'fixed cohort clock; no shape change'),
+                'limit': (5000, 'bounded page size only'),
+            },
+        ),
         DriverEntry(
             'database.batch_pipeline_fresh_guard.fresh_committed_counts',
             domains={'namespace': namespaces},
@@ -67,7 +106,10 @@ def entries():
         DriverEntry(
             'utils.record_projection_rebuild.run',
             domains={'mode': ['apply', 'plan']},
-            neutrals={'budget': (SimpleNamespace(check=lambda: None, timeout=lambda: 10), 'RPC deadline only')},
+            neutrals={
+                'budget': (SimpleNamespace(check=lambda: None, timeout=lambda: 10), 'RPC deadline only'),
+                'report': (None, 'aggregate output accumulator only; does not affect query shape'),
+            },
             patchers=(_projection_debt_on,),
         ),
         DriverEntry(
@@ -93,6 +135,8 @@ def entries():
                 'budget': (SimpleNamespace(check=lambda: None, timeout=lambda: 10), 'RPC deadline only'),
                 'max_rows': (1024, 'in-memory candidate cap only'),
                 'max_scan': (10000, 'aggregate scan bound only'),
+                'shard': (0, 'local canonical hash partition; no query shape change'),
+                'shards': (1, 'local canonical hash partition; no query shape change'),
                 'advance_rows': (1024, 'resume checkpoint only; no filter or ordering change'),
                 'selected_cursors': (None, 'output-only selected metadata; no filter or ordering change'),
             },
@@ -103,6 +147,8 @@ def entries():
             patchers=(_repair_age_orders,),
             domains={
                 'urgent': [False, True],
+                'fresh': [False, True],
+                'newest': [False, True],
                 'after': [
                     None,
                     {
@@ -117,6 +163,8 @@ def entries():
                 ],
             },
             neutrals={
+                'shard': (0, 'local canonical hash partition; no query shape change'),
+                'shards': (1, 'local canonical hash partition; no query shape change'),
                 'budget': (SimpleNamespace(check=lambda: None, timeout=lambda: 10), 'RPC deadline only'),
                 'max_rows': (8, 'in-memory candidate cap only'),
                 'max_scan': (128, 'aggregate scan bound only'),
@@ -124,6 +172,7 @@ def entries():
                 'invalid_clock_counts': (None, 'content-free aggregate output only; no query shape change'),
                 'progress': (lambda _: None, 'content-free fallback diagnostic only'),
                 'metric_ages': (None, 'output-only validated gauge samples; no filter or ordering change'),
+                'exclude': (frozenset(), 'in-memory deduplication only; no query shape change'),
             },
         ),
         DriverEntry(
@@ -138,6 +187,12 @@ def entries():
             'database.batch_pipeline_store.ready_for_capacity',
             domains={'namespace': namespaces, 'priority': [0, 1, 2]},
             neutrals={'now': (1.0, 'availability cutoff only')},
+        ),
+        DriverEntry(
+            'utils.batch_pipeline.live_ready.sample_live_ready',
+            domains={'namespace': namespaces},
+            neutrals={'now': (2000000000.0, 'fixed sample clock; query cutoffs only')},
+            patchers=(_direct_live_ready_transaction,),
         ),
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreStore.ready_for_capacity',
@@ -157,6 +212,21 @@ def entries():
             reason='thin adapter forwards the client, namespace, priority and admissibility cutoff',
             expect_observed=False,
             body_digest='293687cc6708d7ab2f673cb2984e6bb8cbfe581fa526db8c1040fd011dc00107',
+        ),
+        DriverEntry(
+            'database.batch_pipeline_store.aged_ready',
+            domains={'namespace': namespaces},
+            neutrals={
+                'now': (1.0, 'due-clock bound operand only'),
+                'limit': (100, 'bounded page size only'),
+            },
+        ),
+        CoveredByEntry(
+            'database.batch_pipeline_store.FirestoreStore.aged_ready',
+            covered_by=('database.batch_pipeline_store.aged_ready',),
+            reason='thin adapter forwards the client, namespace, cutoff and page bound',
+            expect_observed=False,
+            body_digest='62a1a3b344081e4969960ac69a34824d9e1c78a6082d51ee488474f1aac94665',
         ),
         DriverEntry(
             'utils.batch_pipeline.redrive_scope.owner_jobs',
@@ -230,9 +300,9 @@ def entries():
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreStore.run',
             covered_by=('database.batch_pipeline_store.service_frontier',),
-            reason='queries only through reseed_hinted_activation after the body transaction commits',
+            reason='post-commit audit adds bounded point reads; the only query is the existing frontier re-seed',
             expect_observed=False,
-            body_digest='d7cced46951bbfea06f7c501288ee41c76d972f6149aa7ead6e3c31573055b52',
+            body_digest='d484f03ba80272761744eed17c240e6d9bfaf8681a125a162a6eb21593826f5e',
         ),
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreTransaction.service_frontier',
@@ -264,6 +334,18 @@ def entries():
                 'after_id': [None, 'held-09'],
             },
             neutrals={'limit': (10, 'bounded page size')},
+        ),
+        DriverEntry(
+            'database.batch_pipeline_quarantine_recovery.fresh_recovery_candidates',
+            domains={'namespace': namespaces, 'after': [None, {'at': 1.0, 'id': 'held-09'}]},
+            neutrals={
+                'since': (1.0, 'admission-time lower bound operand only'),
+                'limit': (10, 'bounded page size'),
+            },
+        ),
+        DriverEntry(
+            'utils.batch_pipeline.parked_sweep.parked_page',
+            domains={'namespace': namespaces, 'expired': [False, True], 'after': [None, 'held-09']},
         ),
         DriverEntry(
             'database.batch_pipeline_quarantine_recovery.dead_held_candidates',
@@ -304,9 +386,23 @@ def entries():
                     ('persisted', 'ready'),
                     ('pending', 'persisted', 'ready', 'quarantine_held'),
                 ],
-                'due_before': [None, 3000000.0],
+                'exclude_async': [False, True],
             },
-            neutrals={'limit': (100, 'bounded page size only')},
+            profiles=(
+                CallerProfile('legacy', {'due_before': [None], 'followup_due_before': [None]}),
+                CallerProfile('finish_clock', {'due_before': [3000000.0], 'followup_due_before': [None]}),
+                CallerProfile('followup_clock', {'due_before': [None], 'followup_due_before': [3000000.0]}),
+            ),
+            neutrals={
+                'limit': (100, 'bounded page size only'),
+                'include_outbox': (False, 'reports a subset of the existing page without changing query shape'),
+                'snapshots': ({}, 'collects already returned snapshots without changing query shape'),
+            },
+        ),
+        DriverEntry(
+            'database.batch_pipeline_store.projection_outbox_page',
+            domains={'namespace': namespaces, 'due_after': [None, 2999700.0]},
+            neutrals={'now': (3000000.0, 'due cutoff operand only'), 'limit': (100, 'bounded page size only')},
         ),
         DriverEntry(
             'database.batch_pipeline_store.projection_successor',
@@ -323,26 +419,47 @@ def entries():
         CoveredByEntry(
             'database.batch_pipeline_store.projection_pending',
             covered_by=('database.batch_pipeline_store.projection_page',),
-            reason='legacy first-page adapter discards the cursor only',
+            reason='legacy first-page adapter discards the cursor and forwards the snapshot output',
             expect_observed=False,
-            body_digest='52cc913cca9086557133a8f7118b9980ce5f13649897207fafcfa221513a5629',
+            body_digest='f29f4cb63365f045480c42e81c86a59f7f4aef335442835039d801b6e58fe7de',
         ),
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreStore.projection_page',
             covered_by=('database.batch_pipeline_store.projection_page',),
-            reason='store adapter forwards namespace, limit, keyset cursor, drain states and the optional finish clock unchanged',
+            reason='store adapter forwards namespace, limit, cursor, drain states, clocks and snapshot output',
             expect_observed=False,
-            # Re-reviewed 2026-11-11: the adapter gained the optional `due_before` finish clock and
-            # forwards it unchanged; the cursor is now typed `tuple | None`. No query, read or bound
-            # changed, and the forwarded shape is still the recorded `projection_page` driver.
-            body_digest='93b2b60f115fd6139a36a571d40468e76d7962b5ffa8ca861e9572cfc0790785',
+            # Re-reviewed for the scoped dual-clock composition: both clock cutoffs and
+            # async exclusion are forwarded unchanged to the recorded projection_page driver.
+            # Clock-order exclusivity and finish-only exclusion stay in the query builder.
+            body_digest='8d8e799134cfbd6471a820d0a4eb6fdf76162f6c8b93457756a1496aeec45e7d',
+        ),
+        CoveredByEntry(
+            'database.batch_pipeline_store.FirestoreStore.projection_page_with_outbox',
+            covered_by=('database.batch_pipeline_store.projection_page',),
+            reason='requests coverage metadata on the same legacy page and forwards query scope unchanged',
+            expect_observed=False,
+            body_digest='f13299101963feeb96452b98bd9efa5df4d171133ecbf8179ea00ef2fee69140',
+        ),
+        CoveredByEntry(
+            'database.batch_pipeline_projection_outbox.due_query',
+            covered_by=('database.batch_pipeline_store.projection_outbox_page',),
+            reason='builds the bounded due query consumed by the page driver under both due-time ranges',
+            expect_observed=False,
+            body_digest='093cc4ed40804c3a6ba19cfa4daf25e98d3751b0205abad00eecf9bd35a06917',
+        ),
+        CoveredByEntry(
+            'database.batch_pipeline_store.FirestoreStore.projection_outbox_page',
+            covered_by=('database.batch_pipeline_store.projection_outbox_page',),
+            reason='store adapter forwards namespace, inclusive upper due time, exclusive optional lower due time and page size',
+            expect_observed=False,
+            body_digest='939b87e8f80f0643f1c90384f175b04e65e97a8f33c9c86d92d5500b572ef091',
         ),
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreStore.projection_pending',
             covered_by=('database.batch_pipeline_store.projection_page',),
-            reason='thin store adapter forwards namespace and bounded page size unchanged',
+            reason='thin store adapter forwards namespace, bounded page size and snapshot output',
             expect_observed=False,
-            body_digest='351a3ea949d6033cf3f2003805681af4af223cd0db4a12dc2869e70fb2a74d59',
+            body_digest='4f0082bd3a8c3ca62b45d3695d6459a60a9ebe22f076ac95d42867d22ad9f761',
         ),
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreTransaction.first_pending',
@@ -437,11 +554,35 @@ def entries():
         ),
         DriverEntry(
             'database.batch_pipeline_store.first_pending',
-            trials=2,
-            patchers=(_poll_skip_modes,),
             base={'owner_key': 'owner-hash'},
-            domains={'namespace': namespaces, 'skip_terminal': [False, True]},
+            domains={'namespace': namespaces},
             neutrals={'transaction': (None, 'transaction binding only, no shape change')},
+        ),
+        CoveredByEntry(
+            'database.batch_pipeline_store.FirestoreTransaction.pending_page',
+            covered_by=('database.batch_pipeline_store.pending_page',),
+            reason='thin store adapter delegates unchanged query arguments to the named query builder',
+            expect_observed=False,
+            body_digest='b7bcced82f592d8f14f8cdae8f7bde59e27b63c90e165ec175b762e30876cb5c',
+        ),
+        DriverEntry(
+            'database.batch_pipeline_store.pending_page',
+            base={'owner_key': 'owner-hash'},
+            domains={'namespace': namespaces},
+            neutrals={
+                'limit': (129, 'first_pending shape; only the bounded stale-head page size differs'),
+                'transaction': (None, 'transaction binding only, no shape change'),
+            },
+        ),
+        DriverEntry(
+            'database.batch_pipeline_store.recent_pending',
+            base={'owner_key': 'owner-hash'},
+            domains={'namespace': namespaces},
+            neutrals={
+                'since': (2900000.0, 'capture window operand only; the range sits on the first ordered field'),
+                'limit': (160, 'bounded page only'),
+                'timeout': (None, 'read deadline only, no shape change'),
+            },
         ),
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreTransaction.first_ready_pending',
@@ -455,6 +596,19 @@ def entries():
             base={'owner_key': 'owner-hash'},
             domains={'namespace': namespaces},
             neutrals={'transaction': (None, 'transaction binding only, no shape change')},
+        ),
+        CoveredByEntry(
+            'database.batch_pipeline_store.FirestoreStore.ready_pending',
+            covered_by=('database.batch_pipeline_store.ready_pending',),
+            reason='thin adapter for the existing ready-head shape; only the bounded page cap differs',
+            expect_observed=False,
+            body_digest='48c1a206ba4e768ab07b48cd7c79df4e759cbe32c576c5723abba4d9b874d18a',
+        ),
+        DriverEntry(
+            'database.batch_pipeline_store.ready_pending',
+            base={'owner_key': 'owner-hash'},
+            domains={'namespace': namespaces, 'after': [None, (0.0, 'synthetic-cursor')]},
+            neutrals={'limit': (160, 'bounded exceptional sibling-group page only')},
         ),
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreStore.longest_ready_pending',
@@ -476,12 +630,47 @@ def entries():
             body_digest='d9b3d9c6a869efec2ed3ff0379930dbe43de3cadc01bba28c96051986be058c2',
         ),
         DriverEntry(
+            'database.batch_pipeline_store.fresh_first_pending',
+            base={'owner_key': 'owner-hash'},
+            domains={'namespace': namespaces, 'ready': [False, True]},
+            neutrals={'transaction': (None, 'transaction binding only, no shape change')},
+        ),
+        CoveredByEntry(
+            'database.batch_pipeline_store.FirestoreTransaction.fresh_first_pending',
+            covered_by=('database.batch_pipeline_store.fresh_first_pending',),
+            reason='thin transactional adapter selects the ready equality without changing query ordering',
+            expect_observed=False,
+            body_digest='3eda52b96735afad17b1471efc6e912998c1d9720a02fff4ce80260099bd7f59',
+        ),
+        CoveredByEntry(
+            'database.batch_pipeline_store.FirestoreTransaction.fresh_first_ready_pending',
+            covered_by=('database.batch_pipeline_store.fresh_first_pending',),
+            reason='thin transactional adapter selects the ready equality without changing query ordering',
+            expect_observed=False,
+            body_digest='bd2a5ddf5a4c4b1d0bbc6145621622530adb9b1a158c13f8f1691fa2786725ec',
+        ),
+        DriverEntry(
             'database.batch_pipeline_store.fresh_pending',
-            trials=2,
-            patchers=(_poll_skip_modes,),
             base={'owner_key': 'owner-hash'},
             domains={'namespace': namespaces},
             neutrals={'limit': (8, 'bounded page size')},
+        ),
+        DriverEntry(
+            'database.batch_pipeline_store.ready_owners',
+            domains={
+                'namespace': namespaces,
+                'after_owner_key': [None, 'synthetic-cursor'],
+                'ceiling_owner_key': [None, 'synthetic-ceiling'],
+                'descending': [False, True],
+            },
+            neutrals={'limit': (2, 'bounded owner count only')},
+        ),
+        CoveredByEntry(
+            'database.batch_pipeline_store.FirestoreStore.ready_owners',
+            covered_by=('database.batch_pipeline_store.ready_owners',),
+            reason='thin store adapter forwards the owner cursor unchanged',
+            expect_observed=False,
+            body_digest='b5d53e56900da07d2069cd1068218cb1515895a8dfd35f91dab9d06390cd02cf',
         ),
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreStore.held_merge_owners',
@@ -508,6 +697,7 @@ def entries():
                 'namespace': namespaces,
                 'state': ['leased', 'retry', 'result_ready', 'record_pending', 'record_recovery_waiting'],
                 'limit': [1, 100, 500, 999],
+                'promote_recoveries': [False, True],
             },
             neutrals={'now': (1.0, 'timestamp operand only')},
         ),

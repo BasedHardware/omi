@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "FC-overflow-unbounded-onto-rate-limited-vendor",
+  "family": "fleet-scope-bound",
+  "violated_contract": "Capacity overflow from an internal pool to an external vendor must be bounded by that vendor's fleet-wide in-flight capacity, and must take the work that has waited longest. Deciding at admission that every new unit starts on a vendor while a backlog is old sends the vendor unbounded volume (the 2026-11-30 ramp: about 1,800 units every 5 min to Modulate, which slowed until our breaker opened, then Soniox 429s and about 470 vendor_held units) while the oldest units keep waiting.",
+  "canonical_prevention": "Admit capable work to the internal pool; move only units that have waited past the threshold, oldest first, into a free per-vendor fleet-wide in-flight slot taken atomically in shared state; a unit with no free slot waits in a non-terminal state. Exercise it end to end with the real store, GPU ring and provider stage under a GPU outage, asserting the slot bound, oldest-first order and no loss.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_batch_vendor_overflow_pump.py",
+    "backend/tests/unit/test_batch_vendor_outage_drills.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/utils/batch_pipeline/overflow_pump.py",
+    "backend/utils/batch_pipeline/vendor_health.py",
+    "backend/utils/batch_pipeline/provider_stt.py"
+  ],
+  "status": "open"
+}

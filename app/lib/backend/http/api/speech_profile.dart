@@ -16,20 +16,25 @@ class SpeechProfileUploadException implements Exception {
 }
 
 Future<bool> userHasSpeakerProfile() async {
+  // True when the read fails, to avoid showing the banner if the request fails or there's no internet.
+  return await userSpeakerProfileStatus() ?? true;
+}
+
+/// Whether the account has a voice profile, or null when the read failed (no answer, an error
+/// status, or an unreadable body). Voice setup needs to tell "no profile" from "could not tell".
+Future<bool?> userSpeakerProfileStatus() async {
   var response = await makeApiCall(url: '${Env.apiBaseUrl}v3/speech-profile', headers: {}, method: 'GET', body: '');
-  if (response == null) return true;
+  if (response == null) return null;
   Logger.debug('userHasSpeakerProfile: ${response.body}');
-  if (response.statusCode == 200) {
-    try {
-      return wire.GeneratedHasSpeechProfileResponse.fromJson(
-        jsonDecode(response.body) as Map<String, dynamic>,
-      ).hasProfile;
-    } catch (e) {
-      Logger.debug('Failed to parse userHasSpeakerProfile response: $e');
-      return true;
-    }
+  if (response.statusCode != 200) return null;
+  try {
+    return wire.GeneratedHasSpeechProfileResponse.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    ).hasProfile;
+  } catch (e) {
+    Logger.debug('Failed to parse userHasSpeakerProfile response: $e');
+    return null;
   }
-  return true; // to avoid showing the banner if the request fails or there's no internet.
 }
 
 /// Pre-flight check before entering the recording UI, so a known-down

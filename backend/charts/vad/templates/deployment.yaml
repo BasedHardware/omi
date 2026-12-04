@@ -6,7 +6,7 @@ metadata:
     {{- include "vad.labels" . | nindent 4 }}
 spec:
   {{- if .Values.maintenanceMode }}
-  # Explicit zero invokes HPA maintenance mode; keep the HPA and its positive minimum.
+  # Explicit zero; hpa.yaml is not rendered in maintenance, so nothing scales it back up.
   replicas: 0
   {{- else if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}

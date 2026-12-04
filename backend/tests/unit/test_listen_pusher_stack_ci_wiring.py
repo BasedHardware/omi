@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
+import httpx
 import pytest
 import yaml
 
@@ -42,7 +45,7 @@ def test_listen_pusher_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -> N
 
     assert 'timeout-minutes: 25' in job
     assert 'uses: actions/setup-python@v6' in job
-    assert 'uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84' in job
+    assert 'uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a' in job
     assert 'uv venv .venv' in job
     assert 'uv pip sync pylock.toml --python .venv/bin/python' in job
     assert 'uses: actions/setup-node@v7' in job
@@ -125,6 +128,23 @@ def test_listen_pusher_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -> N
     assert '${runner_args}' in runner_side, 'runner_args must land on the runner side of &&'
     assert 'runner_args' not in pytest_side, 'runner_args must not leak into the pytest command'
 
+    # The emulator session is owned by the bounded retry supervisor, not by a
+    # bare `firebase emulators:exec` in this script: a port chosen by a probe
+    # that has already closed it can be stolen before Firebase binds it, and
+    # that produced `Trying to connect an http1.x server (HTTP status 400)`.
+    assert 'testing.listen_pusher_stack.emulator_supervisor' in run_sh
+    assert 'emulators:exec' not in run_sh
+    assert '$runner_command' in run_sh and '$lifecycle_command' in run_sh
+    supervisor = (_REPO_ROOT / 'backend' / 'testing' / 'listen_pusher_stack' / 'emulator_supervisor.py').read_text(
+        encoding='utf-8'
+    )
+    assert 'MAX_ATTEMPTS_CEILING = 3' in supervisor
+    assert 'DEFAULT_MAX_TOTAL_SECONDS' in supervisor
+    assert 'emulator_readiness' in supervisor
+    # A gauntlet that reached its own assertions must never be retried.
+    assert "'FAILED backend/'," in supervisor
+    assert "'StackFailure'," in supervisor
+
 
 def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
     workflow = (_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text(encoding='utf-8')
@@ -189,6 +209,35 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
         'SYNC_CLOUD_TASKS_RESULT',
     ):
         assert result_name in gate
+
+
+def test_hermetic_scope_checkout_materializes_only_the_paths_it_reads() -> None:
+    """The scope job must not download the product tree it never opens.
+
+    Run 46948021226 attempt 1 (job 143701535319) gave the scope job's blobless
+    checkout the whole ~1 GB tree; `git checkout` then lazily fetched every
+    product blob inside the 5-minute step cap, timed out, and failed the merge
+    gate on a commit that passed on attempt 2 (checkout 46 s). The scope job
+    reads only `.github/` (the local ci-tier action) plus Git object metadata,
+    so a cone-mode sparse tree of `.github` keeps the transfer a few MB and
+    leaves the step cap as a hang backstop.
+    """
+    workflow = yaml.safe_load((_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text())
+    steps = workflow['jobs']['scope']['steps']
+    checkout = next(step for step in steps if step.get('name') == 'Checkout code')
+
+    assert checkout['uses'].startswith('actions/checkout@')
+    assert checkout['timeout-minutes'] == 5
+    assert checkout['with']['filter'] == 'blob:none'
+    assert checkout['with'].get('sparse-checkout-cone-mode', True) is not False
+    patterns = str(checkout['with']['sparse-checkout']).split()
+    assert patterns == ['.github'], f'scope checkout must stay sparse to .github, got {patterns}'
+
+    # Every local action the job runs must live in the sparse tree.
+    local_actions = [step['uses'] for step in steps if str(step.get('uses', '')).startswith('./')]
+    assert local_actions, 'scope job is expected to run the local ci-tier action'
+    for action in local_actions:
+        assert action.startswith('./.github/'), action
 
 
 def test_hermetic_e2e_tokenizer_warmup_is_cached_and_bounded() -> None:
@@ -257,7 +306,12 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
     source.mkdir()
     git(source, 'init', '-b', 'main')
     identity = ('-c', 'user.name=Scope Test', '-c', 'user.email=scope@example.invalid')
-    git(source, *identity, 'commit', '--allow-empty', '-m', 'base')
+    # A `.github` tree exists at the base so the scope job's sparse pattern
+    # materializes something to check.
+    (source / '.github' / 'workflows').mkdir(parents=True)
+    (source / '.github' / 'workflows' / 'probe.yml').write_text('name: probe\n')
+    git(source, 'add', '.')
+    git(source, *identity, 'commit', '-m', 'base')
     base = git(source, 'rev-parse', 'HEAD')
     git(source, 'checkout', '-b', 'pr-merge')
     changed = source / changed_path
@@ -276,8 +330,19 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
     expected = git(source, 'diff', '--name-only', f'{base}...HEAD')
     workflow = yaml.safe_load((_REPO_ROOT / '.github/workflows/backend-hermetic-e2e.yml').read_text())
     steps = workflow['jobs']['scope']['steps']
+    checkout_step = next(step for step in steps if step.get('name') == 'Checkout code')
     fetch = next(step['run'] for step in steps if step['name'] == 'Fetch hermetic scope base history')
     scope = next(step['run'] for step in steps if step.get('id') == 'scope')
+    # Model the checkout's sparse tree: the scope job must resolve the diff with
+    # only `.github` materialized, so a product path never needs its blob.
+    sparse_patterns = str(checkout_step['with']['sparse-checkout']).split()
+    subprocess.run(
+        ['git', '-C', str(checkout), 'sparse-checkout', 'set', '--cone', *sparse_patterns],
+        check=True,
+        timeout=15,
+    )
+    assert (checkout / '.github' / 'workflows' / 'probe.yml').exists()
+    assert not (checkout / changed_path).exists()
     output = tmp_path / 'output'
     environment = os.environ | {
         'EVENT_NAME': event,
@@ -300,3 +365,55 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
     assert result.stdout.strip() == expected
     assert f'applies={applies}' in output.read_text().splitlines()
     assert not git(checkout, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin/pr-merge')
+
+
+class _TimingOutFinalizeClient:
+    """Minimal AsyncClient stand-in that reproduces a client read timeout."""
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc_info):
+        return False
+
+    async def post(self, *args, **kwargs):
+        raise httpx.ReadTimeout('finalize burst timed out')
+
+
+def test_rest_finalization_burst_reports_its_own_timeout(monkeypatch):
+    """A burst timeout must stay this scenario's assertion, not a transport fault.
+
+    The emulator supervisor retries `httpx.ReadTimeout` as a stolen-emulator-port
+    transport failure, which re-runs the whole gauntlet against its wall-clock
+    budget. A contended burst that genuinely stalls has to surface as a
+    StackFailure so it is reported once, with its own message.
+    """
+    created: dict[str, object] = {}
+
+    def build_client(**options):
+        created.update(options)
+        return _TimingOutFinalizeClient()
+
+    monkeypatch.setattr(stack_runner.httpx, 'AsyncClient', build_client)
+    stack = SimpleNamespace(backend_port=1234)
+    with pytest.raises(stack_runner.StackFailure) as error:
+        asyncio.run(stack_runner._request_rest_finalization(stack, 'conversation', 'uid', requests=4))
+
+    assert created['timeout'] == stack_runner.REST_FINALIZATION_RACE_TIMEOUT_SECONDS
+    assert '4 parties' in str(error.value)
+    assert 'ReadTimeout' in str(error.value)
+    # StackFailure is an AssertionError, which the supervisor's REAL signature
+    # list matches, so the timeout is never laundered into a retried attempt.
+    assert isinstance(error.value, AssertionError)
+
+
+def test_rest_finalization_burst_budget_clears_contended_transaction_rounds() -> None:
+    """The burst budget must cover the retry chain the scenario deliberately creates.
+
+    Four parties race one finalization-intent transaction, so a healthy run costs
+    4-13s on an idle machine (measured) before any CI-runner slowdown. A 15s
+    budget produced intermittent `httpx.ReadTimeout` flakes on shared runners.
+    """
+    runner = (_REPO_ROOT / 'backend' / 'testing' / 'listen_pusher_stack' / 'run.py').read_text(encoding='utf-8')
+    assert 'timeout=REST_FINALIZATION_RACE_TIMEOUT_SECONDS' in runner
+    assert stack_runner.REST_FINALIZATION_RACE_TIMEOUT_SECONDS >= 60.0

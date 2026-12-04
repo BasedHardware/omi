@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:omi/models/sync_state.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_derived_views.dart';
@@ -15,12 +16,13 @@ mixin WalDerivedSyncViews on ChangeNotifier implements SyncProvider {
   @override
   WalDerivedViews get derivedWals {
     final rows = allWals;
-    if (_views == null || !identical(rows, _source) || rows.length != _length) {
-      _views?.dispose();
-      _source = rows;
-      _length = rows.length;
+    if (_views == null) {
       _views = WalDerivedViews(rows);
+    } else if (!identical(rows, _source) || rows.length != _length) {
+      _views!.sync(rows);
     }
+    _source = rows;
+    _length = rows.length;
     _views!.refresh();
     return _views!;
   }
@@ -41,6 +43,19 @@ mixin WalDerivedSyncViews on ChangeNotifier implements SyncProvider {
   int get terminallyFailedWalsCount => refusedWals.length;
   @override
   WalRefusalSummary get refusalSummary => derivedWals.refusalSummary();
+
+  /// Stand-ins transfer from the pendant exactly when their sync state says so; a stand-in that
+  /// models a ring or SD download overrides this.
+  @override
+  bool get isPendantTransferActive => syncState.phase == SyncPhase.downloadingFromDevice;
+
+  /// Stand-ins upload cleanly unless they model a failure.
+  @override
+  bool get uploadsFailing => false;
+
+  /// Stand-ins hold no announced ring backlog unless they model one.
+  @override
+  int get readyRingSeconds => 0;
   @override
   void dispose() {
     _views?.dispose();

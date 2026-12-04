@@ -15,6 +15,7 @@ import wave
 from uuid import uuid4
 from typing import Any
 from models.conversation_enums import ConversationSource
+from utils.other.private_sync_get_metrics import Reader, object_get_reader
 from utils.observability.held_content import record_capture
 from utils.observability.stt_cap_dispatch import record_audio, record_allowance_decision, DispatchPath
 from utils.stt_cap_dispatch import funded_allowance
@@ -36,6 +37,11 @@ COLLECTION = 'stt_cap_holds'
 SUMMARY_COLLECTION = 'stt_cap_hold_summary'
 AUDIO_CHUNK_BYTES = 1024 * 1024
 RETAINED_NEXT_ATTEMPT_AT = 253402300799  # Terminal rows sort after actionable work, without a new query/index.
+# The owner deleted the upload (utils/sync/owner_cancel_legacy.py); erasure follows. Never claimed again.
+OWNER_CANCELLED_STATE = 'owner_cancelled'
+UNCLAIMABLE_STATES = frozenset(
+    {'completed', 'retained', 'purged', 'staging', 'sealing', 'superseded', OWNER_CANCELLED_STATE}
+)
 
 
 def holds(uid: str) -> Any:
@@ -390,7 +396,11 @@ def hold_segment(uid: str, path: str, metadata: dict[str, Any], *, receipt: dict
         if not created and not _exists(uid, identity):
             record_capture('ack_without_authority')
     return _finish(
-        identity, seconds, funded_allowance(uid, lane=metadata.get('origin', 'sync')).reason, receipt, created
+        identity,
+        seconds,
+        funded_allowance(uid, lane=metadata.get('origin', 'sync')).reason,
+        receipt,
+        created,
     )
 
 
@@ -415,7 +425,7 @@ def claim(uid: str, ref: Any, now: float) -> dict[str, Any] | None:
         row = snapshot.to_dict() if snapshot.exists else None
         if (
             not row
-            or row.get('state') in {'completed', 'retained', 'purged', 'staging', 'sealing', 'superseded'}
+            or row.get('state') in UNCLAIMABLE_STATES
             or row.get('lease_until', 0) > now
             or row.get('next_attempt_at', 0) > now
         ):
@@ -456,6 +466,7 @@ def _read_single_audio(uid: str, row: dict[str, Any], path: str) -> None:
             raise
 
 
+@object_get_reader(Reader.SYNC_RECOVERY)
 def read_audio(uid: str, row: dict[str, Any], path: str) -> None:
     if row.get('source_slice'):
         return _read_source_slice(uid, row, path)
@@ -530,6 +541,7 @@ def _read_source_slice(uid: str, row: dict[str, Any], path: str) -> None:
         raise ValueError('held source decode changed since frozen plan')
 
 
+@object_get_reader(Reader.SYNC_RECOVERY)
 def metadata(uid: str, row: dict[str, Any]) -> dict[str, Any]:
     if row.get('metadata_path'):
         if not row['metadata_path'].startswith(f'chunks/{uid}/cap-held/'):

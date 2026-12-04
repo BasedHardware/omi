@@ -1,3 +1,4 @@
+import 'package:omi/services/wals/custody_index.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -11,10 +12,12 @@ import 'package:pool/pool.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/wals.dart';
+import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/wal_index_worker.dart';
+import 'package:omi/utils/wal_index_row.dart';
 import 'package:omi/startup/boot_journal.dart';
 
 class WalFileManager {
@@ -28,8 +31,36 @@ class WalFileManager {
   // Covers worker seeding/writes, legacy writes, and load-time quarantine/repair.
   // Both writers use the same main/backup temporary paths.
   static final _saveLock = Pool(1);
+  static Timer? _liveWalReceiptRetirementTimer;
+  static bool _liveWalReceiptRetirementRunning = false;
+  static bool _liveWalReceiptRetirementRequested = false;
 
-  static Future<void> init() async {
+  @visibleForTesting
+  static Duration liveWalReceiptMaintenanceDelay = const Duration(seconds: 30);
+
+  static void _cancelLiveWalReceiptMaintenance() {
+    _liveWalReceiptRetirementTimer?.cancel();
+    _liveWalReceiptRetirementTimer = null;
+    _liveWalReceiptRetirementRequested = false;
+  }
+
+  // Revokes per-read custody snapshots before any index mutation, including
+  // worker writes and recovery. A stale row must never hide a corruption or
+  // deletion recorded by another writer while the audio file still exists.
+  static int _indexRevision = 0;
+  static int get indexRevision => _indexRevision;
+
+  static void _invalidateIndex() {
+    _custody = null;
+    _retirementBindings.clear();
+    _indexRevision++;
+  }
+
+  static Future<void> init() => _saveLock.withResource(_initLocked);
+
+  static Future<void> _initLocked() async {
+    _cancelLiveWalReceiptMaintenance();
+    _invalidateIndex();
     final directory = await getApplicationDocumentsDirectory();
     _walFile = File('${directory.path}/$_walFileName');
     _walBackupFile = File('${directory.path}/$_walBackupFileName');
@@ -37,27 +68,200 @@ class WalFileManager {
 
   static Future<List<Wal>> loadWals() => _saveLock.withResource(_loadWals);
 
-  static Future<List<Wal>> _loadWals() async {
-    if (_walFile == null) {
-      await init();
-    }
+  /// Custody must never mistake a replayed, unindexed journal for an index
+  /// commit. This reader deliberately excludes journal discovery/repair.
+  static Future<List<Wal>> loadIndexedWals() => _saveLock.withResource(_loadIndexedWals);
 
-    final loaded = _walFile != null && await _walFile!.exists() ? await _loadIndex(_walFile!) : null;
-    final indexed = loaded ?? await _loadFromBackup();
+  /// Runs one immediate page during startup. Further pages are scheduled in
+  /// the background, and normal index writes also request maintenance.
+  static Future<void> retireCommittedLiveWalReceipts() async {
+    final hasMore = await _saveLock.withResource(_retireCommittedLiveWalReceiptsLocked);
+    if (hasMore) _continueLiveWalReceiptRetirement();
+  }
+
+  static Future<bool> _retireCommittedLiveWalReceiptsLocked() async {
+    final primary = _walFile;
+    final backup = _walBackupFile;
+    if (primary == null || backup == null) return false;
+    return LiveWalReceipt.retireCommitted(primary, backup,
+        loadBindings: _publishIndexProjections ? _retirementBindingsLocked : LiveWalReceipt.readIndexBindings);
+  }
+
+  static void _scheduleLiveWalReceiptRetirement() {
+    if (_liveWalReceiptRetirementRunning || _liveWalReceiptRetirementTimer != null) {
+      _liveWalReceiptRetirementRequested = true;
+      return;
+    }
+    _armLiveWalReceiptRetirement();
+  }
+
+  static void _continueLiveWalReceiptRetirement() {
+    if (_liveWalReceiptRetirementRunning || _liveWalReceiptRetirementTimer != null) return;
+    _armLiveWalReceiptRetirement();
+  }
+
+  static void _armLiveWalReceiptRetirement() {
+    _liveWalReceiptRetirementTimer = Timer(liveWalReceiptMaintenanceDelay, () {
+      _liveWalReceiptRetirementTimer = null;
+      unawaited(_runScheduledLiveWalReceiptRetirement());
+    });
+  }
+
+  static Future<void> _runScheduledLiveWalReceiptRetirement() async {
+    if (_liveWalReceiptRetirementRunning) {
+      _liveWalReceiptRetirementRequested = true;
+      return;
+    }
+    _liveWalReceiptRetirementRunning = true;
+    var hasMore = false;
+    try {
+      hasMore = await _saveLock.withResource(_retireCommittedLiveWalReceiptsLocked);
+    } catch (_) {
+      // A maintenance pass never changes the result of an index write.
+    } finally {
+      _liveWalReceiptRetirementRunning = false;
+      if (hasMore) {
+        _continueLiveWalReceiptRetirement();
+      } else if (_liveWalReceiptRetirementRequested) {
+        _liveWalReceiptRetirementRequested = false;
+        _continueLiveWalReceiptRetirement();
+      }
+    }
+  }
+
+  @visibleForTesting
+  static bool get liveWalReceiptMaintenanceScheduledForTesting => _liveWalReceiptRetirementTimer != null;
+
+  @visibleForTesting
+  static Future<void> runLiveWalReceiptMaintenanceForTesting() async {
+    _liveWalReceiptRetirementTimer?.cancel();
+    _liveWalReceiptRetirementTimer = null;
+    await _runScheduledLiveWalReceiptRetirement();
+  }
+
+  @visibleForTesting
+  static void cancelLiveWalReceiptMaintenanceForTesting() => _cancelLiveWalReceiptMaintenance();
+
+  static Future<int> purgeUnindexedLiveWalReceipts({
+    required Set<String> owners,
+    required Set<String> reservedNames,
+    required bool Function(String) mayDelete,
+  }) =>
+      _saveLock.withResource(() async {
+        final primary = _walFile;
+        final backup = _walBackupFile;
+        if (primary == null || backup == null) return 0;
+        return LiveWalReceipt.purgeUnindexed(primary, backup,
+            owners: owners, reservedNames: reservedNames, mayDelete: mayDelete);
+      });
+
+  static Future<bool> matchesPendingLiveWalPurge(File audio, Wal wal) => _saveLock.withResource(() async {
+        final primary = _walFile;
+        final backup = _walBackupFile;
+        if (primary == null || backup == null) return false;
+        return LiveWalReceipt.matchesPendingPurge(audio, wal, primary, backup);
+      });
+
+  static Future<List<Wal>> _loadWals() async {
+    final indexed = await _loadIndexedWals();
     return MobileBatchBuffer.recover(_walFile!.parent, indexed);
   }
 
-  /// Null means the index is unusable; a partially valid index retains every
-  /// readable entry and archives the original bytes before writing the repair.
-  static Future<List<Wal>?> _loadIndex(File file) async {
+  static List<Wal> _identity(List<Wal> rows) => rows;
+  static Future<List<Wal>> _loadIndexedWals() => _readIndexed(_identity);
+
+  static const _publishIndexProjections = bool.fromEnvironment('OMI_WORKER_INDEX_PROJECTIONS', defaultValue: true);
+  static final _retirementBindings = <String, RetirementBindings>{};
+
+  static Future<RetirementBindings> _retirementBindingsLocked(File file) async {
+    final cached = _retirementBindings[file.path];
+    if (cached != null) return cached;
+    final revision = _indexRevision;
+    RetirementBindings bindings;
+    if (file.path == _walFile?.path) {
+      // A cold retirement pass can also warm custody, but only its normal
+      // reader may quarantine/repair. Invalid schemas have no bindings.
+      try {
+        final read = await _readIndexFile(file.path, CustodyIndex.new, includeBindings: true);
+        bindings = read.bindings!;
+        if (read.repair == null && revision == _indexRevision) {
+          _custody = (revision: revision, index: read.value);
+        }
+      } on FormatException catch (error) {
+        if (error.message != 'invalid_schema') rethrow;
+        bindings = {};
+      }
+    } else {
+      bindings = await LiveWalReceipt.readIndexBindings(file);
+    }
+    if (_indexRevision == revision) _retirementBindings[file.path] = bindings;
+    return bindings;
+  }
+
+  static ({int revision, CustodyIndex index})? _custody;
+  @visibleForTesting
+  static int custodyLoads = 0;
+
+  static Future<({int revision, CustodyIndex index})> loadCustodyIndex() => _saveLock.withResource(() async {
+        if (_walFile == null) await _initLocked();
+        final revision = _indexRevision;
+        final cached = _custody;
+        if (cached != null && cached.revision == revision) return cached;
+        custodyLoads++;
+        final index = await _readIndexed(CustodyIndex.new, includeBindings: _publishIndexProjections);
+        final result = (revision: revision, index: index);
+        if (revision == _indexRevision) {
+          _custody = result;
+          return result;
+        }
+        // This read may itself quarantine a source and return its readable rows.
+        // Preserve that one read's authority without installing a cache entry.
+        // An admitted save still has to acquire this lock and invalidate again.
+        return (revision: _indexRevision, index: index);
+      });
+
+  static Future<T> _readIndexed<T>(T Function(List<Wal>) project, {bool includeBindings = false}) async {
+    if (_walFile == null) await _initLocked();
+    final main = _walFile!;
+    final loaded = await main.exists() ? await _loadIndex(main, project, includeBindings: includeBindings) : null;
+    if (loaded != null) return loaded;
+    final backup = _walBackupFile!;
+    if (await backup.exists()) {
+      final recovered = await _loadIndex(backup, project, includeBindings: includeBindings);
+      if (recovered != null) return recovered;
+    }
+    return project([]);
+  }
+
+  // Capture only sendable inputs in the isolate closure.
+  static Future<({T value, List<Wal>? repair, RetirementBindings? bindings})> _readIndexFile<T>(
+      String path, T Function(List<Wal>) project,
+      {required bool includeBindings}) {
+    indexReadsForTesting++;
+    return offUiIsolate(() {
+      // omi-perf-allow: sync-file-io -- runs inside wal_index_decode with a zero threshold.
+      final envelope = jsonDecode(File(path).readAsStringSync());
+      final result = _decodeIndex(envelope, path);
+      final entries = envelope['wals'] as List;
+      final bindings = includeBindings
+          ? LiveWalReceipt.retirementBindings(
+              entries.map((entry) => LiveWalReceipt.retirementCandidate(entry, readable: result.invalid ? null : true)))
+          : null;
+      return (value: project(result.wals), repair: result.invalid ? result.wals : null, bindings: bindings);
+    }, size: 1, threshold: 0, debugName: 'wal_index_decode');
+  }
+
+  @visibleForTesting
+  static int indexReadsForTesting = 0;
+
+  static Future<T?> _loadIndex<T>(File file, T Function(List<Wal>) project, {required bool includeBindings}) async {
     try {
-      final content = await file.readAsString();
-      final path = file.path;
-      final result = await offUiIsolate(() => _decodeIndex(content, path),
-          size: content.length, threshold: 0, debugName: 'wal_index_decode');
-      final loaded = result.wals;
-      final invalid = result.invalid;
-      if (invalid) {
+      final revision = _indexRevision;
+      final result = await _readIndexFile(file.path, project, includeBindings: includeBindings);
+      final bindings = result.bindings;
+      if (bindings != null && revision == _indexRevision) _retirementBindings[file.path] = bindings;
+      final loaded = result.repair;
+      if (loaded != null) {
         await _quarantineIndex(file, 'invalid_entry');
         if (identical(file, _walFile)) {
           try {
@@ -67,7 +271,7 @@ class WalFileManager {
           }
         }
       }
-      return loaded;
+      return result.value;
     } catch (error) {
       await _quarantineIndex(
           file, error is FormatException && error.message == 'invalid_schema' ? 'invalid_schema' : 'unreadable');
@@ -81,16 +285,30 @@ class WalFileManager {
     @visibleForTesting SendPort? beforeWriteForTesting,
   }) =>
       _saveLock.withResource(() async {
-        if (_walFile == null) await init();
-        return WalIndexWorker.start(_walFile!.path,
+        if (_walFile == null) await _initLocked();
+        final target = _walFile!.path;
+        return WalIndexWorker.start(target,
+            publishProjections: _publishIndexProjections,
             seedFromDisk: seedFromDisk,
             seedPath: seedPath,
-            beforeWriteForTesting: beforeWriteForTesting,
-            serialize: (write) => _saveLock.withResource(write));
+            beforeWriteForTesting: beforeWriteForTesting, serialize: (write) async {
+          await _saveLock.withResource(() async {
+            _invalidateIndex();
+            final revision = _indexRevision;
+            final commit = await write();
+            if (commit != null && revision == _indexRevision && target == _walFile?.path) {
+              final custody = commit.custody;
+              if (custody != null) _custody = (revision: revision, index: custody);
+              _retirementBindings[target] = commit.main;
+              final backup = commit.backup;
+              if (backup != null) _retirementBindings[_walBackupFile!.path] = backup;
+            }
+          });
+          _scheduleLiveWalReceiptRetirement();
+        });
       });
 
-  static ({List<Wal> wals, bool invalid}) _decodeIndex(String content, String path) {
-    final decoded = jsonDecode(content);
+  static ({List<Wal> wals, bool invalid}) _decodeIndex(Object? decoded, String path) {
     if (decoded is! Map<String, dynamic> || decoded['wals'] is! List) {
       throw const FormatException('invalid_schema');
     }
@@ -98,43 +316,7 @@ class WalFileManager {
     var invalid = false;
     for (final entry in decoded['wals'] as List) {
       try {
-        if (entry is! Map<String, dynamic>) throw const FormatException();
-        // Old indices can omit new optional fields, but a WAL without its
-        // identity or with a wrong scalar type must never enter sync admission.
-        if (entry['timer_start'] is! int || entry['codec'] is! String) throw const FormatException();
-        for (final key in [
-          'channel',
-          'sample_rate',
-          'seconds',
-          'storage_offset',
-          'storage_total_bytes',
-          'file_num',
-          'total_frames',
-          'synced_frame_offset',
-          'retry_count',
-          'last_retry_at',
-          'uploaded_at',
-          'source_frame_start',
-          'source_clock_epoch',
-          'live_ring_id',
-          'live_ordinal_start',
-          'live_ordinal_end',
-        ]) {
-          if (entry[key] != null && entry[key] is! int) throw const FormatException();
-        }
-        for (final key in [
-          'file_path',
-          'device',
-          'device_model',
-          'conversation_id',
-          'recording_session_id',
-          'owner_uid',
-          'capture_root',
-          'job_id',
-        ]) {
-          if (entry[key] != null && entry[key] is! String) throw const FormatException();
-        }
-        loaded.add(Wal.fromJson(entry));
+        loaded.add(decodeWalIndexRow(entry));
       } catch (_) {
         invalid = true;
       }
@@ -152,13 +334,14 @@ class WalFileManager {
   static Future<void> Function(File file)? quarantineRenameForTesting;
 
   static Future<void> _quarantineIndex(File file, String reason) async {
+    _invalidateIndex();
     try {
       if (await file.exists()) {
         final rename = quarantineRenameForTesting;
         if (rename != null) {
           await rename(file);
         } else {
-          await file.rename('${file.path}.corrupt-${DateTime.now().microsecondsSinceEpoch}');
+          await file.rename('${walIndexQuarantinePrefix(file.path)}${DateTime.now().microsecondsSinceEpoch}');
         }
       }
       await BootJournal.instance.record('quarantine:${file.uri.pathSegments.last}', reason);
@@ -188,6 +371,7 @@ class WalFileManager {
   static ({String path, int length, DateTime modified})? _lastWritten;
 
   static Future<bool> saveWals(List<Wal> wals) {
+    _invalidateIndex();
     final queued = _queued;
     if (queued != null) {
       queued.superseded = queued.wals;
@@ -204,8 +388,9 @@ class WalFileManager {
   }
 
   static Future<bool> _saveWals(List<Wal> wals, {List<Wal>? superseded}) async {
+    _invalidateIndex();
     if (_walFile == null) {
-      await init();
+      await _initLocked();
     }
 
     if (_walFile == null) {
@@ -235,6 +420,7 @@ class WalFileManager {
     await _recordWrite(_walFile!);
 
     Logger.debug('Successfully saved ${wals.length} WALs to file');
+    _scheduleLiveWalReceiptRetirement();
     return true;
   }
 
@@ -288,14 +474,6 @@ class WalFileManager {
     }
   }
 
-  /// Load WALs from backup file
-  static Future<List<Wal>> _loadFromBackup() async {
-    if (_walBackupFile == null || !_walBackupFile!.existsSync()) {
-      return [];
-    }
-    return await _loadIndex(_walBackupFile!) ?? [];
-  }
-
   static Future<bool> migrateFromPreferences(List<Wal> prefsWals) async {
     if (prefsWals.isEmpty) {
       Logger.debug('No WALs to migrate from preferences');
@@ -309,15 +487,16 @@ class WalFileManager {
     return success;
   }
 
-  static Future<void> clearAll() async {
-    if (_walFile != null && _walFile!.existsSync()) {
-      await _walFile!.delete();
-    }
-    if (_walBackupFile != null && _walBackupFile!.existsSync()) {
-      await _walBackupFile!.delete();
-    }
-    Logger.debug('Cleared all WAL files');
-  }
+  static Future<void> clearAll() => _saveLock.withResource(() async {
+        _invalidateIndex();
+        if (_walFile != null && _walFile!.existsSync()) {
+          await _walFile!.delete();
+        }
+        if (_walBackupFile != null && _walBackupFile!.existsSync()) {
+          await _walBackupFile!.delete();
+        }
+        Logger.debug('Cleared all WAL files');
+      });
 
   static Future<Map<String, int>> getFileInfo() async {
     int mainFileSize = 0;

@@ -12,9 +12,13 @@ cost and contention control only, never a correctness fence:
   identity: a live row naming this process is adopted with its stored token
   (so a lost commit acknowledgement heals next tick); a row naming another
   holder makes this process follow until that TTL lapses.
-- Any lease-store error fails open: the caller runs its loop exactly as it did
+- Advisory lease-store errors fail open: the caller runs its loop exactly as it did
   before this lease existed. ``BATCH_PIPELINE_LEADER_LEASE_ENABLED=false`` does
   the same unconditionally.
+
+The upload coalescing and projection outbox scan roles always elect, fail
+closed on errors, and supply transactional token witnesses for scan progress.
+Delivery and custody claims survive discovery takeover.
 """
 
 import logging
@@ -23,8 +27,11 @@ import time
 import uuid
 from collections.abc import Callable
 
-from config.batch_pipeline_leader import leader_lease_enabled
+from prometheus_client import Counter
+
+from config.batch_pipeline_leader import leader_lease_enabled, UPLOAD_COALESCING_SCAN
 from config.batch_timeliness import MAX_INTERVAL_SECONDS
+from database.batch_pipeline_leader import LeaseGuard, LeaseLost
 
 logger = logging.getLogger(__name__)
 
@@ -33,12 +40,22 @@ TABLE = 'leases'
 # separate: each already ran its own recovery before replicas existed.
 PUMP_RECOVERY = 'pump_recovery'
 SERVING_MAINTENANCE = 'serving_maintenance'
+SERVING_LEGACY_METRICS = 'serving_legacy_metrics'
 QUEUE_METRICS = 'queue_metrics'
 TIMELINESS_METRICS = 'timeliness_metrics'
+PROJECTION_OUTBOX_SCAN = 'projection_outbox_scan'
+STRICT_ROLES = frozenset({UPLOAD_COALESCING_SCAN, PROJECTION_OUTBOX_SCAN})
 # Cover supervised tick jitter and sample RPCs between configured samples;
 # the default sampling cadence remains 300s.
 TIMELINESS_LEASE_GRACE_SECONDS = 60.0
-ROLES = frozenset({PUMP_RECOVERY, SERVING_MAINTENANCE, QUEUE_METRICS, TIMELINESS_METRICS})
+ROLES = STRICT_ROLES | {
+    PUMP_RECOVERY,
+    SERVING_MAINTENANCE,
+    SERVING_LEGACY_METRICS,
+    QUEUE_METRICS,
+    TIMELINESS_METRICS,
+}
+LEASE_EVENTS = Counter('omi_batch_leader_lease_total', 'Lease checks by static role and outcome', ['role', 'outcome'])
 
 
 class LeaderLease:
@@ -64,11 +81,12 @@ class LeaderLease:
         self.holder = holder or uuid.uuid4().hex
         self.clock = clock
         self.token: str | None = None
+        self._expires_at: float | None = None
         self._lock = threading.Lock()
 
     def acquire(self) -> bool:
         """True when this replica should run the guarded loop this tick."""
-        if not leader_lease_enabled():
+        if self.role not in STRICT_ROLES and not leader_lease_enabled():
             return True
         # One process-local holder may be acquired from several executor
         # threads (serving supervisor and /metrics); serialize so a losing
@@ -77,11 +95,14 @@ class LeaderLease:
             return self._acquire()
 
     def _acquire(self) -> bool:
-        now = self.clock()
+        LEASE_EVENTS.labels(role=self.role, outcome='attempt').inc()
         current, candidate = self.token, uuid.uuid4().hex  # Minted outside the retryable body.
+        expiry: list[float | None] = [None]
 
         def body(tx):
+            LEASE_EVENTS.labels(role=self.role, outcome='transaction_attempt').inc()
             row = tx.get(TABLE, self.role)
+            now = self.clock()  # A retried acquisition never extends an already stale clock.
             expires_at = float(row.get('expires_at') or 0)
             live = bool(row) and expires_at > now
             if live and row.get('holder') != self.holder:
@@ -90,7 +111,9 @@ class LeaderLease:
             # token was lost (ambiguous commit acknowledgement): adopt it.
             token = (row.get('token') or candidate) if live else candidate
             if live and token == row.get('token') and expires_at - now > self.ttl_seconds / 2:
+                expiry[0] = expires_at
                 return token  # Still well inside our TTL: read-only renewal.
+            expiry[0] = now + self.ttl_seconds
             tx.put(
                 TABLE,
                 self.role,
@@ -98,7 +121,7 @@ class LeaderLease:
                     'role': self.role,
                     'holder': self.holder,
                     'token': token,
-                    'expires_at': now + self.ttl_seconds,
+                    'expires_at': expiry[0],
                     'renewed_at': now,
                 },
             )
@@ -107,12 +130,19 @@ class LeaderLease:
         try:
             token = self.store.run(body)
         except Exception as error:
+            strict = self.role in STRICT_ROLES
+            LEASE_EVENTS.labels(role=self.role, outcome='error').inc()
             logger.warning(
-                'event=batch_leader_lease role=%s outcome=fail_open exception_type=%s',
+                'event=batch_leader_lease role=%s outcome=%s exception_type=%s',
                 self.role,
+                'fail_closed' if strict else 'fail_open',
                 type(error).__name__,
             )
-            return True
+            if strict:
+                self.token = None
+                self._expires_at = None
+            return not strict
+        LEASE_EVENTS.labels(role=self.role, outcome='leader' if token is not None else 'follower').inc()
         if token != current:
             logger.info(
                 'event=batch_leader_lease role=%s outcome=%s',
@@ -120,4 +150,17 @@ class LeaderLease:
                 'acquired' if token is not None else 'follower',
             )
         self.token = token
+        self._expires_at = expiry[0] if token is not None else None
         return token is not None
+
+    def is_current_holder(self) -> bool:
+        """Check the last acquired lease locally without renewing or writing it."""
+        if self.role not in STRICT_ROLES and not leader_lease_enabled():
+            return True
+        return self.token is not None and self._expires_at is not None and self.clock() < self._expires_at
+
+    def guard(self) -> LeaseGuard:
+        """Immutable token for a strict scan, never the mutable next acquisition."""
+        if self.role not in STRICT_ROLES or self.token is None:
+            raise LeaseLost('strict scan ownership required')
+        return LeaseGuard(self.role, self.holder, self.token, self.clock)

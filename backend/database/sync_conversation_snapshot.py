@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from config import sync_operation_snapshot
+from database import transcript_multipart
 from database.conversation_revisions import firestore_revision_datetime
 from database.sync_snapshot_resolve_cache import memoize_resolve
 
@@ -12,6 +13,7 @@ from database.sync_snapshot_resolve_cache import memoize_resolve
 class SyncConversationSnapshot:
     conversation_id: str
     document: Any
+    read_deadline: transcript_multipart.ReadDeadline
 
     def to_dict(self) -> dict:
         # Firestore DocumentSnapshot owns immutable stored data; to_dict returns
@@ -33,6 +35,7 @@ def resolve_snapshot(
     lever enabled, discovery results may repeat within that job only. Mutation
     transactions and later deliveries must still establish fresh authority.
     """
+    deadline = transcript_multipart.current_read_deadline() or transcript_multipart.ReadDeadline.start()
     user = None
     seen: set[str] = set()
     current_id = conversation_id
@@ -49,7 +52,7 @@ def resolve_snapshot(
         if not row or row.get('owner_uid', uid) != uid or row.get('id', current_id) != current_id:
             return None
         if not row.get('deleted'):
-            return SyncConversationSnapshot(current_id, document)
+            return SyncConversationSnapshot(current_id, document, deadline)
         successor = row.get('sync_merged_into')
         if not isinstance(successor, str) or not successor:
             return None
@@ -57,6 +60,7 @@ def resolve_snapshot(
     return None
 
 
+@transcript_multipart.bounded_read_attempt
 def read_redirected(
     uid: str,
     conversation_id: str,
@@ -80,7 +84,8 @@ def read_redirected(
         return None
     if sync_operation_snapshot.enabled():
         sync_operation_snapshot.avoided('redirect_hydration')
-        data = hydrate(uid, resolved.to_dict(), firestore_client=operation_client(), read_site=read_site)
+        with transcript_multipart.use_read_deadline(resolved.read_deadline):
+            data = hydrate(uid, resolved.to_dict(), firestore_client=operation_client(), read_site=read_site)
     else:
         data = read_current(uid, resolved.conversation_id, firestore_client=operation_client(), read_site=read_site)
     if data is not None:

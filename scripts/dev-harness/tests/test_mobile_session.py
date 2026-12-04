@@ -58,26 +58,56 @@ class TestAcquire:
 
         root = ms.sessions_root(REPO_ROOT, env)
         offsets = list(range(ms.PORT_OFFSET_MIN, ms.PORT_OFFSET_MAX + 1, ms.PORT_OFFSET_STEP))
-        port_sets = {
-            offset: set(config.harness_ports_from_env({config.PORT_OFFSET_ENV: str(offset)}).values())
+        port_sets = {offset: set(ms.session_ports(offset, env).values()) for offset in offsets}
+        assert all(
+            set(config.harness_ports_from_env({config.PORT_OFFSET_ENV: str(offset)}).values()) < port_sets[offset]
             for offset in offsets
-        }
+        ), "a session claims its derived service ports on top of the core harness ports"
         intersecting = [(left, right) for left, right in combinations(offsets, 2) if port_sets[left] & port_sets[right]]
         assert intersecting, "the configured offset space must include cross-role port collisions"
         for left, right in intersecting:
             first_ports = ms._claim_port_offset(
-                root, f"oms-left-{left}", requested_offset=left, listeners=_no_listeners
+                root, f"oms-left-{left}", requested_offset=left, listeners=_no_listeners, env=env
             )[1]
             assert set(first_ports.values()) == port_sets[left]
             for port in port_sets[left]:
                 assert (root / "ports" / f"port-{port}.json").is_file()
             with pytest.raises(ms.SessionError, match="already claimed"):
-                ms._claim_port_offset(root, f"oms-right-{right}", requested_offset=right, listeners=_no_listeners)
-            ms._release_port_offset(root, left, f"oms-left-{left}")
+                ms._claim_port_offset(
+                    root, f"oms-right-{right}", requested_offset=right, listeners=_no_listeners, env=env
+                )
+            ms._release_port_offset(root, left, f"oms-left-{left}", env=env)
             for port in port_sets[left]:
                 assert not (root / "ports" / f"port-{port}.json").exists()
-            ms._claim_port_offset(root, f"oms-right-{right}", requested_offset=right, listeners=_no_listeners)
-            ms._release_port_offset(root, right, f"oms-right-{right}")
+            ms._claim_port_offset(root, f"oms-right-{right}", requested_offset=right, listeners=_no_listeners, env=env)
+            ms._release_port_offset(root, right, f"oms-right-{right}", env=env)
+
+    def test_session_ports_add_the_derived_services_the_session_stack_starts(self) -> None:
+        from dev_harness import local_finalize, local_stripe, local_stt, local_voice
+
+        ports = ms.session_ports(100, {})  # sessions default to offline providers
+        assert ports["local_stripe"] == ports["backend"] + local_stripe.PORT_OFFSET == 8106
+        assert ports["fake_llm"] == ports["backend"] + local_finalize.FAKE_LLM_PORT_OFFSET == 8107
+        assert "local_stt" not in ports
+        assert "local_voice" not in ports
+        parakeet = ms.session_ports(100, {"OMI_LOCAL_STT": "parakeet"})
+        assert parakeet["local_stt"] == 8100 + local_stt.PORT_OFFSET
+        assert parakeet["local_voice"] == 8100 + local_voice.PORT_OFFSET
+        assert "local_voice" not in ms.session_ports(100, {"OMI_LOCAL_STT": "parakeet", "OMI_LOCAL_VOICE_EMBEDDING": "off"})
+        assert "local_stripe" not in ms.session_ports(100, {"OMI_LOCAL_STRIPE": "off"})
+        assert "fake_llm" not in ms.session_ports(100, {"PROVIDER_MODE": "real"})
+
+    def test_a_held_local_stripe_port_refuses_the_offset_and_its_claim_is_released(self, env: dict) -> None:
+        with pytest.raises(ms.SessionError, match="port 8106 held"):
+            ms.acquire(REPO_ROOT, env, name="busy", offset=100, listeners=lambda port: (4242,) if port == 8106 else ())
+        lease = ms.acquire(REPO_ROOT, env, name="stripe", offset=100, listeners=_no_listeners)
+        assert lease["ports"]["local_stripe"] == 8106 and lease["ports"]["fake_llm"] == 8107
+        claims = ms.sessions_root(REPO_ROOT, env) / "ports"
+        assert json.loads((claims / "port-8106.json").read_text("utf-8"))["session_id"] == lease["session_id"]
+        ms._release_port_offset(
+            ms.sessions_root(REPO_ROOT, env), 100, lease["session_id"], ports=lease["ports"], env={"OMI_LOCAL_STRIPE": "off"}
+        )
+        assert not (claims / "port-8106.json").exists(), "release follows the lease, not today's environment"
 
     def test_duplicate_name_is_refused_with_owner_hint(self, tmp_path: Path, env: dict) -> None:
         ms.acquire(REPO_ROOT, env, name="dup", listeners=_no_listeners)

@@ -1,5 +1,6 @@
 #include "codec.h"
 
+#include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/ring_buffer.h>
@@ -28,29 +29,29 @@ void set_codec_callback(codec_callback callback)
 // Input
 //
 
-uint8_t codec_ring_buffer_data[AUDIO_BUFFER_SAMPLES * 2]; // 2 bytes per sample
-struct ring_buf codec_ring_buf;
-K_SEM_DEFINE(codec_data_sem, 0, NETWORK_RING_BUF_SIZE);
-int codec_receive_pcm(int16_t *data, size_t len) // this gets called after mic data is finished
-{
+struct pcm_frame {
+    uint32_t frame;
+    int16_t samples[CODEC_PACKAGE_SAMPLES];
+};
+static uint8_t pcm_storage[sizeof(struct pcm_frame) * (AUDIO_BUFFER_SAMPLES / CODEC_PACKAGE_SAMPLES)];
+static struct ring_buf pcm_queue;
+K_SEM_DEFINE(codec_data_sem, 0, 1);
+static struct pcm_frame input;    // sole producer: mic thread
+static struct pcm_frame encoding; // sole consumer: codec thread
 
-    int written = ring_buf_put(&codec_ring_buf, (uint8_t *) data, len * 2);
-    if (written != len * 2) {
+int codec_receive_pcm(int16_t *data, uint32_t frame)
+{
+    if (ring_buf_space_get(&pcm_queue) < sizeof(input)) {
         omi_diagnostics_inc_mic_overrun();
-        LOG_ERR("Failed to write %d bytes to codec ring buffer", len * 2);
         return -1;
     }
-
+    input.frame = frame;
+    memcpy(input.samples, data, sizeof(input.samples));
+    ring_buf_put(&pcm_queue, (uint8_t *) &input, sizeof(input));
     k_sem_give(&codec_data_sem);
-
     return 0;
 }
 
-//
-// Thread
-//
-
-int16_t codec_input_samples[CODEC_PACKAGE_SAMPLES];
 uint8_t codec_output_bytes[CODEC_OUTPUT_MAX_BYTES];
 K_THREAD_STACK_DEFINE(codec_stack, 19000);
 static struct k_thread codec_thread;
@@ -72,17 +73,11 @@ void codec_entry()
     uint16_t output_size;
     while (1) {
         k_sem_take(&codec_data_sem, K_FOREVER);
-
-        while (ring_buf_size_get(&codec_ring_buf) >= CODEC_PACKAGE_SAMPLES * 2) {
-            // Read package
-            ring_buf_get(&codec_ring_buf, (uint8_t *) codec_input_samples, CODEC_PACKAGE_SAMPLES * 2);
-
-            // Run Codec
+        while (ring_buf_size_get(&pcm_queue) >= sizeof(encoding)) {
+            ring_buf_get(&pcm_queue, (uint8_t *) &encoding, sizeof(encoding));
             output_size = execute_codec();
-
-            // Notify
-            if (_callback) {
-                _callback(codec_output_bytes, output_size);
+            if (_callback && output_size) {
+                _callback(codec_output_bytes, output_size, encoding.frame);
             }
         }
     }
@@ -109,7 +104,7 @@ int codec_start()
 #endif
 
     // Thread
-    ring_buf_init(&codec_ring_buf, sizeof(codec_ring_buffer_data), codec_ring_buffer_data);
+    ring_buf_init(&pcm_queue, sizeof(pcm_storage), pcm_storage);
     k_thread_create(&codec_thread,
                     codec_stack,
                     K_THREAD_STACK_SIZEOF(codec_stack),
@@ -134,7 +129,7 @@ int codec_start()
 uint16_t execute_codec()
 {
     opus_int32 size = opus_encode(
-        m_opus_state, codec_input_samples, CODEC_PACKAGE_SAMPLES, codec_output_bytes, sizeof(codec_output_bytes));
+        m_opus_state, encoding.samples, CODEC_PACKAGE_SAMPLES, codec_output_bytes, sizeof(codec_output_bytes));
     if (size < 0) {
         LOG_WRN("Opus encoding failed: %d", size);
         return 0;

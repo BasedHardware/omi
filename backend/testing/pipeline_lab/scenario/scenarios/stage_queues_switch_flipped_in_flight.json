@@ -1,0 +1,296 @@
+{
+  "name": "stage_queues_switch_flipped_in_flight",
+  "description": "Builder stages on their own queues: the rollout switch stage_queues is turned off and on with work in flight, and nothing is stranded. Four conversations close on silence, one per period. A (switch on): its summary task runs and leaves memory owed; the memory task waits behind filler and is served after the switch is turned off at 800 s. B (switch off): summarised with its memories inside the grouping task, as before the split; no task is created for it. C (on again from 2000 s): its summary task waits behind filler and runs after the switch is turned off again at 2800 s, so that pass extracts the memories itself and leaves nothing owed. D (on from 3300 s): every stage on its own queue. Handlers never read the switch, so each conversation ends with one summary and one memory extraction.",
+  "env": {
+    "OMI_RELIABILITY_EXPERIMENTS": "stage_queues"
+  },
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "A",
+      "origin": "O",
+      "session": "S1",
+      "audio": [
+        0,
+        200
+      ],
+      "transcript_at": 260,
+      "speech": [
+        {
+          "fill": [
+            0.5,
+            195
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "B",
+      "origin": "O",
+      "session": "S2",
+      "audio": [
+        900,
+        1100
+      ],
+      "transcript_at": 1160,
+      "speech": [
+        {
+          "fill": [
+            900.5,
+            1095
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "C",
+      "origin": "O",
+      "session": "S3",
+      "audio": [
+        2000,
+        2200
+      ],
+      "transcript_at": 2260,
+      "speech": [
+        {
+          "fill": [
+            2000.5,
+            2195
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "D",
+      "origin": "O",
+      "session": "S4",
+      "audio": [
+        3600,
+        3800
+      ],
+      "transcript_at": 3860,
+      "speech": [
+        {
+          "fill": [
+            3600.5,
+            3795
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "switches": [
+    {
+      "at": 800,
+      "env": {
+        "OMI_RELIABILITY_EXPERIMENTS": ""
+      }
+    },
+    {
+      "at": 2000,
+      "env": {
+        "OMI_RELIABILITY_EXPERIMENTS": "stage_queues"
+      }
+    },
+    {
+      "at": 2800,
+      "env": {
+        "OMI_RELIABILITY_EXPERIMENTS": ""
+      }
+    },
+    {
+      "at": 3300,
+      "env": {
+        "OMI_RELIABILITY_EXPERIMENTS": "stage_queues"
+      }
+    }
+  ],
+  "queues": {
+    "limits": {
+      "conversations-v3-summary": {
+        "slots": 1
+      },
+      "conversations-v3-memory": {
+        "slots": 1
+      }
+    },
+    "filler": [
+      {
+        "queue": "conversations-v3-memory",
+        "at": 0,
+        "tasks": 1,
+        "seconds": 1000
+      },
+      {
+        "queue": "conversations-v3-summary",
+        "at": 2500,
+        "tasks": 1,
+        "seconds": 400
+      }
+    ]
+  },
+  "expect": [
+    {
+      "at": 790,
+      "label": "a_memory_owed_when_switched_off",
+      "conversation_of": "A",
+      "summary_owed": false,
+      "memory_runs": 0
+    },
+    {
+      "at": 1900,
+      "label": "a_memory_served_while_off",
+      "conversation_of": "A",
+      "summary_owed": false,
+      "memory_runs": 1,
+      "memory_final": true
+    },
+    {
+      "at": 1900,
+      "label": "b_whole_pass_in_the_grouping_task_while_off",
+      "conversation_of": "B",
+      "recordings": [
+        "B"
+      ],
+      "has_notes": true,
+      "summary_owed": false,
+      "memory_runs": 1,
+      "memory_final": true
+    },
+    {
+      "at": 1900,
+      "label": "no_task_for_b",
+      "queue": "conversations-v3-summary",
+      "created": 1,
+      "ran": 1
+    },
+    {
+      "at": 2790,
+      "label": "c_summary_task_waiting_when_switched_off",
+      "conversation_of": "C",
+      "summary_owed": true,
+      "memory_runs": 0
+    },
+    {
+      "at": 2950,
+      "label": "c_summary_task_served_while_off",
+      "conversation_of": "C",
+      "has_notes": true,
+      "summary_owed": false,
+      "memory_runs": 1,
+      "memory_final": true
+    },
+    {
+      "at": 2950,
+      "label": "c_left_no_memory_task",
+      "queue": "conversations-v3-memory",
+      "created": 1,
+      "ran": 1
+    },
+    {
+      "label": "a_end",
+      "conversation_of": "A",
+      "recordings": [
+        "A"
+      ],
+      "visible": true,
+      "has_notes": true,
+      "summary_owed": false,
+      "memory_runs": 1,
+      "holders": 1
+    },
+    {
+      "label": "b_end",
+      "conversation_of": "B",
+      "recordings": [
+        "B"
+      ],
+      "visible": true,
+      "has_notes": true,
+      "summary_owed": false,
+      "memory_runs": 1,
+      "holders": 1
+    },
+    {
+      "label": "c_end",
+      "conversation_of": "C",
+      "recordings": [
+        "C"
+      ],
+      "visible": true,
+      "has_notes": true,
+      "summary_owed": false,
+      "memory_runs": 1,
+      "holders": 1
+    },
+    {
+      "label": "d_end",
+      "conversation_of": "D",
+      "recordings": [
+        "D"
+      ],
+      "visible": true,
+      "has_notes": true,
+      "summary_owed": false,
+      "memory_runs": 1,
+      "memory_final": true,
+      "holders": 1
+    },
+    {
+      "label": "summary_tasks_a_c_d",
+      "queue": "conversations-v3-summary",
+      "created": 3,
+      "ran": 3,
+      "retries": 0,
+      "dropped": 0
+    },
+    {
+      "label": "memory_tasks_a_d",
+      "queue": "conversations-v3-memory",
+      "created": 2,
+      "ran": 2,
+      "retries": 0,
+      "dropped": 0
+    }
+  ],
+  "budget": {
+    "reads": 764,
+    "writes": 200,
+    "deletes": 4,
+    "noop_writes": 20,
+    "vendor_calls": {
+      "stt": 0,
+      "llm": 23
+    },
+    "note": "Measured 2026-11-30 at the head that added it (694 reads, 181 writes, 4 delete(s), 20 no-op, 0 STT, 22 LLM; reads and writes capped about +10%). noop_writes is the current count, not a target: every one is database/conversations_v3_leases.py renew rewriting the lease at the instant it was claimed (the lab clock does not move inside one event)."
+  }
+}

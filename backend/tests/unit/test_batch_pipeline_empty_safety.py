@@ -6,8 +6,10 @@ from unittest.mock import Mock
 
 import numpy as np
 import pytest
+from prometheus_client import CollectorRegistry
 
 from config.batch_pipeline_empty_asr import safety_net_enabled
+from diarizer import asr_spend
 from diarizer.batch_pipeline import PipelineWorker
 from diarizer.batch_pipeline_models import ParakeetWords
 from tests.unit.test_batch_pipeline_worker import item
@@ -37,6 +39,49 @@ def test_ship_on_and_explicit_kill_switch(monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_EMPTY_ASR_SAFETY_NET_ENABLED', 'false')
     assert not safety_net_enabled()
     assert terminal_empty_payload(2, [{'start': 0, 'end': 1}])['outcome'] == 'no_recoverable_speech'
+
+
+def test_two_recognizer_close_is_default_off_and_needs_two_validated_empty_receipts(monkeypatch):
+    from config.batch_pipeline_empty_asr import terminal_empty_allowed, two_recognizer_empty_close_enabled
+
+    spans = [{'start': 0, 'end': 1}]
+    empty = lambda name: {'provider': name, 'outcome': 'empty', 'word_count': 0}
+    both = {'modulate': empty('modulate'), 'soniox': empty('soniox')}
+    monkeypatch.delenv('BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED', raising=False)
+    assert not two_recognizer_empty_close_enabled()
+    assert not terminal_empty_allowed(spans, recognizer_receipts=both)
+    monkeypatch.setenv('BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED', 'true')
+    assert terminal_empty_allowed(spans, recognizer_receipts=both)
+    # One recognizer, an unvalidated answer, words, or a mislabelled receipt keep the audio held.
+    assert not terminal_empty_allowed(spans)
+    assert not terminal_empty_allowed(spans, recognizer_receipts={'modulate': empty('modulate')})
+    for change in ({'outcome': 'error'}, {'word_count': 1}, {'word_count': None}, {'provider': 'modulate'}):
+        assert not terminal_empty_allowed(spans, recognizer_receipts={**both, 'soniox': {**both['soniox'], **change}})
+    with pytest.raises(Exception):
+        terminal_empty_payload(2, spans)
+    assert terminal_empty_payload(2, spans, recognizer_receipts=both)['outcome'] == 'no_recoverable_speech'
+
+
+def test_language_guarded_close_has_its_own_default_off_switch(monkeypatch):
+    from config.batch_pipeline_empty_asr import language_guarded_empty_close_enabled, terminal_empty_allowed
+
+    spans = [{'start': 0, 'end': 1}]
+    empty = lambda name: {'provider': name, 'outcome': 'empty', 'word_count': 0}
+    both = {'modulate': empty('modulate'), 'soniox': empty('soniox')}
+    monkeypatch.delenv('BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED', raising=False)
+    # The unguarded switch never opens the guarded case, and the reverse.
+    monkeypatch.setenv('BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED', 'true')
+    assert not language_guarded_empty_close_enabled()
+    assert not terminal_empty_allowed(spans, recognizer_receipts=both, language_guarded=True)
+    monkeypatch.setenv('BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED', 'false')
+    monkeypatch.setenv('BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED', 'true')
+    assert terminal_empty_allowed(spans, recognizer_receipts=both, language_guarded=True)
+    assert not terminal_empty_allowed(spans, recognizer_receipts=both)
+    assert not terminal_empty_allowed(spans, recognizer_receipts={'modulate': empty('modulate')}, language_guarded=True)
+    with pytest.raises(Exception):
+        terminal_empty_payload(2, spans, recognizer_receipts=both)
+    payload = terminal_empty_payload(2, spans, recognizer_receipts=both, language_guarded=True)
+    assert payload['outcome'] == 'no_recoverable_speech'
 
 
 def make_worker(*, vad, retry, decode=None, stream=None):
@@ -139,17 +184,27 @@ def test_retry_authorization_refusal_cannot_dispatch_or_terminally_complete(monk
 
 @pytest.mark.parametrize('near_empty', [False, True])
 def test_empty_or_near_empty_retry_hands_off_with_measured_vad(near_empty):
-    retry = Mock(return_value=[{'word': '.', 'timestamp': [1, 2]}] if near_empty else [])
+    model = Mock()
+    model.transcribe.side_effect = [
+        [SimpleNamespace(text='.' if near_empty else '', timestamp={'word': words if near_empty else []})]
+        for words in ([{'word': '.', 'start': 0.1, 'end': 0.2}], [{'word': '.', 'start': 3, 'end': 4}])
+    ]
+    provider = ParakeetWords(model)
+    retry = Mock(wraps=provider.recover_empty)
     worker = make_worker(vad=lambda _: [(0, 2)], retry=retry)
-    if near_empty:
-        worker.words.transcribe_batch.side_effect = lambda batch: [
-            [{'word': '.', 'timestamp': [0.1, 0.2]}] for _ in batch
-        ]
-    result = worker.process_batch([item('a', 4)])[0]
+    worker.words = provider
+    registry = CollectorRegistry()
+    with asr_spend.AsrSpend(registry).flight():
+        result = worker.process_batch([item('a', 4)])[0]
     assert isinstance(result, RecoveryWork)
     assert result.measured_held_vad_speech_seconds == 2
     assert result.worker_vad_receipt == vad_receipt(item('a', 4).audio_uri, 64000, 2)
     assert retry.call_count == 1
+    for stage in ('primary', 'recovery'):
+        labels = {'stage': stage, 'audio': 'at_least_2s', 'timing': 'unknown'}
+        expected_outcome = 'near_empty' if near_empty else 'empty'
+        assert registry.get_sample_value('omi_batch_asr_windows_total', {**labels, 'outcome': expected_outcome}) == 1
+        assert registry.get_sample_value('omi_batch_asr_windows_total', {**labels, 'outcome': 'words'}) is None
 
 
 @pytest.mark.parametrize('speech', [0.46, 1.0, 7.1])

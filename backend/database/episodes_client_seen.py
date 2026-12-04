@@ -1,4 +1,4 @@
-"""Redis marker for the episodes client capability (``utils/episodes/client_gate.py``).
+"""Redis marker for beta clients (``utils/conversations/beta_client_marker.py``).
 
 ``episodes:client_seen:{uid}`` exists while the user's app has called a
 ``/v1/episodes`` route within the marker TTL. Uses the shared ``redis_db``

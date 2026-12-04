@@ -1,3 +1,8 @@
+# LIFECYCLE: one-time
+# DELETE-AFTER: https://github.com/BasedHardware/omi/issues/25578
+# RETIRING: legacy sync is dark in production (rollout_cohorts/_ramp legacy_sync=dark);
+# the batch pipeline serves every sync upload. Do not add behaviour or route work here.
+# Deletion is tracked in SCA-2965; tests/unit/test_sync_legacy_import_ratchet.py freezes it.
 """Read-only legacy job reconciliation against durable content receipts.
 
 The requested job remains the client handle even when a redrive completed the
@@ -116,6 +121,7 @@ def get_completed_legacy_status(job_id: str, uid: str, job: dict[str, Any] | Non
         status = {
             'job_id': job_id,
             'status': 'completed',
+            'completed_at': ledger.get('completed_at'),
             'lane': lane if lane in {'fresh', 'backfill'} else 'fresh',
             'total_segments': total,
             'processed_segments': total,

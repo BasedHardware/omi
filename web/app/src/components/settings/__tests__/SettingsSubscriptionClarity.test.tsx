@@ -8,6 +8,10 @@ const mocks = vi.hoisted(() => ({
   selected: vi.fn(),
   succeeded: vi.fn(),
   upgrade: vi.fn(async () => ({ status: 'success' })),
+  cancel: vi.fn(async () => ({
+    status: 'ok',
+    message: 'Subscription scheduled for cancellation.',
+  })),
   subscription: {} as Record<string, unknown>,
 }));
 vi.mock('@tschk/moonshine-next/navigation', () => ({
@@ -30,6 +34,7 @@ vi.mock('@/components/auth/AuthProvider', () => ({
 }));
 vi.mock('@/lib/analytics/subscriptionFunnel', () => ({
   trackPaywallOpened: mocks.opened,
+  trackCheckoutOpened: vi.fn(),
   trackUpgradePlanSelected: mocks.selected,
   trackUpgradeSucceeded: mocks.succeeded,
 }));
@@ -63,6 +68,7 @@ vi.mock('@/lib/api', () => ({
     };
   }),
   upgradeSubscription: mocks.upgrade,
+  cancelSubscription: mocks.cancel,
 }));
 import { SettingsPage, UsageSectionContent } from '../SettingsPage';
 
@@ -128,6 +134,47 @@ describe('Account billing keeps paid identity separate from the allowance', () =
     await waitFor(() =>
       expect(mocks.opened).toHaveBeenCalledExactlyOnceWith('usage_page', 'plus'),
     );
+  });
+  it('treats the cancel endpoint\'s "ok" answer as a recorded cancellation', async () => {
+    const onSubscriptionUpdate = vi.fn();
+    render(
+      <UsageSectionContent
+        allUsage={null}
+        subscription={
+          {
+            plan: 'plus',
+            status: 'active',
+            is_unlimited: true,
+            cancel_at_period_end: false,
+            current_price_id: 'price_plus',
+          } as Parameters<typeof UsageSectionContent>[0]['subscription']
+        }
+        onSubscriptionUpdate={onSubscriptionUpdate}
+        cachedPlans={
+          [
+            {
+              id: 'price_plus',
+              plan_id: 'plus',
+              title: 'Plus Monthly',
+              interval: 'month',
+              price_string: '$17.99/mo',
+            },
+          ] as Parameters<typeof UsageSectionContent>[0]['cachedPlans']
+        }
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Plan' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel Subscription' }));
+    // This page's confirm dialog is a plain panel: its button is the second of the name.
+    expect(
+      await screen.findByRole('heading', { name: 'Cancel Subscription?' }),
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Cancel Subscription' }).at(-1)!,
+    );
+    await waitFor(() => expect(onSubscriptionUpdate).toHaveBeenCalled());
+    expect(mocks.cancel).toHaveBeenCalledOnce();
+    expect(screen.queryByText('Subscription scheduled for cancellation.')).toBeNull();
   });
   it('does not record a paywall when no pricing choices are available', async () => {
     mocks.emptyPlans = true;

@@ -32,18 +32,6 @@ class Priority(IntEnum):
 # David's fresh bar (2026-10-20): capture lag at most 10 min at upload.
 FRESH_CAPTURE_LAG_SECONDS = 600.0
 
-# Terminal exclusion keeps future nonterminal strings visible; the census gates missing/null state.
-MERGE_POLL_TERMINAL_STATES = tuple(
-    'committed dead quarantined privacy_blocked partial_retired provider_superseded'.split()
-)
-
-
-def held_poll_skip_enabled() -> bool:
-    from config.refactor_modes import default_off
-
-    return default_off('BATCH_HELD_POLL_SKIP_ENABLED')
-
-
 # A full grace window is also given to pre-field rows on first observation.
 HELD_DEAD_LETTER_SECONDS = 7 * 86400
 RECORD_DEAD_LETTER_SECONDS = 14 * 86400
@@ -54,6 +42,10 @@ def batch_held_dead_letter_enabled() -> bool:
     from config.policy.kill_switches import kill_switch
 
     return kill_switch('BATCH_HELD_DEAD_LETTER_ENABLED')
+
+
+def parked_job_sweeper_enabled() -> bool:
+    return kill_switch('BATCH_PARKED_JOB_SWEEPER_ENABLED', log=False)
 
 
 def projection_source_deleted_enabled() -> bool:
@@ -110,6 +102,13 @@ def in_percent_cohort(owner_id: str, percent: float) -> bool:
 
     bucket = cohort_bucket(owner_id, '')
     return bucket < percent
+
+
+LIVE_WINDOW_SECONDS = 6 * 60 * 60  # Same default as SYNC_FRESH_MAX_AGE_SECONDS.
+
+
+def live_window_seconds() -> int:
+    return max(1, int(os.getenv('LIVE_WINDOW_SECONDS', str(LIVE_WINDOW_SECONDS))))
 
 
 def fresh_gpu_priority_enabled() -> bool:
@@ -222,12 +221,6 @@ def record_capture_eligible(owner_id: str, capture: dict, *, policy=None) -> boo
     )
 
 
-def shared_live_enabled() -> bool:
-    from config.policy import resolve_stage_policy
-
-    return resolve_stage_policy('', 'scheduler').shared_live
-
-
 def control_candidate_fanout(fanout: int | None = None) -> int:
     """Bound hint reads; 64 restores the previous candidate query width."""
     try:
@@ -239,6 +232,10 @@ def control_candidate_fanout(fanout: int | None = None) -> int:
 
 def admission_parallel_calls_enabled() -> bool:
     return os.getenv('BATCH_ADMISSION_PARALLEL_CALLS', 'true').strip().lower() != 'false'
+
+
+def dispatch_overlap_enabled() -> bool:
+    return os.getenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'false').strip().lower() == 'true'
 
 
 def idle_poll_max_seconds() -> float:
@@ -389,6 +386,14 @@ def worker_silence_disposition_enabled() -> bool:
     )
 
 
+def silence_read_skip_enabled() -> bool:
+    """R9: false restores the full silent-unit projection/accounting path."""
+    return rollout_default_on(
+        'BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED',
+        os.getenv('BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED', 'true').strip().lower() not in {'false', 'off', '0'},
+    )
+
+
 LONG_SPEECH_HANDOFF_SECONDS = 5.0
 
 
@@ -502,6 +507,55 @@ def recovery_dispatch_interval_seconds() -> float:
     return value if 1 <= value <= RECOVERY_DISPATCH_INTERVAL_MAX else RECOVERY_DISPATCH_INTERVAL_DEFAULT
 
 
+RECOVERY_FRESH_WINDOW_MIN = 60
+RECOVERY_FRESH_WINDOW_MAX = 21600
+
+
+def recovery_fresh_window_seconds() -> int:
+    """Default off (0): the dispatch sweep only walks quarantined units in document order.
+
+    A value of 60..21600 turns on the sweep's first pass: units admitted within that many
+    seconds that a worker refused and that no recovery intent has been prepared for are
+    read oldest first (the existing state / recovery_state / enqueued_at index) and
+    handed to recovery by a pass of their own, beside the document-order sweep, which is
+    not changed. The pass only acts on
+    owners admitted by the ``recovery_fresh_dispatch`` rule. Unset, ``0``, ``off``,
+    malformed or out-of-range values keep the pass off.
+    """
+    raw = os.getenv('BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS', '').strip().lower()
+    if not raw or raw == 'off':
+        return 0
+    try:
+        value = int(raw)
+    except ValueError:
+        return 0
+    return value if RECOVERY_FRESH_WINDOW_MIN <= value <= RECOVERY_FRESH_WINDOW_MAX else 0
+
+
+def recovery_catchup_window_seconds(fresh_window: int) -> int:
+    """Default off (0). Only read while the fresh window is on.
+
+    A horizon longer than the fresh window, up to the held expiry, adds a second, paced page to the
+    window pass: the oldest units admitted inside that window that still wait for a
+    recovery intent, an eighth of a pass at a time. It drains stock the fresh window no
+    longer covers in age order instead of leaving it to the document-order walk. Seven
+    days is where a held unit expires. Malformed or out-of-range values keep it off.
+    """
+    raw = os.getenv('BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS', '').strip().lower()
+    if not raw or raw == 'off':
+        return 0
+    try:
+        value = int(raw)
+    except ValueError:
+        return 0
+    return value if 0 < fresh_window < value <= HELD_DEAD_LETTER_SECONDS else 0
+
+
+# Window candidates handed to recovery side by side in one pass. Each hand-off is the same fenced
+# prepare / wake claim / task create as the sweep's; only the waiting on those calls overlaps.
+RECOVERY_WINDOW_DISPATCH_WORKERS = 4
+
+
 SERVING_METRICS_MIN_REFRESH_DEFAULT = 30.0
 SERVING_METRICS_MIN_REFRESH_MAX = 60.0
 
@@ -567,31 +621,6 @@ def projection_striping_enabled() -> bool:
     return kill_switch('BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED')
 
 
-PROJECTION_FINISH_BACKOFF_SECONDS = (60.0, 300.0, 900.0)
-
-
-def projection_finish_backoff_enabled() -> bool:
-    """Default off; only ``true`` defers an unchanged persisted/ready finish walk.
-
-    Dark read lever: with this off the finish page keeps its exact shape and no
-    result field is written. With it on, a finish walk that changed nothing
-    writes a durable next-attempt clock on the row and the page skips rows whose
-    clock has not passed, so a replay of already-projected work costs no reads.
-    A state change clears the clock in the same transaction, so no obligation
-    waits on it. Rollback is this one switch; the field is additive and unused
-    when off, so no backfill is needed.
-    """
-    from config.policy import kill_switch
-
-    return kill_switch('BATCH_PROJECTION_FINISH_BACKOFF_ENABLED')
-
-
-def projection_finish_backoff_delay(step: int) -> float:
-    """60 s, then 300 s, then 900 s for a repeatedly unchanged row; capped."""
-    index = max(0, min(int(step), len(PROJECTION_FINISH_BACKOFF_SECONDS) - 1))
-    return PROJECTION_FINISH_BACKOFF_SECONDS[index]
-
-
 PROJECTION_DISCOVERY_STRIPES = 4096
 _projection_discovery_stripe_value: int | None = None
 _PROJECTION_DISCOVERY_LOCK = threading.Lock()
@@ -632,6 +661,11 @@ def recovered_merge_release_enabled() -> bool:
     from config.policy import kill_switch
 
     return kill_switch('BATCH_PIPELINE_RECOVERED_MERGE_RELEASE_ENABLED')
+
+
+def provider_backlog_release_closed() -> bool:
+    """Live close-only override for the metered gate; unset never opens a gate."""
+    return os.getenv('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED', '').strip().lower() == 'false'
 
 
 def provider_backlog_release_enabled() -> bool:
@@ -715,11 +749,40 @@ def projection_followup_page_enabled() -> bool:
     return kill_switch('BATCH_PIPELINE_PROJECTION_FOLLOWUP_PAGE_ENABLED')
 
 
+def projection_followup_early_coalesce_enabled() -> bool:
+    return kill_switch('BATCH_PIPELINE_FOLLOWUP_EARLY_COALESCE_ENABLED', log=False)
+
+
+def projection_followup_claimed_sibling_skip_enabled() -> bool:
+    """Kill switch: a ready sibling skips its read-only check once a same-page sibling claims completion."""
+    return kill_switch('BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED', log=False)
+
+
 def owner_drain_enabled() -> bool:
     """Kill switch: a per-process owner drain replaces the sweep-shared walk budget."""
     from config.policy import kill_switch
 
     return kill_switch('BATCH_PIPELINE_OWNER_DRAIN_ENABLED')
+
+
+def owner_drain_admission_diagnostics_enabled() -> bool:
+    """Process-local diagnostics only; 0/off/false disable without changing drains."""
+    return os.getenv('BATCH_PIPELINE_OWNER_DRAIN_ADMISSION_DIAGNOSTICS', '1').strip().lower() not in {
+        '0',
+        'off',
+        'false',
+        'no',
+    }
+
+
+def projection_overlap_diagnostics_enabled() -> bool:
+    """Default-on diagnostics; disable before startup without changing discovery."""
+    return os.getenv('BATCH_PIPELINE_PROJECTION_OVERLAP_DIAGNOSTICS', '1').strip().lower() not in {
+        '0',
+        'off',
+        'false',
+        'no',
+    }
 
 
 def serving_projection_sweep_enabled() -> bool:
@@ -729,11 +792,27 @@ def serving_projection_sweep_enabled() -> bool:
     return kill_switch('BATCH_PIPELINE_SERVING_PROJECTION_SWEEP')
 
 
+def projection_outbox_enabled() -> bool:
+    return kill_switch('BATCH_PROJECTION_OUTBOX', log=False)
+
+
 def _pump_bound(raw: str, default: int, maximum: int, minimum: int = 1) -> int:
     try:
         return max(minimum, min(int(raw), maximum))
     except ValueError:
         return default
+
+
+def ready_discovery_cursor_enabled() -> bool:
+    return kill_switch('BATCH_PIPELINE_READY_DISCOVERY_CURSOR_ENABLED', log=False)
+
+
+def ready_discovery_owners_per_tick(default: int = 20) -> int:
+    return _pump_bound(os.getenv('BATCH_PIPELINE_READY_DISCOVERY_OWNERS_PER_TICK', str(default)), 20, 100)
+
+
+def ready_discovery_tick_seconds() -> int:
+    return _pump_bound(os.getenv('BATCH_PIPELINE_READY_DISCOVERY_TICK_SECONDS', '10'), 10, 60)
 
 
 def serving_sweep_page_rows() -> int:
@@ -901,6 +980,35 @@ def projection_followup_slots(default: int = PROJECTION_FOLLOWUP_SLOTS_DEFAULT) 
     return value if 1 <= value <= PROJECTION_FOLLOWUP_SLOTS_MAX else default
 
 
+PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_MAX = 900.0
+
+
+def projection_followup_discovery_interval_is_set() -> bool:
+    """Whether ``BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS`` carries a value.
+
+    A set value, ``0`` included, is an operator's decision for this process and wins over rule
+    batch_scan_pace (``utils.batch_pipeline.push_pace``); an unset one leaves the pace to the rule."""
+    return bool(os.getenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', '').strip())
+
+
+def projection_followup_discovery_interval_seconds() -> float:
+    """Minimum seconds between one serving process's periodic follow-up discovery reads.
+
+    ``0`` (the default) keeps today's behavior: discover on every serving pass whose
+    queue has drained. A positive value paces only the periodic sweep, so fleet sweep
+    volume stops scaling with serving-pass speed. Targeted owner-chain wakes and
+    queued rows are never delayed. Malformed or out-of-range values keep ``0``.
+    """
+    raw = os.getenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', '').strip()
+    try:
+        value = float(raw) if raw else 0.0
+    except ValueError:
+        return 0.0
+    if not math.isfinite(value) or not 0 <= value <= PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_MAX:
+        return 0.0
+    return value
+
+
 PROJECTION_FOLLOWUP_BACKOFF_DEFAULT = 900.0
 PROJECTION_FOLLOWUP_BACKOFF_MAX = 3600.0
 
@@ -1038,6 +1146,21 @@ def merge_head_wait_seconds() -> float:
     return value if value <= MERGE_HEAD_WAIT_MAX else MERGE_HEAD_WAIT_DEFAULT
 
 
+# A head still unready this long after admission is starved stock, not a unit about to finish.
+MERGE_STALE_HEAD_SECONDS = 1800.0
+
+
+# A head still without text this long after admission is not coming within any head wait.
+# Production, 2026-11-30: none of the sampled heads this old got its text within the wait.
+MERGE_GONE_HEAD_SECONDS = 86400.0
+
+
+def merge_stale_head_skip(owner_id: str) -> bool:
+    """Canary: listed owners skip the head wait behind a stale head. Unset or empty: nobody."""
+    raw = os.getenv('BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST', '')
+    return bool(owner_id) and owner_id in {uid.strip() for uid in raw.split(',') if uid.strip()}
+
+
 MERGE_CATCH_UP_DEPTH_DEFAULT = 16
 MERGE_CATCH_UP_DEPTH_MAX = 1000
 
@@ -1085,3 +1208,20 @@ def recovery_wake_lease_seconds() -> int:
     if value == 0:
         return 0
     return value if 120 <= value <= RECOVERY_WAKE_LEASE_MAX else RECOVERY_WAKE_LEASE_DEFAULT
+
+
+def projection_finish_async_skip_enabled() -> bool:
+    """Ship-on: async receipts belong only to the independent follow-up drain."""
+    return kill_switch('BATCH_PROJECTION_FINISH_ASYNC_SKIP_ENABLED')
+
+
+PROJECTION_FINISH_CLASSIFY_PAGE_LIMIT_DEFAULT = 8
+
+
+def projection_finish_classify_page_limit() -> int:
+    """Bound legacy clock updates per page/process; zero pauses classification."""
+    try:
+        value = int(os.getenv('BATCH_PROJECTION_FINISH_CLASSIFY_PAGE_LIMIT', '8'))
+    except ValueError:
+        return PROJECTION_FINISH_CLASSIFY_PAGE_LIMIT_DEFAULT
+    return value if 0 <= value <= 16 else PROJECTION_FINISH_CLASSIFY_PAGE_LIMIT_DEFAULT

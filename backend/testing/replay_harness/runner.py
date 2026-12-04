@@ -35,8 +35,6 @@ async def run_cases(
     from testing.replay_harness.stages.admission import AdmissionDriver
     from testing.replay_harness.stages.capture_upload import CaptureUploadDriver
     from testing.replay_harness.stages.finalization import TitlingDriver
-    from testing.replay_harness.stages.episodes import EpisodesDriver
-
     from testing.replay_harness.stages.privacy_cache import PrivacyCacheDriver
 
     items = []
@@ -55,7 +53,6 @@ async def run_cases(
                     'admission': AdmissionDriver,
                     'capture_upload': CaptureUploadDriver,
                     'titling': TitlingDriver,
-                    'episodes': EpisodesDriver,
                     'privacy_cache': lambda: PrivacyCacheDriver(
                         ttl_override_s=privacy_ttl_override_s, runtime_env=runtime_config
                     ),

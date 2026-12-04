@@ -76,6 +76,14 @@ _driver(
     serving=False,
 )
 
+_driver(
+    'utils.enrichment.unpark.discover',
+    domains={'after': [None, {'deferred_since': T0.timestamp(), 'path': f'sync_reprocess_outbox/{"a" * 64}'}]},
+    neutrals={'limit': (128, 'bounds the operator discovery page only')},
+    profile='operational-enrichment-age-gate-unpark',
+    serving=False,
+)
+
 
 _driver(
     'utils.batch_pipeline.no_speech.discover',
@@ -463,7 +471,10 @@ COVERED_BY['utils.other.list_budget.budgeted_stream_list'] = CoveredByEntry(
 _driver(
     'utils.other.list_budget.budgeted_stream_iter',
     base={'query': ref_collection(f'users/{UID}/memory_items'), 'budget': None},
-    neutrals={'retry': (None, 'optional retry override; forwarded to stream, no filter effect')},
+    neutrals={
+        'retry': (None, 'optional retry override; forwarded to stream, no filter effect'),
+        'transaction': (None, 'read snapshot only; forwarded to stream, no filter effect'),
+    },
     profile='request-budgeted-iterator',
 )
 
@@ -524,11 +535,9 @@ _driver(
 
 
 _driver(
-    'utils.episodes.home_read.list_episode_window',
-    base={'uid': UID, 'start': T0},
-    domains={'end': (T0, T1)},
-    neutrals={'limit': LIMIT, 'cursor': (None, 'snapshot continuation changes the position only')},
-    profile='request-episode-home',
+    'utils.sync.owner_cancel_legacy.find_legacy_content',
+    base={'uid': UID, 'job_id': 'legacy-job'},
+    patchers=(_completed_status_enabled,),
 )
 
 
@@ -585,4 +594,12 @@ _driver(
     base={'space_id': UID, 'entity_id': 'conversation-1'},
     profile='maintenance-lake-conversation-erasure',
     serving=False,
+)
+
+_driver(
+    'utils.memory.recap_review._source_successor',
+    base={'uid': UID},
+    domains={'memory_id': ['retired-memory', 'another-retired-memory']},
+    neutrals={'deadline': (None, 'RPC wall-time bound only; no query-shape change')},
+    profile='recap-learning-source-successor',
 )

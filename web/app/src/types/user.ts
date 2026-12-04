@@ -224,6 +224,8 @@ export interface UserSubscription {
   cancel_at_period_end?: boolean;
   current_price_id?: string;
   features?: string[];
+  // 'play' when Google Play bills this subscription; absent for Stripe.
+  provider?: 'play';
 }
 
 // Pricing option for a plan (matches backend PricingOption)
@@ -259,12 +261,10 @@ export interface CustomerPortalResponse {
   url: string;
 }
 
-// Response from cancel subscription
+// Response from cancel subscription: the endpoint sends only these two fields.
 export interface CancelSubscriptionResponse {
   status: string;
   message: string;
-  cancel_at_period_end?: boolean;
-  current_period_end?: number;
 }
 
 // Response from upgrade subscription
