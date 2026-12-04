@@ -19,12 +19,14 @@ cost on the lane. David approved this on 2026-12-04.
 
 ## Rollout and flags
 
-Ships on with the gateway deploy. `OMI_OUTLINE_CACHE_PREFIX` is unchanged and
-still controls only the backend's stable outline prompt. Rollback: set the lane
-back to `implicit` and redeploy the gateway. That flag does not turn this off.
+Ships on with the gateway deploy behind the kill switch
+`LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE` (default on). Rollback: set it `off` in
+the gateway, and the lane returns to implicit caching. `OMI_OUTLINE_CACHE_PREFIX`
+is unchanged and still controls only the backend's stable outline prompt.
 
 ## Evidence
 
-- Unit: `tests/unit/test_gateway_cache_policy.py` pins the lane at `explicit`.
+- Unit: `tests/unit/test_gateway_cache_policy.py` pins the lane at `explicit` and
+  checks that the kill switch returns it to implicit caching.
 - Production readback after serving: the outline lane's cached-input token
   share in gateway accounting, against the 24 hours before the deploy.

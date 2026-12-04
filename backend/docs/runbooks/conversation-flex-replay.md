@@ -44,8 +44,8 @@ The gateway now applies an explicit cache policy to
 `omi:auto:conversation-v3-outline` on its own (`backend/llm_gateway/config/cache_policies.yaml`),
 whatever `OMI_OUTLINE_CACHE_PREFIX` says. That key still controls only the
 backend's stable outline prompt and its caller-supplied cache fields. To roll
-back gateway outline caching, set the lane back to `implicit` in that file and
-redeploy the gateway.
+back gateway outline caching, set `LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE=off` in the
+gateway; the lane then uses implicit caching. No redeploy of new code is needed.
 
 ## Offline gate
 
