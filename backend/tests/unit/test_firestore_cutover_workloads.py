@@ -326,8 +326,12 @@ def test_index_gates_and_reconcilers_follow_the_database_variable():
     """
     workflows = BACKEND.parent / '.github' / 'workflows'
     gates = 0
+    loader = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
     for path in sorted(workflows.glob('*.yml')):
-        for job in (yaml.safe_load(path.read_text()).get('jobs') or {}).values():
+        text = path.read_text()
+        if '/actions/firestore-readiness' not in text:  # parse only the gate workflows (CPU-time guard)
+            continue
+        for job in (yaml.load(text, Loader=loader).get('jobs') or {}).values():
             for step in job.get('steps') or []:
                 if str(step.get('uses', '')).endswith('/actions/firestore-readiness'):
                     gates += 1

@@ -114,6 +114,9 @@ jobs:
           # Tag from the checked-out HEAD so the image matches the branch input,
           # not the workflow-file ref.
           echo "short_sha=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+          # The full SHA is recorded on the image and checked at its registry digest
+          # before the job is updated by that digest (SCA-6861 release requirement).
+          echo "full_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Build runtime image
         uses: docker/build-push-action@v7
@@ -125,6 +128,9 @@ jobs:
           tags: |
             gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:latest
             gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${{ steps.image-tag.outputs.short_sha }}
+            gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${{ steps.image-tag.outputs.full_sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ steps.image-tag.outputs.full_sha }}
           cache-from: type=registry,ref=gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:buildcache
           cache-to: type=registry,ref=gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:buildcache,mode=max
 
@@ -152,6 +158,26 @@ jobs:
         run: |
           docker push gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:latest
           docker push gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${{ steps.image-tag.outputs.short_sha }}
+          docker push gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${{ steps.image-tag.outputs.full_sha }}
+
+      - name: Verify the pushed digest records the full source SHA
+        id: digest
+        env:
+          FULL_SHA: ${{ steps.image-tag.outputs.full_sha }}
+          REPO: gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}
+        run: |
+          set -euo pipefail
+          [[ "$FULL_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "not a full SHA: $FULL_SHA"; exit 1; }
+          [[ "$(git rev-parse HEAD)" == "$FULL_SHA" ]] || { echo "checkout moved from $FULL_SHA"; exit 1; }
+          # The registry's answer for the full-SHA tag, not the local daemon's.
+          digest=$(gcloud container images describe "$REPO:$FULL_SHA" --format='value(image_summary.digest)')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "registry digest unavailable for $FULL_SHA"; exit 1; }
+          # Pull that exact digest and read the label it carries.
+          docker pull -q "$REPO@$digest" >/dev/null
+          label=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$REPO@$digest")
+          [[ "$label" == "$FULL_SHA" ]] || { echo "digest $digest records revision '$label', expected $FULL_SHA"; exit 1; }
+          echo "image=$REPO@$digest" >> "$GITHUB_OUTPUT"
+          echo "verified $REPO@$digest revision=$FULL_SHA"
 
       - name: Deploy to Cloud Run Job
         id: deploy
@@ -196,7 +222,7 @@ jobs:
           gcloud run jobs deploy "${{ env.SERVICE }}" \
             --project="${{ vars.GCP_PROJECT_ID }}" \
             --region="${{ env.REGION }}" \
-            --image="gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${{ steps.image-tag.outputs.short_sha }}" \
+            --image="${{ steps.digest.outputs.image }}" \
             --service-account="finops-writer@${{ vars.GCP_PROJECT_ID }}.iam.gserviceaccount.com" \
             --set-secrets="$secrets" \
             --set-env-vars=FINOPS_LOCK_BUCKET=${{ vars.GCP_PROJECT_ID }}-finops-runs,FINOPS_AUTH=cloudrun,FINOPS_WRITER_SA=finops-writer@based-hardware.iam.gserviceaccount.com,FINOPS_MERCURY_ENABLED=true,FIRESTORE_DATABASE_ID="$FIRESTORE_DATABASE_ID" \
@@ -232,7 +258,7 @@ jobs:
           {
             echo "### FinOps unit-cost job deploy"
             echo "- Environment: ${{ github.event.inputs.environment }}"
-            echo "- Image: gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${{ steps.image-tag.outputs.short_sha }}"
+            echo "- Image: ${{ steps.digest.outputs.image || 'not verified' }} (revision ${{ steps.image-tag.outputs.full_sha }})"
             echo "- Scheduler: ${{ github.event.inputs.provision_scheduler == 'true' && format('{0} 30 10 * * * America/New_York', env.SCHEDULER_JOB) || 'unchanged' }}"
             echo "- Rollback: re-enable the m4-air Hermes cron d23863b14bf7 (untouched)"
           } >> "$GITHUB_STEP_SUMMARY"

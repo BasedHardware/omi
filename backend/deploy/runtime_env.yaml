@@ -5283,7 +5283,7 @@ environments:
               value: '168'
               category: config
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             FIRST_WEEK_FORCED_CLOSE_ENABLED:
               value: 'false'
@@ -6524,7 +6524,7 @@ environments:
               value: '168'
               category: config
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             FIRST_WEEK_FORCED_CLOSE_ENABLED:
               value: 'false'
