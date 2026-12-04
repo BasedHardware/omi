@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "Distribuie rapoarte despre fiabilitatea înregistrării",
-    "chunkTimelineSharingDescription": "Aproximativ la fiecare 12 ore, trimite echipei de asistență Omi orele exacte de înregistrare a segmentelor, starea încărcării și confirmării și starea dispozitivului. Rapoartele sunt asociate contului tău, se păstrează 30 de zile și nu includ sunet sau text din conversații. Un raport este trimis și când deschizi acest ecran, cel mult o dată pe minut.",
+    "chunkTimelineSharingDescription": "Trimite orele înregistrărilor, starea încărcării și a dispozitivului către asistența Omi pentru a investiga înregistrările lipsă. Rapoartele nu includ sunet sau transcrieri.",
     "@@locale": "ro",
     "sessionExpiredSignInAgain": "Sesiunea a expirat — autentifică-te din nou.",
     "appTitle": "Omi",

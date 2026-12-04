@@ -13,7 +13,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Aptuveni ik pēc 12 stundām nosūtiet Omi atbalsta dienestam precīzus segmentu ierakstīšanas laikus, augšupielādes un apstiprināšanas statusu un ierīces stāvokli. Pārskati ir saistīti ar jūsu kontu, tiek glabāti 30 dienas un nesatur audio vai sarunu tekstu. Pārskats tiek nosūtīts arī tad, kad atverat šo ekrānu, ne biežāk kā reizi minūtē.';
+      'Nosūtiet ierakstīšanas laiku, augšupielādes statusu un ierīces stāvokli Omi atbalstam, lai palīdzētu izmeklēt pazudušus ierakstus. Pārskatos nav audio vai transkripciju.';
 
   @override
   String get sessionExpiredSignInAgain => 'Sesija ir beigusies — pierakstieties vēlreiz.';

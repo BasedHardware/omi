@@ -13,7 +13,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Yaklaşık 12 saatte bir bölümlerin kesin kayıt zamanlarını, yükleme ve onay durumunu ve cihazın durumunu Omi destek ekibiyle paylaşın. Raporlar hesabınızla ilişkilendirilir, 30 gün saklanır ve ses ya da konuşma metni içermez. Bu ekranı açtığınızda da dakikada en fazla bir kez rapor gönderilir.';
+      'Eksik kayıtları araştırmak için kayıt zamanlarını, yükleme durumunu ve cihaz durumunu Omi desteğine gönderin. Raporlar ses veya konuşma dökümü içermez.';
 
   @override
   String get sessionExpiredSignInAgain => 'Oturumun süresi doldu — tekrar giriş yapın.';

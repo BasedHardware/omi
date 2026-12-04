@@ -13,7 +13,7 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Circa ogni 12 ore, invia all’assistenza Omi gli orari esatti di registrazione dei segmenti, lo stato del caricamento e della conferma e lo stato del dispositivo. I report sono collegati al tuo account, vengono conservati per 30 giorni e non includono audio né testo delle conversazioni. Viene inviato un report anche quando apri questa schermata, al massimo una volta al minuto.';
+      'Invia gli orari di registrazione, lo stato dei caricamenti e del dispositivo all’assistenza Omi per verificare le registrazioni mancanti. I rapporti non includono audio né trascrizioni.';
 
   @override
   String get sessionExpiredSignInAgain => 'La sessione è scaduta — accedi di nuovo.';

@@ -13,7 +13,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Del nøyaktige opptakstider for hvert segment, status for opplasting og bekreftelse samt enhetens tilstand med Omi-brukerstøtte omtrent hver 12. time. Rapportene knyttes til kontoen din, lagres i 30 dager og inneholder verken lyd eller samtaletekst. Det sendes også en rapport når du åpner denne skjermen, høyst én gang i minuttet.';
+      'Send opptakstidspunkter, opplastingsstatus og enhetens tilstand til Omi-brukerstøtte for å undersøke manglende opptak. Rapportene inneholder verken lyd eller transkripsjoner.';
 
   @override
   String get sessionExpiredSignInAgain => 'Økten er utløpt — logg på igjen.';

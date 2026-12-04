@@ -13,7 +13,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Približno vsakih 12 ur pošljite podpori Omi natančne čase snemanja odsekov, stanje nalaganja in potrditve ter stanje naprave. Poročila so povezana z vašim računom, hranijo se 30 dni in ne vsebujejo zvoka ali besedila pogovorov. Poročilo se pošlje tudi ob odprtju tega zaslona, največ enkrat na minuto.';
+      'Podpori Omi pošljite čase snemanja, stanje nalaganja in stanje naprave, da lahko razišče manjkajoče posnetke. Poročila ne vsebujejo zvoka ali prepisov.';
 
   @override
   String get sessionExpiredSignInAgain => 'Seja je potekla — znova se prijavite.';
