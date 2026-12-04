@@ -185,6 +185,9 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   # Fault-inject preference writes that the legacy test API cannot model.
+  # The restart fixture uses the file-backed preferences plugin in separate Flutter VMs.
+  shared_preferences_linux: 2.4.1
+  path_provider_linux: 2.2.1
   shared_preferences_platform_interface: 2.4.1
   fake_async: ^1.3.3
   # Direct dev deps for the phone-call provider test's fake WebSocketChannel:

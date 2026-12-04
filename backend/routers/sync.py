@@ -298,11 +298,9 @@ from config.batch_pipeline_coverage_wait import (
     coverage_wait_memo_enabled,
     coverage_wait_retry_after_seconds,
 )
-from database.record_custody_append import resolve_target
 from database.sync_record_wait_cache import (
     cached_coverage_wait,
     coverage_wait_remaining_seconds,
-    first_recovery_wait,
     remember_recovery_waits,
 )
 from utils.batch_pipeline.live_upload import (
@@ -311,13 +309,13 @@ from utils.batch_pipeline.live_upload import (
     memoized_record_wait,
     registered_record_response,
 )
-from utils.sync.content_id import compute_sync_content_id, compute_sync_content_ids, sync_content_id_from_claims
+from utils.sync.wal_receipt_lookup import accepted_wal_receipt, prepare_coverage_recovery
+from utils.sync.content_id import compute_sync_content_id, compute_sync_content_ids
 from utils.sync.failure_reason import stamped_failure_kwargs
 from utils.sync.capture_manifest import (
     COVERAGE_TICKET_SECONDS,
     RECOVERY_HEADER,
     is_coverage_recovery_handle,
-    issue_coverage_recovery_handle,
     coverage_names_supported,
     issue_coverage_ticket,
     verify_coverage_ticket,
@@ -325,7 +323,6 @@ from utils.sync.capture_manifest import (
     issue_capture_manifest,
     issue_retry_handle,
     valid_retry_handle,
-    validate_file_claims,
     manifest_claims_match_paths,
     verify_capture_manifest,
 )
@@ -481,34 +478,17 @@ async def check_sync_retry(
     retry_handle: Optional[str] = Header(None, alias='X-Omi-Wal-Retry'),
     coverage_ticket: Optional[str] = Header(None, alias='X-Omi-Wal-Coverage', include_in_schema=False),
     recovery_request: Optional[str] = Header(None, alias=RECOVERY_HEADER, include_in_schema=False),
+    receipt_request: Optional[str] = Header(None, alias='X-Omi-Wal-Receipt', include_in_schema=False),
 ):
     """Check a live wait after manifest admission. A 204 directs the client to upload."""
     device = resolve_client_device(x_app_platform=x_app_platform, x_device_id_hash=x_device_id_hash)
     claims = [item.model_dump() for item in payload.files]
+    if receipt_request == 'lookup':
+        return await run_blocking(db_executor, accepted_wal_receipt, uid, claims)
     if recovery_request == 'prepare':
-        if device.client_device_id and len(claims) == 1 and coverage_recovery_enabled(uid):
-            try:
-                claim = validate_file_claims(claims)[0]
-                name = claim['name']
-                capture_at = get_timestamp_from_path(name)
-                session = recording_session_id.strip() if isinstance(recording_session_id, str) else None
-                explicit_target = None if payload.conversation_id == '-' else payload.conversation_id
-                target = await run_blocking(db_executor, resolve_target, uid, explicit_target, session)
-                if not target or target == '-':
-                    return Response(status_code=204)
-                content_id = sync_content_id_from_claims(uid, [(name, claim['sha256'])])
-                first_wait = await run_blocking(
-                    db_executor, first_recovery_wait, device.client_device_id, target, content_id
-                )
-                now = time.time()
-                if first_wait is not None and 0 < first_wait <= now:
-                    due = min(first_wait + 86400, capture_at + 28 * 86400)
-                    if not is_early_capture_time(capture_at) and now >= due:
-                        grant = issue_coverage_recovery_handle(uid, device.client_device_id, target, claim)
-                        return Response(status_code=204, headers={RECOVERY_HEADER: grant})
-            except (ValueError, RuntimeError):
-                pass
-        return Response(status_code=204)
+        return await prepare_coverage_recovery(
+            uid, device.client_device_id, payload.conversation_id, recording_session_id, claims
+        )
     if isinstance(coverage_ticket, str):
         if coverage_precheck_enabled(uid) and coverage_wait_memo_enabled():
             proof = verify_coverage_ticket(
