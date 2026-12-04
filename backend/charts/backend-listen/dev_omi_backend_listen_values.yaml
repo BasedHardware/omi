@@ -356,6 +356,9 @@ env:
     value: "off"
   - name: CALLS_RECAP_MODE
     value: "off"
+  # SCA-6427: no coverage-ledger reads or writes outside a serve cohort; the mode stays shadow.
+  - name: CAPTURE_COVERAGE_MODE_SHADOW_PERCENT
+    value: "0"
   # Keep these aligned with the development GitHub environment variables used
   # by the Cloud Run backend; api.omiapi.com is served by backend-listen.
   - name: PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_AUDIENCE

@@ -182,6 +182,11 @@ environment_shared:
         CALLS_RECAP_MODE:
           value: 'off'
           category: rollout
+        # SCA-6427: the coverage ledger shadow sample is 0, so no uid outside a serve cohort reads or
+        # writes the ledger. The mode stays shadow: off is not output-neutral (see the change note).
+        CAPTURE_COVERAGE_MODE_SHADOW_PERCENT:
+          value: '0'
+          category: rollout
         TRANSLATION_DEMAND_GATE_ENABLED:
           value: 'true'
           category: rollout
@@ -665,6 +670,11 @@ environment_shared:
         CALLS_RECAP_MODE:
           value: 'off'
           category: rollout
+        # SCA-6427: the coverage ledger shadow sample is 0, so no uid outside a serve cohort reads or
+        # writes the ledger. The mode stays shadow: off is not output-neutral (see the change note).
+        CAPTURE_COVERAGE_MODE_SHADOW_PERCENT:
+          value: '0'
+          category: rollout
         CLIENT_SUMMARIES_AT_CAP_ENABLED:
           value: 'true'
           category: rollout
@@ -1143,6 +1153,11 @@ environment_shared:
           CALLS_RECAP_MODE:
             value: 'off'
             category: rollout
+          # SCA-6427: the coverage ledger shadow sample is 0, so no uid outside a serve cohort reads or
+          # writes the ledger. The mode stays shadow: off is not output-neutral (see the change note).
+          CAPTURE_COVERAGE_MODE_SHADOW_PERCENT:
+            value: '0'
+            category: rollout
           SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -1558,6 +1573,11 @@ environment_shared:
           CALLS_RECAP_MODE:
             value: 'off'
             category: rollout
+          # SCA-6427: the coverage ledger shadow sample is 0, so no uid outside a serve cohort reads or
+          # writes the ledger. The mode stays shadow: off is not output-neutral (see the change note).
+          CAPTURE_COVERAGE_MODE_SHADOW_PERCENT:
+            value: '0'
+            category: rollout
           SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -1937,6 +1957,11 @@ environment_shared:
           CALLS_RECAP_MODE:
             value: 'off'
             category: rollout
+          # SCA-6427: the coverage ledger shadow sample is 0, so no uid outside a serve cohort reads or
+          # writes the ledger. The mode stays shadow: off is not output-neutral (see the change note).
+          CAPTURE_COVERAGE_MODE_SHADOW_PERCENT:
+            value: '0'
+            category: rollout
           SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -2293,6 +2318,11 @@ environment_shared:
             category: rollout
           CALLS_RECAP_MODE:
             value: 'off'
+            category: rollout
+          # SCA-6427: the coverage ledger shadow sample is 0, so no uid outside a serve cohort reads or
+          # writes the ledger. The mode stays shadow: off is not output-neutral (see the change note).
+          CAPTURE_COVERAGE_MODE_SHADOW_PERCENT:
+            value: '0'
             category: rollout
           SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
             value: 'true'

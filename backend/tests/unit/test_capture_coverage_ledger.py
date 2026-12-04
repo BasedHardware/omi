@@ -104,6 +104,22 @@ def test_off_does_no_storage(monkeypatch, identity):
     assert coverage.query(uid, key, [FrameRange(start=0, end=10)]).basis == 'unknown'
 
 
+def test_zero_shadow_sample_does_no_storage_and_keeps_the_serve_cohort(monkeypatch, identity):
+    # The prod binding (SCA-6427): the mode stays shadow, the ledger sample is 0.
+    uid, key = identity
+    monkeypatch.setenv(coverage.FLAG, 'shadow')
+    monkeypatch.setenv(refactor_modes.CAPTURE_COVERAGE_SHADOW_PERCENT_ENV, '0')
+    monkeypatch.setattr(store, '_client', lambda: pytest.fail('an unsampled shadow uid must not access storage'))
+    coverage.record(uid, key, rec('committed', 'live', (0, 10)))
+    assert coverage.query(uid, key, [FrameRange(start=0, end=10)]).uncovered == [FrameRange(start=0, end=10)]
+
+    client = StrictFirestore()
+    monkeypatch.setattr(store, '_client', lambda: client)
+    monkeypatch.setenv(refactor_modes.CAPTURE_COVERAGE_SERVE_UID_SHA256S_ENV, refactor_modes.uid_digest(uid))
+    coverage.record(uid, key, rec('committed', 'live', (0, 10)))
+    assert coverage.query(uid, key, [FrameRange(start=0, end=10)]).covered == [FrameRange(start=0, end=10)]
+
+
 def wav(tmp_path, frames=10):
     path = str(tmp_path / 'audio_pcm16_16000_1_1760000000.0.wav')
     with wave.open(path, 'wb') as stream:
