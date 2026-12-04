@@ -54,14 +54,14 @@ Measured in production on 2026-11-30 (job rows, time and state fields only; requ
 
 ## Rollout and readout
 
-1. Merge with everything unset: the window loop idles and the sweep is the code it was.
-2. Queue at 64 slots first. Then `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS=900` on `backend-integration`;
-   admit an allow list, then 5%, 25%, 100%. During a partial rollout keep the window short: rows of owners
-   outside the rule stay in it.
-3. Deploy the refusal-time index through the index readiness gate before shipping this reader. A new worker
-   refusal enters the fresh page even after a long GPU wait. Older refusals and rows missing a refusal stamp
-   remain eligible for the ordinary sweep.
-   Set the catch-up window (up to 7 days) while the recovery queue and the builder queues have room, and unset
+1. Deploy the refusal-time index and wait for the index readiness gate to report READY before shipping this
+   reader, including when the fresh lane is already active.
+2. For a first rollout, begin with the window unset. Check the planned queue capacity (64 slots), then set
+   `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS=900` on `backend-integration`. Admit an allowlist, then
+   5%, 25%, 100%. During a partial rollout, keep the window short because rows outside the rule stay in it.
+   A new worker refusal enters the fresh page even after a long GPU wait. Older refusals and rows missing a
+   refusal stamp remain eligible for the ordinary sweep.
+3. Set the catch-up window (up to 7 days) while the recovery queue and the builder queues have room, and unset
    it when the stock is gone.
 
 For a trial account, confirm its affected job rows reached `recovery.prepared_at` and compare that timestamp
@@ -73,7 +73,8 @@ Series added (prefix `omi_batch_pipeline_`, already kept by the sync-fleet scrap
 - `omi_batch_pipeline_recovery_refused_to_dispatch_seconds{fresh=on|off}`: worker refusal to the unit's first
   recovery task. Expect seconds for `on`. `off` only counts units the sweep reached.
 - `omi_batch_pipeline_recovery_window_oldest_wait_seconds{lane}`: admission age of the oldest waiting unit the
-  last window pass found (leader only; read with `max`). Healthy: under a minute for `fresh`.
+  last window pass found (leader only, read with `max`). This includes time spent waiting for the GPU before
+  refusal. Use the refusal-to-dispatch histogram above to assess the fresh lane's wait.
 - `omi_batch_pipeline_recovery_dispatch_total{lane=fresh|catchup|walk, outcome}`.
 
 Existing series that should move: refusals against recovery answers per hour
