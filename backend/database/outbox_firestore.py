@@ -222,13 +222,11 @@ def _ordinary_go_hold(row: Mapping[str, Any]) -> bool:
     )
 
 
-def _completed_go_receipt(row: dict[str, Any], source: dict[str, Any], owner: str) -> dict[str, Any] | None:
-    from utils.conversations.summary_delivery import present
+def _go_summary_witness(source: dict[str, Any]) -> bool:
     from utils.sync.go_finalization import completed_revision
 
-    if not (
-        _ordinary_go_hold(row)
-        and completed_revision(source)
+    return (
+        completed_revision(source)
         and not source.get('is_deleted')
         and not source.get('sync_merged_into')
         and not source.get('discarded')
@@ -236,6 +234,15 @@ def _completed_go_receipt(row: dict[str, Any], source: dict[str, Any], owner: st
         and source.get('status') == 'completed'
         and source.get('data_protection_level') == 'standard'
         and source[CUSTODY_FIELD].get('terminal_outcome') == 'success'
+    )
+
+
+def _completed_go_receipt(row: dict[str, Any], source: dict[str, Any], owner: str) -> dict[str, Any] | None:
+    from utils.conversations.summary_delivery import present
+
+    if not (
+        _ordinary_go_hold(row)
+        and _go_summary_witness(source)
         and present(source.get('structured'))
         and not isinstance(row.get('first_week_summary'), dict)
         and _outbox().summary_policy_for(row)
@@ -922,18 +929,22 @@ class FirestoreEnrichmentOutbox:
             self._rearmed(rearmed)
         return rearmed is not None
 
-    def settle_parked_hold(self, snapshot: DocumentSnapshot, now: float) -> str | None:
+    def settle_parked_hold(self, snapshot: DocumentSnapshot, source_hint: dict[str, Any], now: float) -> str | None:
         """Detach a finished Go obligation while the sweep checks live privacy."""
         from config.demand_processing import enabled
         from utils.enrichment import age_gate
         from utils.enrichment.custody import mutate_with_privacy_fence
 
         candidate = snapshot.to_dict() or {}
-        if self._privacy_blocked is not None or enabled() or not _ordinary_go_hold(candidate):
+        if (
+            self._privacy_blocked is not None
+            or enabled()
+            or not _ordinary_go_hold(candidate)
+            or not candidate.get('task_token')
+            or not _go_summary_witness(source_hint)
+        ):
             return None
         outbox = _outbox()
-        if not candidate.get('task_token'):
-            return None
         owner = uuid.uuid4().hex
 
         def settle(row, load_created_at, source, _transaction):

@@ -170,7 +170,7 @@ def park_for_ownership(row: Row, now: float) -> Row:
     }
 
 
-def _ownership_released(row: Row, client: Any) -> bool:
+def _ownership_released(row: Row, client: Any, *, first_source: list[Row | None] | None = None) -> bool:
     """Probe parked debt on the same conversation path as its callback."""
     from database import conversations as conversations_db
     from utils.sync.bridge_pending import FIELD as bridge_field
@@ -179,24 +179,31 @@ def _ownership_released(row: Row, client: Any) -> bool:
     cid = row['conversation_id']
     uid = row['uid']
     visited = set()
+    fields = [
+        'finalization_engine',
+        'finalization_owner_epoch',
+        'sync_merged_into',
+        bridge_field,
+        'deleted',
+        'sync_content_revision',
+        'go_finalization_custody.status',
+        'go_finalization_custody.fanout_status',
+        'go_finalization_custody.go_fanout_sync_revision',
+    ]
+    if first_source is not None:
+        fields += [
+            'status',
+            'is_deleted',
+            'discarded',
+            'summary_output_present',
+            'data_protection_level',
+            'go_finalization_custody.terminal_outcome',
+        ]
     while isinstance(cid, str) and cid and '/' not in cid and cid not in visited and len(visited) < 16:
         visited.add(cid)
-        current = conversations_db.get_conversation_raw_snapshot(
-            uid,
-            cid,
-            firestore_client=client,
-            field_paths=[
-                'finalization_engine',
-                'finalization_owner_epoch',
-                'sync_merged_into',
-                bridge_field,
-                'deleted',
-                'sync_content_revision',
-                'go_finalization_custody.status',
-                'go_finalization_custody.fanout_status',
-                'go_finalization_custody.go_fanout_sync_revision',
-            ],
-        )
+        current = conversations_db.get_conversation_raw_snapshot(uid, cid, firestore_client=client, field_paths=fields)
+        if first_source is not None and not first_source:
+            first_source.append(current)
         if current is None:
             return True  # Let normal custody settle a disappeared target.
         if not python_owns_finalization(current):
@@ -1188,7 +1195,7 @@ def sweep(
     client: Any = None,
     wake: Callable[[Row], None] | None = None,
     cursor: bool = True,
-    settle_parked: Callable[[firestore.DocumentSnapshot, float], str | None] | None = None,
+    settle_parked: Callable[[firestore.DocumentSnapshot, Row, float], str | None] | None = None,
 ) -> dict[str, int]:
     """Re-wake due obligations; ``discard`` retires privacy-fenced rows instead (contract (b) invariant 6).
 
@@ -1251,11 +1258,15 @@ def sweep(
         last = snapshot
         recent: bool | None = None
         candidate = getattr(snapshot, 'to_dict', lambda: {})() or {}
+        release_hint: bool | None = None
 
         def released(old: Row | None) -> tuple[Row | None, bool]:
             if not old or not ownership_parked(old) or old.get('due_at') != candidate.get('due_at'):
                 return old, False
-            if not _ownership_released(old, client):
+            is_released = (
+                release_hint if release_hint is not None and old == candidate else _ownership_released(old, client)
+            )
+            if not is_released:
                 return park_for_ownership(old, current), False
             return {
                 **old,
@@ -1377,8 +1388,18 @@ def sweep(
 
         try:
             settlement = None
-            if settle_parked is not None and ownership_parked(candidate) and candidate['due_at'] <= current:
-                settlement = settle_parked(snapshot, current)
+            if (
+                settle_parked is not None
+                and ownership_parked(candidate)
+                and candidate['due_at'] <= current
+                and candidate.get('sync_hold')
+                and not candidate.get('effects_only')
+                and not candidate.get('summary_repair')
+            ):
+                sources: list[Row | None] = []
+                release_hint = _ownership_released(candidate, client, first_source=sources)
+                if release_hint and sources and sources[0]:
+                    settlement = settle_parked(snapshot, sources[0], current)
                 if settlement in ('settled', 'discarded', 'stale'):
                     if settlement != 'stale':
                         counts[settlement] = counts.get(settlement, 0) + 1
