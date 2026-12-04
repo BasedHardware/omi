@@ -124,6 +124,7 @@ func TestPhonePollPrecedenceAndFields(t *testing.T) {
 	}{
 		{"wrong owner", changed(completed, func(in *PhonePollInput) { in.OwnerMatches = false }), PhonePoll{Access: PollForbidden}},
 		{"unknown job", changed(completed, func(in *PhonePollInput) { in.Found = false }), PhonePoll{Access: PollNotFound}},
+		{"privacy snapshot required", changed(completed, func(in *PhonePollInput) { in.Privacy = "" }), PhonePoll{Access: PollPrivacyBlocked}},
 		{"wrong generation", changed(completed, func(in *PhonePollInput) { in.GenerationMatches = false }), PhonePoll{Access: PollPrivacyBlocked}},
 		{"erased audio denies disclosure", changed(completed, func(in *PhonePollInput) { in.Siblings[0].AudioErased = true }), PhonePoll{Access: PollPrivacyBlocked}},
 		{"mixed privacy denial", changed(completed, func(in *PhonePollInput) { in.Privacy = PollOtherPrivacyDenial }), PhonePoll{Access: PollPrivacyBlocked}},

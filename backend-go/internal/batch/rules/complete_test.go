@@ -91,6 +91,28 @@ func TestSettleSiblings(t *testing.T) {
 	}
 }
 
+func TestSettlePartialReplayKeepsChargeChain(t *testing.T) {
+	t.Parallel()
+	held := CompletionSibling{
+		Sibling: Sibling{SegmentID: "a", State: Held}, BindingVerified: true, Recovery: RecoveryFailedHeld,
+	}
+	in := SettlementInput{Upload: completionUpload("a"), Siblings: []CompletionSibling{held}}
+	first := SettleSiblings(in)
+	if first.Result == nil || !first.Partial || first.ReplayPartial {
+		t.Fatalf("first settlement = %+v", first)
+	}
+	in.Existing, in.PartialLedger = first.Result, true
+	replay := SettleSiblings(in)
+	if !replay.ReplayPartial {
+		t.Fatalf("identical partial = %+v", replay)
+	}
+	in.Siblings[0].ArtifactMissing = true
+	changed := SettleSiblings(in)
+	if changed.ReplayPartial || changed.Result == nil || changed.Result.Reason != ReasonArtifactMissing {
+		t.Fatalf("changed partial = %+v", changed)
+	}
+}
+
 func TestSettleCompletedReplayRepairsDeletedOutputs(t *testing.T) {
 	t.Parallel()
 	previous := completedContent(4)

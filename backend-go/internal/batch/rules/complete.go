@@ -120,6 +120,7 @@ type SettlementInput struct {
 type SettlementDecision struct {
 	Result         *ContentResult
 	Partial        bool
+	ReplayPartial  bool
 	Publish        bool
 	SpeechSeconds  float64
 	UsagePeriod    string
@@ -258,9 +259,21 @@ func finishSettlement(in SettlementInput, out SettlementDecision, result Content
 		}
 		result = prior
 	}
+	// An identical partial only reissues the existing fair-use charge chain
+	// (batch_pipeline_projection.py:1637-1639,1660-1673).
+	out.ReplayPartial = out.Partial && in.PartialLedger && samePartialResult(in.Existing, result)
 	out.Result = &result
 	out.Publish = !out.Partial && result.Reason != ReasonSourceDeleted
 	return out
+}
+
+func samePartialResult(previous *ContentResult, result ContentResult) bool {
+	return validPartial(previous) && previous.TotalSegments == result.TotalSegments &&
+		previous.HeldSegments == result.HeldSegments && previous.Reason == result.Reason &&
+		previous.NoRecoverableSpeechSegments == result.NoRecoverableSpeechSegments &&
+		previous.SupersededSegments == result.SupersededSegments &&
+		previous.DeletedOutputSegments == result.DeletedOutputSegments && previous.FrameOutcomes == nil &&
+		slices.Equal(previous.NewMemories, result.NewMemories) && slices.Equal(previous.UpdatedMemories, result.UpdatedMemories)
 }
 
 func collectSettlementOutputs(result *ContentResult, receipts []CompletionPart, sourceDeleted bool) bool {
