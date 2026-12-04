@@ -16,6 +16,7 @@ def test_lane_defaults():
     assert lane_cache_policy('omi:auto:chat-agent') == 'explicit'
     assert lane_cache_policy('omi:auto:desktop-vertex-gemini-3-8-flash') == 'implicit'
     assert lane_cache_policy('omi:auto:conv-structure') == 'explicit'
+    assert lane_cache_policy('omi:auto:conversation-v3-outline') == 'explicit'
     assert lane_cache_policy('omi:auto:session-titles') == 'off'
     assert lane_cache_policy('omi:auto:unknown') == 'implicit'
 
