@@ -3,6 +3,7 @@ package batchstub
 import (
 	"encoding/json"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -154,6 +155,28 @@ func (c KernelCorpus) Emit(owner, kind, id, boundary, disposition string, shared
 func (c KernelCorpus) EmitEdit(owner, id string, edit batchcompare.Edit) {
 	c.Emit(owner, "unit", id, "projection_part", "appended", map[string]any{"part_ids": edit.Parts}, nil)
 	c.view.stream.records[len(c.view.stream.records)-1].Edit = &edit
+}
+
+// EmitStatus identifies a poll by script step even when other upload
+// decisions are missing or occur on only one side.
+func (c KernelCorpus) EmitStatus(owner, content, status, poll string, index int, issued map[string]any) {
+	c.Emit(owner, "upload", content, "status_view", status, map[string]any{
+		"status": status, "poll_class": poll, "checkpoint": strconv.Itoa(index),
+	}, issued)
+	c.view.stream.records[len(c.view.stream.records)-1].Key.Seq = (1 << 32) + uint64(index)
+	c.view.stream.seq[[3]string{owner, "upload", content}]--
+}
+
+func (c KernelCorpus) TagCapture(at float64) {
+	sec, fraction := math.Modf(at)
+	c.view.stream.records[len(c.view.stream.records)-1].Instant["capture_at"] = time.Unix(int64(sec), int64(fraction*1e9)).UTC().Format(time.RFC3339Nano)
+}
+
+func (c KernelCorpus) TagLease(duration time.Duration, end time.Time) {
+	row := &c.view.stream.records[len(c.view.stream.records)-1]
+	row.Duration["lease_s"] = seconds(duration.Seconds())
+	row.Instant["issued_at"] = end.Add(-duration).UTC().Format(time.RFC3339Nano)
+	row.Instant["expires_at"] = end.UTC().Format(time.RFC3339Nano)
 }
 
 func (c KernelCorpus) TagOperation(op batchcompare.External) {

@@ -1,4 +1,23 @@
-# INT3 Go batch replay
+# Go batch replay parity
+
+The replay compares the Go kernel on private Postgres and Firestore emulator against the Python simulator using the pinned synthetic corpus. Every rule is still proposed. The comparator runs in what-if mode.
+
+Run from `backend-go` with JDK 21 and `TEST_FIRESTORE_REQUIRED=1`. Set `REPLAY_REPORT` to a fresh directory outside Git for each `./cmd/batchreplayd/local.sh --tier S|C` invocation.
+
+## Differences by family
+
+| Stage | Tier | Compared | Insufficient cases | Status | Order | Speech | Edit | Paid | Internal | Total | What-if explained |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| INT3 baseline | S | 10 | 2 | 37 | 42 | 12 | 327 | 12 | 106 | 536 | 0 |
+| Emitter alignment | S | 11 | 1 | 49 | 28 | 14 | 162 | 1 | 63 | 317 | 0 |
+| INT3 baseline | C | 13 | 39 | 57 | 68 | 24 | 571 | 20 | 165 | 905 | 0 |
+| Emitter alignment | C | 13 | 39 | 74 | 44 | 22 | 228 | 1 | 96 | 465 | 0 |
+
+The baseline is from `a1f18673443`. Emitter alignment ran from the PARITY worktree based on `2146a3a30cf`, which already includes INT2's cache-hit preparation reload. s02-repeat-upload is now comparable. Counts include only comparator differences. The comparator additionally reported 11 S and 18 C relational-clock findings for lease instants.
+
+Go now records logical conversation patches from each newly committed assignment and emits the admission order key, stable poll checkpoint keys, and lease duration. Python's replay-only emitter now records local Parakeet GPU admission as `gpu_admit`; BYOK still emits paid STT. The remaining paid differences are s11-own-key and c-b07-unknown-language-and-byok. Their Go admissions refuse the BYOK route.
+
+## Historical INT3 measurement
 
 The ported Go kernel ran against the Python replay simulator on the pinned synthetic S and C corpora. Go used private local Postgres 16 and a Firestore emulator. Both emitters ran from a1f18673443. The shared comparator ran in what-if mode with all named rules still proposed.
 

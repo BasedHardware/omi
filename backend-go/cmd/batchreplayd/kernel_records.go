@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"maps"
 	"slices"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
 	"github.com/BasedHardware/omi/backend-go/internal/batchcompare"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -28,6 +30,9 @@ type replayLog struct {
 }
 
 func (k *kernel) observe(ctx context.Context) error {
+	if k.assignmentError != nil {
+		return k.assignmentError
+	}
 	for _, uid := range slices.Sorted(maps.Values(k.Owners())) {
 		rows, err := k.pool.Query(ctx, `/* replay-observe */ SELECT unit_id, previous_unit, log_sequence, late_capture, capture_at_s, result
 			FROM batch_units WHERE uid=$1 AND log_sequence>$2 ORDER BY log_sequence`, uid, k.last[uid])
@@ -70,73 +75,136 @@ func (k *kernel) observeProjection(ctx context.Context, uid string, l replayLog)
 }
 
 func (k *kernel) readProjection(ctx context.Context, u batch.Upload, l replayLog) error {
-	var edit *batchcompare.Edit
-	var partIDs []string
-	var assigned bool
+	var settled, held bool
+	var partIDs = []string{}
 	err := k.observeUpload(ctx, u, func(tx *docstore.Tx, row map[string]any) error {
 		goRow := object(row, "batch_go")
-		partIDs, assigned = nil, false
-		parts := object(goRow, "parts")
-		var ids []string
-		var conversation string
-		for _, key := range slices.Sorted(maps.Keys(parts)) {
+		settled, held, partIDs = false, false, []string{}
+		for _, key := range slices.Sorted(maps.Keys(object(goRow, "parts"))) {
 			sid, partID, _ := strings.Cut(key, ":")
 			if sid != l.sid {
 				continue
 			}
-			part := object(parts, key)
-			partIDs = append(partIDs, partID)
-			assigned = true
-			if id := stringField(part, "conversation_id"); id != "" {
-				conversation = id
-				ids = append(ids, partID)
+			part := object(object(goRow, "parts"), key)
+			settled = true
+			held = held || stringField(part, "disposition") == string(batch.PartHeld)
+			if stringField(part, "disposition") == string(batch.PartAssigned) {
+				partIDs = append(partIDs, partID)
 			}
 		}
-		if conversation == "" {
-			return nil
-		}
-		ref, err := docstore.Doc("users", u.OwnerID, "conversations", conversation)
-		if err != nil {
-			return err
-		}
-		var conv map[string]any
-		found, err := tx.Get(ref, &conv)
-		if err != nil || !found {
-			return err
-		}
-		_, seconds := k.Interval(l.sid)
-		if l.result.SpeechSeconds != nil {
-			seconds = formatSeconds(*l.result.SpeechSeconds)
-		}
-		transcript, err := transcriptDigest(u, conv)
-		if err != nil {
-			return err
-		}
-		status := []string{}
-		if v := stringField(conv, "status"); v != "" {
-			status = append(status, v)
-		}
-		edit = &batchcompare.Edit{Conversation: conversation, Op: "append_parts", Units: []string{l.sid}, Parts: ids,
-			FieldsSet: slices.Sorted(maps.Keys(conv)), StatusValues: status, Transcript: transcript, SpeechS: seconds}
 		return nil
 	})
-	if err == nil && assigned {
-		k.Emit(u.OwnerID, "unit", l.sid, "projection_assign", "assigned", map[string]any{"part_ids": partIDs}, nil)
-		shared := map[string]any{"part_ids": partIDs}
-		if l.result.SpeechSeconds != nil {
-			shared["measured_s"] = formatSeconds(*l.result.SpeechSeconds)
+	if err == nil && settled {
+		boundary, disposition := "projection_assign", "assigned"
+		if held {
+			boundary, disposition = "projection_hold", "held"
 		}
-		k.Emit(u.OwnerID, "unit", l.sid, "projection_part", "appended", shared, nil)
-		if edit != nil {
-			k.EmitEdit(u.OwnerID, l.sid, *edit)
+		k.Emit(u.OwnerID, "unit", l.sid, boundary, disposition, map[string]any{"part_ids": partIDs}, nil)
+		if !held {
+			shared := map[string]any{"part_ids": partIDs}
+			if l.result.SpeechSeconds != nil {
+				shared["measured_s"] = formatSeconds(*l.result.SpeechSeconds)
+			}
+			k.Emit(u.OwnerID, "unit", l.sid, "projection_part", "appended", shared, nil)
 		}
+		for _, edit := range k.edits[l.sid] {
+			k.EmitEdit(u.OwnerID, l.sid, edit)
+		}
+		delete(k.edits, l.sid)
 	}
 	return err
 }
 
-func transcriptDigest(u batch.Upload, conv map[string]any) (string, error) {
-	t, _ := conv["started_at"].(time.Time)
-	offset := float64(t.UnixNano())/1e9 - u.Units[0].Position.CaptureAt
+// recordAssignment wraps the real atomic writer. Keep the last transaction's
+// logical patch only after the writer confirms a new durable receipt.
+func (k *kernel) recordAssignment(store batchconv.Store) assignmentRecorder {
+	return assignmentRecorder{kernel: k, store: store}
+}
+
+type assignmentRecorder struct {
+	kernel *kernel
+	store  batchconv.Store
+}
+
+func (r assignmentRecorder) AssignPart(ctx context.Context, g queue.Guarded, input batch.AssignmentInput, assign batch.ProjectionAssignment) (batch.AssignmentReceipt, error) {
+	var edits []batchcompare.Edit
+	var evidenceErr error
+	receipt, err := r.store.AssignPart(ctx, g, input, func(in batch.AssignmentInput) (batch.AssignmentPlan, error) {
+		plan, err := assign(in)
+		if err == nil && len(plan.PointReads) == 0 {
+			sid := in.Snapshot.Unit.Key.SegmentID
+			interval, _ := r.kernel.Interval(sid)
+			start, parseErr := strconv.ParseFloat(interval[0], 64)
+			if parseErr != nil {
+				evidenceErr = parseErr
+			} else {
+				edits, evidenceErr = assignmentEdits(in, plan, in.Snapshot.Unit.Position.CaptureAt-start)
+			}
+		}
+		return plan, err
+	})
+	if err != nil || !receipt.Changed {
+		return receipt, err
+	}
+	sid := input.Snapshot.Unit.Key.SegmentID
+	r.kernel.edits[sid] = append(r.kernel.edits[sid], edits...)
+	if evidenceErr != nil {
+		r.kernel.assignmentError = evidenceErr
+	}
+	return receipt, nil
+}
+
+func assignmentEdits(input batch.AssignmentInput, plan batch.AssignmentPlan, uploadStart float64) ([]batchcompare.Edit, error) {
+	var edits []batchcompare.Edit
+	for _, mutation := range plan.Group.Mutations {
+		if mutation.Row.Collection != "conversations" {
+			continue
+		}
+		fields := make(map[string]any, len(mutation.Fields)+1)
+		for name, raw := range mutation.Fields {
+			var val any
+			if err := json.Unmarshal(raw, &val); err != nil {
+				return nil, err
+			}
+			fields[name] = val
+		}
+		names := slices.Sorted(maps.Keys(fields))
+		if _, ok := fields["started_at"]; !ok {
+			for _, row := range input.ReadSet.Documents {
+				if row.Row == mutation.Row && row.Fields["started_at"] != nil {
+					var started string
+					if err := json.Unmarshal(row.Fields["started_at"], &started); err != nil {
+						return nil, err
+					}
+					fields["started_at"] = started
+				}
+			}
+		}
+		var transcript string
+		if _, ok := fields["transcript_segments"]; ok {
+			var err error
+			transcript, err = transcriptDigest(input.Snapshot.Unit.Key.OwnerID, uploadStart, fields)
+			if err != nil {
+				return nil, err
+			}
+		}
+		status := []string{}
+		if v := stringField(fields, "status"); v != "" {
+			status = append(status, v)
+		}
+		edits = append(edits, batchcompare.Edit{Conversation: mutation.Row.ID, Op: "append_parts",
+			Units: []string{input.Snapshot.Unit.Key.SegmentID}, Parts: []string{input.Part.ID},
+			FieldsSet: names, StatusValues: status, Transcript: transcript, SpeechS: formatSeconds(input.Part.SpeechSeconds)})
+	}
+	return edits, nil
+}
+
+func transcriptDigest(owner string, uploadStart float64, conv map[string]any) (string, error) {
+	t, err := time.Parse(time.RFC3339Nano, stringField(conv, "started_at"))
+	if err != nil {
+		return "", err
+	}
+	offset := float64(t.UnixNano())/1e9 - uploadStart
 	raw, _ := conv["transcript_segments"].([]any)
 	segments := make([]map[string]any, 0, len(raw))
 	for _, v := range raw {
@@ -153,7 +221,7 @@ func transcriptDigest(u batch.Upload, conv map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	mac := hmac.New(sha256.New, batchcompare.OwnerDigestKey([]byte("omi-batch-replay-v1-synthetic"), u.OwnerID))
+	mac := hmac.New(sha256.New, batchcompare.OwnerDigestKey([]byte("omi-batch-replay-v1-synthetic"), owner))
 	_, err = mac.Write(payload)
 	return hex.EncodeToString(mac.Sum(nil)), err
 }
@@ -198,8 +266,7 @@ func (k *kernel) checkpoint(ctx context.Context, index int) error {
 		}); err != nil {
 			return err
 		}
-		k.Emit(u.OwnerID, "upload", u.ContentID, "status_view", status,
-			map[string]any{"status": status, "poll_class": poll, "checkpoint": strconv.Itoa(index)}, issued)
+		k.EmitStatus(u.OwnerID, u.ContentID, status, poll, index, issued)
 		k.RecordEvidence(k.unsupported...)
 	}
 	return nil

@@ -52,8 +52,9 @@ class Emitter:
                 key = row['key']
                 subject = key['subject']
                 scope = (key['owner'], subject['kind'], subject['id'])
-                self._sequence[scope] += 1
-                key['seq'] = self._sequence[scope]
+                if 'seq' not in key:
+                    self._sequence[scope] += 1
+                    key['seq'] = self._sequence[scope]
                 self.records.append(
                     {
                         'schema': 'batch-decision/v1',
@@ -68,3 +69,9 @@ class Emitter:
 
     def jsonl(self):
         return b''.join(canonical(row) + b'\n' for row in self.records)
+
+
+def compute_operation(service, recovered):
+    if service == 'parakeet':
+        return None if recovered else 'gpu_admit'
+    return 'stt_recover' if recovered else 'stt_submit'

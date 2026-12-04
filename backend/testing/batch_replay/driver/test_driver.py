@@ -81,3 +81,12 @@ server.serve_forever()
     records, checkpoints = run_candidate(candidate, tmp_path, {'script': [{'do': 'checkpoint'}]})
     assert records == b'{}\n'
     assert checkpoints == [{'step': 0, 'records': 1}, {'step': 1, 'records': 1}]
+
+
+def test_replay_distinguishes_local_gpu_admissions_from_paid_stt():
+    from testing.batch_replay.emit.records import compute_operation
+
+    assert compute_operation('parakeet', False) == 'gpu_admit'
+    assert compute_operation('parakeet', True) is None
+    assert compute_operation('byok', False) == 'stt_submit'
+    assert compute_operation('byok', True) == 'stt_recover'

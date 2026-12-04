@@ -49,7 +49,7 @@ func (k *kernel) admit(ctx context.Context, ref string) error {
 	if out.Disposition == rules.Accepted || out.Disposition == rules.CacheHit {
 		k.uploads[ref] = u
 		issued = map[string]any{"job": out.UploadID}
-		shared = map[string]any{"sibling_count": len(out.Units), "ledger_outcome": "bound"}
+		shared = map[string]any{"sibling_count": len(out.Units), "ledger_outcome": "created"}
 		if out.Disposition == rules.CacheHit {
 			shared["ledger_outcome"] = "reused"
 		}
@@ -63,8 +63,9 @@ func (k *kernel) admit(ctx context.Context, ref string) error {
 			}
 			_, seconds := k.Interval(item.Unit.Key.SegmentID)
 			k.Emit(u.OwnerID, "unit", item.Unit.Key.SegmentID, "admission", disposition,
-				map[string]any{"kind": string(item.Unit.Kind), "priority": "fresh", "duration": seconds,
-					"route": string(item.Unit.Route), "own_key": false, "privacy_generation": u.PrivacyGeneration}, issued)
+				map[string]any{"kind": "sync_v2", "order_key": fmt.Sprintf("%04d", item.Unit.Ordinal), "priority": "fresh", "duration": seconds,
+					"route": string(item.Unit.Route), "own_key": false, "privacy_generation": u.PrivacyGeneration}, nil)
+			k.TagCapture(item.Unit.Position.CaptureAt)
 		}
 	}
 	return nil
@@ -148,6 +149,7 @@ func (k *kernel) claim(ctx context.Context) (batch.ComputeLease, error) {
 	}
 	k.Emit(lease.Unit.Key.OwnerID, "unit", lease.Unit.Key.SegmentID, "lease", "leased",
 		map[string]any{"attempt": lease.Lease.Attempt}, map[string]any{"lease": lease.Lease.Token})
+	k.TagLease(replayLease, lease.Lease.LeasedUntil)
 	return lease, nil
 }
 
@@ -210,7 +212,7 @@ func (k *kernel) recognize(ctx context.Context, lease batch.ComputeLease) (bool,
 			map[string]any{"outcome": string(result.Receipt.Outcome), "language_receipt_present": false}, issued)
 	case rules.ComputeRetry:
 		k.Emit(unit.Key.OwnerID, "unit", unit.Key.SegmentID, "retry", "retry_scheduled",
-			map[string]any{"cause": "worker_failed", "attempt": lease.Lease.Attempt}, issued)
+			map[string]any{"cause": "worker_failed", "attempt": lease.Lease.Attempt, "held": false}, issued)
 	case rules.ComputeQuarantine:
 		k.Emit(unit.Key.OwnerID, "unit", unit.Key.SegmentID, "quarantine", "held",
 			map[string]any{"cause": "worker_failed", "attempt": lease.Lease.Attempt, "held": true}, issued)

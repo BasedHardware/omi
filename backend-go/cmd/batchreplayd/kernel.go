@@ -18,40 +18,45 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchstore"
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/batchcompare"
 	"github.com/BasedHardware/omi/backend-go/internal/conformance/batchstub"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
+const replayLease = 30 * time.Second
+
 type kernel struct {
 	batchstub.KernelCorpus
-	queue       *queue.Store
-	store       *batchstore.Store
-	pool        *pgxpool.Pool
-	docs        *docstore.Store
-	observer    *docstore.Store
-	ledger      *batchledger.Ledger
-	admission   batch.Admission
-	results     map[string]batchstub.RecordedResult
-	uploads     map[string]batch.Upload
-	seeded      map[string]bool
-	last        map[string]int64
-	completed   map[string]string
-	erased      map[string]bool
-	paused      map[string]bool
-	claims      map[string]batch.ComputeLease
-	unsupported []string
-	fairUse     map[string]int64
-	fairMu      sync.Mutex
-	committed   int
+	queue           *queue.Store
+	store           *batchstore.Store
+	pool            *pgxpool.Pool
+	docs            *docstore.Store
+	observer        *docstore.Store
+	ledger          *batchledger.Ledger
+	admission       batch.Admission
+	results         map[string]batchstub.RecordedResult
+	edits           map[string][]batchcompare.Edit
+	assignmentError error
+	uploads         map[string]batch.Upload
+	seeded          map[string]bool
+	last            map[string]int64
+	completed       map[string]string
+	erased          map[string]bool
+	paused          map[string]bool
+	claims          map[string]batch.ComputeLease
+	unsupported     []string
+	fairUse         map[string]int64
+	fairMu          sync.Mutex
+	committed       int
 }
 
 func openKernel(ctx context.Context, url, emulator, seedEndpoint string) (*kernel, error) {
 	if !validLocal(emulator) || !validLocal(seedEndpoint) {
 		return nil, errors.New("kernel replay requires loopback Firestore")
 	}
-	policy := queue.Config{Lease: 30 * time.Second, Backoff: 10 * time.Millisecond, BudgetDelay: time.Minute,
+	policy := queue.Config{Lease: replayLease, Backoff: 10 * time.Millisecond, BudgetDelay: time.Minute,
 		GateTimeout: time.Hour, GateAbandoned: "gate_abandoned", MaxAttempts: 3, DeterministicMax: 2, ReconcileMax: 3, Workers: 1}
 	kinds := append(batch.Declarations(), batch.AdmissionRecoveryDeclaration(), batch.FollowupDeclaration())
 	q, err := queue.Open(ctx, url, policy, kinds, nil, clock.System{})
@@ -68,6 +73,7 @@ func openKernel(ctx context.Context, url, emulator, seedEndpoint string) (*kerne
 	k.seeded, k.erased, k.paused = map[string]bool{}, map[string]bool{}, map[string]bool{}
 	k.last, k.completed, k.fairUse = map[string]int64{}, map[string]string{}, map[string]int64{}
 	k.claims = map[string]batch.ComputeLease{}
+	k.edits = map[string][]batchcompare.Edit{}
 	if err := k.openStores(ctx, emulator, seedEndpoint); err != nil {
 		return nil, errors.Join(err, k.close())
 	}
@@ -189,7 +195,7 @@ func (k *kernel) workers(ctx context.Context) (*queue.Workers, error) {
 	}}
 	project, followup := follow.Wire(batch.ProjectWorker{Inputs: batchstore.ProjectionInputs{Store: k.store,
 		Results: batchconv.Results{Bytes: k, Policy: batch.ProjectionPolicy{AuthoritativeSpeakerLabels: true}, MaxVADSeconds: 300}},
-		Writes: conv, AtomicAssign: conv, Assign: batchconv.PlanAssignment,
+		Writes: conv, AtomicAssign: k.recordAssignment(conv), Assign: batchconv.PlanAssignment,
 		Completion: batch.CompletionWorker{Ledger: k.ledger, Retention: k.store, Usage: k.ledger}})
 	return queue.Start(ctx, k.queue, map[string]queue.Handler{
 		string(batch.KindCommit):  batch.CommitHandler{Store: k.store, Clock: clock.System{}},

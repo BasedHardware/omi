@@ -17,7 +17,7 @@ from database.batch_pipeline_allowance_hold import IntakeRefusal, OWNERS, releas
 from database.batch_pipeline_quarantine_recovery import expire_input_in_transaction
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, PRIVACY_COLLECTION, privacy_owner_key
 from testing.batch_replay.emit.canonical import canonical, seconds, transcript_digest
-from testing.batch_replay.emit.records import Emitter, decision
+from testing.batch_replay.emit.records import Emitter, compute_operation, decision
 from testing.batch_replay.emit.tap import StoreTap, mirror_refresh_tap
 from testing.batch_replay.recognizer import TimelineRecognizer
 from testing.pipeline_sim.clock import VirtualClock
@@ -210,8 +210,8 @@ class PythonReplay:
         service = 'byok' if self.funding[uid]['own_key'] else 'parakeet'
         recovered = sid in self.results
         result = self.results[sid] if recovered else self.recognizer.recognize(ref, start, end, audio)
-        speech = sum(span['end'] - span['start'] for span in result.vad)
-        if result.vad and (not recovered or sid in self.lost_responses):
+        operation = compute_operation(service, recovered)
+        if operation and result.vad and (not recovered or sid in self.lost_responses):
             self.publish(
                 'recovery',
                 'unit',
@@ -222,7 +222,7 @@ class PythonReplay:
                 issued={'intent': sid},
                 external=[
                     {
-                        'op': 'stt_recover' if recovered else 'stt_submit',
+                        'op': operation,
                         'service': service,
                         'identity': sid,
                         'audio_s': seconds(end - start),
@@ -286,10 +286,8 @@ class PythonReplay:
             'diarization': {'turns': result.turns},
         }
         parts = {}
-        edit = None
+        edits = []
         if result.words:
-            assigned = None
-            fields = set()
             for part, part_payload in split_result(item, payload):
                 if not part_payload['words']:
                     continue
@@ -321,26 +319,28 @@ class PythonReplay:
                 client.transactions.clear()
                 part_id = part.segment_id
                 parts[part_id] = True
+                fields = set()
                 for path, values in [*transaction.sets, *transaction.updates, *transaction.creates]:
                     if len(path) == 4 and path[2] == 'conversations' and path[-1] == assigned.get('id'):
                         fields.update(values)
-            if assigned is not None:
                 upload_start = item.capture_at - self.units[sid][1]
                 offset = assigned['started_at'].timestamp() - upload_start
                 segments = [
                     {**segment, 'start': segment['start'] + offset, 'end': segment['end'] + offset}
                     for segment in assigned.get('transcript_segments', ())
                 ]
-                edit = {
-                    'conversation': assigned['id'],
-                    'op': 'append_parts',
-                    'units': [sid],
-                    'parts': list(parts),
-                    'fields_set': sorted(fields),
-                    'status_values': [assigned['status']] if 'status' in fields and assigned.get('status') else [],
-                    'transcript': transcript_digest(DIGEST_SECRET, binding.owner_id, segments),
-                    'speech_s': seconds(speech),
-                }
+                edits.append(
+                    {
+                        'conversation': assigned['id'],
+                        'op': 'append_parts',
+                        'units': [sid],
+                        'parts': [part_id],
+                        'fields_set': sorted(fields),
+                        'status_values': [assigned['status']] if 'status' in fields and assigned.get('status') else [],
+                        'transcript': transcript_digest(DIGEST_SECRET, binding.owner_id, segments),
+                        'speech_s': seconds(part_payload['speech_seconds']),
+                    }
+                )
         self.store.mutate(
             'results',
             sid,
@@ -359,7 +359,7 @@ class PythonReplay:
             ),
         )
         self.tap.refresh(self.tap.namespace, [('results', sid)])
-        if edit is not None:
+        for edit in edits:
             self.publish(
                 'projection_part',
                 'unit',
@@ -367,7 +367,7 @@ class PythonReplay:
                 binding.owner_id,
                 'appended',
                 edit=edit,
-                shared={'part_ids': list(parts)},
+                shared={'part_ids': edit['parts']},
             )
         siblings = [self.store.rows.get(('results', segment), {}) for segment in binding.segment_ids]
         if not all(row.get('projection_state') == 'completed' for row in siblings):
@@ -432,6 +432,8 @@ class PythonReplay:
                     issued={'job': row['job_id']} if row.get('job_id') else {},
                 )
             )
+        for row in rows:
+            row['key']['seq'] = (1 << 32) + step
         self.emitter.publish(rows)
         self.checkpoints.append({'step': step, 'records': len(self.emitter.records)})
 
