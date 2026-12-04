@@ -71,7 +71,7 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	for _, segment := range items(logical[transcriptField]) {
 		got = append(got, value[string](asMap(segment), "text"))
 	}
-	if !slices.Equal(got, []string{"speech"}) {
+	if !slices.Equal(got, []string{"Speech"}) {
 		t.Fatalf("transcript: %v", got)
 	}
 	initReads, flushReads := 2, 0
