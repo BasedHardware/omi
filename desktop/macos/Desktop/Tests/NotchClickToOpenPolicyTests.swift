@@ -17,7 +17,7 @@ final class NotchClickToOpenPolicyTests: XCTestCase {
   func testClickKeepsItsOwnActionWhenSettingIsOff() {
     XCTAssertFalse(
       NotchClickToOpenPolicy.clickExpands(
-        opensOnClick: false, menuVisible: false, isVoicePresentationActive: false))
+        opensOnClick: false, menuVisible: false, menuAllowed: true))
   }
 
   // MARK: - Setting on: hover peeks, click expands
@@ -39,18 +39,21 @@ final class NotchClickToOpenPolicyTests: XCTestCase {
   func testClickOnClosedNotchExpandsIt() {
     XCTAssertTrue(
       NotchClickToOpenPolicy.clickExpands(
-        opensOnClick: true, menuVisible: false, isVoicePresentationActive: false))
+        opensOnClick: true, menuVisible: false, menuAllowed: true))
   }
 
   func testClickOnOpenNotchRunsItsNormalAction() {
     XCTAssertFalse(
       NotchClickToOpenPolicy.clickExpands(
-        opensOnClick: true, menuVisible: true, isVoicePresentationActive: false))
+        opensOnClick: true, menuVisible: true, menuAllowed: true))
   }
 
-  func testClickDuringVoiceKeepsStopAndSend() {
+  /// Voice, an open conversation or a notification all keep the menu from opening
+  /// (`canShowNotchHoverMenu` false). The click must keep the lobe's own action, such as
+  /// stop and send or opening the chat, instead of asking for a menu that cannot show.
+  func testClickWhenTheMenuCannotOpenKeepsTheLobesAction() {
     XCTAssertFalse(
       NotchClickToOpenPolicy.clickExpands(
-        opensOnClick: true, menuVisible: false, isVoicePresentationActive: true))
+        opensOnClick: true, menuVisible: false, menuAllowed: false))
   }
 }

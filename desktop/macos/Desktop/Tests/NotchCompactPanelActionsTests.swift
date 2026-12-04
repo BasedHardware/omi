@@ -49,7 +49,26 @@ final class NotchCompactPanelActionsTests: XCTestCase {
   }
 
   func testRestoreKeyMatchesTheSpec() {
-    XCTAssertEqual(NotchPowerControl.restoreDefaultsKey, "shortcut_notchPowerRestore")
+    XCTAssertEqual(NotchPowerControl.restoreDefaultsKey.rawValue, "shortcut_notchPowerRestore")
+  }
+
+  // MARK: - Always On waiting on the microphone
+
+  func testAlwaysOnWaitsWhileTheMicIsNotAllowed() {
+    XCTAssertEqual(
+      NotchPendingAlwaysOn.resolve(hasMicrophonePermission: false, currentMode: .onlyMeetings), .wait)
+  }
+
+  func testAlwaysOnAppliesOnceTheMicIsAllowed() {
+    XCTAssertEqual(
+      NotchPendingAlwaysOn.resolve(hasMicrophonePermission: true, currentMode: .onlyMeetings), .apply)
+  }
+
+  /// Another mode means the user chose since the restore, so the saved Always On gives way.
+  func testAlwaysOnGivesWayToAModeChosenSince() {
+    XCTAssertEqual(NotchPendingAlwaysOn.resolve(hasMicrophonePermission: true, currentMode: .off), .drop)
+    XCTAssertEqual(NotchPendingAlwaysOn.resolve(hasMicrophonePermission: true, currentMode: .always), .drop)
+    XCTAssertEqual(NotchPendingAlwaysOn.resolve(hasMicrophonePermission: false, currentMode: .off), .drop)
   }
 
   // MARK: - Custom button
@@ -59,6 +78,6 @@ final class NotchCompactPanelActionsTests: XCTestCase {
     XCTAssertEqual(NotchCustomButtonAction.decode("not-an-action"), .askOmi)
     XCTAssertEqual(NotchCustomButtonAction.decode("askOmi"), .askOmi)
     XCTAssertEqual(NotchCustomButtonAction.askOmi.title, "Ask Omi")
-    XCTAssertEqual(NotchCustomButtonAction.defaultsKey, "shortcut_notchCustomButton")
+    XCTAssertEqual(NotchCustomButtonAction.defaultsKey.rawValue, "shortcut_notchCustomButton")
   }
 }

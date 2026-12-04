@@ -24,6 +24,24 @@ final class NotchPeekHandoffTests: XCTestCase {
     XCTAssertEqual(NotchPeekHandoff.openFinished, .snap(to: 0))
   }
 
+  func testLatestOpenCompletingDropsThePeek() {
+    XCTAssertEqual(
+      NotchPeekHandoff.openCompleted(generation: 2, currentGeneration: 2, menuVisible: true),
+      NotchPeekHandoff.openFinished)
+  }
+
+  /// Open, close, then open again from a new peek: the first open finishing late must not snap
+  /// the second open's peek to zero.
+  func testEarlierOpenCompletingAfterAReopenKeepsThePeek() {
+    XCTAssertEqual(
+      NotchPeekHandoff.openCompleted(generation: 1, currentGeneration: 2, menuVisible: true), .keep)
+  }
+
+  func testOpenCompletingAfterTheNotchClosedKeepsThePeek() {
+    XCTAssertEqual(
+      NotchPeekHandoff.openCompleted(generation: 1, currentGeneration: 1, menuVisible: false), .keep)
+  }
+
   func testOpeningFromAPeekOnlyGrows() {
     let progressSteps = (0...20).map { CGFloat($0) / 20 }
     let sizes = progressSteps.map {
