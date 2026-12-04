@@ -14,9 +14,10 @@ import (
 )
 
 const (
-	// The three advisory-lock namespaces. Tenant before job, always, to avoid deadlock.
+	// Tenant before job, always, to avoid deadlock.
 	tenantLock  = "hashtextextended($1,447119)"
-	jobLock     = "hashtextextended($2,447120)"
+	jobLockSeed = "447120"
+	jobLock     = "hashtextextended($2," + jobLockSeed + ")"
 	subjectLock = "hashtextextended($1,447121)"
 
 	tenantHashSQL = "(SELECT sha256(erasure_salt || convert_to($1,'UTF8')) FROM queue_settings)"
