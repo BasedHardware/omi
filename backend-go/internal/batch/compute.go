@@ -20,6 +20,20 @@ type ComputeIntake interface {
 	ComputePolicyFacts(ctx context.Context, a queue.Admitting, lease ExternalLease) (ComputePolicyRequest, Authority, error)
 }
 
+// ComputeClaim records the new lease and any expired predecessor still owed
+// a disposition. Attempt counts batch attempts, including charged releases.
+type ComputeClaim struct {
+	Attempt int
+	Expired *rules.ComputeInput
+}
+
+// ComputeClaimHistory binds a queue-issued token to the batch attempt ledger.
+// It returns the previous expired claim until its transition is committed. The
+// queue expiry flag is a hint; an ordinary PQ1 takeover can omit it.
+type ComputeClaimHistory interface {
+	ObserveComputeClaim(ctx context.Context, a queue.Admitting, lease ExternalLease, queueExpired bool) (ComputeClaim, error)
+}
+
 // ExternalAuthority verifies the current pin, generation and relevant subjects.
 type ExternalAuthority interface {
 	CheckExternal(ctx context.Context, a queue.Admitting, authority Authority) error
@@ -29,12 +43,13 @@ type ExternalAuthority interface {
 // Compute coordinates the GPU protocol. The composition root claims from PQ1
 // without a tenant scope, then passes each claim to Delivered.
 type Compute struct {
-	Queue  *queue.Store
-	Leases ExternalLeases
-	Units  ComputeStore
-	Intake ComputeIntake
-	Ledger ExternalAuthority
-	Policy ComputePolicy
+	Queue   *queue.Store
+	Leases  ExternalLeases
+	Units   ComputeStore
+	History ComputeClaimHistory
+	Intake  ComputeIntake
+	Ledger  ExternalAuthority
+	Policy  ComputePolicy
 }
 
 // ClaimGPU attempts one global claim. The caller owns the bounded empty-pull
@@ -69,7 +84,8 @@ var ErrExternalDurationFilter = errors.New("batch: external duration filter unav
 // Delivered verifies a claim issued by LeaseExternal and loads the staged input.
 func (s Compute) Delivered(ctx context.Context, claim queue.Leased) (ComputeLease, error) {
 	job, err := DecodeJob(claim.Job)
-	if err != nil || !gpuKind(job.Kind) || claim.Initializing || claim.ReconcileCause != nil {
+	if err != nil || !gpuKind(job.Kind) || claim.Initializing ||
+		(claim.ReconcileCause != nil && *claim.ReconcileCause != queue.CauseLeaseExpired) {
 		return ComputeLease{}, queue.ErrState
 	}
 	lease := ExternalLease{
@@ -90,11 +106,45 @@ func (s Compute) Delivered(ctx context.Context, claim queue.Leased) (ComputeLeas
 			return err
 		}
 		lease.LeasedUntil = input.LeaseUntil
-		lease.Attempt = input.Attempt
+		history, err := s.History.ObserveComputeClaim(ctx, a, lease, claim.ReconcileCause != nil)
+		if err != nil {
+			return err
+		}
+		if history.Expired != nil {
+			return s.settleReclaimed(ctx, a, lease, input, *history.Expired)
+		}
+		if history.Attempt <= 0 {
+			return queue.ErrState
+		}
+		lease.Attempt = history.Attempt
 		delivered = ComputeLease{Lease: lease, Unit: input.Unit, Operation: queue.OperationID(lease.JobKey, StepCompute)}
 		return nil
 	})
 	return delivered, err
+}
+
+// ErrComputeReconciled tells the pull caller that the new claim was consumed
+// by settling its expired predecessor before any compute could start.
+var ErrComputeReconciled = errors.New("batch: expired compute lease reconciled")
+
+func (s Compute) settleReclaimed(ctx context.Context, a queue.Admitting, lease ExternalLease, current, expired rules.ComputeInput) error {
+	if expired.CurrentToken <= 0 || expired.CurrentToken >= lease.Token || expired.Unit.Key != current.Unit.Key {
+		return queue.ErrState
+	}
+	expired.Now, expired.Token, expired.Action = current.Now, expired.CurrentToken, rules.ComputeExpire
+	decision, err := rules.DecideCompute(expired, uriDigest(current.Unit.Audio.URI))
+	if err != nil {
+		return err
+	}
+	outcome, err := computeOutcome(current, decision)
+	if err != nil {
+		return err
+	}
+	report := Settlement{Lease: lease, Action: rules.ComputeExpire}
+	if _, err := s.Leases.SettleExternal(ctx, a, report, decision, outcome); err != nil {
+		return err
+	}
+	return ErrComputeReconciled
 }
 
 // Heartbeat extends only the current token under its tenant scope.
@@ -173,6 +223,9 @@ func (s Compute) Settle(ctx context.Context, report Settlement) (SettlementRecei
 }
 
 func (s Compute) settle(ctx context.Context, a queue.Admitting, report Settlement) (SettlementReceipt, error) {
+	if report.Action == rules.ComputeExpire {
+		return SettlementReceipt{}, queue.ErrState
+	}
 	input, err := s.inspect(ctx, a, report.Lease)
 	if err != nil {
 		return SettlementReceipt{}, err
@@ -291,10 +344,10 @@ func computeOutcome(input rules.ComputeInput, decision rules.ComputeDecision) (q
 			return nil, queue.ErrState
 		}
 		return computeDone(input.Unit, *decision.Result)
-	case rules.ComputeWait:
-		return queue.Yield(CauseStepFailed, delay), nil
-	case rules.ComputeRetry:
-		return queue.Retry(CauseStepFailed, delay), nil
+	case rules.ComputeWait, rules.ComputeRetry:
+		// The batch transition preserves the attempt unless the rule explicitly
+		// refunds it. Yield schedules the due time without the queue's retry cap.
+		return queue.Yield(CauseStepFailed, max(time.Microsecond, delay)), nil
 	case rules.ComputeQuarantine, rules.ComputeDeadLetter:
 		return queue.DoneWith(CauseStepFailed), nil
 	case rules.ComputeReplay:
@@ -331,6 +384,9 @@ type ExternalSnapshot interface {
 }
 
 // ExternalTransition persists the decision and settles the queue token atomically.
+// A retry or voluntary release keeps the charged batch attempt even though the
+// queue yield refunds its own scheduling attempt. Expire settles the new token
+// against the persisted predecessor and does not charge for undispatched work.
 type ExternalTransition interface {
 	SettleExternal(ctx context.Context, a queue.Admitting, report Settlement, decision rules.ComputeDecision, outcome queue.Outcome) (SettlementReceipt, error)
 }

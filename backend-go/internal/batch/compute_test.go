@@ -13,10 +13,14 @@ import (
 )
 
 type computeMemory struct {
-	queue      *queue.Store
-	unit       Unit
-	authority  Authority
-	grantToken int64
+	queue        *queue.Store
+	unit         Unit
+	authority    Authority
+	grantToken   int64
+	expired      *rules.ComputeInput
+	charged      int
+	transition   rules.ComputeDecision
+	settledToken int64
 }
 
 func (m *computeMemory) InspectExternal(ctx context.Context, a queue.Admitting, lease ExternalLease) (rules.ComputeInput, error) {
@@ -41,6 +45,24 @@ func (m *computeMemory) InspectExternal(ctx context.Context, a queue.Admitting, 
 	case queue.StateReady, queue.StateWaiting, queue.StateBlocked, queue.StateParked:
 	}
 	return in, nil
+}
+
+func (m *computeMemory) ObserveComputeClaim(_ context.Context, a queue.Admitting, lease ExternalLease, _ bool) (ComputeClaim, error) {
+	return ComputeClaim{Attempt: lease.Attempt, Expired: m.expired}, a.Err()
+}
+
+func (m *computeMemory) SettleExternal(ctx context.Context, a queue.Admitting, report Settlement, decision rules.ComputeDecision, outcome queue.Outcome) (SettlementReceipt, error) {
+	if err := a.Err(); err != nil {
+		return SettlementReceipt{}, err
+	}
+	if report.Action == rules.ComputeRelease && !decision.RefundAttempt {
+		m.charged++
+	}
+	m.transition, m.settledToken = decision, report.Lease.Token
+	if err := m.queue.SettleExternal(ctx, report.Lease.JobKey, report.Lease.Token, outcome); err != nil {
+		return SettlementReceipt{}, err
+	}
+	return SettlementReceipt{Disposition: decision.Disposition, Changed: true}, nil
 }
 
 func (m *computeMemory) ComputePolicyFacts(_ context.Context, a queue.Admitting, _ ExternalLease) (ComputePolicyRequest, Authority, error) {
@@ -84,7 +106,7 @@ func TestExternalComputeRequiresGrantAndSettlesExactlyOnce(t *testing.T) {
 	unit.RequiresAdmission = true
 	memory := &computeMemory{queue: h.Store, unit: unit, authority: uploadAuthority(upload)}
 	compute := Compute{Queue: h.Store, Leases: QueueExternal{Queue: h.Store, ExternalSnapshot: memory, CheckpointOnly: true},
-		Units: memory, Intake: memory, Ledger: memory, Policy: memory}
+		Units: memory, History: memory, Intake: memory, Ledger: memory, Policy: memory}
 	delivered := claimGPU(t, compute, unit)
 	lease := delivered.Lease
 
@@ -141,5 +163,93 @@ func assertSettlement(t *testing.T, compute Compute, report Settlement, want rul
 	got, err := compute.Settle(t.Context(), report)
 	if !errors.Is(err, wantErr) || got.Disposition != want || got.Changed != changed {
 		t.Fatalf("settlement = %+v, %v, want %s, changed=%v, err=%v", got, err, want, changed, wantErr)
+	}
+}
+
+func TestVoluntaryReleaseKeepsBatchAttemptAndUsesRuleDueTime(t *testing.T) {
+	t.Parallel()
+	h := queuetest.Open(t, queuetest.Policy(), Declarations()...)
+	compute, memory := newComputeTest(h.Store)
+	lease := claimGPU(t, compute, memory.unit).Lease
+	assertSettlement(t, compute, Settlement{Lease: lease, Action: rules.ComputeRelease}, rules.ComputeRetry, true, nil)
+	job, err := h.Store.Get(t.Context(), lease.JobKey)
+	if err != nil || job.State != queue.StateWaiting || job.Attempts != 0 || memory.charged != 1 ||
+		!memory.transition.DueAt.Equal(time.Unix(15, 0)) {
+		t.Fatalf("release job = %+v, batch charges = %d, decision = %+v, err = %v", job, memory.charged, memory.transition, err)
+	}
+}
+
+func TestReclaimedLeaseAppliesExpiryBeforeDelivery(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name        string
+		maxAttempts int
+		want        rules.ComputeDisposition
+		state       queue.State
+	}{
+		{"observe expiry cap", 0, rules.ComputeRetry, queue.StateWaiting},
+		{"enforce expiry cap", 1, rules.ComputeQuarantine, queue.StateCompleted},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			testReclaimedLease(t, tc.maxAttempts, tc.want, tc.state)
+		})
+	}
+}
+
+func testReclaimedLease(t *testing.T, attemptsCap int, want rules.ComputeDisposition, state queue.State) {
+	t.Helper()
+	policy := queuetest.Policy()
+	policy.Lease = time.Second
+	h := queuetest.Open(t, policy, Declarations()...)
+	compute, memory := newComputeTest(h.Store)
+	before := claimGPU(t, compute, memory.unit)
+	memory.expired = &rules.ComputeInput{
+		Unit: before.Unit, CurrentToken: before.Lease.Token, Attempt: before.Lease.Attempt,
+		LeaseUntil: time.Unix(10, 0), ExpiryMaxAttempts: attemptsCap,
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	claim := awaitReclaim(t, ctx, compute)
+	if claim.Token == before.Lease.Token || queue.OperationID(claim.Key, StepCompute) != before.Operation {
+		t.Fatal("takeover retained the old token or changed the operation")
+	}
+	if _, err := compute.Heartbeat(t.Context(), before.Lease); !errors.Is(err, queue.ErrLease) {
+		t.Fatalf("heartbeat for expired token: %v", err)
+	}
+	report := Settlement{Lease: before.Lease, Action: rules.ComputeRelease}
+	assertSettlement(t, compute, report, rules.ComputeStale, false, queue.ErrLease)
+	if _, err := compute.Delivered(t.Context(), claim); !errors.Is(err, ErrComputeReconciled) {
+		t.Fatalf("did not reconcile before handing work to GPU: %v", err)
+	}
+	job, err := h.Store.Get(t.Context(), claim.Key)
+	if err != nil || job.State != state || memory.transition.Disposition != want || memory.settledToken != claim.Token {
+		t.Fatalf("reclaim job = %+v, decision = %+v, err = %v", job, memory.transition, err)
+	}
+}
+
+func newComputeTest(store *queue.Store) (Compute, *computeMemory) {
+	upload := batchUpload()
+	memory := &computeMemory{queue: store, unit: upload.Units[0], authority: uploadAuthority(upload)}
+	bridge := QueueExternal{Queue: store, ExternalSnapshot: memory, Transitions: memory}
+	return Compute{Queue: store, Leases: bridge, Units: memory, History: memory, Intake: memory, Ledger: memory, Policy: memory}, memory
+}
+
+func awaitReclaim(t *testing.T, ctx context.Context, compute Compute) queue.Leased {
+	t.Helper()
+	for {
+		claims, err := compute.ClaimGPU(ctx, PullRequest{Limit: 1, MaxItemSeconds: 7200})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(claims) == 1 {
+			return claims[0]
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 }
