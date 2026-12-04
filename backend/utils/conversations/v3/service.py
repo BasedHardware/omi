@@ -77,7 +77,7 @@ from utils.conversations.v3 import (
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers
 from utils.conversations.v3 import end_record, end_requests, live_tail, locked_append, size_check
-from utils.conversations.v3 import capture_device
+from utils.conversations.v3 import capture_device, notes_order
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -2054,7 +2054,7 @@ async def drain_processing(uid, lane=handoff.BACKGROUND):
     of a handed-off summary: user-ended, the rewrite of an automatic conversation's, or a first summary.
     """
     pass_budget.checkpoint()
-    rows = await run_blocking(db_executor, pending_processing, uid)
+    rows = notes_order.finish_first(await run_blocking(db_executor, pending_processing, uid))
     if lane == handoff.USER:
         # The user is waiting for these; nothing else of the owner's runs in this task before them.
         rows = sorted(rows, key=lambda row: not (row is not None and policy.manual_intent(row)))
