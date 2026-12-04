@@ -2,12 +2,16 @@ package conversations
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 const syncResolverField = "owner_recognition_diagnostics"
@@ -280,4 +284,84 @@ func resolverIdentifier(value string) string {
 		}
 	}
 	return out.String()
+}
+
+const ownerIdentityObservationField = "owner_identity_observation_sha256"
+
+// StageOwnerIdentity records the observation of the revision being committed.
+// The caller must already have read the conversation and its deletion fences
+// inside tx, and must commit fields in the same transaction as the shard write.
+func (s Store) StageOwnerIdentity(tx *docstore.Tx, ref Ref, fields, row map[string]any, stage string) error {
+	if len(fields) == 0 {
+		return nil
+	}
+	switch stage {
+	case "prod", "dev", "local", "offline":
+	default:
+		return nil
+	}
+	current := func(name string) any {
+		if value, staged := fields[name]; staged {
+			return value
+		}
+		return row[name]
+	}
+	if current("status") != string(Completed) || current("sync_merged_into") != nil && current("sync_merged_into") != "" {
+		return nil
+	}
+	for _, flag := range []string{"deleted", "is_deleted", "discarded", "is_locked"} {
+		if value := current(flag); value != nil && value != false {
+			return nil
+		}
+	}
+	compressed, _ := current("transcript_segments_compressed").(bool)
+	segments, err := s.ownerIdentitySegments(ref.Owner, current("transcript_segments"), compressed)
+	if err != nil {
+		return nil // An unavailable transcript cannot certify an observation.
+	}
+	previous := field[string](row, ownerIdentityObservationField)
+	digest, amounts := ownerIdentitySnapshot(segments, previous)
+	if digest == "" || digest == previous {
+		return nil
+	}
+	key := sha256.Sum256([]byte(ref.Owner + "\x00" + ref.ID))
+	shardID := binary.BigEndian.Uint32(key[:4]) % 16
+	shard, err := docstore.Doc("owner_identity_availability_"+stage, strconv.Itoa(int(shardID)))
+	if err != nil {
+		return err
+	}
+	if err := tx.IncrementCounters(shard, amounts); err != nil {
+		return err
+	}
+	fields[ownerIdentityObservationField] = digest
+	return nil
+}
+
+func (s Store) ownerIdentitySegments(owner string, stored any, compressed bool) ([]map[string]any, error) {
+	// Firestore lists retain the integer/double distinction needed to recognize
+	// a legacy digest. The general transcript decoder round-trips through JSON.
+	if list, ok := stored.([]any); ok {
+		segments := make([]map[string]any, len(list))
+		for i, item := range list {
+			segment, ok := item.(map[string]any)
+			if !ok || segment == nil {
+				return nil, ErrUndecodable
+			}
+			segments[i] = segment
+		}
+		return segments, nil
+	}
+	raw, err := s.decodeTranscript(owner, stored, compressed)
+	if err != nil {
+		return nil, err
+	}
+	segments := make([]map[string]any, len(raw))
+	for i, item := range raw {
+		decoder := json.NewDecoder(bytes.NewReader(item))
+		decoder.UseNumber()
+		if err := decoder.Decode(&segments[i]); err != nil || segments[i] == nil {
+			return nil, ErrUndecodable
+		}
+	}
+	return segments, nil
 }

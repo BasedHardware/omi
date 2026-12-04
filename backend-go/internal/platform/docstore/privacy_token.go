@@ -149,3 +149,13 @@ func (t *Tx) rotatePrivacyTokens() error {
 	}
 	return nil
 }
+
+// IncrementCounters merges numeric deltas into an aggregate in the fenced
+// transaction. Missing documents and fields start at zero without a read.
+func (t *Tx) IncrementCounters(ref Ref, deltas map[string]any) error {
+	fields := make(map[string]any, len(deltas))
+	for name, delta := range deltas {
+		fields[name] = firestore.Increment(delta)
+	}
+	return t.Merge(ref, fields)
+}

@@ -3,11 +3,17 @@ package conversations
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"maps"
+	"math"
 	"testing"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
 func TestCaptureSyncSpeakersPreservesBatchAuthorityAndWithdrawsConflictingSyncClaims(t *testing.T) {
@@ -136,5 +142,126 @@ func TestCaptureSyncSpeakersCountsOnlySignificantVoicesAndRecordsEmptyExit(t *te
 	current := field[map[string]any](field[map[string]any](fields, syncResolverField), "current_resolver")
 	if fields["speaker_resolution"] != nil || current["reason"] != "empty_transcript" || current["status"] != "absent" {
 		t.Fatalf("unexpected empty resolver outcome: %v", fields)
+	}
+}
+
+func TestOwnerIdentityDigestMatchesFrozenPython(t *testing.T) {
+	t.Parallel()
+	startUnknown, endUnknown := 1e-7, 1e-5
+	segments := []map[string]any{
+		{"id": "owner-\x7f-💬<&", "text": "two\x1cthree\u00a0four", "start": math.Copysign(0, -1), "end": int64(4), "is_user": true, "person_id": "opaque"},
+		{"id": "known", "text": "two words", "start": int64(4), "end": 5.5, "person_id": "p-ä", "speaker_word_seconds": 0.75},
+		{"text": "", "start": startUnknown, "end": endUnknown, "speaker_word_seconds": -1},
+		{"id": "owner-extra", "text": "word", "start": 1e15, "end": 1e16, "is_user": true, "speaker_word_seconds": json.Number("1")},
+	}
+	// hashlib.sha256(json.dumps(rows, separators=(',', ':'), default=str).encode())
+	const normalized = "f877236c9dd4c6f7f89edb421a69ffa957606b5db681e56fbefd5ee8b913bdec"
+	const legacy = "d5d514c8db97e64ca1da686114c0a3707ffd0339173d4a7332f0ff09f9ac7321"
+	digest, amounts := ownerIdentitySnapshot(segments, "")
+	if digest != normalized {
+		t.Fatalf("owner identity digest = %s, want %s", digest, normalized)
+	}
+	want := map[string]any{
+		"segments_owner": int64(2), "segment_seconds_owner": 9e15 + 4, "words_owner": int64(4),
+		"word_time_segments_owner": int64(1), "word_seconds_owner": int64(1),
+		"segments_known_person": int64(1), "segment_seconds_known_person": 1.5, "words_known_person": int64(2),
+		"word_time_segments_known_person": int64(1), "word_seconds_known_person": 0.75,
+		"segments_unknown": int64(1), "segment_seconds_unknown": endUnknown - startUnknown, "words_unknown": int64(0),
+		"word_time_segments_unknown": int64(0), "word_seconds_unknown": int64(0),
+	}
+	if !maps.Equal(amounts, want) {
+		t.Fatalf("owner identity counters = %v, want %v", amounts, want)
+	}
+	if digest, amounts := ownerIdentitySnapshot(segments, legacy); digest != legacy || len(amounts) != 0 {
+		t.Fatalf("legacy observation was counted again: %s, %v", digest, amounts)
+	}
+}
+
+func TestStageOwnerIdentityCommitsTheStagedTranscriptAndFencesErasure(t *testing.T) {
+	t.Parallel()
+	bench := docstoretest.Open(t)
+	store := Store{Docs: bench.Store, Codec: crypt.New("synthetic conversations test key")}
+	ref := Ref{Owner: "fixture-owner", ID: "fixture-conversation"}
+	live := queue.GuardedForTest(t, ref.Owner, "finalization")
+	path, err := docstore.Doc("users", ref.Owner, "conversations", ref.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation := bench.Raw.Collection("users").Doc(ref.Owner).Collection("conversations").Doc(ref.ID)
+	shard := bench.Raw.Collection("owner_identity_availability_local").Doc("13")
+	if _, err := conversation.Set(t.Context(), map[string]any{
+		"status": "in_progress", "transcript_segments": []map[string]any{
+			{"id": "line", "text": "two words", "start": 0, "end": 3, "is_user": true},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := store.Codec.ProtectJSON(ref.Owner, []byte(`[{"id":"line","text":"two words","start":0,"end":3,"person_id":"fixture-person"}]`), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aborted := errors.New("abandon the synthetic transaction before commit")
+	apply := func(result error) error {
+		return store.Docs.Fenced(t.Context(), live, ref.Owner, func(tx *docstore.Tx) error {
+			row, err := get(tx, ref, path)
+			if err != nil {
+				return err
+			}
+			fields := map[string]any{
+				"status": "completed", "transcript_segments": updated, "transcript_segments_compressed": true,
+			}
+			if err := store.StageOwnerIdentity(tx, ref, fields, row, "local"); err != nil {
+				return err
+			}
+			if err := tx.Update(path, fields); err != nil {
+				return err
+			}
+			return result
+		})
+	}
+	if err := apply(aborted); !errors.Is(err, aborted) {
+		t.Fatalf("aborted observation returned %v", err)
+	}
+	if bench.Exists(t, "owner_identity_availability_local/13") {
+		t.Fatal("the aborted conversation write left a shard update")
+	}
+	for range 2 {
+		if err := apply(nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	beforeErasure, err := conversation.Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const digest = "831a1f296ece62bef8b4aa23052236b48fc84ada17c83cfe8e974d79886ec938"
+	if got := beforeErasure.Data()[ownerIdentityObservationField]; got != digest {
+		t.Fatalf("pre-erasure digest = %v, want %s", got, digest)
+	}
+	observed, err := shard.Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := observed.Data()
+	if len(data) != 15 || data["segments_known_person"] != int64(1) || data["segment_seconds_known_person"] != float64(3) ||
+		data["words_known_person"] != int64(2) || data["segments_owner"] != int64(0) {
+		t.Fatalf("unexpected shard at the pre-erasure checkpoint: %v", data)
+	}
+	bench.Mark(t, ref.Owner, map[string]any{"wipe_status": "running"})
+	if _, err := conversation.Delete(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := apply(nil); !errors.Is(err, docstore.ErrOwnerDeleting) {
+		t.Fatalf("observation after erasure returned %v", err)
+	}
+	if bench.Exists(t, "users/"+ref.Owner+"/conversations/"+ref.ID) {
+		t.Fatal("erased conversation was recreated")
+	}
+	finalShard, err := shard.Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !finalShard.UpdateTime.Equal(observed.UpdateTime) || !maps.Equal(finalShard.Data(), data) {
+		t.Fatalf("erasure changed the anonymous aggregate: %v", finalShard.Data())
 	}
 }
