@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/capture/capture_composition.dart';
 import 'package:omi/services/capture/capture_ingress_health.dart';
+import 'package:omi/services/capture/capture_stall_notice.dart';
 import 'package:omi/services/capture/conversation_source_for_device.dart';
 import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/services/telemetry/client_telemetry_schema.dart';
@@ -149,6 +150,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
   CaptureUploadStall? _uploadStall;
   CaptureSyncSilence? _syncSilence;
   DateTime? _captureAttentionSeenAt;
+  CaptureStallNotice? _captureStallNotice;
 
   /// The latest slow-burn local capture state, for Activity's Needs attention rows.
   CaptureStorageAtRisk? get storageAtRisk => _storageAtRisk;
@@ -157,6 +159,17 @@ class CaptureWedgeMonitor extends ChangeNotifier {
 
   /// The sustained sync stall the watchdog declared, if any.
   CaptureSyncSilence? get syncSilence => _syncSilence;
+
+  /// SCA-6567: the zero-progress capture stall Home shows a new payer, or null. Non-null only
+  /// while `capture-stall-nudge-v1` resolves to `live`; `shadow` detects without showing.
+  CaptureStallNotice? get captureStallNotice => _captureStallNotice;
+
+  @visibleForTesting
+  set debugCaptureStallNotice(CaptureStallNotice? notice) {
+    if (_captureStallNotice == notice) return;
+    _captureStallNotice = notice;
+    notifyListeners();
+  }
 
   /// The acute link episode the reader is being asked about (a stalled or
   /// silent pendant link, or an exhausted ingress recovery), if any. The
@@ -1007,10 +1020,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
   ({int ingress, int transcript}) _silenceAge(String deviceId, {_OpenCaptureSession? session}) {
     final resolved = session ?? _longestOpenSession(deviceId);
     if (resolved == null) return (ingress: -1, transcript: -1);
-    return (
-      ingress: _secondsSince(resolved.lastBleIngressAt),
-      transcript: _secondsSince(resolved.lastTranscriptAt),
-    );
+    return (ingress: _secondsSince(resolved.lastBleIngressAt), transcript: _secondsSince(resolved.lastTranscriptAt));
   }
 
   _OpenCaptureSession? _longestOpenSession(String deviceId) {
