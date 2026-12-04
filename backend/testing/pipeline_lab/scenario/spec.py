@@ -278,6 +278,8 @@ class Recording:
     appends_to: Optional[str] = None  # sync: the earlier fragment whose recording this file lands on
     audio_file: Optional[str] = None  # absolute path; ``lines`` are filled from its cassette at run time
 
+    receipt_file: Optional[str] = None  # sync: parts decoded from this one original WAL
+
     @property
     def doc_id(self) -> str:
         return 'scn-' + (self.appends_to or self.label).lower()
@@ -636,11 +638,11 @@ def _recording(
     if not isinstance(raw, Mapping):
         raise ScenarioError(f'{where}: expected an object')
     allowed = ('id', 'origin', 'audio', 'speech', 'audio_file', 'session')
-    allowed += ('sealed_at', 'transcript_at') if lane == 'batch' else ('arrives_at', 'appends_to')
+    allowed += ('sealed_at', 'transcript_at') if lane == 'batch' else ('arrives_at', 'appends_to', 'receipt_file')
     _keys(raw, allowed, where)
     label = _label(raw.get('id'), where + '.id')
     origin = raw.get('origin')
-    if origin not in origins:
+    if not isinstance(origin, str) or origin not in origins:
         raise ScenarioError(f'{where}: origin {origin!r} is not declared in origins')
     if ('speech' in raw) == ('audio_file' in raw):
         raise ScenarioError(f'{where}: give exactly one of speech (scripted lines) or audio_file (a WAV file)')
@@ -675,6 +677,7 @@ def _recording(
             arrives_at=arrives,
             audio_file=audio_file,
             appends_to=raw.get('appends_to'),
+            receipt_file=_label(raw['receipt_file'], where + '.receipt_file') if 'receipt_file' in raw else None,
         )
     sealed = _number(raw['sealed_at'], where + '.sealed_at') if raw.get('sealed_at') is not None else audio[1]
     if sealed < audio[1]:
@@ -1133,6 +1136,8 @@ def parse_scenario(raw: Any, *, path: Optional[str] = None) -> Scenario:
             and target.appends_to is None
             and target.origin == rec.origin
             and not (target.audio_file or rec.audio_file)
+            and target.arrives_at is not None
+            and rec.arrives_at is not None
             and target.arrives_at < rec.arrives_at  # its recording exists before anything is appended to it
             and target.audio[0] <= rec.audio[0]
         ):

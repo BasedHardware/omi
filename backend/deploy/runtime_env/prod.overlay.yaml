@@ -999,6 +999,12 @@ overlay:
             value: price_1TuIa81F8wnoWYvw0iX0j5M8
           STRIPE_UNLIMITED_V2_ANNUAL_PRICE_ID:
             value: price_1TuIap1F8wnoWYvwHWq0EvNU
+          # New-owner price (backend/utils/new_owner_offer.py): US$70.91 off the first Omi Pro year, applied by
+          # the server inside a reader's 7-day window; the coupon has no promotion code. Turn on after the app
+          # release that shows the offer is live.
+          NEW_OWNER_OFFER_ENABLED: {value: 'false', category: rollout}
+          NEW_OWNER_OFFER_COUPON_ID:
+            value: omi-new-owner-first-year-199
           # No-card prepaid Pro code redemption: cohort = only members of the prepaid-code-redeem rollout
           # cohort (one internal test account). Rollback: set 'off' and deploy.
           PREPAID_CODE_REDEEM: {value: 'cohort', category: rollout}
@@ -1607,6 +1613,8 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          # SCA-4084: set to 'off' to roll back Fast Finish on this carrier.
+          CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
           OBJECT_LAKE_WRITE_PERCENT: {value: '0', category: rollout}
           OBJECT_LAKE_WRITE_ENABLED: {value: 'false', category: rollout}
           OBJECT_LAKE_READ_ENABLED: {value: 'true', category: rollout}
@@ -2094,7 +2102,8 @@ overlay:
           BATCH_PROJECTION_FINISH_CLASSIFY_PAGE_LIMIT: {value: '16', category: rollout}
           # SCA-2283: retain the behavior of the serving pre-flag image until custody admission.
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'false', category: ops_kill}
-          BATCH_PROJECTION_OUTBOX: {value: 'false', category: ops_kill}
+          # Recover missed commit wakes with the elected due reader (#27275).
+          BATCH_PROJECTION_OUTBOX: {value: 'true', category: ops_kill}
           # SCA-3544: #25920's claimed-sibling skip; the pump derives this value from integration.
           # Rolled back 2026-11-22T16:16Z and closed by Shipping at 16:44Z (no third attempt): reads per completion
           # moved -1.5% with privacy+prepare flat. Literal 'false' because Cloud Run merges env and main reads an
@@ -2440,9 +2449,8 @@ overlay:
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
             category: rollout
-          # The two custody switches (BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED, BATCH_PROJECTION_OUTBOX)
-          # are inherited from integration's false pins: David 2026-11-21 ~03:45Z (SCA-3318) keeps
-          # both off for the pump split; enabling either is its own custody admission.
+          # The dedicated pump keeps its own outbox off during the integration rollout.
+          BATCH_PROJECTION_OUTBOX: {value: 'false', category: ops_kill}
           # Startup isolation, independent of the pump flag: stopping the pump keeps the
           # reconcilers off. Never unset here while the service runs (unset = full startup).
           OMI_PROCESS_ROLE:

@@ -24,6 +24,14 @@ import utils.open_loops.daily as open_loops_daily
 from utils.executors import ExecutorSaturatedError
 from utils.other import notifications as notif
 
+
+@pytest.fixture(autouse=True)
+def _calendar_day_recap_window(monkeypatch):
+    # These cases pin the calendar-day window (the RECAP_WINDOW_MODE kill switch);
+    # test_recap_window and test_recap_window_cron cover the since-last default.
+    monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
+
+
 UID = 'u1'
 
 # The recap's reference instant, pinned. _display_date_for_now applies a noon

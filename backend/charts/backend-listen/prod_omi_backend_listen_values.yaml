@@ -165,6 +165,10 @@ env:
     value: "true"
   - name: LISTEN_LIFECYCLE_EPOCH
     value: "on"
+  - name: PUSHER_CREATOR_FILTER_FIRST
+    value: "true"
+  - name: BATCH_READY_COUNT_CAP_ENABLED
+    value: "true"
   - name: CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED
     value: "off"
   - name: LIVE_PRIVACY_LEASE

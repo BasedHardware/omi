@@ -264,7 +264,7 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
     def test_workflow_publishes_the_documented_aggregate_contract(self) -> None:
         workflow = (ROOT / ".github/workflows/mobile-app-checks.yml").read_text(encoding="utf-8")
         self.assertIn("name: Mobile Release Eligibility", workflow)
-        self.assertIn("if: ${{ always() }}", workflow)
+        self.assertIn("if: ${{ always() && (github.event_name != 'pull_request' || !cancelled()) }}", workflow)
         self.assertIn("success|skipped", workflow)
         for job_id in (
             "changes",

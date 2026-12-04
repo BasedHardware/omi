@@ -5,6 +5,7 @@
 // One ledger and one uploader is the contract that makes crash, retry and
 // account-change safe -- producers hand finished files to addExternalWal and
 // never upload, poll or delete audio on their own (CUSTODY.md).
+import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
 import 'dart:async';
 import 'receipt_waiter.dart';
@@ -258,7 +259,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   String? _conversationStampRecordingId;
   // Weak identity reservations keep an unresolved close from being claimed
   // by the next conversation without retaining removed WALs indefinitely.
-  Expando<Object> _conversationWalReservations = Expando<Object>('conversationWalReservations');
+  var _conversationWalReservations = _ConversationWalReservations();
   // Snapshot the presence of the persisted hold at load, independently of
   // the mutable recovery label used to group and report uploads.
   final _journalRecoveredHolds = Expando<bool>();
@@ -420,7 +421,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     _frameSynced = [];
     _activeRecordingSessionId = null;
     _conversationStampRecordingId = null;
-    _conversationWalReservations = Expando<Object>('conversationWalReservations');
+    _conversationWalReservations = _ConversationWalReservations();
     _captureEvidenceRoot = null;
     _captureEvidenceGeneration++;
     _nextSourceFramePosition = 0;
@@ -1631,6 +1632,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
             }
           }
           await file.writeAsBytes(data, flush: true);
+          PhoneWorkCounters.walWritten += data.length;
           wal.fileSha256 =
               digest ?? (wal.liveRingId == null && wal.micSampleStart == null ? null : sha256.convert(data).toString());
           wal.liveFileWriteId = digest == null ? null : writeId;
