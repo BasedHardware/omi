@@ -95,8 +95,8 @@ func (s Store) fenced(ctx context.Context, g queue.Guarded, part batch.FollowupP
 		if readErr != nil {
 			return readErr
 		}
-		if err := boundLedger(row, auth); err != nil {
-			return err
+		if custodyErr := boundLedger(row, auth); custodyErr != nil {
+			return custodyErr
 		}
 		return fn(tx, ledger, row)
 	})
