@@ -269,7 +269,9 @@ BODY_DIGEST = {
     # Re-reviewed: the early user-finish admission judges the snapshot already held; no collection query
     # (cohort mode adds one cached point read of the owner's rollout_cohorts document).
     'database.user_data_deletion.purge_user_subtree': '9bb7456a9bfd5d6f77f15cd53f67b717d7c0b797ee5338394d0d8ec51b19d10d',
-    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '9fad8023fbdcc5a82898573d30afabcf7829ed2b7a992e3c28d3753fa2154136',
+    # Re-reviewed SCA-6701: snapshot.to_dict() -> document_data_with_revision() and the stale-clock
+    # fallback are pure read-transform/arithmetic on the snapshot already held; no query added.
+    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': 'f4124742caa0a0bfa9e6e6d4d78f45b6d74b0027c25d21a16f5156c87b4a87ad',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
     # Re-reviewed: positional .where converted to filter=FieldFilter — same field/op/value shape.

@@ -315,20 +315,21 @@ def _evaluate_row(
     """
     uid = row['uid']
     data = row['data']
-    finished_at = data.get('finished_at')
-    if isinstance(finished_at, datetime):
-        finished_at = finished_at if finished_at.tzinfo else finished_at.replace(tzinfo=timezone.utc)
-    s_cut = stale_cutoff if stale_cutoff.tzinfo else stale_cutoff.replace(tzinfo=timezone.utc)
-    stale = isinstance(finished_at, datetime) and finished_at <= s_cut
+    # The admission clock, not the raw field: a session that never recorded a
+    # speech clock is stale by its freshest durable stamp (SCA-6701).
+    finished_at = jobs_db.recovery_stale_clock(uid, data)
     has_content = False
-    if stale:
-        has_content = _row_has_content(uid, data)
-        if has_content:
-            counters['content_holding'] += 1
-            now_dt = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
-            counters['oldest_age_seconds'] = max(counters['oldest_age_seconds'], (now_dt - finished_at).total_seconds())
-            if finished_at <= (page_cutoff if page_cutoff.tzinfo else page_cutoff.replace(tzinfo=timezone.utc)):
-                counters['content_holding_over_12h'] += 1
+    if isinstance(finished_at, datetime):
+        stamp = finished_at if finished_at.tzinfo else finished_at.replace(tzinfo=timezone.utc)
+        s_cut = stale_cutoff if stale_cutoff.tzinfo else stale_cutoff.replace(tzinfo=timezone.utc)
+        if stamp <= s_cut:
+            has_content = _row_has_content(uid, data)
+            if has_content:
+                counters['content_holding'] += 1
+                now_dt = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+                counters['oldest_age_seconds'] = max(counters['oldest_age_seconds'], (now_dt - stamp).total_seconds())
+                if stamp <= (page_cutoff if page_cutoff.tzinfo else page_cutoff.replace(tzinfo=timezone.utc)):
+                    counters['content_holding_over_12h'] += 1
     refusal = jobs_db.recovery_admission_refusal(uid, data, stale_cutoff)
     if refusal is None:
         return None

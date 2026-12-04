@@ -75,7 +75,7 @@ from utils.conversations.processing_trigger import (
     is_recovery_trigger,
     trigger_for_finalization_job,
 )
-from utils.conversations.lifecycle_clocks import speech_clock
+from utils.conversations.lifecycle_clocks import speech_clock, utc
 from utils.conversations.recovery import (
     TERMINAL_NO_DERIVED_EFFECTS_FIELD,
     raw_transcript_bytes,
@@ -378,6 +378,23 @@ def _conversation_has_finalization_content(
 SERVER_BATCH_ARCHIVE_UNREADY = 'server_batch_archive_unready'
 
 
+def recovery_stale_clock(uid: str, conversation: Mapping[str, Any]) -> datetime | None:
+    """Candidate-selection clock for one SERVER_RECOVERY admission.
+
+    The speech clock (``recorded_end`` / ``last_speech_at`` / ``finished_at``)
+    is authoritative when the session recorded one. A session that never did
+    still owes staleness evidence: the freshest durable stamp the row carries
+    (``updated_at``, then ``created_at``) decides instead, the same
+    freshest-clock bound pending-bridge target staleness uses. ``updated_at``
+    is the document revision on reader-built dicts, so a row still being
+    written is never stale. ``None`` means the row carries no clock at all.
+    """
+    clock = speech_clock(uid, conversation)
+    if isinstance(clock, datetime):
+        return clock
+    return utc(conversation.get('updated_at')) or utc(conversation.get('created_at'))
+
+
 def recovery_admission_refusal(
     uid: str,
     conversation: Mapping[str, Any],
@@ -423,7 +440,7 @@ def recovery_admission_refusal(
         return 'protected_content'
     if conversation.get('finalization_job_id'):
         return 'has_job'
-    finished_at = speech_clock(uid, conversation)
+    finished_at = recovery_stale_clock(uid, conversation)
     if not isinstance(finished_at, datetime):
         return 'no_finished_at'
     cut = recovery_cutoff if recovery_cutoff.tzinfo else recovery_cutoff.replace(tzinfo=timezone.utc)
@@ -614,7 +631,7 @@ def _create_or_get_finalization_intent_txn(
         if not getattr(conversation_snapshot, 'exists', False):
             return intent
 
-        loaded: dict[str, Any] = conversation_snapshot.to_dict() or {}
+        loaded: dict[str, Any] = conversations_db.document_data_with_revision(conversation_snapshot) or {}
         if not python_owns_finalization(loaded):
             intent = _no_finalization_intent(FINALIZATION_OWNER_REFUSAL)
             return intent
@@ -669,7 +686,7 @@ def _create_or_get_finalization_intent_txn(
                     timeout = 120
                 timeout = max(1, min(timeout, 14400))
                 # Use the candidate-selection clock, including speech-only v2 rows.
-                finished_at = speech_clock(uid, loaded)
+                finished_at = recovery_stale_clock(uid, loaded)
                 assert finished_at is not None  # recovery_admission_refusal checked it above
                 if (
                     listen_reconnect.deadline(
@@ -3104,7 +3121,7 @@ def scan_in_progress_conversations(
                     'uid': uid,
                     'conversation_id': snapshot.id,
                     'path': snapshot.reference.path,
-                    'data': snapshot.to_dict() or {},
+                    'data': conversations_db.document_data_with_revision(snapshot) or {},
                 }
             )
         if scanned > max_scan:
