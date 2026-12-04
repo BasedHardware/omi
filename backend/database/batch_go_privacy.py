@@ -4,6 +4,7 @@ import hashlib
 import logging
 import os
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from google.cloud import firestore
 
@@ -73,17 +74,14 @@ def project_legacy_authority(transaction, client, reference, before, patch, merg
 def write_user_with_projection(client, uid: str, patch: dict, *, merge: bool | None = None) -> None:
     """Keep the legacy user mutation and the Go projection atomic."""
     from database._client import run_transactional
+    from database.batch_account_authority import write_account_authority
 
     user = client.collection('users').document(uid)
+    operation_id = uuid4().hex
 
     @firestore.transactional
     def commit(transaction):
-        previous = user.get(transaction=transaction).to_dict() or {}
-        project_legacy_authority(transaction, client, user, previous, patch, merge)
-        if merge:
-            transaction.set(user, patch, merge=True)
-        else:
-            transaction.update(user, patch)
+        write_account_authority(transaction, user, patch, operation_id=operation_id, merge=merge, client=client)
 
     run_transactional(client, commit, transient=True)
     push_owner_privacy(client, uid)
