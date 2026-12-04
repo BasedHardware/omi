@@ -344,30 +344,11 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
     )
     assert git(checkout, 'rev-parse', '--is-shallow-repository') == 'true'
     expected = git(source, 'diff', '--name-only', f'{base}...HEAD')
-<<<<<<< HEAD
     workflow = yaml.safe_load((_REPO_ROOT / '.github/workflows/backend-hermetic-e2e.yml').read_text())
     checkout_steps = workflow['jobs']['scope']['steps']
     checkout_step = next(step for step in checkout_steps if step.get('name') == 'Checkout code')
-    action = yaml.safe_load((_REPO_ROOT / '.github/actions/backend-hermetic-scope/action.yml').read_text())
-    steps = action['runs']['steps']
-    fetch = next(step['run'] for step in steps if step['name'] == 'Fetch hermetic scope base history')
-    scope = next(step['run'] for step in steps if step.get('id') == 'scope')
-    # Model the checkout's sparse tree: the scope job must resolve the diff with
-    # only `.github` materialized, so a product path never needs its blob.
-    sparse_patterns = str(checkout_step['with']['sparse-checkout']).split()
-    subprocess.run(
-        ['git', '-C', str(checkout), 'sparse-checkout', 'set', '--cone', *sparse_patterns],
-        check=True,
-        timeout=15,
-    )
-    assert (checkout / '.github' / 'workflows' / 'probe.yml').exists()
-    assert not (checkout / changed_path).exists()
-=======
     action = yaml.safe_load((_REPO_ROOT / '.github/actions/detect-changes/action.yml').read_text())
     steps = action['runs']['steps']
-    fetch = next(step['run'] for step in steps if step['name'] == 'Fetch hermetic scope base history')
-    scope = next(step['run'] for step in steps if step.get('id') == 'backend')
->>>>>>> bdf6ba77685 (ci: fold merge-group scope into detect-changes)
     output = tmp_path / 'output'
     environment = os.environ | {
         'EVENT_NAME': event,
