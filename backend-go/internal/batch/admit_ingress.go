@@ -90,6 +90,16 @@ func (s Admission) admitIngressScoped(ctx context.Context, sc *queue.Scope, in A
 			return result, offerErr
 		}
 	}
+	var conversion *AdmissionReceipt
+	if in.Drain != nil && in.Drain.Mode == rules.CoalesceIndividual && heldFound {
+		conversion = &held
+	}
+	return s.decodeIngress(ctx, sc, in, conversion)
+}
+
+func (s Admission) decodeIngress(ctx context.Context, sc *queue.Scope, in AdmissionIngress, conversion *AdmissionReceipt) (IngressDecision, error) {
+	retry := ingressHandle(rules.Retry503, "")
+	a := sc.Admitting()
 	if in.Producer == nil {
 		return retry, ErrAdmissionReceipt
 	}
@@ -114,10 +124,6 @@ func (s Admission) admitIngressScoped(ctx context.Context, sc *queue.Scope, in A
 	upload, digest, err := admissionEnvelope(upload)
 	if err != nil {
 		return ingressHandle(rules.Refused422, ""), err
-	}
-	var conversion *AdmissionReceipt
-	if in.Drain != nil && in.Drain.Mode == rules.CoalesceIndividual && heldFound {
-		conversion = &held
 	}
 	decision, err := s.admitScopedWith(ctx, sc, upload, digest, in.Drain, conversion)
 	return IngressDecision{AdmissionDecision: decision}, err
