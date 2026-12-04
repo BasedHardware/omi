@@ -388,10 +388,37 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
         advisory = _job_text(_workflow_text(), "desktop-siri-xcode27-advisory")
         condition = next(line.strip() for line in advisory.splitlines() if line.strip().startswith("if:"))
         self.assertIn("github.event_name == 'pull_request' && needs.changes.outputs.should_siri_advisory == 'true'", condition)
-        self.assertIn("github.event_name != 'pull_request' && (needs.changes.outputs.should_run_static == 'true' || needs.changes.outputs.should_run_tests == 'true')", condition)
+        self.assertIn("github.event_name != 'pull_request' && github.event_name != 'merge_group' && (needs.changes.outputs.should_run_static == 'true' || needs.changes.outputs.should_run_tests == 'true')", condition)
         self.assertIn("should_siri_advisory: ${{ steps.changed.outputs.should_siri_advisory }}", self.jobs["changes"])
         self.assertIn("continue-on-error: true", advisory)
         self.assertNotIn("desktop-siri-xcode27-advisory", self.jobs["desktop-swift"])
+
+    def test_merge_group_diffs_exact_queue_head_and_fails_closed(self):
+        """Queue evidence covers merge_group.base_sha..head_sha, never HEAD^."""
+        workflow = _workflow_text()
+        triggers = workflow.split("concurrency:", 1)[0]
+        self.assertIn("merge_group:", triggers)
+        self.assertIn("types: [checks_requested]", triggers)
+
+        changes = self.jobs["changes"]
+        self.assertIn('elif [ "${{ github.event_name }}" = "merge_group" ]; then', changes)
+        self.assertIn('MERGE_GROUP_BASE_SHA="${{ github.event.merge_group.base_sha }}"', changes)
+        self.assertIn('MERGE_GROUP_HEAD_SHA="${{ github.event.merge_group.head_sha }}"', changes)
+        self.assertIn('if [ "$(git rev-parse HEAD)" != "$MERGE_GROUP_HEAD_SHA" ]; then', changes)
+        self.assertIn('scripts/changed-files "$MERGE_GROUP_BASE_SHA" "$MERGE_GROUP_HEAD_SHA"', changes)
+        self.assertIn('echo "diff_base=$DIFF_BASE" >> "$GITHUB_OUTPUT"', changes)
+
+        # Merge groups fall through to github.sha (the group's exact head), so
+        # each group keeps an independent run that nothing cancels.
+        concurrency = workflow.split("jobs:", 1)[0]
+        self.assertIn(
+            "group: desktop-swift-${{ github.event.pull_request.number || github.sha }}",
+            concurrency,
+        )
+        self.assertIn(
+            "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+            concurrency,
+        )
 
     def test_independent_macos_phases_publish_native_step_outcomes(self):
         """A static failure must not mask the later independent Swift suite."""

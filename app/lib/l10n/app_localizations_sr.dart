@@ -16658,4 +16658,44 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'Нема нових задатака у овом прегледу.';
+
+  @override
+  String get newOwnerOfferTitle => 'Пре него што одете';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Узмите прву годину Omi Pro по једнократној цени за нове власнике.';
+
+  @override
+  String get newOwnerOfferPeriod => 'за прву годину';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Затим $regular/година. Откажите било када.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Понуда истиче $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Искористите понуду';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Данас се наплаћује $price. Обнавља се по цени од $regular/година, осим ако не откажете у „Подешавања > План и употреба“.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Прва година Pro за $price до $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Последњи дан цене за нове власнике';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Цена од $price за прву годину Pro истиче $date';
+  }
 }

@@ -497,6 +497,14 @@ _add(
         body_digest=BODY_DIGEST['database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps'],
     )
 )
+# New-owner last call: one single-field ``expires_at`` range, soonest first.
+_add(
+    DriverEntry(
+        'database.new_owner_offers.closing_between',
+        base={'after': T0, 'until': T0 + timedelta(hours=24)},
+        neutrals={'limit': _LIMIT},
+    )
+)
 # Play billing reconcile: one single-field ``next_check_at`` range, oldest first.
 _add(DriverEntry('database.play_subscriptions.due_for_reconcile', neutrals={'now': _NOW, 'limit': _LIMIT}))
 # Account deletion: single-field uid equality on the purchase and account-map collections.
@@ -1522,11 +1530,6 @@ _add(
     DriverEntry(
         'database.sync_capture_clock.retained_offsets',
         base={'uid': UID, 'scopes': ['a' * 64, 'b' * 64]},
-        patchers=(
-            # The probe is off by default (SCA-6365 custody gate); the BatchGet
-            # path records no query shape, so drive the enabled prefix query.
-            lambda client: unittest.mock.patch.dict(os.environ, {'CAPTURE_CLOCK_PREFIX_PROBE_ENABLED': 'true'}),
-        ),
     )
 )
 _add(

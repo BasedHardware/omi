@@ -5004,5 +5004,15 @@
     "recapScreenTimeTitle": "เวลาหน้าจอ",
     "recapScreenTimeExplainer": "จาก Omi สำหรับ Mac ช่วงพักที่ยาวเกิน 5 นาทีจะไม่นับ",
     "recapNoMemories": "ไม่มีความทรงจำใหม่ในสรุปนี้",
-    "recapNoTasks": "ไม่มีงานใหม่ในสรุปนี้"
+    "recapNoTasks": "ไม่มีงานใหม่ในสรุปนี้",
+    "newOwnerOfferTitle": "ก่อนจะไป",
+    "newOwnerOfferSubtitle": "รับ Omi Pro ปีแรกในราคาพิเศษสำหรับเจ้าของใหม่ ครั้งเดียวเท่านั้น",
+    "newOwnerOfferPeriod": "สำหรับปีแรก",
+    "newOwnerOfferThen": "จากนั้น {regular}/ปี ยกเลิกได้ทุกเมื่อ",
+    "newOwnerOfferEnds": "ข้อเสนอสิ้นสุด {date}",
+    "newOwnerOfferCta": "รับข้อเสนอ",
+    "newOwnerOfferFinePrint": "เรียกเก็บ {price} วันนี้ ต่ออายุที่ {regular}/ปี เว้นแต่คุณยกเลิกที่ การตั้งค่า > แผนและการใช้งาน",
+    "newOwnerOfferRowMinutesMeta": "Pro ปีแรกในราคา {price} ถึง {date}",
+    "newOwnerOfferLastDayTitle": "วันสุดท้ายของราคาเจ้าของใหม่",
+    "newOwnerOfferLastDayMeta": "ราคา {price} สำหรับ Pro ปีแรกสิ้นสุด {date}"
 }
