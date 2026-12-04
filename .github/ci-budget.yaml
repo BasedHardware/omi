@@ -434,6 +434,48 @@
       },
       "runs_on": "ubuntu-latest"
     },
+    "codeql-nightly.yml/analyze": {
+      "budget_p50_minutes": 5,
+      "display_name": "Analyze (${{ matrix.language }})",
+      "expected_nightly_runs_per_day": 1,
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 1,
+      "if": "github.ref == 'refs/heads/main'",
+      "matrix": {
+        "include": [
+          {
+            "build-mode": "none",
+            "language": "actions"
+          },
+          {
+            "build-mode": "none",
+            "language": "c-cpp"
+          },
+          {
+            "build-mode": "autobuild",
+            "language": "go"
+          },
+          {
+            "build-mode": "none",
+            "language": "javascript-typescript"
+          },
+          {
+            "build-mode": "none",
+            "language": "python"
+          }
+        ]
+      },
+      "matrix_size": 5,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "Five Linux jobs at a provisional average of five minutes each (about 25 runner-minutes per night). Retains the default setup language coverage and build modes. Re-measure from the first comparable weekday after cutover.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 5
+      },
+      "runs_on": "ubuntu-latest"
+    },
     "config_train.yml/config-train": {
       "budget_p50_minutes": 5,
       "display_name": "config-train",
@@ -4344,6 +4386,19 @@
         "schedule": [
           {
             "cron": "13 7 * * 1"
+          }
+        ],
+        "workflow_dispatch": ""
+      }
+    },
+    "codeql-nightly.yml": {
+      "name": "CodeQL Nightly",
+      "owner": "CI maintainers",
+      "rationale": "SCA-6657: one scheduled scan of main per night, with manual recovery and no PR or push trigger.",
+      "triggers": {
+        "schedule": [
+          {
+            "cron": "17 4 * * *"
           }
         ],
         "workflow_dispatch": ""
