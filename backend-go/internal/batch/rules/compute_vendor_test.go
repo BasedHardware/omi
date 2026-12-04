@@ -144,6 +144,22 @@ func TestVendorSpeechSkipAndBilling(t *testing.T) {
 	}
 }
 
+func TestVendorSlotRetryJitter(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		fraction, seconds float64
+		valid             bool
+	}{
+		{0, 5, true}, {0.5, 7.5, true}, {0.99, 9.95, true},
+		{-0.1, 0, false}, {1, 0, false},
+	} {
+		got, err := VendorSlotRetryDelay(tc.fraction)
+		if got != tc.seconds || (err == nil) != tc.valid {
+			t.Errorf("jitter %.2f: got %v, %v, want %v seconds valid=%v", tc.fraction, got, err, tc.seconds, tc.valid)
+		}
+	}
+}
+
 func TestVendorRouteTableContracts(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

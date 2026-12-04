@@ -1,6 +1,9 @@
 package rules
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+)
 
 type languageReceipt struct {
 	language, route               string
@@ -13,7 +16,7 @@ type languageReceipt struct {
 // immaterial for B11 replay.
 func decodeLanguageReceipt(raw []byte) (languageReceipt, bool) {
 	var out languageReceipt
-	if len(raw) == 0 {
+	if absentLanguageReceipt(raw) {
 		return out, true
 	}
 	var fields map[string]json.RawMessage
@@ -52,6 +55,10 @@ func decodeLanguageReceipt(raw []byte) (languageReceipt, bool) {
 	}
 	out.incompatible, ok = boundedReceiptCount(fields["incompatible_letters"])
 	return out, ok && out.incompatible == out.letters-expected
+}
+
+func absentLanguageReceipt(raw []byte) bool {
+	return len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
 }
 
 func validLanguageReceiptRoute(route string) bool {

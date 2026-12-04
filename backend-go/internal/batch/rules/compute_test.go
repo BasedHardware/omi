@@ -46,6 +46,11 @@ func TestComputeCompletionAndReplay(t *testing.T) {
 			setComputeReplay(in)
 			in.SettledResult.LanguageReceipt = languageReceipt
 		}, ComputeReplay},
+		{"explicit null optional receipt is absent", func(in *ComputeInput) {
+			setComputeReplay(in)
+			in.Result.LanguageReceipt = []byte("null")
+			in.SettledResult.LanguageReceipt = languageReceipt
+		}, ComputeReplay},
 		{"optional receipt JSON order irrelevant", func(in *ComputeInput) {
 			setComputeReplay(in)
 			in.Result.LanguageReceipt = languageReceipt
