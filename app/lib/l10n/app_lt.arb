@@ -5015,10 +5015,10 @@
     "newOwnerOfferRowMinutesMeta": "Pirmieji Pro metai už {price} iki {date}",
     "newOwnerOfferLastDayTitle": "Paskutinė naujo savininko kainos diena",
     "newOwnerOfferLastDayMeta": "Pirmųjų Pro metų kaina {price} galioja iki {date}",
-    "captureStallPhoneTitle": "Recordings aren't uploading",
-    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
-    "captureStallPhoneFix": "Fix",
-    "captureStallDeviceTitle": "Audio is stuck on your Omi",
-    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
-    "captureStallDeviceRetry": "Retry"
+    "captureStallPhoneTitle": "Įrašai neįkeliami",
+    "captureStallPhoneMessage": "Jūsų telefone laukia {minutes} min įrašų, kurie jau {hours} val. nepajudėjo iš vietos.",
+    "captureStallPhoneFix": "Taisyti",
+    "captureStallDeviceTitle": "Garso įrašai įstrigo jūsų Omi įrenginyje",
+    "captureStallDeviceMessage": "{minutes} min garso įrašai jau {hours} val. nepersisiunčia iš jūsų Omi.",
+    "captureStallDeviceRetry": "Bandyti dar kartą"
 }

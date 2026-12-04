@@ -16726,24 +16726,24 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
-  String get captureStallPhoneTitle => 'Recordings aren\'t uploading';
+  String get captureStallPhoneTitle => 'Записи не завантажуються';
 
   @override
   String captureStallPhoneMessage(int minutes, int hours) {
-    return '$minutes min are waiting on your phone and haven\'t moved for $hours h.';
+    return 'На вашому телефоні чекає $minutes хв, і вже $hours год нічого не змінюється.';
   }
 
   @override
-  String get captureStallPhoneFix => 'Fix';
+  String get captureStallPhoneFix => 'Виправити';
 
   @override
-  String get captureStallDeviceTitle => 'Audio is stuck on your Omi';
+  String get captureStallDeviceTitle => 'Аудіо застрягло на вашому Omi';
 
   @override
   String captureStallDeviceMessage(int minutes, int hours) {
-    return '$minutes min haven\'t come off your Omi for $hours h.';
+    return '$minutes хв аудіо не передається з вашого Omi вже $hours год.';
   }
 
   @override
-  String get captureStallDeviceRetry => 'Retry';
+  String get captureStallDeviceRetry => 'Повторити';
 }

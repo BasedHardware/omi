@@ -16756,24 +16756,24 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
-  String get captureStallPhoneTitle => 'Recordings aren\'t uploading';
+  String get captureStallPhoneTitle => 'రికార్డింగ్‌లు అప్‌లోడ్ అవ్వడం లేదు';
 
   @override
   String captureStallPhoneMessage(int minutes, int hours) {
-    return '$minutes min are waiting on your phone and haven\'t moved for $hours h.';
+    return 'మీ ఫోన్‌లో $minutes నిమిషాలు వేచి ఉన్నాయి మరియు $hours గంటలుగా ముందుకు సాగడం లేదు.';
   }
 
   @override
-  String get captureStallPhoneFix => 'Fix';
+  String get captureStallPhoneFix => 'సరిచేయి';
 
   @override
-  String get captureStallDeviceTitle => 'Audio is stuck on your Omi';
+  String get captureStallDeviceTitle => 'మీ Omiలో ఆడియో నిలిచిపోయింది';
 
   @override
   String captureStallDeviceMessage(int minutes, int hours) {
-    return '$minutes min haven\'t come off your Omi for $hours h.';
+    return '$minutes నిమిషాలు $hours గంటలుగా మీ Omi నుంచి బయటకు రావడం లేదు.';
   }
 
   @override
-  String get captureStallDeviceRetry => 'Retry';
+  String get captureStallDeviceRetry => 'మళ్లీ ప్రయత్నించండి';
 }

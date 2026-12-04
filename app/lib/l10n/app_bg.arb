@@ -5015,10 +5015,10 @@
     "newOwnerOfferRowMinutesMeta": "Първата година Pro за {price} до {date}",
     "newOwnerOfferLastDayTitle": "Последен ден на цената за нови собственици",
     "newOwnerOfferLastDayMeta": "Цената {price} за първата година Pro изтича на {date}",
-    "captureStallPhoneTitle": "Recordings aren't uploading",
-    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
-    "captureStallPhoneFix": "Fix",
-    "captureStallDeviceTitle": "Audio is stuck on your Omi",
-    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
-    "captureStallDeviceRetry": "Retry"
+    "captureStallPhoneTitle": "Записите не се качват",
+    "captureStallPhoneMessage": "{minutes} мин чакат на телефона ви и не се качват от {hours} ч.",
+    "captureStallPhoneFix": "Отстраняване",
+    "captureStallDeviceTitle": "Аудиото заседна на вашето Omi",
+    "captureStallDeviceMessage": "{minutes} мин не се прехвърлят от вашето Omi от {hours} ч.",
+    "captureStallDeviceRetry": "Опитайте отново"
 }

@@ -16732,24 +16732,24 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
-  String get captureStallPhoneTitle => 'Recordings aren\'t uploading';
+  String get captureStallPhoneTitle => 'Rakaman tidak dimuat naik';
 
   @override
   String captureStallPhoneMessage(int minutes, int hours) {
-    return '$minutes min are waiting on your phone and haven\'t moved for $hours h.';
+    return '$minutes min menunggu pada telefon anda dan tidak bergerak selama $hours j.';
   }
 
   @override
-  String get captureStallPhoneFix => 'Fix';
+  String get captureStallPhoneFix => 'Betulkan';
 
   @override
-  String get captureStallDeviceTitle => 'Audio is stuck on your Omi';
+  String get captureStallDeviceTitle => 'Audio tersekat pada Omi anda';
 
   @override
   String captureStallDeviceMessage(int minutes, int hours) {
-    return '$minutes min haven\'t come off your Omi for $hours h.';
+    return '$minutes min audio tidak dialih keluar dari Omi anda selama $hours j.';
   }
 
   @override
-  String get captureStallDeviceRetry => 'Retry';
+  String get captureStallDeviceRetry => 'Cuba semula';
 }

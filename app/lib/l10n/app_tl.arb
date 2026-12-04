@@ -12521,10 +12521,10 @@
     "newOwnerOfferRowMinutesMeta": "Unang taon ng Pro sa {price} hanggang {date}",
     "newOwnerOfferLastDayTitle": "Huling araw ng presyo para sa bagong may-ari",
     "newOwnerOfferLastDayMeta": "Ang {price} para sa unang taon ng Pro ay magtatapos sa {date}",
-    "captureStallPhoneTitle": "Recordings aren't uploading",
-    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
-    "captureStallPhoneFix": "Fix",
-    "captureStallDeviceTitle": "Audio is stuck on your Omi",
-    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
-    "captureStallDeviceRetry": "Retry"
+    "captureStallPhoneTitle": "Hindi nai-upload ang mga recording",
+    "captureStallPhoneMessage": "May {minutes} min na naghihintay sa iyong phone at hindi gumagalaw sa loob ng {hours} oras.",
+    "captureStallPhoneFix": "I-fix",
+    "captureStallDeviceTitle": "Naka-stuck ang audio sa iyong Omi",
+    "captureStallDeviceMessage": "May {minutes} min na hindi lumalabas mula sa iyong Omi sa loob ng {hours} oras.",
+    "captureStallDeviceRetry": "Subukang muli"
 }

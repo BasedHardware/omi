@@ -12521,10 +12521,10 @@
     "newOwnerOfferRowMinutesMeta": "Prvo leto Pro za {price} do {date}",
     "newOwnerOfferLastDayTitle": "Zadnji dan cene za nove lastnike",
     "newOwnerOfferLastDayMeta": "Cena {price} za prvo leto Pro se konča {date}",
-    "captureStallPhoneTitle": "Recordings aren't uploading",
-    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
-    "captureStallPhoneFix": "Fix",
-    "captureStallDeviceTitle": "Audio is stuck on your Omi",
-    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
-    "captureStallDeviceRetry": "Retry"
+    "captureStallPhoneTitle": "Posnetki se ne nalagajo",
+    "captureStallPhoneMessage": "{minutes} min čaka na vašem telefonu in se že {hours} h ni premaknilo.",
+    "captureStallPhoneFix": "Popravi",
+    "captureStallDeviceTitle": "Zvok je obtičal na vašem Omi",
+    "captureStallDeviceMessage": "{minutes} min se ne prenaša z vašega Omi že {hours} h.",
+    "captureStallDeviceRetry": "Poskusite znova"
 }

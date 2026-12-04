@@ -5015,10 +5015,10 @@
     "newOwnerOfferRowMinutesMeta": "Primo anno di Pro a {price} fino al {date}",
     "newOwnerOfferLastDayTitle": "Ultimo giorno per il tuo prezzo da nuovo proprietario",
     "newOwnerOfferLastDayMeta": "L'offerta di {price} per il primo anno di Pro scade il {date}",
-    "captureStallPhoneTitle": "Recordings aren't uploading",
-    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
-    "captureStallPhoneFix": "Fix",
-    "captureStallDeviceTitle": "Audio is stuck on your Omi",
-    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
-    "captureStallDeviceRetry": "Retry"
+    "captureStallPhoneTitle": "Le registrazioni non vengono caricate",
+    "captureStallPhoneMessage": "{minutes} min sono in attesa sul tuo telefono e non si muovono da {hours} h.",
+    "captureStallPhoneFix": "Risolvi",
+    "captureStallDeviceTitle": "L'audio è bloccato sul tuo Omi",
+    "captureStallDeviceMessage": "{minutes} min non vengono trasferiti dal tuo Omi da {hours} h.",
+    "captureStallDeviceRetry": "Riprova"
 }

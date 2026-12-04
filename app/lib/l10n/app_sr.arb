@@ -12521,10 +12521,10 @@
     "newOwnerOfferRowMinutesMeta": "Прва година Pro за {price} до {date}",
     "newOwnerOfferLastDayTitle": "Последњи дан цене за нове власнике",
     "newOwnerOfferLastDayMeta": "Цена од {price} за прву годину Pro истиче {date}",
-    "captureStallPhoneTitle": "Recordings aren't uploading",
-    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
-    "captureStallPhoneFix": "Fix",
-    "captureStallDeviceTitle": "Audio is stuck on your Omi",
-    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
-    "captureStallDeviceRetry": "Retry"
+    "captureStallPhoneTitle": "Снимци се не отпремају",
+    "captureStallPhoneMessage": "{minutes} мин чека на вашем телефону и не отпрема се већ {hours} ч.",
+    "captureStallPhoneFix": "Поправи",
+    "captureStallDeviceTitle": "Звук је заглављен на вашем Omi-ју",
+    "captureStallDeviceMessage": "{minutes} мин се не преноси са вашег Omi-ја већ {hours} ч.",
+    "captureStallDeviceRetry": "Покушај поново"
 }

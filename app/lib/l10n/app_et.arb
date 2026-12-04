@@ -5015,10 +5015,10 @@
     "newOwnerOfferRowMinutesMeta": "Pro esimene aasta {price} eest kuni {date}",
     "newOwnerOfferLastDayTitle": "Uue omaniku hinna viimane päev",
     "newOwnerOfferLastDayMeta": "Pro esimese aasta hind {price} kehtib kuni {date}",
-    "captureStallPhoneTitle": "Recordings aren't uploading",
-    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
-    "captureStallPhoneFix": "Fix",
-    "captureStallDeviceTitle": "Audio is stuck on your Omi",
-    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
-    "captureStallDeviceRetry": "Retry"
+    "captureStallPhoneTitle": "Salvestised ei laadi üles",
+    "captureStallPhoneMessage": "{minutes} min ootavad teie telefonis ega ole juba {hours} h liikunud.",
+    "captureStallPhoneFix": "Paranda",
+    "captureStallDeviceTitle": "Audio on kinni teie Omis",
+    "captureStallDeviceMessage": "{minutes} min pole teie Omist edastatud juba {hours} h.",
+    "captureStallDeviceRetry": "Proovige uuesti"
 }

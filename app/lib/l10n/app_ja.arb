@@ -5015,10 +5015,10 @@
     "newOwnerOfferRowMinutesMeta": "Proの初年度が{price}（{date}まで）",
     "newOwnerOfferLastDayTitle": "新規オーナー価格の最終日",
     "newOwnerOfferLastDayMeta": "Proの初年度{price}の特典は{date}で終了",
-    "captureStallPhoneTitle": "Recordings aren't uploading",
-    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
-    "captureStallPhoneFix": "Fix",
-    "captureStallDeviceTitle": "Audio is stuck on your Omi",
-    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
-    "captureStallDeviceRetry": "Retry"
+    "captureStallPhoneTitle": "録音がアップロードされていません",
+    "captureStallPhoneMessage": "{minutes}分の録音がスマホで待機しており、{hours}時間変化していません。",
+    "captureStallPhoneFix": "対処",
+    "captureStallDeviceTitle": "音声がOmiに残ったままです",
+    "captureStallDeviceMessage": "{minutes}分の音声が{hours}時間経過してもOmiから転送されていません。",
+    "captureStallDeviceRetry": "再試行"
 }

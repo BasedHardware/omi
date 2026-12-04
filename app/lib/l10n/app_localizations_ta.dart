@@ -16821,24 +16821,24 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
-  String get captureStallPhoneTitle => 'Recordings aren\'t uploading';
+  String get captureStallPhoneTitle => 'பதிவுகள் பதிவேற்றப்படுவதில்லை';
 
   @override
   String captureStallPhoneMessage(int minutes, int hours) {
-    return '$minutes min are waiting on your phone and haven\'t moved for $hours h.';
+    return '$minutes நிமிடங்கள் உங்கள் போனில் காத்திருக்கின்றன, $hours மணி நேரமாக மாறவில்லை.';
   }
 
   @override
-  String get captureStallPhoneFix => 'Fix';
+  String get captureStallPhoneFix => 'சரிசெய்';
 
   @override
-  String get captureStallDeviceTitle => 'Audio is stuck on your Omi';
+  String get captureStallDeviceTitle => 'உங்கள் Omi இல் ஆடியோ சிக்கியுள்ளது';
 
   @override
   String captureStallDeviceMessage(int minutes, int hours) {
-    return '$minutes min haven\'t come off your Omi for $hours h.';
+    return '$minutes நிமிடங்கள் $hours மணி நேரமாக உங்கள் Omi இலிருந்து வெளிவரவில்லை.';
   }
 
   @override
-  String get captureStallDeviceRetry => 'Retry';
+  String get captureStallDeviceRetry => 'மீண்டும் முயற்சிக்கவும்';
 }

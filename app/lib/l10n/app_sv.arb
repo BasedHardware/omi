@@ -5015,10 +5015,10 @@
     "newOwnerOfferRowMinutesMeta": "Första året med Pro för {price} fram till {date}",
     "newOwnerOfferLastDayTitle": "Sista dagen för ditt pris för nya ägare",
     "newOwnerOfferLastDayMeta": "Erbjudandet på {price} för första året med Pro slutar {date}",
-    "captureStallPhoneTitle": "Recordings aren't uploading",
-    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
-    "captureStallPhoneFix": "Fix",
-    "captureStallDeviceTitle": "Audio is stuck on your Omi",
-    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
-    "captureStallDeviceRetry": "Retry"
+    "captureStallPhoneTitle": "Inspelningar laddas inte upp",
+    "captureStallPhoneMessage": "{minutes} min väntar på din telefon och har inte flyttats på {hours} t.",
+    "captureStallPhoneFix": "Åtgärda",
+    "captureStallDeviceTitle": "Ljud sitter fast på din Omi",
+    "captureStallDeviceMessage": "{minutes} min har inte kommit över från din Omi på {hours} t.",
+    "captureStallDeviceRetry": "Försök igen"
 }

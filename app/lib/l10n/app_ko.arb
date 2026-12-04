@@ -5015,10 +5015,10 @@
     "newOwnerOfferRowMinutesMeta": "Pro 첫해 {price}, {date}까지",
     "newOwnerOfferLastDayTitle": "신규 오너 가격 마지막 날",
     "newOwnerOfferLastDayMeta": "Pro 첫해 {price} 혜택이 {date}에 종료돼요",
-    "captureStallPhoneTitle": "Recordings aren't uploading",
-    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
-    "captureStallPhoneFix": "Fix",
-    "captureStallDeviceTitle": "Audio is stuck on your Omi",
-    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
-    "captureStallDeviceRetry": "Retry"
+    "captureStallPhoneTitle": "녹음이 업로드되지 않고 있습니다",
+    "captureStallPhoneMessage": "{minutes}분 분량의 녹음이 휴대폰에서 대기 중이며 {hours}시간째 변동이 없습니다.",
+    "captureStallPhoneFix": "해결",
+    "captureStallDeviceTitle": "오디오가 Omi 기기에 남아 있습니다",
+    "captureStallDeviceMessage": "{minutes}분 분량의 오디오가 {hours}시간째 Omi에서 전송되지 않고 있습니다.",
+    "captureStallDeviceRetry": "재시도"
 }

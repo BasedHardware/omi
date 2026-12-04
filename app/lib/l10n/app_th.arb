@@ -5015,10 +5015,10 @@
     "newOwnerOfferRowMinutesMeta": "Pro ปีแรกในราคา {price} ถึง {date}",
     "newOwnerOfferLastDayTitle": "วันสุดท้ายของราคาเจ้าของใหม่",
     "newOwnerOfferLastDayMeta": "ราคา {price} สำหรับ Pro ปีแรกสิ้นสุด {date}",
-    "captureStallPhoneTitle": "Recordings aren't uploading",
-    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
-    "captureStallPhoneFix": "Fix",
-    "captureStallDeviceTitle": "Audio is stuck on your Omi",
-    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
-    "captureStallDeviceRetry": "Retry"
+    "captureStallPhoneTitle": "การบันทึกยังไม่ได้อัปโหลด",
+    "captureStallPhoneMessage": "มี {minutes} นาทีรออยู่บนโทรศัพท์ของคุณ และไม่มีความคืบหน้ามา {hours} ชม. แล้ว",
+    "captureStallPhoneFix": "แก้ไข",
+    "captureStallDeviceTitle": "เสียงติดค้างอยู่บน Omi ของคุณ",
+    "captureStallDeviceMessage": "{minutes} นาทียังไม่ถูกถ่ายโอนจาก Omi ของคุณมา {hours} ชม. แล้ว",
+    "captureStallDeviceRetry": "ลองอีกครั้ง"
 }

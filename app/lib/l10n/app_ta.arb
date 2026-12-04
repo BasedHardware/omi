@@ -12521,10 +12521,10 @@
     "newOwnerOfferRowMinutesMeta": "Pro-வின் முதல் ஆண்டு {price}-க்கு, {date} வரை",
     "newOwnerOfferLastDayTitle": "புதிய உரிமையாளர் விலையின் கடைசி நாள்",
     "newOwnerOfferLastDayMeta": "{price}-க்கு Pro-வின் முதல் ஆண்டு சலுகை {date} அன்று முடிகிறது",
-    "captureStallPhoneTitle": "Recordings aren't uploading",
-    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
-    "captureStallPhoneFix": "Fix",
-    "captureStallDeviceTitle": "Audio is stuck on your Omi",
-    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
-    "captureStallDeviceRetry": "Retry"
+    "captureStallPhoneTitle": "பதிவுகள் பதிவேற்றப்படுவதில்லை",
+    "captureStallPhoneMessage": "{minutes} நிமிடங்கள் உங்கள் போனில் காத்திருக்கின்றன, {hours} மணி நேரமாக மாறவில்லை.",
+    "captureStallPhoneFix": "சரிசெய்",
+    "captureStallDeviceTitle": "உங்கள் Omi இல் ஆடியோ சிக்கியுள்ளது",
+    "captureStallDeviceMessage": "{minutes} நிமிடங்கள் {hours} மணி நேரமாக உங்கள் Omi இலிருந்து வெளிவரவில்லை.",
+    "captureStallDeviceRetry": "மீண்டும் முயற்சிக்கவும்"
 }

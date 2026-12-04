@@ -12521,10 +12521,10 @@
     "newOwnerOfferRowMinutesMeta": "Першы год Pro за {price} да {date}",
     "newOwnerOfferLastDayTitle": "Апошні дзень цаны для новых уладальнікаў",
     "newOwnerOfferLastDayMeta": "Прапанова {price} за першы год Pro заканчваецца {date}",
-    "captureStallPhoneTitle": "Recordings aren't uploading",
-    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
-    "captureStallPhoneFix": "Fix",
-    "captureStallDeviceTitle": "Audio is stuck on your Omi",
-    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
-    "captureStallDeviceRetry": "Retry"
+    "captureStallPhoneTitle": "Запісы не загрузжаюцца",
+    "captureStallPhoneMessage": "{minutes} хв чакаюць на вашым тэлефоне і ўжо {hours} г. не загружаюцца.",
+    "captureStallPhoneFix": "Выправіць",
+    "captureStallDeviceTitle": "Аўдыё затрымалася на вашым Omi",
+    "captureStallDeviceMessage": "{minutes} хв не перадаюцца з вашага Omi ўжо {hours} г.",
+    "captureStallDeviceRetry": "Паўтарыць"
 }

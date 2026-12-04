@@ -12521,10 +12521,10 @@
     "newOwnerOfferRowMinutesMeta": "Pro کا پہلا سال {price} میں، {date} تک",
     "newOwnerOfferLastDayTitle": "نئے مالک کی قیمت کا آخری دن",
     "newOwnerOfferLastDayMeta": "{price} میں Pro کے پہلے سال کی پیشکش {date} کو ختم ہوگی",
-    "captureStallPhoneTitle": "Recordings aren't uploading",
-    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
-    "captureStallPhoneFix": "Fix",
-    "captureStallDeviceTitle": "Audio is stuck on your Omi",
-    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
-    "captureStallDeviceRetry": "Retry"
+    "captureStallPhoneTitle": "ریکارڈنگز اپ لوڈ نہیں ہو رہیں",
+    "captureStallPhoneMessage": "آپ کے فون پر {minutes} منٹ انتظار میں ہیں اور {hours} گھنٹے سے کوئی تبدیلی نہیں آئی۔",
+    "captureStallPhoneFix": "درست کریں",
+    "captureStallDeviceTitle": "آڈیو آپ کے Omi پر پھنسا ہوا ہے",
+    "captureStallDeviceMessage": "{minutes} منٹ {hours} گھنٹے سے آپ کے Omi سے منتقل نہیں ہوئے۔",
+    "captureStallDeviceRetry": "دوبارہ کوشش کریں"
 }

@@ -5050,10 +5050,10 @@
     "newOwnerOfferRowMinutesMeta": "Pro'nun ilk yılı {price}, {date} tarihine kadar",
     "newOwnerOfferLastDayTitle": "Yeni sahip fiyatının son günü",
     "newOwnerOfferLastDayMeta": "Pro'nun ilk yılı için {price} fiyatı {date} tarihinde bitiyor",
-    "captureStallPhoneTitle": "Recordings aren't uploading",
-    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
-    "captureStallPhoneFix": "Fix",
-    "captureStallDeviceTitle": "Audio is stuck on your Omi",
-    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
-    "captureStallDeviceRetry": "Retry"
+    "captureStallPhoneTitle": "Kayıtlar yüklenmiyor",
+    "captureStallPhoneMessage": "Telefonunuzda {minutes} dk bekliyor ve {hours} saattir hiçbir ilerleme yok.",
+    "captureStallPhoneFix": "Düzelt",
+    "captureStallDeviceTitle": "Ses, Omi cihazınızda takılı kaldı",
+    "captureStallDeviceMessage": "{minutes} dk, {hours} saattir Omi cihazınızdan aktarılmıyor.",
+    "captureStallDeviceRetry": "Tekrar dene"
 }

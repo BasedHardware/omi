@@ -5050,10 +5050,10 @@
     "newOwnerOfferRowMinutesMeta": "Первый год Pro за {price} до {date}",
     "newOwnerOfferLastDayTitle": "Последний день цены для новых владельцев",
     "newOwnerOfferLastDayMeta": "Предложение {price} за первый год Pro заканчивается {date}",
-    "captureStallPhoneTitle": "Recordings aren't uploading",
-    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
-    "captureStallPhoneFix": "Fix",
-    "captureStallDeviceTitle": "Audio is stuck on your Omi",
-    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
-    "captureStallDeviceRetry": "Retry"
+    "captureStallPhoneTitle": "Записи не загружаются",
+    "captureStallPhoneMessage": "{minutes} мин ждут на вашем телефоне и не загружаются уже {hours} ч.",
+    "captureStallPhoneFix": "Исправить",
+    "captureStallDeviceTitle": "Аудио застряло на вашем Omi",
+    "captureStallDeviceMessage": "{minutes} мин не передаются с вашего Omi уже {hours} ч.",
+    "captureStallDeviceRetry": "Повторить"
 }

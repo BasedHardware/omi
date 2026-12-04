@@ -16810,24 +16810,24 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String get captureStallPhoneTitle => 'Recordings aren\'t uploading';
+  String get captureStallPhoneTitle => 'Οι ηχογραφήσεις δεν ανεβαίνουν';
 
   @override
   String captureStallPhoneMessage(int minutes, int hours) {
-    return '$minutes min are waiting on your phone and haven\'t moved for $hours h.';
+    return '$minutes λεπ. περιμένουν στο τηλέφωνό σας χωρίς πρόοδο εδώ και $hours ώ.';
   }
 
   @override
-  String get captureStallPhoneFix => 'Fix';
+  String get captureStallPhoneFix => 'Επιδιόρθωση';
 
   @override
-  String get captureStallDeviceTitle => 'Audio is stuck on your Omi';
+  String get captureStallDeviceTitle => 'Ο ήχος έχει κολλήσει στο Omi σας';
 
   @override
   String captureStallDeviceMessage(int minutes, int hours) {
-    return '$minutes min haven\'t come off your Omi for $hours h.';
+    return '$minutes λεπ. δεν μεταφέρονται από το Omi σας εδώ και $hours ώ.';
   }
 
   @override
-  String get captureStallDeviceRetry => 'Retry';
+  String get captureStallDeviceRetry => 'Δοκιμή ξανά';
 }

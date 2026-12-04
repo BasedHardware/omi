@@ -16443,24 +16443,24 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String get captureStallPhoneTitle => 'Recordings aren\'t uploading';
+  String get captureStallPhoneTitle => '녹음이 업로드되지 않고 있습니다';
 
   @override
   String captureStallPhoneMessage(int minutes, int hours) {
-    return '$minutes min are waiting on your phone and haven\'t moved for $hours h.';
+    return '$minutes분 분량의 녹음이 휴대폰에서 대기 중이며 $hours시간째 변동이 없습니다.';
   }
 
   @override
-  String get captureStallPhoneFix => 'Fix';
+  String get captureStallPhoneFix => '해결';
 
   @override
-  String get captureStallDeviceTitle => 'Audio is stuck on your Omi';
+  String get captureStallDeviceTitle => '오디오가 Omi 기기에 남아 있습니다';
 
   @override
   String captureStallDeviceMessage(int minutes, int hours) {
-    return '$minutes min haven\'t come off your Omi for $hours h.';
+    return '$minutes분 분량의 오디오가 $hours시간째 Omi에서 전송되지 않고 있습니다.';
   }
 
   @override
-  String get captureStallDeviceRetry => 'Retry';
+  String get captureStallDeviceRetry => '재시도';
 }

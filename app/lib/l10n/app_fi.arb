@@ -5015,10 +5015,10 @@
     "newOwnerOfferRowMinutesMeta": "Pron ensimmäinen vuosi hintaan {price} {date} asti",
     "newOwnerOfferLastDayTitle": "Uuden omistajan hinnan viimeinen päivä",
     "newOwnerOfferLastDayMeta": "Pron ensimmäisen vuoden hinta {price} päättyy {date}",
-    "captureStallPhoneTitle": "Recordings aren't uploading",
-    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
-    "captureStallPhoneFix": "Fix",
-    "captureStallDeviceTitle": "Audio is stuck on your Omi",
-    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
-    "captureStallDeviceRetry": "Retry"
+    "captureStallPhoneTitle": "Nauhoituksia ei ladata",
+    "captureStallPhoneMessage": "{minutes} min odottavat puhelimellasi eivätkä ole liikkuneet {hours} h aikana.",
+    "captureStallPhoneFix": "Korjaa",
+    "captureStallDeviceTitle": "Ääni on jumissa Omi-laitteessasi",
+    "captureStallDeviceMessage": "{minutes} min ei ole siirtynyt Omi-laitteeltasi {hours} h aikana.",
+    "captureStallDeviceRetry": "Yritä uudelleen"
 }

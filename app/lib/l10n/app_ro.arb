@@ -5015,10 +5015,10 @@
     "newOwnerOfferRowMinutesMeta": "Primul an de Pro la {price} până pe {date}",
     "newOwnerOfferLastDayTitle": "Ultima zi pentru prețul de proprietar nou",
     "newOwnerOfferLastDayMeta": "Oferta de {price} pentru primul an de Pro se încheie pe {date}",
-    "captureStallPhoneTitle": "Recordings aren't uploading",
-    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
-    "captureStallPhoneFix": "Fix",
-    "captureStallDeviceTitle": "Audio is stuck on your Omi",
-    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
-    "captureStallDeviceRetry": "Retry"
+    "captureStallPhoneTitle": "Înregistrările nu se încarcă",
+    "captureStallPhoneMessage": "{minutes} min așteaptă pe telefonul tău și nu s-au mai încărcat de {hours} h.",
+    "captureStallPhoneFix": "Remediază",
+    "captureStallDeviceTitle": "Audio-ul este blocat pe Omi-ul tău",
+    "captureStallDeviceMessage": "{minutes} min nu s-au transferat de pe Omi-ul tău de {hours} h.",
+    "captureStallDeviceRetry": "Reîncearcă"
 }

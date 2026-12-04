@@ -5015,10 +5015,10 @@
     "newOwnerOfferRowMinutesMeta": "Prvý rok Pro za {price} do {date}",
     "newOwnerOfferLastDayTitle": "Posledný deň ceny pre nových majiteľov",
     "newOwnerOfferLastDayMeta": "Cena {price} za prvý rok Pro končí {date}",
-    "captureStallPhoneTitle": "Recordings aren't uploading",
-    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
-    "captureStallPhoneFix": "Fix",
-    "captureStallDeviceTitle": "Audio is stuck on your Omi",
-    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
-    "captureStallDeviceRetry": "Retry"
+    "captureStallPhoneTitle": "Nahrávky sa neodosielajú",
+    "captureStallPhoneMessage": "{minutes} min čaká vo vašom telefóne a už {hours} h sa nič neprenáša.",
+    "captureStallPhoneFix": "Opraviť",
+    "captureStallDeviceTitle": "Audio je zaseknuté na vašom Omi",
+    "captureStallDeviceMessage": "{minutes} min sa neprenáša z vášho Omi už {hours} h.",
+    "captureStallDeviceRetry": "Skúsiť znova"
 }
