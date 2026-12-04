@@ -7,7 +7,7 @@ from pydantic import Field
 
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.capture import shared_receipts as receipts
-from utils.capture.coverage_endpoint import _limit
+from utils.capture.coverage_endpoint import limit_capture_query
 from utils.executors import db_executor, run_blocking, storage_executor
 from utils.other import endpoints as auth
 
@@ -21,7 +21,7 @@ class SparseFile(receipts.ReceiptQuery):
 
 @router.post('/v2/capture-receipts', include_in_schema=False)
 async def probe(query: receipts.ReceiptQuery, uid: str = Depends(auth.get_current_user_uid)):
-    await run_blocking(db_executor, _limit, uid)
+    await run_blocking(db_executor, limit_capture_query, uid)
     try:
         return {'version': 1, 'ranges': await run_blocking(storage_executor, receipts.probe, uid, query)}
     except BatchPrivacyBlocked:
@@ -56,7 +56,7 @@ async def expand_upload(
     uid: str = Depends(auth.get_current_user_uid),
 ):
     # A separate route prevents a mixed-version server from admitting sparse bytes as audio.
-    await run_blocking(db_executor, _limit, uid)
+    await run_blocking(db_executor, limit_capture_query, uid)
     try:
         await run_blocking(storage_executor, expand, uid, conversation_id, descriptor, files)
     except BatchPrivacyBlocked:
