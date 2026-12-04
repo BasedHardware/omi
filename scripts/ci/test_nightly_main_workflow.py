@@ -85,7 +85,8 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-unit-tests.yml", "backend-unit-shard", "timeout-minutes"): "30",
     # SCA-3508: job 142419256104 hit the 20m ceiling after 18m57s of proofs.
     # Give the shared PR/nightly job five more minutes with the same proof list.
-    ("backend-emulator-proofs.yml", "emulator-proofs", "timeout-minutes"): "25",
+    # SCA-4852 (#27077): the proofs were cancelled twice at 25m; raised to 45m.
+    ("backend-emulator-proofs.yml", "emulator-proofs", "timeout-minutes"): "45",
     # 2026-11-03 checkout stalls (run 41672443108): a trickling depth-one
     # fetch exceeded 300s without tripping Git's low-speed retry. Increase the
     # four test jobs' checkout caps 5->10 minutes and preserve test headroom
