@@ -295,3 +295,24 @@ def test_go_result_upload_is_generation_scoped_and_keeps_measured_silence(monkey
     assert scheduler_module._persist_for_both_engines(artifacts, persist, None, local_item, {}) is local
     uri = scheduler_module._persist_for_both_engines(artifacts, persist, None, remote_item, {'speech_seconds': 0})
     assert uri.speech_seconds == 0 and uri.endswith('#41')
+
+
+def test_runtime_enabled_uses_go_transport_and_retains_local_scheduler(monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_ENABLED', '1')
+    monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_URL', 'https://go.invalid')
+    monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_AUDIENCE', 'synthetic-go')
+    monkeypatch.setenv('BATCH_PIPELINE_POOL_KIND', 'dedicated_batch')
+    store = MemoryStore()
+    model = SimpleNamespace(persist=lambda item, payload: 'legacy-result')
+    monkeypatch.setattr(runtime, 'load_worker', lambda artifacts: model)
+
+    async def supervise(pump, state, stop, **kwargs):
+        assert isinstance(pump, MixedSchedulerPump)
+        assert pump.scheduler.store is store
+        assert await pump.run_once(maintain=False) == 0
+
+    monkeypatch.setattr(runtime, 'supervise', supervise)
+    with go_server(lambda action, body: (200, {'leases': []})) as (client, calls):
+        monkeypatch.setattr(scheduler_module, 'RemoteScheduler', lambda url, audience: client)
+        asyncio.run(runtime.run_process(store, object(), CollectorRegistry(), runtime.RuntimeState()))
+    assert [action for action, *_ in calls] == ['pull']
