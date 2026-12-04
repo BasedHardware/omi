@@ -338,9 +338,9 @@ def entries():
         ),
         DriverEntry(
             'database.batch_pipeline_quarantine_recovery.fresh_recovery_candidates',
-            domains={'namespace': namespaces, 'after': [None, {'at': 1.0, 'id': 'held-09'}]},
+            domains={'namespace': namespaces, 'after': [None, {'at': 1.0, 'id': 'held-09'}], 'catchup': [False, True]},
             neutrals={
-                'since': (1.0, 'admission-time lower bound operand only'),
+                'since': (1.0, 'window lower bound operand only'),
                 'limit': (10, 'bounded page size'),
             },
         ),

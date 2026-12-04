@@ -8,13 +8,13 @@ the sweep (`QuarantineRecovery.sweep`, document order, one unit at a time) is no
 call and nothing else.
 
 - `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS` (60..21600, default off). While set, a window pass runs every
-  5 s (`Serving.dispatch_fresh_recovery`, `QuarantineRecovery.plan_windows`): it reads the units admitted inside
-  the window whose state is `quarantined` and whose `recovery_state` is still `held`, oldest admission first
-  (`fresh_recovery_candidates`, served by the existing state / recovery_state / enqueued_at index), and hands
+  5 s (`Serving.dispatch_fresh_recovery`, `QuarantineRecovery.plan_windows`): it reads the units refused inside
+  the window whose state is `quarantined` and whose `recovery_state` is still `held`, oldest refusal first
+  (`fresh_recovery_candidates`, using state / recovery_state / quarantined_at), and hands
   them to the same `dispatch` the sweep uses, four at a time. A unit leaves the page when `prepare` moves it to
   `prepared`.
 - `BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS` (longer than the active fresh window, through held expiry at 7 days, default off).
-  A second page of the window pass with the same query over a longer window, an eighth of a pass at a time, to
+  A second page of the window pass ordered by admission time over a longer window, an eighth of a pass at a time, to
   drain older stock in age order.
 - Rule `recovery_fresh_dispatch` in the Omi flag store: both pages act only on owners the rule admits. Rows of
   other owners are read past (at most four pages a pass) and stay with the sweep.
@@ -54,12 +54,14 @@ Measured in production on 2026-11-30 (job rows, time and state fields only; requ
 
 ## Rollout and readout
 
-1. Merge with everything unset: the window loop idles and the sweep is the code it was.
-2. Queue at 64 slots first. Then `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS=900` on `backend-integration`;
-   admit an allow list, then 5%, 25%, 100%. During a partial rollout keep the window short: rows of owners
-   outside the rule stay in it.
-3. At 100%, widen the fresh window (up to 6 h) so a unit refused late after a GPU queue wait is still inside it.
-   Set the catch-up window (up to 7 days) while the recovery queue and the builder queues have room, and unset
+1. Deploy the refusal-time index and wait for the index readiness gate to report READY before shipping this
+   reader, including when the fresh lane is already active.
+2. For a first rollout, begin with the window unset. Check the planned queue capacity (64 slots), then set
+   `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS=900` on `backend-integration`. Admit an allowlist, then
+   5%, 25%, 100%. During a partial rollout, keep the window short because rows outside the rule stay in it.
+   A new worker refusal enters the fresh page even after a long GPU wait. Older refusals and rows missing a
+   refusal stamp remain eligible for the ordinary sweep.
+3. Set the catch-up window (up to 7 days) while the recovery queue and the builder queues have room, and unset
    it when the stock is gone.
 
 To reconcile the recovery queue on its own, dispatch **Config Train (ops file)** for prod with
@@ -76,7 +78,8 @@ Series added (prefix `omi_batch_pipeline_`, already kept by the sync-fleet scrap
 - `omi_batch_pipeline_recovery_refused_to_dispatch_seconds{fresh=on|off}`: worker refusal to the unit's first
   recovery task. Expect seconds for `on`. `off` only counts units the sweep reached.
 - `omi_batch_pipeline_recovery_window_oldest_wait_seconds{lane}`: admission age of the oldest waiting unit the
-  last window pass found (leader only; read with `max`). Healthy: under a minute for `fresh`.
+  last window pass found (leader only, read with `max`). This includes time spent waiting for the GPU before
+  refusal. Use the refusal-to-dispatch histogram above to assess the fresh lane's wait.
 - `omi_batch_pipeline_recovery_dispatch_total{lane=fresh|catchup|walk, outcome}`.
 
 Existing series that should move: refusals against recovery answers per hour
