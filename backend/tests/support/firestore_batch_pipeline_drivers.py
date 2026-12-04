@@ -339,8 +339,13 @@ def entries():
         DriverEntry(
             'database.batch_pipeline_quarantine_recovery.fresh_recovery_candidates',
             domains={'namespace': namespaces, 'after': [None, {'at': 1.0, 'id': 'held-09'}]},
+            profiles=(
+                CallerProfile('fresh', {'before': [None], 'recovery_state': ['held']}),
+                CallerProfile('catchup', {'before': [10.0], 'recovery_state': ['held']}),
+                CallerProfile('parking', {'before': [10.0], 'recovery_state': ['failed_held']}),
+            ),
             neutrals={
-                'since': (1.0, 'admission-time lower bound operand only'),
+                'since': (1.0, 'quarantine-time lower bound operand only'),
                 'limit': (10, 'bounded page size'),
             },
         ),
