@@ -44,3 +44,7 @@ This adapter writes no privacy authority fields.
 Admission seeds queued phone status. Status versions only advance, and an
 authority denial redacts the result even when seen by an older status writer.
 `TestPhoneStatusIsMonotonicAndRevocationRedactsResult` covers both transitions.
+
+Go privacy authority transitions use `WritePrivacyAuthority` at the SHA-256
+owner key. `TestPrivacyAuthorityRotatesMemoWitnessAtomically` checks the
+generation, flags, new 32-character token and refusal of an old token.
