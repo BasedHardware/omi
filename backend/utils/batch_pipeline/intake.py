@@ -604,7 +604,11 @@ async def _admit_go(
     await run_blocking(db_executor, go_engine.protect_staging, store, envelope)
     receipt = await run_blocking(sync_executor, go_engine.submit, envelope)
     if receipt['disposition'] in ('accepted', 'cache_hit'):
-        if evidence is not None and receipt['disposition'] == 'accepted' and receipt['upload_id'] == binding.job_id:
+        if (
+            evidence is not None
+            and receipt['disposition'] == 'accepted'
+            and receipt['upload_id'] == envelope['upload_id']
+        ):
             evidence.batch_accepted = True
         return start_response(
             {

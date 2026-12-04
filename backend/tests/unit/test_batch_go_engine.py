@@ -78,7 +78,7 @@ def test_admission_wire_preserves_order_capture_generations_and_route(monkeypatc
         'owner_id': OWNER,
         'engine_epoch': 3,
         'privacy_generation': 0,
-        'upload_id': 'bp_original',
+        'upload_id': 'bp_go_original',
         'content_id': 'content',
         'lane': 'backfill',
         'total_files': 1,

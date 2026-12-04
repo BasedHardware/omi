@@ -48,6 +48,7 @@ from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
 from utils.sync import designed_refusal
 from database.batch_privacy_attempt import with_batch_privacy_attempt
+from utils.batch_pipeline.go_engine import GO_STATUS_PREFIX as GO_BATCH_STATUS_PREFIX
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.batch_pipeline.intake import (
     accept_upload as accept_batch_upload,
@@ -2336,26 +2337,78 @@ def get_sync_job_status(
 
 # Go admission uses an opaque handle in this namespace. Python and legacy
 # handles keep their existing poll path, including when the Go cohort is empty.
-GO_BATCH_STATUS_PREFIX = 'bp_go_'
 
 
 def _go_status_ledger_row(job_id: str, uid: str) -> dict:
     from database._client import get_data_plane_firestore_client
+    from google.cloud.firestore_v1 import transactional
     from google.cloud.firestore_v1.base_query import FieldFilter
 
-    # The authenticated owner's content ledger is the only store consulted.
-    rows = (
-        get_data_plane_firestore_client()
-        .collection('users')
-        .document(uid)
-        .collection(sync_stage.collection_name('sync_content_ledger'))
+    client = get_data_plane_firestore_client()
+    user = client.collection('users').document(uid)
+    query = (
+        user.collection(sync_stage.collection_name('sync_content_ledger'))
         .where(filter=FieldFilter('job_id', '==', job_id))
         .limit(2)
-        .get(timeout=5.0)
     )
-    if len(rows) != 1:
-        raise HTTPException(status_code=404, detail='Sync job not found')
-    return rows[0].to_dict() or {}
+
+    @transactional
+    def read(transaction):
+        rows = query.get(transaction=transaction, timeout=5.0)
+        if len(rows) != 1:
+            raise HTTPException(status_code=404, detail='Sync job not found')
+        row = rows[0].to_dict() or {}
+        if row.get('engine') == 'go' and row.get('status') != 'owner_cancelled':
+            blocked = _go_poll_privacy_blocked(client, user, uid, row, transaction)
+            if blocked:
+                row.setdefault('batch_go', {})['privacy_blocked'] = True
+        return row
+
+    return read(client.transaction(read_only=True))
+
+
+def _go_poll_privacy_blocked(client, user, uid, row, transaction) -> bool:
+    from string import hexdigits
+
+    from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
+    from database.batch_pipeline_privacy import privacy_owner_key
+
+    batch_go = row.get('batch_go') or {}
+    if batch_go.get('privacy_blocked'):
+        return True
+
+    # Python may revoke authority independently of the Go writer. Read the
+    # authority at the same Firestore snapshot as the materialized result.
+    def read(collection, key):
+        return client.collection(collection).document(key).get(transaction=transaction, timeout=5.0)
+
+    marker = read('account_deletions', uid)
+    marker_status = normalize_account_deletion_status(
+        marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get('wipe_status')
+    )
+    if account_deletion_blocks_access(marker_status):
+        return True
+    authority = read('batch_pipeline_privacy', privacy_owner_key(uid)).to_dict() or {}
+    epoch = read('batch_pipeline_privacy_global', 'epoch').to_dict() or {}
+    token = authority.get('memo_token')
+    if (
+        type(authority.get('generation')) is not int
+        or authority['generation'] != row.get('privacy_generation')
+        or authority.get('memo_schema') != 1
+        or not isinstance(token, str)
+        or len(token) != 32
+        or any(c not in hexdigits for c in token)
+        or authority.get('blocked') is not False
+        or authority.get('purging') is not False
+        or authority.get('memo_blocked', False) is not False
+        or epoch.get('frozen') is not False
+    ):
+        return True
+    subjects = batch_go.get('status_subjects') or []
+    return any(
+        user.collection('deleted_conversations').document(cid).get(transaction=transaction, timeout=5.0).exists
+        for cid in subjects
+    )
 
 
 def _read_go_sync_job_status(job_id: str, uid: str, *, artifact_retry: bool) -> dict | JSONResponse:

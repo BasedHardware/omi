@@ -40,3 +40,7 @@ a valid schema-1 memo token and server update time. A missing, frozen, or
 malformed global epoch refuses work. Firestore serializes authority and epoch
 changes against fenced writes.
 This adapter writes no privacy authority fields.
+
+Admission seeds queued phone status. Status versions only advance, and an
+authority denial redacts the result even when seen by an older status writer.
+`TestPhoneStatusIsMonotonicAndRevocationRedactsResult` covers both transitions.

@@ -22,9 +22,13 @@ type contentRow struct {
 }
 
 type goContent struct {
-	Digest   string                 `firestore:"admission_digest"`
-	Accepted time.Time              `firestore:"accepted_at"`
-	Parts    map[string]partReceipt `firestore:"parts,omitempty"`
+	Digest         string                 `firestore:"admission_digest"`
+	Accepted       time.Time              `firestore:"accepted_at"`
+	StatusVersion  int64                  `firestore:"status_version,omitempty"`
+	PrivacyBlocked bool                   `firestore:"privacy_blocked,omitempty"`
+	Status         map[string]any         `firestore:"status,omitempty"`
+	StatusSubjects []string               `firestore:"status_subjects,omitempty"`
+	Parts          map[string]partReceipt `firestore:"parts,omitempty"`
 }
 
 func (r contentRow) ownedBy(authority batch.Authority) bool {
@@ -135,6 +139,11 @@ func (l *Ledger) BindAdmission(
 
 func newContent(receipt batch.AdmissionReceipt) map[string]any {
 	auth := receipt.Authority
+	status := batch.PhoneStatus{Poll: rules.PhonePoll{
+		Access: rules.PollAllowed, JobID: auth.UploadID, Status: rules.PhoneQueued,
+		Lane: receipt.Lane, TotalFiles: receipt.TotalFiles, TotalSegments: receipt.TotalSegments,
+		PollAfterMS: 3000, Errors: []string{},
+	}}
 	return map[string]any{
 		"engine":             goEngine,
 		"engine_epoch":       auth.Owner.Epoch,
@@ -144,7 +153,7 @@ func newContent(receipt batch.AdmissionReceipt) map[string]any {
 		"dispatch_protocol":  "batch_v1",
 		"updated_at":         receipt.Accepted,
 		"expires_at":         receipt.Accepted.AddDate(0, 0, ledgerRetentionDays),
-		"batch_go":           goContent{Digest: receipt.Digest, Accepted: receipt.Accepted},
+		"batch_go":           goContent{Digest: receipt.Digest, Accepted: receipt.Accepted, Status: status.LedgerFields(), StatusSubjects: auth.ConversationIDs},
 	}
 }
 

@@ -27,9 +27,12 @@ type Authority struct {
 
 // AdmissionReceipt proves the ledger was bound to the prepared upload digest.
 type AdmissionReceipt struct {
-	Authority Authority
-	Digest    string
-	Accepted  time.Time
+	Authority     Authority
+	Digest        string
+	Accepted      time.Time
+	Lane          rules.Lane
+	TotalFiles    int
+	TotalSegments int
 }
 
 // Intake is the cross-store admission protocol. Prepare is inert and immutable;

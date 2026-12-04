@@ -90,13 +90,14 @@ func (s Admission) admitScoped(ctx context.Context, sc *queue.Scope, upload Uplo
 	if prepared.UploadID == "" || prepared.Digest != digest || len(prepared.Units) != len(upload.Units) {
 		return retry, ErrAdmissionReceipt
 	}
-	return s.bind(ctx, a, authority, prepared, now)
+	return s.bind(ctx, a, upload, authority, prepared, now)
 }
 
-func (s Admission) bind(ctx context.Context, a queue.Admitting, authority Authority, preparation rules.AdmissionDecision, now time.Time) (rules.AdmissionDecision, error) {
+func (s Admission) bind(ctx context.Context, a queue.Admitting, upload Upload, authority Authority, preparation rules.AdmissionDecision, now time.Time) (rules.AdmissionDecision, error) {
 	retry := rules.AdmissionDecision{Disposition: rules.Retry503, UploadID: preparation.UploadID}
 	authority.UploadID = preparation.UploadID
-	receipt, err := s.Ledger.BindAdmission(ctx, a, AdmissionReceipt{Authority: authority, Digest: preparation.Digest, Accepted: now})
+	receipt, err := s.Ledger.BindAdmission(ctx, a, AdmissionReceipt{Authority: authority, Digest: preparation.Digest, Accepted: now,
+		Lane: upload.Lane, TotalFiles: upload.TotalFiles, TotalSegments: len(preparation.Units)})
 	if err != nil {
 		return retry, fmt.Errorf("bind batch upload: %w", err)
 	}
