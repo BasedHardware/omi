@@ -243,3 +243,69 @@ func TestTimeOnlyRollbackPreservesFundingFenceAndExpiry(t *testing.T) {
 		t.Fatalf("rollback drain: %+v %v", w, err)
 	}
 }
+
+func TestDispatchHoldReleaseFencesTheOldTask(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"grant", "forced_drain"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			cfg := testConfig()
+			cfg.DispatchEntitlementHold = true
+			url := pgtest.New(t)
+			store := openStore(t, url, cfg, testKinds())
+			provider := demo("provider", "owner")
+			provider.AudioDuration = time.Minute
+			enqueue(t, ctx, store, provider)
+			stale := claim(t, ctx, store)
+			denial := DenyDispatch(EntitlementSnapshot{Generation: 1, Exhausted: true}, time.Now().Add(time.Hour))
+			apply(t, stale, FromError(denial, CauseUnknown))
+
+			release := func() error { return store.Release(ctx, "owner", Entitlement, 2) }
+			if mode == "forced_drain" {
+				cfg.DispatchEntitlementHold = false
+				store = openStore(t, url, cfg, testKinds())
+				release = func() error {
+					return store.CheckEntitlements(ctx, func(context.Context, Admitting, string) (EntitlementSnapshot, error) {
+						t.Fatal("drain must not depend on an owner funding read")
+						return EntitlementSnapshot{}, nil
+					})
+				}
+			}
+			for range 2 {
+				if err := release(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			open, err := store.Get(ctx, provider.Key)
+			if err != nil || open.State != StateReady || open.Token == stale.lease.token {
+				t.Fatalf("release did not reopen the outbox with a fresh token: %+v %v", open, err)
+			}
+			live := claim(t, ctx, store)
+			if mode == "forced_drain" {
+				fundingErr := live.Guard(ctx, func(ctx context.Context, g Guarded) error {
+					return live.BeginPaidDispatch(ctx, g, EntitlementSnapshot{Generation: 1})
+				})
+				if got, ok := FromError(fundingErr, CauseUnknown).(yield); !ok || got.mode != yieldUntilTimer {
+					t.Fatalf("stale funding after forced drain must defer only the provider job: %v", fundingErr)
+				}
+			}
+			if err := stale.Guard(ctx, func(context.Context, Guarded) error {
+				t.Fatal("stale task reached a guard")
+				return nil
+			}); !errors.Is(err, ErrLease) {
+				t.Fatalf("stale task guard: %v", err)
+			}
+			if err := stale.store.renew(ctx, stale.lease); !errors.Is(err, ErrLease) {
+				t.Fatalf("stale task heartbeat: %v", err)
+			}
+			if err := FromError(denial, CauseUnknown).apply(ctx, stale); !errors.Is(err, ErrLease) {
+				t.Fatalf("stale task settlement: %v", err)
+			}
+			apply(t, live, Done())
+			if _, err := tryClaim(ctx, store); !errors.Is(err, ErrAbsent) {
+				t.Fatalf("duplicate dispatch: %v", err)
+			}
+		})
+	}
+}

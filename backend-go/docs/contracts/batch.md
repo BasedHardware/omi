@@ -23,6 +23,10 @@ For shadow comparison, feed the two implementations identical synthetic upload b
 
 **Python provider replay.** Replay first and second funding denials, a legacy deferred provider row, a grant or reset, forced drain, duplicate and concurrent releases, a stale wake and crashes at commit and wake. Compare owner counts, unattempted state, one effective wake and at most one vendor intent per release, GPU queue writes, Home projection, ordered merge, privacy and the original staged input lifetime.
 
+**B08 Go provider replay.** With `GO_BATCH_PROVIDER_ALLOWANCE_PARK=true`, new platform-funded provider units use format 3 and reach the consumer before parking. The worker checks funding before source preparation and immediately before speech dispatch. A versioned denial parks only an unattempted job with the original custody deadline and positive duration. The Postgres job row is the Go dispatch outbox. The park removes its due time and order key, and records the owner generation in the same transaction. Grant or forced drain restores the order key and due time with a new fence token. The speech operation ID stays stable across claims. Tests `TestProviderFundingParksAndReopensDispatch` and `TestDispatchHoldReleaseFencesTheOldTask` replay both funding checks, grant and forced drain, duplicate release ticks and stale tasks, and check that a provider release leaves the GPU job untouched.
+
+The Go writer defaults off. Apply migration 006 and deploy compatible controllers before enabling it. Turn the writer off and run the controller drain before reverting controller support. Drained units follow timed funding checks and still require a fresh funded observation before speech. Existing jobs whose stored format lacks the original provider deadline can defer on denial. The expired staged-object disposition remains subject to the custody decision.
+
 The Python path is implemented in `backend/utils/batch_pipeline/provider_stt.py` (`ProviderSttStore.park_allowance`, `_funding_hold`), `backend/utils/batch_pipeline/allowance_hold.py` (`AllowanceHolds`), `backend/database/outbox_provider_stt.py` (`reopen_in_transaction`).
 
 ## Scheduling, compute and recovery
