@@ -21,6 +21,8 @@ type protocol struct {
 	fixtures, sha string
 	replay        *kernel
 	meter         *statementMeter
+	session       *sessionReplay
+	quiet         []byte
 	initialized   bool
 	index         int
 	last          *checkpoint
@@ -32,12 +34,14 @@ type checkpoint struct {
 	Records    int    `json:"records"`
 	Committed  int    `json:"committed_units"`
 	Statements *int64 `json:"postgres_statements"`
+	InputUnits int    `json:"input_units,omitempty"`
 }
 
 type stepRequest struct {
 	Step struct {
 		batchstub.Step
-		Case *batchstub.Case `json:"case"`
+		Case  *batchstub.Case `json:"case"`
+		Final bool            `json:"final"`
 	} `json:"step"`
 }
 
@@ -46,6 +50,7 @@ func (p *protocol) routes() http.Handler {
 	mux.HandleFunc("POST /replay/v1/step", p.step)
 	mux.HandleFunc("GET /replay/v1/checkpoint", p.checkpoint)
 	mux.HandleFunc("GET /replay/v1/records", p.records)
+	mux.HandleFunc("GET /replay/v1/final", p.final)
 	return mux
 }
 
@@ -63,7 +68,7 @@ func (p *protocol) step(w http.ResponseWriter, req *http.Request) {
 	err := p.apply(ctx, input)
 	if err != nil {
 		p.failed = true
-		slog.Error("replay step failed", "index", p.index)
+		slog.Error("replay step failed", "index", p.index, "action", input.Step.Do)
 		http.Error(w, "replay step failed", http.StatusUnprocessableEntity)
 		return
 	}
@@ -81,11 +86,24 @@ func (p *protocol) apply(ctx context.Context, input stepRequest) error {
 			return err
 		}
 		p.replay.KernelCorpus, err = batchstub.OpenKernelCorpus(*c, timeline, p.sha)
+		if err == nil && input.Step.Final {
+			p.session, err = openSessionReplay(ctx, p.replay, c.Name, p.sha)
+			if err == nil && p.meter != nil {
+				var count *int64
+				count, err = p.meter.count(ctx)
+				if err == nil {
+					p.meter.before += *count
+				}
+			}
+		}
 		p.initialized = err == nil
 		return err
 	}
-	if !p.initialized || input.Step.Case != nil {
+	if !p.initialized || input.Step.Case != nil || input.Step.Final || p.quiet != nil {
 		return errors.New("expected case initialization")
+	}
+	if p.session != nil {
+		return p.sessionStep(ctx, input.Step.Step)
 	}
 	if err := p.replay.Step(ctx, input.Step.Step, p.index); err != nil {
 		return err
@@ -162,4 +180,39 @@ func loadFixture(dir, key string) (data []byte, err error) {
 		return nil, errors.New("fixture digest mismatch")
 	}
 	return data, nil
+}
+
+func (p *protocol) sessionStep(ctx context.Context, step batchstub.Step) error {
+	if step.Do != "finish" {
+		if err := p.session.step(ctx, step); err != nil {
+			return err
+		}
+		p.index++
+		return nil
+	}
+	if err := p.session.finish(ctx); err != nil {
+		return err
+	}
+	statements, err := p.meter.count(ctx)
+	if err != nil {
+		return err
+	}
+	state, committed, units, err := p.session.snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	p.quiet, err = json.Marshal(state)
+	p.last = &checkpoint{Step: p.index, Committed: committed, InputUnits: units, Statements: statements}
+	p.index++
+	return err
+}
+
+func (p *protocol) final(w http.ResponseWriter, _ *http.Request) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.failed || p.quiet == nil {
+		http.Error(w, "final state unavailable", http.StatusConflict)
+		return
+	}
+	write(w, "application/json", p.quiet)
 }

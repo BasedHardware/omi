@@ -1,6 +1,7 @@
 """One isolated candidate process per corpus case."""
 
 from contextlib import contextmanager, nullcontext
+import hashlib
 import http.client
 import json
 import os
@@ -11,6 +12,7 @@ import subprocess
 import time
 
 from testing.batch_replay.emit.canonical import canonical
+from testing.batch_replay.fixtures.audio import pcm_chunks
 
 _LIMIT = 32 * 1024 * 1024
 _SANDBOX = (
@@ -96,6 +98,8 @@ def run_candidate(binary, directory, case, *, final=False):
             path = directory / ('audio-' + audio['sha256'])
             if not path.exists():
                 path.write_bytes(pcm_bytes(audio))
+    if final:
+        stage_fixtures(directory, case)
     target = os.environ.get('BATCH_REPLAY_EMULATOR')
     if target:
         from testing.batch_replay.meter.firestore import FirestoreMeter
@@ -106,7 +110,7 @@ def run_candidate(binary, directory, case, *, final=False):
     with meter_context as meter:
         proxy = meter.endpoint('go') if meter else None
         with candidate_process(binary, directory, proxy) as port:
-            request(port, 'POST', 'step', {'step': {'do': 'init', 'case': case}})
+            request(port, 'POST', 'step', {'step': {'do': 'init', 'case': case, **({'final': True} if final else {})}})
             with meter.window() if meter else nullcontext():
                 records, checkpoints = drive_final(port, case) if final else drive(port, case)
         if meter:
@@ -147,3 +151,20 @@ def drive_final(port, case):
     if checkpoint['step'] != len(case['script']):
         raise ValueError('candidate checkpoint has unexpected final step index')
     return request(port, 'GET', 'final'), [checkpoint]
+
+
+def stage_fixtures(directory, case):
+    for audio in case['audio']:
+        expected = audio['sha256']
+        if len(expected) != 64 or any(char not in '0123456789abcdef' for char in expected):
+            raise ValueError('invalid replay PCM digest')
+        path = directory / ('audio-' + expected)
+        if path.exists():
+            continue
+        digest = hashlib.sha256()
+        with path.open('xb') as file:
+            for pcm in pcm_chunks(audio):
+                file.write(pcm)
+                digest.update(pcm)
+        if digest.hexdigest() != expected:
+            raise ValueError('replay PCM digest mismatch')
