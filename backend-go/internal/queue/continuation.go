@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -41,15 +42,34 @@ func (d continuation) complete(ctx context.Context, tx pgx.Tx, r *Run) error {
 	if err := lockContinuationTenant(ctx, tx, tenant); err != nil {
 		return err
 	}
+	if err := d.lockSuccessors(ctx, tx, r.store, tenant); err != nil {
+		return err
+	}
 	if err := d.finish(ctx, tx, r.lease); err != nil {
 		return err
 	}
-	sc := Scope{store: r.store, tenant: tenant}
+	for _, n := range d.next {
+		if err := r.store.insertSuccessor(ctx, tx, n); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (d continuation) lockSuccessors(ctx context.Context, tx pgx.Tx, s *Store, tenant string) error {
+	sc := Scope{store: s, tenant: tenant}
+	keys := make([]string, 0, len(d.next))
 	for _, n := range d.next {
 		if err := sc.admissible(n); err != nil {
 			return err
 		}
-		if err := r.store.insertSuccessor(ctx, tx, n); err != nil {
+		keys = append(keys, n.Key)
+	}
+	// Lock keys before touching the parent row so an eraser holding a successor
+	// key while deleting that row cannot deadlock with this completion.
+	slices.Sort(keys)
+	for _, key := range slices.Compact(keys) {
+		if err := checkJobAdmission(ctx, tx, tenant, key); err != nil {
 			return err
 		}
 	}
