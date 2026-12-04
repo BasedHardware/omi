@@ -174,7 +174,8 @@ run_proof "privacy cache replay (120-transition smoke and catch proofs)" \
 run_proof "job-store conformance (fenced pulls, projection scan fallback, custody and projection obligations)" \
   env "OMI_REQUIRE_STORE_BACKENDS=${OMI_REQUIRE_STORE_BACKENDS:-sim,emulator}" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_store_conformance.py \
-  tests/integration/test_recovery_custody_conformance.py
+  tests/integration/test_recovery_custody_conformance.py \
+  tests/integration/test_projection_outbox_conformance.py
 
 run_proof "allowance parking migration (owner concurrency, retry pacing, privacy and replay)" \
   env "OMI_REQUIRE_STORE_BACKENDS=${OMI_REQUIRE_STORE_BACKENDS:-sim,emulator}" \
