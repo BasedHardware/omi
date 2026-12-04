@@ -584,7 +584,11 @@ class FirestoreEnrichmentOutbox:
                     pin = None
                     if eligible:
                         pin = stage_ready_hold(
-                            transaction, row, source_snapshot, now=now, user_snapshot=live_user[0] if live_user else None
+                            transaction,
+                            row,
+                            source_snapshot,
+                            now=now,
+                            user_snapshot=live_user[0] if live_user else None,
                         )
                     elif pending:
                         from config.firestore_read_levers import lever_enabled
