@@ -54,7 +54,7 @@ func TestSettleSiblings(t *testing.T) {
 		}},
 		{name: "source deletion part suppresses all sibling IDs", second: edited(silent, func(s *CompletionSibling) {
 			s.Receipts = []CompletionPart{{Disposition: PartSourceDeleted}}
-		}), outcome: ContentSuccess, reason: ReasonSourceDeleted, total: 3},
+		}), outcome: ContentSilence, reason: ReasonSourceDeleted, total: 3},
 		{name: "deletion inside held sibling suppresses partial IDs", second: CompletionSibling{
 			SegmentID: "b", Projected: ProjectionHeld, BindingVerified: true, Recovery: RecoveryHeld,
 			Receipts: []CompletionPart{{Disposition: PartSourceDeleted}},
