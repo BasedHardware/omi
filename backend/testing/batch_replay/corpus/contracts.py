@@ -196,13 +196,13 @@ def contract_cases():
             [
                 upload(),
                 step('drain'),
-                advance(46 * 86400),
+                advance(60 * 86400),
                 step('drain'),
                 upload('u2'),
                 step('drain'),
                 entitlement('o1', 4, False),
             ],
-            uploads=[recording(language='ja'), recording('u2', language='en', capture=46 * 86400)],
+            uploads=[recording(language='ja'), recording('u2', language='en', capture=60 * 86400)],
             owners={'o1': {'exhausted': True}},
         ),
         case(

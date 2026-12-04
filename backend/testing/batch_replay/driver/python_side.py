@@ -23,7 +23,7 @@ from testing.batch_replay.recognizer import TimelineRecognizer
 from testing.pipeline_sim.clock import VirtualClock
 from testing.pipeline_sim.sim import DEFAULT_FLAGS
 from testing.pipeline_sim.store import CustomerData, SimStore
-from utils.batch_pipeline import scheduler as scheduler_module
+from utils.batch_pipeline import input_retention, scheduler as scheduler_module
 from utils.batch_pipeline.allowance_hold import AllowanceHolds
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem, WorkResult
 from utils.batch_pipeline.merge import OrderedMerge
@@ -62,9 +62,8 @@ def driveable(case):
 class PythonReplay:
     def __init__(self, case, sha, seed, offset, workers):
         self.case = case
-        self.clock = VirtualClock(
-            datetime.fromisoformat(case['clock']['epoch'].replace('Z', '+00:00')).timestamp() + offset
-        )
+        self.capture_epoch = datetime.fromisoformat(case['clock']['epoch'].replace('Z', '+00:00')).timestamp()
+        self.clock = VirtualClock(self.capture_epoch + offset)
         self.rng = random.Random(seed)
         self.emitter = Emitter(case['name'], sha, digest(canonical(case['policy'])), self.clock.time)
         self.customer = CustomerData()
@@ -94,8 +93,6 @@ class PythonReplay:
             self.customer.client.rows[(PRIVACY_COLLECTION, privacy_owner_key(uid))] = {
                 'generation': owner['privacy_generation']
             }
-        for upload in self.uploads.values():
-            self.customer.add_conversation(self.owners[upload['owner']]['id'], upload['conversation'])
 
     def token(self):
         return uuid.UUID(int=self.rng.getrandbits(128), version=4).hex
@@ -114,12 +111,15 @@ class PythonReplay:
         uid = self.owners[upload['owner']]['id']
         conversation = upload['conversation']
         audio = self.audio[upload['audio'][0]]
-        capture = self.clock.start + relative(upload['capture_at'])
+        capture = self.capture_epoch + relative(upload['capture_at'])
         content = digest(canonical([uid, ref, audio['sha256']]))
         existing = self.bindings.get(ref)
         generation = self.owners[upload['owner']]['privacy_generation']
         funding = self.funding[uid]
         own_key = funding['own_key']
+        if funding['exhausted'] and not own_key and (funding['generation'] or 0) <= 0:
+            self.publish('intake', 'upload', content, uid, 'retry_503')
+            return
         policy = replace(self.policy, provider_reason='byok') if own_key else self.policy
         cap = self.case['policy']['flags']['max_unit_seconds']
         if type(cap) is not int or cap <= 0:
@@ -136,7 +136,7 @@ class PythonReplay:
                 sid,
                 uid,
                 capture + start,
-                f'sim://audio/{sid}',
+                f'gs://replay-fixture-staging/{sid}',
                 end - start,
                 Priority.FRESH,
                 conversation_id=conversation,
@@ -151,6 +151,8 @@ class PythonReplay:
             content,
             tuple(item.segment_id for item in items),
             target_conversation_id=conversation,
+            data_protection_level='standard',
+            client_device_id=upload['device'],
             privacy_generation=generation,
         )
         hold = None
@@ -301,11 +303,6 @@ class PythonReplay:
                 client = self.customer.client
                 user = client.collection('users').document(binding.owner_id)
                 target = user.collection('conversations').document(binding.target_conversation_id)
-                # The corpus supplies a target ref, not a stored conversation
-                # image. Seed its first bounded assignment from the real builder.
-                # Subsequent parts run the real transaction body against it.
-                if 'started_at' not in (target.get().to_dict() or {}):
-                    client.rows[target.path] = {**deepcopy(incoming), 'id': target.id, 'transcript_segments': []}
                 transaction = client.transaction()
                 assigned, _, _ = assign_in_transaction(
                     transaction,
@@ -491,6 +488,7 @@ class PythonReplay:
             patch.dict('os.environ', flags),
             patch.object(scheduler_module, 'uuid', SimpleNamespace(uuid4=lambda: SimpleNamespace(hex=self.token()))),
             patch.object(batch_pipeline_intake, 'time', self.clock.module()),
+            patch.object(input_retention, 'STAGING_BUCKET', 'replay-fixture-staging'),
             mirror_refresh_tap(self.tap),
         ):
             for index, step in enumerate(self.case['script']):

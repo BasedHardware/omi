@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchledger"
@@ -18,7 +20,7 @@ import (
 )
 
 func (k *kernel) admit(ctx context.Context, ref string) error {
-	u, err := k.Upload(ref, time.Now().Add(45*24*time.Hour))
+	u, err := k.Upload(ref, k.replayNow().Add(rules.ComputeInputWindow))
 	if err != nil {
 		return err
 	}
@@ -66,6 +68,9 @@ func (k *kernel) admit(ctx context.Context, ref string) error {
 				map[string]any{"kind": "sync_v2", "order_key": fmt.Sprintf("%04d", item.Unit.Ordinal), "priority": "fresh", "duration": seconds,
 					"route": string(item.Unit.Route), "own_key": false, "privacy_generation": u.PrivacyGeneration}, nil)
 			k.TagCapture(item.Unit.Position.CaptureAt)
+			if item.Reason == rules.AllowanceHold {
+				k.Emit(u.OwnerID, "unit", item.Unit.Key.SegmentID, "allowance_hold", "held_unfunded", nil, nil)
+			}
 		}
 	}
 	return nil
@@ -223,6 +228,13 @@ func (k *kernel) recognize(ctx context.Context, lease batch.ComputeLease) (bool,
 }
 
 func (k *kernel) drain(ctx context.Context) error {
+	for _, uid := range slices.Sorted(maps.Values(k.Owners())) {
+		if k.seeded[uid] && !k.erased[uid] {
+			if err := k.settleAllowance(ctx, uid, nil); err != nil {
+				return err
+			}
+		}
+	}
 	for range 1024 {
 		lease, err := k.claim(ctx)
 		if err != nil {
@@ -242,7 +254,7 @@ func (k *kernel) drain(ctx context.Context) error {
 	err = k.awaitWorkers(ctx)
 	workers.Stop()
 	if err != nil {
-		return err
+		return errors.Join(err, k.assignmentFailure)
 	}
 	return k.observe(ctx)
 }
@@ -251,11 +263,19 @@ func (k *kernel) awaitWorkers(ctx context.Context) error {
 	tick := time.NewTicker(20 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		var active int
-		err := k.pool.QueryRow(ctx, `/* replay-observe */ SELECT count(*) FROM queue_jobs WHERE kind = ANY($1)
-			AND state NOT IN ('completed','parked')`, []string{string(batch.KindCommit), string(batch.KindProject), batch.FollowupKind}).Scan(&active)
-		if err != nil || active == 0 {
+		var active, parked int
+		err := k.pool.QueryRow(ctx, `/* replay-observe */
+			SELECT count(*) FILTER (WHERE state NOT IN ('completed','parked')), count(*) FILTER (WHERE state='parked')
+			FROM queue_jobs WHERE kind = ANY($1)`,
+			[]string{string(batch.KindCommit), string(batch.KindProject), batch.FollowupKind}).Scan(&active, &parked)
+		if err != nil {
 			return err
+		}
+		if parked > 0 {
+			return errors.New("ordered replay work parked")
+		}
+		if active == 0 {
+			return nil
 		}
 		select {
 		case <-ctx.Done():

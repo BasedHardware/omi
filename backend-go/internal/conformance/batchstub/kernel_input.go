@@ -38,6 +38,10 @@ func (c KernelCorpus) Funding(id string) rules.AdmissionInput {
 	return rules.AdmissionInput{OwnKey: f.OwnKey, Exhausted: f.Exhausted, EntitlementGeneration: f.Generation}
 }
 
+func (c KernelCorpus) Elapsed() time.Duration {
+	return c.view.now.Sub(c.view.caseData.Clock.Epoch)
+}
+
 func (c KernelCorpus) ObserveFunding(ref string, generation int64, exhausted bool) {
 	id := c.Owners()[ref]
 	f := c.view.funding[id]
@@ -74,7 +78,7 @@ func (c KernelCorpus) Upload(ref string, deadline time.Time) (batch.Upload, erro
 	archive := batch.ObjectRef{URI: "gs://recorded-fixtures/audio/" + a.Digest, Generation: 1}
 	upload := batch.Upload{OwnerID: o.ID, Epoch: 1, UploadID: "bp_go_" + content, ContentID: content,
 		Lane: rules.FreshLane, TotalFiles: 1, Archive: []batch.ObjectRef{archive}, PrivacyGeneration: o.Generation,
-		ConversationID: u.Conversation, Binding: rules.ProjectionBinding{Source: "omi", DataProtectionLevel: "standard"}}
+		ConversationID: u.Conversation, Binding: rules.ProjectionBinding{Source: "omi", ClientDeviceID: u.Device, DataProtectionLevel: "standard"}}
 	for i, p := range pieces {
 		c.view.pieces[p.id] = p
 		unit := batch.Unit{Key: batch.UnitKey{SegmentID: p.id}, Ordinal: i,

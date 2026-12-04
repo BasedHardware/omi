@@ -179,7 +179,7 @@ func decode(codec crypt.Codec, owner string, row map[string]any) (map[string]any
 	if fields[transcriptField] == nil {
 		fields[transcriptField] = []any{}
 	}
-	for _, name := range []string{transcriptField, manualField, scoresField} {
+	for _, name := range []string{transcriptField, manualField, scoresField, correctionsField} {
 		if err := unsealField(codec, owner, name, fields); err != nil {
 			return nil, err
 		}

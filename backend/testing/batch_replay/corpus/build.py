@@ -171,7 +171,7 @@ def smoke_cases():
             's09-unfunded-expiry',
             'S',
             'B08',
-            [upload(), step('drain'), advance(46 * 86400)],
+            [upload(), step('drain'), advance(60 * 86400)],
             owners={'o1': {'exhausted': True}},
         ),
         make_case(

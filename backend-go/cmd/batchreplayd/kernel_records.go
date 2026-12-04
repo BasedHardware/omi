@@ -143,8 +143,12 @@ func (r assignmentRecorder) AssignPart(ctx context.Context, g queue.Guarded, inp
 		}
 		return plan, err
 	})
-	if err != nil || !receipt.Changed {
+	if err != nil {
+		r.kernel.assignmentFailure = err
 		return receipt, err
+	}
+	if !receipt.Changed {
+		return receipt, nil
 	}
 	sid := input.Snapshot.Unit.Key.SegmentID
 	r.kernel.edits[sid] = append(r.kernel.edits[sid], edits...)

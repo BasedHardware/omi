@@ -25,31 +25,33 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
-const replayLease = 30 * time.Second
+const replayLease = 120 * time.Second
 
 type kernel struct {
 	batchstub.KernelCorpus
-	queue           *queue.Store
-	store           *batchstore.Store
-	pool            *pgxpool.Pool
-	docs            *docstore.Store
-	observer        *docstore.Store
-	ledger          *batchledger.Ledger
-	admission       batch.Admission
-	results         map[string]batchstub.RecordedResult
-	edits           map[string][]batchcompare.Edit
-	assignmentError error
-	uploads         map[string]batch.Upload
-	seeded          map[string]bool
-	last            map[string]int64
-	completed       map[string]string
-	erased          map[string]bool
-	paused          map[string]bool
-	claims          map[string]batch.ComputeLease
-	unsupported     []string
-	fairUse         map[string]int64
-	fairMu          sync.Mutex
-	committed       int
+	queue             *queue.Store
+	store             *batchstore.Store
+	pool              *pgxpool.Pool
+	docs              *docstore.Store
+	observer          *docstore.Store
+	ledger            *batchledger.Ledger
+	admission         batch.Admission
+	results           map[string]batchstub.RecordedResult
+	edits             map[string][]batchcompare.Edit
+	assignmentError   error
+	assignmentFailure error
+	wallStart         time.Time
+	uploads           map[string]batch.Upload
+	seeded            map[string]bool
+	last              map[string]int64
+	completed         map[string]string
+	erased            map[string]bool
+	paused            map[string]bool
+	claims            map[string]batch.ComputeLease
+	unsupported       []string
+	fairUse           map[string]int64
+	fairMu            sync.Mutex
+	committed         int
 }
 
 func openKernel(ctx context.Context, url, emulator, seedEndpoint string) (*kernel, error) {
@@ -68,7 +70,7 @@ func openKernel(ctx context.Context, url, emulator, seedEndpoint string) (*kerne
 		q.Close()
 		return nil, err
 	}
-	k := &kernel{queue: q, pool: pool, store: batchstore.New(pool, q)}
+	k := &kernel{queue: q, pool: pool, store: batchstore.New(pool, q), wallStart: time.Now()}
 	k.results, k.uploads = map[string]batchstub.RecordedResult{}, map[string]batch.Upload{}
 	k.seeded, k.erased, k.paused = map[string]bool{}, map[string]bool{}, map[string]bool{}
 	k.last, k.completed, k.fairUse = map[string]int64{}, map[string]string{}, map[string]int64{}
@@ -178,9 +180,7 @@ func (k *kernel) Step(ctx context.Context, step batchstub.Step, index int) error
 	case "privacy":
 		return k.purge(ctx, step.Owner)
 	case "entitlement":
-		k.ObserveFunding(step.Owner, step.Generation, step.Exhausted)
-		k.unsupported = append(k.unsupported, "held_unit_release_or_expiry")
-		return nil
+		return k.observeEntitlement(ctx, step)
 	case "checkpoint":
 		return k.checkpoint(ctx, index)
 	default:

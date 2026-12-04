@@ -71,7 +71,7 @@
         "a-u2"
       ],
       "mode": "sync_v2",
-      "capture_at": "+3974400s",
+      "capture_at": "+5184000s",
       "conversation": "replay-c-b08-expired-hold-and-rollover-c-u2",
       "device": "d1",
       "language": "en"
@@ -91,7 +91,7 @@
     },
     {
       "do": "advance",
-      "at": "+3974400s"
+      "at": "+5184000s"
     },
     {
       "do": "drain"
