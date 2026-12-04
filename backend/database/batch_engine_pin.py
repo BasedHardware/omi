@@ -95,9 +95,12 @@ def begin_go_handoff(store, uid: str) -> EnginePin:
         pin = read_pin(owner)
         if pin.engine != 'python' or pin.epoch >= 2**63 - 1:
             raise GoCohortRefused('owner cannot start Go handoff from this pin')
-        user = user_ref.get(transaction=tx).to_dict() or {}
+        snapshots: dict = {}
+        assert_batch_write_allowed(client, tx, uid, snapshots=snapshots)
+        user = snapshots.get('user')
+        if user is None:  # A cached privacy decision cannot supply BYOK settings.
+            user = user_ref.get(transaction=tx).to_dict() or {}
         require_go_cohort(uid, user)
-        assert_batch_write_allowed(client, tx, uid)
         next_pin = EnginePin('to_go', pin.epoch + 1)
         tx.set(
             owner_ref,
