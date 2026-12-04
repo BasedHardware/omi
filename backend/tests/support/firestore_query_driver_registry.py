@@ -183,18 +183,19 @@ BODY_DIGEST = {
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
     'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': 'bd0c62aeb7bab5e86e3fdbb73bc9b6cb395a1218923110590d0a8fcaacabd5f6',
-    'database.batch_pipeline_conversation_purge_scans.run_job': 'fe5d30b77da198a7e0dc188115c8906fb6446925079a4e96339d36675a55faeb',
+    'database.batch_pipeline_conversation_purge_scans.run_job': 'f5aa240747d97d09782492a40beb6fa705550eb2859e05363a2d9cba86137717',
     'database.batch_pipeline_store.FirestoreStore.protected_retries': 'b55d2960c94057cb8df9b9cdd2e7728b6af63728bc0a2cb6f5bd333efed443a2',
     'database.batch_pipeline_store.FirestoreTransaction.protected_ready': 'c722019b927498cd74c6d5c4d3e52506c4e1318ef5ae74da4ddd17af978ae564',
     'database.batch_census_export._filtered': '6bac588e6afae4b032a876bd6944c4e0a6ec9e5f6ef9a37a0a744ddc940cf4e7',
     'database.batch_census_export._scope': '239ed05dc6fef88f4ed8a88b870867f37623329cb96d8b1131278a52a3652dc8',
     'database.batch_pipeline_allowance_migration.candidates': '04c9beae56ec6091544a2ec69a8ba170032dbe3670697b704db2f88d513bc5cb',
+    'database.conversation_batch_purge_jobs.RunProgress.matches_segment': 'bbd11b5f41e868ebc06e1b4ddc07c5f386172fa71541cff3234284032f0101fe',
     'database.conversation_batch_purge_jobs.RunProgress.pending_segments': '86b3d882fe3c575b3a540bb00d1845c941c5256d99848c4dc89917eb707ff3cc',
     'database.conversations._PageFill._run_lean': '772433aaab54cf200cccd36c08e18e260c385283e5c93ebee74b0775df961459',
     'database.conversation_batch_purge_jobs.RunProgress.segments': '8abb8d7ed330ab91cc91af8b792809121c06605ff0180e0c90da4b66d6e3ef45',
-    'database.conversation_batch_purge_jobs._drop_segment_records': '2db3123e6e11d177d434326668969249a7fd4e0aade9788d045056fbdefe8c9d',
+    'database.conversation_batch_purge_jobs._drop_segment_records': '31e1677e005c57fb497b6d7388e85f2cacd6bb98d728028fb4799e89c53aafb2',
     'database.conversation_batch_purge_jobs._owes_segments': '5945da3db3e539efafe6dbc95560280683ea863b77a8e7e720ee3c2902b59c68',
-    'database.conversation_batch_purge_jobs.run_job': '014d04b13eb68e59af11c061be1f0b926b3509dfe1964d717cb9fc14677dc94e',
+    'database.conversation_batch_purge_jobs.run_job': '74b5c1272e31c9af66c5cc7dae4f4d1720f6f11b02e18f5f08207a95de48cacf',
     'database.batch_pipeline_store.promote_record_recoveries': 'ce853ebe262f00a49241f670f28e23dfa0951d37cda42e1da34a966899c1ecd1',
     'database.record_custody_receipts.prune': 'a01ec56fc4132450ccd96a0eb11f59bfbdfdb8e7760e8c8d565f11ccd3af8e23',
     'database.action_items.FirestoreActionItems.iter_all': '1bc86d38c0b932c87e130090fde9d1105a6ca0df82c636b7dca0e2fd24c9d6d3',
@@ -544,6 +545,21 @@ _add(
         'database.conversation_batch_purge_jobs.segment_records',
         base={'job': 'shape-job', 'namespace': 'batch_pipeline_prod'},
         domains={'limit': [None, 20]},
+    )
+)
+_add(
+    DriverEntry(
+        'database.conversation_batch_purge_jobs._journal_matches',
+        base={'job': 'shape-job', 'namespace': 'batch_pipeline_prod', 'segment_ids': ['shape-segment']},
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.conversation_batch_purge_jobs.RunProgress.matches_segment',
+        covered_by=('database.conversation_batch_purge_jobs._journal_matches',),
+        reason='delegates exact segment membership to the per-job journal lookup',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.conversation_batch_purge_jobs.RunProgress.matches_segment'],
     )
 )
 _add(
