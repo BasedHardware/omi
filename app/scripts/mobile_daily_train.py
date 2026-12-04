@@ -215,6 +215,20 @@ def store_pin(name: str) -> StorePin | None:
     return StorePin(match.group(1), match.group(2))
 
 
+def _scoped_candidate_pin(name: str, pin: StorePin | None, *, dry_run: bool) -> StorePin | None:
+    if pin is None and dry_run:
+        return None
+    if pin is None or pin.is_none:
+        raise TrainError(f"{name} must name an exact audited candidate for this scoped daily run")
+    return pin
+
+
+def _require_candidate_match(name: str, pin: StorePin, selected: tuple[str, str] | None) -> None:
+    if selected is None or not pin.matches(*selected):
+        actual = "/".join(selected) if selected is not None else "no candidate"
+        raise TrainError(f"{name} {pin.version}/{pin.build} does not match {actual}; refusing unaudited store writes")
+
+
 # --------------------------------------------------------------------------- iOS
 
 
@@ -837,14 +851,29 @@ def _live_version_id(asc: Callable[..., object], state: IOSState) -> str:
     return next(v.id for v in ios_versions_in_state(asc, LIVE_STATE) if v.version == state.live_version)
 
 
-def run_ios(*, dry_run: bool, release_date: str, advance_only: bool = False, asc: Callable[..., object] = asc_json) -> str:
+def run_ios(
+    *,
+    dry_run: bool,
+    release_date: str,
+    advance_only: bool = False,
+    scoped_daily: bool = False,
+    asc: Callable[..., object] = asc_json,
+) -> str:
+    pin = store_pin("TRAIN_PIN_IOS")
+    scoped_pin = _scoped_candidate_pin("TRAIN_PIN_IOS", pin, dry_run=dry_run) if scoped_daily else None
     for name in ("APP_STORE_CONNECT_ISSUER_ID", "APP_STORE_CONNECT_KEY_IDENTIFIER", "APP_STORE_CONNECT_PRIVATE_KEY"):
         if not os.environ.get(name):
             raise TrainError(f"missing App Store Connect credential: {name}")
-    pin = store_pin("TRAIN_PIN_IOS")
     state = fetch_ios_state(asc)
+    if scoped_pin is not None:
+        selected = (state.candidate.version, str(state.candidate.build_number)) if state.candidate is not None else None
+        _require_candidate_match("TRAIN_PIN_IOS", scoped_pin, selected)
     plan = plan_ios(state)
     log(f"iOS live {state.live_version}; plan={plan.action}: {plan.reason}")
+    if scoped_daily and plan.action == "blocked":
+        # Releasing an older approval would change the store to a build outside
+        # the audited scope. An operator can resolve it in App Store Connect.
+        return f"ios=hold ({plan.reason})"
     live_id = _live_version_id(asc, state)
     jump_note = "phased release disabled"
     if PHASED_RELEASE:
@@ -1176,8 +1205,9 @@ def _observe_android_publication(
         log(f"Android publication observation deferred for build {codes[0]}: {exc}")
 
 
-def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False) -> str:
+def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False, scoped_daily: bool = False) -> str:
     pin = store_pin("TRAIN_PIN_ANDROID")
+    scoped_pin = _scoped_candidate_pin("TRAIN_PIN_ANDROID", pin, dry_run=dry_run) if scoped_daily else None
     automatic_review = (
         STAGED_ROLLOUT_FRACTION is not None
         and os.environ.get("TRAIN_ANDROID_AUTO_SUBMIT", "true").strip().lower() == "true"
@@ -1202,6 +1232,13 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False)
         retained_base = tuple(release for release in releases if release.get("status") == "completed")
     live = play_live_version(production)
     candidate = pick_play_candidate(tracks, production)
+    if scoped_pin is not None:
+        selected = (candidate.version, candidate.version_code) if candidate is not None else None
+        try:
+            _require_candidate_match("TRAIN_PIN_ANDROID", scoped_pin, selected)
+        except TrainError:
+            promote.discard_play_edit(client, edit_id)
+            raise
     staged = existing_production_staged(production)
     if staged is not None:
         # A rollout is in flight (inProgress, or halted by an operator). Play
@@ -1615,16 +1652,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     advance_only = args.advance_rollouts or str(os.environ.get("TRAIN_ADVANCE_ROLLOUTS", "")).strip().lower() == "true"
+    scoped_platform = os.environ.get("TRAIN_PLATFORM", "")
+    if scoped_platform not in ("", "ios", "android", "both"):
+        parser.error("TRAIN_PLATFORM must be ios, android, both, or empty")
+    selected_platform = scoped_platform or args.platform
+    if args.platform not in ("both", selected_platform):
+        parser.error("--platform conflicts with the admitted TRAIN_PLATFORM scope")
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.date):
         parser.error("--date must be YYYY-MM-DD")
     summaries = []
     failures = []
     for platform, runner in (("ios", run_ios), ("android", run_android)):
-        if args.platform not in (platform, "both"):
+        if selected_platform not in (platform, "both"):
             continue
         try:
             summaries.append(
-                runner(dry_run=args.dry_run, release_date=args.date, advance_only=advance_only)
+                runner(
+                    dry_run=args.dry_run,
+                    release_date=args.date,
+                    advance_only=advance_only,
+                    scoped_daily=bool(scoped_platform) and not advance_only,
+                )
             )
         except TrainError as exc:
             if isinstance(exc.__cause__, promote.PlayReviewBlocked):

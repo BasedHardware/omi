@@ -19,6 +19,20 @@ def read(path):
     return json.loads(path.read_text())
 
 
+def dashboard_manifest():
+    manifest = read(HERE / "dashboard.json")
+    tiles = manifest["tiles"]
+    manifest["groups"] = {}
+    for key in manifest["append_groups"]:
+        section = read(HERE / (key + ".json"))
+        manifest["groups"][key] = section["settings"]
+        top = max(t["layout"]["y"] + t["layout"]["h"] for t in tiles)
+        for tile in section["tiles"]:
+            layout = tile["layout"]
+            tiles.append({**tile, "group_key": key, "layout": {**layout, "y": top + layout["y"]}})
+    return manifest
+
+
 def substitute(text, parameters):
     return re.sub(r"@@(\w+)@@", lambda m: str(parameters[m[1]]), text)
 
@@ -65,6 +79,14 @@ def tile_definitions(manifest, args):
         source = {"kind": "HogQLQuery", "query": substitute(sql, {**bindings, **tile.get("parameters", {})})}
         if "filters" in tile:
             source["filters"] = tile["filters"]
+        if tile.get("timeline"):
+            source["variables"] = {
+                args.timeline_variable: {
+                    "variableId": args.timeline_variable,
+                    "code_name": "timeline",
+                    "value": manifest["timeline_variable"]["default_value"],
+                }
+            }
         if tile.get("selector"):
             source["variables"] = {
                 args.variable: {
@@ -85,23 +107,42 @@ def tile_definitions(manifest, args):
         )
 
 
-def layout_update(manifest, dashboard):
+def layout_update(manifest, dashboard, group=None):
     by_name = {}
+    by_body = {}
     for tile in dashboard["tiles"]:
         insight = tile.get("insight")
         if insight:
             by_name.setdefault(insight["name"], []).append(tile["id"])
+        if tile.get("text"):
+            by_body.setdefault(tile["text"]["body"], []).append(tile["id"])
     updates = []
     for tile in manifest["tiles"]:
+        if group and tile.get("group_key") != group:
+            continue
         if "name" in tile:
-            ids = by_name.get(tile["name"], [])
-            if len(ids) != 1:
-                raise ValueError(f"Expected one tile named {tile['name']!r}, found {len(ids)}")
-            updates.append({"id": ids[0], "layouts": {"sm": tile["layout"]}})
-    return {"id": dashboard["id"], "tiles": updates}
+            label = tile["name"]
+            ids = by_name.get(label, [])
+        elif "group_key" in tile:
+            label = tile["body"]
+            ids = by_body.get(label, [])
+        else:
+            continue  # Ungrouped text tiles receive their layout at creation.
+        if len(ids) != 1:
+            raise ValueError(f"Expected one tile matching {label!r}, found {len(ids)}")
+        update = {"id": ids[0], "layouts": {"sm": tile["layout"]}}
+        for key in ("group_key", "show_description"):
+            if key in tile:
+                update[key] = tile[key]
+        updates.append(update)
+    # PostHog replaces the entire groups map on update. Keep groups managed elsewhere.
+    groups = dict((dashboard.get("customization") or {}).get("groups") or {})
+    groups.update({k: v for k, v in manifest["groups"].items() if not group or k == group})
+    return {"id": dashboard["id"], "tiles": updates, "groups": groups}
 
 
 def main():
+    manifest = dashboard_manifest()
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("setup")
@@ -114,12 +155,14 @@ def main():
     tiles.add_argument("--series", type=Path, required=True, help="Series snapshot supplying the freshness timestamp")
     tiles.add_argument("--host", default="https://us.posthog.com")
     tiles.add_argument("--variable", required=True, help="Project SQL variable UUID")
+    tiles.add_argument("--timeline-variable", required=True, help="Project Timeline SQL variable UUID")
     layout = sub.add_parser("layout")
     layout.add_argument("dashboard_state", type=Path, help="Current dashboard-get JSON")
+    layout.add_argument("--group", choices=manifest["groups"], help="Restore only this group's tiles")
     args = parser.parse_args()
-    manifest = read(HERE / "dashboard.json")
     if args.command == "setup":
         calls = [("dashboard-create", manifest["dashboard"]), ("sql-variables-create", manifest["variable"])]
+        calls.append(("sql-variables-create", manifest["timeline_variable"]))
     elif args.command == "views":
         queries = saved_views(read(args.series), read(args.checkpoints), read(args.latency))
         calls = [
@@ -129,7 +172,7 @@ def main():
     elif args.command == "tiles":
         calls = tile_definitions(manifest, args)
     else:
-        calls = [("dashboard-update", layout_update(manifest, read(args.dashboard_state)))]
+        calls = [("dashboard-update", layout_update(manifest, read(args.dashboard_state), args.group))]
     for tool, payload in calls:
         print(json.dumps({"tool": tool, "input": payload}, ensure_ascii=False))
 

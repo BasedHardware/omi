@@ -27,6 +27,7 @@ moving them is the A4 outbox + receipt-fence seam, not this PR.
 from __future__ import annotations
 
 from config.batch_pipeline import control_candidate_fanout
+from config.batch_ready_count_cap import effective as ready_count_cap
 
 import re
 import hashlib
@@ -403,14 +404,17 @@ class PostgresStore:
                 return enqueued_at
         return float('nan') if len(rows) > OLDEST_POLICY_HOLD_SCAN_LIMIT else None
 
-    def ready_for_capacity(self, priority: int, now: float) -> int:
-        """Due ready work awaiting a first or re-authorized attempt; held and decisionless rows never count."""
+    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int:
+        """Due ready work awaiting a first or re-authorized attempt; held and decisionless rows never count.
+
+        ``cap`` counts at most that many rows, as the Firestore limited aggregation does (LIMIT NULL is none).
+        """
         with self._read_conn() as conn:
             row = conn.execute(
-                "SELECT count(*) FROM jobs WHERE namespace = %s AND priority = %s AND state = 'ready' "
+                "SELECT count(*) FROM (SELECT 1 FROM jobs WHERE namespace = %s AND priority = %s AND state = 'ready' "
                 "AND merge_pending AND available_at <= %s "
-                "AND doc->'compute_decision'->>'outcome' IN ('unattempted', 'allowed')",
-                (self.namespace, priority, now),
+                "AND doc->'compute_decision'->>'outcome' IN ('unattempted', 'allowed') LIMIT %s) AS capped",
+                (self.namespace, priority, now, ready_count_cap(cap)),
             ).fetchone()
         return int(row[0])
 
