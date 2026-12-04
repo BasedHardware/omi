@@ -265,7 +265,7 @@ def test_listen_pusher_stack_free_ports_are_strictly_distinct_and_bindable() -> 
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='Unix shell scope-fetch integration fixture')
-@pytest.mark.parametrize('event', ['pull_request', 'push', 'merge_group'])
+@pytest.mark.parametrize('event', ['pull_request', 'merge_group'])
 @pytest.mark.parametrize('changed_path, applies', [('backend/probe.py', 'true'), ('docs/probe.md', 'false')])
 def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, changed_path, applies):
     """Execute the workflow shell against a depth-one merge, without network."""
@@ -302,7 +302,6 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
     environment = os.environ | {
         'EVENT_NAME': event,
         'PR_BASE_REF': 'main',
-        'PUSH_BEFORE': base,
         'MERGE_GROUP_BASE_SHA': base,
         'FULL_CI': 'true',
         'GITHUB_OUTPUT': str(output),
@@ -372,3 +371,9 @@ def test_rest_finalization_burst_budget_clears_contended_transaction_rounds() ->
     runner = (_REPO_ROOT / 'backend' / 'testing' / 'listen_pusher_stack' / 'run.py').read_text(encoding='utf-8')
     assert 'timeout=REST_FINALIZATION_RACE_TIMEOUT_SECONDS' in runner
     assert stack_runner.REST_FINALIZATION_RACE_TIMEOUT_SECONDS >= 60.0
+
+
+def test_backend_hermetic_has_no_main_push_trigger() -> None:
+    workflow = (_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text(encoding='utf-8')
+    trigger = workflow.split('jobs:', 1)[0]
+    assert '  push:' not in trigger

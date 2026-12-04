@@ -22,6 +22,10 @@ MERGE_GROUP_WORKFLOW = WORKFLOW.replace(
     "  pull_request:\n    branches: main\n",
     "  pull_request:\n    branches: main\n  merge_group:\n    types: [checks_requested]\n",
 )
+PUSH_WORKFLOW = WORKFLOW.replace(
+    "  pull_request:\n    branches: main\n",
+    "  pull_request:\n    branches: main\n  push:\n    branches: main\n",
+)
 
 
 class BudgetTests(unittest.TestCase):
@@ -187,6 +191,122 @@ class BudgetTests(unittest.TestCase):
             data["jobs"]["fixture.yml/test"]["expected_nightly_runs_per_day"] = value
             self.save(data)
             self.assertIn("nightly frequency", " ".join(validate(self.root, self.base)))
+
+    def test_removed_push_trigger_is_a_narrowing_when_other_triggers_are_unchanged(self):
+        self.path.write_text(PUSH_WORKFLOW)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        self.path.write_text(WORKFLOW)
+        refresh(self.root)
+        self.assertEqual(validate(self.root, self.base), [])
+
+    def test_removed_push_trigger_exemption_rejects_a_schedule_change(self):
+        before = PUSH_WORKFLOW.replace(
+            "  push:\n    branches: main\n",
+            "  push:\n    branches: main\n  schedule:\n    - cron: '0 0 * * *'\n",
+        )
+        self.path.write_text(before)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+
+        after = before.replace("  push:\n    branches: main\n", "").replace("'0 0 * * *'", "'0 * * * *'")
+        self.path.write_text(after)
+        refresh(self.root)
+
+        errors = validate(self.root, self.base)
+        self.assertIn("structural or budget change needs rationale change", " ".join(errors))
+
+    def test_dormant_push_only_job_can_have_zero_frequency_after_trigger_removal(self):
+        push_only = WORKFLOW.replace(
+            "  pull_request:\n    branches: main\n",
+            "  pull_request:\n    branches: main\n  push:\n    branches: main\n",
+        ).replace(
+            "  test:\n    runs-on:",
+            "  test:\n    if: github.event_name == 'push'\n    runs-on:",
+        )
+        self.path.write_text(push_only)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        self.path.write_text(push_only.replace("  push:\n    branches: main\n", ""))
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        row = data["jobs"]["fixture.yml/test"]
+        row["expected_runs_per_day"] = 0
+        row["expected_runs_class"] = "disabled-push-trigger"
+        row["rationale"] = "The workflow no longer triggers on push, so this push-only job is dormant"
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
+    def test_removed_push_job_condition_is_a_narrowing(self):
+        before = WORKFLOW.replace(
+            "    runs-on: ubuntu-latest\n",
+            "    if: ${{ inputs.nightly || github.event_name == 'push' || github.event_name == 'schedule' }}\n"
+            "    runs-on: ubuntu-latest\n",
+        )
+        after = WORKFLOW.replace(
+            "    runs-on: ubuntu-latest\n",
+            "    if: ${{ inputs.nightly || github.event_name == 'schedule' }}\n"
+            "    runs-on: ubuntu-latest\n",
+        )
+        self.path.write_text(before)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        self.path.write_text(after)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"]["fixture.yml/test"]["rationale"] = "Removed the main push route; schedule and nightly remain"
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
+    def test_removed_push_job_branch_with_push_specific_predicate_is_a_narrowing(self):
+        before = WORKFLOW.replace(
+            "    runs-on: ubuntu-latest\n",
+            "    if: ${{ !cancelled() && (github.event_name == 'workflow_call' || "
+            "(github.event_name == 'push' && needs.publisher.outputs.go_changed == 'true') || "
+            "(github.event_name == 'pull_request' && needs.tests.outputs.go_changed == 'true')) }}\n"
+            "    runs-on: ubuntu-latest\n",
+        )
+        after = WORKFLOW.replace(
+            "    runs-on: ubuntu-latest\n",
+            "    if: ${{ !cancelled() && (github.event_name == 'workflow_call' || "
+            "(github.event_name == 'pull_request' && needs.tests.outputs.go_changed == 'true')) }}\n"
+            "    runs-on: ubuntu-latest\n",
+        )
+        self.path.write_text(before)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        self.path.write_text(after)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"]["fixture.yml/test"]["rationale"] = "Removed the push-specific publisher dependency"
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
+    def test_removed_push_job_branch_and_dependency_are_a_narrowing(self):
+        before = WORKFLOW.replace(
+            "    runs-on: ubuntu-latest\n",
+            "    needs: [publisher, tests]\n"
+            "    if: ${{ !cancelled() && (github.event_name == 'workflow_call' || "
+            "(github.event_name == 'push' && needs.publisher.outputs.go_changed == 'true') || "
+            "(github.event_name == 'pull_request' && needs.tests.outputs.go_changed == 'true')) }}\n"
+            "    runs-on: ubuntu-latest\n",
+        )
+        after = WORKFLOW.replace(
+            "    runs-on: ubuntu-latest\n",
+            "    needs: [tests]\n"
+            "    if: ${{ !cancelled() && (github.event_name == 'workflow_call' || "
+            "(github.event_name == 'pull_request' && needs.tests.outputs.go_changed == 'true')) }}\n"
+            "    runs-on: ubuntu-latest\n",
+        )
+        self.path.write_text(before)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        self.path.write_text(after)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"]["fixture.yml/test"]["rationale"] = "Removed the push publisher and dependency"
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
 
 
 if __name__ == "__main__":

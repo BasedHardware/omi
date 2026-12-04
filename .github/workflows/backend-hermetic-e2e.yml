@@ -11,8 +11,6 @@ on:
         default: ''
   pull_request:
     branches: main
-  push:
-    branches: main
   schedule:
     - cron: '53 4 * * *'
   merge_group:
@@ -24,15 +22,9 @@ permissions:
   issues: read
 
 concurrency:
-  # PRs cancel their own older runs. Main pushes share one ref-keyed group
-  # with cancel-in-progress false: the running gauntlet finishes and only the
-  # newest pending main SHA runs next, so a burst of merges no longer queues
-  # a full superseded suite for every intermediate SHA. The daily cron,
-  # manual dispatches and merge-queue attempts keep per-run groups: sharing
-  # the push group would let a cron evict the newest pending push run (or a
-  # push evict the day's gauntlet), and a cancelled push check fails
-  # scripts/pre_push_ci_verified.py for that SHA.
-  group: backend-hermetic-e2e-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref) || format('run-{0}', github.run_id) }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
+  # PRs cancel their own older runs. Scheduled, manual, merge-queue and
+  # nightly runs keep per-run groups.
+  group: backend-hermetic-e2e-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -69,12 +61,11 @@ jobs:
           filter: blob:none
 
       - name: Fetch hermetic scope base history
-        if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'merge_group'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         timeout-minutes: 3
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_REF: ${{ github.base_ref }}
-          PUSH_BEFORE: ${{ github.event.before }}
           MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           # Clear HEAD's shallow boundary so three-dot diffs can find a merge base.
@@ -82,7 +73,6 @@ jobs:
             pull_request) git fetch --unshallow --filter=blob:none --no-tags --prune origin \
                 "+refs/heads/${PR_BASE_REF}:refs/remotes/origin/${PR_BASE_REF}" ;;
             merge_group)  git fetch --unshallow --filter=blob:none --no-tags origin "$MERGE_GROUP_BASE_SHA" ;;
-            push)         git fetch --unshallow --filter=blob:none --no-tags origin "${PUSH_BEFORE:-HEAD^}" ;;
           esac
 
       - name: Resolve current CI tier
@@ -99,7 +89,6 @@ jobs:
           # detect-changes) rather than the event-payload base.sha, which can be
           # stale for a queued run (FC-stale-event-payload-diff-base, #10785).
           PR_BASE_REF: origin/${{ github.base_ref }}
-          PUSH_BEFORE: ${{ github.event.before }}
           MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
@@ -108,7 +97,6 @@ jobs:
           case "$EVENT_NAME" in
             pull_request) base_sha="$PR_BASE_REF" ;;
             merge_group) base_sha="$MERGE_GROUP_BASE_SHA" ;;
-            push) base_sha="${PUSH_BEFORE:-HEAD^}" ;;
             schedule|workflow_dispatch)
               echo "applies=true" >> "$GITHUB_OUTPUT"
               echo "run_listen=true" >> "$GITHUB_OUTPUT"
@@ -575,7 +563,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs: scope
-    if: needs.scope.outputs.applies == 'true' && (inputs.nightly_main_sha != '' || github.event_name == 'push' || github.event_name == 'schedule')
+    if: needs.scope.outputs.applies == 'true' && (inputs.nightly_main_sha != '' || github.event_name == 'schedule')
 
     steps:
       - name: Checkout code
@@ -734,7 +722,7 @@ jobs:
   post-merge-failure-issues:
     name: Post-merge hermetic failure issues
     needs: [scope, hermetic-e2e, listen-pusher-stack-gauntlet, sync-cloud-tasks-stack-gauntlet, replay-harness-phase0a-gauntlet]
-    if: ${{ always() && inputs.nightly_main_sha == '' && (github.event_name == 'push' || github.event_name == 'schedule') }}
+    if: ${{ always() && inputs.nightly_main_sha == '' && github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

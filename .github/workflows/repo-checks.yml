@@ -9,8 +9,6 @@ on:
         type: string
         required: false
         default: ''
-  push:
-    branches: main
   pull_request:
     branches: main
     types: [opened, synchronize, reopened, edited, labeled, unlabeled]
@@ -181,29 +179,12 @@ jobs:
             --pr-number "${{ github.event.pull_request.number }}" \
             --event-payload-file "$GITHUB_EVENT_PATH"
 
-      - name: Run deterministic check manifest on main pushes
-        if: github.event_name != 'pull_request'
-        env:
-          PR_BODY_FILE: /tmp/main-push-commit-body.txt
-          GITHUB_TOKEN: ${{ github.token }}
+      - name: Run nightly deterministic check manifest
+        if: inputs.nightly_main_sha != ''
         run: |
-          # On main pushes there is no PR event payload. #10965 / #9744 pass
-          # the merge-commit body through --pr-body-file so product-invariants
-          # and failure-class-protocol still run. That is necessary but not
-          # sufficient here: this repo squashes with the commit list, not the
-          # PR description, so INV-* citations that already made PR Hygiene
-          # green disappear on the main push (see #11835). Recover the live
-          # (#NNNN) PR body and append it. Fail-closed is preserved: a direct
-          # push with no PR number still uses only the commit message.
-          git log -1 --format=%B HEAD > /tmp/main-push-commit-message.txt
-          python3 .github/scripts/pr_metadata.py \
-            --repository "${{ github.repository }}" \
-            --from-commit-body-file /tmp/main-push-commit-message.txt \
-            --output "$PR_BODY_FILE"
           python3 .github/scripts/run_checks.py --lane ci \
-            ${{ inputs.nightly_main_sha != '' && '--changed-files /tmp/nightly-all-files.txt --skip-pr-body-checks --keep-going' || '' }} \
-            --base "${{ needs.changes.outputs.diff_base }}" \
-            --pr-body-file "$PR_BODY_FILE"
+            --changed-files /tmp/nightly-all-files.txt --skip-pr-body-checks --keep-going \
+            --base "${{ needs.changes.outputs.diff_base }}"
 
       - name: Check typed error flow-control ratchet
         run: python3 .github/scripts/check_isinstance_return_ratchet.py

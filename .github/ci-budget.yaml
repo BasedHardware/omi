@@ -231,8 +231,8 @@
       "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "unsampled-pr-sentinel",
-      "expected_runs_per_day": 2,
-      "if": "${{ always() && inputs.nightly_main_sha == '' && (github.event_name == 'push' || github.event_name == 'schedule') }}",
+      "expected_runs_per_day": 1,
+      "if": "${{ always() && inputs.nightly_main_sha == '' && github.event_name == 'schedule' }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [
@@ -243,7 +243,7 @@
         "replay-harness-phase0a-gauntlet"
       ],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 0 merge-group runs/day because this job condition selects only push, schedule or nightly events.",
+      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). It still runs on the direct schedule; the main-push invocation was removed with the workflow trigger. Queue forecast (2026-12-02): 0 merge-group runs/day because this job is schedule-only.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -258,12 +258,12 @@
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 2,
-      "if": "needs.scope.outputs.applies == 'true' && (inputs.nightly_main_sha != '' || github.event_name == 'push' || github.event_name == 'schedule')",
+      "if": "needs.scope.outputs.applies == 'true' && (inputs.nightly_main_sha != '' || github.event_name == 'schedule')",
       "matrix": {},
       "matrix_size": 1,
       "needs": "scope",
       "owner": "CI maintainers",
-      "rationale": "Post-#19593 PR estimate: fork tier + narrowed PR paths applied to the 2026-09-26 internal share; re-seed from the weekly audit after 2026-10-05 P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 0 merge-group runs/day because this job condition selects only push, schedule or nightly events.",
+      "rationale": "Post-#19593 PR estimate: fork tier + narrowed PR paths applied to the 2026-09-26 internal share; re-seed from the weekly audit after 2026-10-05 P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). It still runs on the direct schedule and nightly reusable call; the main-push invocation was removed with the workflow trigger. Queue forecast (2026-12-02): 0 merge-group runs/day.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3833,9 +3833,6 @@
         "pull_request": {
           "branches": "main"
         },
-        "push": {
-          "branches": "main"
-        },
         "workflow_call": {
           "inputs": {
             "nightly_main_sha": {
@@ -4025,149 +4022,6 @@
             "backend/utils/workers/**"
           ]
         },
-        "push": {
-          "branches": [
-            "main"
-          ],
-          "paths": [
-            "backend/utils/memory/**",
-            "backend/database/**",
-            "backend/models/memory_apply.py",
-            "backend/models/daily_sweep_dispatch.py",
-            "backend/utils/llm/memories.py",
-            "backend/models/product_memory.py",
-            "backend/scripts/*_emulator_test.py",
-            "backend/tests/integration/test_record_custody_append_emulator.py",
-            "backend/tests/unit/test_record_seal_nojob_emulator.py",
-            "backend/testing/lifecycle_properties/**",
-            "backend/testing/lifecycle_sim/**",
-            "backend/scripts/run-emulator-proofs.sh",
-            "backend/llm_gateway/**",
-            "backend/tests/integration/test_llm_gateway_idempotency_firestore.py",
-            "backend/tests/integration/test_summary_task_promotion_emulator.py",
-            "backend/tests/integration/test_candidate_accept_expiry_emulator.py",
-            "backend/tests/unit/test_enrichment_age_gate_unpark_emulator.py",
-            "backend/scripts/unpark_enrichment_age_gate.py",
-            "backend/testing/replay_harness/**",
-            "backend/testing/hermetic_network.py",
-            "backend/testing/store_fixtures.py",
-            "backend/tests/integration/test_replay_harness_firestore.py",
-            "backend/tests/unit/test_replay_harness*.py",
-            "backend/utils/conversations/**",
-            "backend/services/conversation_finalization.py",
-            "backend/routers/conversation_finalization.py",
-            "backend/tests/integration/test_replay_harness_titling_firestore.py",
-            "backend/utils/batch_pipeline/**",
-            "backend/config/record_*.py",
-            "backend/config/batch_pipeline*.py",
-            "backend/config/audio_archive.py",
-            "backend/config/policy/**",
-            "backend/utils/executors.py",
-            "backend/testing/pipeline_sim/clock.py",
-            "backend/utils/other/storage.py",
-            "backend/utils/other/local_storage.py",
-            "backend/utils/other/raw_audio*.py",
-            "backend/pylock.toml",
-            "firebase.json",
-            "firestore.rules",
-            ".github/workflows/backend-emulator-proofs.yml",
-            "backend/config/*.py",
-            "backend/deploy/*.py",
-            "backend/diarizer/*.py",
-            "backend/models/*.py",
-            "backend/omi_logging.py",
-            "backend/routers/*.py",
-            "backend/routers/listen/**",
-            "backend/scripts/__init__.py",
-            "backend/scripts/audit_conversation_purge_remainders.py",
-            "backend/scripts/backend_import_graph.py",
-            "backend/scripts/batch_pipeline_poll_state_census.py",
-            "backend/scripts/check_cloud_run_env_drift.py",
-            "backend/scripts/reconcile_batch_projection_ghost_holds.py",
-            "backend/services/*.py",
-            "backend/services/users/**",
-            "backend/testing/batch_push_chain/**",
-            "backend/testing/firestore_read_budget.py",
-            "backend/testing/listen_pusher_stack/**",
-            "backend/testing/outbox_sim.py",
-            "backend/testing/parity_pack_v0/**",
-            "backend/testing/pipeline_sim/**",
-            "backend/tests/__init__.py",
-            "backend/tests/conftest.py",
-            "backend/tests/integration/test_batch_allowance_holds.py",
-            "backend/tests/integration/test_batch_held_dead_letter_firestore.py",
-            "backend/tests/integration/test_batch_pipeline_intake_firestore.py",
-            "backend/tests/integration/test_batch_pipeline_live_firestore.py",
-            "backend/tests/integration/test_batch_pipeline_projection_firestore.py",
-            "backend/tests/integration/test_batch_pipeline_projection_followup_firestore.py",
-            "backend/tests/integration/test_batch_pipeline_silence_sizing_firestore.py",
-            "backend/tests/integration/test_batch_projection_ghost_holds_firestore.py",
-            "backend/tests/integration/test_batch_projection_held_dead_letter_firestore.py",
-            "backend/tests/integration/test_batch_push_wakes_whole_chain_firestore.py",
-            "backend/tests/integration/test_conversation_batch_purge_emulator.py",
-            "backend/tests/integration/test_conversation_purge_coalescing_emulator.py",
-            "backend/tests/integration/test_conversation_purge_mixed_version_emulator.py",
-            "backend/tests/integration/test_conversations_v3_finish_emulator.py",
-            "backend/tests/integration/test_firestore_read_budget_batch_unit.py",
-            "backend/tests/integration/test_firestore_read_budget_conversation_page.py",
-            "backend/tests/integration/test_firestore_read_budget_idle.py",
-            "backend/tests/integration/test_firestore_read_budget_sync.py",
-            "backend/tests/integration/test_held_custody_conformance.py",
-            "backend/tests/integration/test_held_partial_cursor_emulator.py",
-            "backend/tests/integration/test_parity_outbox_durability.py",
-            "backend/tests/integration/test_partial_pull_conformance.py",
-            "backend/tests/integration/test_pending_deletion_conformance.py",
-            "backend/tests/integration/test_pipeline_ledger_firestore.py",
-            "backend/tests/integration/test_pull_batch_parity.py",
-            "backend/tests/integration/test_recovery_admission_conformance.py",
-            "backend/tests/integration/test_recovery_custody_conformance.py",
-            "backend/tests/integration/test_replay_harness_privacy_firestore.py",
-            "backend/tests/integration/test_screen_sync_frame_queue_emulator.py",
-            "backend/tests/integration/test_store_conformance.py",
-            "backend/tests/integration/test_summary_debt_repair_firestore.py",
-            "backend/tests/integration/test_sync_reprocess_emulator.py",
-            "backend/tests/support/__init__.py",
-            "backend/tests/support/lifecycle_ast.py",
-            "backend/tests/support/lifecycle_state_table.py",
-            "backend/tests/support/lifecycle_writer_inventory.py",
-            "backend/tests/support/pre_coalescing_worker.py",
-            "backend/tests/unit/__init__.py",
-            "backend/tests/unit/fixtures/__init__.py",
-            "backend/tests/unit/fixtures/batch_shadow_metadata_query.py",
-            "backend/tests/unit/fixtures/legacy_projection_release.py",
-            "backend/tests/unit/fixtures/strict_firestore_transaction.py",
-            "backend/tests/unit/test_batch_pipeline_artifacts.py",
-            "backend/tests/unit/test_batch_pipeline_owner_chain_projection.py",
-            "backend/tests/unit/test_batch_pipeline_projection_release.py",
-            "backend/tests/unit/test_batch_pipeline_scheduler.py",
-            "backend/tests/unit/test_candidate_accept_expiry.py",
-            "backend/tests/unit/test_record_wal_handoff_emulator.py",
-            "backend/utils/*.py",
-            "backend/utils/account_cutover/**",
-            "backend/utils/agent_capabilities/**",
-            "backend/utils/capture/**",
-            "backend/utils/enrichment/**",
-            "backend/utils/home_feed/**",
-            "backend/utils/llm/**",
-            "backend/utils/llms/**",
-            "backend/utils/mcp_server/**",
-            "backend/utils/media/**",
-            "backend/utils/messaging/**",
-            "backend/utils/observability/**",
-            "backend/utils/open_loops/**",
-            "backend/utils/other/**",
-            "backend/utils/retrieval/**",
-            "backend/utils/rollout/**",
-            "backend/utils/screen_frames/**",
-            "backend/utils/speaker_tag_prompts/**",
-            "backend/utils/speakers/**",
-            "backend/utils/stt/**",
-            "backend/utils/sync/**",
-            "backend/utils/task_intelligence/**",
-            "backend/utils/translation_core/**",
-            "backend/utils/workers/**"
-          ]
-        },
         "workflow_call": {
           "inputs": {
             "nightly_main_sha": {
@@ -4183,7 +4037,7 @@
     "backend-go-checks.yml": {
       "name": "Backend Go Checks",
       "owner": "CI maintainers",
-      "rationale": "SCA-3180: validate Go changes and port-map Python behavior, run the replay oracle in PR/main CI, and use a main-only task job to open value-free drift or corpus follow-ups. Nightly stays pinned to one immutable fresh-main SHA.",
+      "rationale": "SCA-3180: validate Go changes and port-map Python behavior, run the replay oracle in PR/main CI, and use a main-only task job to open value-free drift or corpus follow-ups. The main-push publisher trigger mirrors the backend Go and mapped Python PR paths, while its Go-check job stays closed on push. Nightly stays pinned to one immutable fresh-main SHA.",
       "triggers": {
         "pull_request": {
           "paths": [
@@ -4198,6 +4052,14 @@
         "push": {
           "branches": [
             "main"
+          ],
+          "paths": [
+            "backend-go/**",
+            "backend/**/*.py",
+            "backend/testing/finalization_replay/**",
+            ".github/scripts/go_port_tasks.py",
+            ".github/scripts/test_go_port_tasks.py",
+            ".github/workflows/backend-go-checks.yml"
           ]
         },
         "workflow_call": {
@@ -4223,9 +4085,6 @@
           ]
         },
         "pull_request": {
-          "branches": "main"
-        },
-        "push": {
           "branches": "main"
         },
         "schedule": [
@@ -6812,29 +6671,6 @@
             ".github/workflows/openapi-contract.yml"
           ]
         },
-        "push": {
-          "branches": [
-            "main"
-          ],
-          "paths": [
-            "backend/**",
-            "docs/api-reference/openapi.json",
-            "docs/api-reference/app-client-openapi.json",
-            "docs/api-reference/integration-public-openapi.json",
-            "app/lib/backend/http/api/**",
-            "app/lib/backend/schema/**",
-            "app/lib/backend/schema/gen/**",
-            "app/lib/models/announcement.dart",
-            "app/lib/models/subscription.dart",
-            "app/lib/models/user_usage.dart",
-            "desktop/windows/src/renderer/src/lib/omiApi.generated.ts",
-            "web/app/src/lib/omiApi.generated.ts",
-            "web/admin/lib/services/omi-api/omiApi.generated.ts",
-            "web/personas-open-source/src/lib/omiApi.generated.ts",
-            "docs/docs.json",
-            ".github/workflows/openapi-contract.yml"
-          ]
-        },
         "workflow_call": {
           "inputs": {
             "nightly_main_sha": {
@@ -7087,9 +6923,6 @@
             "labeled",
             "unlabeled"
           ]
-        },
-        "push": {
-          "branches": "main"
         },
         "workflow_call": {
           "inputs": {
