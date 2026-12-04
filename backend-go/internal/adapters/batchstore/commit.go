@@ -115,7 +115,8 @@ func commit(ctx context.Context, tx pgx.Tx, owner batch.Owner, request batch.Com
 	if err = appendLog(ctx, tx, owner, input, decision); err != nil {
 		return CommitResult{}, err
 	}
-	result := CommitResult{CommitResult: batch.CommitResult{Decision: decision}}
+	var result CommitResult
+	result.Decision = decision
 	err = loadCommitReplay(ctx, tx, request.Key, &result)
 	return result, err
 }
