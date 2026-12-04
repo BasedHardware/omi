@@ -909,7 +909,12 @@ charges from 2026-10-15 on are spread. The rollout's spend backfill must start o
 before 2026-10-15; the 2026-12-04 rollout restates the job's 60-day maximum
 (`SPEND_BACKFILL_CAP`), frontier minus 59 days. Annual charges from before the cutover
 stay front-loaded on their cash day, so recognized fees read low until those periods
-end; that is a timing understatement, never a double count.
+end; that is a timing understatement, never a double count. The loader enforces the order:
+`check_recognition_boundary` refuses a spend load whose first recognized day is after
+2026-10-15 while any `spend_daily` day since 2026-10-15 still holds a cash-timed
+subscription fee, and names the backfill to run. A scheduled run that lands between
+deploy and backfill fails loudly instead of double-counting; the backfill then
+restates the gap and the next run passes.
 
 **margin_daily.** Every spend load replaces the view `omi_finops.margin_daily`
 (`load_bigquery.MARGIN_DAILY_VIEW`): per settled date the variable, all-in and

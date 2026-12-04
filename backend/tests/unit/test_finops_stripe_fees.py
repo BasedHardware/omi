@@ -443,3 +443,30 @@ def test_recognized_fee_needs_invoice_periods(stripe):
 
     rows, split = stripe.split_fees(get, ["2026-10-01"])
     assert split == "expanded_source" and "subscription_fee_recognized_usd" not in rows[0]
+
+
+def test_recognized_fees_never_load_over_cash_timed_days(stripe):
+    """Panel F1: a run whose first recognized day is after RECOGNITION_FROM must find every
+    earlier day since the cutover already restated, or fail naming the backfill."""
+    loader = load("load_bigquery")
+    note = "fees on subscription-invoice charges plus Stripe Billing fees (ruling g), spread over the billing period"
+    rows = [{"date": "2026-12-03", "line": "stripe_fees_subscription", "note": note}]
+    queries = []
+
+    def query(sql, n=0):
+        queries.append(sql)
+        return [{"n": query.n}]
+
+    query.n = 0
+    loader.check_recognition_boundary(rows, query)
+    assert "DATE('%s')" % stripe.RECOGNITION_FROM in queries[0] and "DATE('2026-12-03')" in queries[0]
+    query.n = 3
+    with pytest.raises(SystemExit, match="spend backfill"):
+        loader.check_recognition_boundary(rows, query)
+    # The backfill itself starts at or before the cutover: no query, no refusal.
+    queries.clear()
+    early = [dict(rows[0], date="2026-10-05")] + rows
+    loader.check_recognition_boundary(early, query)
+    # Cash-timed rows (no invoice periods) are never checked.
+    loader.check_recognition_boundary([dict(rows[0], note="on the charge day")], query)
+    assert queries == []
