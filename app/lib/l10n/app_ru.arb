@@ -5039,5 +5039,15 @@
     "recapScreenTimeTitle": "Экранное время",
     "recapScreenTimeExplainer": "Из Omi для Mac. Перерывы дольше 5 минут не учитываются.",
     "recapNoMemories": "В этом дайджесте нет новых воспоминаний.",
-    "recapNoTasks": "В этом дайджесте нет новых задач."
+    "recapNoTasks": "В этом дайджесте нет новых задач.",
+    "newOwnerOfferTitle": "Прежде чем уйти",
+    "newOwnerOfferSubtitle": "Получите первый год Omi Pro по разовой цене для новых владельцев.",
+    "newOwnerOfferPeriod": "за первый год",
+    "newOwnerOfferThen": "Затем {regular}/год. Отмена в любой момент.",
+    "newOwnerOfferEnds": "Предложение заканчивается {date}",
+    "newOwnerOfferCta": "Получить предложение",
+    "newOwnerOfferFinePrint": "Сегодня списывается {price}. Подписка продлевается по цене {regular}/год, если вы не отмените её в «Настройки > Тариф и использование».",
+    "newOwnerOfferRowMinutesMeta": "Первый год Pro за {price} до {date}",
+    "newOwnerOfferLastDayTitle": "Последний день цены для новых владельцев",
+    "newOwnerOfferLastDayMeta": "Предложение {price} за первый год Pro заканчивается {date}"
 }

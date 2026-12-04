@@ -5004,5 +5004,15 @@
     "recapScreenTimeTitle": "Екранний час",
     "recapScreenTimeExplainer": "З Omi для Mac. Перерви понад 5 хвилин не враховуються.",
     "recapNoMemories": "У цьому підсумку немає нових спогадів.",
-    "recapNoTasks": "У цьому підсумку немає нових завдань."
+    "recapNoTasks": "У цьому підсумку немає нових завдань.",
+    "newOwnerOfferTitle": "Перш ніж піти",
+    "newOwnerOfferSubtitle": "Отримайте перший рік Omi Pro за одноразовою ціною для нових власників.",
+    "newOwnerOfferPeriod": "за перший рік",
+    "newOwnerOfferThen": "Потім {regular}/рік. Скасовуйте будь-коли.",
+    "newOwnerOfferEnds": "Пропозиція закінчується {date}",
+    "newOwnerOfferCta": "Отримати пропозицію",
+    "newOwnerOfferFinePrint": "Сьогодні списується {price}. Підписка продовжується за {regular}/рік, якщо ви не скасуєте її в «Налаштування > План та використання».",
+    "newOwnerOfferRowMinutesMeta": "Перший рік Pro за {price} до {date}",
+    "newOwnerOfferLastDayTitle": "Останній день ціни для нових власників",
+    "newOwnerOfferLastDayMeta": "Пропозиція {price} за перший рік Pro закінчується {date}"
 }

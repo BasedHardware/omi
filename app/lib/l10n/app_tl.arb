@@ -12510,5 +12510,15 @@
     "recapScreenTimeTitle": "Oras sa screen",
     "recapScreenTimeExplainer": "Mula sa Omi para sa Mac. Hindi binibilang ang mga pahinga na higit 5 minuto.",
     "recapNoMemories": "Walang bagong alaala sa buod na ito.",
-    "recapNoTasks": "Walang bagong gawain sa buod na ito."
+    "recapNoTasks": "Walang bagong gawain sa buod na ito.",
+    "newOwnerOfferTitle": "Bago ka umalis",
+    "newOwnerOfferSubtitle": "Kunin ang unang taon ng Omi Pro sa minsanang presyo para sa mga bagong may-ari.",
+    "newOwnerOfferPeriod": "para sa unang taon",
+    "newOwnerOfferThen": "Pagkatapos ay {regular}/taon. Kanselahin anumang oras.",
+    "newOwnerOfferEnds": "Magtatapos ang alok sa {date}",
+    "newOwnerOfferCta": "Kunin ang alok",
+    "newOwnerOfferFinePrint": "Sisingilin ang {price} ngayon. Magre-renew sa {regular}/taon maliban kung magkansela ka sa Mga Setting > Plan & Paggamit.",
+    "newOwnerOfferRowMinutesMeta": "Unang taon ng Pro sa {price} hanggang {date}",
+    "newOwnerOfferLastDayTitle": "Huling araw ng presyo para sa bagong may-ari",
+    "newOwnerOfferLastDayMeta": "Ang {price} para sa unang taon ng Pro ay magtatapos sa {date}"
 }

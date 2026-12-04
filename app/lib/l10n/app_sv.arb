@@ -5004,5 +5004,15 @@
     "recapScreenTimeTitle": "Skärmtid",
     "recapScreenTimeExplainer": "Från Omi för Mac. Pausar över 5 minuter räknas inte.",
     "recapNoMemories": "Inga nya minnen i den här sammanfattningen.",
-    "recapNoTasks": "Inga nya uppgifter i den här sammanfattningen."
+    "recapNoTasks": "Inga nya uppgifter i den här sammanfattningen.",
+    "newOwnerOfferTitle": "Innan du går",
+    "newOwnerOfferSubtitle": "Få ditt första år med Omi Pro till ett engångspris för nya ägare.",
+    "newOwnerOfferPeriod": "första året",
+    "newOwnerOfferThen": "Sedan {regular}/år. Avsluta när som helst.",
+    "newOwnerOfferEnds": "Erbjudandet slutar {date}",
+    "newOwnerOfferCta": "Ta erbjudandet",
+    "newOwnerOfferFinePrint": "{price} dras i dag. Förnyas till {regular}/år om du inte avslutar under Inställningar > Plan och användning.",
+    "newOwnerOfferRowMinutesMeta": "Första året med Pro för {price} fram till {date}",
+    "newOwnerOfferLastDayTitle": "Sista dagen för ditt pris för nya ägare",
+    "newOwnerOfferLastDayMeta": "Erbjudandet på {price} för första året med Pro slutar {date}"
 }
