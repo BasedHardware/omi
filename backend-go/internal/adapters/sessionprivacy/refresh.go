@@ -1,0 +1,103 @@
+package sessionprivacy
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+)
+
+const privacyCollection = "batch_pipeline_privacy"
+
+// Refresh reads one projected privacy document per active owner. The database
+// gives one replica each interval even when several workerd pods are running.
+func (s Store) Refresh(ctx context.Context, docs *docstore.Store) error {
+	var claimed bool
+	err := s.pool.QueryRow(ctx, `WITH claim AS (
+		UPDATE session_privacy_refresh SET due_at=clock_timestamp()+interval '10 minutes'
+		WHERE singleton AND due_at<=clock_timestamp() RETURNING 1
+	) SELECT EXISTS (SELECT FROM claim)`).Scan(&claimed)
+	if err != nil || !claimed {
+		return err
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT uid FROM session_chunks WHERE state IN ('pending','reserved')
+		UNION
+		SELECT uid FROM sessions WHERE deleted_at IS NULL AND
+		  (dirty_since IS NOT NULL OR conversation_id IS NULL)`)
+	if err != nil {
+		return err
+	}
+	owners, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	var failed bool
+	for _, uid := range owners {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		call, cancel := context.WithTimeout(ctx, 3*time.Second)
+		err := s.refreshOwner(call, docs, uid)
+		cancel()
+		failed = failed || err != nil
+	}
+	if failed {
+		return errors.New("session privacy refresh failed for one or more owners")
+	}
+	return nil
+}
+
+func (s Store) refreshOwner(ctx context.Context, docs *docstore.Store, uid string) error {
+	hash := sha256.Sum256([]byte(uid))
+	key := hex.EncodeToString(hash[:])
+	rows, err := docs.ScanCollection(ctx, docstore.GroupScan{
+		Collection: privacyCollection, Limit: 1,
+		Filters: []docstore.Filter{{Field: "go_owner_key", Operator: "==", Value: key}},
+		Fields:  []string{"generation", "memo_token", "go_revision", "blocked", "purging", "go_user_refused", "go_deletion_refused", "go_deleting"},
+	})
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	row := rows[0]
+	revision, ok := row.Fields["go_revision"].(time.Time)
+	if !ok || row.Path != privacyCollection+"/"+key {
+		return errors.New("invalid session privacy projection")
+	}
+	fields := row.Fields
+	deleting := fields["blocked"] == true || fields["go_deleting"] == true
+	refused := deleting || fields["purging"] == true || fields["go_user_refused"] == true || fields["go_deletion_refused"] == true
+	generation, _ := fields["generation"].(int64)
+	token, _ := fields["memo_token"].(string)
+	return s.Apply(ctx, Notice{
+		UID: uid, Revision: revision, Generation: generation, MemoToken: token, Refused: refused, Deleting: deleting,
+	})
+}
+
+type PublicationTarget struct{ UID, ID string }
+
+// PublicationTargets skips refused owners before the limit is applied so
+// their dirty sessions never displace other owners' work.
+func (s Store) PublicationTargets(ctx context.Context, now time.Time, limit int) ([]PublicationTarget, error) {
+	rows, err := s.pool.Query(ctx, `SELECT s.uid,s.session_id FROM sessions s
+		WHERE s.deleted_at IS NULL AND (s.conversation_id IS NULL OR s.dirty_since IS NOT NULL AND
+		  (s.last_result_at <= $1::timestamptz-interval '10 seconds' OR s.dirty_since <= $1::timestamptz-interval '60 seconds'))
+		AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=s.uid AND p.refused)
+		ORDER BY COALESCE(s.last_result_at,s.last_chunk_at),s.uid,s.session_id LIMIT $2`, now, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[PublicationTarget])
+}
+
+// Refused rechecks a candidate after it enters its publication scope.
+func (s Store) Refused(ctx context.Context, uid string) (bool, error) {
+	var refused bool
+	err := s.pool.QueryRow(ctx, "SELECT EXISTS (SELECT FROM session_owner_privacy WHERE uid=$1 AND refused)", uid).Scan(&refused)
+	return refused, err
+}

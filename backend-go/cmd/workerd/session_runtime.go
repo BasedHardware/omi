@@ -31,6 +31,7 @@ import (
 type sessionRuntime struct {
 	handler http.Handler
 	store   *sessionstore.Store
+	privacy sessionprivacy.Store
 	writer  batchconv.SessionWriter
 	outbox  batchfollow.SessionOutbox
 	gpu     sessionGPU
@@ -112,7 +113,8 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	mux.Handle("POST "+sessionAdmissionPath, edge.auth(edge.admit))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", edge.auth(edge.status))
 	mux.Handle(batchComputePath, compute.routes())
-	registerSessionPrivacy(mux, compute, sessionprivacy.New(pool))
+	privacy := sessionprivacy.New(pool)
+	registerSessionPrivacy(mux, compute, privacy)
 	outbox := batchfollow.SessionOutbox{Docs: docs, Count: writer.Count}
 	queueName, _ := lookup("GO_BATCH_SESSION_SUMMARY_QUEUE")
 	handler, _ := lookup("GO_BATCH_SESSION_SUMMARY_HANDLER")
@@ -130,7 +132,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		outbox.Policy.Default = batchfollow.Dispatch{Queue: queueName, Handler: handler, Audience: handler, InvokerSA: invoker}
 		outbox.Tasks = &batchfollow.NamedTasks{Client: client}
 	}
-	return &sessionRuntime{handler: mux, store: store, writer: writer, gpu: gpu, vendors: vendors, outbox: outbox, close: closeRuntime}, nil
+	return &sessionRuntime{handler: mux, store: store, privacy: privacy, writer: writer, gpu: gpu, vendors: vendors, outbox: outbox, close: closeRuntime}, nil
 }
 
 func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
@@ -148,6 +150,13 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 		})
 	}
 	group.Go(func() { s.tick(ctx, logger, "summary", 10*time.Second, s.summarize) })
+	group.Go(func() {
+		s.tick(ctx, logger, "privacy_refresh", time.Minute, func(ctx context.Context) error {
+			pass, cancel := context.WithTimeout(ctx, 9*time.Minute)
+			defer cancel()
+			return s.privacy.Refresh(pass, s.writer.Docs)
+		})
+	})
 	s.tick(ctx, logger, "publish", time.Second, s.publish)
 	group.Wait()
 }
@@ -169,7 +178,7 @@ func (s *sessionRuntime) tick(ctx context.Context, logger *slog.Logger, operatio
 
 func (s *sessionRuntime) publish(ctx context.Context) error {
 	now := time.Now()
-	targets, err := s.store.PublicationTargets(ctx, now, 32)
+	targets, err := s.privacy.PublicationTargets(ctx, now, 32)
 	if err != nil {
 		return err
 	}
@@ -178,6 +187,10 @@ func (s *sessionRuntime) publish(ctx context.Context) error {
 		work, cancel := context.WithTimeout(ctx, 4*time.Second)
 		err := s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
 			return scope.Subject(work, "session.publish", target.ID, func() error {
+				refused, err := s.privacy.Refused(work, target.UID)
+				if err != nil || refused {
+					return err
+				}
 				return s.store.Publish(work, scope.Admitting(), target.ID, now, s.writer)
 			})
 		})

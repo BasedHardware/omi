@@ -1058,13 +1058,16 @@ def advance_privacy_generation(client: Any, uid: str, *, blocked: bool) -> int:
     """Invalidate in-flight references before account/protection cleanup."""
     from google.cloud import firestore
 
-    reference = client.collection(PRIVACY_COLLECTION).document(privacy_owner_key(uid))
+    key = privacy_owner_key(uid)
+    reference = client.collection(PRIVACY_COLLECTION).document(key)
 
     @firestore.transactional
     def advance(transaction):
         previous = reference.get(transaction=transaction).to_dict() or {}
         patch = privacy_purge_patch(previous, blocked=blocked)
-        transaction.set(reference, {**patch, 'go_revision': firestore.SERVER_TIMESTAMP}, merge=True)
+        transaction.set(
+            reference, {**patch, 'go_revision': firestore.SERVER_TIMESTAMP, 'go_owner_key': key}, merge=True
+        )
         return patch['generation']
 
     generation = advance(client.transaction())

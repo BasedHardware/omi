@@ -70,7 +70,7 @@ def project_legacy_authority(transaction, client, reference, before, patch, merg
     key = hashlib.sha256(reference.id.encode()).hexdigest()
     owner = client.collection(PRIVACY_COLLECTION).document(key)
     fields = authority_fields(reference.parent.id, before, patch, merge)
-    transaction.set(owner, fields, merge=True)
+    transaction.set(owner, {**fields, 'go_owner_key': key}, merge=True)
 
 
 def write_user_with_projection(client, uid: str, patch: dict, *, merge: bool | None = None) -> None:

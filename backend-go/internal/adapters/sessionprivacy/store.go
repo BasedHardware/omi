@@ -17,6 +17,9 @@ import (
 //go:embed migrations/002_privacy.sql
 var schema string
 
+//go:embed migrations/003_refresh.sql
+var refreshSchema string
+
 type Store struct{ pool *pgxpool.Pool }
 
 func New(pool *pgxpool.Pool) Store { return Store{pool: pool} }
@@ -26,7 +29,7 @@ func (s Store) Migrate(ctx context.Context) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(1347375698, 2)"); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, schema)
+		_, err := tx.Exec(ctx, schema+refreshSchema)
 		return err
 	})
 }

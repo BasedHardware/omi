@@ -82,7 +82,8 @@ def mutate_account_authority(
         raise ValueError('bounded account operation ID required')
     if preimage is None:
         preimage = reference.get(transaction=transaction)
-    owner = client.collection(PRIVACY_COLLECTION).document(privacy_owner_key(reference.id))
+    owner_key = privacy_owner_key(reference.id)
+    owner = client.collection(PRIVACY_COLLECTION).document(owner_key)
     owner_snapshot = owner.get(transaction=transaction)
     previous = owner_snapshot.to_dict() or {}
     head = owner.collection(ACCOUNT_STATE_COLLECTION).document(ACCOUNT_HEAD)
@@ -107,6 +108,7 @@ def mutate_account_authority(
     epoch = max(epochs) + 1
     owner_patch: dict[str, Any] = {
         ACCOUNT_EPOCH: epoch,
+        'go_owner_key': owner_key,
         **authority_fields(family, preimage.to_dict() or {}, data, merge),
     }
     purge_generation = None
