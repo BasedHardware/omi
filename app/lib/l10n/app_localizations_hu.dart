@@ -16711,4 +16711,44 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'Nincsenek új feladatok ebben az összefoglalóban.';
+
+  @override
+  String get newOwnerOfferTitle => 'Mielőtt elmész';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Szerezd meg az Omi Pro első évét egyszeri, új tulajdonosoknak szóló áron.';
+
+  @override
+  String get newOwnerOfferPeriod => 'az első évre';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Utána $regular/év. Bármikor lemondható.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Az ajánlat vége: $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Kérem az ajánlatot';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Ma $price kerül terhelésre. Megújul $regular/év áron, hacsak nem mondod le: Beállítások > Előfizetés és használat.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'A Pro első éve $price áron, eddig: $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Utolsó nap az új tulajdonosi áron';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'A Pro első éve $price áron, az ajánlat vége: $date';
+  }
 }

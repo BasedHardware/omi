@@ -2,9 +2,9 @@
   "caps": {
     "internal_time_to_signal_minutes": 49,
     "pr_linux_minutes_per_day": 19100,
-    "pr_macos_minutes_per_day": 1660
+    "pr_macos_minutes_per_day": 2070
   },
-  "caps_rationale": "2026-11-29 cap raise 15360 to 15600: `Backend unit suite` must report on every PR to be a required check (David 2026-11-29, auto-merge on required green), which adds the one-minute tier job and the one-minute gate to the roughly 91 daily PRs outside the suite's paths, plus one conservative extra shard and guardrail run: 15358.5 to 15584.5 Linux minutes/day. Standard runners on this public repository are free. 2026-11-08 cap raise 14380 to 14400: PR linux budget is 14382.4 on main, already above the old cap, so the cap moves to 14400 for that existing overage. The funnel dashboard trigger row in #24942 runs on push to main only and is not counted in this PR cap. #21237 six-shard rebalance follows run 38168319908: 1727 files, four shard contract walls 710/472/772/651s, and only 17s of Dream file spans on the failing shard. The 720-second per-shard regression budget stays unchanged. Forecast 8 minutes per runner over six runners versus the prior 9 over four adds 1428 Linux minutes/day at the existing 119 runs/day, yielding 13506.2 Linux minutes/day before fork Dart coverage. The 2026-10-13 contributor audit adds four fork Dart PR runs/day at the retained 17-minute p50 (+68), yielding 13574.2 Linux minutes/day. Set the Linux cap to 13620 to cover that forecast. The conservative matrix-multiplied dependency-path forecast and cap remain 49 minutes; actual shards execute in parallel. The macOS cap remains 1600 minutes/day. Nightly Dart is outside the PR cap. Re-seed from terminal executions in the next weekly audit. 2026-10-21 plan B B2 (named by David) adds role_images.yml: about one path-filtered PR run a day of the roles (25 min) and edge (12 min) jobs, +37 Linux minutes/day (13637.4 forecast); Linux cap 13660. 2026-10-29 ghguards (named by David) runs both hermetic contract gauntlets on every backend PR instead of per-suite path filters (#23919 skipped the sync gauntlet on a sync-processing PR): listen 19->62 runs/day at p50 11 (+473) and sync 13->62 at p50 5 (+245), +718 Linux minutes/day (14367.4 forecast); Linux cap 14380. 2026-11-03 ciflake: backend unit fanout 6->8 with proportional p50 forecast 8->6 minutes/runner leaves aggregate forecast (48 runner-minutes/run) and all caps unchanged; measured full-suite walls motivate capacity, not a relaxed 720s test gate. 2026-11-11 M3 PR1 'Firestore read budgets: harness + batch-unit and conversation-list scenarios (M3 PR1)' raises emulator-proofs p50 4 to 6 minutes (+40 PR Linux minutes/day over 20 expected PR runs; nightly excluded), moving the forecast to 14426.4 and the Linux cap to 14440 to retain 13.6 minutes/day headroom. 2026-11-26 #26303 (pipeline lab front door; .github changes named by David): new advisory job backend-hermetic-e2e.yml/pipeline-lab-scenarios at p50 3 minutes (measured 1m57s-2m39s on its first four PR runs) over 62 PR runs/day (+186), and the contract-suite path filters widened to each suite's import closure, the #23919 escape class: emulator-proofs 22->63 runs/day at p50 6 (+246), desktop-backend-contracts contracts and desktop-core-e2e-t0 32->63 at p50 1 (+62), backend-checks static-contracts (+12). +506 Linux minutes/day over main's 14381 gives a 14887.0 forecast; Linux cap 14900. macOS cap and time-to-signal cap unchanged. 2026-11-26 pipeline lab follow-up (operation budgets, 13 committed scenarios): backend-hermetic-e2e.yml/pipeline-lab-scenarios p50 3 -> 5 minutes (run step measured locally 34.7 s -> 127.9 s with the job's arguments) over 63 runs/day, +126 Linux minutes/day over 14887.0 gives a 15013.0 forecast; Linux cap 15020. macOS cap and time-to-signal cap unchanged. SCA-4138 raises the Linux cap from 15020 to 15360 for the separated UI approval jobs. Keeping the lifecycle forecast and budgeting for both trusted checkouts and dispatch/status APIs adds 341.5 Linux runner-minutes per day to main's computed 15011.0 forecast, for a total of 15352.5. The pipeline-lab rationale above records 15013.0; the inventory checker computes 15011.0. The macOS and time-to-signal caps stay at their existing values; 2026-12-02 merge-queue forecast uses 60 groups/day, existing per-job p50s and path-selection rates: +1,228.14 Linux and +131.86 macOS runner-minutes/day, for modeled totals of 16,819.64 Linux and 1,626.76 macOS. Caps are 17,150 Linux and 1,660 macOS, retaining at least 25% headroom over the incremental queue workload. 2026-12-02 Backend Unit Tests merge_group adds 1,577.77 modeled Linux runner-minutes/day: 120 for 60 tier plus aggregate jobs, 1,392.4 for 34.81 selected groups x eight 5-minute shards, and 65.37 for 21.79 full-CI guardrail groups x 3 minutes. The Linux forecast rises from 16,819.64 to 18,397.41; the cap rises to 19,100, preserving at least 25% headroom over the updated 2,805.91 incremental merge-queue workload. Standard runners on this public repository are free.",
+  "caps_rationale": "2026-11-29 cap raise 15360 to 15600: `Backend unit suite` must report on every PR to be a required check (David 2026-11-29, auto-merge on required green), which adds the one-minute tier job and the one-minute gate to the roughly 91 daily PRs outside the suite's paths, plus one conservative extra shard and guardrail run: 15358.5 to 15584.5 Linux minutes/day. Standard runners on this public repository are free. 2026-11-08 cap raise 14380 to 14400: PR linux budget is 14382.4 on main, already above the old cap, so the cap moves to 14400 for that existing overage. The funnel dashboard trigger row in #24942 runs on push to main only and is not counted in this PR cap. #21237 six-shard rebalance follows run 38168319908: 1727 files, four shard contract walls 710/472/772/651s, and only 17s of Dream file spans on the failing shard. The 720-second per-shard regression budget stays unchanged. Forecast 8 minutes per runner over six runners versus the prior 9 over four adds 1428 Linux minutes/day at the existing 119 runs/day, yielding 13506.2 Linux minutes/day before fork Dart coverage. The 2026-10-13 contributor audit adds four fork Dart PR runs/day at the retained 17-minute p50 (+68), yielding 13574.2 Linux minutes/day. Set the Linux cap to 13620 to cover that forecast. The conservative matrix-multiplied dependency-path forecast and cap remain 49 minutes; actual shards execute in parallel. The macOS cap remains 1600 minutes/day. Nightly Dart is outside the PR cap. Re-seed from terminal executions in the next weekly audit. 2026-10-21 plan B B2 (named by David) adds role_images.yml: about one path-filtered PR run a day of the roles (25 min) and edge (12 min) jobs, +37 Linux minutes/day (13637.4 forecast); Linux cap 13660. 2026-10-29 ghguards (named by David) runs both hermetic contract gauntlets on every backend PR instead of per-suite path filters (#23919 skipped the sync gauntlet on a sync-processing PR): listen 19->62 runs/day at p50 11 (+473) and sync 13->62 at p50 5 (+245), +718 Linux minutes/day (14367.4 forecast); Linux cap 14380. 2026-11-03 ciflake: backend unit fanout 6->8 with proportional p50 forecast 8->6 minutes/runner leaves aggregate forecast (48 runner-minutes/run) and all caps unchanged; measured full-suite walls motivate capacity, not a relaxed 720s test gate. 2026-11-11 M3 PR1 'Firestore read budgets: harness + batch-unit and conversation-list scenarios (M3 PR1)' raises emulator-proofs p50 4 to 6 minutes (+40 PR Linux minutes/day over 20 expected PR runs; nightly excluded), moving the forecast to 14426.4 and the Linux cap to 14440 to retain 13.6 minutes/day headroom. 2026-11-26 #26303 (pipeline lab front door; .github changes named by David): new advisory job backend-hermetic-e2e.yml/pipeline-lab-scenarios at p50 3 minutes (measured 1m57s-2m39s on its first four PR runs) over 62 PR runs/day (+186), and the contract-suite path filters widened to each suite's import closure, the #23919 escape class: emulator-proofs 22->63 runs/day at p50 6 (+246), desktop-backend-contracts contracts and desktop-core-e2e-t0 32->63 at p50 1 (+62), backend-checks static-contracts (+12). +506 Linux minutes/day over main's 14381 gives a 14887.0 forecast; Linux cap 14900. macOS cap and time-to-signal cap unchanged. 2026-11-26 pipeline lab follow-up (operation budgets, 13 committed scenarios): backend-hermetic-e2e.yml/pipeline-lab-scenarios p50 3 -> 5 minutes (run step measured locally 34.7 s -> 127.9 s with the job's arguments) over 63 runs/day, +126 Linux minutes/day over 14887.0 gives a 15013.0 forecast; Linux cap 15020. macOS cap and time-to-signal cap unchanged. SCA-4138 raises the Linux cap from 15020 to 15360 for the separated UI approval jobs. Keeping the lifecycle forecast and budgeting for both trusted checkouts and dispatch/status APIs adds 341.5 Linux runner-minutes per day to main's computed 15011.0 forecast, for a total of 15352.5. The pipeline-lab rationale above records 15013.0; the inventory checker computes 15011.0. The macOS and time-to-signal caps stay at their existing values; 2026-12-02 merge-queue forecast uses 60 groups/day, existing per-job p50s and path-selection rates: +1,228.14 Linux and +131.86 macOS runner-minutes/day, for modeled totals of 16,819.64 Linux and 1,626.76 macOS. Caps are 17,150 Linux and 1,660 macOS, retaining at least 25% headroom over the incremental queue workload. 2026-12-02 Backend Unit Tests merge_group adds 1,577.77 modeled Linux runner-minutes/day: 120 for 60 tier plus aggregate jobs, 1,392.4 for 34.81 selected groups x eight 5-minute shards, and 65.37 for 21.79 full-CI guardrail groups x 3 minutes. The Linux forecast rises from 16,819.64 to 18,397.41; the cap rises to 19,100, preserving at least 25% headroom over the updated 2,805.91 incremental merge-queue workload. Standard runners on this public repository are free. 2026-12-03 SCA-6607 (David-approved): desktop-swift-ci merge_queue adds +302.5 modeled macOS minutes/day (8.77 verify x 29 + 1.42 release compile x 34 across 60 groups/day) and a measured siri-advisory reseed adds +32 (31 -> 47 at the seven-run 37m10s median x 1.25), moving the modeled total to ~1,961. Linux adds only +128.5 to ~16,132, still under 17,150. macOS cap 1,660 -> 2,070, retaining ~25% headroom over the now-434-min/day incremental queue workload. After the #27290 wrapper became unconditional, budget its one-minute Desktop Swift selector on all 60 daily groups (+51.51 Linux runner-minutes/day versus the prior 8.49-group forecast); combined forecast remains below the 19,100 Linux-minute cap.",
   "jobs": {
     "backend-checks.yml/changes": {
       "budget_p50_minutes": 2,
@@ -337,6 +337,7 @@
     "backend-unit-tests.yml/backend-unit-guardrails": {
       "budget_p50_minutes": 3,
       "display_name": "Backend unit guardrails",
+      "expected_merge_group_runs_per_day": 21.79,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 77,
@@ -351,12 +352,12 @@
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest",
-      "expected_merge_group_runs_per_day": 21.79
+      "runs_on": "ubuntu-latest"
     },
     "backend-unit-tests.yml/backend-unit-shard": {
       "budget_p50_minutes": 5,
       "display_name": "Backend unit shard ${{ matrix.shard }}/${{ needs.ci-tier.outputs.unit_shard_count }}",
+      "expected_merge_group_runs_per_day": 34.81,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 123,
@@ -373,12 +374,12 @@
       "runner_counts": {
         "linux": 8
       },
-      "runs_on": "ubuntu-latest",
-      "expected_merge_group_runs_per_day": 34.81
+      "runs_on": "ubuntu-latest"
     },
     "backend-unit-tests.yml/backend-unit-suite": {
       "budget_p50_minutes": 1,
       "display_name": "Backend unit suite",
+      "expected_merge_group_runs_per_day": 60,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 212,
@@ -397,12 +398,12 @@
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest",
-      "expected_merge_group_runs_per_day": 60
+      "runs_on": "ubuntu-latest"
     },
     "backend-unit-tests.yml/ci-tier": {
       "budget_p50_minutes": 2,
       "display_name": "Resolve CI Tier",
+      "expected_merge_group_runs_per_day": 60,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "unsampled-pr-sentinel",
       "expected_runs_per_day": 213,
@@ -417,8 +418,7 @@
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest",
-      "expected_merge_group_runs_per_day": 60
+      "runs_on": "ubuntu-latest"
     },
     "ci-budget-audit.yml/audit": {
       "budget_p50_minutes": 15,
@@ -535,6 +535,7 @@
     "desktop-swift-ci.yml/changes": {
       "budget_p50_minutes": 2,
       "display_name": "Detect Desktop Swift Changes",
+      "expected_merge_group_runs_per_day": 60,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 212,
@@ -543,7 +544,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-03, SCA-6607): 60 merge-group runs/day; the selector runs on every group and diffing merge_group.base_sha..head_sha fails closed.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -552,17 +553,18 @@
       "runs_on": "ubuntu-latest"
     },
     "desktop-swift-ci.yml/desktop-siri-xcode27-advisory": {
-      "budget_p50_minutes": 31,
+      "budget_p50_minutes": 47,
       "display_name": "Desktop Siri Xcode 27 Advisory",
+      "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "unsampled-pr-sentinel",
       "expected_runs_per_day": 2,
-      "if": "${{ needs.changes.outputs.full_ci == 'true' && ((github.event_name == 'pull_request' && needs.changes.outputs.should_siri_advisory == 'true') || (github.event_name != 'pull_request' && (needs.changes.outputs.should_run_static == 'true' || needs.changes.outputs.should_run_tests == 'true'))) }}",
+      "if": "${{ needs.changes.outputs.full_ci == 'true' && ((github.event_name == 'pull_request' && needs.changes.outputs.should_siri_advisory == 'true') || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && (needs.changes.outputs.should_run_static == 'true' || needs.changes.outputs.should_run_tests == 'true'))) }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "PRs select Siri/App Intents or their selector inputs only; main/health selection is unchanged. Run 38131335528 measured 30m44s, avoided on ordinary API PRs. Budget now reflects that observed job; keep one expected Siri PR/day until post-merge reseed P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "PRs select Siri/App Intents or their selector inputs only; main/health selection is unchanged. Run 38131335528 measured 30m44s, avoided on ordinary API PRs. Budget now reflects that observed job; keep one expected Siri PR/day until post-merge reseed P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Merge groups never run this job (David's xcode-27 runner ruling, SCA-6607): 0 merge-group runs/day. Budget reseeded from seven successful runs on 2026-12-03 (32m08s, 40m25s, 39m36s, 34m34s, 37m10s, 44m37s, 33m05s; median 37m10s x 1.25) after the prior single-run 31-minute seed went stale.",
       "reusable": null,
       "runner": "macos",
       "runner_counts": {
@@ -573,10 +575,11 @@
     "desktop-swift-ci.yml/desktop-swift": {
       "budget_p50_minutes": 1,
       "display_name": "Desktop Swift Build & Tests",
+      "expected_merge_group_runs_per_day": 60,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 30,
-      "if": "${{ always() && needs.changes.outputs.should_run == 'true' }}",
+      "if": "${{ always() }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [
@@ -585,7 +588,7 @@
         "desktop-swift-release-compile"
       ],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-03, SCA-6607): 8.49 merge-group runs/day, estimated from this job's existing PR-day selection rate (30.00/212.00) across 60 main merges/day; uncovered groups skip it and the merge queue reads skipped as success. Condition follows #27290: the stable required-check wrapper runs for every merge group and exits successfully when its selector finds no desktop paths; model 60 invocations/day at the existing one-minute p50.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -596,6 +599,7 @@
     "desktop-swift-ci.yml/desktop-swift-release-compile": {
       "budget_p50_minutes": 34,
       "display_name": "Desktop Swift Release Compile",
+      "expected_merge_group_runs_per_day": 1.42,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 5,
@@ -604,7 +608,7 @@
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "Post-#19593 PR estimate: fork tier + narrowed PR paths applied to the 2026-09-26 internal share; re-seed from the weekly audit after 2026-10-05 P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "Post-#19593 PR estimate: fork tier + narrowed PR paths applied to the 2026-09-26 internal share; re-seed from the weekly audit after 2026-10-05 P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-03, SCA-6607): 1.42 merge-group runs/day, estimated from this job's existing PR-day selection rate (5.00/212.00) across 60 main merges/day.",
       "reusable": null,
       "runner": "macos",
       "runner_counts": {
@@ -615,6 +619,7 @@
     "desktop-swift-ci.yml/desktop-swift-verify": {
       "budget_p50_minutes": 29,
       "display_name": "Desktop Swift Static & Test Contracts",
+      "expected_merge_group_runs_per_day": 8.77,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 31,
@@ -623,7 +628,7 @@
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up; generated-only PRs now retain static checks and a measured 502.55s app+test prebuild instead of suites/launchers. Budget rounded to 29 min with one minute headroom for compile selection; actual mixed-lane p50 requires post-merge reseed P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up; generated-only PRs now retain static checks and a measured 502.55s app+test prebuild instead of suites/launchers. Budget rounded to 29 min with one minute headroom for compile selection; actual mixed-lane p50 requires post-merge reseed P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-03, SCA-6607): 8.77 merge-group runs/day, estimated from this job's existing PR-day selection rate (31.00/212.00) across 60 main merges/day.",
       "reusable": null,
       "runner": "macos",
       "runner_counts": {
@@ -634,6 +639,7 @@
     "desktop-swift-ci.yml/post-merge-failure-issue": {
       "budget_p50_minutes": 5,
       "display_name": "Post-merge Desktop Swift Release Compile failure issue",
+      "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "unsampled-pr-sentinel",
       "expected_runs_per_day": 2,
@@ -645,7 +651,7 @@
         "desktop-swift-release-compile"
       ],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-03, SCA-6607): 0 merge-group runs/day because this job condition selects only push, schedule or nightly events; merge groups that fail never merge, so no post-merge issue is needed.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1066,6 +1072,24 @@
       "needs": [],
       "owner": "CI maintainers",
       "rationale": "One daily checkout, registry scan and GitHub issue sync. No PR runs.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "firestore_cost_alert_provisioning.yml/provision": {
+      "budget_p50_minutes": 6,
+      "display_name": "provision",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 3,
+      "if": "github.ref == 'refs/heads/main' && github.repository == 'BasedHardware/omi'",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "Release: Omi prod",
+      "rationale": "SCA-2189: manual-only Release-owned three-UID alert dry-run/apply/optional restore under the prod Environment gate; no PR or push execution and no dashboard provisioning. Budget three operator-triggered runs per day at a six-minute estimated p50 to cover dry-run, apply and one optional restore; the workflow has a hard 15-minute execution timeout. Existing budgets and caps are unchanged.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4268,6 +4292,11 @@
       "owner": "CI maintainers",
       "rationale": "#11183 includes the manual X connector job deployment workflow in backend contract CI; one additional daily run over the PR M forecast is budgeted conservatively. The 2026-10-18 JIT retirement removes the deleted local QA harness from this workflow's path filter. P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. The 2026-10-26 memory-maintenance-job retirement drops the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. Out-of-scope PRs run the tier job and the gate only (about 2 Linux minutes); the shard set is unchanged. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively. 2026-12-02 merge-group coverage: trigger the required aggregate on all 60 daily groups; select the same backend test paths as PR CI from the exact group base/head, so uncovered groups use only the 2-minute tier-plus-gate path. At the existing PR path rates (123/212 shard selections and 77/212 full-CI guardrails), budget 34.81 selected groups/day and 21.79 guardrail groups/day. An ordinary selected group costs 42 Linux runner-minutes at current p50s (1 tier + 8x5-minute shards + 1 gate); full-CI groups add 3 minutes.",
       "triggers": {
+        "merge_group": {
+          "types": [
+            "checks_requested"
+          ]
+        },
         "pull_request": "",
         "push": {
           "branches": [
@@ -4337,12 +4366,7 @@
             }
           }
         },
-        "workflow_dispatch": "",
-        "merge_group": {
-          "types": [
-            "checks_requested"
-          ]
-        }
+        "workflow_dispatch": ""
       }
     },
     "ci-budget-audit.yml": {
@@ -4523,8 +4547,13 @@
     "desktop-swift-ci.yml": {
       "name": "Desktop Swift CI",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged.",
+      "rationale": "Initial workflow inventory P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. 2026-12-03 (SCA-6607, David-approved phased queue coverage): merge_group runs the same path selection as PR CI over the group's exact base/head, so a desktop change that breaks Swift CI once combined never lands on main; gate check `Desktop Swift Build & Tests` is required on the group SHA. Uncovered groups cost one 2-minute selector run only; the xcode-27 Siri advisory stays out of merge groups by David's runner ruling.",
       "triggers": {
+        "merge_group": {
+          "types": [
+            "checks_requested"
+          ]
+        },
         "pull_request": {
           "branches": "main"
         },
@@ -5002,6 +5031,44 @@
             "cron": "11 0 * * *"
           }
         ]
+      }
+    },
+    "firestore_cost_alert_provisioning.yml": {
+      "name": "Provision selected Firestore cost alerts",
+      "owner": "Release: Omi prod",
+      "rationale": "SCA-2189: manual-only Release-owned three-UID alert dry-run/apply/restore under the existing prod Environment gate; no PR or push execution and no dashboard provisioning. Allow one operator-triggered run per day at a six-minute estimated p50; the workflow has a hard 15-minute execution timeout. Existing budgets and caps are unchanged.",
+      "triggers": {
+        "workflow_dispatch": {
+          "inputs": {
+            "operation": {
+              "default": "dry-run",
+              "description": "Release-owned operation (dry-run writes no production resources)",
+              "options": [
+                "dry-run",
+                "apply",
+                "restore"
+              ],
+              "required": "true",
+              "type": "choice"
+            },
+            "restore_run_id": {
+              "description": "For restore only, prior scoped apply run containing the reviewed backup",
+              "required": "false",
+              "type": "string"
+            },
+            "source_sha": {
+              "description": "Reviewed merged main SHA; must equal this run's checkout",
+              "required": "true",
+              "type": "string"
+            },
+            "target_uids": {
+              "default": "omi-firestore-batch-reads-audio-hour,omi-firestore-batch-reads-no-output,omi-firestore-billed-reads-step",
+              "description": "Exact comma-separated SCA-2189 UIDs (only these three are allowed)",
+              "required": "true",
+              "type": "string"
+            }
+          }
+        }
       }
     },
     "firestore_read_reconcile.yml": {

@@ -12510,5 +12510,15 @@
     "recapScreenTimeTitle": "స్క్రీన్ టైమ్",
     "recapScreenTimeExplainer": "Mac కోసం Omi నుండి. 5 నిమిషాల కంటే ఎక్కువ విరామాలు లెక్కించబడవు.",
     "recapNoMemories": "ఈ సారాంశంలో కొత్త జ్ఞాపకాలు లేవు.",
-    "recapNoTasks": "ఈ సారాంశంలో కొత్త పనులు లేవు."
+    "recapNoTasks": "ఈ సారాంశంలో కొత్త పనులు లేవు.",
+    "newOwnerOfferTitle": "వెళ్లే ముందు",
+    "newOwnerOfferSubtitle": "కొత్త యజమానుల కోసం ఒక్కసారి మాత్రమే లభించే ధరకు Omi Pro మొదటి సంవత్సరం పొందండి.",
+    "newOwnerOfferPeriod": "మొదటి సంవత్సరానికి",
+    "newOwnerOfferThen": "ఆ తర్వాత {regular}/సంవత్సరం. ఎప్పుడైనా రద్దు చేసుకోవచ్చు.",
+    "newOwnerOfferEnds": "ఆఫర్ {date}న ముగుస్తుంది",
+    "newOwnerOfferCta": "ఆఫర్ పొందండి",
+    "newOwnerOfferFinePrint": "ఈరోజు {price} ఛార్జ్ చేయబడుతుంది. సెట్టింగ్‌లు > ప్లాన్ & ఉపయోగం లో రద్దు చేయకపోతే {regular}/సంవత్సరం ధరకు పునరుద్ధరించబడుతుంది.",
+    "newOwnerOfferRowMinutesMeta": "Pro మొదటి సంవత్సరం {price}కి, {date} వరకు",
+    "newOwnerOfferLastDayTitle": "కొత్త యజమాని ధరకు చివరి రోజు",
+    "newOwnerOfferLastDayMeta": "{price}కి Pro మొదటి సంవత్సరం ఆఫర్ {date}న ముగుస్తుంది"
 }
