@@ -1188,6 +1188,7 @@ def sweep(
     client: Any = None,
     wake: Callable[[Row], None] | None = None,
     cursor: bool = True,
+    settle_parked: Callable[..., str | None] | None = None,
 ) -> dict[str, int]:
     """Re-wake due obligations; ``discard`` retires privacy-fenced rows instead (contract (b) invariant 6).
 
@@ -1375,8 +1376,15 @@ def sweep(
             return update
 
         try:
+            settlement = None
+            if settle_parked is not None and ownership_parked(candidate) and candidate['due_at'] <= current:
+                settlement = settle_parked(snapshot, now=current)
+                if settlement in ('settled', 'discarded', 'stale'):
+                    if settlement != 'stale':
+                        counts[settlement] = counts.get(settlement, 0) + 1
+                    continue
             # Privacy/deletion owns retirement, even when an ancient row would otherwise be held.
-            if discard is not None and discard(snapshot.id):
+            if settlement is None and discard is not None and discard(snapshot.id):
                 counts['discarded'] += 1
                 continue
             # The existing selector can look ahead during rollback. Never probe early.

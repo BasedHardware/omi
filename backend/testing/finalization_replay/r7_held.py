@@ -213,6 +213,10 @@ class HeldDelivery:
         self.now = now
         before = self.state.cost()['firestore_operations']
         outcome = self.consumer.run_push(self.ref.id, token, now=now).outcome.value
+        self.record_delivery(phase, outcome, before)
+        return outcome
+
+    def record_delivery(self, phase, outcome, before):
         after = self.state.cost()['firestore_operations']
         counts = {key: after[key] - before[key] for key in before}
         self.state.held_assignment.setdefault('delivery_operations', []).append(
@@ -225,7 +229,6 @@ class HeldDelivery:
                 'privacy': privacy_operations(counts),
             }
         )
-        return outcome
 
     def verify_quiet(self):
         # Before the due delivery the same callback refuses to release the hold.
@@ -262,16 +265,27 @@ class HeldDelivery:
 
     def settle(self):
         now = self.read_outbox()['due_at']
-        repaired = outbox.sweep(now=now, client=self.state.client, wake=lambda _row: None, cursor=False)
+        before = self.state.cost()['firestore_operations']
+        repaired = outbox.sweep(
+            now=now,
+            client=self.state.client,
+            wake=lambda _row: None,
+            cursor=False,
+            settle_parked=self.store.settle_parked_hold,
+        )
         renewed = self.read_outbox()
-        token = renewed.get('task_token')
         old = self.marked['task_token']
-        require(repaired['repaired'] >= 1 and token and token != old, 'sweep did not rotate the held wake')
-        require(self.deliver(old, now, phase='superseded_wake') == 'stale', 'old held wake was accepted')
-        outcome = self.deliver(token, now, phase='guarded_acknowledgement')
-        require(outcome == 'done', 'new held wake did not acknowledge')
-        retained = self.read_outbox()
-        require(not retained.get('uid') and not retained.get('conversation_id'), 'settled outbox still has an owner')
+        if repaired.get('settled'):
+            self.record_delivery('guarded_acknowledgement', 'done', before)
+            require(self.deliver(old, now, phase='superseded_wake') == 'stale', 'old held wake was accepted')
+        else:
+            token = renewed.get('task_token')
+            require(repaired['repaired'] >= 1 and token and token != old, 'sweep did not rotate the held wake')
+            require(self.deliver(old, now, phase='superseded_wake') == 'stale', 'old held wake was accepted')
+            outcome = self.deliver(token, now, phase='guarded_acknowledgement')
+            require(outcome == 'done', 'new held wake did not acknowledge')
+            renewed = self.read_outbox()
+        require(not renewed.get('uid') and not renewed.get('conversation_id'), 'settled outbox still has an owner')
 
 
 def drive_admission(state, delivery, origin, connect, connect_ex):

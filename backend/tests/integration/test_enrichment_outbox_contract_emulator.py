@@ -963,6 +963,64 @@ def test_completed_go_summary_settles_under_claim_fence(outbox, monkeypatch, sou
         assert released_fields.keys().isdisjoint(latest)
 
 
+@pytest.mark.parametrize('privacy_change', [None, 'deletion', 'purge', 'tombstone'])
+def test_sweep_settles_current_go_summary_without_rearming(outbox, monkeypatch, privacy_change):
+    client, uid, tasks = outbox
+    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '0')
+    user = client.collection('users').document(uid)
+    user.collection('conversations').document('c').set(
+        {
+            'id': 'c',
+            'owner_uid': uid,
+            'status': 'completed',
+            'data_protection_level': 'standard',
+            'finalization_engine': 'go',
+            'sync_content_revision': 1,
+            'summary_output_present': True,
+            'structured': SUMMARY['structured'],
+            'go_finalization_custody': {
+                'status': 'completed',
+                'terminal_outcome': 'success',
+                'fanout_status': 'completed',
+                'go_fanout_sync_revision': 1,
+            },
+        }
+    )
+    reprocess.mark(uid, 'c', 'en', now=0, sync_hold=True)
+    key = reprocess.key(uid, 'c')
+    ref = client.collection(reprocess.COLLECTION).document(key)
+    parked = reprocess.park_for_ownership(ref.get().to_dict(), now=0)
+    ref.set(parked)
+    tasks.clear()
+    marker = None
+    if privacy_change == 'deletion':
+        marker = client.collection('account_deletions').document(uid)
+        marker.set({'wipe_status': 'deletion_started'})
+    elif privacy_change == 'purge':
+        _blocked_by_privacy_generation(client, uid)
+    elif privacy_change == 'tombstone':
+        marker = user.collection('deleted_conversations').document('c')
+        marker.set({'deleted': True})
+    try:
+        swept = FirestoreEnrichmentOutbox(client, create_wake=lambda *args: tasks.append(args)).sweep(
+            now=parked['due_at']
+        )
+        assert swept.errors == 0 and swept.rewoken == 0 and not tasks
+        saved = ref.get().to_dict()
+        if privacy_change:
+            assert swept.discarded == 1 and saved is None
+        else:
+            assert swept.discarded == 0
+            assert saved['summary_seen'] and saved['dormant']
+            assert saved['uid'] is None and saved['conversation_id'] is None and saved['dispatch'] is None
+            assert saved['claim_attempts'] == 1
+            assert saved['task_token'] != parked['task_token']
+            assert not reprocess.ownership_parked(saved)
+    finally:
+        if marker is not None:
+            marker.delete()
+
+
 @pytest.mark.parametrize('result', ['timeout', 'refusal', 'bound_during_retry'])
 def test_pending_go_retry_reuses_live_claim_source(outbox, monkeypatch, result):
     import httpx
