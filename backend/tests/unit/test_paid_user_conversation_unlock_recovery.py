@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from database import conversations as conversations_db, users as users_db
+from database.legal_holds import DestructiveOperationInProgress
 from models.users import PlanType, Subscription, SubscriptionStatus
 from routers import conversations as routes
 from utils.conversations import paid_lock_recovery as recovery
@@ -202,7 +203,13 @@ def test_partial_page_write_failure_is_retryable_without_rewriting_restored_cont
         conversations_db, 'get_conversations_without_photos', lambda *a, **k: deepcopy(list(rows.values()))
     )
     with _http_client() as client:
-        assert client.get('/v1/conversations').status_code == 503
+        response = client.get('/v1/conversations')
+        assert response.status_code == 200, response.text
+        assert {row['id']: row['is_locked'] for row in response.json()} == {
+            CONV_LOCKED_1: False,
+            CONV_LOCKED_2: True,
+            CONV_UNLOCKED: False,
+        }
         assert rows[CONV_LOCKED_1] == {**before[CONV_LOCKED_1], 'is_locked': False}
         assert rows[CONV_LOCKED_2] == before[CONV_LOCKED_2]
         monkeypatch.setattr(conversations_db, 'update_conversation', write)
@@ -316,6 +323,61 @@ def test_synthetic_byok_accessing_locked_conversation_raises_402(monkeypatch):
 
 
 # 2. List route tests
+def test_list_defers_heal_while_destructive_gate_runs(monkeypatch, caplog):
+    rows, updated, _ = _setup_mock_db(monkeypatch)
+    monkeypatch.delenv('CONVERSATIONS_LIST_LOCK_HEAL', raising=False)
+
+    def list_rows(*args, cursor_page, **kwargs):
+        cursor_page.update(storage_rows=3, has_more=True, next_cursor='next-page')
+        return deepcopy([rows[CONV_LOCKED_1], rows[CONV_UNLOCKED]])
+
+    def blocked_fence(uid):
+        raise DestructiveOperationInProgress()
+
+    monkeypatch.setattr(conversations_db, 'get_conversations_without_photos', list_rows)
+    monkeypatch.setattr(recovery, 'external_write_fence', blocked_fence)
+    with _http_client() as client:
+        response = client.get('/v1/conversations?offset=4')
+        assert response.status_code == 200, response.text
+        assert [(row['id'], row['is_locked']) for row in response.json()] == [
+            (CONV_LOCKED_1, True),
+            (CONV_UNLOCKED, False),
+        ]
+        assert response.headers['X-Omi-Conversation-Page-Size'] == '3'
+        assert response.headers['X-Omi-Has-More'] == 'true'
+        assert response.headers['X-Omi-Next-Cursor'] == 'next-page'
+        assert caplog.text.count('from=paid_lock_recovery to=deferred_heal') == 1
+        assert not updated and rows[CONV_LOCKED_1]['is_locked']
+
+        monkeypatch.setenv('CONVERSATIONS_LIST_LOCK_HEAL', 'off')
+        assert client.get('/v1/conversations?offset=4').status_code == 503
+
+        monkeypatch.delenv('CONVERSATIONS_LIST_LOCK_HEAL')
+        monkeypatch.setattr(recovery, 'external_write_fence', fake_context_manager)
+        response = client.get('/v1/conversations?offset=4')
+        assert response.status_code == 200, response.text
+        assert response.json()[0]['is_locked'] is False
+        assert updated == {CONV_LOCKED_1: {'is_locked': False}}
+
+
+@pytest.mark.parametrize('wall_budget', ['on', 'off'])
+def test_truncated_list_does_not_heal_locked_rows(monkeypatch, wall_budget):
+    rows, updated, _ = _setup_mock_db(monkeypatch)
+    monkeypatch.setenv('OMI_LIST_PAGE_WALL_BUDGET_ENABLED', wall_budget)
+
+    def list_rows(*args, budget, **kwargs):
+        budget.mark_exhausted('documents')
+        return [deepcopy(rows[CONV_LOCKED_1])]
+
+    monkeypatch.setattr(conversations_db, 'get_conversations_without_photos', list_rows)
+    with _http_client() as client:
+        response = client.get('/v1/conversations?offset=4')
+    assert response.status_code == 200, response.text
+    assert response.headers['X-Omi-List-Truncated'] == 'true'
+    assert response.json()[0]['is_locked'] is True
+    assert not updated
+
+
 def test_free_user_listing_conversations_leaves_locked_rows_intact(monkeypatch):
     mock_conversations, updated, _ = _setup_mock_db(
         monkeypatch, allowance_reason="subscription_inactive", managed=False
