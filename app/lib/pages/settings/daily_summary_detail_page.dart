@@ -19,6 +19,7 @@ import 'package:omi/pages/conversation_detail/maps_util.dart';
 import 'package:omi/pages/conversations/day_conversations_page.dart';
 import 'package:omi/pages/conversations/widgets/daily_summaries_list.dart' show parseRecapDate;
 import 'package:omi/pages/conversation_detail/page.dart';
+import 'package:omi/pages/settings/recap_metric_pages.dart';
 import 'package:omi/services/recap_events.dart';
 import 'package:omi/utils/daily_summary_journey.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -413,9 +414,11 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   const Spacer(),
-                  // Date above emoji and title
+                  // What the recap covers above emoji and title: its window, or the day on older recaps.
                   Text(
-                    summary.formattedDate,
+                    summary.hasWindow
+                        ? OmiDateFormat.of(context).windowRange(summary.windowStart!, summary.windowEnd!)
+                        : summary.formattedDate,
                     style: TextStyle(
                       color: OmiColors.textPrimary.withValues(alpha: 0.6),
                       fontSize: 13,
@@ -460,38 +463,59 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
   Widget _buildStatsRow(DailySummary summary) {
     final l10n = context.l10n;
     final recapDay = parseRecapDate(summary.date);
+    final stats = summary.stats;
+    // Older calendar-day recaps carry no conversation list; they keep the day pages.
+    final listed = summary.conversationRefs.isNotEmpty;
+    final memories = stats.memoriesCreated ?? summary.memoriesLearned.length;
     final items = <Widget>[
       _buildStatItem(
         FontAwesomeIcons.message,
-        '${summary.stats.totalConversations}',
+        '${summary.conversationCount}',
         key: const ValueKey('recap_conversations_stat'),
-        semanticsLabel: l10n.conversationCount(summary.stats.totalConversations),
-        onTap: recapDay == null
-            ? null
-            : () => routeToPage(
-                context, DayConversationsPage(date: recapDay, fetchConversations: widget.dayConversationsFetcher)),
+        semanticsLabel: l10n.conversationCount(summary.conversationCount),
+        onTap: listed
+            ? () => routeToPage(context, RecapConversationsPage(summary: summary))
+            : recapDay == null
+                ? null
+                : () => routeToPage(
+                    context, DayConversationsPage(date: recapDay, fetchConversations: widget.dayConversationsFetcher)),
       ),
       _buildStatItem(
         FontAwesomeIcons.clock,
-        summary.stats.formattedDuration,
-        semanticsLabel: '${l10n.durationLabel}, ${summary.stats.formattedDuration}',
+        stats.formattedDuration,
+        key: const ValueKey('recap_recorded_stat'),
+        semanticsLabel: '${l10n.recapRecordedTitle}, ${stats.formattedDuration}',
+        onTap: listed ? () => routeToPage(context, RecapRecordedPage(summary: summary)) : null,
       ),
       _buildStatItem(
         FontAwesomeIcons.circleCheck,
-        '${summary.stats.actionItemsCount}',
+        '${stats.actionItemsCount}',
         key: const ValueKey('recap_tasks_stat'),
-        semanticsLabel: l10n.tasksCountLabel(summary.stats.actionItemsCount),
-        onTap: recapDay == null
-            ? null
-            : () => routeToPage(context, DayTasksPage(date: recapDay, fetchTasks: widget.dayTasksFetcher)),
+        semanticsLabel: l10n.tasksCountLabel(stats.actionItemsCount),
+        onTap: summary.hasWindow
+            ? () => routeToPage(context, RecapTasksPage(summary: summary))
+            : recapDay == null
+                ? null
+                : () => routeToPage(context, DayTasksPage(date: recapDay, fetchTasks: widget.dayTasksFetcher)),
       ),
+      if (memories > 0)
+        _buildStatItem(
+          FontAwesomeIcons.brain,
+          '$memories',
+          key: const ValueKey('recap_memories_stat'),
+          semanticsLabel: '${l10n.memories}, $memories',
+          onTap: () => routeToPage(context, RecapMemoriesPage(summary: summary)),
+        ),
+      // Screen time exists only for people who run Omi for Mac.
+      if ((stats.watchingMinutes ?? 0) > 0)
+        _buildStatItem(
+          FontAwesomeIcons.eye,
+          stats.formattedWatchingDuration!,
+          key: const ValueKey('recap_screen_time_stat'),
+          semanticsLabel: '${l10n.recapScreenTimeTitle}, ${stats.formattedWatchingDuration}',
+          onTap: () => routeToPage(context, RecapScreenTimePage(summary: summary)),
+        ),
     ];
-    if ((summary.stats.watchingMinutes ?? 0) > 0) {
-      items.add(_buildStatItem(FontAwesomeIcons.eye, summary.stats.formattedWatchingDuration!));
-    }
-    if ((summary.stats.proactiveMoments ?? 0) > 0) {
-      items.add(_buildStatItem(FontAwesomeIcons.bell, '${summary.stats.proactiveMoments}'));
-    }
     return LayoutBuilder(
       builder: (context, constraints) {
         final columns = items.length > 3 ? 3 : items.length;

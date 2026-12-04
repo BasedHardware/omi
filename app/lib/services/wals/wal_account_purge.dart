@@ -23,7 +23,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
   /// backlog of a dead account would otherwise be rewritten into the index on every
   /// save for the life of the install. Returns false when the session moved on.
   Future<bool> _purgeDeletedAccountWalsAtLoad(int generation) async {
-    final deleted = (await readDeletedAccountUids()).toSet();
+    final deleted = _deletedOwners;
     await _purgeUnindexedAccountWals(deleted, generation);
     final doomed = deleted.isEmpty ? const <Wal>[] : _foreignWals.where((w) => deleted.contains(w.ownerUid)).toList();
     final removed = <String, int>{};
@@ -47,6 +47,8 @@ extension _WalAccountPurge on LocalWalSyncImpl {
   /// need an exact receipt.
   Future<int> _purgeAccountWals(String uid) async {
     if (uid.isEmpty) return 0;
+    _deletedOwners.add(uid);
+    _reconcileCurrentOwnerSync();
     final generation = _sessionGeneration;
     // Startup may still be admitting a receipt into the index.
     await _initializationInFlight;
@@ -75,12 +77,20 @@ extension _WalAccountPurge on LocalWalSyncImpl {
   }
 
   Future<int> _purgeUnindexedAccountWals(Set<String> owners, int generation) async {
-    if (!LiveWalReceipt.purgeEnabled || owners.isEmpty || !_isCurrent(generation)) return 0;
-    return WalFileManager.purgeUnindexedLiveWalReceipts(
-      owners: owners,
-      reservedNames: _liveWalReservedNames(),
-      mayDelete: (name) => _isCurrent(generation) && !_liveWalReservedNames().contains(name.toLowerCase()),
-    );
+    if (owners.isEmpty || !_isCurrent(generation)) return 0;
+    final removed = await WalFileManager.purgeDeletedBatchJournals(owners,
+        mayDelete: (name) =>
+            _isCurrent(generation) &&
+            ![..._wals, ..._retiredWals, ..._foreignWals].any((wal) =>
+                !owners.contains(wal.ownerUid) &&
+                (wal.filePath ?? wal.getFileName()).split('/').last.toLowerCase() == name.toLowerCase()));
+    if (!LiveWalReceipt.purgeEnabled || !_isCurrent(generation)) return removed;
+    return removed +
+        await WalFileManager.purgeUnindexedLiveWalReceipts(
+          owners: owners,
+          reservedNames: _liveWalReservedNames(),
+          mayDelete: (name) => _isCurrent(generation) && !_liveWalReservedNames().contains(name.toLowerCase()),
+        );
   }
 
   /// Synchronously reconciles active (`_wals`), foreign (`_foreignWals`), and

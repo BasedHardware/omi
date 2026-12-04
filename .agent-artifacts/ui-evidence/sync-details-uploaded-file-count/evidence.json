@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-android-sync-details-large-text.png",
+      "platform": "mobile-android",
+      "description": "Synthetic widget render at 320 by 568 logical pixels and 2x text. Copy and Help actions wrap naturally.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

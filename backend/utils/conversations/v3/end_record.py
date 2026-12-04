@@ -220,6 +220,9 @@ def free(uid, row, seen, *, silence_gap=timedelta(minutes=5)) -> bool:
             if reason:
                 logger.info('event=v3_end_record outcome=skipped reason=stored_%s', reason)
                 return False
+            if store.has_stored_end(uid, at):
+                logger.info('event=v3_end_record outcome=skipped reason=stored_has_conversation')
+                return False
             return store.id_free(uid, row['id'])
         logger.warning('event=v3_end_record outcome=store_read_incomplete')
     except Exception as error:

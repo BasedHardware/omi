@@ -13,6 +13,7 @@ from utils.conversations import phase_shadow
 from database import conversation_visibility_counts, processing_backlog, speaker_auto_enroll, capture_group_notes
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
 from database import home_visibility_index, pipeline_ledger
+from database.batch_privacy_masked_writes import masked_writes_enabled
 from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
 from utils.conversations.end_checkpoint_receipt import late_tail_patch
 from utils.conversations.v3 import metrics as v3_metrics
@@ -56,6 +57,7 @@ from models.transcript_segment import TranscriptSegment, legacy_conversation_seg
 from utils import encryption
 from utils.conversation_page_cursor import BookmarkDict, decode_cursor, encode_cursor, query_scope
 from config.firestore_read_levers import lever_enabled
+from database import conversation_list_bookmarks as list_bookmarks
 from config.recording_speakers import stamp_scope_index, with_creation_scope_index
 from config.record_audio import record_identity
 from utils.sync.stage import current_stage
@@ -1196,7 +1198,7 @@ class _PageFill:
     would charge every full page one more read to save that rare request.
     """
 
-    def __init__(self, conversations_ref, *, limit, budget, visible, scout=None, consume=None):
+    def __init__(self, conversations_ref, *, limit, budget, visible, scout=None, consume=None, scan=None):
         self.conversations_ref = conversations_ref
         self.limit = limit
         self.budget = budget
@@ -1210,14 +1212,28 @@ class _PageFill:
         self.rows: List[Dict[str, Any]] = []
         self.last_doc = None
         self.consumed = 0
+        # ``scan(doc)`` of every consumed row, in order, when a list bookmark records them.
+        self._scan = scan
+        self._trail: List[Any] = []
         self.skipped = 0
         self.has_more = False
         self._unconsumed_row_pending = False
         self.cap = _HIDDEN_ROW_PAGE_SKIP_CAP if budget is not None else _UNBUDGETED_HIDDEN_ROW_SKIP_CAP
 
-    def run(self, query, batch_limit):
+    def scanned(self) -> List[Any]:
+        """``scan`` of the storage rows this page consumed, in query order; rewound rows are trimmed."""
+        return self._trail[: self.consumed]
+
+    def _advance(self, doc) -> None:
+        self.consumed += 1
+        self.last_doc = doc
+        if self._scan is not None:
+            self._trail.append(self._scan(doc))
+
+    def run(self, query, batch_limit, *, transaction=None):
+        """``transaction`` reads only the first window (a read-only snapshot); refills read live."""
         try:
-            self._run(query, batch_limit)
+            self._run(query, batch_limit, transaction)
         except ListReadBudgetExhausted:
             # A fetched row whose preparation ran out of budget has not advanced
             # the checkpoint. Keep that row retryable even when it is the first
@@ -1225,11 +1241,13 @@ class _PageFill:
             self.has_more = self.consumed > 0 or self._unconsumed_row_pending
         return self
 
-    def _run(self, query, batch_limit):
+    def _run(self, query, batch_limit, transaction=None):
         refill = 0
         while True:
             fetched = 0
-            for doc in budgeted_stream_iter(query, self.budget):
+            stream = budgeted_stream_iter(query, self.budget, transaction=transaction)
+            transaction = None
+            for doc in stream:
                 fetched += 1
                 conversation = document_data_with_revision(doc)
                 visible = conversation is not None and self.visible(conversation)
@@ -1241,8 +1259,7 @@ class _PageFill:
                     except ListReadBudgetExhausted:
                         self._unconsumed_row_pending = True
                         raise
-                self.consumed += 1
-                self.last_doc = doc
+                self._advance(doc)
                 if not visible:
                     self.skipped += 1
                     if self.scout is not None and conversation is not None and self.scout.hidden(conversation):
@@ -1303,8 +1320,7 @@ class _PageFill:
                     if self.consume is not None:
                         self.budget.check()
                     if hidden:
-                        self.consumed += 1
-                        self.last_doc = doc
+                        self._advance(doc)
                         self.skipped += 1
                         if self.skipped >= self.cap:
                             stop = True
@@ -1313,8 +1329,7 @@ class _PageFill:
                     if rewind is None:
                         rewind = (self.consumed, self.last_doc)
                     pending.append((doc, self.consumed, self.last_doc))
-                    self.consumed += 1
-                    self.last_doc = doc
+                    self._advance(doc)
                     if len(self.rows) + len(pending) >= self.limit:
                         stop = True
                         break
@@ -1461,6 +1476,7 @@ def _collect_visible_conversation_page(
     on_prepared=None,
     strict_cursor: bool = False,
     first_page_ref: Any = None,
+    list_route: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Page visible rows.
 
@@ -1479,6 +1495,9 @@ def _collect_visible_conversation_page(
 
     ``strict_cursor`` raises :class:`HomeCursorInvalid` for a cursor this scope did not issue,
     and ``first_page_ref`` (a positioned query) replaces the offset query for a cursorless page.
+
+    ``list_route`` names an offset list route eligible for count-verified bookmarks
+    (:mod:`database.conversation_list_bookmarks`); other callers keep the plain offset query.
     """
     cursor_enabled = indexed_home or strict_cursor or _conversation_list_cursor_enabled(uid)
     scope = None
@@ -1618,23 +1637,56 @@ def _collect_visible_conversation_page(
         # This scan's offset counts visible rows, so the advance is the page size.
         return finish(conversations, last_doc, storage_rows=len(conversations), has_more=has_more)
 
+    def page_fill():
+        scan = list_bookmarks.scan_row(sort_field) if bookmarks is not None else None
+        return _PageFill(
+            conversations_ref, limit=limit, budget=budget, visible=visible, scout=scout, consume=consume_row, scan=scan
+        )
+
+    bookmarks = None
     if first_page_ref is not None:
         first_query = first_page_ref.limit(limit)
     else:
+        if list_route is not None:
+            bookmarks = list_bookmarks.plan_for(
+                uid=uid,
+                list_route=list_route,
+                scope_fields=dict(
+                    sort_field=sort_field,
+                    include_discarded=include_discarded,
+                    indexed_home=indexed_home,
+                    presentation=presentation,
+                    include_recordings=include_recordings,
+                    hide_home=hide_home,
+                    capture_only=capture_only,
+                    show_held=show_held,
+                    **(cursor_filters or {}),
+                ),
+            )
         if budget is not None and offset > 0:
+            # Charged in full on every path, bookmark or not, so the fill sees the
+            # same remaining allowance and truncates at the same row.
             try:
                 budget.charge(offset)
             except ListReadBudgetExhausted:
+                if bookmarks is not None:
+                    bookmarks.outcome('budget_skip')
                 # Nothing was read, so there is no position to resume from; a retry
                 # would pay the same charge and stop here again.
                 return finish([], None, storage_rows=0, has_more=False)
         first_query = conversations_ref.limit(limit).offset(offset)
-    fill = _PageFill(
-        conversations_ref, limit=limit, budget=budget, visible=visible, scout=scout, consume=consume_row
-    ).run(first_query, limit)
-    return finish(
+    if bookmarks is None or offset <= 0:
+        fill = page_fill().run(first_query, limit)
+    else:
+        fill = list_bookmarks.fill_offset_page(
+            conversations_ref, page_fill, bookmarks, offset=offset, limit=limit, sort_field=sort_field, budget=budget
+        )
+    rows = finish(
         fill.rows, fill.last_doc, storage_rows=fill.consumed, has_more=fill.has_more, hidden_rows=fill.skipped
     )
+    if bookmarks is not None:
+        bookmarks.record(offset, fill.scanned(), fill.has_more)
+    return rows
 
 
 def _drop_summary_memo(uid: str) -> None:
@@ -1654,6 +1706,7 @@ def _drop_summary_memo(uid: str) -> None:
 )
 @after_write('conversations')
 def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
+    from database.conversation_processing_result import privacy_neutral_update
     from database.recurring_voice_privacy import filter_processing_write
 
     # `updated_at` is Firestore document metadata exposed by reads, never an
@@ -1763,7 +1816,13 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
             )
             terminal_settled.stamp(existing, write_data, now=datetime.now(timezone.utc), enabled=settle_enabled)
             _stage_multipart_processing(transaction, user_ref, conversation_ref, plan)
-            transaction.set(conversation_ref, home_visibility_index.stamp(write_data, existing), merge=True)
+            stamped = home_visibility_index.stamp(write_data, existing)
+            if masked_writes_enabled():
+                # The row exists in this transaction's read; a masked update of
+                # unchanged authority fields keeps the privacy token (SCA-3508).
+                transaction.update(conversation_ref, privacy_neutral_update(stamped, existing))
+            else:
+                transaction.set(conversation_ref, stamped, merge=True)
             return
 
         write_data.setdefault('has_photos', False)
@@ -1839,6 +1898,8 @@ def _quality_processing_notes(uid: str, data: dict, existing: Mapping[str, Any])
     if existing.get('user_overview'):
         cleaned['overview'] = existing['user_overview']
     data['structured'] = cleaned
+    # Every account: when a derived row first got a valid title, set once by the write that brings it.
+    data.update(v3_metrics.first_title_stamp(existing, data, datetime.now(timezone.utc)))
     if data.get(NOTES_OUTPUT_HASH):
         document_path = '/'.join(('users', uid, 'conversations', str(data['id'])))
         parsed = parse_payload_strict(Structured, cleaned, document_path=document_path)
@@ -1874,7 +1935,7 @@ def persist_processing_result_with_lifecycle(
     independent of observers.
     """
     from database.conversations_v3_fence import permits, wake_repairs
-    from database.conversation_processing_result import stamp_native_visibility, update_fields
+    from database.conversation_processing_result import privacy_neutral_update, stamp_native_visibility, update_fields
     from database.recurring_voice_privacy import filter_processing_write
 
     conversation_data.pop('updated_at', None)
@@ -1917,6 +1978,9 @@ def persist_processing_result_with_lifecycle(
         evidence_refresh = write_data.pop('_notes_evidence_reprocess', False)
         # Capture-group membership has one writer (database.capture_groups).
         write_data.pop(CAPTURE_GROUP_FIELD, None)
+        # A result is a pre-pass snapshot; the v3 writers own these fields (stale pending stranded rows at writing).
+        for field in ('tile_state', 'v3_process_pending', 'summary_covers_through'):
+            write_data.pop(field, None)
         existing_snapshot = conversation_ref.get(transaction=transaction)
         source_revision = pipeline_ledger.source_revision(existing_snapshot)
 
@@ -2185,7 +2249,10 @@ def persist_processing_result_with_lifecycle(
         ):
             home_visibility_index.stamp(write_data, existing)
         _stage_multipart_processing(transaction, user_ref, conversation_ref, plan)
-        if family_enabled:
+        if masked_writes_enabled():
+            # Existence was checked above in this transaction (SCA-3508 step a).
+            transaction.update(conversation_ref, privacy_neutral_update(write_data, existing))
+        elif family_enabled:
             transaction.update(conversation_ref, update_fields(write_data))
         else:
             transaction.set(conversation_ref, write_data, merge=True)
@@ -2781,6 +2848,7 @@ def get_conversations_without_photos(
     on_prepared=None,
     home_cutoff: Optional[datetime] = None,
     home_branch: Optional[str] = None,
+    list_route: Optional[str] = None,
 ):
     """
     Same as get_conversations but without loading photos.
@@ -2910,6 +2978,7 @@ def get_conversations_without_photos(
         ),
         strict_cursor=home_branch is not None,
         first_page_ref=first_page_ref,
+        list_route=list_route,
     )
 
     return rows

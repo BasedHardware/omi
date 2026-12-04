@@ -9,6 +9,13 @@ class AppLocalizationsLt extends AppLocalizations {
   AppLocalizationsLt([String locale = 'lt']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Bendrinti įrašymo patikimumo ataskaitas';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Siųskite įrašymo laiką, įkėlimo būseną ir įrenginio būklę „Omi“ pagalbai, kad ji galėtų ištirti dingusius įrašus. Ataskaitose nėra garso ar išklotinių.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Seanso laikas baigėsi — prisijunkite dar kartą.';
 
   @override
@@ -215,6 +222,36 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'Paspauskite Sinchronizuoti, kad pradėtumėte';
+
+  @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
 
   @override
   String get pendantNotConnected => 'Pakabukas neprijungtas. Prijunkite, kad sinchronizuotumėte.';
@@ -9160,7 +9197,10 @@ class AppLocalizationsLt extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinchronizavimas trumpam pristabdytas — jis bus tęsiamas automatiškai';
 
   @override
-  String get syncCardBackendBusy => 'Omi serveriai užimti — jūsų įrašai bus sinchronizuoti, kai atsilaisvins pajėgumai';
+  String get syncCardBackendBusy => 'Įkėlimai kol kas pristabdyti';
+
+  @override
+  String get syncCardPausedOnPhone => 'Jūsų garso įrašai išsaugoti šiame telefone.';
 
   @override
   String get unableToDetermineFirmwareVersion =>
@@ -13374,7 +13414,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Garso failai';
 
   @override
-  String get syncDetailsServerJobs => 'Serverio užduotys (atlikta / iš viso)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Įkelti failai, kurių rezultatų dar laukiama';
 
   @override
   String get syncDetailsCopy => 'Kopijuoti informaciją palaikymo komandai';
@@ -15694,6 +15734,24 @@ class AppLocalizationsLt extends AppLocalizations {
       'Kai kurie įrašai dar yra jūsų įrenginyje. Leiskite jiems užbaigti sinchronizavimą į telefoną, tada pradėkite atnaujinimą.';
 
   @override
+  String get deleteFromServerTitle => 'Ištrinti visur?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Šis įrašas įkeltas, bet dar nepaverstas tekstu. Jį ištrynus visam laikui ištrinama ir kopija Omi serveriuose, todėl jis niekada nebus paverstas tekstu. To negalima atšaukti.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Jau paverstas tekstu. Norėdami pašalinti, ištrinkite jo pokalbį.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Šis įrašas ir toliau bus apdorojamas. Galėsi ištrinti pokalbį, kai jis pasirodys.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Ištrynus čia, kopija pašalinama iš telefono. Jau transkribuotų įrašų pokalbiai išlieka.';
+
+  @override
   String get batteryRestartToRefresh => 'Paleiskite Omi iš naujo, kad atnaujintumėte';
 
   @override
@@ -16582,4 +16640,80 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Perjungti';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Norėdami atnaujinti, padėkite Omi ant įkroviklio. Baterijos rodmenys gali būti neaktualūs.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Vis jungiamasi · laikykite jį šalia telefono';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Palieskite, kad bandytumėte dar kartą';
+
+  @override
+  String get pairingStopConnecting => 'Stabdyti jungimąsi';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Nėra netoliese ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Įrašyta';
+
+  @override
+  String get recapRecordedExplainer => 'Šios santraukos pokalbiuose įrašyta kalba.';
+
+  @override
+  String get recapScreenTimeTitle => 'Ekrano laikas';
+
+  @override
+  String get recapScreenTimeExplainer => 'Iš „Omi for Mac“. Pertraukos, ilgesnės nei 5 minutės, neįskaičiuojamos.';
+
+  @override
+  String get recapNoMemories => 'Šioje santraukoje naujų prisiminimų nėra.';
+
+  @override
+  String get recapNoTasks => 'Šioje santraukoje naujų užduočių nėra.';
+
+  @override
+  String get newOwnerOfferTitle => 'Prieš išeidami';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Gaukite pirmuosius Omi Pro metus už vienkartinę kainą naujiems savininkams.';
+
+  @override
+  String get newOwnerOfferPeriod => 'už pirmuosius metus';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Vėliau $regular/metus. Atšaukite bet kada.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Pasiūlymas baigiasi $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Pasinaudoti pasiūlymu';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Šiandien nuskaičiuojama $price. Atnaujinama už $regular/metus, nebent atšauksite skiltyje „Nustatymai > Planas ir naudojimas“.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pirmieji Pro metai už $price iki $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Paskutinė naujo savininko kainos diena';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Pirmųjų Pro metų kaina $price galioja iki $date';
+  }
 }

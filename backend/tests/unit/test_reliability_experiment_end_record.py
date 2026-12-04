@@ -398,6 +398,7 @@ def stored(monkeypatch, found, *, id_free=True):
 
     monkeypatch.setattr(end_record.store, 'overlapping', overlapping)
     monkeypatch.setattr(end_record.store, 'id_free', lambda uid, cid: id_free)
+    monkeypatch.setattr(end_record.store, 'has_stored_end', lambda uid, at: False)
     return asked
 
 
@@ -468,6 +469,13 @@ def test_no_created_delivery_while_the_notes_rest_on_live_words_alone():
     done = record_row(v3_notes_written=True)
     assert policy.created_eligible(done) is False
     assert policy.created_eligible({**done, policy.END_RECORD: False}) is True
+
+
+@pytest.mark.parametrize('reason', ['below_word_minimum', 'uncertain_background_below_word_minimum'])
+def test_no_created_delivery_for_a_listed_conversation_under_the_word_minimum(reason):
+    done = {**record_row(v3_notes_written=True), policy.END_RECORD: False, 'home_hidden': False}
+    assert policy.created_eligible({**done, 'home_hidden_reason': 'conversation'}) is True
+    assert policy.created_eligible({**done, 'home_hidden_reason': reason}) is False
 
 
 def test_the_summary_reads_the_records_live_words(monkeypatch):

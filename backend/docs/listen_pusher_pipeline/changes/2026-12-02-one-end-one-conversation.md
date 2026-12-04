@@ -65,7 +65,7 @@ note, memory or task.
 
 Cost: one query for each pass that still has an End to write for and did not load its conversation, at
 most for the ten minutes the Ends are read. It replaces the id read that such a pass made before in the
-common case (the conversation exists), and precedes it otherwise. No new index. A conversation written
+common case (a nearby conversation exists). If no nearby row holds the End, one additional bounded single-field equality query on the exact stored End instant prevents a second row after a long silence. It also respects an already deleted owner. An empty lookup precedes the existing id and tombstone checks. No new composite index. A conversation written
 from live words whose text lands in several pieces costs one more summary pass than before; the duplicate
 conversations of shapes 1 to 3, each with its own summary and memory passes, are gone.
 

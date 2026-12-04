@@ -48,28 +48,30 @@ final _captureClaimNamePattern = RegExp(r'^[A-Za-z0-9_.\-]{1,255}$');
 String _walUploadFileName(Wal wal) =>
     (wal.filePath != null && wal.filePath!.isNotEmpty) ? wal.filePath!.split('/').last : wal.getFileName();
 
-Map<String, dynamic>? _legacyCaptureClaim(Wal wal, String name) {
+bool _legacyCaptureClaimable(Wal wal, String name) {
   final root = wal.captureRoot;
   final start = wal.sourceFrameStart;
   final epoch = wal.sourceClockEpoch;
-  if (root == null ||
-      !_captureClaimRootPattern.hasMatch(root) ||
-      start == null ||
-      start < 0 ||
-      epoch == null ||
-      epoch < 0 ||
-      wal.totalFrames <= 0 ||
-      wal.sampleRate <= 0 ||
-      wal.channel != 1 ||
-      (!wal.codec.isOpusSupported() && wal.codec != BleAudioCodec.pcm16) ||
-      !_captureClaimNamePattern.hasMatch(name)) {
-    return null;
-  }
+  return root != null &&
+      start != null &&
+      start >= 0 &&
+      epoch != null &&
+      epoch >= 0 &&
+      wal.totalFrames > 0 &&
+      wal.sampleRate > 0 &&
+      wal.channel == 1 &&
+      (wal.codec.isOpusSupported() || wal.codec == BleAudioCodec.pcm16) &&
+      _captureClaimRootPattern.hasMatch(root) &&
+      _captureClaimNamePattern.hasMatch(name);
+}
+
+Map<String, dynamic>? _legacyCaptureClaim(Wal wal, String name) {
+  if (!_legacyCaptureClaimable(wal, name)) return null;
   return {
     'name': name,
-    'capture_root': root,
-    'clock_epoch': epoch,
-    'source_frame_start': start,
+    'capture_root': wal.captureRoot!,
+    'clock_epoch': wal.sourceClockEpoch!,
+    'source_frame_start': wal.sourceFrameStart!,
     'frame_count': wal.totalFrames,
     'rate_hz': wal.sampleRate,
     'codec': wal.codec == BleAudioCodec.pcm16 ? 'pcm16' : 'opus',
@@ -77,7 +79,7 @@ Map<String, dynamic>? _legacyCaptureClaim(Wal wal, String name) {
   };
 }
 
-bool captureEvidenceWalClaimable(Wal wal) => _legacyCaptureClaim(wal, _walUploadFileName(wal)) != null;
+bool captureEvidenceWalClaimable(Wal wal) => _legacyCaptureClaimable(wal, _walUploadFileName(wal));
 
 Map<String, dynamic>? _captureEvidenceClaim(Wal wal, String name) {
   final legacy = _legacyCaptureClaim(wal, name);
@@ -116,6 +118,12 @@ Map<String, dynamic>? _captureEvidenceClaim(Wal wal, String name) {
 }
 
 final _syncTimestampTokenPattern = RegExp(r'_([0-9]+(?:\.[0-9]+)?)\.bin$');
+
+// The sync endpoint assigns one source per multipart request, including recovered id-less files.
+bool _isPhoneMicrophoneUpload(Wal wal) {
+  final name = _walUploadFileName(wal).toLowerCase();
+  return name.contains('phonemic') || name.contains('omibatchphone');
+}
 
 bool isMobileStandardBatchWal(Wal wal) => _walUploadFileName(wal).startsWith('audio_omimobilebatch');
 
@@ -298,6 +306,7 @@ List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds, {String Functio
   if (isEndFile(ordered.first)) return [ordered.first];
   final conversationId = ordered.first.conversationId;
   final recordingSessionId = ordered.first.recordingSessionId;
+  final phone = _isPhoneMicrophoneUpload(ordered.first);
   final locationKey = _walLocationBatchKey(ordered.first);
   final hold = holdLabel?.call(ordered.first);
   final recovered = ordered.first.recoveredMobileBatchHold;
@@ -305,6 +314,7 @@ List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds, {String Functio
       .where(
         (wal) =>
             !isEndFile(wal) &&
+            _isPhoneMicrophoneUpload(wal) == phone &&
             wal.conversationId == conversationId &&
             wal.recordingSessionId == recordingSessionId &&
             (walClockPriorityOff ||

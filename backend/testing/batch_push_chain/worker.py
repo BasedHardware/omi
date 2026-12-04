@@ -122,6 +122,31 @@ def lease(queue: Scheduler, wanted: list[str]) -> dict:
     raise RuntimeError('seeded unit was not leased')
 
 
+def wait_parked(env, sid: str, head_wait: float, follower: str, seconds: float = 60.0) -> None:
+    """Hold admission of the unit after ``sid`` until ``sid`` is parked beyond the head wait.
+
+    The ``held`` class has a follower behind a unit refused by a policy hold: the row is ``retry`` with
+    ``available_at`` past the head wait, which is what makes it gone for the skip. Admitting the follower
+    1.5 s after the head is a race with the head's first flight on a loaded runner; the follower then
+    correctly keeps its head wait, and the class no longer measures what its name says.
+
+    A transient emulator read is retried, as the admission does; a head still not parked at the deadline
+    fails the load, so the class cannot silently measure something else."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            job = env.client.collection(f'{NAMESPACE}_jobs').document(sid).get().to_dict() or {}
+        except Exception as error:  # noqa: BLE001 - a passing emulator fault must not stop the load
+            logger.warning('parked read failed: %s', type(error).__name__)
+            time.sleep(0.2)
+            continue
+        due = job.get('available_at')
+        if job.get('state') == 'retry' and isinstance(due, (int, float)) and due - time.time() > head_wait:
+            return
+        time.sleep(0.05)
+    raise RuntimeError(f'{sid} was not parked within {seconds:.0f} s; {follower} was not admitted')
+
+
 def seed(env, queue: Scheduler, plan: dict) -> dict:
     """Accounts and their old stock: units admitted days ago that will never get a result."""
     jobs = env.client.collection(f'{NAMESPACE}_jobs')
@@ -283,11 +308,33 @@ async def main(config: dict) -> None:
             await asyncio.sleep(0.05)
         started_wall, started = time.time(), time.monotonic()
         progress['load_started'] = progress['load_started'] or started_wall
+        head_wait = float(os.environ.get('BATCH_PIPELINE_MERGE_HEAD_WAIT_SECONDS') or 60.0)
+
+        async def wait_then_admit(unit: dict) -> None:
+            await asyncio.to_thread(wait_parked, env, unit['behind'], head_wait, unit['sid'])
+            await asyncio.to_thread(admit_one, unit, started_wall)
+
+        # A unit behind another waits on its own task: holding the whole load loop for it would push every
+        # unit scheduled after it, and the arms are compared on when their load is admitted.
+        waiting = []
         for unit in sorted(batch, key=lambda unit: unit['at']):
             pause = started + float(unit['at']) - time.monotonic()
             if pause > 0:
                 await asyncio.sleep(pause)
-            await asyncio.to_thread(admit_one, unit, started_wall)
+            if unit.get('behind'):
+                waiting.append(asyncio.create_task(wait_then_admit(unit), name=unit['sid']))
+            else:
+                await asyncio.to_thread(admit_one, unit, started_wall)
+        if waiting:
+            await asyncio.wait(waiting)
+            for task in waiting:
+                error = None if task.cancelled() else task.exception()
+                if error is not None:
+                    # The plan could not be admitted as written: the unit never reaches the queue, so the
+                    # run's delivery check reports it; stop the pump rather than time the rest of a world
+                    # that is missing one unit.
+                    logger.error('admission of %s failed: %s: %s', task.get_name(), type(error).__name__, error)
+                    halt.set()
         progress['load_done'] = time.time()
 
     parent = os.getppid()

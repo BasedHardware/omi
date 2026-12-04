@@ -3,12 +3,13 @@
 from config.conversations_v3 import (
     SPEECH_LANDED_FIELD,
     absorb_late_speech_enabled,
+    home_lists_short,
     transcript_size_cap_enabled,
     uncertain_background_min_words,
 )
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
-from utils.conversations.v3 import metrics, policy, sync_repeats, visibility
+from utils.conversations.v3 import late_sync, metrics, policy, sync_repeats, visibility
 from utils.conversations.v3.outline import SILENCE, playback_origin, sitdown as is_sitdown
 from utils.conversations.v3.word_floor import text_word_count
 
@@ -620,6 +621,18 @@ def _unowned_spans(start, end, occupied):
         yield cursor, end
 
 
+def _source_file_current(recordings, piece):
+    """False only when the piece's loaded recording lists audio files and none is this one.
+
+    A recording's file id follows its chunk group, so a group that grew under a later upload gets a new id;
+    the planner then emits the new piece, and the old one would play the same span twice. A recording that
+    is not loaded, or lists no files, keeps what the card already holds.
+    """
+    recording = recordings.get(piece.get('recording_id'))
+    current = {af.get('id') for af in (recording or {}).get('audio_files') or []}
+    return not current or piece.get('audio_file_id') in current
+
+
 def nonoverlapping_pieces(pieces):
     result = []
     occupied = {}
@@ -778,13 +791,26 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         already_present = present_in(old_segments)
         segments = old_segments + [s for s in segments if not already_present(s)]
         segments.sort(key=lambda s: s['start'])
-        previous_pieces = existing.get('recording_pieces') or []
+        previous_pieces = [
+            piece for piece in existing.get('recording_pieces') or [] if _source_file_current(recordings, piece)
+        ]
         if existing.get('v3_refined'):
             pieces = nonoverlapping_pieces([*previous_pieces, *pieces])
         else:
             pieces.extend(piece for piece in previous_pieces if piece not in pieces)
         known_files = {af['id'] for af in files}
-        files.extend(af for af in existing.get('audio_files') or [] if af['id'] not in known_files)
+        files.extend(
+            af
+            for af in existing.get('audio_files') or []
+            if af['id'] not in known_files
+            and (
+                not af.get('recording_id')
+                or _source_file_current(
+                    recordings,
+                    {'recording_id': af['recording_id'], 'audio_file_id': af.get('recording_file_id') or af['id']},
+                )
+            )
+        )
     prior = existing or {}
     structured = prior.get('structured', {})
     preview = bool(window.get('_title_preview') or prior.get('v3_unlocked'))
@@ -834,6 +860,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         manual_end=manual_end or keeps_native_visibility,
         own_words=own_words,
         uncertain_background_min_words=uncertain_background_min_words(),
+        list_short=home_lists_short(),
     )
     row: dict[str, Any] = {
         **(existing or {}),
@@ -1193,6 +1220,10 @@ def _contains_line(row, line, spans):
     return _holds_line(row, line)
 
 
+# Late speech joins the published card after it only across pauses up to this long (``_absorb_unowned``).
+ABSORB_REACH = timedelta(minutes=5)
+
+
 def _absorbing(owner, now):
     """A published finished card that may take late speech: never a deleted or discarded one (its speech stays
     gone), never one still open (``is_unlocked``: ordinary planning and the size check own its extent), and only
@@ -1204,19 +1235,38 @@ def _absorbing(owner, now):
     return owner.get('v3_rewrites', 0) == 0 and fresh
 
 
-def _absorb_unowned(owners, now=None):
+def _absorb_unowned(owners, now=None, lines=None, recordings=None):
     """Give each unowned line of one planned window the next published owner after it in the window. The
     outline planned the window as one conversation, so late speech before or inside a published card
     belongs with it. Speech after the window's last published line stays its own (it is the live
-    continuation, not late speech). A deleted or discarded owner is a barrier: nothing joins it."""
+    continuation, not late speech). A deleted or discarded owner is a barrier: nothing joins it.
+
+    With ``lines``, late speech reaches its owner only through pauses of at most ``ABSORB_REACH``, line to
+    line. A pass loads only the recordings it plans, so a stretch can bridge half an hour that other published
+    cards fill: unbounded, a late piece joined a card 30 minutes after it and that card then spanned them all."""
     result = list(owners)
-    carry = None
+    carry, edge, keys = None, None, None
+    partitions = {}
     for index in range(len(owners) - 1, -1, -1):
         owner = owners[index]
+        line = lines[index] if lines is not None else None
         if owner is not None:
             carry = owner if _absorbing(owner, now) else None
+            if carry is not None and recordings:
+                if carry['id'] not in partitions:
+                    partitions[carry['id']] = late_sync.clock_partition(carry, recordings)
+                keys = partitions[carry['id']]
+            edge = line['start'] if line is not None else None
         elif carry is not None:
+            if line is not None and (
+                (edge is not None and edge - line['end'] > ABSORB_REACH)
+                or (recordings and not late_sync.can_prepend(keys, recordings.get(line['conversation_id'], {})))
+            ):
+                carry = None
+                continue
             result[index] = carry
+            if line is not None:
+                edge = line['start']
     return result
 
 
@@ -1314,7 +1364,18 @@ def preserve_finished_windows(
             owners.append(owner if owner is not None and owner['id'] in protected else None)
         absorbed = set()
         if absorb and any(owners):
-            filled = _absorb_unowned(owners, now)
+            filled = _absorb_unowned(owners, now, window['lines'], recordings)
+            if recordings and not window.get('manual_end'):
+                late_sync.extend_tail(
+                    filled,
+                    window['lines'],
+                    recordings,
+                    existing,
+                    ownership,
+                    eligible=lambda row: _absorbing(row, now),
+                    reach=ABSORB_REACH,
+                    cap=CAP,
+                )
             absorbed = {owner['id'] for before, owner in zip(owners, filled) if before is None and owner is not None}
             owners = filled
         for line, owner in zip(window['lines'], owners):

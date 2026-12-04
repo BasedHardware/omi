@@ -105,6 +105,9 @@ class Account:
         monkeypatch.setattr(store, 'load', self._load)
         monkeypatch.setattr(store, 'id_free', lambda uid, cid: cid not in self.rows)
         monkeypatch.setattr(store, 'overlapping', self._near)
+        monkeypatch.setattr(
+            store, 'has_stored_end', lambda uid, at: any(r.get(planner.CUT_FIELD) == at for r in self.rows.values())
+        )
         monkeypatch.setattr(service, '_commit', self._commit)
         monkeypatch.setattr(service, 'has_pending', lambda *a: False)
         monkeypatch.setattr(service, 'enqueue', lambda *a, **kw: None)
@@ -315,6 +318,26 @@ async def test_speech_from_before_the_previous_end_never_joins_the_next_ends_rec
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('deleted', [False, True])
+async def test_end_already_owned_outside_the_loaded_time_window(on, monkeypatch, deleted):
+    account = Account(monkeypatch, ends=[stored_end()])
+    previous = at(-600)
+    account.rows['stored'] = {
+        'id': 'stored',
+        'v3_derived': True,
+        'manual_end': True,
+        planner.CUT_FIELD: END,
+        'started_at': previous - timedelta(seconds=3),
+        'finished_at': previous,
+        'deleted': deleted,
+    }
+    account.loads = set()
+    await account.builds(12)
+    assert account.neighbour_reads
+    assert set(account.rows) == {'stored'}
+
+
+@pytest.mark.asyncio
 async def test_a_pass_that_did_not_load_the_ended_conversation_writes_no_second_one(on, monkeypatch):
     # Production End 2: the conversation was open, built from stored text; the End closed it.
     account = Account(monkeypatch)
@@ -517,6 +540,27 @@ async def test_the_piece_that_reaches_the_last_live_word_owes_the_notes_one_more
     assert owed() == (False, 1, None), 'a straggler after that follows the ordinary rule, which is spent'
     (row,) = account.home()
     assert [s[0] for s in offsets(row)] == ['a', 'b', 'c', 'd']
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_and_live_tail_complete_the_same_row_once(on, monkeypatch):
+    monkeypatch.setenv('END_CHECKPOINT_ENABLED', 'true')
+    account = Account(monkeypatch, ends=[stored_end()])
+    await account.builds(1)
+    account.summarised()
+    account.lands(phone_file(A, end_checkpoint_at=END))
+    await account.builds(7)
+    account.summarised()
+    account.lands(phone_file(A, B, C, end_checkpoint_at=END))
+    await account.builds(24)
+    (completed,) = account.home()
+    assert completed['end_checkpoint_at'] == END
+    assert completed['v3_process_pending'] and completed[policy.END_WORDS_UNTIL] is None
+    assert offsets(completed) == WHOLE
+    account.summarised()
+    await account.builds(25)
+    (settled,) = account.home()
+    assert settled['id'] == completed['id'] and not settled['v3_process_pending']
 
 
 @pytest.mark.asyncio

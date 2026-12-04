@@ -126,6 +126,55 @@ def _seal_to_accept() -> Histogram:
     )
 
 
+# Seven allowed pairs and nine finite buckets. Keep the gate histogram above
+# compatible with its existing dashboard and avoid multiplying it by provenance.
+_UPLOAD_PROVENANCE = {
+    f'{source}:{freshness}': (source, freshness)
+    for source in ('batch_journal', 'safety_wal')
+    for freshness in ('fresh', 'recovery', 'mixed')
+} | {'device_storage:recovery': ('device_storage', 'recovery')}
+ADMISSION_LATENCY_BUCKETS = (5, 15, 30, 60, 120, 300, 1800, 21600, 604800)
+
+
+@cache
+def _admission_latency() -> Histogram:
+    return _collector(
+        Histogram,
+        'omi_sync_admitted_seal_to_accept_seconds',
+        'First durable batch admissions from journal seal or, for other sources, estimated audio end',
+        ['source', 'freshness'],
+        buckets=ADMISSION_LATENCY_BUCKETS,
+    )
+
+
+def admission_measurement(
+    provenance: str | None,
+    journal_age_ms: int | None,
+    trace: str | None,
+    *,
+    arrived_at: float,
+    fresh_lane: bool,
+) -> tuple[str, str, float] | None:
+    labels = _UPLOAD_PROVENANCE.get(provenance) if isinstance(provenance, str) else None
+    if labels is None:
+        return None
+    source, freshness = labels
+    if freshness == 'fresh' and not fresh_lane:
+        freshness = 'recovery'
+    if source == 'batch_journal':
+        if journal_age_ms is None:
+            return None
+        return source, freshness, journal_age_ms / 1000
+    parsed = parse_trace(trace, received_at=arrived_at)
+    return (source, freshness, parsed[1]) if parsed is not None else None
+
+
+def observe_admission(measurement: tuple[str, str, float] | None, handler_seconds: float) -> None:
+    if measurement is not None:
+        source, freshness, age = measurement
+        _admission_latency().labels(source=source, freshness=freshness).observe(age + max(0, handler_seconds))
+
+
 @cache
 def _upload_trace_age() -> Counter:
     return _collector(

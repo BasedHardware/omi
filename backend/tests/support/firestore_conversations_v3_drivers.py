@@ -397,6 +397,13 @@ def entries():
             'database.conversations_v3.overlapping',
             base={'uid': SHAPE_UID, 'left': FROZEN_NOW, 'right': FROZEN_LATER},
         ),
+        DriverEntry('database.conversations_v3.has_stored_end', base={'uid': SHAPE_UID, 'at': FROZEN_NOW}),
+        # The End request that ended a conversation (every account, measurement only): one single-field
+        # range read on the arrival, one row.
+        DriverEntry(
+            'database.conversations_v3_end_requests.first_between',
+            base={'uid': SHAPE_UID, 'low': FROZEN_NOW, 'high': FROZEN_LATER},
+        ),
         DriverEntry(
             'utils.conversations.v3.service.has_pending',
             base={'uid': SHAPE_UID},

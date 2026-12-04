@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
 import 'package:omi/pages/paywall/outline_paywall_page.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
 import 'package:omi/pages/paywall/web_paywall_page.dart';
@@ -76,6 +77,11 @@ abstract final class PaywallRouter {
     if (page == null) return false;
     final result = await routeToPage(context, page);
     onResult?.call(result);
+    // Closed without buying: the one-time new-owner price, once the page has fully closed. Onboarding
+    // places it itself, in the slot of its 30-day trial downsell (`OnboardingWrapper`).
+    if (resolved.variant == PaywallVariant.trial && result != true && source != 'onboarding' && context.mounted) {
+      await NewOwnerCloseOffer.showAfterClose(context, source: source);
+    }
     return true;
   }
 

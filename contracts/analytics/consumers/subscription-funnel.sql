@@ -9,6 +9,7 @@ WHERE app_namespace = :app_namespace AND build_number = :build_number
     'Paywall Opened',
     'Free Cap Sheet Choice',
     'Upgrade Plan Selected',
+    'Checkout Opened',
     'Upgrade Succeeded Attributed',
     'Upgrade Billing Provider',
     'Upgrade Succeeded',
