@@ -1245,3 +1245,18 @@ def test_python_sync_refuses_foreign_finalization_before_processing(pipeline, mo
     read.assert_called_once_with('u', 'c', include_transcript_decode_status=True)
     assert admit.call_count == (1 if engine == 'pending' else 0)
     processor.assert_not_called()
+
+
+def test_staged_wake_retries_admission_without_optional_field_on_old_worker(monkeypatch):
+    from utils.sync import go_finalization
+
+    endpoint = ('https://worker.invalid', 'fixture')
+    post = Mock(side_effect=[400, 200])
+    monkeypatch.setattr(go_finalization, '_post', post)
+    monkeypatch.setattr(go_finalization, '_control_endpoint', lambda: endpoint)
+    pending = {'finalization_owner_epoch': 1, 'sync_content_revision': 2, 'outbox_wake': 'original-token'}
+
+    assert go_finalization.admit_pending('u', 'c', pending) is False
+    assert [entry.args[:2] for entry in post.call_args_list] == [endpoint, endpoint]
+    body = {'owner': 'u', 'conversation': 'c', 'pending_epoch': 1, 'source_revision': 2}
+    assert [entry.args[-1] for entry in post.call_args_list] == [dict(body, outbox_wake='original-token'), body]

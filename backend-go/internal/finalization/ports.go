@@ -20,7 +20,7 @@ type Outbox interface {
 // FoldedAdmission binds the serving source after reserve succeeds. A Firestore
 // retry can call reserve again for the same intent. Queue activation follows commit.
 type FoldedAdmission interface {
-	AdmitFoldedSync(ctx context.Context, a queue.Admitting, ref Ref, reserve func(Intent, bool) error) (Intent, error)
+	AdmitFoldedSync(ctx context.Context, a queue.Admitting, req AdmissionRequest, reserve func(Intent, bool) error) (Intent, error)
 	ExpireFoldedSync(context.Context, queue.Guarded, Intent) (bool, error)
 }
 

@@ -243,8 +243,9 @@ class HeldDelivery:
     def recover(self):
         token = self.marked['task_token']
         outcome = self.deliver(token, self.due + 1, phase='lost_response_recovery')
-        require(outcome == 'deferred', 'queued recovery did not defer')
         parked = self.read_outbox()
+        expected = 'deferred' if parked.get('task_token') == token else 'stale'
+        require(outcome == expected, 'queued recovery did not defer or reject the retired wake')
         # Ownership parking puts the same obligation back on the sweep lane.
         require(
             outbox.ownership_parked(parked)

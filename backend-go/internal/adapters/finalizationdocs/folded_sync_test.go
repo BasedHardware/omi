@@ -92,7 +92,7 @@ func TestFoldedSyncExpirySealsPausedProducerBeforeSQLFences(t *testing.T) {
 	if *job.Outcome != queue.TerminalFenced {
 		t.Fatalf("expiry job = %+v", job)
 	}
-	late, err := store.AdmitFoldedSync(t.Context(), scope, req.Ref, func(finalization.Intent, bool) error {
+	late, err := store.AdmitFoldedSync(t.Context(), scope, req, func(finalization.Intent, bool) error {
 		t.Fatal("expired admission reached SQL")
 		return nil
 	})
@@ -116,7 +116,7 @@ func TestFoldedSyncBindWinsExpiryAndRefusesOversize(t *testing.T) {
 	scope := queue.AdmittingForTest(t, req.Ref.Owner)
 	pending["large"] = strings.Repeat("s", foldedAdmissionBytes)
 	put(t, bench, conversationPath, pending)
-	if _, err := store.AdmitFoldedSync(t.Context(), scope, req.Ref, func(finalization.Intent, bool) error {
+	if _, err := store.AdmitFoldedSync(t.Context(), scope, req, func(finalization.Intent, bool) error {
 		t.Fatal("oversize admission reached SQL")
 		return nil
 	}); !errors.Is(err, ErrFoldedSize) {
@@ -124,7 +124,7 @@ func TestFoldedSyncBindWinsExpiryAndRefusesOversize(t *testing.T) {
 	}
 	delete(pending, "large")
 	put(t, bench, conversationPath, pending)
-	intent, err := store.AdmitFoldedSync(t.Context(), scope, req.Ref, acceptFoldedReservation)
+	intent, err := store.AdmitFoldedSync(t.Context(), scope, req, acceptFoldedReservation)
 	if err != nil || intent != firstFoldedIntent(req.Ref) {
 		t.Fatalf("admission = %v, %v", intent, err)
 	}
@@ -170,7 +170,7 @@ func TestFoldedSyncAdmissionRefusesHoldAndDeletionBeforeReservation(t *testing.T
 			}
 			put(t, bench, conversationPath, source)
 			scope := queue.AdmittingForTest(t, req.Ref.Owner)
-			intent, err := store.AdmitFoldedSync(t.Context(), scope, req.Ref, func(finalization.Intent, bool) error {
+			intent, err := store.AdmitFoldedSync(t.Context(), scope, req, func(finalization.Intent, bool) error {
 				t.Fatal("refused admission reached SQL")
 				return nil
 			})
@@ -225,7 +225,7 @@ type bindOnExpiry struct {
 }
 
 func (s bindOnExpiry) ExpireFoldedSync(ctx context.Context, g queue.Guarded, intent finalization.Intent) (bool, error) {
-	bound, err := s.AdmitFoldedSync(ctx, s.admit, intent.Ref, acceptFoldedReservation)
+	bound, err := s.AdmitFoldedSync(ctx, s.admit, finalization.AdmissionRequest{Ref: intent.Ref}, acceptFoldedReservation)
 	if err != nil {
 		return false, err
 	}

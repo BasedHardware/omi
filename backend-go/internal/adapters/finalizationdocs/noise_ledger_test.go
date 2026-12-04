@@ -22,7 +22,7 @@ func TestFoldedEmptyDiscardSettlesJobWithConversation(t *testing.T) {
 		"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 	})
 	scope := queue.AdmittingForTest(t, req.Ref.Owner)
-	intent, err := store.AdmitFoldedSync(t.Context(), scope, req.Ref, acceptFoldedReservation)
+	intent, err := store.AdmitFoldedSync(t.Context(), scope, req, acceptFoldedReservation)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func testFoldedLedgerReconciliation(t *testing.T, discard bool) {
 		"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 	})
 	scope := queue.AdmittingForTest(t, req.Ref.Owner)
-	intent, err := store.AdmitFoldedSync(t.Context(), scope, req.Ref, acceptFoldedReservation)
+	intent, err := store.AdmitFoldedSync(t.Context(), scope, req, acceptFoldedReservation)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestFoldedRichSummaryObservesHomeBeforeFanout(t *testing.T) {
 		"status": completed, "data_protection_level": "standard", "sync_content_revision": int64(1),
 		"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 	})
-	intent, err := store.AdmitFoldedSync(t.Context(), queue.AdmittingForTest(t, req.Ref.Owner), req.Ref, acceptFoldedReservation)
+	intent, err := store.AdmitFoldedSync(t.Context(), queue.AdmittingForTest(t, req.Ref.Owner), req, acceptFoldedReservation)
 	if err != nil {
 		t.Fatal(err)
 	}

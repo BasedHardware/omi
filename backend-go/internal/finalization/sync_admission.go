@@ -14,7 +14,7 @@ func (s *Service) admitFoldedSync(ctx context.Context, req AdmissionRequest) (In
 			var terminal bool
 			err := scope.WithEnqueue(ctx, func(admitting queue.Admitting, enqueue func(queue.NewJob) (queue.Job, error)) error {
 				var admitErr error
-				intent, admitErr = s.Folded.AdmitFoldedSync(ctx, admitting, ref, func(in Intent, bound bool) error {
+				intent, admitErr = s.Folded.AdmitFoldedSync(ctx, admitting, req, func(in Intent, bound bool) error {
 					var reserveErr error
 					terminal, reserveErr = reserveFoldedSync(enqueue, req, in, bound)
 					return reserveErr

@@ -48,8 +48,8 @@ The Go case starts with an absent source. Serving ingestion creates a held
 source without a pending owner and enrolls an enrichment obligation. After
 the quiet window the original delivery releases the hold and makes the
 authenticated serving admission POST. The adapter drops the successful
-response, re-delivers the same wake to park the obligation, and repeats the
-POST to verify the same Workerd binding. After terminal success, the regular
+response, re-delivers the same wake to verify the obligation is parked, and
+repeats the POST to verify the same Workerd binding. After terminal success, the regular
 sweep rotates the wake token and the new delivery acknowledges the same
 obligation. The missing-row and unreadable-ciphertext cases inject their
 faults after admission. The two erase cases capture the settled, pre-wipe

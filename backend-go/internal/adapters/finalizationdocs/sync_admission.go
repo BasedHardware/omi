@@ -25,7 +25,8 @@ var ErrFoldedSize = errors.New("finalization documents: folded admission exceeds
 
 // AdmitFoldedSync keeps the live deletion markers and the source in the same
 // transaction as the bind. The SQL reservation remains initializing until commit.
-func (s Store) AdmitFoldedSync(ctx context.Context, a queue.Admitting, ref finalization.Ref, reserve func(finalization.Intent, bool) error) (finalization.Intent, error) {
+func (s Store) AdmitFoldedSync(ctx context.Context, a queue.Admitting, req finalization.AdmissionRequest, reserve func(finalization.Intent, bool) error) (finalization.Intent, error) {
+	ref := req.Ref
 	var reserved finalization.Intent
 	err := s.foldedAdmissionTxn(ctx, a, ref, "admission", func(tx *docstore.Tx, path docstore.Ref, row document, version time.Time) error {
 		intent := plannedSyncIntent(ref, row)
@@ -39,12 +40,18 @@ func (s Store) AdmitFoldedSync(ctx context.Context, a queue.Admitting, ref final
 		}
 		bound := row[foldedCustodyField] != nil
 		var patch document
+		var wake heldWake
 		if !bound {
 			if s.StageSyncBind == nil {
 				return finalization.ErrInvalid
 			}
 			patch = syncBinding(intent, s.Clock.Now().UTC())
 			if err := checkFoldedSize(row, patch); err != nil {
+				return err
+			}
+			var err error
+			wake, err = readHeldWake(tx, ref, req.OutboxWake)
+			if err != nil {
 				return err
 			}
 		}
@@ -55,7 +62,10 @@ func (s Store) AdmitFoldedSync(ctx context.Context, a queue.Admitting, ref final
 		if bound {
 			return nil
 		}
-		return s.StageSyncBind(tx, ref, path, patch, version)
+		if err := s.StageSyncBind(tx, ref, path, patch, version); err != nil {
+			return err
+		}
+		return wake.park(tx)
 	})
 	if err != nil {
 		return finalization.Intent{}, err

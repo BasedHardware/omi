@@ -93,6 +93,7 @@ type AdmissionRequest struct {
 	DispatchAvailable       bool
 	PendingOwnerEpoch       int64
 	ExpectedSourceRevision  int64
+	OutboxWake              string
 	RecoveryCutoff          time.Time
 	QuietGeneration         int64
 	RequireExpiredLease     bool

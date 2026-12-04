@@ -177,7 +177,7 @@ func TestUnreadableFoldedSyncDeadLetterLeavesNoAttentionItem(t *testing.T) {
 		"transcript_segments": ciphertext, "transcript_segments_compressed": true,
 	})
 	scope := queue.AdmittingForTest(t, req.Ref.Owner)
-	intent, err := store.AdmitFoldedSync(t.Context(), scope, req.Ref, acceptFoldedReservation)
+	intent, err := store.AdmitFoldedSync(t.Context(), scope, req, acceptFoldedReservation)
 	if err != nil {
 		t.Fatal(err)
 	}

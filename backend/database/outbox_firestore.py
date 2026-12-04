@@ -633,6 +633,7 @@ class FirestoreEnrichmentOutbox:
                     if isinstance(pin, dict):
                         # Workerd resolves this exact pin. A timeout can retry
                         # under the same wake without taking a Python lease.
+                        pin['outbox_wake'] = wake_token
                         stamps.clear()
                         return old, StagedGoAdmission(row['uid'], row['conversation_id'], pin)
                     held_go_pin = pin

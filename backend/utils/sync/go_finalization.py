@@ -328,10 +328,13 @@ def admit_pending(uid: str, conversation_id: str, row: dict) -> bool:
     epoch, revision = row.get(EPOCH_FIELD), row.get('sync_content_revision')
     if endpoint is None or type(epoch) is not int or epoch <= 0 or type(revision) is not int or revision <= 0:
         return False
+    body = dict(owner=uid, conversation=conversation_id, pending_epoch=epoch, source_revision=revision)
+    wake = row.get('outbox_wake')
     try:
-        status = _post(
-            *endpoint, dict(owner=uid, conversation=conversation_id, pending_epoch=epoch, source_revision=revision)
-        )
+        status = _post(*endpoint, dict(body, outbox_wake=wake) if wake else body)
+        if wake and status == 400:
+            # Older Workerd versions reject the optional field before binding.
+            status = _post(*endpoint, body)
     except (httpx.HTTPError, GoogleAuthError, RuntimeError):
         return False  # An ambiguous response never transfers custody.
     if status not in (204, 422):

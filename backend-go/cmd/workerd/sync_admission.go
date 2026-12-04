@@ -62,6 +62,7 @@ type syncAdmissionRequest struct {
 	Conversation   string `json:"conversation"`
 	PendingEpoch   int64  `json:"pending_epoch,omitempty"`
 	SourceRevision int64  `json:"source_revision,omitempty"`
+	OutboxWake     string `json:"outbox_wake,omitempty"`
 }
 
 type syncAdmissionResponse struct {
@@ -140,7 +141,7 @@ func (h syncAdmissionEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	intent, err := h.family.Admit(ctx, finalization.AdmissionRequest{
 		Ref: finalization.Ref{Owner: req.Owner, ID: req.Conversation}, Trigger: rules.SyncUpdate,
 		RequiresDispatch: true, DispatchAvailable: true, PendingOwnerEpoch: req.PendingEpoch,
-		ExpectedSourceRevision: req.SourceRevision,
+		ExpectedSourceRevision: req.SourceRevision, OutboxWake: req.OutboxWake,
 	})
 	switch {
 	case errors.Is(err, queue.ErrErased), errors.Is(err, finalization.ErrStale), errors.Is(err, finalization.ErrSourceChanged):
