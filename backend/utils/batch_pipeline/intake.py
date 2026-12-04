@@ -65,10 +65,10 @@ from utils.batch_pipeline.capture_decode import (
 )
 from utils.batch_pipeline.future_capture_decode import decode_future_units
 from utils.sync import future_capture_request
+from utils.sync.clock_run import ESTIMATED_POLICY
 from utils.sync.future_capture_request import Outcome as FutureCaptureOutcome
 from utils.sync.receipt_clock import (
     POLICY as FUTURE_CLOCK_POLICY,
-    ESTIMATED_POLICY,
     FutureCaptureRefused,
     FutureCaptureRetry,
 )

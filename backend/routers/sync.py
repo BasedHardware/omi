@@ -264,10 +264,9 @@ from utils.sync.capture_clock import (
     is_early_capture_time,
     is_implausible_future_capture_time,
 )
-from utils.sync.clock_run import capture_clock_run_from_path
+from utils.sync.clock_run import ESTIMATED_POLICY, capture_clock_run_from_path
 from utils.sync.receipt_clock import (
     POLICY as RECEIPT_CLOCK_POLICY,
-    ESTIMATED_POLICY,
     FutureCaptureRefused,
     require_future_upload,
     retained_source_offsets,

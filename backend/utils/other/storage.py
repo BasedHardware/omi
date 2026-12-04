@@ -112,7 +112,6 @@ OPUS_SAMPLE_RATE = audio_opus.OPUS_SAMPLE_RATE
 OPUS_CHANNELS = audio_opus.OPUS_CHANNELS
 OPUS_FRAME_DURATION_MS = audio_opus.OPUS_FRAME_DURATION_MS
 OPUS_FRAME_SIZE = audio_opus.OPUS_FRAME_SIZE
-opuslib = audio_opus.opuslib
 
 # Valid private cloud sync extensions (longest first for correct matching)
 
