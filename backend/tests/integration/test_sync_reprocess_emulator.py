@@ -63,6 +63,62 @@ def store(monkeypatch):
     client.close()
 
 
+def test_held_sync_create_checks_tombstone_and_replays_a_source_collision(store, monkeypatch):
+    from google.cloud.firestore_v1.document import DocumentReference
+
+    from database import conversations
+    from tests.unit.test_sync_cross_job_assignment import chunk
+    from utils.sync import processing_hold
+    from utils.sync.assignment_errors import SyncAssignmentSuperseded
+
+    client, uid, _ = store
+    user = client.collection('users').document(uid)
+    source = user.collection('conversations').document('held')
+    tombstone = user.collection('deleted_conversations').document(source.id)
+    monkeypatch.setenv('SYNC_PROCESSING_HOLD_ENABLED', 'true')
+    monkeypatch.setenv('SYNC_LIVE_OVERLAP_ENABLED', 'false')
+    monkeypatch.setenv('CAPTURE_COVERAGE_MODE', 'off')
+    reads = []
+    original_get = DocumentReference.get
+
+    def get(ref, *args, **kwargs):
+        if ref == source and kwargs.get('transaction') is not None:
+            reads.append(ref)
+        return original_get(ref, *args, **kwargs)
+
+    monkeypatch.setattr(DocumentReference, 'get', get)
+
+    def assign(start, text):
+        return conversations.assign_sync_conversation(
+            uid,
+            {**chunk(source.id, start, text), 'data_protection_level': 'enhanced'},
+            firestore_client=client,
+            can_pin_go_source=lambda: True,
+            defer_index=lambda *_: None,
+        )
+
+    try:
+        row, created, _ = assign(1000, 'One explanation starts the chapter.')
+        assert created and not reads
+        assert row[processing_hold.FIELD][processing_hold.GO_CANDIDATE] is True
+
+        row, created, _ = assign(1009, 'The next paragraph covers a different topic.')
+        assert not created and len(reads) == 1
+        assert row['sync_content_revision'] == source.get().get('sync_content_revision') == 2
+        assert len(row['transcript_segments']) == 2
+
+        tombstone.set({'deleted': True})
+        with pytest.raises(SyncAssignmentSuperseded):
+            assign(1018, 'A tombstoned recording cannot accept more speech.')
+        assert len(reads) == 1
+        assert source.get().get('sync_content_revision') == 2
+    finally:
+        source.delete()
+        tombstone.delete()
+        for index in user.collection('sync_assignment').stream():
+            index.reference.delete()
+
+
 def test_concurrent_appends_claim_once_and_run_once(store):
     client, uid, tasks = store
     with ThreadPoolExecutor(max_workers=4) as pool:

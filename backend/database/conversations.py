@@ -5943,7 +5943,7 @@ def assign_sync_conversation(
     from utils.conversations.recorded_time import write_span
 
     incoming = {**incoming, **write_span(incoming, arrival_at=datetime.now(timezone.utc))}
-    from utils.sync.assignment import assign_in_transaction
+    from utils.sync.assignment import SyncAssignmentCreateRequiresLookup, assign_in_transaction
     from config.sync_lineage import sync_lineage_resolve_enabled
     from utils.sync.intake_completion import log_assignment_observations
 
@@ -5987,7 +5987,7 @@ def assign_sync_conversation(
     attempted: dict[str, str] = {}
 
     @firestore.transactional
-    def assign(transaction, full_ids=frozenset()):
+    def assign(transaction, full_ids=frozenset(), *, try_source_create=False):
         clock.attempt()
         score_snapshots.clear()
         # Projection guards only read; after_assign only writes in this transaction.
@@ -6025,9 +6025,12 @@ def assign_sync_conversation(
                 absorbed=absorbed,
                 absorb_contained_processed_donor=absorb_contained_processed_donor,
                 can_pin_go_source=can_pin_go_source,
+                **({'try_source_create': True} if try_source_create else {}),
                 **({'record_obligations': record_obligations} if incoming.get('_batch_replace_live') else {}),
                 **discovery.plan_kwargs(),
             )
+        if try_source_create and not planned[1]:
+            raise SyncAssignmentCreateRequiresLookup()
         # Remember the candidate before the transaction commits.
         attempted['canonical'] = planned[0]['id']
         if after_assign is not None:
@@ -6047,7 +6050,17 @@ def assign_sync_conversation(
             discover_live_candidates()
         with clock.timed('transaction'):
             result = discovery.run(
-                lambda full_ids: run_sync_assignment(client, assign, full_ids, retry_contention=retry_contention),
+                lambda full_ids: run_sync_assignment(
+                    client,
+                    assign,
+                    full_ids,
+                    retry_contention=retry_contention,
+                    try_source_create=(
+                        can_pin_go_source is not None
+                        and processing_hold.enabled()
+                        and not (candidate_id or target_id or lineage_eligible or discovery.candidate_ids)
+                    ),
+                ),
                 lambda: attempted.get('canonical'),
                 discover_live_candidates,
             )
