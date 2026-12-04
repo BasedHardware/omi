@@ -1,6 +1,4 @@
 environment: prod
-# Pinned so a reinstall never silently undoes a planned pause: pause with a PR setting false.
-ingest: true
 firestoreServiceAccount: omi-batch-shadow@based-hardware.iam.gserviceaccount.com
 resources:
   requests: {cpu: 250m, memory: 128Mi}
