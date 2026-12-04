@@ -47,7 +47,7 @@ class Counting:
         self.waiting = waiting
         self.calls = []
 
-    def ready_for_capacity(self, priority, now):
+    def ready_for_capacity(self, priority, now, cap=None):
         self.calls.append((priority, now))
         if isinstance(self.waiting, Exception):
             raise self.waiting
@@ -273,7 +273,7 @@ def test_a_caller_arriving_during_a_count_gets_the_previous_answer_not_a_second_
     inner = []
 
     class Reentrant(Counting):
-        def ready_for_capacity(self, priority, now):
+        def ready_for_capacity(self, priority, now, cap=None):
             inner.append(gate.open(self, now))  # another request thread, while this count is in flight
             return super().ready_for_capacity(priority, now)
 
@@ -312,7 +312,7 @@ def test_a_count_that_does_not_come_back_stops_promotion_once_the_last_answer_is
     late = []
 
     class Hung(Counting):
-        def ready_for_capacity(self, priority, now):
+        def ready_for_capacity(self, priority, now, cap=None):
             if len(self.calls) == 1:  # the second count hangs; other request threads arrive meanwhile
                 step = fresh_class.REFRESH_SECONDS
                 late.extend(gate.open(self, now + offset) for offset in (1, step - 1, step, 10 * step))
@@ -709,7 +709,7 @@ async def test_accept_upload_hands_admission_the_served_class(monkeypatch, exper
     monkeypatch.setattr(fresh_class, '_gate', fresh_class.Gate())
     store = MemoryStore()
     store.namespace = 'batch_pipeline_dev'
-    store.ready_for_capacity = lambda priority, now: 0
+    store.ready_for_capacity = lambda priority, now, cap=None: 0
     monkeypatch.setattr(intake, 'FirestoreStore', lambda *a: store)
     monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
     monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: legacy_dark.LegacySyncMode.DARK)

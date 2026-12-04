@@ -24,6 +24,7 @@ abstract final class ReliabilityFlags {
     'title_at_end': _TitleAtEnd.enabledFlag,
     'live_words_cascade': _LiveWordsCascade.enabledFlag,
     'summary_as_written': _SummaryAsWritten.enabledFlag,
+    'wal_index_journal': _WalIndexJournal.enabledFlag,
   };
 
   /// The cached answer for [name]; never throws and never waits. False before the account's
@@ -90,4 +91,8 @@ abstract final class _LiveWordsCascade {
 
 abstract final class _SummaryAsWritten {
   static const enabledFlag = 'summary_as_written';
+}
+
+abstract final class _WalIndexJournal {
+  static const enabledFlag = 'wal_index_journal';
 }

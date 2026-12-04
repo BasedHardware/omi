@@ -12510,5 +12510,15 @@
     "recapScreenTimeTitle": "زمان استفاده از صفحه‌نمایش",
     "recapScreenTimeExplainer": "از Omi برای Mac. وقفه‌های بیش از ۵ دقیقه محاسبه نمی‌شوند.",
     "recapNoMemories": "در این خلاصه خاطرهٔ جدیدی وجود ندارد.",
-    "recapNoTasks": "وظیفه جدیدی در این خلاصه وجود ندارد."
+    "recapNoTasks": "وظیفه جدیدی در این خلاصه وجود ندارد.",
+    "newOwnerOfferTitle": "پیش از رفتن",
+    "newOwnerOfferSubtitle": "سال اول Omi Pro را با قیمت ویژه و یک‌باره مالکان جدید بگیرید.",
+    "newOwnerOfferPeriod": "برای سال اول",
+    "newOwnerOfferThen": "سپس {regular}/سال. هر زمان که بخواهید لغو کنید.",
+    "newOwnerOfferEnds": "پیشنهاد در {date} تمام می‌شود",
+    "newOwnerOfferCta": "دریافت پیشنهاد",
+    "newOwnerOfferFinePrint": "امروز {price} پرداخت می‌شود. با قیمت {regular}/سال تمدید می‌شود، مگر اینکه از تنظیمات، سپس طرح و استفاده لغو کنید.",
+    "newOwnerOfferRowMinutesMeta": "سال اول Pro با {price} تا {date}",
+    "newOwnerOfferLastDayTitle": "آخرین روز قیمت ویژه مالکان جدید",
+    "newOwnerOfferLastDayMeta": "قیمت {price} برای سال اول Pro در {date} تمام می‌شود"
 }

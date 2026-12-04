@@ -1300,6 +1300,7 @@ void main() {
         },
       );
       await WalFileManager.init();
+      await WalFileManager.clearAll();
       await DebugLogManager.setEnabled(true);
       await DebugLogManager.clear();
       staleReports.clear();

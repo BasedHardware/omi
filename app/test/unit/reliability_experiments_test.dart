@@ -44,6 +44,7 @@ void main() {
       'title_at_end',
       'live_words_cascade',
       'summary_as_written',
+      'wal_index_journal',
     });
     expect(ReliabilityExperiments.registered.values.every((text) => text.trim().isNotEmpty), isTrue);
   });
@@ -102,6 +103,7 @@ void main() {
       'title_at_end',
       'live_words_cascade',
       'summary_as_written',
+      'wal_index_journal',
     });
     expect(ReliabilityFlags.keys.values.toSet().length, ReliabilityFlags.keys.length);
     expect(ReliabilityFlags.enabled('phone_recogniser_mute', readFlag: (_) => true), isFalse);
