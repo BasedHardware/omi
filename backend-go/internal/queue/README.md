@@ -12,6 +12,7 @@ own causes, and the queue supplies everything about when and whether work runs.
 | Bind a job to its subject before it can run | `NewJob.Initializing`, then `Scope.Activate` or `Scope.CancelInitialization`; `Scope.Subject` serializes admissions for one subject |
 | Run work with bounded concurrency | `Start` with a `Handler` per kind; `Workers.Drain` for bounded shutdown, `Workers.Stop` for immediate cancellation |
 | Lease and settle work held by an external process | `Store.LeaseExternal`, `Store.RenewExternal`, `Store.SettleExternal` |
+| Limit an external pull to jobs within an audio duration ceiling | `Store.LeaseExternalWithOptions` |
 | Report what happened in `Work` | one of the sealed outcomes: `Done`, `DoneWith`, `DoneAt`, `DoneThen`, `Retry`, `Fail`, `Yield`, `Hold`, `Fence`, `Activate`, `BlockForSecret`, `Abort` |
 | Report what had already happened in `Exhausted` | one of the sealed resolutions: `Resolved`, `ResolvedWith`, `Fenced`, `Park`, `Later`, `Dropped` |
 | Turn an error into an outcome | `FromError`, `LaterOnError`; adapters wrap with `Classify` |
@@ -43,6 +44,7 @@ against Postgres, each test in its own database (`internal/platform/pgtest`).
 | Invalid policy or declarations fail at `Open`, before any connection | `Config.Validate`, `newRegistry` | `TestOpenRejectsInvalidPolicyAndDeclarations` |
 | A replica claims only the kinds it has a handler for and the formats it declares; the rest stays untouched for a replica that can run it, and is reported | `candidate` in `claim.go`, `Store.Stranded` | `TestReplicaClaimsOnlyKindsAndFormatsItDeclares`, `TestWorkersLeaveKindsTheyHaveNoHandlerFor`, `TestStartRejectsWhatIsNotDeclared` |
 | An external claim selects only named kinds, charges the attempt at lease, and reclaims expiry on the next claim with a new token | `Store.LeaseExternal` | `TestExternalClaimsExcludeFinalization`, `TestExternalClaimChargesAndReclaims` |
+| An external audio ceiling is inclusive and requires a positive recorded duration. It filters before spending an attempt, preserves ordered lane heads, and uses the caller's kind allowlist for priority classes | `Store.LeaseExternalWithOptions` | `TestExternalAudioCeilingPreservesAttempts`, `TestExternalAudioCeilingKeepsOrderedLaneHead`, `TestExternalAudioCeilingLeavesOtherKindsForTheirWorkers` |
 | Expired, superseded, completed and erased external tokens cannot renew or settle | `Store.RenewExternal`, `Store.SettleExternal` | `TestExternalClaimChargesAndReclaims`, `TestExternalEraseRefusesSettlement` |
 | External takeovers expose terminal intent for recovery. Exhaustion with no local handler parks or spends the one allowed budget requeue | `Leased.ReconcileCause`, `externalHandler.Exhausted` | `TestExternalExhaustionParks` |
 | A valid completion and its same-tenant successors commit together, with ordinary idempotent admission. Stale tokens and rejected successors leave no partial changes | `DoneThen` | `TestDoneThenCompletesAndEnqueues`, `TestDoneThenRollsBackOnSuccessorFailure` |
