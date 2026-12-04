@@ -838,3 +838,34 @@ def test_pod_probes_need_every_child_and_metrics_carry_each_child_once(monkeypat
         pod.server_close()
         servers[0].shutdown()
         servers[0].server_close()
+
+
+def test_private_sync_caller_counter_is_scraped_through_the_worker_pod():
+    from prometheus_client.parser import text_string_to_metric_families
+
+    from utils.other.private_sync_get_metrics import CALLS
+
+    CALLS.labels('batch_source', 'utils.batch_pipeline.record_language:detect', 'payload').inc()
+    server = runtime.health_server(runtime.RuntimeState(), CollectorRegistry(), 0, '127.0.0.1')
+    try:
+        with urllib.request.urlopen(f'http://127.0.0.1:{server.server_port}/metrics', timeout=5) as response:
+            page = runtime.merge_metrics([(0, response.read())])
+    finally:
+        server.shutdown()
+        server.server_close()
+    samples = {
+        (sample.name, frozenset(sample.labels.items()))
+        for family in text_string_to_metric_families(page.decode())
+        for sample in family.samples
+    }
+    assert (
+        'omi_private_sync_call_total',
+        frozenset(
+            {
+                'reader': 'batch_source',
+                'caller': 'utils.batch_pipeline.record_language:detect',
+                'kind': 'payload',
+                'worker_process': '0',
+            }.items()
+        ),
+    ) in samples

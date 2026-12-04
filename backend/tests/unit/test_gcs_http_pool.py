@@ -208,3 +208,28 @@ def test_private_sync_caller_skips_sdk_frames_through_a_real_client(monkeypatch)
 
     list_raw_live()
     assert ('other', f'{__name__}:list_raw_live', 'list') in [c.args for c in calls.labels.call_args_list]
+
+
+def test_private_sync_caller_skips_shared_batch_readers(monkeypatch):
+    root = usage._BACKEND_ROOT
+    namespace = {'inspect': inspect}
+
+    def plumbing(module, name, body):
+        code = compile(body, root + module.replace('.', '/') + '.py', 'exec')
+        scope = {'__name__': module, **namespace}
+        exec(code, scope)  # noqa: S102 - builds frames that look like the shared batch readers
+        namespace[name] = scope[name]
+
+    # The GCS request happens inside the timing wrapper, called from the shared reader.
+    plumbing('utils.batch_pipeline.leaf_timings', 'call', 'def call(walk):\n    return walk(inspect.currentframe())\n')
+    plumbing(
+        'utils.batch_pipeline.source_audio', 'read_reference', 'def read_reference(walk):\n    return call(walk)\n'
+    )
+
+    def record_language_workload():
+        return namespace['read_reference'](usage._first_party_caller)
+
+    monkeypatch.setattr(usage, '_callers', set())
+    assert record_language_workload() == f'{__name__}:record_language_workload'
+    monkeypatch.setattr(usage, '_PLUMBING_MODULES', frozenset({usage.__name__}))
+    assert record_language_workload() == 'utils.batch_pipeline.leaf_timings:call'

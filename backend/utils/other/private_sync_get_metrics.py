@@ -45,6 +45,11 @@ _PLUMBING_MODULES = frozenset(
         'utils.other.storage',
         'utils.other.local_storage',
         'utils.other.audio_chunks',
+        # Shared batch readers and their timing wrapper: without these, every retained-audio
+        # read would be attributed to the helper instead of the workload that asked for it.
+        'utils.batch_pipeline.leaf_timings',
+        'utils.batch_pipeline.source_audio',
+        'utils.batch_pipeline.artifacts',
     }
 )
 _MAX_CALLERS = 64
