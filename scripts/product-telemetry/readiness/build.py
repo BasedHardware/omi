@@ -58,6 +58,22 @@ def saved_views(series, checkpoints, latency):
     }
 
 
+def bind_dashboard_timeline(sql, default_grain):
+    # PostHog passes the saved interval when the dashboard has no grouping override.
+    # Matching that interval keeps the chart's original lookback.
+    choices = ["{variables.timeline} != 'Chart default', {variables.timeline}"]
+    presets = {"day": "Daily · 30 days", "week": "Weekly · 12 weeks", "month": "Monthly · 6 months"}
+    for interval, preset in presets.items():
+        if interval != default_grain:
+            choices.append(f"{{filters.interval}} = '{interval}', '{preset}'")
+    choices.append("'Chart default'")
+    selector = "multiIf(\n    " + ",\n    ".join(choices) + "\n) AS dashboard_timeline"
+    first, body = sql.split(maxsplit=1)
+    if first.upper() == "WITH":
+        return "WITH " + selector + ",\n" + body
+    return "WITH " + selector + "\n" + sql
+
+
 def tile_definitions(manifest, args):
     bindings = dict(treatment=args.treatment, control=args.control)
     series = read(args.series)
@@ -94,6 +110,9 @@ def tile_definitions(manifest, args):
         if "filters" in tile:
             source["filters"] = tile["filters"]
         if tile.get("timeline"):
+            default_grain = parameters["default_grain"]
+            source["filters"] = {**tile.get("filters", {}), "interval": default_grain}
+            source["query"] = bind_dashboard_timeline(source["query"], default_grain)
             source["variables"] = {
                 args.timeline_variable: {
                     "variableId": args.timeline_variable,

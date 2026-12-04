@@ -1,5 +1,5 @@
 WITH @@timeline_grain@@ AS selected_grain,
-     multiIf({variables.timeline} = 'Daily · 30 days', 30, {variables.timeline} = 'Weekly · 12 weeks', 12, {variables.timeline} = 'Monthly · 6 months', 6, 60) AS periods_to_show
+     multiIf(dashboard_timeline = 'Daily · 30 days', 30, dashboard_timeline = 'Weekly · 12 weeks', 12, dashboard_timeline = 'Monthly · 6 months', 6, 60) AS periods_to_show
 SELECT period, round(100*ended_with/nullIf(paying_with,0),2) AS with_flags, round(100*ended_without/nullIf(paying_without,0),2) AS without_flags, paying_with,ended_with,paying_without,ended_without,multiIf(selected_grain='day',0.278,selected_grain='week',1.93,8.0) AS target_pct
 FROM (
  SELECT d.period AS period,countIf(s.grp = 'with' AND toDate(s.start_date) < d.period AND (s.trial_end IS NULL OR toDate(s.trial_end) < d.period) AND (s.ended_at IS NULL OR toDate(s.ended_at) >= d.period)) AS paying_with,

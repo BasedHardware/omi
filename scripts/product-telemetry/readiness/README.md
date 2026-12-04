@@ -36,7 +36,7 @@ Each line emitted by `build.py` contains a PostHog connector tool name and its i
 
 ## Timeline
 
-Choose **Daily · 30 days**, **Weekly · 12 weeks**, or **Monthly · 6 months** to set the time scale across the dashboard. **Chart default** restores the original windows. A bounded dashboard date override selects a custom range. The three recording-mode comparisons follow the time window. Cards labeled Today or Trailing 7 days retain their named windows.
+With **Timeline → Chart default**, select **grouped by → day, week, or month**, then **Preview**. Each insight stores its own default interval and uses its original lookback when that interval is selected. Choose **Daily · 30 days**, **Weekly · 12 weeks**, or **Monthly · 6 months** to set the time scale across the dashboard. An explicit Timeline preset takes precedence over **grouped by**. A bounded dashboard date override selects a custom range. The three recording-mode comparisons follow the time window. Cards labeled Today or Trailing 7 days retain their named windows.
 
 Firestore charts cover the dates of the supplied snapshot. The calendar view pools raw observations into New York calendar weeks starting Monday and calendar months. The first and last buckets can be partial. The snapshot covers up to eight local dates and includes 48 hourly buckets. Stripe and phone queries use their existing PostHog project time zone. Readiness percentages use conversation counts for the period. The legacy account median applies the five-record threshold within each period. Refresh all collectors when upgrading older snapshot files to generate the calendar distributions.
 
