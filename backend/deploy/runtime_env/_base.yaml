@@ -28,6 +28,9 @@ environment_shared:
         DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
         BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
         BPP_FENCE_PRECONDITION_EXEMPT: {value: 'true', category: ops_kill}
+        LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+        PUSHER_CREATOR_FILTER_FIRST: {value: 'true', category: ops_kill}
+        BATCH_READY_COUNT_CAP_ENABLED: {value: 'true', category: ops_kill}
         CONVERSATIONS_V3_RECORDING_ROTATION: {value: 'off', category: rollout}
         CONVERSATIONS_V3_ROTATION_MIN_SECONDS: {value: '180', category: rollout}
         CONVERSATIONS_V3_ROTATION_MAX_SECONDS: {value: '300', category: rollout}
@@ -548,6 +551,9 @@ environment_shared:
         DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
         CONVERSATION_TERMINAL_FAMILY_MODE: {value: 'on', category: ops_kill}
         BPP_FENCE_PRECONDITION_EXEMPT: {value: 'true', category: ops_kill}
+        LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+        PUSHER_CREATOR_FILTER_FIRST: {value: 'true', category: ops_kill}
+        BATCH_READY_COUNT_CAP_ENABLED: {value: 'true', category: ops_kill}
         PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
         HOSTED_LID_API_URL: {value: '', category: service_discovery}
         RECORD_SEAL_OVERLAP_TRIM_ENABLED: {value: 'true', category: ops_kill}
@@ -954,8 +960,11 @@ environment_shared:
           DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
           BPP_FENCE_PRECONDITION_EXEMPT: {value: 'true', category: ops_kill}
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+          PUSHER_CREATOR_FILTER_FIRST: {value: 'true', category: ops_kill}
+          BATCH_READY_COUNT_CAP_ENABLED: {value: 'true', category: ops_kill}
           BPP_CERT_MODE: {value: 'shadow', category: rollout}
-          CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
+          CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'true', category: ops_kill}
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
@@ -1378,8 +1387,11 @@ environment_shared:
           DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
           BPP_FENCE_PRECONDITION_EXEMPT: {value: 'true', category: ops_kill}
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+          PUSHER_CREATOR_FILTER_FIRST: {value: 'true', category: ops_kill}
+          BATCH_READY_COUNT_CAP_ENABLED: {value: 'true', category: ops_kill}
           BPP_CERT_MODE: {value: 'shadow', category: rollout}
-          CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
+          CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'true', category: ops_kill}
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
@@ -1755,8 +1767,11 @@ environment_shared:
           DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
           BPP_FENCE_PRECONDITION_EXEMPT: {value: 'true', category: ops_kill}
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+          PUSHER_CREATOR_FILTER_FIRST: {value: 'true', category: ops_kill}
+          BATCH_READY_COUNT_CAP_ENABLED: {value: 'true', category: ops_kill}
           BPP_CERT_MODE: {value: 'shadow', category: rollout}
-          CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
+          CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'true', category: ops_kill}
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
@@ -2114,8 +2129,11 @@ environment_shared:
           DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
           BPP_FENCE_PRECONDITION_EXEMPT: {value: 'true', category: ops_kill}
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
+          PUSHER_CREATOR_FILTER_FIRST: {value: 'true', category: ops_kill}
+          BATCH_READY_COUNT_CAP_ENABLED: {value: 'true', category: ops_kill}
           BPP_CERT_MODE: {value: 'shadow', category: rollout}
-          CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'false', category: rollout}
+          CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'true', category: ops_kill}
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}

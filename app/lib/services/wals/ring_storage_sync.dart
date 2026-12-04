@@ -1508,8 +1508,15 @@ class RingStorageSyncImpl implements RingStorageSync {
               persistenceProgress();
             }
           }
-        }).catchError((e) {
+        }).catchError((Object e, StackTrace stack) {
           Logger.debug('RingStorageSync: notification handler error: $e');
+          unawaited(DebugLogManager.logError(e, stack, 'RingStorageSync notification failed', {
+            'device': custodyDeviceId,
+            'phase': 'notification',
+            'error_type': e.runtimeType.toString(),
+            'start_seq': readStart,
+            'processed_records': recordsConsumed,
+          }));
           if (!completer.isCompleted) completer.complete(false);
         });
       },

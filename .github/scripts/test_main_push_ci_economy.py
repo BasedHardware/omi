@@ -15,11 +15,10 @@ Two workflows keep deliberate exceptions and are asserted as such:
   release planning (``plan-desktop-release.py``) requires this workflow's
   checks on the exact source SHA, so collapsing intermediate main SHAs would
   make them permanently unreleasable. It also must not gain push ``paths``.
-* ``mobile-app-checks.yml`` keys push runs per SHA for the same reason:
-  mobile release admission (``verify_mobile_release_admission.py``) consumes
-  a first-attempt push-event "Mobile App Checks" run on the exact release
-  SHA, and a pending push run replaced by a newer event leaves a cancelled
-  check no rerun can re-mint. It must not gain push ``paths`` either.
+* ``mobile-app-checks.yml`` now supplies release evidence from the merge queue
+  on the exact source SHA, while retaining ``workflow_dispatch`` for manual
+  re-minting. It deliberately has no main-push trigger because every main
+  commit has already passed its matching merge-group run.
 
 Workflows that also trigger on schedule, manual dispatch, or the merge queue
 (backend-hermetic-e2e, backend-unit-tests) guard the ref collapse with
@@ -66,7 +65,6 @@ COLLAPSE_PUSH_GUARDED_WORKFLOW_GROUPS = {
 # release admission treats as absent (skipped and absent never qualify).
 PER_SHA_PUSH_EVIDENCE_GROUPS = {
     "desktop-swift-ci.yml": "desktop-swift-${{ github.event.pull_request.number || github.sha }}-" + NIGHTLY_SUFFIX,
-    "mobile-app-checks.yml": "mobile-app-checks-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.sha) || format('run-{0}', github.run_id) }}-" + NIGHTLY_SUFFIX,
 }
 
 # workflow file -> push paths minimum set. These mirror the detect-changes /
@@ -102,7 +100,7 @@ PUSH_PATH_MIRRORS = {
 
 # Workflows whose push-event runs are consumed as per-SHA release evidence;
 # path-filtering their push trigger would make non-matching SHAs unreleasable.
-NO_PUSH_PATHS_WORKFLOWS = ("desktop-swift-ci.yml", "mobile-app-checks.yml")
+NO_PUSH_PATHS_WORKFLOWS = ("desktop-swift-ci.yml",)
 
 # Deploy/release/nightly workflows whose concurrency semantics are
 # load-bearing and outside this contract. Exact expected values guard against
@@ -206,6 +204,19 @@ class MainPushCICollapseContractTests(unittest.TestCase):
                     "push run with a newer one and release admission cannot re-mint that evidence"
                 ))
                 self.assertEqual(PR_CANCEL, concurrency["cancel-in-progress"])
+
+    def test_mobile_release_evidence_uses_merge_group_without_main_push(self):
+        doc = load_workflow("mobile-app-checks.yml")
+        on = doc.get("on") or {}
+        self.assertNotIn("push", on)
+        self.assertTrue({"merge_group", "schedule", "workflow_call", "workflow_dispatch"}.issubset(on))
+        self.assertNotIn("pull_request", on)
+        self.assertEqual(
+            "${{ always() && (github.event_name != 'pull_request' || !cancelled()) }}",
+            doc["jobs"]["mobile-release-eligibility"]["if"],
+        )
+        self.assertIn("merge_group", doc["jobs"]["dart-tests-kiritimati"]["if"])
+        self.assertIn("merge_group", doc["jobs"]["dart-tests-pago-pago"]["if"])
 
     def test_load_bearing_workflows_keep_their_concurrency(self):
         for name, (group, cancel) in UNTOUCHED_CONCURRENCY.items():

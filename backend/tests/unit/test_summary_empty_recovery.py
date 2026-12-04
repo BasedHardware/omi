@@ -1,6 +1,7 @@
 """Transcript recovery is lifetime-bounded; ownership races spend no empty budget."""
 
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 import importlib
 from unittest.mock import Mock
 
@@ -12,6 +13,7 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_sync_cross_job_assignment import chunk, intake
 from utils.conversations import summary_delivery as delivery
 from utils.enrichment import custody, outbox
+from utils.observability import queue_flow_transaction
 
 CONVERSATION = ('users', 'u', 'conversations', 'c')
 KEY = outbox.key('u', 'c')
@@ -256,12 +258,14 @@ def test_three_owned_empty_outputs_exhaust_once_and_preserve_structured_content(
         summary_processing.EmptyFailureOutcome.BLOCKED,
     ]
     assert store.rows[OUTBOX]['dormant'] and store.rows[OUTBOX]['summary_empty_failures'] == 3
+    assert store.rows[OUTBOX].get('expires_at') is None
     assert store.rows[CONVERSATION]['summary_due_at'] is None
     assert store.rows[CONVERSATION]['structured'] == before
 
 
-def test_lost_ack_preserves_a_banked_summary_despite_owner_change(store):
-    store.rows[OUTBOX].update(dormant=False, summary_empty_failures=2)
+def test_lost_ack_preserves_a_banked_summary_despite_owner_change(store, monkeypatch):
+    monkeypatch.setattr(summary_processing.time, 'time', lambda: 1000.0)
+    store.rows[OUTBOX].update(dormant=False, summary_empty_failures=2, record_notes_producers={'c': 3})
     store.rows[CONVERSATION].update(
         summary_processing_owner='winner', summary_output_present=True, summary_completed_at=150
     )
@@ -271,7 +275,10 @@ def test_lost_ack_preserves_a_banked_summary_despite_owner_change(store):
         is summary_processing.EmptyFailureOutcome.BLOCKED
     )
     assert store.rows[CONVERSATION] == before
-    assert store.rows[OUTBOX]['summary_seen']
+    receipt = store.rows[OUTBOX]
+    assert outbox.flow_state(receipt) == 'receipt'
+    assert receipt['record_notes_producers'] == {}
+    assert receipt['expires_at'] == datetime.fromtimestamp(1000, timezone.utc) + timedelta(days=30)
 
 
 def test_repeated_empty_cycles_stop_after_nine_calls_even_with_more_transcripts(store):
@@ -327,17 +334,22 @@ def test_final_record_replacement_rearms_in_its_assignment_transaction(store, re
     assert row['summary_blocked_reason'] == (None if rearms == 0 else delivery.EMPTY_LIFETIME_BLOCKED_REASON)
 
 
-@pytest.mark.parametrize('reason', sorted(delivery.EMPTY_BLOCKED_REASONS))
-def test_redirect_custody_cannot_reopen_either_empty_budget(store, monkeypatch, reason):
-    store.rows[OUTBOX]['summary_blocked_reason'] = reason
+@pytest.mark.parametrize(
+    'target,expected',
+    [('absent', []), ('receipt', []), ('live', ['done']), *((r, ['parked']) for r in delivery.EMPTY_BLOCKED_REASONS)],
+)
+def test_redirect_accounts_for_surviving_custody_and_preserves_empty_budgets(store, monkeypatch, target, expected):
     donor_key = outbox.key('u', 'donor')
     source = (outbox.COLLECTION, donor_key)
-    store.rows[source] = {
-        **store.rows[OUTBOX],
-        'conversation_id': 'donor',
-        'dormant': False,
-        'due_at': 220,
-    }
+    store.rows[source] = {**store.rows[OUTBOX], 'conversation_id': 'donor', 'dormant': False, 'due_at': 220}
+    if target == 'absent':
+        del store.rows[OUTBOX]
+    elif target == 'receipt':
+        store.rows[OUTBOX] = {'dormant': True, 'summary_seen': True}
+    elif target == 'live':
+        store.rows[OUTBOX].update(dormant=False, due_at=240, summary_blocked_reason=None)
+    else:
+        store.rows[OUTBOX]['summary_blocked_reason'] = target
 
     def privacy_snapshot(_client, _transaction, _uid, *, conversation_ids, snapshots):
         snapshots['conversations'] = {
@@ -345,13 +357,19 @@ def test_redirect_custody_cannot_reopen_either_empty_budget(store, monkeypatch, 
             'c': {'deleted': False},
         }
 
+    events = []
+    monkeypatch.setattr(queue_flow_transaction, 'record_queue_rows', lambda *args: events.append(args))
     monkeypatch.setattr(outbox, 'get_firestore_client', lambda: store)
     monkeypatch.setattr(custody, 'assert_batch_write_allowed', privacy_snapshot)
-    assert custody.transfer_redirect(donor_key, 'old-token', 'worker', 'c', now=200) is None
+    result = custody.transfer_redirect(donor_key, 'old-token', 'worker', 'c', now=200)
     assert source not in store.rows
+    assert events == [('enrichment_outbox', event, 1) for event in expected]
     pending = store.rows[OUTBOX]
-    assert pending['dormant'] and pending['due_at'] is None
-    assert pending['summary_blocked_reason'] == reason and pending['summary_empty_failures'] == 3
+    if target in delivery.EMPTY_BLOCKED_REASONS:
+        assert result is None and pending['dormant'] and pending['due_at'] is None
+        assert pending['summary_blocked_reason'] == target and pending['summary_empty_failures'] == 3
+    else:
+        assert result and not pending['dormant'] and pending['due_at'] == 220
 
 
 def _expired_commits(store, monkeypatch, *, failures):

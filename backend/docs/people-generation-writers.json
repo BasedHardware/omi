@@ -37,7 +37,7 @@
   "backend/database/speaker_assignment_effects.py:persist_assignment_effects": "2b72cedf6786e162dda1696dcc774eb7ddd803585e999040e1acba22f1971a05",
   "backend/database/speaker_auto_enroll.py:publish": "122adf8fe83049b3e2669dd161b02d459065d36b31fe95fae761e65376744ce2",
   "backend/database/speaker_auto_enroll.py:publish.commit": "d18fb9f2b4745b0af9359aed727b88abdb529275121d4a7b8ac63bb8c730cd7a",
-  "backend/database/speaker_auto_enroll.py:retract_conversation": "b57ca5f7811ae457008ff2522086f77159f50464b9cc566deb7e04c8e1224449",
+  "backend/database/speaker_auto_enroll.py:retract_conversation": "9827dc2b19b1e04d328ae57a38b438f460d321c96ac7e0e9bb86700f4260d81a",
   "backend/database/speaker_auto_enroll.py:retract_conversation.commit": "efec1ed7441da81712c6a2c2ced724fca7a7c72bbda0ecc39dc3caa4007f96b3",
   "backend/database/speaker_auto_enroll.py:revoke_person": "dc8bc37467813776a979f67bc320a603d6d014a1e8a41ebdbf786d2a9b5b452b",
   "backend/database/speaker_auto_enroll.py:revoke_person.commit": "005d026d79d707ad0f0ddf6c9152ed1f28f430c5bf594aac6810c4e01bd00fcc",

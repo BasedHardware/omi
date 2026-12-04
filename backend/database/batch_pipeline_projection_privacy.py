@@ -3,6 +3,8 @@
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 
+from utils.observability.queue_flow_transaction import track_queue_transaction
+from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
 
 from database.batch_pipeline_privacy import BatchPrivacyReason
@@ -51,7 +53,7 @@ def hold(store, segment_id, binding, now, reason, *, policy):
     if not isinstance(reason, BatchPrivacyReason) or reason not in HOLD_REASONS:
         raise ProjectionBlocked('unrecognized privacy hold reason')
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(transaction):
         session = store.session(segment_id, binding, now, policy=policy)
         session.prepare(transaction, replay=False, privacy_refusal=reason)
@@ -99,6 +101,7 @@ def hold(store, segment_id, binding, now, reason, *, policy):
                 'obligation_due_at': entry['committed_at'] + 900,
             },
         )
+        flow.stage_projection(transaction, session.entry, entry.get('projection_state'))
         transaction.set(session.result_ref, entry)
         if not settled and not existing:
             transaction.update(session.owner_ref, {'projection_watermark': segment_id})
@@ -118,7 +121,7 @@ def hold(store, segment_id, binding, now, reason, *, policy):
 def resume(store, segment_id, binding, now, *, policy):
     """An explicit replay restores progress only after all ordinary fences pass."""
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(transaction):
         session = store.session(segment_id, binding, now, policy=policy)
         session.prepare(transaction, replay=False, privacy_replay=True)
@@ -151,6 +154,7 @@ def resume(store, segment_id, binding, now, *, policy):
             # ever moving the owner's watermark back to an older result.
             entry['projection_state'] = 'pending'
         entry.update(arm_projection(entry, now))
+        flow.stage_projection(transaction, session.entry, entry.get('projection_state'))
         transaction.set(session.result_ref, entry)
         return entry
 

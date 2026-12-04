@@ -8,6 +8,8 @@ import re
 from typing import Any, TypeGuard
 
 from google.api_core.exceptions import FailedPrecondition, GoogleAPICallError, InvalidArgument, NotFound
+from utils.observability.queue_flow import record_queue_rows
+from utils.observability.queue_flow_transaction import track_queue_transaction
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_client import _parse_batch_get  # pyright: ignore[reportPrivateUsage]
 
@@ -270,7 +272,7 @@ def _settle(client, uid):
 
 
 def _authorize(client, reference, authority, uid, reason, event, artifact=None, *, retire_audio=None):
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def apply(transaction):
         authority.fence(transaction)
         latest = reference.get(transaction=transaction)
@@ -322,7 +324,7 @@ def _advance(
         if reason == 'account_deleted' and not _account_is_erased(client, uid, transaction):
             if complete and artifact is None:
                 transaction.delete(reference)
-                return True
+                return 'retired'
             return False
         if artifact is not None:
             current = artifact.reference.get(transaction=transaction)
@@ -348,7 +350,18 @@ def _advance(
             transaction.update(reference, changes)
         return True
 
-    return apply(client.transaction())
+    advanced = apply(client.transaction())
+    if advanced:
+        if complete:
+            record_queue_rows(
+                'privacy_late_erasure',
+                'done',
+                accepted_at=event.create_time,
+                disposition='retired' if advanced == 'retired' else 'done',
+            )
+        elif receipt_retry is not None and 'execute_at' in receipt_retry:
+            record_queue_rows('privacy_late_erasure', 'in')
+    return bool(advanced)
 
 
 def _historical_get_all(client, documents, fields, read_time):
@@ -405,6 +418,7 @@ def _certify_scope(client, event, uid, reason, source, changed_at, now, origin=N
     option = firestore.LastUpdateOption(event.update_time)
     if not owed:
         event.reference.delete(option=option)
+        record_queue_rows('privacy_late_erasure', 'done', accepted_at=event.create_time, disposition='retired')
         return 'superseded'
     changes = {'scope_verified': True, 'due_at': firestore.DELETE_FIELD, 'execute_at': max(now, changed_at + DELAY)}
     event.reference.update(changes if origin is None else origin.park(changes), option=option)
@@ -458,6 +472,8 @@ def _receipt_failure(client, event, authority, uid, reason, now, artifact, error
     ):
         return 'changed'
     if dead:
+        if direct:
+            record_queue_rows('privacy_late_erasure', 'parked')
         POST_WINDOW_DEAD_LETTERS.labels(str(error)).inc()
         logger.error('batch privacy late sweep receipt dead-lettered cause=%s', error)
         return 'dead_lettered'
@@ -648,6 +664,7 @@ def _intent_failure(event, now, error, field):
         },
     ):
         return 'changed'
+    record_queue_rows('privacy_late_erasure', 'parked')
     POST_WINDOW_DEAD_LETTERS.labels(str(error)).inc()
     logger.error('batch privacy late sweep intent dead-lettered cause=%s', error)
     return 'dead_lettered'
@@ -678,6 +695,8 @@ def reconcile_batch_privacy_late_sweeps(limit: int = 4, *, firestore_client: Any
             except Exception:
                 pass  # Another runner may already have moved or completed the row.
             outcome = 'retry'
+        if outcome in ('retry', 'held', 'paused', 'early', 'waiting_for_upload', 'changed'):
+            record_queue_rows('privacy_late_erasure', 'noop')
         counts[outcome] = counts.get(outcome, 0) + 1
     queue = client.collection(COLLECTION)
     observe_post_window_pending(queue, 'due_at', 'artifact_proof')

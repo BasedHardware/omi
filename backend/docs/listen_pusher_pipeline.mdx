@@ -108,7 +108,12 @@ Such a short conversation stays hidden when a listed full conversation starts or
 (`visibility.hide_short_beside`): it is a fragment of
 the talk Home already shows. One with no full conversation beside it stays listed. Late speech joins the
 published card after it (`CONVERSATIONS_V3_ABSORB_LATE_SPEECH`) only across pauses of at most 5 minutes
-(`planner.ABSORB_REACH`).
+(`planner.ABSORB_REACH`). When either side has an untrusted capture time, a late join needs a shared
+original WAL or an explicit estimated clock run in the same device upload. The last published card in
+the planned window can also take a trailing part with that evidence. Trusted device-sync speech that
+landed at least five minutes late can extend it across a file boundary when the two speech edges on the
+same device clock are at most two seconds apart. Manual Ends, other published intervals, the two-hour
+cap and the existing late notes rewrite limit bound the extension.
 With the flag-store rule `pending_audio_card` on for an account, the first default Home page of the phone
 app carries one unstored `processing` row (`tile_state: transcribing`) for audio that is on the server
 and not transcribed yet: batch units without a result, captured in the last 2 hours, at least 60 s of audio
@@ -281,6 +286,10 @@ measures skipped and written rows by caller. `omi_conversations_v3_reconcile_bil
 measures confirmed builder writes, including leases and Home feed writes. Downstream notes
 processing has separate write attribution.
 
+Before the builder first locks a device-sync window, its commit checks the loaded sync sources' speech
+landing stamps and content revisions against the transaction's reads. A changed source stays pending
+for the owner's coalesced retry. `CONVERSATIONS_V3_SETTLE_ON_LANDING=off` disables this check.
+
 `CONVERSATIONS_V3_SETTLE_ON_LANDING` defaults to on. Live stretch cohesion at the default
 timing settles from the later of recorded speech end and `v3_speech_landed_at`, so a late
 batch of short topics joins its sit-down instead of locking on arrival. For owners listed in
@@ -393,6 +402,17 @@ same response. `CONVERSATIONS_V3_RECONCILE_RETRY_RESPONSE` defaults to on. Set i
 `off` on backend-sync to restore the prior HTTP error mapping. See the
 [reconcile retry change note](./listen_pusher_pipeline/changes/2026-11-25-v3-reconcile-retry-contract.md)
 for retry metrics and processing settlement.
+
+The `/v1/conversations-v3/reconcile` and `/v1/conversations-v3/backfill` Cloud Tasks
+routes answer retryable provider faults with HTTP 409 `dependency_warming`; Cloud Tasks
+uses queue backoff and ignores `Retry-After`. A typed retryable 503 from the shared
+composition boundary is translated without a second metric. Owner-busy on native
+manual-ready reconcile and backfill answers 409 `locked`; ordinary background
+reconcile acknowledges `busy` with HTTP 200 while another pass owns the work. The
+`CONVERSATION_PROCESSING_RETRYABLE_PROVIDER_FAILURE_ENABLED` switch defaults to on;
+off restores the generic 500 provider-failure path. Synchronous mobile processing
+continues to use typed 503 + `Retry-After` while the switch is on. See the
+[provider retry change note](./listen_pusher_pipeline/changes/2026-11-23-v3-outline-retryable-503.md).
 
 
 ## Pre-recorded Modulate credit-refusal failover
@@ -3446,6 +3466,33 @@ The job and task payload never contain transcript text, raw BYOK keys, headers,
 or raw exception text. `blocked_byok` is an explicit recovery state: durable
 offline BYOK is not supported without a separately reviewed credential broker;
 the worker must never silently use Omi keys.
+
+#### Keyed managed notes
+
+`LISTEN_FINALIZATION_NOTES_V2_ADMISSION` defaults off. Setting it to `on`
+allows newly created managed listen-finalization jobs to persist
+`notes_gateway_protocol: 2` while `CONVERSATION_NOTES_AGENT_ENABLED` is off.
+The job producer cannot yet see the evidence used by the agent planner.
+Unpinned jobs retain their existing transport. Pinned jobs remain one-shot
+through redelivery and redrive, including after admission is disabled or
+agentic notes are re-enabled.
+
+Pinned one-shot managed notes use `POST /v1/chat/completions/operations-v2`
+with an `Idempotency-Key` bound to the original job and positive source
+revision. The gateway checks the request fingerprint separately. Jobs without
+a positive source revision use revision zero for one stable job identity.
+They cannot participate in Go handback.
+A successful response must acknowledge that key. A match on a committed
+operation returns the saved result without another provider dispatch.
+
+The dormant `LLM_GATEWAY_NOTES_RESULT_SWEEP_ENABLED` switch controls physical
+removal of expired sealed payloads. The sweep retains the attempt claim and
+its existing replay refusal. Activation requires recorded custody approval.
+
+Interrupted Go handback keeps the submitted source revision and key, advances
+the owner epoch, and creates a Python continuation in the same transaction.
+The continuation GETs the committed result in the original caller scope.
+A newer source revision has a separate key.
 
 #### Replay without changing listen admission
 
@@ -10528,8 +10575,7 @@ status, erasure and outstanding work. Keep a receipt-capable artifact serving
 until all obligations have settled; an older artifact cannot interpret them.
 
 The existing fleet timeliness sampler exports
-`omi_record_wal_handoff_pending_files` (capped at 10001; a saturated value is a
-lower bound), `omi_record_wal_handoff_oldest_age_seconds`, and the last successful
+`omi_record_wal_handoff_pending_files` (exact indexed count), `omi_record_wal_handoff_oldest_age_seconds`, and the last successful
 sample timestamp. An unavailable sample exports unknown values, never a healthy
 zero. Answer counters have only `accepted`, `replayed`, and `refused` outcomes.
 The exact `omi_record_wal_handoff_pending_bytes` gauge includes conservative
@@ -10716,6 +10762,6 @@ A `GET /v1/conversations/{conversation_id}/summary/live-catchup/stream` requests
 
 ## Mobile recording reliability reports
 
-Opted-in mobile installations post allowlisted recording intervals and phone acknowledgment times to `POST /v1/mobile/chunk-diagnostics` under the authenticated account. The mobile flag is `mobile-private-chunk-diagnostics`. Ingestion requires `MOBILE_CHUNK_DIAGNOSTICS_ENABLED=true` after the serving database TTL is active. Each report covers at most 30 days and contains up to 64 pages of 200 chunks. Account deletion and the serving deletion fence apply. Opening Diagnostics requests the full eligible retained timeline with a one-minute cooldown. The 12-hour report includes newly completed and outstanding chunks.
+Mobile installations with reporting enabled post allowlisted recording intervals and phone acknowledgment times to `POST /v1/mobile/chunk-diagnostics` under the authenticated account. The mobile flag is `mobile-private-chunk-diagnostics`. Ingestion requires `MOBILE_CHUNK_DIAGNOSTICS_ENABLED=true` after the serving database TTL is active. Each report covers at most 30 days and contains up to 64 pages of 200 chunks. Account deletion and the serving deletion fence apply. Opening Diagnostics requests the full eligible retained timeline with a one-minute cooldown. The 12-hour report includes newly completed and outstanding chunks.
 
 Named support operators can post `uid`, a 12-hour UTC `window` and the optional `after` cursor to `/v1/admin/chunk-diagnostics/lookup`. Follow `next` for additional pages. Distinguish capture intervals, server acceptance, server completion and mobile confirmation. Missing evidence is unknown. See the [report fields, retention setup and cost examples](listen_pusher_pipeline/changes/2026-12-02-private-chunk-timeline.md).

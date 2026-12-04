@@ -13,7 +13,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Jaa noin 12 tunnin välein Omin tuen kanssa osien tarkat tallennusajat, lähetyksen ja vahvistuksen tila sekä laitteen kunto. Raportit yhdistetään tiliisi ja säilytetään 30 päivää. Ne eivät sisällä ääntä tai keskustelutekstiä. Raportti lähetetään myös, kun avaat tämän näkymän, enintään kerran minuutissa.';
+      'Lähetä tallennusajat, lähetyksen tila ja laitteen tila Omin tukeen puuttuvien tallenteiden selvittämiseksi. Raportit eivät sisällä ääntä tai litterointeja.';
 
   @override
   String get sessionExpiredSignInAgain => 'Istunto on vanhentunut — kirjaudu uudelleen.';
@@ -16653,4 +16653,44 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'Ei uusia tehtäviä tässä yhteenvedossa.';
+
+  @override
+  String get newOwnerOfferTitle => 'Ennen kuin lähdet';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Hanki Omi Pron ensimmäinen vuosi kertaluonteiseen hintaan uusille omistajille.';
+
+  @override
+  String get newOwnerOfferPeriod => 'ensimmäiseltä vuodelta';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Sen jälkeen $regular/vuosi. Peruuta milloin tahansa.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Tarjous päättyy $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Lunasta tarjous';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Tänään veloitetaan $price. Uusiutuu hintaan $regular/vuosi, ellet peru kohdassa Asetukset > Paketti ja käyttö.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pron ensimmäinen vuosi hintaan $price $date asti';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Uuden omistajan hinnan viimeinen päivä';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Pron ensimmäisen vuoden hinta $price päättyy $date';
+  }
 }

@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "اشتراک‌گذاری گزارش‌های قابلیت اطمینان ضبط",
-    "chunkTimelineSharingDescription": "تقریباً هر ۱۲ ساعت، زمان دقیق ضبط هر بخش، وضعیت بارگذاری و تأیید و وضعیت دستگاه را با پشتیبانی Omi به اشتراک بگذارید. گزارش‌ها به حساب شما مرتبط می‌شوند و ۳۰ روز نگهداری می‌شوند. صدا یا متن مکالمه در آن‌ها نیست. با باز کردن این صفحه نیز گزارش ارسال می‌شود، حداکثر یک‌بار در دقیقه.",
+    "chunkTimelineSharingDescription": "برای بررسی ضبط‌های ناپدیدشده، زمان ضبط، وضعیت بارگذاری و وضعیت دستگاه را برای پشتیبانی Omi بفرستید. گزارش‌ها شامل صدا یا متن پیاده‌شده نیستند.",
     "@@locale": "fa",
     "sessionExpiredSignInAgain": "جلسه منقضی شد — دوباره وارد شوید.",
     "@@last_modified": "2024-12-26",
@@ -12510,5 +12510,15 @@
     "recapScreenTimeTitle": "زمان استفاده از صفحه‌نمایش",
     "recapScreenTimeExplainer": "از Omi برای Mac. وقفه‌های بیش از ۵ دقیقه محاسبه نمی‌شوند.",
     "recapNoMemories": "در این خلاصه خاطرهٔ جدیدی وجود ندارد.",
-    "recapNoTasks": "وظیفه جدیدی در این خلاصه وجود ندارد."
+    "recapNoTasks": "وظیفه جدیدی در این خلاصه وجود ندارد.",
+    "newOwnerOfferTitle": "پیش از رفتن",
+    "newOwnerOfferSubtitle": "سال اول Omi Pro را با قیمت ویژه و یک‌باره مالکان جدید بگیرید.",
+    "newOwnerOfferPeriod": "برای سال اول",
+    "newOwnerOfferThen": "سپس {regular}/سال. هر زمان که بخواهید لغو کنید.",
+    "newOwnerOfferEnds": "پیشنهاد در {date} تمام می‌شود",
+    "newOwnerOfferCta": "دریافت پیشنهاد",
+    "newOwnerOfferFinePrint": "امروز {price} پرداخت می‌شود. با قیمت {regular}/سال تمدید می‌شود، مگر اینکه از تنظیمات، سپس طرح و استفاده لغو کنید.",
+    "newOwnerOfferRowMinutesMeta": "سال اول Pro با {price} تا {date}",
+    "newOwnerOfferLastDayTitle": "آخرین روز قیمت ویژه مالکان جدید",
+    "newOwnerOfferLastDayMeta": "قیمت {price} برای سال اول Pro در {date} تمام می‌شود"
 }

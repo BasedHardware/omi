@@ -1,6 +1,8 @@
 """Restrictive lease revocation for privacy-fenced work, without resurrection."""
 
 from typing import Any
+from utils.observability.queue_flow_transaction import track_queue_transaction
+from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 from database.batch_pipeline_shadow_hook import mirror_refresh
@@ -19,7 +21,7 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
     """
     reference = client.collection(f'{namespace}_jobs').document(segment_id)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def revoke(transaction):
         job = reference.get(transaction=transaction).to_dict() or {}
         if job.get('state') not in {'leased', 'retry', 'allowance_held'} | PROVIDER_STATES:
@@ -36,6 +38,7 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
             update = {'state': 'privacy_blocked', 'token': '', 'lease_until': 0.0, 'privacy_blocked_at': now}
             if job['state'] in PROVIDER_STATES:
                 update['merge_pending'] = False
+            flow.stage_job(transaction, job, {**job, **update})
             transaction.update(reference, update)
             return True
         return False

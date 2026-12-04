@@ -250,6 +250,11 @@
     "BATCH_PIPELINE_MERGE_HEAD_WAIT_SECONDS": {
       "seeded": "2026-10-25"
     },
+    "BATCH_PIPELINE_MERGE_QUEUED_GPU_FRESH_BYPASS_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-09",
+      "registry": "config/feature-flags.yaml"
+    },
     "BATCH_PIPELINE_MERGE_STALE_HEAD_PROMOTE_ENABLED": {
       "owner": "q12-post-seal",
       "review_by": "2026-12-18",
@@ -1018,6 +1023,11 @@
       "review_by": "2026-12-14",
       "registry": "config/feature-flags.yaml"
     },
+    "RECORD_INTAKE_EXTENDED_FRESH_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-09",
+      "registry": "config/feature-flags.yaml"
+    },
     "RECORD_NOTES_EAGER_ENABLED": {
       "owner": "q12-post-seal",
       "review_by": "2026-12-14",
@@ -1285,6 +1295,10 @@
     "SYNC_RECORD_COVERAGE_WAIT_TTL_SECONDS": {
       "owner": "Goal: Margin (SCA-3376)",
       "review_by": "2026-12-11"
+    },
+    "SYNC_DECODE_FAILURE_TERMINAL_REFUSAL": {
+      "owner": "Goal: Pipeline (SCA-6694)",
+      "review_by": "2027-01-04"
     },
     "SYNC_RECORD_DECODE_FAILURE_MEMO": {
       "owner": "omi-pipeline / SCA-2229",

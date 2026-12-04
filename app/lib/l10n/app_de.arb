@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "Berichte zur Aufnahmezuverlässigkeit teilen",
-    "chunkTimelineSharingDescription": "Teile etwa alle 12 Stunden die genauen Aufnahmezeiten einzelner Abschnitte, den Upload- und Bestätigungsstatus sowie den Gerätezustand mit dem Omi-Support. Die Berichte sind mit deinem Konto verknüpft, werden 30 Tage gespeichert und enthalten weder Audio noch Gesprächstexte. Auch beim Öffnen dieses Bildschirms wird ein Bericht gesendet, höchstens einmal pro Minute.",
+    "chunkTimelineSharingDescription": "Sende Aufnahmezeiten, Uploadstatus und Gerätezustand an den Omi-Support, damit er fehlende Aufnahmen untersuchen kann. Die Berichte enthalten weder Audio noch Transkripte.",
     "@@locale": "de",
     "sessionExpiredSignInAgain": "Deine Sitzung ist abgelaufen — melde dich erneut an.",
     "appTitle": "Omi",
@@ -5004,5 +5004,15 @@
     "recapScreenTimeTitle": "Bildschirmzeit",
     "recapScreenTimeExplainer": "Von Omi für Mac. Pausen über 5 Minuten werden nicht mitgezählt.",
     "recapNoMemories": "Keine neuen Erinnerungen in diesem Recap.",
-    "recapNoTasks": "Keine neuen Aufgaben in diesem Recap."
+    "recapNoTasks": "Keine neuen Aufgaben in diesem Recap.",
+    "newOwnerOfferTitle": "Bevor du gehst",
+    "newOwnerOfferSubtitle": "Hol dir dein erstes Jahr Omi Pro zum einmaligen Neukundenpreis.",
+    "newOwnerOfferPeriod": "im ersten Jahr",
+    "newOwnerOfferThen": "Danach {regular}/Jahr. Jederzeit kündbar.",
+    "newOwnerOfferEnds": "Angebot endet am {date}",
+    "newOwnerOfferCta": "Angebot sichern",
+    "newOwnerOfferFinePrint": "Heute werden {price} abgebucht. Verlängert sich zu {regular}/Jahr, außer du kündigst unter Einstellungen > Abonnement & Nutzung.",
+    "newOwnerOfferRowMinutesMeta": "Erstes Jahr Pro für {price} bis zum {date}",
+    "newOwnerOfferLastDayTitle": "Letzter Tag für deinen Neukundenpreis",
+    "newOwnerOfferLastDayMeta": "Erstes Jahr Pro für {price} nur bis zum {date}"
 }

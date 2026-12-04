@@ -137,7 +137,24 @@ def strict(monkeypatch):
 
 
 def sample(name, **labels):
-    return REGISTRY.get_sample_value(name, labels) or 0.0
+    for metric in REGISTRY.restricted_registry([name]).collect():
+        for point in metric.samples:
+            if point.labels == labels:
+                return point.value
+    return 0.0
+
+
+def registry_samples():
+    """Every sample in the registry, from one collection pass, keyed by name and its labels.
+
+    ``get_sample_value`` collects every family in the registry on each call, so a series read that asks
+    for its samples one by one pays that whole pass once per sample. A read is one pass instead.
+    """
+    return {
+        (row.name, tuple(sorted(row.labels.items()))): row.value
+        for family in REGISTRY.collect()
+        for row in family.samples
+    }
 
 
 class Series:
@@ -148,20 +165,25 @@ class Series:
 
     @staticmethod
     def read():
+        values = registry_samples()
+
+        def value(name, **labels):
+            return values.get((name, tuple(sorted(labels.items()))), 0.0)
+
         return {
-            'matched': sample('omi_conversations_v3_end_request_matches_total', result='matched'),
-            'missing': sample('omi_conversations_v3_end_request_matches_total', result='missing'),
-            'summary': sample('omi_conversations_v3_end_request_to_summary_seconds_count'),
-            'summary_sum': sample('omi_conversations_v3_end_request_to_summary_seconds_sum'),
-            'title': sample('omi_conversations_v3_end_request_to_title_seconds_count'),
-            'title_sum': sample('omi_conversations_v3_end_request_to_title_seconds_sum'),
+            'matched': value('omi_conversations_v3_end_request_matches_total', result='matched'),
+            'missing': value('omi_conversations_v3_end_request_matches_total', result='missing'),
+            'summary': value('omi_conversations_v3_end_request_to_summary_seconds_count'),
+            'summary_sum': value('omi_conversations_v3_end_request_to_summary_seconds_sum'),
+            'title': value('omi_conversations_v3_end_request_to_title_seconds_count'),
+            'title_sum': value('omi_conversations_v3_end_request_to_title_seconds_sum'),
             **{
-                f'tap_{name}{suffix}': sample(f'omi_conversations_v3_end_tap_to_{name}_seconds{kind}')
+                f'tap_{name}{suffix}': value(f'omi_conversations_v3_end_tap_to_{name}_seconds{kind}')
                 for name in ('request', 'summary', 'title')
                 for suffix, kind in (('', '_count'), ('_sum', '_sum'))
             },
             **{
-                f'tap_{result}': sample('omi_conversations_v3_end_request_taps_total', result=result)
+                f'tap_{result}': value('omi_conversations_v3_end_request_taps_total', result=result)
                 for result in metrics.END_TAP_RESULTS
             },
         }

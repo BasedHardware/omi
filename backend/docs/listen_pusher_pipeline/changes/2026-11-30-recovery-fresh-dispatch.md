@@ -62,6 +62,11 @@ Measured in production on 2026-11-30 (job rows, time and state fields only; requ
    Set the catch-up window (up to 7 days) while the recovery queue and the builder queues have room, and unset
    it when the stock is gone.
 
+To reconcile the recovery queue on its own, dispatch **Config Train (ops file)** for prod with
+`queue=batch-quarantine-recovery` and `mode=plan`. Inspect the queue diff, then dispatch
+`mode=apply` with the same queue and reviewed source SHA. The train verifies the serving queue against the
+ops file. Production declares 64 concurrent dispatches at 8/s. Account enrollment is a separate operation.
+
 For a trial account, confirm its affected job rows reached `recovery.prepared_at` and compare that timestamp
 with `quarantined_at` for the refusal delay and `enqueued_at` for the full admission-to-recovery delay. The
 histogram aggregates by cohort across the fleet and the gauge reports the active leader’s page across owners.

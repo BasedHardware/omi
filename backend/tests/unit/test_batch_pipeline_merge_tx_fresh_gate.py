@@ -14,6 +14,7 @@ from tests.unit.test_batch_pipeline_merge_fresh_first import (
     admitted,
     complete,
     merge_for,
+    project_through,
 )
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction
 from utils.batch_pipeline.merge import HEAD_WAIT_UNAVAILABLE_RETRY_SECONDS
@@ -258,3 +259,101 @@ def test_memory_transaction_finds_first_and_ready_past_terminal_rows():
         store.rows['jobs', '0']['state'] = state
         first, ready = store.run(lambda tx: (tx.fresh_first_pending(OWNER), tx.fresh_first_ready_pending(OWNER)))
         assert first['segment_id'] == '0' and ready['segment_id'] == '40'
+
+
+@pytest.mark.parametrize(
+    'head_update,elapsed,enabled,sibling,expected',
+    [
+        ({}, 59, True, False, None),
+        ({}, 60, True, False, 'new'),
+        ({}, 60, False, False, None),
+        ({}, 60, True, True, None),
+        ({'state': 'leased'}, 60, True, False, None),
+        ({'available_at': NOW + 61}, 60, True, False, None),
+        ({'stt_route': {'stt_route': 'provider'}}, 60, True, False, None),
+    ],
+)
+def test_queued_gpu_head_cannot_hide_fresh_result_behind_depth_hold(
+    head_update, elapsed, enabled, sibling, expected, monkeypatch
+):
+    monkeypatch.setenv('BATCH_PIPELINE_MERGE_QUEUED_GPU_FRESH_BYPASS_ENABLED', str(enabled).lower())
+    store, queue, leases = admitted(
+        {
+            'previous': (100, CATCH_UP),
+            'queued': (1000, FRESH),
+            'catch-up': (2000, CATCH_UP),
+            'new': (90_000, FRESH),
+        }
+    )
+    complete(queue, leases, 'previous')
+    merge = merge_for(store, depth=1, wait=60)
+    assert merge.commit_next('heavy', NOW)['segment_id'] == 'previous'
+    queued = store.rows['jobs', 'queued']
+    queued.update({'state': 'ready', 'priority': 1, 'available_at': NOW, **head_update})
+    assert queued['fresh_capture'] is True
+    if sibling:
+        monkeypatch.setenv('RECORD_FRESH_MERGE_ENABLED', 'false')
+        binding = {'native_record': True, 'segment_ids': ['queued', 'new']}
+        queued['projection_binding'] = binding
+        store.rows['jobs', 'new']['projection_binding'] = binding
+    complete(queue, leases, 'catch-up')
+    complete(queue, leases, 'new')
+
+    entry = merge.commit_next('heavy', NOW + elapsed)
+    if expected is None:
+        assert entry is None
+        return
+    assert entry['segment_id'] == expected
+    assert entry['head_wait_bypass'] and entry['fresh_first']
+    assert entry['previous_segment_id'] == 'previous'
+    assert store.rows['jobs', 'queued']['state'] == 'ready'
+    assert store.rows['jobs', 'catch-up']['state'] == 'result_ready'
+
+    # Once the skipped audio settles, it can still append and retain the new watermark.
+    store.rows['jobs', 'queued']['state'] = 'leased'
+    complete(queue, leases, 'queued', NOW + elapsed + 1)
+    late = merge.commit_next('heavy', NOW + elapsed + 1)
+    assert late['segment_id'] == 'queued'
+    assert late['late_capture'] and late['previous_segment_id'] == 'new'
+    assert store.rows['owners', OWNER]['watermark']['segment_id'] == 'new'
+
+
+def test_queued_gpu_fresh_bypass_stops_when_projection_advances_between_attempts(monkeypatch):
+    store, queue, leases = admitted(
+        {
+            'previous': (100, CATCH_UP),
+            'queued': (1000, FRESH),
+            'catch-up': (2000, CATCH_UP),
+            'new': (90_000, FRESH),
+        }
+    )
+    complete(queue, leases, 'previous')
+    merge = merge_for(store, depth=1, wait=60)
+    assert merge.commit_next('heavy', NOW)['segment_id'] == 'previous'
+    store.rows['jobs', 'queued'].update(state='ready', priority=1, available_at=NOW)
+    complete(queue, leases, 'catch-up')
+    complete(queue, leases, 'new')
+
+    run = store.run
+    attempts = 0
+
+    def advance_after_depth_hold(body):
+        nonlocal attempts
+        entry = run(body)
+        attempts += 1
+        if attempts == 2:
+            # The ordinary after-wait attempt found a full projection chain.
+            assert entry is None
+            project_through(store, 'previous')
+        return entry
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, 'run', advance_after_depth_hold)
+        assert merge.commit_next('heavy', NOW + 60) is None
+        assert attempts == 3
+
+    assert store.rows['jobs', 'new']['state'] == 'result_ready'
+    entry = merge.commit_next('heavy', NOW + 60)
+    assert entry['segment_id'] == 'catch-up'
+    assert entry['previous_segment_id'] == 'previous'
+    assert not entry.get('fresh_first')

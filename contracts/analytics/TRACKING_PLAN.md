@@ -154,7 +154,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | productJourneyStarted | Product Journey Started | journey, surface, object_id | active | mobile-product-outcomes |
 | productJourneyFirstResult | Product Journey First Result | journey, surface, object_id, duration_ms | active | mobile-product-outcomes |
 | productJourneyOutcome | Product Journey Outcome | journey, surface, object_id, outcome, failure, duration_ms, result_count | active | mobile-product-outcomes |
-| productValueEvent | Product Value | kind, surface, object_id | active | mobile-product-outcomes |
+| productValueEvent | Product Value | kind, surface, object_id, home_passage_ms, home_passage_ready_ms | active | mobile-product-outcomes |
 | conversationAction | Conversation Action | action, surface | active | mobile-conversation-actions |
 | conversationAskOpened | Conversation Ask Opened | conversation_state | active | mobile-conversation-ask-state |
 | speakerTagPromptsViewed | Speaker Tag Prompts Viewed | prompt_count, first_time | active | speaker-tag-prompts-funnel |

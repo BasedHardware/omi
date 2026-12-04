@@ -54,6 +54,7 @@ jobs:
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 0
+          filter: blob:none
 
       - name: Inventory all nightly paths
         if: inputs.nightly_main_sha != ''
@@ -99,6 +100,16 @@ jobs:
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 0
+          filter: blob:none
+          # Detection reads the commit graph, the scripts below, and changed files from HEAD.
+          # A sparse blobless checkout skips hydrating the ~1 GB tree (SCA-6656).
+          sparse-checkout: |
+            /.github/actions/detect-changes/
+            /scripts/changed-files
+            /scripts/pre_push_ci_prediction.py
+            /.github/scripts/plan-desktop-release.py
+            /desktop/macos/scripts/desktop_flow_contract.py
+          sparse-checkout-cone-mode: false
 
       - name: Inventory all nightly paths
         if: inputs.nightly_main_sha != ''
@@ -120,6 +131,7 @@ jobs:
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 0
+          filter: blob:none
 
       - name: Inventory all nightly paths
         if: inputs.nightly_main_sha != ''
@@ -240,6 +252,7 @@ jobs:
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 0
+          filter: blob:none
 
       - name: Inventory all nightly paths
         if: inputs.nightly_main_sha != ''
