@@ -34,6 +34,18 @@ class ReadinessTest(unittest.TestCase):
                         finish - 1,
                     )
                 yield (
+                    "old-account",
+                    "old",
+                    {
+                        "v3_derived": True,
+                        "home_list_visible": True,
+                        "started_at": finish - 20,
+                        "finished_at": finish,
+                        "v3_recording_ids": ["late-recording"],
+                    },
+                    finish + 10,
+                )
+                yield (
                     "stream-account",
                     "stream",
                     {
@@ -58,6 +70,13 @@ class ReadinessTest(unittest.TestCase):
         )
 
         def pieces(_store, _collection, owner, _since):
+            if owner == "old-account":
+                return [
+                    report.Piece(
+                        "late-unit", finish - 20, finish, finish + 600,
+                        ready_at=finish + 620, written_at=finish + 680, recordings=("late-recording",),
+                    )
+                ]
             return [piece] if owner == "test-account" else []
 
         def run(script, *args):
@@ -82,15 +101,16 @@ class ReadinessTest(unittest.TestCase):
             self.assertEqual(week["timings"]["legacy"]["observed"], 6)
             self.assertEqual(week["timings"]["legacy"]["p50"], 0)
             self.assertEqual(week["timings"]["both"]["p50"], 520)
-            self.assertEqual(week["stage_timings"]["unit_recognized"]["observed"], 1)
+            self.assertEqual(week["stage_timings"]["unit_recognized"]["observed"], 2)
             self.assertEqual(week["stage_timings"]["interval_recognized"]["p99"], 495)
             self.assertEqual(week["checkpoints"]["total_seconds"], 6 * 300)
             self.assertEqual(week["checkpoints"]["both5"], 1)
             daily = data["periods"]["2025-01-02"]
             self.assertEqual(daily["interval_medians_by_audio"]["fresh"]["recognized"], 495)
-            self.assertIsNone(daily["interval_medians_by_audio"]["old"]["recognized"])
+            self.assertEqual(daily["interval_medians_by_audio"]["old"]["recognized"], 20)
+            self.assertIsNone(daily["interval_medians_by_audio"]["old"]["ordered"])
             sql = daily_stage_medians(data, json.loads(series.read_text()))
-            self.assertIn("'old', NULL", sql)
+            self.assertIn("'old', 600", sql)
             self.assertIn("'fresh', 5", sql)
             self.assertEqual(
                 len(saved_views(json.loads(series.read_text()), json.loads(checkpoints.read_text()), data)), 7
