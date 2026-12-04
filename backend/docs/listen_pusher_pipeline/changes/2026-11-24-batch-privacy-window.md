@@ -111,8 +111,10 @@ missing or at least 15 minutes old for five minutes. A single publisher admitted
 through a shared Redis cooldown counts the indexed timestamps at most every
 five minutes.
 
-Pipeline owns recovery. Parked proofs use the re-drive above; other dead
-letters have no in-tree redrive command. A retained row with the dead-letter timestamp
+Pipeline owns recovery. Parked proofs use the re-drive above. `migration_epoch`
+dead letters after a database copy use their own re-drive
+([runbook](../../runbooks/firestore-migration-epoch.md)); other dead letters have
+no in-tree redrive command. A retained row with the dead-letter timestamp
 is unresolved. A verified retry that completes through the existing sweeper
 removes the row and lowers the next stock sample. Hold activation, check the
 aggregate counter by `error`, and match the error

@@ -73,7 +73,7 @@ def world(monkeypatch):
         )
         return path
 
-    def update(uid, cid, payload, *, expected_audio_files=None):
+    def update(uid, cid, payload, *, expected_audio_files=None, skip_unchanged=False):
         if gone[0]:
             return False
         if expected_audio_files is not None:
@@ -840,6 +840,8 @@ async def test_overflow_inventory_is_bounded_and_reports_failed_handoff(world, m
 
 
 def test_confirmed_empty_cold_discovery_is_distinct_from_privacy_deferral(world, monkeypatch):
+    monkeypatch.setattr(full_projection.audio_archive, 'admitted', lambda *_: True)
+    monkeypatch.setattr(full_projection, 'validated_uncovered_packs', lambda *_: [])
     monkeypatch.setattr(full_projection, 'projection_owner_gone', lambda *_: False)
     write = MagicMock(side_effect=AssertionError('empty inventory must not write the conversation'))
     monkeypatch.setattr(projection.record_projection_rebuild, 'apply_projection', write)

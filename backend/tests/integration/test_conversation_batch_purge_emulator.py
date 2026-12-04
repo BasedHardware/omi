@@ -7,6 +7,7 @@ Run: firebase emulators:exec --only firestore --project demo-omi \
   tests/integration/test_conversation_batch_purge_emulator.py"
 """
 
+from collections import Counter
 import hashlib
 import json
 import os
@@ -2479,3 +2480,212 @@ def test_completed_account_intent_is_inert_if_account_is_restored(plane, monkeyp
     monkeypatch.setattr(sweeps, 'create_storage_client', unexpected_erase)
     assert sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=client) == {'superseded': 1}
     assert not intent.reference.get().exists and user.get().exists
+
+
+# --- SCA-6184: an export/import copy resets create/update times and drops history. ---
+
+
+@pytest.fixture
+def copied_plane(monkeypatch, tmp_path):
+    """A source database with one recording revocation in flight, copied into a target database.
+
+    The copy rewrites every document, so each one carries the copy time as its
+    create and update time, as a managed import does. The policy Commit and the
+    receipt reservation both close before the copy.
+    """
+    host = os.getenv('FIRESTORE_EMULATOR_HOST', '')
+    if not host.startswith(('127.0.0.1:', 'localhost:')):
+        pytest.skip('loopback emulator required; no cloud fallback')
+    from database import _client, batch_privacy_write_fence as fence
+    from database.batch_pipeline_privacy import privacy_owner_key
+
+    project = f'demo-epoch-{uuid4().hex[:10]}'
+    source = firestore.Client(project=project, credentials=AnonymousCredentials())
+    target = firestore.Client(project=project, database='omi-uc1', credentials=AnonymousCredentials())
+    monkeypatch.setattr(_client, '_firestore_client', target)
+    monkeypatch.setattr(_client, '_data_plane_firestore_client', target)
+    storage = LocalStorageClient(tmp_path / 'epoch-storage')
+    bucket = 'synthetic-late-batch'
+    monkeypatch.setenv('BUCKET_BATCH_PIPELINE', bucket)
+    monkeypatch.setattr(late_sweeps, 'create_storage_client', lambda: storage)
+    purged = []
+    monkeypatch.setattr(late_sweeps, 'purge_owner', lambda namespace, owner: purged.append((namespace, owner)) or 1)
+    uid = f'synthetic-epoch-{uuid4().hex[:10]}'
+    key, cid = privacy_owner_key(uid), 'synthetic-recording'
+
+    def receipt(client, name, pending, conversation=cid):
+        segment = f'synthetic-{name}'
+        path = f'batch-pipeline/batch_pipeline_prod/owners/{key}/results/{segment}/{uuid4().hex}.enc'
+        client.collection('batch_pipeline_prod_artifacts').document(name).set(
+            {
+                'owner_key': key,
+                'owner_id': uid,
+                'segment_id': segment,
+                'conversation_ids': [conversation],
+                'kind': 'results',
+                'record_origin': True,
+                'record_lane_owner': 'batch_live_v1',
+                'uri': f'gs://{bucket}/{path}',
+                'write_pending_until': pending,
+            }
+        )
+        blob = storage.bucket(bucket).blob(path)
+        blob.upload_from_string(b'synthetic object')
+        return blob
+
+    user = source.collection('users').document(uid)
+    user.set({'data_protection_level': 'standard', 'private_cloud_sync_enabled': True})
+    conversation = user.collection('conversations').document(cid)
+    conversation.set({'record_lane_owner': 'batch_live_v1', 'private_cloud_sync_enabled': True})
+    # A short reservation that is open at the revocation and closed long before the copy.
+    owed = receipt(source, 'owed', datetime.now(timezone.utc) + timedelta(seconds=2))
+    conversation.update({'private_cloud_sync_enabled': False})
+    [intent] = source.collection(late_intents.COLLECTION).stream()
+    # Registered after the revocation: the write fence owns it, never this sweep.
+    later = receipt(source, 'later', datetime.now(timezone.utc) + timedelta(seconds=2))
+    time.sleep(2.5)
+    epoch = datetime.now(timezone.utc)
+
+    def copy(re_enabled=False):
+        if re_enabled:
+            # A later re-enable cannot cancel the obligation committed with the intent.
+            conversation.update({'private_cloud_sync_enabled': True})
+        time.sleep(0.05)
+        rows = [*source.collection('users').stream(), *conversation.parent.stream()]
+        rows += [*source.collection('batch_pipeline_prod_artifacts').stream()]
+        rows += [*source.collection(late_intents.COLLECTION).stream()]
+        # An import is not an application write: the write fence never sees it.
+        monkeypatch.setattr(fence, 'late_sweep_writes', lambda writes: [])
+        for row in rows:
+            target.document(row.reference.path).set(row.to_dict())
+        monkeypatch.setattr(fence, 'late_sweep_writes', late_intents.late_sweep_writes)
+        return target.document(intent.reference.path)
+
+    return SimpleNamespace(
+        project=project,
+        source=source,
+        target=target,
+        uid=uid,
+        cid=cid,
+        intent=intent,
+        epoch=epoch,
+        owed=owed,
+        later=later,
+        purged=purged,
+        copy=copy,
+        receipt=receipt,
+    )
+
+
+def _after_reservations(monkeypatch, plane):
+    clock = [datetime.now(timezone.utc) + late_intents.DELAY + timedelta(minutes=1)]
+    monkeypatch.setattr(late_sweeps, '_now', lambda: clock[0])
+    return clock
+
+
+def _drain(client, clock, reference, rounds=12):
+    outcomes = Counter()
+    for _ in range(rounds):
+        outcomes.update(late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=client))
+        if not reference.get().exists:
+            break
+        clock[0] += late_sweeps.PAGE_RETRY
+    return outcomes
+
+
+@pytest.mark.parametrize('re_enabled', [False, True], ids=['still-revoked', 're-enabled-before-copy'])
+def test_copied_intent_without_an_epoch_silently_skips_its_erasure(copied_plane, monkeypatch, re_enabled):
+    """The hazard this guard exists for (unchanged behaviour with the epoch unset)."""
+    plane = copied_plane
+    monkeypatch.delenv(late_sweeps.MIGRATION_EPOCH_ENV, raising=False)
+    copied = plane.copy(re_enabled)
+    clock = _after_reservations(monkeypatch, plane)
+    outcomes = _drain(plane.target, clock, copied)
+    # The intent is gone, counted as done or superseded, and the owed object survives.
+    assert not copied.get().exists
+    assert outcomes.keys() & {'completed', 'superseded'}
+    assert 'dead_lettered' not in outcomes
+    assert plane.owed.exists()
+
+
+@pytest.mark.parametrize(
+    're_enabled,source_ttl',
+    [(False, False), (True, False), (False, True)],
+    ids=['still-revoked', 're-enabled-before-copy', 'source-ttl-after-copy'],
+)
+def test_copied_intent_dead_letters_visibly_then_redrives_from_the_source(
+    copied_plane, monkeypatch, re_enabled, source_ttl
+):
+    from database import privacy_check_metrics as metrics
+    from scripts import redrive_batch_privacy_migration_epoch as redrive
+
+    plane = copied_plane
+    monkeypatch.setenv(late_sweeps.MIGRATION_EPOCH_ENV, plane.epoch.isoformat())
+    copied = plane.copy(re_enabled)
+    if source_ttl:
+        # TTL keeps running on the frozen source after the copy.
+        plane.source.document('batch_pipeline_prod_artifacts/owed').delete()
+    clock = _after_reservations(monkeypatch, plane)
+    dead = metrics.POST_WINDOW_DEAD_LETTERS.labels('migration_epoch')
+    before = dead._value.get()
+    assert late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=plane.target) == {'dead_lettered': 1}
+    parked = copied.get().to_dict()
+    assert parked['dead_letter_error'] == 'migration_epoch'
+    assert 'due_at' not in parked and 'execute_at' not in parked
+    assert dead._value.get() == before + 1
+    assert late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=plane.target) == {}
+    assert plane.owed.exists()
+
+    # A receipt registered on the target after the flip is not in the source.
+    fresh = plane.receipt(plane.target, 'after-flip', datetime.now(timezone.utc) - timedelta(seconds=1))
+    args = ['--project', plane.project, '--target-database', 'omi-uc1', '--epoch', plane.epoch.isoformat()]
+    assert redrive.main([*args, '--workers', '2']) == 0  # dry run
+    assert copied.get().to_dict() == parked
+    assert plane.owed.exists()
+
+    assert redrive.main([*args, '--apply', '--workers', '2']) == 0
+    assert not copied.get().exists
+    assert not plane.owed.exists()
+    assert not plane.target.document('batch_pipeline_prod_artifacts/owed').get().exists
+    assert plane.later.exists() and fresh.exists()
+    assert plane.target.document('batch_pipeline_prod_artifacts/later').get().exists
+    assert ('batch_pipeline_prod', plane.uid) in plane.purged
+    # Nothing was written to the source.
+    assert plane.source.document(plane.intent.reference.path).get().exists
+    assert plane.source.document('batch_pipeline_prod_artifacts/later').get().exists
+    # Idempotent: a second pass finds nothing left to drive.
+    assert redrive.main([*args, '--apply', '--workers', '2']) == 0
+
+
+def test_redrive_claims_queued_pre_epoch_intents_before_the_live_sweep(copied_plane, monkeypatch, capsys):
+    from scripts import redrive_batch_privacy_migration_epoch as redrive
+
+    plane = copied_plane
+    monkeypatch.setenv(late_sweeps.MIGRATION_EPOCH_ENV, plane.epoch.isoformat())
+    copied = plane.copy()
+    _after_reservations(monkeypatch, plane)
+    assert 'due_at' in copied.get().to_dict()
+    args = ['--project', plane.project, '--target-database', 'omi-uc1', '--epoch', plane.epoch.isoformat()]
+    assert redrive.main([*args, '--apply', '--claim-only']) == 0
+    claimed = copied.get().to_dict()
+    assert claimed['dead_letter_error'] == 'migration_epoch' and 'due_at' not in claimed
+    assert late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=plane.target) == {}
+    capsys.readouterr()
+    assert redrive.main([*args, '--apply']) == 0
+    report = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert report['outcomes'] == {'completed': 1}
+    assert report['rows_scanned'] > 0 and report['remaining_eligible'] == 0
+    assert not plane.owed.exists() and plane.later.exists()
+
+
+def test_post_epoch_intent_on_the_target_runs_normally(copied_plane, monkeypatch):
+    plane = copied_plane
+    monkeypatch.setenv(late_sweeps.MIGRATION_EPOCH_ENV, plane.epoch.isoformat())
+    copied = plane.copy()
+    copied.delete()
+    conversation = plane.target.document(f'users/{plane.uid}/conversations/second')
+    conversation.set({'record_lane_owner': 'batch_live_v1', 'private_cloud_sync_enabled': True})
+    conversation.update({'private_cloud_sync_enabled': False})
+    [fresh] = plane.target.collection(late_intents.COLLECTION).stream()
+    assert fresh.get('changed_at') > plane.epoch
+    assert late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=plane.target) == {'scope_verified': 1}
