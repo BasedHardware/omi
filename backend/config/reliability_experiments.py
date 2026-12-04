@@ -30,8 +30,6 @@ ENV = 'OMI_RELIABILITY_EXPERIMENTS'
 
 # Flag store keys. The names double as the experiment names used at call sites.
 RECEIPT_LONG_POLL_FLAG_KEY = 'receipt_long_poll'
-# Only a wire alias for released phones, never an independently selectable experiment.
-LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY = 'receipt_finished_note'
 BATCH_FRAME_OUTCOMES_FLAG_KEY = 'batch_frame_outcomes'
 END_OPEN_CONVERSATION_FLAG_KEY = 'end_open_conversation'
 FAST_END_FEEDBACK_FLAG_KEY = 'fast_end_feedback'

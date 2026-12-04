@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from threading import Lock
 from typing import Any, Mapping
 
-from config.reliability_experiments import LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY, RECEIPT_LONG_POLL_FLAG_KEY
+from config.reliability_experiments import RECEIPT_LONG_POLL_FLAG_KEY
 from database import omi_flags as store
 from database.omi_flags import InvalidFlagPlatformsError, parse_platforms
 from utils.observability.fallback import record_fallback
@@ -35,6 +35,8 @@ STORE_POLL_SECONDS = 60.0
 _LONG_SCALE = float(0xFFFFFFFFFFFFFFF)
 CLIENT_SURFACES = ('macos', 'mobile', 'web-app', 'windows')
 MOBILE_BATCH_UPLOAD_HOLD = 'mobile-batch-upload-hold'
+# Only a wire alias for released phones, never an independently selectable experiment.
+LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY = 'receipt_finished_note'
 
 
 @dataclass(frozen=True)
