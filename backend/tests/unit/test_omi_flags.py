@@ -366,6 +366,7 @@ def test_released_mobile_receipt_keys_follow_the_master(store, master, old_rule,
     if master is not None:
         assert key in flags and alias in flags
     assert alias not in omi_flags.resolve_surface(uid, 'macos')[1]
+    assert omi_flags.resolve(alias, uid) == omi_flags.resolve(key, uid)
 
 
 def test_legacy_client_flag_response_is_byte_identical_across_platforms(store):

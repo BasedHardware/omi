@@ -195,6 +195,8 @@ def snapshot() -> Snapshot:
 
 def resolve(key: str, uid: str) -> Resolved | None:
     """The flag for ``uid``, or None when the store is unconfigured, unreadable, or has no rule for ``key``."""
+    if key == LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY:
+        key = RECEIPT_LONG_POLL_FLAG_KEY
     rule = snapshot().rules.get(key)
     return evaluate(rule, uid) if rule is not None else None
 
