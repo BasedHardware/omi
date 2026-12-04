@@ -12,6 +12,7 @@ import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/on_device/free_cap_sheet.dart';
 import 'package:omi/pages/on_device/on_device_at_cap_sheet.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
@@ -55,12 +56,15 @@ class FreemiumSwitchHandler {
     if (!context.mounted) return false;
     final usage = context.read<UsageProvider>();
     if (!usage.showSubscriptionUI) return false;
-    if (OnDeviceTranscriptionController.instance.storefrontActive && usage.isOutOfCredits) return true;
+    final plan = usage.subscription?.subscription.plan;
+    if (plan == PlanType.basic && OnDeviceTranscriptionController.instance.storefrontActive && usage.isOutOfCredits) {
+      return true;
+    }
     if (freeCapEligible(usage)) return true;
     return FreemiumThresholdTracker.shouldShowPlusMeterPaywall(
       reached: captureProvider.freemiumThresholdReached,
       requiresUserAction: captureProvider.freemiumRequiresUserAction,
-      plan: usage.subscription?.subscription.plan,
+      plan: plan,
     );
   }
 
