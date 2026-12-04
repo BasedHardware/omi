@@ -77,6 +77,34 @@ on nodes the owner left free. The OD instance above is unchanged. */ -}}
     "capacityTarget" $readyTarget "chainTarget" $chainTarget "scaleDownStabilizationSeconds" $downStab) -}}
 {{- end -}}
 {{- end -}}
+{{- /* SCA-6800: a fixed-size sibling of the primary that differs only in CPU,
+replica count, an extra pod label and its selector (its own instance name). */ -}}
+{{- $canary := .Values.cpuCanary | default dict -}}
+{{- if $canary.enabled -}}
+{{- if .Values.autoscaling.balancedPools.enabled -}}
+{{- fail "cpuCanary needs a single primary instance; turn balancedPools off" -}}
+{{- end -}}
+{{- $cpu := toString (required "cpuCanary.cpu required" $canary.cpu) -}}
+{{- if not (regexMatch "^([1-9][0-9]*m|[0-9]+(\\.[0-9]+)?)$" $cpu) -}}
+{{- fail "cpuCanary.cpu must be a CPU quantity such as \"3\" or \"2500m\"" -}}
+{{- end -}}
+{{- if lt (int $canary.replicas) 1 -}}{{- fail "cpuCanary.replicas must be >= 1; turn the canary off with enabled false" -}}{{- end -}}
+{{- $mainReplicas := int (required "cpuCanary.mainReplicasWhenEnabled required (the primary's count while the canary runs)" $canary.mainReplicasWhenEnabled) -}}
+{{- if lt $mainReplicas 1 -}}{{- fail "cpuCanary.mainReplicasWhenEnabled must be >= 1" -}}{{- end -}}
+{{- if and .Values.autoscaling.enabled (gt $mainReplicas $max) -}}
+{{- fail "cpuCanary.mainReplicasWhenEnabled must not exceed autoscaling.maxReplicas" -}}
+{{- end -}}
+{{- $primary := index $instances 0 -}}
+{{- $_ := set $primary "baselineReplicas" $mainReplicas -}}
+{{- $_ := set $primary "minReplicas" $mainReplicas -}}
+{{- $instances = append $instances (dict
+    "name" (printf "%s-cpu3" .Release.Name)
+    "nodeSelector" $primary.nodeSelector
+    "fixedReplicas" (int $canary.replicas)
+    "pinnedReplicas" true
+    "cpu" $cpu
+    "podLabels" (dict "canary" "cpu3")) -}}
+{{- end -}}
 {{- toYaml $instances -}}
 {{- end -}}
 

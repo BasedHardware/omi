@@ -1229,3 +1229,163 @@ def test_t4_fallback_refuses_three_processes():
         'worker.mpsClientMemoryLimit=7G',
     )
     assert result.returncode != 0 and 't4Fallback.processes must be in [1,2]' in result.stderr
+
+
+# SCA-6800: one fixed-size 3-core sibling of the primary GPU worker, default off.
+CPU_CANARY_ON = ('--set', 'cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=11')
+
+
+def documents(result):
+    """The rendered YAML documents as text, in order, so equality is byte-level."""
+    return [part.strip('\n') for part in result.stdout.split('\n---\n') if part.strip() and part.strip() != '---']
+
+
+def document_text(result, kind, name):
+    matches = [
+        text
+        for text in documents(result)
+        if (doc := yaml.safe_load(text)) and doc.get('kind') == kind and doc['metadata']['name'] == name
+    ]
+    assert len(matches) == 1, (kind, name)
+    return matches[0]
+
+
+def test_cpu_canary_ships_off_in_every_environment():
+    assert yaml.safe_load((CHART / 'values.yaml').read_text())['cpuCanary'] == {
+        'enabled': False,
+        'replicas': 1,
+        'cpu': '3',
+        'mainReplicasWhenEnabled': None,
+    }
+    for path in CHART.glob('*_values.yaml'):
+        assert 'cpuCanary' not in yaml.safe_load(path.read_text()), path.name
+
+
+@pytest.mark.parametrize('environment', ['prod', 'dev', 'staging'])
+def test_cpu_canary_off_renders_exactly_the_chart_without_it(environment):
+    # Off, or with the whole block absent, the release is byte-identical: no canary objects and the
+    # primary Deployment, HPA and PodMonitoring untouched. (The PR also records a byte diff against
+    # the pre-change chart for all three environments.)
+    arguments = [
+        '-f',
+        str(CHART / f'{environment}_omi_batch-pipeline-worker_values.yaml'),
+        '--set-string',
+        'image.digest=sha256:' + 'b' * 64,
+    ]
+    off = render(*arguments)
+    absent = render(*arguments, '--set', 'cpuCanary=null')
+    explicit = render(*arguments, '--set', 'cpuCanary.enabled=false,cpuCanary.mainReplicasWhenEnabled=3')
+    assert off.returncode == absent.returncode == explicit.returncode == 0, off.stderr + absent.stderr
+    assert off.stdout == absent.stdout == explicit.stdout
+    assert '-cpu3' not in off.stdout and 'canary: cpu3' not in off.stdout
+
+
+def test_cpu_canary_is_the_primary_pod_with_three_cores_and_its_own_selector():
+    off = render_prod()
+    on = render_prod(*CPU_CANARY_ON)
+    assert off.returncode == 0 and on.returncode == 0, on.stderr
+    docs = [doc for doc in yaml.safe_load_all(on.stdout) if doc]
+    deployments = by_name(docs, 'Deployment')
+    primary, canary = deployments['synthetic-worker'], deployments['synthetic-worker-cpu3']
+    # Exactly one extra Deployment and one extra PodMonitoring; no HPA for the canary.
+    off_docs = [doc for doc in yaml.safe_load_all(off.stdout) if doc]
+    assert set(deployments) - set(by_name(off_docs, 'Deployment')) == {'synthetic-worker-cpu3'}
+    assert 'synthetic-worker-cpu3' not in by_name(docs, 'HorizontalPodAutoscaler')
+    monitor = by_name(docs, 'PodMonitoring')['synthetic-worker-cpu3']
+    assert monitor['spec']['selector']['matchLabels'] == canary['spec']['selector']['matchLabels']
+    assert monitor['spec']['endpoints'] == by_name(docs, 'PodMonitoring')['synthetic-worker']['spec']['endpoints']
+
+    assert canary['spec']['replicas'] == 1
+    container = canary['spec']['template']['spec']['containers'][0]
+    assert container['resources']['requests']['cpu'] == container['resources']['limits']['cpu'] == '3'
+
+    labels = canary['spec']['template']['metadata']['labels']
+    assert labels['canary'] == 'cpu3'
+    assert 'canary' not in primary['spec']['template']['metadata']['labels']
+    # Selectors do not overlap in either direction, and the primary's (immutable) selector is unchanged.
+    primary_selector = primary['spec']['selector']['matchLabels']
+    canary_selector = canary['spec']['selector']['matchLabels']
+    assert primary_selector == by_name(off_docs, 'Deployment')['synthetic-worker']['spec']['selector']['matchLabels']
+    assert not set(primary_selector.items()) <= set(labels.items())
+    assert not set(canary_selector.items()) <= set(primary['spec']['template']['metadata']['labels'].items())
+
+    # Everything else is the primary's pod: same image digest, env, secrets, identity, placement,
+    # GPU and memory, probes and volumes.
+    def without_cpu_and_identity(deployment):
+        spec = json.loads(json.dumps(deployment['spec']))
+        spec.pop('replicas')
+        spec.pop('selector')
+        spec['template']['metadata']['labels'].pop('app.kubernetes.io/instance')
+        spec['template']['metadata']['labels'].pop('canary', None)
+        for bound in ('requests', 'limits'):
+            spec['template']['spec']['containers'][0]['resources'][bound].pop('cpu')
+        return spec
+
+    assert without_cpu_and_identity(canary) == without_cpu_and_identity(primary)
+    assert container['image'] == primary['spec']['template']['spec']['containers'][0]['image']
+    assert container['image'].endswith('@sha256:' + 'b' * 64)
+    assert container['env'] == primary['spec']['template']['spec']['containers'][0]['env']
+    assert container['resources']['limits']['nvidia.com/gpu'] == '1'
+
+
+def test_cpu_canary_takes_one_worker_from_the_primary_and_nothing_else():
+    off, on = render_prod(), render_prod(*CPU_CANARY_ON)
+    assert off.returncode == 0 and on.returncode == 0, on.stderr
+    primary_off = document_text(off, 'Deployment', 'synthetic-worker')
+    primary_on = document_text(on, 'Deployment', 'synthetic-worker')
+    assert primary_on == primary_off.replace('  replicas: 12\n', '  replicas: 11\n', 1)
+    assert primary_on != primary_off
+    hpa_off = yaml.safe_load(document_text(off, 'HorizontalPodAutoscaler', 'synthetic-worker'))
+    hpa_on = yaml.safe_load(document_text(on, 'HorizontalPodAutoscaler', 'synthetic-worker'))
+    assert hpa_on['spec']['minReplicas'] == 11
+    hpa_on['spec']['minReplicas'] = hpa_off['spec']['minReplicas']
+    assert hpa_on == hpa_off
+    # Every other workload renders byte for byte as before.
+    rest_off = [text for text in documents(off) if text != primary_off and 'HorizontalPodAutoscaler' not in text]
+    rest_on = [
+        text
+        for text in documents(on)
+        if text != primary_on and 'HorizontalPodAutoscaler' not in text and 'synthetic-worker-cpu3' not in text
+    ]
+    assert rest_on == rest_off
+
+
+def test_cpu_canary_without_autoscaling_sets_the_primary_count():
+    result = render(
+        *enabled_arguments(),
+        '--set',
+        'replicaCount=4,cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=3,'
+        'cpuCanary.replicas=2,cpuCanary.cpu=2500m',
+    )
+    assert result.returncode == 0, result.stderr
+    deployments = by_name([doc for doc in yaml.safe_load_all(result.stdout) if doc], 'Deployment')
+    assert deployments['synthetic-worker']['spec']['replicas'] == 3
+    canary = deployments['synthetic-worker-cpu3']
+    assert canary['spec']['replicas'] == 2
+    assert canary['spec']['template']['spec']['containers'][0]['resources']['limits']['cpu'] == '2500m'
+
+
+@pytest.mark.parametrize(
+    'setting,message',
+    [
+        ('cpuCanary.enabled=true', 'mainReplicasWhenEnabled required'),
+        ('cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=0', 'must be >= 1'),
+        ('cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=11,cpuCanary.replicas=0', 'replicas must be >= 1'),
+        ('cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=11,cpuCanary.cpu=three', 'CPU quantity'),
+        ('cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=25', 'must not exceed autoscaling.maxReplicas'),
+    ],
+)
+def test_cpu_canary_refuses_unsafe_shapes(setting, message):
+    result = render_prod('--set', setting)
+    assert result.returncode != 0 and message in result.stderr, result.stderr
+
+
+def test_cpu_canary_refuses_balanced_pools():
+    result = render(
+        *enabled_arguments(),
+        '--set',
+        'autoscaling.enabled=true,autoscaling.balancedPools.enabled=true,'
+        'autoscaling.minReplicas=4,autoscaling.maxReplicas=16',
+        *CPU_CANARY_ON,
+    )
+    assert result.returncode != 0 and 'balancedPools off' in result.stderr

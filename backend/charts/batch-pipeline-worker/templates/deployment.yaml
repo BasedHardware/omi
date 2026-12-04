@@ -22,6 +22,12 @@
 {{- if gt $processes 1 }}
 {{- $resources = required (printf "processResources.%d must size the pod for %d worker processes" $processes $processes) (index (.Values.processResources | default dict) (toString $processes)) }}
 {{- end }}
+{{- /* SCA-6800 CPU canary: request and limit both take the instance's CPU; copy, never mutate shared values. */}}
+{{- if .instance.cpu }}
+{{- $resources = deepCopy $resources }}
+{{- $_ := set $resources.requests "cpu" .instance.cpu }}
+{{- $_ := set $resources.limits "cpu" .instance.cpu }}
+{{- end }}
 {{- if not (regexMatch "^sha256:[a-f0-9]{64}$" .Values.image.digest) }}
 {{- fail "image.digest must pin a qualified joint GPU image" }}
 {{- end }}
@@ -74,7 +80,8 @@ spec:
   {{- $replicas = .instance.fixedReplicas }}
   {{- end }}
   {{- /* Operators scale the fallback with kubectl; upgrades keep the live count. */}}
-  {{- if and $current (or .Values.autoscaling.enabled (hasKey .instance "fixedReplicas")) }}
+  {{- /* A pinned instance (the CPU canary) always renders its own count. */}}
+  {{- if and $current (or .Values.autoscaling.enabled (hasKey .instance "fixedReplicas")) (not .instance.pinnedReplicas) }}
   {{- $replicas = dig "spec" "replicas" $replicas $current }}
   {{- end }}
   # Keep the live count in Helm's manifest while HPA controls the scale subresource.
@@ -117,6 +124,9 @@ spec:
         {{- end }}
         app.kubernetes.io/name: batch-pipeline-worker
         app.kubernetes.io/instance: {{ .instance.name }}
+        {{- with .instance.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
     spec:
       serviceAccountName: {{ required "dedicated Workload Identity serviceAccountName required" .Values.serviceAccountName }}
       {{- if .instance.borrowedPools }}
