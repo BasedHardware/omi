@@ -742,7 +742,11 @@ def test_invalid_opus_duration_headers_fail_closed_without_native_library(monkey
         audio_opus.opus_packet_samples(packet, 16000)
 
 
-async def test_quota_release_is_exactly_once_and_preserves_other_files(world):
+async def test_quota_release_is_exactly_once_and_preserves_other_files(world, monkeypatch):
+    from utils.observability import queue_flow_transaction
+
+    flow = Mock()
+    monkeypatch.setattr(queue_flow_transaction, 'record_queue_rows', flow)
     assert (await world.upload()).status_code == 202
     files = list(world.rows('wal_files'))
     reference = world.client.collection(NS + '_intakes').document(files[0])
@@ -752,6 +756,10 @@ async def test_quota_release_is_exactly_once_and_preserves_other_files(world):
     capacity.erase_file(world.client, reference, UID)
     capacity.erase_file(world.client, reference, UID)
     assert capacity.sample(world.client) == {'bytes': 356, 'files': 1}
+    assert [c.args for c in flow.call_args_list if c.args[0] == 'record_wal_handoff'] == [
+        ('record_wal_handoff', 'in', 2),
+        ('record_wal_handoff', 'done', 1),
+    ]
     assert len(world.rows('wal_files')) == len(world.bucket.rows) == 1
 
 

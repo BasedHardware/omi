@@ -1,1 +1,10 @@
-SELECT week, round(100 * ended / paying, 2) AS churn_pct FROM (SELECT d.week AS week, countIf(toDate(s.start_date) < d.week AND (s.ended_at IS NULL OR toDate(s.ended_at) >= d.week) AND (s.trial_end IS NULL OR toDate(s.trial_end) < d.week)) AS paying, countIf(toDate(s.start_date) < d.week AND (s.trial_end IS NULL OR toDate(s.trial_end) < d.week) AND toDate(s.ended_at) >= d.week AND toDate(s.ended_at) < d.week + 7) AS ended FROM (SELECT toDate(toStartOfWeek(today(), 1)) - 7 * (number + 1) AS week FROM numbers(20)) AS d CROSS JOIN stripe.stripe.subscription AS s GROUP BY week) ORDER BY week LIMIT 1000
+WITH @@timeline_grain@@ AS selected_grain,
+     multiIf(dashboard_timeline = 'Daily · 30 days', 30, dashboard_timeline = 'Weekly · 12 weeks', 12, dashboard_timeline = 'Monthly · 6 months', 6, 20) AS periods_to_show
+SELECT period, churn_pct, multiIf(selected_grain='day',0.278,selected_grain='week',1.93,8.0) AS target_pct
+FROM (
+ SELECT d.period AS period, round(100*countIf(toDate(s.start_date) < d.period AND (s.trial_end IS NULL OR toDate(s.trial_end) < d.period) AND toDate(s.ended_at) >= d.period AND toDate(s.ended_at) < multiIf(selected_grain='month',addMonths(d.period,1),selected_grain='week',d.period+7,d.period+1))/nullIf(countIf(toDate(s.start_date) < d.period AND (s.trial_end IS NULL OR toDate(s.trial_end) < d.period) AND (s.ended_at IS NULL OR toDate(s.ended_at) >= d.period)),0),2) AS churn_pct
+ FROM (@@churn_periods@@) AS d
+ CROSS JOIN stripe.stripe.subscription AS s
+ GROUP BY period
+)
+ORDER BY period

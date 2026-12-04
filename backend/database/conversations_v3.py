@@ -18,6 +18,8 @@ from itertools import islice
 from typing import Any
 
 from google.api_core.exceptions import DeadlineExceeded, InvalidArgument
+from database.conversation_queue_flow import stage_conversation_flow
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
@@ -107,6 +109,7 @@ from utils.conversations.v3 import (
     Conflict,
     SiblingReads,
     UnlockedPage,
+    card_trace,
     metrics,
     policy,
     preview_wakes,
@@ -1649,7 +1652,7 @@ def mark_pending(uid, cid, *, manual_end=False, firestore_client=None):
 
     skip_unchanged = skip_unchanged_writes_enabled()
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def mark(tx):
         tries[0] += 1
         row = ref.get(transaction=tx).to_dict() or {}
@@ -1673,6 +1676,7 @@ def mark_pending(uid, cid, *, manual_end=False, firestore_client=None):
         if manual_end:
             update['v3_manual_end'] = True
         changed[0] = 'already_pending' if all(row.get(k) == v for k, v in update.items()) else 'armed'
+        stage_conversation_flow(tx, row, update)
         tx.update(ref, update)
         return True, 'written'
 
@@ -1697,7 +1701,7 @@ def promote_manual_end(uid, cid, *, firestore_client=None):
     client = firestore_client or get_firestore_client()
     ref = user_conversations(client, uid).document(cid)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def promote(tx):
         row = ref.get(transaction=tx).to_dict() or {}
         if (
@@ -1716,6 +1720,7 @@ def promote_manual_end(uid, cid, *, firestore_client=None):
             # Speech already landed, so its reconcile may have run without the cut. Leave the
             # recording pending: the sweep re-enqueues an owner whose pending is older than ten minutes.
             update.update(v3_pending=True, v3_pending_since=row.get('v3_pending_since') or datetime.now(timezone.utc))
+        stage_conversation_flow(tx, row, update)
         tx.update(ref, update)
         return True
 
@@ -1904,7 +1909,7 @@ def commit_projection(
     # Bookkeeping only: which document, and whose write, costs this commit a try or the whole pass.
     watch = collisions.CommitWatch(key, {**recordings, **existing}, lead=SOURCE_FENCE_FIELDS)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(tx, batch_rows, batch_prepared, final):
         if guarded:
             # A locked-closure batch runs its body at most LOCKED_BATCH_EXECUTIONS times, whatever restarts it
@@ -1916,6 +1921,8 @@ def commit_projection(
                 metrics.safe_metric(lambda: logger.info('event=v3_locked_closure_executions outcome=capped'))
                 raise Conflict('v3_derived_budget')
         watch.begin()  # Counts the try: the retry runs this body again after a lock abort.
+        if watch.attempt > 1:
+            card_trace.record_batch(uid, batch_rows, existing, watch.attempt)
         observed = {}
         batch_moved = set()
         staged.clear()
@@ -2092,7 +2099,10 @@ def commit_projection(
             if skip_unchanged and write_equality.or_write(write_equality.same_patch, current, patch):
                 if count_row:
                     skipped_patches.add(ref.id)
+                if current.get('v3_pending') is True and patch.get('v3_pending') is True:
+                    stage_queue_rows(tx, 'conversations_v3', 'noop')
                 return
+            stage_conversation_flow(tx, current, patch)
             tx.update(ref, patch)
             if count_row:
                 written.add(ref.id)
@@ -2120,13 +2130,14 @@ def commit_projection(
                 continue
             # Every staged row, after its stamps and lineage, within Firestore's hard limits before it is sent.
             if cid in retirement_updates:
-                marker, payload = retirement_updates[cid]
-                tx.set(marker, payload)
+                retirement_updates[cid].stage(tx)
                 prepared_row.pop(transcript_part_retirement.PLANNED_FIELD, None)
             guard_staged(row, f'users/{uid}/conversations/{cid}')
+            stage_conversation_flow(tx, observed.get(cid) or {}, row)
             tx.set(coll.document(cid), row)
             written.add(cid)
         for cid, survivor in absorbed.items():
+            stage_conversation_flow(tx, observed.get(cid) or {}, {'summary_due_at': None})
             tx.update(
                 coll.document(cid),
                 {
@@ -2351,6 +2362,7 @@ def commit_projection(
             else:
                 result = execute()
             observed, batch_moved, committed_prepared, skipped_ids, written, skipped, deleting = result
+            card_trace.record_batch(uid, batch_rows, existing, watch.attempt, written=written, skipped=skipped_ids)
             report_written(batch_rows, written)
         except Conflict:
             raise
