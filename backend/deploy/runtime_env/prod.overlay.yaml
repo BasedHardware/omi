@@ -2102,8 +2102,7 @@ overlay:
           BATCH_PROJECTION_FINISH_CLASSIFY_PAGE_LIMIT: {value: '16', category: rollout}
           # SCA-2283: retain the behavior of the serving pre-flag image until custody admission.
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'false', category: ops_kill}
-          # Recover missed commit wakes with the elected due reader (#27275).
-          BATCH_PROJECTION_OUTBOX: {value: 'true', category: ops_kill}
+          BATCH_PROJECTION_OUTBOX: {value: 'false', category: ops_kill}
           # SCA-3544: #25920's claimed-sibling skip; the pump derives this value from integration.
           # Rolled back 2026-11-22T16:16Z and closed by Shipping at 16:44Z (no third attempt): reads per completion
           # moved -1.5% with privacy+prepare flat. Literal 'false' because Cloud Run merges env and main reads an
@@ -2449,8 +2448,9 @@ overlay:
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
             category: rollout
-          # The dedicated pump keeps its own outbox off during the integration rollout.
-          BATCH_PROJECTION_OUTBOX: {value: 'false', category: ops_kill}
+          # The two custody switches (BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED, BATCH_PROJECTION_OUTBOX)
+          # are inherited from integration's false pins: David 2026-11-21 ~03:45Z (SCA-3318) keeps
+          # both off for the pump split; enabling either is its own custody admission.
           # Startup isolation, independent of the pump flag: stopping the pump keeps the
           # reconcilers off. Never unset here while the service runs (unset = full startup).
           OMI_PROCESS_ROLE:
