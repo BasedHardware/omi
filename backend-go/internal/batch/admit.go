@@ -21,15 +21,18 @@ type AdmissionPreparer interface {
 
 // Admission coordinates inert preparation, ledger binding and sibling activation.
 type Admission struct {
-	Queue            *queue.Store
-	Prepare          AdmissionPreparer
-	Intake           Intake
-	Facts            PreparedAdmissionFacts
-	Ledger           AdmissionLedger
-	Clock            Clock
-	IngressLedger    IngressLedger
-	Coalescing       CoalescingIngress
-	CoalescingPolicy CoalescingPolicy
+	Queue              *queue.Store
+	Prepare            AdmissionPreparer
+	Intake             Intake
+	Facts              PreparedAdmissionFacts
+	Ledger             AdmissionLedger
+	Clock              Clock
+	IngressLedger      IngressLedger
+	Coalescing         CoalescingIngress
+	CoalescingPolicy   CoalescingPolicy
+	SourceLookup       SourceLookup
+	SourceObjects      SourceAliasObjects
+	DisableSourceReuse bool
 }
 
 // Admit processes the immutable envelope under the tenant and content fences.
@@ -96,15 +99,8 @@ func (s Admission) admitScopedWith(ctx context.Context, sc *queue.Scope, upload 
 	if err != nil {
 		return retry, fmt.Errorf("read admission time: %w", err)
 	}
-	// Positive authoritative generations are monotonic in the queue and gate
-	// both the provider and GPU jobs, including after recovery of a lost bind.
-	if facts.EntitlementGeneration > 0 {
-		err = sc.ObserveEntitlement(ctx, queue.EntitlementSnapshot{
-			ChangedAt: now, Exhausted: facts.Exhausted, Generation: facts.EntitlementGeneration,
-		})
-		if err != nil {
-			return retry, fmt.Errorf("observe batch entitlement: %w", err)
-		}
+	if err := observeAdmissionEntitlement(ctx, sc, facts, now); err != nil {
+		return retry, err
 	}
 	prepared, err := s.prepareAdmission(ctx, a, upload, decision, drain)
 	if err != nil {
@@ -117,6 +113,20 @@ func (s Admission) admitScopedWith(ctx context.Context, sc *queue.Scope, upload 
 		return retry, ErrAdmissionReceipt
 	}
 	return s.bind(ctx, a, authority, prepared, now, conversion)
+}
+
+// Positive generations gate provider and GPU jobs even after a lost bind.
+func observeAdmissionEntitlement(ctx context.Context, sc *queue.Scope, facts rules.AdmissionInput, now time.Time) error {
+	if facts.EntitlementGeneration <= 0 {
+		return nil
+	}
+	err := sc.ObserveEntitlement(ctx, queue.EntitlementSnapshot{
+		ChangedAt: now, Exhausted: facts.Exhausted, Generation: facts.EntitlementGeneration,
+	})
+	if err != nil {
+		return fmt.Errorf("observe batch entitlement: %w", err)
+	}
+	return nil
 }
 
 func (s Admission) bind(ctx context.Context, a queue.Admitting, authority Authority, preparation rules.AdmissionDecision, now time.Time, conversion *AdmissionReceipt) (rules.AdmissionDecision, error) {
@@ -182,6 +192,14 @@ func activationJobs(preparation rules.AdmissionDecision) ([]queue.NewJob, error)
 			return nil, ErrAdmissionReceipt
 		}
 		if item.State != rules.ResultReady && item.State != rules.Pending {
+			continue
+		}
+		if item.State == rules.ResultReady && item.Result.Operation == "source-alias-v1:"+unit.Key.SegmentID {
+			job, err := SourceAliasActivationJob(item)
+			if err != nil {
+				return nil, err
+			}
+			jobs = append(jobs, job)
 			continue
 		}
 		kind := computeKind(unit)

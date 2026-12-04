@@ -22,7 +22,7 @@ type AdmissionIngress struct {
 // AdmissionProducer stages the trusted edge's original pack or decoded envelope.
 type AdmissionProducer interface {
 	Pack(ctx context.Context, a queue.Admitting, offeredAt time.Time) (CoalescingOffer, error)
-	Decode(ctx context.Context, a queue.Admitting) (Upload, error)
+	Decode(ctx context.Context, a queue.Admitting) (DecodedAdmission, error)
 }
 
 // IngressDecision includes the transport retry hint for an unaccepted offer.
@@ -92,14 +92,20 @@ func (s Admission) admitIngressScoped(ctx context.Context, sc *queue.Scope, in A
 	if in.Producer == nil {
 		return retry, ErrAdmissionReceipt
 	}
-	upload, err := in.Producer.Decode(ctx, a)
+	decodedUpload, err := in.Producer.Decode(ctx, a)
 	if err != nil {
 		return retry, err
 	}
+	upload := decodedUpload.Upload
 	decoded := uploadAuthority(upload)
 	if decoded.Owner != in.Owner || decoded.ContentID != in.ContentID || decoded.UploadID != in.UploadID ||
 		decoded.PrivacyGeneration != in.PrivacyGeneration {
 		return retry, ErrAdmissionReceipt
+	}
+	if in.Drain == nil {
+		probe, _ := in.Producer.(AdmissionLanguageProbe)
+		decision, err := s.admitSourceUpload(ctx, sc, decodedUpload, probe)
+		return IngressDecision{AdmissionDecision: decision}, err
 	}
 	upload, digest, err := admissionEnvelope(upload)
 	if err != nil {
