@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/services/capture/capture_stall_detector.dart';
 import 'package:omi/services/capture/capture_stall_ledger.dart';
@@ -12,11 +14,18 @@ void main() {
   late int flagReads;
   late CaptureStallLedger ledger;
 
-  CaptureWedgeMonitor makeMonitor({CaptureStallNudgePolicy? policy, bool withPolicy = true}) => CaptureWedgeMonitor(
+  CaptureWedgeMonitor makeMonitor({
+    CaptureStallNudgePolicy? policy,
+    bool withPolicy = true,
+    Future<void> Function()? transferRetry,
+    Future<void> Function(String deviceId)? bleRetry,
+  }) =>
+      CaptureWedgeMonitor(
         now: () => now,
         featureGate: () async => true,
         track: (_, __) {},
-        bleRetry: (_) async {},
+        bleRetry: bleRetry ?? (_) async {},
+        transferRetry: transferRetry,
         appBuild: () => '1',
         platform: () => 'ios',
         stallNudgePolicy: withPolicy
@@ -240,6 +249,58 @@ void main() {
       final day = await ledger.dayRecord(DateTime(2026, 12, 4));
       expect(day?.phoneFired, isTrue);
       expect(day?.deviceFired, isTrue);
+    });
+  });
+
+  group('Home Retry (retryVisibleEpisode)', () {
+    test('with condition B active it runs the injected transfer retry, once at a time', () async {
+      var transfers = 0;
+      final bleRetries = <String>[];
+      final gate = Completer<void>();
+      final monitor = makeMonitor(
+        transferRetry: () {
+          transfers++;
+          return gate.future;
+        },
+        bleRetry: (id) async => bleRetries.add(id),
+      );
+      await monitor.observeCaptureStall(deviceStuck());
+      now = now.add(const Duration(hours: 6));
+      await monitor.observeCaptureStall(deviceStuck());
+      expect(monitor.captureStallNotice?.condition, CaptureStallCondition.audioStuckOnDevice);
+      expect(monitor.visiblePrompt, isNull, reason: 'the stall never takes an episode slot');
+
+      monitor.retryVisibleEpisode();
+      monitor.retryVisibleEpisode();
+      expect(transfers, 1, reason: 'a second tap while the first runs is ignored');
+      gate.complete();
+      await Future<void>.delayed(Duration.zero);
+      monitor.retryVisibleEpisode();
+      expect(transfers, 2);
+      expect(bleRetries, isEmpty);
+    });
+
+    test('without a condition B notice it does nothing', () async {
+      var transfers = 0;
+      final monitor = makeMonitor(transferRetry: () async => transfers++);
+      monitor.retryVisibleEpisode();
+      await monitor.observeCaptureStall(phoneStuck());
+      now = now.add(const Duration(hours: 6));
+      await monitor.observeCaptureStall(phoneStuck());
+      expect(monitor.captureStallNotice?.condition, CaptureStallCondition.phoneQueueNotUploading);
+      monitor.retryVisibleEpisode();
+      expect(transfers, 0);
+    });
+
+    test('in shadow there is no notice, so Retry does nothing', () async {
+      variant = 'shadow';
+      var transfers = 0;
+      final monitor = makeMonitor(transferRetry: () async => transfers++);
+      await monitor.observeCaptureStall(deviceStuck());
+      now = now.add(const Duration(hours: 6));
+      await monitor.observeCaptureStall(deviceStuck());
+      monitor.retryVisibleEpisode();
+      expect(transfers, 0);
     });
   });
 

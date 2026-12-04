@@ -856,14 +856,42 @@ class CaptureWedgeMonitor extends ChangeNotifier {
 
   void retryVisibleEpisode() {
     final episode = visiblePrompt;
-    if (episode == null ||
-        episode.trigger == triggerIngressRecoveryFailed ||
-        _retryInFlightDevices.contains(episode.deviceId)) {
+    if (episode == null) {
+      _retryCaptureStall();
+      return;
+    }
+    if (episode.trigger == triggerIngressRecoveryFailed || _retryInFlightDevices.contains(episode.deviceId)) {
       return;
     }
     episode.promptVisible = false;
     notifyListeners();
     unawaited(_attemptRecovery(episode));
+  }
+
+  bool _captureStallRetryInFlight = false;
+
+  /// SCA-6567: Home's Retry for condition B (audio stuck on a connected device) has no episode to
+  /// retry: the stall is slow-burn and deliberately never takes the acute or storage slot. It runs
+  /// the existing transfer retry, the same drain wake an upload-silence episode uses. One at a
+  /// time; no timer and no BLE read beyond what that wake already does. Condition A's row opens
+  /// Offline Sync instead, so it never lands here.
+  void _retryCaptureStall() {
+    final transferRetry = _transferRetry;
+    if (transferRetry == null ||
+        _captureStallRetryInFlight ||
+        _captureStallNotice?.condition != CaptureStallCondition.audioStuckOnDevice) {
+      return;
+    }
+    _captureStallRetryInFlight = true;
+    unawaited(() async {
+      try {
+        await transferRetry().timeout(retryTimeout);
+      } catch (e) {
+        Logger.debug('CaptureWedgeMonitor: capture stall transfer retry failed: $e');
+      } finally {
+        _captureStallRetryInFlight = false;
+      }
+    }());
   }
 
   void dismissDeviceEpisode(String deviceId) {
