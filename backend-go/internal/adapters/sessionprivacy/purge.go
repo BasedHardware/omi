@@ -121,7 +121,7 @@ func fencePurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error 
 	// already-issued leases time to settle before clearing their chunk prefix.
 	_, err := tx.Exec(ctx, `UPDATE session_privacy_purges SET fenced_at=clock_timestamp(),
 		retry_at=GREATEST(clock_timestamp(), COALESCE((
-			SELECT LEAST(max(c.lease_until),clock_timestamp()+interval '15 minutes')
+			SELECT LEAST(COALESCE(max(c.lease_until),clock_timestamp()),clock_timestamp()+interval '15 minutes')
 			FROM session_chunks c JOIN sessions s USING (uid,session_id)
 			WHERE s.`+matchesPurge+`),clock_timestamp())),
 		capture_start_s=CASE WHEN $2<>'' THEN (SELECT min(capture_start_s) FROM sessions WHERE `+matchesPurge+`) END,
