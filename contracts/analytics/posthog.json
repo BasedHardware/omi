@@ -1488,10 +1488,14 @@
    "purpose": "product",
    "reader": [
     "dBArvDmg",
-    "8DN8vh4m"
+    "8DN8vh4m",
+    "qE64hrrm",
+    "jJIyLEHM",
+    "IpHHQUJQ",
+    "Mvg5MnDK"
    ],
    "preserve_coverage": true,
-   "note": "Mobile diagnostic screen opens and unique openers on dashboard 2448778. Full capture recorded 4,215 opens over 24 UTC days (2026-11-04 through 2026-11-27). At 176/day and current modeled tiers, 100% vs 2% adds about 5,174 identified events and $0.54 per 30 days. Target 100% for absolute counts. Reducing coverage again would break comparisons for these readers."
+   "note": "The six daily, weekly and monthly charts on dashboard 2448778 currently see opens from a 2% sample of distinct IDs. Full capture recorded 4,215 opens over 24 UTC days (2026-11-04 through 2026-11-27). At 176/day and the modeled tiers in December 2026, moving to 100% would add about 5,174 identified events and $0.54 per 30 days. Restore full capture for absolute counts when the project budget allows."
   },
   "Diagnostics Send Failed": {
    "est_events_per_day": 7,
