@@ -92,6 +92,8 @@ def pin_authority(
 
     if user_snapshot is None:
         user_snapshot = client.collection('users').document(uid).get(transaction=transaction)
+    if user_snapshot is None:
+        return None
     user = user_snapshot.to_dict() or {}
     if data_protection_denies(user):
         return None
