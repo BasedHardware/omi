@@ -15,24 +15,43 @@ import (
 
 const drainLimit = 64
 
-// Commit installs an immutable result and drains the ordered owner log in one transaction.
+// CommitResult adds the triggering unit's durable status to the K0 store result.
+// RequestEntry is present whenever RequestCommitted is true.
+type CommitResult struct {
+	batch.CommitResult
+	RequestCommitted bool
+	RequestEntry     *rules.LogEntry
+}
+
+// Commit implements the K0 store contract until CommitResult gains the explicit
+// request status. Its replay list includes the triggering unit at any sequence.
 func (s *Store) Commit(ctx context.Context, g queue.Guarded, request batch.CommitRequest, decide batch.CommitRule) (batch.CommitResult, error) {
+	result, err := s.CommitWithStatus(ctx, g, request, decide)
+	if result.RequestCommitted && result.RequestEntry.Sequence <= result.Decision.Head.ProjectedSequence {
+		result.PendingProjection = append(result.PendingProjection, *result.RequestEntry)
+	}
+	return result.CommitResult, err
+}
+
+// CommitWithStatus installs the immutable result, drains the ordered owner log
+// and returns every outstanding projection receipt in the same transaction.
+func (s *Store) CommitWithStatus(ctx context.Context, g queue.Guarded, request batch.CommitRequest, decide batch.CommitRule) (CommitResult, error) {
 	if err := g.Err(); err != nil {
-		return batch.CommitResult{}, err
+		return CommitResult{}, err
 	}
 	owner := ownerOf(request.Key)
 	if err := validOwner(g.Tenant(), owner); err != nil {
-		return batch.CommitResult{}, err
+		return CommitResult{}, err
 	}
 	if request.Key.SegmentID == "" || request.Receipt.Operation == "" || decide == nil {
-		return batch.CommitResult{}, ErrScope
+		return CommitResult{}, ErrScope
 	}
 	job, err := batch.NewJob(batch.Job{Kind: batch.KindCommit, OwnerID: owner.ID, Epoch: owner.Epoch,
 		SegmentID: request.Key.SegmentID, CommitReceipt: &request.Receipt})
 	if err != nil || g.Operation(batch.StepCommit) != queue.OperationID(job.Key, batch.StepCommit) {
-		return batch.CommitResult{}, ErrScope
+		return CommitResult{}, ErrScope
 	}
-	var result batch.CommitResult
+	var result CommitResult
 	err = s.ownerTx(ctx, owner, false, func(tx pgx.Tx) error {
 		if fenceErr := checkCommitJob(ctx, tx, job, request); fenceErr != nil {
 			return fenceErr
@@ -42,7 +61,7 @@ func (s *Store) Commit(ctx context.Context, g queue.Guarded, request batch.Commi
 		return commitErr
 	})
 	if err != nil {
-		return batch.CommitResult{}, err
+		return CommitResult{}, err
 	}
 	return result, nil
 }
@@ -66,63 +85,67 @@ func checkCommitJob(ctx context.Context, tx pgx.Tx, expected queue.NewJob, reque
 	return nil
 }
 
-func commit(ctx context.Context, tx pgx.Tx, owner batch.Owner, request batch.CommitRequest, decide batch.CommitRule) (batch.CommitResult, error) {
+func commit(ctx context.Context, tx pgx.Tx, owner batch.Owner, request batch.CommitRequest, decide batch.CommitRule) (CommitResult, error) {
 	if err := markResultReady(ctx, tx, request); err != nil {
-		return batch.CommitResult{}, err
+		return CommitResult{}, err
 	}
 	head, err := readHead(ctx, tx, owner)
 	if err != nil {
-		return batch.CommitResult{}, err
+		return CommitResult{}, err
 	}
 	pending, err := pendingUnits(ctx, tx, owner)
 	if err != nil {
-		return batch.CommitResult{}, err
+		return CommitResult{}, err
 	}
 	now, err := databaseNow(ctx, tx)
 	if err != nil {
-		return batch.CommitResult{}, err
+		return CommitResult{}, err
 	}
 	if len(pending) > 0 && pending[0].HeadSince.IsZero() {
 		pending[0].HeadSince = now
-		if _, err := tx.Exec(ctx, `UPDATE batch_units SET head_since=$4
+		if _, err = tx.Exec(ctx, `UPDATE batch_units SET head_since=$4
             WHERE uid=$1 AND engine_epoch=$2 AND unit_id=$3`, owner.ID, owner.Epoch, pending[0].Unit.Key.SegmentID, now); err != nil {
-			return batch.CommitResult{}, fmt.Errorf("stamp batch head: %w", err)
+			return CommitResult{}, fmt.Errorf("stamp batch head: %w", err)
 		}
 	}
 	exhausted := len(pending) > drainLimit
 	input := rules.MergeInput{Head: head, Pending: pending[:min(len(pending), drainLimit)], Now: now,
 		Policy: request.Policy, ScanExhausted: exhausted}
 	decision := decide(input)
-	if err := appendLog(ctx, tx, owner, input, decision); err != nil {
-		return batch.CommitResult{}, err
+	if err = appendLog(ctx, tx, owner, input, decision); err != nil {
+		return CommitResult{}, err
 	}
-	entries, err := committedEntries(ctx, tx, request.Key, decision.Head.ProjectedSequence)
-	return batch.CommitResult{Decision: decision, PendingProjection: entries}, err
+	result := CommitResult{CommitResult: batch.CommitResult{Decision: decision}}
+	err = loadCommitReplay(ctx, tx, request.Key, &result)
+	return result, err
 }
 
-// Return bounded log receipts and always include the requested committed unit,
-// even if another worker advanced it earlier or it falls outside the first page.
-func committedEntries(ctx context.Context, tx pgx.Tx, key batch.UnitKey, projected int64) ([]rules.LogEntry, error) {
-	rows, err := tx.Query(ctx, `WITH due AS (
-        SELECT unit_id,capture_at_s,log_sequence,previous_unit,late_capture,committed_at,result
-        FROM batch_units WHERE uid=$1 AND engine_epoch=$2 AND log_sequence>$4 AND unit_id<>$3
-        ORDER BY log_sequence LIMIT $5
-    )
-    SELECT unit_id,capture_at_s,log_sequence,previous_unit,late_capture,committed_at,result FROM due
-    UNION ALL
-    SELECT unit_id,capture_at_s,log_sequence,previous_unit,late_capture,committed_at,result
-    FROM batch_units WHERE uid=$1 AND engine_epoch=$2 AND unit_id=$3 AND log_sequence IS NOT NULL
-    ORDER BY log_sequence`, key.OwnerID, key.Epoch, key.SegmentID, projected, drainLimit)
+// A queue acknowledgement may have been lost after any prior append. Replay
+// reads the whole outstanding tail, independently of the bounded drain size.
+func loadCommitReplay(ctx context.Context, tx pgx.Tx, key batch.UnitKey, result *CommitResult) error {
+	projected := result.Decision.Head.ProjectedSequence
+	rows, err := tx.Query(ctx, `SELECT unit_id,capture_at_s,log_sequence,previous_unit,late_capture,committed_at,result
+        FROM batch_units WHERE uid=$1 AND engine_epoch=$2 AND log_sequence IS NOT NULL
+            AND (log_sequence>$4 OR unit_id=$3)
+        ORDER BY log_sequence`, key.OwnerID, key.Epoch, key.SegmentID, projected)
 	if err != nil {
-		return nil, fmt.Errorf("read committed batch entries: %w", err)
+		return fmt.Errorf("read committed batch entries: %w", err)
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (rules.LogEntry, error) {
-		entry := rules.LogEntry{Unit: key}
-		err := r.Scan(&entry.Unit.SegmentID, &entry.Position.CaptureAt, &entry.Sequence, &entry.Previous,
-			&entry.Late, &entry.CommitAt, &entry.Result)
+	entry := rules.LogEntry{Unit: key}
+	_, err = pgx.ForEachRow(rows, []any{&entry.Unit.SegmentID, &entry.Position.CaptureAt, &entry.Sequence,
+		&entry.Previous, &entry.Late, &entry.CommitAt, &entry.Result}, func() error {
 		entry.Position.SegmentID = entry.Unit.SegmentID
-		return entry, err
+		if entry.Unit == key {
+			requested := entry
+			result.RequestCommitted, result.RequestEntry = true, &requested
+		}
+		if entry.Sequence > projected {
+			result.PendingProjection = append(result.PendingProjection, entry)
+		}
+		entry = rules.LogEntry{Unit: key}
+		return nil
 	})
+	return err
 }
 
 func readHead(ctx context.Context, tx pgx.Tx, owner batch.Owner) (rules.Head, error) {

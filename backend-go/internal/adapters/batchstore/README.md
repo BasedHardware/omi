@@ -29,6 +29,7 @@ predecessor edges. The account-wipe coordinator deletes objects before
 | --- | --- |
 | The first content handle and digest win, and a failed activation rolls back sibling releases. | `TestAdmissionIsIdempotent` |
 | Workers serialize the drain, preserve the seed on replay, and use binary64 capture with C-collated segment ties. | `TestConcurrentWorkersDrainOneExactOwnerChain` |
+| A crash before queue acknowledgement leaves every outstanding successor recoverable, even across several drain pages. | `TestCommitReplayRecoversEverySuccessorAfterCrash` |
 | A compute grant survives exact replay and rejects changed or settled claims. | `TestGrantBindsTheCurrentExternalClaim` |
 | Replaying a paid intent never authorizes a new send and its settled receipt is immutable. | `TestPaidReservationAndReceiptReplay` |
 | An edited migration fails both migrate and readiness while extra versions remain compatible. | `TestEditedMigrationIsRefused` |

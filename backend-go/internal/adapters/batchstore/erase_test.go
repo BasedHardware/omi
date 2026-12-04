@@ -22,7 +22,7 @@ func TestScopedEraseRequiresFenceAndExactObjectGeneration(t *testing.T) {
 	must(t, err)
 	must(t, s.Activate(ctx, a, receipt(u, d), nil))
 	scope := batch.EraseScope{Owner: owner, Kind: eraseConversation, ConversationID: "remove", PrivacyGeneration: 4}
-	if _, err := s.EraseArtifacts(ctx, a, scope, 1); !errors.Is(err, ErrScope) {
+	if _, err = s.EraseArtifacts(ctx, a, scope, 1); !errors.Is(err, ErrScope) {
 		t.Fatalf("unfenced scan: %v", err)
 	}
 	must(t, s.FenceErase(ctx, a, scope))

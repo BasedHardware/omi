@@ -97,23 +97,7 @@ func prepare(ctx context.Context, tx pgx.Tx, owner batch.Owner, upload batch.Upl
 		return rules.AdmissionDecision{}, fmt.Errorf("read batch intake: %w", err)
 	}
 	if err == nil {
-		if digest != decision.Digest {
-			return rules.AdmissionDecision{Disposition: rules.Busy, UploadID: uploadID}, nil
-		}
-		if state == "fenced" {
-			return rules.AdmissionDecision{}, queue.ErrErased
-		}
-		stored, readErr := readPrepared(ctx, tx, owner, uploadID)
-		if readErr != nil {
-			return rules.AdmissionDecision{}, readErr
-		}
-		if fenceErr := checkIntakeFence(ctx, tx, owner, generation, uploadID, upload.ConversationID, stored.Units); fenceErr != nil {
-			return rules.AdmissionDecision{}, fenceErr
-		}
-		if state == "admitted" {
-			stored.Disposition = rules.CacheHit
-		}
-		return stored, nil
+		return replayPreparation(ctx, tx, owner, upload.ConversationID, generation, uploadID, state, digest == decision.Digest)
 	}
 	if decision.Disposition == rules.CacheHit {
 		return rules.AdmissionDecision{}, queue.ErrAbsent
@@ -139,6 +123,24 @@ func prepare(ctx context.Context, tx pgx.Tx, owner batch.Owner, upload batch.Upl
 		}
 	}
 	return decision, nil
+}
+
+func replayPreparation(ctx context.Context, tx pgx.Tx, owner batch.Owner, conversation string, generation int64,
+	uploadID, state string, sameDigest bool) (rules.AdmissionDecision, error) {
+	if !sameDigest {
+		return rules.AdmissionDecision{Disposition: rules.Busy, UploadID: uploadID}, nil
+	}
+	stored, err := readPrepared(ctx, tx, owner, uploadID)
+	if err != nil {
+		return rules.AdmissionDecision{}, err
+	}
+	if err := checkIntakeFence(ctx, tx, owner, generation, uploadID, conversation, stored.Units); err != nil {
+		return rules.AdmissionDecision{}, err
+	}
+	if state == "admitted" {
+		stored.Disposition = rules.CacheHit
+	}
+	return stored, nil
 }
 
 func conversationIDs(conversation string, u batch.Unit) []string {

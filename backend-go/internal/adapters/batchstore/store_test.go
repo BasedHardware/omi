@@ -126,10 +126,10 @@ func TestAdmissionIsIdempotent(t *testing.T) {
 	a := queue.AdmittingForTest(t, owner.ID)
 	wrong := receipt(u, decision)
 	wrong.Authority.ConversationIDs = []string{"part-b"}
-	if err := s.Activate(ctx, a, wrong, []queue.NewJob{first, failed}); !errors.Is(err, ErrConflict) {
+	if err = s.Activate(ctx, a, wrong, []queue.NewJob{first, failed}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("activation accepted a different conversation receipt: %v", err)
 	}
-	if err := s.Activate(ctx, a, receipt(u, decision), []queue.NewJob{first, failed}); !errors.Is(err, queue.ErrAbsent) {
+	if err = s.Activate(ctx, a, receipt(u, decision), []queue.NewJob{first, failed}); !errors.Is(err, queue.ErrAbsent) {
 		t.Fatalf("activation with missing staged sibling: %v", err)
 	}
 	firstRow, err := h.Store.Get(ctx, first.Key)
@@ -141,8 +141,8 @@ func TestAdmissionIsIdempotent(t *testing.T) {
 	must(t, s.Activate(ctx, a, receipt(u, decision), []queue.NewJob{first, second}))
 	must(t, s.Activate(ctx, a, receipt(u, decision), nil))
 	for _, want := range []queue.NewJob{first, second} {
-		row, err := h.Store.Get(ctx, want.Key)
-		must(t, err)
+		row, rowErr := h.Store.Get(ctx, want.Key)
+		must(t, rowErr)
 		if row.Initializing {
 			t.Fatal("activation left an initializing sibling")
 		}

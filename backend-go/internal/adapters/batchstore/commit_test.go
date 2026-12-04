@@ -37,8 +37,8 @@ func (w *commitWorker) Work(ctx context.Context, run *queue.Run) queue.Outcome {
 				return ctx.Err()
 			}
 			key := batch.UnitKey{OwnerID: job.OwnerID, Epoch: job.Epoch, SegmentID: job.SegmentID}
-			_, err := w.s.Commit(ctx, g, batch.CommitRequest{Key: key, Receipt: *job.CommitReceipt}, w.decide)
-			return err
+			_, commitErr := w.s.Commit(ctx, g, batch.CommitRequest{Key: key, Receipt: *job.CommitReceipt}, w.decide)
+			return commitErr
 		})
 	}
 	if err != nil {
