@@ -117,10 +117,8 @@ func orderedCompletion(parentKey string, job Job) (queue.NewJob, error) {
 	if err != nil {
 		return queue.NewJob{}, err
 	}
-	meta := projectionJobMeta{
-		jobInput: {Epoch: job.Epoch, UploadID: job.UploadID, LogSequence: job.LogSequence},
-		Stage:    ProjectComplete,
-	}
+	meta := projectionJobMeta{Stage: ProjectComplete}
+	meta.Epoch, meta.UploadID, meta.LogSequence = job.Epoch, job.UploadID, job.LogSequence
 	data, err := json.Marshal(meta)
 	if err != nil {
 		return queue.NewJob{}, fmt.Errorf("marshal completion input: %w", err)
