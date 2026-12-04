@@ -7,8 +7,9 @@ from google.cloud import firestore
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 from database.batch_pipeline_shadow_hook import mirror_refresh
 
-# A provider-STT unit (C8) has no lease to revoke; its fenced release also clears merge_pending so
-# OrderedMerge stops holding the owner's later captures behind it (no purge follows every fence).
+# A provider-STT unit (C8) has no lease to revoke. Every fenced release (provider or GPU) clears
+# merge_pending so OrderedMerge stops holding the owner's later captures behind it (no purge
+# follows every fence).
 PROVIDER_STATES = frozenset({'provider_pending', 'provider_running', 'vendor_held'})
 
 
@@ -35,9 +36,18 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
                 expected_generation=job.get('privacy_generation'),
             )
         except BatchPrivacyBlocked:
-            update = {'state': 'privacy_blocked', 'token': '', 'lease_until': 0.0, 'privacy_blocked_at': now}
-            if job['state'] in PROVIDER_STATES:
-                update['merge_pending'] = False
+            # privacy_blocked is terminal (nothing resurrects a fenced unit), so every fenced
+            # unit leaves the owner's merge, as provider fences, owner cancel and purge do.
+            # A GPU unit that kept merge_pending stayed the owner's head forever: OrderedMerge
+            # never skips privacy_blocked, so every later capture, fresh ones included, waited
+            # behind it (2026-12-03: 1,167 such heads across 65 owners, 9-28 days old).
+            update = {
+                'state': 'privacy_blocked',
+                'token': '',
+                'lease_until': 0.0,
+                'privacy_blocked_at': now,
+                'merge_pending': False,
+            }
             flow.stage_job(transaction, job, {**job, **update})
             transaction.update(reference, update)
             return True
