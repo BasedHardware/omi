@@ -16,18 +16,15 @@ from scripts.finops.auth_http import RedirectRefused, open_authenticated
 from scripts.listen_canary_routes import INCUMBENT, PROJECT, SECOND_SLOT, URL_MAP
 
 ROOT = f'https://www.googleapis.com/compute/v1/projects/{PROJECT}'
+PROJECT_IAM = f'https://cloudresourcemanager.googleapis.com/v1/projects/{PROJECT}'
+PROJECT_PERMISSIONS = ('compute.backendServices.create', 'compute.globalOperations.get')
+BACKEND_PERMISSIONS = ('compute.backendServices.get', 'compute.backendServices.update', 'compute.backendServices.use')
 ZONES = ('us-central1-a', 'us-central1-b', 'us-central1-c', 'us-central1-f')
 NEG_NAMES = ('prod-backend-listen-neg', 'prod-backend-listen-slot-b-neg')
 CHECKS = {
     f'global/urlMaps/{URL_MAP}': ('compute.urlMaps.get', 'compute.urlMaps.update'),
-    **{
-        backend.removeprefix(ROOT + '/'): (
-            'compute.backendServices.get',
-            'compute.backendServices.update',
-            'compute.backendServices.use',
-        )
-        for backend in (INCUMBENT, SECOND_SLOT)
-    },
+    INCUMBENT.removeprefix(ROOT + '/'): BACKEND_PERMISSIONS,
+    SECOND_SLOT.removeprefix(ROOT + '/'): (*BACKEND_PERMISSIONS, 'compute.backendServices.setSecurityPolicy'),
     **{
         f'zones/{zone}/networkEndpointGroups/{neg}': (
             'compute.networkEndpointGroups.get',
@@ -42,12 +39,13 @@ CHECKS = {
 def check_resource(resource: str, permissions: tuple[str, ...], token: str) -> dict:
     """Distinguish a missing grant from a missing resource or inconclusive read."""
     headers = {'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'}
-    endpoint = f'{ROOT}/{resource}'
+    endpoint = PROJECT_IAM if resource == 'project' else f'{ROOT}/{resource}'
     try:
-        with open_authenticated(Request(endpoint, headers=headers), timeout=20):
-            pass
+        if resource != 'project':
+            with open_authenticated(Request(endpoint, headers=headers), timeout=20):
+                pass
         probe = Request(
-            f'{endpoint}/testIamPermissions',
+            f'{endpoint}:testIamPermissions' if resource == 'project' else f'{endpoint}/testIamPermissions',
             headers=headers,
             data=json.dumps({'permissions': permissions}).encode('utf-8'),
         )
@@ -65,7 +63,7 @@ def check_resource(resource: str, permissions: tuple[str, ...], token: str) -> d
     return {'status': 'DENIED' if missing else 'ALLOWED', 'allowed': sorted(allowed), 'missing': missing}
 
 
-def main() -> int:
+def readback(*, include_slot_b=False) -> bool:
     try:
         token = subprocess.run(
             ['gcloud', 'auth', 'print-access-token', '--quiet'],
@@ -78,14 +76,20 @@ def main() -> int:
         token = ''
     if not token:
         print(json.dumps({'status': 'UNVERIFIED', 'reason': 'credential unavailable'}))
-        return 1
+        return False
+    checks = {'project': PROJECT_PERMISSIONS, **CHECKS}
     resources = [
         {'resource': resource, 'requested': permissions, **check_resource(resource, permissions, token)}
-        for resource, permissions in CHECKS.items()
+        for resource, permissions in checks.items()
+        if include_slot_b or 'slot-b' not in resource
     ]
     allowed = all(row['status'] == 'ALLOWED' for row in resources)
     print(json.dumps({'status': 'ALLOWED' if allowed else 'REFUSED', 'resources': resources}, indent=2))
-    return 0 if allowed else 1
+    return allowed
+
+
+def main() -> int:
+    return 0 if readback() else 1
 
 
 if __name__ == '__main__':
