@@ -1,0 +1,47 @@
+package batchstore
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/batch"
+	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+)
+
+func TestGrantBindsTheCurrentExternalClaim(t *testing.T) {
+	t.Parallel()
+	s, h := newFixture(t)
+	ctx := t.Context()
+	owner := batch.Owner{ID: "compute", Epoch: 1}
+	a := queue.AdmittingForTest(t, owner.ID)
+	must(t, s.SeedOwner(ctx, a, owner, rules.Head{}))
+	u, d := staged(owner, "upload", 2, unit("segment", 10, rules.Pending))
+	_, err := s.PrepareUpload(ctx, a, u, d, queue.NewJob{})
+	must(t, err)
+	job := stageJob(t, h, d.Units[0], batch.KindComputeFresh)
+	must(t, s.Activate(ctx, a, receipt(u, d), []queue.NewJob{job}))
+	claims, err := h.Store.LeaseExternal(ctx, []string{job.Kind}, 1)
+	must(t, err)
+	if len(claims) != 1 {
+		t.Fatalf("expected a compute lease: %+v", claims)
+	}
+	lease := batch.ExternalLease{Key: d.Units[0].Unit.Key, JobKey: job.Key, Token: claims[0].Token,
+		Attempt: claims[0].Attempts}
+	got, err := s.LeasedUnit(ctx, a, lease)
+	must(t, err)
+	if got.Key != lease.Key || got.PrivacyGeneration != 2 {
+		t.Fatalf("wrong leased input: %+v", got)
+	}
+	grant := batch.ComputeGrant{Allowed: true, UsagePeriod: "fixture"}
+	must(t, s.Grant(ctx, a, lease, grant))
+	must(t, s.Grant(ctx, a, lease, grant))
+	grant.Allowed = false
+	if err := s.Grant(ctx, a, lease, grant); !errors.Is(err, queue.ErrLease) {
+		t.Fatalf("changed grant replaced the first grant: %v", err)
+	}
+	must(t, h.Store.SettleExternal(ctx, job.Key, lease.Token, queue.Done()))
+	if err := s.Grant(ctx, a, lease, grant); !errors.Is(err, queue.ErrLease) {
+		t.Fatalf("settled token still grants compute: %v", err)
+	}
+}
