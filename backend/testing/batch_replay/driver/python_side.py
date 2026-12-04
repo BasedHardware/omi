@@ -283,7 +283,7 @@ class PythonReplay:
             'speech_seconds': speech,
             'audio_seconds': item.duration_seconds,
             'language': result.language,
-            'diarization': {'turns': []},
+            'diarization': {'turns': result.turns},
         }
         parts = {}
         edit = None
