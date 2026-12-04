@@ -35,6 +35,8 @@ from utils.sync.capture import chunk_identity
 AT = 1700000400
 NOW = datetime.fromtimestamp(AT + 1000, timezone.utc)
 OWNER = 'synthetic-owner'
+LEXICAL_TEXT = 'Remember to send the revised quarterly planning document tomorrow morning.'
+CAPTURE_ROOT = 'f60e96fb-808c-43d5-a660-dbf10cd6c47a'
 
 
 class FixedClock(datetime):
@@ -82,6 +84,8 @@ def run_case(name, *, rows=(), target='', live=(), candidate='', cuts=None, repl
              dedupe=False, multipart=False, v3=False, authoritative=True, flatten=False, full_ids=()):
     second = [{'word': 'Review each department proposal tomorrow.', 'timestamp': [200.25, 203.75]}]
     words = [{'word': 'Remember the quarterly planning discussion.', 'timestamp': [1.25, 4.75]}]
+    if name == 'dedupe-live-lexical':
+        words[0]['word'] = LEXICAL_TEXT
     turns = [{'start': 1, 'end': 5, 'speaker': 'SPEAKER_02'}]
     audio = 6
     if multipart:
@@ -112,6 +116,8 @@ def run_case(name, *, rows=(), target='', live=(), candidate='', cuts=None, repl
     for index, (part, part_payload) in enumerate(parts):
         incoming = projection.build_incoming(part, binding, part_payload, batch_segment_id=item.segment_id, policy=policy)
         built = deepcopy(incoming)
+        if name == 'dedupe-live-lexical':
+            incoming['capture_evidence'] = lexical_input_evidence(incoming['transcript_segments'][0]['id'])
         if v3:
             triggers.mark_new(OWNER, incoming)
         if cuts is not None:
@@ -146,6 +152,31 @@ def run_case(name, *, rows=(), target='', live=(), candidate='', cuts=None, repl
             else:
                 documents[path] = {**documents[path], **change['Fields']}
     return result
+
+
+def lexical_input_evidence(segment_id):
+    return {
+        'version': 1, 'capability': 'source_position', 'origin': 'sync_vad', 'coverage': 'mapped',
+        'receipts': [{
+            'segment_id': segment_id, 'capture_root': CAPTURE_ROOT, 'clock_epoch': 0,
+            'rate_hz': 16000, 'channel': 'mono', 'source_start_frame': 1, 'source_end_frame': 100,
+            'source_start_offset': 4, 'source_end_offset': 0,
+        }],
+    }
+
+
+def lexical_live_evidence():
+    run = {
+        'capture_root': CAPTURE_ROOT, 'clock_epoch': 0, 'rate_hz': 16000, 'channel': 'mono',
+        'source_frame_start': 0, 'source_frame_end': 200,
+        'decoded_sample_start': 0, 'decoded_sample_end': 64000, 'samples_per_frame': 320,
+        'receipt_wall_start': AT, 'receipt_wall_end': AT + 4,
+    }
+    return {
+        'version': 1, 'capability': 'source_position', 'origin': 'live', 'coverage': 'mapped',
+        'proof': 'committed_transcript_v1', 'conflicts': 0, 'runs': [run],
+        'lifetime': {'version': 1, 'complete': True, 'conflicts': 0, 'history': [run]},
+    }
 
 
 def cases():
@@ -184,6 +215,10 @@ def cases():
         run_case('dedupe-live', rows=[dict(live, transcript_segments=[segment(
             'live-line', 1.25, 4.75, speaker_id_scope='sync:dedupe-live'
         )])], target='live', dedupe=True, authoritative=False),
+        run_case('dedupe-live-lexical', rows=[dict(
+            live, capture_evidence=lexical_live_evidence(),
+            transcript_segments=[segment('live-line', 1.25, 4.75, text=LEXICAL_TEXT, speaker_id_scope='live:fixture')],
+        )], target='live', dedupe=True),
         run_case('ancestor-flatten', rows=[donor, inherited, survivor], target='live', candidate='donor', flatten=True),
         run_case('v3-custody', rows=[custody_donor, custody_survivor, custody_card], target='custody', candidate='donor'),
         run_case('size-rollover', rows=[dict(before, id=full_id)], full_ids=[full_id]),
