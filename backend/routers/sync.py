@@ -277,6 +277,7 @@ from utils.sync.receipt_clock import (
     retained_source_offsets,
 )
 from utils.stt.outcomes import TranscriptionOutcome, sync_failure_from_exception
+from utils.stt.pod_drain import is_draining
 from utils.speaker_learning_jobs import schedule_person_voice_learning_retries
 from utils.sync.rate_limit import (
     FAIR_USE_RATE_LIMIT_CODE,
@@ -2574,7 +2575,6 @@ async def wait_for_sync_receipts(
 async def _wait_for_sync_receipts(body: SyncReceiptsWaitRequest, request: Request, uid: str, *, noted: bool) -> dict:
     from database.redis_db import get_async_redis_client
     from database.sync_jobs import receipt_channel, receipt_note_key, TERMINAL_STATUSES
-    from utils.stt.pod_drain import is_draining
 
     jobs = set(body.job_ids)
 
