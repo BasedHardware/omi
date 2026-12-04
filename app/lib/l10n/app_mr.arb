@@ -12504,5 +12504,11 @@
     "pairingDeviceStillConnecting": "अजून कनेक्ट होत आहे · ते तुमच्या फोनजवळ ठेवा",
     "pairingDeviceTapToRetry": "पुन्हा प्रयत्न करण्यासाठी टॅप करा",
     "pairingStopConnecting": "कनेक्ट होणे थांबवा",
-    "pairingNotNearbyCount": "जवळ नाही ({count})"
+    "pairingNotNearbyCount": "जवळ नाही ({count})",
+    "recapRecordedTitle": "रेकॉर्ड केले",
+    "recapRecordedExplainer": "या रिकॅपच्या संभाषणांमध्ये रेकॉर्ड केलेली बोलणी.",
+    "recapScreenTimeTitle": "स्क्रीन टाइम",
+    "recapScreenTimeExplainer": "Omi for Mac कडून. 5 मिनिटांहून जास्तीचे ब्रेक मोजले जात नाहीत.",
+    "recapNoMemories": "या रिकॅपमध्ये नवीन स्मृती नाहीत.",
+    "recapNoTasks": "या रिकॅपमध्ये नवीन कार्ये नाहीत."
 }

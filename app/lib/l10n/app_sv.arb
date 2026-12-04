@@ -4998,5 +4998,11 @@
     "pairingDeviceStillConnecting": "Ansluter fortfarande · håll den nära din telefon",
     "pairingDeviceTapToRetry": "Tryck för att försöka igen",
     "pairingStopConnecting": "Avbryt anslutningen",
-    "pairingNotNearbyCount": "Inte i närheten ({count})"
+    "pairingNotNearbyCount": "Inte i närheten ({count})",
+    "recapRecordedTitle": "Inspelningstid",
+    "recapRecordedExplainer": "Inspelat tal i den här sammanfattningens konversationer.",
+    "recapScreenTimeTitle": "Skärmtid",
+    "recapScreenTimeExplainer": "Från Omi för Mac. Pausar över 5 minuter räknas inte.",
+    "recapNoMemories": "Inga nya minnen i den här sammanfattningen.",
+    "recapNoTasks": "Inga nya uppgifter i den här sammanfattningen."
 }
