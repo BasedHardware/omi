@@ -111,11 +111,11 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	registry.MustRegister(newStrandedCollector(workers), newCustomerWaitCollector(store))
 
 	return serve(ctx, cfg, store, workers, registry, func(ctx context.Context) {
-		runMaintenance(ctx, logger, &maintenance, sessionLog)
+		runWorkerMaintenance(ctx, logger, &maintenance, sessionLog)
 	}, eraseServer)
 }
 
-func runMaintenance(ctx context.Context, logger *slog.Logger, maintenance *finalizationRuntime, session *sessionRuntime) {
+func runWorkerMaintenance(ctx context.Context, logger *slog.Logger, maintenance *finalizationRuntime, session *sessionRuntime) {
 	var group sync.WaitGroup
 	group.Go(func() { maintenance.run(ctx, logger) })
 	session.run(ctx, logger)
