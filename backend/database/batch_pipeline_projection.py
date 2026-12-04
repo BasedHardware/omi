@@ -39,6 +39,7 @@ from database.fsr_read_cache import writing
 from database.monthly_usage_totals import queue_increment
 from database.batch_pipeline_store import FirestoreStore
 from database import batch_pipeline_coalescing_completion as coalescing_completion
+from database import batch_pipeline_projection_outbox as outbox
 from database import sync_jobs
 from database.batch_pipeline_projection_finish import (
     PROJECTION_FINISH_ASYNC_CLOCK,
@@ -395,13 +396,12 @@ class ProjectionStore:
                 raise ProjectionBlocked('client publication preceded durable completion')
             first_applied = session.entry.get('projection_state') != 'completed'
             delivered_at, delivered_in_target = delivery_stamp(session.job, now)
-            transaction.update(
-                session.result_ref,
-                {
-                    'projection_state': 'completed',
-                    **projection_finish_state_fields('completed', now),
-                },
-            )
+            completion = {'projection_state': 'completed', **projection_finish_state_fields('completed', now)}
+            # The wake or legacy sweep can finish before the outbox reader claims this row.
+            # Retire the due entry in the same write. An in-flight dispatcher settles its own token.
+            if session.entry.get(outbox.TOKEN_FIELD) is None and outbox.due_obligation(segment_id, session.entry):
+                completion.update(outbox.metadata(None, None, 'completed'))
+            transaction.update(session.result_ref, completion)
             # The delivered-share sampler reads jobs, not results: a unit whose
             # projection never completes still has an admission row there.
             transaction.update(

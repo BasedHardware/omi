@@ -16706,4 +16706,22 @@ class AppLocalizationsRo extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'Nu sunt în apropiere ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'Timp de înregistrare';
+
+  @override
+  String get recapRecordedExplainer => 'Vorbire înregistrată în conversațiile din acest rezumat.';
+
+  @override
+  String get recapScreenTimeTitle => 'Timp petrecut pe ecran';
+
+  @override
+  String get recapScreenTimeExplainer => 'De la Omi pentru Mac. Pauzele de peste 5 minute nu sunt luate în calcul.';
+
+  @override
+  String get recapNoMemories => 'Nicio amintire nouă în acest rezumat.';
+
+  @override
+  String get recapNoTasks => 'Nicio sarcină nouă în acest rezumat.';
 }

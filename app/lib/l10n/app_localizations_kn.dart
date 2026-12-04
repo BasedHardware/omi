@@ -16683,4 +16683,22 @@ class AppLocalizationsKn extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'ಹತ್ತಿರದಲ್ಲಿಲ್ಲ ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'ರೆಕಾರ್ಡಿಂಗ್ ಸಮಯ';
+
+  @override
+  String get recapRecordedExplainer => 'ಈ ರಿಕ್ಯಾಪ್‌ನ ಸಂವಾದಗಳಲ್ಲಿ ರೆಕಾರ್ಡ್ ಮಾಡಿದ ಭಾಷಣ.';
+
+  @override
+  String get recapScreenTimeTitle => 'ಸ್ಕ್ರೀನ್ ಸಮಯ';
+
+  @override
+  String get recapScreenTimeExplainer => 'Omi for Mac ನಿಂದ. 5 ನಿಮಿಷಗಳಿಗಿಂತ ಹೆಚ್ಚಿನ ವಿರಾಮಗಳನ್ನು ಎಣಿಸಲಾಗುವುದಿಲ್ಲ.';
+
+  @override
+  String get recapNoMemories => 'ಈ ರಿಕ್ಯಾಪ್‌ನಲ್ಲಿ ಹೊಸ ಸ್ಮೃತಿಗಳಿಲ್ಲ.';
+
+  @override
+  String get recapNoTasks => 'ಈ ರಿಕ್ಯಾಪ್‌ನಲ್ಲಿ ಹೊಸ ಕಾರ್ಯಗಳಿಲ್ಲ.';
 }
