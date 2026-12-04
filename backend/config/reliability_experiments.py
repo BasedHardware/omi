@@ -38,6 +38,7 @@ END_BUTTON_BY_DEVICE_FLAG_KEY = 'end_button_by_device'
 INSTANT_LIVE_TEXT_FLAG_KEY = 'instant_live_text'
 COMMIT_WAKE_FLAG_KEY = 'commit_wake'
 BATCH_SCAN_PACE_FLAG_KEY = 'batch_scan_pace'
+END_LOCK_PRIORITY_FLAG_KEY = 'end_lock_priority'
 RECOVERY_FRESH_DISPATCH_FLAG_KEY = 'recovery_fresh_dispatch'
 MANUAL_END_LANDING_WAKE_FLAG_KEY = 'manual_end_landing_wake'
 VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY = 'vendor_recognizer_on_opened_app'
@@ -170,6 +171,19 @@ EXPERIMENTS = {
         'without waiting for it, and the per-owner drain starts the follow-ups it owes at once. Nothing '
         'durable changes. Meant to follow commit_wake for every account. Off, the sweep reads everything on '
         'every pass and the follow-up scan follows its setting alone (unset: every pass).'
+    ),
+    END_LOCK_PRIORITY_FLAG_KEY: (
+        'A user\'s End goes first on the account\'s builder lock (utils/conversations/v3/end_priority.py). The '
+        'End\'s builder task (the user lane) that finds the lock held by another pass of the same account waits '
+        'for it, for at most 8 s with a claim attempt every 0.5 s, instead of answering busy at once and leaving '
+        'the retry to the queue\'s backoff; while it waits it keeps a short-lived Redis key that says an End is '
+        'waiting for this account. A background pass of the same account reads that key before each outline model '
+        'call and, when it is set, stops there the way a pass that lost a race does: it commits nothing, '
+        'schedules the next-minute wake and releases the lock; the outlines it already paid for stay stored, and '
+        'the End\'s pass, which plans the whole account, takes over. At most 4 passes of one account step aside '
+        'in any minute. A Redis fault means nobody is waiting for the background pass, and a wait without the key '
+        'for the End. The lock itself, what a pass writes and the busy answer after a wait that ran out are '
+        'unchanged. Off, the End\'s task answers busy at once and no pass reads the key.'
     ),
     RECOVERY_FRESH_DISPATCH_FLAG_KEY: (
         'A batch unit a GPU worker refused (a language Parakeet cannot serve, an empty answer) is handed to the '

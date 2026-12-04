@@ -76,7 +76,7 @@ from utils.conversations.v3 import (
 )
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers
-from utils.conversations.v3 import end_record, end_requests, live_tail, locked_append, size_check
+from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
@@ -96,7 +96,8 @@ OUTLINE_MIN_FLEX_BUDGET_SECONDS = 60
 OUTLINE_PUBLICATION_RESERVE_SECONDS = 15
 OUTLINE_PUBLICATION_DEADLINE = timedelta(hours=2)
 
-RACES = frozenset({'source_changed', 'lease_lost'})
+# end_priority.YIELD_REASON: a background pass that stepped aside for a waiting End takes the same way out.
+RACES = frozenset({'source_changed', 'lease_lost', end_priority.YIELD_REASON})
 RACE_RETRY = timedelta(minutes=1)
 
 # Conflicts that fail identically until the data or code changes. Other races (summary/processing
@@ -646,6 +647,7 @@ async def _reconcile_outlines(
     flex_owner_deadline,
     keep_stored=False,
     clock=None,
+    end_watch=None,
 ):
     # Keep a bounded cache; every fingerprint is checked even for finished stretches.
     if retry_failed_outlines:
@@ -701,6 +703,7 @@ async def _reconcile_outlines(
         elif group['outline_ready'] or on_open:
             # Paid outlines are cached before the next group. A retry can finish
             # the projection without paying for the outlines it already has.
+            await end_priority.before_model_call(end_watch)
             pass_budget.admit_expensive_work(models.OUTLINE_DEADLINE_SECONDS)
             short = planner.word_count(group['lines']) < MIN_TASK_WORDS
             with margin_attribution.observe(input_size='short_transcript' if short else 'other_transcript'):
@@ -1378,6 +1381,17 @@ async def reconcile(
     if not on_open and not derive:
         await reliability_experiments.warm(uid)
         lean = reliability_experiments.enabled(reliability_experiments.LEAN_BUILDER_PASS_FLAG_KEY, uid)
+    # Experiment end_lock_priority (end_priority.py): the first pass of a user End's task waits for a held
+    # lock, and a background pass steps aside for a waiting End before an outline model call.
+    ends_first, end_watch = end_priority.roles(
+        uid,
+        lane,
+        background=background,
+        on_open=on_open,
+        derive=derive,
+        internal_end=internal_end,
+        first_pass=not _pass and _seed_ceiling is None,
+    )
     if lean:
 
         def backoff_gate(row):
@@ -1385,8 +1399,11 @@ async def reconcile(
             until = store.backoff_of(row)[0]
             return 'backoff' if _seed_ceiling is None and until and until > datetime.now(timezone.utc) else None
 
-        token, lease_row, refused = await run_blocking(
-            db_executor, leases.acquire_observed, uid, key, gate=backoff_gate
+        token, lease_row, refused = await end_priority.first_claim(
+            uid,
+            ends_first,
+            lambda: run_blocking(db_executor, leases.acquire_observed, uid, key, gate=backoff_gate),
+            ended=end_priority.observed_claim_ended,
         )
         parked = lease_row.get('v3_blocked_reason')
         if refused:
@@ -1415,7 +1432,12 @@ async def reconcile(
     )
     promote = {'promote_llm': True} if on_open and promote_llm and flex_enabled and not derive else {}
     if not lean:
-        token = await run_blocking(db_executor, leases.acquire, uid, key, **promote)
+        token = await end_priority.first_claim(
+            uid,
+            ends_first,
+            lambda: run_blocking(db_executor, leases.acquire, uid, key, **promote),
+            ended=end_priority.claim_ended,
+        )
     pass_timing.mark('lease')
     if token is None:
         metrics.RECONCILES.labels('busy').inc()
@@ -1592,6 +1614,7 @@ async def reconcile(
             retry_failed_outlines=retry_failed_outlines,
             flex_owner_deadline=flex_owner_deadline,
             keep_stored=not derive and reliability_experiments.enabled('outline_keep_stored', uid),
+            end_watch=end_watch,
             **({'clock': clock} if lean else {}),
         )
         pass_timing.mark('outline')

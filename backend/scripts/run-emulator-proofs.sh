@@ -270,6 +270,14 @@ run_proof "merge head wait: gone-head skip and wait timer (real transactions, of
 run_proof "batch push wakes, whole chain (baseline, per-account rule, both rules; lost, duplicate and late hints)" \
   "$PYTHON" -m pytest -q -s -p no:cacheprovider tests/integration/test_batch_push_wakes_whole_chain_firestore.py
 
+# Three accounts in one database, one admitted to end_lock_priority: a user's End arrives while a background
+# builder pass holds the account's lock in a row of outline model calls (a stand-in model, one second a call).
+# The baseline is answered busy and retried on the queue's backoff; the experiment's End waits, the background
+# pass stops before its next call, and the account ends with the documents main writes when the End's pass
+# plans the same recordings itself. No stretch is put to the model twice. About 25 s.
+run_proof "v3 user End against a background pass on the builder lock, with the baseline (lease, wait, yield, same documents)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_end_lock_priority_firestore.py
+
 run_proof "Firestore read budget: batch unit end-to-end (M3 scenario 1)" \
   "$PYTHON" -m pytest -q -s -p no:cacheprovider tests/integration/test_firestore_read_budget_batch_unit.py
 run_proof "Firestore read budget: conversation list page (M3 scenario 3)" \
