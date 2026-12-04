@@ -39,7 +39,7 @@ from utils.conversations.duplicate_capture import link_duplicate_captures
 from utils.conversations.location import async_resolve_geolocation
 from utils.conversations.processing_trigger import is_recovery_trigger
 from utils.conversations.processing_trigger import ProcessingTrigger
-from utils.conversations.recovery import recovery_minimum_terminal_enabled
+from utils.conversations.recovery import recovery_minimum_terminal_enabled, sealed_native_capture_owes_transcript
 from utils.conversations.smart_merge import (
     _INCOMPLETE_CODES,  # pyright: ignore[reportPrivateUsage] — the closed incomplete-code set this boundary must reuse, never re-declare
     SmartMergeIncomplete,
@@ -217,6 +217,39 @@ async def finalize_persisted_conversation(
     )
     if fenced is not None:
         return fenced
+    if (
+        trigger is ProcessingTrigger.CAPTURE_END
+        and sealed_native_capture_owes_transcript(conversation_data)
+        and conversation_data.get('_recovery_transcript_decoded') is True
+        and not conversation.transcript_segments
+        and not getattr(conversation, 'photos', None)
+    ):
+        completion = await run_blocking(
+            db_executor,
+            lifecycle_service.complete_server_batch_capture,
+            uid,
+            conversation_id,
+            conversation_data,
+            finalization_job_id,
+            dispatch_generation,
+            lease_epoch,
+            register_sealed_native=True,
+        )
+        if completion == 'completed':
+            return ConversationFinalizationDisposition.completed
+        if completion == 'capture_changed':
+            queued = await run_blocking(
+                db_executor,
+                finalization_jobs_db.mark_finalization_retryable,
+                finalization_job_id,
+                dispatch_generation,
+                lease_epoch,
+                'record_owner_contention',
+                count_attempt=False,
+            )
+            if queued:
+                return ConversationFinalizationDisposition.deferred
+        return ConversationFinalizationDisposition.fenced
     if (
         server_batch_owned(conversation_data)
         and not conversation.transcript_segments
@@ -781,13 +814,18 @@ async def _load_admitted_conversation(
     Returns ``(disposition, data, conversation)``; a non-None disposition ends
     finalization (a deleted row, or a row another owner moved on).
     """
+    verify_transcript = (
+        sealed_native_capture_owes_transcript
+        if trigger is ProcessingTrigger.CAPTURE_END
+        else is_recovery_trigger(trigger)
+    )
     conversation_data = await run_blocking(
         db_executor,
         conversations_db.get_conversation,
         uid,
         conversation_id,
         read_site=FirestoreReadSite.FINALIZER_JOB_REPLAY,
-        include_transcript_decode_status=is_recovery_trigger(trigger),
+        include_transcript_decode_status=verify_transcript,
     )
     if not conversation_data:
         # A prior delivery can have durably completed fanout just before the
@@ -849,7 +887,7 @@ async def _load_admitted_conversation(
                 uid,
                 conversation_id,
                 read_site=FirestoreReadSite.FINALIZER_JOB_REPLAY,
-                include_transcript_decode_status=is_recovery_trigger(trigger),
+                include_transcript_decode_status=verify_transcript,
             )
             if not conversation_data or not python_owns_finalization(conversation_data):
                 return ConversationFinalizationDisposition.fenced, None, None
