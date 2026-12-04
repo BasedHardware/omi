@@ -25,6 +25,7 @@ own causes, and the queue supplies everything about when and whether work runs.
 | Keep a whole tenant off the schedule | `Hold` |
 | Run only when a caller presents a secret | `NewJob.Gated`, `Workers.Resume` |
 | Inspect and redrive | `Store.Get`, `Store.Parked`, `Store.Redrive`, `Store.Stats`, `Store.Stranded` |
+| Erase a single job and prevent its re-admission | `Scope.EraseJob` |
 | Erase a tenant | `Store.Erase` |
 | Test a handler on real workers | `queuetest.Open`, `Harness.Start`, `Harness.Settled` |
 
@@ -47,6 +48,7 @@ against Postgres, each test in its own database (`internal/platform/pgtest`).
 | External takeovers expose terminal intent for recovery. Exhaustion with no local handler parks or spends the one allowed budget requeue | `Leased.ReconcileCause`, `externalHandler.Exhausted` | `TestExternalExhaustionParks` |
 | A valid completion and its same-tenant successors commit together, with ordinary idempotent admission. Stale tokens and rejected successors leave no partial changes | `DoneThen` | `TestDoneThenCompletesAndEnqueues`, `TestDoneThenRollsBackOnSuccessorFailure` |
 | A run exposes the token and attempt issued at its claim without handing out mutable lease state | `Run.LeaseIdentity` | `TestRunLeaseIdentity` |
+| Per-job erasure waits for the job's guard, removes the row and receipts, and leaves a salted key tombstone. Replay cannot recreate it through admission or continuation, and the tenant's other jobs remain available | `Scope.EraseJob`, `queue_job_admission` | `TestEraseJobWaitsForGuard`, `TestEnqueueRefusesErasedKey`, `TestEraseJobLeavesOtherJobsOfTenant` |
 | One lease holder at a time; a takeover gets a larger token; a stale holder can neither save nor call out | `Store.lease`, `Run.transition`, `Run.Guard` | `TestSingleLeaseProperty`, `TestGuardReadsLeaseAfterWaitingForErase` |
 | The heartbeat keeps a long handler's lease while it saves progress | `Run.execute`, `Store.renewUntilDone` | `TestWorkersRenewTheLeaseWhileTheHandlerSavesProgress` |
 | A claim is charged when it is issued, so a worker that dies has spent it; a yield refunds it | `Store.lease`, `Run.wait` | `TestAttemptAccountingProperty` |
