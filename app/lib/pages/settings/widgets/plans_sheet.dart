@@ -107,7 +107,9 @@ class _PlansSheetState extends State<PlansSheet> {
   // A discount code typed into "Have a code?" lands here, in today's promo field, for checkout.
   bool _showPromoField = false;
   Timer? _codeRetryTimer;
-  bool _cancelSelectionTouched = false;
+  bool _selectionTouched = false;
+  bool _seededCurrentPrice = false;
+  (UsageProvider, int)? _selectionSession;
   String? _renewalConfirmation;
   String? _purchaseError;
 
@@ -807,14 +809,44 @@ class _PlansSheetState extends State<PlansSheet> {
     );
   }
 
-  void _keepCurrentPriceSelected(List<Map<String, dynamic>> plans) {
-    if (_cancelSelectionTouched) return;
-    final sub = context.read<UsageProvider>().subscription?.subscription;
-    if (sub?.cancelAtPeriodEnd != true) return;
-    final current = plans.where((plan) => plan['id'] == sub?.currentPriceId).firstOrNull;
-    if (current == null) return;
-    selectedTierId = current['plan_id'] as String?;
-    selectedPlan = current['interval'] == 'year' ? 'yearly' : 'monthly';
+  void _keepCurrentPriceSelected(UsageProvider provider, List<Map<String, dynamic>> plans) {
+    if (_selectionTouched) return;
+
+    final sub = provider.subscription?.subscription;
+    // Revalidate the automatic selection against the current catalog until the reader taps a card.
+    if (_seededCurrentPrice) {
+      selectedPlan = 'yearly';
+      selectedTierId = null;
+      _seededCurrentPrice = false;
+    }
+    final priceId = sub?.currentPriceId;
+    if (sub == null || priceId == null || priceId.isEmpty) return;
+
+    if (sub.cancelAtPeriodEnd) {
+      final current = plans.firstWhereOrNull((plan) => plan['id'] == priceId);
+      if (current == null) return;
+      selectedTierId = current['plan_id'] as String?;
+      selectedPlan = current['interval'] == 'year' ? 'yearly' : 'monthly';
+      return;
+    }
+    if (!sub.plan.isPaid ||
+        sub.status != SubscriptionStatus.active ||
+        sub.stripeSubscriptionId?.isNotEmpty != true ||
+        provider.subscriptionStale) {
+      return;
+    }
+    final current = plans.where((plan) => plan['id'] == priceId).singleOrNull;
+    if (current == null || current['is_active'] != true) return;
+    final interval = current['interval'];
+    final tierId = current['plan_id'] as String?;
+    if ((interval != 'month' && interval != 'year') ||
+        (tierId != null && PlanType.fromWire(tierId) != sub.plan) ||
+        !identical(planForCheckout(plans, interval: interval as String, selectedTierId: tierId), current)) {
+      return;
+    }
+    selectedTierId = tierId;
+    selectedPlan = interval == 'year' ? 'yearly' : 'monthly';
+    _seededCurrentPrice = true;
   }
 
   bool _selectionMatchesCurrentPrice(UsageProvider provider) {
@@ -878,6 +910,7 @@ class _PlansSheetState extends State<PlansSheet> {
       return const Column(children: [PlanOptionShimmer(), SizedBox(height: 18), PlanOptionShimmer()]);
     }
     if (plans.isNotEmpty) {
+      _keepCurrentPriceSelected(usageProvider, plans);
       return _buildTierPlanCards(plans);
     }
     return OmiErrorState(
@@ -905,6 +938,14 @@ class _PlansSheetState extends State<PlansSheet> {
   Widget build(BuildContext context) {
     return Consumer<UsageProvider>(
       builder: (context, provider, child) {
+        final session = (provider, provider.accountSession);
+        if (_selectionSession != session) {
+          _selectionSession = session;
+          _selectionTouched = false;
+          _seededCurrentPrice = false;
+          selectedPlan = 'yearly';
+          selectedTierId = null;
+        }
         // Pop on build if the server-driven visibility flag is off, in case any
         // caller bypassed the call-site check.
         if (!provider.showSubscriptionUI || (_storefrontEnabled && _storefront?.showSubscriptionUi == false)) {
@@ -1338,8 +1379,6 @@ class _PlansSheetState extends State<PlansSheet> {
 
   /// Groups available plans by plan_id and shows one card per tier.
   Widget _buildTierPlanCards(List<Map<String, dynamic>> plans) {
-    _keepCurrentPriceSelected(plans);
-
     // Group plans by plan_id
     final Map<String, List<Map<String, dynamic>>> grouped = {};
     for (final plan in plans) {
@@ -1380,7 +1419,7 @@ class _PlansSheetState extends State<PlansSheet> {
           isYearly: isYearly,
           savePercent: bestAnnualDiscountPercent(grouped.values),
           onChanged: (yearly) {
-            _cancelSelectionTouched = true;
+            _selectionTouched = true;
             setState(() => selectedPlan = yearly ? 'yearly' : 'monthly');
           },
         ),
@@ -1406,7 +1445,7 @@ class _PlansSheetState extends State<PlansSheet> {
               desktopAccess: _tierGrantsDesktop(tierId),
               onTap: () {
                 HapticFeedback.lightImpact();
-                _cancelSelectionTouched = true;
+                _selectionTouched = true;
                 setState(() => selectedTierId = tierId);
               },
             ),
@@ -1435,7 +1474,7 @@ class _PlansSheetState extends State<PlansSheet> {
           desktopAccess: desktopAccess,
           onTap: () {
             HapticFeedback.lightImpact();
-            _cancelSelectionTouched = true;
+            _selectionTouched = true;
             setState(() => selectedPlan = 'yearly');
           },
         ),
@@ -1446,7 +1485,7 @@ class _PlansSheetState extends State<PlansSheet> {
           desktopAccess: desktopAccess,
           onTap: () {
             HapticFeedback.lightImpact();
-            _cancelSelectionTouched = true;
+            _selectionTouched = true;
             setState(() => selectedPlan = 'monthly');
           },
         ),
