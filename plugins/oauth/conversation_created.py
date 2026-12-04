@@ -50,7 +50,7 @@ async def callback_auth_notion_crm(request: Request, state: str, code: str):
 
     # Consume the state atomically: it is single-use, so a replayed callback
     # finds no record and is rejected here, before any token exchange.
-    uid = get_notion().consume_oauth_state(state)
+    uid = get_notion().consume_state_token(state)
     if not uid:
         raise HTTPException(status_code=400, detail='Invalid OAuth state')
 
