@@ -25,4 +25,26 @@ Guarantees the slice must keep, each enforced by a test in `cmd/batchshadowd` or
 
 ## Rules and the test for each
 
-Filled in by the lanes.
+| Rule | Test |
+| --- | --- |
+| Admission uses the ledger segment identity, Python capture time rounded to a microsecond, and the frozen route | `TestPlanUsesLedgerIdentityCaptureAndFrozenRoute` |
+| Missing segments and missing or malformed job facts produce incomplete inputs | `TestPlanReportsMissingSegmentIDs`, `TestPlanNeverDefaultsMissingOrInvalidInputs` |
+| Transient sink failure leaves the cursor in place, and retries reuse the queue job | `TestIngestKeepsCursorUntilAdmissionIsRecorded` |
+| The ten-minute cursor overlap and daily 48-hour rescan pick up late commits | `TestIngestReplaysAndFindsLateRowsWithinCursorOverlap`, `TestIngestDailyRescanRepairsOutOfOverlapRows` |
+| The cursor advances past a timestamp only after its page can account for every row at that timestamp | `TestIngestPagesAcrossTiedLedgerTimestamps` |
+| An incomplete segment or a job with a different owner never enters the queue | `TestIngestRecordsIncompleteAndRefusesForeignJobs` |
+| Observation walks at most 200 links across the cohort per pass, resumes unfinished walks, and refreshes the charge | `TestObserveResumesChainAtTwoHundredAndRefreshesUsage`, `TestObserveSharesItsLimitAcrossOwnersAndCompletesFullWalks` |
+| Each pass reserves its Firestore reads before issuing them | `TestBothPassesStopBeforeSpendingUnavailableReads` |
+| Deletion and cohort removal erase the owner and close queue admission | `TestDeletingAndRemovedOwnersAreErased` |
+| P1 terminal coverage | `TestTerminalCoverage` |
+| P2 terminal disposition | `TestTerminalDisposition` |
+| P3 charged speech within one millisecond | `TestChargedSpeech` |
+| P4 paid operation count and frozen route | `TestPaidCalls` |
+| P5 visible conversation placement and order | `TestVisibleOrdering` |
+| P6 deletion parity | `TestDeletion` |
+| DR-1 repair loops require per-loop replacement proof | `TestRepairLoopsNeedProofForEachNamedLoop` |
+| DR-2 unit boundaries may differ when upload words, placement, order and charged seconds agree | `TestServerSideUnitSizingKeepsUploadEvidenceStrict` |
+| DR-3 dropping silence requires explicit proof and zero charged seconds | `TestSilenceOmissionNeedsProofAndZeroCharge` |
+| DR-4 internal Go fields require rollback-read proof | `TestGoOwnedFieldsRequireRollbackProof` |
+| DR-5 commit order metadata may differ with identical visible placement and order | `TestCommitSequenceKeepsVisibleEffectsStrict` |
+| DR-6 retry timing may differ given the same paid operations and disposition | `TestRetryTimingKeepsCallsAndDispositionStrict` |
