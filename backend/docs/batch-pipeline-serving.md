@@ -997,6 +997,15 @@ commit body:
   `fresh_first: true` and logs `event=batch_merge outcome=fresh_first` with the
   head state only.
 
+With the default-on `BATCH_PIPELINE_MERGE_QUEUED_GPU_FRESH_BYPASS_ENABLED`, a
+due GPU head can keep its original fresh stamp while queued. When the normal
+after-wait attempt holds a catch-up result at the depth cap, the transactional
+fresh gate may commit a later fresh result that has also waited long enough.
+The fresh transaction rechecks the queued head and the projection depth cap
+before selecting fresh work. If projection has freed capacity, the next
+drain resumes the normal after-wait order. Native recording siblings retain
+capture order. Set the switch to `false` to disable this retry.
+
 At a full depth cap, an aged GPU catch-up row may pass after it has waited at
 least six hours from `ready_at` (or `enqueued_at` for legacy rows without a
 ready clock). The default-on `BATCH_PIPELINE_MERGE_AGED_GPU_RELEASE_ENABLED`

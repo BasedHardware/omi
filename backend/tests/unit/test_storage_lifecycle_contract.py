@@ -331,16 +331,19 @@ def test_regional_apply_and_rollback_are_scoped_to_the_derived_bucket():
     live = {
         "name": desired["bucket"],
         "location": "US-CENTRAL1",
-        "softDeletePolicy": {"retentionDurationSeconds": "0"},
+        "softDeletePolicy": {"retentionDurationSeconds": "604800"},
     }
     assert validate_desired_document(desired) == []
     assert validate_against_live(desired, live) == []
     assert validate_against_live(desired, {**live, "location": "US"}) == [
         "regional preflight requires the us-central1 derived bucket"
     ]
-    for policy in ({"retentionDurationSeconds": "604800"}, {}):
+    # David 2026-12-03 kept the live 7-day soft delete on the derived bucket; it is a ceiling,
+    # so a stricter explicit policy (0) still passes and a longer or missing one fails.
+    assert validate_against_live(desired, {**live, "softDeletePolicy": {"retentionDurationSeconds": "0"}}) == []
+    for policy in ({"retentionDurationSeconds": "2592000"}, {}):
         assert validate_against_live(desired, {**live, "softDeletePolicy": policy}) == [
-            "regional preflight requires an explicit soft-delete duration of 0 seconds"
+            "regional preflight requires an explicit soft-delete duration of at most 604800 seconds"
         ]
     unsafe = _load("prod-regional.json")
     unsafe["lifecycle"]["rule"].append(
