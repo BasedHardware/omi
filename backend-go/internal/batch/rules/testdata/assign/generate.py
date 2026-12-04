@@ -158,7 +158,9 @@ def cases():
         run_case('manual-correction', rows=[corrected], target='corrected', authoritative=False),
         run_case('record-remap', rows=[record], target='record', replacement=replacement),
         run_case('record-abstain', rows=[record], target='record', replacement=replacement),
-        run_case('dedupe-live', rows=[live], target='live', dedupe=True),
+        run_case('dedupe-live', rows=[dict(live, transcript_segments=[segment(
+            'live-line', 1.25, 4.75, speaker_id_scope='sync:dedupe-live'
+        )])], target='live', dedupe=True, authoritative=False),
         run_case('manual-end', rows=[before], candidate='before-end',
                  cuts=[datetime.fromtimestamp(AT - 2, timezone.utc), None]),
     ]
