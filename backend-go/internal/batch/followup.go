@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -43,28 +44,89 @@ var ErrFollowupGone = errors.New("batch follow-up: source or output erased")
 // FollowupPart describes a receipted assignment part. None of these fields
 // contain transcript text. Outputs are in assignment order (primary first).
 type FollowupPart struct {
-	ID                EffectID
-	LedgerCollection  string
-	LedgerDocument    string
-	Outputs           []string
-	Donors            []string
-	Audio             ObjectRef
-	CaptureAt         float64
-	Duration          float64
-	PartStart         float64
-	PartEnd           float64
-	SpeakerScope      string
-	IncomingSegments  int
-	Protection        string
-	Language          string
-	Backfill          bool
-	EndTail           bool
-	Silent            bool
-	Playback          bool
-	PublishAudioFiles bool
-	Enrichment        bool
-	Ready             bool
-	More              bool
+	ID                    EffectID
+	Outputs               []string
+	OutputPolicies        []ProjectionOutput
+	Donors                []string
+	SourceConversationIDs []string
+	Audio                 ObjectRef
+	CaptureAt             float64
+	Duration              float64
+	PartStart             float64
+	PartEnd               float64
+	SpeakerScope          string
+	IncomingSegments      int
+	Protection            string
+	Language              string
+	Backfill              bool
+	EndTail               bool
+	Silent                bool
+	Playback              bool
+	PublishAudioFiles     bool
+	Enrichment            bool
+	Ready                 bool
+	More                  bool
+}
+
+// FollowupPartFromAssignment binds the shell's committed assignment receipt
+// and frozen intake facts. Policy details absent from the assignment receipt
+// (such as incoming segment count) are supplied by the receipt loader.
+func FollowupPartFromAssignment(r FollowupRequest) FollowupPart {
+	unit := r.Snapshot.Unit
+	a := r.Assignment
+	part := FollowupPart{
+		ID: a.ID, OutputPolicies: a.Outputs, Audio: a.Audio,
+		CaptureAt: unit.Position.CaptureAt, Duration: unit.DurationSeconds,
+		PartStart: a.CaptureAt, PartEnd: a.AudioEnd, SourceConversationIDs: unit.SourceConversationIDs,
+		Protection: r.Snapshot.Upload.Binding.DataProtectionLevel,
+		Language:   r.Snapshot.Upload.Binding.Language,
+		Backfill:   unit.Priority != rules.Fresh, More: a.PartIndex+1 < a.PartCount,
+	}
+	for _, output := range a.Outputs {
+		part.Outputs = append(part.Outputs, output.ConversationID)
+		part.Playback = part.Playback || output.PlaybackRequired
+	}
+	return part
+}
+
+func (p FollowupPart) outputPolicy(id string) (ProjectionOutput, bool) {
+	for _, output := range p.OutputPolicies {
+		if output.ConversationID == id {
+			return output, true
+		}
+	}
+	return ProjectionOutput{}, false
+}
+
+// OutputLanguage is the selected language, with the frozen intake fallback.
+func (p FollowupPart) OutputLanguage(id string) string {
+	if output, ok := p.outputPolicy(id); ok && output.Language != "" {
+		return output.Language
+	}
+	return p.Language
+}
+
+// EndTailFor reports whether the output has an absolute processing deadline.
+func (p FollowupPart) EndTailFor(id string) bool {
+	if output, ok := p.outputPolicy(id); ok {
+		return output.EndTail
+	}
+	return p.EndTail
+}
+
+// NeedsEnrichment reports whether the assignment owes Python an obligation.
+func (p FollowupPart) NeedsEnrichment(id string) bool {
+	if output, ok := p.outputPolicy(id); ok {
+		return output.EnrichmentRequired
+	}
+	return p.Enrichment
+}
+
+func (p FollowupPart) needsPlayback(id string) bool {
+	if output, ok := p.outputPolicy(id); ok {
+		return output.PlaybackRequired
+	}
+	return p.Playback
 }
 
 // FollowupSource exposes a complete, ordered assignment receipt and hands the
@@ -181,7 +243,10 @@ func (Followup) Exhausted(context.Context, *queue.Reconcile) queue.Resolution {
 func (f Followup) advance(ctx context.Context, g queue.Guarded, part FollowupPart, step string, c *followupCursor) (string, error) {
 	switch step {
 	case followQuiet:
-		if part.Ready || len(part.Outputs) == 0 {
+		if part.Ready {
+			return c.finishPart(part), nil
+		}
+		if len(part.Outputs) == 0 {
 			return followArm, nil
 		}
 		return followIndex, f.Assignment.StopQuiet(ctx, g, part)
@@ -221,7 +286,7 @@ func (f Followup) playbackStep(ctx context.Context, g queue.Guarded, part Follow
 	case followBridge:
 		target, err := f.Playback.ResolveRedirect(ctx, g, part, part.Outputs[c.Output])
 		c.Target = target
-		if !part.Playback {
+		if !part.needsPlayback(part.Outputs[c.Output]) {
 			c.nextOutput()
 			return followBridge, err
 		}

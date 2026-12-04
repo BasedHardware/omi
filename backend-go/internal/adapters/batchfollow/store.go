@@ -1,0 +1,175 @@
+// Package batchfollow implements the guarded post-assignment effects for Go batch.
+package batchfollow
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/batch"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/objectlake"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+)
+
+var (
+	ErrConfiguration   = errors.New("batch follow-up: missing configuration")
+	ErrRedirect        = errors.New("batch follow-up: invalid redirect chain")
+	ErrPlaybackChanged = errors.New("batch follow-up: playback changed")
+)
+
+// Store is bound to the same stage, content ledger and authority as assignment.
+type Store struct {
+	Docs             *docstore.Store
+	OwnersCollection string
+	LedgerCollection string
+	Clock            clock.Clock
+	Codec            crypt.Codec
+	Transcripts      *objectlake.Reader
+	Audio            Audio
+	Index            Index
+	Tasks            Tasks
+	Policy           EnrichmentPolicy
+}
+
+type document = map[string]any
+
+func field[T any](row document, name string) T {
+	v, _ := row[name].(T)
+	return v
+}
+
+func digest(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+func unique(ids []string) []string {
+	result := slices.Clone(ids)
+	slices.Sort(result)
+	return slices.Compact(result)
+}
+
+func get(tx *docstore.Tx, collection, id string, more ...string) (document, error) {
+	ref, err := docstore.Doc(collection, id, more...)
+	if err != nil {
+		return nil, err
+	}
+	var doc document
+	_, err = tx.Get(ref, &doc)
+	return doc, err
+}
+
+func (s Store) ledger(part batch.FollowupPart) (docstore.Ref, error) {
+	return docstore.Doc("users", part.ID.Authority.Owner.ID, s.LedgerCollection, part.ID.Authority.ContentID)
+}
+
+func (s Store) fenced(ctx context.Context, g queue.Guarded, part batch.FollowupPart, fn func(*docstore.Tx) error) error {
+	auth := part.ID.Authority
+	if s.Docs == nil || s.OwnersCollection == "" || auth.Owner.Epoch < 1 {
+		return ErrConfiguration
+	}
+	err := s.Docs.Fenced(ctx, g, auth.Owner.ID, func(tx *docstore.Tx) error {
+		if err := s.checkAuthority(tx, part); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
+	if errors.Is(err, docstore.ErrOwnerDeleting) {
+		return batch.ErrFollowupGone
+	}
+	return err
+}
+
+// The write snapshot fences the same generation, pin and requested sources as
+// assignment. A redirect tombstone is distinct from an explicit deletion.
+func (s Store) checkAuthority(tx *docstore.Tx, part batch.FollowupPart) error {
+	auth := part.ID.Authority
+	uid := auth.Owner.ID
+	key := digest(uid)
+	pin, err := get(tx, s.OwnersCollection, key)
+	if err != nil {
+		return err
+	}
+	if pin["engine"] != "go" || pin["engine_epoch"] != auth.Owner.Epoch {
+		return batch.ErrFollowupGone
+	}
+	privacy, err := get(tx, "batch_pipeline_privacy", key)
+	if err != nil {
+		return err
+	}
+	gen, valid := privacy["generation"].(int64)
+	if privacy["generation"] != nil && !valid || gen != auth.PrivacyGeneration || privacy["blocked"] == true || privacy["purging"] == true {
+		return batch.ErrFollowupGone
+	}
+	user, err := get(tx, "users", uid)
+	if err != nil {
+		return err
+	}
+	if user == nil || user["migration_status"] != nil ||
+		user["data_protection_level"] != nil && user["data_protection_level"] != "standard" && user["data_protection_level"] != "enhanced" {
+		return batch.ErrFollowupGone
+	}
+	if part.Playback && (user["private_cloud_sync_enabled"] == false ||
+		user["data_protection_level"] != nil && user["data_protection_level"] != part.Protection) {
+		return batch.ErrFollowupGone
+	}
+	for _, cid := range unique(part.SourceConversationIDs) {
+		if _, _, err := resolve(tx, uid, cid, true); err != nil {
+			return err
+		}
+	}
+	for _, cid := range unique(auth.ConversationIDs) {
+		// A bound target may have been absent at assignment. Its explicit
+		// deletion marker still fences any later publication.
+		if _, _, err := resolve(tx, uid, cid, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func resolve(tx *docstore.Tx, uid, cid string, required bool) (string, document, error) {
+	visited := make(map[string]bool)
+	for len(visited) < 16 && !visited[cid] {
+		visited[cid] = true
+		tombstone, err := get(tx, "users", uid, "deleted_conversations", cid)
+		if err != nil {
+			return "", nil, err
+		}
+		row, err := get(tx, "users", uid, "conversations", cid)
+		if err != nil {
+			return "", nil, err
+		}
+		redirect := field[string](row, "sync_merged_into")
+		if tombstone != nil || row == nil && (required || len(visited) > 1) || row["deleted"] == true && redirect == "" {
+			return "", nil, batch.ErrFollowupGone
+		}
+		if redirect == "" {
+			return cid, row, nil
+		}
+		cid = redirect
+	}
+	return "", nil, ErrRedirect
+}
+
+// ResolveRedirect follows the current committed redirect chain
+// (backend/utils/sync/bridge.py:292-321, :448-465).
+func (s Store) ResolveRedirect(ctx context.Context, g queue.Guarded, part batch.FollowupPart, from string) (string, error) {
+	var canonical string
+	err := s.fenced(ctx, g, part, func(tx *docstore.Tx) error {
+		var err error
+		canonical, _, err = resolve(tx, g.Tenant(), from, true)
+		return err
+	})
+	return canonical, err
+}
+
+func epochSeconds(t time.Time) float64 {
+	return float64(t.Unix()) + float64(t.Nanosecond())/float64(time.Second)
+}
