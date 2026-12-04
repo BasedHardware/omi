@@ -117,7 +117,9 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 		if level == "" {
 			level = "enhanced"
 		}
-		if (level != "standard" && level != "enhanced") || policy["migration_status"] != nil {
+		cloudSync, configured := policy["private_cloud_sync_enabled"]
+		if (level != "standard" && level != "enhanced") || policy["migration_status"] != nil ||
+			(configured && cloudSync != true) {
 			return ErrPrivacy
 		}
 		ref, err := docstore.Doc("users", row.UID, "conversations", row.ID)
