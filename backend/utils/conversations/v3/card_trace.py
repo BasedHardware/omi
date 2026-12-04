@@ -4,17 +4,28 @@ import hashlib
 import json
 import logging
 import time
+from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
 from functools import wraps
 from itertools import islice
+from typing import NamedTuple
 
 from utils.conversations.v3 import metrics
 
+
+class Delivery(NamedTuple):
+    owner: str
+    task: str
+    retry: int
+    requested_ms: int
+    due_ms: int
+
+
 logger = logging.getLogger(__name__)
-_delivery = ContextVar('v3_card_delivery', default=None)
-_started = ContextVar('v3_card_pass_started', default=None)
+_delivery: ContextVar[Delivery | None] = ContextVar('v3_card_delivery', default=None)
+_started: ContextVar[int | None] = ContextVar('v3_card_pass_started', default=None)
 MAX_ROWS = 12
 
 
@@ -31,12 +42,13 @@ def wake_clock(uid, scheduled):
 
 
 @contextmanager
-def delivery(uid, headers, retry, wake):
+def delivery(uid: str, headers: Mapping[str, str], retry: int, wake: tuple[int, int] | None):
     task = headers.get('x-cloudtasks-taskname')
     queue = headers.get('x-cloudtasks-queuename')
     # Sample owners so earlier passes and redeliveries stay in the same sample.
     selected = task and queue and sampled(uid)
-    reset = _delivery.set((uid, tag(queue, task), retry, *(wake or (0, 0))) if selected else None)
+    requested_ms, due_ms = wake or (0, 0)
+    reset = _delivery.set(Delivery(uid, tag(queue, task), retry, requested_ms, due_ms) if selected else None)
     try:
         yield
     finally:
@@ -47,7 +59,7 @@ def timed_pass(run):
     @wraps(run)
     async def wrapped(uid, *args, **kwargs):
         context = _delivery.get()
-        if not context or context[0] != uid or kwargs.get('derive') or kwargs.get('on_open'):
+        if not context or context.owner != uid or kwargs.get('derive') or kwargs.get('on_open'):
             return await run(uid, *args, **kwargs)
         reset = _started.set(time.time_ns() // 1_000_000)
         try:
@@ -69,11 +81,31 @@ def claim_tag(uid, row):
     return tag(uid, sorted(sampled_spans)) if 0 < len(sampled_spans) <= 64 else '-'
 
 
+def listed(row):
+    return (
+        row.get('status') in ('processing', 'completed')
+        and row.get('v3_derived') is True
+        and not row.get('recording')
+        and not row.get('home_hidden')
+        and not row.get('discarded')
+        and not row.get('deleted')
+        and row.get('kind') not in ('media', 'background')
+    )
+
+
+def same_window(left, right):
+    return (
+        left.get('started_at') == right.get('started_at')
+        and left.get('finished_at') == right.get('finished_at')
+        and set(left.get('v3_recording_ids') or ()) == set(right.get('v3_recording_ids') or ())
+    )
+
+
 def record_batch(uid, rows, prior, attempts, *, written=None, skipped=()):
     """Without a committed write set this records an actual transaction replay, before it runs."""
     context = _delivery.get()
     started = _started.get()
-    if started is None or not context or context[0] != uid:
+    if started is None or not context or context.owner != uid:
         return
 
     def emit():
@@ -89,21 +121,9 @@ def record_batch(uid, rows, prior, attempts, *, written=None, skipped=()):
                 continue
             previous = prior.get(cid)
             due = row.get('_v3_preview_due_at')
-            finished = (
-                row.get('status') in ('processing', 'completed')
-                and not row.get('home_hidden')
-                and not row.get('discarded')
-                and row.get('kind') not in ('media', 'background')
-            )
-            if (
-                previous
-                and not isinstance(due, datetime)
-                and (
-                    not finished
-                    or (previous.get('home_list_visible') and previous.get('status') in ('processing', 'completed'))
-                )
-                and attempts == 1
-            ):
+            finished = listed(row)
+            was_listed = previous and listed(previous) and same_window(previous, row)
+            if previous and due is None and (not finished or was_listed) and attempts == 1:
                 continue
             decision = 'defer' if isinstance(due, datetime) else 'publish' if finished else 'other'
             if written is None:
@@ -118,16 +138,16 @@ def record_batch(uid, rows, prior, attempts, *, written=None, skipped=()):
                 tag(uid, cid),
                 window,
                 claim_tag(uid, row),
-                context[1],
-                context[3],
-                context[4],
+                context.task,
+                context.requested_ms,
+                context.due_ms,
                 started,
                 time.time_ns() // 1_000_000,
                 previous is None and written is not None,
                 finished and written is not None,
                 decision,
                 round(due.timestamp() * 1000) if isinstance(due, datetime) else 0,
-                context[2],
+                context.retry,
                 attempts,
             )
             reported += 1
