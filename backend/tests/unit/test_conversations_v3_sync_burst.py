@@ -126,8 +126,9 @@ def test_receipt_tail_respects_published_boundaries(case):
 
 
 @pytest.mark.parametrize('pause_s', [180, 1])
-def test_trusted_tail_on_the_same_recording_uses_the_pause_reach(pause_s):
-    """The two-second edge applies only when the tail crosses to another recording (panel F1)."""
+def test_trusted_tail_meets_the_edge_even_on_the_same_recording(pause_s):
+    """A later file on the card's own recording after a pause stays the settle-older hold's case (#26771, owner
+    allowlist; scenario sync_second_file_five_minutes_later_unlisted). Only a touching edge joins here."""
     from types import SimpleNamespace
 
     from utils.conversations.v3 import late_sync
@@ -158,7 +159,7 @@ def test_trusted_tail_on_the_same_recording_uses_the_pause_reach(pause_s):
         reach=timedelta(minutes=5),
         cap=timedelta(hours=2),
     )
-    assert owners[1] is card
+    assert (owners[1] is card) is (pause_s == 1)
 
 
 @pytest.mark.parametrize('same', [True, False])
