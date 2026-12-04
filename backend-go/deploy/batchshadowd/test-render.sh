@@ -57,7 +57,9 @@ rg -q 'serviceAccountName: prod-omi-batchshadow$' <<<"$deployment"
 rg -q 'iam.gke.io/gcp-service-account: "omi-batch-shadow@based-hardware.iam.gserviceaccount.com"' <<<"$deployment"
 rg -q 'name: prod-omi-batchshadow-runtime' <<<"$deployment"
 rg -q 'secretName: prod-omi-batchshadow-cohort' <<<"$deployment"
-rg -q 'BATCH_SHADOW_FIRESTORE_READS_PER_DAY' <<<"$deployment"
+rg -q 'name: BATCH_SHADOW_POLL_SECONDS, value: "600"' <<<"$deployment"
+rg -q 'name: BATCH_SHADOW_FIRESTORE_READS_PER_HOUR, value: "2000"' <<<"$deployment"
+rg -q 'name: BATCH_SHADOW_FIRESTORE_READS_PER_DAY, value: "36000"' <<<"$deployment"
 
 if rejected="$(helm template prod-omi-workerd "$chart" --namespace prod-omi-backend \
   -f "$chart/values-prod.yaml" --set enabled=true --set-string "image.digest=$digest" 2>&1)" ||

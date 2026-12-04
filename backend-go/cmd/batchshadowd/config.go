@@ -23,11 +23,15 @@ type config struct {
 	ingest                                                                bool
 	poll, retention                                                       time.Duration
 	maxUnits, readsPerHour, readsPerDay                                   int
+	testDatabase                                                          string // Set only by disposable Postgres test fixtures.
 }
 
 type lookupEnv func(string) (string, bool)
 
-const maxCohort = 25
+const (
+	maxCohort      = 25
+	shadowDatabase = "batch_shadow"
+)
 
 var projectID = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
 
@@ -66,7 +70,7 @@ func readConfig(lookup lookupEnv, environ []string, serve bool) (config, error) 
 	}
 	database, _ := lookup("DATABASE_URL")
 	if !validDatabaseURL(database) {
-		return config{}, errors.New("DATABASE_URL requires a PostgreSQL URL with host, user, database and TLS to batch_shadow outside loopback")
+		return config{}, errors.New("DATABASE_URL requires a PostgreSQL URL to batch_shadow with host and user, and TLS outside loopback")
 	}
 	cfg := config{databaseURL: database, ingest: true}
 	if !serve {
@@ -174,10 +178,10 @@ func (c *config) readLimits(lookup lookupEnv) error {
 		defaultValue, minimum, maximum int
 		set                            func(int)
 	}{
-		{"BATCH_SHADOW_POLL_SECONDS", 60, 10, 600, func(n int) { c.poll = time.Duration(n) * time.Second }},
+		{"BATCH_SHADOW_POLL_SECONDS", 600, 10, 600, func(n int) { c.poll = time.Duration(n) * time.Second }},
 		{"BATCH_SHADOW_MAX_UNITS_PER_PASS", 200, 1, 500, func(n int) { c.maxUnits = n }},
-		{"BATCH_SHADOW_FIRESTORE_READS_PER_HOUR", 20000, 1, 1000000, func(n int) { c.readsPerHour = n }},
-		{"BATCH_SHADOW_FIRESTORE_READS_PER_DAY", 72000, 1, 10000000, func(n int) { c.readsPerDay = n }},
+		{"BATCH_SHADOW_FIRESTORE_READS_PER_HOUR", 2000, 1, 1000000, func(n int) { c.readsPerHour = n }},
+		{"BATCH_SHADOW_FIRESTORE_READS_PER_DAY", 36000, 1, 10000000, func(n int) { c.readsPerDay = n }},
 		{"BATCH_SHADOW_RETENTION_DAYS", 14, 1, 365, func(n int) { c.retention = time.Duration(n) * 24 * time.Hour }},
 	}
 	for _, limit := range limits {
@@ -196,6 +200,10 @@ func (c *config) readLimits(lookup lookupEnv) error {
 
 // PostgreSQL URL and TLS checks mirror cmd/workerd/config.go.
 func validDatabaseURL(raw string) bool {
+	return databaseURLMatches(raw, shadowDatabase)
+}
+
+func databaseURLMatches(raw, database string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
 		return false
@@ -204,13 +212,13 @@ func validDatabaseURL(raw string) bool {
 		return false
 	}
 	parsed, err := pgxpool.ParseConfig(raw)
-	if err != nil {
+	if err != nil || parsed.ConnConfig.Database != database {
 		return false
 	}
 	if configUsesOnlyLoopback(parsed) {
 		return true
 	}
-	if parsed.ConnConfig.Database != "batch_shadow" || parsed.ConnConfig.TLSConfig == nil {
+	if database != shadowDatabase || parsed.ConnConfig.TLSConfig == nil {
 		return false
 	}
 	for _, fallback := range parsed.ConnConfig.Fallbacks {

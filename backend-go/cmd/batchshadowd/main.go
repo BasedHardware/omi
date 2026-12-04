@@ -77,6 +77,13 @@ func openPool(ctx context.Context, database string, m *metrics) (*pgxpool.Pool, 
 }
 
 func run(ctx context.Context, action string, cfg config, out io.Writer, m *metrics) error {
+	database := shadowDatabase
+	if cfg.testDatabase != "" {
+		database = cfg.testDatabase
+	}
+	if !databaseURLMatches(cfg.databaseURL, database) {
+		return errors.New("invalid shadow database target")
+	}
 	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	pool, err := openPool(startup, cfg.databaseURL, m)
@@ -104,7 +111,7 @@ func run(ctx context.Context, action string, cfg config, out io.Writer, m *metri
 		if err := sink.Migrate(startup); err != nil {
 			return errors.New("shadow sink migration failed")
 		}
-		if _, err := pool.Exec(startup, migrateBudgetSQL); err != nil {
+		if _, err := pool.Exec(startup, migrateBudgetSQL+markShadowDatabaseSQL); err != nil {
 			return errors.New("shadow read budget migration failed")
 		}
 		return nil

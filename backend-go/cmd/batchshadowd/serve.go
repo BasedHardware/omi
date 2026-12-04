@@ -122,10 +122,7 @@ func (rt runtime) runActive(ctx context.Context, started chan<- struct{}) (err e
 	defer workers.Stop()
 	close(started)
 	rt.poll(ctx, passLimit, func(ctx context.Context) error {
-		_, err := loops.IngestPass(ctx)
-		return err
-	}, func(ctx context.Context) error {
-		_, err := loops.ObservePass(ctx)
+		_, err := loops.Poll(ctx)
 		return err
 	}, func(ctx context.Context) error {
 		rt.m.postgresCall()

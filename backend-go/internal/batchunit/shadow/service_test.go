@@ -16,21 +16,23 @@ import (
 )
 
 type memoryPorts struct {
-	rows        []LedgerRow
-	jobs        map[string]PythonJob
-	results     map[string]PythonResult
-	tail        string
-	sequence    int64
-	deleting    bool
-	cursors     map[string]time.Time
-	admissions  map[string]map[string]AdmissionOutcome
-	usage       map[string]float64
-	observed    []string
-	scans       []time.Time
-	erased      []string
-	admitReads  int
-	sinkError   error
-	failContent string
+	rows          []LedgerRow
+	jobs          map[string]PythonJob
+	results       map[string]PythonResult
+	tail          string
+	sequence      int64
+	deleting      bool
+	deleteOnJobs  bool
+	deletionReads int
+	cursors       map[string]time.Time
+	admissions    map[string]map[string]AdmissionOutcome
+	usage         map[string]float64
+	observed      []string
+	scans         []time.Time
+	erased        []string
+	admitReads    int
+	sinkError     error
+	failContent   string
 }
 
 func (m *memoryPorts) Ledger(_ context.Context, a queue.Admitting, owner string, after time.Time, limit int) ([]LedgerRow, error) {
@@ -48,6 +50,9 @@ func (m *memoryPorts) Ledger(_ context.Context, a queue.Admitting, owner string,
 }
 
 func (m *memoryPorts) Jobs(_ context.Context, a queue.Admitting, segments []string) ([]PythonJob, error) {
+	if m.deleteOnJobs {
+		m.deleting = true
+	}
 	if len(segments) > maxLookup {
 		return nil, errors.New("oversize jobs lookup")
 	}
@@ -71,6 +76,7 @@ func (m *memoryPorts) OwnerTail(_ context.Context, a queue.Admitting, owner stri
 }
 
 func (m *memoryPorts) Deleting(_ context.Context, a queue.Admitting, owner string) (bool, error) {
+	m.deletionReads++
 	return m.deleting, checkScope(a, owner)
 }
 
@@ -399,5 +405,58 @@ func TestObserveSharesItsLimitAcrossOwnersAndCompletesFullWalks(t *testing.T) {
 		if err != nil || pass.Observed != want {
 			t.Fatalf("pass %d = %+v, %v, want %d observed links", i, pass, err, want)
 		}
+	}
+}
+
+func TestObserveRechecksDeletionAfterReadingJobs(t *testing.T) {
+	t.Parallel()
+	svc, mem, _ := openTestService(t)
+	mem.tail, mem.sequence = "seg", 1
+	mem.results["seg"] = PythonResult{Exists: true, SegmentID: "seg", LogSequence: 1}
+	mem.deleteOnJobs = true
+	// The cap first covers the initial marker, tail, result and job. With no
+	// read left for the recheck, the result cannot be persisted.
+	budget := counter(4)
+	svc.Budget = &budget
+	if _, err := svc.ObservePass(t.Context()); !errors.Is(err, ErrBudgetSpent) || len(mem.observed) != 0 || len(mem.erased) != 0 {
+		t.Fatalf("unfunded recheck wrote or erased evidence: %v", err)
+	}
+
+	// Repeat the same race with a funded recheck.
+	mem.deleting = false
+	budget = 4 // The unfinished walk already has the tail.
+	pass, err := svc.ObservePass(t.Context())
+	if err != nil || pass.Deleting != 1 || pass.Observed != 0 || len(mem.observed) != 0 || !slices.Equal(mem.erased, []string{"owner"}) {
+		t.Fatalf("deletion pass = %+v, %v, writes %v, erased %v", pass, err, mem.observed, mem.erased)
+	}
+	if err := svc.Queue.Tenant(t.Context(), "owner", func(*queue.Scope) error { return nil }); !errors.Is(err, queue.ErrErased) {
+		t.Fatalf("tenant admission after erasure = %v", err)
+	}
+}
+
+func TestPollSharesDeletionCheckAndKeepsLedgerCursors(t *testing.T) {
+	t.Parallel()
+	svc, mem, now := openTestService(t)
+	mem.rows = []LedgerRow{rowAt(now.Add(-overlap))}
+	seconds := 3.0
+	mem.rows[0].UsageCommittedSeconds = &seconds
+	if _, err := svc.Poll(t.Context()); err != nil || mem.deletionReads != 3 || mem.usage["upload"] != 3 {
+		t.Fatalf("first poll read the initial marker and two evidence rechecks: reads %d, usage %v, error %v", mem.deletionReads, mem.usage, err)
+	}
+
+	for i := 1; i <= 3; i++ {
+		svc.Clock = clock.Fixed{T: now.Add(time.Duration(i) * overlap)}
+		if _, err := svc.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if mem.deletionReads != 6 || len(mem.scans) != 8 || mem.scans[3].Before(mem.rows[0].CreatedAt) || mem.scans[6].Before(now) {
+		t.Fatalf("idle polls repeated marker/settled ledger reads: markers %d, cursors %v", mem.deletionReads, mem.scans)
+	}
+
+	seconds = 4
+	svc.Clock = clock.Fixed{T: now.Add(rescanPeriod)}
+	if _, err := svc.Poll(t.Context()); err != nil || mem.usage["upload"] != 4 {
+		t.Fatalf("daily repair missed in-place settlement: usage %v, error %v", mem.usage, err)
 	}
 }

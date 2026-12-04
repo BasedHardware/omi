@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-const localDB = "postgres://shadow@127.0.0.1/shadow_test?sslmode=disable"
+const localDB = "postgres://shadow@127.0.0.1/batch_shadow?sslmode=disable"
 
 func serveEnv(t *testing.T) map[string]string {
 	t.Helper()
@@ -37,8 +37,8 @@ func TestShadowConfigDefaultsAndDisabledIngest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.ingest || len(cfg.cohort) != 0 || cfg.poll != time.Minute || cfg.maxUnits != 200 ||
-		cfg.retention != 14*24*time.Hour || cfg.readsPerHour != 20000 || cfg.readsPerDay != 72000 {
+	if !cfg.ingest || len(cfg.cohort) != 0 || cfg.poll != 10*time.Minute || cfg.maxUnits != 200 ||
+		cfg.retention != 14*24*time.Hour || cfg.readsPerHour != 2000 || cfg.readsPerDay != 36000 {
 		t.Fatalf("unexpected shadow defaults")
 	}
 	env["BATCH_SHADOW_INGEST"] = "false"
@@ -119,14 +119,17 @@ func TestShadowFirestoreScopeMustMatchTheStage(t *testing.T) {
 	}
 }
 
-func TestDatabaseURLRequiresTLSAndTheDedicatedDatabaseOffLoopback(t *testing.T) {
+func TestDatabaseURLAlwaysRequiresTheDedicatedDatabase(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		url  string
 		want bool
 	}{
 		{localDB, true},
-		{"postgres://shadow@[::1]/test?sslmode=disable", true},
+		{"postgres://shadow@[::1]/batch_shadow?sslmode=disable", true},
+		{"postgres://workerd@127.0.0.1:5432/workerd", false},
+		{"postgres://shadow@[::1]/test?sslmode=disable", false},
+		{"postgres://shadow@127.0.0.1/batch_shadow?dbname=workerd", false},
 		{"postgres://shadow@postgres.example/batch_shadow?sslmode=require", true},
 		{"postgres://shadow@postgres.example/batch_shadow?sslmode=prefer", false},
 		{"postgres://shadow@postgres.example/batch_shadow?sslmode=disable", false},

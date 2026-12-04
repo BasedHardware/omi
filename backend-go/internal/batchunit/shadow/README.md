@@ -28,12 +28,12 @@ Guarantees the slice must keep, each enforced by a test in `cmd/batchshadowd` or
 | Admission uses the ledger segment identity, Python capture time rounded to a microsecond, and the frozen route | `TestPlanUsesLedgerIdentityCaptureAndFrozenRoute` |
 | Missing segments and missing or malformed job facts produce incomplete inputs | `TestPlanReportsMissingSegmentIDs`, `TestPlanNeverDefaultsMissingOrInvalidInputs` |
 | Transient sink failure leaves the cursor in place, and retries reuse the queue job | `TestIngestKeepsCursorUntilAdmissionIsRecorded` |
-| The ten-minute cursor overlap and daily 48-hour rescan pick up late commits | `TestIngestReplaysAndFindsLateRowsWithinCursorOverlap`, `TestIngestDailyRescanRepairsOutOfOverlapRows` |
+| The ten-minute cursor overlap and daily 48-hour rescan pick up late commits. Idle polls share one deletion check per owner and advance past settled ledger rows | `TestIngestReplaysAndFindsLateRowsWithinCursorOverlap`, `TestIngestDailyRescanRepairsOutOfOverlapRows`, `TestPollSharesDeletionCheckAndKeepsLedgerCursors` |
 | A scan advances past a timestamp after recording every row at that timestamp | `TestIngestPagesAcrossTiedLedgerTimestamps`, `TestIngestRetriesTheWholeTimestampGroupAfterFailure`, `TestObserveRetriesTheWholeTimestampGroupAfterFailure` |
 | An incomplete segment or a job with a different owner never enters the queue | `TestIngestRecordsIncompleteAndRefusesForeignJobs` |
 | Observation walks at most 200 links across the cohort per pass, resumes unfinished walks, and refreshes the charge | `TestObserveResumesChainAtTwoHundredAndRefreshesUsage`, `TestObserveSharesItsLimitAcrossOwnersAndCompletesFullWalks` |
 | Each pass reserves its Firestore reads before issuing them | `TestBothPassesStopBeforeSpendingUnavailableReads` |
-| Deletion and cohort removal erase the owner and close queue admission | `TestDeletingAndRemovedOwnersAreErased` |
+| Deletion and cohort removal erase the owner and close queue admission. Result and job observations require a fresh, budgeted deletion check after the reads | `TestDeletingAndRemovedOwnersAreErased`, `TestObserveRechecksDeletionAfterReadingJobs` |
 | P1 terminal coverage | `TestTerminalCoverage` |
 | P2 terminal disposition | `TestTerminalDisposition` |
 | P3 charged speech within one millisecond | `TestChargedSpeech` |

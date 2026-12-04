@@ -20,7 +20,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/batchunit/shadow"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/pgtest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -81,7 +80,8 @@ func runRecordedCase(t *testing.T, c pythonbatchtest.Case) {
 
 func recordedRuntime(t *testing.T, bench docstoretest.Bench, owner string) runtime {
 	t.Helper()
-	database := pgtest.New(t)
+	db := disposableDatabaseConfig(t)
+	database := db.databaseURL
 	ctx := t.Context()
 	// The bench project is isolated per test. The fixture namespace mirrors Python's
 	// production-shaped documents and is confined to the loopback emulator.
@@ -91,7 +91,7 @@ func recordedRuntime(t *testing.T, bench docstoretest.Bench, owner string) runti
 		t.Fatal("recorded shadow requires an emulator demo project")
 	}
 	cfg := config{
-		databaseURL: database, firestoreProject: project, namespace: pythonbatchtest.Namespace,
+		databaseURL: database, testDatabase: db.testDatabase, firestoreProject: project, namespace: pythonbatchtest.Namespace,
 		emulator: emulator, cohort: []string{owner}, ingest: true, poll: 2 * time.Second,
 		retention: 14 * 24 * time.Hour, maxUnits: 200, readsPerHour: 20000, readsPerDay: 72000,
 	}

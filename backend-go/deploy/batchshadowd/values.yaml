@@ -3,10 +3,10 @@ environment: dev
 image:
   digest: ""
 ingest: true
-pollSeconds: 60
+pollSeconds: 600
 maxUnitsPerPass: 200
-firestoreReadsPerHour: 20000
-firestoreReadsPerDay: 72000
+firestoreReadsPerHour: 2000
+firestoreReadsPerDay: 36000
 retentionDays: 14
 podMonitoring:
   enabled: true

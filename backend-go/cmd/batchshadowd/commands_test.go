@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -22,7 +23,7 @@ import (
 
 func TestMigrateIsRepeatableAndReportOnlyReturnsAggregates(t *testing.T) {
 	t.Parallel()
-	cfg := config{databaseURL: pgtest.New(t)}
+	cfg := disposableDatabaseConfig(t)
 	m := newMetrics()
 	for range 2 {
 		if err := run(t.Context(), "migrate", cfg, io.Discard, m); err != nil {
@@ -44,7 +45,8 @@ func TestMigrateIsRepeatableAndReportOnlyReturnsAggregates(t *testing.T) {
 func TestRemovedCohortOwnersAreErasedBeforeWorkersStart(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	database := pgtest.New(t)
+	cfg := disposableDatabaseConfig(t)
+	database := cfg.databaseURL
 	m, c := newMetrics(), clock.System{}
 	startup, cancelStartup := context.WithCancel(ctx)
 	defer cancelStartup()
@@ -72,7 +74,7 @@ func TestRemovedCohortOwnersAreErasedBeforeWorkersStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	rt := runtime{config: config{cohort: []string{"retained"}}, store: store, sink: sink, budget: &readBudget{pool: pool}, m: m}
-	if _, err := pool.Exec(ctx, migrateBudgetSQL); err != nil {
+	if err := run(ctx, "migrate", cfg, io.Discard, m); err != nil {
 		t.Fatal(err)
 	}
 	leader, err := rt.prepare(ctx, startup)
@@ -100,6 +102,35 @@ func TestRemovedCohortOwnersAreErasedBeforeWorkersStart(t *testing.T) {
 	if readErr := pool.QueryRow(ctx, "SELECT count(*) FROM queue_tenants").Scan(&retained); readErr != nil || retained != 0 {
 		t.Fatalf("empty cohort retained %d owners: %v", retained, readErr)
 	}
+}
+
+func TestCohortReconciliationRequiresMigrationMarker(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	pool := testPool(t)
+	if _, err := pool.Exec(ctx, migrateBudgetSQL+`;
+		CREATE TABLE queue_tenants (uid text PRIMARY KEY);
+		INSERT INTO queue_tenants (uid) VALUES ('must-keep')`); err != nil {
+		t.Fatal(err)
+	}
+	rt := runtime{budget: &readBudget{pool: pool}}
+	if err := rt.eraseRemovedOwners(ctx); err == nil {
+		t.Fatal("reconciled a database without the migration marker")
+	}
+	var rows int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM queue_tenants").Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("unmarked database has %d owners: %v", rows, err)
+	}
+}
+
+func disposableDatabaseConfig(t *testing.T) config {
+	t.Helper()
+	database := pgtest.New(t)
+	parsed, err := url.Parse(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return config{databaseURL: database, testDatabase: strings.TrimPrefix(parsed.Path, "/")}
 }
 
 type startupExpiryTracer struct{ cancel context.CancelFunc }
