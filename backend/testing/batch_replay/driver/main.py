@@ -43,7 +43,7 @@ def cases_for(tier):
     return cases
 
 
-def compare_streams(comparator, left, right, sha):
+def compare_streams(comparator, left, right, sha, *, final=False):
     with tempfile.TemporaryDirectory(prefix='batch-replay-compare-') as temporary:
         directory = Path(temporary)
         left_path, right_path = directory / 'left.jsonl', directory / 'right.jsonl'
@@ -61,6 +61,7 @@ def compare_streams(comparator, left, right, sha):
                 str(report),
                 '-commit',
                 sha,
+                *(['-final'] if final else []),
             ],
             cwd=directory,
             stdout=subprocess.DEVNULL,
@@ -80,6 +81,7 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--aa', action='store_true')
     mode.add_argument('--candidate', type=Path)
+    parser.add_argument('--final', action='store_true', help='compare the quiet final state')
     parser.add_argument('--comparator', type=Path, help='built Go batchcompare CLI')
     parser.add_argument('--tier', choices=('S', 'C', 'F', 'D'), required=True)
     args = parser.parse_args()
@@ -95,6 +97,7 @@ def main():
     from .candidate import run_candidate
     from ..emit.canonical import canonical
     from .compare import aa_differences
+    from .final_state import snapshot
     from .python_side import PythonReplay
     from .scripted import case_limitation
 
@@ -111,7 +114,20 @@ def main():
         phase = 'Python'
         try:
             first = PythonReplay(case, sha, 11, 0, 1).run()
-            if args.aa:
+            if args.final:
+                left = canonical(snapshot(first))
+                if args.aa:
+                    second = PythonReplay(case, sha, 31, 3600, 3).run()
+                    differences = int(left != canonical(snapshot(second)))
+                else:
+                    phase = 'Go'
+                    with tempfile.TemporaryDirectory(prefix='batch-replay-') as temporary:
+                        right, checkpoints = run_candidate(args.candidate, Path(temporary), case, final=True)
+                    print(f'{name}: cost {json.dumps(checkpoints[-1], sort_keys=True)}', flush=True)
+                    phase = 'comparator'
+                    differences = compare_streams(comparator, left, right, json.loads(right)['impl_sha'], final=True)
+                print(f'{name}: Python cost {json.dumps(first.cost.report(first.emitter.records), sort_keys=True)}')
+            elif args.aa:
                 second = PythonReplay(case, sha, 31, 3600, 3).run()
                 differences = 0
                 for a, b in zip(first.checkpoints, second.checkpoints, strict=True):

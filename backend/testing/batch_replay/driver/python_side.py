@@ -1,6 +1,5 @@
 """Script adapter for the in-memory Python batch simulator."""
 
-from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime
 import hashlib
@@ -12,29 +11,26 @@ import uuid
 from unittest.mock import patch
 
 from config.batch_pipeline import Priority
-from config.policy import BatchUnitPolicy, ProjectionPolicy
+from config.policy import BatchUnitPolicy
 from database import batch_pipeline_intake
 from database.batch_pipeline_allowance_hold import IntakeRefusal, OWNERS, release_fence
 from database.batch_pipeline_quarantine_recovery import expire_input_in_transaction
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, PRIVACY_COLLECTION, privacy_owner_key
-from testing.batch_replay.driver.scripted import ScriptActions, admission_duration, work_receipt
-from testing.batch_replay.emit.canonical import canonical, seconds, transcript_digest
+from testing.batch_replay.driver.projection import project
+from testing.batch_replay.driver.scripted import ReplayInterruption, ScriptActions, admission_duration, work_receipt
+from testing.batch_replay.emit.canonical import canonical, seconds
 from testing.batch_replay.emit.records import Emitter, compute_operation, decision
 from testing.batch_replay.emit.tap import StoreTap, mirror_refresh_tap
+from testing.batch_replay.meter.simulator import MeteredStore, SimulatorMeter, in_stage
 from testing.batch_replay.recognizer import TimelineRecognizer
 from testing.pipeline_sim.clock import VirtualClock
 from testing.pipeline_sim.sim import DEFAULT_FLAGS
-from testing.pipeline_sim.store import CustomerData, SimStore
+from testing.pipeline_sim.store import CustomerData
 from utils.batch_pipeline import input_retention, scheduler as scheduler_module
 from utils.batch_pipeline.allowance_hold import AllowanceHolds
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.merge import OrderedMerge
-from utils.batch_pipeline.projection import build_incoming
-from utils.batch_pipeline.projection_parts import split_result
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
-from utils.sync.assignment import assign_in_transaction
-
-DIGEST_SECRET = b'omi-batch-replay-v1-synthetic'
 
 
 def digest(data: bytes):
@@ -55,7 +51,8 @@ class PythonReplay:
         self.rng = random.Random(seed)
         self.emitter = Emitter(case['name'], sha, digest(canonical(case['policy'])), self.clock.time)
         self.customer = CustomerData()
-        self.store = SimStore(self.customer, namespace='batch_pipeline_test_replay')
+        self.cost = SimulatorMeter()
+        self.store = MeteredStore(self.customer, namespace='batch_pipeline_test_replay', meter=self.cost)
         self.tap = StoreTap(self.store, self.emitter, lookup=lambda table, key: self.store.rows.get((table, key)))
         self.workers = [Scheduler(self.tap, worker_id=self.token()) for _ in range(workers)]
         self.merge = OrderedMerge(self.tap, head_wait_seconds=30, catch_up_depth=0)
@@ -66,11 +63,13 @@ class PythonReplay:
         self.uploads = {upload['ref']: upload for upload in case['uploads']}
         self.audio = {audio['ref']: audio for audio in case['audio']}
         self.bindings = {}
+        self.attempted = set()
         self.units = {}
         self.results = {}
         self.paused = set()
         self.inflight = {}
         self.lost_responses = set()
+        self.expired_claims = set()
         self.checkpoints = []
         self.actions = ScriptActions(self)
         self.holds = AllowanceHolds(self.tap, self.entitlement)
@@ -93,7 +92,9 @@ class PythonReplay:
     def publish(self, boundary, kind, subject, owner, disposition, **payload):
         self.emitter.publish([decision(boundary, kind, subject, owner, disposition, **payload)])
 
+    @in_stage('admission')
     def upload(self, ref):
+        self.attempted.add(ref)
         upload = self.uploads[ref]
         if upload['mode'] != 'sync_v2' or len(upload['audio']) != 1:
             raise ValueError('unsupported simulator upload mode or audio layout')
@@ -152,22 +153,28 @@ class PythonReplay:
             row = self.store.rows.get((OWNERS, owner_key(uid)), {})
             hold = IntakeRefusal(self.clock.now, release_fence(row))
         try:
-            outcome = batch_pipeline_intake.admit(
-                self.tap,
-                items,
-                binding,
-                self.clock.now,
-                namespace=self.store.namespace,
-                policy=policy,
-                intake={
-                    'owner_id': uid,
-                    'content_id': content,
-                    'segment_ids': list(binding.segment_ids),
-                    'lane': 'fresh',
-                    'total_files': 1,
-                },
-                intake_refusal=hold,
+            outcome = self.actions.admission(
+                lambda: batch_pipeline_intake.admit(
+                    self.tap,
+                    items,
+                    binding,
+                    self.clock.now,
+                    namespace=self.store.namespace,
+                    policy=policy,
+                    intake={
+                        'owner_id': uid,
+                        'content_id': content,
+                        'segment_ids': list(binding.segment_ids),
+                        'lane': 'fresh',
+                        'total_files': 1,
+                    },
+                    intake_refusal=hold,
+                )
             )
+        except ReplayInterruption:
+            if self.store.rows.get(('intakes', binding.job_id)):
+                self.bindings[ref] = binding
+            return
         except BatchPrivacyBlocked:
             self.publish(
                 'privacy_refusal', 'owner', uid, uid, 'refused', shared={'generation': generation, 'scope': 'owner'}
@@ -187,6 +194,7 @@ class PythonReplay:
             )
         self.bindings[ref] = binding
 
+    @in_stage('compute')
     def compute(self, worker, lease):
         item = lease.item
         sid = item.segment_id
@@ -249,7 +257,25 @@ class PythonReplay:
         if not worker.complete(work, lease.token, self.clock.now):
             raise ValueError('simulator completion refused current lease')
 
+    def recover_scripted_claims(self, *, wait=False):
+        if not self.expired_claims:
+            return
+        self.workers[0].recover(self.clock.now)
+        # Explicit replacement pulls wait for the scheduler's durable retry
+        # deadline. The old token is already expired at the script boundary.
+        if wait:
+            due = [
+                row['available_at']
+                for sid in self.expired_claims
+                if (row := self.store.rows.get(('jobs', sid), {})).get('state') == 'retry'
+            ]
+            if due and min(due) > self.clock.now:
+                self.clock.advance(min(due) - self.clock.now)
+                self.workers[0].recover(self.clock.now)
+
+    @in_stage('compute')
     def pump(self, name):
+        self.recover_scripted_claims()
         worker = self.workers[(ord(name[-1]) - ord('a')) % len(self.workers)]
         leases = worker.pull(self.clock.now)
         if name in self.paused:
@@ -257,127 +283,14 @@ class PythonReplay:
                 raise ValueError('pump already paused with a lease')
             if leases:
                 self.inflight[name] = worker, leases[0]
+                self.expired_claims.add(leases[0].item.segment_id)
         else:
             for lease in leases:
-                self.compute(worker, lease)
+                if not self.actions.crash_compute(lease):
+                    self.compute(worker, lease)
         return bool(leases)
 
-    def project(self, entry):
-        sid = entry['segment_id']
-        job = self.store.rows['jobs', sid]
-        binding = self.bindings[self.units[sid][0]]
-        result = self.results[sid]
-        speech = sum(span['end'] - span['start'] for span in result.vad)
-        item = WorkItem.from_dict(job)
-        payload = {
-            'words': [
-                {'word': word['text'], 'timestamp': [word['start'], word['end']], 'speaker': word.get('speaker')}
-                for word in result.words
-            ],
-            'speech_spans': result.vad,
-            'speech_seconds': speech,
-            'audio_seconds': item.duration_seconds,
-            'language': result.language,
-            'diarization': {'turns': result.turns},
-        }
-        parts = {}
-        edits = []
-        if result.words:
-            for part, part_payload in split_result(item, payload):
-                if not part_payload['words']:
-                    continue
-                incoming = build_incoming(
-                    part,
-                    binding,
-                    part_payload,
-                    batch_segment_id=sid,
-                    policy=ProjectionPolicy(authoritative_labels=True),
-                )
-                client = self.customer.client
-                user = client.collection('users').document(binding.owner_id)
-                target = user.collection('conversations').document(
-                    part.conversation_id or binding.target_conversation_id
-                )
-                transaction = client.transaction()
-                assigned, _, _ = assign_in_transaction(
-                    transaction,
-                    user,
-                    incoming,
-                    target_id=target.id,
-                    decode=deepcopy,
-                    encode=deepcopy,
-                    invalidate=lambda _row: None,
-                )
-                client.transactions.clear()
-                part_id = part.segment_id
-                parts[part_id] = True
-                fields = set()
-                for path, values in [*transaction.sets, *transaction.updates, *transaction.creates]:
-                    if len(path) == 4 and path[2] == 'conversations' and path[-1] == assigned.get('id'):
-                        fields.update(values)
-                upload_start = item.capture_at - self.units[sid][1]
-                offset = assigned['started_at'].timestamp() - upload_start
-                segments = [
-                    {**segment, 'start': segment['start'] + offset, 'end': segment['end'] + offset}
-                    for segment in assigned.get('transcript_segments', ())
-                ]
-                edits.append(
-                    {
-                        'conversation': assigned['id'],
-                        'op': 'append_parts',
-                        'units': [sid],
-                        'parts': [part_id],
-                        'fields_set': sorted(fields),
-                        'status_values': [assigned['status']] if 'status' in fields and assigned.get('status') else [],
-                        'transcript': transcript_digest(DIGEST_SECRET, binding.owner_id, segments),
-                        'speech_s': seconds(part_payload['speech_seconds']),
-                    }
-                )
-        self.store.mutate(
-            'results',
-            sid,
-            lambda row: row.update(
-                projection_state='persisted',
-                projection_parts=parts,
-            ),
-        )
-        self.tap.refresh(self.tap.namespace, [('results', sid)])
-        self.store.mutate(
-            'results',
-            sid,
-            lambda row: row.update(
-                projection_state='completed',
-                projection={'state': 'completed', 'speech_seconds': speech},
-            ),
-        )
-        self.tap.refresh(self.tap.namespace, [('results', sid)])
-        for edit in edits:
-            self.publish(
-                'projection_part',
-                'unit',
-                sid,
-                binding.owner_id,
-                'appended',
-                edit=edit,
-                shared={'part_ids': edit['parts']},
-            )
-        siblings = [self.store.rows.get(('results', segment), {}) for segment in binding.segment_ids]
-        if not all(row.get('projection_state') == 'completed' for row in siblings):
-            return
-        key = f'{binding.owner_id}/{binding.content_id}'
-        charged = sum(row['projection']['speech_seconds'] for row in siblings)
-        result_view = {'total_segments': len(siblings), 'failed_segments': 0, 'errors': []}
-        self.store.mutate(
-            'content',
-            key,
-            lambda row: row.update(
-                status='completed',
-                usage_committed_seconds=charged,
-                result=result_view,
-            ),
-        )
-        self.tap.refresh(self.tap.namespace, [('content', key)])
-
+    @in_stage('compute')
     def drain(self):
         for _ in range(1024):
             progressed = bool(self.workers[0].recover(self.clock.now))
@@ -390,9 +303,10 @@ class PythonReplay:
                 if name not in self.paused:
                     progressed |= self.pump(name)
             for owner in self.owners.values():
-                entry = self.merge.commit_next(owner['id'], self.clock.now)
+                with self.cost.at('commit'):
+                    entry = self.merge.commit_next(owner['id'], self.clock.now)
                 if entry is not None:
-                    self.project(entry)
+                    project(self, entry)
                     progressed = True
             if not progressed:
                 delayed = self.inflight.pop('delayed', None)
@@ -401,7 +315,7 @@ class PythonReplay:
                     continue
                 retries = [
                     row['available_at'] - self.clock.now
-                    for sid in sorted(self.lost_responses)
+                    for sid in sorted(self.lost_responses | self.expired_claims)
                     if (row := self.store.rows.get(('jobs', sid), {})).get('state') == 'retry'
                     and row['available_at'] > self.clock.now
                 ]
@@ -411,11 +325,16 @@ class PythonReplay:
                 return
         raise ValueError('replay did not quiesce')
 
+    @in_stage('harness')
     def checkpoint(self, step):
         rows = []
         for binding in self.bindings.values():
             row = self.store.rows.get(('content', f'{binding.owner_id}/{binding.content_id}'), {})
-            status = row.get('status', 'erased')
+            status = (
+                'erased'
+                if self.customer.blocked(binding.owner_id, (binding.target_conversation_id,))
+                else row.get('status', 'erased')
+            )
             rows.append(
                 decision(
                     'status_view',
@@ -428,7 +347,7 @@ class PythonReplay:
                         'poll_class': 'retry' if status == 'processing' else 'terminal',
                         'checkpoint': str(step),
                     },
-                    issued={'job': row['job_id']} if row.get('job_id') else {},
+                    issued={'job': row['job_id']} if status != 'erased' and row.get('job_id') else {},
                 )
             )
         for row in rows:
@@ -446,13 +365,16 @@ class PythonReplay:
             self.drain()
         elif action == 'pump':
             self.pump(step['who'])
-        elif action == 'pause' and step['at'] == 'before_provider_submit':
+        elif action == 'pause' and step['at'] in {'before_provider_submit', 'after_pull_claim'}:
             self.paused.add(step['who'])
         elif action == 'resume':
             self.paused.remove(step['who'])
             pending = self.inflight.pop(step['who'], None)
             if pending:
-                self.compute(*pending)
+                worker, lease = pending
+                row = self.store.rows.get(('jobs', lease.item.segment_id), {})
+                if row.get('token') == lease.token or self.customer.blocked(lease.item.owner_id):
+                    self.compute(worker, lease)
         elif action == 'privacy' and step['op'] == 'purge':
             uid = self.owners[step['owner']]['id']
             self.customer.block_privacy(uid)
@@ -463,6 +385,10 @@ class PythonReplay:
                     self.tap.refresh(self.tap.namespace, [address])
             generation = self.customer.client.rows[(PRIVACY_COLLECTION, privacy_owner_key(uid))]['generation']
             self.publish('purge', 'owner', uid, uid, 'purged', shared={'generation': generation, 'scope': 'owner'})
+        elif action == 'privacy' and step['op'] == 'delete_conversation':
+            binding = self.bindings[step['upload']]
+            self.customer.delete_conversation(binding.owner_id, binding.target_conversation_id)
+            self.store.purge(binding.owner_id, binding.target_conversation_id)
         elif action == 'entitlement':
             uid = self.owners[step['owner']]['id']
             self.funding[uid].update(generation=step['generation'], exhausted=step['exhausted'])
@@ -486,12 +412,15 @@ class PythonReplay:
                 if key.startswith('BATCH_')
             },
         }
+        if cap := self.case['policy']['flags'].get('max_attempts'):
+            flags['BATCH_PIPELINE_MAX_ATTEMPTS'] = str(cap)
         with (
             patch.dict('os.environ', flags),
             patch.object(scheduler_module, 'uuid', SimpleNamespace(uuid4=lambda: SimpleNamespace(hex=self.token()))),
             patch.object(batch_pipeline_intake, 'time', self.clock.module()),
             patch.object(input_retention, 'STAGING_BUCKET', 'replay-fixture-staging'),
             mirror_refresh_tap(self.tap),
+            self.cost.watch_documents(self.customer.client),
         ):
             for index, step in enumerate(self.case['script']):
                 self.step(index, step)

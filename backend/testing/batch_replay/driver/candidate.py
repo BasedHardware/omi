@@ -88,7 +88,14 @@ def request(port, method, path, value=None):
         connection.close()
 
 
-def run_candidate(binary, directory, case):
+def run_candidate(binary, directory, case, *, final=False):
+    if final:
+        from testing.batch_replay.fixtures.audio import pcm_bytes
+
+        for audio in case['audio']:
+            path = directory / ('audio-' + audio['sha256'])
+            if not path.exists():
+                path.write_bytes(pcm_bytes(audio))
     target = os.environ.get('BATCH_REPLAY_EMULATOR')
     if target:
         from testing.batch_replay.meter.firestore import FirestoreMeter
@@ -101,7 +108,7 @@ def run_candidate(binary, directory, case):
         with candidate_process(binary, directory, proxy) as port:
             request(port, 'POST', 'step', {'step': {'do': 'init', 'case': case}})
             with meter.window() if meter else nullcontext():
-                records, checkpoints = drive(port, case)
+                records, checkpoints = drive_final(port, case) if final else drive(port, case)
         if meter:
             counts = meter.snapshot()['go']
             checkpoints[-1]['firestore'] = {key: counts[key] for key in ('reads', 'writes', 'deletes')}
@@ -130,3 +137,13 @@ def drive(port, case):
     if previous != count:
         raise ValueError('candidate records extend beyond the final checkpoint')
     return records, checkpoints
+
+
+def drive_final(port, case):
+    for step in case['script']:
+        request(port, 'POST', 'step', {'step': step})
+    request(port, 'POST', 'step', {'step': {'do': 'finish'}})
+    checkpoint = json.loads(request(port, 'GET', 'checkpoint'))
+    if checkpoint['step'] != len(case['script']):
+        raise ValueError('candidate checkpoint has unexpected final step index')
+    return request(port, 'GET', 'final'), [checkpoint]
