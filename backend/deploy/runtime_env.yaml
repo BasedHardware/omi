@@ -6093,7 +6093,7 @@ environments:
               default: '0'
               category: rollout
             BATCH_PROJECTION_OUTBOX:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {category: rollout, value: 'true'}
             BATCH_PIPELINE_WORKER_ENABLED:
