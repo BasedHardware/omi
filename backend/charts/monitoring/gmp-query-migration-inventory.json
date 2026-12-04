@@ -4400,6 +4400,142 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "histogram_quantile(0.9, sum by (le) (sum_over_time((sum by (le) (increase(omi_sync_seal_to_accept_seconds_bucket[1h])))[24h:1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_sync_seal_to_accept_seconds_bucket"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 140,
+        "title": "Capture"
+      },
+      "pointer": "/panels/18/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.9, sum by (le) (increase(omi_sync_seal_to_accept_seconds_bucket[$__interval])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_sync_seal_to_accept_seconds_bucket"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 141,
+        "title": ""
+      },
+      "pointer": "/panels/19/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.9, sum by (le) (sum_over_time((sum by (le) (increase(omi_batch_pipeline_capture_to_text_seconds_bucket[1h])))[24h:1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_capture_to_text_seconds_bucket"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 142,
+        "title": "Transcript"
+      },
+      "pointer": "/panels/20/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.9, sum by (le) (increase(omi_batch_pipeline_capture_to_text_seconds_bucket[$__interval])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_batch_pipeline_capture_to_text_seconds_bucket"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 143,
+        "title": ""
+      },
+      "pointer": "/panels/21/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.9, sum by (le) (sum_over_time((sum by (le) (increase(omi_listen_ws_close_finalize_seconds_bucket[1h])))[24h:1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_listen_ws_close_finalize_seconds_bucket"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 144,
+        "title": "Live end"
+      },
+      "pointer": "/panels/22/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.9, sum by (le) (increase(omi_listen_ws_close_finalize_seconds_bucket[$__interval])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_listen_ws_close_finalize_seconds_bucket"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 145,
+        "title": ""
+      },
+      "pointer": "/panels/23/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.9, sum by (le) (sum_over_time((sum by (le) (increase(omi_closed_to_summary_seconds_bucket[1h])))[24h:1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_closed_to_summary_seconds_bucket"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 146,
+        "title": "Summary"
+      },
+      "pointer": "/panels/24/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.9, sum by (le) (increase(omi_closed_to_summary_seconds_bucket[$__interval])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_closed_to_summary_seconds_bucket"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 147,
+        "title": ""
+      },
+      "pointer": "/panels/25/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "sum(increase(omi_journey_terminal_total{job=\"prod-omi-pusher-bulk\",journey=\"capture_finalization\",outcome=\"stale\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[3h]))",
       "file": "dashboards/general/omi-core-features.json",
       "issues": [],
@@ -4410,9 +4546,9 @@
       "owner_uid": "omi-core-features",
       "panel": {
         "id": 78,
-        "title": "Capture stale (3h)"
+        "title": "Stale (3h)"
       },
-      "pointer": "/panels/22/targets/0/expr",
+      "pointer": "/panels/28/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4426,9 +4562,9 @@
       "owner_uid": "omi-core-features",
       "panel": {
         "id": 78,
-        "title": "Capture stale (3h)"
+        "title": "Stale (3h)"
       },
-      "pointer": "/panels/22/targets/1/expr",
+      "pointer": "/panels/28/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4444,42 +4580,6 @@
       "owner_uid": "omi-core-features",
       "panel": {
         "id": 124,
-        "title": ""
-      },
-      "pointer": "/panels/23/targets/0/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
-      "expression": "(count(count by (journey) ((sum_over_time(increase(omi_journey_accepted_total{job=\"omi-cloud-run-application-metrics\",journey=\"chat_response\",project_id=\"based-hardware\",cluster=\"__run__\"}[1h])[$__range:1h]) or sum_over_time(increase(omi_journey_accepted_total{job=\"prod-omi-pusher-bulk\",journey=\"pusher_session\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[1h])[$__range:1h]) or sum_over_time(increase(omi_journey_accepted_total{job=\"prod-omi-backend-listen-bulk\",journey=\"capture_finalization\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[1h])[$__range:1h])) > 0)) or (0 * sum((sum_over_time(increase(omi_journey_accepted_total{job=\"omi-cloud-run-application-metrics\",journey=\"chat_response\",project_id=\"based-hardware\",cluster=\"__run__\"}[1h])[$__range:1h]) or sum_over_time(increase(omi_journey_accepted_total{job=\"prod-omi-pusher-bulk\",journey=\"pusher_session\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[1h])[$__range:1h]) or sum_over_time(increase(omi_journey_accepted_total{job=\"prod-omi-backend-listen-bulk\",journey=\"capture_finalization\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[1h])[$__range:1h]))))) and on() (vector(${__range_s}) >= 300)",
-      "file": "dashboards/general/omi-core-features.json",
-      "issues": [
-        "dashboard variables/macros require explicit expansion before shadow"
-      ],
-      "metrics": [
-        "omi_journey_accepted_total"
-      ],
-      "owner_title": "Omi Core Features",
-      "owner_uid": "omi-core-features",
-      "panel": {
-        "id": 5,
-        "title": "Journeys (of 3)"
-      },
-      "pointer": "/panels/28/targets/0/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
-      "expression": "(count(count by (journey) ((increase(omi_journey_accepted_total{job=\"omi-cloud-run-application-metrics\",journey=\"chat_response\",project_id=\"based-hardware\",cluster=\"__run__\"}[$__interval]) or increase(omi_journey_accepted_total{job=\"prod-omi-pusher-bulk\",journey=\"pusher_session\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[$__interval]) or increase(omi_journey_accepted_total{job=\"prod-omi-backend-listen-bulk\",journey=\"capture_finalization\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[$__interval])) > 0)) or (0 * sum((increase(omi_journey_accepted_total{job=\"omi-cloud-run-application-metrics\",journey=\"chat_response\",project_id=\"based-hardware\",cluster=\"__run__\"}[$__interval]) or increase(omi_journey_accepted_total{job=\"prod-omi-pusher-bulk\",journey=\"pusher_session\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[$__interval]) or increase(omi_journey_accepted_total{job=\"prod-omi-backend-listen-bulk\",journey=\"capture_finalization\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[$__interval])))))",
-      "file": "dashboards/general/omi-core-features.json",
-      "issues": [
-        "dashboard variables/macros require explicit expansion before shadow"
-      ],
-      "metrics": [
-        "omi_journey_accepted_total"
-      ],
-      "owner_title": "Omi Core Features",
-      "owner_uid": "omi-core-features",
-      "panel": {
-        "id": 127,
         "title": ""
       },
       "pointer": "/panels/29/targets/0/expr",
@@ -4500,7 +4600,7 @@
         "id": 13,
         "title": "New subscriptions"
       },
-      "pointer": "/panels/31/targets/0/expr",
+      "pointer": "/panels/35/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4518,7 +4618,7 @@
         "id": 128,
         "title": ""
       },
-      "pointer": "/panels/32/targets/0/expr",
+      "pointer": "/panels/36/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4536,7 +4636,7 @@
         "id": 12,
         "title": "Cancellation requests"
       },
-      "pointer": "/panels/33/targets/0/expr",
+      "pointer": "/panels/37/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4554,7 +4654,7 @@
         "id": 129,
         "title": ""
       },
-      "pointer": "/panels/34/targets/0/expr",
+      "pointer": "/panels/38/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4572,7 +4672,7 @@
         "id": 15,
         "title": "Saves"
       },
-      "pointer": "/panels/35/targets/0/expr",
+      "pointer": "/panels/39/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4590,7 +4690,7 @@
         "id": 130,
         "title": ""
       },
-      "pointer": "/panels/36/targets/0/expr",
+      "pointer": "/panels/40/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4608,7 +4708,7 @@
         "id": 14,
         "title": "Net change"
       },
-      "pointer": "/panels/37/targets/0/expr",
+      "pointer": "/panels/41/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4626,7 +4726,7 @@
         "id": 131,
         "title": ""
       },
-      "pointer": "/panels/38/targets/0/expr",
+      "pointer": "/panels/42/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4642,7 +4742,7 @@
         "id": 120,
         "title": "Subscriptions per day"
       },
-      "pointer": "/panels/39/targets/0/expr",
+      "pointer": "/panels/43/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4661,7 +4761,7 @@
         "id": 94,
         "title": "Home rows / user / day"
       },
-      "pointer": "/panels/41/targets/0/expr",
+      "pointer": "/panels/45/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4680,7 +4780,7 @@
         "id": 132,
         "title": ""
       },
-      "pointer": "/panels/42/targets/0/expr",
+      "pointer": "/panels/46/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4697,7 +4797,7 @@
         "id": 123,
         "title": "Home rows / user / day \u00b7 daily trend"
       },
-      "pointer": "/panels/43/targets/0/expr",
+      "pointer": "/panels/47/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4714,7 +4814,7 @@
         "id": 96,
         "title": "Delivered within 5 min"
       },
-      "pointer": "/panels/45/targets/0/expr",
+      "pointer": "/panels/49/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4731,7 +4831,7 @@
         "id": 133,
         "title": ""
       },
-      "pointer": "/panels/46/targets/0/expr",
+      "pointer": "/panels/50/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4748,7 +4848,7 @@
         "id": 97,
         "title": "Worst routes and languages right now: delivered within 5 min"
       },
-      "pointer": "/panels/47/targets/0/expr",
+      "pointer": "/panels/51/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4764,7 +4864,7 @@
         "id": 119,
         "title": "Spoken \u2192 transcript saved, by day saved (share of audio pieces, all users, duplicates counted)"
       },
-      "pointer": "/panels/48/targets/0/expr",
+      "pointer": "/panels/52/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4780,7 +4880,7 @@
         "id": 119,
         "title": "Spoken \u2192 transcript saved, by day saved (share of audio pieces, all users, duplicates counted)"
       },
-      "pointer": "/panels/48/targets/1/expr",
+      "pointer": "/panels/52/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4796,7 +4896,43 @@
         "id": 119,
         "title": "Spoken \u2192 transcript saved, by day saved (share of audio pieces, all users, duplicates counted)"
       },
-      "pointer": "/panels/48/targets/2/expr",
+      "pointer": "/panels/52/targets/2/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(count(count by (journey) ((sum_over_time(increase(omi_journey_accepted_total{job=\"omi-cloud-run-application-metrics\",journey=\"chat_response\",project_id=\"based-hardware\",cluster=\"__run__\"}[1h])[$__range:1h]) or sum_over_time(increase(omi_journey_accepted_total{job=\"prod-omi-pusher-bulk\",journey=\"pusher_session\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[1h])[$__range:1h]) or sum_over_time(increase(omi_journey_accepted_total{job=\"prod-omi-backend-listen-bulk\",journey=\"capture_finalization\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[1h])[$__range:1h])) > 0)) or (0 * sum((sum_over_time(increase(omi_journey_accepted_total{job=\"omi-cloud-run-application-metrics\",journey=\"chat_response\",project_id=\"based-hardware\",cluster=\"__run__\"}[1h])[$__range:1h]) or sum_over_time(increase(omi_journey_accepted_total{job=\"prod-omi-pusher-bulk\",journey=\"pusher_session\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[1h])[$__range:1h]) or sum_over_time(increase(omi_journey_accepted_total{job=\"prod-omi-backend-listen-bulk\",journey=\"capture_finalization\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[1h])[$__range:1h]))))) and on() (vector(${__range_s}) >= 300)",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_journey_accepted_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 5,
+        "title": "Journeys (of 3)"
+      },
+      "pointer": "/panels/53/panels/2/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(count(count by (journey) ((increase(omi_journey_accepted_total{job=\"omi-cloud-run-application-metrics\",journey=\"chat_response\",project_id=\"based-hardware\",cluster=\"__run__\"}[$__interval]) or increase(omi_journey_accepted_total{job=\"prod-omi-pusher-bulk\",journey=\"pusher_session\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[$__interval]) or increase(omi_journey_accepted_total{job=\"prod-omi-backend-listen-bulk\",journey=\"capture_finalization\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[$__interval])) > 0)) or (0 * sum((increase(omi_journey_accepted_total{job=\"omi-cloud-run-application-metrics\",journey=\"chat_response\",project_id=\"based-hardware\",cluster=\"__run__\"}[$__interval]) or increase(omi_journey_accepted_total{job=\"prod-omi-pusher-bulk\",journey=\"pusher_session\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[$__interval]) or increase(omi_journey_accepted_total{job=\"prod-omi-backend-listen-bulk\",journey=\"capture_finalization\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[$__interval])))))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_journey_accepted_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 127,
+        "title": ""
+      },
+      "pointer": "/panels/53/panels/3/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4812,7 +4948,7 @@
         "id": 6,
         "title": "Terminal outcomes by journey"
       },
-      "pointer": "/panels/49/panels/0/targets/0/expr",
+      "pointer": "/panels/54/panels/0/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4828,7 +4964,7 @@
         "id": 7,
         "title": "Accepted vs settled"
       },
-      "pointer": "/panels/49/panels/1/targets/0/expr",
+      "pointer": "/panels/54/panels/1/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4844,7 +4980,7 @@
         "id": 7,
         "title": "Accepted vs settled"
       },
-      "pointer": "/panels/49/panels/1/targets/1/expr",
+      "pointer": "/panels/54/panels/1/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4860,7 +4996,7 @@
         "id": 8,
         "title": "Stale terminal events by journey"
       },
-      "pointer": "/panels/49/panels/2/targets/0/expr",
+      "pointer": "/panels/54/panels/2/targets/0/expr",
       "scope": "explicit-bridge"
     },
     {
@@ -4876,7 +5012,7 @@
         "id": 9,
         "title": "Journey latency p95"
       },
-      "pointer": "/panels/49/panels/3/targets/0/expr",
+      "pointer": "/panels/54/panels/3/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4892,7 +5028,7 @@
         "id": 33,
         "title": "Retries, dead letters, reconciliations"
       },
-      "pointer": "/panels/50/panels/2/targets/2/expr",
+      "pointer": "/panels/55/panels/2/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4910,7 +5046,7 @@
         "id": 90,
         "title": "Capture failures by reason"
       },
-      "pointer": "/panels/50/panels/4/targets/0/expr",
+      "pointer": "/panels/55/panels/4/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4928,7 +5064,7 @@
         "id": 62,
         "title": "Pendant sessions accepted"
       },
-      "pointer": "/panels/51/panels/0/targets/0/expr",
+      "pointer": "/panels/56/panels/0/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4944,7 +5080,7 @@
         "id": 64,
         "title": "Live sessions by platform \u2014 pendant vs phone"
       },
-      "pointer": "/panels/51/panels/1/targets/0/expr",
+      "pointer": "/panels/56/panels/1/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4960,7 +5096,7 @@
         "id": 64,
         "title": "Live sessions by platform \u2014 pendant vs phone"
       },
-      "pointer": "/panels/51/panels/1/targets/1/expr",
+      "pointer": "/panels/56/panels/1/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4976,7 +5112,7 @@
         "id": 46,
         "title": "Conversation length p10 / p50 / p90 by source"
       },
-      "pointer": "/panels/52/panels/0/targets/0/expr",
+      "pointer": "/panels/57/panels/0/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4992,7 +5128,7 @@
         "id": 46,
         "title": "Conversation length p10 / p50 / p90 by source"
       },
-      "pointer": "/panels/52/panels/0/targets/1/expr",
+      "pointer": "/panels/57/panels/0/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5008,7 +5144,7 @@
         "id": 46,
         "title": "Conversation length p10 / p50 / p90 by source"
       },
-      "pointer": "/panels/52/panels/0/targets/2/expr",
+      "pointer": "/panels/57/panels/0/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5025,7 +5161,7 @@
         "id": 47,
         "title": "Short conversations (< 2 min) by source"
       },
-      "pointer": "/panels/52/panels/1/targets/0/expr",
+      "pointer": "/panels/57/panels/1/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5043,7 +5179,7 @@
         "id": 48,
         "title": "Sync intake: created vs merged per hour"
       },
-      "pointer": "/panels/52/panels/2/targets/0/expr",
+      "pointer": "/panels/57/panels/2/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5061,7 +5197,7 @@
         "id": 49,
         "title": "Conversations per day (completed, by source)"
       },
-      "pointer": "/panels/52/panels/3/targets/0/expr",
+      "pointer": "/panels/57/panels/3/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5077,7 +5213,7 @@
         "id": 77,
         "title": "Rolling 1h discard share by service / trigger"
       },
-      "pointer": "/panels/52/panels/4/targets/0/expr",
+      "pointer": "/panels/57/panels/4/targets/0/expr",
       "scope": "explicit-bridge"
     },
     {
@@ -5093,7 +5229,7 @@
         "id": 68,
         "title": "Resumed cohort age"
       },
-      "pointer": "/panels/53/panels/5/targets/0/expr",
+      "pointer": "/panels/58/panels/5/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5109,7 +5245,7 @@
         "id": 69,
         "title": "Cohort age now"
       },
-      "pointer": "/panels/53/panels/6/targets/0/expr",
+      "pointer": "/panels/58/panels/6/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5127,7 +5263,7 @@
         "id": 37,
         "title": "PTT attempts"
       },
-      "pointer": "/panels/55/panels/0/targets/0/expr",
+      "pointer": "/panels/60/panels/0/targets/0/expr",
       "scope": "explicit-bridge"
     },
     {
@@ -5145,7 +5281,7 @@
         "id": 38,
         "title": "PTT duration p95 (success)"
       },
-      "pointer": "/panels/55/panels/1/targets/0/expr",
+      "pointer": "/panels/60/panels/1/targets/0/expr",
       "scope": "explicit-bridge"
     },
     {
@@ -5161,7 +5297,7 @@
         "id": 40,
         "title": "PTT terminal outcomes"
       },
-      "pointer": "/panels/55/panels/2/targets/0/expr",
+      "pointer": "/panels/60/panels/2/targets/0/expr",
       "scope": "explicit-bridge"
     },
     {
@@ -5177,7 +5313,7 @@
         "id": 42,
         "title": "PTT attempts by client kind"
       },
-      "pointer": "/panels/55/panels/3/targets/0/expr",
+      "pointer": "/panels/60/panels/3/targets/0/expr",
       "scope": "explicit-bridge"
     },
     {
@@ -5195,7 +5331,7 @@
         "id": 51,
         "title": "Live transcription transport success"
       },
-      "pointer": "/panels/56/panels/0/targets/0/expr",
+      "pointer": "/panels/61/panels/0/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5213,7 +5349,7 @@
         "id": 52,
         "title": "Conversation finalization settle success"
       },
-      "pointer": "/panels/56/panels/1/targets/0/expr",
+      "pointer": "/panels/61/panels/1/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5231,7 +5367,7 @@
         "id": 53,
         "title": "Mobile chat transport success"
       },
-      "pointer": "/panels/56/panels/2/targets/0/expr",
+      "pointer": "/panels/61/panels/2/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5249,7 +5385,7 @@
         "id": 54,
         "title": "Desktop chat transport success"
       },
-      "pointer": "/panels/56/panels/3/targets/0/expr",
+      "pointer": "/panels/61/panels/3/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5267,7 +5403,7 @@
         "id": 55,
         "title": "Desktop proactivity success (success + failure)"
       },
-      "pointer": "/panels/56/panels/4/targets/0/expr",
+      "pointer": "/panels/61/panels/4/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5285,7 +5421,7 @@
         "id": 56,
         "title": "Desktop proactivity degraded share"
       },
-      "pointer": "/panels/56/panels/5/targets/0/expr",
+      "pointer": "/panels/61/panels/5/targets/0/expr",
       "scope": "explicit-bridge"
     },
     {
@@ -5303,7 +5439,7 @@
         "id": 57,
         "title": "Conversation finalization accepted"
       },
-      "pointer": "/panels/56/panels/6/targets/0/expr",
+      "pointer": "/panels/61/panels/6/targets/0/expr",
       "scope": "explicit-bridge"
     },
     {
@@ -5321,7 +5457,7 @@
         "id": 58,
         "title": "Client journeys reporting (of 8)"
       },
-      "pointer": "/panels/56/panels/7/targets/0/expr",
+      "pointer": "/panels/61/panels/7/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5339,7 +5475,7 @@
         "id": 59,
         "title": "Capture unknown-kind share"
       },
-      "pointer": "/panels/56/panels/8/targets/0/expr",
+      "pointer": "/panels/61/panels/8/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5355,7 +5491,7 @@
         "id": 60,
         "title": "Memory retrieval \u2014 tool-gated volume"
       },
-      "pointer": "/panels/56/panels/9/targets/0/expr",
+      "pointer": "/panels/61/panels/9/targets/0/expr",
       "scope": "explicit-bridge"
     },
     {
@@ -5371,7 +5507,7 @@
         "id": 79,
         "title": "Client journey issues by reason and outcome"
       },
-      "pointer": "/panels/56/panels/10/targets/0/expr",
+      "pointer": "/panels/61/panels/10/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5387,7 +5523,7 @@
         "id": 71,
         "title": "Chat search paths and outcomes"
       },
-      "pointer": "/panels/57/panels/0/targets/0/expr",
+      "pointer": "/panels/62/panels/0/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5403,7 +5539,7 @@
         "id": 16,
         "title": "Lifecycle events over time"
       },
-      "pointer": "/panels/58/panels/1/targets/0/expr",
+      "pointer": "/panels/63/panels/1/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5419,7 +5555,7 @@
         "id": 17,
         "title": "Cancellations by reason (voluntary vs involuntary)"
       },
-      "pointer": "/panels/58/panels/2/targets/0/expr",
+      "pointer": "/panels/63/panels/2/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5435,7 +5571,7 @@
         "id": 18,
         "title": "Cancellation requests by plan"
       },
-      "pointer": "/panels/58/panels/3/targets/0/expr",
+      "pointer": "/panels/63/panels/3/targets/0/expr",
       "scope": "explicit-bridge"
     },
     {
@@ -5451,7 +5587,7 @@
         "id": 101,
         "title": "Upload refusal rate (attempt-weighted)"
       },
-      "pointer": "/panels/59/panels/0/targets/0/expr",
+      "pointer": "/panels/64/panels/0/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5467,7 +5603,7 @@
         "id": 102,
         "title": "Oldest audio at upload (attempt-weighted)"
       },
-      "pointer": "/panels/59/panels/1/targets/0/expr",
+      "pointer": "/panels/64/panels/1/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5483,7 +5619,7 @@
         "id": 102,
         "title": "Oldest audio at upload (attempt-weighted)"
       },
-      "pointer": "/panels/59/panels/1/targets/1/expr",
+      "pointer": "/panels/64/panels/1/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5499,7 +5635,7 @@
         "id": 103,
         "title": "Upload age over 6 h by build (attempt-weighted)"
       },
-      "pointer": "/panels/59/panels/2/targets/0/expr",
+      "pointer": "/panels/64/panels/2/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5515,7 +5651,7 @@
         "id": 104,
         "title": "Fleet reporting by app build"
       },
-      "pointer": "/panels/59/panels/3/targets/0/expr",
+      "pointer": "/panels/64/panels/3/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5531,7 +5667,7 @@
         "id": 105,
         "title": "Fleet audio waiting \u00b7 On pendant"
       },
-      "pointer": "/panels/59/panels/4/targets/0/expr",
+      "pointer": "/panels/64/panels/4/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5547,7 +5683,7 @@
         "id": 105,
         "title": "Fleet audio waiting \u00b7 On pendant"
       },
-      "pointer": "/panels/59/panels/4/targets/1/expr",
+      "pointer": "/panels/64/panels/4/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5563,7 +5699,7 @@
         "id": 105,
         "title": "Fleet audio waiting \u00b7 On pendant"
       },
-      "pointer": "/panels/59/panels/4/targets/2/expr",
+      "pointer": "/panels/64/panels/4/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5579,7 +5715,7 @@
         "id": 106,
         "title": "Fleet audio waiting \u00b7 On phone"
       },
-      "pointer": "/panels/59/panels/5/targets/0/expr",
+      "pointer": "/panels/64/panels/5/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5595,7 +5731,7 @@
         "id": 106,
         "title": "Fleet audio waiting \u00b7 On phone"
       },
-      "pointer": "/panels/59/panels/5/targets/1/expr",
+      "pointer": "/panels/64/panels/5/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5611,7 +5747,7 @@
         "id": 106,
         "title": "Fleet audio waiting \u00b7 On phone"
       },
-      "pointer": "/panels/59/panels/5/targets/2/expr",
+      "pointer": "/panels/64/panels/5/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5627,7 +5763,7 @@
         "id": 107,
         "title": "Fleet audio waiting \u00b7 Awaiting settlement"
       },
-      "pointer": "/panels/59/panels/6/targets/0/expr",
+      "pointer": "/panels/64/panels/6/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5643,7 +5779,7 @@
         "id": 107,
         "title": "Fleet audio waiting \u00b7 Awaiting settlement"
       },
-      "pointer": "/panels/59/panels/6/targets/1/expr",
+      "pointer": "/panels/64/panels/6/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5659,7 +5795,7 @@
         "id": 107,
         "title": "Fleet audio waiting \u00b7 Awaiting settlement"
       },
-      "pointer": "/panels/59/panels/6/targets/2/expr",
+      "pointer": "/panels/64/panels/6/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5675,7 +5811,7 @@
         "id": 108,
         "title": "Fleet bytes waiting \u00b7 On pendant"
       },
-      "pointer": "/panels/59/panels/7/targets/0/expr",
+      "pointer": "/panels/64/panels/7/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5691,7 +5827,7 @@
         "id": 108,
         "title": "Fleet bytes waiting \u00b7 On pendant"
       },
-      "pointer": "/panels/59/panels/7/targets/1/expr",
+      "pointer": "/panels/64/panels/7/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5707,7 +5843,7 @@
         "id": 109,
         "title": "Fleet oldest waiting age \u00b7 On phone"
       },
-      "pointer": "/panels/59/panels/8/targets/0/expr",
+      "pointer": "/panels/64/panels/8/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5723,7 +5859,7 @@
         "id": 109,
         "title": "Fleet oldest waiting age \u00b7 On phone"
       },
-      "pointer": "/panels/59/panels/8/targets/1/expr",
+      "pointer": "/panels/64/panels/8/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5739,7 +5875,7 @@
         "id": 110,
         "title": "Fleet oldest waiting age \u00b7 Awaiting settlement"
       },
-      "pointer": "/panels/59/panels/9/targets/0/expr",
+      "pointer": "/panels/64/panels/9/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5755,7 +5891,7 @@
         "id": 110,
         "title": "Fleet oldest waiting age \u00b7 Awaiting settlement"
       },
-      "pointer": "/panels/59/panels/9/targets/1/expr",
+      "pointer": "/panels/64/panels/9/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5772,7 +5908,7 @@
         "id": 111,
         "title": "Fleet oldest on-phone age over 6 h by build"
       },
-      "pointer": "/panels/59/panels/10/targets/0/expr",
+      "pointer": "/panels/64/panels/10/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5788,7 +5924,7 @@
         "id": 111,
         "title": "Fleet oldest on-phone age over 6 h by build"
       },
-      "pointer": "/panels/59/panels/10/targets/1/expr",
+      "pointer": "/panels/64/panels/10/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5804,7 +5940,7 @@
         "id": 112,
         "title": "Fleet Ring fill"
       },
-      "pointer": "/panels/59/panels/11/targets/0/expr",
+      "pointer": "/panels/64/panels/11/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5820,7 +5956,7 @@
         "id": 112,
         "title": "Fleet Ring fill"
       },
-      "pointer": "/panels/59/panels/11/targets/1/expr",
+      "pointer": "/panels/64/panels/11/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5836,7 +5972,7 @@
         "id": 113,
         "title": "Fleet Ring reader duty cycle"
       },
-      "pointer": "/panels/59/panels/12/targets/0/expr",
+      "pointer": "/panels/64/panels/12/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5852,7 +5988,7 @@
         "id": 113,
         "title": "Fleet Ring reader duty cycle"
       },
-      "pointer": "/panels/59/panels/12/targets/1/expr",
+      "pointer": "/panels/64/panels/12/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5868,7 +6004,7 @@
         "id": 114,
         "title": "Fleet Ring net drain"
       },
-      "pointer": "/panels/59/panels/13/targets/0/expr",
+      "pointer": "/panels/64/panels/13/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5884,7 +6020,7 @@
         "id": 114,
         "title": "Fleet Ring net drain"
       },
-      "pointer": "/panels/59/panels/13/targets/1/expr",
+      "pointer": "/panels/64/panels/13/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5900,7 +6036,7 @@
         "id": 115,
         "title": "Fleet Ring net drain with foreground phone backlog"
       },
-      "pointer": "/panels/59/panels/14/targets/0/expr",
+      "pointer": "/panels/64/panels/14/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5916,7 +6052,7 @@
         "id": 115,
         "title": "Fleet Ring net drain with foreground phone backlog"
       },
-      "pointer": "/panels/59/panels/14/targets/1/expr",
+      "pointer": "/panels/64/panels/14/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5933,7 +6069,7 @@
         "id": 116,
         "title": "Fleet Ring drop increases per 1,000 eligible installation-hours"
       },
-      "pointer": "/panels/59/panels/15/targets/0/expr",
+      "pointer": "/panels/64/panels/15/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5949,7 +6085,7 @@
         "id": 116,
         "title": "Fleet Ring drop increases per 1,000 eligible installation-hours"
       },
-      "pointer": "/panels/59/panels/15/targets/1/expr",
+      "pointer": "/panels/64/panels/15/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5966,7 +6102,7 @@
         "id": 117,
         "title": "Fleet Ring-full observations per 1,000 eligible installation-hours"
       },
-      "pointer": "/panels/59/panels/16/targets/0/expr",
+      "pointer": "/panels/64/panels/16/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5982,7 +6118,7 @@
         "id": 117,
         "title": "Fleet Ring-full observations per 1,000 eligible installation-hours"
       },
-      "pointer": "/panels/59/panels/16/targets/1/expr",
+      "pointer": "/panels/64/panels/16/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -5998,7 +6134,7 @@
         "id": 118,
         "title": "Fleet ring transfer pass outcomes"
       },
-      "pointer": "/panels/59/panels/17/targets/0/expr",
+      "pointer": "/panels/64/panels/17/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -6014,7 +6150,7 @@
         "id": 118,
         "title": "Fleet ring transfer pass outcomes"
       },
-      "pointer": "/panels/59/panels/17/targets/1/expr",
+      "pointer": "/panels/64/panels/17/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -6828,7 +6964,7 @@
   ],
   "counts": {
     "explicit_bridge": 22,
-    "query_consumers": 441
+    "query_consumers": 449
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

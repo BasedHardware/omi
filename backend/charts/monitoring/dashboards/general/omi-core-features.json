@@ -13,6 +13,78 @@
       "tooltip": "Growth, activation, retention, revenue and cost, in the admin dashboard.",
       "type": "link",
       "url": "https://admin.omi.me/dashboard"
+    },
+    {
+      "asDropdown": false,
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": false,
+      "tags": [],
+      "targetBlank": false,
+      "title": "Pipeline queues",
+      "tooltip": "Per-stage p50/p90/p99, 7-day speed and backlog trends, stuck and parked items.",
+      "type": "link",
+      "url": "/d/omi-batch-stuck-census"
+    },
+    {
+      "asDropdown": false,
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": false,
+      "title": "Resilience / fallbacks",
+      "tooltip": "STT and LLM fallbacks, breakers and retries (in-cluster Prometheus: can be slow).",
+      "type": "link",
+      "url": "/d/omi-resilience-fallbacks"
+    },
+    {
+      "asDropdown": false,
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": false,
+      "title": "LLM gateway",
+      "tooltip": "Chat and extraction model traffic, latency, errors and spend.",
+      "type": "link",
+      "url": "/d/omi-llm-gateway-prod"
+    },
+    {
+      "asDropdown": false,
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": false,
+      "title": "GPU capacity",
+      "tooltip": "GPU nodes, utilization and transcription worker health.",
+      "type": "link",
+      "url": "/d/42c46538-7de5-4bd5-a948-9713131330c0"
+    },
+    {
+      "asDropdown": false,
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": false,
+      "title": "Services overview",
+      "tooltip": "Request rates, errors and latency per Omi service.",
+      "type": "link",
+      "url": "/d/6d3d0897-c5a8-4f7b-b034-a3718c52a63b"
+    },
+    {
+      "asDropdown": false,
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": false,
+      "title": "Fleet telemetry",
+      "tooltip": "Client-reported upload and sync backlog deltas.",
+      "type": "link",
+      "url": "/d/omi-fleet-telemetry"
     }
   ],
   "panels": [
@@ -84,7 +156,14 @@
         }
       ],
       "title": "Pendant sockets that sent audio",
-      "type": "stat"
+      "type": "stat",
+      "links": [
+        {
+          "title": "Pusher",
+          "url": "/d/c758b698-01a0-4b5c-b58c-e81e4ff33ccd?${__url_time_range}",
+          "targetBlank": false
+        }
+      ]
     },
     {
       "datasource": {
@@ -153,7 +232,19 @@
         }
       ],
       "title": "Live audio session kept",
-      "type": "stat"
+      "type": "stat",
+      "links": [
+        {
+          "title": "Backend-listen",
+          "url": "/d/855b2e16-c098-407a-85dc-dc9ce87698a9?${__url_time_range}",
+          "targetBlank": false
+        },
+        {
+          "title": "Resilience / fallbacks",
+          "url": "/d/omi-resilience-fallbacks?${__url_time_range}",
+          "targetBlank": false
+        }
+      ]
     },
     {
       "datasource": {
@@ -210,7 +301,14 @@
         }
       ],
       "title": "Finalization job succeeded",
-      "type": "stat"
+      "type": "stat",
+      "links": [
+        {
+          "title": "Pipeline queues",
+          "url": "/d/omi-batch-stuck-census",
+          "targetBlank": false
+        }
+      ]
     },
     {
       "datasource": {
@@ -675,7 +773,14 @@
         }
       ],
       "title": "Chat answer",
-      "type": "stat"
+      "type": "stat",
+      "links": [
+        {
+          "title": "LLM gateway",
+          "url": "/d/omi-llm-gateway-prod?${__url_time_range}",
+          "targetBlank": false
+        }
+      ]
     },
     {
       "datasource": {
@@ -732,7 +837,14 @@
         }
       ],
       "title": "Gateway requests",
-      "type": "stat"
+      "type": "stat",
+      "links": [
+        {
+          "title": "LLM gateway",
+          "url": "/d/omi-llm-gateway-prod?${__url_time_range}",
+          "targetBlank": false
+        }
+      ]
     },
     {
       "datasource": {
@@ -1220,282 +1332,139 @@
       },
       "id": 27,
       "panels": [],
-      "title": "Is anything stuck?",
+      "title": "Pipeline \u2014 p90 time to finish, last 24 h (click a tile for Pipeline queues)",
       "type": "row"
     },
     {
+      "id": 140,
+      "type": "stat",
+      "title": "Capture",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "gmp-cloud-run"
       },
-      "description": "Oldest queued or leased finalization job: system-owned work only. Jobs waiting for user BYOK reconnect have a separate informational age gauge and do not page. Only the summary leader refreshes these gauges and the lease rotates between backend-listen pods, while a former leader keeps exporting its last values; the tile reads the pod with the newest summary refresh (a plain max() across pods stayed at 31.5 days for 40+ minutes after the rows it reported were closed, 2026-12-03). blocked_byok is excluded by the summary producer; user-side credential waits are not system-caused age. Read it with Queued: a low queue with a steadily climbing age is one stuck job or a few, while a growing queue is a backlog.",
+      "description": "p90 of recording sealed on the phone \u2192 accepted by the server, over the last 24 h, from omi_sync_seal_to_accept_seconds. Only finished work is counted, so stuck work does not pull it up; Pipeline queues shows p50/p99, 7-day trends and what is still waiting. \"\u2265\" means the value is at the histogram's top bucket and the true value is higher. The line beneath is the p90 in 6-hour windows over the last 7 days.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "histogram_quantile(0.9, sum by (le) (sum_over_time((sum by (le) (increase(omi_sync_seal_to_accept_seconds_bucket[1h])))[24h:1h])))",
+          "instant": true,
+          "range": false,
+          "format": "time_series",
+          "legendFormat": "p90"
+        }
+      ],
       "fieldConfig": {
         "defaults": {
-          "noValue": "not reporting",
+          "unit": "s",
+          "decimals": 0,
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "604800": {
+                  "text": "\u2265 7 days",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "noValue": "no data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "links": [
+            {
+              "title": "Pipeline queues: p50/p90/p99, 7-day trends, stuck items",
+              "url": "/d/omi-batch-stuck-census",
+              "targetBlank": false
+            }
+          ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "text",
-                "value": null
-              },
-              {
                 "color": "green",
-                "value": 0
+                "value": null
               },
               {
                 "color": "orange",
-                "value": 900
+                "value": 3600
               },
               {
                 "color": "red",
-                "value": 3600
-              }
-            ]
-          },
-          "unit": "s"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Queued"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "short"
-              },
-              {
-                "id": "decimals",
-                "value": 0
-              },
-              {
-                "id": "thresholds",
-                "value": {
-                  "mode": "absolute",
-                  "steps": [
-                    {
-                      "color": "text",
-                      "value": null
-                    }
-                  ]
-                }
+                "value": 86400
               }
             ]
           }
-        ]
+        },
+        "overrides": []
       },
-      "gridPos": {
-        "x": 0,
-        "y": 12,
-        "w": 4,
-        "h": 3
-      },
-      "id": 30,
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "wideLayout": true,
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
           ],
           "fields": "",
           "values": false
-        },
-        "textMode": "value_and_name",
-        "text": {
-          "titleSize": 11,
-          "valueSize": 20
         }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "max(listen_finalization_oldest_nonterminal_age_seconds and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds))))",
-          "instant": true,
-          "refId": "A",
-          "legendFormat": "Oldest"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "max(listen_finalization_jobs{status=\"queued\"} and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds))))",
-          "instant": true,
-          "refId": "B",
-          "legendFormat": "Queued"
-        }
-      ],
-      "title": "Oldest job",
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "description": "Age of the oldest unfinished live-finalization job (left) and how many jobs are queued (right) over the selected range. A line that climbs one day per day is a single row that never finishes, not a backlog. Both lines read the pod with the newest summary refresh, as the tile does.",
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 0,
-            "showPoints": "never",
-            "spanNulls": 3600000,
-            "axisPlacement": "hidden"
-          },
-          "min": 0,
-          "unit": "s"
-        },
-        "overrides": []
       },
       "gridPos": {
         "x": 0,
-        "y": 15,
-        "w": 4,
-        "h": 2
-      },
-      "id": 121,
-      "interval": "5m",
-      "maxDataPoints": 96,
-      "options": {
-        "legend": {
-          "displayMode": "hidden",
-          "placement": "bottom",
-          "showLegend": false
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "max(listen_finalization_oldest_nonterminal_age_seconds and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds))))",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "title": "",
-      "type": "timeseries",
-      "transparent": true
+        "y": 12,
+        "w": 3,
+        "h": 3
+      }
     },
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "gmp-cloud-run"
       },
-      "description": "New durable dead-letter jobs over the selected range, estimated from the change in the global Firestore projection (sampled each minute from the pod with the newest summary). This survives pod restarts and includes events before a new pod is first scraped, unlike the per-process counter. The projection generation starts 2026-07-25; older jobs are not backfilled. Includes exhausted retries and abandoned BYOK credential waits. Dead-letter jobs are not a count of lost conversations: some already finalized inline, and BYOK abandonment preserves the conversation. Delta extrapolates range edges; short ranges or missing summary samples can be blank. A telemetry gap is not zero. A missing current summary or no successful summary in 15 minutes suppresses the stat.",
+      "description": "Capture: p90 in 6-hour windows over the last 7 days.",
       "fieldConfig": {
         "defaults": {
-          "noValue": "not reporting",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "custom": {
+            "axisPlacement": "hidden",
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "scheme",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": 3600000,
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
                 "color": "text",
                 "value": null
-              },
-              {
-                "color": "green",
-                "value": 0
-              },
-              {
-                "color": "red",
-                "value": 1
               }
             ]
           },
-          "unit": "short"
+          "unit": "s"
         },
         "overrides": []
       },
-      "gridPos": {
-        "x": 4,
-        "y": 12,
-        "w": 4,
-        "h": 3
-      },
-      "id": 31,
-      "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "textMode": "auto"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "round(clamp_min(delta((max(listen_finalization_jobs{status=\"dead_letter\"} and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds)))))[$__range:1m]), 0)) and on() (time() - max(listen_finalization_summary_last_success_timestamp_seconds) < 900)",
-          "instant": true,
-          "refId": "A"
-        }
-      ],
-      "title": "Dead letters",
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "description": "Rise of the durable dead-letter stock, as an hourly rate (bars wider than an hour on long ranges are averaged to per hour). Only increases are drawn: a replay out of dead letter is not subtracted here, while the tile reports the net change, so the bars can sum above the tile. Steady arrivals and a one-off burst look different here.",
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "drawStyle": "bars",
-            "lineWidth": 1,
-            "fillOpacity": 60,
-            "showPoints": "never",
-            "axisPlacement": "hidden"
-          },
-          "min": 0,
-          "unit": "short",
-          "decimals": 1
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Dead-letter stock rise / h"
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "x": 4,
-        "y": 15,
-        "w": 4,
-        "h": 2
-      },
-      "id": 122,
-      "interval": "1h",
-      "maxDataPoints": 168,
+      "id": 141,
+      "interval": "6h",
       "options": {
         "legend": {
           "displayMode": "hidden",
@@ -1509,18 +1478,702 @@
       },
       "targets": [
         {
+          "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "clamp_min(delta((max(listen_finalization_jobs{status=\"dead_letter\"} and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds)))))[$__interval:1m]), 0) / (${__interval_ms} / 3600000)",
+          "expr": "histogram_quantile(0.9, sum by (le) (increase(omi_sync_seal_to_accept_seconds_bucket[$__interval])))",
+          "instant": false,
           "range": true,
-          "refId": "A"
+          "format": "time_series",
+          "legendFormat": "p90",
+          "interval": "6h"
         }
       ],
       "title": "",
+      "transparent": true,
       "type": "timeseries",
-      "transparent": true
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 3,
+        "h": 2
+      },
+      "maxDataPoints": 48,
+      "links": [],
+      "timeFrom": "7d",
+      "hideTimeOverride": true
+    },
+    {
+      "id": 142,
+      "type": "stat",
+      "title": "Transcript",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gmp-cloud-run"
+      },
+      "description": "p90 of audio captured \u2192 transcript ready (batch pipeline), over the last 24 h, from omi_batch_pipeline_capture_to_text_seconds. Only finished work is counted, so stuck work does not pull it up; Pipeline queues shows p50/p99, 7-day trends and what is still waiting. \"\u2265\" means the value is at the histogram's top bucket and the true value is higher. The line beneath is the p90 in 6-hour windows over the last 7 days.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "histogram_quantile(0.9, sum by (le) (sum_over_time((sum by (le) (increase(omi_batch_pipeline_capture_to_text_seconds_bucket[1h])))[24h:1h])))",
+          "instant": true,
+          "range": false,
+          "format": "time_series",
+          "legendFormat": "p90"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 0,
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "86400": {
+                  "text": "\u2265 1 day",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "noValue": "no data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "links": [
+            {
+              "title": "Pipeline queues: p50/p90/p99, 7-day trends, stuck items",
+              "url": "/d/omi-batch-stuck-census",
+              "targetBlank": false
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 900
+              },
+              {
+                "color": "red",
+                "value": 21600
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "gridPos": {
+        "x": 3,
+        "y": 12,
+        "w": 3,
+        "h": 3
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gmp-cloud-run"
+      },
+      "description": "Transcript: p90 in 6-hour windows over the last 7 days.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "custom": {
+            "axisPlacement": "hidden",
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "scheme",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": 3600000,
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "id": 143,
+      "interval": "6h",
+      "options": {
+        "legend": {
+          "displayMode": "hidden",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "histogram_quantile(0.9, sum by (le) (increase(omi_batch_pipeline_capture_to_text_seconds_bucket[$__interval])))",
+          "instant": false,
+          "range": true,
+          "format": "time_series",
+          "legendFormat": "p90",
+          "interval": "6h"
+        }
+      ],
+      "title": "",
+      "transparent": true,
+      "type": "timeseries",
+      "gridPos": {
+        "x": 3,
+        "y": 15,
+        "w": 3,
+        "h": 2
+      },
+      "maxDataPoints": 48,
+      "links": [],
+      "timeFrom": "7d",
+      "hideTimeOverride": true
+    },
+    {
+      "id": 144,
+      "type": "stat",
+      "title": "Live end",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gmp-cloud-run"
+      },
+      "description": "p90 of live conversation ends \u2192 finalized, over the last 24 h, from omi_listen_ws_close_finalize_seconds. Only finished work is counted, so stuck work does not pull it up; Pipeline queues shows p50/p99, 7-day trends and what is still waiting. \"\u2265\" means the value is at the histogram's top bucket and the true value is higher. The line beneath is the p90 in 6-hour windows over the last 7 days.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "histogram_quantile(0.9, sum by (le) (sum_over_time((sum by (le) (increase(omi_listen_ws_close_finalize_seconds_bucket[1h])))[24h:1h])))",
+          "instant": true,
+          "range": false,
+          "format": "time_series",
+          "legendFormat": "p90"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 0,
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "120": {
+                  "text": "\u2265 2 min",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "noValue": "no data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "links": [
+            {
+              "title": "Pipeline queues: p50/p90/p99, 7-day trends, stuck items",
+              "url": "/d/omi-batch-stuck-census",
+              "targetBlank": false
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 30
+              },
+              {
+                "color": "red",
+                "value": 120
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 12,
+        "w": 3,
+        "h": 3
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gmp-cloud-run"
+      },
+      "description": "Live end: p90 in 6-hour windows over the last 7 days.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "custom": {
+            "axisPlacement": "hidden",
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "scheme",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": 3600000,
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "id": 145,
+      "interval": "6h",
+      "options": {
+        "legend": {
+          "displayMode": "hidden",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "histogram_quantile(0.9, sum by (le) (increase(omi_listen_ws_close_finalize_seconds_bucket[$__interval])))",
+          "instant": false,
+          "range": true,
+          "format": "time_series",
+          "legendFormat": "p90",
+          "interval": "6h"
+        }
+      ],
+      "title": "",
+      "transparent": true,
+      "type": "timeseries",
+      "gridPos": {
+        "x": 6,
+        "y": 15,
+        "w": 3,
+        "h": 2
+      },
+      "maxDataPoints": 48,
+      "links": [],
+      "timeFrom": "7d",
+      "hideTimeOverride": true
+    },
+    {
+      "id": 146,
+      "type": "stat",
+      "title": "Summary",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gmp-cloud-run"
+      },
+      "description": "p90 of conversation closed \u2192 summary ready, over the last 24 h, from omi_closed_to_summary_seconds. Only finished work is counted, so stuck work does not pull it up; Pipeline queues shows p50/p99, 7-day trends and what is still waiting. \"\u2265\" means the value is at the histogram's top bucket and the true value is higher. The line beneath is the p90 in 6-hour windows over the last 7 days.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "histogram_quantile(0.9, sum by (le) (sum_over_time((sum by (le) (increase(omi_closed_to_summary_seconds_bucket[1h])))[24h:1h])))",
+          "instant": true,
+          "range": false,
+          "format": "time_series",
+          "legendFormat": "p90"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 0,
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "14400": {
+                  "text": "\u2265 4 hours",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "noValue": "no data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "links": [
+            {
+              "title": "Pipeline queues: p50/p90/p99, 7-day trends, stuck items",
+              "url": "/d/omi-batch-stuck-census",
+              "targetBlank": false
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 600
+              },
+              {
+                "color": "red",
+                "value": 14400
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "gridPos": {
+        "x": 9,
+        "y": 12,
+        "w": 3,
+        "h": 3
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gmp-cloud-run"
+      },
+      "description": "Summary: p90 in 6-hour windows over the last 7 days.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "custom": {
+            "axisPlacement": "hidden",
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "scheme",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": 3600000,
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "id": 147,
+      "interval": "6h",
+      "options": {
+        "legend": {
+          "displayMode": "hidden",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "histogram_quantile(0.9, sum by (le) (increase(omi_closed_to_summary_seconds_bucket[$__interval])))",
+          "instant": false,
+          "range": true,
+          "format": "time_series",
+          "legendFormat": "p90",
+          "interval": "6h"
+        }
+      ],
+      "title": "",
+      "transparent": true,
+      "type": "timeseries",
+      "gridPos": {
+        "x": 9,
+        "y": 15,
+        "w": 3,
+        "h": 2
+      },
+      "maxDataPoints": 48,
+      "links": [],
+      "timeFrom": "7d",
+      "hideTimeOverride": true
+    },
+    {
+      "id": 148,
+      "type": "stat",
+      "title": "Deletion",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gmp-cloud-run"
+      },
+      "description": "p90 of deletion task due \u2192 attempted (Cloud Tasks), over the last 24 h, from cloudtasks_googleapis_com:queue_task_attempt_delays. Only finished work is counted, so stuck work does not pull it up; Pipeline queues shows p50/p99, 7-day trends and what is still waiting. \"\u2265\" means the value is at the histogram's top bucket and the true value is higher. The line beneath is the p90 in 6-hour windows over the last 7 days.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "histogram_quantile(0.9, sum by (le) (sum_over_time((sum by (le) (increase(cloudtasks_googleapis_com:queue_task_attempt_delays_bucket{queue_id=~\"conversation-erasure|account-deletion\"}[1h])))[24h:1h])))",
+          "instant": true,
+          "range": false,
+          "format": "time_series",
+          "legendFormat": "p90"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "decimals": 0,
+          "mappings": [],
+          "noValue": "no data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "links": [
+            {
+              "title": "Pipeline queues: p50/p90/p99, 7-day trends, stuck items",
+              "url": "/d/omi-batch-stuck-census",
+              "targetBlank": false
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 3600000
+              },
+              {
+                "color": "red",
+                "value": 86400000
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 3,
+        "h": 3
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gmp-cloud-run"
+      },
+      "description": "Deletion: p90 in 6-hour windows over the last 7 days.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "custom": {
+            "axisPlacement": "hidden",
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "scheme",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": 3600000,
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "id": 149,
+      "interval": "6h",
+      "options": {
+        "legend": {
+          "displayMode": "hidden",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "histogram_quantile(0.9, sum by (le) (increase(cloudtasks_googleapis_com:queue_task_attempt_delays_bucket{queue_id=~\"conversation-erasure|account-deletion\"}[$__interval])))",
+          "instant": false,
+          "range": true,
+          "format": "time_series",
+          "legendFormat": "p90",
+          "interval": "6h"
+        }
+      ],
+      "title": "",
+      "transparent": true,
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 15,
+        "w": 3,
+        "h": 2
+      },
+      "maxDataPoints": 48,
+      "links": [],
+      "timeFrom": "7d",
+      "hideTimeOverride": true
     },
     {
       "datasource": {
@@ -1563,9 +2216,9 @@
         ]
       },
       "gridPos": {
-        "x": 8,
+        "x": 15,
         "y": 12,
-        "w": 4,
+        "w": 3,
         "h": 3
       },
       "id": 78,
@@ -1607,7 +2260,7 @@
           "legendFormat": "Terminal share"
         }
       ],
-      "title": "Capture stale (3h)",
+      "title": "Stale (3h)",
       "type": "stat"
     },
     {
@@ -1676,9 +2329,9 @@
       "transparent": true,
       "type": "timeseries",
       "gridPos": {
-        "x": 8,
+        "x": 15,
         "y": 15,
-        "w": 4,
+        "w": 3,
         "h": 2
       },
       "maxDataPoints": 48,
@@ -1689,7 +2342,7 @@
         "type": "prometheus",
         "uid": "gmp-cloud-run"
       },
-      "description": "Non-zero means the pusher breaker has tripped. A blank panel means no replica published this series at all: that is \"the reporter is gone\", not \"the value is zero\", and the two must never render the same.",
+      "description": "Pusher breaker and AI gateway circuit: 0 = closed, anything else = tripped (requests are being shed). The pusher breaker has no alert, so this tile is where it shows. Blank means no replica published the series: the reporter is gone, not \"closed\".",
       "fieldConfig": {
         "defaults": {
           "noValue": "not reporting",
@@ -1710,14 +2363,38 @@
               }
             ]
           },
-          "unit": "short"
+          "unit": "short",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "closed",
+                  "color": "green",
+                  "index": 0
+                }
+              }
+            },
+            {
+              "type": "range",
+              "options": {
+                "from": 1,
+                "to": null,
+                "result": {
+                  "text": "OPEN",
+                  "color": "red",
+                  "index": 1
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
       "gridPos": {
-        "x": 12,
+        "x": 18,
         "y": 12,
-        "w": 4,
+        "w": 3,
         "h": 3
       },
       "id": 29,
@@ -1731,7 +2408,7 @@
           "fields": "",
           "values": false
         },
-        "textMode": "auto"
+        "textMode": "value_and_name"
       },
       "targets": [
         {
@@ -1741,10 +2418,21 @@
           },
           "expr": "max(pusher_circuit_breaker_state{project_id=\"based-hardware\"})",
           "instant": true,
-          "refId": "A"
+          "refId": "A",
+          "legendFormat": "pusher"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max(llm_gateway_circuit_open{project_id=\"based-hardware\"})",
+          "instant": true,
+          "refId": "B",
+          "legendFormat": "AI"
         }
       ],
-      "title": "Pusher breaker",
+      "title": "Breakers",
       "type": "stat"
     },
     {
@@ -1752,7 +2440,7 @@
         "type": "prometheus",
         "uid": "gmp-cloud-run"
       },
-      "description": "Highest pusher circuit-breaker state across pods over the selected range (0 = closed).",
+      "description": "Pusher breaker and AI circuit over the selected range: any step above 0 is a trip.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1809,15 +2497,25 @@
           "legendFormat": "Breaker state",
           "range": true,
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max(llm_gateway_circuit_open{project_id=\"based-hardware\"})",
+          "legendFormat": "Open circuits",
+          "range": true,
+          "refId": "B"
         }
       ],
       "title": "",
       "transparent": true,
       "type": "timeseries",
       "gridPos": {
-        "x": 12,
+        "x": 18,
         "y": 15,
-        "w": 4,
+        "w": 3,
         "h": 2
       },
       "maxDataPoints": 48,
@@ -1826,9 +2524,9 @@
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "gmp-cloud-run"
+        "uid": "prometheus"
       },
-      "description": "1 when the gateway has tripped its breaker; requests are being shed. A blank panel means no replica published this series at all: that is \"the reporter is gone\", not \"the value is zero\", and the two must never render the same.",
+      "description": "Oldest queued or leased finalization job: system-owned work only. Jobs waiting for user BYOK reconnect have a separate informational age gauge and do not page. Only the summary leader refreshes these gauges and the lease rotates between backend-listen pods, while a former leader keeps exporting its last values; the tile reads the pod with the newest summary refresh (a plain max() across pods stayed at 31.5 days for 40+ minutes after the rows it reported were closed, 2026-12-03). blocked_byok is excluded by the summary producer; user-side credential waits are not system-caused age. Read it with Queued: a low queue with a steadily climbing age is one stuck job or a few, while a growing queue is a backlog.",
       "fieldConfig": {
         "defaults": {
           "noValue": "not reporting",
@@ -1844,163 +2542,55 @@
                 "value": 0
               },
               {
-                "color": "red",
-                "value": 1
-              }
-            ]
-          },
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "x": 16,
-        "y": 12,
-        "w": 4,
-        "h": 3
-      },
-      "id": 21,
-      "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "textMode": "auto"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "gmp-cloud-run"
-          },
-          "expr": "max(llm_gateway_circuit_open{project_id=\"based-hardware\"})",
-          "instant": true,
-          "refId": "A"
-        }
-      ],
-      "title": "AI circuit",
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "gmp-cloud-run"
-      },
-      "description": "Open LLM gateway circuits over the selected range (0 = all closed).",
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
-          },
-          "custom": {
-            "axisPlacement": "hidden",
-            "drawStyle": "line",
-            "fillOpacity": 0,
-            "gradientMode": "scheme",
-            "lineWidth": 2,
-            "showPoints": "never",
-            "spanNulls": 3600000,
-            "thresholdsStyle": {
-              "mode": "off"
-            },
-            "axisSoftMin": 0,
-            "axisSoftMax": 1
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "text",
-                "value": null
-              }
-            ]
-          },
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "id": 126,
-      "interval": "5m",
-      "options": {
-        "legend": {
-          "displayMode": "hidden",
-          "placement": "bottom",
-          "showLegend": false
-        },
-        "tooltip": {
-          "mode": "single",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "gmp-cloud-run"
-          },
-          "expr": "max(llm_gateway_circuit_open{project_id=\"based-hardware\"})",
-          "legendFormat": "Open circuits",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "title": "",
-      "transparent": true,
-      "type": "timeseries",
-      "gridPos": {
-        "x": 16,
-        "y": 15,
-        "w": 4,
-        "h": 2
-      },
-      "maxDataPoints": 48,
-      "links": []
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "gmp-cloud-run"
-      },
-      "description": "How many of the three journeys emitted anything in the dashboard's selected time range. A journey that stops reporting looks identical to a journey with no failures, which is the failure mode omi-journey-signal-dead exists to catch. Owner-scoped: chat_response on cloud-run-application-metrics; pusher_session on pusher-metrics; live capture_finalization is accepted by backend-listen-metrics and settled by pusher-metrics, so its accepted counter is read from backend-listen. Cloud Run sync finalization is excluded; these are event windows, not unique captures. Select a time range of at least 5 minutes to see this panel.",
-      "fieldConfig": {
-        "defaults": {
-          "max": 3,
-          "min": 0,
-          "noValue": "not measured",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
                 "color": "orange",
-                "value": 2
+                "value": 900
               },
               {
-                "color": "green",
-                "value": 3
+                "color": "red",
+                "value": 3600
               }
             ]
           },
-          "unit": "short"
+          "unit": "s"
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Queued"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
       },
       "gridPos": {
-        "x": 20,
+        "x": 21,
         "y": 12,
-        "w": 4,
+        "w": 3,
         "h": 3
       },
-      "id": 5,
+      "id": 30,
       "options": {
         "colorMode": "value",
         "graphMode": "none",
@@ -2011,63 +2601,67 @@
           "fields": "",
           "values": false
         },
-        "textMode": "auto"
+        "textMode": "value_and_name",
+        "text": {
+          "titleSize": 11,
+          "valueSize": 20
+        }
       },
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "gmp-cloud-run"
+            "uid": "prometheus"
           },
-          "expr": "(count(count by (journey) ((sum_over_time(increase(omi_journey_accepted_total{job=\"omi-cloud-run-application-metrics\",journey=\"chat_response\",project_id=\"based-hardware\",cluster=\"__run__\"}[1h])[$__range:1h]) or sum_over_time(increase(omi_journey_accepted_total{job=\"prod-omi-pusher-bulk\",journey=\"pusher_session\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[1h])[$__range:1h]) or sum_over_time(increase(omi_journey_accepted_total{job=\"prod-omi-backend-listen-bulk\",journey=\"capture_finalization\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[1h])[$__range:1h])) > 0)) or (0 * sum((sum_over_time(increase(omi_journey_accepted_total{job=\"omi-cloud-run-application-metrics\",journey=\"chat_response\",project_id=\"based-hardware\",cluster=\"__run__\"}[1h])[$__range:1h]) or sum_over_time(increase(omi_journey_accepted_total{job=\"prod-omi-pusher-bulk\",journey=\"pusher_session\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[1h])[$__range:1h]) or sum_over_time(increase(omi_journey_accepted_total{job=\"prod-omi-backend-listen-bulk\",journey=\"capture_finalization\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[1h])[$__range:1h]))))) and on() (vector(${__range_s}) >= 300)",
+          "expr": "max(listen_finalization_oldest_nonterminal_age_seconds and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds))))",
           "instant": true,
-          "refId": "A"
+          "refId": "A",
+          "legendFormat": "Oldest"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(listen_finalization_jobs{status=\"queued\"} and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds))))",
+          "instant": true,
+          "refId": "B",
+          "legendFormat": "Queued"
         }
       ],
-      "title": "Journeys (of 3)",
+      "title": "Oldest job",
       "type": "stat"
     },
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "gmp-cloud-run"
+        "uid": "prometheus"
       },
-      "description": "How many of the 3 journeys reported accepted work in each trailing hour.",
+      "description": "Age of the oldest unfinished live-finalization job (left) and how many jobs are queued (right) over the selected range. A line that climbs one day per day is a single row that never finishes, not a backlog. Both lines read the pod with the newest summary refresh, as the tile does.",
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
-          },
           "custom": {
-            "axisPlacement": "hidden",
             "drawStyle": "line",
+            "lineWidth": 1,
             "fillOpacity": 0,
-            "gradientMode": "scheme",
-            "lineWidth": 2,
             "showPoints": "never",
             "spanNulls": 3600000,
-            "thresholdsStyle": {
-              "mode": "off"
-            },
-            "axisSoftMin": 0,
-            "axisSoftMax": 3
+            "axisPlacement": "hidden"
           },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "text",
-                "value": null
-              }
-            ]
-          },
-          "unit": "short"
+          "min": 0,
+          "unit": "s"
         },
         "overrides": []
       },
-      "id": 127,
-      "interval": "1h",
+      "gridPos": {
+        "x": 21,
+        "y": 15,
+        "w": 3,
+        "h": 2
+      },
+      "id": 121,
+      "interval": "5m",
+      "maxDataPoints": 96,
       "options": {
         "legend": {
           "displayMode": "hidden",
@@ -2075,7 +2669,7 @@
           "showLegend": false
         },
         "tooltip": {
-          "mode": "single",
+          "mode": "multi",
           "sort": "none"
         }
       },
@@ -2083,25 +2677,16 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "gmp-cloud-run"
+            "uid": "prometheus"
           },
-          "expr": "(count(count by (journey) ((increase(omi_journey_accepted_total{job=\"omi-cloud-run-application-metrics\",journey=\"chat_response\",project_id=\"based-hardware\",cluster=\"__run__\"}[$__interval]) or increase(omi_journey_accepted_total{job=\"prod-omi-pusher-bulk\",journey=\"pusher_session\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[$__interval]) or increase(omi_journey_accepted_total{job=\"prod-omi-backend-listen-bulk\",journey=\"capture_finalization\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[$__interval])) > 0)) or (0 * sum((increase(omi_journey_accepted_total{job=\"omi-cloud-run-application-metrics\",journey=\"chat_response\",project_id=\"based-hardware\",cluster=\"__run__\"}[$__interval]) or increase(omi_journey_accepted_total{job=\"prod-omi-pusher-bulk\",journey=\"pusher_session\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[$__interval]) or increase(omi_journey_accepted_total{job=\"prod-omi-backend-listen-bulk\",journey=\"capture_finalization\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[$__interval])))))",
-          "legendFormat": "Journeys reporting",
+          "expr": "max(listen_finalization_oldest_nonterminal_age_seconds and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds))))",
           "range": true,
           "refId": "A"
         }
       ],
       "title": "",
-      "transparent": true,
       "type": "timeseries",
-      "gridPos": {
-        "x": 20,
-        "y": 15,
-        "w": 4,
-        "h": 2
-      },
-      "maxDataPoints": 48,
-      "links": []
+      "transparent": true
     },
     {
       "collapsed": false,
@@ -3054,7 +3639,14 @@
       "title": "Delivered within 5 min",
       "type": "stat",
       "timeFrom": "10m",
-      "hideTimeOverride": true
+      "hideTimeOverride": true,
+      "links": [
+        {
+          "title": "Pipeline queues",
+          "url": "/d/omi-batch-stuck-census",
+          "targetBlank": false
+        }
+      ]
     },
     {
       "datasource": {
@@ -3446,10 +4038,297 @@
       "type": "timeseries"
     },
     {
+      "id": 150,
+      "type": "row",
       "collapsed": true,
+      "title": "Stuck-work detail \u2014 finalization dead letters, journeys reporting",
       "gridPos": {
         "x": 0,
         "y": 58,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "New durable dead-letter jobs over the selected range, estimated from the change in the global Firestore projection (sampled each minute from the pod with the newest summary). This survives pod restarts and includes events before a new pod is first scraped, unlike the per-process counter. The projection generation starts 2026-07-25; older jobs are not backfilled. Includes exhausted retries and abandoned BYOK credential waits. Dead-letter jobs are not a count of lost conversations: some already finalized inline, and BYOK abandonment preserves the conversation. Delta extrapolates range edges; short ranges or missing summary samples can be blank. A telemetry gap is not zero. A missing current summary or no successful summary in 15 minutes suppresses the stat.",
+          "fieldConfig": {
+            "defaults": {
+              "noValue": "not reporting",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 0
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              },
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 1,
+            "w": 6,
+            "h": 3
+          },
+          "id": 31,
+          "options": {
+            "colorMode": "value",
+            "graphMode": "none",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "auto"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "round(clamp_min(delta((max(listen_finalization_jobs{status=\"dead_letter\"} and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds)))))[$__range:1m]), 0)) and on() (time() - max(listen_finalization_summary_last_success_timestamp_seconds) < 900)",
+              "instant": true,
+              "refId": "A"
+            }
+          ],
+          "title": "Dead letters",
+          "type": "stat"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "Rise of the durable dead-letter stock, as an hourly rate (bars wider than an hour on long ranges are averaged to per hour). Only increases are drawn: a replay out of dead letter is not subtracted here, while the tile reports the net change, so the bars can sum above the tile. Steady arrivals and a one-off burst look different here.",
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "drawStyle": "bars",
+                "lineWidth": 1,
+                "fillOpacity": 60,
+                "showPoints": "never",
+                "axisPlacement": "hidden"
+              },
+              "min": 0,
+              "unit": "short",
+              "decimals": 1
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "A"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Dead-letter stock rise / h"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 4,
+            "w": 6,
+            "h": 2
+          },
+          "id": 122,
+          "interval": "1h",
+          "maxDataPoints": 168,
+          "options": {
+            "legend": {
+              "displayMode": "hidden",
+              "placement": "bottom",
+              "showLegend": false
+            },
+            "tooltip": {
+              "mode": "single",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "clamp_min(delta((max(listen_finalization_jobs{status=\"dead_letter\"} and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds)))))[$__interval:1m]), 0) / (${__interval_ms} / 3600000)",
+              "range": true,
+              "refId": "A"
+            }
+          ],
+          "title": "",
+          "type": "timeseries",
+          "transparent": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "description": "How many of the three journeys emitted anything in the dashboard's selected time range. A journey that stops reporting looks identical to a journey with no failures, which is the failure mode omi-journey-signal-dead exists to catch. Owner-scoped: chat_response on cloud-run-application-metrics; pusher_session on pusher-metrics; live capture_finalization is accepted by backend-listen-metrics and settled by pusher-metrics, so its accepted counter is read from backend-listen. Cloud Run sync finalization is excluded; these are event windows, not unique captures. Select a time range of at least 5 minutes to see this panel.",
+          "fieldConfig": {
+            "defaults": {
+              "max": 3,
+              "min": 0,
+              "noValue": "not measured",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 2
+                  },
+                  {
+                    "color": "green",
+                    "value": 3
+                  }
+                ]
+              },
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "x": 6,
+            "y": 1,
+            "w": 6,
+            "h": 3
+          },
+          "id": 5,
+          "options": {
+            "colorMode": "value",
+            "graphMode": "none",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "auto"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "gmp-cloud-run"
+              },
+              "expr": "(count(count by (journey) ((sum_over_time(increase(omi_journey_accepted_total{job=\"omi-cloud-run-application-metrics\",journey=\"chat_response\",project_id=\"based-hardware\",cluster=\"__run__\"}[1h])[$__range:1h]) or sum_over_time(increase(omi_journey_accepted_total{job=\"prod-omi-pusher-bulk\",journey=\"pusher_session\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[1h])[$__range:1h]) or sum_over_time(increase(omi_journey_accepted_total{job=\"prod-omi-backend-listen-bulk\",journey=\"capture_finalization\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[1h])[$__range:1h])) > 0)) or (0 * sum((sum_over_time(increase(omi_journey_accepted_total{job=\"omi-cloud-run-application-metrics\",journey=\"chat_response\",project_id=\"based-hardware\",cluster=\"__run__\"}[1h])[$__range:1h]) or sum_over_time(increase(omi_journey_accepted_total{job=\"prod-omi-pusher-bulk\",journey=\"pusher_session\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[1h])[$__range:1h]) or sum_over_time(increase(omi_journey_accepted_total{job=\"prod-omi-backend-listen-bulk\",journey=\"capture_finalization\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[1h])[$__range:1h]))))) and on() (vector(${__range_s}) >= 300)",
+              "instant": true,
+              "refId": "A"
+            }
+          ],
+          "title": "Journeys (of 3)",
+          "type": "stat"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "description": "How many of the 3 journeys reported accepted work in each trailing hour.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "text"
+              },
+              "custom": {
+                "axisPlacement": "hidden",
+                "drawStyle": "line",
+                "fillOpacity": 0,
+                "gradientMode": "scheme",
+                "lineWidth": 2,
+                "showPoints": "never",
+                "spanNulls": 3600000,
+                "thresholdsStyle": {
+                  "mode": "off"
+                },
+                "axisSoftMin": 0,
+                "axisSoftMax": 3
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "id": 127,
+          "interval": "1h",
+          "options": {
+            "legend": {
+              "displayMode": "hidden",
+              "placement": "bottom",
+              "showLegend": false
+            },
+            "tooltip": {
+              "mode": "single",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "gmp-cloud-run"
+              },
+              "expr": "(count(count by (journey) ((increase(omi_journey_accepted_total{job=\"omi-cloud-run-application-metrics\",journey=\"chat_response\",project_id=\"based-hardware\",cluster=\"__run__\"}[$__interval]) or increase(omi_journey_accepted_total{job=\"prod-omi-pusher-bulk\",journey=\"pusher_session\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[$__interval]) or increase(omi_journey_accepted_total{job=\"prod-omi-backend-listen-bulk\",journey=\"capture_finalization\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[$__interval])) > 0)) or (0 * sum((increase(omi_journey_accepted_total{job=\"omi-cloud-run-application-metrics\",journey=\"chat_response\",project_id=\"based-hardware\",cluster=\"__run__\"}[$__interval]) or increase(omi_journey_accepted_total{job=\"prod-omi-pusher-bulk\",journey=\"pusher_session\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[$__interval]) or increase(omi_journey_accepted_total{job=\"prod-omi-backend-listen-bulk\",journey=\"capture_finalization\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[$__interval])))))",
+              "legendFormat": "Journeys reporting",
+              "range": true,
+              "refId": "A"
+            }
+          ],
+          "title": "",
+          "transparent": true,
+          "type": "timeseries",
+          "gridPos": {
+            "x": 6,
+            "y": 4,
+            "w": 6,
+            "h": 2
+          },
+          "maxDataPoints": 48,
+          "links": []
+        }
+      ]
+    },
+    {
+      "collapsed": true,
+      "gridPos": {
+        "x": 0,
+        "y": 59,
         "w": 24,
         "h": 1
       },
@@ -3696,7 +4575,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 59,
+        "y": 60,
         "w": 24,
         "h": 1
       },
@@ -4080,7 +4959,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 60,
+        "y": 61,
         "w": 24,
         "h": 1
       },
@@ -4215,7 +5094,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 61,
+        "y": 62,
         "w": 24,
         "h": 1
       },
@@ -4522,7 +5401,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 62,
+        "y": 63,
         "w": 24,
         "h": 1
       },
@@ -5037,7 +5916,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 63,
+        "y": 64,
         "w": 24,
         "h": 1
       },
@@ -5453,7 +6332,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 64,
+        "y": 65,
         "w": 24,
         "h": 1
       },
@@ -5695,7 +6574,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 65,
+        "y": 66,
         "w": 24,
         "h": 1
       },
@@ -6387,7 +7266,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 66,
+        "y": 67,
         "w": 24,
         "h": 1
       },
@@ -6467,7 +7346,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 67,
+        "y": 68,
         "w": 24,
         "h": 1
       },
@@ -6666,7 +7545,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 68,
+        "y": 69,
         "w": 24,
         "h": 1
       },

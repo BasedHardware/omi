@@ -423,7 +423,8 @@ def test_no_panel_reads_the_cloud_monitoring_plugin():
 
 def test_glance_sections_put_a_borderless_trend_under_every_tile():
     panels = _panels()
-    pairs = {30: 121, 31: 122, 78: 124, 29: 125, 21: 126, 5: 127, 13: 128, 12: 129, 15: 130, 14: 131, 94: 132, 96: 133}
+    stages = {140: 141, 142: 143, 144: 145, 146: 147, 148: 149}
+    pairs = {30: 121, 31: 122, 78: 124, 29: 125, 5: 127, 13: 128, 12: 129, 15: 130, 14: 131, 94: 132, 96: 133, **stages}
     for tile_id, trend_id in pairs.items():
         tile, trend = panels[tile_id], panels[trend_id]
         assert tile['type'] == 'stat' and trend['type'] == 'timeseries', tile['title']
@@ -439,6 +440,19 @@ def test_glance_sections_put_a_borderless_trend_under_every_tile():
             assert '[$__range]' not in expr, tile['title']
     for chart_id in (120, 123, 97):
         assert panels[chart_id]['gridPos']['h'] >= 8, panels[chart_id]['title']
+
+
+def test_pipeline_summary_is_p90_per_stage_and_links_to_pipeline_queues():
+    panels = _panels()
+    for tile_id in (140, 142, 144, 146, 148):
+        tile = panels[tile_id]
+        assert 'histogram_quantile(0.9,' in tile['targets'][0]['expr'], tile['title']
+        assert '[24h:1h]' in tile['targets'][0]['expr'], tile['title']  # 1-hour pieces, not a 24 h increase()
+        assert tile['fieldConfig']['defaults']['links'][0]['url'] == '/d/omi-batch-stuck-census', tile['title']
+    # One tile carries both breakers; the pusher breaker has no alert of its own.
+    breakers = ' '.join(t['expr'] for t in panels[29]['targets'])
+    assert 'pusher_circuit_breaker_state' in breakers and 'llm_gateway_circuit_open' in breakers
+    assert 21 not in panels and 126 not in panels
 
 
 def test_capture_to_text_panel_states_what_it_measures():
