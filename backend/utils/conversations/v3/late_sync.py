@@ -89,7 +89,8 @@ def extend_tail(owners, lines, recordings, existing, ownership, *, eligible, rea
             landing = instant(recording.get('v3_speech_landed_at'))
             if landing is None or landing - line['end'] < reach:
                 break
-            if i == last + 1 or lines[i - 1]['conversation_id'] != line['conversation_id']:
+            # lines[last] is the card's own last line, so the first tail line is checked against it too.
+            if lines[i - 1]['conversation_id'] != line['conversation_id']:
                 if not timedelta(0) <= line['start'] - end <= DEVICE_EDGE:
                     break
         if (

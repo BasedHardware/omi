@@ -125,6 +125,42 @@ def test_receipt_tail_respects_published_boundaries(case):
     assert any([l['conversation_id'] for l in tile['lines']] == ['b'] for tile in kept)
 
 
+@pytest.mark.parametrize('pause_s', [180, 1])
+def test_trusted_tail_on_the_same_recording_uses_the_pause_reach(pause_s):
+    """The two-second edge applies only when the tail crosses to another recording (panel F1)."""
+    from types import SimpleNamespace
+
+    from utils.conversations.v3 import late_sync
+
+    step = timedelta(seconds=10)
+    first_end = T0 + step
+    tail_start = first_end + timedelta(seconds=pause_s)
+    row = {
+        'clock': 'device',
+        'client_device_id': 'ios_first',
+        'source': 'omi',
+        'sync_content_revision': 2,
+        'v3_speech_landed_at': tail_start + timedelta(minutes=10),
+    }
+    card = {'id': 'p', 'started_at': T0, 'finished_at': first_end, 'v3_recording_ids': ['r']}
+    lines = [
+        {'conversation_id': 'r', 'start': T0, 'end': first_end},
+        {'conversation_id': 'r', 'start': tail_start, 'end': tail_start + step},
+    ]
+    owners = [card, None]
+    late_sync.extend_tail(
+        owners,
+        lines,
+        {'r': row},
+        {'p': card},
+        SimpleNamespace(owner_of=lambda line: None),
+        eligible=lambda owner: True,
+        reach=timedelta(minutes=5),
+        cap=timedelta(hours=2),
+    )
+    assert owners[1] is card
+
+
 @pytest.mark.parametrize('same', [True, False])
 def test_earlier_estimated_speech_needs_a_shared_anchor(same):
     from utils.conversations.v3 import late_sync

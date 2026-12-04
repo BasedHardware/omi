@@ -9,6 +9,6 @@ A second file can also arrive after the first card committed. Within the same pl
 
 The builder checks every contributing recording on the published card. An intervening card or tombstone, a manual End, a spent late rewrite, or the two-hour cap stops the extension. The existing size and playback-claim checks still run. The projected recording keeps its own receipt-part ID and sync clock partition through replay. The extra file and run fields describe relative placement for Home.
 
-Set `CONVERSATIONS_V3_SETTLE_ON_LANDING=off` to restore the previous commit behavior. Set `CONVERSATIONS_V3_ABSORB_LATE_SPEECH=off` to disable late absorption and the new receipt provenance stamps. Neither switch rewrites published cards.
+Set `CONVERSATIONS_V3_SETTLE_ON_LANDING=off` to stop the first-lock landing check. The source fence now also covers the clock, trust, source, device, live-target and receipt-provenance fields, with or without that switch: only a code rollback restores the previous fence. Set `CONVERSATIONS_V3_ABSORB_LATE_SPEECH=off` to disable late absorption and the new receipt provenance stamps. Neither switch rewrites published cards.
 
 The synthetic scenario `late_receipt_sibling` checks the Home route before and after the second part arrives. The strict transaction regression in `tests/unit/test_conversations_v3_sync_burst.py` injects the speech write between a builder’s load and commit.
