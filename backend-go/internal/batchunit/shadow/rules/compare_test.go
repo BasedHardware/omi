@@ -47,7 +47,11 @@ func TestTerminalDisposition(t *testing.T) {
 func TestChargedSpeech(t *testing.T) {
 	t.Parallel()
 	zero, atBoundary, overBoundary, invalid := 0.0, 1.001, 1.00101, math.NaN()
+	rounded, large := 1.234, 1e14
 	checkComparisons(t, P3, "charged-speech-seconds", []comparisonCase{
+		{"decimal boundary rounded down", ChargedSpeech(1.235, &rounded), Match},
+		{"past the rounded boundary", ChargedSpeech(math.Nextafter(1.235, 2), &rounded), SpeechDiff},
+		{"large adjacent float exceeds tolerance", ChargedSpeech(math.Nextafter(large, math.Inf(1)), &large), SpeechDiff},
 		{"explicit zero", ChargedSpeech(0, &zero), Match},
 		{"one millisecond inclusive", ChargedSpeech(1, &atBoundary), Match},
 		{"more than one millisecond", ChargedSpeech(1, &overBoundary), SpeechDiff},

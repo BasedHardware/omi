@@ -123,6 +123,9 @@ func (r *Reader) ScanChildren(ctx context.Context, parent Ref, scan GroupScan) (
 		query = query.OrderBy(order.Field, direction)
 	}
 	query = query.OrderBy(firestore.DocumentID, firestore.Asc)
+	if scan.AfterPath == "" && len(scan.After) != 0 {
+		return nil, ErrPath
+	}
 	if scan.AfterPath != "" {
 		cursor := r.client.Doc(scan.AfterPath)
 		if cursor == nil || cursor.Parent.Path != collection.Path || len(scan.After) != len(scan.Orders) {

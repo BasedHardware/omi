@@ -19,8 +19,9 @@ minute. A bounded query reserves its full limit, then returns the unused portion
 An empty query counts one. Errors keep their reservation. These are application-level document
 read bounds. Firestore billing and SDK transport retries have provider-side accounting.
 Every Reader attempt also increments the Firestore call counter with a fixed
-`batchshadowd:<op>` caller. The G3 destination counter covers Reader calls, instrumented
-Postgres queries and logical operations at the queue boundary.
+`batchshadowd:<op>` caller. The `omi_batch_shadow_external_calls_total` destination counter covers Reader calls,
+instrumented Postgres queries and logical operations at the queue boundary. It does
+not count each query on the queue's internal connection pool.
 
 | Rule | Test |
 | --- | --- |
@@ -30,11 +31,12 @@ Postgres queries and logical operations at the queue boundary.
 | Firestore project, database and namespace agree | `TestShadowFirestoreScopeMustMatchTheStage` |
 | Remote Postgres uses TLS and the dedicated shadow database | `TestDatabaseURLRequiresTLSAndTheDedicatedDatabaseOffLoopback` |
 | Polling, retention and read caps use validated bounds and ingest defaults on | `TestShadowLimitsFailClosed`, `TestShadowConfigDefaultsAndDisabledIngest` |
-| Only one live Postgres session holds leadership | `TestAdvisoryLeadershipIsExclusiveAndReleasedWithTheSession` |
+| Only one live Postgres session holds leadership, and terminating it stops the leader | `TestAdvisoryLeadershipIsExclusiveAndReleasedWithTheSession`, `TestLeaderWatchFailsAfterPostgresTerminatesTheSession` |
 | The budget survives a replacement leader and keeps its hourly limit across the daily reset | `TestReadBudgetSurvivesRestartAndResetsAtUTCMidnight` |
-| Health and readiness have distinct meanings | `TestHealthAndReadinessHaveDistinctSemantics` |
+| Health and readiness have distinct meanings, and readiness waits for worker startup | `TestHealthAndReadinessHaveDistinctSemantics`, `TestReadinessWaitsForWorkersToStart` |
 | G3 reports only Firestore reads and Postgres, and Reader metrics label the caller | `TestMetricsExposeOnlyShadowDestinationsAndReaderCallers` |
 | Migration is repeatable and report returns aggregates | `TestMigrateIsRepeatableAndReportOnlyReturnsAggregates` |
 | A changed or empty cohort erases removed owners before any worker starts | `TestRemovedCohortOwnersAreErasedBeforeWorkersStart` |
 | The reader meters empty and failed calls, and the next read is stopped at the cap | `TestMeteredReaderCountsEmptyAndFailedCallsAndBlocksTheNextRead` |
 | Ingest and observe share one pass budget | `TestIngestAndObserveShareOnePassBudget` |
+| A failed budget query spends a work attempt, and a cap hit during recovery schedules the budget retry | `TestBudgetQueryFailureDoesNotRefundTheWorkAttempt`, `TestReconcileKeepsTheBudgetStopCauseAndDelay` |

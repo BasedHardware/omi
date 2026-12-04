@@ -152,3 +152,30 @@ func TestEveryReadAttemptIsMeteredIncludingFailuresAndEmptyResults(t *testing.T)
 		t.Fatalf("metered reads = %v", labels)
 	}
 }
+
+func TestReadsRejectMalformedNumericEvidence(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ table, field string }{
+		{"jobs", "attempt"}, {"jobs", "capture_at"}, {"jobs", "duration_seconds"},
+		{"jobs", "provider_attempts"}, {"jobs", "measured_held_vad_speech_seconds"},
+		{"results", "log_sequence"}, {"results", "committed_at"},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			t.Parallel()
+			ref := testRef(t, speechNamespace+"_"+tc.table, "segment")
+			source := Source{Namespace: speechNamespace, R: memoryReads{docs: map[docstore.Ref]docstore.Snapshot{
+				ref: {Exists: true, Fields: map[string]any{"owner_id": "owner", "segment_id": "segment", tc.field: "malformed"}},
+			}}}
+			a := queue.AdmittingForTest(t, "owner")
+			var err error
+			if tc.table == "jobs" {
+				_, err = source.Jobs(t.Context(), a, []string{"segment"})
+			} else {
+				_, err = source.Results(t.Context(), a, []string{"segment"})
+			}
+			if !errors.Is(err, errUnreadable) {
+				t.Fatalf("malformed %s: got %v, want unreadable", tc.field, err)
+			}
+		})
+	}
+}

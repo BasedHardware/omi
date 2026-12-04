@@ -70,6 +70,9 @@ func runRecordedCase(t *testing.T, c pythonbatchtest.Case) {
 		waitRecordedUnits(t, ctx, ended, rt, c.Owner, c.SegmentIDs)
 	}
 	waitRecordedEvidence(t, ctx, ended, rt, c)
+	if c.Name != "deletion-mid-run" {
+		waitRecordedAdmissions(t, ctx, ended, rt, c)
+	}
 	stop()
 	assertEmulatorUpdates(t, bench, expectedUpdates)
 	assertRecordedG3(t, rt.m)
@@ -179,6 +182,20 @@ func waitRecordedUnits(t *testing.T, ctx context.Context, ended <-chan struct{},
 	})
 }
 
+func waitRecordedAdmissions(t *testing.T, ctx context.Context, ended <-chan struct{}, rt runtime, c pythonbatchtest.Case) {
+	t.Helper()
+	// A worker can settle a unit before ingest writes its admission and usage
+	// evidence. Let ingest finish or retry before taking the final snapshot.
+	waitRecorded(t, ctx, ended, "recorded admission and ledger evidence", func() bool {
+		var admissions int
+		err := rt.budget.pool.QueryRow(ctx, "SELECT count(*) FROM shadow_units WHERE owner=$1", c.Owner).Scan(&admissions)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return admissions == len(c.SegmentIDs)
+	})
+}
+
 func waitRecordedEvidence(t *testing.T, ctx context.Context, ended <-chan struct{}, rt runtime, c pythonbatchtest.Case) {
 	t.Helper()
 	switch c.Name {
@@ -186,7 +203,7 @@ func waitRecordedEvidence(t *testing.T, ctx context.Context, ended <-chan struct
 		// The initial ingest and result-chain observation each write one job observation.
 		// A third proves another ingest saw the unchanged content receipt. Report must
 		// still count just one queue outcome and one upload.
-		waitRecorded(t, ctx, ended, c.Want, func() bool {
+		waitRecorded(t, ctx, ended, "replayed content ID observation", func() bool {
 			var reads int
 			err := rt.budget.pool.QueryRow(ctx, "SELECT count(*) FROM python_observations WHERE owner=$1 AND job_exists", c.Owner).Scan(&reads)
 			if err != nil {
@@ -282,22 +299,22 @@ func recordedOwnerErased(t *testing.T, ctx context.Context, rt runtime, owner st
 // such as users/{owner}, so a new document outside a seeded collection also fails the test.
 func emulatorUpdates(t *testing.T, bench docstoretest.Bench) map[string]time.Time {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	collections, err := bench.Raw.Collections(ctx).GetAll()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("list emulator root collections: %v", err)
 	}
 	updates := make(map[string]time.Time)
 	for i := 0; i < len(collections); i++ {
 		refs, err := collections[i].DocumentRefs(ctx).GetAll()
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("list emulator document references: %v", err)
 		}
 		for _, ref := range refs {
 			children, listErr := ref.Collections(ctx).GetAll()
 			if listErr != nil {
-				t.Fatal(listErr)
+				t.Fatalf("list emulator child collections: %v", listErr)
 			}
 			collections = append(collections, children...)
 		}
@@ -306,7 +323,7 @@ func emulatorUpdates(t *testing.T, bench docstoretest.Bench) map[string]time.Tim
 		}
 		docs, err := bench.Raw.GetAll(ctx, refs)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("read emulator snapshots: %v", err)
 		}
 		for _, doc := range docs {
 			if doc.Exists() {

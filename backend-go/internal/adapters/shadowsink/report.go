@@ -102,7 +102,9 @@ const reportSQL = `
 			WHEN NOT (l.usage_seconds >= 0 AND l.usage_seconds < 'Infinity'::float8) THEN 'pending'
 			WHEN l.usage_seconds IS NULL OR l.expected_units=0 OR s.units IS NULL
 				OR s.units<>l.expected_units OR s.settled<>s.units THEN 'pending'
-			WHEN greatest(s.seconds, l.usage_seconds)<=least(s.seconds, l.usage_seconds)+0.001 THEN 'match'
+			-- Compare the round-trip decimal values so float addition cannot round
+			-- an exact 1 ms difference below the inclusive boundary.
+			WHEN abs(s.seconds::text::numeric - l.usage_seconds::text::numeric)<=0.001 THEN 'match'
 			ELSE 'speech_diff'
 		END FROM shadow_ledger l LEFT JOIN speech s USING (owner, content_key)
 		UNION ALL

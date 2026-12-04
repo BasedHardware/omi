@@ -98,8 +98,8 @@ func disposition(state string) speechDisposition {
 		return speechPending
 	// backend/utils/batch_pipeline/retry_policy.py:35-40; backend/database/batch_pipeline_quarantine_recovery.py:815;
 	// backend/database/batch_pipeline_allowance_hold.py:8; backend/utils/batch_pipeline/vendor_route_contracts.py:508;
-	// backend/utils/batch_pipeline/provider_stt.py:108-109.
-	case "quarantined", "dead", "allowance_held", "vendor_held", "provider_superseded":
+	// backend/utils/batch_pipeline/provider_stt.py:108-109; backend/database/batch_pipeline_recovery.py:35-40.
+	case "quarantined", "dead", "allowance_held", "vendor_held", "provider_superseded", "privacy_blocked":
 		return speechHeld
 	default:
 		return speechUnreadable

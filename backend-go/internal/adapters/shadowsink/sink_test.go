@@ -180,7 +180,7 @@ func TestReportUsesLatestPythonObservationAndQueueSettlement(t *testing.T) {
 	key := shadow.Key(owner, "unit")
 	job, err := batchunit.NewJob(key, owner, batchunit.Unit{
 		ID: "unit", Source: batchunit.Source{Ref: "py:unit"}, OrderAt: fixedTime(),
-		AudioDuration: time.Second, Route: batchunit.Provider,
+		AudioDuration: 1235 * time.Millisecond, Route: batchunit.Provider,
 	})
 	must(t, err)
 	must(t, store.Tenant(ctx, owner, func(sc *queue.Scope) error {
@@ -198,12 +198,21 @@ func TestReportUsesLatestPythonObservationAndQueueSettlement(t *testing.T) {
 		older := shadow.PythonJob{SegmentID: "unit", State: "dead", Exists: true, UpdateTime: fixedTime().Add(-time.Hour)}
 		return sink.RecordPython(ctx, sc.Admitting(), owner, []shadow.PythonJob{older}, nil)
 	}))
+	_, err = pool.Exec(ctx, "UPDATE shadow_ledger SET usage_seconds=1.234 WHERE owner=$1", owner)
+	must(t, err)
 	after, err := sink.Report(ctx)
 	must(t, err)
 	for _, check := range []string{"P1", "P2", "P3", "P4"} {
 		if after.Verdicts[check]["match"] != 1 || len(after.Verdicts[check]) != 1 {
 			t.Errorf("%s verdicts: %v", check, after.Verdicts[check])
 		}
+	}
+	_, err = pool.Exec(ctx, "UPDATE shadow_ledger SET usage_seconds=1.2339 WHERE owner=$1", owner)
+	must(t, err)
+	outside, err := sink.Report(ctx)
+	must(t, err)
+	if outside.Verdicts["P3"]["speech_diff"] != 1 {
+		t.Fatalf("speech difference beyond 1 ms: %v", outside.Verdicts["P3"])
 	}
 }
 

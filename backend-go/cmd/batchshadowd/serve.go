@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pythonbatch"
@@ -32,17 +33,11 @@ type runtime struct {
 func serve(ctx, startup context.Context, cfg config, store *queue.Store, sink *shadowsink.Sink, pool *pgxpool.Pool, c clock.Clock, m *metrics) (err error) {
 	rt := runtime{config: cfg, store: store, sink: sink, clock: c, m: m,
 		budget: &readBudget{pool: pool, clock: c, hour: cfg.readsPerHour, day: cfg.readsPerDay, metrics: m}}
-	if readyErr := rt.ready(startup); readyErr != nil {
-		return readyErr
-	}
-	leader, err := acquireLeader(startup, pool)
+	leader, err := rt.prepare(ctx, startup)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, closeLeader(ctx, leader)) }()
-	if err := rt.eraseRemovedOwners(startup); err != nil {
-		return err
-	}
 	started := make(chan struct{})
 	tasks := []func(context.Context) error{
 		func(ctx context.Context) error { return watchLeader(ctx, leader, m) },
@@ -62,6 +57,22 @@ func serve(ctx, startup context.Context, cfg config, store *queue.Store, sink *s
 	hash := sha256.Sum256([]byte(strings.Join(sorted, "\n")))
 	slog.Info("shadow leader started", "ingest", cfg.ingest, "cohort_size", len(sorted), "cohort_hash", fmt.Sprintf("%x", hash))
 	return runTasks(ctx, tasks)
+}
+
+// Readiness and lock acquisition share the startup deadline. Cleanup owns the
+// leader's lifetime so it can finish even after a large cohort removal.
+func (rt runtime) prepare(ctx, startup context.Context) (*pgx.Conn, error) {
+	if err := rt.ready(startup); err != nil {
+		return nil, err
+	}
+	leader, err := acquireLeader(startup, rt.budget.pool)
+	if err != nil {
+		return nil, err
+	}
+	if err := rt.eraseRemovedOwners(ctx); err != nil {
+		return nil, errors.Join(err, closeLeader(ctx, leader))
+	}
+	return leader, nil
 }
 
 func (rt runtime) ready(ctx context.Context) error {

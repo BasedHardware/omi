@@ -31,15 +31,21 @@ func TestShadowDependenciesHaveNoWriterOrPaidClient(t *testing.T) {
 	}
 	dirs := shadowPackageDirs(t)
 	for pkg, dir := range dirs {
-		if suffix, ours := strings.CutPrefix(pkg, module); ours && !allowed[suffix] {
-			t.Errorf("unexpected shadow dependency: %s", pkg)
+		suffix, ours := strings.CutPrefix(pkg, module)
+		if !ours {
+			continue
 		}
-		switch pkg {
-		case module + "cmd/batchshadowd", module + "internal/adapters/pythonbatch", module + "internal/adapters/shadowsink":
-			scanShadowPackage(t, dir)
-		case module + "internal/platform/docstore":
+		if !allowed[suffix] {
+			t.Errorf("unexpected shadow dependency: %s", pkg)
+			continue
+		}
+		if suffix == "internal/platform/docstore" {
+			// The shared package contains serving writers. Inspect the Reader and
+			// enforce its API, and forbid use of writers from the shadow packages.
 			inspectShadowSource(t, filepath.Join(dir, "reader.go"), true)
 			verifyReaderMethods(t, dir)
+		} else {
+			scanShadowPackage(t, dir)
 		}
 	}
 }
@@ -164,9 +170,9 @@ func shadowImportAllowed(path string, reader bool) bool {
 	}
 	switch path {
 	case "bufio", "bytes", "cmp", "context", "crypto/sha256", "embed", "encoding/hex", "encoding/json",
-		"errors", "fmt", "io", "log/slog", "math", "net", "net/http", "net/url", "os", "os/signal",
-		"path/filepath", "regexp", "slices", "sort", "strconv", "strings", "sync", "sync/atomic", "syscall",
-		"time", "unicode", "unicode/utf8":
+		"errors", "fmt", "io", "log/slog", "maps", "math", "net", "net/http", "net/url", "os", "os/signal",
+		"path/filepath", "regexp", "runtime/debug", "slices", "sort", "strconv", "strings", "sync", "sync/atomic", "syscall",
+		"testing", "time", "unicode", "unicode/utf8":
 		return true
 	case "github.com/jackc/pgx/v5", "github.com/jackc/pgx/v5/pgxpool", "github.com/jackc/pgx/v5/pgconn",
 		"github.com/prometheus/client_golang/prometheus", "github.com/prometheus/client_golang/prometheus/promhttp",

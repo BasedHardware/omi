@@ -191,9 +191,12 @@ func (s *Service) ingestOwner(ctx context.Context, owner string, progress *owner
 	if err != nil {
 		return err
 	}
-	for _, row := range rows {
+	for i, row := range rows {
 		if err := s.ingestRow(ctx, owner, row, pass); err != nil {
 			return err
+		}
+		if !endsTimestampGroup(rows, i) {
+			continue
 		}
 		if row.CreatedAt.After(cursor) {
 			cursor = row.CreatedAt
@@ -214,6 +217,11 @@ func (s *Service) ingestOwner(ctx context.Context, owner string, progress *owner
 		}
 	}
 	return nil
+}
+
+// A timestamp-only cursor must never skip another row with the same timestamp.
+func endsTimestampGroup(rows []LedgerRow, i int) bool {
+	return i+1 == len(rows) || !rows[i].CreatedAt.Equal(rows[i+1].CreatedAt)
 }
 
 func (s *Service) ledgerPage(ctx context.Context, owner string, progress *ledgerProgress, scanLookback bool) (time.Time, []LedgerRow, bool, error) {
@@ -368,11 +376,11 @@ func (s *Service) observeOwner(ctx context.Context, owner string, progress *owne
 	if err != nil {
 		return err
 	}
-	for _, row := range rows {
+	for i, row := range rows {
 		if err := s.recordUsage(ctx, owner, row); err != nil {
 			return err
 		}
-		if full {
+		if full && endsTimestampGroup(rows, i) {
 			progress.usage.after = row.CreatedAt
 		}
 	}

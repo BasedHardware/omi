@@ -5,7 +5,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ .Release.Name }}-migrate
+  name: {{ .Release.Name }}-migrate-{{ .Values.image.digest | trimPrefix "sha256:" | trunc 32 }}
 spec:
   activeDeadlineSeconds: 120
   backoffLimit: 0
@@ -13,6 +13,7 @@ spec:
   template:
     spec:
       restartPolicy: Never
+      serviceAccountName: {{ include "batchshadowd.migrationAccount" . }}
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

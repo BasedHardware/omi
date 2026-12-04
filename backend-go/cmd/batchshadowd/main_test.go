@@ -71,15 +71,58 @@ func TestAdvisoryLeadershipIsExclusiveAndReleasedWithTheSession(t *testing.T) {
 			t.Error(closeErr)
 		}
 	}
+	if err != nil && !errors.Is(err, errLeadershipUnavailable) {
+		t.Errorf("second leader did not report contention: %v", err)
+	}
 	if closeErr := closeLeader(ctx, first); closeErr != nil {
 		t.Fatal(closeErr)
 	}
-	second, err = acquireLeader(ctx, pool)
-	if err != nil {
-		t.Fatal(err)
+	// Closing the client starts server-side session cleanup. Under load the
+	// backend can still be releasing its locks when the next connection arrives.
+	retry, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		second, err = acquireLeader(retry, pool)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, errLeadershipUnavailable) {
+			t.Fatal(err)
+		}
+		select {
+		case <-retry.Done():
+			t.Fatal("leader lock remained held after closing the session")
+		case <-tick.C:
+		}
 	}
 	if err := closeLeader(ctx, second); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLeaderWatchFailsAfterPostgresTerminatesTheSession(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	pool := testPool(t)
+	leader, err := acquireLeader(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := closeLeader(ctx, leader); err != nil {
+			t.Error(err)
+		}
+	}()
+	var terminated bool
+	if err := pool.QueryRow(ctx, "SELECT pg_terminate_backend($1)", leader.PgConn().PID()).Scan(&terminated); err != nil || !terminated {
+		t.Fatalf("terminate leader session: %v", err)
+	}
+	probe, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if err := watchLeader(probe, leader, newMetrics()); !errors.Is(err, errLeadershipLost) {
+		t.Fatalf("terminated leader: got %v, want leadership loss", err)
 	}
 }
 
@@ -118,6 +161,24 @@ func TestHealthAndReadinessHaveDistinctSemantics(t *testing.T) {
 	check("/ready", true, http.StatusServiceUnavailable)
 }
 
+func TestReadinessWaitsForWorkersToStart(t *testing.T) {
+	t.Parallel()
+	started := make(chan struct{})
+	handler := healthHandler(t.Context().Done(), readyAfter(started, func(context.Context) error { return nil }))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ready", nil)
+	before := httptest.NewRecorder()
+	handler.ServeHTTP(before, req)
+	if before.Code != http.StatusServiceUnavailable {
+		t.Fatalf("ready before workers start: %d", before.Code)
+	}
+	close(started)
+	after := httptest.NewRecorder()
+	handler.ServeHTTP(after, req)
+	if after.Code != http.StatusOK {
+		t.Fatalf("not ready after workers start: %d", after.Code)
+	}
+}
+
 func TestMetricsExposeOnlyShadowDestinationsAndReaderCallers(t *testing.T) {
 	t.Parallel()
 	m := newMetrics()
@@ -127,8 +188,19 @@ func TestMetricsExposeOnlyShadowDestinationsAndReaderCallers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	want := map[string]bool{
+		"omi_batch_shadow_external_calls_total":         true,
+		"omi_batch_shadow_firestore_calls_total":        true,
+		"omi_batch_shadow_firestore_budget_reads_total": true,
+		"omi_batch_shadow_budget_stopped_total":         true,
+	}
 	for _, family := range families {
-		switch family.GetName() {
+		name := family.GetName()
+		if !want[name] {
+			t.Errorf("unexpected metric family %q", name)
+		}
+		delete(want, name)
+		switch name {
 		case "omi_batch_shadow_external_calls_total":
 			if len(family.GetMetric()) != 2 {
 				t.Fatal("external calls must have exactly two allowed destinations")
@@ -140,9 +212,15 @@ func TestMetricsExposeOnlyShadowDestinationsAndReaderCallers(t *testing.T) {
 				}
 			}
 		case "omi_batch_shadow_firestore_calls_total":
+			if len(family.GetMetric()) != 1 {
+				t.Fatal("Firestore calls must have one caller")
+			}
 			if got := family.GetMetric()[0].GetLabel()[0].GetValue(); got != "batchshadowd:lookup" {
 				t.Fatalf("unexpected caller: %q", got)
 			}
 		}
+	}
+	if len(want) != 0 {
+		t.Errorf("missing metric families: %v", want)
 	}
 }

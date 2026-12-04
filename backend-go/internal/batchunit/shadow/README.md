@@ -1,7 +1,5 @@
 # batchunit/shadow: Go batch decisions beside Python, for comparison only
 
-Status: contracts only (C0). The lanes fill in `unit.go`, `service.go` and `rules/`.
-
 The shadow watches a small internal cohort's batch units. It reads Python's batch state through
 `PythonState`, runs Go's batch decisions through `batchunit.Service` with shadow adapters, and
 records both sides in its own Postgres database through `Sink`, for comparison.
@@ -21,7 +19,7 @@ Guarantees the slice must keep, each enforced by a test in `cmd/batchshadowd` or
 | --- | --- |
 | `PythonState` | `internal/adapters/pythonbatch` |
 | `Sink` | `internal/adapters/shadowsink` |
-| `Admit` | `batchunit.Service.Admit` |
+| `Units` | `batchunit.Service` |
 
 ## Rules and the test for each
 
@@ -31,7 +29,7 @@ Guarantees the slice must keep, each enforced by a test in `cmd/batchshadowd` or
 | Missing segments and missing or malformed job facts produce incomplete inputs | `TestPlanReportsMissingSegmentIDs`, `TestPlanNeverDefaultsMissingOrInvalidInputs` |
 | Transient sink failure leaves the cursor in place, and retries reuse the queue job | `TestIngestKeepsCursorUntilAdmissionIsRecorded` |
 | The ten-minute cursor overlap and daily 48-hour rescan pick up late commits | `TestIngestReplaysAndFindsLateRowsWithinCursorOverlap`, `TestIngestDailyRescanRepairsOutOfOverlapRows` |
-| The cursor advances past a timestamp only after its page can account for every row at that timestamp | `TestIngestPagesAcrossTiedLedgerTimestamps` |
+| A scan advances past a timestamp after recording every row at that timestamp | `TestIngestPagesAcrossTiedLedgerTimestamps`, `TestIngestRetriesTheWholeTimestampGroupAfterFailure`, `TestObserveRetriesTheWholeTimestampGroupAfterFailure` |
 | An incomplete segment or a job with a different owner never enters the queue | `TestIngestRecordsIncompleteAndRefusesForeignJobs` |
 | Observation walks at most 200 links across the cohort per pass, resumes unfinished walks, and refreshes the charge | `TestObserveResumesChainAtTwoHundredAndRefreshesUsage`, `TestObserveSharesItsLimitAcrossOwnersAndCompletesFullWalks` |
 | Each pass reserves its Firestore reads before issuing them | `TestBothPassesStopBeforeSpendingUnavailableReads` |

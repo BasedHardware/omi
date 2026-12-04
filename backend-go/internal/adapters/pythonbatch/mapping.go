@@ -12,12 +12,16 @@ import (
 
 // The immutable envelope comes from backend/utils/batch_pipeline/scheduler.py:452-469
 // and backend/utils/batch_pipeline/contracts.py:150-159. See also backend-go/docs/contracts/batch.md:84-85.
-func jobView(segment string, snap docstore.Snapshot) shadow.PythonJob {
+func jobView(segment string, snap docstore.Snapshot) (shadow.PythonJob, error) {
 	job := shadow.PythonJob{SegmentID: segment, Exists: snap.Exists, UpdateTime: snap.UpdateTime}
 	if !snap.Exists {
-		return job
+		return job, nil
 	}
 	fields := snap.Fields
+	if !optionalField[int64](fields, "attempt") || !optionalField[[]any](fields, "provider_attempts") ||
+		!validNumberFields(fields, "capture_at", "duration_seconds", "measured_held_vad_speech_seconds") {
+		return shadow.PythonJob{}, errUnreadable
+	}
 	job.OwnerID = field[string](fields, "owner_id")
 	job.State = field[string](fields, "state")
 	job.Route = jobRoute(fields)
@@ -32,7 +36,7 @@ func jobView(segment string, snap docstore.Snapshot) shadow.PythonJob {
 	job.HeldSpeechSeconds = optionalNumber(fields["measured_held_vad_speech_seconds"])
 	job.Held = disposition(job.State) == speechHeld
 	job.ResultDigest = resultDigest(fields)
-	return job
+	return job, nil
 }
 
 func jobRoute(fields map[string]any) string {
@@ -60,18 +64,21 @@ func resultDigest(fields map[string]any) string {
 
 // backend/utils/batch_pipeline/merge.py:947-961 and backend-go/docs/contracts/batch.md:88
 // describe the result-log entry. Nullable identifiers are represented by empty strings in the port.
-func resultView(segment string, snap docstore.Snapshot) shadow.PythonResult {
+func resultView(segment string, snap docstore.Snapshot) (shadow.PythonResult, error) {
 	result := shadow.PythonResult{SegmentID: segment, Exists: snap.Exists, UpdateTime: snap.UpdateTime}
 	if !snap.Exists {
-		return result
+		return result, nil
 	}
 	fields := snap.Fields
+	if !optionalField[int64](fields, "log_sequence") || !validNumberFields(fields, "committed_at") {
+		return shadow.PythonResult{}, errUnreadable
+	}
 	result.PreviousSegmentID = field[string](fields, "previous_segment_id")
 	result.ConversationID = field[string](fields, "conversation_id")
 	result.LogSequence = field[int64](fields, "log_sequence")
 	result.LateCapture = field[bool](fields, "late_capture")
 	result.CommittedAt = number(fields["committed_at"])
-	return result
+	return result, nil
 }
 
 func field[T any](fields map[string]any, name string) T {
@@ -80,6 +87,23 @@ func field[T any](fields map[string]any, name string) T {
 	}
 	var zero T
 	return zero
+}
+
+// Missing and null optional fields use the port's zero or nil representation.
+// A present value with the wrong wire type cannot provide evidence.
+func optionalField[T any](fields map[string]any, name string) bool {
+	value := fields[name]
+	_, ok := value.(T)
+	return value == nil || ok
+}
+
+func validNumberFields(fields map[string]any, names ...string) bool {
+	for _, name := range names {
+		if _, ok := firestoreNumber(fields[name]); fields[name] != nil && !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func number(value any) float64 {

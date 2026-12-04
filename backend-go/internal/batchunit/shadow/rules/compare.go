@@ -102,9 +102,14 @@ func ChargedSpeech(goSeconds float64, pythonSeconds *float64) Result {
 	verdict := Unmeasured
 	if pythonSeconds != nil && validSeconds(goSeconds) && validSeconds(*pythonSeconds) {
 		verdict = SpeechDiff
-		// Float subtraction near the boundary can round upward. Compare against
-		// the upper value using addition so an exact 1 ms boundary still matches.
-		if max(goSeconds, *pythonSeconds) <= min(goSeconds, *pythonSeconds)+0.001 {
+		// The stored endpoints and the sum can round in opposite directions.
+		// Allow one ULP at the boundary when floats can resolve a millisecond.
+		lower := min(goSeconds, *pythonSeconds)
+		upper := lower + 0.001
+		if next := math.Nextafter(upper, math.Inf(1)); next-upper < 0.001 {
+			upper = next
+		}
+		if max(goSeconds, *pythonSeconds) <= upper {
 			verdict = Match
 		}
 	}

@@ -26,7 +26,7 @@ implementation, `Source.CountCall` meters each attempted call using
   access rule for cancelled or billing-failed markers.
 - Missing held speech and ledger usage are nil. Nullable identifiers and fields
   represented by scalars in the shadow port use their Go zero value when absent.
-  Vendor attempts count recorded entries. Legacy provider intent cannot establish
+  Lookups reject a malformed numeric job or result field. Vendor attempts count recorded entries. Legacy provider intent cannot establish
   the full attempt history. A job route is read from the explicit route or the
   serialized frozen policy. A job with neither provides no route.
 - Production uses `users/{owner}/sync_content_ledger`; dev uses the Python stage
@@ -40,6 +40,7 @@ implementation, `Source.CountCall` meters each attempted call using
 | Ledger scans apply the time bound and limit within one owner and preserve absent usage separately from zero | `TestEmulatorLedgerScansOnlyTheScopedOwner` |
 | Dev reads the stage-qualified ledger; returned foreign or nested paths are rejected | `TestEmulatorDevLedgerUsesPythonStageSuffix`, `TestLedgerRejectsForeignAndNestedRows` |
 | Job lookup preserves order, rejects foreign jobs, checks capabilities and bounds, and copies only observed metadata | `TestJobViewPreservesOptionalFieldsAndFrozenRoute`, `TestReadsRejectForeignDocumentsAndInvalidCapabilities`, `TestEmulatorJobMappingRetainsTimingAndMeasuredZero` |
+| Malformed job and result evidence is rejected before it can be counted as zero | `TestReadsRejectMalformedNumericEvidence` |
 | Results expose the commit chain; the owner tail uses Python's hashed owner key | `TestEmulatorReadsCommitChainAndOwnerTail` |
 | Speech returns a digest for ready or committed jobs, yields while pending, fails held or absent jobs, and rejects unreadable evidence | `TestSpeechMapsPythonStatesToQueueOutcomes`, `TestSpeechDoesNotDefaultMissingResultOutcome`, `TestEmulatorSpeechMapsPythonStates` |
 | Pending backoff grows to ten minutes without process-local state | `TestPendingBackoffDoublesAndCapsUsingStoredEnqueueTime` |

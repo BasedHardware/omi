@@ -92,6 +92,11 @@ func TestReaderScanChildrenPagesWithinParentAndProjectsFields(t *testing.T) {
 		Fields:     []string{"created_at"},
 		Limit:      1,
 	}
+	partial := scan
+	partial.After = []any{created}
+	if _, err := reader.ScanChildren(t.Context(), parent, partial); !errors.Is(err, docstore.ErrPath) {
+		t.Fatalf("partial cursor = %v, want ErrPath", err)
+	}
 	for _, id := range []string{"a", "b"} {
 		page, err := reader.ScanChildren(t.Context(), parent, scan)
 		if err != nil {
@@ -196,7 +201,12 @@ func TestReaderCountsSuccessfulEmptyAndFailedReadsOnce(t *testing.T) {
 	if got, err := reader.Lookup(t.Context(), []docstore.Ref{ref(t, "items", "missing")}); err != nil || len(got) != 1 || got[0].Exists {
 		t.Fatalf("missing lookup returned %+v, %v", got, err)
 	}
-	want := []string{"read_deletion_marker", "read_deletion_marker", "scan_children", "scan_children", "lookup", "lookup"}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := reader.ScanChildren(cancelled, ref(t, "users", "u"), scan); err == nil {
+		t.Fatal("child scan succeeded on a cancelled context")
+	}
+	want := []string{"read_deletion_marker", "read_deletion_marker", "scan_children", "scan_children", "lookup", "lookup", "scan_children"}
 	if !slices.Equal(calls, want) {
 		t.Errorf("read calls = %v, want %v", calls, want)
 	}

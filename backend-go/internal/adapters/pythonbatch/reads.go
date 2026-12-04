@@ -46,7 +46,11 @@ func (s Source) Jobs(ctx context.Context, a queue.Admitting, segments []string) 
 	}
 	jobs := make([]shadow.PythonJob, len(snaps))
 	for i, snap := range snaps {
-		jobs[i] = jobView(snap.segment, snap.Snapshot)
+		job, err := jobView(snap.segment, snap.Snapshot)
+		if err != nil {
+			return nil, err
+		}
+		jobs[i] = job
 	}
 	return jobs, nil
 }
@@ -62,7 +66,11 @@ func (s Source) Results(ctx context.Context, a queue.Admitting, segments []strin
 	}
 	results := make([]shadow.PythonResult, len(snaps))
 	for i, snap := range snaps {
-		results[i] = resultView(snap.segment, snap.Snapshot)
+		result, err := resultView(snap.segment, snap.Snapshot)
+		if err != nil {
+			return nil, err
+		}
+		results[i] = result
 	}
 	return results, nil
 }

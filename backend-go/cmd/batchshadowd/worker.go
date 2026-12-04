@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/batchunit"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -21,7 +20,7 @@ func (h cohortHandler) Work(ctx context.Context, run *queue.Run) queue.Outcome {
 		return queue.Fence(causeOutsideCohort)
 	}
 	if err := h.budget.available(ctx); err != nil {
-		return queue.Yield(causeBudgetStopped, readRetry(err))
+		return queue.FromError(classifyBudgetStop(err), batchunit.CauseStepFailed)
 	}
 	return h.units.Work(ctx, run)
 }
@@ -31,16 +30,16 @@ func (h cohortHandler) Exhausted(ctx context.Context, run *queue.Reconcile) queu
 		return queue.Fenced(causeOutsideCohort)
 	}
 	if err := h.budget.available(ctx); err != nil {
-		return queue.Later(causeBudgetStopped, readRetry(err))
+		return reconcileReadError(err)
 	}
-	return h.units.Exhausted(ctx, run)
+	return h.units.Reconcile(ctx, run, reconcileReadError)
 }
 
-func readRetry(err error) time.Duration {
+func reconcileReadError(err error) queue.Resolution {
 	if stop, ok := errors.AsType[*budgetStopError](err); ok {
-		return stop.delay
+		return queue.Later(causeBudgetStopped, stop.delay)
 	}
-	return time.Minute
+	return queue.LaterOnError(err, batchunit.CauseStepFailed)
 }
 
 // The Python adapter classifies read failures as ordinary retries. A reservation can
@@ -66,8 +65,8 @@ func (a budgetAccounts) Runnable(ctx context.Context, g queue.Guarded, owner str
 }
 
 func classifyBudgetStop(err error) error {
-	if errors.Is(err, errReadBudget) {
-		return queue.Classify(err, queue.Yield(causeBudgetStopped, readRetry(err)))
+	if stop, ok := errors.AsType[*budgetStopError](err); ok {
+		return queue.Classify(err, queue.Yield(causeBudgetStopped, stop.delay))
 	}
 	return err
 }

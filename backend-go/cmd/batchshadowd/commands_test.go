@@ -4,9 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/shadowsink"
 	"github.com/BasedHardware/omi/backend-go/internal/batchunit/shadow"
@@ -41,14 +46,16 @@ func TestRemovedCohortOwnersAreErasedBeforeWorkersStart(t *testing.T) {
 	ctx := t.Context()
 	database := pgtest.New(t)
 	m, c := newMetrics(), clock.System{}
-	pool, err := openPool(ctx, database, m)
-	if err != nil {
-		t.Fatal(err)
+	startup, cancelStartup := context.WithCancel(ctx)
+	defer cancelStartup()
+	pool, poolErr := pgxpool.NewWithConfig(ctx, cancelStartupOnCleanup(t, database, cancelStartup))
+	if poolErr != nil {
+		t.Fatal(poolErr)
 	}
 	defer pool.Close()
-	store, err := queue.Open(ctx, database, queuePolicy(), shadowKinds(), nil, c)
-	if err != nil {
-		t.Fatal(err)
+	store, storeErr := queue.Open(ctx, database, queuePolicy(), shadowKinds(), nil, c)
+	if storeErr != nil {
+		t.Fatal(storeErr)
 	}
 	defer store.Close()
 	if err := store.Migrate(ctx); err != nil {
@@ -65,8 +72,20 @@ func TestRemovedCohortOwnersAreErasedBeforeWorkersStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	rt := runtime{config: config{cohort: []string{"retained"}}, store: store, sink: sink, budget: &readBudget{pool: pool}, m: m}
-	if err := rt.eraseRemovedOwners(ctx); err != nil {
+	if _, err := pool.Exec(ctx, migrateBudgetSQL); err != nil {
 		t.Fatal(err)
+	}
+	leader, err := rt.prepare(ctx, startup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if closeErr := closeLeader(ctx, leader); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
+	if !errors.Is(startup.Err(), context.Canceled) {
+		t.Fatal("startup context was not cancelled during cohort cleanup")
 	}
 	var retained, evidence, erased int
 	readErr := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM queue_tenants WHERE uid='retained'),
@@ -75,12 +94,33 @@ func TestRemovedCohortOwnersAreErasedBeforeWorkersStart(t *testing.T) {
 		t.Fatalf("retained owners=%d, stale evidence=%d, erasures=%d: %v", retained, evidence, erased, readErr)
 	}
 	rt.config.cohort = nil
-	if err := rt.eraseRemovedOwners(ctx); err != nil {
+	if eraseErr := rt.eraseRemovedOwners(ctx); eraseErr != nil {
+		t.Fatal(eraseErr)
+	}
+	if readErr := pool.QueryRow(ctx, "SELECT count(*) FROM queue_tenants").Scan(&retained); readErr != nil || retained != 0 {
+		t.Fatalf("empty cohort retained %d owners: %v", retained, readErr)
+	}
+}
+
+type startupExpiryTracer struct{ cancel context.CancelFunc }
+
+func (tr startupExpiryTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(data.SQL, "SELECT uid FROM queue_tenants") {
+		tr.cancel()
+	}
+	return ctx
+}
+
+func (startupExpiryTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func cancelStartupOnCleanup(t *testing.T, database string, cancel context.CancelFunc) *pgxpool.Config {
+	t.Helper()
+	cfg, err := pgxpool.ParseConfig(database)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRow(ctx, "SELECT count(*) FROM queue_tenants").Scan(&retained); err != nil || retained != 0 {
-		t.Fatalf("empty cohort retained %d owners: %v", retained, err)
-	}
+	cfg.ConnConfig.Tracer = startupExpiryTracer{cancel: cancel}
+	return cfg
 }
 
 func TestIngestAndObserveShareOnePassBudget(t *testing.T) {

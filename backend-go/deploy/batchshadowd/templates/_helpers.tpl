@@ -20,6 +20,10 @@
 gcr.io/{{ include "batchshadowd.project" . }}/workerd@{{ .Values.image.digest }}
 {{- end -}}
 
+{{- define "batchshadowd.migrationAccount" -}}
+{{- printf "%s-migrate" .Release.Name -}}
+{{- end -}}
+
 {{- define "batchshadowd.labels" -}}
 app.kubernetes.io/name: batchshadowd
 app.kubernetes.io/instance: {{ .Release.Name }}
