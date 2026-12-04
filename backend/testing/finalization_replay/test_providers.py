@@ -202,7 +202,7 @@ def test_v2_operation_replays_only_for_its_bound_owner_and_request():
         'Idempotency-Key': key,
     }
     with provider_server() as server:
-        server.state = SimpleNamespace(uid='fixture-owner')
+        server.state = SimpleNamespace(uid='fixture-owner', case={})
 
         def dispatch(_path, body, _headers):
             calls.append(body)

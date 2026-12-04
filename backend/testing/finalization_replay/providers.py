@@ -176,7 +176,9 @@ def provider_server():
                         return
                 else:
                     result = self.server.dispatch(path, body, self.headers)
-                status = 503 if path == f"/receive/{self.server.state.case.get('unavailable_app')}" else 200
+                status = 200
+                if path.startswith('/receive/') and path == f"/receive/{self.server.state.case.get('unavailable_app')}":
+                    status = 503
             except Exception as error:
                 self.server.errors.append(type(error).__name__)
                 result, status = {'error': {'message': 'unknown replay provider request'}}, 400
@@ -230,7 +232,7 @@ def provider_server():
                     messages.append({'role': message['role'], 'text': content})
                 state.notes_prompt_hashes.append(sha256(json.dumps(messages, sort_keys=True).encode()).hexdigest())
             completion = fixture if isinstance(fixture, str) else json.dumps(fixture)
-            prompt_tokens = sum(_message_tokens(message) for message in body['messages'])
+            prompt_tokens = sum(_message_tokens(message) for message in body.get('messages', []))
             if body.get('tools'):
                 prompt_tokens += _tokens(json.dumps(body['tools'], ensure_ascii=False, sort_keys=True))
             completion_tokens = _tokens(completion)
