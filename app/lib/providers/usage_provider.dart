@@ -190,8 +190,8 @@ class UsageProvider with ChangeNotifier {
     }
   }
 
-  /// Fences a confirmation across account changes while allowing plan refreshes.
-  int get backlogDecisionSession => _sessionGeneration;
+  /// Changes when the account is cleared, independently of ordinary plan refreshes.
+  int get accountSession => _sessionGeneration;
 
   /// A cancelled choice ends its retry identity. An in-flight request owns its
   /// identity until it answers, even if another surface is postponed.
@@ -1030,23 +1030,28 @@ class UsageProvider with ChangeNotifier {
   Future<void> loadAvailablePlans() async {
     if (_isLoadingPlans) return;
 
+    final session = _sessionGeneration;
     _isLoadingPlans = true;
     _error = null;
     notifyListeners();
 
     try {
       final response = await getAvailablePlans();
+      if (session != _sessionGeneration) return;
       if (response != null) {
         _availablePlans = response;
       } else {
         _error = 'Failed to load available plans. Please try again later.';
       }
     } catch (e) {
+      if (session != _sessionGeneration) return;
       _error = 'Failed to load available plans. Please try again later.';
       Logger.debug('Error loading available plans: $e');
     } finally {
-      _isLoadingPlans = false;
-      notifyListeners();
+      if (session == _sessionGeneration) {
+        _isLoadingPlans = false;
+        notifyListeners();
+      }
     }
   }
 
