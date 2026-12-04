@@ -64,7 +64,7 @@ class SyncReceiptsWaitRequest(BaseModel):
             return True
         # The 1.0.600 train straddled the transition from wait-only to
         # wait + paced GET. 1.0.601 and later releases contain the backstop but predate the bit.
-        version = re.fullmatch(r'([0-9]{1,6})\.([0-9]{1,6})\.([0-9]{1,6})', app_version or '')
+        version = re.fullmatch(r'([0-9]{1,6})\.([0-9]{1,6})\.([0-9]{1,6})(?:\+[0-9]{1,12})?', app_version or '')
         return version is not None and tuple(map(int, version.groups())) >= (1, 0, 601)
 
 

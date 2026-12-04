@@ -515,7 +515,7 @@ def leave_receipt_note(uid: str, job_id: str) -> None:
     """Record that this job finished, before its wake is published.
 
     A waiter that subscribes after the wake finds the note; one that subscribed before gets the wake.
-    Either way it can skip the durable read for every job that has neither. Off, nothing is written.
+    Callers must already have admitted this account under receipt_long_poll before writing any note or wake.
     """
     r.set(receipt_note_key(uid, job_id), '1', ex=RECEIPT_NOTE_TTL_SECONDS)
 

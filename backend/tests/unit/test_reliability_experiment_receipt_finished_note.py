@@ -196,6 +196,9 @@ async def test_a_noted_job_whose_state_is_not_final_goes_to_the_paced_path(monke
     ('version', 'declared_backstop', 'fallback'),
     [
         ('1.0.600', False, ['a', 'b']),
+        ('1.0.600+1634', False, ['a', 'b']),
+        ('1.0.601+1638', False, []),
+        ('1.0.601+unknown', False, ['a', 'b']),
         (None, False, ['a', 'b']),
         ('unknown', False, ['a', 'b']),
         ('1.0.601', False, []),
