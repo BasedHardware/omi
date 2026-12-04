@@ -1,0 +1,1 @@
+{"change": "Omi no longer flashes a stuck 1% battery after pairing or reconnecting. A near-empty reading now appears only once the app sees it actually drop, and the firmware update screen asks you to put Omi on its charger instead of showing a number it cannot trust."}

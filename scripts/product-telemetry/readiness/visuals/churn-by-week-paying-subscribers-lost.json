@@ -1,0 +1,38 @@
+{
+  "display": "ActionsLineGraph",
+  "chartSettings": {
+    "xAxis": {
+      "column": "week"
+    },
+    "yAxis": [
+      {
+        "column": "churn_pct",
+        "settings": {
+          "display": {
+            "color": "#2a78d6",
+            "label": "Churn in the week",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      }
+    ],
+    "goalLines": [
+      {
+        "label": "Target: 1.93% a week (8% a month)",
+        "value": 1.93
+      }
+    ],
+    "showLegend": false,
+    "showAnnotations": true,
+    "leftYAxisSettings": {
+      "label": "% of paying subscribers",
+      "startAtZero": true
+    },
+    "showValuesOnSeries": true
+  }
+}

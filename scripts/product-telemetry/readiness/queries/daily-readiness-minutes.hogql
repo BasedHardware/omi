@@ -1,0 +1,9 @@
+SELECT toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')) AS day,
+    round(p50_seconds / 60.0, 3) AS p50_time,
+    round(p90_seconds / 60.0, 3) AS p90_time,
+    round(p95_seconds / 60.0, 3) AS p95_time,
+    round(p99_seconds / 60.0, 3) AS p99_time,
+    round(mean_seconds / 60.0, 3) AS mean_time
+FROM conversation_readiness_latency
+WHERE window_kind = 'day' AND metric_name = '@@metric@@' AND {filters(toDateTime(start_epoch) AS timestamp)}
+ORDER BY day LIMIT 500

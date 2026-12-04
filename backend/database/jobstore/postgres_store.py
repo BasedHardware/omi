@@ -55,6 +55,7 @@ from database.batch_pipeline_store import (
 )
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from config import batch_pipeline_packing as batch_packing
+from config import batch_pipeline_protected_share as protected_share
 
 import database.jobstore.codec as codec
 from database.jobstore.connection import Pool, sql
@@ -366,7 +367,8 @@ class PostgresStore:
             "capture_at <= %s",
             "doc->'compute_decision'->>'outcome' IN ('unattempted', 'allowed')",
         ]
-        params = [self.namespace, state, now - 14400, now]
+        capture_start_floor = protected_share.lower_bound(now) - protected_share.MAX_DURATION_SECONDS
+        params = [self.namespace, state, capture_start_floor, now]
         if owner_key is not None:
             predicates.extend(["owner_key = %s", "priority = %s"])
             params.extend([owner_key, priority])
@@ -765,20 +767,26 @@ class PostgresStore:
         scope.pop('snapshots', None)  # Firestore-only hint output; this backend has none.
         return self._projection_page(include_outbox=True, **scope)
 
-    def projection_outbox_page(self, now: float, limit: int) -> list[outbox.DueObligation]:
-        # The partial index has the same numeric-type predicate as the query.
+    def projection_outbox_page(
+        self, now: float, limit: int, *, due_after: float | None = None
+    ) -> list[outbox.DueObligation]:
+        psycopg_sql = sql()
+        lower = psycopg_sql.SQL('')
+        params = [self.namespace, now]
+        if due_after is not None:
+            lower = psycopg_sql.SQL("AND (doc->>'projection_outbox_due_at')::float8 > %s")
+            params.append(due_after)
+        params.append(max(1, min(limit, 200)))
+        query = psycopg_sql.SQL("""
+            SELECT key, doc->'log_sequence', (doc->>'projection_outbox_due_at')::float8 AS due_at
+            FROM results
+            WHERE namespace = %s AND doc->>'projection_outbox_kind' = 'project_conversation_v1'
+              AND jsonb_typeof(doc->'projection_outbox_due_at') = 'number'
+              AND (doc->>'projection_outbox_due_at')::float8 <= %s {}
+            ORDER BY due_at, key COLLATE "C" LIMIT %s
+            """).format(lower)
         with self._read_conn() as conn:
-            rows = conn.execute(
-                """
-                SELECT key, doc->'log_sequence', (doc->>'projection_outbox_due_at')::float8 AS due_at
-                FROM results
-                WHERE namespace = %s AND doc->>'projection_outbox_kind' = 'project_conversation_v1'
-                  AND jsonb_typeof(doc->'projection_outbox_due_at') = 'number'
-                  AND (doc->>'projection_outbox_due_at')::float8 <= %s
-                ORDER BY due_at, key COLLATE "C" LIMIT %s
-                """,
-                (self.namespace, now, max(1, min(limit, 200))),
-            ).fetchall()
+            rows = conn.execute(query, params).fetchall()
         return [
             due
             for segment, revision, at in rows

@@ -164,6 +164,11 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.conversation_list_bookmarks._fill_in_snapshot': '2ce5b2dd12637a72dff4b80dee2e7b7b4e2b41f9f40bc6374b1e2f8ba2ced49e',
+    'database.conversation_list_bookmarks.fill_offset_page': '5d4565519006b6778a13da3378e5ab85d4452025349e9c88232c1eab70e9006a',
+    'database.conversation_list_bookmarks._shadow': '3edea4cca2261ba22b920920281c3b29b0944c46e2a1d29a2ab76786b5a331ae',
+    'database.conversation_list_bookmarks.count_through': '9667645dbf5a01419eed9784db7d0a22e69667a6b039510d7ea8368d2de66f0b',
+    'database.conversation_list_bookmarks.ids_through': 'f23e99920370f1283dce079c0f50cc04e2f1dea3913e3cc0eac9efc40d4c9d08',
     'database.conversations.get_home_hybrid_conversations': 'f536592379af7d110aa675f996b00fbff3399e8f5ce65387e9ec798608c285c1',
     'database.home_visibility_index._certify': '7f785d2bdb22f2cf0ab4f7cc8b01da1ede8c0506c65205f1d83fed33648ddc0d',
     'llm_gateway.gateway.idempotency._request_body': '821d003b89db821c83bd02ba648b9f4a0fba5081d9e450a7cac38192b6382abd',
@@ -173,7 +178,7 @@ BODY_DIGEST = {
     'utils.support.retention._select_conversations': 'f36920350f4e3a557e0e474e8801ae414c21ce67203e0627f7a39ba820243d16',
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
-    'database.conversations_v3.commit_projection': '5510fbdc4259fad62d5b62efecc4cc53d5a7225f41f9ccd8c4e8bfa5c0dd41f6',
+    'database.conversations_v3.commit_projection': 'c87cede10ecbf1b70c24f24417fe88b0583571ba82bef665d6c359187bf9ad69',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -185,7 +190,7 @@ BODY_DIGEST = {
     'database.batch_census_export._scope': '239ed05dc6fef88f4ed8a88b870867f37623329cb96d8b1131278a52a3652dc8',
     'database.batch_pipeline_allowance_migration.candidates': '04c9beae56ec6091544a2ec69a8ba170032dbe3670697b704db2f88d513bc5cb',
     'database.conversation_batch_purge_jobs.RunProgress.pending_segments': '86b3d882fe3c575b3a540bb00d1845c941c5256d99848c4dc89917eb707ff3cc',
-    'database.conversations._PageFill._run_lean': 'ce3f5086213a795ae6cd49bee70e7dd62587aa4fe61a0375fa65fece8c048c5c',
+    'database.conversations._PageFill._run_lean': '772433aaab54cf200cccd36c08e18e260c385283e5c93ebee74b0775df961459',
     'database.conversation_batch_purge_jobs.RunProgress.segments': '8abb8d7ed330ab91cc91af8b792809121c06605ff0180e0c90da4b66d6e3ef45',
     'database.conversation_batch_purge_jobs._drop_segment_records': '2db3123e6e11d177d434326668969249a7fd4e0aade9788d045056fbdefe8c9d',
     'database.conversation_batch_purge_jobs._owes_segments': '5945da3db3e539efafe6dbc95560280683ea863b77a8e7e720ee3c2902b59c68',
@@ -225,7 +230,8 @@ BODY_DIGEST = {
     'database.batch_pipeline_store.projection_pending': 'f29f4cb63365f045480c42e81c86a59f7f4aef335442835039d801b6e58fe7de',
     'database.batch_pipeline_store.FirestoreStore.projection_page': '8d8e799134cfbd6471a820d0a4eb6fdf76162f6c8b93457756a1496aeec45e7d',
     'database.batch_pipeline_store.FirestoreStore.projection_page_with_outbox': 'f13299101963feeb96452b98bd9efa5df4d171133ecbf8179ea00ef2fee69140',
-    'database.batch_pipeline_store.FirestoreStore.projection_outbox_page': 'd14bfb2b36919dacd8c818eeaadb5c21120d7de1cd77c7a082b73e09ad0242c5',
+    'database.batch_pipeline_projection_outbox.due_query': '093cc4ed40804c3a6ba19cfa4daf25e98d3751b0205abad00eecf9bd35a06917',
+    'database.batch_pipeline_store.FirestoreStore.projection_outbox_page': '939b87e8f80f0643f1c90384f175b04e65e97a8f33c9c86d92d5500b572ef091',
     'database.batch_pipeline_store.FirestoreStore.projection_successor': '96adabf372104327c5a8065ef2ff06621648ee242b3415d04b047d50ded9e6b1',
     'database.batch_pipeline_store.FirestoreTransaction.service_frontier': '56b1e013fd6925c981be2186d76458211b724187b771ddc5ebb0eaa47820c44b',
     'database.batch_pipeline_store.reseed_hinted_activation': 'b962f088769367e4902876ef9dd91de299238b945f13610829e5f1f1acd8d449',
@@ -611,6 +617,13 @@ _add(
 )
 
 # Authenticated pending-work projections use bounded, single-field owner queries.
+_add(
+    DriverEntry(
+        'database.chunk_diagnostics.read_page',
+        base={'uid': UID, 'window': 1000, 'now': T0},
+        domains={'after': [None, 'a' * 64]},
+    )
+)
 _add(
     DriverEntry(
         'database.processing_attention.list_items',
@@ -1433,6 +1446,22 @@ _add(
         reason='page collector observed inside both listed consumers',
     )
 )
+_BOOKMARK_PROOF_REASON = (
+    'SCA-6364 bookmark proof over the consumer list query itself: the same filters and created_at DESC order with '
+    '__name__ DESC made explicit, positioned by end_at/start_after and counted with count(), so the same composite '
+    'index as the offset and cursor pages. It runs only with a bookmark lever on, offset > 0 and a list_route, all '
+    'held neutral by the list drivers; emulator coverage: tests/integration/test_conversation_list_bookmark_emulator.py'
+)
+for _bookmark_fn in ('fill_offset_page', '_fill_in_snapshot', '_shadow', 'count_through', 'ids_through'):
+    _add(
+        CoveredByEntry(
+            f'database.conversation_list_bookmarks.{_bookmark_fn}',
+            covered_by=('database.conversations.get_conversations_without_photos',),
+            reason=_BOOKMARK_PROOF_REASON,
+            expect_observed=False,
+            body_digest=BODY_DIGEST[f'database.conversation_list_bookmarks.{_bookmark_fn}'],
+        )
+    )
 _add(
     CoveredByEntry(
         'database.conversations._PageFill._run',
@@ -1487,6 +1516,17 @@ _add(
             'window_seconds': (600, 'range bound value only; same fields and order'),
             'eligible': (None, 'in-memory post-filter; not part of the query'),
         },
+    )
+)
+_add(
+    DriverEntry(
+        'database.sync_capture_clock.retained_offsets',
+        base={'uid': UID, 'scopes': ['a' * 64, 'b' * 64]},
+        patchers=(
+            # The probe is off by default (SCA-6365 custody gate); the BatchGet
+            # path records no query shape, so drive the enabled prefix query.
+            lambda client: unittest.mock.patch.dict(os.environ, {'CAPTURE_CLOCK_PREFIX_PROBE_ENABLED': 'true'}),
+        ),
     )
 )
 _add(
@@ -1576,6 +1616,10 @@ _add(
             'cursor': _CURSOR,
             'page_envelope': _PAGE_ENVELOPE,
             'cursor_page': _CURSOR_PAGE,
+            'list_route': (
+                None,
+                'offset-page bookmark opt-in (SCA-6364); repositions the same query, no filter effect',
+            ),
         },
     )
 )
@@ -3784,7 +3828,9 @@ for entry in (
         'transactional BatchGet of point documents, issued after the unchanged-row decision and only for the rows '
         'the batch writes; no new query. The changes of those two days were re-read together when they met in one '
         'body: the planned part-retirement field is dropped where the stored row is staged, before the '
-        'unchanged-row decision and the write.',
+        'unchanged-row decision and the write. Re-reviewed 2026-12-02 (End request series): a staged row that '
+        'gets its first valid title also gets the instant (v3_first_title_at), decided from the projection '
+        'snapshot already read under the revision fence, in a row the batch writes anyway; no new query.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),
