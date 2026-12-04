@@ -8,6 +8,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from batch_quantile_view import daily_stage_medians, make_view
+from card_trace import weekly_view
 from calendar_view import calendar_view
 from checkpoint_view import checkpoint_view
 from dashboard_latency_views import make_views
@@ -47,6 +48,11 @@ def saved_views(series, checkpoints, latency):
         raise ValueError("Checkpoint snapshot differs from the series snapshot")
     daily = make_views(latency, series)
     return {
+        **(
+            {"automatic_card_builder_week": weekly_view(latency)}
+            if "card_trace" in latency["periods"]["last7d"]
+            else {}
+        ),
         "conversation_readiness_calendar": calendar_view(series, latency),
         "conversation_readiness_periods": periods(series),
         "conversation_readiness_miss_reasons": causes(series),

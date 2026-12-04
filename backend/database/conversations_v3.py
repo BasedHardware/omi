@@ -107,6 +107,7 @@ from utils.conversations.v3 import (
     Conflict,
     SiblingReads,
     UnlockedPage,
+    card_trace,
     metrics,
     policy,
     preview_wakes,
@@ -1916,6 +1917,8 @@ def commit_projection(
                 metrics.safe_metric(lambda: logger.info('event=v3_locked_closure_executions outcome=capped'))
                 raise Conflict('v3_derived_budget')
         watch.begin()  # Counts the try: the retry runs this body again after a lock abort.
+        if watch.attempt > 1:
+            card_trace.record_batch(uid, batch_rows, existing, watch.attempt)
         observed = {}
         batch_moved = set()
         staged.clear()
@@ -2351,6 +2354,7 @@ def commit_projection(
             else:
                 result = execute()
             observed, batch_moved, committed_prepared, skipped_ids, written, skipped, deleting = result
+            card_trace.record_batch(uid, batch_rows, existing, watch.attempt, written=written, skipped=skipped_ids)
             report_written(batch_rows, written)
         except Conflict:
             raise

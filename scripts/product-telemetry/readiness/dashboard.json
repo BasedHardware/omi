@@ -628,6 +628,18 @@
       "visual": "diagnostic-openers-per-100-conversation-readers-by-day",
       "timeline": true,
       "filters": {}
+    },
+    {
+      "layout": {
+        "x": 0,
+        "y": 128,
+        "w": 12,
+        "h": 8
+      },
+      "name": "Automatic cards · saved words to creation · trailing 7 days",
+      "description": "Pooled durations for eventually listed automatic conversations. Creation uses Firestore createTime. Sampled writes show builder decisions and observed finished publication. Counts include every eligible card and show missing timing.",
+      "sql": "automatic-card-builder-week",
+      "visual": "automatic-card-builder-week"
     }
   ]
 }
