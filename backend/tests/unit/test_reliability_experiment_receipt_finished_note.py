@@ -132,13 +132,17 @@ class Wait:
         monkeypatch.setattr(sync, 'run_blocking', run)
         monkeypatch.setattr(sync, 'account_deletion_blocks_user_work', lambda uid, fresh=False: False)
 
-    def start(self, *jobs):
+    def start(self, *jobs, version=None, polls_waiting_jobs=False):
         class Request:
+            headers = {'x-app-version': version} if version else {}
+
             async def is_disconnected(self):
                 return False
 
         return asyncio.create_task(
-            sync.wait_for_sync_receipts(SyncReceiptsWaitRequest(job_ids=list(jobs)), Request(), OWNER)
+            sync.wait_for_sync_receipts(
+                SyncReceiptsWaitRequest(job_ids=list(jobs), polls_waiting_jobs=polls_waiting_jobs), Request(), OWNER
+            )
         )
 
 
@@ -178,13 +182,29 @@ async def test_a_noted_job_whose_state_is_not_final_goes_to_the_paced_path(monke
 
 
 @pytest.mark.asyncio
-async def test_an_expired_wait_answers_empty_without_reading_job_state(monkeypatch):
+@pytest.mark.parametrize(
+    ('version', 'declared_backstop', 'fallback'),
+    [
+        ('1.0.600', False, ['a', 'b']),
+        (None, False, ['a', 'b']),
+        ('unknown', False, ['a', 'b']),
+        ('1.0.601', False, []),
+        ('1.1.0', False, []),
+        (None, True, []),
+    ],
+)
+async def test_expired_wait_returns_jobs_to_phones_without_a_backstop(
+    monkeypatch, version, declared_backstop, fallback
+):
     select(monkeypatch, LONG_POLL)
     wait = Wait(monkeypatch, {'a': 'queued', 'b': 'queued'})
     clock = iter([0.0, 100.0])
     monkeypatch.setattr(sync, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
-    result = await asyncio.wait_for(wait.start('a', 'b'), 2)
-    assert result == {'receipts': [], 'fallback': []}
+    fence = Mock(return_value=False)
+    monkeypatch.setattr(sync, 'account_deletion_blocks_user_work', fence)
+    result = await asyncio.wait_for(wait.start('a', 'b', version=version, polls_waiting_jobs=declared_backstop), 2)
+    assert result == {'receipts': [], 'fallback': fallback}
+    assert fence.call_count == bool(fallback)
     assert wait.reads == []
 
 

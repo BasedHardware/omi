@@ -103,6 +103,8 @@ class Harness:
 
     def start(self, *job_ids):
         class Request:
+            headers = {'x-app-version': '1.0.601'}
+
             async def is_disconnected(self):
                 return False
 

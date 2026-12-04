@@ -2637,6 +2637,10 @@ async def _wait_for_sync_receipts(body: SyncReceiptsWaitRequest, request: Reques
         while not result['receipts'] and not result['fallback']:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
+                if not body.has_poll_backstop(request.headers.get('x-app-version')):
+                    # An older waiter suppresses status GETs for every job it holds. Hand back
+                    # silent jobs or it can miss a lost note forever. The outer deletion fence applies.
+                    result['fallback'] = listed
                 return result
             if await request.is_disconnected():
                 return result
