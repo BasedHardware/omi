@@ -149,6 +149,8 @@ _stubs = [
     'google.cloud.tasks_v2',
     'google.cloud.firestore_v1',
     'google.cloud.firestore_v1.FieldFilter',
+    'google.cloud.firestore_v1.base_document',
+    'google.cloud.firestore_v1.document',
     'google.cloud.firestore_v1.base_query',  # database.omi_flags (sync intake reads the tail-priority rule)
     'langchain_core',
     'langchain_core.callbacks',

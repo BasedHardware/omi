@@ -1,12 +1,11 @@
 """Atomic, content-free custody transfer for absorbed sync conversations."""
 
-from __future__ import annotations
-
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Callable, TypeVar
+from typing import Any, Callable, TypeVar
 import uuid
 
 from google.cloud import firestore
+from google.cloud.firestore_v1.document import DocumentReference
 
 from config.record_latency import record_notes_eager_enabled
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
@@ -21,9 +20,6 @@ from models.finalization_owner import python_owns_finalization
 from utils.conversations.summary_delivery import EMPTY_BLOCKED_REASONS
 from utils.enrichment.row_cas import ResultT, Row
 from utils.sync import processing_hold
-
-if TYPE_CHECKING:
-    from google.cloud.firestore_v1.document import DocumentReference
 
 GateResultT = TypeVar('GateResultT')
 

@@ -4,8 +4,6 @@ All reads precede caller writes and use the customer-data transaction. The
 hashed generation survives recursive account wipes and contains no content.
 """
 
-from __future__ import annotations
-
 from collections import OrderedDict, deque
 from collections.abc import Iterable
 from datetime import datetime
@@ -14,9 +12,10 @@ import threading
 import time
 from uuid import uuid4
 from enum import Enum
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from google.api_core.exceptions import FailedPrecondition, NotFound
+from google.cloud.firestore_v1.base_document import DocumentSnapshot
 
 from config.firestore_read_levers import lever_enabled, lever_percent
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
@@ -33,9 +32,6 @@ from database import batch_privacy_owner_cache as cert_storage
 from database.batch_privacy_projection_shadow import observe_authority_read
 from database import batch_privacy_negative_cache as negative_cache
 from database.privacy_ttl_cache import BoundedTTLCache, disabled as ttl_disabled, enabled as ttl_enabled, is_missing
-
-if TYPE_CHECKING:
-    from google.cloud.firestore_v1.base_document import DocumentSnapshot
 
 # Token-validated generations shared across task attempts in this process
 # (lever bpp_decision_cache). Keys hold the client object itself, so planes and
