@@ -39,18 +39,10 @@ func (s Store) AdmitFoldedSync(ctx context.Context, a queue.Admitting, req final
 			return nil
 		}
 		bound := row[foldedCustodyField] != nil
-		var patch document
-		var wake heldWake
+		var bind func() error
 		if !bound {
-			if s.StageSyncBind == nil {
-				return finalization.ErrInvalid
-			}
-			patch = syncBinding(intent, s.Clock.Now().UTC())
-			if err := checkFoldedSize(row, patch); err != nil {
-				return err
-			}
 			var err error
-			wake, err = readHeldWake(tx, ref, req.OutboxWake)
+			bind, err = s.prepareSyncBind(tx, intent, path, row, version, req.OutboxWake)
 			if err != nil {
 				return err
 			}
@@ -59,18 +51,37 @@ func (s Store) AdmitFoldedSync(ctx context.Context, a queue.Admitting, req final
 			return err
 		}
 		reserved = intent
-		if bound {
+		if bind == nil {
 			return nil
 		}
-		if err := s.StageSyncBind(tx, ref, path, patch, version); err != nil {
-			return err
-		}
-		return wake.park(tx)
+		return bind()
 	})
 	if err != nil {
 		return finalization.Intent{}, err
 	}
 	return reserved, nil
+}
+
+func (s Store) prepareSyncBind(tx *docstore.Tx, intent finalization.Intent, path docstore.Ref, row document,
+	version time.Time, wakeToken string,
+) (func() error, error) {
+	if s.StageSyncBind == nil {
+		return nil, finalization.ErrInvalid
+	}
+	patch := syncBinding(intent, s.Clock.Now().UTC())
+	if err := checkFoldedSize(row, patch); err != nil {
+		return nil, err
+	}
+	wake, err := readHeldWake(tx, intent.Ref, wakeToken)
+	if err != nil {
+		return nil, err
+	}
+	return func() error {
+		if err := s.StageSyncBind(tx, intent.Ref, path, patch, version); err != nil {
+			return err
+		}
+		return wake.park(tx)
+	}, nil
 }
 
 func plannedSyncIntent(ref finalization.Ref, row document) finalization.Intent {
