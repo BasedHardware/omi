@@ -59,7 +59,11 @@ func markUnreadableTerminalConsequences(entry *caseReport, python, goRun *observ
 		}
 	}
 	attention := "users/" + goRun.OwnerID + "/processing_attention_items/conv-summary:" + goRun.ConversationID + ":"
+	hasAttention := false
 	for path, value := range goRun.Derived {
+		if strings.HasPrefix(path, attention) && value != nil {
+			hasAttention = true
+		}
 		row, ok := value.(map[string]any)
 		if !ok {
 			continue
@@ -80,11 +84,34 @@ func markUnreadableTerminalConsequences(entry *caseReport, python, goRun *observ
 	}
 	for i := range entry.Differences {
 		diff := &entry.Differences[i]
-		if diff.Kind == "missing_in_python" && diff.Reason == "" && unreadableParkedSummaryMarker(diff.Path, python, goRun) {
-			diff.Reason = "01a23a40-d890-769d-a794-08cb8d511a84: unreadable terminal parking clears the inactive summary lease marker"
+		if diff.Kind == "missing_in_python" && diff.Reason == "" {
+			switch {
+			case diff.Path == "/conversation/finalization_status" && !hasAttention &&
+				unreadableStatusHasRollbackShape(python, goRun):
+				diff.Reason = "01a23a40-d890-769d-a794-08cb8d511a84: unreadable sync terminal status with a rollback-safe parked outbox"
+			case unreadableParkedSummaryMarker(diff.Path, python, goRun):
+				diff.Reason = "01a23a40-d890-769d-a794-08cb8d511a84: unreadable terminal parking clears the inactive summary lease marker"
+			}
 		}
 		diff.UnreadableTerminalConsequence = terminalPaths[diff.Path] == diff.Kind
 	}
+}
+
+// S157 applies to the terminal conversation and parked outbox shape exercised by the Python handback witness.
+func unreadableStatusHasRollbackShape(python, goRun *observation) bool {
+	if documentField(goRun, "status") != "completed" || python.QueueFanout != "" || goRun.QueueFanout != "" {
+		return false
+	}
+	for path, value := range goRun.Derived {
+		goRow, goOK := value.(map[string]any)
+		pyRow, pyOK := python.Derived[path].(map[string]any)
+		if strings.HasPrefix(path, "sync_reprocess_outbox/") && goOK && pyOK &&
+			boundParkedOutboxRow(goRow, goRun) && boundParkedOutboxRow(pyRow, python) &&
+			goRow["finalization_owner_parked"] == true && pyRow["age_gate_parked"] == true {
+			return true
+		}
+	}
+	return false
 }
 
 func unreadableParkedSummaryMarker(path string, python, goRun *observation) bool {

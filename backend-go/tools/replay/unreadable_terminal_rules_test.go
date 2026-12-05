@@ -99,7 +99,7 @@ func TestUnreadableTerminalConsequencesSurviveValueFreeReport(t *testing.T) {
 	}
 }
 
-func TestUnreadableParkedSummaryMarker(t *testing.T) {
+func TestUnreadableParkedStockDifferences(t *testing.T) {
 	raw, err := os.ReadFile("../../../backend/tests/fixtures/dormant_outbox_rollback.json")
 	if err != nil {
 		t.Fatal(err)
@@ -111,13 +111,15 @@ func TestUnreadableParkedSummaryMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	tests := []struct {
-		name   string
-		mutate func(*observation, *observation, map[string]any, map[string]any)
+		name       string
+		mutate     func(*observation, *observation, map[string]any, map[string]any)
+		wantStatus bool
+		wantMarker bool
 	}{
-		{name: "captured terminal rows"},
+		{name: "captured terminal rows", wantStatus: true, wantMarker: true},
 		{name: "Go marker is non-null", mutate: func(_, _ *observation, _, goRow map[string]any) {
 			goRow["summary_seen_by"] = "active-claim"
-		}},
+		}, wantStatus: true},
 		{name: "Go outbox lease is live", mutate: func(_, _ *observation, _, goRow map[string]any) {
 			goRow["lease_until"] = int64(10)
 		}},
@@ -130,6 +132,15 @@ func TestUnreadableParkedSummaryMarker(t *testing.T) {
 		{name: "Go called a provider", mutate: func(_, goRun *observation, _, _ map[string]any) {
 			goRun.ProviderCalls = []string{"notes"}
 		}},
+		{name: "Go conversation is still processing", mutate: func(_, goRun *observation, _, _ map[string]any) {
+			if document, ok := goRun.Document.(map[string]any); ok {
+				document["status"] = "processing"
+			}
+		}, wantMarker: true},
+		{name: "Go created an attention item", mutate: func(_, goRun *observation, _, _ map[string]any) {
+			path := "users/" + goRun.OwnerID + "/processing_attention_items/conv-summary:" + goRun.ConversationID + ":1"
+			goRun.Derived[path] = map[string]any{"failure_code": "conversation_unreadable"}
+		}, wantMarker: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -155,16 +166,22 @@ func TestUnreadableParkedSummaryMarker(t *testing.T) {
 				diffs := compareObservations(c.Python, c.Go)
 				entry := caseReport{replayCase: c, Differences: diffs}
 				markUnreadableTerminalConsequences(&entry, c.Python, c.Go)
+				want := map[string]bool{
+					"/conversation/finalization_status":                             tt.wantStatus,
+					"/derived_documents/" + escapePointer(key) + "/summary_seen_by": tt.wantMarker,
+				}
 				for _, diff := range diffs {
-					if diff.Path == "/derived_documents/"+escapePointer(key)+"/summary_seen_by" && diff.Kind == "missing_in_python" {
-						if (diff.Reason != "") != (tt.mutate == nil) {
-							t.Fatalf("unexpected marker disposition: %+v", diff)
+					if expected, ok := want[diff.Path]; ok && diff.Kind == "missing_in_python" {
+						if (diff.Reason != "") != expected {
+							t.Errorf("unexpected stock disposition: %+v", diff)
 						}
-						return
+						delete(want, diff.Path)
 					}
 				}
+				if len(want) != 0 {
+					t.Fatalf("missing captured stock differences: %v", want)
+				}
 			}
-			t.Fatal("missing captured summary marker difference")
 		})
 	}
 }
