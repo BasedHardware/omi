@@ -11,6 +11,7 @@ This module provides functions for merging multiple conversations into one.
 from utils.conversations.layer import read_product as read_product_conversation
 import config.speaker_match_scores as match_scores
 from config import historical_tier
+from config.record_wal_storage import canonical_regional_bucket
 
 import copy
 import random
@@ -752,8 +753,9 @@ def _copy_audio_chunks_for_merge(
     """
     bucket = _get_storage_client().bucket(private_cloud_sync_bucket)
     has_chunks = False
-    # A chunk is copied within the bucket it was listed from (a regional-cohort
-    # owner's batches live in BUCKET_AUDIO_DERIVED); list_audio_chunks lists both.
+    canonical_bucket = canonical_regional_bucket()
+    # Stored PCM chunks stay in their listed bucket. Canonical raw packs carry
+    # source-bound custody metadata and must be projected to ordinary PCM chunks.
     buckets: Dict[str, Any] = {private_cloud_sync_bucket: bucket}
     existing_by_bucket: Dict[str, Dict[str, Any]] = {}
 
@@ -782,6 +784,9 @@ def _copy_audio_chunks_for_merge(
         chunks = list_audio_chunks(uid, conv_id, require_archive=True, **identity)
         for chunk in chunks:
             has_chunks = True
+            if canonical_bucket and chunk.get('bucket') == canonical_bucket:
+                _merge_regional_raw_chunk(uid, conv_id, new_conversation_id, chunk)
+                continue
 
             # Preserve original filename (handles both single and batch blob naming)
             original_filename = chunk["path"].split("/")[-1]
@@ -807,6 +812,26 @@ def _copy_audio_chunks_for_merge(
                 raise
 
     return []
+
+
+def _merge_regional_raw_chunk(uid: str, source_id: str, target_id: str, chunk: Dict) -> None:
+    """Read the committed generation and write playback PCM under the target's normal chunk prefix."""
+    from utils.other.storage import download_audio_chunks_and_merge, upload_audio_chunks_batch
+
+    timestamp = chunk['timestamp']
+    span = chunk['span']
+    pcm = download_audio_chunks_and_merge(
+        uid,
+        source_id,
+        [timestamp],
+        fill_gaps=False,
+        sample_rate=span['sample_rate'],
+        listed_chunks=[chunk],
+        strict_sources=True,
+    )
+    if len(pcm) != span['samples'] * 2:
+        raise ValueError('regional raw-live merge projection did not preserve the complete span')
+    upload_audio_chunks_batch([{'timestamp': timestamp, 'data': pcm, 'span': span}], uid, target_id)
 
 
 # GCS sustains about one mutation per second on one object name; a 429 there is

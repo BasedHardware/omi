@@ -1,8 +1,16 @@
-"""Deterministic decode failures: same 503, no second decode or staging."""
+"""Deterministic decode failures: one terminal refusal, no second decode or staging.
+
+A proven-undecodable upload answers 400 ``audio_decode_failed`` on the first
+decode and on every memo hit, so the phone parks that one recording (keeping its
+audio) and drains the rest. ``SYNC_DECODE_FAILURE_TERMINAL_REFUSAL`` off restores
+the retryable 503. Every other intake failure keeps the 503.
+"""
 
 from types import SimpleNamespace
 
 import json
+import logging
+import struct
 
 import pytest
 from prometheus_client import REGISTRY
@@ -10,8 +18,29 @@ from prometheus_client import REGISTRY
 from config.policy import BatchUnitPolicy
 from database import sync_record_wait_cache as cache
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
-from utils.batch_pipeline import intake
+from utils.batch_pipeline import capture_decode, intake
+from utils.sync import files as sync_files
 from utils.sync.legacy_dark import LegacySyncMode
+
+TERMINAL_BODY = {'code': 'audio_decode_failed', 'detail': 'Audio decode failed'}
+RETRYABLE_BODY = {
+    'code': 'sync_batch_unavailable',
+    'detail': 'Sync is temporarily unavailable; retain local audio',
+}
+
+
+def _assert_terminal(response):
+    # The phone maps any 400 to a definitive refusal of that one recording: it
+    # isolates the file, keeps its audio (uploadRejected) and drains the rest.
+    assert response.status_code == 400
+    assert json.loads(response.body) == TERMINAL_BODY
+    assert 'retry-after' not in response.headers
+
+
+def _assert_retryable(response):
+    assert response.status_code == 503
+    assert response.headers['retry-after'] == '30'
+    assert json.loads(response.body) == RETRYABLE_BODY
 
 
 class ExpiringRedis:
@@ -71,6 +100,7 @@ def sampled_world(monkeypatch, tmp_path):
 def _memo_world(monkeypatch, tmp_path, *, user_row, mode):
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.delenv('SYNC_RECORD_DECODE_FAILURE_MEMO', raising=False)
+    monkeypatch.delenv('SYNC_DECODE_FAILURE_TERMINAL_REFUSAL', raising=False)
     redis = ExpiringRedis()
     monkeypatch.setattr(cache, '_marker_redis', redis)
     store = MemoryStore()
@@ -108,12 +138,12 @@ def _memo_world(monkeypatch, tmp_path, *, user_row, mode):
     path = tmp_path / '100.0_pcm16_16000_1.bin'
     path.write_bytes(b'\x00\x01' * 16000)
 
-    async def upload():
+    async def upload(paths=None):
         return await intake.accept_upload(
             uid='synthetic-owner',
             job_id='new',
             content_id='synthetic-content',
-            paths=[str(path)],
+            paths=paths or [str(path)],
             lane='fresh',
             recording_age_seconds=0,
             source='omi',
@@ -124,7 +154,7 @@ def _memo_world(monkeypatch, tmp_path, *, user_row, mode):
             policy=BatchUnitPolicy(batch_enabled=True, live_record_enabled=False),
         )
 
-    return SimpleNamespace(redis=redis, store=store, counts=counts, failure=failure, upload=upload)
+    return SimpleNamespace(redis=redis, store=store, counts=counts, failure=failure, upload=upload, tmp_path=tmp_path)
 
 
 DETERMINISTIC = [
@@ -144,28 +174,21 @@ class Synthetic400(Exception):
 
 
 @pytest.mark.parametrize('error', DETERMINISTIC + [Synthetic400('Audio decode failed')])
-async def test_deterministic_failure_keeps_the_503_and_stops_re_decoding(world, error):
+async def test_deterministic_failure_refuses_terminally_and_stops_re_decoding(world, error):
     world.failure['error'] = error
     memo_labels = {'memo': 'decode_failure'}
     memo_hits_before = REGISTRY.get_sample_value('omi_pipeline_record_wait_memo_hits_total', memo_labels) or 0
     first = await world.upload()
-    assert first.status_code == 503
-    assert first.headers['retry-after'] == '30'
+    _assert_terminal(first)
     assert world.counts['decode'] == 1
     assert world.redis.writes == 1
     assert world.redis.expiries == [300]
 
     repeat = await world.upload()
-    assert repeat.status_code == 503
-    # The exact pre-change answer, not merely hit == miss: the body is the
-    # contract the phone parses.
-    assert json.loads(repeat.body) == {
-        'code': 'sync_batch_unavailable',
-        'detail': 'Sync is temporarily unavailable; retain local audio',
-    }
+    # A memo hit answers the same terminal refusal, byte for byte, with no decode.
+    _assert_terminal(repeat)
     assert repeat.body == first.body
     assert dict(repeat.headers) == dict(first.headers)
-    # The proven failure answers the same retryable 503 with no decode at all.
     assert world.counts['decode'] == 1
     assert world.redis.reads == 2
     assert (
@@ -173,13 +196,37 @@ async def test_deterministic_failure_keeps_the_503_and_stops_re_decoding(world, 
     ) == memo_hits_before + 1
 
 
+@pytest.mark.parametrize('value', ['false', '0', 'off', ' OFF '])
+async def test_terminal_refusal_kill_switch_off_restores_the_exact_503(world, monkeypatch, value):
+    monkeypatch.setenv('SYNC_DECODE_FAILURE_TERMINAL_REFUSAL', value)
+    first = await world.upload()
+    _assert_retryable(first)
+    repeat = await world.upload()
+    _assert_retryable(repeat)
+    assert repeat.body == first.body and dict(repeat.headers) == dict(first.headers)
+    # The memo still spares the second decode; only the answer reverts.
+    assert world.counts['decode'] == 1
+    assert world.redis.writes == 1
+
+
+async def test_kill_switch_flip_applies_to_an_existing_memo(world, monkeypatch):
+    # The memo stores the proven failure, never a response: the answer follows
+    # the switch at read time in both directions.
+    _assert_terminal(await world.upload())
+    monkeypatch.setenv('SYNC_DECODE_FAILURE_TERMINAL_REFUSAL', 'false')
+    _assert_retryable(await world.upload())
+    monkeypatch.delenv('SYNC_DECODE_FAILURE_TERMINAL_REFUSAL')
+    _assert_terminal(await world.upload())
+    assert world.counts['decode'] == 1
+
+
 async def test_the_memo_expires_and_the_check_runs_again(world):
-    assert (await world.upload()).status_code == 503
+    _assert_terminal(await world.upload())
     world.redis.now = 299.999
-    assert (await world.upload()).status_code == 503
+    _assert_terminal(await world.upload())
     assert world.counts['decode'] == 1
     world.redis.now = 300
-    assert (await world.upload()).status_code == 503
+    _assert_terminal(await world.upload())
     assert world.counts['decode'] == 2
 
 
@@ -194,8 +241,10 @@ async def test_the_memo_expires_and_the_check_runs_again(world):
 )
 async def test_non_decoder_failures_are_never_memoized(world, error):
     world.failure['error'] = error
-    assert (await world.upload()).status_code == 503
-    assert (await world.upload()).status_code == 503
+    # Config, Firestore and lost-reply faults are not the uploaded bytes: they
+    # keep the retryable 503 and are never refused terminally.
+    _assert_retryable(await world.upload())
+    _assert_retryable(await world.upload())
     assert world.counts['decode'] == 2
     assert world.redis.writes == 0
 
@@ -203,8 +252,9 @@ async def test_non_decoder_failures_are_never_memoized(world, error):
 @pytest.mark.parametrize('value', ['false', '0', 'off', ' OFF '])
 async def test_kill_switch_off_restores_the_repeat_decode(world, monkeypatch, value):
     monkeypatch.setenv('SYNC_RECORD_DECODE_FAILURE_MEMO', value)
-    assert (await world.upload()).status_code == 503
-    assert (await world.upload()).status_code == 503
+    # Without the memo each retry decodes again and reaches the same refusal.
+    _assert_terminal(await world.upload())
+    _assert_terminal(await world.upload())
     assert world.counts['decode'] == 2
     assert world.redis.reads == world.redis.writes == 0
 
@@ -216,7 +266,7 @@ async def test_redis_outage_falls_through_to_the_full_decode(world, monkeypatch)
     monkeypatch.setattr(world.redis, 'get', fail)
     monkeypatch.setattr(world.redis, 'set', fail)
     for _ in range(2):
-        assert (await world.upload()).status_code == 503
+        _assert_terminal(await world.upload())
     assert world.counts['decode'] == 2
 
 
@@ -254,7 +304,7 @@ async def test_a_content_receipt_answers_before_the_decode_memo(world):
     response = await world.upload()
     assert world.counts['decode'] == 0
     assert world.redis.reads == 0
-    assert response is not None and response.status_code != 503
+    assert response is not None and response.status_code not in (400, 503)
 
 
 async def test_sampled_upload_memoizes_a_deterministic_decode_failure(sampled_world):
@@ -262,17 +312,16 @@ async def test_sampled_upload_memoizes_a_deterministic_decode_failure(sampled_wo
     # staging: the same closed vocabulary over the same bytes, so the same memo
     # must apply as on the main decode path.
     first = await sampled_world.upload()
-    assert first.status_code == 503
-    assert first.headers['retry-after'] == '30'
+    _assert_terminal(first)
     assert sampled_world.counts['sample'] == 1  # the sampled path itself ran
     assert sampled_world.counts['decode'] == 1
     assert sampled_world.redis.writes == 1
     assert sampled_world.redis.expiries == [300]
 
     repeat = await sampled_world.upload()
-    assert repeat.status_code == 503
+    _assert_terminal(repeat)
     assert repeat.body == first.body and dict(repeat.headers) == dict(first.headers)
-    # The proven failure answers the same retryable 503 with no decode at all:
+    # The proven failure answers the same terminal refusal with no decode at all:
     # no sample directory is even linked for the retry.
     assert sampled_world.counts['sample'] == 1
     assert sampled_world.counts['decode'] == 1
@@ -281,7 +330,87 @@ async def test_sampled_upload_memoizes_a_deterministic_decode_failure(sampled_wo
 
 async def test_sampled_upload_kill_switch_off_still_repeats_the_sample_decode(sampled_world, monkeypatch):
     monkeypatch.setenv('SYNC_RECORD_DECODE_FAILURE_MEMO', 'false')
-    assert (await sampled_world.upload()).status_code == 503
-    assert (await sampled_world.upload()).status_code == 503
+    _assert_terminal(await sampled_world.upload())
+    _assert_terminal(await sampled_world.upload())
     assert sampled_world.counts['sample'] == sampled_world.counts['decode'] == 2
     assert sampled_world.redis.reads == sampled_world.redis.writes == 0
+
+
+class _FailingOpusDecoder:
+    """Decodes ``good`` frames, then fails every frame like libopus on corrupt packets."""
+
+    good = 0
+
+    def __init__(self, *_args):
+        self.decoded = 0
+
+    def decode(self, _data, frame_size):
+        if self.decoded >= self.good:
+            raise RuntimeError('synthetic OpusError: corrupted stream')
+        self.decoded += 1
+        return b'\x00\x01' * frame_size
+
+
+def _opus_upload(tmp_path, frames: int) -> str:
+    path = tmp_path / 'audio_omi_opus_fs160_1700000000.bin'
+    path.write_bytes(b''.join(struct.pack('<I', 3) + b'\xfc\xff\xfe' for _ in range(frames)))
+    return str(path)
+
+
+@pytest.mark.parametrize('good_frames', [0, 3], ids=['no_decodable_frame', 'decodable_prefix'])
+async def test_real_wal_decoder_failure_answers_the_terminal_refusal(world, monkeypatch, good_frames):
+    # Through the real WAL decoder: zero decodable frames raise the legacy 400
+    # ``Audio decode failed``; a decodable prefix trips the batch path's
+    # every-frame custody check. Neither salvages a prefix (a 202 would let the
+    # phone drop the undecodable tail), and both now refuse the one recording
+    # terminally instead of holding the phone's queue on a retryable 503.
+    monkeypatch.setattr(intake, 'decode_units', capture_decode.decode_units)
+    monkeypatch.setattr(_FailingOpusDecoder, 'good', good_frames)
+    monkeypatch.setattr(sync_files, '_get_opus_decoder_class', lambda: _FailingOpusDecoder)
+    path = _opus_upload(world.tmp_path, frames=10)
+    first = await world.upload([path])
+    _assert_terminal(first)
+    assert world.redis.writes == 1
+
+    # The decoder removes the staged copy; the retry re-sends identical bytes.
+    path = _opus_upload(world.tmp_path, frames=10)
+    calls = {'count': 0}
+
+    def counted(*_args, **_kwargs):
+        calls['count'] += 1
+        return _FailingOpusDecoder
+
+    monkeypatch.setattr(sync_files, '_get_opus_decoder_class', counted)
+    repeat = await world.upload([path])
+    _assert_terminal(repeat)
+    assert repeat.body == first.body
+    assert calls['count'] == 0  # the memo answered; the bytes were not decoded again
+
+
+def _intake_records(caplog):
+    return [
+        (record.levelno, record.getMessage().rsplit(' elapsed_ms=', 1)[0])
+        for record in caplog.records
+        if record.name == intake.__name__ and record.getMessage().startswith('event=batch_intake ')
+    ]
+
+
+async def test_refusal_and_its_kill_switch_log_the_readback_line(world, monkeypatch, caplog):
+    # The production readback greps these exact lines: a refusal is a WARNING
+    # `outcome=refused`, and the kill switch restores the ERROR `outcome=retry`.
+    with caplog.at_level(logging.INFO, logger=intake.__name__):
+        _assert_terminal(await world.upload())
+    assert _intake_records(caplog) == [
+        (
+            logging.WARNING,
+            'event=batch_intake outcome=refused exception_type=ValueError phase=decode deterministic=yes',
+        )
+    ]
+    caplog.clear()
+    world.redis.now = 300  # memo expired: decode again with the switch off
+    monkeypatch.setenv('SYNC_DECODE_FAILURE_TERMINAL_REFUSAL', 'false')
+    with caplog.at_level(logging.INFO, logger=intake.__name__):
+        _assert_retryable(await world.upload())
+    assert _intake_records(caplog) == [
+        (logging.ERROR, 'event=batch_intake outcome=retry exception_type=ValueError phase=decode deterministic=yes')
+    ]

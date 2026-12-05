@@ -631,6 +631,8 @@ class PrePushCiPredictionTests(unittest.TestCase):
         self.assertIn("merge_group)", action)
         self.assertIn('git fetch --no-tags origin "$MERGE_GROUP_BASE_SHA"', action)
         self.assertIn('DIFF_BASE="$MERGE_GROUP_BASE_SHA"', action)
+        self.assertIn('DIFF_SPEC="$DIFF_BASE..HEAD"', action)
+        self.assertIn('DIFF_SPEC="$DIFF_BASE...HEAD"', action)
         self.assertTrue(self.plan(["app/lib/pages/chat/page.dart"], event="merge_group").includes("app-analysis-tests"))
 
     def test_path_filtered_events_keep_unrelated_changes_off_macos(self) -> None:

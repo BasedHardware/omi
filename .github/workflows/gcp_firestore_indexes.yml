@@ -221,12 +221,14 @@ jobs:
         run: |
           python3 backend/scripts/reconcile_firestore_indexes.py \
             --project "${{ vars.RUNTIME_GCP_PROJECT_ID }}" \
+            --database "${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}" \
             --dry-run
 
       - name: Apply approved Firestore schema plan and wait for readiness
         run: |
           python3 backend/scripts/reconcile_firestore_indexes.py \
             --project "${{ vars.RUNTIME_GCP_PROJECT_ID }}" \
+            --database "${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}" \
             --provision-missing \
             --timeout-seconds 10800
 
@@ -249,6 +251,7 @@ jobs:
         run: |
           python3 backend/scripts/reconcile_firestore_field_exemptions.py \
             --project "${{ vars.RUNTIME_GCP_PROJECT_ID }}" \
+            --database "${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}" \
             --check-only
 
   reconcile_development_composite_indexes:
@@ -294,12 +297,14 @@ jobs:
         run: |
           python3 backend/scripts/reconcile_firestore_indexes.py \
             --project "${{ vars.RUNTIME_GCP_PROJECT_ID }}" \
+            --database "${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}" \
             --dry-run
 
       - name: Apply create-only development Firestore schema plan
         run: |
           python3 backend/scripts/reconcile_firestore_indexes.py \
             --project "${{ vars.RUNTIME_GCP_PROJECT_ID }}" \
+            --database "${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}" \
             --provision-missing \
             --timeout-seconds 10800
 
@@ -373,11 +378,13 @@ jobs:
         run: |
           python3 backend/scripts/reconcile_firestore_field_exemptions.py \
             --project "${{ vars.RUNTIME_GCP_PROJECT_ID }}" \
+            --database "${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}" \
             --dry-run
 
       - name: Apply and verify approved Firestore field exemptions
         run: |
           python3 backend/scripts/reconcile_firestore_field_exemptions.py \
             --project "${{ vars.RUNTIME_GCP_PROJECT_ID }}" \
+            --database "${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}" \
             --apply \
             --confirmation APPLY_FIRESTORE_FIELD_EXEMPTIONS

@@ -18,6 +18,8 @@ from itertools import islice
 from typing import Any
 
 from google.api_core.exceptions import DeadlineExceeded, InvalidArgument
+from database.conversation_queue_flow import stage_conversation_flow
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
@@ -28,6 +30,7 @@ from database.conversations_v3_projection_budget import (
     log_largest_write,
     partition_rows,
 )
+from database import conversations_v3_outline_cache as outline_cache_storage
 from database._client import firestore_failure_reason, get_firestore_client
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database import transcript_multipart, transcript_part_retirement, transcript_pointer
@@ -107,6 +110,7 @@ from utils.conversations.v3 import (
     Conflict,
     SiblingReads,
     UnlockedPage,
+    card_trace,
     metrics,
     policy,
     preview_wakes,
@@ -348,6 +352,50 @@ def id_free(uid, cid, *, firestore_client=None) -> bool:
     return not tombstones.document(cid).get().exists
 
 
+# What ``overlapping`` reads of each conversation: its time, whether it is still open, and the End that closed it.
+OVERLAP_FIELDS = ('started_at', 'finished_at', 'status', 'v3_unlocked', 'deleted', 'v3_manual_cut_at')
+OVERLAP_LIMIT = 32
+
+
+def overlapping(uid, left, right, *, firestore_client=None) -> list[dict] | None:
+    """The stored conversations whose time meets ``[left, right]``, as ``OVERLAP_FIELDS`` plus ``id``.
+
+    One query of the shape ``load`` asks for a recording's neighbours, with no transcript read. None when
+    more than ``OVERLAP_LIMIT`` rows meet the range: the answer is then not known to be complete. For
+    utils/conversations/v3/end_record.py, which must judge an End against the store and not only against
+    the rows its pass happened to load.
+    """
+    client = firestore_client or get_firestore_client()
+    snapshots = list(
+        user_conversations(client, uid)
+        .where(filter=FieldFilter('v3_derived', '==', True))
+        .where(filter=FieldFilter('finished_at', '>=', left))
+        .where(filter=FieldFilter('started_at', '<=', right))
+        .select(OVERLAP_FIELDS)
+        .limit(OVERLAP_LIMIT + 1)
+        .stream()
+    )
+    if len(snapshots) > OVERLAP_LIMIT:
+        return None
+    return [{**(doc.to_dict() or {}), 'id': doc.id} for doc in snapshots]
+
+
+def has_stored_end(uid, at, *, firestore_client=None) -> bool:
+    """A prior conversation already owns this End, even if its last speech was outside the neighbour window.
+
+    A deleted owner also reserves its End, so a later pass cannot recreate it under the live-word id.
+    """
+    client = firestore_client or get_firestore_client()
+    matches = (
+        user_conversations(client, uid)
+        .where(filter=FieldFilter('v3_manual_cut_at', '==', at))
+        .select([])
+        .limit(1)
+        .stream()
+    )
+    return next(iter(matches), None) is not None
+
+
 def adoptable(uid, ids, *, batched=False, firestore_client=None):
     """Derived rows that already own a planned id but were outside the loaded closure.
 
@@ -394,7 +442,16 @@ def save_outline(uid, token, fingerprint, entries, *, key='builder', preview=Non
         cache = json.loads(decrypt(row['outline_cache'], uid)) if row.get('outline_cache') else []
         cache = [c for c in cache if c.get('fingerprint') != fingerprint]
         cache.append({'fingerprint': fingerprint, 'entries': entries, **(preview or {})})
-        tx.update(ref, {'outline_cache': encrypt(json.dumps(cache[-128:], default=str), uid)})
+        cache = cache[-128:]
+        encoded = encrypt(json.dumps(cache, default=str), uid)
+        tx.update(
+            ref,
+            {
+                'outline_cache': outline_cache_storage.fit(
+                    uid, cache, encoded, row, f'users/{uid}/conversation_v3_leases/{key}'
+                )
+            },
+        )
 
     run_preloaded_transaction_with_contention_retry(client, save)
 
@@ -1629,7 +1686,8 @@ def size_error(error):
 
 def fixed_write_bytes(recordings, rows, encrypted_cache):
     """Estimated bytes every batch writes besides its rows: each source's claim update and the lease."""
-    total = _encoded_bytes(encrypted_cache)
+    # The cached portion of the lease is bounded inside each transaction, after its other fields are known.
+    total = min(_encoded_bytes(encrypted_cache), outline_cache_storage.HARD_DOCUMENT_LIMIT)
     for rid, recording in recordings.items():
         spans = sum(
             len(row.get('_v3_claims', {}).get(rid) or [None]) for row in rows if rid in row.get('v3_recording_ids', [])
@@ -1649,7 +1707,7 @@ def mark_pending(uid, cid, *, manual_end=False, firestore_client=None):
 
     skip_unchanged = skip_unchanged_writes_enabled()
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def mark(tx):
         tries[0] += 1
         row = ref.get(transaction=tx).to_dict() or {}
@@ -1673,6 +1731,7 @@ def mark_pending(uid, cid, *, manual_end=False, firestore_client=None):
         if manual_end:
             update['v3_manual_end'] = True
         changed[0] = 'already_pending' if all(row.get(k) == v for k, v in update.items()) else 'armed'
+        stage_conversation_flow(tx, row, update)
         tx.update(ref, update)
         return True, 'written'
 
@@ -1697,7 +1756,7 @@ def promote_manual_end(uid, cid, *, firestore_client=None):
     client = firestore_client or get_firestore_client()
     ref = user_conversations(client, uid).document(cid)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def promote(tx):
         row = ref.get(transaction=tx).to_dict() or {}
         if (
@@ -1716,6 +1775,7 @@ def promote_manual_end(uid, cid, *, firestore_client=None):
             # Speech already landed, so its reconcile may have run without the cut. Leave the
             # recording pending: the sweep re-enqueues an owner whose pending is older than ten minutes.
             update.update(v3_pending=True, v3_pending_since=row.get('v3_pending_since') or datetime.now(timezone.utc))
+        stage_conversation_flow(tx, row, update)
         tx.update(ref, update)
         return True
 
@@ -1904,7 +1964,7 @@ def commit_projection(
     # Bookkeeping only: which document, and whose write, costs this commit a try or the whole pass.
     watch = collisions.CommitWatch(key, {**recordings, **existing}, lead=SOURCE_FENCE_FIELDS)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(tx, batch_rows, batch_prepared, final):
         if guarded:
             # A locked-closure batch runs its body at most LOCKED_BATCH_EXECUTIONS times, whatever restarts it
@@ -1916,6 +1976,8 @@ def commit_projection(
                 metrics.safe_metric(lambda: logger.info('event=v3_locked_closure_executions outcome=capped'))
                 raise Conflict('v3_derived_budget')
         watch.begin()  # Counts the try: the retry runs this body again after a lock abort.
+        if watch.attempt > 1:
+            card_trace.record_batch(uid, batch_rows, existing, watch.attempt)
         observed = {}
         batch_moved = set()
         staged.clear()
@@ -2092,7 +2154,10 @@ def commit_projection(
             if skip_unchanged and write_equality.or_write(write_equality.same_patch, current, patch):
                 if count_row:
                     skipped_patches.add(ref.id)
+                if current.get('v3_pending') is True and patch.get('v3_pending') is True:
+                    stage_queue_rows(tx, 'conversations_v3', 'noop')
                 return
+            stage_conversation_flow(tx, current, patch)
             tx.update(ref, patch)
             if count_row:
                 written.add(ref.id)
@@ -2120,13 +2185,14 @@ def commit_projection(
                 continue
             # Every staged row, after its stamps and lineage, within Firestore's hard limits before it is sent.
             if cid in retirement_updates:
-                marker, payload = retirement_updates[cid]
-                tx.set(marker, payload)
+                retirement_updates[cid].stage(tx)
                 prepared_row.pop(transcript_part_retirement.PLANNED_FIELD, None)
             guard_staged(row, f'users/{uid}/conversations/{cid}')
+            stage_conversation_flow(tx, observed.get(cid) or {}, row)
             tx.set(coll.document(cid), row)
             written.add(cid)
         for cid, survivor in absorbed.items():
+            stage_conversation_flow(tx, observed.get(cid) or {}, {'summary_due_at': None})
             tx.update(
                 coll.document(cid),
                 {
@@ -2266,6 +2332,13 @@ def commit_projection(
             write_equality.same_outline_cache, uid, lease.get('outline_cache'), encrypted_cache
         ):
             lease_update['outline_cache'] = lease['outline_cache']
+        lease_update['outline_cache'] = outline_cache_storage.fit(
+            uid,
+            cache,
+            lease_update['outline_cache'],
+            {**lease, **lease_update},
+            f'users/{uid}/conversation_v3_leases/{key}',
+        )
         staged['lease'] = (lease, lease_update)
         update_if_changed(held, lease, lease_update, count_row=False)
         return observed, batch_moved, batch_prepared, skipped_ids, written, skipped_ids | skipped_patches, deleting
@@ -2351,6 +2424,7 @@ def commit_projection(
             else:
                 result = execute()
             observed, batch_moved, committed_prepared, skipped_ids, written, skipped, deleting = result
+            card_trace.record_batch(uid, batch_rows, existing, watch.attempt, written=written, skipped=skipped_ids)
             report_written(batch_rows, written)
         except Conflict:
             raise

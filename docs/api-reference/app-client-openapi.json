@@ -18128,18 +18128,6 @@
             "title": "Is Instructions Url",
             "type": "boolean"
           },
-          "mcp_oauth_tokens": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Mcp Oauth Tokens"
-          },
           "mcp_server_url": {
             "anyOf": [
               {

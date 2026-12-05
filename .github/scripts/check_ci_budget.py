@@ -205,8 +205,11 @@ def refresh(root: Path, sample_paths: tuple[Path, Path] | None = None, reseed: b
     aliases = sample_names(data) if sample_paths else {}
     counts, durations = sample(*sample_paths) if sample_paths else ({}, {})
     for name, wf in data["workflows"].items():
-        wf["owner"] = old_workflows.get(name, {}).get("owner", "CI maintainers")
-        wf["rationale"] = old_workflows.get(name, {}).get("rationale", "Initial workflow inventory")
+        old = old_workflows.get(name, {})
+        wf["owner"] = old.get("owner", "CI maintainers")
+        wf["rationale"] = old.get("rationale", "Initial workflow inventory")
+        if old.get("pr_scope_uses_push_paths") is True:
+            wf["pr_scope_uses_push_paths"] = True
     for key, job in data["jobs"].items():
         old = old_jobs.get(key, {})
         workflow = key.split("/", 1)[0]
@@ -226,6 +229,12 @@ def refresh(root: Path, sample_paths: tuple[Path, Path] | None = None, reseed: b
             job["expected_nightly_runs_per_day"] = old["expected_nightly_runs_per_day"]
         if "merge_group" in triggers:
             job["expected_merge_group_runs_per_day"] = old.get("expected_merge_group_runs_per_day", 0)
+            if "expected_merge_group_noop_runs_per_day" in old:
+                job["expected_merge_group_noop_runs_per_day"] = old["expected_merge_group_noop_runs_per_day"]
+            if "merge_group_noop_p50_minutes" in old:
+                job["merge_group_noop_p50_minutes"] = old["merge_group_noop_p50_minutes"]
+            if "merge_group_p50_minutes" in old:
+                job["merge_group_p50_minutes"] = old["merge_group_p50_minutes"]
         job["owner"] = old.get("owner", "CI maintainers")
         job["rationale"] = old.get("rationale", "2026-09-26 PR sample p50 x 1.25, rounded up" if minutes else "Unobserved in one-day PR sample; conservative 5-minute placeholder")
     data["schema"] = 1
@@ -272,6 +281,25 @@ def trigger_widened(before: dict, after: dict) -> bool:
     return False
 
 
+def push_paths_only_widened(before: dict, after: dict) -> bool:
+    """Return whether a trigger change only widens the push path selector."""
+    if "push" not in before or set(before) != set(after):
+        return False
+    if any(before[event] != after[event] for event in before if event != "push"):
+        return False
+    old = before.get("push")
+    new = after.get("push")
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return False
+    old_paths = set(old.get("paths", []))
+    new_paths = set(new.get("paths", []))
+    if not old_paths < new_paths or not old_paths <= new_paths:
+        return False
+    return {key: value for key, value in old.items() if key != "paths"} == {
+        key: value for key, value in new.items() if key != "paths"
+    }
+
+
 def totals(data: dict) -> tuple[dict, float]:
     daily = {"linux": 0, "macos": 0}
     signal = {}
@@ -288,9 +316,12 @@ def totals(data: dict) -> tuple[dict, float]:
                     daily[runner] += job["budget_p50_minutes"] * count * pr_runs
         if "merge_group" in triggers:
             merge_group_runs = job.get("expected_merge_group_runs_per_day", 0)
+            merge_group_noop_runs = job.get("expected_merge_group_noop_runs_per_day", 0)
+            merge_group_p50 = job.get("merge_group_p50_minutes", job["budget_p50_minutes"])
             for runner, count in job["runner_counts"].items():
                 if runner in daily:
-                    daily[runner] += job["budget_p50_minutes"] * count * merge_group_runs
+                    daily[runner] += merge_group_p50 * count * merge_group_runs
+                    daily[runner] += job.get("merge_group_noop_p50_minutes", 0) * count * merge_group_noop_runs
 
     def path_minutes(key: str, visiting: set[str]) -> float:
         if key in signal:
@@ -336,6 +367,9 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
             if not row.get("owner") or not row.get("rationale"):
                 errors.append(f"{key}: owner and rationale are required")
     pr_names = pr_workflows(actual)
+    for workflow, row in data.get("workflows", {}).items():
+        if "pr_scope_uses_push_paths" in row and not isinstance(row["pr_scope_uses_push_paths"], bool):
+            errors.append(f"{workflow}: pr_scope_uses_push_paths must be boolean")
     for key, job in data.get("jobs", {}).items():
         if not isinstance(job.get("budget_p50_minutes"), (int, float)) or job["budget_p50_minutes"] <= 0:
             errors.append(f"{key}: positive p50 budget required")
@@ -347,12 +381,26 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
         if not job.get("expected_runs_class"):
             errors.append(f"{key}: expected runs/day class required")
         workflow = key.split("/", 1)[0]
-        if workflow in pr_names and job.get("expected_runs_per_day", 0) == 0:
+        merge_group_only = job.get("if") == "github.event_name == 'merge_group'"
+        if workflow in pr_names and job.get("expected_runs_per_day", 0) == 0 and not merge_group_only:
             errors.append(f"{key}: PR job needs nonzero expected runs/day")
         if "merge_group" in actual["workflows"].get(workflow, {}).get("triggers", {}):
             group_runs = job.get("expected_merge_group_runs_per_day")
             if not isinstance(group_runs, (int, float)) or group_runs < 0:
                 errors.append(f"{key}: nonnegative expected merge-group runs/day required")
+            noop_runs = job.get("expected_merge_group_noop_runs_per_day", 0)
+            if not isinstance(noop_runs, (int, float)) or noop_runs < 0:
+                errors.append(f"{key}: nonnegative expected merge-group no-op runs/day required")
+            noop_p50 = job.get("merge_group_noop_p50_minutes", 0)
+            if noop_runs > 0 and (not isinstance(noop_p50, (int, float)) or noop_p50 <= 0):
+                errors.append(f"{key}: positive merge-group no-op p50 required when no-op runs are forecast")
+            group_p50 = job.get("merge_group_p50_minutes")
+            if group_p50 is not None and (not isinstance(group_p50, (int, float)) or group_p50 <= 0):
+                errors.append(f"{key}: positive merge-group p50 required when specified")
+        elif job.get("expected_merge_group_noop_runs_per_day", 0) > 0:
+            errors.append(f"{key}: merge-group no-op forecast requires a merge_group trigger")
+        elif job.get("merge_group_p50_minutes") is not None:
+            errors.append(f"{key}: merge-group p50 requires a merge_group trigger")
         if "dynamic" in job.get("runner_counts", {}):
             errors.append(f"{key}: dynamic runner cannot be budgeted; resolve the matrix runner classes")
     if errors:
@@ -379,10 +427,23 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                 generated = actual[section][key]
                 group_runs = row.get("expected_merge_group_runs_per_day", 0)
                 previous_group_runs = previous.get("expected_merge_group_runs_per_day", 0)
-                group_runs_changed = group_runs != previous_group_runs
+                noop_runs = row.get("expected_merge_group_noop_runs_per_day", 0)
+                previous_noop_runs = previous.get("expected_merge_group_noop_runs_per_day", 0)
+                noop_p50 = row.get("merge_group_noop_p50_minutes", 0)
+                previous_noop_p50 = previous.get("merge_group_noop_p50_minutes", 0)
+                group_p50 = row.get("merge_group_p50_minutes", 0)
+                previous_group_p50 = previous.get("merge_group_p50_minutes", 0)
+                group_runs_changed = (
+                    group_runs != previous_group_runs
+                    or noop_runs != previous_noop_runs
+                    or noop_p50 != previous_noop_p50
+                    or group_p50 != previous_group_p50
+                )
                 changed = any(previous.get(field) != row.get(field) for field in generated) or group_runs_changed
                 raised = section == "jobs" and (row["budget_p50_minutes"] > previous["budget_p50_minutes"] or row["expected_runs_per_day"] > previous["expected_runs_per_day"])
                 raised = raised or (section == "jobs" and group_runs > previous_group_runs)
+                raised = raised or (section == "jobs" and (noop_runs > previous_noop_runs or noop_p50 > previous_noop_p50))
+                raised = raised or (section == "jobs" and group_p50 > previous_group_p50)
                 if section == "jobs":
                     nightly_added = row.get("expected_nightly_runs_per_day", 0) - previous.get("expected_nightly_runs_per_day", 0)
                     total_added = row["expected_runs_per_day"] - previous["expected_runs_per_day"]
@@ -392,7 +453,7 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                 if changed or raised:
                     if row["rationale"] == previous.get("rationale"):
                         errors.append(f"{key}: structural or budget change needs rationale change")
-                    if section == "jobs" and changed and row["budget_p50_minutes"] == previous["budget_p50_minutes"] and row["expected_runs_per_day"] == previous["expected_runs_per_day"] and group_runs == previous_group_runs:
+                    if section == "jobs" and changed and row["budget_p50_minutes"] == previous["budget_p50_minutes"] and row["expected_runs_per_day"] == previous["expected_runs_per_day"] and group_runs == previous_group_runs and noop_runs == previous_noop_runs and noop_p50 == previous_noop_p50 and group_p50 == previous_group_p50:
                         # Pure narrowing is allowed without a number change.
                         widening = row["matrix_size"] > previous.get("matrix_size", 1) or row["runner"] != previous.get("runner") or row["if"] != previous.get("if") or row["runs_on"] != previous.get("runs_on")
                         if widening:
@@ -400,6 +461,30 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
         for workflow, row in data["workflows"].items():
             previous = base.get("workflows", {}).get(workflow)
             if previous and trigger_widened(previous.get("triggers", {}), row["triggers"]):
+                if push_paths_only_widened(previous.get("triggers", {}), row["triggers"]):
+                    if row.get("pr_scope_uses_push_paths") is not True:
+                        # Push-only path coverage does not change PR selection
+                        # unless a PR scope resolver reads that same list.
+                        continue
+                    # Some always-on PR workflows use their push path list as
+                    # the applicability policy for expensive jobs. Only those
+                    # scoped jobs gain PR runs when the list widens; their
+                    # daily forecast and rationale must move explicitly.
+                    for key, job in data["jobs"].items():
+                        if not key.startswith(workflow + "/") or key not in base.get("jobs", {}):
+                            continue
+                        if "needs.ci-tier.outputs.applies" not in str(job.get("if") or ""):
+                            continue
+                        before = base["jobs"][key]
+                        if (
+                            job["budget_p50_minutes"] == before["budget_p50_minutes"]
+                            and job["expected_runs_per_day"] == before["expected_runs_per_day"]
+                        ):
+                            errors.append(
+                                f"{workflow}: push path widening changes PR scope; "
+                                f"{key} needs an updated expected-runs or p50 budget"
+                            )
+                    continue
                 added_events = set(row["triggers"]) - set(previous.get("triggers", {}))
                 for key, job in data["jobs"].items():
                     if key.startswith(workflow + "/") and key in base.get("jobs", {}):

@@ -602,3 +602,21 @@ def test_the_read_budget_deadline_bounds_decode_and_feature_work():
     expired = ArtifactReadBudget(0.0, settle.READ_MAX_BYTES, settle.READ_MAX_OBJECTS)
     with pytest.raises(ArtifactReadLimit):
         settle.envelope_coverage([unit(voice(1.0, seed=1), 1000.0)], [job('r1', 1000.0, 1.0)], Artifacts({}), expired)
+
+
+async def test_handoff_drains_each_reserved_file_once_from_its_own_clock(covered, monkeypatch):
+    from utils.observability import queue_flow_transaction
+
+    covered.outcome['value'] = (settle.OUTSIDE, 0.0)
+    assert (await covered.upload()).status_code == 202
+    bundle = next(iter(covered.rows('wal_handoffs').values()))
+    for index, file_id in enumerate(covered.rows('wal_files')):
+        covered.client.rows[(NS + '_intakes', file_id)]['wal_pending_since'] = 100 + index
+    ages = []
+    monkeypatch.setattr(queue_flow_transaction, 'observe_drain_age', lambda *args: ages.append(args))
+    with pytest.raises(database.HandoffConflict):
+        database.settle(covered.client, NS, 'other-owner', bundle['job_id'], 'coverage')
+    assert ages == []
+    database.settle(covered.client, NS, UID, bundle['job_id'], 'coverage')
+    database.settle(covered.client, NS, UID, bundle['job_id'], 'coverage')
+    assert sorted(ages) == [('record_wal_handoff', 100, 'done'), ('record_wal_handoff', 101, 'done')]

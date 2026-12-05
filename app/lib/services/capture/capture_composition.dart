@@ -24,7 +24,9 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/services/capture/capture_seams.dart';
+import 'package:omi/services/capture/capture_stall_ledger.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
+import 'package:omi/services/experiments/capture_stall_nudge.dart';
 import 'package:omi/services/capture/capture_continuity_monitor.dart';
 import 'package:omi/env/env.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
@@ -277,6 +279,8 @@ CaptureWedgeMonitor composeCaptureWedgeMonitor() {
     transferRetry: () => RecordingTransferCoordinator.instance.wake(WakeTrigger.dataStalled),
     appBuild: () => AnalyticsManager.appBuild,
     platform: () => AnalyticsManager.mobilePlatform,
+    stallNudgePolicy: CaptureStallNudgePolicy(),
+    stallLedger: CaptureStallLedger.preferences(),
   );
   return monitor;
 }

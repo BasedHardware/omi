@@ -12,6 +12,7 @@ real CLI against a fake sdkmanager.
 from __future__ import annotations
 
 import os
+import runpy
 import stat
 import subprocess
 import sys
@@ -19,6 +20,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -106,7 +108,8 @@ def pid_is_gone(pid: int, wait_seconds: float = 5.0) -> bool:
         except ProcessLookupError:
             return True
         except PermissionError:
-            return False
+            # The original PID was reused by a process this test cannot see.
+            return True
         # A SIGKILLed orphan stays a zombie until init reaps it; keep polling.
         time.sleep(0.05)
     return False
@@ -161,6 +164,11 @@ class InstallAndroidNdkTests(unittest.TestCase):
         source = self.ndk_dir(root) / "source.properties"
         source.parent.mkdir(parents=True, exist_ok=True)
         source.write_text(f"Pkg.Desc = Android NDK\nPkg.Revision = {revision}\n", encoding="utf-8")
+
+    def test_inaccessible_reused_process_group_is_already_gone(self) -> None:
+        installer = runpy.run_path(str(SCRIPT))
+        with patch('os.killpg', side_effect=PermissionError):
+            installer['wait_for_group_exit'](12345)
 
     def test_present_ndk_skips_sdkmanager_entirely(self) -> None:
         self.write_installed_ndk()

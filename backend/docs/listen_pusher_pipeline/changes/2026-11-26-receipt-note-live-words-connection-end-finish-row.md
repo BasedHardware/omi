@@ -20,7 +20,10 @@ as a backstop. On the test phone this brought the reads from waits down to one p
 Not covered: a failed upload leaves no note and no wake (the backstop poll finds it). A lost note,
 Redis being down and the phone in the background are not tested.
 
-Admit an account to `receipt_long_poll` only together with this flag.
+The December 4 consolidation makes `receipt_long_poll` the sole rollout and rollback control once
+the API and receipt writers have upgraded. The flags response mirrors its answer under
+`receipt_finished_note` for released clients. An older phone without the paced backstop gets its
+unresolved handles back for ordinary status polling after its first completed wait.
 
 ## `vendor_recognizer_on_opened_app`: silence keeps the connection
 

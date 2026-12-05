@@ -62,6 +62,24 @@ Privacy/binding/erasure checks and retention remain the
 existing authority. See the [change note](listen_pusher_pipeline/changes/2026-11-17-tiered-upload-coalescing.md)
 and [rollout/capability schema](runbooks/batch-upload-coalescing.md).
 
+## Conversation ownership after End
+
+For accounts with `end_open_conversation`, a locked conversation carries its owner's End instant.
+Its stored transcript and recording claims retain priority. It can also take unclaimed speech from
+up to one silence gap before its start, bounded by the previous End and the end of an earlier
+conversation. Its reach stops at its End or the start of a later row that begins at or after
+its last stored line, whichever comes first. If historical End records overlap, the earliest
+eligible End owns unclaimed speech. Equal Ends use conversation start and then ID as tie-breaks.
+Before creating a conversation from live words, the builder checks nearby derived conversations,
+any existing owner of the exact End (including a deleted owner), the target ID and its tombstone.
+An incomplete ownership read defers creation.
+
+A newly created live-word record keeps the last live-word time and up to 600 expected speech
+timestamps, without word text. Its final summary becomes due once the stored transcript reaches
+the last live word and covers all expected timestamps within the two-second recogniser tolerance.
+Silence between expected words needs no transcript. The builder clears those timestamps and
+the completion marker together, so replaying a chunk cannot schedule another final summary.
+
 ## End checkpoint
 
 An opted-in Finish sends the same UUIDv4 on the audio lane and in the HTTP End headers.
@@ -3467,6 +3485,33 @@ or raw exception text. `blocked_byok` is an explicit recovery state: durable
 offline BYOK is not supported without a separately reviewed credential broker;
 the worker must never silently use Omi keys.
 
+#### Keyed managed notes
+
+`LISTEN_FINALIZATION_NOTES_V2_ADMISSION` defaults off. Setting it to `on`
+allows newly created managed listen-finalization jobs to persist
+`notes_gateway_protocol: 2` while `CONVERSATION_NOTES_AGENT_ENABLED` is off.
+The job producer cannot yet see the evidence used by the agent planner.
+Unpinned jobs retain their existing transport. Pinned jobs remain one-shot
+through redelivery and redrive, including after admission is disabled or
+agentic notes are re-enabled.
+
+Pinned one-shot managed notes use `POST /v1/chat/completions/operations-v2`
+with an `Idempotency-Key` bound to the original job and positive source
+revision. The gateway checks the request fingerprint separately. Jobs without
+a positive source revision use revision zero for one stable job identity.
+They cannot participate in Go handback.
+A successful response must acknowledge that key. A match on a committed
+operation returns the saved result without another provider dispatch.
+
+The dormant `LLM_GATEWAY_NOTES_RESULT_SWEEP_ENABLED` switch controls physical
+removal of expired sealed payloads. The sweep retains the attempt claim and
+its existing replay refusal. Activation requires recorded custody approval.
+
+Interrupted Go handback keeps the submitted source revision and key, advances
+the owner epoch, and creates a Python continuation in the same transaction.
+The continuation GETs the committed result in the original caller scope.
+A newer source revision has a separate key.
+
 #### Replay without changing listen admission
 
 `LISTEN_FINALIZATION_REPLAY_ENABLED` defaults on. The existing startup/periodic
@@ -6765,7 +6810,8 @@ continuation rollout off. An HTTP budget cut uses
 headers in every rollout mode. A replay of a completed row returns the existing
 conversation response, independent of enrichment capacity. An aged claim can be retaken
 only if the lease observed at intake still matches, using the stored transcript.
-See the [SCA-4146 change note](listen_pusher_pipeline/changes/2026-11-28-keyed-ios-from-segments-budget.md).
+See the [SCA-4146 change note](listen_pusher_pipeline/changes/2026-11-28-keyed-ios-from-segments-budget.md). The timing event marks the
+rollout cohort with `continued` ([SCA-3846 change note](listen_pusher_pipeline/changes/2026-12-04-from-segments-continued-cohort-field.md)).
 
 ### Mobile Standard batch admission (default off)
 
@@ -10548,8 +10594,7 @@ status, erasure and outstanding work. Keep a receipt-capable artifact serving
 until all obligations have settled; an older artifact cannot interpret them.
 
 The existing fleet timeliness sampler exports
-`omi_record_wal_handoff_pending_files` (capped at 10001; a saturated value is a
-lower bound), `omi_record_wal_handoff_oldest_age_seconds`, and the last successful
+`omi_record_wal_handoff_pending_files` (exact indexed count), `omi_record_wal_handoff_oldest_age_seconds`, and the last successful
 sample timestamp. An unavailable sample exports unknown values, never a healthy
 zero. Answer counters have only `accepted`, `replayed`, and `refused` outcomes.
 The exact `omi_record_wal_handoff_pending_bytes` gauge includes conservative

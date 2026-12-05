@@ -2577,6 +2577,7 @@ async def create_conversation_from_segments_user(
         and client_kind in {'desktop_macos', 'mobile_ios'}
         and serving_for(FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_ENV, uid, default='off')
     )
+    timing.continued = async_notes
     try:
         prepared = await await_within_request_deadline(
             lambda: run_blocking(
