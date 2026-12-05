@@ -118,6 +118,7 @@ environment_shared:
             name: '{env}-omi-backend-config'
             key: RECORD_TOKEN_LEASE_DEPLOYED_AT
           category: rollout
+        BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'off', category: ops_kill}
         BATCH_PIPELINE_SERVING_ENABLED:
           value: 'false'
           category: rollout
@@ -1031,6 +1032,7 @@ environment_shared:
             default: '0'
             category: rollout
           BATCH_PROJECTION_OUTBOX: {value: 'true', category: ops_kill}
+          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'off', category: ops_kill}
           BATCH_PIPELINE_SERVING_ENABLED:
             value: 'false'
             category: rollout
@@ -1438,6 +1440,7 @@ environment_shared:
             default: '0'
             category: rollout
           BATCH_PROJECTION_OUTBOX: {value: 'true', category: ops_kill}
+          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'off', category: ops_kill}
           BATCH_PIPELINE_SERVING_ENABLED:
             value: 'false'
             category: rollout
@@ -1821,6 +1824,7 @@ environment_shared:
             default: '0'
             category: rollout
           BATCH_PROJECTION_OUTBOX: {value: 'true', category: ops_kill}
+          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'off', category: ops_kill}
           BATCH_PIPELINE_SERVING_ENABLED:
             value: 'false'
             category: rollout
@@ -2179,6 +2183,7 @@ environment_shared:
             default: '0'
             category: rollout
           BATCH_PROJECTION_OUTBOX: {value: 'true', category: ops_kill}
+          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'off', category: ops_kill}
           BATCH_PIPELINE_SERVING_ENABLED:
             category: rollout
           BATCH_PIPELINE_WORKER_ENABLED:
