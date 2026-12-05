@@ -495,8 +495,10 @@ def test_warm_import_stays_under_budget():
     ('outcome', 'expected_status', 'expected_attempts', 'cleared'),
     [
         ('clears', 0, ['target', 'sibling', 'target'], True),
-        ('still-slow', 1, ['target', 'sibling', 'target'], False),
+        ('clears-on-last-check', 0, ['target', 'sibling', 'target', 'target'], True),
+        ('still-slow', 1, ['target', 'sibling', 'target', 'target'], False),
         ('assertion', 1, ['target', 'sibling'], False),
+        ('recheck-assertion', 1, ['target', 'sibling', 'target'], False),
         ('mixed', 1, ['target', 'sibling', 'target'], True),
     ],
 )
@@ -523,8 +525,12 @@ def test_cpu(case):
     attempts.write_text(previous + case + '\\n')
     outcome = os.environ['OUTCOME']
     if case == 'target':
-        cpu_clock[0] += 0.08 if outcome in ('clears', 'mixed') and 'target' in previous else 1.08
-        assert outcome != 'assertion', 'fixture assertion'
+        prior_attempts = previous.splitlines().count('target')
+        clears = (outcome in ('clears', 'mixed') and prior_attempts) or (
+            outcome == 'clears-on-last-check' and prior_attempts == 2
+        )
+        cpu_clock[0] += 0.08 if clears else 1.08
+        assert outcome != 'assertion' and not (outcome == 'recheck-assertion' and prior_attempts), 'fixture assertion'
     elif outcome == 'mixed':
         cpu_clock[0] += 1.08
         assert False, 'fixture sibling assertion'
@@ -556,3 +562,4 @@ def test_cpu(case):
     ledger = f'FLAKE-LEDGER timing-guard {test_file}::test_cpu[target with space] 1.080000 0.080000'
     assert (ledger in output) is cleared
     assert ('::warning title=Backend unit timing overrun cleared::' in output) is cleared
+    assert ('Backend fast unit duration guard failures' in output) is (outcome == 'still-slow')

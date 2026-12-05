@@ -4827,6 +4827,10 @@ FIELD_SITES = {
         # Expired-placeholder wire copy, not a stored terminal transition.
         ('project', 'status', "'completed'", ('status', 'structured', 'summary_retryable')),
     ],
+    'utils/conversations/home_step.py': [
+        # A failure past Home's age cutoff: list wire copy only, never stored (HOME_FAILURE_AGE_CUTOFF_ENABLED).
+        ('_aged_wire', 'status', "'completed'", ('status',)),
+    ],
 }
 
 # Phase 3 baseline reviewed against origin/main 148bf4c1c57073dba4ec9a750415f2c72f5adb87.

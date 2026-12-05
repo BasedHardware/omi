@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:omi/services/audio_sources/microphone_input.dart';
+import 'package:omi/services/capture/recording_lifecycle_telemetry.dart';
 import 'package:omi/services/capture/calendar_capture_gap_monitor.dart';
 import 'dart:io';
 
@@ -496,6 +497,8 @@ class CaptureReplayWorld {
         },
       ),
       now: clock.now,
+      // One clock: the recording's start and the controller's window closes compare against each other.
+      recordingTelemetry: RecordingLifecycleTelemetry(clock: clock.now),
       scheduling: scheduler,
       inProgressConversationLoader: () async {},
       deviceConnectionLoader: (deviceId) async => await deviceConnectionOverride?.call(deviceId) ?? deviceConnection,
@@ -668,6 +671,7 @@ class _ReplayCaptureController extends CaptureController {
     required super.connectivity,
     required super.authBoundary,
     required super.now,
+    super.recordingTelemetry,
     required super.scheduling,
     super.inProgressConversationLoader,
     super.audioCodecLoader,

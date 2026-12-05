@@ -58,6 +58,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import mobile_capture_health as capture_health  # noqa: E402
 import mobile_store_promote as promote  # noqa: E402
+import mobile_testflight_canary as testflight  # noqa: E402
 
 APP_ID = promote.APP_ID
 PACKAGE_NAME = promote.PACKAGE_NAME
@@ -144,14 +145,19 @@ class TrainError(Exception):
     pass
 
 
-def capture_health_hold(platform: str, *, build: str | None) -> str | None:
+def capture_health_hold(platform: str, *, build: str | None, allow_override: bool = True) -> str | None:
     """Why a rollout hop must hold on capture health, or None to proceed.
 
     Read-only PostHog check (mobile_capture_health.py), mirroring the operator
     gate's judge per (platform, build): the Android version code, or the iOS
     build attached to the live App Store version. No build holds. Fails closed; TRAIN_CAPTURE_HEALTH_OVERRIDE=<reason> lets a hop through.
     """
-    verdict = capture_health.check_rollout(platform, build=build)
+    if allow_override:
+        verdict = capture_health.check_rollout(platform, build=build)
+    else:
+        env = dict(os.environ)
+        env.pop(capture_health.OVERRIDE_ENV, None)
+        verdict = capture_health.check_rollout(platform, build=build, env=env)
     log(f"{platform} capture health: {verdict.reason}")
     return verdict.reason if verdict.hold else None
 
@@ -381,7 +387,8 @@ def ios_valid_builds(asc: Callable[..., object], version: str) -> list[tuple[int
         number = attrs.get("version")
         if not isinstance(number, str) or not promote.BUILD_RE.fullmatch(number):
             raise TrainError(f"TestFlight build for {version} has an invalid build number")
-        if attrs.get("processingState") != "VALID" or attrs.get("expired", False):
+        if (attrs.get("processingState") != "VALID" or attrs.get("expired", False)
+                or attrs.get("buildAudienceType") == "INTERNAL_ONLY"):
             continue
         builds.append((int(number), _resource_id(resource)))
     return builds
@@ -851,6 +858,86 @@ def _live_version_id(asc: Callable[..., object], state: IOSState) -> str:
     return next(v.id for v in ios_versions_in_state(asc, LIVE_STATE) if v.version == state.live_version)
 
 
+def check_ios_replacement(candidate: IOSCandidate) -> None:
+    """Preserve the attached binary unless Release records the blocking fix."""
+    try:
+        token = _asc_rest_token()
+        matches = list(testflight.versions(lambda path: testflight.asc_request(token, path), APP_ID, versionString=candidate.version))
+        if len(matches) > 1:
+            raise TrainError(f"multiple iOS App Store versions match {candidate.version}")
+        prior = matches[0][1] if matches else None
+        if prior is None or _resource_id(prior) == candidate.build_id:
+            return
+        old_number = _attributes(prior)["version"]
+    except (testflight.CanaryError, KeyError, TypeError, AttributeError) as exc:
+        raise TrainError(f"cannot verify the current App Store build for {candidate.version}: {exc}") from exc
+    reason = os.environ.get("TRAIN_IOS_REPLACEMENT_REASON", "").strip()
+    if not reason:
+        raise TrainError(
+            f"iOS {candidate.version}/{old_number} is already attached. "
+            "A release-blocking fix and its reason are required to replace it."
+        )
+    log("IOS_REPLACEMENT " + json.dumps({
+        "previous": f"{candidate.version}/{old_number}",
+        "replacement": f"{candidate.version}/{candidate.build_number}",
+        "reason": reason,
+    }))
+
+
+def run_ios_canary(pin: StorePin, *, retry: bool = False) -> None:
+    """A canary result is operator evidence and never grants App Store admission."""
+    receipt = {
+        "pin": f"{pin.version}/{pin.build}",
+        "group": testflight.EVERYONE,
+        "explicit_email_sent": False,
+        "member": None,
+        "external_state": None,
+    }
+    try:
+        token = _asc_rest_token()
+
+        def request(path, *args):
+            return testflight.asc_request(token, path, *args)
+
+        if retry:
+            # The initial operator audit already checked the exact candidate.
+            # Scheduled retries refresh the existing per-build regression check.
+            hold = capture_health_hold("ios", build=pin.build, allow_override=False)
+            if hold:
+                receipt.update(outcome="hold", reason=hold)
+                return
+
+        def current_build():
+            # Read the current submitted or public version and its exact build
+            # as a single App Store Connect snapshot. An upload alone can
+            # neither become a canary nor displace the pinned App Store build.
+            states = (*IN_FLIGHT_STATES, PENDING_STATE, LIVE_STATE)
+            rows = list(testflight.versions(request, APP_ID, appStoreState=",".join(states)))
+            if not rows:
+                return None
+            version, build = max(rows, key=lambda row: promote.version_parts(_attributes(row[0])["versionString"]))
+            if build is None or not pin.matches(_attributes(version)["versionString"], _attributes(build)["version"]):
+                return None
+            attrs = _attributes(build)
+            if attrs.get("processingState") != "VALID" or attrs.get("expired") is not False:
+                return None
+            if PHASED_RELEASE:
+                live = [row for row, _ in rows if _attributes(row)["appStoreState"] == LIVE_STATE]
+                if live:
+                    live_version = max(live, key=lambda row: promote.version_parts(_attributes(row)["versionString"]))
+                    if ios_phased_release_paused(_resource_id(live_version)):
+                        return None
+            receipt.update(app_store_version_id=_resource_id(version), build_id=_resource_id(build))
+            return build
+
+        outcome, member, external_state = testflight.reconcile(request, current_build)
+        receipt.update(outcome=outcome, member=member, external_state=external_state)
+    except (TrainError, testflight.CanaryError, KeyError, TypeError, AttributeError, ValueError) as exc:
+        receipt.update(outcome="error", reason=str(exc))
+    finally:
+        log("IOS_TESTFLIGHT_CANARY " + json.dumps(receipt, sort_keys=True))
+
+
 def run_ios(
     *,
     dry_run: bool,
@@ -941,6 +1028,8 @@ def run_ios(
     release_path = ensure_release_notes(candidate.version, release_date, write=not dry_run)
     notes = promote.require_notes(release_path, candidate.version, "ios") if release_path.is_file() else "<collected at run time>"
     locales = ios_live_locales(asc, live_id)
+    if scoped_pin is not None:
+        check_ios_replacement(candidate)
     if dry_run:
         log(f"DRY RUN: would submit build {candidate.build_number} ({candidate.version}) with notes for {len(locales)} locales")
         return f"ios=dry-run:{plan.action} {candidate.version} ({candidate.build_number})"
@@ -966,6 +1055,8 @@ def run_ios(
                 raise TrainError(f"phased rollout is not attached to {candidate.version}: {exc}") from exc
             log("phased rollout already attached; the create was rejected as a duplicate")
         phased_note = " (phased rollout attached; day 1 = 1%)"
+    if scoped_pin is not None:
+        run_ios_canary(scoped_pin)
     posture = RELEASE_TYPE + ("/phased" if PHASED_RELEASE else "")
     log(f"submitted {candidate.version} ({candidate.build_number}) for review; release type {posture}")
     return f"ios={plan.action} {candidate.version} ({candidate.build_number}) WAITING_FOR_REVIEW ({posture}){phased_note}"
@@ -1660,6 +1751,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--platform conflicts with the admitted TRAIN_PLATFORM scope")
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.date):
         parser.error("--date must be YYYY-MM-DD")
+    canary_pin = None
+    if advance_only and selected_platform in ("ios", "both"):
+        try:
+            canary_pin = store_pin("TRAIN_IOS_CANARY_PIN")
+            if canary_pin is not None and canary_pin.is_none:
+                raise TrainError("TRAIN_IOS_CANARY_PIN must identify an exact candidate")
+        except TrainError as exc:
+            parser.error(str(exc))
+    if canary_pin is not None and not args.dry_run:
+        run_ios_canary(canary_pin, retry=True)
+    if advance_only and os.environ.get("TRAIN_IOS_CANARY_ONLY") == "true":
+        if canary_pin is None or selected_platform != "ios":
+            parser.error("canary-only mode needs iOS scope and an exact canary pin")
+        return 0
     summaries = []
     failures = []
     for platform, runner in (("ios", run_ios), ("android", run_android)):

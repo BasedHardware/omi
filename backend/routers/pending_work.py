@@ -40,7 +40,7 @@ def pending_work(
     channel: Optional[str] = Header(None, alias=APP_CHANNEL_HEADER),
     home_ownership: Optional[str] = Header(None, alias=OWNERSHIP_HEADER),
 ):
-    attention = store.list_items(uid, limit=store.LIMIT)
+    attention = store.list_items(uid, limit=store.LIMIT, hide_aged=True)
     conversations = store.pending_conversations(uid)
     if ownership_enabled(uid):
         represented = {cid for item in conversations for cid in item['conversation_ids']}
@@ -57,7 +57,7 @@ def pending_work(
 
 @router.get('/v1/attention-items', response_model=AttentionItemsPage)
 def attention_items(uid: str = Depends(auth.get_current_user_uid)):
-    items = store.list_items(uid)
+    items = store.list_items(uid, hide_aged=True)
     return {'enabled': True, 'items': items, 'unseen_count': sum(not item['seen'] for item in items)}
 
 
@@ -121,7 +121,8 @@ def _claim_item(uid: str, item_id: str, idempotency_key: str | None = None) -> t
 def retry_all(
     request: RetryAllRequest, background_tasks: BackgroundTasks, uid: str = Depends(auth.get_current_user_uid)
 ):
-    items = [item for item in store.list_items(uid) if item['retryable']]
+    # Retry only what Activity shows; aged items stay hidden and unpaid.
+    items = [item for item in store.list_items(uid, hide_aged=True) if item['retryable']]
     request_ref = (
         db.collection('users')
         .document(uid)
