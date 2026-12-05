@@ -1,0 +1,131 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-connect-an-agent-hub.png",
+      "platform": "mobile-ios",
+      "description": "Connect an Agent: titles and status lines only (Connected, Last used, Waiting to connect)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-connect-an-agent-other-agents.png",
+      "platform": "mobile-ios",
+      "description": "Agents and Other Agents: any number of named agents plus Add an Agent",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-add-an-agent-sheet.png",
+      "platform": "mobile-ios",
+      "description": "Add an Agent sheet: one name field",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-muse-sign-in-sheet.png",
+      "platform": "mobile-ios",
+      "description": "Muse sign-in sheet: three short steps, client ID meta-muse in monospace",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-agent-prompt-sheet.png",
+      "platform": "mobile-ios",
+      "description": "Agent prompt sheet after copy: one-time link note, New Link, Copy Key",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-active-agent-sheet.png",
+      "platform": "mobile-ios",
+      "description": "Connected agent sheet: last used, New Link, Revoke",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-claude-connect-sheet.png",
+      "platform": "mobile-ios",
+      "description": "Claude sheet: steps as titles, server link shown",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-ios-onboarding-ai-tools-grid.png",
+      "platform": "mobile-ios",
+      "description": "Onboarding: grid of AI apps; a tap opens that app's setup",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-ios-onboarding-ai-tools-grid-light.png",
+      "platform": "mobile-ios",
+      "description": "Onboarding grid, light",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-mobile-ios-home-row-agent.png",
+      "platform": "mobile-ios",
+      "description": "Home row: Connect the AI tools you already use to Omi, folder of app logos, swipe to dismiss",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "011-mobile-ios-home-row-agent-light.png",
+      "platform": "mobile-ios",
+      "description": "Home agent row, light, Claude first after onboarding answer",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "012-mobile-ios-home-row-agent-dismissed-gear-hint.png",
+      "platform": "mobile-ios",
+      "description": "After swiping the agent row away: the Settings gear hint",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "013-mobile-ios-home-row-payment.png",
+      "platform": "mobile-ios",
+      "description": "Home row: card declined (tap updates the card)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "014-mobile-ios-home-row-payment-monthly.png",
+      "platform": "mobile-ios",
+      "description": "Home row: card declined with the server's monthly price (tap asks Update or Switch to Monthly)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "015-mobile-ios-home-row-quiet-payer.png",
+      "platform": "mobile-ios",
+      "description": "Home row: no recordings in 5 days",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "016-mobile-ios-home-row-free-minutes.png",
+      "platform": "mobile-ios",
+      "description": "Home row: free minutes as a progress bar with the reset date",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "017-mobile-ios-home-row-new-owner-offer.png",
+      "platform": "mobile-ios",
+      "description": "Home row: new-owner offer as an inverted row, price from the server",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "018-mobile-ios-home-row-new-owner-offer-light.png",
+      "platform": "mobile-ios",
+      "description": "New-owner offer row, light",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

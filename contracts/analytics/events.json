@@ -7192,6 +7192,156 @@
         "capture-stall-prevalence"
       ],
       "correlation": null
+    },
+    {
+      "id": "agentConnectOptionTapped",
+      "wire_name": "Agent Connect Option Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "surface": {
+          "type": "enum",
+          "wire_name": "surface",
+          "values": [
+            "settings",
+            "home_card",
+            "onboarding"
+          ]
+        },
+        "option": {
+          "type": "enum",
+          "wire_name": "option",
+          "values": [
+            "chatgpt",
+            "claude",
+            "dot",
+            "duet",
+            "muse",
+            "grok_bot",
+            "instinct",
+            "hermes",
+            "openclaw",
+            "custom",
+            "add_agent"
+          ]
+        }
+      },
+      "consumers": [
+        "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "agentKeyCreated",
+      "wire_name": "Agent Key Created",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "agent": {
+          "type": "enum",
+          "wire_name": "agent",
+          "values": [
+            "grok_bot",
+            "instinct",
+            "hermes",
+            "openclaw",
+            "custom"
+          ]
+        },
+        "method": {
+          "type": "enum",
+          "wire_name": "method",
+          "values": [
+            "prompt",
+            "key"
+          ]
+        }
+      },
+      "consumers": [
+        "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "onboardingAiToolsAnswered",
+      "wire_name": "Onboarding AI Tools Answered",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "chatgpt": {
+          "type": "bool",
+          "wire_name": "chatgpt"
+        },
+        "claude": {
+          "type": "bool",
+          "wire_name": "claude"
+        },
+        "codingAgents": {
+          "type": "bool",
+          "wire_name": "coding_agents"
+        },
+        "personalAgents": {
+          "type": "bool",
+          "wire_name": "personal_agents"
+        },
+        "other": {
+          "type": "bool",
+          "wire_name": "other"
+        },
+        "none": {
+          "type": "bool",
+          "wire_name": "none"
+        }
+      },
+      "consumers": [
+        "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeAgentCardShown",
+      "wire_name": "Home Agent Card Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeAgentCardTapped",
+      "wire_name": "Home Agent Card Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeAgentCardDismissed",
+      "wire_name": "Home Agent Card Dismissed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "agent-connect"
+      ],
+      "correlation": null
     }
   ],
   "transport_dispositions": {
