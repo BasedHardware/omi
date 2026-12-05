@@ -149,13 +149,14 @@ EXCEPTIONS: dict[str, SelectorException] = {
     ),
     'database.batch_pipeline_quarantine_recovery.fresh_recovery_candidates': SelectorException(
         'Goal: Pipeline',
-        'Held quarantines in a bounded refusal window or the optional admission-time catch-up window; '
-        'a handed-over unit leaves the page by its recovery_state',
+        'Fresh pages use the quarantine clock and catch-up uses the admission clock. The parking page selects aged '
+        'failed holds and checkpoints past rows that are fenced. Handoff and parking both remove rows from '
+        'their previous query state',
         64,
-        'recovery window pass (every 5 s on the leader) while BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS is set',
+        'paced recovery windows and failed-hold parking on the recovery leader',
         date(2026, 12, 18),
         'Retire with recovery_candidates when the due recovery inbox replaces both state scans',
-        '5df1e69daa210deb39ba18b8fc93c4fdaa2a2742fdb2a43b6f1db293be038e0f',
+        '67710a395e66d1428fca36a632a9b79b944ef189dbd716fbe5bb15b418d54db5',
     ),
     'database.batch_pipeline_quarantine_recovery.held_candidates': _legacy(
         'Legacy held candidate page lacks actionable deadline',

@@ -2308,6 +2308,10 @@ overlay:
           BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS:
             value: '900'
             category: reliability
+          # Pace the recent backfill across all owners. Remove after the backfill drains.
+          BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS:
+            value: '172800'
+            category: reliability
           # Explicit shared-speech rollback; GKE hosts remain off.
           BATCH_PIPELINE_ENABLED:
             value: 'true'

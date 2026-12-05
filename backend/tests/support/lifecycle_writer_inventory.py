@@ -941,6 +941,12 @@ FIELD_SITES = {
     ],
     'database/batch_pipeline_quarantine_recovery.py': [
         (
+            'RecoveryStore.park_quarantined.commit',
+            'state',
+            "'quarantine_parked'",
+            ('quarantine_parked_at', 'recovery_state', 'state'),
+        ),
+        (
             'RecoveryStore.settle.commit',
             'state',
             "'result_ready'",

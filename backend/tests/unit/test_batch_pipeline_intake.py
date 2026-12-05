@@ -741,3 +741,26 @@ def test_an_upload_with_other_waiting_work_keeps_the_plain_queued_answer(cohort,
     allowance_upload(store, sibling_state)
     status = durable_status(store, 'synthetic-owner', 'bp_first')
     assert status['status'] == 'queued' and 'reason_code' not in status and status['poll_after_ms'] == 3000
+
+
+def test_batch_owned_upload_with_unsupported_language_uses_provider_even_with_legacy_on(cohort):
+    from config.policy import resolve_batch_policy
+    from utils.batch_pipeline.intake import _select_intake_route
+    from utils.sync.legacy_dark import LegacySyncMode
+
+    route, provider, overflow = _select_intake_route(
+        'ja',
+        uid='synthetic-owner',
+        byok=False,
+        policy=resolve_batch_policy('synthetic-owner'),
+        mode=LegacySyncMode.ON,
+        vendor_table=False,
+        store=MemoryStore(),
+        priority=0,
+        sync_predecessor=False,
+        batch_owned=True,
+    )
+    assert provider
+    assert route.stt_route == 'provider'
+    assert route.provider_reason == 'unsupported_language'
+    assert overflow is None
