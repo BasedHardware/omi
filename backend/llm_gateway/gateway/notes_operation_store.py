@@ -126,7 +126,7 @@ class NotesOperationStore(Store):
         oversized = response is not None and len(response.body) > MAX_RESULT_BYTES
         if now >= self.deadline:
             raise IdempotencyError(410, 'idempotency_expired')
-        update = {'state': 'indeterminate'}
+        update: dict[str, Any] = {'state': 'indeterminate'}
         if response is not None and event and not oversized:
             nonce = os.urandom(12)
             plaintext = response.status.to_bytes(2, 'big') + response.body
