@@ -203,6 +203,12 @@ def resolve(key: str, uid: str) -> Resolved | None:
     return evaluate(rule, uid) if rule is not None else None
 
 
+def admits_chunk_diagnostics(uid: str, platform: str) -> bool:
+    """Use the server enrollment at write time, including platform limits and explicit exclusions."""
+    rule = snapshot().rules.get('mobile-private-chunk-diagnostics')
+    return bool(rule and 'mobile' in rule.surfaces and evaluate(rule, uid, platform).enabled)
+
+
 def _build_number(value: str | None) -> int | None:
     if not value or not value.isascii() or not value.isdecimal():
         return None

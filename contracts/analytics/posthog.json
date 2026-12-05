@@ -1,5 +1,5 @@
 {
- "$comment": "Single source of truth for PostHog project 302298 ingestion (SCA-3665). Edit in a PR; scripts/check_posthog_config.py prints the cost; scripts/posthog/apply.py applies it after merge. PostHog is for product analytics only.",
+ "$comment": "Single source of truth for PostHog ingestion (SCA-3665). Edit in a PR; scripts/check_posthog_config.py prints the cost; scripts/posthog/apply.py applies it after merge. PostHog is for product analytics only.",
  "project_id": 302298,
  "measured": {
   "window": "7 days to 2026-11-23T10:30Z",
@@ -7,13 +7,13 @@
  },
  "feature_flags": {
   "measured_requests_per_day": 157105,
-  "source": "/api/billing/usage feature_flag_requests, team 302298: mean of 2026-11-16..22. All of it is project 302298. Billing counts the residual from older mobile builds; current mobile, desktop and web/app builds block /flags, and backend proactivity_flags made 0 PostHog calls in 7 days (GMP, ro-prod).",
+  "source": "/api/billing/usage feature_flag_requests: 7-day mean of the residual billed requests, which come from older mobile builds; current mobile, desktop and web/app builds block /flags, and backend proactivity_flags made 0 PostHog calls in 7 days (GMP, ro-prod).",
   "note": "Update this from a fresh billing measurement; the estimate prices flags as measured_requests_per_day x days_per_month."
  },
  "budget": {
   "monthly_usd": 500,
   "days_per_month": 30,
-  "source": "PostHog price tiers (per unit); warehouse price derived from the 2026-11-23T07:44:58Z projection ($807.83 for 136.4M rows).",
+  "source": "PostHog public price tiers (per unit); warehouse per-row rate derived from billing projection.",
   "tiers": {
    "events": [
     [
@@ -66,10 +66,10 @@
   },
   "planned": [],
   "waiver": {
-   "monthly_usd": 675,
+   "monthly_usd": 685,
    "by": "David Zhang",
    "date": "2026-12-05",
-   "reason": "PostHog /flags requests from Android 1.0.573 (about 2,245 users) and other old builds cannot be cut without user-visible flag fallbacks; return to 500 when they upgrade (SCA-3665). Raised from 660 to 675 on 2026-12-04 to keep MCP Active in full for new-account retention indicators; confirmed by David Zhang on 2026-12-05 (ANX event:ev-46539da01ce0c492a125).",
+   "reason": "PostHog /flags requests from Android 1.0.573 (about 2,245 users) and other old builds cannot be cut without user-visible flag fallbacks; return to 500 when they upgrade (SCA-3665). Raised from 660 to 675 on 2026-12-04 to keep MCP Active in full for new-account retention indicators; confirmed by David Zhang on 2026-12-05. Raised from 675 to 685 on 2026-12-05 by David Zhang in the agent connect PR (#27463) thread to keep Agent Key Created, Agent Connect Option Tapped and the Home agent card events in full, so the agent connect funnel reads exact counts.",
    "expires": "2027-01-31"
   }
  },
@@ -294,7 +294,14 @@
     "Pendant Stop Question Dismissed",
     "Capture Day Marked",
     "Add MCP Server Opened",
-    "MCP Active"
+    "MCP Active",
+    "Agent Key Created",
+    "Agent Connect Option Tapped",
+    "Home Agent Card Shown",
+    "Home Agent Card Tapped",
+    "Home Agent Card Dismissed",
+    "MCP Key Created",
+    "MCP Key First Used"
    ],
    "note": "Listed events skip the default sample; later sample stages still apply to them. $-events (except $rageclick) and names containing the hog-source markers also pass; that rule lives in the function source, not in inputs."
   },
@@ -409,7 +416,7 @@
    {
     "source_id": "01a0e94f-760d-0000-7ad7-252a71bcb061",
     "schema_id": "01a0e94f-87bd-0000-e7d4-d011f73d90f8",
-    "name": "gcp_billing_export_resource_v1_01B287_9348DC_02D256",
+    "name": "gcp_billing_export_resource_v1_raw",
     "should_sync": false,
     "sync_type": "full_refresh",
     "est_rows_per_run": 31383948,
@@ -439,15 +446,15 @@
   ],
   "unmanaged": {
    "sources": [
-    "MetaAds (4 accounts)",
-    "GoogleAds (2)",
+    "MetaAds",
+    "GoogleAds",
     "TikTokAds",
     "Klaviyo",
     "Shopify",
     "Stripe"
    ],
    "est_rows_per_month": 1900000,
-   "note": "Marketing and finance sources, not managed by apply.py. Row estimate derived: 136.4M projected rows minus the raw GCP export (31.38M x 30/7)."
+   "note": "Marketing and finance sources, not managed by apply.py."
   }
  },
  "events": {
@@ -1520,7 +1527,7 @@
     "Mvg5MnDK"
    ],
    "preserve_coverage": true,
-   "note": "The six daily, weekly and monthly charts on dashboard 2448778 currently see opens from a 2% sample of distinct IDs. Full capture recorded 4,215 opens over 24 UTC days (2026-11-04 through 2026-11-27). At 176/day and the modeled tiers in December 2026, moving to 100% would add about 5,174 identified events and $0.54 per 30 days. Restore full capture for absolute counts when the project budget allows."
+   "note": "Charts currently see opens from a 2% sample of distinct IDs; restore full capture for absolute counts when the project budget allows."
   },
   "Diagnostics Send Failed": {
    "est_events_per_day": 7,
@@ -2557,7 +2564,7 @@
     "nX4yHJZR",
     "Ljh22BGA"
    ],
-   "sampled": "2% default since 2026-11-23 (David: $660 waiver, weakest readers). Readers are saved insights last viewed 10-11 (xkycBQGR, nX4yHJZR) and 10-27 (Ljh22BGA); not in Omi TV qualified activity."
+   "sampled": "2% default since 2026-11-23 (weakest readers, not in Omi TV qualified activity)."
   },
   "Saved Pendant Reconnect": {
    "est_events_per_day": 240036,
@@ -3276,7 +3283,7 @@
    "reader": [
     "wal-custody-audit"
    ],
-   "note": "Measured 74,414 stored/day at 2.0% on 2026-12-05 (posthog-spend/current.md) = ~3.72M raw/day. Cut to 0.1% (~3.7k/day kept for aggregate wal-custody-audit ratios; David 2026-12-05 ANX event:ev-80e45142428051256367)."
+   "note": "Measured 74,414 stored/day at 2.0% on 2026-12-05 (posthog-spend/current.md) = ~3.72M raw/day. Cut to 0.1% (~3.7k/day kept for aggregate wal-custody-audit ratios; David Zhang 2026-12-05)."
   },
   "WAL Receipt Recovery": {
    "est_events_per_day": 1000,
@@ -3613,6 +3620,78 @@
     "contracts/analytics/consumers/capture-stall-prevalence.hogql"
    ],
    "note": "Pre-release sizing assumption (SCA-6567): one entry and at most one clear per condition per pendant user-day, while capture-stall-nudge-v1 resolves to shadow. Sized from the looser wedge signals measured in PostHog over 30 days to 2026-12-05 (upload_silence about 1,212 users/day, Local WAL Stuck about 738 users/day), assuming each stalled user-day also shows the matching signal that day: 2 x (1,212 + 738) = 3,900. Sampled at the 2% keep-list default, about 78 stored rows a day. Replace it with a 7-day count reweighted by omi_sample_pct once live."
+  },
+  "Agent Connect Option Tapped": {
+   "est_events_per_day": 300,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/agent-connect.sql"
+   ],
+   "note": "Mobile: a row tapped on Connect an Agent, the Home agent card or the onboarding AI step, with surface and option. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "Agent Key Created": {
+   "est_events_per_day": 40,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/agent-connect.sql"
+   ],
+   "note": "Mobile: an agent key made from Connect an Agent, by agent label and method (prompt or copied key). Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "Onboarding AI Tools Answered": {
+   "est_events_per_day": 155,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/agent-connect.sql"
+   ],
+   "note": "Mobile onboarding answer to which AI tools the person uses (one boolean per group). Kept by the onboard name rule. Estimate: Onboarding Step Found Omi Completed (155 a day), the step before it. Replace with a 7-day count once a release carries it."
+  },
+  "Home Agent Card Shown": {
+   "est_events_per_day": 2000,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/agent-connect.sql"
+   ],
+   "note": "Mobile Home card that offers Connect an Agent, at most once per local day per account. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "Home Agent Card Tapped": {
+   "est_events_per_day": 150,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/agent-connect.sql"
+   ],
+   "note": "Mobile Home agent card tapped. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "Home Agent Card Dismissed": {
+   "est_events_per_day": 400,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/agent-connect.sql"
+   ],
+   "note": "Mobile Home agent card swiped away. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "MCP Key Created": {
+   "est_events_per_day": 60,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "backend/docs/mcp-analytics.md"
+   ],
+   "note": "Server (backend/utils/mcp_key_telemetry.py): one row per MCP key made, with the bounded agent label from the key name. Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "MCP Key First Used": {
+   "est_events_per_day": 50,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "backend/docs/mcp-analytics.md"
+   ],
+   "note": "Server (backend/utils/mcp_key_telemetry.py): one row when an MCP key authenticates for the first time, with the agent label and hours since the key was made. Created minus first used, per agent, is the never-used count. Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
   }
  }
 }

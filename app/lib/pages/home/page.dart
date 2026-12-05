@@ -46,7 +46,7 @@ import 'package:omi/pages/home/home_widgets_publisher.dart';
 import 'package:omi/pages/home/plan_refresh_on_resume.dart';
 import 'package:omi/pages/phone_calls/active_call_banner.dart';
 import 'package:omi/pages/home/widgets/recap_notification_sheet.dart';
-import 'package:omi/pages/settings/connect_agent/connect_ai_prompt_page.dart';
+import 'package:omi/pages/settings/connect_agent/settings_gear_hint.dart';
 import 'package:omi/pages/settings/daily_summary_detail_page.dart';
 import 'package:omi/pages/settings/settings_drawer.dart';
 import 'package:omi/pages/search/global_search.dart';
@@ -65,7 +65,6 @@ import 'package:omi/providers/message_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/services/integrations/apple_reminders_sync_service.dart';
-import 'package:omi/services/agent_connect/connect_ai_prompt.dart';
 import 'package:omi/services/notifications/recap_notification_ask.dart';
 import 'package:omi/services/quick_actions_service.dart';
 import 'package:omi/utils/first_run_launch.dart';
@@ -155,9 +154,6 @@ class _HomePageProductState extends State<_HomePageProduct> {
     if (!usage.showSubscriptionUI) return;
     if (usage.subscription?.subscription.plan.isPaid == true) return;
     if (usage.subscription?.trialEligible != true) return;
-    // This open belongs to the trial sheet; the Connect AI page waits for a later one. Only when the
-    // sheet really shows: an ineligible reader's open stays free for it.
-    ConnectAiPrompt.instance.holdForThisOpen();
     PlatformManager.instance.analytics.track('Home Trial Sheet Shown', properties: {'source': 'home_next_launch'});
     if (!mounted) return;
     final bought = await routeToPage(context, const TrialPaywallPage(source: 'home_next_launch'));
@@ -247,11 +243,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
   late final VoidCallback _releaseFeedbackClearance;
   Timer? _announcementTimer;
 
-  /// The Settings gear, so a one-time callout can point at it.
+  /// The Settings gear, so a one-time callout can point at it ([SettingsGearAnchor]).
   final GlobalKey _settingsButtonKey = GlobalKey();
 
-  /// A second Connect AI check on a cold open, after the trial sheet has had time to decide.
-  Timer? _connectAiRecheckTimer;
+  /// A second home-prompt check on a cold open, after the trial sheet has had time to decide.
+  Timer? _homePromptsRecheckTimer;
   Timer? _homeWidgetFreshnessTimer;
 
   void _ensurePageInitialized(int pageIndex) {
@@ -426,7 +422,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       }
     } else if (state == AppLifecycleState.resumed) {
       event = 'App is resumed';
-      ConnectAiPrompt.instance.releaseHold();
       _homePromptShownThisOpen = false;
       unawaited(_maybeOfferHomePrompts());
       unawaited(_syncNotificationsTurnedOnElsewhere());
@@ -498,6 +493,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
 
   @override
   void initState() {
+    SettingsGearAnchor.current = _settingsButtonKey;
     ListenClientState.startSurfaceReporting();
     _homeForNewest = context.read<HomeProvider?>()?..onShowNewest = _showNewest;
     unawaited(
@@ -632,8 +628,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
         unawaited(_maybeOfferHomePrompts());
         // The trial sheet may still be waiting on the subscription (up to 6 s); look again once it
         // has decided, so an open it did not use is not lost.
-        _connectAiRecheckTimer?.cancel();
-        _connectAiRecheckTimer = Timer(const Duration(seconds: 8), () {
+        _homePromptsRecheckTimer?.cancel();
+        _homePromptsRecheckTimer = Timer(const Duration(seconds: 8), () {
           if (mounted) unawaited(_maybeOfferHomePrompts());
         });
 
@@ -703,14 +699,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
   }
 
   Future<void> _maybeOfferHomePrompts() async {
-    await Future.wait([_maybeAskRecapNotifications(), _maybeOfferConnectAi()]);
+    await _maybeAskRecapNotifications();
     // Already queued from an earlier open that Home was covered for: try them again now.
     PromptQueue.instance.pump();
   }
 
   /// The in-context notification ask: the first open after a daily recap exists while
-  /// notifications are off ([RecapNotificationAsk]). Ahead of Connect AI: notifications carry the
-  /// recap itself.
+  /// notifications are off ([RecapNotificationAsk]).
   Future<void> _maybeAskRecapNotifications() async {
     final ask = RecapNotificationAsk.instance;
     final uid = SharedPreferencesUtil().uid;
@@ -729,27 +724,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
         if (outcome == RecapNotificationOutcome.viewRecap) {
           await routeToPage(context, DailySummaryDetailPage(summaryId: check.recap.id, summary: check.recap));
         }
-      },
-    );
-  }
-
-  /// The one-time "Bring Omi into the AI you already use" page. [ConnectAiPrompt] decides when
-  /// (first open 12 h after onboarding, with a conversation, nothing connected yet); it waits in
-  /// [PromptQueue] until Home itself is the visible route, so it never covers something opened.
-  Future<void> _maybeOfferConnectAi() async {
-    final prompt = ConnectAiPrompt.instance;
-    if (!await prompt.shouldShow(onboardingLaunch: FirstRunLaunch.deferred)) return;
-    if (!mounted) return;
-    PromptQueue.instance.enqueue(
-      'connect-ai',
-      PromptPriority.low,
-      canShowNow: _homeIsVisible,
-      show: (_) async {
-        // Held, not spent: it stays armed and is queued again on the next open.
-        if (!mounted || prompt.isDone || _homePromptShownThisOpen) return;
-        _homePromptShownThisOpen = true;
-        prompt.markDone();
-        await ConnectAiPromptPage.present(context, settingsAnchor: _settingsButtonKey);
       },
     );
   }
@@ -1265,6 +1239,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
 
   @override
   void dispose() {
+    if (SettingsGearAnchor.current == _settingsButtonKey) SettingsGearAnchor.current = null;
     _coveredBy?.removeStatusListener(_onCoverChanged);
     if (_homeForNewest?.onShowNewest == _showNewest) _homeForNewest?.onShowNewest = null;
     HomeNavigation.unregister(_openRoute);
@@ -1274,7 +1249,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       'home-announcements',
       'device-tutorial',
       'firmware-announcements',
-      'connect-ai',
       'recap-notifications',
       PendantStopQuestion.promptId,
     ]) {
@@ -1283,8 +1257,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     _releaseFeedbackClearance();
     _announcementTimer?.cancel();
     _announcementTimer = null;
-    _connectAiRecheckTimer?.cancel();
-    _connectAiRecheckTimer = null;
+    _homePromptsRecheckTimer?.cancel();
+    _homePromptsRecheckTimer = null;
     _homeWidgetFreshnessTimer?.cancel();
     _homeWidgetFreshnessTimer = null;
     WidgetsBinding.instance.removeObserver(this);

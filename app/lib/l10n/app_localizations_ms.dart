@@ -13621,7 +13621,7 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get connectAgentComputerAgentsSubtitle =>
-      'Salin satu gesaan. Omi membuat kunci khas untuk ejen itu dan menghantarnya dengan selamat.';
+      'Muse log masuk. Yang lain menerima satu gesaan dengan kunci khas untuknya, dihantar dengan selamat.';
 
   @override
   String get connectAgentOtherAgent => 'Ejen Lain';
@@ -16730,6 +16730,162 @@ class AppLocalizationsMs extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Harga $price untuk tahun pertama Pro tamat $date';
   }
+
+  @override
+  String get connectAgentAdd => 'Tambah Ejen';
+
+  @override
+  String get connectAgentAddTitle => 'Tambah Ejen';
+
+  @override
+  String get connectAgentAddBody =>
+      'Namakan ejen yang anda mahu sambungkan. Ia mendapat kunci sendiri, jadi anda boleh lihat bila ia kali terakhir guna Omi dan batalkannya secara berasingan.';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, pembantu saya…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Masukkan nama untuk ejen.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Guna $max aksara atau kurang.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Guna nama tanpa “(Omi app)”.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'Anda telah menyambungkan ejen bernama $name. Buka ia dari senarai sebagai gantinya.';
+  }
+
+  @override
+  String get connectAgentCopyKeyInstead => 'Tidak dapat buka pautan? Salin kunci sebagai gantinya';
+
+  @override
+  String get connectAgentCopyKeyHint => 'Untuk ejen yang menyimpan rahsia hanya dalam vault yang anda isi sendiri.';
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Kunci disalin. Tampalkan hanya ke vault rahsia ejen anda, kemudian kosongkan papan klip.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Salin kunci itu sendiri?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Sesiapa dengan kunci ini boleh membaca kenangan dan perbualan Omi anda sehingga anda membatalkannya. Tampalkan hanya ke vault rahsia $name, jangan sesekali ke sembang.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Salin Kunci';
+
+  @override
+  String get connectAgentKeyWhat => 'Kunci';
+
+  @override
+  String get connectAgentReconnect => 'Sambung Semula dengan Pautan Baharu';
+
+  @override
+  String get connectAgentSignInSubtitle => 'Menyambung dengan log masuk Omi';
+
+  @override
+  String connectAgentUsesConnection(String app) {
+    return 'Menggunakan sambungan $app anda';
+  }
+
+  @override
+  String get connectAgentYourAgents => 'Ejen Lain';
+
+  @override
+  String get connectAgentYourAgentsSubtitle =>
+      'Ejen pengekodan dan apa-apa ejen yang menyokong MCP. Tambah sebanyak yang anda mahu.';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'Putuskan $name?';
+  }
+
+  @override
+  String get connectMuseSubtitle => 'Muse log masuk ke Omi. Tiada kunci untuk disalin.';
+
+  @override
+  String get connectMuseStepPrompt => 'Tampal gesaan ke dalam Muse';
+
+  @override
+  String get connectMuseStepPromptBody => 'Muse menyediakan sambungan Omi dan meminta ID klien daripada anda.';
+
+  @override
+  String get connectMuseStepClientId => 'Masukkan ID klien Omi';
+
+  @override
+  String connectMuseStepClientIdBody(String clientId) {
+    return 'Taip $clientId bila Muse minta, dan biarkan rahsia klien kosong.';
+  }
+
+  @override
+  String get connectMuseStepApprove => 'Buka pautan dan log masuk ke Omi';
+
+  @override
+  String get connectMuseStepApproveBody =>
+      'Muse akan hantar pautan log masuk kepada anda. Luluskan Omi dengan akaun yang sama anda guna di sini, kemudian kembali.';
+
+  @override
+  String get connectMuseCopyClientId => 'Salin ID Klien';
+
+  @override
+  String get connectMuseClientIdWhat => 'ID Klien';
+
+  @override
+  String get homeAgentCardTitle => 'Sambungkan alat AI yang anda sudah gunakan ke Omi';
+
+  @override
+  String get homeAgentCardBody =>
+      'Sambungkan ChatGPT, Claude, atau ejen sendiri supaya ia boleh menjawab daripada perbualan dan kenangan anda.';
+
+  @override
+  String get onboardingAiToolsTitle => 'AI mana yang anda guna?';
+
+  @override
+  String get onboardingAiToolsSubtitle =>
+      'Omi boleh berikan mereka kenangan dan perbualan anda. Pilih semua yang berkenaan.';
+
+  @override
+  String get onboardingAiToolsCoding => 'Ejen pengekodan';
+
+  @override
+  String get onboardingAiToolsPersonal => 'Ejen peribadi';
+
+  @override
+  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
+
+  @override
+  String get onboardingAiToolsOther => 'Lain-lain';
+
+  @override
+  String get onboardingAiToolsConnect => 'Sambung Sekarang';
+
+  @override
+  String get onboardingAiToolsLater => 'Kemudian';
+
+  @override
+  String get connectAgentAgents => 'Ejen';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Menunggu sambungan';
+
+  @override
+  String get connectAgentLinkOnce => 'Pautan ini berfungsi sekali sahaja dan tamat tempoh dalam 1 jam.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Pautan Baharu';
+
+  @override
+  String get onboardingAiToolsNone => 'Saya tidak menggunakan alat AI';
+
+  @override
+  String get onboardingAiToolsPick => 'Pilih satu untuk menyambungkannya ke Omi.';
 
   @override
   String get deviceLinkNotConnected => 'Tidak disambungkan';

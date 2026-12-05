@@ -1,0 +1,14 @@
+{
+  "batch_stt": {
+    "as_of": "2026-11-08",
+    "micro_usd_per_hour": 30000,
+    "source": "platform.modulate.ai public pricing",
+    "status": "card"
+  },
+  "lid": {
+    "as_of": "2026-11-08",
+    "micro_usd_per_hour": 10000,
+    "source": "platform.modulate.ai public pricing",
+    "status": "card"
+  }
+}
