@@ -12,7 +12,10 @@ import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/billing_price.dart';
+
+import '../support/surface_render.dart';
 
 // A free reader who closes the trial paywall without buying is offered the first year of Pro at a
 // one-time new-owner price, once, after the page has fully closed, with the server's date. The page
@@ -119,6 +122,78 @@ Future<void> _close(WidgetTester tester) async {
 }
 
 void main() {
+  setUpAll(loadSurfaceRenderFonts);
+
+  group('Home row', () {
+    Future<({List<NewOwnerOffer> opened, List<int> answered})> pumpRow(
+      WidgetTester tester, {
+      Brightness brightness = Brightness.dark,
+    }) async {
+      final opened = <NewOwnerOffer>[];
+      final answered = <int>[];
+      OmiColors.active = OmiColors.forBrightness(brightness);
+      addTearDown(() => OmiColors.active = OmiColors.forBrightness(Brightness.dark));
+      await tester.pumpWidget(
+        ChangeNotifierProvider<UsageProvider>.value(
+          value: _Usage(used: 18000),
+          child: MaterialApp(
+            theme: buildOmiTheme(brightness: brightness),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: ListView(
+                children: [
+                  NewOwnerOfferRow(
+                    reminder: NewOwnerReminder.lastDay,
+                    offer: _newOwner(NewOwnerOfferState.open, expiresAt: _expires),
+                    freeMinutes: 300,
+                    onAnswered: () => answered.add(1),
+                    openOffer: (_, offer) async => opened.add(offer),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return (opened: opened, answered: answered);
+    }
+
+    final row = find.byKey(const ValueKey('new_owner_offer_row_lastDay'));
+
+    testWidgets('an inverted row with the server price; tapping it opens the offer', (tester) async {
+      tester.view.physicalSize = const Size(402, 300);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final run = await pumpRow(tester);
+      expect(find.text('Last day for your new-owner price'), findsOneWidget);
+      // The price is the server's offer amount, never a number in the app.
+      expect(
+          find.textContaining(formatBillingPrice(19900, 'usd').replaceFirst(RegExp(r'[.,]00$'), '')), findsOneWidget);
+      expect(find.byType(OmiButton), findsNothing);
+      await writeSurfaceRender(tester, 'home-row-new-owner-offer');
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(run.opened, hasLength(1));
+      expect(run.answered, [1]);
+    });
+
+    testWidgets('swiping it away answers it without opening the offer', (tester) async {
+      tester.view.physicalSize = const Size(402, 300);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final run = await pumpRow(tester, brightness: Brightness.light);
+      await writeSurfaceRender(tester, 'home-row-new-owner-offer-light');
+      await tester.drag(row, const Offset(-600, 0));
+      await tester.pumpAndSettle();
+      // Gone from the screen at once; Home drops the slot when the answer is saved.
+      expect(find.text('Last day for your new-owner price'), findsNothing);
+      expect(run.opened, isEmpty);
+      expect(run.answered, [1]);
+    });
+  });
+
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();

@@ -49,6 +49,13 @@ CONNECTOR_ACCESS_REGISTRY = {
         "required_scopes": (),
         "default_scopes": (),
     },
+    # Pre-registered public client for Muse (config.mcp_agents.MUSE_CLIENT_ID);
+    # default_scopes is also the client's allowed set.
+    "muse": {
+        "client_ids": ("meta-muse",),
+        "required_scopes": (),
+        "default_scopes": _CONNECTOR_READ_SCOPES,
+    },
 }
 
 # Read-only scope set requested by Connect an Agent / Settings key minting.

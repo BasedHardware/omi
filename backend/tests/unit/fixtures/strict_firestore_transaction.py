@@ -518,13 +518,16 @@ class StrictFirestoreTransaction:
         self.sets.append((ref.path, payload))
         if merge:
             if (ref.path[0] in ('app_review_config', 'legal_holds') and len(ref.path) == 2) or (
-                len(ref.path) == 4 and ref.path[0] == 'users' and ref.path[2] == 'memory_historical_overrides'
+                len(ref.path) == 4
+                and ref.path[0] == 'users'
+                and ref.path[2] in ('memory_historical_overrides', 'summary_auto_retry')
             ):
                 # App-review persists a complete top-level config snapshot with
                 # merge=True, preserving fields owned by other writers. A legal
                 # hold merges flat top-level fields the same way (place keeps
                 # release fields, release keeps placement fields). Historical
-                # memory overrides preserve fields owned by other writers.
+                # memory overrides preserve fields owned by other writers. The automatic
+                # summary retry arm merges flat fields and keeps the sweep's attempt marker.
                 prior = deepcopy(self._database.rows.get(ref.path) or {})
                 prior.update(payload)
                 self._database.rows[ref.path] = prior

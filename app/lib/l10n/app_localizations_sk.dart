@@ -13587,7 +13587,7 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get connectAgentComputerAgentsSubtitle =>
-      'Skopírujte jeden prompt. Omi vytvorí kľúč len pre tohto agenta a bezpečne ho odošle.';
+      'Muse sa prihlasuje. Ostatní dostanú jednu výzvu s kľúčom len pre seba, bezpečne odoslanú.';
 
   @override
   String get connectAgentOtherAgent => 'Iný agent';
@@ -16688,6 +16688,162 @@ class AppLocalizationsSk extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Cena $price za prvý rok Pro končí $date';
   }
+
+  @override
+  String get connectAgentAdd => 'Pridať agenta';
+
+  @override
+  String get connectAgentAddTitle => 'Pridať agenta';
+
+  @override
+  String get connectAgentAddBody =>
+      'Pomenujte agenta, ktorého chcete pripojiť. Získa vlastný kľúč, takže uvidíte, kedy naposledy použil Omi, a môžete ho samostatne odvolať.';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, môj asistent…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Zadajte názov agenta.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Použite najviac $max znakov.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Použite názov bez „(Omi app)“.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'Agent s názvom $name je už pripojený. Otvorte ho radšej zo zoznamu.';
+  }
+
+  @override
+  String get connectAgentCopyKeyInstead => 'Nedajú sa otvoriť odkazy? Skopírujte radšej kľúč';
+
+  @override
+  String get connectAgentCopyKeyHint => 'Pre agentov, ktorí uchovávajú tajomstvá iba v trezore, ktorý vyplňujete sami.';
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Kľúč bol skopírovaný. Vložte ho iba do tajného trezora vášho agenta a potom vymažte schránku.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Skopírovať samotný kľúč?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Ktokoľvek s týmto kľúčom môže čítať vaše spomienky a konverzácie v Omi, kým ho neodvoláte. Vložte ho iba do tajného trezora agenta $name, nikdy do čatu.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Kopírovať kľúč';
+
+  @override
+  String get connectAgentKeyWhat => 'Kľúč';
+
+  @override
+  String get connectAgentReconnect => 'Znova pripojiť pomocou nového odkazu';
+
+  @override
+  String get connectAgentSignInSubtitle => 'Pripája sa prihlásením do Omi';
+
+  @override
+  String connectAgentUsesConnection(String app) {
+    return 'Používa vaše pripojenie k $app';
+  }
+
+  @override
+  String get connectAgentYourAgents => 'Iní agenti';
+
+  @override
+  String get connectAgentYourAgentsSubtitle =>
+      'Agenti na programovanie a každý agent, ktorý rozumie MCP. Pridajte si ich, koľko chcete.';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'Odpojiť $name?';
+  }
+
+  @override
+  String get connectMuseSubtitle => 'Muse sa prihlasuje do Omi. Žiadny kľúč na kopírovanie.';
+
+  @override
+  String get connectMuseStepPrompt => 'Vložte výzvu do Muse';
+
+  @override
+  String get connectMuseStepPromptBody => 'Muse nastaví pripojenie k Omi a požiada vás o ID klienta.';
+
+  @override
+  String get connectMuseStepClientId => 'Zadajte ID klienta Omi';
+
+  @override
+  String connectMuseStepClientIdBody(String clientId) {
+    return 'Zadajte $clientId, keď sa Muse spýta, a tajomstvo klienta nechajte prázdne.';
+  }
+
+  @override
+  String get connectMuseStepApprove => 'Otvorte odkaz a prihláste sa do Omi';
+
+  @override
+  String get connectMuseStepApproveBody =>
+      'Muse vám pošle odkaz na prihlásenie. Schváľte Omi s rovnakým účtom, ktorý tu používate, a potom sa vráťte.';
+
+  @override
+  String get connectMuseCopyClientId => 'Kopírovať ID klienta';
+
+  @override
+  String get connectMuseClientIdWhat => 'ID klienta';
+
+  @override
+  String get homeAgentCardTitle => 'Pripojte k Omi AI nástroje, ktoré už používate';
+
+  @override
+  String get homeAgentCardBody =>
+      'Pripojte ChatGPT, Claude alebo vlastného agenta, aby mohol odpovedať na základe vašich konverzácií a spomienok.';
+
+  @override
+  String get onboardingAiToolsTitle => 'Ktoré AI používate?';
+
+  @override
+  String get onboardingAiToolsSubtitle =>
+      'Omi im môže dať vaše spomienky a konverzácie. Označte všetky relevantné možnosti.';
+
+  @override
+  String get onboardingAiToolsCoding => 'Agenti na programovanie';
+
+  @override
+  String get onboardingAiToolsPersonal => 'Osobní agenti';
+
+  @override
+  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
+
+  @override
+  String get onboardingAiToolsOther => 'Iné';
+
+  @override
+  String get onboardingAiToolsConnect => 'Pripojiť teraz';
+
+  @override
+  String get onboardingAiToolsLater => 'Neskôr';
+
+  @override
+  String get connectAgentAgents => 'Agenti';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Čaká sa na pripojenie';
+
+  @override
+  String get connectAgentLinkOnce => 'Odkaz funguje iba raz a vyprší o 1 hodinu.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Nový odkaz';
+
+  @override
+  String get onboardingAiToolsNone => 'Nepoužívam nástroje AI';
+
+  @override
+  String get onboardingAiToolsPick => 'Vyberte jeden a pripojte ho k Omi.';
 
   @override
   String get deviceLinkNotConnected => 'Nepripojené';

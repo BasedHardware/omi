@@ -258,6 +258,12 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | pendantStopQuestionAnswered | Pendant Stop Question Answered | reason, days_without_connection, note_provided, plan | active | pendant-stop-question |
 | pendantStopQuestionDismissed | Pendant Stop Question Dismissed | none | active | pendant-stop-question |
 | captureStallEpisode | Capture Stall Episode | transition, condition, pending_seconds_bucket, stalled_hours, network_up, device_connected | active | capture-stall-prevalence |
+| agentConnectOptionTapped | Agent Connect Option Tapped | surface, option | active | agent-connect |
+| agentKeyCreated | Agent Key Created | agent, method | active | agent-connect |
+| onboardingAiToolsAnswered | Onboarding AI Tools Answered | chatgpt, claude, coding_agents, personal_agents, other, none | active | agent-connect |
+| homeAgentCardShown | Home Agent Card Shown | none | active | agent-connect |
+| homeAgentCardTapped | Home Agent Card Tapped | none | active | agent-connect |
+| homeAgentCardDismissed | Home Agent Card Dismissed | none | active | agent-connect |
 
 ## App Review Opportunity decisions
 

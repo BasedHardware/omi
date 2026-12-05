@@ -13596,7 +13596,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get connectAgentComputerAgentsSubtitle =>
-      'एक प्रॉम्प्ट कॉपी करा. Omi फक्त त्या एजंटसाठी एक की तयार करते आणि ती सुरक्षितपणे पाठवते.';
+      'Muse साइन इन करते. बाकींना फक्त त्यांच्यासाठीची की असलेला एक प्रॉम्प्ट सुरक्षितपणे पाठवला जातो.';
 
   @override
   String get connectAgentOtherAgent => 'इतर एजंट';
@@ -16695,6 +16695,161 @@ class AppLocalizationsMr extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return '$price मध्ये Pro चे पहिले वर्ष ही ऑफर $date रोजी संपेल';
   }
+
+  @override
+  String get connectAgentAdd => 'एजंट जोडा';
+
+  @override
+  String get connectAgentAddTitle => 'एजंट जोडा';
+
+  @override
+  String get connectAgentAddBody =>
+      'तुम्ही जोडू इच्छित असलेल्या एजंटला नाव द्या. त्याला स्वतंत्र की मिळते, त्यामुळे त्याने शेवटचे कधी Omi वापरले ते पाहू शकता आणि ती वेगळी रद्द करू शकता.';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, माझा असिस्टंट…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'एजंटसाठी नाव टाका.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return '$max अक्षरे किंवा त्याहून कमी वापरा.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => '“(Omi app)” न वापरता दुसरे नाव द्या.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return '$name या नावाचा एजंट आधीच जोडला आहे. त्याऐवजी यादीतून तो उघडा.';
+  }
+
+  @override
+  String get connectAgentCopyKeyInstead => 'लिंक उघडत नाहीत का? ऐवजी की कॉपी करा';
+
+  @override
+  String get connectAgentCopyKeyHint => 'गुपिते फक्त स्वतः भरावयाच्या व्हॉल्टमध्ये ठेवणाऱ्या एजंटसाठी.';
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'की कॉपी झाली. ती फक्त तुमच्या एजंटच्या गुपित-व्हॉल्टमध्ये पेस्ट करा आणि मग क्लिपबोर्ड साफ करा.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'की स्वतः कॉपी करायची का?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'ही की असलेला कोणीही तुम्ही ती रद्द करेपर्यंत तुमची Omi स्मृती आणि संभाषणे वाचू शकतो. ती फक्त $name च्या गुपित-व्हॉल्टमध्ये पेस्ट करा, चॅटमध्ये कधीही नाही.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'की कॉपी करा';
+
+  @override
+  String get connectAgentKeyWhat => 'की';
+
+  @override
+  String get connectAgentReconnect => 'नवीन लिंकने पुन्हा जोडा';
+
+  @override
+  String get connectAgentSignInSubtitle => 'Omi साइन इनने जोडते';
+
+  @override
+  String connectAgentUsesConnection(String app) {
+    return 'तुमचे $app कनेक्शन वापरते';
+  }
+
+  @override
+  String get connectAgentYourAgents => 'इतर एजंट';
+
+  @override
+  String get connectAgentYourAgentsSubtitle =>
+      'कोडिंग एजंट आणि MCP ला समर्थन देणारा कोणताही एजंट. तुम्हाला हवे तितके जोडा.';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return '$name ची जोडणी तोडायची का?';
+  }
+
+  @override
+  String get connectMuseSubtitle => 'Muse Omi मध्ये साइन इन करते. कॉपी करण्यासाठी की नाही.';
+
+  @override
+  String get connectMuseStepPrompt => 'प्रॉम्प्ट Muse मध्ये पेस्ट करा';
+
+  @override
+  String get connectMuseStepPromptBody => 'Muse Omi कनेक्शन सेट करते आणि तुम्हाला क्लायंट आयडी विचारते.';
+
+  @override
+  String get connectMuseStepClientId => 'Omi चा क्लायंट आयडी टाका';
+
+  @override
+  String connectMuseStepClientIdBody(String clientId) {
+    return 'Muse विचारल्यास $clientId टाइप करा आणि क्लायंट सीक्रेट रिकामे ठेवा.';
+  }
+
+  @override
+  String get connectMuseStepApprove => 'लिंक उघडा आणि Omi मध्ये साइन इन करा';
+
+  @override
+  String get connectMuseStepApproveBody =>
+      'Muse तुम्हाला साइन इन लिंक पाठवेल. इथे वापरता त्याच खात्याने Omi मंजूर करा आणि मग परत या.';
+
+  @override
+  String get connectMuseCopyClientId => 'क्लायंट आयडी कॉपी करा';
+
+  @override
+  String get connectMuseClientIdWhat => 'क्लायंट आयडी';
+
+  @override
+  String get homeAgentCardTitle => 'आपण आधीच वापरत असलेली AI टूल्स Omi शी कनेक्ट करा';
+
+  @override
+  String get homeAgentCardBody =>
+      'ChatGPT, Claude किंवा तुमचा स्वतःचा एजंट जोडा, म्हणजे तो तुमच्या संभाषणे आणि स्मृतींवरून उत्तर देऊ शकतो.';
+
+  @override
+  String get onboardingAiToolsTitle => 'तुम्ही कोणते AI वापरता?';
+
+  @override
+  String get onboardingAiToolsSubtitle => 'Omi त्यांना तुमच्या स्मृती आणि संभाषणे देऊ शकते. लागू होणाऱ्या सर्व निवडा.';
+
+  @override
+  String get onboardingAiToolsCoding => 'कोडिंग एजंट';
+
+  @override
+  String get onboardingAiToolsPersonal => 'वैयक्तिक एजंट';
+
+  @override
+  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
+
+  @override
+  String get onboardingAiToolsOther => 'इतर';
+
+  @override
+  String get onboardingAiToolsConnect => 'आता कनेक्ट करा';
+
+  @override
+  String get onboardingAiToolsLater => 'नंतर';
+
+  @override
+  String get connectAgentAgents => 'एजंट्स';
+
+  @override
+  String get connectAgentWaitingToConnect => 'कनेक्ट होण्याची प्रतीक्षा';
+
+  @override
+  String get connectAgentLinkOnce => 'हा लिंक फक्त एकदाच काम करतो आणि 1 तासात कालबाह्य होतो.';
+
+  @override
+  String get connectAgentNewLinkShort => 'नवीन लिंक';
+
+  @override
+  String get onboardingAiToolsNone => 'मी AI टूल्स वापरत नाही';
+
+  @override
+  String get onboardingAiToolsPick => 'Omi शी कनेक्ट करण्यासाठी एक निवडा.';
 
   @override
   String get deviceLinkNotConnected => 'कनेक्ट नाही';

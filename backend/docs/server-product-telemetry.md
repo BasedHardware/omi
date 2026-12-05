@@ -134,6 +134,13 @@ unsampled best-effort delivery is not a durable outbox or proof of ingestion.
 `MCP Tool Call` remains the stable 25%-per-UID sampled diagnostic; `MCP Active`
 remains authenticated transport presence and never qualifies by itself.
 
+### MCP key lifecycle and agent labels
+
+`MCP Key Created` and `MCP Key First Used` (family `mcp`) count keys made and
+keys first used, per bounded `agent` label (`config/mcp_agents.py`). The label
+also rides on `MCP Tool Call` and the daily rollup. Details:
+[`mcp-analytics.md`](mcp-analytics.md#agent-labels-and-key-lifecycle).
+
 ### `MCP Daily Activity` rollup (SCA-3665)
 
 The per-call stream is about 71k PostHog events a day, 80% of them from a few

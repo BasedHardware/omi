@@ -1,8 +1,8 @@
 // Home's one prompt slot (SCA-5226): at most one card above the list, chosen by a pure order
 // (payment, then recordings at risk on this phone, then firmware, then voice profile, then free
-// minutes running out, then Review), so
-// prompts never stack on Home. When none of those wants the slot, the quiet-payer row may take it;
-// it decides for itself. Pairing a device is offered by the header's Connect pill, not by a prompt
+// minutes running out, then Review), so prompts never stack on Home. When none of those wants the
+// slot, the Connect an Agent card may take it, then the quiet-payer row; each decides for itself.
+// Pairing a device is offered by the header's Connect pill, not by a prompt
 // here.
 
 import 'dart:async';
@@ -15,6 +15,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/pages/capture/widgets/widgets.dart';
 import 'package:omi/pages/home/widgets/free_minutes_row.dart';
+import 'package:omi/pages/home/widgets/home_agent_card.dart';
 import 'package:omi/pages/home/widgets/new_owner_offer_row.dart';
 import 'package:omi/pages/home/widgets/payment_issue_row.dart';
 import 'package:omi/pages/home/widgets/phone_only_alert.dart';
@@ -55,7 +56,8 @@ HomePrompt? homePrompt({
 }
 
 /// One slot above Home's list holding at most one prompt, chosen by [homePrompt]. The others wait
-/// their turn instead of stacking. With none of them, the slot holds [QuietPayerRow], which shows
+/// their turn instead of stacking. With none of them, the slot holds [HomeAgentCard] (Connect an
+/// Agent, until the person connects or dismisses it) and, when that does not show, [QuietPayerRow], which shows
 /// only for a paying monthly reader whose Omi is offline and has recorded nothing for 5 days (it
 /// reads the plan asynchronously, so it cannot be one of the pure answers; firmware and voice
 /// profile need a connected Omi, so they never compete with it). Review questions are still fetched while another prompt shows,
@@ -201,7 +203,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
           openPlans: widget.openFreeMinutesPlans,
         ),
       HomePrompt.review => const ReviewEntryCard(),
-      null => const QuietPayerRow(),
+      null => const HomeAgentCard(fallback: QuietPayerRow()),
     };
   }
 }

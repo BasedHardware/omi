@@ -65,8 +65,18 @@ def _operation_response(operation: dict[str, Any]) -> dict[str, Any]:
     return {'operation_id': operation['operation_id'], 'state': operation['state']}
 
 
-def _run(uid: str, item_id: str, operation: dict[str, Any], background_tasks: BackgroundTasks) -> None:
-    # Existing reprocess is synchronous. Share its implementation, preserving speaker learning.
+def run_claimed_retry(
+    uid: str,
+    item_id: str | None,
+    operation: dict[str, Any],
+    background_tasks: BackgroundTasks,
+    *,
+    first_party_only: bool = False,
+) -> None:
+    """Run one owned claim and finish it; the attention Retry and the automatic retry share it.
+
+    Existing reprocess is synchronous. Share its implementation, preserving speaker learning.
+    """
     from routers.conversations import execute_reprocess
     from database import conversations as conversations_db
     from utils.conversations.factory import deserialize_conversation
@@ -96,6 +106,7 @@ def _run(uid: str, item_id: str, operation: dict[str, Any], background_tasks: Ba
             bool(raw.get('discarded')),
             background_tasks,
             None,
+            first_party_only=first_party_only,
         )
         state = 'failed' if not result.structured.overview else 'succeeded'
     except Exception:
@@ -171,7 +182,7 @@ def retry_all(
     response, owned = run_transactional(db, reserve)
     for item_id, operation in owned:
         try:
-            _run(uid, item_id, operation, background_tasks)
+            run_claimed_retry(uid, item_id, operation, background_tasks)
         except Exception:
             logging.getLogger(__name__).error('Attention retry failed operation_id=%s', operation['operation_id'])
     return response
@@ -201,7 +212,7 @@ def retry(
             return JSONResponse(status_code=409, content={'state': 'not_retryable'})
         raise
     if owned:
-        _run(uid, item_id, operation, background_tasks)
+        run_claimed_retry(uid, item_id, operation, background_tasks)
     return _operation_response(operation)
 
 

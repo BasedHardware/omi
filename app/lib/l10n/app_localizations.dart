@@ -24303,10 +24303,10 @@ abstract class AppLocalizations {
   /// **'Agents With Their Own Computer'**
   String get connectAgentComputerAgents;
 
-  /// Explains how agents with their own computer are connected
+  /// Subtitle of the Connect an Agent group for agents with their own computer.
   ///
   /// In en, this message translates to:
-  /// **'Copy one prompt. Omi makes a key just for that agent and sends it securely.'**
+  /// **'Muse signs in. The others get one prompt with a key just for them, sent securely.'**
   String get connectAgentComputerAgentsSubtitle;
 
   /// Row for any other AI agent not listed by name
@@ -29336,6 +29336,282 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Pro\'s first year for {price} ends {date}'**
   String newOwnerOfferLastDayMeta(String price, String date);
+
+  /// Row at the bottom of the Connect an Agent list that adds an AI agent not on the list (for example Claude Code or the person's own agent).
+  ///
+  /// In en, this message translates to:
+  /// **'Add an Agent'**
+  String get connectAgentAdd;
+
+  /// Title of the sheet that asks for the name of an AI agent to connect.
+  ///
+  /// In en, this message translates to:
+  /// **'Add an Agent'**
+  String get connectAgentAddTitle;
+
+  /// Body of the Add an Agent sheet, above the name field.
+  ///
+  /// In en, this message translates to:
+  /// **'Name the agent you want to connect. It gets its own key, so you can see when it last used Omi and revoke it on its own.'**
+  String get connectAgentAddBody;
+
+  /// Placeholder in the agent name field: example agent names. Product names stay in English.
+  ///
+  /// In en, this message translates to:
+  /// **'Claude Code, Codex, my assistant…'**
+  String get connectAgentAddHint;
+
+  /// Error under the agent name field when it is empty.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a name for the agent.'**
+  String get connectAgentAddNameEmpty;
+
+  /// Error under the agent name field when the name is too long. {max} is a number like 40.
+  ///
+  /// In en, this message translates to:
+  /// **'Use {max} characters or fewer.'**
+  String connectAgentAddNameTooLong(int max);
+
+  /// Error under the agent name field when the name contains the reserved text (Omi app), which Omi adds itself.
+  ///
+  /// In en, this message translates to:
+  /// **'Use a name without “(Omi app)”.'**
+  String get connectAgentAddNameReserved;
+
+  /// Error under the agent name field when an agent with that name already exists. {name} is the agent's name.
+  ///
+  /// In en, this message translates to:
+  /// **'You already connected an agent called {name}. Open it from the list instead.'**
+  String connectAgentAddNameTaken(String name);
+
+  /// Button on an agent's connect sheet that copies the raw secret key instead of a prompt, for agents that cannot open a one-time link.
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t Open Links? Copy Key Instead'**
+  String get connectAgentCopyKeyInstead;
+
+  /// Small note under the Copy Key Instead button.
+  ///
+  /// In en, this message translates to:
+  /// **'For agents that keep secrets only in a vault you fill in yourself.'**
+  String get connectAgentCopyKeyHint;
+
+  /// Small note under the Copy Key Instead button after the key was copied.
+  ///
+  /// In en, this message translates to:
+  /// **'Key copied. Paste it only into your agent\'s secret vault, then clear your clipboard.'**
+  String get connectAgentKeyCopiedNote;
+
+  /// Title of a confirmation before copying a secret API key to the clipboard.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy the Key Itself?'**
+  String get connectAgentCopyKeyQuestion;
+
+  /// Message of the confirmation before copying a secret API key. {name} is the agent's name.
+  ///
+  /// In en, this message translates to:
+  /// **'Anyone with this key can read your Omi memories and conversations until you revoke it. Paste it only into {name}\'s secret vault, never into a chat.'**
+  String connectAgentCopyKeyMessage(String name);
+
+  /// Confirm button that copies the secret API key.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy Key'**
+  String get connectAgentCopyKey;
+
+  /// What was copied, shown in the copied confirmation (like 'Key copied'). One word.
+  ///
+  /// In en, this message translates to:
+  /// **'Key'**
+  String get connectAgentKeyWhat;
+
+  /// Button on a connected agent's sheet that makes a new one-time link for it; the old key keeps working until the agent uses the new one.
+  ///
+  /// In en, this message translates to:
+  /// **'Reconnect With a New Link'**
+  String get connectAgentReconnect;
+
+  /// Subtitle under an agent row (Muse) that connects by signing in to Omi rather than with a key.
+  ///
+  /// In en, this message translates to:
+  /// **'Connects with Omi sign-in'**
+  String get connectAgentSignInSubtitle;
+
+  /// Subtitle under an agent row that reaches Omi through another app's connection. {app} is a product name like ChatGPT or Claude.
+  ///
+  /// In en, this message translates to:
+  /// **'Uses your {app} connection'**
+  String connectAgentUsesConnection(String app);
+
+  /// Header of the Connect an Agent group for agents the person added by name.
+  ///
+  /// In en, this message translates to:
+  /// **'Other Agents'**
+  String get connectAgentYourAgents;
+
+  /// Subtitle of the Other Agents group.
+  ///
+  /// In en, this message translates to:
+  /// **'Coding agents and any agent that speaks MCP. Add as many as you like.'**
+  String get connectAgentYourAgentsSubtitle;
+
+  /// Title of a confirmation before disconnecting an agent. {name} is the agent's name.
+  ///
+  /// In en, this message translates to:
+  /// **'Disconnect {name}?'**
+  String disconnectAgentQuestion(String name);
+
+  /// Subtitle on the Muse connect sheet.
+  ///
+  /// In en, this message translates to:
+  /// **'Muse signs in to Omi. No key to copy.'**
+  String get connectMuseSubtitle;
+
+  /// Step 1 title on the Muse connect sheet.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste the prompt into Muse'**
+  String get connectMuseStepPrompt;
+
+  /// Step 1 body on the Muse connect sheet.
+  ///
+  /// In en, this message translates to:
+  /// **'Muse sets up the Omi connection and asks you for a client ID.'**
+  String get connectMuseStepPromptBody;
+
+  /// Step 2 title on the Muse connect sheet.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter Omi\'s client ID'**
+  String get connectMuseStepClientId;
+
+  /// Step 2 body on the Muse connect sheet. {clientId} is a code like meta-muse; keep it unchanged.
+  ///
+  /// In en, this message translates to:
+  /// **'Type {clientId} when Muse asks, and leave the client secret empty.'**
+  String connectMuseStepClientIdBody(String clientId);
+
+  /// Step 3 title on the Muse connect sheet.
+  ///
+  /// In en, this message translates to:
+  /// **'Open the link and sign in to Omi'**
+  String get connectMuseStepApprove;
+
+  /// Step 3 body on the Muse connect sheet.
+  ///
+  /// In en, this message translates to:
+  /// **'Muse sends you a sign-in link. Approve Omi with the same account you use here, then come back.'**
+  String get connectMuseStepApproveBody;
+
+  /// Button on the Muse connect sheet that copies the client ID.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy Client ID'**
+  String get connectMuseCopyClientId;
+
+  /// What was copied, shown in the copied confirmation (like 'Client ID copied').
+  ///
+  /// In en, this message translates to:
+  /// **'Client ID'**
+  String get connectMuseClientIdWhat;
+
+  /// Home screen card title next to a Connect button; shows the logos of ChatGPT, Claude and AI agents
+  ///
+  /// In en, this message translates to:
+  /// **'Connect the AI tools you already use to Omi'**
+  String get homeAgentCardTitle;
+
+  /// Body of the Home card that offers connecting an AI. Product names stay in English.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect ChatGPT, Claude, or your own agent so it can answer from your conversations and memories.'**
+  String get homeAgentCardBody;
+
+  /// Title of the onboarding step that asks which AI tools the person uses.
+  ///
+  /// In en, this message translates to:
+  /// **'Which AI do you use?'**
+  String get onboardingAiToolsTitle;
+
+  /// Subtitle of the onboarding AI tools step.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi can give them your memories and conversations. Pick all that apply.'**
+  String get onboardingAiToolsSubtitle;
+
+  /// Option in the onboarding AI tools step: AI coding agents.
+  ///
+  /// In en, this message translates to:
+  /// **'Coding agents'**
+  String get onboardingAiToolsCoding;
+
+  /// Option in the onboarding AI tools step: personal AI agents with their own computer.
+  ///
+  /// In en, this message translates to:
+  /// **'Personal agents'**
+  String get onboardingAiToolsPersonal;
+
+  /// Examples under the Personal agents option. Product names; keep them unchanged.
+  ///
+  /// In en, this message translates to:
+  /// **'Grok Bot, Muse, Instinct, Hermes, OpenClaw'**
+  String get onboardingAiToolsPersonalDetail;
+
+  /// Onboarding 'Which AI do you use?': grid tile for any other AI tool or agent; opens the full list of ways to connect. Keep very short (one word)
+  ///
+  /// In en, this message translates to:
+  /// **'Other'**
+  String get onboardingAiToolsOther;
+
+  /// Primary button on the onboarding AI tools step when the person picked a tool: opens the connect screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect Now'**
+  String get onboardingAiToolsConnect;
+
+  /// Secondary button on the onboarding AI tools step: finish without connecting now.
+  ///
+  /// In en, this message translates to:
+  /// **'Later'**
+  String get onboardingAiToolsLater;
+
+  /// Connect an Agent: header of the group listing agents such as Muse, Grok Bot, Instinct, Hermes, OpenClaw
+  ///
+  /// In en, this message translates to:
+  /// **'Agents'**
+  String get connectAgentAgents;
+
+  /// Connect an Agent: status under an agent that received a key but has not used it yet
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting to connect'**
+  String get connectAgentWaitingToConnect;
+
+  /// Connect an Agent: note after a one-time key link was copied inside the agent prompt
+  ///
+  /// In en, this message translates to:
+  /// **'The link works once and expires in 1 hour.'**
+  String get connectAgentLinkOnce;
+
+  /// Connect an Agent: button that makes a fresh one-time key link for the agent
+  ///
+  /// In en, this message translates to:
+  /// **'New Link'**
+  String get connectAgentNewLinkShort;
+
+  /// Onboarding 'Which AI do you use?': option meaning the person uses no AI tools
+  ///
+  /// In en, this message translates to:
+  /// **'I don\'t use AI tools'**
+  String get onboardingAiToolsNone;
+
+  /// Onboarding 'Which AI do you use?': subtitle above a grid of AI app icons; tapping one opens its setup
+  ///
+  /// In en, this message translates to:
+  /// **'Pick one to connect it to Omi.'**
+  String get onboardingAiToolsPick;
 
   /// Short status for a paired wearable (the Omi pendant) that is not connected right now. Shown muted in the Home header pill next to the device image, and under the device name in the record sheet. Calm, not an error.
   ///
