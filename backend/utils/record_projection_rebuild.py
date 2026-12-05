@@ -89,24 +89,13 @@ def run(*, mode='apply', budget, firestore_client=None, report=None):
             try:
                 result = rebuild(uid, cid)
             except ValueError:
-                # Strict raw validation refused a pack (e.g. capture frames that overlap by
-                # seconds). That is deterministic: a retry cannot succeed, so it is a
-                # disposition, not a pass error. The marker was already rotated above.
-                result = 'raw_invalid'
-            budget.check()
-            if result == 'raw_invalid':
-                # Playback built by another path (live Pusher skips invalid packs) settles the
-                # debt; without it the marker stays, rotated, for a later fix.
-                if _has_audio_files(uid, cid):
-                    doc.reference.delete(
-                        option=client.write_option(last_update_time=attempt.update_time),
-                        timeout=budget.timeout(),
-                        retry=None,
-                    )
-                    counts['raw_invalid_retired'] += 1
-                else:
-                    counts['raw_invalid'] += 1
+                # Strict raw validation refused a pack (prod 2026-12-05: capture frames that overlap
+                # by 10-29 s). A retry cannot change that, so it is a disposition, not a pass error.
+                # The debt is real (stored playback can lag the objects), so the marker stays,
+                # already rotated above, for a projection policy that can settle it.
+                counts['raw_invalid'] += 1
                 continue
+            budget.check()
             created = getattr(doc, 'create_time', None)
             old = isinstance(created, datetime) and (now - created).total_seconds() >= NO_OBJECTS_MAX_AGE_SECONDS
             retire_empty = result == 'no_objects' and old
@@ -192,14 +181,6 @@ def run_job(*, seconds=60, standalone=False):
         READS.set(report['document_reads'])
         for outcome, count in report.get('dispositions', {}).items():
             DISPOSITIONS.labels(disposition=outcome).inc(count)
-
-
-def _has_audio_files(uid: str, cid: str) -> bool:
-    """One point read of the owner row's playback metadata."""
-    from database import conversations as conversations_db
-
-    row = conversations_db.get_conversation_raw_snapshot(uid, cid, field_paths=['audio_files', 'deleted'])
-    return bool(row and not row.get('deleted') and row.get('audio_files'))
 
 
 def _wake_v3(uid: str, cid: str) -> None:

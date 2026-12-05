@@ -10315,7 +10315,10 @@ Only `audio_files` may change. Temporary privacy/generation holds retain debt
 without metadata writes. Nonempty existing producer fences retain the marker
 even after metadata refresh, until their existing owner settles them. No seal
 or token authority is added. Raw-index failure retains debt; confirmed empty
-discovery uses the bounded retirement policy above.
+discovery uses the bounded retirement policy above. A strict raw-validation
+refusal (a `ValueError`, such as capture frames that overlap) is the
+`raw_invalid` disposition: the rotated marker is kept and the pass does not
+fail, because a retry cannot change the pack. [Change note](./listen_pusher_pipeline/changes/2026-12-05-projection-raw-invalid-disposition.md)
 Successful final rebuild or permanent owner revocation clears only the observed
 marker version; a replacement marker always wins. No PCM or audio-object
 mutation occurs. The [phase 5C change note](./listen_pusher_pipeline/changes/2026-11-06-durable-projection-debt.md)
