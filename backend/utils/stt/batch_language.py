@@ -39,6 +39,8 @@ from utils.stt.vendor_guard import (
 )
 
 MAX_PROBE_SECONDS = 30
+# Less strict-VAD speech than this has no language to detect (near-silence reads as ja/nb/sv to vendor LID).
+SPEECH_FLOOR_SECONDS = 1.0
 MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024
 MIN_CONFIDENCE = MIN_AUDIO_LID_CONFIDENCE
 LID_URL = 'https://platform.modulate.ai/api/velma-2-language-detection-batch'

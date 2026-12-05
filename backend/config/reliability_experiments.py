@@ -50,6 +50,7 @@ LEAN_BUILDER_PASS_FLAG_KEY = 'lean_builder_pass'
 OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY = 'outline_context_on_demand'
 TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
 PENDING_AUDIO_CARD_FLAG_KEY = 'pending_audio_card'
+SPEECH_FIRST_LID_FLAG_KEY = 'speech_first_lid'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -246,6 +247,13 @@ EXPERIMENTS = {
         'whole. In such an upload a unit is served fresh when its own audio ended at most 10 minutes before '
         'admission, not after it, and its capture clock is not flagged untrusted; the other units stay '
         'recent. The same pause applies. Off, every such upload is queued as recent, as before.'
+    ),
+    SPEECH_FIRST_LID_FLAG_KEY: (
+        'Native-record language proof hears speech, not silence (utils/batch_pipeline/record_language.py). Each 30 s '
+        'window with less than 1 s of strict-VAD speech is skipped instead of probed, so a silent stretch can no '
+        'longer refuse the whole unit to und, the worker barrier and multilingual vendor recovery. Every window '
+        'with speech must still pass both classifiers. Off: every window of the timeline is probed and any failure '
+        'freezes the unit und.'
     ),
     DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY: (
         'Batch upload intake, for a multilingual-profile user only (config/batch_pipeline_language.py '
