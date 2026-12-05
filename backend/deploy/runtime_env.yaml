@@ -4432,6 +4432,7 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             FROM_SEGMENTS_CONTINUED_PROCESSING_MODE: {value: shadow, category: rollout}
             FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT: {value: '1', category: rollout}
             TYPESENSE_HOST_PORT: {value: '443', category: rollout}
@@ -5081,6 +5082,7 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_DUPLICATE_SHADOW_PRE_FENCE: {value: 'true', category: rollout}
@@ -5716,6 +5718,7 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             CONVERSATIONS_V3_FAST_FINISH:
               value: 'on'
               category: ops_kill
@@ -6306,6 +6309,7 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             TYPESENSE_HOST_PORT: {value: '443', category: rollout}
             SYNC_LINEAGE_RESOLVE_ENABLED: {value: 'true', category: rollout}
             NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
@@ -6872,6 +6876,7 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             TYPESENSE_HOST_PORT: {value: '443', category: rollout}
             SYNC_LINEAGE_RESOLVE_ENABLED: {value: 'true', category: rollout}
             NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
