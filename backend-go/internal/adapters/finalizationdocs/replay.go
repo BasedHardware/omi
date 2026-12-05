@@ -123,14 +123,20 @@ func (s Store) PrepareRedrive(ctx context.Context, a queue.Admitting, intent fin
 	if intent.FoldedSync() {
 		return s.foldedAdmissionTxn(ctx, a, intent.Ref, "redrive", func(tx *docstore.Tx, ref docstore.Ref, row document, _ time.Time) error {
 			job := field[map[string]any](row, foldedCustodyField)
-			if !matchesFoldedJob(intent, row, job) || field[string](row, "finalization_job_id") != intent.JobID ||
+			if !matchesFoldedJob(intent, row, job) || foldedJobID(row, job) != intent.JobID ||
 				field[int64](row, "finalization_revision") != intent.Revision ||
 				field[string](row, "status") != string(rules.Completed) || field[bool](row, "deleted") ||
 				field[bool](row, "is_deleted") || field[bool](row, "discarded") || field[bool](row, "is_locked") ||
 				field[string](row, "data_protection_level") == "private" || !settledReceipts(job) {
 				return queue.ErrState
 			}
-			return redriveJob(tx, jobTarget{ref: ref, folded: true}, job, previousEpoch, int64(grants), now)
+			if err := redriveJob(tx, jobTarget{ref: ref, folded: true}, job, previousEpoch, int64(grants), now); err != nil {
+				return err
+			}
+			if _, present := row["finalization_job_id"]; !present {
+				return tx.Update(ref, document{"finalization_job_id": intent.JobID})
+			}
+			return nil
 		})
 	}
 	ref, err := docstore.Doc(jobs, intent.JobID)

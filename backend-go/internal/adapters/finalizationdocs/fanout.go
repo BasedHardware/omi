@@ -276,9 +276,13 @@ func boundConversation(tx *docstore.Tx, claim finalization.Claim) boundSnapshot 
 	// Only the exact Go short-clip discard may finish its existing claim.
 	ownedDiscard := claim.Intent.Trigger == rules.SyncUpdate && ownsSyncMinimum(row) &&
 		field[bool](row, finalization.SyncMinimumDiscardedField)
+	id := field[string](row, "finalization_job_id")
+	if claim.Intent.FoldedSync() {
+		id = foldedJobID(row, field[map[string]any](row, foldedCustodyField))
+	}
 	if field[bool](row, "deleted") || field[bool](row, "is_deleted") ||
 		(field[bool](row, "discarded") && !ownedDiscard) || field[bool](row, "is_locked") || field[string](row, "data_protection_level") == "private" ||
-		field[string](row, "finalization_job_id") != claim.Intent.JobID || field[int64](row, "finalization_revision") != claim.Intent.Revision {
+		id != claim.Intent.JobID || field[int64](row, "finalization_revision") != claim.Intent.Revision {
 		return boundSnapshot{ref: ref}
 	}
 	return boundSnapshot{ref: ref, row: row, version: version}

@@ -101,3 +101,19 @@ func matchesFoldedJob(intent finalization.Intent, row, job document) bool {
 	legacyFields.SourceRevision = field[int64](job, "source_revision")
 	return err == nil && legacyFields == intent
 }
+
+// Unreadable sync closes the live binding. Its terminal receipt continues to
+// resolve the same job until a redrive reopens it and restores the binding.
+func foldedJobID(row, job document) string {
+	if _, present := row["finalization_job_id"]; present {
+		return field[string](row, "finalization_job_id")
+	}
+	if field[string](row, "status") == string(rules.Completed) &&
+		field[string](row, "finalization_status") == deadLetter &&
+		field[string](job, "status") == deadLetter &&
+		field[string](job, "terminal_outcome") == "failure" &&
+		field[string](job, "last_failure_code") == string(finalization.CauseUnreadable) {
+		return field[string](job, "job_id")
+	}
+	return ""
+}

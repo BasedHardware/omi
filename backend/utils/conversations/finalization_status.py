@@ -10,11 +10,24 @@ def project(uid: str, conversation_id: str, conversation: dict[str, Any] | None)
     """Return the authoritative, privacy-safe state for this conversation's job."""
     if not conversation:
         return None
-    job_id = conversation.get('finalization_job_id')
-    if not isinstance(job_id, str) or not job_id:
-        return None
     custody = conversation.get(CUSTODY_FIELD)
     engine = conversation.get('finalization_engine')
+    job_id = conversation.get('finalization_job_id')
+    if (
+        'finalization_job_id' not in conversation
+        and engine == 'go'
+        and conversation.get('status') == 'completed'
+        and conversation.get('finalization_status') == 'dead_letter'
+        and isinstance(custody, dict)
+        and custody.get('status') == 'dead_letter'
+        and custody.get('terminal_outcome') == 'failure'
+        and custody.get('last_failure_code') == 'conversation_unreadable'
+    ):
+        revision = conversation.get('finalization_revision')
+        if type(revision) is int and revision > 0:
+            job_id = jobs_db._job_id(uid, conversation_id, revision)
+    if not isinstance(job_id, str) or not job_id:
+        return None
     folded = (
         isinstance(custody, dict) and custody.get('generation') == 'conversation_v1' and custody.get('job_id') == job_id
     )

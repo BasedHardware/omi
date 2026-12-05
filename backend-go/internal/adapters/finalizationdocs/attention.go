@@ -19,6 +19,9 @@ func prepareFailure(tx *docstore.Tx, claim finalization.Claim, ref docstore.Ref,
 	// Ordinary sync preserves unreadable ciphertext and its terminal custody.
 	// The Python age-park path leaves no customer attention item.
 	if claim.Intent.Trigger == rules.SyncUpdate && req.cause == finalization.CauseUnreadable && !req.transient {
+		if claim.Intent.FoldedSync() {
+			patch["finalization_job_id"] = docstore.DeleteField
+		}
 		return func() error { return tx.Update(ref, patch) }, nil
 	}
 	generation := fmt.Sprintf("%d:%d:%s", claim.Intent.Revision, field[int64](row, "sync_content_revision"), claim.Intent.JobID)

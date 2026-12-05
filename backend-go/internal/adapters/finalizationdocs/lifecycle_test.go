@@ -197,9 +197,45 @@ func TestUnreadableFoldedSyncDeadLetterLeavesNoAttentionItem(t *testing.T) {
 		row["transcript_segments_compressed"] != true || terminal(job) != finalization.TerminalDeadLetter {
 		t.Fatalf("dead letter changed ciphertext or failed to settle custody: %v", row)
 	}
+	if _, present := row["finalization_job_id"]; present {
+		t.Fatal("unreadable terminal row retained its live binding")
+	}
 	items, err := bench.Raw.Doc("users/" + req.Ref.Owner).Collection("processing_attention_items").Documents(t.Context()).GetAll()
 	if err != nil || len(items) != 0 {
 		t.Fatalf("attention: %d items, %v", len(items), err)
+	}
+
+	reserve := func(retry finalization.Intent, bound bool) error {
+		if retry != intent || !bound {
+			t.Fatalf("retry reserved different custody: %+v, bound=%t", retry, bound)
+		}
+		return nil
+	}
+	if retry, err := store.AdmitFoldedSync(t.Context(), scope, req, reserve); err != nil || retry != intent {
+		t.Fatalf("admission retry: %+v %v", retry, err)
+	}
+	if state, err := store.ReconcileCompletion(t.Context(), guard, claim); err != nil || state != finalization.TerminalDeadLetter {
+		t.Fatalf("terminal replay: %v %v", state, err)
+	}
+	for range 2 {
+		if err := store.PrepareRedrive(t.Context(), scope, intent, claim.Epoch, 0); err != nil {
+			t.Fatalf("redrive: %v", err)
+		}
+	}
+	row = read(t, bench, conversationPath)
+	job = field[map[string]any](row, foldedCustodyField)
+	if row["finalization_job_id"] != intent.JobID || job["status"] != queued || dispatchGeneration(job) != 2 {
+		t.Fatalf("redrive failed to restore the same binding exactly once: %v", row)
+	}
+
+	claim.Epoch++
+	delete(row, "finalization_job_id")
+	put(t, bench, conversationPath, row)
+	if retry, err := store.AdmitFoldedSync(t.Context(), scope, req, reserve); err != nil || retry != (finalization.Intent{}) {
+		t.Fatalf("admission reused an active job without its live binding: %+v %v", retry, err)
+	}
+	if _, _, err := store.BeginSync(t.Context(), guard, claim); !errors.Is(err, finalization.ErrStale) {
+		t.Fatalf("active job without a live binding: %v", err)
 	}
 }
 

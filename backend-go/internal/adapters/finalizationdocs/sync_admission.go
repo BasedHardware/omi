@@ -141,8 +141,8 @@ func plannedSyncIntent(ref finalization.Ref, row document) finalization.Intent {
 	if epoch <= 0 || revision < 0 || source <= 0 {
 		return finalization.Intent{}
 	}
-	id := field[string](row, "finalization_job_id")
 	job := field[map[string]any](row, foldedCustodyField)
+	id := foldedJobID(row, job)
 	bound := finalization.Intent{Ref: ref, JobID: id, Trigger: rules.SyncUpdate, OwnerEpoch: epoch, Revision: revision, SourceRevision: field[int64](job, "source_revision")}
 	existing := matchesFoldedJob(bound, row, job)
 	lane := field[string](row, "record_lane_owner")
