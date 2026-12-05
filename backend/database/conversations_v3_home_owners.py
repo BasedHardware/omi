@@ -24,3 +24,52 @@ def attach(client, coll, existing):
         oid = row.get(planner.HOME_OWNER_FIELD)
         if oid in wanted:
             row[planner.HOME_OWNER_META] = {'id': oid, **found[oid]} if oid in found else {'id': oid, 'deleted': True}
+
+
+def validate_final_patches(rows, existing, key, retire, remove, settle):
+    from utils.conversations.v3 import Conflict, policy
+
+    if any(
+        existing.get(cid, {}).get(field)
+        for cid in remove
+        for field in (
+            policy.NATIVE_MANUAL_BINDING,
+            policy.NATIVE_MANUAL_NOTES_VISIBILITY,
+            policy.NATIVE_MANUAL_SETTLED,
+        )
+    ):
+        raise Conflict('backfill_native_finish_unsupported')
+    if settle and (
+        key != 'builder' or remove or retire or not settle.keys() <= existing.keys() - {r['id'] for r in rows}
+    ):
+        raise Conflict('source_changed')
+
+
+class NeighbourUpdates:
+    """Visibility-only updates that fit alongside the final batch. Overflow keeps the full sources pending."""
+
+    def __init__(self, rows, existing, *, key, clear_pending, retire, remove, settle):
+        from utils.conversations.v3.visibility import neighbour_patches
+
+        enabled = key == 'builder' and clear_pending and not (retire or remove)
+        self.all = neighbour_patches(rows, existing, exclude=settle) if enabled else {}
+        self.fitted = {}
+
+    def fit(self, writes, size):
+        from database.conversations_v3_projection_budget import encoded_bytes
+
+        self.fitted.clear()
+        for cid, patch in self.all.items():
+            cost = 256 + encoded_bytes({cid: patch})  # document path, mask and payload
+            if writes <= len(self.fitted) or size < cost:
+                break
+            self.fitted[cid] = patch
+            size -= cost
+        return bool(self.fitted)
+
+    def keep_pending(self, wakes, rows, recordings, now):
+        if len(self.fitted) < len(self.all):
+            for row in rows:
+                for rid in row.get('v3_recording_ids') or ():
+                    if rid in recordings:
+                        wakes.setdefault(rid, now)

@@ -9,7 +9,7 @@ from config.conversations_v3 import (
 )
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
-from utils.conversations.v3 import late_sync, metrics, policy, sync_repeats, visibility
+from utils.conversations.v3 import late_sync, metrics, policy, receipt_copy, sync_repeats, visibility
 from utils.conversations.v3.outline import SILENCE, playback_origin, sitdown as is_sitdown
 from utils.conversations.v3.word_floor import text_word_count
 
@@ -169,11 +169,13 @@ def present_in(old_segments):
     # copy keeps the variant it stored; appending the other would show the copy twice.
     stored_sync_ids = {s.get('id') for s in old_segments if s.get('id') and sync_repeats.is_sync(s)}
 
-    def already_present(segment):
+    def already_present(segment, *, compare_text=True, fuzzy=True):
         if (segment.get('id'), segment.get('start'), segment.get('end')) in keys:
             return True
         if segment.get('id') in stored_sync_ids and sync_repeats.is_sync(segment):
             return True
+        if not compare_text:
+            return False
         text = ' '.join(segment.get('text', '').casefold().split())
         # Same words are a duplicate only when they overlap the stored line in time; a speaker
         # repeating a sentence a few seconds later is new speech.
@@ -183,7 +185,8 @@ def present_in(old_segments):
             and (
                 text == ' '.join(old.get('text', '').casefold().split())
                 or (
-                    len(text.split()) >= 6
+                    fuzzy
+                    and len(text.split()) >= 6
                     and SequenceMatcher(None, text, ' '.join(old.get('text', '').casefold().split())).ratio() >= 0.92
                 )
             )
@@ -726,7 +729,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
     retained = existing and not is_unlocked(existing)
     # A sync line whose words another capture already shows stays in the window (claims, pieces, ownership) but
     # not in the transcript. A new window of nothing else keeps them: a conversation always shows its speech.
-    shown = [line for line in lines if not line.get(sync_repeats.HIDDEN)]
+    shown = [line for line in receipt_copy.shown(lines, recordings) if not line.get(sync_repeats.HIDDEN)]
     if not shown and not retained:
         shown = lines
     segments = []
@@ -789,7 +792,19 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
                 if old.get('end') is not None:
                     old['end'] = float(old['end']) + shift
         already_present = present_in(old_segments)
-        segments = old_segments + [s for s in segments if not already_present(s)]
+        # A corroborated receipt line was already trimmed to its own words; an uncorroborated one is appended
+        # unless it exactly repeats a stored line, so its possible BLE-gap words are never lost to a near match.
+        paired = receipt_copy.paired_sources(recordings.values()) if sync_repeats.enabled() else {}
+        matched = receipt_copy.matched_ids(lines, recordings) if paired else set()
+        segments = old_segments + [
+            segment
+            for segment, line in zip(segments, shown)
+            if not already_present(
+                segment,
+                compare_text=not (segment.get('id') and line['conversation_id'] in matched),
+                fuzzy=line['conversation_id'] not in paired,
+            )
+        ]
         segments.sort(key=lambda s: s['start'])
         previous_pieces = [
             piece for piece in existing.get('recording_pieces') or [] if _source_file_current(recordings, piece)
@@ -1225,15 +1240,16 @@ def _contains_line(row, line, spans):
 ABSORB_REACH = timedelta(minutes=5)
 
 
-def _absorbing(owner, now):
+def _absorbing(owner, now, *, burst=False):
     """A published finished card that may take late speech: never a deleted or discarded one (its speech stays
     gone), never one still open (``is_unlocked``: ordinary planning and the size check own its extent), and only
-    while its one late notes rewrite (``late_rewrite``) is still available, so absorbed speech reaches its notes."""
+    while its one late notes rewrite is available. A corroborated burst may finish appending its transcript
+    after the rewrite. The notes budget remains one per card."""
     if owner is None or owner.get('deleted') or owner.get('discarded') or is_unlocked(owner):
         return False
     ended = owner.get('finished_at')
     fresh = now is None or (ended is not None and timedelta(0) <= now - ended <= timedelta(days=1))
-    return owner.get('v3_rewrites', 0) == 0 and fresh
+    return (burst or owner.get('v3_rewrites', 0) == 0) and fresh
 
 
 def _absorb_unowned(owners, now=None, lines=None, recordings=None):
@@ -1367,6 +1383,7 @@ def preserve_finished_windows(
         if absorb and any(owners):
             filled = _absorb_unowned(owners, now, window['lines'], recordings)
             if recordings and not window.get('manual_end'):
+                receipt_copy.assign(filled, window['lines'], recordings, ownership, lambda row: _absorbing(row, now))
                 late_sync.extend_tail(
                     filled,
                     window['lines'],
@@ -1374,6 +1391,7 @@ def preserve_finished_windows(
                     existing,
                     ownership,
                     eligible=lambda row: _absorbing(row, now),
+                    burst_eligible=lambda row: _absorbing(row, now, burst=True),
                     reach=ABSORB_REACH,
                     cap=CAP,
                 )

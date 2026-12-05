@@ -4,6 +4,7 @@ import logging
 from datetime import datetime, timedelta
 
 from config.conversations_v3 import home_lists_short
+from config.refactor_modes import default_on
 
 from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS, MIN_HOME_WORDS
 
@@ -11,6 +12,12 @@ logger = logging.getLogger(__name__)
 
 # A listed short conversation this close to a listed full one is a fragment of the same talk (hide_short_beside).
 SHORT_BESIDE_REACH = timedelta(minutes=5)
+UNCERTAIN_FRAGMENT_WORDS = 20
+HOME_FRAGMENT_FILTER_ENV = 'CONVERSATIONS_V3_HOME_FRAGMENT_FILTER'
+
+
+def fragment_filter_enabled():
+    return default_on(HOME_FRAGMENT_FILTER_ENV)
 
 
 def hydrate_recognition(uid, recordings, windows):
@@ -51,9 +58,14 @@ def project(
         for rid in recording_ids
     )
     if uncertain:
+        count = words if own_words is None else own_words
         kind = 'conversation'
-        if finished and not manual_end and (words if own_words is None else own_words) < uncertain_background_min_words:
-            return kind, not list_short, 'uncertain_background_below_word_minimum'
+        if finished and not manual_end and count < uncertain_background_min_words:
+            return (
+                kind,
+                not list_short or (count < UNCERTAIN_FRAGMENT_WORDS and fragment_filter_enabled()),
+                'uncertain_background_below_word_minimum',
+            )
     if kind in {'media', 'background'}:
         reason = 'media' if kind == 'media' else 'background_wearer_recognized'
         return kind, not manual_end, reason
@@ -90,6 +102,10 @@ def hide_short_beside(rows, existing, reach=SHORT_BESIDE_REACH):
     candidates = [row for row in rows if _listed_full(row)]
     candidates += [row for rid, row in (existing or {}).items() if rid not in planned and _listed_full(row)]
     full = [(row.get('id'), span) for row in candidates if (span := _span(row)) is not None]  # narrows the type
+    return _hide_near(rows, full, reach)
+
+
+def _hide_near(rows, full, reach):
     hidden = []
     for row in rows:
         span = _span(row)
@@ -114,3 +130,42 @@ def with_short_beside_hidden(rows, existing):
         if hidden:
             logger.info('event=v3_short_beside_hidden rows=%d', len(hidden))
     return rows
+
+
+def neighbour_patches(rows, existing, *, exclude=()):
+    """Only Home bits for already-loaded, unplanned shorts beside a completed full card of this pass."""
+    from config.record_wal_duplicate import has_retained_custody
+    from database import home_visibility_index
+    from database.conversations import is_visible_conversation
+    from utils.conversations.v3.word_floor import text_word_count
+
+    if not home_lists_short() or not fragment_filter_enabled():
+        return {}
+    occupied = set(exclude) | {r['id'] for r in rows} | {cid for r in rows for cid in r.get('_v3_absorbed', ())}
+    shorts = [
+        dict(row)
+        for cid, row in existing.items()
+        if cid not in occupied
+        and not row.get('v3_home_owner')
+        and 'v3_home_owner_cut' not in row
+        and row.get('v3_derived')
+        and row.get('status') == 'completed'
+        and row.get('home_hidden_reason') in BELOW_MINIMUM_REASONS
+        and not has_retained_custody(row)
+        and is_visible_conversation(row, presentation=True, hide_home=True)
+    ]
+    if not shorts:
+        return {}
+    full = [
+        (r['id'], _span(r))
+        for r in rows
+        if r.get('status') == 'completed'
+        and _listed_full(r)
+        and sum(text_word_count(s.get('text') or '') for s in r.get('transcript_segments') or []) >= MIN_HOME_WORDS
+    ]
+    if not full:
+        return {}
+    return {
+        cid: home_visibility_index.stamp({'home_hidden': True}, existing[cid])
+        for cid in _hide_near(shorts, full, SHORT_BESIDE_REACH)
+    }
