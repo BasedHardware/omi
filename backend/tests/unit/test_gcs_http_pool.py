@@ -1,10 +1,16 @@
 """The shared GCS client's pool matches executor concurrency; the drain cap is bounded."""
 
+import inspect
+from types import SimpleNamespace
+from unittest.mock import Mock
+
 import pytest
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import storage
+from requests import Response
 
 from utils.other import local_storage
+from utils.other import private_sync_get_metrics as usage
 
 
 @pytest.mark.parametrize('raw,expected', [(None, 128), ('64', 64), ('3', 10), ('9999', 512), ('bad', 128)])
@@ -142,3 +148,96 @@ def test_private_sync_counter_failure_does_not_mask_storage_result(monkeypatch):
     usage.instrument_storage_session(session, 'private-synthetic')
     assert session.send(request, timeout=3) is result
     send.assert_called_once_with(request, timeout=3)
+
+
+def test_private_sync_calls_count_gets_and_lists_by_first_party_caller(monkeypatch):
+    calls = Mock()
+    monkeypatch.setattr(usage, 'CALLS', calls)
+    monkeypatch.setattr(usage, 'OBJECT_GETS', Mock())
+    monkeypatch.setattr(usage, '_callers', set())
+    session = SimpleNamespace(send=Mock(return_value='ok'))
+    usage.instrument_storage_session(session, 'private-synthetic')
+    base = 'https://storage.googleapis.com'
+
+    def read_inventory():
+        with usage.object_get_reader(usage.Reader.PLAYBACK_INVENTORY):
+            session.send(
+                SimpleNamespace(method='GET', url=f'{base}/storage/v1/b/private-synthetic/o?prefix=raw-live/u/c/')
+            )
+            session.send(
+                SimpleNamespace(method='GET', url=f'{base}/download/storage/v1/b/private-synthetic/o/obj?alt=media')
+            )
+            session.send(SimpleNamespace(method='GET', url=f'{base}/storage/v1/b/other-bucket/o?prefix=x'))
+            session.send(SimpleNamespace(method='POST', url=f'{base}/upload/storage/v1/b/private-synthetic/o'))
+
+    read_inventory()
+    caller = f'{__name__}:read_inventory'
+    assert [c.args for c in calls.labels.call_args_list] == [
+        ('playback_inventory', caller, 'list'),
+        ('playback_inventory', caller, 'payload'),
+    ]
+
+
+def test_private_sync_caller_label_is_bounded(monkeypatch):
+    monkeypatch.setattr(usage, '_callers', {f'c{i}' for i in range(usage._MAX_CALLERS)})
+    assert usage._first_party_caller(inspect.currentframe()) == 'overflow'
+    monkeypatch.setattr(usage, '_callers', set())
+    assert usage._first_party_caller(inspect.currentframe()) == f'{__name__}:test_private_sync_caller_label_is_bounded'
+
+
+def test_private_sync_caller_skips_sdk_frames_through_a_real_client(monkeypatch):
+    calls = Mock()
+    monkeypatch.setattr(usage, 'CALLS', calls)
+    monkeypatch.setattr(usage, '_callers', set())
+    client = storage.Client(project='synthetic', credentials=AnonymousCredentials())
+    bucket = client.bucket('private-synthetic')
+
+    def respond(request, **kwargs):
+        response = Response()
+        response.request = request
+        response.status_code = 200
+        response._content = b'{"items": []}'
+        return response
+
+    monkeypatch.setattr(client._http, 'send', Mock(side_effect=respond))
+    monkeypatch.setenv('BUCKET_PRIVATE_CLOUD_SYNC', bucket.name)
+    local_storage._configure_storage_transport(client)
+
+    def list_raw_live():
+        return list(bucket.list_blobs(prefix='raw-live/u/c/', retry=None))
+
+    list_raw_live()
+    assert ('other', f'{__name__}:list_raw_live', 'list') in [c.args for c in calls.labels.call_args_list]
+
+
+def test_private_sync_caller_skips_shared_batch_readers(monkeypatch):
+    root = usage._BACKEND_ROOT
+    namespace = {'inspect': inspect}
+
+    def plumbing(module, name, body):
+        code = compile(body, root + module.replace('.', '/') + '.py', 'exec')
+        scope = {'__name__': module, **namespace}
+        exec(code, scope)  # noqa: S102 - builds frames that look like the shared batch readers
+        namespace[name] = scope[name]
+
+    # The GCS request happens inside the timing wrapper, called from the shared reader.
+    plumbing('utils.batch_pipeline.leaf_timings', 'call', 'def call(walk):\n    return walk(inspect.currentframe())\n')
+    plumbing(
+        'utils.batch_pipeline.source_audio', 'read_reference', 'def read_reference(walk):\n    return call(walk)\n'
+    )
+    # Framed raw-live reads fetch custody manifests inside the shared frame table.
+    plumbing(
+        'utils.other.audio_frame_table', '_manifest', 'def _manifest(walk):\n    return walk(inspect.currentframe())\n'
+    )
+
+    def playback_workload():
+        return namespace['_manifest'](usage._first_party_caller)
+
+    def record_language_workload():
+        return namespace['read_reference'](usage._first_party_caller)
+
+    monkeypatch.setattr(usage, '_callers', set())
+    assert record_language_workload() == f'{__name__}:record_language_workload'
+    assert playback_workload() == f'{__name__}:playback_workload'
+    monkeypatch.setattr(usage, '_PLUMBING_MODULES', frozenset({usage.__name__}))
+    assert record_language_workload() == 'utils.batch_pipeline.leaf_timings:call'
