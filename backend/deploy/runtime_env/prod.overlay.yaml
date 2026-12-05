@@ -161,8 +161,12 @@ overlay:
           value: based-hardware-batch-pipeline-staging
         AUDIO_ARCHIVE_PERCENT:
           value: '100'
+        AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
+          value: 'true'
         AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
-          value: '0'
+          value: '5'
+        BUCKET_AUDIO_DERIVED:
+          value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
         AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
         AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
@@ -381,8 +385,12 @@ overlay:
         OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
         AUDIO_ARCHIVE_PERCENT:
           value: '100'
+        AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
+          value: 'true'
         AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
-          value: '0'
+          value: '5'
+        BUCKET_AUDIO_DERIVED:
+          value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
         AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
         AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
@@ -818,7 +826,7 @@ overlay:
           AUDIO_ARCHIVE_PERCENT:
             value: '100'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
-            value: '5'
+            value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
@@ -934,6 +942,9 @@ overlay:
             value: '2000000'
             category: rollout
           POSTHOG_BILLING_API_KEY:
+            value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y
+            category: telemetry
+          POSTHOG_CAPTURE_MARK_TOKEN:
             value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y
             category: telemetry
           MENTOR_PIPELINE:
@@ -1319,7 +1330,7 @@ overlay:
           AUDIO_ARCHIVE_PERCENT:
             value: '100'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
-            value: '5'
+            value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
@@ -1812,7 +1823,7 @@ overlay:
           AUDIO_ARCHIVE_PERCENT:
             value: '100'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
-            value: '5'
+            value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
@@ -2322,7 +2333,7 @@ overlay:
           AUDIO_ARCHIVE_PERCENT:
             value: '100'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
-            value: '5'
+            value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}

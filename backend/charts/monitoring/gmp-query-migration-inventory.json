@@ -682,6 +682,87 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "max(omi_batch_pipeline_privacy_post_window_proof_due{project_id=\"based-hardware\"} and topk by (project_id) (1, (omi_batch_pipeline_privacy_post_window_census_observed_at_seconds{project_id=\"based-hardware\"} > 0) and (time() - omi_batch_pipeline_privacy_post_window_census_observed_at_seconds{project_id=\"based-hardware\"} < 900) and omi_batch_pipeline_privacy_post_window_proof_due{project_id=\"based-hardware\"})) or vector(0)",
+      "file": "alerts/batch-privacy-late-sweep.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_privacy_post_window_census_observed_at_seconds",
+        "omi_batch_pipeline_privacy_post_window_proof_due"
+      ],
+      "owner_title": "Delayed privacy erasure made no progress for 6 hours",
+      "owner_uid": "omi-batch-privacy-late-sweep-stalled",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_batch_pipeline_privacy_post_window_outcomes_total{project_id=\"based-hardware\",stage=\"proof\",outcome=~\"superseded|scope_verified|proof_unresolved\"}[15m])) or vector(0)",
+      "file": "alerts/batch-privacy-late-sweep.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_privacy_post_window_outcomes_total"
+      ],
+      "owner_title": "Delayed privacy erasure made no progress for 6 hours",
+      "owner_uid": "omi-batch-privacy-late-sweep-stalled",
+      "panel": null,
+      "pointer": "/data/1/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max(omi_batch_pipeline_privacy_post_window_execution_due{project_id=\"based-hardware\"} and topk by (project_id) (1, (omi_batch_pipeline_privacy_post_window_census_observed_at_seconds{project_id=\"based-hardware\"} > 0) and (time() - omi_batch_pipeline_privacy_post_window_census_observed_at_seconds{project_id=\"based-hardware\"} < 900) and omi_batch_pipeline_privacy_post_window_execution_due{project_id=\"based-hardware\"})) or vector(0)",
+      "file": "alerts/batch-privacy-late-sweep.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_privacy_post_window_census_observed_at_seconds",
+        "omi_batch_pipeline_privacy_post_window_execution_due"
+      ],
+      "owner_title": "Delayed privacy erasure made no progress for 6 hours",
+      "owner_uid": "omi-batch-privacy-late-sweep-stalled",
+      "panel": null,
+      "pointer": "/data/2/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_batch_pipeline_privacy_post_window_outcomes_total{project_id=\"based-hardware\",stage=\"execution\",outcome=~\"completed|superseded\"}[15m])) or vector(0)",
+      "file": "alerts/batch-privacy-late-sweep.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_privacy_post_window_outcomes_total"
+      ],
+      "owner_title": "Delayed privacy erasure made no progress for 6 hours",
+      "owner_uid": "omi-batch-privacy-late-sweep-stalled",
+      "panel": null,
+      "pointer": "/data/3/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max(omi_batch_pipeline_privacy_post_window_account_deleted_oldest_age_seconds{project_id=\"based-hardware\"} and topk by (project_id) (1, (omi_batch_pipeline_privacy_post_window_census_observed_at_seconds{project_id=\"based-hardware\"} > 0) and (time() - omi_batch_pipeline_privacy_post_window_census_observed_at_seconds{project_id=\"based-hardware\"} < 900) and omi_batch_pipeline_privacy_post_window_account_deleted_oldest_age_seconds{project_id=\"based-hardware\"})) or vector(0)",
+      "file": "alerts/batch-privacy-late-sweep.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_privacy_post_window_account_deleted_oldest_age_seconds",
+        "omi_batch_pipeline_privacy_post_window_census_observed_at_seconds"
+      ],
+      "owner_title": "Sev1: account-deletion erasure pending over 24 hours",
+      "owner_uid": "omi-bpp-account-deletion-overdue",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "((time() - max((omi_batch_pipeline_privacy_post_window_census_observed_at_seconds{project_id=\"based-hardware\"} > 0))) >= bool 900) or vector(1)",
+      "file": "alerts/batch-privacy-late-sweep.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_privacy_post_window_census_observed_at_seconds"
+      ],
+      "owner_title": "Delayed privacy erasure census is stale",
+      "owner_uid": "omi-bpp-late-sweep-census-stale",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "((max(time() - omi_batch_pipeline_metrics_refreshed_at_seconds{namespace=\"prod-omi-backend\"}) >= bool 900) or vector(1)) + (count(count by (priority) (omi_batch_pipeline_oldest_age_seconds{namespace=\"prod-omi-backend\"} != omi_batch_pipeline_oldest_age_seconds{namespace=\"prod-omi-backend\"})) or vector(0)) + (count(count by (priority) (omi_batch_pipeline_retry_age_seconds{namespace=\"prod-omi-backend\"} != omi_batch_pipeline_retry_age_seconds{namespace=\"prod-omi-backend\"})) or vector(0))",
       "file": "alerts/batch-queue-safety.json",
       "issues": [],
@@ -6935,7 +7016,7 @@
   ],
   "counts": {
     "explicit_bridge": 22,
-    "query_consumers": 448
+    "query_consumers": 454
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

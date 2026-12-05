@@ -15,6 +15,7 @@ from utils.sync import future_capture_request, minimal_redrive, redrive_policy, 
 from utils.sync.future_capture_request import Outcome as FutureCaptureOutcome
 from utils.other.playback_identity import PlaybackSourceChanged
 from utils.capture.coverage_endpoint import router as coverage_router
+from utils.capture import shared_receipt_http
 from utils.sync.owner_cancel_endpoint import router as owner_cancel_router
 from utils.observability.sync_phases import sync_attempt, set_sync_metrics_lane
 from utils.observability.sync_upload import compare_recovery_label, observe_hold_age
@@ -382,6 +383,7 @@ async def _offer_shadow_upload(**kwargs) -> None:
 
 router = APIRouter(route_class=MultipartMaxPartSizeRoute, dependencies=[Depends(sync_stage.require_http_stage)])
 router.include_router(coverage_router)
+router.include_router(shared_receipt_http.router)
 router.include_router(owner_cancel_router)
 
 
@@ -817,6 +819,13 @@ def _backfill_day_cap_defers(uid: str, lane: SyncLane, repair_identity: Optional
     return backfill_hours_cap.defers_upload(uid, allowance)
 
 
+@router.post(
+    '/v2/capture-receipts/upload',
+    dependencies=[Depends(shared_receipt_http.expand_upload)],
+    status_code=202,
+    response_model=SyncJobStartResponse,
+    responses=SYNC_LOCAL_FILES_V2_RESPONSES,
+)
 @router.post(  # v2 async sync-local-files
     "/v2/sync-local-files",
     status_code=202,
