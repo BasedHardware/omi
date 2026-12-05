@@ -376,7 +376,10 @@ def test_sync_backfill_lifecycle_is_shared_by_manual_and_auto_dev():
     # Runtime ops owns the cap; both deploy paths preserve it rather than reset it.
     stack = DEPLOY_BACKEND_STACK_ACTION.read_text(encoding='utf-8')
     sync_step = stack.split('id: deploy-backend-sync\n', 1)[1].split('- name:', 1)[0]
-    assert '--max-instances=${{ steps.live-max-scale.outputs.max_scale }}' in sync_step
+    assert (
+        '--max-instances=${{ steps.selected-sync-workers.outputs.revision_max || steps.live-max-scale.outputs.max_scale }}'
+        in sync_step
+    )
     assert 'gcloud tasks queues create "$BACKFILL_QUEUE"' in action
     # The reconcile step manages the manifest-selected queue (prod: sync-backfill-fresh).
     reconcile = next(
