@@ -2386,6 +2386,8 @@ class CaptureHealthWiringTests(unittest.TestCase):
             rest_calls.append((method, path, body))
             if method == "GET" and path.startswith("/v1/betaGroups?filter%5Bapp%5D="):
                 return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Discord Folks", "isInternalGroup": False}}]}
+            if method == "GET" and path.startswith("/v1/betaGroups/grp-discord/builds?"):
+                return 200, {"data": []}
             if method == "POST" and path == "/v1/betaBuildLocalizations":
                 return 201, {"data": {"id": "loc-1"}}
             if method == "POST" and path == "/v1/betaGroups/grp-discord/relationships/builds":
@@ -2418,6 +2420,8 @@ class CaptureHealthWiringTests(unittest.TestCase):
         def fake_rest_already(method, path, body=None):
             if method == "GET" and path.startswith("/v1/betaGroups?filter%5Bapp%5D="):
                 return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Discord Folks", "isInternalGroup": False}}]}
+            if method == "GET" and path.startswith("/v1/betaGroups/grp-discord/builds?"):
+                return 200, {"data": []}
             if method == "POST" and path == "/v1/betaAppReviewSubmissions":
                 return 409, {"errors": [{"detail": "already submitted"}]}
             raise AssertionError(f"should not re-add when already assigned: {method} {path}")
@@ -2441,11 +2445,51 @@ class CaptureHealthWiringTests(unittest.TestCase):
         with patch.dict(os.environ, CREDENTIALS), patch.object(
             train, "ios_phased_release", return_value=None
         ), patch.object(train, "ios_review_sampling_builds", return_value=[]), patch.object(
+            train, "ios_external_beta_group", return_value="grp-discord"
+        ), patch.object(train, "ios_beta_group_sampling_builds", return_value=[]), patch.object(
             train, "_sync_canary_builds", return_value=True
         ) as sync:
             result = train.promote_ios_beta(dry_run=False, asc=Mock(side_effect=fake_asc))
         self.assertIn("ios-beta=nothing", result)
         sync.assert_called_once_with([], platform="ios", dry_run=False)
+
+    def test_promoting_newer_beta_keeps_older_installable_group_builds_sampled(self):
+        def fake_asc(*args):
+            if args[:2] == ("apps", "app-store-versions"):
+                return [version("live-604", "1.0.604", "READY_FOR_SALE")]
+            if args[:2] == ("apps", "pre-release-versions"):
+                return [{"attributes": {"platform": "IOS", "version": "1.0.605"}}]
+            return [{"id": "build-1695", "attributes": {"version": "1695", "processingState": "VALID", "expired": False}}]
+
+        group_builds = {"data": [
+            {"id": "b-1690", "attributes": {"version": "1690", "processingState": "VALID", "expired": False}},
+            {"id": "b-1600", "attributes": {"version": "1600", "processingState": "VALID", "expired": True}},
+        ]}
+
+        def fake_rest(method, path, body=None):
+            if method == "GET" and path.startswith("/v1/betaGroups?filter%5Bapp%5D="):
+                return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Discord Folks", "isInternalGroup": False}}]}
+            if method == "GET" and path.startswith("/v1/betaGroups/grp-discord/builds?"):
+                return 200, group_builds
+            raise AssertionError(f"unexpected REST call {method} {path}")
+
+        with patch.dict(os.environ, CREDENTIALS), patch.object(train, "ios_review_sampling_builds", return_value=["1680"]), patch.object(
+            train, "ios_phased_release", return_value=None
+        ), patch.object(train, "observe_ios_beta", return_value=(False, False, "not assigned")), patch.object(
+            train, "_sync_canary_builds", return_value=True
+        ) as sync:
+            result = train.promote_ios_beta(dry_run=True, asc=Mock(side_effect=fake_asc), rest_call=fake_rest)
+        self.assertIn("ios-beta=dry-run:promote 1.0.605 (1695)", result)
+        sync.assert_called_once_with(["1680", "1690", "1695"], platform="ios", dry_run=True)
+
+        group_builds["links"] = {"next": "https://api.appstoreconnect.apple.com/next"}
+        with patch.dict(os.environ, CREDENTIALS), patch.object(train, "ios_review_sampling_builds", return_value=[]), patch.object(
+            train, "ios_phased_release", return_value=None
+        ), patch.object(train, "_sync_canary_builds", return_value=True) as sync:
+            held = train.promote_ios_beta(dry_run=True, asc=Mock(side_effect=fake_asc), rest_call=fake_rest)
+        self.assertIn("ios-beta=hold", held)
+        self.assertIn("incomplete", held)
+        sync.assert_not_called()
 
     def test_ceiling_capped_android_rollout_still_auto_halts_on_health_breach(self):
         client = Mock()

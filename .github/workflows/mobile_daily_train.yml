@@ -5,7 +5,7 @@ run-name: "Mobile train mode=${{ github.event.schedule == '0 14 * * *' && 'promo
 # - Daily (14:00 UTC): `promote-beta` auto-promotes the exact newest processed
 #   iOS internal build to the public TestFlight group (`Discord Folks`) and
 #   syncs PostHog `canaryBuilds` for 100% canary telemetry.
-# - Twice weekly (Tue/Thu 14:30 UTC): `train` independently evaluates iOS and
+# - Twice weekly (Tue/Thu 13:30 UTC): `train` independently evaluates iOS and
 #   Android candidates through the unified deterministic health gate
 #   (Play Vitals crash/ANR + Crashlytics BQ hook + reweighted capture health
 #   with thin-sample admission) and submits clean candidates to App Store

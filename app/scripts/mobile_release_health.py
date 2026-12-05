@@ -565,17 +565,27 @@ def judge_play_vitals(
     base_vc, base_row = _pick_vitals_baseline(daily_stats, build, baseline_build)
 
     if not eligible:
-        fallback = daily_row or hourly_row
-        users = fallback.distinct_users if fallback else 0
+        # Inspect EVERY thin window: a calm DAILY row (data through yesterday)
+        # must not mask a breaching HOURLY row from today.
+        observed = [r for r in (daily_row, hourly_row) if r is not None]
+        breaching = [
+            r for r in observed
+            if (r.crash_rate is not None and r.crash_rate > CRASH_RATE_FLOOR)
+            or (r.anr_rate is not None and r.anr_rate > ANR_RATE_FLOOR)
+        ]
+        fallback = breaching[0] if breaching else (observed[0] if observed else None)
+        users = max((r.distinct_users for r in observed), default=0)
         obs_crash = fallback.crash_rate if fallback is not None else None
         obs_anr = fallback.anr_rate if fallback is not None else None
-        obs_note = (
-            f" (observed crash={100 * obs_crash:.1f}%)"
-            if obs_crash is not None
-            else ""
+        obs_note = "".join(
+            f" ({r.granularity} observed crash={100 * r.crash_rate:.1f}%"
+            + (f", ANR={100 * r.anr_rate:.1f}%" if r.anr_rate is not None else "")
+            + f", {r.distinct_users} users)"
+            for r in observed
+            if r.crash_rate is not None
         )
         # Never admit a thin build whose observed crash/ANR rate already breaches the floor (F10).
-        if (obs_crash is not None and obs_crash > CRASH_RATE_FLOOR) or (obs_anr is not None and obs_anr > ANR_RATE_FLOOR):
+        if breaching:
             if stage == "admit":
                 return CheckResult(
                     name="play_vitals",

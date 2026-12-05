@@ -865,6 +865,31 @@ def ios_review_sampling_builds(rest_call) -> list[str]:
     return builds
 
 
+def ios_beta_group_sampling_builds(rest_call, group_id: str) -> list[str]:
+    """Exact build numbers still installable in the external beta group.
+
+    Promoting build N+1 does not remove build N from the group, so testers on
+    N keep sending telemetry; keep every installable group build in the iOS
+    canaryBuilds list instead of dropping it to 2% sampling. A truncated or
+    unreadable listing fails closed (the caller holds).
+    """
+    status, payload = rest_call(
+        "GET",
+        f"/v1/betaGroups/{urllib.parse.quote(group_id, safe='')}/builds"
+        "?limit=200&fields%5Bbuilds%5D=version,expired,processingState",
+    )
+    if status != 200:
+        raise TrainError(f"App Store Connect beta group builds lookup failed: HTTP {status}")
+    if (payload.get("links") or {}).get("next"):
+        raise TrainError("App Store Connect beta group builds listing is incomplete")
+    builds = []
+    for build in payload["data"]:
+        attrs = _attributes(build)
+        if attrs.get("expired") is False and attrs.get("processingState") == "VALID":
+            builds.append(str(attrs["version"]))
+    return builds
+
+
 def promote_ios_beta(
     *,
     dry_run: bool,
@@ -902,12 +927,17 @@ def promote_ios_beta(
     except BETA_READBACK_ERRORS as exc:
         return f"ios-beta=hold (cannot reconcile iOS sampling: {exc})"
     if candidate is None:
+        try:
+            canary_set.extend(ios_beta_group_sampling_builds(rest_call, ios_external_beta_group(rest_call, target_group)))
+        except BETA_READBACK_ERRORS as exc:
+            return f"ios-beta=hold (cannot reconcile iOS beta group sampling: {exc})"
         if not _sync_canary_builds(canary_set, platform="ios", dry_run=dry_run):
             return "ios-beta=hold (PostHog sampling reconciliation failed)"
         return f"ios-beta=nothing (no processed TestFlight build newer than live {live_ver or 'none'})"
 
     try:
         group_id = ios_external_beta_group(rest_call, target_group)
+        canary_set.extend(ios_beta_group_sampling_builds(rest_call, group_id))
         already, _, reason = observe_ios_beta(candidate.build_id, group_id, dry_run=dry_run, rest_call=rest_call)
     except BETA_READBACK_ERRORS as exc:
         return f"ios-beta=hold (beta readback or soak record unavailable: {exc})"

@@ -184,6 +184,19 @@ class PlayVitalsTests(unittest.TestCase):
         self.assertIn("holding hop", hop_res.reason)
         self.assertIn("79.0%", hop_res.reason)
 
+    def test_thin_calm_daily_row_cannot_mask_breaching_hourly_row(self):
+        masked_client = FakePlayVitalsClient(
+            daily_crash_rows=[_vitals_row("1696", "userPerceivedCrashRate", 0.005, 15)],
+            hourly_crash_rows=[_vitals_row("1696", "userPerceivedCrashRate", 0.30, 18)],
+        )
+        admit = health.check_play_vitals("1696", stage="admit", client=masked_client)
+        self.assertEqual(admit.action, "halt")
+        self.assertIn("thin-sample BREACH", admit.reason)
+        self.assertIn("HOURLY observed crash=30.0%", admit.reason)
+        hop = health.check_play_vitals("1696", stage="hop", client=masked_client)
+        self.assertEqual(hop.action, "hold")
+        self.assertIn("30.0%", hop.reason)
+
     def test_parse_vitals_rows_weights_multi_day_and_paginates(self):
         pages = [
             {"rows": [_vitals_row("1500", "userPerceivedCrashRate", 0.01, 100)], "nextPageToken": "p2"},
