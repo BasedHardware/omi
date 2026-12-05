@@ -77,6 +77,18 @@ void main() {
         deviceOffsets: offsets,
       );
 
+  /// Lets [duration] pass with the transfer watchdog's 10 min refresh, as a running process does
+  /// while work is pending, then observes [snapshot] once more at the end.
+  Future<void> keepObserving(CaptureWedgeMonitor monitor, Duration duration, CaptureStallSnapshot snapshot) async {
+    final end = now.add(duration);
+    while (now.isBefore(end)) {
+      final step =
+          end.difference(now) < const Duration(minutes: 10) ? end.difference(now) : const Duration(minutes: 10);
+      now = now.add(step);
+      await monitor.observeCaptureStall(snapshot);
+    }
+  }
+
   setUp(() {
     now = DateTime(2026, 12, 4, 9);
     variant = 'shadow';
@@ -88,12 +100,10 @@ void main() {
     test('fires after 6 h with no progress, and clears when an upload succeeds', () async {
       final monitor = makeMonitor();
       await monitor.observeCaptureStall(phoneStuck());
-      now = now.add(const Duration(hours: 5, minutes: 59));
-      await monitor.observeCaptureStall(phoneStuck());
+      await keepObserving(monitor, const Duration(hours: 5, minutes: 59), phoneStuck());
       expect(stall(monitor), isNull, reason: 'under the 6 h window');
 
-      now = now.add(const Duration(minutes: 1));
-      await monitor.observeCaptureStall(phoneStuck());
+      await keepObserving(monitor, const Duration(minutes: 1), phoneStuck());
       expect(
         stall(monitor),
         (onDevice: false, pending: const Duration(minutes: 20), stalledFor: const Duration(hours: 6)),
@@ -108,8 +118,7 @@ void main() {
     test('clears when a WAL leaves the queue', () async {
       final monitor = makeMonitor();
       await monitor.observeCaptureStall(phoneStuck());
-      now = now.add(const Duration(hours: 7));
-      await monitor.observeCaptureStall(phoneStuck());
+      await keepObserving(monitor, const Duration(hours: 7), phoneStuck());
       expect(stall(monitor)?.onDevice, isFalse);
 
       await monitor.observeCaptureStall(phoneStuck(states: const {'w2': 'miss:0'}, seconds: 900));
@@ -128,10 +137,8 @@ void main() {
     test('new recordings joining a stuck queue are not progress', () async {
       final monitor = makeMonitor();
       await monitor.observeCaptureStall(phoneStuck());
-      now = now.add(const Duration(hours: 6));
-      await monitor.observeCaptureStall(
-        phoneStuck(states: const {'w1': 'miss:0', 'w2': 'miss:0', 'w3': 'miss:0'}, seconds: 1800),
-      );
+      await keepObserving(monitor, const Duration(hours: 6),
+          phoneStuck(states: const {'w1': 'miss:0', 'w2': 'miss:0', 'w3': 'miss:0'}, seconds: 1800));
       expect(stall(monitor)?.onDevice, isFalse);
       expect(stall(monitor)?.pending, const Duration(minutes: 30));
     });
@@ -139,61 +146,55 @@ void main() {
     test('a queue that was empty starts its window when audio first becomes eligible', () async {
       final monitor = makeMonitor();
       await monitor.observeCaptureStall(phoneStuck(states: const {}, seconds: 0));
-      now = now.add(const Duration(hours: 7));
+      now = now.add(const Duration(minutes: 20));
       await monitor.observeCaptureStall(phoneStuck());
       expect(stall(monitor), isNull, reason: 'the released audio has not waited yet');
-      now = now.add(const Duration(hours: 6));
-      await monitor.observeCaptureStall(phoneStuck());
+      await keepObserving(monitor, const Duration(hours: 6), phoneStuck());
       expect(stall(monitor)?.stalledFor, const Duration(hours: 6));
     });
 
     test('under 10 min pending never fires', () async {
       final monitor = makeMonitor();
       await monitor.observeCaptureStall(phoneStuck(seconds: 599));
-      now = now.add(const Duration(hours: 12));
-      await monitor.observeCaptureStall(phoneStuck(seconds: 599));
+      await keepObserving(monitor, const Duration(hours: 12), phoneStuck(seconds: 599));
       expect(stall(monitor), isNull);
     });
 
     test('no network is waiting, not a stall, and restarts the window', () async {
       final monitor = makeMonitor();
       await monitor.observeCaptureStall(phoneStuck());
-      now = now.add(const Duration(hours: 7));
-      await monitor.observeCaptureStall(phoneStuck(network: false));
+      await keepObserving(monitor, const Duration(hours: 7), phoneStuck(network: false));
       expect(stall(monitor), isNull);
-      now = now.add(const Duration(hours: 1));
-      await monitor.observeCaptureStall(phoneStuck());
+      await keepObserving(monitor, const Duration(hours: 1), phoneStuck());
       expect(stall(monitor), isNull, reason: 'the 6 h accrues again from the offline observation');
     });
 
     test('an offline observation followed by a long quiet gap restarts the window when online', () async {
       final monitor = makeMonitor();
       await monitor.observeCaptureStall(phoneStuck(network: false));
-      now = now.add(const Duration(hours: 7));
+      now = now.add(const Duration(minutes: 25));
       await monitor.observeCaptureStall(phoneStuck());
       expect(stall(monitor), isNull, reason: 'the offline hours never count');
-      now = now.add(const Duration(hours: 6));
-      await monitor.observeCaptureStall(phoneStuck());
+      await keepObserving(monitor, const Duration(hours: 6), phoneStuck());
       expect(stall(monitor)?.stalledFor, const Duration(hours: 6));
     });
 
     test('a connectivity restore seen by no inventory refresh restarts the window', () async {
       final monitor = makeMonitor();
       await monitor.observeCaptureStall(phoneStuck());
-      now = now.add(const Duration(hours: 6)); // offline most of this, never refreshed
+      await keepObserving(monitor, const Duration(hours: 5, minutes: 40), phoneStuck());
+      now = now.add(const Duration(minutes: 25)); // offline for this, never refreshed
       monitor.noteConnectivityRestored();
       await monitor.observeCaptureStall(phoneStuck());
       expect(stall(monitor), isNull, reason: 'the 6 h restarts at the reconnect');
-      now = now.add(const Duration(hours: 6));
-      await monitor.observeCaptureStall(phoneStuck());
+      await keepObserving(monitor, const Duration(hours: 6), phoneStuck());
       expect(stall(monitor)?.stalledFor, const Duration(hours: 6));
     });
 
     test('the window survives a short restart through the ledger', () async {
       final first = makeMonitor();
       await first.observeCaptureStall(phoneStuck());
-      now = now.add(const Duration(hours: 6, minutes: 10));
-      await first.observeCaptureStall(phoneStuck());
+      await keepObserving(first, const Duration(hours: 6, minutes: 10), phoneStuck());
       now = now.add(const Duration(minutes: 20));
       final restarted = makeMonitor();
       await restarted.observeCaptureStall(phoneStuck());
@@ -208,9 +209,42 @@ void main() {
       final restarted = makeMonitor();
       await restarted.observeCaptureStall(phoneStuck());
       expect(stall(restarted), isNull);
-      now = now.add(const Duration(hours: 6));
-      await restarted.observeCaptureStall(phoneStuck());
+      await keepObserving(restarted, const Duration(hours: 6), phoneStuck());
       expect(stall(restarted)?.stalledFor, const Duration(hours: 6));
+    });
+  });
+
+  group('condition A: suspension and clearance (F2, F6)', () {
+    test('a gap in a running process longer than the watchdog allows restarts the window', () async {
+      final monitor = makeMonitor();
+      await monitor.observeCaptureStall(phoneStuck());
+      await keepObserving(monitor, const Duration(hours: 5), phoneStuck());
+      // Suspended for 40 min: no watchdog refresh ran, so the phone may have been offline unseen.
+      now = now.add(const Duration(minutes: 40));
+      await monitor.observeCaptureStall(phoneStuck());
+      expect(stall(monitor), isNull, reason: 'the suspended time never counts');
+      await keepObserving(monitor, const Duration(hours: 5, minutes: 50), phoneStuck());
+      expect(stall(monitor), isNull, reason: 'the window restarted at the resume');
+      await keepObserving(monitor, const Duration(minutes: 10), phoneStuck());
+      expect(stall(monitor)?.stalledFor, const Duration(hours: 6));
+    });
+
+    test('going offline after a fire is not a clearance; a later upload within 24 h is', () async {
+      final monitor = makeMonitor();
+      await monitor.observeCaptureStall(phoneStuck());
+      await keepObserving(monitor, const Duration(hours: 6), phoneStuck());
+      expect(stall(monitor)?.onDevice, isFalse);
+      await keepObserving(monitor, const Duration(hours: 1), phoneStuck(network: false));
+      expect((await ledger.dayRecord(DateTime(2026, 12, 4)))?.phoneCleared24h, isFalse);
+      // Retries running out drop the audio below the floor: still not a clearance.
+      await keepObserving(monitor, const Duration(hours: 1), phoneStuck(states: const {}, seconds: 0));
+      expect((await ledger.dayRecord(DateTime(2026, 12, 4)))?.phoneCleared24h, isFalse);
+      now = now.add(const Duration(minutes: 5));
+      monitor.onUploadCompleted();
+      await monitor.observeCaptureStall(phoneStuck(states: const {}, seconds: 0));
+      final day = await ledger.dayRecord(DateTime(2026, 12, 4));
+      expect(day?.phoneCleared24h, isTrue);
+      expect(day?.deviceCleared24h, isFalse);
     });
   });
 
@@ -329,8 +363,7 @@ void main() {
         deviceOffsets: {'d1': 0},
       );
       await monitor.observeCaptureStall(both);
-      now = now.add(const Duration(hours: 6));
-      await monitor.observeCaptureStall(both);
+      await keepObserving(monitor, const Duration(hours: 6), both);
       expect(stall(monitor)?.onDevice, isTrue);
       final day = await ledger.dayRecord(DateTime(2026, 12, 4));
       expect(day?.phoneFired, isTrue);
@@ -342,8 +375,7 @@ void main() {
     Future<CaptureWedgeMonitor> stalled() async {
       final monitor = makeMonitor();
       await monitor.observeCaptureStall(phoneStuck());
-      now = now.add(const Duration(hours: 6));
-      await monitor.observeCaptureStall(phoneStuck());
+      await keepObserving(monitor, const Duration(hours: 6), phoneStuck());
       return monitor;
     }
 
@@ -355,7 +387,8 @@ void main() {
         'capture_stall_variant': 'shadow',
         'capture_stall_phone_fired': true,
         'capture_stall_device_fired': false,
-        'capture_stall_cleared_24h': false,
+        'capture_stall_phone_cleared_24h': false,
+        'capture_stall_device_cleared_24h': false,
       });
     });
 
@@ -406,11 +439,21 @@ void main() {
           CaptureStallNudgeMode.shadow);
     });
 
+    test('an account change forgets the resolved variant', () async {
+      variant = 'off';
+      final monitor = makeMonitor();
+      await monitor.observeCaptureStall(phoneStuck());
+      expect(await ledger.dayRecord(DateTime(2026, 12, 4)), isNull);
+      monitor.reset();
+      variant = null; // the next account's flag store has no answer yet
+      await monitor.observeCaptureStall(phoneStuck());
+      expect((await ledger.dayRecord(DateTime(2026, 12, 4)))?.variant, CaptureStallDayVariant.unresolved);
+    });
+
     test('a monitor composed without a policy is off', () async {
       final monitor = makeMonitor(withPolicy: false);
       await monitor.observeCaptureStall(phoneStuck());
-      now = now.add(const Duration(hours: 7));
-      await monitor.observeCaptureStall(phoneStuck());
+      await keepObserving(monitor, const Duration(hours: 7), phoneStuck());
       expect(stall(monitor), isNull);
       expect(flagReads, 0);
     });
@@ -426,7 +469,8 @@ void main() {
       await monitor.observeCaptureStall(deviceStuck(seconds: 600));
       final day = await ledger.dayRecord(DateTime(2026, 12, 4));
       expect(day?.deviceFired, isTrue);
-      expect(day?.cleared24h, isTrue);
+      expect(day?.deviceCleared24h, isTrue);
+      expect(day?.phoneCleared24h, isFalse);
       expect(day?.variant, CaptureStallDayVariant.shadow);
     });
 
@@ -437,7 +481,51 @@ void main() {
       await monitor.observeCaptureStall(deviceStuck());
       now = now.add(const Duration(hours: 25));
       await monitor.observeCaptureStall(deviceStuck(seconds: 600));
-      expect((await ledger.dayRecord(DateTime(2026, 12, 4)))?.cleared24h, isFalse);
+      expect((await ledger.dayRecord(DateTime(2026, 12, 4)))?.deviceCleared24h, isFalse);
+    });
+
+    test('a disconnect after a fire is not a clearance; draining after the reconnect is', () async {
+      final monitor = makeMonitor();
+      await monitor.observeCaptureStall(deviceStuck());
+      now = now.add(const Duration(hours: 6));
+      await monitor.observeCaptureStall(deviceStuck());
+      now = now.add(const Duration(hours: 1));
+      await monitor.observeCaptureStall(deviceStuck(deviceId: null));
+      expect((await ledger.dayRecord(DateTime(2026, 12, 4)))?.deviceCleared24h, isFalse);
+      now = now.add(const Duration(hours: 1));
+      await monitor.observeCaptureStall(deviceStuck());
+      await monitor.observeCaptureStall(deviceStuck(offsets: const {'d1': 4196, 'd2': 0}));
+      expect((await ledger.dayRecord(DateTime(2026, 12, 4)))?.deviceCleared24h, isTrue);
+    });
+
+    test('clearance is recorded per condition', () async {
+      final monitor = makeMonitor();
+      const both = CaptureStallSnapshot(
+        phonePendingSeconds: 1200,
+        phoneWalStates: {'w1': 'miss:0'},
+        hasNetwork: true,
+        connectedDeviceId: 'omi-1',
+        devicePendingSeconds: 2400,
+        deviceOffsets: {'d1': 0},
+      );
+      await monitor.observeCaptureStall(both);
+      await keepObserving(monitor, const Duration(hours: 6), both);
+      await monitor.observeCaptureStall(const CaptureStallSnapshot(
+        phonePendingSeconds: 1200,
+        phoneWalStates: {'w1': 'miss:0'},
+        hasNetwork: true,
+        connectedDeviceId: 'omi-1',
+        devicePendingSeconds: 2400,
+        deviceOffsets: {'d1': 512},
+      ));
+      final day = await ledger.dayRecord(DateTime(2026, 12, 4));
+      expect(day?.toDailyProperties(), {
+        'capture_stall_variant': 'shadow',
+        'capture_stall_phone_fired': true,
+        'capture_stall_device_fired': true,
+        'capture_stall_phone_cleared_24h': false,
+        'capture_stall_device_cleared_24h': true,
+      });
     });
 
     test('a day evaluated with nothing stuck records false, not absent', () async {
@@ -451,8 +539,7 @@ void main() {
     test('reset drops the clocks, the day rows and the verdict', () async {
       final monitor = makeMonitor();
       await monitor.observeCaptureStall(phoneStuck());
-      now = now.add(const Duration(hours: 6));
-      await monitor.observeCaptureStall(phoneStuck());
+      await keepObserving(monitor, const Duration(hours: 6), phoneStuck());
       expect(stall(monitor), isNotNull);
       monitor.reset();
       expect(stall(monitor), isNull);

@@ -242,18 +242,25 @@ class CaptureWedgeMonitor extends ChangeNotifier {
           deviceFired: verdict.deviceFired,
         ),
       ),
-      for (final firedAt in [verdict.phoneClearedFiredAt, verdict.deviceClearedFiredAt])
-        if (firedAt != null && now.difference(firedAt) <= const Duration(hours: 24))
-          // Unresolved never outranks the variant the fire day already recorded.
-          _stallLedger.markDay(
-            _localDay(firedAt),
-            const CaptureStallDay(variant: CaptureStallDayVariant.unresolved, cleared24h: true),
-          ),
+      // Unresolved never outranks the variant the fire day already recorded.
+      if (_clearedWithin24h(verdict.phoneClearedFiredAt, now))
+        _stallLedger.markDay(
+          _localDay(verdict.phoneClearedFiredAt!),
+          const CaptureStallDay(variant: CaptureStallDayVariant.unresolved, phoneCleared24h: true),
+        ),
+      if (_clearedWithin24h(verdict.deviceClearedFiredAt, now))
+        _stallLedger.markDay(
+          _localDay(verdict.deviceClearedFiredAt!),
+          const CaptureStallDay(variant: CaptureStallDayVariant.unresolved, deviceCleared24h: true),
+        ),
     ];
     final clocks = _stallDetector.clocks;
     if (clocks != null) writes.add(_stallLedger.saveClocks(clocks));
     await Future.wait(writes);
   }
+
+  static bool _clearedWithin24h(DateTime? firedAt, DateTime now) =>
+      firedAt != null && now.difference(firedAt) <= CaptureStallDetector.clearanceWindow;
 
   static DateTime _localDay(DateTime at) {
     final local = at.toLocal();
@@ -909,6 +916,8 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     // The previous account's stall clocks and day rows must not count for the next one.
     _stallGeneration++;
     _stallDetector.reset();
+    // The next account resolves its own variant; it never inherits this one's (Codex P2).
+    _stallNudgePolicy?.reset();
     _stallClocksRestored = false;
     _lastCaptureStallVerdict = null;
     // Queued behind any evaluation already writing, so no earlier verdict lands after the clear.

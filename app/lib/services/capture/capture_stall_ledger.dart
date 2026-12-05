@@ -27,7 +27,8 @@ class CaptureStallDay {
     required this.variant,
     this.phoneFired = false,
     this.deviceFired = false,
-    this.cleared24h = false,
+    this.phoneCleared24h = false,
+    this.deviceCleared24h = false,
   });
 
   final CaptureStallDayVariant variant;
@@ -38,22 +39,29 @@ class CaptureStallDay {
   /// Condition B held at an evaluation that day.
   final bool deviceFired;
 
-  /// An episode that started this day ended within 24 h of starting, as known by the day's emit.
-  final bool cleared24h;
+  /// A condition A episode that started this day was cleared by an upload within 24 h, as known
+  /// by the day's emit. A lapse (offline, retries running out) is never a clearance.
+  final bool phoneCleared24h;
+
+  /// A condition B episode that started this day was cleared by the device draining within 24 h.
+  /// A disconnect is never a clearance.
+  final bool deviceCleared24h;
 
   CaptureStallDay merge(CaptureStallDay other) => CaptureStallDay(
         // The strongest resolution seen wins, so one fallback evaluation does not hide a shadow day.
         variant: variant.index <= other.variant.index ? variant : other.variant,
         phoneFired: phoneFired || other.phoneFired,
         deviceFired: deviceFired || other.deviceFired,
-        cleared24h: cleared24h || other.cleared24h,
+        phoneCleared24h: phoneCleared24h || other.phoneCleared24h,
+        deviceCleared24h: deviceCleared24h || other.deviceCleared24h,
       );
 
   Map<String, Object> toJson() => {
         'variant': variant.name,
         'phone': phoneFired,
         'device': deviceFired,
-        'cleared_24h': cleared24h,
+        'phone_cleared_24h': phoneCleared24h,
+        'device_cleared_24h': deviceCleared24h,
       };
 
   static CaptureStallDay? fromJson(Map<dynamic, dynamic> json) {
@@ -63,7 +71,8 @@ class CaptureStallDay {
       variant: variant,
       phoneFired: json['phone'] == true,
       deviceFired: json['device'] == true,
-      cleared24h: json['cleared_24h'] == true,
+      phoneCleared24h: json['phone_cleared_24h'] == true,
+      deviceCleared24h: json['device_cleared_24h'] == true,
     );
   }
 
@@ -73,7 +82,8 @@ class CaptureStallDay {
         'capture_stall_variant': variant.name,
         'capture_stall_phone_fired': phoneFired,
         'capture_stall_device_fired': deviceFired,
-        'capture_stall_cleared_24h': cleared24h,
+        'capture_stall_phone_cleared_24h': phoneCleared24h,
+        'capture_stall_device_cleared_24h': deviceCleared24h,
       };
 
   @override
@@ -82,10 +92,11 @@ class CaptureStallDay {
       other.variant == variant &&
       other.phoneFired == phoneFired &&
       other.deviceFired == deviceFired &&
-      other.cleared24h == cleared24h;
+      other.phoneCleared24h == phoneCleared24h &&
+      other.deviceCleared24h == deviceCleared24h;
 
   @override
-  int get hashCode => Object.hash(variant, phoneFired, deviceFired, cleared24h);
+  int get hashCode => Object.hash(variant, phoneFired, deviceFired, phoneCleared24h, deviceCleared24h);
 }
 
 /// The detector's persistence. [memory] for tests and platforms without preferences.

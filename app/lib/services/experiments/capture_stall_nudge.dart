@@ -21,6 +21,10 @@ class CaptureStallNudgePolicy {
   /// Whether this process has ever resolved a variant; false means `shadow` is the fallback.
   bool get resolved => _lastResolved != null;
 
+  /// Forgets the resolved variant, at account change: the flag store is cleared for the new
+  /// identity, so an unreadable read must fall back to `shadow`, not the last account's answer.
+  void reset() => _lastResolved = null;
+
   /// `shadow` or `off`. The store answers null both for an unset flag and for a read it could not
   /// make (identity not settled, timeout), so null, a failed read, or a variant this build does
   /// not know all keep the last resolved mode; a process that never resolved one is `shadow`.

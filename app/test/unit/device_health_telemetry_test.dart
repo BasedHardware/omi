@@ -96,7 +96,8 @@ void main() {
     expect(emitted[1]['capture_stall_device_fired'], isTrue);
     expect(emitted[1]['capture_stall_phone_fired'], isFalse);
     expect(emitted[1].containsKey('capture_stall_shown'), isFalse);
-    expect(emitted[1]['capture_stall_cleared_24h'], isFalse);
+    expect(emitted[1]['capture_stall_phone_cleared_24h'], isFalse);
+    expect(emitted[1]['capture_stall_device_cleared_24h'], isFalse);
     expect(emitted[2].keys.where((k) => k.startsWith('capture_stall_')), isEmpty, reason: 'never evaluated');
   });
 

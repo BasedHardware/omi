@@ -1,7 +1,8 @@
 // SCA-6567: the zero-progress capture-stall conditions (DESIGN 2026-12-03, approved 17:48Z).
 //
 // Pure state machine: it never reads anything itself. The sync inventory refresh hands it a
-// [CaptureStallSnapshot] built from WALs already in memory, and the monitor decides what to show.
+// [CaptureStallSnapshot] built from WALs already in memory; the monitor records the day. Nothing is
+// shown (SCA-6567 ruling 15, 2026-12-04).
 // No timer, no BLE read, no request: a stall is only ever judged at an existing event.
 
 import 'package:flutter/foundation.dart';
@@ -56,13 +57,21 @@ class CaptureStallClocks {
     this.phoneFiredAt,
     this.deviceFiredAt,
     this.observedAt,
+    this.phoneUploadedAt,
   });
 
   final DateTime phoneProgressAt;
   final DateTime deviceProgressAt;
   final String? deviceId;
+
+  /// The start of each condition's current episode. An episode outlives a lapse of its condition
+  /// (offline, a disconnect, falling below the floor) and ends only on real progress or once its
+  /// 24 h outcome is settled.
   final DateTime? phoneFiredAt;
   final DateTime? deviceFiredAt;
+
+  /// The last successful phone upload: the only thing that clears a condition A episode.
+  final DateTime? phoneUploadedAt;
 
   /// The last evaluation. A restart whose gap since then exceeds
   /// [CaptureStallDetector.maxUnobservedGap] restarts both windows: what happened while the app
@@ -76,6 +85,7 @@ class CaptureStallClocks {
         'phone_fired_at': phoneFiredAt?.millisecondsSinceEpoch,
         'device_fired_at': deviceFiredAt?.millisecondsSinceEpoch,
         'observed_at': observedAt?.millisecondsSinceEpoch,
+        'phone_uploaded_at': phoneUploadedAt?.millisecondsSinceEpoch,
       };
 
   static CaptureStallClocks? fromJson(Map<dynamic, dynamic> json) {
@@ -91,6 +101,7 @@ class CaptureStallClocks {
       phoneFiredAt: at(json['phone_fired_at']),
       deviceFiredAt: at(json['device_fired_at']),
       observedAt: at(json['observed_at']),
+      phoneUploadedAt: at(json['phone_uploaded_at']),
     );
   }
 
@@ -102,15 +113,29 @@ class CaptureStallClocks {
       other.deviceId == deviceId &&
       other.phoneFiredAt == phoneFiredAt &&
       other.deviceFiredAt == deviceFiredAt &&
-      other.observedAt == observedAt;
+      other.observedAt == observedAt &&
+      other.phoneUploadedAt == phoneUploadedAt;
 
   @override
-  int get hashCode => Object.hash(phoneProgressAt, deviceProgressAt, deviceId, phoneFiredAt, deviceFiredAt, observedAt);
+  int get hashCode => Object.hash(
+      phoneProgressAt, deviceProgressAt, deviceId, phoneFiredAt, deviceFiredAt, observedAt, phoneUploadedAt);
+
+  CaptureStallClocks copyWith({DateTime? phoneProgressAt, DateTime? phoneUploadedAt}) => CaptureStallClocks(
+        phoneProgressAt: phoneProgressAt ?? this.phoneProgressAt,
+        deviceProgressAt: deviceProgressAt,
+        deviceId: deviceId,
+        phoneFiredAt: phoneFiredAt,
+        deviceFiredAt: deviceFiredAt,
+        observedAt: observedAt,
+        phoneUploadedAt: phoneUploadedAt ?? this.phoneUploadedAt,
+      );
 }
 
 /// One evaluation's verdict. A fired condition carries how much audio waits and for how long
 /// nothing moved; [phoneClearedFiredAt]/[deviceClearedFiredAt] name the start of an episode that
-/// ended on this evaluation, so the day record can say whether it cleared within 24 h.
+/// real progress ended on this evaluation (an upload, or the device draining), so the day record
+/// can say whether it cleared within 24 h. A lapse (offline, a disconnect, retries running out)
+/// never clears an episode.
 @immutable
 class CaptureStallVerdict {
   const CaptureStallVerdict({
@@ -150,6 +175,9 @@ class CaptureStallDetector {
   /// still counts as observed. Longer, and both windows start again.
   static const Duration maxUnobservedGap = Duration(minutes: 30);
 
+  /// How long an episode waits for real progress before its 24 h outcome is settled as not cleared.
+  static const Duration clearanceWindow = Duration(hours: 24);
+
   CaptureStallClocks? _clocks;
 
   // In memory only: the previous snapshot's per-WAL state. After a restart the first snapshot
@@ -171,18 +199,12 @@ class CaptureStallDetector {
     _clocks ??= clocks;
   }
 
-  /// A successful upload is progress for condition A, whatever the snapshot says.
+  /// A successful upload is progress for condition A, whatever the snapshot says, and the only
+  /// thing that clears an A episode.
   void markPhoneProgress(DateTime now) {
     final clocks = _clocks;
     if (clocks == null) return;
-    _clocks = CaptureStallClocks(
-      phoneProgressAt: now,
-      deviceProgressAt: clocks.deviceProgressAt,
-      deviceId: clocks.deviceId,
-      phoneFiredAt: clocks.phoneFiredAt,
-      deviceFiredAt: clocks.deviceFiredAt,
-      observedAt: clocks.observedAt,
-    );
+    _clocks = clocks.copyWith(phoneProgressAt: now, phoneUploadedAt: now);
   }
 
   /// The phone gained or lost its network path. Either way the phone window starts again: offline
@@ -191,14 +213,7 @@ class CaptureStallDetector {
     final clocks = _clocks;
     if (clocks == null) return;
     _previousHadNetwork = null;
-    _clocks = CaptureStallClocks(
-      phoneProgressAt: now,
-      deviceProgressAt: clocks.deviceProgressAt,
-      deviceId: clocks.deviceId,
-      phoneFiredAt: clocks.phoneFiredAt,
-      deviceFiredAt: clocks.deviceFiredAt,
-      observedAt: clocks.observedAt,
-    );
+    _clocks = clocks.copyWith(phoneProgressAt: now);
   }
 
   void reset() {
@@ -216,7 +231,8 @@ class CaptureStallDetector {
     var prior = _clocks ??
         CaptureStallClocks(phoneProgressAt: now, deviceProgressAt: now, deviceId: snapshot.connectedDeviceId);
     final lastObserved = prior.observedAt;
-    if (_previousPhone == null && lastObserved != null && now.difference(lastObserved) > maxUnobservedGap) {
+    final unobserved = lastObserved != null && now.difference(lastObserved) > maxUnobservedGap;
+    if (_previousPhone == null && unobserved) {
       // First evaluation since restored clocks, after the app was not running long enough that
       // the phone may have been offline or the device away unseen: restart both windows, keeping
       // the fired episodes so this evaluation still closes them. Within a live process every WAL
@@ -227,6 +243,7 @@ class CaptureStallDetector {
         deviceId: prior.deviceId,
         phoneFiredAt: prior.phoneFiredAt,
         deviceFiredAt: prior.deviceFiredAt,
+        phoneUploadedAt: prior.phoneUploadedAt,
       );
     }
 
@@ -241,7 +258,12 @@ class CaptureStallDetector {
     // A queue that was below the floor last time starts its window now, however long ago that was:
     // the new audio has not waited for an upload yet.
     final phoneBecameEligible = _previousPhoneBelowFloor == true && !phoneBelowFloor;
+    // SCA-6567 F2: within a live process, the transfer watchdog refreshes every 10 min while phone
+    // work is pending, so a longer gap means the app was suspended. It may have been offline for
+    // all of it without seeing the transition, so that time never counts toward a stall.
+    final processWasSuspended = _previousPhone != null && unobserved;
     if (phoneBelowFloor ||
+        processWasSuspended ||
         !snapshot.hasNetwork ||
         networkReturned ||
         phoneBecameEligible ||
@@ -266,7 +288,12 @@ class CaptureStallDetector {
       _previousDevicePending = null;
       _previousOffsets = null;
       _previousFractions = null;
-    } else if (deviceBelowFloor || _previousDeviceBelowFloor == true || _deviceMoved(snapshot)) {
+    }
+    // Drain progress on the same connected device: the only thing that clears a B episode.
+    final deviceDrained = deviceId != null && deviceId == prior.deviceId && _deviceMoved(snapshot);
+    if (deviceId != null &&
+        deviceId == prior.deviceId &&
+        (deviceBelowFloor || _previousDeviceBelowFloor == true || deviceDrained)) {
       deviceProgressAt = now;
     }
     _previousDeviceBelowFloor = deviceId == null ? null : deviceBelowFloor;
@@ -279,9 +306,22 @@ class CaptureStallDetector {
     final deviceStalledFor = now.difference(deviceProgressAt);
     final deviceFired = deviceId != null && !deviceBelowFloor && deviceStalledFor >= stallWindow;
 
-    // ---- Episodes: the first fire starts one; the first evaluation without the condition ends it.
-    final phoneFiredAt = phoneFired ? (prior.phoneFiredAt ?? now) : null;
-    final deviceFiredAt = deviceFired ? (prior.deviceFiredAt ?? now) : null;
+    // ---- Episodes (SCA-6567 F6): the first fire starts one. Real progress ends it as cleared; a
+    // lapse leaves it open, so the 24 h outcome counts only stalls that actually moved. One that
+    // is not firing and is past the 24 h window is settled as not cleared and dropped.
+    final uploadedAt = prior.phoneUploadedAt;
+    final priorPhoneFiredAt = prior.phoneFiredAt;
+    final phoneCleared = priorPhoneFiredAt != null && uploadedAt != null && uploadedAt.isAfter(priorPhoneFiredAt);
+    final priorDeviceFiredAt = prior.deviceFiredAt;
+    final deviceCleared = priorDeviceFiredAt != null && deviceDrained;
+    DateTime? episode(bool fired, bool cleared, DateTime? start) {
+      if (fired) return cleared ? now : (start ?? now);
+      if (cleared || start == null || now.difference(start) > clearanceWindow) return null;
+      return start;
+    }
+
+    final phoneFiredAt = episode(phoneFired, phoneCleared, priorPhoneFiredAt);
+    final deviceFiredAt = episode(deviceFired, deviceCleared, priorDeviceFiredAt);
     _clocks = CaptureStallClocks(
       phoneProgressAt: phoneProgressAt,
       deviceProgressAt: deviceProgressAt,
@@ -289,6 +329,7 @@ class CaptureStallDetector {
       phoneFiredAt: phoneFiredAt,
       deviceFiredAt: deviceFiredAt,
       observedAt: now,
+      phoneUploadedAt: uploadedAt,
     );
     return CaptureStallVerdict(
       phoneFired: phoneFired,
@@ -297,8 +338,8 @@ class CaptureStallDetector {
       devicePending: Duration(seconds: snapshot.devicePendingSeconds),
       phoneStalledFor: phoneStalledFor,
       deviceStalledFor: deviceStalledFor,
-      phoneClearedFiredAt: phoneFired ? null : prior.phoneFiredAt,
-      deviceClearedFiredAt: deviceFired ? null : prior.deviceFiredAt,
+      phoneClearedFiredAt: phoneCleared ? priorPhoneFiredAt : null,
+      deviceClearedFiredAt: deviceCleared ? priorDeviceFiredAt : null,
     );
   }
 
