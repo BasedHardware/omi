@@ -150,7 +150,7 @@ class _FakeLocalSync implements LocalWalSync {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-/// A caps-0 3.0.21 pendant: no ring id, no custody, firmware reclaims by itself.
+/// A caps-0 legacy pendant with no ring id and no custody support.
 class _LegacyCard implements DeviceConnection {
   _LegacyCard(this.ringInfo);
 
@@ -228,16 +228,18 @@ List<int> _done(int nextSeq) {
   return bd.buffer.asUint8List();
 }
 
-bool? _lastReadCompleted;
+const _readStart = 5;
 
-/// Runs one 3.0.21 read of [notes] through RingStorageSyncImpl and returns the
-/// frames of each persisted WAL, in persist order.
-Future<List<List<List<int>>>> _syncRead(List<Uint8List> notes, {String firmware = '3.0.21'}) async {
-  const start = 5;
+/// Runs one legacy read through RingStorageSyncImpl and captures the frames
+/// of each persisted WAL in order, completion, and ADVANCE commands.
+Future<({List<List<List<int>>> files, bool completed, List<int> advances})> _syncRead(
+  List<Uint8List> notes, {
+  String firmware = '3.0.21',
+}) async {
   final n = _records.length ~/ RingProtocol.recordSize;
   final card = _LegacyCard(RingInfo(
-      readSeq: start,
-      writeSeq: start + n,
+      readSeq: _readStart,
+      writeSeq: _readStart + n,
       capacityPackets: 4096,
       droppedPackets: 0,
       packetSize: RingProtocol.recordSize,
@@ -261,20 +263,20 @@ Future<List<List<List<int>>>> _syncRead(List<Uint8List> notes, {String firmware 
   sync.setLocalSync(local);
   sync.setDevice(BtDevice(id: 'cv1-test', name: 'Omi', type: DeviceType.omi, rssi: -40, firmwareRevision: firmware));
   sync.testWals = [wal];
+  bool completed;
   try {
     final pending = sync.syncWal(wal: wal);
     await card.readReady;
-    card.emit(_readBegin(start, n));
+    card.emit(_readBegin(_readStart, n));
     for (final note in notes) {
       card.emit([RingProtocol.notifyData, ...note]);
     }
-    card.emit(_done(start + n));
+    card.emit(_done(_readStart + n));
     try {
       await pending;
-      _lastReadCompleted = true;
+      completed = true;
     } on Exception {
-      // A short read (a lost notification) is reported incomplete, as before this change.
-      _lastReadCompleted = false;
+      completed = false;
     }
   } finally {
     await sync.stop();
@@ -294,7 +296,7 @@ Future<List<List<List<int>>>> _syncRead(List<Uint8List> notes, {String firmware 
     expect(frames.length, w.totalFrames);
     files.add(frames);
   }
-  return files;
+  return (files: files, completed: completed, advances: card.advances);
 }
 
 void main() {
@@ -511,7 +513,7 @@ void main() {
     }
   });
 
-  group('RingStorageSyncImpl on 3.0.21', () {
+  group('RingStorageSyncImpl legacy reads', () {
     late Directory tempDir;
 
     setUp(() async {
@@ -533,9 +535,9 @@ void main() {
     });
 
     test('clean read persists exactly the stored frames in one WAL', () async {
-      final files = await _syncRead(_notifications(243));
+      final (:files, :completed, advances: _) = await _syncRead(_notifications(243));
       expect(files.length, 1);
-      expect(_lastReadCompleted, isTrue);
+      expect(completed, isTrue);
       expect(sha256.convert(encodeWalFrames(files.single)).toString(), _truthMeta['wal_sha256']);
     });
 
@@ -543,7 +545,7 @@ void main() {
       test('one $mode ends the chunk at the resync, logs skipped bytes and persists only encoder frames', () async {
         final notes = _notifications(243);
         final k = notes.length ~/ 2;
-        final files = await _syncRead(_mutate(notes, mode, k));
+        final (:files, :completed, advances: _) = await _syncRead(_mutate(notes, mode, k));
         final all = [for (final f in files) ...f];
         _expectDecodes(decoder, all);
         // At most one spliced record (a few frames) differs from what the pendant stored,
@@ -553,7 +555,7 @@ void main() {
         // Two stretches, not one WAL with a seam and not hundreds of tiny ones.
         expect(files.length, 2);
         // A drop leaves the read one record short, so it still ends incomplete (3.0.21 reclaims by itself).
-        expect(_lastReadCompleted, mode == 'dup');
+        expect(completed, mode == 'dup');
         final export = jsonEncode(RingCustodyDiagnostics.shared.build('cv1-test', device: const {}));
         final resync = (jsonDecode(export)['events'] as List)
             .cast<Map<String, dynamic>>()
@@ -567,15 +569,26 @@ void main() {
     test('kill switch on: the read falls back to the unvalidated parser', () async {
       LegacyRingResyncGate.readFlag = (key) => key == LegacyRingResyncGate.killSwitchFlag;
       final notes = _notifications(243);
-      final files = await _syncRead(_mutate(notes, 'drop', notes.length ~/ 2));
+      final result = await _syncRead(_mutate(notes, 'drop', notes.length ~/ 2));
+      final files = result.files;
       final all = [for (final f in files) ...f];
       // The old behaviour this change exists to stop: non-encoder bytes stored as frames.
       expect(all.where((f) => !_frameInvariant(f)), isNotEmpty);
     });
 
-    test('3.0.20 takes the same legacy path and a clean read is unchanged', () async {
-      final files = await _syncRead(_notifications(243), firmware: '3.0.20');
+    test('3.0.20 clean read preserves all frames and advances to the reported end', () async {
+      final (:files, :completed, :advances) = await _syncRead(_notifications(243), firmware: '3.0.20');
       expect(sha256.convert(encodeWalFrames([for (final f in files) ...f])).toString(), _truthMeta['wal_sha256']);
+      expect(completed, isTrue);
+      expect(advances, [_readStart + _truthRecords.length]);
+    });
+
+    test('3.0.20 persists recovered audio without advancing after duplicating notification 4', () async {
+      final result = await _syncRead(_mutate(_notifications(243), 'dup', 4), firmware: '3.0.20');
+      expect(result.files, hasLength(2));
+      // This duplicate can replace a real record with a plausible splice and
+      // still satisfy the advertised record count and leave no pending bytes.
+      expect(result.advances, isEmpty);
     });
   });
 }

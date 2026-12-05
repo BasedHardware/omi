@@ -36,6 +36,9 @@ class LegacyRingReadGuard {
 
   int get pendingBytes => _resync.pendingBytes;
 
+  /// Whether the read kept its original record alignment and admitted every frame.
+  bool get clean => _resync.resyncs == 0 && _rejectedFrames == 0;
+
   List<LegacyRingRecord> drain(List<int> payload) {
     _resync.append(payload);
     return _resync.drainRecords();
@@ -75,7 +78,7 @@ class LegacyRingReadGuard {
   }
 
   void logSummary(int records) {
-    if (_resync.resyncs == 0 && _rejectedFrames == 0) return;
+    if (clean) return;
     DebugLogManager.logEvent('ring_resync', {
       'action': 'read_summary',
       'resyncs': _resync.resyncs,

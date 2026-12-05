@@ -102,6 +102,7 @@ class _RingPass {
     required this.droppedDelta,
     required this.admittedGeneration,
     required this.usesLegacyFraming,
+    required this.legacyAppReclaim,
     required this.manual,
   });
 
@@ -118,6 +119,7 @@ class _RingPass {
   final int? droppedDelta;
   final int admittedGeneration;
   final bool usesLegacyFraming;
+  final bool legacyAppReclaim;
   final bool manual;
 
   /// The unread range as it stood when the pass began. The pass does not chase
@@ -833,6 +835,7 @@ class RingStorageSyncImpl implements RingStorageSync {
       droppedDelta: droppedDelta,
       admittedGeneration: admittedGeneration,
       usesLegacyFraming: usesLegacyFraming,
+      legacyAppReclaim: usesLegacyFraming && firmware == '3.0.20',
       manual: manual,
     );
 
@@ -1667,9 +1670,12 @@ class RingStorageSyncImpl implements RingStorageSync {
     final beginConsistent = !beginAborted &&
         (beginStartSeq == null ||
             (beginStartSeq == readStart && (beginPacketCount == null || beginPacketCount == recordsConsumed)));
+    // After realignment the record count can still match even if a spliced
+    // record replaced an original. On 3.0.20 ADVANCE would free that original.
     final doneConsistent = doneNextSeq != null &&
         doneNextSeq == readStart + recordsConsumed &&
         (legacyGuard?.pendingBytes ?? reassembler.pendingBytes) == 0 &&
+        (!pass.legacyAppReclaim || legacyGuard?.clean != false) &&
         beginConsistent;
     final fullyProven = doneNextSeq != null && provenSeq >= doneNextSeq!;
     final advancedOk = reachedDone &&
