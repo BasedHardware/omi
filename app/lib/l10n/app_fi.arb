@@ -5014,5 +5014,9 @@
     "newOwnerOfferFinePrint": "Tänään veloitetaan {price}. Uusiutuu hintaan {regular}/vuosi, ellet peru kohdassa Asetukset > Paketti ja käyttö.",
     "newOwnerOfferRowMinutesMeta": "Pron ensimmäinen vuosi hintaan {price} {date} asti",
     "newOwnerOfferLastDayTitle": "Uuden omistajan hinnan viimeinen päivä",
-    "newOwnerOfferLastDayMeta": "Pron ensimmäisen vuoden hinta {price} päättyy {date}"
+    "newOwnerOfferLastDayMeta": "Pron ensimmäisen vuoden hinta {price} päättyy {date}",
+    "deviceLinkNotConnected": "Ei yhteyttä",
+    "deviceLinkNotConnectedSince": "Ei yhteyttä {time} lähtien",
+    "deviceLinkNotNearby": "{device} ei ole lähellä",
+    "deviceLinkNotNearbyHint": "Tu se lähemmäs tai tarkista, että se on ladattu"
 }

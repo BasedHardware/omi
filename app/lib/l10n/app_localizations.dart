@@ -29336,6 +29336,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Pro\'s first year for {price} ends {date}'**
   String newOwnerOfferLastDayMeta(String price, String date);
+
+  /// Short status for a paired wearable (the Omi pendant) that is not connected right now. Shown muted in the Home header pill next to the device image, and under the device name in the record sheet. Calm, not an error.
+  ///
+  /// In en, this message translates to:
+  /// **'Not connected'**
+  String get deviceLinkNotConnected;
+
+  /// Status under the paired device's name in the record sheet when the app knows when the device's connection dropped. {time} is a localized moment such as '8:41 PM' or 'Yesterday at 8:41 PM'.
+  ///
+  /// In en, this message translates to:
+  /// **'Not connected since {time}'**
+  String deviceLinkNotConnectedSince(String time);
+
+  /// Title in the record sheet after a reconnect attempt to the paired wearable ended without connecting. {device} is the device's name, usually 'Omi'.
+  ///
+  /// In en, this message translates to:
+  /// **'{device} isn\'t nearby'**
+  String deviceLinkNotNearby(String device);
+
+  /// One-line hint under the 'isn't nearby' title in the record sheet, after a reconnect attempt to the wearable failed. Advice to the user: move the device close to the phone or check its battery.
+  ///
+  /// In en, this message translates to:
+  /// **'Bring it close, or check that it\'s charged'**
+  String get deviceLinkNotNearbyHint;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

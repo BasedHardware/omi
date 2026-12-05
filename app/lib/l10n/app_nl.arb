@@ -5014,5 +5014,9 @@
     "newOwnerOfferFinePrint": "Vandaag wordt {price} afgeschreven. Wordt verlengd voor {regular}/jaar, tenzij je opzegt via Instellingen > Abonnement en gebruik.",
     "newOwnerOfferRowMinutesMeta": "Eerste jaar Pro voor {price} tot {date}",
     "newOwnerOfferLastDayTitle": "Laatste dag van je prijs voor nieuwe eigenaren",
-    "newOwnerOfferLastDayMeta": "Je aanbieding van {price} voor het eerste jaar Pro eindigt op {date}"
+    "newOwnerOfferLastDayMeta": "Je aanbieding van {price} voor het eerste jaar Pro eindigt op {date}",
+    "deviceLinkNotConnected": "Niet verbonden",
+    "deviceLinkNotConnectedSince": "Niet verbonden sinds {time}",
+    "deviceLinkNotNearby": "{device} is niet in de buurt",
+    "deviceLinkNotNearbyHint": "Breng het dichtbij of controleer of het is opgeladen"
 }

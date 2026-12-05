@@ -16682,4 +16682,20 @@ class AppLocalizationsEt extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Pro esimese aasta hind $price kehtib kuni $date';
   }
+
+  @override
+  String get deviceLinkNotConnected => 'Pole ühendatud';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Pole ühendatud alates $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device pole lähedal';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Too see lähemale või kontrolli, kas see on laetud';
 }

@@ -5014,5 +5014,9 @@
     "newOwnerOfferFinePrint": "Avui es cobra {price}. Es renova a {regular}/any si no el cancel·les a Configuració > Pla i ús.",
     "newOwnerOfferRowMinutesMeta": "El primer any de Pro per {price} fins al {date}",
     "newOwnerOfferLastDayTitle": "Últim dia del preu per a nous propietaris",
-    "newOwnerOfferLastDayMeta": "L'oferta de {price} pel primer any de Pro acaba el {date}"
+    "newOwnerOfferLastDayMeta": "L'oferta de {price} pel primer any de Pro acaba el {date}",
+    "deviceLinkNotConnected": "No connectat",
+    "deviceLinkNotConnectedSince": "No connectat des de {time}",
+    "deviceLinkNotNearby": "{device} no és a prop",
+    "deviceLinkNotNearbyHint": "Apropeu-lo o comproveu que està carregat"
 }

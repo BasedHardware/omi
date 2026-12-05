@@ -5014,5 +5014,9 @@
     "newOwnerOfferFinePrint": "Astăzi se încasează {price}. Se reînnoiește la {regular}/an, dacă nu anulezi din Setări > Plan și utilizare.",
     "newOwnerOfferRowMinutesMeta": "Primul an de Pro la {price} până pe {date}",
     "newOwnerOfferLastDayTitle": "Ultima zi pentru prețul de proprietar nou",
-    "newOwnerOfferLastDayMeta": "Oferta de {price} pentru primul an de Pro se încheie pe {date}"
+    "newOwnerOfferLastDayMeta": "Oferta de {price} pentru primul an de Pro se încheie pe {date}",
+    "deviceLinkNotConnected": "Neconectat",
+    "deviceLinkNotConnectedSince": "Neconectat de la {time}",
+    "deviceLinkNotNearby": "{device} nu este în apropiere",
+    "deviceLinkNotNearbyHint": "Adu-l mai aproape sau verifică dacă este încărcat"
 }

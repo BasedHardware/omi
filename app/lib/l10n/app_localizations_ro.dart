@@ -16765,4 +16765,20 @@ class AppLocalizationsRo extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Oferta de $price pentru primul an de Pro se încheie pe $date';
   }
+
+  @override
+  String get deviceLinkNotConnected => 'Neconectat';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Neconectat de la $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device nu este în apropiere';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Adu-l mai aproape sau verifică dacă este încărcat';
 }

@@ -5014,5 +5014,9 @@
     "newOwnerOfferFinePrint": "Днес се таксуват {price}. Абонаментът се подновява на {regular}/година, освен ако не се откажете от „Настройки > План и използване“.",
     "newOwnerOfferRowMinutesMeta": "Първата година Pro за {price} до {date}",
     "newOwnerOfferLastDayTitle": "Последен ден на цената за нови собственици",
-    "newOwnerOfferLastDayMeta": "Цената {price} за първата година Pro изтича на {date}"
+    "newOwnerOfferLastDayMeta": "Цената {price} за първата година Pro изтича на {date}",
+    "deviceLinkNotConnected": "Няма връзка",
+    "deviceLinkNotConnectedSince": "Няма връзка от {time}",
+    "deviceLinkNotNearby": "{device} не е наблизо",
+    "deviceLinkNotNearbyHint": "Доближете устройството или проверете дали е заредено"
 }

@@ -5014,5 +5014,9 @@
     "newOwnerOfferFinePrint": "Сьогодні списується {price}. Підписка продовжується за {regular}/рік, якщо ви не скасуєте її в «Налаштування > План та використання».",
     "newOwnerOfferRowMinutesMeta": "Перший рік Pro за {price} до {date}",
     "newOwnerOfferLastDayTitle": "Останній день ціни для нових власників",
-    "newOwnerOfferLastDayMeta": "Пропозиція {price} за перший рік Pro закінчується {date}"
+    "newOwnerOfferLastDayMeta": "Пропозиція {price} за перший рік Pro закінчується {date}",
+    "deviceLinkNotConnected": "Не підключено",
+    "deviceLinkNotConnectedSince": "Не підключено з {time}",
+    "deviceLinkNotNearby": "Поруч немає {device}",
+    "deviceLinkNotNearbyHint": "Піднесіть ближче або перевірте, чи він заряджений"
 }

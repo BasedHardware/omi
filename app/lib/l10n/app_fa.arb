@@ -12520,5 +12520,9 @@
     "newOwnerOfferFinePrint": "امروز {price} پرداخت می‌شود. با قیمت {regular}/سال تمدید می‌شود، مگر اینکه از تنظیمات، سپس طرح و استفاده لغو کنید.",
     "newOwnerOfferRowMinutesMeta": "سال اول Pro با {price} تا {date}",
     "newOwnerOfferLastDayTitle": "آخرین روز قیمت ویژه مالکان جدید",
-    "newOwnerOfferLastDayMeta": "قیمت {price} برای سال اول Pro در {date} تمام می‌شود"
+    "newOwnerOfferLastDayMeta": "قیمت {price} برای سال اول Pro در {date} تمام می‌شود",
+    "deviceLinkNotConnected": "متصل نیست",
+    "deviceLinkNotConnectedSince": "از {time} متصل نیست",
+    "deviceLinkNotNearby": "{device} نزدیک نیست",
+    "deviceLinkNotNearbyHint": "آن را نزدیک بیاورید یا بررسی کنید که شارژ شده باشد"
 }

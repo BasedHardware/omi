@@ -5056,5 +5056,9 @@
     "newOwnerOfferFinePrint": "{price} trækkes i dag. Fornyes til {regular}/år, medmindre du opsiger under Indstillinger > Plan og forbrug.",
     "newOwnerOfferRowMinutesMeta": "Første år med Pro for {price} indtil {date}",
     "newOwnerOfferLastDayTitle": "Sidste dag med prisen for nye ejere",
-    "newOwnerOfferLastDayMeta": "Tilbuddet på {price} for første år med Pro udløber {date}"
+    "newOwnerOfferLastDayMeta": "Tilbuddet på {price} for første år med Pro udløber {date}",
+    "deviceLinkNotConnected": "Ikke tilsluttet",
+    "deviceLinkNotConnectedSince": "Ikke tilsluttet siden {time}",
+    "deviceLinkNotNearby": "{device} er ikke i nærheden",
+    "deviceLinkNotNearbyHint": "Bring den tæt på, eller tjek at den er opladet"
 }

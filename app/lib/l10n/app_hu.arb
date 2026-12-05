@@ -5110,5 +5110,9 @@
     "newOwnerOfferFinePrint": "Ma {price} kerül terhelésre. Megújul {regular}/év áron, hacsak nem mondod le: Beállítások > Előfizetés és használat.",
     "newOwnerOfferRowMinutesMeta": "A Pro első éve {price} áron, eddig: {date}",
     "newOwnerOfferLastDayTitle": "Utolsó nap az új tulajdonosi áron",
-    "newOwnerOfferLastDayMeta": "A Pro első éve {price} áron, az ajánlat vége: {date}"
+    "newOwnerOfferLastDayMeta": "A Pro első éve {price} áron, az ajánlat vége: {date}",
+    "deviceLinkNotConnected": "Nincs csatlakoztatva",
+    "deviceLinkNotConnectedSince": "{time} óta nincs csatlakoztatva",
+    "deviceLinkNotNearby": "{device} nincs a közelben",
+    "deviceLinkNotNearbyHint": "Hozd közelebb, vagy ellenőrizd, hogy fel van-e töltve"
 }

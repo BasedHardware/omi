@@ -12520,5 +12520,9 @@
     "newOwnerOfferFinePrint": "Sisingilin ang {price} ngayon. Magre-renew sa {regular}/taon maliban kung magkansela ka sa Mga Setting > Plan & Paggamit.",
     "newOwnerOfferRowMinutesMeta": "Unang taon ng Pro sa {price} hanggang {date}",
     "newOwnerOfferLastDayTitle": "Huling araw ng presyo para sa bagong may-ari",
-    "newOwnerOfferLastDayMeta": "Ang {price} para sa unang taon ng Pro ay magtatapos sa {date}"
+    "newOwnerOfferLastDayMeta": "Ang {price} para sa unang taon ng Pro ay magtatapos sa {date}",
+    "deviceLinkNotConnected": "Hindi konektado",
+    "deviceLinkNotConnectedSince": "Hindi konektado mula noong {time}",
+    "deviceLinkNotNearby": "Wala sa malapitan ang {device}",
+    "deviceLinkNotNearbyHint": "Ilapit ito, o tingnan kung nakacharge ito"
 }

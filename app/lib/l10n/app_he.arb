@@ -12520,5 +12520,9 @@
     "newOwnerOfferFinePrint": "היום יחויבו {price}. המינוי מתחדש ב־{regular}/שנה, אלא אם תבטלו דרך הגדרות, ואז תוכנית ושימוש.",
     "newOwnerOfferRowMinutesMeta": "השנה הראשונה של Pro ב־{price} עד {date}",
     "newOwnerOfferLastDayTitle": "יום אחרון למחיר לבעלים חדשים",
-    "newOwnerOfferLastDayMeta": "המחיר {price} לשנה הראשונה של Pro בתוקף עד {date}"
+    "newOwnerOfferLastDayMeta": "המחיר {price} לשנה הראשונה של Pro בתוקף עד {date}",
+    "deviceLinkNotConnected": "לא מחובר",
+    "deviceLinkNotConnectedSince": "לא מחובר מאז {time}",
+    "deviceLinkNotNearby": "{device} לא נמצא בקרבת מקום",
+    "deviceLinkNotNearbyHint": "קרב אותו או בדוק שהוא טעון"
 }
