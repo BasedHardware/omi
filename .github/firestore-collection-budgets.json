@@ -661,6 +661,11 @@
       "reason": "Emulator-only test harness (tests/integration/test_batch_push_wakes_whole_chain_firestore.py). It refuses any Firestore host that is not loopback and blocks outbound network, so it never reads a production collection. It reads back the batch job and result rows its own worlds wrote and adds no collection."
     },
     {
+      "site": "backend/testing/batch_push_chain/collect.py",
+      "expression": "f'{NAMESPACE}_artifacts'",
+      "reason": "Emulator-only test harness (testing/batch_push_chain/followup_study.py). It refuses any Firestore host that is not loopback and blocks outbound network, so it never touches a production collection. It writes the artifact ownership records of its own synthetic duplicate units, which the scripted GPU does not store, and adds no collection."
+    },
+    {
       "site": "backend/testing/batch_push_chain/worker.py",
       "expression": "f'{NAMESPACE}_jobs'",
       "reason": "Emulator-only test harness (tests/integration/test_batch_push_wakes_whole_chain_firestore.py). It refuses any Firestore host that is not loopback and blocks outbound network, so it never reads a production collection. It reads back the batch job and result rows its own worlds wrote and adds no collection."
