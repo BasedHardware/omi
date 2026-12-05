@@ -3,8 +3,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/pages/home/widgets/phone_only_alert.dart';
+import 'package:omi/services/capture/capture_wedge_monitor.dart' show CaptureStorageAtRisk;
 
 final _now = DateTime(2026, 12, 5, 12);
+
+final _full = CaptureStorageAtRisk(
+  engagedAt: DateTime(2026, 12, 5, 9),
+  blockedCount: 2,
+  retainedCount: 4,
+  reason: 'disk_reserve',
+);
 
 LocalRecording _rec(
   String id, {
@@ -29,15 +37,15 @@ LocalRecording _rec(
 PhoneOnlyAlertState? _alert(
   List<LocalRecording> recordings, {
   bool onDevice = false,
-  bool storage = false,
+  CaptureStorageAtRisk? storage,
   PhoneOnlySnooze? snooze,
   DateTime? now,
 }) =>
     phoneOnlyAlert(
       recordings: recordings,
       onDeviceActive: onDevice,
-      storagePaused: storage,
       now: now ?? _now,
+      storage: storage,
       snooze: snooze,
     );
 
@@ -68,16 +76,17 @@ void main() {
   });
 
   test('a full phone that paused recording is an alert even with nothing kept, and its copy wins', () {
-    expect(_alert([], storage: true)!.trigger, PhoneOnlyTrigger.storage);
-    final both = _alert([_rec('old', daysOld: 50), _rec('f', state: LocalRecordingState.failed)], storage: true)!;
+    expect(_alert([], storage: _full)!.trigger, PhoneOnlyTrigger.storage);
+    final both = _alert([_rec('old', daysOld: 50), _rec('f', state: LocalRecordingState.failed)], storage: _full)!;
     expect(both.trigger, PhoneOnlyTrigger.storage);
-    expect(both.keys, {'storage', 'aging:old', 'failed:f'});
+    expect(both.keys, {'storage:${_full.engagedAt.millisecondsSinceEpoch}', 'aging:old', 'failed:f'});
+    expect(both.storageUnknown, isFalse);
   });
 
   test('never while a recording is sending or processing, or on-device transcription works through them', () {
     final failed = _rec('f', state: LocalRecordingState.failed);
     expect(_alert([failed, _rec('u', state: LocalRecordingState.uploading)]), isNull);
-    expect(_alert([failed, _rec('p', state: LocalRecordingState.processing)], storage: true), isNull);
+    expect(_alert([failed, _rec('p', state: LocalRecordingState.processing)], storage: _full), isNull);
     expect(_alert([failed, _rec('w', daysOld: 50)], onDevice: true), isNull);
     expect(_alert([failed], onDevice: true), isNotNull, reason: 'nothing waiting for on-device transcription');
   });
@@ -90,7 +99,7 @@ void main() {
         reason: 'the snooze ran out');
     expect(_alert([old, _rec('f', state: LocalRecordingState.failed)], snooze: snooze), isNotNull,
         reason: 'a new failure is a new trigger');
-    expect(_alert([old], storage: true, snooze: snooze), isNotNull, reason: 'a full phone is a new trigger');
+    expect(_alert([old], storage: _full, snooze: snooze), isNotNull, reason: 'a full phone is a new trigger');
   });
 
   test('the snooze round-trips through its stored form and ignores junk', () {
@@ -100,5 +109,27 @@ void main() {
     expect(back.keys, snooze.keys);
     expect(PhoneOnlySnooze.fromJson('not json'), isNull);
     expect(PhoneOnlySnooze.fromJson('{"until":"x","keys":[]}'), isNull);
+  });
+
+  test('a phone that frees space and fills again is a new trigger; an unreadable disk says so', () {
+    final first = _alert([], storage: _full)!;
+    final snooze = PhoneOnlySnooze(until: _now.add(phoneOnlySnoozeLength), keys: first.keys);
+    expect(_alert([], storage: _full, snooze: snooze), isNull, reason: 'the same episode stays snoozed');
+    final again = CaptureStorageAtRisk(
+        engagedAt: _now.add(const Duration(hours: 5)), blockedCount: 1, retainedCount: 4, reason: 'disk_reserve');
+    expect(_alert([], storage: again, snooze: snooze, now: _now.add(const Duration(hours: 6))), isNotNull);
+    final unknown = CaptureStorageAtRisk(
+        engagedAt: _full.engagedAt, blockedCount: 1, retainedCount: 4, reason: 'disk_space_unknown');
+    expect(_alert([], storage: unknown)!.storageUnknown, isTrue);
+  });
+
+  test('a snooze never runs past the day before the oldest recording\'s 60-day limit', () {
+    expect(phoneOnlySnoozeUntil(now: _now), _now.add(phoneOnlySnoozeLength));
+    final far = _now.add(const Duration(days: 20));
+    expect(phoneOnlySnoozeUntil(now: _now, sendBefore: far), _now.add(phoneOnlySnoozeLength));
+    final soon = _now.add(const Duration(days: 2));
+    expect(phoneOnlySnoozeUntil(now: _now, sendBefore: soon), _now.add(const Duration(days: 1)));
+    expect(phoneOnlySnoozeUntil(now: _now, sendBefore: _now.add(const Duration(hours: 20))), isNull,
+        reason: 'on the last day there is no room to hide the card');
   });
 }

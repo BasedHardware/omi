@@ -68,6 +68,11 @@ class _YourDaysPageState extends State<YourDaysPage> {
   Map<String, DailySummary> _recaps = const {};
   bool _weekLoading = true;
   bool _weekFailed = false;
+
+  /// One of the week's two reads failed, or a read came back cut short: the cards may be missing
+  /// conversations or recaps, and the page says so instead of presenting them as the whole week.
+  bool _weekReadFailed = false;
+  bool _weekTruncated = false;
   int _weekGeneration = 0;
   final Set<String> _writing = {};
   DailySummarySettings? _recapSettings;
@@ -131,8 +136,11 @@ class _YourDaysPageState extends State<YourDaysPage> {
     setState(() {
       _weekLoading = false;
       _weekFailed = !counts.ok && !recaps.ok;
-      _weekCounts = counts.counts;
-      _recaps = recaps.byDate;
+      _weekReadFailed = !counts.ok || !recaps.ok;
+      _weekTruncated = counts.truncated || !recaps.complete;
+      // A failed read keeps the last good answer rather than showing empty days.
+      if (counts.ok) _weekCounts = counts.counts;
+      if (recaps.ok) _recaps = recaps.byDate;
     });
   }
 
@@ -334,6 +342,15 @@ class _YourDaysPageState extends State<YourDaysPage> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(OmiSpacing.md, 0, OmiSpacing.md, OmiSpacing.md),
           children: [
+            if (_weekReadFailed || _weekTruncated)
+              Padding(
+                padding: const EdgeInsets.only(bottom: OmiSpacing.xs),
+                child: OmiPartialNotice(
+                  key: const Key('your_days_week_partial'),
+                  message: _weekReadFailed ? l10n.yourDaysLoadFailed : l10n.yourDaysCountsPartial,
+                  onRetry: _loadWeek,
+                ),
+              ),
             for (final day in days)
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),

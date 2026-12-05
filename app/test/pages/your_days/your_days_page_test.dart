@@ -116,6 +116,42 @@ void main() {
     });
   });
 
+  testWidgets('a failed conversation read says so and keeps the last good counts', (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      var countsOk = true;
+      final good = _source();
+      final source = YourDaysSource(
+        loadRecaps: ({int limit = 30, int offset = 0}) async =>
+            (items: offset == 0 ? [_recap('2026-12-03', 'Locking the invented roadmap')] : <DailySummary>[], ok: true),
+        loadConversations: (start, end) async {
+          if (!countsOk) return (items: <ServerConversation>[], ok: false, truncated: false);
+          return (
+            items: [
+              for (final c in _conversations)
+                if (!c.startedAt!.isBefore(start) && !c.startedAt!.isAfter(end)) c,
+            ],
+            ok: true,
+            truncated: false,
+          );
+        },
+        writeRecap: good.writeRecap,
+      );
+      await tester.pumpWidget(_app(YourDaysPage(source: source, loadRecapSettings: () async => null)));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('your_days_week_partial')), findsNothing);
+      expect(find.byKey(const ValueKey('your_days_write_2026-12-01')), findsOneWidget);
+
+      countsOk = false;
+      await tester.fling(find.byType(ListView).first, const Offset(0, 400), 1000);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('your_days_week_partial')), findsOneWidget);
+      expect(find.text("Couldn't load your days"), findsOneWidget);
+      expect(find.byKey(const ValueKey('your_days_write_2026-12-01')), findsOneWidget,
+          reason: 'the day still shows the conversations read before');
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
   testWidgets('the month is a heat map; two taps select a range with its counts and actions', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       final chats = <(ChatPageContext, String?)>[];

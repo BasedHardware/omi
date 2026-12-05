@@ -4,6 +4,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/pages/your_days/your_days_model.dart';
+import 'package:omi/pages/your_days/your_days_source.dart';
 
 ServerConversation _c(String id, DateTime startedAt, {bool discarded = false}) => ServerConversation(
       id: id,
@@ -98,5 +99,24 @@ void main() {
     expect(days[1].recap, isNull);
     expect(days[2].recap?.headline, 'Invented headline 2026-11-30');
     expect(days[3].conversations, 0);
+  });
+
+  test('two recap reads at once walk the pages in turn and skip none', () async {
+    // 90 days of recaps, newest first, 30 per page.
+    final all = [for (var i = 0; i < 90; i++) _recap(recapDateKey(DateTime(2026, 12, 4 - i)))];
+    final offsets = <int>[];
+    final source = YourDaysSource(loadRecaps: ({int limit = 30, int offset = 0}) async {
+      offsets.add(offset);
+      await Future<void>.delayed(Duration.zero);
+      return (items: all.skip(offset).take(limit).toList(), ok: true);
+    });
+    final today = DateTime(2026, 12, 4);
+    final results = await Future.wait([
+      source.recapsFrom(DateTime(2026, 10, 20), today: today),
+      source.recapsFrom(DateTime(2026, 9, 10), today: today),
+    ]);
+    expect(offsets, [0, 30, 60], reason: 'each page once, in order');
+    expect(results.last.byDate.length, 90);
+    expect(results.last.complete, isTrue);
   });
 }

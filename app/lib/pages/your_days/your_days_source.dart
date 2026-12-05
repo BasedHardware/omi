@@ -43,7 +43,17 @@ class YourDaysSource {
   bool _recapsExhausted = false;
   String? _oldestRecapDate;
 
-  Future<({Map<String, DailySummary> byDate, bool ok, bool complete})> recapsFrom(DateTime from,
+  /// The page walk in flight: walks run one after another, because each reads and advances the
+  /// shared offset across its awaits, and two at once would skip a page.
+  Future<void> _recapWalk = Future.value();
+
+  Future<({Map<String, DailySummary> byDate, bool ok, bool complete})> recapsFrom(DateTime from, {DateTime? today}) {
+    final walk = _recapWalk.then((_) => _walkRecaps(from, today: today));
+    _recapWalk = walk.then((_) {}, onError: (Object _) {});
+    return walk;
+  }
+
+  Future<({Map<String, DailySummary> byDate, bool ok, bool complete})> _walkRecaps(DateTime from,
       {DateTime? today}) async {
     final fromKey = recapDateKey(from);
     // About one recap a day: enough pages to reach [from], plus one, read at most this call.

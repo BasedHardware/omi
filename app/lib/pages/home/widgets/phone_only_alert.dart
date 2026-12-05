@@ -8,7 +8,8 @@
 //
 // It never shows while a recording is uploading or processing, or while on-device transcription is
 // working through them. Dismissing it, or Remind Me in 3 Days, hides it for 3 days unless a new
-// trigger appears. The rules are in [phoneOnlyAlert], a pure function.
+// trigger appears, and never past the day before the oldest recording's 60-day limit. The rules are
+// in [phoneOnlyAlert] and [phoneOnlySnoozeUntil], pure functions.
 
 import 'dart:async';
 import 'dart:convert';
@@ -73,12 +74,20 @@ class PhoneOnlySnooze {
 /// What the card says and the recordings its sheet lists.
 @immutable
 class PhoneOnlyAlertState {
-  const PhoneOnlyAlertState({required this.trigger, required this.keys, required this.recordings});
+  const PhoneOnlyAlertState({
+    required this.trigger,
+    required this.keys,
+    required this.recordings,
+    this.storageUnknown = false,
+  });
 
   final PhoneOnlyTrigger trigger;
 
-  /// One key per trigger instance (`failed:<id>`, `aging:<id>`, `storage`): a key not in the
-  /// last snooze is a new trigger and brings the card back early.
+  /// Recording paused because free space could not be read, not because the phone is known full.
+  final bool storageUnknown;
+
+  /// One key per trigger instance (`failed:<id>`, `aging:<id>`, `storage:<engaged ms>`): a key not
+  /// in the last snooze is a new trigger and brings the card back early.
   final Set<String> keys;
 
   /// The recordings kept only on this phone, oldest first.
@@ -87,6 +96,18 @@ class PhoneOnlyAlertState {
   /// When the oldest recording reaches the server's age limit.
   DateTime? get sendBefore =>
       recordings.isEmpty ? null : recordings.first.startedAt.add(const Duration(days: phoneOnlyMaxAgeDays));
+}
+
+/// When a Dismiss or Remind at [now] hides the card until: 3 days, cut short so the card is back
+/// the day before the oldest recording passes the 60-day limit ([sendBefore]). Null when there is no
+/// room left to hide it, because a hidden card then means losing the recording.
+DateTime? phoneOnlySnoozeUntil({required DateTime now, DateTime? sendBefore}) {
+  var until = now.add(phoneOnlySnoozeLength);
+  if (sendBefore != null) {
+    final lastCall = sendBefore.subtract(const Duration(days: 1));
+    if (lastCall.isBefore(until)) until = lastCall;
+  }
+  return until.isAfter(now) ? until : null;
 }
 
 int phoneOnlyAgeDays(LocalRecording r, DateTime now) => now.difference(r.startedAt).inDays;
@@ -101,8 +122,8 @@ int phoneOnlyDaysLeft(LocalRecording r, DateTime now) {
 PhoneOnlyAlertState? phoneOnlyAlert({
   required List<LocalRecording> recordings,
   required bool onDeviceActive,
-  required bool storagePaused,
   required DateTime now,
+  CaptureStorageAtRisk? storage,
   PhoneOnlySnooze? snooze,
 }) {
   // Work in progress is not an alert: sending, processing, or on-device transcription going
@@ -121,9 +142,10 @@ PhoneOnlyAlertState? phoneOnlyAlert({
     if (trigger == null || t.index < trigger!.index) trigger = t;
   }
 
-  // One key for the condition: its start time is re-minted on every launch, and a snooze must
-  // outlive a restart.
-  if (storagePaused) add(PhoneOnlyTrigger.storage, 'storage');
+  // Keyed by the episode: a phone that frees space and fills again is a new trigger. The episode
+  // start is minted again on launch, so a snoozed card comes back after a restart while recording
+  // is still paused, which errs on the side of not losing audio.
+  if (storage != null) add(PhoneOnlyTrigger.storage, 'storage:${storage.engagedAt.millisecondsSinceEpoch}');
   for (final r in kept) {
     if (phoneOnlyAgeDays(r, now) >= phoneOnlyWarnAgeDays) add(PhoneOnlyTrigger.aging, 'aging:${r.id}');
     if (r.state == LocalRecordingState.failed && r.retryCanHelp) add(PhoneOnlyTrigger.failed, 'failed:${r.id}');
@@ -131,7 +153,12 @@ PhoneOnlyAlertState? phoneOnlyAlert({
   final shown = trigger;
   if (shown == null) return null;
   if (snooze != null && now.isBefore(snooze.until) && keys.every(snooze.keys.contains)) return null;
-  return PhoneOnlyAlertState(trigger: shown, keys: keys, recordings: kept);
+  return PhoneOnlyAlertState(
+    trigger: shown,
+    keys: keys,
+    recordings: kept,
+    storageUnknown: storage?.reason == 'disk_space_unknown',
+  );
 }
 
 /// The snooze, per signed-in account, in SharedPreferences.
@@ -147,8 +174,9 @@ class PhoneOnlySnoozeStore extends ChangeNotifier {
     return raw.isEmpty ? null : PhoneOnlySnooze.fromJson(raw);
   }
 
-  Future<void> snooze(Set<String> keys, {DateTime? now}) async {
-    final value = PhoneOnlySnooze(until: (now ?? clock.now()).add(phoneOnlySnoozeLength), keys: keys);
+  /// Hides the card for [keys] until [until] (from [phoneOnlySnoozeUntil]).
+  Future<void> snooze(Set<String> keys, {required DateTime until}) async {
+    final value = PhoneOnlySnooze(until: until, keys: keys);
     await SharedPreferencesUtil().saveString(_key, jsonEncode(value.toJson()));
     notifyListeners();
   }
@@ -165,7 +193,7 @@ PhoneOnlyAlertState? currentPhoneOnlyAlert(BuildContext context) {
   return phoneOnlyAlert(
     recordings: recordings,
     onDeviceActive: OnDeviceTranscriptionController.instance.isActive,
-    storagePaused: CaptureWedgeMonitor.instance.storageAtRisk != null,
+    storage: CaptureWedgeMonitor.instance.storageAtRisk,
     now: clock.now(),
     snooze: PhoneOnlySnoozeStore.instance.read(),
   );
@@ -197,10 +225,10 @@ class _PhoneOnlyAlertCardState extends State<PhoneOnlyAlertCard> {
 
   PhoneOnlySnoozeStore get _store => widget.snoozeStore ?? PhoneOnlySnoozeStore.instance;
 
-  void _dismiss() {
+  void _dismiss(DateTime until) {
     OmiHaptics.selection();
     PlatformManager.instance.analytics.phoneOnlyAlertDismissed(trigger: widget.alert.trigger.name, via: 'card');
-    unawaited(_store.snooze(widget.alert.keys));
+    unawaited(_store.snooze(widget.alert.keys, until: until));
   }
 
   Future<void> _open() async {
@@ -211,7 +239,13 @@ class _PhoneOnlyAlertCardState extends State<PhoneOnlyAlertCard> {
       if (sync != null) openOfflineSyncDetails(context, sync, phoneLocal: true);
       return;
     }
-    await showPhoneOnlySheet(context, keys: widget.alert.keys, trigger: widget.alert.trigger, snoozeStore: _store);
+    await showPhoneOnlySheet(
+      context,
+      keys: widget.alert.keys,
+      trigger: widget.alert.trigger,
+      sendBefore: widget.alert.sendBefore,
+      snoozeStore: _store,
+    );
   }
 
   @override
@@ -229,10 +263,12 @@ class _PhoneOnlyAlertCardState extends State<PhoneOnlyAlertCard> {
     }
     final l10n = context.l10n;
     final dates = OmiDateFormat.of(context);
+    final snoozeUntil = phoneOnlySnoozeUntil(now: clock.now(), sendBefore: alert.sendBefore);
     final (IconData icon, String title, String subtitle) = switch (alert.trigger) {
       PhoneOnlyTrigger.storage => (
           Icons.sd_storage_outlined,
-          l10n.capturePhoneStorageFull,
+          // A failed free-space read is not a full phone.
+          alert.storageUnknown ? l10n.activityAttentionStorageUnknownTitle : l10n.capturePhoneStorageFull,
           l10n.phoneOnlyRecordingPaused
         ),
       PhoneOnlyTrigger.aging => (
@@ -299,12 +335,13 @@ class _PhoneOnlyAlertCardState extends State<PhoneOnlyAlertCard> {
                   ),
                 ),
               ),
-              OmiIconButton(
-                key: const ValueKey('phone_only_alert_dismiss'),
-                icon: Icon(Icons.close_rounded, size: 18, color: OmiColors.textTertiary),
-                label: l10n.dismiss,
-                onPressed: _dismiss,
-              ),
+              if (snoozeUntil != null)
+                OmiIconButton(
+                  key: const ValueKey('phone_only_alert_dismiss'),
+                  icon: Icon(Icons.close_rounded, size: 18, color: OmiColors.textTertiary),
+                  label: l10n.dismiss,
+                  onPressed: () => _dismiss(snoozeUntil),
+                ),
             ],
           ),
         ),
@@ -320,6 +357,7 @@ Future<void> showPhoneOnlySheet(
   BuildContext context, {
   required Set<String> keys,
   required PhoneOnlyTrigger trigger,
+  DateTime? sendBefore,
   PhoneOnlySnoozeStore? snoozeStore,
 }) {
   return showOmiSheet<void>(
@@ -328,16 +366,18 @@ Future<void> showPhoneOnlySheet(
     builder: (sheetContext) => _PhoneOnlySheetBody(
       keys: keys,
       trigger: trigger,
+      sendBefore: sendBefore,
       snoozeStore: snoozeStore ?? PhoneOnlySnoozeStore.instance,
     ),
   );
 }
 
 class _PhoneOnlySheetBody extends StatefulWidget {
-  const _PhoneOnlySheetBody({required this.keys, required this.trigger, required this.snoozeStore});
+  const _PhoneOnlySheetBody({required this.keys, required this.trigger, this.sendBefore, required this.snoozeStore});
 
   final Set<String> keys;
   final PhoneOnlyTrigger trigger;
+  final DateTime? sendBefore;
   final PhoneOnlySnoozeStore snoozeStore;
 
   @override
@@ -356,14 +396,19 @@ class _PhoneOnlySheetBodyState extends State<_PhoneOnlySheetBody> {
     for (final r in recordings) {
       final outcome = await provider.upload(r);
       outcomes.add(outcome);
-      if (outcome == LocalUploadOutcome.fairUseLimited || outcome == LocalUploadOutcome.backendBusy) break;
+      // Out of allowance, a busy server or the edge throttle would refuse the rest the same way.
+      if (outcome == LocalUploadOutcome.fairUseLimited ||
+          outcome == LocalUploadOutcome.backendBusy ||
+          outcome == LocalUploadOutcome.busy) {
+        break;
+      }
     }
     if (!mounted) return;
     setState(() => _sending = false);
     final l = context.l10n;
     if (outcomes.contains(LocalUploadOutcome.fairUseLimited)) {
       OmiFeedback.error(context, l.fairUseBudgetExhausted);
-    } else if (outcomes.contains(LocalUploadOutcome.backendBusy)) {
+    } else if (outcomes.contains(LocalUploadOutcome.backendBusy) || outcomes.contains(LocalUploadOutcome.busy)) {
       AppReviewService().recordBadExperience(AppReviewBadExperience.captureFailure);
       OmiFeedback.error(context, l.msgUploadFileFailed);
     } else if (outcomes.contains(LocalUploadOutcome.failed)) {
@@ -374,9 +419,9 @@ class _PhoneOnlySheetBodyState extends State<_PhoneOnlySheetBody> {
     }
   }
 
-  void _remind() {
+  void _remind(DateTime until) {
     PlatformManager.instance.analytics.phoneOnlyAlertDismissed(trigger: widget.trigger.name, via: 'remind');
-    unawaited(widget.snoozeStore.snooze(widget.keys));
+    unawaited(widget.snoozeStore.snooze(widget.keys, until: until));
     Navigator.of(context).maybePop();
   }
 
@@ -396,6 +441,9 @@ class _PhoneOnlySheetBodyState extends State<_PhoneOnlySheetBody> {
         if (sendableFromPhone(r, onDeviceActive: onDevice)) r,
     ];
     final dates = OmiDateFormat.of(context);
+    // Remind Me in 3 Days only when it can keep that promise before the oldest recording's limit.
+    final remindUntil = phoneOnlySnoozeUntil(now: now, sendBefore: widget.sendBefore);
+    final canRemind = remindUntil != null && !remindUntil.isBefore(now.add(phoneOnlySnoozeLength));
     return SingleChildScrollView(
       child: Padding(
         padding: const EdgeInsets.only(bottom: OmiSpacing.md),
@@ -435,14 +483,16 @@ class _PhoneOnlySheetBodyState extends State<_PhoneOnlySheetBody> {
               onPressed:
                   sendable.isEmpty || _sending || provider == null ? null : () => _transcribeAll(provider, sendable),
             ),
-            const SizedBox(height: OmiSpacing.xs),
-            OmiButton.tertiary(
-              key: const ValueKey('phone_only_remind'),
-              label: l10n.phoneOnlyRemindLater,
-              pill: true,
-              expand: true,
-              onPressed: _remind,
-            ),
+            if (canRemind) ...[
+              const SizedBox(height: OmiSpacing.xs),
+              OmiButton.tertiary(
+                key: const ValueKey('phone_only_remind'),
+                label: l10n.phoneOnlyRemindLater,
+                pill: true,
+                expand: true,
+                onPressed: () => _remind(remindUntil),
+              ),
+            ],
           ],
         ),
       ),

@@ -37,15 +37,19 @@ class ChangeBatch {
   }
 }
 
+/// Whether Omi made [change] itself. A transcript the user corrected is journaled as a change too
+/// (`edit_kind: transcript`, authority user, so it can be undone), but it is not Omi's.
+bool madeByOmi(ReviewChange change) => change.editKind != 'transcript';
+
 DateTime _localDay(DateTime at) {
   final local = at.toLocal();
   return DateTime(local.year, local.month, local.day);
 }
 
-/// [changes] in batches, newest batch first.
+/// [changes] Omi made in batches, newest batch first.
 List<ChangeBatch> batchChanges(Iterable<ReviewChange> changes) {
   final byKey = <(RecentChangeSection, DateTime), List<ReviewChange>>{};
-  for (final change in changes) {
+  for (final change in changes.where(madeByOmi)) {
     (byKey[(recentChangeSection(change), _localDay(change.createdAt))] ??= []).add(change);
   }
   return [
@@ -61,7 +65,7 @@ List<ChangeBatch> batchChanges(Iterable<ReviewChange> changes) {
   var other = 0;
   final target = DateTime(day.year, day.month, day.day);
   for (final change in changes) {
-    if (change.undone || _localDay(change.createdAt) != target) continue;
+    if (change.undone || !madeByOmi(change) || _localDay(change.createdAt) != target) continue;
     if (recentChangeSection(change) == RecentChangeSection.people) {
       people++;
     } else {

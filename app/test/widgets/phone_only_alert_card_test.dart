@@ -21,6 +21,7 @@ class _Recordings extends ChangeNotifier implements LocalRecordingsProvider {
   final List<LocalRecording> _recordings;
   final sent = <String>[];
   final played = <String>[];
+  LocalUploadOutcome outcome = LocalUploadOutcome.started;
 
   @override
   List<LocalRecording> get recordings => _recordings;
@@ -34,7 +35,7 @@ class _Recordings extends ChangeNotifier implements LocalRecordingsProvider {
   @override
   Future<LocalUploadOutcome> upload(LocalRecording rec) async {
     sent.add(rec.id);
-    return LocalUploadOutcome.started;
+    return outcome;
   }
 
   @override
@@ -74,7 +75,6 @@ void main() {
       final alert = phoneOnlyAlert(
         recordings: recordings.recordings,
         onDeviceActive: false,
-        storagePaused: false,
         now: _now,
       )!;
       await tester.pumpWidget(_app(recordings, alert));
@@ -109,8 +109,7 @@ void main() {
   testWidgets('× hides the card for 3 days for the triggers it showed', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       final recordings = _Recordings([_rec('old', 50)]);
-      final alert =
-          phoneOnlyAlert(recordings: recordings.recordings, onDeviceActive: false, storagePaused: false, now: _now)!;
+      final alert = phoneOnlyAlert(recordings: recordings.recordings, onDeviceActive: false, now: _now)!;
       await tester.pumpWidget(_app(recordings, alert));
       await tester.tap(find.byKey(const ValueKey('phone_only_alert_dismiss')));
       await tester.pump();
@@ -118,8 +117,7 @@ void main() {
       expect(snooze.keys, {'aging:old'});
       expect(snooze.until, _now.add(const Duration(days: 3)));
       expect(
-        phoneOnlyAlert(
-            recordings: recordings.recordings, onDeviceActive: false, storagePaused: false, now: _now, snooze: snooze),
+        phoneOnlyAlert(recordings: recordings.recordings, onDeviceActive: false, now: _now, snooze: snooze),
         isNull,
       );
       await tester.pumpWidget(const SizedBox());
@@ -129,8 +127,7 @@ void main() {
   testWidgets('Remind Me in 3 Days snoozes from the sheet', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       final recordings = _Recordings([_rec('a', 46), _rec('b', 2), _rec('c', 1)]);
-      final alert =
-          phoneOnlyAlert(recordings: recordings.recordings, onDeviceActive: false, storagePaused: false, now: _now)!;
+      final alert = phoneOnlyAlert(recordings: recordings.recordings, onDeviceActive: false, now: _now)!;
       await tester.pumpWidget(_app(recordings, alert));
       await tester.tap(find.byKey(const ValueKey('phone_only_alert_open')));
       await tester.pumpAndSettle();
@@ -139,6 +136,41 @@ void main() {
       await tester.pumpAndSettle();
       expect(PhoneOnlySnoozeStore.instance.read()!.keys, {'aging:a'});
       expect(recordings.sent, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets('two days before the limit, Remind is gone and × hides the card only until the last day', (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      final recordings = _Recordings([_rec('old', 58)]);
+      final alert = phoneOnlyAlert(recordings: recordings.recordings, onDeviceActive: false, now: _now)!;
+      await tester.pumpWidget(_app(recordings, alert));
+      await tester.tap(find.byKey(const ValueKey('phone_only_alert_open')));
+      await tester.pumpAndSettle();
+      expect(find.text('2 days left'), findsOneWidget);
+      expect(find.byKey(const ValueKey('phone_only_remind')), findsNothing,
+          reason: 'a 3-day reminder would come after the audio can no longer be sent');
+      Navigator.of(tester.element(find.text('Only on this phone'))).pop();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('phone_only_alert_dismiss')));
+      await tester.pump();
+      expect(PhoneOnlySnoozeStore.instance.read()!.until, alert.sendBefore!.subtract(const Duration(days: 1)));
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets('a send the edge throttles keeps the sheet open and says so', (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      final recordings = _Recordings([_rec('a', 50), _rec('b', 3)])..outcome = LocalUploadOutcome.busy;
+      final alert = phoneOnlyAlert(recordings: recordings.recordings, onDeviceActive: false, now: _now)!;
+      await tester.pumpWidget(_app(recordings, alert));
+      await tester.tap(find.byKey(const ValueKey('phone_only_alert_open')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Transcribe Both'));
+      await tester.pumpAndSettle();
+      expect(recordings.sent, ['a'], reason: 'the rest would be throttled the same way');
+      expect(find.text('Only on this phone'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
   });

@@ -323,7 +323,6 @@ void main() {
       final alert = phoneOnlyAlert(
         recordings: recordings.recordings,
         onDeviceActive: false,
-        storagePaused: false,
         now: _now,
       )!;
       await pump(
@@ -340,7 +339,7 @@ void main() {
                 ]),
               ),
               const PhoneOnlyAlertCard(
-                alert: PhoneOnlyAlertState(trigger: PhoneOnlyTrigger.storage, keys: {'storage'}, recordings: []),
+                alert: PhoneOnlyAlertState(trigger: PhoneOnlyTrigger.storage, keys: {'storage:1'}, recordings: []),
               ),
             ]),
           ),

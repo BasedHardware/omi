@@ -60,17 +60,23 @@ reader leaves, or that fails, closes the plans sheet back to Home
   "Uploaded") however long it takes, and never shows a warning (David, 2026-12-02): a slow step
   gives the reader nothing to do, and a rewrite that starts when late audio lands is not late.
   The same rows on the day, episode and tasks lists follow this rule too. Server work has no
-  client timeout; a step that fails leaves Home for Activity.
-- Home holds what is capturing, in progress, done or locked. Anything that needs the reader
-  is in Activity instead (`ActivityPage`):
-  - **Needs attention** lists a failed conversation with Try Again (`NeedsAttentionSection`).
-  - **On this phone** lists recordings kept only on this phone, waiting to be transcribed or
-    that could not be sent, in the same rows Home uses, with Transcribe all
-    (`OnThisPhoneSection`).
-- The bell's warning dot lights for a failed conversation until Activity has shown it, and
-  for as long as any recording is only on this phone (it may be the only copy).
+  client timeout; a step that fails leaves Home for the Activity log.
+- Home holds what is capturing, in progress, done or locked. Home has no bell (David,
+  2026-12-05). The history lives in Settings › Activity log (`ActivityLogPage`): **Changes Omi
+  made** (Dream's passes, batched, with Review and Undo) and a quiet **Processing history**
+  (failed conversations with Try Again, capture problems, recordings kept only on this phone
+  with Transcribe all, older processing). A failed conversation is also listed, with Try Again,
+  on its Day page.
+- Recordings kept only on this phone are normal and stay off Home, except for one alert card in
+  the prompt slot (`PhoneOnlyAlertCard`) when waiting has become a problem: a send failed and
+  trying again can help, the oldest is 45+ days old, or storage paused recording. Never while
+  one is sending or processing or on-device transcription works through them. × or Remind Me in
+  3 Days hides it for 3 days unless a new trigger appears, and never past the day before the
+  oldest recording's 60-day limit.
+- The calendar opens Your days (`YourDaysPage`): Week day cards and a Month heat map whose day or
+  range opens recaps, chat scoped to those dates, or Home filtered to them.
 - A row that fails while Home is on screen leaves with one toast, "Couldn't finish …", whose
-  View opens Activity.
+  View opens the Activity log.
 - Live, Finishing up…, saved recordings and locked rows show only in Home's own view: no
   search, filter or selection. Showing short or discarded conversations widens the list;
   it is not a filter.
@@ -94,8 +100,7 @@ hiding and the offline-sync "adding from your Omi" label only ran with episodes 
 v3 suppresses episodes, so neither had run since v3 reached every account.
 
 The opt-in Daily Recaps row on Home and its Developer Settings toggle are gone; recaps are
-on Activity (`ActivityPage`). `HomeDailyRecaps` stays only because Activity and the frozen
-visual-audit compat suites import it.
+reached from Your days and their notifications.
 
 Coverage: `test/unit/home_model_test.dart` (the model), `test/pages/conversations/home_v3_test.dart`
 (the page, including the `Home rows render` evidence group, written when

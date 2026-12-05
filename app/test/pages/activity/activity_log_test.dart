@@ -95,6 +95,22 @@ void main() {
       ], DateTime(today.year, today.month, today.day));
       expect(counts.people, anHourAgo.day == today.day ? 1 : 0);
     });
+
+    test('a transcript the user corrected is not a change Omi made', () {
+      final edit = ReviewChange(
+        changeId: 'user-edit',
+        kind: ReviewChangeKind.other,
+        editKind: 'transcript',
+        title: 'Edit transcript',
+        createdAt: anHourAgo,
+      );
+      expect(madeByOmi(edit), isFalse);
+      expect(batchChanges([edit]), isEmpty);
+      expect(batchChanges([edit, change('a')]).single.changes.map((c) => c.changeId), ['a']);
+      final today = DateTime.now();
+      final counts = dayChangeCounts([edit], DateTime(today.year, today.month, today.day));
+      expect((counts.people, counts.other), (0, 0));
+    });
   });
 
   group('ActivityLogPage', () {
