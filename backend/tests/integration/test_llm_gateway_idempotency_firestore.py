@@ -953,7 +953,7 @@ def test_v2_measures_firestore_cost_and_committed_post_collision(db, headers, mo
     from collections import Counter
     from utils.llm.idempotency_request import NOTES_V2_ROUTE
 
-    provider = FakeChatCompletionProvider([metered_success(ProviderRef(provider='openai', model='fixture.notes'))])
+    provider = FakeChatCompletionProvider([metered_success(ProviderRef(provider='openai', model='fixture-notes'))])
     use_providers(monkeypatch, provider)
     db.collection('users').document(headers['X-Omi-User-Uid']).set({'subscription': {'plan': 'pro'}})
     if project_daily_usage:
@@ -998,7 +998,7 @@ def test_v2_measures_firestore_cost_and_committed_post_collision(db, headers, mo
     daily = list(docs(db, headers, 'llm_usage').stream())
     if project_daily_usage:
         [usage] = daily
-        notes = {'fixture_notes': {'call_count': 1, 'input_tokens': 20, 'output_tokens': 5}}
+        notes = {'omi:auto:conv-structure': {'call_count': 1, 'input_tokens': 20, 'output_tokens': 5}}
         assert usage.get('conv_structure') == usage.get('plan_usage.architect.conv_structure') == notes
         assert usage.get('plan_usage.architect._metadata') == {
             'cost_status_counts': {'missing': 1},
