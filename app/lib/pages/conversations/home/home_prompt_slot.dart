@@ -12,6 +12,15 @@ import 'package:flutter/scheduler.dart';
 import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/conversations/home/home_setup_reminder.dart';
+import 'package:omi/pages/conversations/home/home_row_render_observer.dart';
+import 'package:omi/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart';
+import 'package:omi/pages/settings/settings_destinations.dart';
+import 'package:omi/pages/voice_profile/voice_profile_page.dart';
+import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/other/temp.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/pages/capture/widgets/widgets.dart';
 import 'package:omi/pages/home/widgets/free_minutes_row.dart';
 import 'package:omi/pages/home/widgets/home_agent_card.dart';
@@ -27,13 +36,14 @@ import 'package:omi/providers/review_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 
 /// What can ask for the reader's attention above Home's list, most important first.
-enum HomePrompt { payment, firmware, voiceProfile, newOwnerOffer, freeMinutes, review }
+enum HomePrompt { payment, firmware, voiceProfile, deviceGuide, newOwnerOffer, freeMinutes, review }
 
 /// The one prompt Home shows, or null. Pure, so the order is tested without widgets.
 HomePrompt? homePrompt({
   required bool paymentIssue,
   required bool firmwareUpdate,
   required bool voiceProfileMissing,
+  bool deviceGuideDue = false,
   bool freeMinutesWarning = false,
   bool newOwnerReminder = false,
   required bool reviewWaiting,
@@ -41,6 +51,7 @@ HomePrompt? homePrompt({
   if (paymentIssue) return HomePrompt.payment;
   if (firmwareUpdate) return HomePrompt.firmware;
   if (voiceProfileMissing) return HomePrompt.voiceProfile;
+  if (deviceGuideDue) return HomePrompt.deviceGuide;
   // A dated, one-time price at the moment it matters (minutes used up, or its last day).
   if (newOwnerReminder) return HomePrompt.newOwnerOffer;
   // Dated and answered with one tap, so it goes before Review's standing queue.
@@ -73,6 +84,8 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
   DateTime _lastLoad = DateTime.now();
 
   /// Fires when the usage month of the free-minutes row ends: its numbers are last month's then.
+  HomeSetupReminder? _setup;
+  bool _wasBackgrounded = false;
   Timer? _monthEnd;
   DateTime? _monthEndAt;
 
@@ -93,7 +106,10 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) _wasBackgrounded = true;
     if (state != AppLifecycleState.resumed || !mounted) return;
+    if (_wasBackgrounded) _setup?.endPresentation();
+    _wasBackgrounded = false;
     // The month may have ended while the app was away (no timer runs then): look again.
     setState(() {});
     unawaited(context.read<UsageProvider?>()?.loadNewOwnerOffer());
@@ -148,19 +164,30 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
   Widget build(BuildContext context) {
     final payment = context
         .select<UsageProvider?, bool>((u) => u?.showSubscriptionUI == true && u?.subscription?.paymentIssue != null);
-    final (firmware, deviceReady) = context.select<DeviceProvider?, (bool, bool)>((d) => (
+    final (firmware, deviceReady, tutorialReady) = context.select<DeviceProvider?, (bool, bool, bool)>((d) => (
           d?.havingNewFirmware == true,
           d != null && d.pairedDevice != null && d.isConnected && d.pairedDevice?.firmwareRevision != '1.0.2',
+          d?.pairedDevice != null && d!.isConnected && d.supportsInteractiveTutorial,
         ));
-    final voiceMissing =
-        deviceReady && context.select<HomeProvider?, bool>((h) => h != null && !h.isLoading && !h.hasSpeakerProfile);
+    final uid = SharedPreferencesUtil().uid;
+    if (_setup?.uid != uid) _setup = uid.isEmpty ? null : HomeSetupReminder(uid);
+    final setup = _setup;
+    final voice = context.select<HomeProvider?, bool?>((h) {
+      if (!deviceReady || h == null || h.isLoading || !h.speakerProfileKnown) return null;
+      return h.hasSpeakerProfile;
+    });
+    final answered = setup?.voiceAnswered ?? false;
+    final voiceMissing = deviceReady && voice == false && !answered;
+    final trial = context
+        .select<UsageProvider?, DateTime?>((u) => u?.subscription?.subscription.homeGuideTrialStartedAtOn(clock.now()));
+    final guide = tutorialReady && (answered || voice == true) ? setup?.guideFor(clock.now(), trial) : null;
     final review = context.select<ReviewProvider?, bool>((r) => r != null && r.isOn && r.items.isNotEmpty);
     final minutes = context.select<UsageProvider?, FreeMinutesWarning?>(FreeMinutesWarning.of);
     final newOwner = context.select<UsageProvider?, NewOwnerReminder?>(newOwnerReminderOf);
     _watchMonthEnd(minutes?.expiresAt);
     // Coming back from another page rebuilds the slot, so a setting changed there (Custom STT, the
     // phone choice) is read again.
-    ModalRoute.of(context);
+    final onTop = ModalRoute.of(context)?.isCurrent ?? true;
     final ownsOmi = minutes != null &&
         context.select<ConversationProvider?, bool>((c) => FreeMinutesWarning.ownsOmi(c?.conversations));
     final homeActive = context.select<HomeProvider?, bool>((h) => h == null || h.selectedIndex == HomeProvider.homeTab);
@@ -168,14 +195,53 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
       paymentIssue: payment,
       firmwareUpdate: firmware,
       voiceProfileMissing: voiceMissing,
+      deviceGuideDue: guide != null,
       freeMinutesWarning: minutes != null && minutes.due(ownsOmi: ownsOmi),
       newOwnerReminder: newOwner != null,
       reviewWaiting: review,
     );
+    void answerVoice() {
+      if (!mounted || setup == null || SharedPreferencesUtil().uid != setup.uid) return;
+      setState(setup.answerVoice);
+    }
+
+    void answerGuide() {
+      if (!mounted || setup == null || guide == null || SharedPreferencesUtil().uid != setup.uid) return;
+      setState(() => setup.answerGuide(guide));
+    }
+
     return switch (prompt) {
       HomePrompt.payment => const PaymentIssueRow(),
       HomePrompt.firmware => const UpdateFirmwareCardWidget(),
-      HomePrompt.voiceProfile => const SpeechProfileCardWidget(),
+      HomePrompt.voiceProfile => HomePromptCardRow(
+          key: const ValueKey('home-voice-setup'),
+          label: context.l10n.teachOmiYourVoice,
+          icon: Icons.multitrack_audio,
+          badge: true,
+          onDismiss: setup == null ? null : answerVoice,
+          onTap: () async {
+            PlatformManager.instance.analytics.pageOpened('Speech Profile Memories');
+            if (await openVoiceProfile(context, entry: VoiceProfileEntry.home) != null) answerVoice();
+          },
+        ),
+      HomePrompt.deviceGuide => HomeRowRenderObserver(
+          shouldObserve: () => homeActive && onTop && !setup!.isShowing(guide!, clock.now()),
+          onComposited: () => WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && identical(setup, _setup) && (ModalRoute.of(context)?.isCurrent ?? true)) {
+              setup!.shown(guide!, clock.now());
+            }
+          }),
+          child: HomePromptCardRow(
+            key: const ValueKey('home-device-guide'),
+            label: context.l10n.deviceTutorial,
+            icon: Icons.school_outlined,
+            onDismiss: answerGuide,
+            onTap: () {
+              answerGuide();
+              routeToPage(context, const InteractiveDeviceOnboardingWrapper(allowExit: true, source: 'home'));
+            },
+          ),
+        ),
       HomePrompt.newOwnerOffer => NewOwnerOfferRow(
           reminder: newOwner!,
           offer: context.read<UsageProvider>().newOwnerOffer!,

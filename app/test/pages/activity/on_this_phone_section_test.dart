@@ -11,7 +11,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/local_recording.dart';
-import 'package:omi/pages/activity/activity_bell_button.dart';
+import 'package:omi/pages/activity/activity_settings_row.dart';
 import 'package:omi/pages/activity/activity_seen.dart';
 import 'package:omi/pages/activity/on_this_phone_section.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
@@ -140,15 +140,15 @@ void main() {
     );
     addTearDown(store.dispose);
     final seen = ActivitySeen(read: () => 1, write: (_) {}, owner: () => 'owner');
-    await tester.pumpWidget(_app(recordings, ActivityBellButton(seen: seen, pendingWork: store)));
+    await tester.pumpWidget(_app(recordings, ActivitySettingsRow(seen: seen, pendingWork: store)));
     await _frames(tester);
-    expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsOneWidget);
+    expect(find.byKey(const ValueKey('activity_attention_dot')), findsOneWidget);
     seen.markSeen();
     await _frames(tester);
-    expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsOneWidget,
+    expect(find.byKey(const ValueKey('activity_attention_dot')), findsOneWidget,
         reason: 'seeing Activity does not clear it: the audio is still only here');
     recordings.recordings = [_rec('sending', LocalRecordingState.uploading)];
     await _frames(tester);
-    expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);
+    expect(find.byKey(const ValueKey('activity_attention_dot')), findsNothing);
   });
 }

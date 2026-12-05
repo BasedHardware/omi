@@ -1521,6 +1521,19 @@ def _never_subscribed(uid: str) -> bool:
         return False
 
 
+def _with_stripe_trial_dates(subscription: Subscription, snapshot: dict[str, Any]) -> Subscription:
+    if (
+        subscription.plan == PlanType.basic
+        or snapshot.get('status') != 'trialing'
+        or prepaid_code_config.is_prepaid_subscription(snapshot)
+    ):
+        return subscription
+    start, end = snapshot.get('trial_start'), snapshot.get('trial_end')
+    if type(start) is not int or type(end) is not int or not 0 < start < end:
+        return subscription
+    return subscription.model_copy(update={'trial_start': start, 'trial_end': end})
+
+
 def _user_subscription_response(
     uid: str,
     x_app_platform: Optional[str],
@@ -1612,9 +1625,10 @@ def _user_subscription_response(
 
     # Explicit subscription refresh bypasses the bounded frame cache. Reuse its
     # real identity for capability and allowance before either client plan remap.
+    billed_snapshot = {} if is_mobile else None
     try:
         refreshed = screen_vector_entitlements.refresh_subscription(
-            uid, already_read['subscription'], force_refresh=True
+            uid, already_read['subscription'], force_refresh=True, stripe_snapshot=billed_snapshot
         )
         already_read['subscription'] = refreshed
         already_read['screen_vector_identity_fresh'] = True
@@ -1623,6 +1637,9 @@ def _user_subscription_response(
     except Exception:
         # Keep the existing subscription/allowance response, but not a guessed capability.
         already_read['screen_vector_authority_unavailable'] = True
+
+    if billed_snapshot:
+        subscription = _with_stripe_trial_dates(subscription, billed_snapshot)
 
     # Populate dynamic fields for the response
     subscription.limits = get_plan_limits(subscription.plan)
