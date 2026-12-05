@@ -65,7 +65,7 @@ def classify(text: str, *, spoken_scripts: Iterable[str] = ()) -> str:
     return 'ok'
 
 
-def _word_count(text: str) -> int:
+def word_count(text: str) -> int:
     """Space-separated words, plus one per character of a script written without spaces (kana, Han, Hangul...)."""
     t = unicodedata.normalize('NFKC', text or '')
     return len(re.findall(r"[\w']+", NONLATIN.sub(' ', t))) + len(NONLATIN.findall(t))
@@ -93,7 +93,7 @@ def invented_report(
         counts['segments'] += 1
         if not invented:
             continue
-        words = _word_count(str(segment.get('text') or ''))
+        words = word_count(str(segment.get('text') or ''))
         provider = str(segment.get('words_provider') or 'unknown')
         stage = str(segment.get('stage') or 'unknown')
         counts['invented_segments'] += 1

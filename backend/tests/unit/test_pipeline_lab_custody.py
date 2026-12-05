@@ -26,7 +26,7 @@ from testing.pipeline_lab.lanes.custody import (
 )
 from testing.pipeline_lab.scenario.fixtures import custody_synthetic as synthetic
 from testing.pipeline_lab.scenario.invented_text import classify, invented_report
-from testing.pipeline_lab.stt_routing.routing import LidCache
+from testing.pipeline_lab.stt_routing.routing import LidCache, SelfLidCache
 
 GUARDED_ROUTE_OFF = {'intake': {'BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED': 'false'}}
 
@@ -154,6 +154,14 @@ def _run(name: str):
         )
     if name == 'red_empty_asr':
         return replay_custody([CustodyUnit(synthetic.near_silent_unit())], lid=lid, vendor=vendor, input_language='en')
+    if name == 'red_record_proof':
+        return replay_custody(
+            [CustodyUnit(synthetic.near_silent_unit())],
+            lid=lid,
+            vendor=vendor,
+            language_source='record',
+            self_lid=SelfLidCache(root, record=False),
+        )
     if name == 'prod_intake_ja':
         return replay_custody([CustodyUnit(synthetic.near_silent_unit())], lid=lid, vendor=vendor)
     if name == 'control':
@@ -197,15 +205,34 @@ def test_red_empty_asr_reaches_velma_for_a_declared_english_speaker():
     assert {(s['words_provider'], s['stage']) for s in result.segments} == {('legacy_sync', 'recovery')}
 
 
+def test_red_record_proof_freezes_und_and_reaches_velma():
+    """The production route for a native record with an auto pin: one window's ja verdict freezes the unit und."""
+    result = _run('red_record_proof')
+    (unit,) = result.units
+    assert unit['lid'] == {'language': 'und', 'evidence': 'unavailable'} and unit['frozen_language'] == 'und'
+    assert unit['worker'] == 'vad_windows:unsupported_language'
+    assert unit['recovery'] == 'recovered'
+    assert {(s['words_provider'], s['stage']) for s in result.segments} == {('legacy_sync', 'recovery')}
+
+
 def test_prod_intake_routes_a_ja_unit_to_the_provider_stage():
     """backend-sync sets BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED: a ja unit never meets the worker there."""
-    (unit,) = _run('prod_intake_ja').units
-    assert unit['outcome'] == 'provider_route'
+    result = _run('prod_intake_ja')
+    (unit,) = result.units
+    assert unit['route'] == 'provider:modulate' and unit['worker'] == '-'
+    # The provider stage's own Velma call answers empty: the unit closes as strict-VAD silence, never recovery.
+    assert (unit['provider'], unit['outcome']) == ('done', 'provider:silence')
+    assert 'recovery' not in unit and result.segments == []
 
 
 @pytest.mark.xfail(strict=True, reason='expected red on main: recovery sends near-silent audio to Velma (SCA-6889)')
 def test_near_silent_unsupported_language_unit_invents_no_text():
     assert invented_report(_run('red_unsupported_language').segments)['invented_segments'] == 0
+
+
+@pytest.mark.xfail(strict=True, reason='expected red on main: recovery sends near-silent audio to Velma (SCA-6889)')
+def test_near_silent_native_record_unit_invents_no_text():
+    assert invented_report(_run('red_record_proof').segments)['invented_segments'] == 0
 
 
 @pytest.mark.xfail(strict=True, reason='expected red on main: recovery sends near-silent audio to Velma (SCA-6889)')

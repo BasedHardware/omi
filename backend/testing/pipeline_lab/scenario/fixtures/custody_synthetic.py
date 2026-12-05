@@ -9,8 +9,9 @@ Units are cut from the committed ``audio/synthetic_two_voices.wav``:
 Committed answers (written by ``python -m testing.pipeline_lab.scenario.fixtures.custody_synthetic``):
 
 - ``lid/<probe sha>.json`` for the near-silent unit: ``ja`` (the owner's dominant wrong verdict on silence).
-- ``stt_vendor/modulate-<request sha>.json``: a Velma ``multi`` body for that unit with a subtitle credit and a
-  kana line, the invented text the owner's Home showed.
+- ``stt_vendor/modulate-<request sha>.json``: recovery's Velma ``multi`` body for that unit with a subtitle credit
+  and a kana line, the invented text the owner's Home showed.
+- ``stt_vendor/modulate_provider-<request sha>.json``: the provider stage's Velma body for the same bytes: empty.
 - ``lid/<probe sha>.json`` for the speech unit already exists (``en``); its words come from the committed
   ``stt_cassette`` of the same recording.
 """
@@ -95,7 +96,13 @@ def write_fixtures() -> list[Path]:
     vendor.parent.mkdir(exist_ok=True)
     row = {'provider': 'modulate', 'endpoint': 'velma-2-stt-batch', 'source': 'synthetic', 'body': velma_body()}
     vendor.write_text(json.dumps(row, ensure_ascii=False, indent=1) + '\n')
-    return [lid, vendor]
+    # The provider stage's own Velma call on the same bytes answers empty (Velma's silence shape), so the unit
+    # quarantines and recovery's second Velma call is the one that invents.
+    provider = FIXTURES / 'stt_vendor' / f'modulate_provider-{hashlib.sha256(request).hexdigest()}.json'
+    empty = {'text': '', 'duration_ms': 30000, 'utterances': []}
+    row = {'provider': 'modulate_provider', 'endpoint': 'velma-2-stt-batch', 'source': 'synthetic', 'body': empty}
+    provider.write_text(json.dumps(row, indent=1) + '\n')
+    return [lid, vendor, provider]
 
 
 if __name__ == '__main__':

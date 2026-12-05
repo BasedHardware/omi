@@ -13,8 +13,10 @@ This driver runs that path synchronously, in process, with no emulator:
 | Step | Here | Production code? |
 |---|---|---|
 | Per-unit language | ``batch_language.resolve_language(input, unit_wav, surface='batch')`` and intake's ``_frozen_language_proof``; the vendor LID answer from ``LidCache`` (per probe WAV sha) | yes; the LID answer is a cassette |
+| Native record proof (``language_source='record'``) | ``record_language.classify_wav``: vendor LID and the self gate per 30 s window, ``und`` on any refusal | yes; LID from ``LidCache``, the self gate from ``SelfLidCache`` (top-1 only) |
 | Frozen intake context | ``utils.batch_pipeline.audio.with_context`` on the unit WAV | yes |
-| Guarded-unit provider route | reported, not run (``outcome='provider_route'``) | the provider stage is not modelled |
+| Guarded-unit provider route | intake's ``_guarded_unit_route`` / ``_guarded_unit_enqueue`` into ``admit`` | yes |
+| Provider stage | real ``ProviderSttStage.run`` (strict VAD, one Velma call, validation, quarantine on failure) | yes; Velma is a cassette keyed apart from recovery's, funding allows |
 | Admission | ``database.batch_pipeline_intake.admit`` into ``SimStore`` (the real privacy fence over ``StrictFirestore``) | yes; store is in memory |
 | Lease, publish, quarantine | ``Scheduler`` + ``Pump.run_once`` | yes |
 | Worker | real ``PipelineWorker`` with ``StagedAudio`` (decode + frozen language) | yes |
@@ -90,12 +92,17 @@ SIMULATED_STEPS = [
     'diarization(cassette speaker labels)',
     'recovery vendors(VendorCassette)',
     'artifacts(in memory)',
-    'guarded-unit provider stage(not run)',
+    'provider-stage funding(allow) and outbox(in process)',
 ]
 
 
-class VendorMiss(LookupError):
-    """No recorded vendor answer for these exact bytes."""
+class VendorMiss(BaseException):
+    """No recorded vendor answer for these exact bytes (or no way to record one).
+
+    A ``BaseException`` on purpose: recovery treats any ``Exception`` from a recognizer as a provider failure
+    and carries on (a second provider, a held unit), which would turn a missing cassette into a plausible but
+    invented outcome. A miss must stop the replay instead.
+    """
 
 
 # --------------------------------------------------------------------------- vendor cassette
@@ -206,8 +213,70 @@ class VendorCassette:
         self._save('modulate', audio_bytes, row)
         return row
 
+    def modulate_async(self, original: Callable, *, provider: str = 'modulate_provider') -> Callable:
+        """Replacement for ``modulate_batch.modulate_batch_async`` (the provider stage's Velma call).
+
+        Its rows are keyed apart from recovery's (``provider``): production calls Velma once in the provider
+        stage and again in recovery for the same bytes, and the two answers can differ.
+        """
+        from utils.stt import pre_recorded
+        from utils.stt.modulate_batch import ModulateBatchError
+
+        async def replay(audio_bytes, *, language=None, diarize=True, client=None, mark_fallback=False, **options):
+            row = self.lookup(provider, audio_bytes)
+            if row is None:
+                if not self.record:
+                    raise self.miss(provider, audio_bytes)
+                row = await self._record_modulate_async(original, provider, audio_bytes, language, diarize, options)
+            if 'error' in row:
+                raise ModulateBatchError(row['error'])
+            return pre_recorded.modulate_batch_words(row['body'], True, language)
+
+        return replay
+
+    async def _record_modulate_async(self, original, provider, audio_bytes, language, diarize, options) -> dict:
+        from utils.stt import pre_recorded
+        from utils.stt.modulate_batch import ModulateBatchError
+
+        if self.ledger is None:
+            raise VendorMiss('recording a Velma answer needs --stt-budget-usd (the spend cap)')
+        if not self.secret_file:
+            raise VendorMiss(f'recording a Velma answer needs {VENDOR_SECRET_FILE_ENV} (a 0600 key file)')
+        usd = modulate_card_usd(seconds(audio_bytes[44:]), with_lid=False)
+        reservation = self.ledger.reserve(usd, purpose=f'custody:{provider}')
+        bodies: list[Any] = []
+        parse = pre_recorded.modulate_batch_words
+
+        def capture(result, return_language, lang):
+            bodies.append(result)
+            return parse(result, return_language, lang)
+
+        key = Path(self.secret_file).read_text(encoding='utf-8').strip()
+        row: dict[str, Any]
+        try:
+            with patch.dict(os.environ, {'MODULATE_API_KEY': key}), patch.object(
+                pre_recorded, 'modulate_batch_words', capture
+            ):
+                await original(audio_bytes, language=language, diarize=diarize, **options)
+            row = {'provider': provider, 'endpoint': 'velma-2-stt-batch', 'body': bodies[0]}
+        except ModulateBatchError as error:
+            row = {'provider': provider, 'endpoint': 'velma-2-stt-batch', 'error': error.kind}
+        finally:
+            self.ledger.settle(reservation, usd)  # a sent request may be billed whatever it answered
+        self._save(provider, audio_bytes, row)
+        return row
+
+    def soniox_async(self) -> Callable:
+        """Replacement for ``soniox_batch.transcribe_async``: replay only, like :meth:`soniox`."""
+        replay = self.soniox()
+
+        async def replay_async(audio, duration, **options):
+            return replay(audio, duration, **options)
+
+        return replay_async
+
     def soniox(self) -> Callable:
-        """Replacement for ``soniox_batch.transcribe``; replay only (no list price is on file for recording)."""
+        """Replacement for ``soniox_batch.transcribe``; replay only (no list price is on file to cap recording)."""
 
         def replay(audio, duration, **_options):
             row = self.lookup('soniox', audio)
@@ -245,6 +314,39 @@ def lid_replay(lid) -> Iterator[None]:
 
     with patch.object(batch_language, '_detect', replay):
         yield
+
+
+@contextlib.contextmanager
+def self_gate_replay(self_lid) -> Iterator[None]:
+    """Serve ``language_gate.self_detect`` from a ``SelfLidCache`` (Whisper-base top-1 per window WAV).
+
+    Stand-in: the cache keeps only the top-1 language, so ``p_supported`` is 1 for a Parakeet language and 0
+    otherwise; production's hosted gate also needs its probability over the floor.
+    """
+    if self_lid is None:
+        yield
+        return
+    from config.prerecorded_language import language_class
+    from utils.stt import batch_language, language_gate
+
+    def replay(probe, *, surface):
+        language = self_lid.language(probe)
+        _, probe_seconds = batch_language.probe_wav(probe)
+        supported = 1.0 if language_class(language) == 'supported' else 0.0
+        return language_gate.SelfVerdict(language, 1.0, supported, probe_seconds)
+
+    with patch.object(language_gate, 'self_detect', replay):
+        yield
+
+
+class _AllowGuard:
+    """``ServingLanguageProbeGuard`` stand-in: the lab owner's probes are always authorized."""
+
+    def __call__(self) -> bool:
+        return True
+
+    def raise_if_denied(self) -> None:
+        return None
 
 
 # --------------------------------------------------------------------------- env
@@ -285,6 +387,7 @@ class _Artifacts:
         self.audio: dict[str, bytes] = {}
         self.objects: dict[str, dict] = {}
         self.stage_of: dict[str, str] = {}
+        self.phase = 'recovery'  # who persists through persist_recovery_result: 'provider' or 'recovery'
 
     def fetch_audio(self, item, *, read_budget=None, confirm_retained_digest=False) -> bytes:
         return self.audio[item.segment_id]
@@ -300,7 +403,7 @@ class _Artifacts:
 
     def persist_recovery_result(self, item, payload, token) -> str:
         uri = f'lab://recovery/{item.segment_id}/{token}'
-        self.objects[uri], self.stage_of[uri] = payload, 'recovery'
+        self.objects[uri], self.stage_of[uri] = payload, self.phase
         return uri
 
     def load_result(self, item, uri) -> dict:
@@ -352,6 +455,8 @@ def replay_custody(
     vendor: VendorCassette,
     conversation_id: str = 'lab-custody',
     input_language: str = 'multi',
+    language_source: str = 'sync',
+    self_lid=None,
     binding_language: Optional[str] = None,
     overrides: Optional[Mapping[str, str]] = None,
     stage_overrides: Optional[Mapping[str, Mapping[str, str]]] = None,
@@ -362,6 +467,9 @@ def replay_custody(
     """Run each unit through intake language, admission, the worker, quarantine and recovery; project the result.
 
     ``overrides`` apply to every stage; ``stage_overrides[stage]`` to one (``intake``, ``worker``, ``recovery``).
+    ``language_source``: ``sync`` freezes intake's per-unit decision (``resolve_language``; guarded units take the
+    provider stage); ``record`` freezes the native record proof (``record_language.classify_wav``: every 30 s window
+    through vendor LID and the self gate, ``self_lid`` answering the gate).
     """
     from config.batch_pipeline_language import guarded_unit_provider_enabled
     from config.batch_pipeline_providers import provider_config
@@ -374,7 +482,14 @@ def replay_custody(
     from utils.batch_pipeline import quarantine_recovery as recovery_module
     from utils.batch_pipeline.audio import with_context
     from utils.batch_pipeline.contracts import PoolCapacity, Priority, ProjectionBinding, WorkItem
-    from utils.batch_pipeline.intake import _frozen_language_proof  # pyright: ignore[reportPrivateUsage]
+    from utils.batch_pipeline.intake import (  # pyright: ignore[reportPrivateUsage]
+        _frozen_language_proof,
+        _guarded_unit_enqueue,
+        _guarded_unit_route,
+    )
+    from utils.batch_pipeline import record_language
+    from utils.batch_pipeline.provider_stt import ProviderSttStage
+    from utils.stt import allowance_watch, modulate_batch
     from utils.batch_pipeline.projection_segments import projection_segments
     from utils.batch_pipeline.pump import Pump
     from utils.batch_pipeline.quarantine_recovery import QuarantineRecovery
@@ -408,30 +523,21 @@ def replay_custody(
     turns: dict[str, list[dict]] = {}
     items: list[WorkItem] = []
     reports: dict[str, dict] = {}
+    unit_enqueues: dict[str, Callable] = {}
 
     # Intake: per-unit language through product code, frozen into the staged WAV.
-    with _stage(envs['intake']), lid_replay(lid):
+    if language_source not in {'sync', 'record'}:
+        raise ValueError("language_source is 'sync' (upload intake) or 'record' (native record proof)")
+    if language_source == 'record' and self_lid is None:
+        raise ValueError('the native record proof needs a self-gate cassette (SelfLidCache)')
+    with _stage(envs['intake']), lid_replay(lid), self_gate_replay(self_lid):
         generation = customer.check(LAB_UID, ())
+        policy = resolve_batch_policy(LAB_UID, flags=envs['intake'])
         offset = 0.0
         for index, unit in enumerate(units):
             segment_id = hashlib.sha256(f'{content_id}:{index}'.encode()).hexdigest()
             duration = seconds(unit.pcm16)
             wav = pcm16_to_wav(unit.pcm16)
-            decision = resolve_language(input_language, wav, surface='batch')
-            proof = _frozen_language_proof(input_language, decision)
-            report = {
-                'unit': index,
-                'segment_id': segment_id[:12],
-                'seconds': round(duration, 3),
-                'lid': {'language': decision.language, 'evidence': decision.evidence},
-                'frozen_language': proof['stt_language'],
-            }
-            reports[segment_id] = report
-            result.units.append(report)
-            if guarded_unit_provider_enabled() and language_class(proof['stt_language']) != 'supported':
-                report['outcome'] = 'provider_route'  # intake's guarded-unit route: the provider stage, not run here
-                offset += duration
-                continue
             item = WorkItem(
                 segment_id,
                 LAB_UID,
@@ -445,6 +551,28 @@ def replay_custody(
                 requires_compute_admission=False,
             )
             offset += duration
+            report = {'unit': index, 'segment_id': segment_id[:12], 'seconds': round(duration, 3)}
+            reports[segment_id] = report
+            result.units.append(report)
+            if language_source == 'record':
+                # A native record with an auto pin: every 30 s window must pass vendor LID and the self gate,
+                # else the unit freezes 'und' for the worker barrier and multilingual recovery.
+                proof = asyncio.run(record_language.classify_wav(item, wav, _AllowGuard()))
+                report['lid'] = {'language': proof['stt_language'], 'evidence': proof['stt_language_evidence']}
+            else:
+                decision = resolve_language(input_language, wav, surface='batch')
+                proof = _frozen_language_proof(input_language, decision)
+                report['lid'] = {'language': decision.language, 'evidence': decision.evidence}
+            report['frozen_language'] = proof['stt_language']
+            if (
+                language_source == 'sync'
+                and guarded_unit_provider_enabled()
+                and language_class(proof['stt_language']) != 'supported'
+            ):
+                # Intake's guarded-unit route (legacy sync is dark in production, so the vendor table applies).
+                route = _guarded_unit_route(proof['stt_language'], LAB_UID, policy, True)
+                unit_enqueues[segment_id] = _guarded_unit_enqueue(route, _Outbox(), {})
+                report['route'] = f'{route.stt_route}:{route.provider_service}'
             artifacts.audio[segment_id] = with_context(
                 wav,
                 {
@@ -476,7 +604,6 @@ def replay_custody(
             privacy_generation=generation,
             language=binding_language,
         )
-        policy = resolve_batch_policy(LAB_UID, flags=envs['intake'])
         admitted = batch_pipeline_intake.admit(
             store,
             items,
@@ -491,6 +618,7 @@ def replay_custody(
                 'total_audio_seconds': sum(item.duration_seconds for item in items),
                 'lane': 'sync',
             },
+            unit_enqueues=unit_enqueues,
         )
         result.driver['admission'] = admitted.get('outcome')
 
@@ -527,36 +655,57 @@ def replay_custody(
             capacity=lambda: PoolCapacity(observed_at=time.time(), available_slots=1, max_item_seconds=7200),
         )
         try:
-            for _ in items:
+            for _ in range(len(items) - len(unit_enqueues)):
                 asyncio.run(pump.run_once(maintain=False))
         finally:
             if worker._io is not None:  # pyright: ignore[reportPrivateUsage]
                 worker._io.shutdown(wait=True, cancel_futures=True)  # pyright: ignore[reportPrivateUsage]
         result.driver['worker_counts'] = dict(worker.counts)
 
-    # Recovery: every quarantined unit, as the recovery task delivers it on backend-integration.
-    quarantined = [item for item in items if (store.get('jobs', item.segment_id) or {}).get('state') == 'quarantined']
-    if quarantined:
-        with _stage(envs['recovery']), patch.object(
-            pre_recorded,
-            'modulate_prerecorded_from_bytes',
-            vendor.modulate(pre_recorded.modulate_prerecorded_from_bytes),
-        ), patch.object(soniox_batch, 'transcribe', vendor.soniox()), patch.object(
-            recovery_module, 'independent_ready', lambda: True  # production has the Soniox key and gate on
-        ):
-            recovery = QuarantineRecovery(store, artifacts)
-            for item in quarantined:
-                job = store.get('jobs', item.segment_id) or {}
+    # Provider stage, then recovery of every quarantined unit, as their Cloud Tasks deliver them (API workers;
+    # backend-integration's env). Velma replays from the cassette; Soniox replays or stops the run.
+    with _stage(envs['recovery']), patch.object(
+        pre_recorded,
+        'modulate_prerecorded_from_bytes',
+        vendor.modulate(pre_recorded.modulate_prerecorded_from_bytes),
+    ), patch.object(
+        modulate_batch, 'modulate_batch_async', vendor.modulate_async(modulate_batch.modulate_batch_async)
+    ), patch.object(
+        soniox_batch, 'transcribe', vendor.soniox()
+    ), patch.object(
+        soniox_batch, 'transcribe_async', vendor.soniox_async()
+    ), patch.object(
+        recovery_module, 'independent_ready', lambda: True  # production has the Soniox key and gate on
+    ), patch.object(
+        allowance_watch, 'enabled', lambda: False  # no free-allowance ledger for the lab owner
+    ):
+        artifacts.phase = 'provider'
+        stage = ProviderSttStage(store, artifacts, allowed=lambda *_: True)
+        for segment_id in unit_enqueues:
+            outcome = None
+            for _ in range(4):  # a failover returns the unit to pending for its next delivery
+                outcome = stage.run(segment_id).outcome
+                if outcome not in {'deferred', 'retry'}:
+                    break
+            failure = _provider_failure(store.get('jobs', segment_id) or {})
+            reports[segment_id]['provider'] = f'{outcome}({failure})' if failure else outcome
+        artifacts.phase = 'recovery'
+        recovery = QuarantineRecovery(store, artifacts)
+        for item in items:
+            job = store.get('jobs', item.segment_id) or {}
+            if job.get('state') != 'quarantined':
+                continue
+            if item.segment_id not in unit_enqueues:
                 reports[item.segment_id]['worker'] = _failure_of(job)
-                outcome = recovery.recover(item.segment_id, LAB_UID)
-                failure = _recovery_failure(store.get('jobs', item.segment_id) or {})
-                reports[item.segment_id]['recovery'] = f'{outcome}({failure})' if failure else outcome
+            outcome = recovery.recover(item.segment_id, LAB_UID)
+            failure = _recovery_failure(store.get('jobs', item.segment_id) or {})
+            reports[item.segment_id]['recovery'] = f'{outcome}({failure})' if failure else outcome
 
     # Projection of whatever settled last for each unit.
     for item in items:
         job = store.get('jobs', item.segment_id) or {}
         report = reports[item.segment_id]
-        report.setdefault('worker', _failure_of(job) or 'success')
+        report.setdefault('worker', '-' if item.segment_id in unit_enqueues else _failure_of(job) or 'success')
         report['state'] = job.get('state')
         uri = _result_uri(job)
         payload = artifacts.objects.get(uri) if uri else None
@@ -597,6 +746,22 @@ def _failure_of(job: Mapping) -> Optional[str]:
     return None
 
 
+def _provider_failure(job: Mapping) -> Optional[str]:
+    failure = (job.get('provider_intent') or {}).get('failure')
+    if isinstance(failure, Mapping) and failure.get('reason'):
+        return f"{failure.get('stage')}:{failure['reason']}"
+    return None
+
+
+class _Outbox:
+    """Provider outbox stand-in for the admission hook: the lab delivers provider units itself."""
+
+    def enqueue(self, row_id, owner_id, payload, available_at, *, tx=None, now=None):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(row_id=row_id, wake_token=f'lab-wake-{row_id}')
+
+
 def _recovery_failure(job: Mapping) -> Optional[str]:
     failure = (job.get('recovery') or {}).get('failure')
     if isinstance(failure, Mapping) and failure.get('reason'):
@@ -610,19 +775,28 @@ def _result_uri(job: Mapping) -> Optional[str]:
 
 
 # --------------------------------------------------------------------------- command line
-def _worker_words(pcm16: bytes, root: Path) -> tuple[Word, ...]:
-    """Words of a recorded STT cassette of exactly this unit (``record-stt``), else none."""
-    from testing.pipeline_lab.cassette.format import audio_sha256
-
-    digest = audio_sha256(pcm16)
+def _cassette_index(root: Path) -> dict[str, tuple[Word, ...]]:
+    """Words of every recorded STT cassette under ``root`` (``record-stt`` or a local recorder), by audio sha."""
+    index: dict[str, tuple[Word, ...]] = {}
     for path in sorted((root / 'cache' / 'stt_cassette').rglob('*.json')):
         try:
             cassette = Cassette.from_json(json.loads(path.read_text(encoding='utf-8')))
         except (ValueError, KeyError, TypeError):
             continue
-        if cassette.key.audio_sha256 == digest:
-            return tuple(cassette.words)
-    return ()
+        index.setdefault(cassette.key.audio_sha256, tuple(cassette.words))
+    return index
+
+
+def _real_words(segments: Sequence[Mapping]) -> dict[str, int]:
+    """Words of segments the invented-text classifier calls ``ok``, by ``<words_provider>.<stage>``."""
+    from testing.pipeline_lab.scenario.invented_text import classify, word_count
+
+    out: dict[str, int] = {}
+    for segment in segments:
+        if classify(str(segment.get('text') or '')) == 'ok':
+            key = f"{segment.get('words_provider')}.{segment.get('stage')}"
+            out[key] = out.get(key, 0) + word_count(str(segment.get('text') or ''))
+    return dict(sorted(out.items()))
 
 
 def _conversations(units_dir: Path) -> list[tuple[str, list[Path]]]:
@@ -640,12 +814,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     from testing.pipeline_lab.ledger import SpendLedger
     from testing.pipeline_lab.scenario.invented_text import invented_report
     from testing.pipeline_lab.store import lab_root
-    from testing.pipeline_lab.stt_routing.routing import LID_SECRET_FILE_ENV, LidCache
+    from testing.pipeline_lab.stt_routing.routing import LID_SECRET_FILE_ENV, LidCache, SelfLidCache
 
     parser = argparse.ArgumentParser(prog='python -m testing.pipeline_lab.lanes.custody', description=main.__doc__)
     parser.add_argument('--units', type=Path, required=True, help='private directory of 16 kHz mono unit WAVs')
     parser.add_argument('--root', type=Path, default=None, help='lab root (default $OMI_PIPELINE_LAB_ROOT)')
     parser.add_argument('--input-language', default='multi', help="the owner's declared language, or multi")
+    parser.add_argument(
+        '--language-source',
+        choices=('sync', 'record'),
+        default='sync',
+        help='sync: upload intake per-unit LID; record: the native record proof (vendor LID + self gate per 30 s)',
+    )
     parser.add_argument('--stt', choices=('replay', 'record-vendor'), default='replay')
     parser.add_argument('--stt-budget-usd', type=float, default=None, help='spend cap for LID and Velma recording')
     parser.add_argument('--set', action='append', default=[], metavar='KEY=VALUE', help='env for every stage (arm)')
@@ -660,7 +840,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     lid = LidCache(root, record=record, secret_file=secret, ledger=ledger)
     vendor = VendorCassette(root, record=record, ledger=ledger, secret_file=secret)
     overrides = dict(item.split('=', 1) for item in args.set)
+    from testing.pipeline_lab.cassette.format import audio_sha256
+
+    cassettes = _cassette_index(root)
     segments, outcomes, without_words = [], {}, 0
+    per_conversation: dict[str, dict] = {}
+    stopped: dict[str, int] = {}
     for name, files in _conversations(args.units):
         units = []
         for path in files:
@@ -668,26 +853,41 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 if (source.getnchannels(), source.getsampwidth(), source.getframerate()) != (1, 2, 16000):
                     raise SystemExit(f'{path.name}: need 16 kHz mono PCM16')
                 pcm = source.readframes(source.getnframes())
-            words = _worker_words(pcm, root)
+            words = cassettes.get(audio_sha256(pcm), ())
             without_words += not words
             units.append(CustodyUnit(pcm, words))
         conversation = 'c' + hashlib.sha256(name.encode()).hexdigest()[:12]
-        result = replay_custody(
-            units,
-            lid=lid,
-            vendor=vendor,
-            conversation_id=conversation,
-            input_language=args.input_language,
-            overrides=overrides,
-        )
+        try:
+            result = replay_custody(
+                units,
+                lid=lid,
+                vendor=vendor,
+                conversation_id=conversation,
+                input_language=args.input_language,
+                language_source=args.language_source,
+                self_lid=SelfLidCache(root, record=False) if args.language_source == 'record' else None,
+                overrides=overrides,
+            )
+        except VendorMiss as miss:
+            # The conversation stops at the unit that missed (no unrecorded or uncapped vendor call); the
+            # others still run, so one Soniox fallback does not hide the rest of the day.
+            reason = str(miss).split(' for request')[0]
+            stopped[reason] = stopped.get(reason, 0) + 1
+            continue
+        per_conversation[name] = {
+            **invented_report(result.segments),
+            **{f'ok_words.{k}': v for k, v in _real_words(result.segments).items()},
+        }
         segments += result.segments
         for unit in result.units:
             key = f"{unit.get('worker', '-')}|{unit.get('recovery', '-')}|{unit.get('outcome')}"
             outcomes[key] = outcomes.get(key, 0) + 1
     report = {
         'invented': invented_report(segments),
+        'real_words': _real_words(segments),
         'unit_outcomes': dict(sorted(outcomes.items())),
         'units_without_worker_words': without_words,
+        'stopped': stopped,
         'vendor_recorded': sum(1 for row in vendor.served if row['source'] == 'recorded') + lid.calls,
         'ledger': ledger.snapshot() if ledger is not None else None,
     }
@@ -696,7 +896,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.out is not None:
         from testing.pipeline_lab.store import private_write_text
 
-        private_write_text(args.out, text + '\n')
+        private_write_text(
+            args.out, json.dumps({**report, 'per_conversation': per_conversation}, sort_keys=True) + '\n'
+        )
     return 0
 
 
