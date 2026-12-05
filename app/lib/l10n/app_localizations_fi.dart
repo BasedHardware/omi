@@ -16865,4 +16865,19 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get deviceLinkNotNearbyHint => 'Tu se lähemmäs tai tarkista, että se on ladattu';
+
+  @override
+  String get connectAgentIntroTitle => 'Yhdistä Omi tekoälyagentteihisi';
+
+  @override
+  String get connectAgentExampleNotifications => 'Esimerkki-ilmoituksia';
+
+  @override
+  String get connectAgentPricingExample => 'Alex kysyi puhelussanne hinnoista. Lähetänkö hänelle aiheesta viestin?';
+
+  @override
+  String get connectAgentGiftExample => 'Mainitsit Steam Deckin Samille. Vertailenko malleja?';
+
+  @override
+  String get connectAgentChoose => 'Valitse agentti';
 }

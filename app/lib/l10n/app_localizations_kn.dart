@@ -16913,4 +16913,19 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get deviceLinkNotNearbyHint => 'ಅದನ್ನು ಹತ್ತಿರ ತನ್ನಿ ಅಥವಾ ಚಾರ್ಜ್ ಆಗಿದೆಯೇ ಎಂದು ಪರಿಶೀಲಿಸಿ';
+
+  @override
+  String get connectAgentIntroTitle => 'ನಿಮ್ಮ AI ಏಜೆಂಟ್‌ಗಳಿಗೆ Omi ಅನ್ನು ಸಂಪರ್ಕಿಸಿ';
+
+  @override
+  String get connectAgentExampleNotifications => 'ಅಧಿಸೂಚನೆಗಳ ಉದಾಹರಣೆಗಳು';
+
+  @override
+  String get connectAgentPricingExample => 'ಕರೆಯಲ್ಲಿ ಅಲೆಕ್ಸ್ ಬೆಲೆಗಳ ಬಗ್ಗೆ ಕೇಳಿದರು. ಆ ಬಗ್ಗೆ ಅವರಿಗೆ ಸಂದೇಶ ಕಳುಹಿಸಲೇ?';
+
+  @override
+  String get connectAgentGiftExample => 'ಸ್ಯಾಮ್‌ಗಾಗಿ Steam Deck ಬಗ್ಗೆ ಹೇಳಿದ್ದಿರಿ. ಮಾಡೆಲ್‌ಗಳನ್ನು ಹೋಲಿಸಲೇ?';
+
+  @override
+  String get connectAgentChoose => 'ಏಜೆಂಟ್ ಆಯ್ಕೆಮಾಡಿ';
 }

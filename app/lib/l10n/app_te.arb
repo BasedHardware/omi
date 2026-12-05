@@ -12570,5 +12570,10 @@
     "deviceLinkNotConnected": "కనెక్ట్ చేయబడలేదు",
     "deviceLinkNotConnectedSince": "{time} నుండి కనెక్ట్ చేయబడలేదు",
     "deviceLinkNotNearby": "{device} సమీపంలో లేదు",
-    "deviceLinkNotNearbyHint": "దీన్ని సమీపంలోకి తీసుకురండి లేదా ఛార్జ్ అయి ఉందో తనిఖీ చేయండి"
+    "deviceLinkNotNearbyHint": "దీన్ని సమీపంలోకి తీసుకురండి లేదా ఛార్జ్ అయి ఉందో తనిఖీ చేయండి",
+    "connectAgentIntroTitle": "మీ AI ఏజెంట్లకు Omiని కనెక్ట్ చేయండి",
+    "connectAgentExampleNotifications": "నోటిఫికేషన్ల ఉదాహరణలు",
+    "connectAgentPricingExample": "కాల్‌లో అలెక్స్ ధరల గురించి అడిగారు. దాని గురించి ఆయనకు మెసేజ్ పంపనా?",
+    "connectAgentGiftExample": "సామ్ కోసం Steam Deck గురించి చెప్పారు. మోడళ్లను పోల్చి చూడనా?",
+    "connectAgentChoose": "ఏజెంట్‌ను ఎంచుకోండి"
 }

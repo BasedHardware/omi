@@ -5064,5 +5064,10 @@
     "deviceLinkNotConnected": "Neconectat",
     "deviceLinkNotConnectedSince": "Neconectat de la {time}",
     "deviceLinkNotNearby": "{device} nu este în apropiere",
-    "deviceLinkNotNearbyHint": "Adu-l mai aproape sau verifică dacă este încărcat"
+    "deviceLinkNotNearbyHint": "Adu-l mai aproape sau verifică dacă este încărcat",
+    "connectAgentIntroTitle": "Conectează Omi la agenții tăi AI",
+    "connectAgentExampleNotifications": "Exemple de notificări",
+    "connectAgentPricingExample": "Alex a întrebat despre prețuri în timpul apelului. Vrei să-i trimit un mesaj pe tema asta?",
+    "connectAgentGiftExample": "Ai menționat un Steam Deck pentru Sam. Vrei să compar modelele?",
+    "connectAgentChoose": "Alege un agent"
 }

@@ -5064,5 +5064,10 @@
     "deviceLinkNotConnected": "ไม่ได้เชื่อมต่อ",
     "deviceLinkNotConnectedSince": "ไม่ได้เชื่อมต่อตั้งแต่ {time}",
     "deviceLinkNotNearby": "{device} ไม่อยู่ในบริเวณใกล้เคียง",
-    "deviceLinkNotNearbyHint": "นำอุปกรณ์มาใกล้ตัว หรือตรวจสอบว่าชาร์จแบตเตอรี่ไว้แล้ว"
+    "deviceLinkNotNearbyHint": "นำอุปกรณ์มาใกล้ตัว หรือตรวจสอบว่าชาร์จแบตเตอรี่ไว้แล้ว",
+    "connectAgentIntroTitle": "เชื่อมต่อ Omi กับเอเจนต์ AI ของคุณ",
+    "connectAgentExampleNotifications": "ตัวอย่างการแจ้งเตือน",
+    "connectAgentPricingExample": "อเล็กซ์ถามเรื่องราคาตอนที่คุณคุยกัน ให้ฉันส่งข้อความไปติดตามเรื่องนี้ไหม",
+    "connectAgentGiftExample": "คุณพูดถึง Steam Deck สำหรับแซม ให้ฉันเปรียบเทียบแต่ละรุ่นไหม",
+    "connectAgentChoose": "เลือกเอเจนต์"
 }

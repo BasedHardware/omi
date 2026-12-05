@@ -12570,5 +12570,10 @@
     "deviceLinkNotConnected": "Не е поврзан",
     "deviceLinkNotConnectedSince": "Не е поврзан од {time}",
     "deviceLinkNotNearby": "{device} не е во близина",
-    "deviceLinkNotNearbyHint": "Задржете го поблиску или проверете дали е наполнет"
+    "deviceLinkNotNearbyHint": "Задржете го поблиску или проверете дали е наполнет",
+    "connectAgentIntroTitle": "Поврзете го Omi со вашите агенти со ВИ",
+    "connectAgentExampleNotifications": "Примери за известувања",
+    "connectAgentPricingExample": "Алекс праша за цените за време на разговорот. Да му пишам за тоа?",
+    "connectAgentGiftExample": "Споменавте Steam Deck за Сем. Да ги споредам моделите?",
+    "connectAgentChoose": "Изберете агент"
 }

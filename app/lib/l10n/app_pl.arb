@@ -5099,5 +5099,10 @@
     "deviceLinkNotConnected": "Brak połączenia",
     "deviceLinkNotConnectedSince": "Brak połączenia od {time}",
     "deviceLinkNotNearby": "{device} jest poza zasięgiem",
-    "deviceLinkNotNearbyHint": "Przybliż go lub sprawdź, czy jest naładowany"
+    "deviceLinkNotNearbyHint": "Przybliż go lub sprawdź, czy jest naładowany",
+    "connectAgentIntroTitle": "Połącz Omi ze swoimi agentami AI",
+    "connectAgentExampleNotifications": "Przykładowe powiadomienia",
+    "connectAgentPricingExample": "Alex pytał o ceny podczas rozmowy. Napisać do niego w tej sprawie?",
+    "connectAgentGiftExample": "W rozmowie padł pomysł na Steam Deck dla Sama. Porównać modele?",
+    "connectAgentChoose": "Wybierz agenta"
 }

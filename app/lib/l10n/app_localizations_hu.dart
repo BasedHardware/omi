@@ -16924,4 +16924,19 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get deviceLinkNotNearbyHint => 'Hozd közelebb, vagy ellenőrizd, hogy fel van-e töltve';
+
+  @override
+  String get connectAgentIntroTitle => 'Kapcsold össze az Omit az AI-ügynökeiddel';
+
+  @override
+  String get connectAgentExampleNotifications => 'Példák értesítésekre';
+
+  @override
+  String get connectAgentPricingExample => 'Alex az árakról kérdezett a hívásotok során. Írjak neki erről?';
+
+  @override
+  String get connectAgentGiftExample => 'Említetted, hogy Samnek Steam Decket vennél. Összehasonlítsam a modelleket?';
+
+  @override
+  String get connectAgentChoose => 'Válassz ügynököt';
 }

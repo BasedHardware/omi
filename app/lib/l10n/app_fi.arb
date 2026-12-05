@@ -5064,5 +5064,10 @@
     "deviceLinkNotConnected": "Ei yhteyttä",
     "deviceLinkNotConnectedSince": "Ei yhteyttä {time} lähtien",
     "deviceLinkNotNearby": "{device} ei ole lähellä",
-    "deviceLinkNotNearbyHint": "Tu se lähemmäs tai tarkista, että se on ladattu"
+    "deviceLinkNotNearbyHint": "Tu se lähemmäs tai tarkista, että se on ladattu",
+    "connectAgentIntroTitle": "Yhdistä Omi tekoälyagentteihisi",
+    "connectAgentExampleNotifications": "Esimerkki-ilmoituksia",
+    "connectAgentPricingExample": "Alex kysyi puhelussanne hinnoista. Lähetänkö hänelle aiheesta viestin?",
+    "connectAgentGiftExample": "Mainitsit Steam Deckin Samille. Vertailenko malleja?",
+    "connectAgentChoose": "Valitse agentti"
 }

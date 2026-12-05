@@ -24,7 +24,7 @@ const dotBrandName = 'Dot';
 const duetBrandName = 'Duet';
 
 /// A setup Connect an Agent opens on arrival, for a caller that already knows what the person
-/// picked (onboarding's grid).
+/// picked.
 enum ConnectAgentStart {
   chatGpt,
   claude,
@@ -71,6 +71,7 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
   bool _failed = false;
   int _loadGeneration = 0;
   bool _started = false;
+  bool _recordedOnboardingChoice = false;
 
   @override
   void initState() {
@@ -128,8 +129,27 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
         _ => _openAgent(KeyAgent.listed(start.agent!)),
       };
 
-  void _track(AgentConnectOptionTappedOption option) =>
-      const TypedEvents().emit(AgentConnectOptionTapped(surface: widget.surface, option: option));
+  void _track(AgentConnectOptionTappedOption option) {
+    const TypedEvents().emit(AgentConnectOptionTapped(surface: widget.surface, option: option));
+    // Preserve the single onboarding answer at the point an actual agent is chosen.
+    if (widget.surface != AgentConnectOptionTappedSurface.onboarding || _recordedOnboardingChoice) return;
+    _recordedOnboardingChoice = true;
+    final tool = switch (option) {
+      AgentConnectOptionTappedOption.chatgpt || AgentConnectOptionTappedOption.dot => AiTool.chatgpt,
+      AgentConnectOptionTappedOption.claude || AgentConnectOptionTappedOption.duet => AiTool.claude,
+      AgentConnectOptionTappedOption.custom || AgentConnectOptionTappedOption.addAgent => AiTool.other,
+      _ => AiTool.personalAgents,
+    };
+    AgentCardGate.instance.saveAiTools({tool});
+    const TypedEvents().emit(OnboardingAiToolsAnswered(
+      chatgpt: tool == AiTool.chatgpt,
+      claude: tool == AiTool.claude,
+      codingAgents: false,
+      personalAgents: tool == AiTool.personalAgents,
+      other: tool == AiTool.other,
+      none: false,
+    ));
+  }
 
   Future<void> _openChatGpt({AgentConnectOptionTappedOption option = AgentConnectOptionTappedOption.chatgpt}) async {
     _track(option);
