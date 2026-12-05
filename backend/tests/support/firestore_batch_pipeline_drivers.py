@@ -113,6 +113,13 @@ def entries():
             patchers=(_projection_debt_on,),
         ),
         DriverEntry(
+            'utils.record_projection_rebuild.run_sweep',
+            neutrals={
+                'budget': (SimpleNamespace(timeout=lambda: 10), 'RPC deadline only'),
+                'report': ({}, 'aggregate output accumulator only'),
+            },
+        ),
+        DriverEntry(
             'database.record_seal_worker.pending_page',
             domains={'namespace': namespaces, 'after': [None, (datetime(2026, 10, 1, tzinfo=timezone.utc), 'pending')]},
             neutrals={
@@ -185,7 +192,8 @@ def entries():
         ),
         DriverEntry(
             'database.batch_pipeline_store.ready_for_capacity',
-            domains={'namespace': namespaces, 'priority': [0, 1, 2]},
+            # cap=None is the kill-switch-off (uncapped) shape; an int adds only a limit (SCA-6363).
+            domains={'namespace': namespaces, 'priority': [0, 1, 2], 'cap': [None, 1968]},
             neutrals={'now': (1.0, 'availability cutoff only')},
         ),
         DriverEntry(
@@ -197,9 +205,9 @@ def entries():
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreStore.ready_for_capacity',
             covered_by=('database.batch_pipeline_store.ready_for_capacity',),
-            reason='thin adapter forwards the client, namespace, priority and availability cutoff',
+            reason='thin adapter forwards the client, namespace, priority, availability cutoff and count cap',
             expect_observed=False,
-            body_digest='975eabd92f43ba5da3d847439f4d8e3592525ccd31c11dcac6463365535eac10',
+            body_digest='4f2c98eae70c58a7556d13627d4c8186737d6a12b2d5f62538bdc2b3b53ea640',
         ),
         DriverEntry(
             'database.batch_pipeline_store.oldest_admissible_ready',
@@ -338,8 +346,13 @@ def entries():
         DriverEntry(
             'database.batch_pipeline_quarantine_recovery.fresh_recovery_candidates',
             domains={'namespace': namespaces, 'after': [None, {'at': 1.0, 'id': 'held-09'}]},
+            profiles=(
+                CallerProfile('fresh', {'catchup': [False], 'before': [None], 'recovery_state': ['held']}),
+                CallerProfile('catchup', {'catchup': [True], 'before': [None], 'recovery_state': ['held']}),
+                CallerProfile('parking', {'catchup': [False], 'before': [10.0], 'recovery_state': ['failed_held']}),
+            ),
             neutrals={
-                'since': (1.0, 'admission-time lower bound operand only'),
+                'since': (1.0, 'quarantine-time lower bound operand only'),
                 'limit': (10, 'bounded page size'),
             },
         ),
@@ -401,7 +414,7 @@ def entries():
         ),
         DriverEntry(
             'database.batch_pipeline_store.projection_outbox_page',
-            domains={'namespace': namespaces},
+            domains={'namespace': namespaces, 'due_after': [None, 2999700.0]},
             neutrals={'now': (3000000.0, 'due cutoff operand only'), 'limit': (100, 'bounded page size only')},
         ),
         DriverEntry(
@@ -441,11 +454,18 @@ def entries():
             body_digest='f13299101963feeb96452b98bd9efa5df4d171133ecbf8179ea00ef2fee69140',
         ),
         CoveredByEntry(
+            'database.batch_pipeline_projection_outbox.due_query',
+            covered_by=('database.batch_pipeline_store.projection_outbox_page',),
+            reason='builds the bounded due query consumed by the page driver under both due-time ranges',
+            expect_observed=False,
+            body_digest='093cc4ed40804c3a6ba19cfa4daf25e98d3751b0205abad00eecf9bd35a06917',
+        ),
+        CoveredByEntry(
             'database.batch_pipeline_store.FirestoreStore.projection_outbox_page',
             covered_by=('database.batch_pipeline_store.projection_outbox_page',),
-            reason='store adapter forwards namespace, time and page size unchanged',
+            reason='store adapter forwards namespace, inclusive upper due time, exclusive optional lower due time and page size',
             expect_observed=False,
-            body_digest='d14bfb2b36919dacd8c818eeaadb5c21120d7de1cd77c7a082b73e09ad0242c5',
+            body_digest='939b87e8f80f0643f1c90384f175b04e65e97a8f33c9c86d92d5500b572ef091',
         ),
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreStore.projection_pending',
@@ -565,6 +585,16 @@ def entries():
             neutrals={
                 'limit': (129, 'first_pending shape; only the bounded stale-head page size differs'),
                 'transaction': (None, 'transaction binding only, no shape change'),
+            },
+        ),
+        DriverEntry(
+            'database.batch_pipeline_store.recent_pending',
+            base={'owner_key': 'owner-hash'},
+            domains={'namespace': namespaces},
+            neutrals={
+                'since': (2900000.0, 'capture window operand only; the range sits on the first ordered field'),
+                'limit': (160, 'bounded page only'),
+                'timeout': (None, 'read deadline only, no shape change'),
             },
         ),
         CoveredByEntry(

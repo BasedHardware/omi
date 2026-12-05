@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-paid-plan-light.png",
+      "platform": "mobile-ios",
+      "description": "Monthly subscriber in light. Main, updated first open, Yearly after a deliberate tap and refresh.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-paid-plan-dark.png",
+      "platform": "mobile-ios",
+      "description": "Monthly subscriber in dark. Main, updated first open, Yearly after a deliberate tap and refresh.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-paid-plan-max.png",
+      "platform": "mobile-ios",
+      "description": "Monthly subscriber in max. Main, updated first open, Yearly after a deliberate tap and refresh.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

@@ -221,10 +221,13 @@ def spent(client):
     return deepcopy(job['recovery'])
 
 
-def test_operator_silence_preserves_paid_intent_and_replay_is_once(setup, monkeypatch, legacy_dependencies):
+@pytest.mark.parametrize('parked', [False, True])
+def test_operator_silence_preserves_paid_intent_and_replay_is_once(setup, monkeypatch, legacy_dependencies, parked):
     client, store, binding, _, stt, _ = setup
     enable(monkeypatch, legacy_dependencies)
     old = spent(client)
+    if parked:
+        row(client).update(state='quarantine_parked', recovery_state='parked')
     protocol = SilenceDispositionStore(store, server_flags=SERVING_ENV)
     job = protocol.prepare_silence('bad', binding.owner_id, 'plan', 100)
     token = job['silence_disposition']['token']
@@ -490,3 +493,19 @@ def test_operator_respects_deleted_deterministic_candidate(setup, monkeypatch, l
     with pytest.raises(BatchPrivacyBlocked):
         SilenceDispositionStore(store, server_flags=SERVING_ENV).prepare_silence('bad', binding.owner_id, 'plan', 100)
     assert client.rows == before
+
+
+def test_operator_silence_can_close_never_retried_empty_asr(setup, monkeypatch, legacy_dependencies):
+    client, store, binding, _, stt, recovery = setup
+    enable(monkeypatch, legacy_dependencies)
+    row(client)['worker_failure'] = {'stage': 'asr_recovery', 'reason': 'empty_asr'}
+    protocol = SilenceDispositionStore(store, server_flags=SERVING_ENV)
+    job = protocol.prepare_silence('bad', binding.owner_id, 'plan', 100)
+    token = job['silence_disposition']['token']
+    assert recovery.protocol.prepare('bad', binding.owner_id, 101) is None
+    assert protocol.complete_silence(
+        'bad', token, 'plan', 'gs://synthetic/silence', 102, measured_held_vad_speech_seconds=0
+    )
+    assert row(client)['result']['outcome'] == 'silence'
+    assert 'recovery' not in row(client)
+    stt.assert_not_called()

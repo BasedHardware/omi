@@ -25,7 +25,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from itertools import chain
 from config import audio_archive, backend_sync_workers
-from config.record_wal_storage import private_archive_bucket
+from config.record_wal_storage import canonical_regional_bucket, private_archive_bucket
 from utils.other.audio_singleflight import coalesce_rebuild
 from utils.other.playback_cache import write_once, cached_manifest
 from utils.other.playback_identity import playback_manifest_recovery_enabled
@@ -64,6 +64,7 @@ from database.redis_db import (
     delete_cached_signed_url,
 )
 from database.legal_holds import external_write_fence, destructive_operation_gate
+from database import live_privacy_lease
 from utils.other import audio_packs
 from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, delete_owner_bucket_prefix
 from utils import encryption
@@ -111,7 +112,6 @@ OPUS_SAMPLE_RATE = audio_opus.OPUS_SAMPLE_RATE
 OPUS_CHANNELS = audio_opus.OPUS_CHANNELS
 OPUS_FRAME_DURATION_MS = audio_opus.OPUS_FRAME_DURATION_MS
 OPUS_FRAME_SIZE = audio_opus.OPUS_FRAME_SIZE
-opuslib = audio_opus.opuslib
 
 # Valid private cloud sync extensions (longest first for correct matching)
 
@@ -285,6 +285,10 @@ def delete_all_user_storage_objects(uid: str) -> int:
                 audio_packs.owner_prefix(p, uid)
                 for p in (audio_packs.SOURCE_PREFIX, audio_packs.PACK_PREFIX, audio_packs.INDEX_PREFIX)
             ),
+        ),
+        (
+            canonical_regional_bucket(),
+            tuple(f'{prefix}/{uid}/' for prefix in ('record-wal', 'raw-live', 'audio-outbox')),
         ),
         (syncing_local_bucket, (f'syncing/{uid}/', f'/tmp/{uid}_')),
         (
@@ -858,11 +862,7 @@ def upload_audio_chunk(
     Returns:
         GCS path of the uploaded chunk
     """
-    bucket = _get_storage_client().bucket(
-        audio_archive.regional_bucket(uid, private_cloud_sync_bucket)
-        if audio_archive.admitted(uid, 'SYNC')
-        else private_cloud_sync_bucket
-    )
+    bucket = _get_storage_client().bucket(private_cloud_sync_bucket)
     protection_level = (
         data_protection_level if data_protection_level is not None else users_db.get_data_protection_level(uid)
     )
@@ -1334,6 +1334,10 @@ def count_retained_raw_conversation_objects(uid: str, conversation_id: str) -> i
         listing_kwargs = {'versions': True} if _uses_real_gcs_bucket(bucket) else {}
         for prefix in ('chunks', 'audio', 'raw-live'):
             count += sum(1 for _ in bucket.list_blobs(prefix=f'{prefix}/{uid}/{conversation_id}/', **listing_kwargs))
+    if regional := canonical_regional_bucket():
+        bucket = _get_storage_client().bucket(regional)
+        listing_kwargs = {'versions': True} if _uses_real_gcs_bucket(bucket) else {}
+        count += sum(1 for _ in bucket.list_blobs(prefix=f'raw-live/{uid}/{conversation_id}/', **listing_kwargs))
     return count
 
 
@@ -1379,6 +1383,20 @@ def delete_conversation_audio_files(uid: str, conversation_id: str, *, merged_in
         invalidate_pack_index(bucket, uid, conversation_id)
     if blocked:
         raise StoragePrefixPurgeBlocked(blocked, unverified=unverified)
+    regional = canonical_regional_bucket()
+    if regional and regional not in bucket_names:
+        bucket = _get_storage_client().bucket(regional)
+        for prefix in ('record-wal', 'raw-live', 'audio-outbox'):
+            delete_owner_bucket_prefix(
+                bucket,
+                f'{prefix}/{uid}/{conversation_id}/',
+                real_gcs=_uses_real_gcs_bucket(bucket),
+                tolerate_object_races=False,
+            )
+        from database.raw_live_route_writes import delete_conversation_routes
+
+        delete_conversation_routes(uid, conversation_id)
+        invalidate_pack_index(get_private_cloud_sync_bucket(), uid, conversation_id)
 
 
 @object_get_reader(Reader.PLAYBACK_MEDIA)
@@ -1559,7 +1577,11 @@ def download_audio_chunks_and_merge(
             path,
             uid,
             sample_rate,
-            download_kwargs={'if_generation_match': entry['generation']} if strict_sources else None,
+            download_kwargs=(
+                {'if_generation_match': entry['generation']}
+                if strict_sources or (entry.get('bucket') and path.startswith(f'raw-live/{uid}/'))
+                else None
+            ),
             raw_memo=raw_memo,
         )
 
@@ -2655,9 +2677,11 @@ def archive_capture_bytes(
     *,
     data_protection_level: Optional[str] = None,
     manifest_identity: Optional[str] = None,
+    bucket: Any = None,
 ) -> str:
     """Shared canonical writer: plaintext identity, owner fencing, unchanged payload."""
-    bucket = _get_storage_client().bucket(private_cloud_sync_bucket)
+    if bucket is None:
+        bucket = get_private_cloud_sync_bucket()
     protection = data_protection_level or users_db.get_data_protection_level(uid)
     digest = hashlib.sha256(raw).hexdigest()
     encrypted = protection == 'enhanced'
@@ -2673,7 +2697,10 @@ def archive_capture_bytes(
     )
     created = True
     with owner_storage_write_gate(uid, bucket):
-        if custody_conversation and conversation_tombstones.is_deleted(uid, str(custody_conversation)):
+        # Before the write only: a live operation's socket lease may answer (SCA-3508 L1).
+        with live_privacy_lease.before_write():
+            deleted = bool(custody_conversation) and conversation_tombstones.is_deleted(uid, str(custody_conversation))
+        if deleted:
             raise audio_packs.CaptureDeleted('audio custody refused by conversation deletion intent')
         try:
             blob.upload_from_string(
@@ -2730,6 +2757,10 @@ def archive_record_wal_bytes(uid, conversation_id, raw, entry, protection):
         'codec': entry['codec'],
         'encrypted': str(protection == 'enhanced').lower(),
     }
+    destination = entry.get('archive_bucket')
+    if destination and destination not in (private_cloud_sync_bucket, canonical_regional_bucket()):
+        raise ValueError('WAL route is no longer configured')
+    bucket = _get_storage_client().bucket(destination or private_cloud_sync_bucket)
     path = archive_capture_bytes(
         uid,
         raw,
@@ -2737,8 +2768,8 @@ def archive_record_wal_bytes(uid, conversation_id, raw, entry, protection):
         f"{conversation_id}/{entry['file_id']}",
         expected,
         data_protection_level=protection,
+        bucket=bucket,
     )
-    bucket = _get_storage_client().bucket(private_cloud_sync_bucket)
     blob = bucket.blob(path)
     blob.reload(timeout=10, retry=None)
     generation = int(blob.generation or 0)
@@ -2765,27 +2796,33 @@ def archive_record_wal_bytes(uid, conversation_id, raw, entry, protection):
         'generation': str(generation),
         'stored_size': len(stored),
         'crc32c': checksum,
-        'uri': f'gs://{private_cloud_sync_bucket}/{path}#{generation}',
+        'uri': f'gs://{destination or private_cloud_sync_bucket}/{path}#{generation}',
     }
 
 
 def delete_record_wal_original(uid, receipt):
-    prefix = f'gs://{private_cloud_sync_bucket}/record-wal/{uid}/'
-    if not receipt['uri'].startswith(prefix):
-        raise ValueError('WAL erasure owner mismatch')
-    path = receipt['uri'].split('/', 3)[3].split('#', 1)[0]
-    blob = _get_storage_client().bucket(private_cloud_sync_bucket).blob(path)
+    bucket_name, _, address = receipt['uri'].removeprefix('gs://').partition('/')
+    path, _, generation = address.partition('#')
+    if (
+        not receipt['uri'].startswith('gs://')
+        or not bucket_name
+        or bucket_name not in (private_cloud_sync_bucket, canonical_regional_bucket())
+        or not path.startswith(f'record-wal/{uid}/')
+        or any(part in {'', '.', '..'} for part in path.split('/'))
+        or generation != str(receipt['generation'])
+        or int(generation) <= 0
+    ):
+        raise ValueError('WAL erasure owner or generation mismatch')
+    blob = _get_storage_client().bucket(bucket_name).blob(path, generation=int(generation))
     try:
-        blob.delete(if_generation_match=int(receipt['generation']), timeout=10, retry=None)
+        blob.delete(if_generation_match=int(generation), timeout=10, retry=None)
     except NotFound:
         pass
 
 
 def archive_mobile_batch_raw_files(uid: str, paths: List[str], metadata: Optional[Dict[str, Any]] = None) -> List[str]:
-    """Archive every admitted original before decode; preserve mobile prefix/format."""
-    selected = [
-        p for p in paths if Path(p).name.startswith('audio_omimobilebatch') or audio_archive.admitted(uid, 'SYNC')
-    ]
+    """Archive every mobile batch original before decode; preserve mobile prefix/format."""
+    selected = [p for p in paths if Path(p).name.startswith('audio_omimobilebatch')]
     if not selected:
         return []
     consent_enabled = users_db.get_user_private_cloud_sync_enabled(uid)
@@ -2794,7 +2831,6 @@ def archive_mobile_batch_raw_files(uid: str, paths: List[str], metadata: Optiona
     protection = users_db.get_data_protection_level(uid) if consent_enabled else None
     archived = []
     for path in selected:
-        mobile = Path(path).name.startswith('audio_omimobilebatch')
         if not consent_enabled:
             continue
         raw = Path(path).read_bytes()
@@ -2811,7 +2847,7 @@ def archive_mobile_batch_raw_files(uid: str, paths: List[str], metadata: Optiona
             archive_capture_bytes(
                 uid,
                 raw,
-                'raw-mobile-batch' if mobile else 'raw-sync',
+                'raw-mobile-batch',
                 Path(path).name,
                 details,
                 data_protection_level=protection,
@@ -2849,6 +2885,95 @@ def link_archive_captures(uid: str, paths: List[str], conversation_ids: List[str
             except PreconditionFailed:
                 if attempt == 2:
                     raise
+
+
+def _archive_linked(metadata: Dict[str, Any]) -> bool | None:
+    if metadata.get('conversation_id') not in (None, '', 'unknown'):
+        return True
+    try:
+        links = json.loads(metadata.get('conversation_ids', '[]'))
+    except (TypeError, ValueError):
+        return None  # Unreadable linkage cannot authorize erasure.
+    return bool(links) if isinstance(links, list) else None
+
+
+class ArchiveReceiptIncomplete(RuntimeError):
+    """The receipt cannot prove all of its original audio was erased."""
+
+
+def delete_unlinked_upload_archives(uid: str, sync_job_id: str, archive_paths: tuple[str, ...] = ()) -> int:
+    """Erase the private-cloud originals archived for one owner-cancelled upload.
+
+    Delete unlinked generations named by the durable receipt or tagged with this
+    job id. A create-only retry can reuse a path tagged by an earlier attempt.
+    An original that a conversation already
+    references stays with it and is erased when that conversation is deleted.
+    Without exact archive paths, an unlinked object tagged to another attempt
+    could belong to this upload. Preserve it and keep erasure pending.
+    The caller holds the account destructive-operation gate.
+    """
+    if not sync_job_id or '/' in sync_job_id:
+        raise ValueError('bounded sync job identity required')
+    owner_prefixes = (f'raw-sync/{uid}/', f'raw-mobile-batch/{uid}/')
+    paths = set(archive_paths)
+    if any(not path.startswith(owner_prefixes) or {'.', '..'}.intersection(path.split('/')) for path in paths):
+        raise ValueError('archive path crosses owner boundary')
+    bucket = _get_storage_client().bucket(private_cloud_sync_bucket)
+
+    def scan():
+        unlinked = []
+        unresolved = False
+        for prefix in owner_prefixes:
+            for blob in bucket.list_blobs(prefix=prefix, versions=True):
+                metadata = blob.metadata or {}
+                linked = _archive_linked(metadata)
+                if linked is True:
+                    continue
+                belongs_to_upload = blob.name in paths or metadata.get('sync_job_id') == sync_job_id
+                if linked is False and belongs_to_upload:
+                    unlinked.append(blob)
+                else:
+                    unresolved |= not paths or belongs_to_upload
+        return unlinked, unresolved
+
+    first, _ = scan()
+    deleted = sum(_delete_archive_generation(blob) for blob in first)
+    # Sweep again for writers that passed the write gate before the cancel fence.
+    try:
+        late, unresolved = scan()
+        deleted += sum(_delete_archive_generation(blob) for blob in late)
+        if late:
+            remaining, unresolved = scan()
+            if remaining:
+                raise ArchiveReceiptIncomplete('unlinked archives remain after the second delete pass')
+    except ArchiveReceiptIncomplete:
+        raise
+    except Exception as error:
+        raise ArchiveReceiptIncomplete('archive erasure could not be verified') from error
+    if unresolved:
+        raise ArchiveReceiptIncomplete('unlinked archive ownership cannot be resolved')
+    return deleted
+
+
+def _delete_archive_generation(blob) -> bool:
+    try:
+        blob.delete(if_generation_match=blob.generation, if_metageneration_match=blob.metageneration, timeout=10)
+    except NotFound:
+        return False
+    return True
+
+
+def delete_rejected_upload_archives(uid: str, sync_job_id: str, archive_paths: list[str]) -> None:
+    """Remove this request's writes when admission discovers a cancellation fence."""
+    owner_prefixes = (f'raw-sync/{uid}/', f'raw-mobile-batch/{uid}/')
+    if any(not path.startswith(owner_prefixes) or {'.', '..'}.intersection(path.split('/')) for path in archive_paths):
+        raise ValueError('archive path crosses owner boundary')
+    bucket = _get_storage_client().bucket(private_cloud_sync_bucket)
+    for path in set(archive_paths):
+        for blob in list(bucket.list_blobs(prefix=path, versions=True)):
+            metadata = blob.metadata or {}
+            if blob.name == path and metadata.get('sync_job_id') == sync_job_id and _archive_linked(metadata) is False:
+                _delete_archive_generation(blob)
 
 
 _canonical_bucket_cache: tuple[Any, str, float, Any] | None = None

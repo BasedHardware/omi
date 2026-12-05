@@ -53,9 +53,11 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import ExitStack
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import time
 from typing import Any, Callable, Optional
 from unittest.mock import patch
 
@@ -375,7 +377,7 @@ class ScenarioOps(ProductV3Ops):
     def _stt(self, rec: Recording) -> dict[str, str]:
         return {'stt': self.stt_sources[rec.label]} if rec.label in self.stt_sources else {}
 
-    def _wake(self, uid: str, rec: Recording, **projection: Any) -> None:
+    def _wake_projection(self, uid: str, rec: Recording, **projection: Any) -> None:
         from utils.conversations.v3 import triggers
 
         triggers.committed_sync_assignment(uid, {'recording': True, 'id': rec.doc_id, **projection})
@@ -421,6 +423,9 @@ class ScenarioOps(ProductV3Ops):
         from utils.conversations.process_conversation import retrieve_in_progress_conversation
         from utils.conversations.v3.finish import finish_live_window
 
+        # The route's first step for every account: keep when the End request arrived and the tap instant
+        # the app sent with it (measurement only).
+        await asyncio.to_thread(self._note_end_request, uid)
         tap = len(self.finish_taps) + 1
         current = await asyncio.to_thread(retrieve_in_progress_conversation, uid)
         if current:
@@ -460,6 +465,16 @@ class ScenarioOps(ProductV3Ops):
             'tap': tap,
         }
 
+    @staticmethod
+    def _note_end_request(uid: str, arrived: datetime | None = None) -> None:
+        """What the End route does first for every account: read the tap header the app sent (here the tap
+        is the arrival instant) and keep it beside the arrival. Without ``arrived`` the request arrives now
+        on the lab's clock (``time.time`` is the virtual one; this module's ``datetime`` is not)."""
+        from utils.conversations.v3 import end_requests
+
+        arrived = arrived or datetime.fromtimestamp(time.time(), timezone.utc)
+        end_requests.note(uid, arrived, end_requests.tap(uid, f'{arrived.timestamp():.3f}', arrived))
+
     async def _on_end(self, uid: str, event: ScenarioEvent) -> dict[str, Any]:
         """The owner's End as ``POST /v1/conversations`` handles it for a stored cut, in the route's order:
         store the End with its live words, keep the listening recording's attributes with it, wake the
@@ -473,6 +488,7 @@ class ScenarioOps(ProductV3Ops):
         tail = end.live_tail(self.scenario)
 
         def run() -> tuple[Any, Any]:
+            self._note_end_request(uid, at)  # every account, before anything an experiment does
             cut_id = (
                 manual_cuts.record_end(uid, ended_at=at, now=at)
                 if tail is None
@@ -530,10 +546,10 @@ class ScenarioOps(ProductV3Ops):
         units = [(self.scenario.at(rec.audio[0]).timestamp(), duration, [reference])]
         self._transcribing = rec
         try:
-            await live._manual_finish_admitted(
+            await live._manual_finish_admitted(  # pyright: ignore[reportPrivateUsage]
                 LabBatchStore(self.firestore), uid, rec.doc_id, current, units, None, b'', privacy_generation=None
             )
-            pending = list(live._FAST_FINISH_TASKS)
+            pending = list(live._FAST_FINISH_TASKS)  # pyright: ignore[reportPrivateUsage]
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
         finally:
@@ -570,7 +586,7 @@ class ScenarioOps(ProductV3Ops):
                 'record_projection_revision': PROJECTION_REVISION,
                 SPEECH_LANDED_FIELD: row.get(SPEECH_LANDED_FIELD),
             }
-        await asyncio.to_thread(self._wake, uid, rec, **projection)
+        await asyncio.to_thread(self._wake_projection, uid, rec, **projection)
         return {'outcome': 'landed' if wrote is not False else 'refused', 'words': rec.words(), **self._stt(rec)}
 
     async def _on_sync(self, uid: str, rec: Recording) -> dict[str, Any]:
@@ -578,13 +594,22 @@ class ScenarioOps(ProductV3Ops):
         if rec.appends_to:
             return await self._on_sync_append(uid, rec)
         row = self._row(rec, created=rec.audio[1] if rec.arrives_at is None else rec.arrives_at, status='completed')
+        if rec.receipt_file:
+            import hashlib
+
+            row.update(
+                capture_time_trust='untrusted',
+                clock='imported',
+                sync_clock_run=rec.doc_id,
+                v3_receipt_file=hashlib.sha256(f'{rec.origin}:{rec.receipt_file}'.encode()).hexdigest(),
+            )
         recording = await asyncio.to_thread(self._seed, uid, row)
         # Sync intake stamps the content revision on every recording it assigns (utils/sync/assignment.py).
         await asyncio.to_thread(
             self._ref(uid, rec).update,
             {'record_projection_revision': PROJECTION_REVISION, 'has_content': True, 'sync_content_revision': 1},
         )
-        await asyncio.to_thread(self._wake, uid, rec)
+        await asyncio.to_thread(self._wake_projection, uid, rec)
         return {'outcome': 'recording' if recording else 'legacy', 'words': rec.words(), **self._stt(rec)}
 
     async def _on_sync_append(self, uid: str, rec: Recording) -> dict[str, Any]:
@@ -603,7 +628,7 @@ class ScenarioOps(ProductV3Ops):
             self._ref(uid, rec).update,
             {'record_projection_revision': PROJECTION_REVISION, 'sync_content_revision': firestore.Increment(1)},
         )
-        await asyncio.to_thread(self._wake, uid, rec)
+        await asyncio.to_thread(self._wake_projection, uid, rec)
         return {'outcome': 'appended', 'words': rec.words(), **self._stt(rec)}
 
     async def _on_checkpoint(self, uid: str, event: ScenarioEvent) -> dict[str, Any]:

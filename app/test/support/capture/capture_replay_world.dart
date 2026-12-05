@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:omi/services/audio_sources/microphone_input.dart';
+import 'package:omi/services/capture/recording_lifecycle_telemetry.dart';
 import 'package:omi/services/capture/calendar_capture_gap_monitor.dart';
 import 'dart:io';
 
@@ -356,6 +358,7 @@ class CaptureReplayWorld {
   CaptureReplayWorld({required this.tempDir, required this.clock, required this.uploads, required this.pendantCodec});
 
   Future<BleAudioCodec> Function(String)? audioCodecLoader;
+  MicrophoneInput Function()? microphoneInput;
   CalendarCaptureGapMonitor? calendarGapMonitor;
   Future<void> Function(String, bool)? deviceMuteWriter;
   Future<bool?> Function(String)? deviceMuteReader;
@@ -371,6 +374,7 @@ class CaptureReplayWorld {
     Map<String, Object> initialPrefs = const {},
     bool initiallyConnected = true,
     BleAudioCodec pendantCodec = BleAudioCodec.pcm16,
+    MicrophoneInput Function()? microphoneInput,
     CalendarCaptureGapMonitor? calendarGapMonitor,
     Future<void> Function(String, bool)? deviceMuteWriter,
     Future<bool?> Function(String)? deviceMuteReader,
@@ -385,6 +389,7 @@ class CaptureReplayWorld {
       uploads: ScriptedUploads(VirtualClock(start)),
       pendantCodec: pendantCodec,
     );
+    world.microphoneInput = microphoneInput;
     world.calendarGapMonitor = calendarGapMonitor;
     world.deviceMuteWriter = deviceMuteWriter;
     world.deviceMuteReader = deviceMuteReader;
@@ -476,6 +481,8 @@ class CaptureReplayWorld {
       calendarGapMonitor: calendarGapMonitor,
       captureWedgeMonitor: captureWedgeMonitor,
       walService: wal,
+      microphoneInput: microphoneInput,
+      requestMicrophone: () async => microphoneInput != null,
       connectivity: CaptureConnectivityBoundary(
         initiallyConnected: connected,
         changes: connectivityStream.stream,
@@ -490,6 +497,8 @@ class CaptureReplayWorld {
         },
       ),
       now: clock.now,
+      // One clock: the recording's start and the controller's window closes compare against each other.
+      recordingTelemetry: RecordingLifecycleTelemetry(clock: clock.now),
       scheduling: scheduler,
       inProgressConversationLoader: () async {},
       deviceConnectionLoader: (deviceId) async => await deviceConnectionOverride?.call(deviceId) ?? deviceConnection,
@@ -657,9 +666,12 @@ class _ReplayCaptureController extends CaptureController {
   _ReplayCaptureController({
     required this.world,
     required super.walService,
+    super.microphoneInput,
+    super.requestMicrophone,
     required super.connectivity,
     required super.authBoundary,
     required super.now,
+    super.recordingTelemetry,
     required super.scheduling,
     super.inProgressConversationLoader,
     super.audioCodecLoader,

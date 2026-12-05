@@ -34,6 +34,11 @@ COLLECTION_GROUP = 'COLLECTION_GROUP'
 # clock-only oldest-row read — and dev-stage rows are excluded from production
 # totals. Dev traffic is measured by its own environment, never folded in here.
 COLLECTIONS = {
+    'privacy_late_erasure': ('batch_privacy_late_sweeps',),
+    'frame_deletion_outbox': ('frame_deletion_outbox',),
+    'record_projection_rebuild': ('record_projection_rebuild_jobs',),
+    'conversation_batch_purge': ('conversation_batch_purge_jobs',),
+    'dream_due': ('dream_due',),
     'jobs': ('batch_pipeline_prod_jobs',),
     'results': ('batch_pipeline_prod_results',),
     'provider_outbox': ('batch_pipeline_prod_provider_stt_outbox',),
@@ -71,6 +76,7 @@ PRIVACY_REASONS = (
     'recording_privacy_changed',
     'conversation_redirect_missing',
     'result_lease_lost',
+    'owner_cancelled',
     'unknown',
     'legacy',
 )
@@ -106,6 +112,7 @@ class AgeCutoff:
     """
 
     seconds: float
+    timestamp: bool = False
 
 
 @dataclass(frozen=True)
@@ -394,6 +401,7 @@ JOB_ENTRIES = (
     ),
     _job(
         'result_ready',
+        clock='provider_intent.settled_at',
         custody=_RESULT_CUSTODY,
         ceiling=2_000_000,
         alarm=_UNPUBLISHED_ALARM,
@@ -422,6 +430,11 @@ JOB_ENTRIES = (
         reasons=QUARANTINE_REASONS,
         age_alarm_seconds=86400,
         note='dwell since admission; the 7-day held deadline stays in custody metadata',
+    ),
+    _job(
+        'quarantine_parked',
+        alarm=Alarm(),
+        note='custody only; excluded from deep backlog and merge-pending census; operator requeue within staged retention',
     ),
     _job(
         'privacy_blocked',
@@ -514,15 +527,6 @@ PROVIDER_OUTBOX_ENTRIES = (
         ceiling=400_000,
         age_alarm_seconds=86400,
     ),
-    _simple(
-        'provider_outbox',
-        'closed',
-        'provider_outbox',
-        'state',
-        clock='created_at',
-        clock_verified=True,
-        ceiling=400_000,
-    ),
 )
 
 # --- memory outbox ----------------------------------------------------------
@@ -549,27 +553,25 @@ MEMORY_OUTBOX_ENTRIES = tuple(
     for state, ceiling in (
         ('pending', 2_000_000),
         ('processing', 100_000),
-        ('delivered', 2_000_000),
         ('retryable_failure', 100_000),
         ('dead_letter', 100_000),
     )
 )
 
 # --- enrichment outbox ------------------------------------------------------
-# ``sync_reprocess_outbox`` rows are deleted when the obligation completes, so
-# the whole collection is one stock. ``first_pending_at`` is stamped on every
-# durable obligation and is not reset by an append or a retry.
+# Dormant receipts, blocks and parked rows share the collection with runnable work.
+# first_pending_at can reset on supersession, reactivation or transfer.
 ENRICHMENT_OUTBOX_ENTRIES = (
     _stock(
         'enrichment_outbox',
         'pending',
         'enrichment_outbox',
-        (),
+        (('dormant', '==', False),),
         clock='first_pending_at',
         clock_verified=True,
         ceiling=100_000,
-        field='first_pending_at',
-        note='every row is a live obligation; parked rows are counted separately',
+        field='dormant',
+        note='explicitly runnable outbox rows; excludes dormant receipts, blocks and age-gate holds',
         age_alarm_seconds=86400,
     ),
     _stock(
@@ -656,6 +658,7 @@ CAP_HOLD_ENTRIES = tuple(
         ('sealing', 10_000, 'live staging being sealed into a hold', 3600),
         ('retained', 500_000, 'terminal retained hold; not actionable by this census', None),
         ('batch_admitted', 100_000, 'handed to a batch job; the job is the continuing obligation', None),
+        ('owner_cancelled', 10_000, 'owner deleted the upload; erasure removes the row right after the fence', None),
     )
 )
 
@@ -683,6 +686,55 @@ LEDGER_ENTRIES = tuple(
         ('transcribed', 100_000, 'transcript landed waiting for notes/enrichment', 1800),
         ('noted', 100_000, 'notes landed waiting for terminal projection', 1800),
     )
+)
+
+# An unresolved account wipe remains a deadline even when proof is held or
+# the retry dead-letters. Completion removes the obligation; changed_at is the
+# original privacy change clock, including on per-artifact retries.
+PRIVACY_ENTRIES = (
+    _stock(
+        'privacy_late_erasure',
+        'account_deleted',
+        'privacy_late_erasure',
+        (('reason', '==', 'account_deleted'),),
+        field='reason',
+        clock='changed_at',
+        clock_verified=True,
+        age_alarm_seconds=86400,
+        age_alarm_severity='critical',
+    ),
+)
+
+# These writers upsert deterministic document IDs. An acknowledgement cannot
+# distinguish a new obligation from a replacement without another hot-path read.
+# Count indexed rows on the existing census cadence. No age RPC is needed.
+FLOW_DEPTH_ENTRIES = (
+    _stock('frame_deletion_outbox', 'pending', 'frame_deletion_outbox', (), scope=COLLECTION_GROUP),
+    _stock('record_projection_rebuild', 'pending', 'record_projection_rebuild', ()),
+    # The normal runner selects due_at. The independent post-window job has its own
+    # disabled-until-rollout clock and existing conversation_execution depth metric.
+    _stock(
+        'conversation_batch_purge',
+        'ready',
+        'conversation_batch_purge',
+        (('due_at', '<=', AgeCutoff(0, timestamp=True)),),
+        field='due_at',
+    ),
+    _stock(
+        'dream_due',
+        'ready',
+        'dream_due',
+        (('due_at', '<=', AgeCutoff(0, timestamp=True)),),
+        field='due_at',
+    ),
+    _stock(
+        'vector_repair_outbox',
+        'active',
+        'memory_outbox',
+        (('event_type', '==', 'vector_repair_purge'), ('status', 'in', ('pending', 'in_progress'))),
+        scope=COLLECTION_GROUP,
+        field='event_type',
+    ),
 )
 
 # --- derived stocks ---------------------------------------------------------
@@ -767,9 +819,98 @@ ENTRIES = (
     + SPEAKER_OUTBOX_ENTRIES
     + CAP_HOLD_ENTRIES
     + LEDGER_ENTRIES
+    + PRIVACY_ENTRIES
+    + FLOW_DEPTH_ENTRIES
     + _DERIVED_ENTRIES
 )
 BY_KEY = {entry.key: entry for entry in ENTRIES}
+
+# Aggregate disjoint, runnable populations only. Other samples are diagnostic
+# views (overlapping predicates, holds, history, or combined live/held rows).
+# In particular provider:open includes daily re-wakes for policy holds.
+DERIVED_STOCKS = frozenset(entry.key for entry in _DERIVED_ENTRIES)
+HISTORY_STOCKS = frozenset({'provider_outbox:closed', 'memory_outbox:delivered'})
+RUNNABLE_STOCKS = frozenset(
+    {
+        'frame_deletion_outbox:pending',
+        'record_projection_rebuild:pending',
+        'conversation_batch_purge:ready',
+        'dream_due:ready',
+        'batch:ready_runnable',
+        'batch:retry',
+        'batch:leased',
+        'batch:record_pending',
+        'batch:result_ready',
+        'batch:provider_pending',
+        'batch:provider_running',
+        'batch_projection:pending',
+        'batch_projection:persisted',
+        'batch_projection:ready',
+        'speaker_outbox:open',
+        'speaker_outbox:terminal_pending',
+        'enrichment_outbox:pending',
+        'memory_outbox:pending',
+        'memory_outbox:processing',
+        'memory_outbox:retryable_failure',
+    }
+)
+
+# An immutable clock is specific to the waiting obligation. clock_verified above
+# only proves an existing oldest-row selector has a writer. In particular
+# enrichment's first_pending_at resets on supersession and cap holds mix plans.
+# Keep terminal receipts out: their age describes retention, not waiting work.
+AGE_THRESHOLDS_DAYS = (1, 7, 30)
+WAITING_CLOCKS = {
+    # Scheduler / provider admission replaces a record reservation with actual
+    # work. Each has a fixed admission within its own lifetime. Retries, lease
+    # recovery, policy release and source-alias fallback preserve that stamp.
+    **dict.fromkeys(
+        (
+            'batch:record_pending',
+            'batch:ready',
+            'batch:leased',
+            'batch:retry',
+            'batch:allowance_held',
+            'batch:result_ready',
+            'batch:vendor_held',
+            'batch:quarantined',
+            'batch:provider_pending',
+            'batch:provider_running',
+            'batch:record_recovery_waiting',
+            'batch_recovery:held',
+            'batch_recovery:prepared',
+            'batch_recovery:running',
+            'batch_recovery:failed_held',
+            'batch:ready_runnable',
+            'batch:ready_parked',
+            'batch:allowance_refused',
+            'batch:deep_backlog',
+        ),
+        'enqueued_at',
+    ),
+    # OrderedMerge writes the original log slot once. Source alias fallback
+    # carries its existing committed_at through merge_ready and re-drives.
+    **dict.fromkeys(
+        (
+            'batch_projection:pending',
+            'batch_projection:persisted',
+            'batch_projection:ready',
+            'batch_projection:quarantine_held',
+            'batch:committed_hidden',
+        ),
+        'committed_at',
+    ),
+    # The open episode keeps created_at on coalescing, retry and re-wake.
+    'provider_outbox:open': 'created_at',
+    # pipeline_ledger.plan_advance preserves admission across every stage projection.
+    **dict.fromkeys(
+        ('pipeline_ledger:capturing', 'pipeline_ledger:sealed', 'pipeline_ledger:transcribed', 'pipeline_ledger:noted'),
+        'admitted_at',
+    ),
+    # Fresh UUID and server REQUEST_TIME, untouched by proof/execute retries.
+    'privacy_late_erasure:account_deleted': 'changed_at',
+}
+
 
 # The job vocabulary the merge-pending complement census treats as known. It is
 # the registry's job states, not a hand-maintained list.
@@ -810,6 +951,7 @@ JOB_STATE_MODULES = (
     'database/batch_pipeline_projection_release.py',
     'database/batch_pipeline_speech_redrive.py',
     'database/batch_pipeline_terminal_empty.py',
+    'utils/batch_pipeline/owner_cancel.py',
 )
 
 # Reviewed non-job state payload sites inside those mixed-purpose modules, keyed

@@ -132,16 +132,19 @@ void main() {
 
   group('ledger sweep', () {
     late LocalWalSyncImpl sync;
+    late Directory documents;
     var v2Off = false;
     var stats = 0;
 
     setUp(() async {
       TestWidgetsFlutterBinding.ensureInitialized();
+      documents = await Directory.systemTemp.createTemp('local_audio_retention_');
+      addTearDown(() => documents.delete(recursive: true));
       SharedPreferences.setMockInitialValues({});
       await SharedPreferencesUtil.init();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
         const MethodChannel('plugins.flutter.io/path_provider'),
-        (MethodCall call) async => call.method == 'getApplicationDocumentsDirectory' ? Directory.systemTemp.path : null,
+        (MethodCall call) async => call.method == 'getApplicationDocumentsDirectory' ? documents.path : null,
       );
       await WalFileManager.init();
       v2Off = false;
@@ -155,7 +158,7 @@ void main() {
         },
         retentionPayload: () async => null,
         retentionV2Off: () => v2Off,
-        playbackCopyPath: (filePath) async => '${Directory.systemTemp.path}/${filePath!.split('/').last}',
+        playbackCopyPath: (filePath) async => '${documents.path}/${filePath!.split('/').last}',
       );
     });
 
@@ -238,7 +241,7 @@ void main() {
           filePath: '$walPlaybackCopyDirectory/$name',
           playbackCopy: true,
         );
-        final file = File('${Directory.systemTemp.path}/$name');
+        final file = File('${documents.path}/$name');
         if (onDisk) {
           file.writeAsBytesSync([1, 2, 3]);
         } else if (file.existsSync()) {
@@ -254,7 +257,7 @@ void main() {
       sync.testWals = [old, fresh, missing, confirmed];
       expect(await sync.enforceSyncedCopyRetentionForTesting(), 2);
       expect(sync.testWals, [fresh, confirmed], reason: 'Always keeps confirmed audio, never stale copies');
-      expect(File('${Directory.systemTemp.path}/pc_old.bin').existsSync(), isFalse);
+      expect(File('${documents.path}/pc_old.bin').existsSync(), isFalse);
     });
 
     test('upgraded installs keep the legacy sweep, which now never deletes a sole copy', () async {

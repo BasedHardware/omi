@@ -88,7 +88,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         1,
         'census publisher tick',
         'Replace with a stamped stock age counter',
-        'c847de7312f7c9597ab1d31b2ef02b6142679459ef9ca32b9c12ee45f560e209',
+        '7e18550445c6c42890ed44b7e003407c8fc922002ad471a4a395ee8bd8b3e3d1',
     ),
     'database.batch_pipeline_allowance_migration.apply_page': _legacy(
         'Legacy allowance migration checkpoints progress after successful fenced work',
@@ -149,13 +149,14 @@ EXCEPTIONS: dict[str, SelectorException] = {
     ),
     'database.batch_pipeline_quarantine_recovery.fresh_recovery_candidates': SelectorException(
         'Goal: Pipeline',
-        'Lately admitted quarantines with no recovery intent; the lower bound on admission time keeps older '
-        'stock out, and a handed-over unit leaves the page by its recovery_state',
+        'Fresh pages use the quarantine clock and catch-up uses the admission clock. The parking page selects aged '
+        'failed holds and checkpoints past rows that are fenced. Handoff and parking both remove rows from '
+        'their previous query state',
         64,
-        'recovery window pass (every 5 s on the leader) while BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS is set',
+        'paced recovery windows and failed-hold parking on the recovery leader',
         date(2026, 12, 18),
         'Retire with recovery_candidates when the due recovery inbox replaces both state scans',
-        '7e1cf3e3618b02fee71119a5e700855f78139a6810a6ba66f29d017c006c8710',
+        '67710a395e66d1428fca36a632a9b79b944ef189dbd716fbe5bb15b418d54db5',
     ),
     'database.batch_pipeline_quarantine_recovery.held_candidates': _legacy(
         'Legacy held candidate page lacks actionable deadline',
@@ -290,6 +291,15 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Consume the native owner due index',
         'f1baf1d323a037e2801c4d84e7366b3e0b451d41bfd507a43bccbf8a43e4e180',
     ),
+    'database.batch_pipeline_store.recent_pending': SelectorException(
+        'Goal: Mobile UX',
+        'A Home read, not a worker selector: one owner, capture time bounded below, nothing is claimed or retried',
+        160,
+        'per first default Home page and per read of the row by id, from a phone on an account with pending_audio_card on',
+        date(2026, 12, 18),
+        'Retire with the pending_audio_card experiment, or read a per-owner waiting-audio marker instead',
+        '21871315ebcda251f2aed7d564184b7dd90874baa03b10f378fe9273ffeafb10',
+    ),
     'database.batch_pipeline_store.ready_pending': _legacy(
         'Compatibility sibling scan uses capture order',
         160,
@@ -344,7 +354,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         1,
         'elected cap-hold gauge tick',
         'Publish aged hold distribution from owner transitions',
-        '54e8d24f17d471a0a1093e1fb2ec04958085dcb58090105826e18f1ce022cbd0',
+        '9b73d3a7e7db01b46cc127fbd91b43cb0554335aef0f8f378491372f6e69983c',
     ),
     'database.cap_hold_redrive.page': _legacy(
         'Compatibility bounded state page rechecks owner in the handler',
@@ -407,7 +417,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         500,
         'provider wake backstop tick',
         'Select only actionable due provider wakes',
-        'daa2d24d76395e072f6d8b4f65b5d29e1932dfd441bf89927be0603a5c5401da',
+        '20d5b1983d7ab4d57b781082ac89ed7b9b6d07c04fdd885f1bfa535c1184ec8f',
     ),
     'database.outbox_provider_stt.FirestoreProviderSttOutbox.sweep_running': _legacy(
         'Old running jobs may lack an actionable deadline; paginate by their indexed enqueue age',
@@ -487,7 +497,7 @@ _SQL_PORTS = (
         'PostgresStore.protected_page_in',
         'protected_capture_page',
         100,
-        '2a75a103b0cec81d3fc6b370c037a9af4009fc922319b067db60bf75555801f6',
+        '03d7fd351cbbc852a9a258bfa4ac2c404b8a2a53bc31daadd313025921946417',
     ),
     ('PostgresStore.oldest', 'oldest', 501, 'ea3844ae53f999df384604161bd8ba1f873d8008587d8c8458fc55d8e14d820c'),
     (

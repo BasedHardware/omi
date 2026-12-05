@@ -24,6 +24,7 @@ from config.batch_pipeline import FRESH_CAPTURE_LAG_SECONDS, Priority, priority_
 from config.policy import BatchUnitPolicy
 from database import batch_pipeline_allowance_hold as allowance_hold
 from database import batch_pipeline_projection
+from database import batch_pipeline_upload_metrics as upload_metrics
 from database.batch_pipeline_intake import admit
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, colliding_owner, item
 from utils.batch_pipeline import admission, capture_latency, fresh_class, intake
@@ -46,7 +47,7 @@ class Counting:
         self.waiting = waiting
         self.calls = []
 
-    def ready_for_capacity(self, priority, now):
+    def ready_for_capacity(self, priority, now, cap=None):
         self.calls.append((priority, now))
         if isinstance(self.waiting, Exception):
             raise self.waiting
@@ -116,6 +117,55 @@ def test_everything_else_does_not(lane, age, admitted):
     assert not fresh_class.qualifies(lane, age, admitted)
 
 
+@pytest.mark.parametrize('age', [600.1, 601, 900, 6 * 3600, 7 * 86400])
+def test_a_backfill_lane_upload_whose_oldest_file_began_before_the_bar_is_past_it(age):
+    assert priority_for('backfill', age) == Priority.RECENT
+    assert fresh_class.past_the_bar('backfill', age, RECENT) and not fresh_class.qualifies('backfill', age, RECENT)
+
+
+@pytest.mark.parametrize(
+    'lane, age, admitted',
+    [
+        ('backfill', 600, RECENT),  # inside the bar: the whole upload is promoted instead
+        ('backfill', None, DEEP),
+        ('backfill', None, RECENT),
+        ('backfill', float('nan'), RECENT),
+        ('backfill', float('inf'), RECENT),
+        ('backfill', True, RECENT),
+        ('backfill', '900', RECENT),
+        ('backfill', 8 * 86400, DEEP),  # older than a week is admitted deep and stays there
+        ('backfill', 900, FRESH),
+        ('fresh', 900, RECENT),
+        ('other', 900, RECENT),
+    ],
+)
+def test_no_other_upload_is_past_the_bar(lane, age, admitted):
+    assert not fresh_class.past_the_bar(lane, age, admitted)
+
+
+@pytest.mark.parametrize(
+    'ended_ago, trust, expected',
+    [
+        (0, None, True),
+        (12.5, None, True),
+        (600, None, True),
+        (600.1, None, False),
+        (3600, None, False),
+        (-1, None, False),  # an end after the admission clock proves no age
+        (12.5, 'untrusted', False),
+    ],
+)
+def test_a_unit_is_inside_the_bar_by_the_end_of_its_own_audio(ended_ago, trust, expected):
+    work = replace(unit('a', 'talking-now', capture=NOW - ended_ago - 10), capture_time_trust=trust)
+    assert fresh_class.ended_inside_bar(work, NOW) is expected
+
+
+@pytest.mark.parametrize('work, now', [('a', NOW), (None, NOW), (SimpleNamespace(capture_at=NOW), NOW)])
+def test_a_unit_without_a_readable_end_is_not_inside_the_bar(work, now):
+    assert fresh_class.ended_inside_bar(work, now) is False
+    assert fresh_class.ended_inside_bar(unit('a', 'talking-now'), None) is False
+
+
 # --- the decision ------------------------------------------------------------------------------
 
 
@@ -138,6 +188,50 @@ def test_on_an_upload_that_does_not_qualify_reads_nothing(experiment, outcomes):
     assert decide(store, age=601) is None
     assert decide(store, lane='fresh', admitted=FRESH) is None
     assert store.calls == [] and outcomes == []
+
+
+def decide_units(store, works, *, age=900.0, lane='backfill', admitted=RECENT, accepted_at=NOW, uid='owner'):
+    return fresh_class.fresh_unit_priority(
+        store,
+        uid,
+        works,
+        accepted_at,
+        lane=lane,
+        recording_age_seconds=age,
+        admitted=admitted,
+        now=NOW,
+        gate=fresh_class.Gate(),
+    )
+
+
+def test_on_an_upload_past_the_bar_with_a_unit_that_just_ended_serves_such_units_fresh(experiment, outcomes):
+    experiment(True)
+    store = Counting()
+    # One fifteen-minute file: its first units ended long ago, its last one seconds ago.
+    works = [unit('first', 'owner', capture=NOW - 900), unit('last', 'owner', capture=NOW - 20)]
+    assert decide_units(store, works) is Priority.FRESH
+    assert len(store.calls) == 1 and outcomes == ['promoted']
+
+
+def test_on_an_upload_past_the_bar_without_such_a_unit_reads_nothing(experiment, outcomes):
+    experiment(True)
+    store = Counting()
+    assert decide_units(store, [unit('old', 'owner', capture=NOW - 3600)]) is None
+    assert decide_units(store, []) is None and decide_units(store, 'items') is None
+    # An upload inside the bar is the whole-upload decision's, never this one's.
+    assert decide_units(store, [unit('new', 'owner', capture=NOW - 20)], age=60) is None
+    assert decide_units(store, [unit('new', 'owner', capture=NOW - 20)], age=None) is None
+    assert store.calls == [] and outcomes == []
+
+
+def test_the_units_of_an_upload_past_the_bar_obey_the_same_switch_and_the_same_pause(experiment, outcomes):
+    works = [unit('last', 'owner', capture=NOW - 20)]
+    store = Counting()
+    assert decide_units(store, works) is None and store.calls == [] and outcomes == []  # off
+    experiment(True)
+    assert decide_units(Counting(fresh_class.MAX_READY_UNITS), works) is None
+    assert decide_units(Counting(RuntimeError('gs://bucket/path')), works) is None
+    assert outcomes == ['paused', 'unavailable']
 
 
 def test_the_rule_follows_the_account(experiment, monkeypatch, outcomes):
@@ -179,7 +273,7 @@ def test_a_caller_arriving_during_a_count_gets_the_previous_answer_not_a_second_
     inner = []
 
     class Reentrant(Counting):
-        def ready_for_capacity(self, priority, now):
+        def ready_for_capacity(self, priority, now, cap=None):
             inner.append(gate.open(self, now))  # another request thread, while this count is in flight
             return super().ready_for_capacity(priority, now)
 
@@ -218,7 +312,7 @@ def test_a_count_that_does_not_come_back_stops_promotion_once_the_last_answer_is
     late = []
 
     class Hung(Counting):
-        def ready_for_capacity(self, priority, now):
+        def ready_for_capacity(self, priority, now, cap=None):
             if len(self.calls) == 1:  # the second count hangs; other request threads arrive meanwhile
                 step = fresh_class.REFRESH_SECONDS
                 late.extend(gate.open(self, now + offset) for offset in (1, step - 1, step, 10 * step))
@@ -429,6 +523,58 @@ def test_admit_serves_every_unit_of_the_upload_in_the_class_it_is_given():
     assert store.rows['intakes', 'bp_job']['lane'] == 'backfill'
 
 
+def test_admit_serves_only_the_units_that_ended_inside_the_bar_in_the_class_of_an_upload_past_it():
+    store = MemoryStore()
+    works = [
+        replace(unit('began', 'talking-now', capture=NOW - 900), privacy_generation=0),
+        replace(unit('edge', 'talking-now', capture=NOW - 611), privacy_generation=0),  # ended 601 s ago
+        replace(unit('ended', 'talking-now', capture=NOW - 20), privacy_generation=0),
+        replace(unit('skewed', 'talking-now', capture=NOW + 5), privacy_generation=0),
+    ]
+    assert admit_upload(store, works, fresh_unit_priority=Priority.FRESH)['outcome'] == 'batch'
+    for name in ('began', 'edge', 'skewed'):
+        assert row(store, name)['priority'] == RECENT and 'admitted_priority' not in row(store, name)
+    assert (row(store, 'ended')['priority'], row(store, 'ended')['admitted_priority']) == (FRESH, RECENT)
+    assert store.rows['intakes', 'bp_job']['lane'] == 'backfill'
+    # Served first although admitted last of its owner's units.
+    assert [lease.item.segment_id for lease in Scheduler(store).pull(NOW, 1)] == ['ended']
+
+
+def test_admit_counts_a_unit_served_by_its_own_end_under_that_rule(monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        upload_metrics.PRIORITY_ASSIGNED,
+        'labels',
+        lambda rule, priority: SimpleNamespace(inc=lambda count=1: seen.append((rule, priority, count))),
+    )
+    works = [
+        replace(unit('began', 'talking-now', capture=NOW - 900), privacy_generation=0),
+        replace(unit('ended', 'talking-now', capture=NOW - 20), privacy_generation=0),
+    ]
+    assert admit_upload(MemoryStore(), works, fresh_unit_priority=Priority.FRESH)['outcome'] == 'batch'
+    assert sorted(seen) == [('lane_start', 'recent', 1), ('unit_end', 'fresh', 1)]
+
+
+def test_admit_counts_a_unit_on_the_allowance_park_path_in_the_class_of_its_upload(monkeypatch):
+    source = ' '.join(inspect.getsource(admit).split())
+    # The park path is still handed the unit's class (a unit the park declines is promoted), and is never
+    # counted under the unit's own end: a parked row keeps its admitted class.
+    assert 'park_allowance=True, **item_ring' in source
+    assert "rule = 'unit_end' if promoted or (by_end and not park_allowance) else 'lane_start'" in source
+    assert 'served_ring = ring if park_allowance else unit_ring' in source
+
+
+def test_a_provider_stage_enqueue_is_not_handed_the_class_of_fresh_units_either():
+    store = MemoryStore()
+    works = [replace(unit('ended', 'talking-now', capture=NOW - 20), privacy_generation=0)]
+
+    def provider(tx, work, now, *, policy):
+        return Scheduler.enqueue_in_transaction(tx, work, now, policy=policy)
+
+    assert admit_upload(store, works, enqueue=provider, fresh_unit_priority=Priority.FRESH)['outcome'] == 'batch'
+    assert 'admitted_priority' not in row(store, 'ended')
+
+
 def test_admit_without_it_writes_the_row_as_before():
     store = MemoryStore()
     works = [replace(unit('a', 'talking-now'), privacy_generation=0)]
@@ -502,6 +648,34 @@ def test_admit_served_reads_nothing_for_reworked_or_unqualified_uploads(experime
     assert 'served' not in seen
 
 
+def test_admit_served_hands_an_upload_past_the_bar_the_class_of_its_fresh_units(experiment, monkeypatch):
+    experiment(True)
+    monkeypatch.setattr(fresh_class, '_gate', fresh_class.Gate())
+    binding = SimpleNamespace(owner_id='owner')
+    past = ('backfill', 900, RECENT, False, None, None, None)
+
+    def served_as(works, served=past, accepted_at=NOW, store=None):
+        seen = {}
+        fresh_class.admit_served(
+            lambda *a, **kw: seen.update(kw), store or Counting(), works, binding, accepted_at, served=served
+        )
+        return seen
+
+    ended, began = unit('ended', 'owner', capture=NOW - 20), unit('began', 'owner', capture=NOW - 900)
+    assert served_as([began, ended]) == {'service_priority': None, 'fresh_unit_priority': Priority.FRESH}
+    # No unit ended inside the bar by the clock admission enqueues with, a reworked upload, an upload
+    # inside the bar: the argument is not passed at all.
+    assert served_as([began]) == {'service_priority': None}
+    assert served_as([began, ended], accepted_at=NOW + 3600) == {'service_priority': None}
+    assert served_as([began, ended], served=('backfill', 900, RECENT, True)) == {'service_priority': None}
+    assert served_as([ended], served=('backfill', 60, RECENT, False)) == {'service_priority': Priority.FRESH}
+    # A paused whole-upload decision does not fall through to the per-unit one.
+    monkeypatch.setattr(fresh_class, '_gate', fresh_class.Gate())
+    queued = Counting(fresh_class.MAX_READY_UNITS)
+    assert served_as([ended], served=('backfill', 60, RECENT, False), store=queued) == {'service_priority': None}
+    assert len(queued.calls) == 1
+
+
 def test_admit_served_asks_the_rule_for_the_owner_of_the_upload(experiment, monkeypatch):
     monkeypatch.setattr(
         reliability_experiments, '_resolver', lambda name, uid: name == EXPERIMENT and uid == 'admitted'
@@ -535,7 +709,7 @@ async def test_accept_upload_hands_admission_the_served_class(monkeypatch, exper
     monkeypatch.setattr(fresh_class, '_gate', fresh_class.Gate())
     store = MemoryStore()
     store.namespace = 'batch_pipeline_dev'
-    store.ready_for_capacity = lambda priority, now: 0
+    store.ready_for_capacity = lambda priority, now, cap=None: 0
     monkeypatch.setattr(intake, 'FirestoreStore', lambda *a: store)
     monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
     monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: legacy_dark.LegacySyncMode.DARK)
@@ -596,6 +770,8 @@ async def test_accept_upload_hands_admission_the_served_class(monkeypatch, exper
     )
     assert response.status_code == 202
     assert admitted['service_priority'] is expected
+    # The decoded unit began at the epoch: nothing of this upload ended inside the bar.
+    assert 'fresh_unit_priority' not in admitted
     # The work items themselves keep the class the lane gives them, and the intake row keeps the lane.
     assert {int(work.priority) for work in admitted['items']} == {int(priority_for(lane, age))}
     assert admitted['intake']['lane'] == lane

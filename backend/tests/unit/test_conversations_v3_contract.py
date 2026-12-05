@@ -1,5 +1,6 @@
 """Synthetic v3 switch, read boundaries, capture and released-wire contracts."""
 
+import json
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
@@ -102,9 +103,10 @@ async def test_busy_priority_wake_leaves_cloud_task_retryable(monkeypatch, trigg
     request = conversations_v3_tasks.ReconcileRequest(uid='owner')
     assert await conversations_v3_tasks.reconcile(request, http_request) == {'outcome': 'busy'}
     request = conversations_v3_tasks.ReconcileRequest(uid='owner', trigger=trigger)
-    with pytest.raises(HTTPException) as error:
-        await conversations_v3_tasks.reconcile(request, http_request)
-    assert error.value.status_code == 503
+    # Contract (d): both a native-ready and a settlement wake answer a busy owner with 409 locked.
+    retry = await conversations_v3_tasks.reconcile(request, http_request)
+    assert retry.status_code == 409
+    assert json.loads(retry.body) == {'status': 'retry', 'reason': 'locked'}
     assert await conversations_v3_tasks.reconcile(request, http_request) == {'outcome': 'committed'}
     assert lanes == [True, background, background]
 

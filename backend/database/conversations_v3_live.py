@@ -10,6 +10,8 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, TypeGuard
 
+from database.conversation_queue_flow import stage_conversation_flow
+from utils.observability.queue_flow_transaction import track_queue_transaction
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
@@ -266,7 +268,7 @@ def request_finish(
     degraded: List[bool] = []
     declined: List[str] = []
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(tx):
         degraded.clear()
         declined.clear()
@@ -330,6 +332,7 @@ def request_finish(
                 tail_outcome, recording_id, patch = tail_plan
                 if recording_id:
                     if patch:
+                        stage_conversation_flow(tx, row, patch)
                         tx.update(collection.document(cid), patch)
                     logger.info('v3 Finish cut the live window tail and requested a capture that sealed after it')
                     return 'newer_dual_' + tail_outcome, recording_id, None
@@ -383,6 +386,7 @@ def _finish_window_tail(
         client, tx, uid, window, window_id, cid, row, now, state=state, stamp_path=stamp_path
     )
     if patch:
+        stage_conversation_flow(tx, row, patch)
         tx.update(collection.document(cid), patch)
     return outcome, recording_id
 
@@ -688,7 +692,7 @@ def request_recording_finish(uid: str, *, now: datetime, firestore_client: Any =
     client = firestore_client if firestore_client is not None else get_firestore_client()
     collection = client.collection('users').document(uid).collection(conversations_collection)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(tx):
         docs = _recent_finish_sources(collection, tx, now)
         if len(docs) >= RECENT_FINISH_LIMIT:
@@ -767,6 +771,7 @@ def _finish_capture(
     elif not (row.get('v3_pending') and has_finish_content(row, {}, cid)):
         return 'recording_ineligible', None
 
+    stage_conversation_flow(tx, row, {'v3_pending': True})
     tx.update(
         ref,
         {
@@ -872,7 +877,7 @@ def request_named_finish(
     client = firestore_client if firestore_client is not None else get_firestore_client()
     collection = client.collection('users').document(uid).collection(conversations_collection)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(tx):
         def read(doc_id, fields):
             return collection.document(doc_id).get(transaction=tx, field_paths=fields).to_dict() or {}

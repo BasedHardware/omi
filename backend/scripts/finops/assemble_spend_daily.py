@@ -415,13 +415,19 @@ def assemble(
             r = by_day.get(day)
             if r is None or 'subscription_fee_usd' not in r:
                 continue  # no charge-type split for the day: unavailable, never a guess
+            recognized = r.get('subscription_fee_recognized_usd')
             add(
                 day,
                 'stripe_fees_subscription',
                 'stripe_api',
                 'measured',
-                r['subscription_fee_usd'],
-                'fees on subscription-invoice charges plus Stripe Billing fees (ruling g)',
+                r['subscription_fee_usd'] if recognized is None else recognized,
+                'fees on subscription-invoice charges plus Stripe Billing fees (ruling g), '
+                + (
+                    'on the charge day (invoice periods unavailable)'
+                    if recognized is None
+                    else 'spread over the billing period each charge paid for, the MRR basis (David 2026-12-04)'
+                ),
             )
             add(
                 day,

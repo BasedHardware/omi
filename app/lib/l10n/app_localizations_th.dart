@@ -9,6 +9,13 @@ class AppLocalizationsTh extends AppLocalizations {
   AppLocalizationsTh([String locale = 'th']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'แชร์รายงานความน่าเชื่อถือของการบันทึก';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'ส่งเวลาบันทึก สถานะการอัปโหลด และสถานะอุปกรณ์ให้ฝ่ายสนับสนุน Omi เพื่อช่วยตรวจสอบรายการบันทึกที่หายไป รายงานไม่มีเสียงหรือข้อความถอดเสียง';
+
+  @override
   String get sessionExpiredSignInAgain => 'เซสชันหมดอายุ — ลงชื่อเข้าใช้อีกครั้ง';
 
   @override
@@ -215,6 +222,36 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'แตะซิงค์เพื่อเริ่มต้น';
+
+  @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
 
   @override
   String get pendantNotConnected => 'ไม่ได้เชื่อมต่อจี้ เชื่อมต่อเพื่อซิงค์';
@@ -9098,7 +9135,10 @@ class AppLocalizationsTh extends AppLocalizations {
   String get syncCardThrottlePaused => 'หยุดการซิงค์ชั่วครู่ — จะดำเนินการต่อโดยอัตโนมัติ';
 
   @override
-  String get syncCardBackendBusy => 'เซิร์ฟเวอร์ของ Omi กำลังคับคั่ง — การบันทึกของคุณจะซิงค์เมื่อมีพื้นที่ว่างกลับมา';
+  String get syncCardBackendBusy => 'การอัปโหลดหยุดชั่วคราว';
+
+  @override
+  String get syncCardPausedOnPhone => 'เสียงของคุณเก็บไว้ในโทรศัพท์เครื่องนี้แล้ว';
 
   @override
   String get unableToDetermineFirmwareVersion => 'ไม่สามารถระบุเวอร์ชันเฟิร์มแวร์ปัจจุบันได้';
@@ -13285,7 +13325,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get syncDetailsAudioFiles => 'ไฟล์เสียง';
 
   @override
-  String get syncDetailsServerJobs => 'งานบนเซิร์ฟเวอร์ (เสร็จ / ทั้งหมด)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'ไฟล์ที่อัปโหลดแล้วและกำลังรอผล';
 
   @override
   String get syncDetailsCopy => 'คัดลอกรายละเอียดสำหรับฝ่ายสนับสนุน';
@@ -15230,6 +15270,27 @@ class AppLocalizationsTh extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString นาทีฟรี',
+      one: '$limitString นาทีฟรี',
+    );
+    return 'ใช้ไปแล้ว $usedString จาก $_temp0';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'รีเซ็ต $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'คุณใช้ $minutes นาทีของเดือนนี้ครบแล้ว';
   }
@@ -15575,6 +15636,23 @@ class AppLocalizationsTh extends AppLocalizations {
   @override
   String get firmwareSyncRecordingsFirstMessage =>
       'ไฟล์บันทึกเสียงบางส่วนยังอยู่ในอุปกรณ์ของคุณ รอให้ซิงค์ไปยังโทรศัพท์เสร็จก่อน แล้วจึงเริ่มการอัปเดต';
+
+  @override
+  String get deleteFromServerTitle => 'ลบทุกที่ใช่ไหม';
+
+  @override
+  String get deleteFromServerMessage =>
+      'การบันทึกนี้อัปโหลดแล้วแต่ยังไม่ได้ถอดเสียง การลบจะลบสำเนาบนเซิร์ฟเวอร์ของ Omi อย่างถาวรด้วย จึงจะไม่ถูกถอดเสียงอีกเลย การดำเนินการนี้ไม่สามารถย้อนกลับได้';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'ถอดเสียงแล้ว ลบบทสนทนาของรายการนี้เพื่อนำออก';
+
+  @override
+  String get deletedRecordingWillBeProcessed => 'ระบบจะประมวลผลการบันทึกนี้ต่อไป คุณสามารถลบการสนทนาได้เมื่อปรากฏขึ้น';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'การลบจากที่นี่จะนำสำเนาออกจากโทรศัพท์ การสนทนาจากการบันทึกที่ถอดเสียงแล้วจะยังคงอยู่';
 
   @override
   String get batteryRestartToRefresh => 'รีสตาร์ท Omi เพื่อรีเฟรช';
@@ -16452,4 +16530,79 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'เปลี่ยน';
+
+  @override
+  String get firmwareBatteryNeedsCharger => 'วาง Omi บนที่ชาร์จเพื่ออัปเดต ค่าแบตเตอรี่อาจไม่เป็นปัจจุบัน';
+
+  @override
+  String get pairingDeviceStillConnecting => 'ยังเชื่อมต่ออยู่ · วางไว้ข้างโทรศัพท์ของคุณ';
+
+  @override
+  String get pairingDeviceTapToRetry => 'แตะเพื่อลองอีกครั้ง';
+
+  @override
+  String get pairingStopConnecting => 'หยุดการเชื่อมต่อ';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'ไม่อยู่ใกล้ ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'บันทึกแล้ว';
+
+  @override
+  String get recapRecordedExplainer => 'เสียงพูดที่บันทึกไว้ในการสนทนาของสรุปนี้';
+
+  @override
+  String get recapScreenTimeTitle => 'เวลาหน้าจอ';
+
+  @override
+  String get recapScreenTimeExplainer => 'จาก Omi สำหรับ Mac ช่วงพักที่ยาวเกิน 5 นาทีจะไม่นับ';
+
+  @override
+  String get recapNoMemories => 'ไม่มีความทรงจำใหม่ในสรุปนี้';
+
+  @override
+  String get recapNoTasks => 'ไม่มีงานใหม่ในสรุปนี้';
+
+  @override
+  String get newOwnerOfferTitle => 'ก่อนจะไป';
+
+  @override
+  String get newOwnerOfferSubtitle => 'รับ Omi Pro ปีแรกในราคาพิเศษสำหรับเจ้าของใหม่ ครั้งเดียวเท่านั้น';
+
+  @override
+  String get newOwnerOfferPeriod => 'สำหรับปีแรก';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'จากนั้น $regular/ปี ยกเลิกได้ทุกเมื่อ';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'ข้อเสนอสิ้นสุด $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'รับข้อเสนอ';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'เรียกเก็บ $price วันนี้ ต่ออายุที่ $regular/ปี เว้นแต่คุณยกเลิกที่ การตั้งค่า > แผนและการใช้งาน';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro ปีแรกในราคา $price ถึง $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'วันสุดท้ายของราคาเจ้าของใหม่';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'ราคา $price สำหรับ Pro ปีแรกสิ้นสุด $date';
+  }
 }

@@ -9,6 +9,12 @@ class AppLocalizationsZh extends AppLocalizations {
   AppLocalizationsZh([String locale = 'zh']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => '分享录音可靠性报告';
+
+  @override
+  String get chunkTimelineSharingDescription => '向 Omi 支持团队发送录音时间、上传状态和设备运行状况，帮助排查录音缺失问题。报告不包含音频或转录文本。';
+
+  @override
   String get sessionExpiredSignInAgain => '会话已过期，请重新登录。';
 
   @override
@@ -215,6 +221,36 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get tapSyncToStart => '点击同步以开始';
+
+  @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
 
   @override
   String get pendantNotConnected => '设备未连接。连接以同步。';
@@ -9004,7 +9040,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncCardThrottlePaused => '同步暂时暂停 — 将自动恢复';
 
   @override
-  String get syncCardBackendBusy => 'Omi 服务器繁忙 — 容量恢复后将自动同步你的录音';
+  String get syncCardBackendBusy => '上传暂时暂停';
+
+  @override
+  String get syncCardPausedOnPhone => '你的音频已保存在此手机上。';
 
   @override
   String get unableToDetermineFirmwareVersion => '无法确定当前固件版本';
@@ -13144,7 +13183,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncDetailsAudioFiles => '音频文件';
 
   @override
-  String get syncDetailsServerJobs => '服务器任务 (已完成 / 总数)';
+  String get syncDetailsUploadedFilesAwaitingResults => '已上传且等待结果的文件';
 
   @override
   String get syncDetailsCopy => '复制详情以供支持团队使用';
@@ -15053,6 +15092,27 @@ class AppLocalizationsZh extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString 分钟免费时长',
+      one: '$limitString 分钟免费时长',
+    );
+    return '已用 $usedString/$_temp0';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return '$date 重置';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return '本月的 $minutes 分钟已用完';
   }
@@ -15394,6 +15454,21 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get firmwareSyncRecordingsFirstMessage => '部分录音仍存储在您的设备上。请等待它们同步到手机完成后，再开始更新。';
+
+  @override
+  String get deleteFromServerTitle => '要在所有位置删除吗？';
+
+  @override
+  String get deleteFromServerMessage => '此录音已上传，但尚未转写。删除后，Omi 服务器上的副本也会被永久清除，因此它永远不会被转写。此操作无法撤销。';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => '已转写。请删除其对话以将其移除。';
+
+  @override
+  String get deletedRecordingWillBeProcessed => '系统仍会处理这段录音。对话出现后，你可以将其删除。';
+
+  @override
+  String get deleteRecordingKeepsConversation => '在此删除会移除手机上的副本。已转录录音对应的对话将保留。';
 
   @override
   String get batteryRestartToRefresh => '重启 Omi 以刷新';
@@ -16255,4 +16330,79 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => '切换';
+
+  @override
+  String get firmwareBatteryNeedsCharger => '请将 Omi 放到充电器上进行更新。其电量读数可能不是最新。';
+
+  @override
+  String get pairingDeviceStillConnecting => '仍在连接 · 请将设备放在手机旁边';
+
+  @override
+  String get pairingDeviceTapToRetry => '点击重试';
+
+  @override
+  String get pairingStopConnecting => '停止连接';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return '不在附近（$count）';
+  }
+
+  @override
+  String get recapRecordedTitle => '已录制';
+
+  @override
+  String get recapRecordedExplainer => '本总结的对话中录制的语音。';
+
+  @override
+  String get recapScreenTimeTitle => '屏幕使用时间';
+
+  @override
+  String get recapScreenTimeExplainer => '来自 Mac 版 Omi。超过 5 分钟的休息不计入。';
+
+  @override
+  String get recapNoMemories => '本总结中没有新的记忆。';
+
+  @override
+  String get recapNoTasks => '本总结中没有新的任务。';
+
+  @override
+  String get newOwnerOfferTitle => '先别走';
+
+  @override
+  String get newOwnerOfferSubtitle => '以新机主专享的一次性价格，开启 Omi Pro 首年。';
+
+  @override
+  String get newOwnerOfferPeriod => '首年';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return '之后 $regular/年。随时取消。';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return '优惠 $date 截止';
+  }
+
+  @override
+  String get newOwnerOfferCta => '领取优惠';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return '今天将扣费 $price。除非你在“设置 > 套餐与用量”中取消，否则将按 $regular/年 自动续订。';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro 首年仅需 $price，$date截止';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => '新机主价格最后一天';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Pro 首年 $price 优惠于 $date 截止';
+  }
 }

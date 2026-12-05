@@ -261,6 +261,21 @@ class PreservationTests(unittest.TestCase):
                     self.deploy()
                 self.assertEqual(self.cluster.writes, 0)
 
+    def test_paused_deployment_refuses_inventory_and_deploy_before_any_write(self):
+        # 2026-12-02: a canary left the worker paused; the image patch was admitted, nothing rolled and the
+        # rollout wait timed out twice. The baseline is captured while paused, so only this gate can refuse.
+        self.cluster = Cluster()
+        self.cluster.target["spec"]["paused"] = True
+        with self.assertRaisesRegex(ValueError, "worker Deployment is paused"):
+            worker.snapshot(self.cluster)
+        with self.assertRaisesRegex(ValueError, "worker Deployment is paused"):
+            self.deploy()
+        self.assertEqual(self.cluster.writes, 0)
+        self.cluster.target["spec"]["paused"] = False
+        self.baseline = worker.snapshot(self.cluster)[1]
+        self.deploy()
+        self.assertEqual(self.cluster.writes, 1)
+
     def test_no_surge_rolling_update_is_admitted_and_preserved(self):
         # SCA-3274: the worker rolls in place with maxSurge 0 so no GPU node empties mid-roll.
         for rolling in ({"maxSurge": 0, "maxUnavailable": "25%"}, {"maxSurge": "0%", "maxUnavailable": 1}):
@@ -1348,7 +1363,7 @@ class WorkflowTests(unittest.TestCase):
 
     # Workflow- and job-level execution context (env, defaults, permissions, container, environment) that
     # applies to every dry-run-reachable step; any edit fails here until reviewed.
-    DRY_RUN_CONTEXT_DIGEST = "f3c36d3113b2fc00c0781f63f4be606becc3e74d5ca937f70cc80a6df5319e93"
+    DRY_RUN_CONTEXT_DIGEST = "11ae9c82f1d0880722ababbdfed1d5ace06bcf0b86928fd64669b8deeb3d91fc"
 
     def context_digest(self):
         context = {
@@ -1374,7 +1389,7 @@ class WorkflowTests(unittest.TestCase):
         ("deploy", 2, "actions/checkout@v7"): "4fb614bb7e46760136a1991dd31d5e0934afebee07489e943bb30fa4bb1a189f",
         ("deploy", 4, "actions/checkout@v7"): "283f9e569234e2552922cc61ee534f04186e382ef036b83d200b7cd66723c841",
         ("deploy", 5, "actions/checkout@v7"): "8c9eab6928e5655a728362466db709d227f3660e503754eb317b62c158fc065a",
-        ("deploy", 6, "./.github/firestore-workflow/.github/actions/firestore-readiness"): "0d1f2c04c68ed64fe3aa9f9ad52cdf069fcb263c393cfe52480db951d2a1a6a0",
+        ("deploy", 6, "./.github/firestore-workflow/.github/actions/firestore-readiness"): "6058fce7403b5bd8dcff6c85324f01eaa8d2c8159e2680b17aeb952fee1f3cd6",
         ("deploy", 8, "google-github-actions/auth@v3"): "3286efbdc0d1bd5adf1bf9c3afe2c88d539cd036e9aa5a42b0edb88fd9a62f40",
         ("deploy", 9, "google-github-actions/auth@v3"): "6fc980f3f5bfc28ac2316bf7d0b0a8d3742dcb06f095984d3b19f5db6849f6b4",
         ("deploy", 10, "google-github-actions/setup-gcloud@v3"): "81788bbf5c63a19208a6c40180026073562ec37f254843f07dfeae9348f616c9",

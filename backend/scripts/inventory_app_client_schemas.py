@@ -81,7 +81,7 @@ def repo_relative_path(path: Path) -> str:
     return path.relative_to(ROOT_DIR).as_posix()
 
 
-def _collect_wire_backed_type_names() -> list[str]:
+def _collect_wire_backed_type_names(paths: list[Path] | None = None) -> list[str]:
     """Collect Dart type names whose fromJson delegates to wire.Generated* parsers.
 
     Covers two patterns:
@@ -90,13 +90,20 @@ def _collect_wire_backed_type_names() -> list[str]:
 
     Decode sites that call ``TypeName.fromJson`` for these names are generated-backed
     even though the call-site text doesn't contain ``wire.Generated``.
+
+    Scans the app schema tree plus the model-owned REST DTO files. Those are REST
+    DTOs too (``scan_rest_dto_files`` includes them), so a route that decodes
+    through one is exactly as generated-backed as one that names a
+    ``wire.Generated*`` parser directly.
     """
+    if paths is None:
+        paths = [*sorted(APP_SCHEMA_DIR.rglob('*.dart')), *[path for path in MODEL_REST_DTO_FILES if path.exists()]]
     names: set[str] = set()
     typedef_re = re.compile(r'^\s*typedef\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*wire\.Generated', re.MULTILINE)
     adapter_re = re.compile(
         r'(?:factory|static)\s+([A-Za-z_][A-Za-z0-9_]*)\.(?:fromGenerated|fromGeneratedWireJson)\s*\('
     )
-    for path in sorted(APP_SCHEMA_DIR.rglob('*.dart')):
+    for path in paths:
         if path.name.endswith('.g.dart') or path.name.endswith('.gen.dart'):
             continue
         text = path.read_text(encoding='utf-8')
@@ -730,10 +737,19 @@ def _called_function_ranges(
     if function is None:
         return ()
     called: list[tuple[str, int, int]] = []
+    # Collapse whitespace after a member-access dot so a chain broken across
+    # lines (`Type\n  .fromJson(...)`, the tree's prevailing style) still reads
+    # as a qualified call.
+    normalized = re.sub(r'\.\s+', '.', function.text)
     for candidate in functions:
         if candidate.name == function.name:
             continue
-        if re.search(rf'\b{re.escape(candidate.name)}\s*\(', function.text):
+        # Only an unqualified call reaches a top-level / same-file helper. A
+        # qualified `Type.fromJson(...)` or `object.helper(...)` dispatches to a
+        # method on that receiver, so attributing a same-file function that
+        # happens to share the method name would drag unrelated decoders into
+        # this route's scope.
+        if re.search(rf'(?<![.\w]){re.escape(candidate.name)}\s*\(', normalized):
             called.append((candidate.name, candidate.start_line, candidate.end_line))
     return tuple(called)
 

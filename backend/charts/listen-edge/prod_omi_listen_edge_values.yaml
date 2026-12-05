@@ -1,8 +1,8 @@
 # listen-edge prod values (plan D, D2 shadow ingest). Deployed by
 # gcp_backend_listen_helm.yml with image.digest from the build-only train's
 # role-images publish (backend/scripts/role_images.py). Nothing connects to
-# this service until backend-listen gets EDGE_SHADOW_URL and the lead ramps
-# EDGE_SHADOW_PERCENT above 0.
+# this service: backend-listen's D2 mirror (EDGE_SHADOW_PERCENT) was removed
+# on 2026-12-01.
 
 replicaCount: 3
 

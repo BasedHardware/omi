@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import uuid
+from functools import cached_property
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterator
 
@@ -12,6 +13,7 @@ from config.audio_outbox import enabled as audio_outbox_enabled
 from config.audio_custody import framed_pack
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
 from database import record_projection_rebuild
+from utils.other.live_privacy_socket import SocketLease
 from utils.other.audio_frame_table import FRAME_SCHEMA
 from database.server_batch_audio import note_server_batch_audio, note_server_batch_audio_received
 from models.capture_coverage import CaptureCommittedEvent
@@ -62,6 +64,23 @@ class LiveAudioArchive:
         # Retired recording -> successor. A frame still addressed to a retired recording
         # (bound before the switch, appended after) joins the successor, never the sealed row.
         self.retargets: dict[str, str] = {}
+
+    @cached_property
+    def shared_receipts(self) -> bool:
+        query = getattr(getattr(self.host.request, 'websocket', None), 'query_params', {})
+        return (
+            query.get('audio_custody') == '1'
+            and query.get('capture_receipts') == '1'
+            and framed_pack(self.host.request.uid)
+            and getattr(self.host, 'is_multi_channel', False) is False
+        )
+
+    def _privacy_lease(self, uid: str) -> SocketLease:
+        # One allow-only lease per socket and owner (SCA-3508 L1); never shared across sockets.
+        lease = getattr(self, '_live_privacy_lease', None)
+        if lease is None or lease.uid != uid:
+            lease = self._live_privacy_lease = SocketLease(uid)
+        return lease
 
     def _admitted(self, uid: str, phase: str) -> bool:
         if phase not in self._admitted_snapshot:
@@ -157,7 +176,15 @@ class LiveAudioArchive:
             self._server_audio_marked.add(conversation_id)
         # Queue bounded commits ahead of pusher's batched upload without
         # stalling capture/STT clocks.
-        if self.durable and pack.start is not None and pack.end is not None and pack.end - pack.start >= 60 - 0.0001:
+        tracker = getattr(getattr(self.host, 'state', None), 'realtime_demand', None) if self.shared_receipts else None
+        foreground = tracker is not None and tracker.reported and not tracker.in_background
+        seconds = 15 if foreground and channel == 0 and source_frame else 60
+        if (
+            self.durable
+            and pack.start is not None
+            and pack.end is not None
+            and pack.end - pack.start >= seconds - 0.0001
+        ):
             await self.flush(channel)
 
     def _disable(self, reason: str):
@@ -320,6 +347,10 @@ class LiveAudioArchive:
             metadata.update(
                 frame_schema=FRAME_SCHEMA, gap_count=sum(frame['gap_before'] for frame in self.frames.get(id(pack), []))
             )
+        if self.shared_receipts and channel == 0 and metadata.get('frame_schema') == FRAME_SCHEMA:
+            from utils.capture.shared_receipts import pack_index
+
+            metadata.update(pack_index(self.frames.get(id(pack), [])))
         headers = getattr(request.websocket, 'headers', {})
         metadata.update(
             firmware=headers.get('x-omi-firmware-version'),
@@ -346,15 +377,16 @@ class LiveAudioArchive:
         if self.durable:
             frames = self.frames.get(id(pack), [])
             first = frames[0]['sequence'] if frames else 0
-            receipt = await run_blocking(
-                storage_executor,
-                commit_capture,
-                request.uid,
-                raw,
-                f'{owner}/{hour}/{channel}/{self.capture_session_id}/{first}',
-                metadata,
-                frames,
-            )
+            with self._privacy_lease(request.uid).operation('listen_archive_pack'):
+                receipt = await run_blocking(
+                    storage_executor,
+                    commit_capture,
+                    request.uid,
+                    raw,
+                    f'{owner}/{hour}/{channel}/{self.capture_session_id}/{first}',
+                    metadata,
+                    frames,
+                )
             if pack.conversation_id and not getattr(self.host, 'is_multi_channel', False) and projection_debt_enabled():
                 # A successful relay send is not proof that pusher consumed it.
                 # Persist socket-independent, coalesced recovery work before
@@ -407,15 +439,16 @@ class LiveAudioArchive:
                         self._custody_windows.append(event.model_copy(update={'frames': mapped}))
                 self.host.send_event(event)
             return
-        await run_blocking(
-            storage_executor,
-            archive_capture_bytes,
-            request.uid,
-            raw,
-            'raw-live',
-            f'{owner}/{hour}/{channel}/{pack.start:.6f}',
-            metadata,
-        )
+        with self._privacy_lease(request.uid).operation('listen_archive_pack'):
+            await run_blocking(
+                storage_executor,
+                archive_capture_bytes,
+                request.uid,
+                raw,
+                'raw-live',
+                f'{owner}/{hour}/{channel}/{pack.start:.6f}',
+                metadata,
+            )
 
     async def ensure_durable(self):
         """Await already scheduled window commits without flushing active packs.

@@ -67,10 +67,11 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
     remove: widget.pick == null
         ? (device) => removeAccessoryDevice(device, provider: context.read<DeviceProvider?>())
         : null,
-    // Choose a Different Device on a slow listed connect: stop it (and its reconnect) but keep it set up.
+    // Stop on a slow listed connect, or a connect past its deadline: the attempt stops and its link is
+    // dropped, the device stays set up (and the current device keeps reconnecting on its own).
     stop: (device) async {
       if (widget.connect != null) return;
-      await ServiceManager.instance().device.disconnectDevice(device.id, userInitiated: true);
+      await context.read<OnboardingProvider>().cancelConnect(device);
     },
     connect: (device) =>
         widget.connect?.call(device) ?? context.read<OnboardingProvider>().connectAuthorizedDevice(device),
@@ -78,11 +79,8 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
     // Tests that inject [connect] inject [release] too, or nothing is released.
     release: (device) =>
         widget.release?.call(device) ?? (widget.connect == null ? releaseAccessory(device) : Future<void>.value()),
-    onPick: (pick) => PlatformManager.instance.analytics.track('Onboarding Accessory Picker', properties: {
-      'outcome': pick.outcome.name,
-      if (pick.device != null) 'device_type': pick.device!.type.name,
-      'known': pick.known,
-    }),
+    onPick: (pick) =>
+        PlatformManager.instance.analytics.track('Onboarding Accessory Picker', properties: pick.analyticsProperties),
   )..addListener(_onFlow);
   bool _left = false;
 
@@ -135,10 +133,13 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
       AccessoryPairingPhase.idle when empty => l10n.pairingAddDeviceHint,
       AccessoryPairingPhase.idle || AccessoryPairingPhase.picking => l10n.pairingLookingForOmi,
       AccessoryPairingPhase.connecting when _flow.switching => l10n.pairingSwitchingDevice,
+      // A listed device's row shows its connect, slow connect and failure: one indicator, no jump.
+      AccessoryPairingPhase.connecting when listing && _flow.onListedDevice => null,
       AccessoryPairingPhase.connecting when _flow.slow => l10n.pairingStillConnecting,
       AccessoryPairingPhase.connecting => l10n.pairingConnecting,
       AccessoryPairingPhase.connected => l10n.pairingConnected,
       AccessoryPairingPhase.cancelled => l10n.pairingPickerClosed,
+      AccessoryPairingPhase.failed when listing && _flow.onListedDevice => null,
       AccessoryPairingPhase.failed => accessoryPairingFailureText(context, _flow.failure),
     };
     return OnboardingStep(
@@ -198,7 +199,8 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
             if (phase == AccessoryPairingPhase.connecting && _flow.slow && !_flow.switching) ...[
               OmiButton.secondary(
                 key: const Key('pairing_accessory_choose_different'),
-                label: l10n.pairingChooseDifferentDevice,
+                // A listed device just stops (back to the list); a fresh pick reopens the picker.
+                label: _flow.onListedDevice ? l10n.pairingStopConnecting : l10n.pairingChooseDifferentDevice,
                 expand: true,
                 onPressed: () => unawaited(_flow.chooseDifferent()),
               ),

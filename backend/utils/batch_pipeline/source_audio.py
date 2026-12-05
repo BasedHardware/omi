@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from google.api_core.exceptions import PreconditionFailed
 
 from utils.other.private_sync_get_metrics import Reader, object_get_reader
+from config.record_wal_storage import canonical_regional_bucket
 from config.refactor_modes import default_on
 from utils.other.gcs_read_reuse import ReadMemo, REPLACEMENT_CALLS, avoided
 from utils.batch_pipeline.audio import audio_unit, with_context
@@ -88,13 +89,14 @@ def decode_source(raw: bytes, ref: dict, owner_key: bytes, *, frames: list[dict]
 
 
 def validate_reference(ref: dict, uid: str, conversation_id: str, allowed_buckets: set[str]) -> None:
-    if ref.get('bucket') not in allowed_buckets:
+    if not ref.get('bucket') or ref['bucket'] not in allowed_buckets:
         # The allowed set is deploy configuration, not the manifest: stay retryable.
         raise ValueError('retained audio reference is outside admitted source')
     path = ref.get('path', '')
     if (
         not isinstance(path, str)
         or not path.startswith((f'chunks/{uid}/{conversation_id}/', f'raw-live/{uid}/{conversation_id}/'))
+        or (ref['bucket'] == canonical_regional_bucket() and not path.startswith(f'raw-live/{uid}/{conversation_id}/'))
         or any(part in {'.', '..'} for part in path.split('/'))
         or not str(ref.get('generation', '')).isdigit()
         or int(ref['generation']) <= 0

@@ -163,6 +163,8 @@ def test_partial_projection_counts_include_only_finished_markers(monkeypatch):
             )
         )
     client = Mock()
+    client.collection.return_value.limit.return_value.count.return_value.get.return_value = [[SimpleNamespace(value=3)]]
+    monkeypatch.setattr(projection.jobs, 'retire_terminal', lambda *args, **kwargs: False)
     client.collection.return_value.order_by.return_value.limit.return_value.stream.return_value = docs
     monkeypatch.setattr(projection, 'get_firestore_client', lambda: client)
 
@@ -173,11 +175,14 @@ def test_partial_projection_counts_include_only_finished_markers(monkeypatch):
         return True
 
     monkeypatch.setattr(projection, 'rebuild', rebuild)
+    woken = []
+    monkeypatch.setattr(projection, '_wake_v3', lambda uid, cid: woken.append(cid))
     report = projection.run_job(seconds=60)
     assert report['outcome'] == 'budget_exhausted'
     assert report['dispositions'] == {'rebuilt': 1}
     assert report['attempted'] == 2 and report['interrupted'] == report['unattempted'] == 1
     docs[0].reference.delete.assert_called_once()
+    assert woken == ['a']
     docs[1].reference.delete.assert_not_called()
     docs[2].reference.update.assert_not_called()
 

@@ -102,7 +102,6 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(intake, 'outbox_for', lambda kind: outbox)
 
     # The language probe: the self gate is out of the cohort, the vendor answers Japanese. Funding says yes.
-    monkeypatch.setattr(batch_language.language_gate, 'enforced_for', lambda *_: False)
     monkeypatch.setattr(batch_language, 'language_gate_shadow_enabled', lambda: False)
     self_gate = Mock(return_value=None)
     monkeypatch.setattr(batch_language.language_gate, 'self_detect', self_gate)
