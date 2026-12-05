@@ -1,7 +1,7 @@
 """Low-cardinality metrics for Firestore read-through caches.
 
-This module intentionally lives under database/ so database modules can
-record metrics without importing upward from utils. prometheus_client
+This module intentionally lives under ``database/`` so database modules can
+record metrics without importing upward from ``utils``. ``prometheus_client``
 uses a global registry, so these metrics are exported automatically by the
 existing /metrics endpoint.
 """
