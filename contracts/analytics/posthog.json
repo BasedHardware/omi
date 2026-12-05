@@ -66,10 +66,10 @@
   },
   "planned": [],
   "waiver": {
-   "monthly_usd": 675,
+   "monthly_usd": 685,
    "by": "David Zhang",
    "date": "2026-12-05",
-   "reason": "PostHog /flags requests from Android 1.0.573 (about 2,245 users) and other old builds cannot be cut without user-visible flag fallbacks; return to 500 when they upgrade (SCA-3665). Raised from 660 to 675 on 2026-12-04 to keep MCP Active in full for new-account retention indicators; confirmed by David Zhang on 2026-12-05 (ANX event:ev-46539da01ce0c492a125).",
+   "reason": "PostHog /flags requests from Android 1.0.573 (about 2,245 users) and other old builds cannot be cut without user-visible flag fallbacks; return to 500 when they upgrade (SCA-3665). Raised from 660 to 675 on 2026-12-04 to keep MCP Active in full for new-account retention indicators; confirmed by David Zhang on 2026-12-05 (ANX event:ev-46539da01ce0c492a125). Raised from 675 to 685 on 2026-12-05 by David Zhang in the agent connect PR (#27463) thread to keep Agent Key Created, Agent Connect Option Tapped and the Home agent card events in full, so the agent connect funnel reads exact counts.",
    "expires": "2027-01-31"
   }
  },
@@ -295,6 +295,11 @@
     "Capture Day Marked",
     "Add MCP Server Opened",
     "MCP Active",
+    "Agent Key Created",
+    "Agent Connect Option Tapped",
+    "Home Agent Card Shown",
+    "Home Agent Card Tapped",
+    "Home Agent Card Dismissed",
     "MCP Key Created",
     "MCP Key First Used"
    ],
@@ -3623,7 +3628,7 @@
    "reader": [
     "contracts/analytics/consumers/agent-connect.sql"
    ],
-   "note": "Mobile: a row tapped on Connect an Agent, the Home agent card or the onboarding AI step, with surface and option. Left to the default 2% sample (readers reweight by omi_sample_pct) because the budget waiver had about $1/mo of room; keeping it in full needs a budget decision. Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+   "note": "Mobile: a row tapped on Connect an Agent, the Home agent card or the onboarding AI step, with surface and option. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
   },
   "Agent Key Created": {
    "est_events_per_day": 40,
@@ -3632,7 +3637,7 @@
    "reader": [
     "contracts/analytics/consumers/agent-connect.sql"
    ],
-   "note": "Mobile: an agent key made from Connect an Agent, by agent label and method (prompt or copied key). On the 2% default sample: the server's MCP Key Created counts every key in full, so this event only adds the prompt-or-key split, which a sample answers. Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+   "note": "Mobile: an agent key made from Connect an Agent, by agent label and method (prompt or copied key). Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
   },
   "Onboarding AI Tools Answered": {
    "est_events_per_day": 155,
@@ -3650,7 +3655,7 @@
    "reader": [
     "contracts/analytics/consumers/agent-connect.sql"
    ],
-   "note": "Mobile Home card that offers Connect an Agent, at most once per local day per account. Left to the default 2% sample; readers reweight by omi_sample_pct. Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+   "note": "Mobile Home card that offers Connect an Agent, at most once per local day per account. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
   },
   "Home Agent Card Tapped": {
    "est_events_per_day": 150,
@@ -3659,7 +3664,7 @@
    "reader": [
     "contracts/analytics/consumers/agent-connect.sql"
    ],
-   "note": "Mobile Home agent card tapped. Left to the default 2% sample (readers reweight by omi_sample_pct) because the budget waiver had about $1/mo of room; keeping it in full needs a budget decision. Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+   "note": "Mobile Home agent card tapped. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
   },
   "Home Agent Card Dismissed": {
    "est_events_per_day": 400,
@@ -3668,7 +3673,7 @@
    "reader": [
     "contracts/analytics/consumers/agent-connect.sql"
    ],
-   "note": "Mobile Home agent card dismissed with its X. Left to the default 2% sample (readers reweight by omi_sample_pct) because the budget waiver had about $1/mo of room; keeping it in full needs a budget decision. Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+   "note": "Mobile Home agent card swiped away. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
   },
   "MCP Key Created": {
    "est_events_per_day": 60,
