@@ -225,34 +225,34 @@ class AppLocalizationsKn extends AppLocalizations {
   String get tapSyncToStart => 'ಪ್ರಾರಂಭ ಮಾಡಲು ಸಿಂಕ್ ಟ್ಯಾಪ್ ಮಾಡಿ';
 
   @override
-  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+  String get pendantStopQuestionTitle => 'ನೀವು ನಿಮ್ಮ ಪೆಂಡೆಂಟ್ ಧರಿಸುವುದನ್ನು ಏಕೆ ನಿಲ್ಲಿಸಿದ್ದೀರಿ؟';
 
   @override
-  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+  String get pendantStopReasonUncomfortable => 'ಧರಿಸಲು ಅಸ್ವಸ್ಥವಾಗಿತ್ತು';
 
   @override
-  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+  String get pendantStopReasonHabit => 'ಮರೆತುಬಿಟ್ಟಿದ್ದೆ ಅಥವಾ ಅಭ್ಯಾಸವೇ ಆಗಲಿಲ್ಲ';
 
   @override
-  String get pendantStopReasonCharging => 'Charging is a hassle';
+  String get pendantStopReasonCharging => 'ಚಾರ್ಜ್ ಮಾಡುವುದು ತೊಂದರೆಯಾಗಿತ್ತು';
 
   @override
-  String get pendantStopReasonValue => 'Not useful enough';
+  String get pendantStopReasonValue => 'ಸಾಕಷ್ಟು ಉಪಯುಕ್ತವಾಗಿರಲಿಲ್ಲ';
 
   @override
-  String get pendantStopReasonDevice => 'A device problem';
+  String get pendantStopReasonDevice => 'ಸಾಧನದ ಸಮಸ್ಯೆ ಇತ್ತು';
 
   @override
-  String get pendantStopReasonOther => 'Other';
+  String get pendantStopReasonOther => 'ಇತರೆ';
 
   @override
-  String get pendantStopOptionalNote => 'Add a note (optional)';
+  String get pendantStopOptionalNote => 'ಟಿಪ್ಪಣಿ ಸೇರಿಸಿ (ಐಚ್ಛಿಕ)';
 
   @override
-  String get pendantStopSendNote => 'Send note';
+  String get pendantStopSendNote => 'ಟಿಪ್ಪಣಿ ಕಳುಹಿಸಿ';
 
   @override
-  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+  String get pendantStopQuestionThanks => 'ನಿಮ್ಮ ಅಭಿಪ್ರಾಯವನ್ನು ಹಂಚಿಕೊಂಡಿದ್ದಕ್ಕೆ ಧನ್ಯವಾದ';
 
   @override
   String get pendantNotConnected => 'ಲಾಂಟನ್ ಸಂಪರ್ಕ ಆಗಿಲ್ಲ. ಸಿಂಕ್ ಮಾಡಲು ಸಂಪರ್ಕ ಮಾಡಿ.';
@@ -1463,9 +1463,6 @@ class AppLocalizationsKn extends AppLocalizations {
   @override
   String get payYourSttProvider =>
       'Omi ನಲ್ಲಿ ಉಚಿತ. ನೀವು ನಿಮ್ಮ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ಸೇವಾ ಪೂರೈಕೆದಾರರಿಗೆ ನೇರವಾಗಿ ಪಾವತಿಸುತ್ತೀರಿ.';
-
-  @override
-  String get freeMinutesMonth => '300 ಅಪ್ರೈಲ್ ಮುಕ್ತ ನಿಮಿಷ/ತಿಂಗಳು. ಅಸೀಮಿತ ';
 
   @override
   String get omiUnlimited => 'Omi Unlimited';
@@ -13378,9 +13375,6 @@ class AppLocalizationsKn extends AppLocalizations {
   String get connectAnAgent => 'ಏಜೆಂಟ್ ಅನ್ನು ಸಂಪರ್ಕಿಸಿ';
 
   @override
-  String get connectAnAgentSubtitle => 'Claude, ChatGPT, Codex ಅಥವಾ ಯಾವುದೇ ಏಜೆಂಟ್‌ಗಾಗಿ ಸೆಟಪ್ ಪ್ರಾಂಪ್ಟ್ ಪಡೆಯಿರಿ';
-
-  @override
   String syncCardSyncingAmount(String amount) {
     return '$amount ಆಡಿಯೊ ಸಿಂಕ್ ಆಗುತ್ತಿದೆ';
   }
@@ -13615,28 +13609,6 @@ class AppLocalizationsKn extends AppLocalizations {
   String get activityAttentionSemantics => 'ಚಟುವಟಿಕೆ, ಗಮನ ಬೇಕು';
 
   @override
-  String get connectAgentHeadline => 'ChatGPT ಮತ್ತು ನಿಮ್ಮ AI ಏಜೆಂಟ್‌ಗಳಲ್ಲಿ ನಿಮ್ಮ Omi ಸ್ಮೃತಿಯನ್ನು ಬಳಸಿ';
-
-  @override
-  String get connectAgentIntro => 'ಒಮ್ಮೆ ಸಂಪರ್ಕಿಸಿ. ನಂತರ ನಿಮ್ಮ ಸಂವಾದಗಳು, ಸ್ಮೃತಿಗಳು ಮತ್ತು ಕಾರ್ಯಗಳ ಬಗ್ಗೆ ಅವುಗಳನ್ನು ಕೇಳಿ.';
-
-  @override
-  String get connectAgentOneTap => 'ಒಂದೇ ಟ್ಯಾಪ್';
-
-  @override
-  String get connectAgentComputerAgents => 'ಸ್ವಂತ ಕಂಪ್ಯೂಟರ್ ಹೊಂದಿರುವ ಏಜೆಂಟ್‌ಗಳು';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'Muse ಸೈನ್ ಇನ್ ಮಾಡುತ್ತದೆ. ಉಳಿದವುಗಳಿಗೆ ಅವುಗಳಿಗೆಂದೇ ಇರುವ ಕೀ ಹೊಂದಿದ ಒಂದು ಪ್ರಾಂಪ್ಟ್ ಸುರಕ್ಷಿತವಾಗಿ ಕಳುಹಿಸಲಾಗುತ್ತದೆ.';
-
-  @override
-  String get connectAgentOtherAgent => 'ಇತರ ಏಜೆಂಟ್';
-
-  @override
-  String get connectAgentKeyActive => 'ಕೀ ಸಕ್ರಿಯವಾಗಿದೆ';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'ಕೊನೆಯ ಬಳಕೆ $time';
   }
@@ -13654,26 +13626,13 @@ class AppLocalizationsKn extends AppLocalizations {
   String get connectChatGptTitle => 'ChatGPT ಸಂಪರ್ಕಿಸಿ';
 
   @override
-  String get connectChatGptSubtitle =>
-      'ಸುಮಾರು 30 ಸೆಕೆಂಡುಗಳು ಬೇಕಾಗುತ್ತದೆ. ನೀವು ChatGPT ಒಳಗೆ ಅನುಮೋದಿಸುತ್ತೀರಿ, ಮತ್ತು ಇದು ನಿಮ್ಮ ಫೋನ್ ಮತ್ತು ಕಂಪ್ಯೂಟರ್‌ನಲ್ಲಿ ಕೆಲಸ ಮಾಡುತ್ತದೆ.';
-
-  @override
   String get connectChatGptStepOpen => 'ನಾವು ChatGPT ಯಲ್ಲಿ Omi ತೆರೆಯುತ್ತೇವೆ';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPT ನೇರವಾಗಿ Omi ಆ್ಯಪ್ ಪುಟಕ್ಕೆ ತೆರೆಯುತ್ತದೆ.';
 
   @override
   String get connectChatGptStepApprove => '\"ಸಂಪರ್ಕಿಸಿ\" ಟ್ಯಾಪ್ ಮಾಡಿ, ನಂತರ Omi ಗೆ ಸೈನ್ ಇನ್ ಮಾಡಿ';
 
   @override
-  String get connectChatGptStepApproveBody => 'ಇಲ್ಲಿ ಬಳಸುವ ಅದೇ ಖಾತೆಯನ್ನು ಬಳಸಿ.';
-
-  @override
   String get connectChatGptStepReturn => 'Omi ಗೆ ಹಿಂತಿರುಗಿ';
-
-  @override
-  String get connectChatGptStepReturnBody => 'ನಾವು ಸಂಪರ್ಕವನ್ನು ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಪರಿಶೀಲಿಸುತ್ತೇವೆ.';
 
   @override
   String get openChatGpt => 'ChatGPT ತೆರೆಯಿರಿ';
@@ -13712,25 +13671,9 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'ಒಂದು ಪ್ರಾಂಪ್ಟ್ ಅಂಟಿಸಿ. $name ತನ್ನದೇ ಕಂಪ್ಯೂಟರ್‌ನಲ್ಲಿ Omi ಹೊಂದಿಸುತ್ತದೆ.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle =>
-      'ಒಂದು ಪ್ರಾಂಪ್ಟ್ ಅಂಟಿಸಿ. ನಿಮ್ಮ ಏಜೆಂಟ್ ತನ್ನದೇ ಕಂಪ್ಯೂಟರ್‌ನಲ್ಲಿ Omi ಹೊಂದಿಸುತ್ತದೆ.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return '“$name” ಕೀ ರಚಿಸಲಾಗಿದೆ';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'ಪ್ರಾಂಪ್ಟ್‌ನಲ್ಲಿ ಕೀ ಇರುವುದಿಲ್ಲ, ಒಂದು ಬಾರಿ ಮಾತ್ರ ಬಳಸುವ ಲಿಂಕ್ ಇರುತ್ತದೆ. ಅದು ಒಮ್ಮೆ ಮಾತ್ರ ತೆರೆಯುತ್ತದೆ ಮತ್ತು 1 ಗಂಟೆಯಲ್ಲಿ ಅವಧಿ ಮುಗಿಯುತ್ತದೆ. ಕೀಯನ್ನು ಇಲ್ಲಿ ಯಾವಾಗ ಬೇಕಾದರೂ ರದ್ದುಗೊಳಿಸಿ.';
-
-  @override
-  String get connectAgentPreparing => 'ಕೀ ಮತ್ತು ಸುರಕ್ಷಿತ ಲಿಂಕ್ ರಚಿಸಲಾಗುತ್ತಿದೆ…';
 
   @override
   String get connectAgentPrepareFailed => 'ಕೀ ರಚಿಸಲಾಗಲಿಲ್ಲ. ನಿಮ್ಮ ಸಂಪರ್ಕ ಪರಿಶೀಲಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
@@ -13739,16 +13682,8 @@ class AppLocalizationsKn extends AppLocalizations {
   String get copyPrompt => 'ಪ್ರಾಂಪ್ಟ್ ನಕಲಿಸಿ';
 
   @override
-  String get connectAgentNewLink => 'ಲಿಂಕ್ ಅವಧಿ ಮುಗಿದಿದೆಯೇ? ಹೊಸದನ್ನು ರಚಿಸಿ';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name ಸಂಪರ್ಕಗೊಂಡಿದೆ';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$name ಬಳಿ Omi ಕೀ ಇದೆ. ಪ್ರವೇಶ ನಿಲ್ಲಿಸಲು ಅದನ್ನು ರದ್ದುಗೊಳಿಸಿ. ಯಾವಾಗ ಬೇಕಾದರೂ ಮತ್ತೆ ಸಂಪರ್ಕಿಸಬಹುದು.';
   }
 
   @override
@@ -13762,41 +13697,10 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'ಈ ಸಂವಾದದ ಬಗ್ಗೆ ಕೇಳಿ';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'ನಿಮ್ಮ ಪ್ರಶ್ನೆ ಸಿದ್ಧವಾಗಿರುವಂತೆ ChatGPT ತೆರೆಯುತ್ತದೆ. ಅದು Omi ಮೂಲಕ ಸಂವಾದವನ್ನು ಹುಡುಕುತ್ತದೆ, ಹಾಗಾಗಿ ನೀವು ಪ್ರತಿಲೇಖನವನ್ನು ಅಂಟಿಸಬೇಕಿಲ್ಲ.';
-
-  @override
-  String get askYourQuestion => 'ನಿಮ್ಮ ಪ್ರಶ್ನೆ';
-
-  @override
-  String get askSuggestFollowUp => 'ಈ ಸಂವಾದದಿಂದ ಫಾಲೋ-ಅಪ್ ಇಮೇಲ್‌ನ ಕರಡು ತಯಾರಿಸು.';
-
-  @override
-  String get askSuggestCommitments => 'ಈ ಸಂವಾದದಲ್ಲಿ ನಾನು ಏನನ್ನು ಮಾಡುವುದಾಗಿ ಮಾತು ಕೊಟ್ಟೆ?';
-
-  @override
-  String get askSuggestDoc => 'ಈ ಸಂವಾದವನ್ನು ಒಂದು ಚಿಕ್ಕ ದಾಖಲೆಯಾಗಿ ಮಾಡು.';
-
-  @override
-  String get askInChatGpt => 'ChatGPT ಅನ್ನು ಕೇಳಿ';
-
-  @override
-  String get copyForAnyApp => 'ಯಾವುದೇ ಆ್ಯಪ್‌ಗಾಗಿ ನಕಲಿಸಿ';
-
-  @override
-  String get askConnectChatGptFirst => 'ನಿಮ್ಮ ಸಂವಾದಗಳ ಬಗ್ಗೆ ಕೇಳಲು ChatGPT ಅನ್ನು ಒಮ್ಮೆ ಸಂಪರ್ಕಿಸಿ.';
-
-  @override
   String get reconnect => 'ಮರುಸಂಪರ್ಕಿಸಿ';
 
   @override
   String get chatGptNeedsReconnect => 'ಹೆಚ್ಚಿನ ಪ್ರವೇಶ ಬೇಕು. ಸರಿಪಡಿಸಲು ಮರುಸಂಪರ್ಕಿಸಿ.';
-
-  @override
-  String get connectAgentWaiting => 'ಏಜೆಂಟ್ ತನ್ನ ಕೀಯನ್ನು ಬಳಸುವುದಕ್ಕಾಗಿ ಕಾಯಲಾಗುತ್ತಿದೆ';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -16259,28 +16163,13 @@ class AppLocalizationsKn extends AppLocalizations {
   String get connectClaudeTitle => 'Claude ಸಂಪರ್ಕಿಸಿ';
 
   @override
-  String get connectClaudeSubtitle =>
-      'ಸುಮಾರು ಒಂದು ನಿಮಿಷ ಸಾಕು. Claude‌ನಲ್ಲಿ Omi ಅನ್ನು ಒಮ್ಮೆ ಸೇರಿಸಿದರೆ, ನಿಮ್ಮ ಫೋನ್ ಮತ್ತು ಕಂಪ್ಯೂಟರ್ ಎರಡರಲ್ಲೂ ಕೆಲಸ ಮಾಡುತ್ತದೆ.';
-
-  @override
   String get connectClaudeStepCopy => 'Omi ಸರ್ವರ್ ಲಿಂಕ್ ನಕಲಿಸುತ್ತೇವೆ';
-
-  @override
-  String get connectClaudeStepCopyBody => 'Claude ತೆರೆದಾಗ ಲಿಂಕ್ ನಿಮ್ಮ ಕ್ಲಿಪ್‌ಬೋರ್ಡ್‌ನಲ್ಲಿ ಇರುತ್ತದೆ.';
 
   @override
   String get connectClaudeStepAdd => 'ಕಸ್ಟಮ್ ಕನೆಕ್ಟರ್‌ಗೆ ಅಂಟಿಸಿ';
 
   @override
-  String get connectClaudeStepAddBody =>
-      'Claude‌ನಲ್ಲಿ ಕಸ್ಟಮ್ ಕನೆಕ್ಟರ್ ಸೇರಿಸುವ ಫಾರ್ಮ್ ತೆರೆಯುತ್ತದೆ. ಅದಕ್ಕೆ Omi ಎಂದು ಹೆಸರಿಟ್ಟು ಲಿಂಕ್ ಅಂಟಿಸಿ.';
-
-  @override
   String get connectClaudeStepApprove => 'ಸೇರಿಸಿ, ನಂತರ ಸಂಪರ್ಕಿಸಿ ಟ್ಯಾಪ್ ಮಾಡಿ ಮತ್ತು Omiಗೆ ಸೈನ್ ಇನ್ ಮಾಡಿ';
-
-  @override
-  String get connectClaudeStepApproveBody =>
-      'ಇಲ್ಲಿ ಬಳಸುವ ಅದೇ ಖಾತೆಯನ್ನು ಬಳಸಿ, ನಂತರ ಹಿಂತಿರುಗಿ. ಸಂಪರ್ಕವನ್ನು ನಾವು ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಪರಿಶೀಲಿಸುತ್ತೇವೆ.';
 
   @override
   String get connectClaudeOpen => 'ಲಿಂಕ್ ನಕಲಿಸಿ Claude ತೆರೆಯಿರಿ';
@@ -16296,32 +16185,9 @@ class AppLocalizationsKn extends AppLocalizations {
       'Claudeಗೆ ಇನ್ನು ಮುಂದೆ ನಿಮ್ಮ Omi ಸ್ಮೃತಿಗಳು, ಸಂಭಾಷಣೆಗಳು ಅಥವಾ ಕಾರ್ಯಗಳನ್ನು ಓದಲು ಸಾಧ್ಯವಾಗುವುದಿಲ್ಲ.';
 
   @override
-  String get connectAiPromptTitle => 'ನೀವು ಈಗಾಗಲೇ ಬಳಸುವ AIಗೆ Omi ಸೇರಿಸಿ';
-
-  @override
-  String get connectAiPromptSubtitle => 'ಒಮ್ಮೆ ಸಂಪರ್ಕಿಸಿ; ನಂತರ ನಿಮ್ಮ ಸಂಭಾಷಣೆಗಳು, ಸ್ಮೃತಿಗಳು ಮತ್ತು ಕಾರ್ಯಗಳ ಬಗ್ಗೆ ಕೇಳಿ.';
-
-  @override
-  String get connectAiPromptChatGptDetail => 'ಒಂದು ಟ್ಯಾಪ್';
-
-  @override
-  String get connectAiPromptClaudeDetail => 'ಸುಮಾರು ಒಂದು ನಿಮಿಷ';
-
-  @override
-  String get connectAiPromptNoAiTools => 'ನಾನು AI ಪರಿಕರಗಳನ್ನು ಬಳಸುವುದಿಲ್ಲ';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'Claude OAuth ಕ್ಲೈಂಟ್ ID ಕೇಳಿದರೆ, $clientId ನಮೂದಿಸಿ ಮತ್ತು ಕ್ಲೈಂಟ್ ಸೀಕ್ರೆಟ್ ಖಾಲಿ ಬಿಡಿ.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return 'ಸೆಟ್ಟಿಂಗ್‌ಗಳು › $destination ನಲ್ಲಿ ಯಾವಾಗ ಬೇಕಾದರೂ ಸಂಪರ್ಕಿಸಬಹುದು.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor ಮತ್ತು ಇನ್ನಷ್ಟು';
 
   @override
   String get connectAiPromptGearHint =>
@@ -16749,10 +16615,6 @@ class AppLocalizationsKn extends AppLocalizations {
   String get connectAgentAddTitle => 'ಏಜೆಂಟ್ ಸೇರಿಸಿ';
 
   @override
-  String get connectAgentAddBody =>
-      'ನೀವು ಸಂಪರ್ಕಿಸಲು ಬಯಸುವ ಏಜೆಂಟ್‌ಗೆ ಹೆಸರಿಡಿ. ಅದಕ್ಕೆ ಸ್ವಂತ ಕೀ ಸಿಗುತ್ತದೆ, ಹೀಗಾಗಿ ಅದು ಕೊನೆಯ ಬಾರಿ ಯಾವಾಗ Omi ಬಳಸಿತು ಎಂದು ನೋಡಬಹುದು ಮತ್ತು ಅದನ್ನು ಪ್ರತ್ಯೇಕವಾಗಿ ರದ್ದುಗೊಳಿಸಬಹುದು.';
-
-  @override
   String get connectAgentAddHint => 'Claude Code, Codex, ನನ್ನ ಸಹಾಯಕ…';
 
   @override
@@ -16770,12 +16632,6 @@ class AppLocalizationsKn extends AppLocalizations {
   String connectAgentAddNameTaken(String name) {
     return '$name ಎಂಬ ಹೆಸರಿನ ಏಜೆಂಟ್ ಅನ್ನು ಈಗಾಗಲೇ ಸಂಪರ್ಕಿಸಿದ್ದೀರಿ. ಬದಲಿಗೆ ಪಟ್ಟಿಯಿಂದ ಅದನ್ನು ತೆರೆಯಿರಿ.';
   }
-
-  @override
-  String get connectAgentCopyKeyInstead => 'ಲಿಂಕ್‌ಗಳನ್ನು ತೆರೆಯಲು ಆಗುತ್ತಿಲ್ಲವೇ? ಬದಲಾಗಿ ಕೀ ನಕಲಿಸಿ';
-
-  @override
-  String get connectAgentCopyKeyHint => 'ರಹಸ್ಯಗಳನ್ನು ನೀವೇ ತುಂಬುವ ವಾಲ್ಟ್‌ನಲ್ಲಿ ಮಾತ್ರ ಇಡುವ ಏಜೆಂಟ್‌ಗಳಿಗೆ.';
 
   @override
   String get connectAgentKeyCopiedNote =>
@@ -16796,22 +16652,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get connectAgentKeyWhat => 'ಕೀ';
 
   @override
-  String get connectAgentReconnect => 'ಹೊಸ ಲಿಂಕ್‌ನೊಂದಿಗೆ ಮರುಸಂಪರ್ಕಿಸಿ';
-
-  @override
-  String get connectAgentSignInSubtitle => 'Omi ಸೈನ್ ಇನ್‌ನೊಂದಿಗೆ ಸಂಪರ್ಕಿಸುತ್ತದೆ';
-
-  @override
-  String connectAgentUsesConnection(String app) {
-    return 'ನಿಮ್ಮ $app ಸಂಪರ್ಕವನ್ನು ಬಳಸುತ್ತದೆ';
-  }
-
-  @override
   String get connectAgentYourAgents => 'ಇತರ ಏಜೆಂಟ್‌ಗಳು';
-
-  @override
-  String get connectAgentYourAgentsSubtitle =>
-      'ಕೋಡಿಂಗ್ ಏಜೆಂಟ್‌ಗಳು ಮತ್ತು MCP ಬೆಂಬಲಿಸುವ ಯಾವುದೇ ಏಜೆಂಟ್. ಎಷ್ಟು ಬೇಕಾದರೂ ಸೇರಿಸಿ.';
 
   @override
   String disconnectAgentQuestion(String name) {
@@ -16819,28 +16660,13 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
-  String get connectMuseSubtitle => 'Muse Omi ಗೆ ಸೈನ್ ಇನ್ ಮಾಡುತ್ತದೆ. ನಕಲಿಸಲು ಯಾವುದೇ ಕೀ ಇಲ್ಲ.';
-
-  @override
   String get connectMuseStepPrompt => 'ಪ್ರಾಂಪ್ಟ್ ಅನ್ನು Muse ಗೆ ಅಂಟಿಸಿ';
-
-  @override
-  String get connectMuseStepPromptBody => 'Muse Omi ಸಂಪರ್ಕವನ್ನು ಹೊಂದಿಸಿ ನಿಮ್ಮಿಂದ ಕ್ಲೈಂಟ್ ID ಕೇಳುತ್ತದೆ.';
 
   @override
   String get connectMuseStepClientId => 'Omi ನ ಕ್ಲೈಂಟ್ ID ನಮೂದಿಸಿ';
 
   @override
-  String connectMuseStepClientIdBody(String clientId) {
-    return 'Muse ಕೇಳಿದಾಗ $clientId ಎಂದು ಟೈಪ್ ಮಾಡಿ ಮತ್ತು ಕ್ಲೈಂಟ್ ಸೀಕ್ರೆಟ್ ಅನ್ನು ಖಾಲಿ ಬಿಡಿ.';
-  }
-
-  @override
   String get connectMuseStepApprove => 'ಲಿಂಕ್ ತೆರೆದು Omi ಗೆ ಸೈನ್ ಇನ್ ಮಾಡಿ';
-
-  @override
-  String get connectMuseStepApproveBody =>
-      'Muse ನಿಮಗೆ ಸೈನ್ ಇನ್ ಲಿಂಕ್ ಕಳುಹಿಸುತ್ತದೆ. ಇಲ್ಲಿ ನೀವು ಬಳಸುವ ಅದೇ ಖಾತೆಯಿಂದ Omi ಅನ್ನು ಅನುಮೋದಿಸಿ, ನಂತರ ಹಿಂತಿರುಗಿ.';
 
   @override
   String get connectMuseCopyClientId => 'ಕ್ಲೈಂಟ್ ID ನಕಲಿಸಿ';
@@ -16852,33 +16678,10 @@ class AppLocalizationsKn extends AppLocalizations {
   String get homeAgentCardTitle => 'ನೀವು ಈಗಾಗಲೇ ಬಳಸುತ್ತಿರುವ AI ಟೂಲ್‌ಗಳನ್ನು ಓಮಿಗೆ ಸಂಪರ್ಕ ಮಾಡಿ';
 
   @override
-  String get homeAgentCardBody =>
-      'ChatGPT, Claude ಅಥವಾ ನಿಮ್ಮ ಸ್ವಂತ ಏಜೆಂಟ್ ಅನ್ನು ಸಂಪರ್ಕಿಸಿ, ಹೀಗಾಗಿ ಅದು ನಿಮ್ಮ ಸಂಭಾಷಣೆಗಳು ಮತ್ತು ಸ್ಮೃತಿಗಳಿಂದ ಉತ್ತರಿಸಬಹುದು.';
-
-  @override
   String get onboardingAiToolsTitle => 'ನೀವು ಯಾವ AI ಬಳಸುತ್ತೀರಿ?';
 
   @override
-  String get onboardingAiToolsSubtitle =>
-      'Omi ಅವುಗಳಿಗೆ ನಿಮ್ಮ ಸ್ಮೃತಿಗಳು ಮತ್ತು ಸಂಭಾಷಣೆಗಳನ್ನು ನೀಡಬಲ್ಲದು. ಅನ್ವಯಿಸುವ ಎಲ್ಲವನ್ನೂ ಆಯ್ಕೆಮಾಡಿ.';
-
-  @override
-  String get onboardingAiToolsCoding => 'ಕೋಡಿಂಗ್ ಏಜೆಂಟ್‌ಗಳು';
-
-  @override
-  String get onboardingAiToolsPersonal => 'ವೈಯಕ್ತಿಕ ಏಜೆಂಟ್‌ಗಳು';
-
-  @override
-  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
-
-  @override
   String get onboardingAiToolsOther => 'ಇತರೆ';
-
-  @override
-  String get onboardingAiToolsConnect => 'ಈಗಲೇ ಸಂಪರ್ಕಿಸಿ';
-
-  @override
-  String get onboardingAiToolsLater => 'ನಂತರ';
 
   @override
   String get connectAgentAgents => 'ಏಜೆಂಟ್‌ಗಳು';
