@@ -25,9 +25,9 @@ schema to "see if it works."
 | `<active_billing_export_table>` | Current account resource export | Turn off the **PostHog** sync only. Leave the BigQuery export itself running. Direct readers depend on it. |
 | Klaviyo, Shopify, Stripe, Meta Ads (three sources) | Inside the residual row rate; exact counts were not separated | Inventory each schema (id, row estimate, sync type, schedule, webhook support, last success, running/retrying jobs) before `should_sync: false`. |
 
-Resolve `<active_billing_export_table>` from `billing_export_table` and
-`<predecessor_billing_export_table>` from `predecessor_billing_table` in the private
-FinOps config bundle (`gcp_billing.json`).
+Resolve the effective tables the way the runtime does: `FINOPS_GCP_BILLING_TABLE` /
+`FINOPS_GCP_PREDECESSOR_BILLING_TABLE` when set, otherwise `billing_export_table` /
+`predecessor_billing_table` in the private FinOps config bundle (`gcp_billing.json`).
 
 The four large billing schemas above sum to about 46,223,299 rows. Which PostHog schema id maps to which physical table was not stored in this repo. Match them in the PostHog source list before flipping flags, and record the id you disabled.
 

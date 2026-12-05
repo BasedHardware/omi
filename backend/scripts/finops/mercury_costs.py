@@ -45,8 +45,8 @@ CATEGORIES = {
     'other_opex',
     'excluded',
 }
-# The operating threshold lives in the private map (`max_uncategorized_usd`); a map
-# without one (schema v1) tolerates no annual uncategorized spend.
+# The operating threshold lives in the private map (`max_uncategorized_usd`, required for
+# schema v2); a legacy schema v1 map without one tolerates no annual uncategorized spend.
 DEFAULT_MAX_UNCATEGORIZED_USD = Decimal('0')
 # Vendor labels for rule-classified aggregates; never a raw counterparty name.
 SYNTHETIC_VENDORS = ('mercury_category', 'category_data', 'uncategorized_payment')
@@ -87,6 +87,8 @@ def load_map(path: pathlib.Path | None = None) -> dict:
                 or category not in CATEGORIES
             ):
                 raise MercuryError('invalid Mercury category rule')
+    if schema_version == 2 and 'max_uncategorized_usd' not in config:
+        raise MercuryError('Mercury vendor map v2 requires max_uncategorized_usd')
     try:
         max_uncategorized = Decimal(str(config.get('max_uncategorized_usd', DEFAULT_MAX_UNCATEGORIZED_USD)))
     except Exception:

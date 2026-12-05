@@ -96,15 +96,16 @@ WHERE DATE(usage_start_time) IN (@before_day, @after_day)
 GROUP BY 1, 2 ORDER BY 1, 2
 ```
 
-Replace `<GCP_BILLING_EXPORT_TABLE>` with the active billing export table: the
-`FINOPS_GCP_BILLING_TABLE` value, or `billing_export_table` in the private FinOps
-config bundle (`gcp_billing.json`).
+Replace `<GCP_BILLING_EXPORT_TABLE>` with the active billing export table. It is the
+`GCP_BILLING_TABLE` GitHub environment variable (`prod` for the admin dashboard,
+`cron` for the Firestore read reconcile, passed there as `FINOPS_GCP_BILLING_TABLE`),
+and `billing_export_table` in the private FinOps config bundle (`gcp_billing.json`).
 
 Over the full 60s window ending November 19 at 10:26 UTC, cluster attribution
 reported 1.172B samples across GKE and Cloud Run. Of these, 330.65M came from
 44 high-volume scalar families seen only on bulk targets in the GKE census.
 Halving their cadence projects about 165M fewer samples and $8.93/day in
-additional savings at the observed $0.054 per million billed samples. The
+additional savings at the observed settled rate per million billed samples. The
 model gives about 1.007B samples/day and $54.36/day overall, around $68.57
 below November 16 in production. This uses collection attribution as a billing proxy and
 excludes histogram and shared families from the projected reduction. Compare
@@ -196,8 +197,9 @@ compose has 44,600 raw exposition series: 192.67M fewer raw points but only abou
 all privacy series save zero because their cadence stays 15s.
 
 Two settled billing days recorded in the private knowledge base give
-**$0.053991/M** samples, rounded to $0.054/M (dollars over samples summed across
-both days). This replaces triage's baseline-delta $0.058/M estimate.
+the settled per-million-samples rate (dollars over samples summed across both
+days), which replaces triage's earlier baseline-delta estimate. The figures are in
+the private knowledge base.
 The KB search found no list-price entry. Google's
 [pricing table](https://cloud.google.com/products/observability/pricing) verifies
 **$0.060/M for the first 0–50B/month**, with account-wide tiers thereafter.

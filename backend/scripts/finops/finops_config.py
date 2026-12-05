@@ -85,10 +85,10 @@ def billing_export_table() -> str:
     if env_val:
         return env_val
     doc = load_json('gcp_billing.json')
-    table = (doc.get('billing_export_table') or '').strip()
-    if not table:
+    table = doc.get('billing_export_table')
+    if not isinstance(table, str) or not table.strip():
         raise ConfigError('gcp_billing.json missing billing_export_table')
-    return table
+    return table.strip()
 
 
 def predecessor_billing_table() -> str | None:
@@ -101,12 +101,21 @@ def predecessor_billing_table() -> str | None:
     path = config_dir() / 'gcp_billing.json'
     if not path.is_file():
         return None
-    try:
-        doc = json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+    doc = load_json('gcp_billing.json')  # present but unreadable/invalid raises ConfigError
+    val = doc.get('predecessor_billing_table')
+    if val is None:
         return None
-    val = (doc.get('predecessor_billing_table') or '').strip()
-    return val or None
+    if not isinstance(val, str):
+        raise ConfigError('gcp_billing.json predecessor_billing_table must be a string')
+    return val.strip() or None
+
+
+def checked_billing_export_table() -> str:
+    """The active billing export table, refused when it equals the predecessor table."""
+    table = billing_export_table()
+    if table == predecessor_billing_table():
+        raise ConfigError('refusing to read the predecessor billing export table')
+    return table
 
 
 def parse_gs_uri(uri: str) -> tuple[str, str]:

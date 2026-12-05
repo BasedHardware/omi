@@ -26,15 +26,25 @@ _DEFAULT_MODULATE_PRICES = {
 }
 
 
+def _validated_prices(doc) -> dict:
+    if not isinstance(doc, dict):
+        raise ValueError('modulate_prices.json must be a JSON object')
+    for key in ('batch_stt', 'lid'):
+        micro = (doc.get(key) or {}).get('micro_usd_per_hour') if isinstance(doc.get(key), dict) else None
+        if isinstance(micro, bool) or not isinstance(micro, int) or micro <= 0:
+            raise ValueError(f'modulate_prices.json {key}.micro_usd_per_hour must be a positive integer')
+    return doc
+
+
 def _load_modulate_prices(prices_path: Path | None = None) -> dict:
     if prices_path is not None:
-        return json.loads(prices_path.read_text(encoding='utf-8'))
+        return _validated_prices(json.loads(prices_path.read_text(encoding='utf-8')))
     cfg_dir = os.environ.get('FINOPS_CONFIG_DIR', '').strip()
     if cfg_dir:
         candidate = Path(cfg_dir) / 'modulate_prices.json'
         if not candidate.is_file():
             raise FileNotFoundError('FINOPS_CONFIG_DIR is set but has no modulate_prices.json')
-        return json.loads(candidate.read_text(encoding='utf-8'))
+        return _validated_prices(json.loads(candidate.read_text(encoding='utf-8')))
     # No private config (local lab runs): public list prices.
     return _DEFAULT_MODULATE_PRICES
 

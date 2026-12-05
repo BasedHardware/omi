@@ -63,7 +63,7 @@ jobs:
             # Oct 6: 32% of usage landed in the next day's partition).
             day="$(date -u -d '2 days ago' +%F)"
           fi
-          if [[ -z "$FINOPS_GCP_BILLING_TABLE" ]]; then
+          if [[ -z "${FINOPS_GCP_BILLING_TABLE//[[:space:]]/}" ]]; then
             echo "::error::GCP_BILLING_TABLE is not set on the cron environment" >&2
             exit 2
           fi

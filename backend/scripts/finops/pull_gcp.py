@@ -55,6 +55,9 @@ MAX_BYTES_PER_DAY = 64 * 1024 * 1024
 # usage SKU of a demand-driven service: Firestore read/write/delete ops, GCS Class A/B ops,
 # the five request-serving Cloud Run services (backend, backend-integration, backend-sync,
 # desktop-backend, backend-projection-pump), and CPU/RAM of the audio GKE node pools.
+# The private KB margin basis (2026-11-28.1) names the same five services in its GCP usage
+# SKU rule and split.line_classes; the ledger method version is unchanged because the
+# method is the same and only the service list was corrected (David 2026-12-05).
 MARGIN_CLASS_SQL = """
 SELECT DATE(usage_start_time) AS usage_day,
        IF(project.id = 'based-hardware', 'prod', 'dev') AS project_class,
@@ -203,9 +206,7 @@ def main() -> None:
         "  AND usage_start_time >= TIMESTAMP('%s') AND usage_start_time < TIMESTAMP('%s')"
         % (p_lo, p_hi, a.start, end_excl)
     )
-    table = finops_config.billing_export_table()
-    if table == finops_config.predecessor_billing_table():
-        raise SystemExit("refusing to read the predecessor billing export table")
+    table = finops_config.checked_billing_export_table()
     case_sql = classifier(finops_config.resolve("one_time_events.json"))
     net = "cost + IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c),0)"
 

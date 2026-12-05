@@ -312,8 +312,9 @@ After step A, drift against the checked-in file should show only this event's
 keep-list and drop-stage input changes. At step B, plan and apply the
 checked-in file after the first full UTC day matches the raw-row reader.
 
-The waiver cap is tracked in `contracts/analytics/posthog.json` (`budget.waiver`)
-while older mobile builds upgrade off `/flags`. Four events with only presence
+The waiver cap is tracked in `contracts/analytics/posthog.json` (`budget.waiver`): it
+covers residual `/flags` requests from older mobile builds and returns to the target
+budget once those builds upgrade (see `budget.waiver.reason`). Separately, four events with only presence
 checks or long-unviewed insights as readers also take the 2% default:
 `Rewind Screenshot Viewed`, `Battery Indicator Clicked`,
 `Apple Reminders Sync Completed` and `Action Items Page Opened`.

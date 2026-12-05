@@ -112,6 +112,10 @@ def sum_export_rows(
     predecessor_table: str | None,
 ) -> dict[str, Decimal]:
     """Sum current-account rows. The predecessor table contributes nothing."""
+    if not current_table or not current_table.strip():
+        raise ValueError("current_table is required")
+    if predecessor_table and predecessor_table == current_table:
+        raise ValueError("current_table must not be the predecessor table")
     gross = Decimal("0")
     credits = Decimal("0")
     for row in rows:

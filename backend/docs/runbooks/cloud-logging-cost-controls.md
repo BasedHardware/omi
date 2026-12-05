@@ -103,9 +103,10 @@ WHERE _PARTITIONTIME >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 10 DAY)
 GROUP BY 1, 2 ORDER BY 2, 1
 ```
 
-Replace `<GCP_BILLING_EXPORT_TABLE>` with the active billing export table: the
-`FINOPS_GCP_BILLING_TABLE` value, or `billing_export_table` in the private FinOps
-config bundle (`gcp_billing.json`).
+Replace `<GCP_BILLING_EXPORT_TABLE>` with the active billing export table. It is the
+`GCP_BILLING_TABLE` GitHub environment variable (`prod` for the admin dashboard,
+`cron` for the Firestore read reconcile, passed there as `FINOPS_GCP_BILLING_TABLE`),
+and `billing_export_table` in the private FinOps config bundle (`gcp_billing.json`).
 
 Spot check that an exclusion works by counting stored entries in a one-second
 window with `gcloud logging read ... --format='value(httpRequest.status)'`.

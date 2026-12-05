@@ -22,15 +22,12 @@ if str(FINOPS_DIR) not in sys.path:
 
 
 def billing_table() -> str:
-    env_val = os.environ.get("FINOPS_GCP_BILLING_TABLE", "").strip()
-    if env_val:
-        return env_val
+    """FINOPS_GCP_BILLING_TABLE, else the private config; never the predecessor table."""
     import finops_config
 
-    return finops_config.billing_export_table()
+    return finops_config.checked_billing_export_table()
 
 
-TABLE = os.environ.get("FINOPS_GCP_BILLING_TABLE", "").strip()
 PROJECT_ID = "based-hardware"
 # Services we ship that read Firestore. A ledger row from any of them,
 # including pusher, still sums into the scaled sample.
@@ -207,7 +204,7 @@ def fetch_day(day: str) -> tuple[float, list[dict[str, Any]]]:
     start = start_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     end = end_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     sql = f"""SELECT COALESCE(SUM(usage.amount), 0) AS billed
-FROM `{TABLE or billing_table()}`
+FROM `{billing_table()}`
 WHERE _PARTITIONTIME >= TIMESTAMP_SUB(TIMESTAMP('{start}'), INTERVAL 2 DAY)
   AND _PARTITIONTIME < TIMESTAMP_ADD(TIMESTAMP('{end}'), INTERVAL 2 DAY)
   AND usage_start_time >= TIMESTAMP('{start}') AND usage_start_time < TIMESTAMP('{end}')
