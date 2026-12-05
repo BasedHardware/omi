@@ -56,6 +56,27 @@
       "description": "A trial owner whose voice profile is already set up goes straight to the guide.",
       "captured_by": "agent",
       "source": "screencapture"
+    },
+    {
+      "file": "009-mobile-ios-agent-onboarding.png",
+      "platform": "mobile-ios",
+      "description": "The real last onboarding step on iPhone 18 Pro simulator shows seven agent logos, two static example notifications, Choose an agent and Not Now.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "010-mobile-ios-shared-picker.png",
+      "platform": "mobile-ios",
+      "description": "Choose an agent opens the Settings agent picker with account state supplied by a loopback fixture.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "011-mobile-ios-agent-home.png",
+      "platform": "mobile-ios",
+      "description": "Home shows the AI prompt after Today and Live, ahead of the first completed conversation; opening it reaches the same picker.",
+      "captured_by": "agent",
+      "source": "screencapture"
     }
   ]
 }
