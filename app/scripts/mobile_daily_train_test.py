@@ -2482,13 +2482,35 @@ class CaptureHealthWiringTests(unittest.TestCase):
         self.assertIn("ios-beta=dry-run:promote 1.0.605 (1695)", result)
         sync.assert_called_once_with(["1680", "1690", "1695"], platform="ios", dry_run=True)
 
-        group_builds["links"] = {"next": "https://api.appstoreconnect.apple.com/next"}
+        # A paginated listing (expired builds stay in the group) is followed.
+        page2 = {"data": [{"id": "b-1692", "attributes": {"version": "1692", "processingState": "VALID", "expired": False}}]}
+        pages = {"/v1/betaGroups/grp-discord/builds?": group_builds, "https://api.appstoreconnect.apple.com/v1/next": page2}
+        group_builds["links"] = {"next": "https://api.appstoreconnect.apple.com/v1/next"}
+
+        def paged_rest(method, path, body=None):
+            if path.startswith("/v1/betaGroups?filter%5Bapp%5D="):
+                return fake_rest(method, path, body)
+            for prefix, payload in pages.items():
+                if path.startswith(prefix):
+                    return 200, payload
+            raise AssertionError(f"unexpected REST call {method} {path}")
+
+        with patch.dict(os.environ, CREDENTIALS), patch.object(train, "ios_review_sampling_builds", return_value=[]), patch.object(
+            train, "ios_phased_release", return_value=None
+        ), patch.object(train, "observe_ios_beta", return_value=(False, False, "not assigned")), patch.object(
+            train, "_sync_canary_builds", return_value=True
+        ) as sync:
+            train.promote_ios_beta(dry_run=True, asc=Mock(side_effect=fake_asc), rest_call=paged_rest)
+        sync.assert_called_once_with(["1690", "1692", "1695"], platform="ios", dry_run=True)
+
+        # An endless listing (beyond the page cap) holds.
+        page2["links"] = {"next": "https://api.appstoreconnect.apple.com/v1/next"}
         with patch.dict(os.environ, CREDENTIALS), patch.object(train, "ios_review_sampling_builds", return_value=[]), patch.object(
             train, "ios_phased_release", return_value=None
         ), patch.object(train, "_sync_canary_builds", return_value=True) as sync:
-            held = train.promote_ios_beta(dry_run=True, asc=Mock(side_effect=fake_asc), rest_call=fake_rest)
+            held = train.promote_ios_beta(dry_run=True, asc=Mock(side_effect=fake_asc), rest_call=paged_rest)
         self.assertIn("ios-beta=hold", held)
-        self.assertIn("incomplete", held)
+        self.assertIn("exceeds", held)
         sync.assert_not_called()
 
     def test_held_changes_auto_halt_is_reported_as_queued_and_missing_notes_do_not_block_it(self):

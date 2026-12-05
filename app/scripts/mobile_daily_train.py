@@ -58,6 +58,7 @@ import mobile_store_promote as promote  # noqa: E402
 import mobile_testflight_canary as testflight  # noqa: E402
 
 IOS_PUBLIC_BETA_GROUP = "Everyone"
+IOS_BETA_GROUP_BUILD_PAGES = 10  # x200 builds; the group listing keeps expired builds
 IOS_BETA_MIN_SOAK_HOURS = 20.0
 
 APP_ID = promote.APP_ID
@@ -873,21 +874,29 @@ def ios_beta_group_sampling_builds(rest_call, group_id: str) -> list[str]:
     canaryBuilds list instead of dropping it to 2% sampling. A truncated or
     unreadable listing fails closed (the caller holds).
     """
-    status, payload = rest_call(
-        "GET",
+    # Expired builds stay listed in the group (the public group has hundreds),
+    # so follow pagination up to a hard cap; an unfinished listing holds.
+    path = (
         f"/v1/betaGroups/{urllib.parse.quote(group_id, safe='')}/builds"
-        "?limit=200&fields%5Bbuilds%5D=version,expired,processingState",
+        "?limit=200&fields%5Bbuilds%5D=version,expired,processingState"
     )
-    if status != 200:
-        raise TrainError(f"App Store Connect beta group builds lookup failed: HTTP {status}")
-    if (payload.get("links") or {}).get("next"):
-        raise TrainError("App Store Connect beta group builds listing is incomplete")
     builds = []
-    for build in payload["data"]:
-        attrs = _attributes(build)
-        if attrs.get("expired") is False and attrs.get("processingState") == "VALID":
-            builds.append(str(attrs["version"]))
-    return builds
+    for _ in range(IOS_BETA_GROUP_BUILD_PAGES):
+        status, payload = rest_call("GET", path)
+        if status != 200:
+            raise TrainError(f"App Store Connect beta group builds lookup failed: HTTP {status}")
+        for build in payload["data"]:
+            attrs = _attributes(build)
+            if attrs.get("expired") is False and attrs.get("processingState") == "VALID":
+                builds.append(str(attrs["version"]))
+        path = (payload.get("links") or {}).get("next")
+        if not path:
+            return builds
+        if not str(path).startswith("https://api.appstoreconnect.apple.com/"):
+            raise TrainError("App Store Connect beta group builds pagination link is not an ASC URL")
+    raise TrainError(
+        f"App Store Connect beta group builds listing exceeds {IOS_BETA_GROUP_BUILD_PAGES} pages"
+    )
 
 
 def promote_ios_beta(
