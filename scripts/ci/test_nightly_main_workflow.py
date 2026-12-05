@@ -118,17 +118,9 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("mobile-app-checks.yml", "journeys-hermetic-merge-group", "runs-on"): "ubuntu-latest",
     ("mobile-app-checks.yml", "journeys-hermetic-merge-group", "timeout-minutes"): "30",
     ("mobile-app-checks.yml", "android-compile-smoke-merge-group", "runs-on"): "ubuntu-latest",
-    ("mobile-app-checks.yml", "android-compile-smoke-merge-group", "timeout-minutes"): "35",
-    # SCA-6904: Gradle's Maven Central 429 retry window is shared by every
-    # Android job (app/android/gradle.properties: 7 attempts from 10 s, 630 s),
-    # and Flutter retries a throttled build once, so a cold job can spend the
-    # measured ~11 min setup plus ~21 min of backoff — about 32 min. The old
-    # 25-min caps turned that recoverable throttle into a timeout. Every
-    # Android Gradle job takes the emulator job's 35-min ceiling; p50 stays 13.
-    ("mobile-app-checks.yml", "android-compile-smoke", "timeout-minutes"): "35",
-    ("mobile-app-checks.yml", "android-unit-tests", "timeout-minutes"): "35",
+    ("mobile-app-checks.yml", "android-compile-smoke-merge-group", "timeout-minutes"): "25",
     ("mobile-app-checks.yml", "android-unit-tests-merge-group", "runs-on"): "ubuntu-latest",
-    ("mobile-app-checks.yml", "android-unit-tests-merge-group", "timeout-minutes"): "35",
+    ("mobile-app-checks.yml", "android-unit-tests-merge-group", "timeout-minutes"): "25",
     ("mobile-app-checks.yml", "android-emulator-checks-merge-group", "runs-on"): "ubuntu-latest",
     ("mobile-app-checks.yml", "android-emulator-checks-merge-group", "timeout-minutes"): "35",
     ("mobile-app-checks.yml", "ios-compile-check-merge-group", "runs-on"): "macos-26",
