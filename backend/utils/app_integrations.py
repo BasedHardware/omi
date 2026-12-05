@@ -8,6 +8,7 @@ import os
 import time
 
 import httpx
+from config.conversation_processing_retry import RetryableDependencyFailure
 from utils.plugin_transport import plugin_transport
 
 from utils.http_client import (
@@ -76,8 +77,13 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-class ExternalIntegrationFanoutError(RuntimeError):
-    """At least one durable finalization webhook did not acknowledge delivery."""
+class ExternalIntegrationFanoutError(RetryableDependencyFailure):
+    """At least one durable finalization webhook did not acknowledge delivery.
+
+    Raised only for retryable outcomes (5xx, 408/425/429, timeout, open
+    circuit), so the job keeps its full attempt budget and the terminal attempt
+    drops the delivery instead of dead-lettering the conversation.
+    """
 
 
 # A retry only helps when the destination may answer differently next time.
