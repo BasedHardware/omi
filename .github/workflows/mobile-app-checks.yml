@@ -493,6 +493,12 @@ jobs:
           path: journey-evidence
           if-no-files-found: warn
 
+  # Gradle resolves its plugin classpath from Maven Central, which throttles the
+  # shared runner egress with HTTP 429. The properties are shared by every
+  # Android Gradle job, and two cold attempts (Flutter's own retry) can add
+  # up to 2 x 310 s of backoff, so every Android Gradle job carries the
+  # emulator job's 35-minute ceiling instead of a 25-minute one that cannot
+  # hold the measured cold path plus a throttle.
   android-compile-smoke:
     name: Android Compile Smoke
     runs-on: ubuntu-latest
@@ -500,7 +506,7 @@ jobs:
     if: >-
       !cancelled() && needs.changes.result == 'success'
       && (github.event_name != 'merge_group' && (github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')))
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       # Read by app/android/app/build.gradle (ndkVersion) and the NDK install
       # step below; test_mobile_ci_infra_guards.py keeps it equal to
@@ -672,7 +678,7 @@ jobs:
     if: >-
       !cancelled() && needs.changes.result == 'success'
       && (github.event_name != 'merge_group' && (github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')))
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       # Read by app/android/app/build.gradle (ndkVersion) and the NDK install
       # step below; test_mobile_ci_infra_guards.py keeps it equal to
@@ -1311,7 +1317,7 @@ jobs:
   android-compile-smoke-merge-group:
     name: Android Compile Smoke (merge group)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       # Read by app/android/app/build.gradle (ndkVersion) and the NDK install
       # step below; test_mobile_ci_infra_guards.py keeps it equal to
@@ -1326,7 +1332,7 @@ jobs:
   android-unit-tests-merge-group:
     name: Android JVM Unit Tests (merge group)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       # Read by app/android/app/build.gradle (ndkVersion) and the NDK install
       # step below; test_mobile_ci_infra_guards.py keeps it equal to

@@ -66,6 +66,9 @@ import 'package:omi/services/wals/mobile_batch_upload_hold.dart';
 import 'package:omi/services/wals/mobile_held_wal_signal.dart';
 import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/cv1_wal_repair.dart';
+import 'package:omi/services/experiments/cv1_wal_repair_gate.dart';
+import 'dart:typed_data';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
@@ -107,6 +110,7 @@ part 'wal_server_cancel.dart';
 part 'conversation_wal_snapshot.dart';
 part 'pendant_playback_copy.dart';
 part 'wal_phone_first_custody.dart';
+part 'cv1_wal_repair_pass.dart';
 
 class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   MobileBatchUploadHold? mobileBatchUploadHold;

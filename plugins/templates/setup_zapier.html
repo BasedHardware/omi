@@ -84,11 +84,6 @@
 			}
 		}
 	</style>
-	<script>
-		function handleShowClick() {
-			document.querySelector("#password").innerHTML = "{{ uid }}";
-		}
-	</script>
 </head>
 
 <body>
@@ -109,22 +104,32 @@
 		<div>
 			{% if error_message %}
 			<p>{{ error_message }}</p>
+			{% elif status == "enabled" %}
+			<details>
+				<summary>Show Zapier credentials</summary>
+				<p><label>Account ID (Secret Key field in Zapier) <input readonly value="{{ uid }}"></label></p>
+				{% if connection_token %}
+				<p><label>Integration Token <input readonly value="{{ connection_token }}"></label></p>
+				<p>Copy this token into your Zapier connection. It is shown only here.</p>
+				{% endif %}
+			</details>
+			{% if omi_token and not connection_token %}
+			<form action="/zapier/connect" method="post">
+				<input type="hidden" name="uid" value="{{ uid }}">
+				<input type="hidden" name="omi_token" value="{{ omi_token }}">
+				<button type="submit">Generate integration token</button>
+				<p>This replaces any previously generated token. Update Zapier after generating a replacement.</p>
+			</form>
 			{% endif %}
-			{% if status == "enabled" %}
-			<div style="padding: 1rem; diplay: flex; flex-direction: row; gap: 0.5rem; align-items: center;">
-				<span><strong>Secret Key:</strong> </span>
-				<span id="password">
-					<span>***</span>
-					<span onclick="handleShowClick()">👀 (show)</span>
-				</span>
-			</div>
 			<form action="/zapier/disconnect" method="post">
 				<input type="hidden" name="uid" value="{{ uid }}">
+				<input type="hidden" name="omi_token" value="{{ omi_token }}">
 				<button type="submit">Disconnect</button>
 			</form>
 			{% else %}
 			<form action="/zapier/connect" method="post">
 				<input type="hidden" name="uid" value="{{ uid }}">
+				<input type="hidden" name="omi_token" value="{{ omi_token }}">
 				<button type="submit">Connect to Zapier</button>
 			</form>
 			{% endif %}

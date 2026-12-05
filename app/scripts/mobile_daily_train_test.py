@@ -21,8 +21,9 @@ import unittest
 import unittest.mock
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 _SPEC = importlib.util.spec_from_file_location("mobile_daily_train", Path(__file__).with_name("mobile_daily_train.py"))
 train = importlib.util.module_from_spec(_SPEC)
@@ -30,21 +31,28 @@ sys.modules[_SPEC.name] = train
 _SPEC.loader.exec_module(train)
 promote = train.promote
 
+
 # Rollout hops call the read-only PostHog capture-health check, which fails
 # closed offline. Every test runs with it green unless it patches its own;
 # CaptureHealthWiringTests and mobile_capture_health_test.py cover it.
 _CAPTURE_HEALTH_GREEN = patch.object(train, "capture_health_hold", return_value=None)
 _STORE_BUILD_LOOKUP = patch.object(train, "ios_version_build_number", return_value="1")
 _LEGACY_PLAY = patch.dict(train.os.environ, {"TRAIN_ANDROID_AUTO_SUBMIT": "false"})
+_TEST_CEILINGS = patch.dict(
+    train.ANDROID_ROLLOUT_CEILINGS,
+    dict.fromkeys((1340, 1522, 1527, 1530, 1605), Decimal("1")),
+)
 
 
 def setUpModule():
     _CAPTURE_HEALTH_GREEN.start()
     _STORE_BUILD_LOOKUP.start()
     _LEGACY_PLAY.start()
+    _TEST_CEILINGS.start()
 
 
 def tearDownModule():
+    _TEST_CEILINGS.stop()
     _LEGACY_PLAY.stop()
     _STORE_BUILD_LOOKUP.stop()
     _CAPTURE_HEALTH_GREEN.stop()
@@ -1546,7 +1554,7 @@ class AndroidTests(unittest.TestCase):
         self.assertEqual(summary, "android=dry-run:staged-stamp 1.0.554 1340 @10% (no gate receipt; would stamp and hold)")
         client.edits().tracks().update.assert_not_called()
 
-    def test_ladder_hop_retains_every_apk_code(self):
+    def test_ladder_parks_a_rollout_with_multiple_apk_codes(self):
         client = Mock()
         staged = {
             "name": STALE_RECEIPT_NAME,
@@ -1560,10 +1568,9 @@ class AndroidTests(unittest.TestCase):
             promote, "play_track", side_effect=lambda c, e, name: tracks[name]
         ), patch.object(train, "ensure_release_notes") as ensure_notes:
             summary = train.run_android(dry_run=False, release_date="2026-10-06")
-        self.assertEqual(summary, "android=staged 1.0.554 1340 @10%")
-        body = client.edits().tracks().update.call_args.kwargs["body"]
-        self.assertEqual(body["releases"][0]["versionCodes"], ["1340", "1339"])
-        self.assertEqual(body["releases"][0]["userFraction"], 0.10)
+        self.assertIn("codes ['1340', '1339'] at 5.00%; ambiguous version codes", summary)
+        client.edits().tracks().update.assert_not_called()
+        client.edits().commit.assert_not_called()
         ensure_notes.assert_not_called()
 
     def test_ladder_dry_run_validates_the_notes_fallback(self):
@@ -1780,7 +1787,7 @@ class PinTests(unittest.TestCase):
                 with self.assertRaisesRegex(train.TrainError, "X.Y.Z/build or none"):
                     train.store_pin("TRAIN_PIN_IOS")
 
-    def test_a_matching_ios_pin_still_submits(self):
+    def test_slow_external_beta_review_still_submits_the_exact_store_pin(self):
         asc = FakeASC(
             live_responses(
                 extra={
@@ -1790,20 +1797,89 @@ class PinTests(unittest.TestCase):
             )
         )
 
-        def fake_run(command, **kwargs):
-            return Mock(returncode=0)
+        def beta_request(token, path, *args):
+            if "versionString" in path:
+                return {"data": []}
+            if path.startswith("apps/"):
+                version_row = version("new-version", "1.0.554", "WAITING_FOR_REVIEW")
+                version_row["relationships"] = {"build": {"data": {"id": "b1334"}}}
+                return {"data": [version_row], "included": [
+                    build("b1334", "1334") | {"type": "builds"},
+                ]}
+            if path.startswith("builds/b1334?"):
+                return beta_snapshot("WAITING_FOR_BETA_REVIEW")
+            self.fail(f"unexpected beta request {path} {args}")
 
+        output = io.StringIO()
         with patch.dict(train.os.environ, CREDENTIALS | {"TRAIN_PIN_IOS": "1.0.554/1334"}), patch.object(
             train, "_asc_rest_token", return_value="faketoken"
-        ), patch.object(train, "ios_phased_release_should_complete", return_value=(False, "no phased release")), patch.object(
-            train, "ios_phased_release_paused", return_value=False
-        ), patch.object(train, "_attach_phased_release"), patch.object(
-            promote.subprocess, "run", side_effect=fake_run
-        ), patch.object(promote, "require_notes", return_value="- New thing"), patch.object(
-            train, "ensure_release_notes"
-        ):
+        ), patch.object(train.testflight, "asc_request", side_effect=beta_request), patch.object(
+            train, "ios_phased_release_should_complete", return_value=(False, "no phased release")
+        ), patch.object(train, "ios_phased_release_paused", return_value=False), patch.object(
+            train, "_attach_phased_release"
+        ), patch.object(promote, "submit_ios") as submit, patch.object(
+            promote, "require_notes", return_value="- New thing"
+        ), patch.object(train, "ensure_release_notes"), redirect_stdout(output):
             summary = train.run_ios(dry_run=False, release_date="2026-10-06", scoped_daily=True, asc=asc)
         self.assertTrue(summary.startswith("ios=submit"))
+        self.assertEqual(submit.call_args.args[0], promote.IOSBuild("b1334", "1.0.554", "1334"))
+        receipt = json.loads(output.getvalue().split("IOS_TESTFLIGHT_CANARY ", 1)[1].splitlines()[0])
+        self.assertEqual(receipt["outcome"], "waiting")
+        self.assertEqual(receipt["pin"], "1.0.554/1334")
+        self.assertFalse(receipt["member"])
+        self.assertFalse(receipt["explicit_email_sent"])
+
+    def test_concrete_operator_brake_holds_candidate_even_if_beta_could_proceed(self):
+        asc = FakeASC(live_responses())
+        with patch.dict(train.os.environ, CREDENTIALS | {"TRAIN_PIN_IOS": "1.0.554/1334"}), patch.object(
+            train, "ios_phased_release_should_complete", return_value=(False, "paused")
+        ), patch.object(train, "ios_phased_release_paused", return_value=True), patch.object(
+            train, "run_ios_canary"
+        ) as canary, patch.object(promote, "submit_ios") as submit:
+            summary = train.run_ios(dry_run=False, release_date="2026-10-06", scoped_daily=True, asc=asc)
+        self.assertIn("PAUSED", summary)
+        submit.assert_not_called()
+        canary.assert_not_called()
+
+    def test_concrete_capture_regression_holds_testflight_retry(self):
+        output = io.StringIO()
+        with patch.object(train, "_asc_rest_token", return_value="faketoken"), patch.object(
+            train, "capture_health_hold", return_value="56 wedge users/day, over the 50/day cap"
+        ) as health, patch.object(train.testflight, "asc_request") as request, redirect_stdout(output):
+            train.run_ios_canary(train.StorePin("1.0.554", "1334"), retry=True)
+        request.assert_not_called()
+        health.assert_called_once_with("ios", build="1334", allow_override=False)
+        self.assertIn('"outcome": "hold"', output.getvalue())
+        self.assertIn("56 wedge users/day", output.getvalue())
+
+    def test_canary_only_run_never_invokes_store_exposure_ladders(self):
+        env = {
+            "TRAIN_PLATFORM": "ios",
+            "TRAIN_IOS_CANARY_ONLY": "true",
+            "TRAIN_IOS_CANARY_PIN": "1.0.554/1334",
+            "TRAIN_PIN_IOS": "skip",
+        }
+        with patch.dict(train.os.environ, env), patch.object(train, "run_ios") as ios, patch.object(
+            train, "run_android"
+        ) as android, patch.object(train, "run_ios_canary") as canary:
+            self.assertEqual(train.main(["--advance-rollouts"]), 0)
+        canary.assert_called_once_with(train.StorePin("1.0.554", "1334"), retry=True)
+        ios.assert_not_called()
+        android.assert_not_called()
+
+    def test_replacing_attached_binary_requires_and_records_specific_reason(self):
+        candidate = train.IOSCandidate("b1340", "1.0.554", 1340)
+        previous = {"id": "b1334", "attributes": {"version": "1334"}}
+        with patch.object(train, "_asc_rest_token", return_value="faketoken"), patch.object(
+            train.testflight, "versions", return_value=[({}, previous)]
+        ), patch.dict(train.os.environ, {"TRAIN_IOS_REPLACEMENT_REASON": ""}):
+            with self.assertRaisesRegex(train.TrainError, "1.0.554/1334 is already attached"):
+                train.check_ios_replacement(candidate)
+            with patch.dict(train.os.environ, {"TRAIN_IOS_REPLACEMENT_REASON": "SCA-1: recording stops"}), redirect_stdout(io.StringIO()) as output:
+                train.check_ios_replacement(candidate)
+        self.assertIn('"previous": "1.0.554/1334"', output.getvalue())
+        self.assertIn('"replacement": "1.0.554/1340"', output.getvalue())
+        self.assertIn("SCA-1: recording stops", output.getvalue())
 
     def test_a_drifted_ios_pin_fails_closed_before_any_mutation(self):
         asc = FakeASC(live_responses())
@@ -2138,7 +2214,8 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         }
 
     def test_default_submits_a_pinned_build_with_guard_and_preserves_public_base(self):
-        self.assertIn("automatic review commit accepted", self.run_train())
+        with patch.dict(train.ANDROID_ROLLOUT_CEILINGS, {1698: Decimal("0.01")}, clear=True):
+            self.assertIn("automatic review commit accepted", self.run_train())
         self.client.edits().commit.assert_called_once_with(
             packageName=promote.PACKAGE_NAME, editId="edit", changesInReviewBehavior="ERROR_IF_IN_REVIEW",
         )
@@ -2179,6 +2256,71 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.assertIn("unverified review state", self.run_train())
         self.client.edits().tracks().update.assert_not_called()
 
+    def test_ceiling_blocks_eligible_hop_and_pending_stamp_on_both_entry_points(self):
+        for advance_only in (False, True):
+            for marker in (train.ANDROID_AUTO_ROLLOUT, train.ANDROID_AUTO_REVIEW):
+                name = STALE_RECEIPT_NAME.replace("1.0.554", "1.0.553") + marker
+                with self.subTest(advance_only=advance_only, marker=marker), redirect_stdout(io.StringIO()) as output:
+                    self.production["releases"] = self.production["releases"][:1]
+                    self.staged(name)
+                    self.production["releases"][-1]["versionCodes"] = ["1698"]
+                    self.lifecycle(name, train.PLAY_PUBLISHED, code=1698)
+                    self.assertIn(
+                        "1698 @1% held (next fraction 10% exceeds ceiling 1%)",
+                        train.run_android(
+                            dry_run=False, release_date="2026-10-06",
+                            advance_only=advance_only, scoped_daily=not advance_only,
+                        ),
+                    )
+                    self.assertIn("Android rollout hold: code 1698 at 1.00%", output.getvalue())
+        self.client.edits().tracks().update.assert_not_called()
+        self.client.edits().commit.assert_not_called()
+
+    def test_newer_code_missing_or_invalid_ceiling_holds_on_both_entry_points(self):
+        name = STALE_RECEIPT_NAME.replace("1.0.554", "1.0.553") + train.ANDROID_AUTO_REVIEW
+        self.staged(name)
+        self.production["releases"][-1]["versionCodes"] = ["1699"]
+        self.lifecycle(name, train.PLAY_PUBLISHED, code=1699)
+        for patch_values, reason in (
+            ({}, "missing ceiling"),
+            ({1699: "bad"}, "invalid ceiling"),
+            ({1699: Decimal("NaN")}, "invalid ceiling"),
+            ({1699: Decimal("1.01")}, "invalid ceiling"),
+        ):
+            for advance_only in (False, True):
+                with self.subTest(patch_values=patch_values, advance_only=advance_only), patch.dict(
+                    train.ANDROID_ROLLOUT_CEILINGS, patch_values
+                ):
+                    self.assertIn(
+                        f"1699 @1% held ({reason})",
+                        train.run_android(
+                            dry_run=False, release_date="2026-10-06",
+                            advance_only=advance_only, scoped_daily=not advance_only,
+                        ),
+                    )
+        self.client.edits().tracks().update.assert_not_called()
+        self.client.edits().commit.assert_not_called()
+
+    def test_shared_watcher_still_advances_ios_while_android_is_held(self):
+        self.staged(STALE_RECEIPT_NAME + train.ANDROID_AUTO_REVIEW)
+        self.production["releases"][-1]["versionCodes"] = ["1698"]
+        run_ios = train.run_ios
+        with (
+            patch.dict(train.os.environ, CREDENTIALS | {
+                "TRAIN_PLATFORM": "both", "TRAIN_ADVANCE_ROLLOUTS": "true",
+            }),
+            patch.object(train, "run_ios", side_effect=lambda **kwargs: run_ios(asc=FakeASC(live_responses()), **kwargs)),
+            patch.object(train, "ios_phased_release_should_complete", return_value=(True, "window closed")),
+            patch.object(train, "_complete_phased_release") as complete,
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            self.assertEqual(train.main([]), 0)
+        complete.assert_called_once_with("live")
+        self.assertIn("ios=advance (released to everyone (jump to 100%))", output.getvalue())
+        self.assertIn("1698 @1% held (next fraction 10% exceeds ceiling 1%)", output.getvalue())
+        self.client.edits().tracks().update.assert_not_called()
+        self.client.edits().commit.assert_not_called()
+
     def test_first_published_observation_starts_the_window_without_a_hop(self):
         name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_REVIEW
         self.staged(name)
@@ -2193,7 +2335,8 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_ROLLOUT
         self.staged(name)
         self.lifecycle(name, train.PLAY_PUBLISHED)
-        self.assertIn("@10%", self.run_train())
+        with patch.dict(train.ANDROID_ROLLOUT_CEILINGS, {1340: Decimal("0.10")}):
+            self.assertIn("@10%", self.run_train())
         release, base = self.client.edits().tracks().update.call_args.kwargs["body"]["releases"]
         self.assertEqual(release["userFraction"], 0.10)
         self.assertTrue(release["name"].endswith(train.ANDROID_AUTO_REVIEW))
@@ -2335,6 +2478,67 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
             self.assertEqual(train.main([]), 0)
         self.assertIn("android=parked (Play requires manual review submission)", output.getvalue())
         self.client.edits().commit.assert_called_once()
+
+def beta_snapshot(state, *, member=False):
+    groups = [{"type": "betaGroups", "id": train.testflight.EVERYONE}] if member else []
+    return {
+        "data": {"relationships": {
+            "betaGroups": {"data": groups},
+            "buildBetaDetail": {"data": {"id": "beta-detail"}},
+        }},
+        "included": [{"type": "buildBetaDetails", "id": "beta-detail",
+                      "attributes": {"externalBuildState": state}}],
+    }
+
+
+class EveryoneCanaryTest(unittest.TestCase):
+    BUILD = {"id": "build-exact"}
+    GROUP = {"data": {"attributes": {"name": "Everyone", "isInternalGroup": False}}}
+
+    def test_submit_for_beta_review_then_retry_after_approval(self):
+        request = Mock(side_effect=[
+            beta_snapshot("READY_FOR_BETA_SUBMISSION"), {}, beta_snapshot("WAITING_FOR_BETA_REVIEW"),
+        ])
+        current = Mock(return_value=self.BUILD)
+        self.assertEqual(train.testflight.reconcile(request, current), ("waiting", False, "WAITING_FOR_BETA_REVIEW"))
+        self.assertEqual(request.call_args_list[1], call("betaAppReviewSubmissions", "POST", {
+            "data": {"type": "betaAppReviewSubmissions",
+                     "relationships": {"build": {"data": {"type": "builds", "id": "build-exact"}}}},
+        }))
+
+        request = Mock(side_effect=[
+            beta_snapshot("BETA_APPROVED"), self.GROUP, {}, beta_snapshot("IN_BETA_TESTING", member=True),
+        ])
+        self.assertEqual(train.testflight.reconcile(request, current), ("available", True, "IN_BETA_TESTING"))
+        self.assertEqual(request.call_args_list[2], call(f"betaGroups/{train.testflight.EVERYONE}/relationships/builds", "POST", {
+            "data": [{"type": "builds", "id": "build-exact"}],
+        }))
+        self.assertEqual(request.call_count, 4)
+
+    def test_late_approval_for_superseded_pin_cannot_assign_membership(self):
+        request = Mock(side_effect=[beta_snapshot("READY_FOR_BETA_TESTING"), self.GROUP])
+        current = Mock(side_effect=[self.BUILD, {"id": "replacement"}])
+        self.assertEqual(train.testflight.reconcile(request, current),
+                         ("superseded-or-held", False, "READY_FOR_BETA_TESTING"))
+        self.assertEqual(request.call_count, 2)
+
+    def test_retries_read_back_an_assignment_that_already_landed(self):
+        request = Mock(return_value=beta_snapshot("IN_BETA_TESTING", member=True))
+        current = Mock(return_value=self.BUILD)
+        self.assertEqual(train.testflight.reconcile(request, current), ("available", True, "IN_BETA_TESTING"))
+        request.assert_called_once()
+
+        request = Mock(side_effect=[
+            beta_snapshot("READY_FOR_BETA_TESTING"), self.GROUP, train.testflight.CanaryError("response lost"),
+            beta_snapshot("IN_BETA_TESTING", member=True),
+        ])
+        self.assertEqual(train.testflight.reconcile(request, current), ("available", True, "IN_BETA_TESTING"))
+
+    def test_membership_alone_does_not_claim_external_availability(self):
+        request = Mock(return_value=beta_snapshot("READY_FOR_BETA_TESTING", member=True))
+        self.assertEqual(train.testflight.reconcile(request, Mock(return_value=self.BUILD)),
+                         ("waiting", True, "READY_FOR_BETA_TESTING"))
+
 
 if __name__ == "__main__":
     unittest.main()
