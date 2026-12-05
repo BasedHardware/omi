@@ -242,7 +242,6 @@ class TestBYOKSubscriptionEntitlements:
         paid = Subscription(plan=PlanType(plan), status=SubscriptionStatus.active)
         monkeypatch.setattr(users.users_db, 'is_byok_active', lambda _uid: True)
         monkeypatch.setattr(users, 'request_has_llm_byok_key', lambda: True)
-        monkeypatch.setattr(users, 'get_byok_key', lambda _provider: None)
         monkeypatch.setattr(enforcement, 'get_byok_key', lambda _provider: None)
         monkeypatch.setattr(enforcement, 'is_marketplace_reviewer', lambda _uid: False)
         monkeypatch.setattr(enforcement.users_db, 'get_user_valid_subscription', lambda _uid, **kwargs: paid)

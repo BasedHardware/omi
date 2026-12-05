@@ -31,6 +31,7 @@ separate path is deliberate: a server build without this module refuses it, wher
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import time
@@ -80,9 +81,41 @@ MAX_ACCOUNT_SESSIONS = 3
 SLOT_TTL_SECONDS = 60
 SLOT_RENEW_SECONDS = 20
 SLOT_CLOSE_MARGIN_SECONDS = 15
+SLOT_REPLACEMENT_POLL_SECONDS = 2
+SLOT_HANDOFF_SECONDS = 8
+# Each active slot has a companion reservation. A reconnect reserves its own
+# install's slot and waits for provider cleanup before claiming it.
+_SLOT_ADMIT = """
+local slots = #KEYS / 2
+local function claim(i)
+    redis.call('SET', KEYS[i], ARGV[2], 'EX', ARGV[3])
+    return i
+end
+local free = 0
+for i = 1, slots do
+    local owner = redis.call('GET', KEYS[i])
+    local pending = redis.call('GET', KEYS[i + slots])
+    if pending and string.sub(pending, 1, #ARGV[1]) == ARGV[1] then
+        if pending ~= ARGV[2] then return 0 end
+        if owner then return -i end
+        redis.call('DEL', KEYS[i + slots])
+        return claim(i)
+    end
+    if owner and string.sub(owner, 1, #ARGV[1]) == ARGV[1] then
+        if pending then return 0 end
+        redis.call('SET', KEYS[i + slots], ARGV[2], 'EX', ARGV[4])
+        return -i
+    end
+    if not owner and not pending and free == 0 then free = i end
+end
+if free == 0 then return 0 end
+return claim(free)
+"""
 _SLOT_UPDATE = """
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
 if ARGV[2] == '0' then return redis.call('DEL', KEYS[1]) end
+if redis.call('EXISTS', KEYS[2]) == 1 then return -1 end
+if ARGV[2] == 'check' then return 1 end
 return redis.call('EXPIRE', KEYS[1], ARGV[2])
 """
 # A stream that was asked to finish is given this long to deliver its last words before it is cut.
@@ -124,8 +157,7 @@ OMI_LISTEN_LIVE_WORDS_AUDIO_SECONDS_TOTAL = Counter(
     'Seconds of audio received on display-only live-words connections',
 )
 
-# Reconnects on the same install can replace a local session. The Redis account slots independently
-# bound admission across backend replicas.
+# Wake a local incumbent immediately. Redis reservations also reach incumbents on other replicas.
 _sessions: dict[tuple[str, str], 'LiveWordsSession'] = {}
 
 
@@ -234,10 +266,7 @@ class LiveWordsSession:
 
     async def run(self) -> None:
         key = (self.uid, self.device)
-        previous = _sessions.get(key)
         _sessions[key] = self
-        if previous is not None:
-            previous.stop('replaced')
         try:
             if self.codec == 'opus':
                 self.decoder = _opus_decoder()
@@ -506,21 +535,40 @@ def device_key(websocket: WebSocket) -> str:
     return f'{platform}_{install}'
 
 
-async def _renew_account_slot(redis: Any, key: str, token: str, deadline: asyncio.Timeout) -> None:
+async def _watch_account_slot(
+    redis: Any, key: str, pending: str, token: str, deadline: asyncio.Timeout, session: LiveWordsSession
+) -> None:
     loop = asyncio.get_running_loop()
+    renew_at = loop.time() + SLOT_RENEW_SECONDS
     while True:
-        await asyncio.sleep(SLOT_RENEW_SECONDS)
+        await asyncio.sleep(SLOT_REPLACEMENT_POLL_SECONDS)
         started = loop.time()
+        renew = started >= renew_at
         try:
             async with asyncio.timeout(3):
-                renewed = await redis.eval(_SLOT_UPDATE, 1, key, token, SLOT_TTL_SECONDS)
+                result = await redis.eval(_SLOT_UPDATE, 2, key, pending, token, SLOT_TTL_SECONDS if renew else 'check')
         except Exception as error:
-            logger.warning('live words slot renewal failed type=%s', type(error).__name__)
-            return  # The existing deadline closes the stream before the slot expires.
-        if not renewed:
+            logger.warning('live words slot check failed type=%s', type(error).__name__)
+            if renew:
+                return  # The existing deadline closes the stream before the slot expires.
+            continue
+        if result == -1:
+            session.stop('replaced')
+            return
+        if result == 0:
             deadline.reschedule(loop.time())
             return
-        deadline.reschedule(started + SLOT_TTL_SECONDS - SLOT_CLOSE_MARGIN_SECONDS)
+        if renew:
+            deadline.reschedule(started + SLOT_TTL_SECONDS - SLOT_CLOSE_MARGIN_SECONDS)
+            renew_at = started + SLOT_RENEW_SECONDS
+
+
+async def _release_account_slot(redis: Any, key: str, token: str) -> None:
+    try:
+        async with asyncio.timeout(3):
+            await redis.eval(_SLOT_UPDATE, 1, key, token, 0)
+    except Exception as error:
+        logger.warning('live words slot release failed type=%s', type(error).__name__)
 
 
 async def run_live_words(websocket: WebSocket, uid: str, *, language: str, sample_rate: int, codec: str) -> None:
@@ -530,23 +578,49 @@ async def run_live_words(websocket: WebSocket, uid: str, *, language: str, sampl
         raise WebSocketException(code=1008, reason='Live words are off')
     if codec not in CODECS or sample_rate != SAMPLE_RATE or (codec == 'opus' and opuslib is None):
         raise WebSocketException(code=1008, reason='Unsupported audio format')
-    token = uuid.uuid4().hex
+    device = device_key(websocket)
+    device_prefix = hashlib.sha256(device.encode()).hexdigest() + ':'
+    token = device_prefix + uuid.uuid4().hex
+    keys = [f'live_words:account_slot:{{{uid}}}:{i}' for i in range(MAX_ACCOUNT_SESSIONS)]
+    pending_keys = [f'{key}:next' for key in keys]
     loop = asyncio.get_running_loop()
-    started = loop.time()
+    redis: Any = None
+    reservation = None
     try:
-        async with asyncio.timeout(3):
+        async with asyncio.timeout(SLOT_HANDOFF_SECONDS):
             redis = await get_async_redis_client()
-            for slot in range(MAX_ACCOUNT_SESSIONS):
-                key = f'live_words:account_slot:{uid}:{slot}'
-                if await redis.set(key, token, nx=True, ex=SLOT_TTL_SECONDS):
+            while True:
+                started = loop.time()
+                async with asyncio.timeout(3):
+                    slot = await redis.eval(
+                        _SLOT_ADMIT,
+                        len(keys) + len(pending_keys),
+                        *keys,
+                        *pending_keys,
+                        device_prefix,
+                        token,
+                        SLOT_TTL_SECONDS,
+                        SLOT_HANDOFF_SECONDS + 1,
+                    )
+                if slot == 0:
+                    raise WebSocketException(code=1008, reason='Session limit')
+                if slot > 0:
+                    key, pending = keys[slot - 1], pending_keys[slot - 1]
+                    reservation = None  # The admission script already consumed it.
                     break
-            else:
-                raise WebSocketException(code=1008, reason='Session limit')
+                reservation = pending_keys[-slot - 1]
+                previous = _sessions.get((uid, device))
+                if previous is not None:
+                    previous.stop('replaced')
+                await asyncio.sleep(0.1)
     except WebSocketException:
         raise
     except Exception as error:
         logger.warning('live words slot admission failed type=%s', type(error).__name__)
         raise WebSocketException(code=1013, reason='Live words unavailable') from error
+    finally:
+        if reservation is not None:
+            await _release_account_slot(redis, reservation, token)
 
     try:
         async with asyncio.timeout_at(started + SLOT_TTL_SECONDS - SLOT_CLOSE_MARGIN_SECONDS) as deadline:
@@ -555,17 +629,16 @@ async def run_live_words(websocket: WebSocket, uid: str, *, language: str, sampl
             except RuntimeError as error:
                 logger.error('live words accept failed uid=%s error_type=%s', uid, type(error).__name__)
                 return
-            renewal = create_named_task(_renew_account_slot(redis, key, token, deadline), name='live_words_slot_renew')
+            session = LiveWordsSession(websocket, uid, device, codec, language)
+            watcher = create_named_task(
+                _watch_account_slot(redis, key, pending, token, deadline, session), name='live_words_slot_watch'
+            )
             try:
-                await LiveWordsSession(websocket, uid, device_key(websocket), codec, language).run()
+                await session.run()
             finally:
-                renewal.cancel()
-                await asyncio.gather(renewal, return_exceptions=True)
+                watcher.cancel()
+                await asyncio.gather(watcher, return_exceptions=True)
     except TimeoutError:
         logger.info('event=live_words action=slot_expired uid=%s', uid)
     finally:
-        try:
-            async with asyncio.timeout(3):
-                await redis.eval(_SLOT_UPDATE, 1, key, token, 0)
-        except Exception as error:
-            logger.warning('live words slot release failed type=%s', type(error).__name__)
+        await _release_account_slot(redis, key, token)

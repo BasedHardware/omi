@@ -195,21 +195,39 @@ async def test_opus_frames_are_decoded_and_a_bad_frame_is_skipped(h, monkeypatch
     await asyncio.wait_for(task, timeout=1)
 
 
-async def test_a_new_connection_from_the_same_install_replaces_the_old_one(h):
-    first, second, other = Phone('abc'), Phone('abc'), Phone('other')
-    one = start(first)
-    first.audio()
-    await until(lambda: ('owner', 'ios_abc') in module._sessions)
-    three = start(other)
-    await until(lambda: ('owner', 'ios_other') in module._sessions)
-    two = start(second)
-    await asyncio.wait_for(one, timeout=1)
-    assert first.closed == (module.CLOSE_REPLACED, 'replaced')
-    assert other.closed is None and second.closed is None
-    assert set(module._sessions) == {('owner', 'ios_abc'), ('owner', 'ios_other')}
-    second.leave()
-    other.leave()
-    await asyncio.wait_for(asyncio.gather(two, three), timeout=1)
+@pytest.mark.parametrize('other_replica', [False, True])
+async def test_an_install_can_reconnect_at_the_account_limit_after_cleanup(h, monkeypatch, other_replica):
+    monkeypatch.setattr(module, 'SLOT_REPLACEMENT_POLL_SECONDS', 0.02)
+    phones = [Phone(install) for install in ('abc', 'other', 'third')]
+    tasks = [start(phone) for phone in phones]
+    finishing, cleaned = asyncio.Event(), asyncio.Event()
+
+    async def finish_provider(*args, **kwargs):
+        finishing.set()
+        await cleaned.wait()
+
+    h.aborted.side_effect = finish_provider
+    try:
+        await until(lambda: h.dial.await_count == 3)
+        if other_replica:
+            # Redis is shared, but a different replica has no local incumbent registry.
+            monkeypatch.setattr(module, '_sessions', {})
+        reconnect = Phone('abc')
+        phones.append(reconnect)
+        tasks.append(start(reconnect))
+
+        await asyncio.wait_for(finishing.wait(), timeout=1)
+        assert not reconnect.accepted and h.dial.await_count == 3
+        cleaned.set()
+        await until(lambda: reconnect.accepted)
+        assert phones[0].closed == (module.CLOSE_REPLACED, 'replaced')
+        assert all(phone.closed is None for phone in phones[1:])
+        await until(lambda: h.dial.await_count == 4)
+    finally:
+        cleaned.set()
+        for phone in phones:
+            phone.leave()
+        await asyncio.wait_for(asyncio.gather(*tasks), timeout=2)
     assert module._sessions == {}
 
 
