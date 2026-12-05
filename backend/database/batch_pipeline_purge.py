@@ -43,6 +43,9 @@ def _belongs(data: dict, conversation_id: str | None) -> bool:
         *(data.get('source_conversation_ids') or []),
         *((data.get('source_alias_fallback') or {}).get('prior_dependencies') or []),
     }
+    entries = data.get('entries')
+    if isinstance(entries, list):
+        identities.update(entry.get('conversation_id') for entry in entries if isinstance(entry, dict))
     if binding and 'capture_at' in data:
         from utils.sync.capture import chunk_identity
 

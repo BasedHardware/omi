@@ -16,6 +16,15 @@ def input_expiring(job: dict) -> bool:
     return job.get('state') == 'dead' and job.get('dead_letter_reason') == REASON
 
 
+def artifact_missing(job: dict) -> bool:
+    # Fail closed even if a later writer changes the state around this marker.
+    # An expiring GPU input uses the SAME exact-bundle repair protocol. This
+    # marker authorizes replacement, never a claim that GCS confirmed absence.
+    return (job.get('artifact_disposition') or {}).get('state') == 'missing' or (
+        input_expiring(job) and job.get('input_expiring_leg') == 'gpu'
+    )
+
+
 def _clock(value: object) -> float | None:
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         return None
