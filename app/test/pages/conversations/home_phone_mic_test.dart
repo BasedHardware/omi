@@ -60,14 +60,16 @@ class _FakeDevice extends ChangeNotifier implements DeviceProvider {
   @override
   int displayBatteryLevel = -1;
 
-  /// The sheet's Connect: shows as connecting until its (fake, two-second) attempt ends.
+  /// The sheet's Connect: shows as connecting until its attempt ends (two seconds, or [hang] until
+  /// a test completes it).
   int userReconnects = 0;
+  Completer<void>? hang;
   @override
   Future<void> reconnectSavedDeviceFromUser(String trigger) async {
     userReconnects++;
     isConnecting = true;
     notifyListeners();
-    await Future<void>.delayed(const Duration(seconds: 2));
+    await (hang?.future ?? Future<void>.delayed(const Duration(seconds: 2)));
     isConnecting = false;
     notifyListeners();
   }
@@ -498,6 +500,36 @@ void main() {
       expect(find.descendant(of: connect, matching: find.text('Try Again')), findsOneWidget);
       expect(record, findsOneWidget);
       await shoot(tester, '009-mobile-ios-not-nearby-phone-mic-sheet');
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('an attempt still running past the deadline ends the card in Try Again, which joins it',
+        (tester) async {
+      await pumpHeader(tester, _FakeCapture(), paired: omi, height: 620);
+      device(tester).hang = Completer<void>();
+      await openSheet(tester);
+      await tester.tap(connect);
+      await tester.pump();
+      await tester.pump(PhoneMicSheet.attemptTimeout);
+      await tester.pumpAndSettle();
+      // The transport is still trying (the pill says so), but the card has given its verdict.
+      expect(device(tester).isConnecting, isTrue);
+      expect(textOf(tester, title), "Omi isn't nearby");
+      expect(find.descendant(of: connect, matching: find.text('Try Again')), findsOneWidget);
+      await tester.tap(connect);
+      await tester.pump();
+      expect(textOf(tester, status), 'Connecting…');
+      expect(device(tester).userReconnects, 2);
+      device(tester).hang!.complete();
+      await tester.pump(PhoneMicSheet.minimumWait);
+      await tester.pumpAndSettle();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('the pendant reads its status to a screen reader, and opens Device Settings', (tester) async {
+      await pumpHeader(tester, _FakeCapture(), paired: omi, height: 620);
+      await openSheet(tester);
+      expect(find.semantics.byLabel('Omi, Not connected, Device Settings'), findsOneWidget);
       debugDefaultTargetPlatformOverride = null;
     });
 

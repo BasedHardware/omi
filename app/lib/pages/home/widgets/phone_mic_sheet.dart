@@ -126,7 +126,8 @@ class PhoneMicSheet extends StatefulWidget {
   /// this long before it says not nearby, so the card does not flash.
   static const Duration minimumWait = Duration(seconds: 6);
 
-  /// No attempt waits longer than this before it says not nearby (ux-contract §17.9).
+  /// No Connect waits longer than this before the card says not nearby (ux-contract §17.9). The card's
+  /// own verdict then stands even if the transport is still trying; Try Again joins that attempt.
   static const Duration attemptTimeout = Duration(seconds: 30);
 
   /// How long the connected card stays before the sheet closes itself.
@@ -142,8 +143,9 @@ class _PhoneMicSheetState extends State<PhoneMicSheet> {
   bool _closing = false;
 
   Future<void> _connect() async {
-    // One attempt at a time: ours, or one the app is already running on its own.
-    if (_attempting || (context.read<DeviceProvider?>()?.isConnecting ?? false)) return;
+    // One Connect at a time. A reconnect the app is already running is joined, not duplicated: the
+    // saved-pendant reconnect waits for the running attempt's outcome.
+    if (_attempting) return;
     OmiHaptics.medium();
     setState(() {
       _attempting = true;
@@ -172,7 +174,8 @@ class _PhoneMicSheetState extends State<PhoneMicSheet> {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       OmiHaptics.success();
       await Future<void>.delayed(PhoneMicSheet.backHold);
-      if (mounted) widget.onBack();
+      // Close only this sheet: if something was pushed over it meanwhile, leave it for the X.
+      if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) widget.onBack();
     });
   }
 
@@ -227,13 +230,17 @@ class _PhoneMicSheetState extends State<PhoneMicSheet> {
     final connected = context.select<DeviceProvider?, bool>((d) => d?.connectedDevice != null);
     final providerConnecting = context.select<DeviceProvider?, bool?>((d) => d?.isConnecting) ?? widget.connecting;
     final battery = context.select<DeviceProvider?, int>((d) => d?.displayBatteryLevel ?? -1);
+    // The card's own verdict outranks the provider flag, so a transport attempt that outlives the
+    // card's deadline still ends in Try Again rather than an endless Connecting.
     final link = connected
         ? _Link.back
-        : (_attempting || providerConnecting)
+        : _attempting
             ? _Link.connecting
             : _notNearby
                 ? _Link.notNearby
-                : _Link.away;
+                : providerConnecting
+                    ? _Link.connecting
+                    : _Link.away;
     if (link == _Link.back) _closeWhenBack();
 
     final since = widget.disconnectedSince;
@@ -256,7 +263,7 @@ class _PhoneMicSheetState extends State<PhoneMicSheet> {
         // The device itself opens its settings, as a product image does in a device list.
         Semantics(
           button: true,
-          label: '$deviceName, ${l10n.deviceSettings}',
+          label: '$title, $status, ${l10n.deviceSettings}',
           excludeSemantics: true,
           onTap: widget.onDeviceSettings,
           child: GestureDetector(
