@@ -24,7 +24,7 @@ would still write the same state. The rule changes who gets the lock next
 (`utils/conversations/v3/end_priority.py`):
 
 - **The End's task waits.** The first pass of a user-lane delivery that finds the lock held claims it again
-  every 0.5 s for at most 8 s (at most 16 further claims, one read of the lock document each), then answers
+  every 1 s for at most 8 s (at most 8 further claims, one read of the lock document each), then answers
   busy exactly as before. While it waits it keeps a Redis key that says an End is waiting for this account
   (two-second life, set again at every step, removed when the wait ends). An in-flight Firestore claim can finish after the retry deadline. A successful claim then runs under the usual release guard. The delivery's pass budget is
   checked at every step. Follow-up passes of the same delivery do not wait.
@@ -55,7 +55,7 @@ Off, the End's task answers busy at once and no pass reads or writes the key.
 It acts only for accounts whose End travels on the user lane (`stage_queues`). The two extra wakes
 `fast_end_feedback` schedules 15 and 35 seconds after an End are user-lane tasks too: each waits and keeps
 the key the same way if it finds the lock held, so up to three waiting deliveries of one account can
-overlap; they share one key and each makes at most its own 16 claims.
+overlap; they share one key and each makes at most its own 8 claims.
 
 ## Known limit: the End's pass inherits the outline calls that were still owed
 
@@ -114,8 +114,8 @@ the lock.
 
 ## Cost
 
-Per End that finds the lock held (about one in six user-lane deliveries on the sampled day): at most 16
-lock-document reads, 16 Redis transactions of two commands each, and one waiter removal, against which it saves the task deliveries the queue would
+Per End that finds the lock held (about one in six user-lane deliveries on the sampled day): at most 8
+lock-document reads, 8 Redis transactions of two commands each, and one waiter removal, against which it saves the task deliveries the queue would
 have retried. Per background pass of an admitted account: one Redis `EXISTS` per outline model call, no
 Firestore operation. Per pass that steps aside: the reads of the load it throws away and one next-minute
 wake. An occupied mark costs one Redis transaction of two additional commands before yielding.

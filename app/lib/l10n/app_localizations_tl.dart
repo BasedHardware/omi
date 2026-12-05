@@ -13698,7 +13698,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get connectAgentComputerAgentsSubtitle =>
-      'Kopyahin ang isang prompt. Gagawa ang Omi ng key para lang sa agent na iyon at ipapadala ito nang ligtas.';
+      'Nag-sign in ang Muse. Ang iba ay tatanggap ng isang prompt na may key na para lang sa kanila, na ipinapadala nang secure.';
 
   @override
   String get connectAgentOtherAgent => 'Ibang Agent';
@@ -16827,4 +16827,177 @@ class AppLocalizationsTl extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Ang $price para sa unang taon ng Pro ay magtatapos sa $date';
   }
+
+  @override
+  String get connectAgentAdd => 'Magdagdag ng Agent';
+
+  @override
+  String get connectAgentAddTitle => 'Magdagdag ng Agent';
+
+  @override
+  String get connectAgentAddBody =>
+      'Pangalanan ang agent na gusto mong ikonekta. May sarili itong key, kaya makikita mo kung kailan ito huling gumamit ng Omi at mababawi mo ito nang hiwalay.';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, ang assistant ko…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Maglagay ng pangalan para sa agent.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Gumamit ng $max karakter o mas kaunti.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Gumamit ng pangalan nang walang “(Omi app)”.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'May nakakonekta ka nang agent na may pangalang $name. Buksan na lang ito mula sa listahan.';
+  }
+
+  @override
+  String get connectAgentCopyKeyInstead => 'Hindi Mabuksan ang mga Link? Kopyahin na Lang ang Key';
+
+  @override
+  String get connectAgentCopyKeyHint =>
+      'Para sa mga agent na nag-iimbak ng mga secret sa vault na ikaw lang ang nagpupuno.';
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Nakopya na ang key. I-paste ito sa secret vault lang ng iyong agent, pagkatapos ay burahin ang iyong clipboard.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Kopyahin ang mismong Key?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Kahit sinong may hawak ng key na ito ay maaaring magbasa ng iyong mga alaala at pag-uusap sa Omi hanggang sa bawiin mo ito. I-paste ito sa secret vault lang ng $name, hindi kailanman sa chat.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Kopyahin ang Key';
+
+  @override
+  String get connectAgentKeyWhat => 'Key';
+
+  @override
+  String get connectAgentReconnect => 'Muling Kumonekta Gamit ang Bagong Link';
+
+  @override
+  String get connectAgentSignInSubtitle => 'Kumokonekta sa pamamagitan ng Omi sign-in';
+
+  @override
+  String connectAgentUsesConnection(String app) {
+    return 'Gumagamit ng koneksyon mo sa $app';
+  }
+
+  @override
+  String get connectAgentYourAgents => 'Iba Pang Mga Agent';
+
+  @override
+  String get connectAgentYourAgentsSubtitle =>
+      'Mga coding agent at kahit anong agent na nakakaintindi ng MCP. Magdagdag ng hangga\'t gusto mo.';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'Ididiskonekta ang $name?';
+  }
+
+  @override
+  String get connectMuseSubtitle => 'Nag-sign in ang Muse sa Omi. Walang key na kukopyahin.';
+
+  @override
+  String get connectMuseStepPrompt => 'I-paste ang prompt sa Muse';
+
+  @override
+  String get connectMuseStepPromptBody => 'Ise-set up ng Muse ang Omi connection at hihingan ka ng client ID.';
+
+  @override
+  String get connectMuseStepClientId => 'Ilagay ang client ID ng Omi';
+
+  @override
+  String connectMuseStepClientIdBody(String clientId) {
+    return 'I-type ang $clientId kapag nagtanong ang Muse, at iwanang blangko ang client secret.';
+  }
+
+  @override
+  String get connectMuseStepApprove => 'Buksan ang link at mag-sign in sa Omi';
+
+  @override
+  String get connectMuseStepApproveBody =>
+      'Nagpapadala ang Muse ng sign-in link sa iyo. I-approve ang Omi gamit ang parehong account na ginagamit mo rito, pagkatapos ay bumalik.';
+
+  @override
+  String get connectMuseCopyClientId => 'Kopyahin ang Client ID';
+
+  @override
+  String get connectMuseClientIdWhat => 'Client ID';
+
+  @override
+  String get homeAgentCardTitle => 'Ikonekta sa Omi ang mga AI tool na ginagamit mo na';
+
+  @override
+  String get homeAgentCardBody =>
+      'I-connect ang ChatGPT, Claude, o ang iyong sariling agent para makasagot ito batay sa iyong mga pag-uusap at alaala.';
+
+  @override
+  String get onboardingAiToolsTitle => 'Anong AI ang ginagamit mo?';
+
+  @override
+  String get onboardingAiToolsSubtitle =>
+      'Maaaring ibigay ng Omi sa mga ito ang iyong mga alaala at pag-uusap. Piliin ang lahat ng angkop.';
+
+  @override
+  String get onboardingAiToolsCoding => 'Mga Coding Agent';
+
+  @override
+  String get onboardingAiToolsPersonal => 'Mga Personal na Agent';
+
+  @override
+  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
+
+  @override
+  String get onboardingAiToolsOther => 'Iba pa';
+
+  @override
+  String get onboardingAiToolsConnect => 'I-connect Na';
+
+  @override
+  String get onboardingAiToolsLater => 'Mamaya';
+
+  @override
+  String get connectAgentAgents => 'Mga Agent';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Naghihintay na makakonekta';
+
+  @override
+  String get connectAgentLinkOnce => 'Ang link ay gagana nang isang beses lamang at mag-e-expire sa loob ng 1 oras.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Bagong Link';
+
+  @override
+  String get onboardingAiToolsNone => 'Hindi ako gumagamit ng mga AI tool';
+
+  @override
+  String get onboardingAiToolsPick => 'Pumili ng isa para ikonekta ito sa Omi.';
+
+  @override
+  String get deviceLinkNotConnected => 'Hindi konektado';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Hindi konektado mula noong $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return 'Wala sa malapitan ang $device';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Ilapit ito, o tingnan kung nakacharge ito';
 }

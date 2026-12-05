@@ -13691,7 +13691,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get connectAgentComputerAgentsSubtitle =>
-      'Kopiere einen Prompt. Omi erstellt einen Schlüssel nur für diesen Agenten und sendet ihn sicher.';
+      'Muse meldet sich an. Die anderen bekommen je einen Prompt mit einem Schlüssel nur für sie, der sicher übermittelt wird.';
 
   @override
   String get connectAgentOtherAgent => 'Anderer Agent';
@@ -16819,4 +16819,177 @@ class AppLocalizationsDe extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Erstes Jahr Pro für $price nur bis zum $date';
   }
+
+  @override
+  String get connectAgentAdd => 'Agent hinzufügen';
+
+  @override
+  String get connectAgentAddTitle => 'Agent hinzufügen';
+
+  @override
+  String get connectAgentAddBody =>
+      'Gib dem Agenten, den du verbinden möchtest, einen Namen. Er bekommt einen eigenen Schlüssel, sodass du sehen kannst, wann er Omi zuletzt genutzt hat, und ihn einzeln widerrufen kannst.';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, mein Assistent…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Gib einen Namen für den Agenten ein.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Verwende $max Zeichen oder weniger.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Verwende einen Namen ohne „(Omi app)“.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'Du hast bereits einen Agenten namens $name verbunden. Öffne ihn stattdessen aus der Liste.';
+  }
+
+  @override
+  String get connectAgentCopyKeyInstead => 'Kannst du keine Links öffnen? Kopiere stattdessen den Schlüssel';
+
+  @override
+  String get connectAgentCopyKeyHint =>
+      'Für Agenten, die Secrets nur in einem Tresor speichern, den du selbst ausfüllst.';
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Schlüssel kopiert. Füge ihn nur in den Secret-Tresor deines Agenten ein und leere danach die Zwischenablage.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Den Schlüssel selbst kopieren?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Jeder mit diesem Schlüssel kann deine Omi-Erinnerungen und -Unterhaltungen lesen, bis du ihn widerrufst. Füge ihn nur in den Secret-Tresor von $name ein, niemals in einen Chat.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Schlüssel kopieren';
+
+  @override
+  String get connectAgentKeyWhat => 'Schlüssel';
+
+  @override
+  String get connectAgentReconnect => 'Mit neuem Link neu verbinden';
+
+  @override
+  String get connectAgentSignInSubtitle => 'Verbindet sich über Omi-Anmeldung';
+
+  @override
+  String connectAgentUsesConnection(String app) {
+    return 'Nutzt deine $app-Verbindung';
+  }
+
+  @override
+  String get connectAgentYourAgents => 'Weitere Agenten';
+
+  @override
+  String get connectAgentYourAgentsSubtitle =>
+      'Coding-Agenten und jeder Agent, der MCP versteht. Füge so viele hinzu, wie du magst.';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return '$name trennen?';
+  }
+
+  @override
+  String get connectMuseSubtitle => 'Muse meldet sich bei Omi an. Kein Schlüssel zum Kopieren.';
+
+  @override
+  String get connectMuseStepPrompt => 'Füge den Prompt in Muse ein';
+
+  @override
+  String get connectMuseStepPromptBody => 'Muse richtet die Omi-Verbindung ein und fragt dich nach einer Client-ID.';
+
+  @override
+  String get connectMuseStepClientId => 'Gib die Client-ID von Omi ein';
+
+  @override
+  String connectMuseStepClientIdBody(String clientId) {
+    return 'Gib $clientId ein, wenn Muse dich danach fragt, und lasse das Client-Secret leer.';
+  }
+
+  @override
+  String get connectMuseStepApprove => 'Öffne den Link und melde dich bei Omi an';
+
+  @override
+  String get connectMuseStepApproveBody =>
+      'Muse schickt dir einen Anmelde-Link. Bestätige Omi mit demselben Konto, das du auch hier verwendest, und komm dann zurück.';
+
+  @override
+  String get connectMuseCopyClientId => 'Client-ID kopieren';
+
+  @override
+  String get connectMuseClientIdWhat => 'Client-ID';
+
+  @override
+  String get homeAgentCardTitle => 'Verbinden Sie die KI-Tools, die Sie bereits verwenden, mit Omi';
+
+  @override
+  String get homeAgentCardBody =>
+      'Verbinde ChatGPT, Claude oder deinen eigenen Agenten, damit er aus deinen Unterhaltungen und Erinnerungen antworten kann.';
+
+  @override
+  String get onboardingAiToolsTitle => 'Welche KI verwendest du?';
+
+  @override
+  String get onboardingAiToolsSubtitle =>
+      'Omi kann ihnen deine Erinnerungen und Unterhaltungen geben. Wähle alle Zutreffenden aus.';
+
+  @override
+  String get onboardingAiToolsCoding => 'Coding-Agenten';
+
+  @override
+  String get onboardingAiToolsPersonal => 'Persönliche Agenten';
+
+  @override
+  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
+
+  @override
+  String get onboardingAiToolsOther => 'Andere';
+
+  @override
+  String get onboardingAiToolsConnect => 'Jetzt verbinden';
+
+  @override
+  String get onboardingAiToolsLater => 'Später';
+
+  @override
+  String get connectAgentAgents => 'Agenten';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Wartet auf Verbindung';
+
+  @override
+  String get connectAgentLinkOnce => 'Der Link funktioniert einmal und läuft nach 1 Stunde ab.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Neuer Link';
+
+  @override
+  String get onboardingAiToolsNone => 'Ich nutze keine KI-Tools';
+
+  @override
+  String get onboardingAiToolsPick => 'Wählen Sie eines aus, um es mit Omi zu verbinden.';
+
+  @override
+  String get deviceLinkNotConnected => 'Nicht verbunden';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Nicht verbunden seit $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device ist nicht in der Nähe';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Bringen Sie es in die Nähe oder prüfen Sie, ob es geladen ist';
 }

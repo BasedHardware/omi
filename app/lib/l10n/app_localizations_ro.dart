@@ -13647,7 +13647,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get connectAgentComputerAgentsSubtitle =>
-      'Copiază un singur prompt. Omi creează o cheie doar pentru acel agent și o trimite în siguranță.';
+      'Muse se autentifică. Celelalte primesc un singur prompt cu o cheie doar pentru ele, trimis în siguranță.';
 
   @override
   String get connectAgentOtherAgent => 'Alt agent';
@@ -16765,4 +16765,177 @@ class AppLocalizationsRo extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Oferta de $price pentru primul an de Pro se încheie pe $date';
   }
+
+  @override
+  String get connectAgentAdd => 'Adaugă un agent';
+
+  @override
+  String get connectAgentAddTitle => 'Adaugă un agent';
+
+  @override
+  String get connectAgentAddBody =>
+      'Dă un nume agentului pe care vrei să-l conectezi. Primește o cheie proprie, așa că poți vedea când a folosit Omi ultima dată și o poți revoca independent.';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, asistentul meu…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Introdu un nume pentru agent.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Folosește cel mult $max de caractere.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Folosește un nume fără „(Omi app)”.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'Ai conectat deja un agent pe nume $name. Deschide-l în schimb din listă.';
+  }
+
+  @override
+  String get connectAgentCopyKeyInstead => 'Nu poți deschide linkuri? Copiază în schimb cheia';
+
+  @override
+  String get connectAgentCopyKeyHint =>
+      'Pentru agenții care păstrează secretele doar într-un seif pe care îl completezi tu.';
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Cheie copiată. Lipește-o doar în seiful de secrete al agentului tău, apoi golește clipboardul.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Copiezi chiar cheia?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Oricine are această cheie poate citi amintirile și conversațiile tale din Omi până când o revoci. Lipește-o doar în seiful de secrete al lui $name, niciodată într-un chat.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Copiază cheia';
+
+  @override
+  String get connectAgentKeyWhat => 'Cheie';
+
+  @override
+  String get connectAgentReconnect => 'Reconectează cu un link nou';
+
+  @override
+  String get connectAgentSignInSubtitle => 'Se conectează cu autentificarea Omi';
+
+  @override
+  String connectAgentUsesConnection(String app) {
+    return 'Folosește conexiunea ta cu $app';
+  }
+
+  @override
+  String get connectAgentYourAgents => 'Alți agenți';
+
+  @override
+  String get connectAgentYourAgentsSubtitle =>
+      'Agenți de programare și orice agent care acceptă MCP. Adaugă câți vrei.';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'Deconectezi $name?';
+  }
+
+  @override
+  String get connectMuseSubtitle => 'Muse se autentifică în Omi. Nicio cheie de copiat.';
+
+  @override
+  String get connectMuseStepPrompt => 'Lipește promptul în Muse';
+
+  @override
+  String get connectMuseStepPromptBody => 'Muse configurează conexiunea cu Omi și îți cere un ID de client.';
+
+  @override
+  String get connectMuseStepClientId => 'Introdu ID-ul de client Omi';
+
+  @override
+  String connectMuseStepClientIdBody(String clientId) {
+    return 'Scrie $clientId când te întreabă Muse și lasă câmpul pentru secretul clientului necompletat.';
+  }
+
+  @override
+  String get connectMuseStepApprove => 'Deschide linkul și autentifică-te în Omi';
+
+  @override
+  String get connectMuseStepApproveBody =>
+      'Muse îți trimite un link de autentificare. Aprobă Omi cu același cont pe care îl folosești aici, apoi revino.';
+
+  @override
+  String get connectMuseCopyClientId => 'Copiază ID-ul clientului';
+
+  @override
+  String get connectMuseClientIdWhat => 'ID-ul clientului';
+
+  @override
+  String get homeAgentCardTitle => 'Conectează la Omi instrumentele AI pe care le folosești deja';
+
+  @override
+  String get homeAgentCardBody =>
+      'Conectează ChatGPT, Claude sau propriul agent, ca să răspundă pe baza conversațiilor și amintirilor tale.';
+
+  @override
+  String get onboardingAiToolsTitle => 'Ce AI folosești?';
+
+  @override
+  String get onboardingAiToolsSubtitle =>
+      'Omi le poate oferi amintirile și conversațiile tale. Bifează toate variantele potrivite.';
+
+  @override
+  String get onboardingAiToolsCoding => 'Agenți de programare';
+
+  @override
+  String get onboardingAiToolsPersonal => 'Agenți personali';
+
+  @override
+  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
+
+  @override
+  String get onboardingAiToolsOther => 'Altele';
+
+  @override
+  String get onboardingAiToolsConnect => 'Conectează acum';
+
+  @override
+  String get onboardingAiToolsLater => 'Mai târziu';
+
+  @override
+  String get connectAgentAgents => 'Agenți';
+
+  @override
+  String get connectAgentWaitingToConnect => 'În așteptarea conexiunii';
+
+  @override
+  String get connectAgentLinkOnce => 'Linkul funcționează o singură dată și expiră în 1 oră.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Link nou';
+
+  @override
+  String get onboardingAiToolsNone => 'Nu folosesc instrumente AI';
+
+  @override
+  String get onboardingAiToolsPick => 'Alege unul pentru a-l conecta la Omi.';
+
+  @override
+  String get deviceLinkNotConnected => 'Neconectat';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Neconectat de la $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device nu este în apropiere';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Adu-l mai aproape sau verifică dacă este încărcat';
 }

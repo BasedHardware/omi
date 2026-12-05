@@ -8,6 +8,7 @@ import Speech
 import WidgetKit
 import BackgroundTasks
 import flutter_background_service_ios
+import Darwin
 
 extension FlutterError: Error {}
 // MARK: - Quick Actions Icon Patcher
@@ -199,6 +200,9 @@ final class QuickActionsIconPatcher: NSObject {
       self.runPeriodicSync(task)
     }
     OnDeviceOverflowPlugin.registerBackgroundTask()
+    // MetricKit summaries stay in a bounded in-memory queue until Dart drains
+    // them behind consent, identity and the power-telemetry kill switch.
+    if #available(iOS 13.0, *) { OmiMetricKitSubscriber.shared.register() }
     // The plugin registers in its own didFinishLaunching, which runs after launch under UIScene (iOS 18
     // raises). Register here first; its once-per-process guard makes the plugin's later calls no-ops.
     SwiftFlutterBackgroundServicePlugin.registerTaskIdentifier(
@@ -228,6 +232,36 @@ final class QuickActionsIconPatcher: NSObject {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
     OmiPostHogSetup.register(messenger: messenger)
+    FlutterMethodChannel(name: "com.omi/live_wal_receipt_durability", binaryMessenger: messenger)
+      .setMethodCallHandler { call, result in
+        guard call.method == "syncDirectory" else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        guard let arguments = call.arguments as? [String: Any], let rawPath = arguments["path"] as? String else {
+          result(FlutterError(code: "invalid_path", message: "directory path is required", details: nil))
+          return
+        }
+        let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        DispatchQueue.global(qos: .utility).async {
+          do {
+            try LiveWalReceiptDurability.syncDirectory(rawPath, documentsURL: documentsURL)
+            DispatchQueue.main.async { result(nil) }
+          } catch LiveWalReceiptDurabilityError.invalidPath {
+            DispatchQueue.main.async {
+              result(FlutterError(code: "invalid_path", message: "directory is outside app documents", details: nil))
+            }
+          } catch let LiveWalReceiptDurabilityError.syncFailed(message) {
+            DispatchQueue.main.async {
+              result(FlutterError(code: "directory_sync_failed", message: message, details: nil))
+            }
+          } catch {
+            DispatchQueue.main.async {
+              result(FlutterError(code: "directory_sync_failed", message: error.localizedDescription, details: nil))
+            }
+          }
+        }
+      }
     FlutterMethodChannel(name: "com.omi/device_health_policy", binaryMessenger: messenger).setMethodCallHandler { call, result in
       guard call.method == "setPolicy", let args = call.arguments as? [String: Any], let epoch = args["epoch"] as? NSNumber else {
         result(FlutterMethodNotImplemented); return
@@ -498,6 +532,26 @@ final class QuickActionsIconPatcher: NSObject {
             let seconds = Int64(usage.ru_utime.tv_sec) + Int64(usage.ru_stime.tv_sec)
             let micros = Int64(usage.ru_utime.tv_usec) + Int64(usage.ru_stime.tv_usec)
             result(seconds * 1000 + micros / 1000)
+            return
+        }
+        if call.method == "takeMetricKitPayloads" {
+            if #available(iOS 13.0, *) {
+                result(OmiMetricKitSubscriber.shared.take())
+            } else {
+                result([[String: Any]]())
+            }
+            return
+        }
+        if call.method == "clearMetricKitPayloads" {
+            if #available(iOS 13.0, *) { OmiMetricKitSubscriber.shared.clear() }
+            result(nil)
+            return
+        }
+        if call.method == "setMetricKitCollection" {
+            if #available(iOS 13.0, *) {
+                OmiMetricKitSubscriber.shared.setCollection((call.arguments as? Bool) == true)
+            }
+            result(nil)
             return
         }
         guard call.method == "read" else {

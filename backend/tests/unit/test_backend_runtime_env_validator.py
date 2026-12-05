@@ -624,7 +624,8 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         payload,
         flags=re.MULTILINE,
     )
-    translation_defaults = {
+    backend_defaults = {
+        'CLIENT_TELEMETRY_DEVICE_SIGNALS_EXPORT': 'off',
         'TRANSLATION_DEMAND_GATE_ENABLED': 'true',
         'TRANSLATION_ONOPEN_ENABLED': 'true',
         'TRANSLATION_ONDEMAND_MAX_SEGMENTS': '50',
@@ -635,7 +636,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         'TRANSLATION_ONDEMAND_GLOBAL_DAILY_CHARS': '1000000000',
         'TRANSLATION_ONDEMAND_MAX_CATCHUP_PAGES': '4',
     }
-    entries = ',\n'.join('        ' + json.dumps({'name': k, 'value': v}) for k, v in translation_defaults.items())
+    entries = ',\n'.join('        ' + json.dumps({'name': k, 'value': v}) for k, v in backend_defaults.items())
     payload = re.sub(
         r'("backend":\s*\{.*?"env":\s*\[\s*\{"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"\},)',
         lambda match: match.group(1) + '\n' + entries + ',',
@@ -3693,6 +3694,25 @@ def test_prod_backend_billing_key_is_public_project_token(monkeypatch):
     for job in deployed['jobs'].values():
         assert all(item['name'] != 'POSTHOG_BILLING_API_KEY' for item in job['env'])
     assert validator._validate_cloud_run(env_config, deployed, strict_provisional=False) == []
+
+
+def test_prod_capture_mark_token_is_only_on_cloud_run_backend():
+    """The mark token admits one event where the product family is off; listen and pusher use the product token."""
+    validator = load_validator()
+    manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)
+    prod = manifest['environments']['prod']
+    backend_env = prod['cloud_run']['services']['backend']['env']
+    token = prod['gke']['backend-listen']['env']['POSTHOG_PRODUCT_CAPTURE_TOKEN']['value']
+    assert backend_env['POSTHOG_CAPTURE_MARK_TOKEN'] == {'value': token, 'category': 'telemetry'}
+    assert 'POSTHOG_PRODUCT_CAPTURE_TOKEN' not in backend_env
+
+    classification = json.loads((ROOT.parent / 'config/deployment-setting-classification.json').read_text())
+    assert 'POSTHOG_CAPTURE_MARK_TOKEN' in classification['kinds']['config']
+    assert 'POSTHOG_CAPTURE_MARK_TOKEN' not in classification['kinds']['secret']
+
+    for scope, env in _manifest_env_blocks(prod):
+        if scope != 'cloud_run/backend':
+            assert 'POSTHOG_CAPTURE_MARK_TOKEN' not in env, scope
 
 
 def test_prod_product_capture_token_is_scoped_to_gke_listen_and_pusher():

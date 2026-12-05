@@ -750,7 +750,8 @@ def _validate_firestore_readiness_workflow_contract(
             f'workloadIdentityPools/{pool}-' in str(gate_with.get('workload_identity_provider'))
             for pool in ('omi-gha-deploy', 'omi-gha-notif')
         )
-        or gate_with.get('database', '(default)') != '(default)'
+        or gate_with.get('database', '(default)')
+        not in ('(default)', "${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}")
         or gate_step.get('if') is not None
         or gate_step.get('continue-on-error') not in (None, False)
         or (control_checkout is not None and gate_index < parsed_steps.index(control_checkout))

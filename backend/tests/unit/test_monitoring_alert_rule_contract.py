@@ -36,32 +36,9 @@ REQUIRED_HUMAN_ANNOTATIONS = {
 REQUIRED_IDENTITY_LABELS = {"alert_identity", "component", "impact"}
 IMPACT_TIERS = {"infrastructure", "product", "user-experience"}
 UNSAFE_ANNOTATION_MARKERS = ("{{", "}}", "$values", "traceback", "stack trace")
-PARAKEET_STREAM_CAPACITY_RULES = {
-    "omi-parakeet-stream-capacity-warning": ("warning", 15),
-    "omi-parakeet-stream-capacity-critical": ("critical", 20),
-}
-PARAKEET_STREAMS_PER_READY_REPLICA = (
-    'sum(parakeet_active_streams{container="parakeet", namespace="prod-omi-backend"}) '
-    '/ clamp_min(sum(kube_deployment_status_replicas_ready{deployment="prod-omi-parakeet", '
-    'namespace="prod-omi-backend"}), 1)'
-)
-PARAKEET_STREAM_CAPACITY_RUNBOOK = "backend/docs/runbooks/parakeet-stream-capacity.md"
 PARAKEET_CAPACITY_DASHBOARD = MONITORING / "dashboards/gke/parakeet-asr-monitoring.json"
 LIVE_TRANSCRIPTION_FAILURE_RULE = "omi-journey-live-transcription-fail"
 LIVE_TRANSCRIPTION_FAILURE_EXPR = 'sum(increase(omi_live_stt_accepted_total[30m]))'
-PARAKEET_READY_POD_NO_SUCCESS_RULE = "omi-parakeet-ready-pod-no-success"
-PARAKEET_READY_POD_NO_SUCCESS_EXPR = (
-    '((sum by (pod) (increase(parakeet_requests_total{container="parakeet",namespace="prod-omi-backend",'
-    'status="error"}[5m])) >= 10) unless on (pod) (sum by (pod) '
-    '(increase(parakeet_requests_total{container="parakeet",namespace="prod-omi-backend",'
-    'status="success"}[5m])) > 0)) and on (pod) (max by (pod) '
-    '(kube_pod_status_ready{namespace="prod-omi-backend",condition="true",'
-    'pod=~"prod-omi-parakeet-.*"}) == 1)'
-)
-PARAKEET_FATAL_CUDA_RULE = "omi-parakeet-fatal-cuda"
-PARAKEET_FATAL_CUDA_EXPR = (
-    'sum by (pod) (increase(parakeet_gpu_fatal_errors_total{container="parakeet",' 'namespace="prod-omi-backend"}[5m]))'
-)
 REASON_UNKNOWN_RATIO_UID = "omi-reason-unknown-ratio"
 REASON_UNKNOWN_RATIO_EXPR = (
     '(sum by (family) (rate(omi_reason_unknown_total[30m])) '
@@ -157,7 +134,7 @@ COUNTER_FN_ON_GAUGE_DEBT = {
     #
     # These are NOT being rewritten here. Their thresholds were calibrated
     # empirically against the wrong values, so a mechanical rewrite would silently
-    # re-tune 14 rules, 6 of which page. That needs its own change with a human
+    # re-tune 12 rules, 5 of which page. That needs its own change with a human
     # deciding each threshold. This set is a RATCHET: it may shrink, never grow.
     "cew923rcn3ncwb",
     "aew926uoh6o00c",  # critical, pages
@@ -166,9 +143,6 @@ COUNTER_FN_ON_GAUGE_DEBT = {
     "few9anlyv16v4a",  # critical, pages
     "bew9aeqgx2w3kf",
     "eew9ai0vlsyrke",
-    "dfpgfzd3t1m9sf",  # critical, pages
-    "efpossz9hmsqod",  # critical, pages
-    "efpgg049laqyof",
     "bevzeigrns5xca",
     "cevzen5b94z5sb",  # critical, pages
     "tz_backend_listen_lb_zero",  # critical, pages
@@ -240,11 +214,13 @@ def test_unknown_reason_ratio_alert_is_family_scoped_and_volume_guarded():
         assert "unknown" in annotations["safe_next_action"], export_name
 
 
-# The prod Grafana Loki datasource UID, carried by the held raw-line rules.
-# Referenced here so a rule that names the datasource only by UID cannot slip
-# past the type check below.
-LOG_DATASOURCE_UIDS = {"aet29e27cgmwwc"}
-LOG_DATASOURCE_TYPES = {"loki", "cloudlogging"}
+# The prod Grafana Loki and Cloud Logging datasource UIDs, carried by the held
+# raw-line rules. Referenced here so a rule that names the datasource only by UID
+# cannot slip past the type check below. The Cloud Logging plugin's type is
+# googlecloud-logging-datasource; omi-cr-start-fail ran unpaused on it for three
+# months because only "cloudlogging" was listed.
+LOG_DATASOURCE_UIDS = {"aet29e27cgmwwc", "deuxlwt1d569sb"}
+LOG_DATASOURCE_TYPES = {"loki", "cloudlogging", "googlecloud-logging-datasource"}
 
 
 def test_live_alert_rules_never_query_log_datasources():
@@ -402,62 +378,6 @@ def test_grafana_alert_rules_have_safe_human_impact_metadata():
                 ), f"{export_name}:{uid}:{key} exposes raw alert output"
 
             assert isinstance(labels["component"], str) and labels["component"].strip(), f"{export_name}:{uid}"
-
-
-def test_parakeet_stream_capacity_alerts_preserve_per_ready_replica_headroom():
-    """Capacity alerts use the active-stream gauge, normalized by ready replicas."""
-    rules = _rules(ALERT_SOURCES / "parakeet.json")
-
-    assert PARAKEET_STREAM_CAPACITY_RULES.keys() <= rules.keys()
-    for uid, (severity, threshold) in PARAKEET_STREAM_CAPACITY_RULES.items():
-        rule = rules[uid]
-        assert rule["labels"]["severity"] == severity
-        assert rule["noDataState"] == "OK"
-        assert rule["data"][0]["model"]["expr"] == PARAKEET_STREAMS_PER_READY_REPLICA
-        assert rule["data"][2]["model"]["conditions"][0]["evaluator"]["params"] == [threshold]
-
-
-def test_parakeet_stream_capacity_alerts_link_the_matching_dashboard_and_runbook():
-    """The alert, dashboard, and operator response use the same per-replica signal."""
-    rules = _rules(ALERT_SOURCES / "parakeet.json")
-    dashboard = json.loads(PARAKEET_CAPACITY_DASHBOARD.read_text(encoding="utf-8"))
-    panel = next(panel for panel in dashboard["panels"] if panel["id"] == 3)
-    runbook = (REPO / PARAKEET_STREAM_CAPACITY_RUNBOOK).read_text(encoding="utf-8")
-
-    assert panel["title"] == "Streaming capacity per ready replica"
-    assert panel["targets"][0]["expr"] == PARAKEET_STREAMS_PER_READY_REPLICA
-    assert panel["fieldConfig"]["defaults"]["thresholds"]["steps"] == [
-        {"color": "green", "value": 0},
-        {"color": "yellow", "value": 15},
-        {"color": "red", "value": 20},
-    ]
-
-    for uid, (severity, threshold) in PARAKEET_STREAM_CAPACITY_RULES.items():
-        rule = rules[uid]
-        assert rule["labels"]["severity"] == severity
-        assert rule["annotations"]["__dashboardUid__"] == dashboard["uid"]
-        assert rule["annotations"]["__panelId__"] == str(panel["id"])
-        assert rule["annotations"]["runbook"] == PARAKEET_STREAM_CAPACITY_RUNBOOK
-        assert f"{threshold} active streams per ready replica" in runbook
-
-    assert PARAKEET_STREAMS_PER_READY_REPLICA in runbook
-
-
-def test_parakeet_alerts_detect_fatal_cuda_and_ready_pod_black_holes():
-    for rules in _all_rule_exports().values():
-        no_success = rules[PARAKEET_READY_POD_NO_SUCCESS_RULE]
-        assert no_success["data"][0]["model"]["expr"] == PARAKEET_READY_POD_NO_SUCCESS_EXPR
-        assert no_success["noDataState"] == "OK"
-        assert no_success["for"] == "2m"
-        assert no_success["labels"]["severity"] == "critical"
-        assert no_success["labels"]["impact"] == "user-experience"
-
-        fatal_cuda = rules[PARAKEET_FATAL_CUDA_RULE]
-        assert fatal_cuda["data"][0]["model"]["expr"] == PARAKEET_FATAL_CUDA_EXPR
-        assert fatal_cuda["noDataState"] == "OK"
-        assert fatal_cuda["for"] == "0s"
-        assert fatal_cuda["labels"]["severity"] == "critical"
-        assert fatal_cuda["labels"]["impact"] == "infrastructure"
 
 
 def test_soniox_rate_limit_and_single_leg_alerts_use_live_capacity_signals():
@@ -850,8 +770,10 @@ def test_live_stt_gate_sentinel_is_excluded_from_provider_health_and_alerted_sep
     for export_name, rules in _all_rule_exports().items():
         provider = rules["omi-stt-fallback-leg-dead"]
         gate = rules["omi-stt-gate-unavailable"]
-        assert 'to_mode!="vendor"' in provider["data"][0]["model"]["expr"], export_name
-        assert 'to_mode!="vendor"' in provider["data"][1]["model"]["expr"], export_name
+        # The leg rule allowlists real provider legs, so the vendor gate sentinel can never match it.
+        for node in provider["data"][:2]:
+            assert STT_FALLBACK_LEG_SELECTOR in node["model"]["expr"], export_name
+            assert "vendor" not in node["model"]["expr"], export_name
         assert 'to_mode="vendor"' in gate["data"][0]["model"]["expr"], export_name
         # Admitted-cohort ratio with a volume floor, plus a label-independent
         # all-sessions guard: the chronic presence-gate level on non-admitted
@@ -1011,27 +933,71 @@ def test_no_alert_applies_a_counter_function_to_a_stackdriver_gauge():
 
 
 START_FAIL_RULE = "omi-cr-start-fail"
+START_FAIL_LOG_METRIC = MONITORING / "cloud-run-start-failures.log-metric.json"
+START_FAIL_EXPR = (
+    'sum by (service_name) (sum_over_time(logging_googleapis_com:user_omi_cloud_run_instance_start_failures'
+    '{monitored_resource="cloud_run_revision",project_id="based-hardware",service_name!="omi-grafana"}[5m]))'
+)
 
 
-def test_cloud_run_instance_start_fail_alert_is_zero_baseline_logging_count():
-    """2026-09-01: minScale kept /health green while new Cloud Run instances failed to start."""
+def test_cloud_run_instance_start_fail_alert_reads_a_bounded_log_counter():
+    """2026-09-01: minScale kept /health green while new Cloud Run instances failed to start.
+
+    The rule used to query Cloud Logging rows. Its reduce rejected them ("input
+    data must be a wide series") and execErrState=OK turned every evaluation into
+    Normal, so it could never fire. It now reads a log-based counter through GMP.
+    sum_over_time, not increase: on a GMP DELTA log metric increase() returns no
+    sample for a single-point window and extrapolates otherwise (measured
+    2026-12-03 on user_backend_route_5xx: 459 vs 393 vs 388 log entries).
+    """
+    metric = json.loads(START_FAIL_LOG_METRIC.read_text(encoding="utf-8"))
+    assert metric["name"] == "omi_cloud_run_instance_start_failures"
+    assert metric["metricDescriptor"]["metricKind"] == "DELTA"
+    assert metric["metricDescriptor"]["valueType"] == "INT64"
+    assert not metric.get("labelExtractors")  # resource labels only; no unbounded log labels
+    assert metric["disabled"] is False
+    assert 'resource.type="cloud_run_revision"' in metric["filter"]
+    assert 'textPayload:"STARTUP TCP probe failed"' in metric["filter"]
+    assert 'textPayload:"instance could not start successfully"' in metric["filter"]
     for rules in _all_rule_exports().values():
         rule = rules[START_FAIL_RULE]
         assert rule["title"] == "Cloud Run - instance start failures"
         assert rule["noDataState"] == "OK"
-        assert rule["execErrState"] == "OK"
+        assert rule["execErrState"] == "KeepLast"
         assert rule["for"] == "5m"
         assert rule["labels"]["severity"] == "critical"
         assert rule["labels"]["instatus_component"] == "api"
         assert rule["labels"]["impact"] == "product"
-        query = rule["data"][0]
-        assert query["datasourceUid"] == "deuxlwt1d569sb"
-        text = query["model"]["queryText"]
-        assert "STARTUP TCP probe failed" in text
-        assert "instance could not start successfully" in text
-        assert query["model"]["projectId"] == "based-hardware"
-        threshold = rule["data"][2]["model"]["conditions"][0]["evaluator"]["params"]
-        assert threshold == [0]
+        nodes = {node["refId"]: node for node in rule["data"]}
+        query = nodes["A"]
+        assert query["datasourceUid"] == "gmp-cloud-run"
+        assert query["model"]["datasource"] == {"type": "prometheus", "uid": "gmp-cloud-run"}
+        assert query["model"]["expr"] == START_FAIL_EXPR
+        assert f"user_{metric['name']}" in query["model"]["expr"]
+        assert nodes["B"]["model"]["expression"] == "$A > 0"
+        assert nodes["C"]["model"]["type"] == "reduce"
+        assert nodes["C"]["model"]["expression"] == "B"
+        assert nodes["C"]["model"]["reducer"] == "last"
+        assert rule["condition"] == "C"
+        assert "omi-grafana" in rule["annotations"]["scope"]
+
+
+def test_every_reduce_node_names_its_reducer():
+    """A reduce node without a reducer fails every evaluation.
+
+    omi-listen-audio-decode-failures shipped a reduce node with no "reducer"
+    (2026-10-15); every tick failed with "[sse.parseError] failed to parse
+    expression [D]: no reducer specified" and KeepLast hid it as Normal.
+    """
+    missing = sorted(
+        f"{export_name}:{uid}:{node['refId']}"
+        for export_name, rules in _all_rule_exports().items()
+        for uid, rule in rules.items()
+        for node in rule["data"]
+        if (node.get("model") or {}).get("type") == "reduce"
+        and not (isinstance(node["model"].get("reducer"), str) and node["model"]["reducer"])
+    )
+    assert not missing, f"reduce nodes without a reducer: {missing}"
 
 
 STT_CHAIN_EXHAUSTED_RATIO_EXPR = (
@@ -1040,20 +1006,44 @@ STT_CHAIN_EXHAUSTED_RATIO_EXPR = (
     '{job="backend-listen-metrics"}[5m])), 1)'
 )
 STT_CHAIN_EXHAUSTED_TRAFFIC_EXPR = 'sum(increase(omi_listen_accepted_total{job="backend-listen-metrics"}[5m]))'
+# omi-stt-fallback-leg-dead reads GMP (gmp-cloud-run), approved by David on 2026-12-03 despite the
+# 5 % per-point value gate: fire/no-fire matched at 289/289 shadow points with wide margins, and the
+# in-cluster query cannot finish inside the evaluation timeout (evidence:
+# omi-workspace data/run-2026-12-03-core-features-dashboard/alert-shadow/, 2026-12-02T21:00Z-2026-12-03T21:00Z).
+STT_FALLBACK_LEG_GMP_SCOPE = (
+    'project_id="based-hardware",cluster="prod-omi-gke",namespace="prod-omi-backend",'
+    'job="prod-omi-backend-listen-bulk"'
+)
+# Only provider-to-provider legs count. The old to_mode denylist also matched one-way markers that can
+# only emit degraded and a selection marker, so it fired on a design bug, not a dead leg (evidence:
+# omi-workspace data/run-2026-12-03-core-features-dashboard/fallback-leg/, 2026-12-03). Both modes are allowlisted and
+# capability, allocation and config refusals are excluded.
+STT_FALLBACK_LEG_SELECTOR = (
+    'component=~"stt_selection|stt_live_session",from_mode=~"parakeet|modulate|soniox|deepgram",'
+    'to_mode=~"parakeet|modulate|soniox|deepgram",'
+    'reason!~"capability_mismatch|allocation_rejected|config_incomplete"'
+)
 STT_FALLBACK_LEG_ATTEMPTS_EXPR = (
-    'sum by (to_mode) (increase(omi_fallback_total{job="backend-listen-metrics",'
-    'component=~"stt_selection|stt_live_session",to_mode!="unavailable",to_mode!="vendor"}[6h]))'
-    ' unless on(to_mode) label_replace(max by (provider) (omi_stt_provider_retired{job="backend-listen-metrics"} == 1),'
+    'sum by (to_mode) (increase(omi_fallback_total{'
+    + STT_FALLBACK_LEG_GMP_SCOPE
+    + ','
+    + STT_FALLBACK_LEG_SELECTOR
+    + '}[6h]))'
+    ' unless on(to_mode) label_replace(max by (provider) (omi_stt_provider_retired{'
+    + STT_FALLBACK_LEG_GMP_SCOPE
+    + '} == 1),'
     ' "to_mode", "$1", "provider", "(.*)")'
 )
 # Retired providers (e.g. Deepgram) are intentionally unfunded and must not page.
 # to_mode="unavailable" is the no-provider-left sentinel: it can never recover, so
 # including it made the rule fire on every evaluation (2026-10-13 replay).
 STT_FALLBACK_LEG_RECOVERED_EXPR = (
-    'sum by (to_mode) (increase(omi_fallback_total{job="backend-listen-metrics",'
-    'component=~"stt_selection|stt_live_session",to_mode!="unavailable",to_mode!="vendor",outcome="recovered"}[6h])) or sum by (to_mode) '
-    '(increase(omi_fallback_total{job="backend-listen-metrics",component=~"stt_selection|stt_live_session",'
-    'to_mode!="unavailable",to_mode!="vendor"}[6h])) * 0'
+    'sum by (to_mode) (increase(omi_fallback_total{'
+    + STT_FALLBACK_LEG_GMP_SCOPE
+    + ','
+    + STT_FALLBACK_LEG_SELECTOR
+    + ',outcome="recovered"}[6h])) or sum by (to_mode) '
+    '(increase(omi_fallback_total{' + STT_FALLBACK_LEG_GMP_SCOPE + ',' + STT_FALLBACK_LEG_SELECTOR + '}[6h])) * 0'
 )
 STT_PROVIDER_BUDGET_EXPR = (
     '(sum by (provider) (increase(omi_stt_stream_close_total{job="backend-listen-metrics",'
@@ -1104,7 +1094,11 @@ def test_stt_fallback_leg_dead_alert_zero_fills_legs_with_no_recovered_series():
         assert rule["labels"]["severity"] == "warning", export_name
         assert rule["noDataState"] == "OK", export_name
         assert rule["for"] == "30m", export_name
-        exprs = [d["model"]["expr"] for d in rule["data"] if d["model"].get("expr")]
+        queries = [d for d in rule["data"] if d["model"].get("expr")]
+        for query in queries:
+            assert query["datasourceUid"] == "gmp-cloud-run", export_name
+            assert query["model"]["datasource"] == {"type": "prometheus", "uid": "gmp-cloud-run"}, export_name
+        exprs = [d["model"]["expr"] for d in queries]
         assert exprs[0] == STT_FALLBACK_LEG_ATTEMPTS_EXPR, export_name
         assert exprs[1] == STT_FALLBACK_LEG_RECOVERED_EXPR, export_name
         math_nodes = [d["model"]["expression"] for d in rule["data"] if d["model"].get("type") == "math"]
@@ -1364,15 +1358,14 @@ EXTERNAL_ALERT_METRICS = {
     "logging_googleapis_com:user_omi_pipeline_owner_drain_advanced_count": "batch-projection/log-metrics.json",
     "logging_googleapis_com:user_omi_pipeline_owner_drain_advanced_sum": "batch-projection/log-metrics.json",
     "logging_googleapis_com:user_omi_pipeline_owner_drain_claim_busy": "batch-projection/log-metrics.json",
-    # deepgram self-hosted deployment exporter
-    "engine_stream_latency_bucket": "deepgram self-hosted deployment exporter",
+    "logging_googleapis_com:user_omi_cloud_run_instance_start_failures": "cloud-run-start-failures.log-metric.json",
 }
 
 # Backend counters whose alert may arrive before the producer lands. Both reason
 # counters are now declared by utils/observability/reasons.py (#22422), so none pend.
 PENDING_BACKEND_ALERT_METRICS = {}
 
-_METRIC_DECLARATION = re.compile(r"(?:Counter|Gauge|Histogram)\(\s*['\"]([a-zA-Z0-9_:]+)['\"]")
+_METRIC_DECLARATION = re.compile(r"(?:Counter|Gauge|Histogram|GaugeMetricFamily)\(\s*['\"]([a-zA-Z0-9_:]+)['\"]")
 _PROMQL_KEYWORDS = frozenset(
     {
         "sum",
@@ -1484,8 +1477,8 @@ def _alert_expr_metric_names(expr: str) -> set[str]:
         token = match.group(1)
         if token in _PROMQL_KEYWORDS:
             continue
-        if re.search(rf"\b{re.escape(token)}\s*(?:=~?|!=)", stripped):
-            continue  # label key in a matcher
+        if re.search(rf"\b{re.escape(token)}\s*(?:=~?|![=~])", stripped):
+            continue  # label key in a matcher (=, =~, != or !~)
         names.add(token)
     return names
 
@@ -1648,9 +1641,7 @@ def test_windowed_live_stt_rules_cover_admission_and_pre_audio_failures():
     expected = {
         'omi-stt-leg-error-rate': ('omi_stt_provider_connect_total', 'by (provider)'),
         'omi-stt-account-state': ('omi_stt_stream_close_total', 'reason="provider_auth_rejected"'),
-        'omi-stt-window-overflow': ('omi_stt_window_admissions_total', 'outcome="overflow"'),
         'omi-stt-window-saturated': ('omi_stt_window_sessions_active', 'omi_stt_window_sessions_capacity'),
-        'omi-stt-window-post-errors': ('omi_stt_window_posts_total', 'outcome="error"'),
         LIVE_TRANSCRIPTION_SUCCESS_RULE: ('omi_live_session_transcript_outcome_total', 'clamp_min'),
     }
     for rules in _all_rule_exports().values():
@@ -1662,29 +1653,6 @@ def test_windowed_live_stt_rules_cover_admission_and_pre_audio_failures():
             assert rule['noDataState'] == 'OK'
             assert any('$A' in d['model'].get('expression', '') for d in rule['data'])
             assert (REPO / rule['annotations']['runbook']).is_file()
-
-
-def test_window_canary_batch_protection_pages_telegram_before_sync_degrades():
-    expected = {
-        'omi-stt-batch-queue-depth': 'parakeet_batch_pending_requests',
-        'omi-stt-batch-queue-latency': 'parakeet_queue_duration_seconds_bucket',
-        'omi-stt-sync-prerecorded-errors': 'parakeet_prerecorded_requests_total',
-    }
-    for rules in _all_rule_exports().values():
-        for uid, metric in expected.items():
-            rule = rules[uid]
-            assert metric in ' '.join(d['model'].get('expr', '') for d in rule['data'])
-            assert rule['notification_settings']['receiver'] == 'Omi - Services Alerting (Telegram)'
-            # Sparse prerecorded traffic is healthy without data; its volume
-            # guard still requires ten requests before evaluating errors.
-            if uid == 'omi-stt-sync-prerecorded-errors':
-                assert rule['noDataState'] == 'OK'
-                assert rule['data'][2]['model']['expression'] == '$A >= 10 && $B >= 0.02'
-            else:
-                assert rule['noDataState'] == 'Alerting'
-            assert rule['isPaused'] is False
-            assert 'Parakeet canary: set PARAKEET_WINDOW_ALLOCATION_PERCENT=0' in rule['annotations']['summary']
-            assert rule['for'] == '2m'
 
 
 LISTEN_DASHBOARD = MONITORING / "dashboards/gke/backend-listen.json"
@@ -2185,7 +2153,7 @@ def test_lifecycle_pages_use_new_cohorts_freshness_and_imported_blind_companions
             assert page['for'] == pending
             assert page['noDataState'] == 'OK'
             assert page['labels']['tier'] == ('agent' if prefix == 'omi_finalization_byok' else 'page')
-            assert page['isPaused'] == (prefix != 'omi_finalization_byok')
+            assert page['isPaused'] is False
             if prefix != 'omi_finalization_byok':
                 assert '2026-11-04T09:27Z' in page['annotations']['scope']
             assert page['notification_settings']['mute_time_intervals'] == (

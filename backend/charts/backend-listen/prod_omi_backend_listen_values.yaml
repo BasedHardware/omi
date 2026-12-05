@@ -328,13 +328,21 @@ env:
   - name: AUDIO_ARCHIVE_READ_ENABLED
     value: "true"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED
-    value: "false"
+    value: "true"
   - name: AUDIO_ARCHIVE_PERCENT
     value: "100"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT
+    value: "5"
+  - name: BUCKET_AUDIO_CANONICAL_REGIONAL
+    value: "omi-audio-canonical-uc1"
+  - name: AUDIO_CANONICAL_REGIONAL_WAL_PERCENT
     value: "0"
+  - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT
+    value: "0"
+  - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED
+    value: "false"
   - name: BUCKET_AUDIO_DERIVED
-    value: ""
+    value: "omi-audio-derived-uc1"
   # Public client token for v2 cohort reads only; shared backend PostHog stays disabled.
   - name: PROACTIVITY_V2_POSTHOG_TOKEN
     value: "phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y"
@@ -424,6 +432,8 @@ env:
     value: "https://omi.me"
   - name: CLIENT_SUMMARIES_AT_CAP_ENABLED
     value: "true"
+  - name: BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS
+    value: "account_deleted"
   - name: ACCOUNT_DELETION_DISPATCH_MODE
     value: "cloud_tasks"
   - name: ACCOUNT_DELETION_TASKS_QUEUE
@@ -1074,4 +1084,4 @@ affinity:
 # Set bulkInterval to 60s to restore the prior bulk cadence.
 podMonitoring:
   bulkInterval: 120s
-  fastMetrics: 'omi_usage_month_total_shadow_total|backend_listen_active_ws_connections|pusher_active_ws_connections|privacy_.*|omi_audio_.*|omi_record_.*|omi_firestore_billed_reads_by_caller_total|omi_firestore_billed_writes_by_(caller|origin)_total|omi_firestore_caller_label_overflow_total|omi_batch_pipeline_(completed_audio_seconds|privacy_post_window_dead_letters|backlog_refused)_total|omi_batch_pipeline_delivered_share_(ratio|admitted_units)|omi_batch_pipeline_privacy_post_window_(dead_letter_units|pending)|.*_(timestamp|refreshed_at|observed_at)_seconds'
+  fastMetrics: 'omi_usage_month_total_shadow_total|backend_listen_active_ws_connections|pusher_active_ws_connections|privacy_.*|omi_audio_.*|omi_record_.*|omi_firestore_billed_reads_by_caller_total|omi_firestore_billed_writes_by_(caller|origin)_total|omi_firestore_caller_label_overflow_total|omi_batch_pipeline_(completed_audio_seconds|privacy_post_window_dead_letters|backlog_refused)_total|omi_batch_pipeline_delivered_share_(ratio|admitted_units)|omi_batch_pipeline_privacy_post_window_(account_deleted_oldest_age_seconds|dead_letter_units|execution_due|outcomes_total|pending|proof_due)|.*_(timestamp|refreshed_at|observed_at)_seconds'

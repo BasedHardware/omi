@@ -25,6 +25,7 @@ long unmatched prefix.
 from __future__ import annotations
 
 import time
+from collections.abc import Set as AbstractSet
 from typing import Any, Callable, ContextManager, Iterable, Mapping, Protocol
 
 from google.cloud import firestore
@@ -40,6 +41,9 @@ from database.batch_pipeline_purge import NAMESPACES
 from database.batch_pipeline_purge import delete_job as _delete_job
 from database.batch_pipeline_purge import erase_artifact as _erase_artifact
 from database.batch_pipeline_purge import erase_result as _erase_result
+from database.batch_pipeline_purge import INTAKE_RECORD_WAL_KINDS
+from database.batch_pipeline_purge import erase_intake_segments as _erase_intake_segments
+from database.batch_pipeline_purge import intake_purge_scope as _intake_scope
 from database.batch_pipeline_purge import row_belongs as _belongs
 from database.batch_pipeline_purge import row_references as _references
 from database.batch_pipeline_shadow_hook import mirror_refresh, purge_owner as purge_jobstore_owner
@@ -271,9 +275,28 @@ def purge_conversations(
     def settle() -> None:
         progress.settle_stuck(resolve)
 
-    def erase_dependent(namespace: str, table: str) -> Callable[[Any, Any], None]:
+    def erase_dependent(
+        namespace: str, table: str, segments: AbstractSet[str] = frozenset()
+    ) -> Callable[[Any, Any], None]:
         def erase(item: Any, authority: Any) -> None:
             snapshot, data = item
+            if (
+                table == 'intakes'
+                and not belongs(data)
+                and data.get('kind') not in INTAKE_RECORD_WAL_KINDS
+                and _intake_scope(data, segments) == 'some'
+            ):
+                # A shared capture_span intake reached through only some of its units: erase
+                # those units from it in one fenced transaction; other conversations keep it.
+                _erase_intake_segments(
+                    client,
+                    namespace,
+                    snapshot.reference,
+                    segments,
+                    fence=authority.fence,
+                    in_transaction=lambda body: _in_transaction(client, body),
+                )
+                return
             if table == 'artifacts':
                 pending = _erase_artifact(
                     uid, namespace, snapshot, data, remote_delete(authority), fence=authority.fence, client=client
@@ -289,7 +312,7 @@ def purge_conversations(
                 return
             for uri in _references(data):
                 remote_delete(authority)(uid, uri)
-            if table == 'intakes' and data.get('kind') in {'record_wal_file', 'record_wal_reservation'}:
+            if table == 'intakes' and data.get('kind') in INTAKE_RECORD_WAL_KINDS:
                 record_wal_capacity.erase_file(client, snapshot.reference, uid, fence=authority.fence)
             else:
                 _fenced_delete(client, snapshot.reference, authority.fence)
@@ -371,7 +394,7 @@ def purge_conversations(
                             ):
                                 matches.append((snapshot, data))
                         erased += count_firestore(
-                            _in_units(progress, matches, erase_dependent(namespace, table), clock, settle)
+                            _in_units(progress, matches, erase_dependent(namespace, table, segments), clock, settle)
                         )
                         mark(position)
                     mark({'ns': ns_index, 'phase': phase, 'table': table_index + 1, 'after': None})

@@ -13644,7 +13644,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get connectAgentComputerAgentsSubtitle =>
-      'ఒక ప్రాంప్ట్‌ను కాపీ చేయండి. Omi ఆ ఏజెంట్ కోసమే ఒక కీని తయారు చేసి సురక్షితంగా పంపుతుంది.';
+      'Muse సైన్ ఇన్ అవుతుంది. మిగతా ఏజెంట్‌లు వాటికే ప్రత్యేకంగా ఉండే కీతో కూడిన ఒక ప్రాంప్ట్‌ను సురక్షితంగా అందుకుంటాయి.';
 
   @override
   String get connectAgentOtherAgent => 'ఇతర ఏజెంట్';
@@ -16754,4 +16754,177 @@ class AppLocalizationsTe extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return '$priceకి Pro మొదటి సంవత్సరం ఆఫర్ $dateన ముగుస్తుంది';
   }
+
+  @override
+  String get connectAgentAdd => 'ఏజెంట్‌ను జోడించండి';
+
+  @override
+  String get connectAgentAddTitle => 'ఏజెంట్‌ను జోడించండి';
+
+  @override
+  String get connectAgentAddBody =>
+      'మీరు కనెక్ట్ చేయాలనుకుంటున్న ఏజెంట్‌కు పేరు పెట్టండి. దానికి స్వంత కీ ఉంటుంది, దీని వల్ల అది చివరిగా ఎప్పుడు Omiని ఉపయోగించిందో మీరు చూడగలరు మరియు దాన్ని వేరుగా రద్దు చేయగలరు.';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, నా అసిస్టెంట్…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'ఏజెంట్ కోసం ఒక పేరు నమోదు చేయండి.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return '$max అక్షరాలు లేదా అంతకంటే తక్కువ ఉపయోగించండి.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => '“(Omi app)” లేకుండా ఉండే పేరును ఉపయోగించండి.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'మీరు ఇప్పటికే $name అనే ఏజెంట్‌ను కనెక్ట్ చేసారు. బదులుగా జాబితా నుండి దాన్ని తెరవండి.';
+  }
+
+  @override
+  String get connectAgentCopyKeyInstead => 'లింక్‌లు తెరుచుకోవట్లేదా? బదులుగా కీని కాపీ చేయండి';
+
+  @override
+  String get connectAgentCopyKeyHint => 'రహస్యాలను మీరే నింపే వాల్ట్‌లో మాత్రమే నిల్వ చేసే ఏజెంట్‌ల కోసం.';
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'కీ కాపీ చేయబడింది. దాన్ని మీ ఏజెంట్ యొక్క రహస్య వాల్ట్‌లో మాత్రమే పేస్ట్ చేయండి, ఆపై మీ క్లిప్‌బోర్డ్‌ను ఖాళీ చేయండి.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'కీని స్వయంగా కాపీ చేయాలా?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'ఈ కీ కలిగిన ఎవరైనా, మీరు దాన్ని రద్దు చేసే వరకు, మీ Omi జ్ఞాపకాలు మరియు సంభాషణలను చదవగలరు. దాన్ని $name యొక్క రహస్య వాల్ట్‌లో మాత్రమే పేస్ట్ చేయండి, ఎప్పుడూ చాట్‌లో పేస్ట్ చేయవద్దు.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'కీని కాపీ చేయండి';
+
+  @override
+  String get connectAgentKeyWhat => 'కీ';
+
+  @override
+  String get connectAgentReconnect => 'కొత్త లింక్‌తో మళ్లీ కనెక్ట్ చేయండి';
+
+  @override
+  String get connectAgentSignInSubtitle => 'Omi సైన్ ఇన్‌తో కనెక్ట్ అవుతుంది';
+
+  @override
+  String connectAgentUsesConnection(String app) {
+    return 'మీ $app కనెక్షన్‌ను ఉపయోగిస్తుంది';
+  }
+
+  @override
+  String get connectAgentYourAgents => 'ఇతర ఏజెంట్‌లు';
+
+  @override
+  String get connectAgentYourAgentsSubtitle =>
+      'కోడింగ్ ఏజెంట్‌లు మరియు MCP మాట్లాడే ఏదైనా ఏజెంట్. మీకు నచ్చినన్ని జోడించండి.';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return '$nameను డిస్‌కనెక్ట్ చేయాలా?';
+  }
+
+  @override
+  String get connectMuseSubtitle => 'Muse Omiలోకి సైన్ ఇన్ అవుతుంది. కాపీ చేయవలసిన కీ లేదు.';
+
+  @override
+  String get connectMuseStepPrompt => 'ప్రాంప్ట్‌ను Museలో పేస్ట్ చేయండి';
+
+  @override
+  String get connectMuseStepPromptBody =>
+      'Muse Omi కనెక్షన్‌ను సెటప్ చేస్తుంది మరియు క్లయింట్ ID కోసం మిమ్మల్ని అడుగుతుంది.';
+
+  @override
+  String get connectMuseStepClientId => 'Omi యొక్క క్లయింట్ ID నమోదు చేయండి';
+
+  @override
+  String connectMuseStepClientIdBody(String clientId) {
+    return 'Muse అడిగినప్పుడు $clientId అని టైప్ చేయండి మరియు క్లయింట్ సీక్రెట్‌ను ఖాళీగా వదిలేయండి.';
+  }
+
+  @override
+  String get connectMuseStepApprove => 'లింక్‌ను తెరవండి మరియు Omiలోకి సైన్ ఇన్ చేయండి';
+
+  @override
+  String get connectMuseStepApproveBody =>
+      'Muse మీకు సైన్ ఇన్ లింక్‌ను పంపుతుంది. మీరు ఇక్కడ ఉపయోగించే ఖాతాతోనే Omiని ఆమోదించండి, ఆపై తిరిగి రండి.';
+
+  @override
+  String get connectMuseCopyClientId => 'క్లయింట్ ID కాపీ చేయండి';
+
+  @override
+  String get connectMuseClientIdWhat => 'క్లయింట్ ID';
+
+  @override
+  String get homeAgentCardTitle => 'మీరు ఇప్పటికే ఉపయోగిస్తున్న AI టూల్స్‌ను Omiకు కనెక్ట్ చేయండి';
+
+  @override
+  String get homeAgentCardBody =>
+      'మీ సంభాషణలు మరియు జ్ఞాపకాల ఆధారంగా సమాధానమివ్వడానికి ChatGPT, Claude లేదా మీ స్వంత ఏజెంట్‌ను కనెక్ట్ చేయండి.';
+
+  @override
+  String get onboardingAiToolsTitle => 'మీరు ఏ AI ఉపయోగిస్తున్నారు?';
+
+  @override
+  String get onboardingAiToolsSubtitle =>
+      'Omi వాటికి మీ జ్ఞాపకాలు మరియు సంభాషణలను అందించగలదు. వర్తించే వాటన్నింటినీ ఎంచుకోండి.';
+
+  @override
+  String get onboardingAiToolsCoding => 'కోడింగ్ ఏజెంట్‌లు';
+
+  @override
+  String get onboardingAiToolsPersonal => 'వ్యక్తిగత ఏజెంట్‌లు';
+
+  @override
+  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
+
+  @override
+  String get onboardingAiToolsOther => 'ఇతర';
+
+  @override
+  String get onboardingAiToolsConnect => 'ఇప్పుడే కనెక్ట్ చేయండి';
+
+  @override
+  String get onboardingAiToolsLater => 'తరువాత';
+
+  @override
+  String get connectAgentAgents => 'ఏజెంట్లు';
+
+  @override
+  String get connectAgentWaitingToConnect => 'కనెక్ట్ కావడానికి వేచి ఉంది';
+
+  @override
+  String get connectAgentLinkOnce => 'ఈ లింక్ ఒకసారి మాత్రమే పనిచేస్తుంది మరియు 1 గంటలో గడువు ముగుస్తుంది.';
+
+  @override
+  String get connectAgentNewLinkShort => 'కొత్త లింక్';
+
+  @override
+  String get onboardingAiToolsNone => 'నేను AI టూల్స్ ఉపయోగించను';
+
+  @override
+  String get onboardingAiToolsPick => 'Omiకు కనెక్ట్ చేయడానికి ఒకదానిని ఎంచుకోండి.';
+
+  @override
+  String get deviceLinkNotConnected => 'కనెక్ట్ చేయబడలేదు';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return '$time నుండి కనెక్ట్ చేయబడలేదు';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device సమీపంలో లేదు';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'దీన్ని సమీపంలోకి తీసుకురండి లేదా ఛార్జ్ అయి ఉందో తనిఖీ చేయండి';
 }

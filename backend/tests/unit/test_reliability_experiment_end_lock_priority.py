@@ -1,7 +1,7 @@
 """Experiment ``end_lock_priority``: a user's End goes first on the account's builder lock.
 
 Off (the default) a user-lane builder pass that finds the lock held answers busy at once, and no pass reads
-Redis for it. On, per account: the End's pass waits for the lock (a claim every 0.5 s for at most 8 s) behind
+Redis for it. On, per account: the End's pass waits for the lock (a claim every 1 s for at most 8 s) behind
 a short-lived Redis key, and a background pass that sees the key before an outline model call stops there,
 commits nothing, schedules the next-minute wake and frees the lock, the way a pass that lost a race does.
 Outlines it already paid for are reused by the next pass. Redis faults fail open on both sides. The measurements are taken in both arms.
@@ -143,7 +143,7 @@ def test_which_passes_carry_an_end_and_which_step_aside():
 
 
 @pytest.mark.asyncio
-async def test_the_wait_claims_every_half_second_behind_the_key_and_ends_with_the_lock(redis, steps):
+async def test_the_wait_claims_every_second_behind_the_key_and_ends_with_the_lock(redis, steps):
     seen = []
 
     async def claim():
@@ -155,11 +155,11 @@ async def test_the_wait_claims_every_half_second_behind_the_key_and_ends_with_th
     token = await end_priority.wait_for_lock(UID, claim, None, ended=end_priority.claim_ended)
 
     assert token == 'token'
-    assert steps == [0.5, 0.5, 0.5]
+    assert steps == [1.0, 1.0, 1.0]
     # The key was there at every claim, short-lived, and is gone once the wait ended.
     assert seen == [(1, end_priority.MARK_SECONDS)] * 3
     assert redis.exists(end_priority.mark_key(UID)) == 0
-    assert waits('got') == before + 1 and waited_seconds('got') == pytest.approx(seconds + 1.5)
+    assert waits('got') == before + 1 and waited_seconds('got') == pytest.approx(seconds + 3.0)
 
 
 @pytest.mark.asyncio
@@ -170,7 +170,7 @@ async def test_the_wait_is_bounded_and_then_hands_back_the_held_answer(redis, st
 
     assert await end_priority.wait_for_lock(UID, claim, held, ended=lambda answer: None) is held
 
-    assert len(claim.made) == 16 == int(end_priority.WAIT_SECONDS / end_priority.STEP_SECONDS)
+    assert len(claim.made) == 8 == int(end_priority.WAIT_SECONDS / end_priority.STEP_SECONDS)
     assert sum(steps) == pytest.approx(end_priority.WAIT_SECONDS)
     assert redis.exists(end_priority.mark_key(UID)) == 0
     assert waits('gave_up') == before + 1
@@ -193,7 +193,7 @@ async def test_slow_claims_use_up_the_same_eight_seconds(redis, steps, monkeypat
 
     slow_claim.made = 0
     await end_priority.wait_for_lock(UID, slow_claim, None, ended=end_priority.claim_ended)
-    assert slow_claim.made == 4 and now[0] - 100.0 == pytest.approx(8.0)
+    assert slow_claim.made == 4 and now[0] - 100.0 == pytest.approx(9.5)
 
 
 @pytest.mark.asyncio
@@ -263,7 +263,7 @@ async def test_the_first_claim_is_counted_in_both_arms_and_only_an_admitted_acco
     # Held, admitted: the wait.
     claim = claims(None, 'late-token')
     assert await end_priority.first_claim(UID, True, claim, ended=end_priority.claim_ended) == 'late-token'
-    assert steps == [0.5] and len(claim.made) == 2
+    assert steps == [1.0] and len(claim.made) == 2
 
 
 @pytest.mark.asyncio
@@ -424,7 +424,7 @@ async def test_on_the_end_waits_for_the_lock_and_then_runs_its_pass(account, red
     got = waits('got')
 
     assert await service.reconcile(UID, lane=handoff.USER) == 'committed'
-    assert len(claimed) == 4 and steps == [0.5, 0.5, 0.5]
+    assert len(claimed) == 4 and steps == [1.0, 1.0, 1.0]
     assert len(committed) == 1 and len(prompts) == 2
     assert redis.exists(end_priority.mark_key(UID)) == 0 and waits('got') == got + 1
 
@@ -471,7 +471,7 @@ async def test_on_the_lean_pass_waits_through_its_own_claim(account, redis, step
     monkeypatch.setattr(store, 'adoptable', lambda *a, **kw: {})
 
     assert await service.reconcile(UID, lane=handoff.USER) == 'committed'
-    assert steps == [0.5, 0.5] and len(committed) == 1 and answers == []
+    assert steps == [1.0, 1.0] and len(committed) == 1 and answers == []
 
 
 @pytest.mark.asyncio
@@ -597,7 +597,7 @@ async def test_the_switch_is_per_account(account, redis, steps, monkeypatch):
     assert steps == []
     lock_held_then_free(monkeypatch, 1)
     assert await service.reconcile('in', lane=handoff.USER) == 'committed'
-    assert steps == [0.5]
+    assert steps == [1.0]
     # The key is the account's own: a background pass of an account outside the rule does not look for it.
     monkeypatch.setattr(leases, 'acquire', lambda *a, promote_llm=False: 'token')
     account[2].clear()  # no stored outlines: each pass below has model calls to make

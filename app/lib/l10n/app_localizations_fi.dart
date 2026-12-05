@@ -13594,7 +13594,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get connectAgentComputerAgentsSubtitle =>
-      'Kopioi yksi kehote. Omi luo avaimen vain tälle agentille ja lähettää sen turvallisesti.';
+      'Muse kirjautuu. Muut saavat turvallisesti yhden kehotteen ja vain heille tarkoitetun avaimen.';
 
   @override
   String get connectAgentOtherAgent => 'Muu agentti';
@@ -16693,4 +16693,176 @@ class AppLocalizationsFi extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Pron ensimmäisen vuoden hinta $price päättyy $date';
   }
+
+  @override
+  String get connectAgentAdd => 'Lisää agentti';
+
+  @override
+  String get connectAgentAddTitle => 'Lisää agentti';
+
+  @override
+  String get connectAgentAddBody =>
+      'Anna nimi agentille, jonka haluat yhdistää. Se saa oman avaimen, joten näet, milloin se viimeksi käytti Omita, ja voit peruuttaa avaimen erikseen.';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, oma assistentti…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Anna agentille nimi.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Käytä enintään $max merkkiä.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Käytä nimeä ilman ”(Omi app)”.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'Olet jo yhdistänyt agentin nimeltä $name. Avaa se sen sijaan luettelosta.';
+  }
+
+  @override
+  String get connectAgentCopyKeyInstead => 'Eivätkö linkit aukea? Kopioi sen sijaan avain';
+
+  @override
+  String get connectAgentCopyKeyHint =>
+      'Agentteja varten, jotka säilyttävät salaisuudet vain holvissa, jonka täytät itse.';
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Avain kopioitu. Liitä se vain agenttisi salaisuuksien holviin ja tyhjennä sen jälkeen leikepöytä.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Kopioidaanko avain itse?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Kuka tahansa, jolla on tämä avain, voi lukea Omi-muistosi ja keskustelusi, kunnes peruutat avaimen. Liitä se vain $name-agentin salaisuuksien holviin, ei koskaan chattiin.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Kopioi avain';
+
+  @override
+  String get connectAgentKeyWhat => 'Avain';
+
+  @override
+  String get connectAgentReconnect => 'Yhdistä uudelleen uudella linkillä';
+
+  @override
+  String get connectAgentSignInSubtitle => 'Yhdistää Omi-kirjautumisella';
+
+  @override
+  String connectAgentUsesConnection(String app) {
+    return 'Käyttää $app-yhteyttäsi';
+  }
+
+  @override
+  String get connectAgentYourAgents => 'Muut agentit';
+
+  @override
+  String get connectAgentYourAgentsSubtitle =>
+      'Ohjelmointiagentit ja mikä tahansa agentti, joka puhuu MCP:tä. Lisää niin monta kuin haluat.';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'Katkaistaanko yhteys: $name?';
+  }
+
+  @override
+  String get connectMuseSubtitle => 'Muse kirjautuu Omiin. Ei kopioitavaa avainta.';
+
+  @override
+  String get connectMuseStepPrompt => 'Liitä kehote Museen';
+
+  @override
+  String get connectMuseStepPromptBody => 'Muse määrittää Omi-yhteyden ja pyytää sinulta asiakas-ID:tä.';
+
+  @override
+  String get connectMuseStepClientId => 'Anna Omin asiakas-ID';
+
+  @override
+  String connectMuseStepClientIdBody(String clientId) {
+    return 'Kirjoita $clientId, kun Muse kysyy, ja jätä asiakassalaisuus tyhjäksi.';
+  }
+
+  @override
+  String get connectMuseStepApprove => 'Avaa linkki ja kirjaudu Omiin';
+
+  @override
+  String get connectMuseStepApproveBody =>
+      'Muse lähettää sinulle kirjautumislinkin. Hyväksy Omi samalla tilillä, jota käytät täällä, ja palaa sitten takaisin.';
+
+  @override
+  String get connectMuseCopyClientId => 'Kopioi asiakas-ID';
+
+  @override
+  String get connectMuseClientIdWhat => 'Asiakas-ID';
+
+  @override
+  String get homeAgentCardTitle => 'Yhdistä jo käyttämäsi tekoälytyökalut Omiin';
+
+  @override
+  String get homeAgentCardBody =>
+      'Yhdistä ChatGPT, Claude tai oma agenttisi, jotta se voi vastata keskustelujesi ja muistojesi perusteella.';
+
+  @override
+  String get onboardingAiToolsTitle => 'Mitä tekoälyä käytät?';
+
+  @override
+  String get onboardingAiToolsSubtitle => 'Omi voi antaa niille muistosi ja keskustelusi. Valitse kaikki sopivat.';
+
+  @override
+  String get onboardingAiToolsCoding => 'Ohjelmointiagentit';
+
+  @override
+  String get onboardingAiToolsPersonal => 'Henkilökohtaiset agentit';
+
+  @override
+  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
+
+  @override
+  String get onboardingAiToolsOther => 'Muu';
+
+  @override
+  String get onboardingAiToolsConnect => 'Yhdistä nyt';
+
+  @override
+  String get onboardingAiToolsLater => 'Myöhemmin';
+
+  @override
+  String get connectAgentAgents => 'Agentit';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Odotaa yhdistämistä';
+
+  @override
+  String get connectAgentLinkOnce => 'Linkki toimii vain kerran ja vanhenee 1 tunnin kuluttua.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Uusi linkki';
+
+  @override
+  String get onboardingAiToolsNone => 'En käytä tekoälytyökaluja';
+
+  @override
+  String get onboardingAiToolsPick => 'Valitse yksi yhdistääksesi sen Omiin.';
+
+  @override
+  String get deviceLinkNotConnected => 'Ei yhteyttä';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Ei yhteyttä $time lähtien';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device ei ole lähellä';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Tu se lähemmäs tai tarkista, että se on ladattu';
 }

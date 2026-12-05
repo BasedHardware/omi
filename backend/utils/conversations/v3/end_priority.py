@@ -43,7 +43,7 @@ logger = logging.getLogger(__name__)
 
 EXPERIMENT = reliability_experiments.END_LOCK_PRIORITY_FLAG_KEY
 WAIT_SECONDS = 8.0
-STEP_SECONDS = 0.5
+STEP_SECONDS = 1.0
 # The key outlives two missed refreshes, and a waiter that died takes it along within this long.
 MARK_SECONDS = 2
 YIELD_WINDOW_SECONDS = 60
