@@ -211,6 +211,9 @@ def _summary_receipt(row: dict[str, Any], *, now: float) -> dict[str, Any]:
     }
     if 'record_notes_producers' in settled:
         settled['record_notes_producers'] = {}
+    if 'wake_check_after' in row:
+        # Both settlement paths update in place. A detached receipt has no wake to throttle.
+        settled['wake_check_after'] = firestore.DELETE_FIELD
     settled.pop('summary_seen_by', None)
     settled.pop(SUPERSEDE_STREAK_FIELD, None)
     return settled
@@ -282,7 +285,7 @@ def _completed_go_receipt(
     receipt = _summary_receipt(
         {**row, 'owner': owner, 'claim_attempts': int(row.get('claim_attempts') or 0) + 1}, now=now
     )
-    for field in ('deferred_reason', 'finalization_owner_parked', 'wake_check_after'):
+    for field in ('deferred_reason', 'finalization_owner_parked'):
         if field in row:
             receipt[field] = firestore.DELETE_FIELD
     return receipt

@@ -934,6 +934,8 @@ def test_completed_go_summary_settles_under_claim_fence(outbox, monkeypatch, sou
     released_fields = {'deferred_reason': None, 'finalization_owner_parked': False, 'wake_check_after': 0}
     if source_state == 'delivered':
         client.collection(reprocess.COLLECTION).document(key).update(released_fields)
+    elif source_state == 'missing_summary':
+        client.collection(reprocess.COLLECTION).document(key).update({'wake_check_after': 1200})
     original = row(client, uid, 'c')
     callback = Mock(return_value=SUMMARY)
     monkeypatch.setattr('utils.enrichment.callback.enrich_conversation', callback)
