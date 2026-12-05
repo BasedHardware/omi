@@ -34,8 +34,9 @@ MAX_OUTPUT_TOKENS = 2_048
 # characters, and a prompt that big would not fit the allowance the output cap protects.
 MAX_PROMPT_CHARS = 32_000
 # Past profiles are stored at up to MAX_PROFILE_CHARS; keep the stage-2 merge inside
-# MAX_PROMPT_CHARS (fresh profile + up to five past) without dropping its newest end.
+# MAX_PROMPT_CHARS (fresh profile + up to five past) while retaining both ends of each.
 MAX_PAST_PROFILE_CHARS = 4_000
+_PAST_PROFILE_OMISSION_MARKER = "\n[...middle omitted...]\n"
 
 MAX_LINES_PER_SOURCE = 500
 MAX_LINE_CHARS = 1_000
@@ -159,6 +160,17 @@ def _bounded(text: str, cap: int) -> str:
     return text if len(text) <= cap else text[:cap].rstrip()
 
 
+def _bounded_past_profile(text: str) -> str:
+    text = text.strip()
+    if len(text) <= MAX_PAST_PROFILE_CHARS:
+        return text
+
+    content_chars = MAX_PAST_PROFILE_CHARS - len(_PAST_PROFILE_OMISSION_MARKER)
+    prefix_chars = (content_chars + 1) // 2
+    suffix_chars = content_chars - prefix_chars
+    return f"{text[:prefix_chars].rstrip()}" f"{_PAST_PROFILE_OMISSION_MARKER}" f"{text[-suffix_chars:].lstrip()}"
+
+
 def _is_insufficient_credits_error(error: Exception) -> bool:
     """Return whether the provider or managed gateway reported exhausted quota."""
     return classify_byok_llm_error(error) == 'quota'
@@ -262,7 +274,7 @@ def synthesize_ai_user_profile(
     if item_count == 0:
         return None
 
-    past = [p.strip()[-MAX_PAST_PROFILE_CHARS:] for p in (past_profiles or []) if p.strip()][:MAX_PAST_PROFILES]
+    past = [_bounded_past_profile(p) for p in (past_profiles or []) if p.strip()][:MAX_PAST_PROFILES]
 
     try:
         profile_text = _invoke(uid, _STAGE1_SYSTEM_PROMPT, _stage1_user_prompt(cleaned))
@@ -295,7 +307,8 @@ def synthesize_ai_user_profile(
             if consolidated:
                 profile_text = consolidated
             else:
-                logger.warning("AI user profile stage 2 returned empty content for uid=%s; keeping stage 1", uid)
+                logger.warning("event=ai_profile_synthesis outcome=stage2_empty_preserving_past_profiles uid=%s", uid)
+                return None
 
     return ProfileSynthesis(
         profile_text=enforce_char_cap(profile_text),

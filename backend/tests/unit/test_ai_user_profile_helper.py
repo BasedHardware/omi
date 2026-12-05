@@ -102,7 +102,7 @@ def test_empty_stage1_content_returns_none(monkeypatch):
     )
 
 
-def test_empty_stage2_content_keeps_stage1(monkeypatch):
+def test_empty_stage2_content_does_not_return_a_partial_profile(monkeypatch):
     captured: list[list[tuple[str, str]]] = []
     _patch(monkeypatch, ['- fresh fact', ''], captured)
 
@@ -112,8 +112,7 @@ def test_empty_stage2_content_keeps_stage1(monkeypatch):
         past_profiles=['- old fact'],
     )
 
-    assert result is not None
-    assert result.profile_text == '- fresh fact'
+    assert result is None
 
 
 def test_profile_text_is_hard_capped(monkeypatch):
@@ -178,7 +177,7 @@ def test_stage2_prompt_is_bounded_with_maximum_past_profiles(monkeypatch):
     assert len(captured[1][1][1]) <= ai_user_profile.MAX_PROMPT_CHARS
 
 
-def test_stage2_keeps_the_newest_end_of_a_long_past_profile(monkeypatch):
+def test_stage2_keeps_both_ends_of_a_long_past_profile(monkeypatch):
     captured: list[list[tuple[str, str]]] = []
     _patch(monkeypatch, ['- fresh fact', '- merged fact'], captured)
     past_profile = 'old prefix fact\n' + ('x' * ai_user_profile.MAX_PAST_PROFILE_CHARS) + '\nnewest suffix fact'
@@ -189,8 +188,9 @@ def test_stage2_keeps_the_newest_end_of_a_long_past_profile(monkeypatch):
         past_profiles=[past_profile],
     )
 
+    assert 'old prefix fact' in captured[1][1][1]
     assert 'newest suffix fact' in captured[1][1][1]
-    assert 'old prefix fact' not in captured[1][1][1]
+    assert '[...middle omitted...]' in captured[1][1][1]
 
 
 class _InsufficientCreditsError(Exception):
