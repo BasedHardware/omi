@@ -257,6 +257,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | pendantStopQuestionShown | Pendant Stop Question Shown | none | active | pendant-stop-question |
 | pendantStopQuestionAnswered | Pendant Stop Question Answered | reason, days_without_connection, note_provided, plan | active | pendant-stop-question |
 | pendantStopQuestionDismissed | Pendant Stop Question Dismissed | none | active | pendant-stop-question |
+| captureStallEpisode | Capture Stall Episode | transition, condition, pending_seconds_bucket, stalled_hours, network_up, device_connected | active | capture-stall-prevalence |
 
 ## App Review Opportunity decisions
 

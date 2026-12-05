@@ -7137,6 +7137,61 @@
         "pendant-stop-question"
       ],
       "correlation": null
+    },
+    {
+      "id": "captureStallEpisode",
+      "wire_name": "Capture Stall Episode",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "transition": {
+          "type": "enum",
+          "wire_name": "transition",
+          "values": [
+            "entered",
+            "cleared"
+          ]
+        },
+        "condition": {
+          "type": "enum",
+          "wire_name": "condition",
+          "values": [
+            "phone_queue",
+            "device_audio"
+          ]
+        },
+        "pendingSecondsBucket": {
+          "type": "enum",
+          "wire_name": "pending_seconds_bucket",
+          "values": [
+            "to_15_min",
+            "to_30_min",
+            "to_60_min",
+            "to_120_min",
+            "to_240_min",
+            "to_480_min",
+            "over_480_min"
+          ]
+        },
+        "stalledHours": {
+          "type": "int",
+          "wire_name": "stalled_hours"
+        },
+        "networkUp": {
+          "type": "bool",
+          "wire_name": "network_up"
+        },
+        "deviceConnected": {
+          "type": "bool",
+          "wire_name": "device_connected"
+        }
+      },
+      "consumers": [
+        "capture-stall-prevalence"
+      ],
+      "correlation": null
     }
   ],
   "transport_dispositions": {
