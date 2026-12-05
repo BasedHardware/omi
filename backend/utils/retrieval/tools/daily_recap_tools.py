@@ -51,11 +51,16 @@ OMI_CHAT_RECAP_TOOL_RESULT_TOKENS = Histogram(
     'Estimated tokens in one chat daily-recap tool result',
     buckets=(250, 500, 1000, 2000, 4000, 8000, 16000, 32000),
 )
-RECAP_TOOL_OUTCOMES = ('complete', 'partial', 'none', 'invalid', 'error')
-for _outcome in RECAP_TOOL_OUTCOMES:
-    OMI_CHAT_RECAP_TOOL_TOTAL.labels(outcome=_outcome)
-for _state in ('recap', 'missing'):
-    OMI_CHAT_RECAP_TOOL_DAYS_TOTAL.labels(state=_state)
+# Closed label sets, bound once so idle processes export zero-valued children.
+_OUTCOME_COUNTERS = {
+    'complete': OMI_CHAT_RECAP_TOOL_TOTAL.labels(outcome='complete'),
+    'partial': OMI_CHAT_RECAP_TOOL_TOTAL.labels(outcome='partial'),
+    'none': OMI_CHAT_RECAP_TOOL_TOTAL.labels(outcome='none'),
+    'invalid': OMI_CHAT_RECAP_TOOL_TOTAL.labels(outcome='invalid'),
+    'error': OMI_CHAT_RECAP_TOOL_TOTAL.labels(outcome='error'),
+}
+_RECAP_DAYS = OMI_CHAT_RECAP_TOOL_DAYS_TOTAL.labels(state='recap')
+_MISSING_DAYS = OMI_CHAT_RECAP_TOOL_DAYS_TOTAL.labels(state='missing')
 
 # Bounds on what one day contributes. A week stays well under the conversation tool's budget.
 MAX_RESULT_CHARS = 60000
@@ -300,7 +305,7 @@ def render_recaps(
 
 
 def _finish(outcome: str, result: str) -> str:
-    OMI_CHAT_RECAP_TOOL_TOTAL.labels(outcome=outcome).inc()
+    _OUTCOME_COUNTERS[outcome].inc()
     OMI_CHAT_RECAP_TOOL_RESULT_TOKENS.observe(_estimate_tokens(result))
     return result
 
@@ -364,8 +369,8 @@ def get_daily_recaps_tool(
         recaps = []
     by_day = _latest_per_day(recaps, first, last)
 
-    OMI_CHAT_RECAP_TOOL_DAYS_TOTAL.labels(state='recap').inc(len(by_day))
-    OMI_CHAT_RECAP_TOOL_DAYS_TOTAL.labels(state='missing').inc(day_count - len(by_day))
+    _RECAP_DAYS.inc(len(by_day))
+    _MISSING_DAYS.inc(day_count - len(by_day))
     outcome = 'complete' if len(by_day) == day_count else ('partial' if by_day else 'none')
     logger.info(
         'get_daily_recaps_tool uid=%s days=%d recaps=%d rows=%d outcome=%s',
