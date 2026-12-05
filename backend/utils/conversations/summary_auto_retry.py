@@ -107,6 +107,11 @@ def attempt_key(product: dict[str, Any]) -> str:
     return attention.generation(product) + '|' + processing_hash(product)
 
 
+def _due_candidates(now: datetime) -> list[Any] | None:
+    """The kill switch is read per pass; off reads nothing."""
+    return queue.due_page(now, PAGE_SIZE) if arm.enabled() else None
+
+
 def _claim_one(uid: str, conversation_id: str) -> tuple[str, dict[str, Any] | None, str | None]:
     if account_deletion_blocks_user_work(uid, fresh=True):
         return queue.claim(uid, conversation_id, None, None, 'skipped_account')
@@ -149,11 +154,11 @@ def _record_tokens(meter: list) -> None:
 
 async def run_pass(runner: Runner, *, now: datetime | None = None) -> dict[str, int]:
     """One bounded sweep pass; returns closed outcome counts (no user data)."""
-    if not arm.enabled():
+    now = now or datetime.now(timezone.utc)
+    candidates = await run_blocking(db_executor, _due_candidates, now)
+    if candidates is None:
         return {'disabled': 1}
     tally: Tally[str] = Tally()
-    now = now or datetime.now(timezone.utc)
-    candidates = await run_blocking(db_executor, queue.due_page, now, PAGE_SIZE)
     tally['candidates'] = len(candidates)
     claimed: list[tuple[str, str | None, dict[str, Any]]] = []
     for snapshot in candidates:
