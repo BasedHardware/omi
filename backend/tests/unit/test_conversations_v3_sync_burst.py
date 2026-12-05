@@ -263,3 +263,52 @@ def test_closed_batch_live_requires_distinct_late_files_from_one_origin(case):
         current = {**row, 'recording': True}
         snapshot = {**current, '_v3_fence': store.source_fence(current)}
         assert store.speech_moved(snapshot, current) is (case != 'same_origin')
+
+
+@pytest.mark.parametrize('carried', ['receipt', 'none', 'receipt_only'])
+def test_card_that_carried_a_receipt_still_takes_a_batch_live_burst(carried):
+    """Panel F2 on #27422: a corroborated receipt part on a batch-live card must not empty its clock partition."""
+    from types import SimpleNamespace
+    from utils.conversations.v3 import late_sync
+
+    arrival = T0 + timedelta(hours=1)
+    source = {
+        'id': 'r',
+        'source': 'omi',
+        'status': 'completed',
+        'clock': 'device',
+        'record_lane_owner': 'batch_live_v1',
+        'sync_live_target': True,
+        'record_audio_closed': True,
+        'client_device_id': 'test-phone',
+        'listen_batch_producer': {'origin_id': 'test-origin'},
+        'v3_speech_landed_at': arrival,
+    }
+    receipt = {
+        'id': 'w',
+        'source': 'omi',
+        'client_device_id': 'test-phone',
+        'clock': 'imported',
+        'capture_time_trust': 'untrusted',
+        'v3_receipt_file': 'a' * 64,
+    }
+    tail = dict(source, id='s', v3_speech_landed_at=arrival + timedelta(seconds=65))
+    ids = {'receipt': ['r', 'w'], 'none': ['r'], 'receipt_only': ['w']}[carried]
+    card = {'id': 'card', 'started_at': T0, 'finished_at': T0 + timedelta(seconds=20), 'v3_recording_ids': ids}
+    lines = [
+        {'conversation_id': ids[0], 'start': T0, 'end': card['finished_at']},
+        {'conversation_id': 's', 'start': T0 + timedelta(seconds=85), 'end': T0 + timedelta(seconds=110)},
+    ]
+    owners = [card, None]
+    late_sync.extend_tail(
+        owners,
+        lines,
+        {'r': source, 'w': receipt, 's': tail},
+        {'card': card},
+        SimpleNamespace(owner_of=lambda _: None),
+        eligible=lambda _: True,
+        reach=timedelta(minutes=5),
+        cap=timedelta(hours=2),
+    )
+    # A receipt alone has no trusted batch-live clock: it never borrows one from the tail.
+    assert (owners[1] is card) is (carried != 'receipt_only')

@@ -135,6 +135,11 @@ def matches(lines, recordings):
             yield rid, live, by_id[rid], own[2], matched
 
 
+def matched_ids(lines, recordings):
+    """Receipt sources corroborated against exactly one live recording in these lines."""
+    return {rid for rid, *_ in matches(lines, recordings)}
+
+
 def shown(lines, recordings):
     if not sync_repeats.enabled() or not any(receipt(recordings.get(l['conversation_id'], {})) for l in lines):
         return lines

@@ -316,6 +316,23 @@ def _held_cuts(members, lines, now, silence_gap, continuity):
     return held
 
 
+def _timed_lines(members):
+    """Recorded-time lines of every member, before duplicate and deletion rules, for receipt matching."""
+    lines = []
+    for row in members:
+        origin = utc(row.get('started_at')) or utc(row.get('recorded_start'))
+        if origin is None:
+            continue
+        for segment in row.get('transcript_segments') or []:
+            text = str(segment.get('text') or '').strip()
+            if text:
+                start = origin + timedelta(seconds=float(segment.get('start') or 0))
+                end = origin + timedelta(seconds=max(float(segment.get('end') or 0), float(segment.get('start') or 0)))
+                lines.append({'start': start, 'end': end, 'text': text, 'conversation_id': row['id']})
+    lines.sort(key=lambda line: (line['start'], line['conversation_id']))
+    return lines
+
+
 def stretches(
     members,
     now,
@@ -352,6 +369,13 @@ def stretches(
     covering, spent = [], []  # sync_repeats: lines that may hold a sync line's words; sync lines hidden here
     dedupe_sync_repeats = sync_repeats.enabled()
     receipt_pairs = receipt_copy.paired_sources(members) if dedupe_sync_repeats else {}
+    unconfirmed = set()
+    if receipt_pairs:
+        # A receipt the matcher corroborates is trimmed word by word (receipt_copy.shown) and leaves the duplicate
+        # rule. An uncorroborated one is dropped only as an exact repeat: a near repeat may hold BLE-gap words.
+        matched = receipt_copy.matched_ids(_timed_lines(members), {row['id']: row for row in members})
+        unconfirmed = receipt_pairs.keys() - matched
+        receipt_pairs = {rid: live for rid, live in receipt_pairs.items() if rid in matched}
     for row in sorted(
         members, key=lambda r: (utc(r.get('started_at')) or utc(r.get('recorded_start')) or now, r['id'])
     ):
@@ -379,7 +403,8 @@ def stretches(
                 and (
                     normalized == old
                     or (
-                        min(len(normalized.split()), len(old.split())) >= 6
+                        row['id'] not in unconfirmed
+                        and min(len(normalized.split()), len(old.split())) >= 6
                         and SequenceMatcher(None, normalized, old).ratio() >= 0.92
                     )
                 )

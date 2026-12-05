@@ -3,6 +3,7 @@
 from datetime import timedelta
 import re
 
+from utils.conversations.v3 import receipt_copy
 from utils.conversations.v3.outline import GAP_MARK, device_sync_landing, instant
 from utils.sync.receipt_provenance import FILE, RUN
 
@@ -54,12 +55,17 @@ def _closed_batch_key(row, source):
 
 
 def _common_keys(owner, recordings):
-    sources = owner.get('v3_recording_ids') or ()
-    if not sources:
+    rows = [recordings.get(rid) for rid in owner.get('v3_recording_ids') or ()]
+    if not rows:
         return set()
-    keys = _keys(recordings.get(sources[0]))
-    for rid in sources[1:]:
-        keys.intersection_update(_keys(recordings.get(rid)))
+    # A receipt part carried onto a batch-live card (receipt_copy.assign) rides on that card's clock: only the
+    # card's own trusted batch-live sources decide its partition, so the card can still take a late burst.
+    own = [row for row in rows if not (row and receipt_copy.receipt(row))]
+    if own and len(own) < len(rows) and any(key[0] == 'batch' for row in own for key in _keys(row)):
+        rows = own
+    keys = _keys(rows[0])
+    for row in rows[1:]:
+        keys.intersection_update(_keys(row))
         if not keys:
             break
     return keys

@@ -542,6 +542,11 @@ def test_receipt_needs_one_trusted_matching_source(monkeypatch, condition):
     if condition == 'ambiguous':
         rows.append(dict(trusted, id='live-two', started_at=T0 + timedelta(seconds=15)))
     built = planner.build('synthetic', window_of(*rows), {row['id']: row for row in rows})
+    if condition == 'ambiguous':
+        # Uncorroborated, so the ordinary exact-repeat rule applies (panel F1 on #27422): the overlapping live line
+        # shows these exact words, and nothing only the copy heard is lost.
+        assert [s['text'] for s in built['transcript_segments']].count(spoken) >= 1
+        return
     assert any(s['id'] == 'copy-0' and s['text'] == spoken for s in built['transcript_segments'])
 
 
@@ -606,3 +611,31 @@ def test_estimated_part_and_its_gap_join_the_live_owner_after_publication():
     result = planner.build('synthetic', window, recordings, card)
     assert [s['text'] for s in result['transcript_segments'] if s['id'] == 'copy-0'] == ['downstairs']
     assert result['_v3_claims']['copy']
+
+
+def test_uncorroborated_receipt_exact_repeat_shows_once():
+    """Panel F1 on #27422: a paired receipt the matcher cannot corroborate (under eight words) keeps the exact-repeat
+    rule, so the same utterance is not shown twice. A near repeat with an extra word stays whole (BLE gap)."""
+    text = 'Can you send the deck to Alice'
+    shared = {'source': 'omi', 'client_device_id': 'test-phone'}
+    trusted = live((0, 4, text), clock='device', sync_live_target=True, record_lane_owner='batch_live_v1', **shared)
+    receipt = copy(
+        (0.2, 4.2, text),
+        scope='final:batch:part',
+        clock='imported',
+        capture_time_trust='untrusted',
+        v3_receipt_file='a' * 64,
+        **shared,
+    )
+    recordings = {row['id']: row for row in (trusted, receipt)}
+    card = planner.build('synthetic', window_of(trusted, receipt), recordings)
+    assert [s['text'] for s in card['transcript_segments']] == [text]
+    near = dict(
+        receipt,
+        transcript_segments=[dict(receipt['transcript_segments'][0], text='Can you send the deck today to Alice')],
+    )
+    recordings['copy'] = near
+    card = planner.build('synthetic', window_of(trusted, near), recordings)
+    assert sorted(s['text'] for s in card['transcript_segments']) == sorted(
+        [text, 'Can you send the deck today to Alice']
+    )

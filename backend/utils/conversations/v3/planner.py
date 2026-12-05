@@ -169,7 +169,7 @@ def present_in(old_segments):
     # copy keeps the variant it stored; appending the other would show the copy twice.
     stored_sync_ids = {s.get('id') for s in old_segments if s.get('id') and sync_repeats.is_sync(s)}
 
-    def already_present(segment, *, compare_text=True):
+    def already_present(segment, *, compare_text=True, fuzzy=True):
         if (segment.get('id'), segment.get('start'), segment.get('end')) in keys:
             return True
         if segment.get('id') in stored_sync_ids and sync_repeats.is_sync(segment):
@@ -185,7 +185,8 @@ def present_in(old_segments):
             and (
                 text == ' '.join(old.get('text', '').casefold().split())
                 or (
-                    len(text.split()) >= 6
+                    fuzzy
+                    and len(text.split()) >= 6
                     and SequenceMatcher(None, text, ' '.join(old.get('text', '').casefold().split())).ratio() >= 0.92
                 )
             )
@@ -791,13 +792,17 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
                 if old.get('end') is not None:
                     old['end'] = float(old['end']) + shift
         already_present = present_in(old_segments)
-        receipt_pairs = receipt_copy.paired_sources(recordings.values()) if sync_repeats.enabled() else {}
+        # A corroborated receipt line was already trimmed to its own words; an uncorroborated one is appended
+        # unless it exactly repeats a stored line, so its possible BLE-gap words are never lost to a near match.
+        paired = receipt_copy.paired_sources(recordings.values()) if sync_repeats.enabled() else {}
+        matched = receipt_copy.matched_ids(lines, recordings) if paired else set()
         segments = old_segments + [
             segment
             for segment, line in zip(segments, shown)
             if not already_present(
                 segment,
-                compare_text=not (segment.get('id') and line['conversation_id'] in receipt_pairs),
+                compare_text=not (segment.get('id') and line['conversation_id'] in matched),
+                fuzzy=line['conversation_id'] not in paired,
             )
         ]
         segments.sort(key=lambda s: s['start'])
