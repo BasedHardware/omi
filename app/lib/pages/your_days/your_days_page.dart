@@ -634,9 +634,9 @@ class _DayCard extends StatelessWidget {
 /// both themes without a decorative colour (INV-UI-1).
 Color heatColor(int level) => switch (level) {
       0 => OmiColors.surface1,
-      1 => OmiColors.accent.withValues(alpha: 0.16),
-      2 => OmiColors.accent.withValues(alpha: 0.34),
-      _ => OmiColors.accent.withValues(alpha: 0.6),
+      1 => OmiColors.accent.withValues(alpha: 0.22),
+      2 => OmiColors.accent.withValues(alpha: 0.4),
+      _ => OmiColors.accent.withValues(alpha: 0.64),
     };
 
 class _HeatCell extends StatelessWidget {
@@ -664,27 +664,34 @@ class _HeatCell extends StatelessWidget {
       selected: selected,
       label: '${dates.date(day)}, ${context.l10n.conversationCount(count)}',
       excludeSemantics: true,
-      child: Material(
-        color: future ? Colors.transparent : heatColor(level),
-        shape: RoundedRectangleBorder(
-          borderRadius: OmiRadius.mdAll,
-          side: selected ? BorderSide(color: OmiColors.textPrimary, width: 2) : BorderSide.none,
+      // The selection ring sits in front of the fill and the ink, so nothing paints over it.
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: ShapeDecoration(
+          shape: RoundedRectangleBorder(
+            borderRadius: OmiRadius.mdAll,
+            side: selected ? BorderSide(color: OmiColors.textPrimary, width: 2) : BorderSide.none,
+          ),
         ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: future ? null : onTap,
-          child: SizedBox(
-            height: 44,
-            child: Center(
-              child: Text(
-                '${day.day}',
-                style: OmiType.subhead.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: future
-                      ? OmiColors.textTertiary
-                      : level == 3
-                          ? OmiColors.onAccent
-                          : OmiColors.textPrimary,
+        child: Material(
+          color: future ? Colors.transparent : heatColor(level),
+          shape: const RoundedRectangleBorder(borderRadius: OmiRadius.mdAll),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: future ? null : onTap,
+            child: SizedBox(
+              height: 44,
+              child: Center(
+                child: Text(
+                  '${day.day}',
+                  style: OmiType.subhead.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: future
+                        ? OmiColors.textTertiary
+                        : level == 3
+                            ? OmiColors.onAccent
+                            : OmiColors.textPrimary,
+                  ),
                 ),
               ),
             ),

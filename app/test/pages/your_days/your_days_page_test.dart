@@ -144,6 +144,20 @@ void main() {
       await tester.pump();
       expect(find.text('Nov 20 – Nov 21'), findsOneWidget);
       expect(find.text('2 days · 8 conversations'), findsOneWidget);
+      // The selected days wear a visible ring; the others do not.
+      bool ringed(String date) => tester
+          .widgetList<DecoratedBox>(find.descendant(
+            of: find.byKey(ValueKey('your_days_cell_$date')),
+            matching: find.byType(DecoratedBox),
+          ))
+          .any((box) => switch (box.decoration) {
+                ShapeDecoration(shape: RoundedRectangleBorder(:final side)) =>
+                  box.position == DecorationPosition.foreground && side != BorderSide.none,
+                _ => false,
+              });
+      expect(ringed('2026-11-20'), isTrue);
+      expect(ringed('2026-11-21'), isTrue);
+      expect(ringed('2026-11-22'), isFalse);
 
       await tester.tap(find.byKey(const Key('your_days_summarize')));
       await tester.pump();

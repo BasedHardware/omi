@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-your-days-week.png",
+      "platform": "mobile-ios",
+      "description": "Your days, Week: today so far, two recapped days, Write Recap on a day without a recap, empty days, Ask About This Week",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-your-days-month-range.png",
+      "platform": "mobile-ios",
+      "description": "Your days, Month: heat map from Light to Busy with Nov 20-22 selected; the range panel offers Summarize These Days, Ask About Them and See Conversations",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-day-page-conversations.png",
+      "platform": "mobile-ios",
+      "description": "Day page below the unchanged recap: Dream's one-line note with Review, then the day's conversations with Try Again on a failed one",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-home-phone-only-cards.png",
+      "platform": "mobile-ios",
+      "description": "Home alert card for recordings kept only on this phone, in its three triggers: aging audio, a failed send, storage full",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-phone-only-sheet.png",
+      "platform": "mobile-ios",
+      "description": "The sheet behind the card: each recording with play, date, length and days left; Transcribe Both and Remind Me in 3 Days",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-activity-log.png",
+      "platform": "mobile-ios",
+      "description": "Settings > Activity log: Changes Omi made in batches with Review and Undo, then a quiet Processing history",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
