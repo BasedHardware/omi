@@ -17,7 +17,7 @@ import 'package:omi/ui/ui.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 import '../support/custody_test_helpers.dart';
 import '../support/typed_conversation_screen.dart';
-import '../helpers/real_fonts.dart';
+import '../helpers/render_shells.dart';
 
 class _EnvFields implements EnvFields {
   const _EnvFields();
@@ -103,7 +103,8 @@ void main() {
       expect(find.text('Planning the weekend'), findsOneWidget);
       if (processing) expect(find.text('Uploaded · processing on Omi'), findsOneWidget);
       expect(tester.takeException(), isNull);
-      const output = String.fromEnvironment('CUSTODY_RENDER_OUTPUT');
+      const legacyOutput = String.fromEnvironment('CUSTODY_RENDER_OUTPUT');
+      const output = legacyOutput != '' ? legacyOutput : omiRenderOutput;
       if (output.isNotEmpty) {
         await tester.runAsync(() async {
           final render = boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;

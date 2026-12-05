@@ -27,9 +27,9 @@ import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/enums.dart';
 
-import '../../../test/helpers/render_shells.dart';
 import '../fakes.dart';
 import '../harness.dart';
+import '../home_shell.dart';
 
 enum AuditLive { idle, pendant, pendantPaused, phone, phonePaused, phoneAfterPendant, pendantOutage }
 

@@ -50,19 +50,17 @@ class OnboardingStepShell extends StatelessWidget {
     super.key,
     required this.child,
     this.backdrop = OnboardingBackdrop.general,
-    this.backgroundAsset,
   });
 
   final Widget child;
   final OnboardingBackdrop backdrop;
-  final String? backgroundAsset;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: Stack(
         children: [
-          OnboardingBackground(assetPath: backgroundAsset ?? backdrop.assetPath),
+          OnboardingBackground(assetPath: backdrop.assetPath),
           child,
         ],
       ),

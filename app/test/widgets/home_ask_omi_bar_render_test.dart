@@ -12,14 +12,15 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/widgets/footer_glass.dart';
 import 'package:omi/widgets/home_bottom_bar.dart';
 
-import '../helpers/real_fonts.dart';
+import '../helpers/render_shells.dart';
 
 // Home's bottom bar is the Listening page's Ask Omi pill at full width (SCA-4440): the same height,
 // glass and resting line in both designs. Laid out the way HomePage lays it out, over an iPhone
-// home indicator. The layout check runs everywhere; with
-// --dart-define=HOME_ASK_OMI_RENDER_OUTPUT=<dir> the PNGs used as PR evidence are written there.
+// home indicator. The layout check runs everywhere; with --dart-define=OMI_RENDER_OUTPUT=<dir> (or
+// legacy HOME_ASK_OMI_RENDER_OUTPUT=<dir>) the PNGs used as PR evidence are written there.
 
-const _output = String.fromEnvironment('HOME_ASK_OMI_RENDER_OUTPUT');
+const _legacyOutput = String.fromEnvironment('HOME_ASK_OMI_RENDER_OUTPUT');
+const _output = _legacyOutput != '' ? _legacyOutput : omiRenderOutput;
 const _inset = 34.0;
 // The bottom of an iPhone screen: the bar and the home indicator below it.
 const _size = Size(393, 220);
