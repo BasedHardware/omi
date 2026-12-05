@@ -1,0 +1,968 @@
+#!/usr/bin/env python3
+"""Unified deterministic health gate for Omi mobile releases (iOS + Android).
+
+Used for both Beta -> 1% Production admission (`--stage admit`) and staged
+rollout hops (`--stage hop`: Android 1%->10%->50%->100%, iOS phased->100%).
+
+Three layers, evaluated deterministically with zero third-party dependencies:
+1. Android Play Vitals (`playdeveloperreporting.googleapis.com`):
+   - Reads hourly (24h) and daily (7d) userPerceivedCrashRate + userPerceivedAnrRate
+     by versionCode using GCLOUD_SERVICE_ACCOUNT_CREDENTIALS (or GOOGLE_APPLICATION_CREDENTIALS).
+   - Hard-breaches (`action="halt"`) when distinctUsers >= 20 and crash rate exceeds
+     max(2x baseline, 2.5%) or ANR rate exceeds max(2x baseline, 1.5%), attaching
+     top Play Vitals errorIssues signatures.
+2. iOS Crashlytics BigQuery (ready-to-enable hook):
+   - Activates automatically when CRASHLYTICS_BQ_PROJECT is configured and the
+     `firebase_crashlytics` export exists; otherwise reports `not_enabled` without blocking.
+3. Capture & recording health (PostHog, shared with `mobile_capture_health.py`):
+   - Reweights BOTH `Capture Wedge Detected` AND `Device Session Ended` by `100 / omi_sample_pct`
+     so 2%-sampled production builds compare accurately against 100%-unsampled Beta/Canary builds.
+   - Thin-sample rule (`stage="admit"`): when CI smoke + crash/ANR are clean, allows
+     admission to 1% Production even with <20 pendant users, enforcing full statistical
+     capture checks during staged rollout hops.
+
+Verdict actions:
+- `proceed`: healthy (or admitted under the thin-sample rule).
+- `hold`:    unreadable API / missing telemetry; pause advancement, do NOT halt live rollout.
+- `halt`:    confirmed regression breach; block admission and auto-halt/pause live rollout.
+
+Also provides `sync_posthog_canary_builds()` to keep the `canaryBuilds` exemption
+on PostHog's 3 sampling Hog functions synchronized with active Beta / <100% rollout builds.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import asdict, dataclass, field
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable, Iterable, Mapping, Sequence
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mobile_capture_health as capture_health  # noqa: E402
+
+PACKAGE_NAME = "com.friend.ios"
+PLAY_REPORTING_BASE = f"https://playdeveloperreporting.googleapis.com/v1beta1/apps/{PACKAGE_NAME}"
+PLAY_REPORTING_SCOPE = "https://www.googleapis.com/auth/playdeveloperreporting"
+BQ_READONLY_SCOPE = "https://www.googleapis.com/auth/bigquery.readonly"
+
+# Deterministic Play Vitals thresholds (calibrated against Android 1500 baseline
+# ~0.7%-1.9% crash / ~0.5%-1.5% ANR vs 1682 regression 14.7% crash / 2.35% ANR).
+VITALS_MIN_USERS = 20
+VITALS_BASELINE_MIN_USERS = 50
+CRASH_RATE_FLOOR = 0.025  # 2.5%
+CRASH_RATE_MULTIPLE = 2.0
+ANR_RATE_FLOOR = 0.015  # 1.5%
+ANR_RATE_MULTIPLE = 2.0
+
+# Capture-health thresholds
+CAPTURE_MIN_PENDANT_USERS = 20
+CAPTURE_THIN_BREACH_MIN_USERS = 5
+CAPTURE_MIN_WEDGE_USERS = 3.0
+CAPTURE_RATE_MULTIPLE = 2.0
+CAPTURE_USERS_PER_DAY_CAP = 50.0
+
+# Override env vars (new unified name + legacy capture-health name)
+OVERRIDE_ENVS = ("TRAIN_HEALTH_OVERRIDE", capture_health.OVERRIDE_ENV)
+
+# PostHog Hog functions that apply 2% sampling to mobile health events.
+POSTHOG_CANARY_HOG_FUNCTIONS = (
+    "01a147fe-0748-0000-6dd2-c23e39cf9a3a",  # Keep-list sampling (Device Session Ended / Recording Started)
+    "01a1727c-015e-0000-4cf8-a02a1c045fba",  # Capture Wedge Detected, Local WAL Stuck, Recording Start Failed
+    "01a14997-d076-0000-366b-5533e678e2c9",  # Recording Upload Failed
+)
+POSTHOG_CANARY_INPUT_KEY = "canaryBuilds"
+
+ACTION_ORDER = {"proceed": 0, "hold": 1, "halt": 2}
+EXIT_CODES = {"proceed": 0, "hold": 2, "halt": 1}
+
+BUILD_RE = re.compile(r"^[1-9][0-9]{0,11}$")
+
+
+class ReleaseHealthError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    name: str
+    action: str  # proceed | hold | halt
+    reason: str
+    details: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class HealthVerdict:
+    platform: str
+    build: str
+    stage: str
+    action: str  # proceed | hold | halt
+    summary: str
+    checks: tuple[CheckResult, ...]
+    overridden: bool = False
+    override_reason: str = ""
+
+    @property
+    def should_halt(self) -> bool:
+        return self.action == "halt"
+
+    @property
+    def should_hold(self) -> bool:
+        return self.action in ("hold", "halt")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "platform": self.platform,
+            "build": self.build,
+            "stage": self.stage,
+            "action": self.action,
+            "summary": self.summary,
+            "overridden": self.overridden,
+            "override_reason": self.override_reason,
+            "checks": [asdict(c) for c in self.checks],
+        }
+
+
+# ----------------------------------------------------------------- GCP OAuth2
+
+
+def _b64u(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def load_gcp_service_account(env: Mapping[str, str]) -> dict[str, Any] | None:
+    """Load service account JSON from GCLOUD_SERVICE_ACCOUNT_CREDENTIALS or GOOGLE_APPLICATION_CREDENTIALS."""
+    raw = (env.get("GCLOUD_SERVICE_ACCOUNT_CREDENTIALS") or "").strip()
+    if raw:
+        if raw.startswith("{"):
+            try:
+                data = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise ReleaseHealthError("GCLOUD_SERVICE_ACCOUNT_CREDENTIALS is not valid JSON") from exc
+        else:
+            path = Path(raw).expanduser()
+            if not path.is_file():
+                raise ReleaseHealthError(f"GCLOUD_SERVICE_ACCOUNT_CREDENTIALS path not found: {path}")
+            data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not data.get("client_email") or not data.get("private_key"):
+            raise ReleaseHealthError("GCLOUD_SERVICE_ACCOUNT_CREDENTIALS missing client_email/private_key")
+        return data
+
+    gac = (env.get("GOOGLE_APPLICATION_CREDENTIALS") or "").strip()
+    if gac:
+        path = Path(gac).expanduser()
+        if not path.is_file():
+            raise ReleaseHealthError(f"GOOGLE_APPLICATION_CREDENTIALS path not found: {path}")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("client_email") and data.get("private_key"):
+            return data
+    return None
+
+
+def mint_gcp_access_token(sa_info: Mapping[str, Any], scopes: Sequence[str], *, timeout: int = 20) -> str:
+    """Mint an OAuth2 access token using stdlib + openssl CLI (zero pip dependencies)."""
+    now = int(time.time())
+    header = _b64u(json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode())
+    claims = _b64u(
+        json.dumps(
+            {
+                "iss": sa_info["client_email"],
+                "scope": " ".join(scopes),
+                "aud": "https://oauth2.googleapis.com/token",
+                "iat": now,
+                "exp": now + 3600,
+            },
+            separators=(",", ":"),
+        ).encode()
+    )
+    signing_input = f"{header}.{claims}".encode("ascii")
+    pem = str(sa_info["private_key"])
+    with tempfile.NamedTemporaryFile("w", suffix=".pem", delete=False) as key_file:
+        key_file.write(pem)
+        key_path = key_file.name
+    try:
+        sig = subprocess.check_output(
+            ["openssl", "dgst", "-sha256", "-sign", key_path],
+            input=signing_input,
+            stderr=subprocess.PIPE,
+            timeout=20,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ReleaseHealthError(f"failed to sign GCP JWT via openssl: {exc}") from exc
+    finally:
+        try:
+            os.unlink(key_path)
+        except OSError:
+            pass
+
+    assertion = f"{header}.{claims}.{_b64u(sig)}"
+    body = urllib.parse.urlencode(
+        {"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": assertion}
+    ).encode()
+    req = urllib.request.Request("https://oauth2.googleapis.com/token", data=body, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            payload = json.loads(resp.read().decode())
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise ReleaseHealthError(f"GCP token exchange failed: {exc}") from exc
+    token = payload.get("access_token")
+    if not isinstance(token, str) or not token:
+        raise ReleaseHealthError("GCP token exchange returned no access_token")
+    return token
+
+
+# -------------------------------------------------------------- Play Vitals
+
+
+@dataclass(frozen=True)
+class VitalsMetrics:
+    crash_rate: float | None
+    anr_rate: float | None
+    distinct_users: int
+    granularity: str  # DAILY | HOURLY
+
+
+@dataclass(frozen=True)
+class VitalsErrorIssue:
+    issue_type: str
+    error_count: int
+    distinct_users: int
+    location: str
+    cause: str
+
+
+class PlayVitalsClient:
+    """Thin HTTP client for Google Play Developer Reporting API."""
+
+    def __init__(self, token: str, *, base_url: str = PLAY_REPORTING_BASE, timeout: int = 25):
+        self.token = token
+        self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
+
+    def _request(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        url = f"{self.base_url}{path}"
+        data = json.dumps(body).encode() if body is not None else None
+        headers = {"Authorization": f"Bearer {self.token}"}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                raw = resp.read().decode()
+                return json.loads(raw) if raw else {}
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")[:300]
+            raise ReleaseHealthError(f"Play Vitals HTTP {exc.code} on {path}: {detail}") from exc
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            raise ReleaseHealthError(f"Play Vitals request failed on {path}: {exc}") from exc
+
+    def metric_set(self, name: str) -> dict[str, Any]:
+        return self._request("GET", f"/{name}")
+
+    def query_metric_set(self, name: str, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", f"/{name}:query", body)
+
+    def search_error_issues(self, version_code: str, start_date: date, end_date: date, *, limit: int = 3) -> list[VitalsErrorIssue]:
+        params = urllib.parse.urlencode(
+            {
+                "pageSize": str(limit),
+                "interval.startTime.year": str(start_date.year),
+                "interval.startTime.month": str(start_date.month),
+                "interval.startTime.day": str(start_date.day),
+                "interval.endTime.year": str(end_date.year),
+                "interval.endTime.month": str(end_date.month),
+                "interval.endTime.day": str(end_date.day),
+                "filter": f"versionCode = {int(version_code)}",
+            }
+        )
+        payload = self._request("GET", f"/errorIssues:search?{params}")
+        issues: list[VitalsErrorIssue] = []
+        for row in payload.get("errorIssues") or []:
+            if not isinstance(row, dict):
+                continue
+            issues.append(
+                VitalsErrorIssue(
+                    issue_type=str(row.get("type") or "UNKNOWN"),
+                    error_count=int(row.get("errorReportCount") or 0),
+                    distinct_users=int(row.get("distinctUsers") or 0),
+                    location=str(row.get("location") or ""),
+                    cause=str(row.get("cause") or ""),
+                )
+            )
+        return issues
+
+
+def _freshness_end(meta: Mapping[str, Any], period: str) -> dict[str, Any] | None:
+    freshnesses = ((meta.get("freshnessInfo") or {}).get("freshnesses")) or []
+    for item in freshnesses:
+        if isinstance(item, dict) and item.get("aggregationPeriod") == period:
+            end = item.get("latestEndTime")
+            if isinstance(end, dict) and {"year", "month", "day"} <= set(end):
+                return end
+    return None
+
+
+def _parse_vitals_rows(rows: Iterable[Mapping[str, Any]], rate_metric: str) -> dict[str, tuple[float, int]]:
+    """Aggregate Play Vitals rows into {versionCode: (user_weighted_rate, peak_distinct_users)}."""
+    weighted_sum: dict[str, float] = {}
+    weight_total: dict[str, float] = {}
+    peak_users: dict[str, int] = {}
+    for row in rows:
+        dims = row.get("dimensions") or []
+        vc = None
+        for dim in dims:
+            if isinstance(dim, dict) and dim.get("dimension") == "versionCode":
+                vc = dim.get("stringValue") or dim.get("int64Value")
+                break
+        if vc is None:
+            continue
+        vc_str = str(vc)
+        metrics = {
+            m.get("metric"): float((m.get("decimalValue") or {}).get("value"))
+            for m in (row.get("metrics") or [])
+            if isinstance(m, dict) and isinstance((m.get("decimalValue") or {}).get("value"), (str, int, float))
+        }
+        if rate_metric not in metrics or "distinctUsers" not in metrics:
+            continue
+        users = int(round(metrics["distinctUsers"]))
+        if users <= 0:
+            continue
+        weighted_sum[vc_str] = weighted_sum.get(vc_str, 0.0) + metrics[rate_metric] * users
+        weight_total[vc_str] = weight_total.get(vc_str, 0.0) + users
+        peak_users[vc_str] = max(peak_users.get(vc_str, 0), users)
+    return {
+        vc: (weighted_sum[vc] / weight_total[vc], peak_users[vc])
+        for vc in weight_total
+        if weight_total[vc] > 0
+    }
+
+
+def fetch_play_vitals_stats(client: PlayVitalsClient) -> tuple[dict[str, VitalsMetrics], dict[str, VitalsMetrics], date]:
+    """Fetch DAILY (7d) and HOURLY (24h) Play Vitals per versionCode."""
+    crash_meta = client.metric_set("crashRateMetricSet")
+    anr_meta = client.metric_set("anrRateMetricSet")
+
+    daily_stats: dict[str, VitalsMetrics] = {}
+    hourly_stats: dict[str, VitalsMetrics] = {}
+    latest_day = datetime.now(timezone.utc).date()
+
+    # DAILY (trailing 7 days up to each metric set's freshness)
+    crash_daily: dict[str, tuple[float, int]] = {}
+    anr_daily: dict[str, tuple[float, int]] = {}
+    crash_daily_end = _freshness_end(crash_meta, "DAILY")
+    if crash_daily_end:
+        end_d = date(int(crash_daily_end["year"]), int(crash_daily_end["month"]), int(crash_daily_end["day"]))
+        latest_day = end_d
+        start_d = end_d - timedelta(days=7)
+        resp = client.query_metric_set(
+            "crashRateMetricSet",
+            {
+                "timelineSpec": {
+                    "aggregationPeriod": "DAILY",
+                    "startTime": {"year": start_d.year, "month": start_d.month, "day": start_d.day},
+                    "endTime": {"year": end_d.year, "month": end_d.month, "day": end_d.day},
+                },
+                "dimensions": ["versionCode"],
+                "metrics": ["userPerceivedCrashRate", "distinctUsers"],
+                "pageSize": 250,
+            },
+        )
+        crash_daily = _parse_vitals_rows(resp.get("rows") or [], "userPerceivedCrashRate")
+
+    anr_daily_end = _freshness_end(anr_meta, "DAILY")
+    if anr_daily_end:
+        end_d = date(int(anr_daily_end["year"]), int(anr_daily_end["month"]), int(anr_daily_end["day"]))
+        start_d = end_d - timedelta(days=7)
+        resp = client.query_metric_set(
+            "anrRateMetricSet",
+            {
+                "timelineSpec": {
+                    "aggregationPeriod": "DAILY",
+                    "startTime": {"year": start_d.year, "month": start_d.month, "day": start_d.day},
+                    "endTime": {"year": end_d.year, "month": end_d.month, "day": end_d.day},
+                },
+                "dimensions": ["versionCode"],
+                "metrics": ["userPerceivedAnrRate", "distinctUsers"],
+                "pageSize": 250,
+            },
+        )
+        anr_daily = _parse_vitals_rows(resp.get("rows") or [], "userPerceivedAnrRate")
+
+    for vc in set(crash_daily) | set(anr_daily):
+        c_rate, c_users = crash_daily.get(vc, (None, 0))
+        a_rate, a_users = anr_daily.get(vc, (None, 0))
+        daily_stats[vc] = VitalsMetrics(c_rate, a_rate, max(c_users, a_users), "DAILY")
+
+    # HOURLY (trailing 24 hours up to freshness — catches bad rollouts within hours)
+    crash_hourly: dict[str, tuple[float, int]] = {}
+    anr_hourly: dict[str, tuple[float, int]] = {}
+    crash_hourly_end = _freshness_end(crash_meta, "HOURLY")
+    if crash_hourly_end:
+        tz = crash_hourly_end.get("timeZone") or {"id": "UTC"}
+        end_dt = datetime(
+            int(crash_hourly_end["year"]),
+            int(crash_hourly_end["month"]),
+            int(crash_hourly_end["day"]),
+            int(crash_hourly_end.get("hours", 0)),
+            tzinfo=timezone.utc,
+        )
+        start_dt = end_dt - timedelta(hours=24)
+        resp = client.query_metric_set(
+            "crashRateMetricSet",
+            {
+                "timelineSpec": {
+                    "aggregationPeriod": "HOURLY",
+                    "startTime": {
+                        "year": start_dt.year,
+                        "month": start_dt.month,
+                        "day": start_dt.day,
+                        "hours": start_dt.hour,
+                        "timeZone": tz,
+                    },
+                    "endTime": {
+                        "year": end_dt.year,
+                        "month": end_dt.month,
+                        "day": end_dt.day,
+                        "hours": end_dt.hour,
+                        "timeZone": tz,
+                    },
+                },
+                "dimensions": ["versionCode"],
+                "metrics": ["userPerceivedCrashRate", "distinctUsers"],
+                "pageSize": 250,
+            },
+        )
+        crash_hourly = _parse_vitals_rows(resp.get("rows") or [], "userPerceivedCrashRate")
+
+    anr_hourly_end = _freshness_end(anr_meta, "HOURLY")
+    if anr_hourly_end:
+        tz = anr_hourly_end.get("timeZone") or {"id": "UTC"}
+        end_dt = datetime(
+            int(anr_hourly_end["year"]),
+            int(anr_hourly_end["month"]),
+            int(anr_hourly_end["day"]),
+            int(anr_hourly_end.get("hours", 0)),
+            tzinfo=timezone.utc,
+        )
+        start_dt = end_dt - timedelta(hours=24)
+        resp = client.query_metric_set(
+            "anrRateMetricSet",
+            {
+                "timelineSpec": {
+                    "aggregationPeriod": "HOURLY",
+                    "startTime": {
+                        "year": start_dt.year,
+                        "month": start_dt.month,
+                        "day": start_dt.day,
+                        "hours": start_dt.hour,
+                        "timeZone": tz,
+                    },
+                    "endTime": {
+                        "year": end_dt.year,
+                        "month": end_dt.month,
+                        "day": end_dt.day,
+                        "hours": end_dt.hour,
+                        "timeZone": tz,
+                    },
+                },
+                "dimensions": ["versionCode"],
+                "metrics": ["userPerceivedAnrRate", "distinctUsers"],
+                "pageSize": 250,
+            },
+        )
+        anr_hourly = _parse_vitals_rows(resp.get("rows") or [], "userPerceivedAnrRate")
+
+    for vc in set(crash_hourly) | set(anr_hourly):
+        c_rate, c_users = crash_hourly.get(vc, (None, 0))
+        a_rate, a_users = anr_hourly.get(vc, (None, 0))
+        hourly_stats[vc] = VitalsMetrics(c_rate, a_rate, max(c_users, a_users), "HOURLY")
+
+    return daily_stats, hourly_stats, latest_day
+
+
+def _pick_vitals_baseline(
+    daily_stats: Mapping[str, VitalsMetrics], build: str, explicit_baseline: str | None
+) -> tuple[str | None, VitalsMetrics | None]:
+    if explicit_baseline:
+        row = daily_stats.get(str(explicit_baseline))
+        return (str(explicit_baseline), row) if row is not None else (None, None)
+    target_num = int(build)
+    candidates = [
+        (vc, row)
+        for vc, row in daily_stats.items()
+        if vc.isdigit() and int(vc) < target_num and row.distinct_users >= VITALS_BASELINE_MIN_USERS
+    ]
+    if not candidates:
+        return None, None
+    return max(candidates, key=lambda item: (item[1].distinct_users, int(item[0])))
+
+
+def judge_play_vitals(
+    daily_stats: Mapping[str, VitalsMetrics],
+    hourly_stats: Mapping[str, VitalsMetrics],
+    build: str,
+    *,
+    stage: str,
+    baseline_build: str | None = None,
+    issues_fetcher: Callable[[str], list[VitalsErrorIssue]] | None = None,
+) -> CheckResult:
+    """Pure judge for Android Play Vitals crash + ANR rates."""
+    build = str(build)
+    daily_row = daily_stats.get(build)
+    hourly_row = hourly_stats.get(build)
+    # Prefer DAILY when it has enough users; otherwise use HOURLY so brand-new rollouts get fast signal.
+    chosen = daily_row if (daily_row and daily_row.distinct_users >= VITALS_MIN_USERS) else (hourly_row or daily_row)
+
+    base_vc, base_row = _pick_vitals_baseline(daily_stats, build, baseline_build)
+    if chosen is None or chosen.distinct_users < VITALS_MIN_USERS:
+        users = chosen.distinct_users if chosen else 0
+        return CheckResult(
+            name="play_vitals",
+            action="proceed",
+            reason=(
+                f"Android {build} Play Vitals thin sample ({users} users < {VITALS_MIN_USERS}); "
+                f"{'admitted for 1% rollout' if stage == 'admit' else 'no crash/ANR breach observed yet'}"
+            ),
+            details={"build": build, "distinct_users": users, "baseline_build": base_vc},
+        )
+
+    crash_limit = max((base_row.crash_rate or 0.0) * CRASH_RATE_MULTIPLE, CRASH_RATE_FLOOR) if base_row else CRASH_RATE_FLOOR
+    anr_limit = max((base_row.anr_rate or 0.0) * ANR_RATE_MULTIPLE, ANR_RATE_FLOOR) if base_row else ANR_RATE_FLOOR
+
+    breaches: list[str] = []
+    if chosen.crash_rate is not None and chosen.crash_rate > crash_limit:
+        breaches.append(f"crash {100 * chosen.crash_rate:.2f}% > limit {100 * crash_limit:.2f}%")
+    if chosen.anr_rate is not None and chosen.anr_rate > anr_limit:
+        breaches.append(f"ANR {100 * chosen.anr_rate:.2f}% > limit {100 * anr_limit:.2f}%")
+
+    base_text = (
+        f"vs baseline {base_vc} (crash {100 * (base_row.crash_rate or 0.0):.2f}%, ANR {100 * (base_row.anr_rate or 0.0):.2f}%)"
+        if base_row and base_vc
+        else "vs absolute floors"
+    )
+    summary = (
+        f"Android {build} Play Vitals ({chosen.granularity}, ~{chosen.distinct_users} users): "
+        f"crash={f'{100 * chosen.crash_rate:.2f}%' if chosen.crash_rate is not None else 'n/a'}, "
+        f"ANR={f'{100 * chosen.anr_rate:.2f}%' if chosen.anr_rate is not None else 'n/a'} {base_text}"
+    )
+
+    details: dict[str, Any] = {
+        "build": build,
+        "granularity": chosen.granularity,
+        "distinct_users": chosen.distinct_users,
+        "crash_rate": chosen.crash_rate,
+        "anr_rate": chosen.anr_rate,
+        "crash_limit": crash_limit,
+        "anr_limit": anr_limit,
+        "baseline_build": base_vc,
+        "baseline_crash_rate": base_row.crash_rate if base_row else None,
+        "baseline_anr_rate": base_row.anr_rate if base_row else None,
+    }
+
+    if breaches:
+        top_issues: list[dict[str, Any]] = []
+        if issues_fetcher is not None:
+            try:
+                for iss in issues_fetcher(build):
+                    top_issues.append(asdict(iss))
+            except Exception:  # noqa: BLE001 - best-effort enrichment on an already-confirmed breach
+                pass
+        if top_issues:
+            details["top_issues"] = top_issues
+            sigs = ", ".join(
+                f"{i['issue_type']}:{i['location']}({i['distinct_users']}u) {i['cause'][:60]}" for i in top_issues[:2]
+            )
+            summary += f" — BREACH ({'; '.join(breaches)}); top issues: {sigs}"
+        else:
+            summary += f" — BREACH ({'; '.join(breaches)})"
+        return CheckResult(name="play_vitals", action="halt", reason=summary, details=details)
+
+    return CheckResult(name="play_vitals", action="proceed", reason=f"{summary} — OK", details=details)
+
+
+def check_play_vitals(
+    build: str,
+    *,
+    stage: str,
+    baseline_build: str | None = None,
+    env: Mapping[str, str] | None = None,
+    client: PlayVitalsClient | None = None,
+) -> CheckResult:
+    env = os.environ if env is None else env
+    try:
+        if client is None:
+            sa = load_gcp_service_account(env)
+            if sa is None:
+                return CheckResult(
+                    name="play_vitals",
+                    action="hold",
+                    reason="Play Vitals unavailable: no GCLOUD_SERVICE_ACCOUNT_CREDENTIALS or GOOGLE_APPLICATION_CREDENTIALS configured",
+                )
+            token = mint_gcp_access_token(sa, [PLAY_REPORTING_SCOPE])
+            client = PlayVitalsClient(token)
+        daily_stats, hourly_stats, latest_day = fetch_play_vitals_stats(client)
+        return judge_play_vitals(
+            daily_stats,
+            hourly_stats,
+            build,
+            stage=stage,
+            baseline_build=baseline_build,
+            issues_fetcher=lambda vc: client.search_error_issues(vc, latest_day - timedelta(days=3), latest_day + timedelta(days=1)),
+        )
+    except Exception as exc:  # noqa: BLE001 - fail closed as HOLD, never crash or false-halt
+        return CheckResult(
+            name="play_vitals",
+            action="hold",
+            reason=f"Play Vitals read error ({exc}); holding without halting live rollout",
+        )
+
+
+# --------------------------------------------------- iOS Crashlytics BQ Hook
+
+
+def check_crashlytics_bq(
+    platform: str,
+    build: str,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> CheckResult:
+    """Ready-to-enable iOS Crashlytics BigQuery reader.
+
+    Stays non-blocking (`not_enabled`) until `CRASHLYTICS_BQ_PROJECT` is set
+    after Firebase Crashlytics -> BigQuery export (with sessions) is linked.
+    """
+    env = os.environ if env is None else env
+    project = (env.get("CRASHLYTICS_BQ_PROJECT") or "").strip()
+    if not project:
+        return CheckResult(
+            name="crashlytics_bq",
+            action="proceed",
+            reason=f"{platform} {build} Crashlytics BigQuery export not configured yet (set CRASHLYTICS_BQ_PROJECT once linked)",
+            details={"enabled": False},
+        )
+    # When enabled, verify dataset presence before querying so a fresh link never false-halts.
+    try:
+        sa = load_gcp_service_account(env)
+        if sa is None:
+            return CheckResult(
+                name="crashlytics_bq",
+                action="hold",
+                reason="Crashlytics BigQuery configured but no GCP service account credentials found",
+                details={"enabled": True, "project": project},
+            )
+        token = mint_gcp_access_token(sa, [BQ_READONLY_SCOPE])
+        req = urllib.request.Request(
+            f"https://bigquery.googleapis.com/bigquery/v2/projects/{urllib.parse.quote(project)}/datasets/firebase_crashlytics",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15):
+                pass
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return CheckResult(
+                    name="crashlytics_bq",
+                    action="proceed",
+                    reason=f"Crashlytics BigQuery dataset firebase_crashlytics not populated yet in {project}",
+                    details={"enabled": True, "dataset_ready": False},
+                )
+            raise
+        return CheckResult(
+            name="crashlytics_bq",
+            action="proceed",
+            reason=f"Crashlytics BigQuery dataset present in {project} (build {build})",
+            details={"enabled": True, "dataset_ready": True, "project": project},
+        )
+    except Exception as exc:  # noqa: BLE001
+        return CheckResult(
+            name="crashlytics_bq",
+            action="hold",
+            reason=f"Crashlytics BigQuery check failed ({exc}); holding",
+            details={"enabled": True, "project": project},
+        )
+
+
+# ----------------------------------------------------------- Capture Health
+
+
+def judge_capture_health(
+    stats: capture_health.Stats,
+    os_name: str,
+    build: str,
+    *,
+    stage: str,
+    hours: int = capture_health.WINDOW_HOURS,
+) -> CheckResult:
+    """Unified capture-health judge with thin-sample admission and halt-vs-hold split."""
+    build = str(build)
+    row = stats.get((os_name, build))
+    observed = row.raw_pendant_users if row is not None else 0
+    weighted_pendant = row.pendant_users if row is not None else 0.0
+    weighted_wedge = row.wedge_users if row is not None else 0.0
+    observed_wedge = row.raw_wedge_users if row is not None else 0
+
+    if row is None or weighted_pendant <= 0:
+        if stage == "admit":
+            return CheckResult(
+                name="capture_health",
+                action="proceed",
+                reason=f"{os_name} {build}: 0 pendant users in last {hours}h (thin-sample admitted for 1% rollout)",
+                details={"observed_pendant_users": 0, "stage": stage},
+            )
+        return CheckResult(
+            name="capture_health",
+            action="hold",
+            reason=f"{os_name} {build}: no pendant sessions in last {hours}h; waiting before expanding rollout",
+            details={"observed_pendant_users": 0, "stage": stage},
+        )
+
+    rate = row.rate or 0.0
+    per_day = weighted_wedge * 24.0 / hours
+    prev_build, prev = capture_health.previous_build(stats, os_name, build)
+    prev_rate = (prev.rate or 0.0) if prev is not None else None
+
+    parts = [
+        f"{os_name} {build} ({row.version}): {per_day:.0f} wedge users/day, "
+        f"rate {100 * rate:.1f}% (obs {observed_wedge}/{observed} pendant users, weighted {weighted_wedge:.1f}/{weighted_pendant:.0f})"
+    ]
+    if prev_build is not None and prev_rate is not None:
+        parts.append(f"baseline {prev_build} rate {100 * prev_rate:.1f}%")
+
+    breach_reasons: list[str] = []
+    # Require >=3 raw observed wedge users AND >=5 observed pendant users so a single
+    # 2%-sampled user (weighted = 50) cannot false-trigger the 50/day cap, and do not
+    # auto-halt on the absolute cap when the candidate is actively better than baseline.
+    enough_for_cap = observed >= CAPTURE_THIN_BREACH_MIN_USERS and observed_wedge >= int(CAPTURE_MIN_WEDGE_USERS)
+    worse_than_baseline = prev_rate is None or rate > prev_rate
+    if per_day > CAPTURE_USERS_PER_DAY_CAP and enough_for_cap and worse_than_baseline:
+        breach_reasons.append(f"over {CAPTURE_USERS_PER_DAY_CAP:.0f}/day cap")
+
+    enough_for_ratio = (
+        prev is not None
+        and prev_rate is not None
+        and (observed >= CAPTURE_MIN_PENDANT_USERS or weighted_pendant >= CAPTURE_MIN_PENDANT_USERS)
+        and observed_wedge >= int(CAPTURE_MIN_WEDGE_USERS)
+    )
+    if enough_for_ratio and prev_rate is not None and rate > CAPTURE_RATE_MULTIPLE * prev_rate:
+        breach_reasons.append(f"more than {CAPTURE_RATE_MULTIPLE:.0f}x baseline {prev_build}")
+
+    details = {
+        "build": build,
+        "version": row.version,
+        "observed_pendant_users": observed,
+        "weighted_pendant_users": weighted_pendant,
+        "observed_wedge_users": observed_wedge,
+        "weighted_wedge_users": weighted_wedge,
+        "rate": rate,
+        "per_day": per_day,
+        "baseline_build": prev_build,
+        "baseline_rate": prev_rate,
+    }
+
+    if breach_reasons:
+        parts.append("BREACH: " + ", ".join(breach_reasons))
+        return CheckResult(name="capture_health", action="halt", reason="; ".join(parts), details=details)
+
+    if observed < CAPTURE_MIN_PENDANT_USERS:
+        parts.append(f"thin sample (obs {observed} < {CAPTURE_MIN_PENDANT_USERS}); no regression observed")
+    return CheckResult(name="capture_health", action="proceed", reason="; ".join(parts), details=details)
+
+
+def check_capture_health(
+    platform: str,
+    build: str,
+    *,
+    stage: str,
+    env: Mapping[str, str] | None = None,
+    runner: capture_health.QueryRunner | None = None,
+) -> CheckResult:
+    env = os.environ if env is None else env
+    os_name = capture_health.PLATFORM_OS.get(platform.lower())
+    if os_name is None:
+        return CheckResult(name="capture_health", action="hold", reason=f"unknown platform {platform!r}")
+    try:
+        if runner is None:
+            key = (env.get(capture_health.KEY_ENV) or "").strip()
+            if not key:
+                # If PostHog key isn't wired into this workflow yet:
+                # - Android still has Play Vitals; hold on hop unless overridden, admit only if Play Vitals passed?
+                # Fail closed as `hold` so missing config is never silently invisible.
+                return CheckResult(
+                    name="capture_health",
+                    action="hold",
+                    reason=f"{capture_health.KEY_ENV} is not configured; capture health unreadable",
+                )
+            runner = capture_health.posthog_runner(
+                key,
+                host=(env.get("POSTHOG_HOST") or "").strip() or capture_health.DEFAULT_HOST,
+                project_id=(env.get("POSTHOG_PROJECT_ID") or "").strip() or capture_health.DEFAULT_PROJECT_ID,
+            )
+        stats = capture_health.build_stats(runner)
+        return judge_capture_health(stats, os_name, build, stage=stage)
+    except Exception as exc:  # noqa: BLE001
+        return CheckResult(
+            name="capture_health",
+            action="hold",
+            reason=f"capture health unreadable ({exc}); holding without halting live rollout",
+        )
+
+
+# -------------------------------------------- PostHog Canary Build Exemption
+
+
+def sync_posthog_canary_builds(
+    active_builds: Iterable[str],
+    *,
+    env: Mapping[str, str] | None = None,
+    http_request: Callable[..., dict[str, Any]] | None = None,
+) -> tuple[bool, str]:
+    """Idempotently sync `canaryBuilds` on PostHog's 3 sampling Hog functions.
+
+    Beta and <100% rollout builds get 100% unsampled telemetry on the critical
+    mobile health events; once a build reaches 100% prod it is removed and
+    immediately reverts to 2% sampling.
+    """
+    env = os.environ if env is None else env
+    cleaned = sorted({str(b).strip() for b in active_builds if BUILD_RE.fullmatch(str(b).strip())})
+    desired_csv = ",".join(cleaned)
+    key = (env.get(capture_health.KEY_ENV) or "").strip()
+    if not key and http_request is None:
+        return False, "skipped (POSTHOG_PERSONAL_API_KEY not set)"
+
+    host = ((env.get("POSTHOG_HOST") or "").strip() or capture_health.DEFAULT_HOST).rstrip("/")
+    project = (env.get("POSTHOG_PROJECT_ID") or "").strip() or capture_health.DEFAULT_PROJECT_ID
+
+    def _default_req(method: str, url: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(
+            url,
+            data=data,
+            method=method,
+            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            raw = resp.read().decode()
+            return json.loads(raw) if raw else {}
+
+    call = http_request or _default_req
+    updated = 0
+    skipped = 0
+    for fid in POSTHOG_CANARY_HOG_FUNCTIONS:
+        url = f"{host}/api/projects/{project}/hog_functions/{fid}/"
+        try:
+            fn = call("GET", url)
+            schema_keys = {item.get("key") for item in (fn.get("inputs_schema") or []) if isinstance(item, dict)}
+            if POSTHOG_CANARY_INPUT_KEY not in schema_keys:
+                skipped += 1
+                continue
+            live_inputs = fn.get("inputs") or {}
+            current_csv = str(((live_inputs.get(POSTHOG_CANARY_INPUT_KEY) or {}).get("value")) or "").strip()
+            if current_csv == desired_csv:
+                continue
+            new_inputs = {k: dict(v) for k, v in live_inputs.items() if isinstance(v, dict)}
+            prev = new_inputs.get(POSTHOG_CANARY_INPUT_KEY) or {}
+            kept = {k: v for k, v in prev.items() if k not in ("value", "bytecode", "bytecode_contract")}
+            new_inputs[POSTHOG_CANARY_INPUT_KEY] = dict(kept, value=desired_csv)
+            call("PATCH", url, {"inputs": new_inputs})
+            updated += 1
+        except Exception as exc:  # noqa: BLE001
+            return False, f"failed syncing {fid}: {exc}"
+    return True, f"synced canaryBuilds={desired_csv!r} (updated={updated}, skipped_no_schema={skipped})"
+
+
+# ----------------------------------------------------------- Top-Level Gate
+
+
+def _override_reason(env: Mapping[str, str]) -> str:
+    for name in OVERRIDE_ENVS:
+        val = (env.get(name) or "").strip()
+        if val:
+            return f"{name}={val!r}"
+    return ""
+
+
+def evaluate_build(
+    platform: str,
+    build: str | None,
+    *,
+    stage: str = "hop",
+    baseline_build: str | None = None,
+    env: Mapping[str, str] | None = None,
+    vitals_client: PlayVitalsClient | None = None,
+    posthog_runner: capture_health.QueryRunner | None = None,
+) -> HealthVerdict:
+    """Evaluate a single mobile build and return a deterministic HealthVerdict."""
+    env = os.environ if env is None else env
+    platform_norm = platform.lower().strip()
+    if platform_norm not in ("android", "ios"):
+        return HealthVerdict(platform_norm, str(build or ""), stage, "hold", f"unknown platform {platform!r}", ())
+    if not build or not BUILD_RE.fullmatch(str(build).strip()):
+        return HealthVerdict(platform_norm, str(build or ""), stage, "hold", f"invalid build number {build!r}", ())
+    build_str = str(build).strip()
+    if stage not in ("admit", "hop"):
+        return HealthVerdict(platform_norm, build_str, stage, "hold", f"unknown stage {stage!r}", ())
+
+    checks: list[CheckResult] = []
+    if platform_norm == "android":
+        checks.append(check_play_vitals(build_str, stage=stage, baseline_build=baseline_build, env=env, client=vitals_client))
+    else:
+        checks.append(check_crashlytics_bq(platform_norm, build_str, env=env))
+
+    # Capture health runs on both platforms (skip only when POSTHOG_PERSONAL_API_KEY is unset AND stage==admit on Android where Play Vitals passed)
+    cap_result = check_capture_health(platform_norm, build_str, stage=stage, env=env, runner=posthog_runner)
+    checks.append(cap_result)
+
+    worst = max((c.action for c in checks), key=lambda a: ACTION_ORDER[a])
+    summary = " | ".join(f"[{c.name}:{c.action}] {c.reason}" for c in checks)
+    override = _override_reason(env)
+    if worst != "proceed" and override:
+        return HealthVerdict(
+            platform=platform_norm,
+            build=build_str,
+            stage=stage,
+            action="proceed",
+            summary=f"OVERRIDDEN ({override}): {summary}",
+            checks=tuple(checks),
+            overridden=True,
+            override_reason=override,
+        )
+    return HealthVerdict(
+        platform=platform_norm,
+        build=build_str,
+        stage=stage,
+        action=worst,
+        summary=summary,
+        checks=tuple(checks),
+    )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--platform", required=True, choices=("android", "ios"))
+    parser.add_argument("--build", required=True, help="Exact store build number (Android versionCode or iOS CFBundleVersion)")
+    parser.add_argument("--stage", default="hop", choices=("admit", "hop"))
+    parser.add_argument("--baseline-build", default=None, help="Optional explicit baseline build number")
+    parser.add_argument("--json", action="store_true", help="Emit JSON verdict")
+    args = parser.parse_args(argv)
+
+    verdict = evaluate_build(args.platform, args.build, stage=args.stage, baseline_build=args.baseline_build)
+    if args.json:
+        print(json.dumps(verdict.to_dict(), indent=2, sort_keys=True))
+    else:
+        print(f"VERDICT={verdict.action.upper()} {verdict.summary}")
+    return EXIT_CODES[verdict.action]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
