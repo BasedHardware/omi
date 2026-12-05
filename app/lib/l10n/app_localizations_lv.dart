@@ -13623,7 +13623,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get connectAgentComputerAgentsSubtitle =>
-      'Muse signs in. The others get one prompt with a key just for them, sent securely.';
+      'Muse pierakstās. Pārējie saņem vienu uzvedni ar tiem paredzētu atslēgu, kas nosūtīta droši.';
 
   @override
   String get connectAgentOtherAgent => 'Cits aģents';
@@ -16728,138 +16728,140 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String get connectAgentAdd => 'Add an Agent';
+  String get connectAgentAdd => 'Pievienot aģentu';
 
   @override
-  String get connectAgentAddTitle => 'Add an Agent';
+  String get connectAgentAddTitle => 'Pievienot aģentu';
 
   @override
   String get connectAgentAddBody =>
-      'Name the agent you want to connect. It gets its own key, so you can see when it last used Omi and revoke it on its own.';
+      'Norādiet pievienojamā aģenta nosaukumu. Tas saņems savu atslēgu, tāpēc varēsiet redzēt, kad tas pēdējoreiz lietoja Omi, un atslēgu atsaukt atsevišķi.';
 
   @override
-  String get connectAgentAddHint => 'Claude Code, Codex, my assistant…';
+  String get connectAgentAddHint => 'Claude Code, Codex, mans palīgs…';
 
   @override
-  String get connectAgentAddNameEmpty => 'Enter a name for the agent.';
+  String get connectAgentAddNameEmpty => 'Ievadiet aģenta nosaukumu.';
 
   @override
   String connectAgentAddNameTooLong(int max) {
-    return 'Use $max characters or fewer.';
+    return 'Izmantojiet $max rakstzīmes vai mazāk.';
   }
 
   @override
-  String get connectAgentAddNameReserved => 'Use a name without “(Omi app)”.';
+  String get connectAgentAddNameReserved => 'Izmantojiet nosaukumu bez „(Omi app)“.';
 
   @override
   String connectAgentAddNameTaken(String name) {
-    return 'You already connected an agent called $name. Open it from the list instead.';
+    return 'Aģents ar nosaukumu $name jau ir pievienots. Tā vietā atveriet to no saraksta.';
   }
 
   @override
-  String get connectAgentCopyKeyInstead => 'Can\'t Open Links? Copy Key Instead';
+  String get connectAgentCopyKeyInstead => 'Nevar atvērt saites? Kopēt atslēgu';
 
   @override
-  String get connectAgentCopyKeyHint => 'For agents that keep secrets only in a vault you fill in yourself.';
+  String get connectAgentCopyKeyHint => 'Aģentiem, kas glabā noslēpumus tikai seifā, ko aizpildāt paši.';
 
   @override
   String get connectAgentKeyCopiedNote =>
-      'Key copied. Paste it only into your agent\'s secret vault, then clear your clipboard.';
+      'Atslēga nokopēta. Ielīmējiet to tikai aģienta noslēpumu seifā, pēc tam notīriet starpliktuvi.';
 
   @override
-  String get connectAgentCopyKeyQuestion => 'Copy the Key Itself?';
+  String get connectAgentCopyKeyQuestion => 'Kopēt pašu atslēgu?';
 
   @override
   String connectAgentCopyKeyMessage(String name) {
-    return 'Anyone with this key can read your Omi memories and conversations until you revoke it. Paste it only into $name\'s secret vault, never into a chat.';
+    return 'Ikviens, kam ir šī atslēga, var lasīt jūsu Omi atmiņas un sarunas, līdz jūs to atsaucat. Ielīmējiet to tikai $name noslēpumu seifā, nekad tērzēšanā.';
   }
 
   @override
-  String get connectAgentCopyKey => 'Copy Key';
+  String get connectAgentCopyKey => 'Kopēt atslēgu';
 
   @override
-  String get connectAgentKeyWhat => 'Key';
+  String get connectAgentKeyWhat => 'Atslēga';
 
   @override
-  String get connectAgentReconnect => 'Reconnect With a New Link';
+  String get connectAgentReconnect => 'Atkārtoti pieslēgties ar jaunu saiti';
 
   @override
-  String get connectAgentSignInSubtitle => 'Connects with Omi sign-in';
+  String get connectAgentSignInSubtitle => 'Savienojas ar Omi pierakstīšanos';
 
   @override
   String connectAgentUsesConnection(String app) {
-    return 'Uses your $app connection';
+    return 'Izmanto jūsu $app savienojumu';
   }
 
   @override
-  String get connectAgentYourAgents => 'Other Agents';
+  String get connectAgentYourAgents => 'Citi aģenti';
 
   @override
-  String get connectAgentYourAgentsSubtitle => 'Coding agents and any agent that speaks MCP. Add as many as you like.';
+  String get connectAgentYourAgentsSubtitle =>
+      'Kodēšanas aģenti un jebkurš aģents, kas atbalsta MCP. Pievienojiet cik gribat.';
 
   @override
   String disconnectAgentQuestion(String name) {
-    return 'Disconnect $name?';
+    return 'Atvienot $name?';
   }
 
   @override
-  String get connectMuseSubtitle => 'Muse signs in to Omi. No key to copy.';
+  String get connectMuseSubtitle => 'Muse pierakstās Omi. Nav atslēgas, ko kopēt.';
 
   @override
-  String get connectMuseStepPrompt => 'Paste the prompt into Muse';
+  String get connectMuseStepPrompt => 'Ielīmējiet uzvedni Muse';
 
   @override
-  String get connectMuseStepPromptBody => 'Muse sets up the Omi connection and asks you for a client ID.';
+  String get connectMuseStepPromptBody => 'Muse iestata Omi savienojumu un pieprasa klienta ID.';
 
   @override
-  String get connectMuseStepClientId => 'Enter Omi\'s client ID';
+  String get connectMuseStepClientId => 'Ievadiet Omi klienta ID';
 
   @override
   String connectMuseStepClientIdBody(String clientId) {
-    return 'Type $clientId when Muse asks, and leave the client secret empty.';
+    return 'Kad Muse pajautā, ierakstiet $clientId, bet klienta noslēpumu atstājiet tukšu.';
   }
 
   @override
-  String get connectMuseStepApprove => 'Open the link and sign in to Omi';
+  String get connectMuseStepApprove => 'Atveriet saiti un pierakstieties Omi';
 
   @override
   String get connectMuseStepApproveBody =>
-      'Muse sends you a sign-in link. Approve Omi with the same account you use here, then come back.';
+      'Muse nosūtīs pierakstīšanās saiti. Apstipriniet Omi ar to pašu kontu, ko lietojat šeit, tad atgriezieties.';
 
   @override
-  String get connectMuseCopyClientId => 'Copy Client ID';
+  String get connectMuseCopyClientId => 'Kopēt klienta ID';
 
   @override
-  String get connectMuseClientIdWhat => 'Client ID';
+  String get connectMuseClientIdWhat => 'Klienta ID';
 
   @override
-  String get homeAgentCardTitle => 'Use your Omi memory in your AI';
+  String get homeAgentCardTitle => 'Lietojiet Omi atmiņu savā MI';
 
   @override
   String get homeAgentCardBody =>
-      'Connect ChatGPT, Claude, or your own agent so it can answer from your conversations and memories.';
+      'Pievienojiet ChatGPT, Claude vai savu aģentu, lai tas var atbildēt, balstoties uz jūsu sarunām un atmiņām.';
 
   @override
-  String get onboardingAiToolsTitle => 'Which AI do you use?';
+  String get onboardingAiToolsTitle => 'Kuru MI lietojat?';
 
   @override
-  String get onboardingAiToolsSubtitle => 'Omi can give them your memories and conversations. Pick all that apply.';
+  String get onboardingAiToolsSubtitle =>
+      'Omi var sniegt tiem jūsu atmiņas un sarunas. Atzīmējiet visus, kas attiecas.';
 
   @override
-  String get onboardingAiToolsCoding => 'Coding agents';
+  String get onboardingAiToolsCoding => 'Kodēšanas aģenti';
 
   @override
-  String get onboardingAiToolsPersonal => 'Personal agents';
+  String get onboardingAiToolsPersonal => 'Personīgie aģenti';
 
   @override
   String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
 
   @override
-  String get onboardingAiToolsOther => 'Something else';
+  String get onboardingAiToolsOther => 'Kaut kas cits';
 
   @override
-  String get onboardingAiToolsConnect => 'Connect Now';
+  String get onboardingAiToolsConnect => 'Pievienot tagad';
 
   @override
-  String get onboardingAiToolsLater => 'Later';
+  String get onboardingAiToolsLater => 'Vēlāk';
 }

@@ -13380,8 +13380,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connectAgentComputerAgents => '拥有自己电脑的智能体';
 
   @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'Muse signs in. The others get one prompt with a key just for them, sent securely.';
+  String get connectAgentComputerAgentsSubtitle => 'Muse 通过登录连接。其他智能体会收到一条专属的提示词和密钥，并以安全方式发送。';
 
   @override
   String get connectAgentOtherAgent => '其他智能体';
@@ -16408,138 +16407,134 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get connectAgentAdd => 'Add an Agent';
+  String get connectAgentAdd => '添加智能体';
 
   @override
-  String get connectAgentAddTitle => 'Add an Agent';
+  String get connectAgentAddTitle => '添加智能体';
 
   @override
-  String get connectAgentAddBody =>
-      'Name the agent you want to connect. It gets its own key, so you can see when it last used Omi and revoke it on its own.';
+  String get connectAgentAddBody => '为想连接的智能体命名。它会有自己的密钥，因此你可以查看它上次使用 Omi 的时间，并单独撤销。';
 
   @override
-  String get connectAgentAddHint => 'Claude Code, Codex, my assistant…';
+  String get connectAgentAddHint => 'Claude Code、Codex、我的助手…';
 
   @override
-  String get connectAgentAddNameEmpty => 'Enter a name for the agent.';
+  String get connectAgentAddNameEmpty => '请为智能体输入名称。';
 
   @override
   String connectAgentAddNameTooLong(int max) {
-    return 'Use $max characters or fewer.';
+    return '请使用不超过 $max 个字符。';
   }
 
   @override
-  String get connectAgentAddNameReserved => 'Use a name without “(Omi app)”.';
+  String get connectAgentAddNameReserved => '请使用不含“(Omi app)”的名称。';
 
   @override
   String connectAgentAddNameTaken(String name) {
-    return 'You already connected an agent called $name. Open it from the list instead.';
+    return '你已连接名为 $name 的智能体。请改为从列表中打开它。';
   }
 
   @override
-  String get connectAgentCopyKeyInstead => 'Can\'t Open Links? Copy Key Instead';
+  String get connectAgentCopyKeyInstead => '无法打开链接？改为复制密钥';
 
   @override
-  String get connectAgentCopyKeyHint => 'For agents that keep secrets only in a vault you fill in yourself.';
+  String get connectAgentCopyKeyHint => '适用于只把机密保存在你手动填写的保管库中的智能体。';
 
   @override
-  String get connectAgentKeyCopiedNote =>
-      'Key copied. Paste it only into your agent\'s secret vault, then clear your clipboard.';
+  String get connectAgentKeyCopiedNote => '密钥已复制。请仅将其粘贴到智能体的机密保管库中，然后清空剪贴板。';
 
   @override
-  String get connectAgentCopyKeyQuestion => 'Copy the Key Itself?';
+  String get connectAgentCopyKeyQuestion => '要复制密钥本身吗？';
 
   @override
   String connectAgentCopyKeyMessage(String name) {
-    return 'Anyone with this key can read your Omi memories and conversations until you revoke it. Paste it only into $name\'s secret vault, never into a chat.';
+    return '在你撤销之前，任何持有此密钥的人都能读取你的 Omi 记忆和对话。请仅将其粘贴到 $name 的机密保管库中，切勿粘贴到聊天中。';
   }
 
   @override
-  String get connectAgentCopyKey => 'Copy Key';
+  String get connectAgentCopyKey => '复制密钥';
 
   @override
-  String get connectAgentKeyWhat => 'Key';
+  String get connectAgentKeyWhat => '密钥';
 
   @override
-  String get connectAgentReconnect => 'Reconnect With a New Link';
+  String get connectAgentReconnect => '使用新链接重新连接';
 
   @override
-  String get connectAgentSignInSubtitle => 'Connects with Omi sign-in';
+  String get connectAgentSignInSubtitle => '通过 Omi 登录连接';
 
   @override
   String connectAgentUsesConnection(String app) {
-    return 'Uses your $app connection';
+    return '使用你的 $app 连接';
   }
 
   @override
-  String get connectAgentYourAgents => 'Other Agents';
+  String get connectAgentYourAgents => '其他智能体';
 
   @override
-  String get connectAgentYourAgentsSubtitle => 'Coding agents and any agent that speaks MCP. Add as many as you like.';
+  String get connectAgentYourAgentsSubtitle => '支持编程智能体以及任何支持 MCP 的智能体，想加多少就加多少。';
 
   @override
   String disconnectAgentQuestion(String name) {
-    return 'Disconnect $name?';
+    return '断开 $name 的连接？';
   }
 
   @override
-  String get connectMuseSubtitle => 'Muse signs in to Omi. No key to copy.';
+  String get connectMuseSubtitle => 'Muse 通过登录连接 Omi，无需复制密钥。';
 
   @override
-  String get connectMuseStepPrompt => 'Paste the prompt into Muse';
+  String get connectMuseStepPrompt => '将提示词粘贴到 Muse';
 
   @override
-  String get connectMuseStepPromptBody => 'Muse sets up the Omi connection and asks you for a client ID.';
+  String get connectMuseStepPromptBody => 'Muse 会设置 Omi 连接，并要求你提供客户端 ID。';
 
   @override
-  String get connectMuseStepClientId => 'Enter Omi\'s client ID';
+  String get connectMuseStepClientId => '输入 Omi 的客户端 ID';
 
   @override
   String connectMuseStepClientIdBody(String clientId) {
-    return 'Type $clientId when Muse asks, and leave the client secret empty.';
+    return '在 Muse 询问时输入 $clientId，并将客户端密钥留空。';
   }
 
   @override
-  String get connectMuseStepApprove => 'Open the link and sign in to Omi';
+  String get connectMuseStepApprove => '打开链接并登录 Omi';
 
   @override
-  String get connectMuseStepApproveBody =>
-      'Muse sends you a sign-in link. Approve Omi with the same account you use here, then come back.';
+  String get connectMuseStepApproveBody => 'Muse 会向你发送登录链接。请使用你在此处使用的同一账号授权 Omi，然后返回。';
 
   @override
-  String get connectMuseCopyClientId => 'Copy Client ID';
+  String get connectMuseCopyClientId => '复制客户端 ID';
 
   @override
-  String get connectMuseClientIdWhat => 'Client ID';
+  String get connectMuseClientIdWhat => '客户端 ID';
 
   @override
-  String get homeAgentCardTitle => 'Use your Omi memory in your AI';
+  String get homeAgentCardTitle => '在你的 AI 中使用你的 Omi 记忆';
 
   @override
-  String get homeAgentCardBody =>
-      'Connect ChatGPT, Claude, or your own agent so it can answer from your conversations and memories.';
+  String get homeAgentCardBody => '连接 ChatGPT、Claude 或你自己的智能体，让它能基于你的对话和记忆作答。';
 
   @override
-  String get onboardingAiToolsTitle => 'Which AI do you use?';
+  String get onboardingAiToolsTitle => '你在使用哪款 AI？';
 
   @override
-  String get onboardingAiToolsSubtitle => 'Omi can give them your memories and conversations. Pick all that apply.';
+  String get onboardingAiToolsSubtitle => 'Omi 可以将你的记忆和对话提供给它们。请选择所有适用项。';
 
   @override
-  String get onboardingAiToolsCoding => 'Coding agents';
+  String get onboardingAiToolsCoding => '编程智能体';
 
   @override
-  String get onboardingAiToolsPersonal => 'Personal agents';
+  String get onboardingAiToolsPersonal => '个人智能体';
 
   @override
   String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
 
   @override
-  String get onboardingAiToolsOther => 'Something else';
+  String get onboardingAiToolsOther => '其他';
 
   @override
-  String get onboardingAiToolsConnect => 'Connect Now';
+  String get onboardingAiToolsConnect => '立即连接';
 
   @override
-  String get onboardingAiToolsLater => 'Later';
+  String get onboardingAiToolsLater => '稍后';
 }

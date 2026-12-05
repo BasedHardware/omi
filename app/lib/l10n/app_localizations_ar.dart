@@ -13516,7 +13516,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get connectAgentComputerAgentsSubtitle =>
-      'Muse signs in. The others get one prompt with a key just for them, sent securely.';
+      'يسجّل Muse الدخول. أما الآخرون فيحصل كل منهم على أمر واحد مع مفتاح خاص به، يُرسَل بشكل آمن.';
 
   @override
   String get connectAgentOtherAgent => 'وكيل آخر';
@@ -16587,138 +16587,136 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String get connectAgentAdd => 'Add an Agent';
+  String get connectAgentAdd => 'إضافة وكيل';
 
   @override
-  String get connectAgentAddTitle => 'Add an Agent';
+  String get connectAgentAddTitle => 'إضافة وكيل';
 
   @override
   String get connectAgentAddBody =>
-      'Name the agent you want to connect. It gets its own key, so you can see when it last used Omi and revoke it on its own.';
+      'سمِّ الوكيل الذي تريد الاتصال به. له مفتاح خاص به، بحيث يمكنك معرفة آخر مرة استخدم فيها Omi وإبطاله على حدة.';
 
   @override
-  String get connectAgentAddHint => 'Claude Code, Codex, my assistant…';
+  String get connectAgentAddHint => 'Claude Code، Codex، مساعدي…';
 
   @override
-  String get connectAgentAddNameEmpty => 'Enter a name for the agent.';
+  String get connectAgentAddNameEmpty => 'أدخل اسمًا للوكيل.';
 
   @override
   String connectAgentAddNameTooLong(int max) {
-    return 'Use $max characters or fewer.';
+    return 'استخدم $max حرفًا أو أقل.';
   }
 
   @override
-  String get connectAgentAddNameReserved => 'Use a name without “(Omi app)”.';
+  String get connectAgentAddNameReserved => 'استخدم اسمًا بدون «(Omi app)».';
 
   @override
   String connectAgentAddNameTaken(String name) {
-    return 'You already connected an agent called $name. Open it from the list instead.';
+    return 'لقد ربطت بالفعل وكيلًا باسم $name. افتحه من القائمة بدلاً من ذلك.';
   }
 
   @override
-  String get connectAgentCopyKeyInstead => 'Can\'t Open Links? Copy Key Instead';
+  String get connectAgentCopyKeyInstead => 'لا يمكنك فتح الروابط؟ انسخ المفتاح بدلاً من ذلك';
 
   @override
-  String get connectAgentCopyKeyHint => 'For agents that keep secrets only in a vault you fill in yourself.';
+  String get connectAgentCopyKeyHint => 'للوكلاء الذين يحفظون الأسرار فقط في خزنة تملؤها بنفسك.';
 
   @override
-  String get connectAgentKeyCopiedNote =>
-      'Key copied. Paste it only into your agent\'s secret vault, then clear your clipboard.';
+  String get connectAgentKeyCopiedNote => 'تم نسخ المفتاح. الصقه فقط في خزنة أسرار وكيلك، ثم امسح الحافظة.';
 
   @override
-  String get connectAgentCopyKeyQuestion => 'Copy the Key Itself?';
+  String get connectAgentCopyKeyQuestion => 'نسخ المفتاح نفسه؟';
 
   @override
   String connectAgentCopyKeyMessage(String name) {
-    return 'Anyone with this key can read your Omi memories and conversations until you revoke it. Paste it only into $name\'s secret vault, never into a chat.';
+    return 'يمكن لأي شخص يمتلك هذا المفتاح قراءة ذكرياتك ومحادثاتك في Omi حتى تُبطله. الصقه فقط في خزنة أسرار $name، وليس في محادثة أبدًا.';
   }
 
   @override
-  String get connectAgentCopyKey => 'Copy Key';
+  String get connectAgentCopyKey => 'نسخ المفتاح';
 
   @override
-  String get connectAgentKeyWhat => 'Key';
+  String get connectAgentKeyWhat => 'المفتاح';
 
   @override
-  String get connectAgentReconnect => 'Reconnect With a New Link';
+  String get connectAgentReconnect => 'إعادة الربط برابط جديد';
 
   @override
-  String get connectAgentSignInSubtitle => 'Connects with Omi sign-in';
+  String get connectAgentSignInSubtitle => 'يتم الربط عبر تسجيل الدخول إلى Omi';
 
   @override
   String connectAgentUsesConnection(String app) {
-    return 'Uses your $app connection';
+    return 'يستخدم اتصال $app الخاص بك';
   }
 
   @override
-  String get connectAgentYourAgents => 'Other Agents';
+  String get connectAgentYourAgents => 'وكلاء آخرون';
 
   @override
-  String get connectAgentYourAgentsSubtitle => 'Coding agents and any agent that speaks MCP. Add as many as you like.';
+  String get connectAgentYourAgentsSubtitle => 'وكلاء البرمجة وأي وكيل يدعم MCP. أضف ما تشاء منهم.';
 
   @override
   String disconnectAgentQuestion(String name) {
-    return 'Disconnect $name?';
+    return 'قطع الاتصال بـ$name؟';
   }
 
   @override
-  String get connectMuseSubtitle => 'Muse signs in to Omi. No key to copy.';
+  String get connectMuseSubtitle => 'يسجّل Muse الدخول إلى Omi. لا مفتاح لنسخه.';
 
   @override
-  String get connectMuseStepPrompt => 'Paste the prompt into Muse';
+  String get connectMuseStepPrompt => 'الصق الأمر في Muse';
 
   @override
-  String get connectMuseStepPromptBody => 'Muse sets up the Omi connection and asks you for a client ID.';
+  String get connectMuseStepPromptBody => 'يهيّئ Muse الاتصال بـOmi ويطلب منك معرّف العميل.';
 
   @override
-  String get connectMuseStepClientId => 'Enter Omi\'s client ID';
+  String get connectMuseStepClientId => 'أدخل معرّف عميل Omi';
 
   @override
   String connectMuseStepClientIdBody(String clientId) {
-    return 'Type $clientId when Muse asks, and leave the client secret empty.';
+    return 'اكتب $clientId عندما يطلبه Muse، واترك سر العميل فارغًا.';
   }
 
   @override
-  String get connectMuseStepApprove => 'Open the link and sign in to Omi';
+  String get connectMuseStepApprove => 'افتح الرابط وسجّل الدخول إلى Omi';
 
   @override
   String get connectMuseStepApproveBody =>
-      'Muse sends you a sign-in link. Approve Omi with the same account you use here, then come back.';
+      'يرسل Muse لك رابط تسجيل دخول. وافق على Omi بالحساب نفسه الذي تستخدمه هنا، ثم عد.';
 
   @override
-  String get connectMuseCopyClientId => 'Copy Client ID';
+  String get connectMuseCopyClientId => 'نسخ معرّف العميل';
 
   @override
-  String get connectMuseClientIdWhat => 'Client ID';
+  String get connectMuseClientIdWhat => 'معرّف العميل';
 
   @override
-  String get homeAgentCardTitle => 'Use your Omi memory in your AI';
+  String get homeAgentCardTitle => 'استخدم ذاكرة Omi في ذكائك الاصطناعي';
 
   @override
-  String get homeAgentCardBody =>
-      'Connect ChatGPT, Claude, or your own agent so it can answer from your conversations and memories.';
+  String get homeAgentCardBody => 'اربط ChatGPT أو Claude أو وكيلك الخاص حتى يجيب استنادًا إلى محادثاتك وذكرياتك.';
 
   @override
-  String get onboardingAiToolsTitle => 'Which AI do you use?';
+  String get onboardingAiToolsTitle => 'ما الذكاء الاصطناعي الذي تستخدمه؟';
 
   @override
-  String get onboardingAiToolsSubtitle => 'Omi can give them your memories and conversations. Pick all that apply.';
+  String get onboardingAiToolsSubtitle => 'يمكن لـOmi أن يمنحها ذكرياتك ومحادثاتك. اختر كل ما ينطبق.';
 
   @override
-  String get onboardingAiToolsCoding => 'Coding agents';
+  String get onboardingAiToolsCoding => 'وكلاء البرمجة';
 
   @override
-  String get onboardingAiToolsPersonal => 'Personal agents';
+  String get onboardingAiToolsPersonal => 'وكلاء شخصيون';
 
   @override
-  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
+  String get onboardingAiToolsPersonalDetail => 'Grok Bot، Muse، Instinct، Hermes، OpenClaw';
 
   @override
-  String get onboardingAiToolsOther => 'Something else';
+  String get onboardingAiToolsOther => 'شيء آخر';
 
   @override
-  String get onboardingAiToolsConnect => 'Connect Now';
+  String get onboardingAiToolsConnect => 'الربط الآن';
 
   @override
-  String get onboardingAiToolsLater => 'Later';
+  String get onboardingAiToolsLater => 'لاحقًا';
 }
