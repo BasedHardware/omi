@@ -931,7 +931,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
             child: Text(
               text.substring(matchStart, matchEnd),
               style: TextStyle(
-                color: isCurrentResult ? OmiColors.onAccent : OmiColors.textPrimary,
+                color: OmiColors.textPrimary,
                 fontWeight: FontWeight.bold,
               ),
             ),

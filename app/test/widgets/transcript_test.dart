@@ -657,9 +657,10 @@ void main() {
       expect(find.byKey(const ValueKey('transcript-segment-search-4')), findsNothing);
       await pumpSearch('needle');
       await tester.pumpAndSettle();
-      expect(find.text('needle').hitTestable(), findsOneWidget);
-      final highlight =
-          tester.widget<Container>(find.ancestor(of: find.text('needle'), matching: find.byType(Container)).first);
+      final match = find.text('needle').hitTestable();
+      expect(match, findsOneWidget);
+      expect(tester.widget<Text>(match).style!.color, OmiColors.textPrimary);
+      final highlight = tester.widget<Container>(find.ancestor(of: match, matching: find.byType(Container)).first);
       expect((highlight.decoration! as BoxDecoration).color, OmiColors.highlight);
     });
 
