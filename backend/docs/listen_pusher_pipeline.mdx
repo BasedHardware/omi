@@ -8675,8 +8675,10 @@ siblings leaving discovery one per later pass. The same kill switch restores
 single-row hold hints as well as independent completion probes.
 With the default-on `BATCH_PIPELINE_PROJECTION_HOLD_UNCHANGED_SKIP_ENABLED`,
 the hold leaves an already-ready row with a finite follow-up due stamp
-unwritten unless its state, finish clock or backoff step would change: a stamp
-at or before now is already due and a later one is a deferral. `false`
+unwritten unless its state, finish clock or backoff step would change, and a
+repair of those keeps the stamp: a stamp at or before now is already due and a
+later one is a deferral. A sibling hint without a job bound to the upload
+makes the precheck take the full path. `false`
 restores the unconditional update. With the default-on
 `BATCH_PIPELINE_FOLLOWUP_SIBLING_PRECHECK_ENABLED`, a periodically discovered
 attempt on a ready async row returns `incomplete` before its session check when

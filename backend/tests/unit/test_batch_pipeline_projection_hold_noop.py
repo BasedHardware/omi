@@ -46,21 +46,37 @@ def settled(**extra):
 
 
 @pytest.mark.parametrize(
-    'before,expected_empty',
+    'before,expected',
     [
-        (settled(), True),
-        (settled(**{DUE_FIELD: 500.0}), True),  # A deferral survives.
-        (settled(projection_state='persisted'), False),  # A state move stamps both clocks.
-        ({**settled(), DUE_FIELD: None}, False),  # A missing clock is filled.
-        (settled(projection_finish_backoff_step=2), False),
-        (settled(projection_finish_due_at=40.0), False),
+        (settled(), 'empty'),
+        (settled(**{DUE_FIELD: 500.0}), 'empty'),  # A deferral survives.
+        (settled(projection_state='persisted'), 'stamped'),  # A state move stamps both clocks.
+        ({**settled(), DUE_FIELD: None}, 'stamped'),  # A missing clock is filled.
+        (settled(projection_finish_backoff_step=2), 'repair'),  # Repaired; the stamp is kept.
+        (settled(projection_finish_due_at=40.0), 'repair'),
+        (settled(projection_finish_backoff_step=2, **{DUE_FIELD: 500.0}), 'repair'),
     ],
 )
-def test_hold_fields_drop_only_an_unchanged_ready_row(before, expected_empty):
+def test_hold_fields_drop_only_an_unchanged_ready_row(before, expected):
     fields = hold.hold_fields(before, 100.0, async_projection=True)
-    assert (fields == {}) is expected_empty
-    if not expected_empty:
+    if expected == 'empty':
+        assert fields == {}
+    elif expected == 'stamped':
         assert fields['projection_state'] == 'ready' and fields[DUE_FIELD] == 100.0
+    else:
+        assert fields == {
+            'projection_state': 'ready',
+            'projection_finish_due_at': -1.0,
+            'projection_finish_backoff_step': 0,
+        }
+
+
+def test_hold_repair_keeps_a_future_followup_stamp(monkeypatch):
+    client, store, binding = use_async(projection_fixture())
+    client.rows[(RESULTS, 'good')].update(settled(projection_finish_backoff_step=3, **{DUE_FIELD: 500.0}))
+    assert store.hold_for_quarantine('good', binding, 100)
+    row = client.rows[(RESULTS, 'good')]
+    assert row['projection_finish_backoff_step'] == 0 and row[DUE_FIELD] == 500.0
 
 
 def test_hold_fields_off_restores_the_full_patch(monkeypatch):
@@ -121,6 +137,11 @@ def scenario(name, monkeypatch):
         for sid in ('good', 'bad', 'other'):
             client.rows[(JOBS, sid)]['projection_binding']['segment_ids'] = list(binding.segment_ids)
         client.rows[(RESULTS, 'good')]['projection']['speech_seconds'] = -1
+    elif name == 'missing_sibling':
+        del client.rows[(JOBS, 'bad')]
+    elif name == 'foreign_unready':
+        bad['state'] = 'leased'
+        bad['projection_binding']['content_id'] = 'synthetic-foreign'
     elif name == 'persisted_sibling':
         client.rows[(RESULTS, 'other')]['projection_state'] = 'persisted'
     elif name == 'missing_clock':
@@ -151,6 +172,8 @@ CASES = {
     'record_sealed': True,
     'all_ready': False,
     'invalid_prefix': False,
+    'missing_sibling': False,
+    'foreign_unready': False,
     'persisted_sibling': False,
     'missing_clock': False,
     'foreign_ready': False,

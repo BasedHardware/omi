@@ -58,9 +58,9 @@ def hold_fields(before: dict, now: float, *, async_projection: bool) -> dict:
         return fields  # A state move stamps both clocks, as before.
     if not _finite(before.get(DUE_FIELD)):
         return fields  # A missing clock is filled, as before.
-    if all(_same(before.get(field), value) for field, value in fields.items() if field != DUE_FIELD):
-        return {}
-    return fields
+    # Not a state move: keep the existing stamp (due now, or a deferral) and repair only real drift.
+    repair = {field: value for field, value in fields.items() if field != DUE_FIELD}
+    return {} if all(_same(before.get(field), value) for field, value in repair.items()) else repair
 
 
 def _bound(job: dict, binding: ProjectionBinding) -> bool:
@@ -92,9 +92,9 @@ def completion_cannot_progress(
         receipt = (result.get('projection') or {}).get('state')
         erased = result.get('projection_state') == 'erased'
         quarantined = receipt == 'quarantined' or job.get('state') == 'quarantined'
+        if not erased and not _bound(job, binding):
+            return False  # A missing or foreign sibling is not evidence of anything: take the full path.
         if quarantined:
-            if not _bound(job, binding):
-                return False
             if job.get('state') == 'quarantined' and job.get('merge_pending') is not False:
                 return False
             held = True

@@ -20,7 +20,9 @@ backoff step) would change.
 - A later stamp is a deferral, which the hold must not cancel.
 - The restamp also used to defeat the follow-up due clock, because `defer_unchanged`'s preimage check
   always failed after the attempt's own hold rewrote the row.
-- State moves, missing clocks and sync-policy finish clocks are written as before.
+- State moves and missing clocks are stamped as before. A repair of a ready row's finish clock or backoff step
+  (including a sync-policy finish clock) keeps its follow-up stamp.
+- The precheck takes the full path for any non-erased sibling without a job bound to the upload.
 
 `BATCH_PIPELINE_FOLLOWUP_SIBLING_PRECHECK_ENABLED` (default on): a discovered page attempt on a ready
 async row first calls `completion_cannot_progress`. It decides from sibling hints: this page's discovery
