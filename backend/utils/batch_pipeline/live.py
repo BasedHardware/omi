@@ -57,6 +57,7 @@ from config.batch_pipeline import (
     RECORD_DEAD_LETTER_SECONDS,
 )
 from database.conversations import claim_record_lane_owner, is_soft_deleted
+from utils.batch_pipeline import live_receipt_overlap
 from utils.batch_pipeline.record_provider import admit_record_units, native_finish_route
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
@@ -772,6 +773,11 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         )
         staged.append(replace(item, audio_uri=uri, timing_store=batch_timing_store(refs)))
     source_attestation = attest(private_cloud_sync_bucket, uid, conversation_id, current, record_barrier, units, staged)
+    live_receipt_proof = None
+    if live_receipt_overlap.enabled() and live_receipt_overlap.live_candidate(current, binding):
+        staged, live_receipt_proof = await run_blocking(
+            storage_executor, live_receipt_overlap.prepare, store, artifacts, staged, binding, now, kind='live'
+        )
     admitted = await run_blocking(
         db_executor,
         admit_record_units,
@@ -784,6 +790,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         provider_outbox_factory=provider_outbox_factory,
         finish_route=finish_route,
         require_artifacts=True,
+        **({'live_receipt_proof': live_receipt_proof} if live_receipt_proof is not None else {}),
         record_barrier=record_barrier,
         intake={
             'owner_id': uid,
