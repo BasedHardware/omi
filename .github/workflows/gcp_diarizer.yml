@@ -184,7 +184,10 @@ jobs:
             printf 'Workflow SHA: %s | Run: %s | Attempt: %s\n' "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
             echo '```json'
           } >> "$GITHUB_STEP_SUMMARY"
-          trap 'echo "```" >> "$GITHUB_STEP_SUMMARY"' EXIT
+          close_receipt() {
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          }
+          trap close_receipt EXIT
           printf '%s' "$BASELINE" > "$RUNNER_TEMP/worker-env-baseline.json"
           python3 .github/scripts/worker_env_only.py rehearse --baseline "$RUNNER_TEMP/worker-env-baseline.json" \
             | tee -a "$GITHUB_STEP_SUMMARY"

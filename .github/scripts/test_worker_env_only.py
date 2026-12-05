@@ -4,8 +4,10 @@ import contextlib
 import copy
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -153,6 +155,27 @@ class WorkflowGuardTest(unittest.TestCase):
             with self.subTest(key=key):
                 result = subprocess.run(["bash", "-c", gate], env=dict(valid, **{key: value}), capture_output=True)
                 self.assertNotEqual(result.returncode, 0)
+
+    def test_receipt_step_closes_summary_and_preserves_failure_status(self):
+        fixtures.WorkflowTests.setUpClass()
+        steps = fixtures.WorkflowTests.workflow["jobs"]["worker-env-rehearsal"]["steps"]
+        script = next(step["run"] for step in steps if step.get("name") == "Rehearse forward and round-trip env patches")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runner = root / "python3"
+            runner.write_text('#!/bin/sh\nprintf \'%s\\n\' \'{"receipt":true}\'\nexit "$REHEARSAL_STATUS"\n')
+            runner.chmod(0o700)
+            for expected in (0, 1):
+                summary = root / f"summary-{expected}.md"
+                env = dict(
+                    os.environ, PATH=f"{directory}:{os.environ['PATH']}", BASELINE="{}",
+                    RUNNER_TEMP=directory, GITHUB_STEP_SUMMARY=str(summary), GITHUB_WORKFLOW_SHA="sha",
+                    GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1", REHEARSAL_STATUS=str(expected),
+                )
+                result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual(result.stderr, "")
+                self.assertTrue(summary.read_text().endswith('```json\n{"receipt":true}\n```\n'))
 
 
 if __name__ == "__main__":

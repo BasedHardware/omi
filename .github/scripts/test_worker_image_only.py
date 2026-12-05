@@ -1348,7 +1348,7 @@ class WorkflowTests(unittest.TestCase):
     # is reviewed for writes (fail closed), whatever it calls.
     DRY_RUN_REACHABLE_RUN_STEPS = {
         ("worker-env-rehearsal", 0, "Validate production rehearsal inputs"): "ae4b47144b99818bc92ae2cb535648175bb1b99539e6c8705e0b3c4b3f5e7991",
-        ("worker-env-rehearsal", 4, "Rehearse forward and round-trip env patches"): "98259cca5994ccc7394013b9aa7c965eb87cf6e0cb488b099b8dbc25698563db",
+        ("worker-env-rehearsal", 4, "Rehearse forward and round-trip env patches"): "623237f73c54782db870ae6466dd5c64f494081b368f23f102c31a8f19df1785",
         ("deploy", 0, "Validate Environment Input"): "7eba9d49d09afb47cf07145ab25c441fb36d2d4de08d02c6cd7910c262e0de39",
         ("deploy", 1, "Delete huge unnecessary tools folder"): "5a5faacb04df5aab268eb9209ca091013f37c875222610c5a0ddd92bbd270e8a",
         ("deploy", 3, "Select merged production source and image tag"): "1709ee2f2b5b7c1ab9f196388895376722cdb85e24eaab03e5aa538751fd26bc",
