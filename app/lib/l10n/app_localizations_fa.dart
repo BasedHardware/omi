@@ -16858,4 +16858,19 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get deviceLinkNotNearbyHint => 'آن را نزدیک بیاورید یا بررسی کنید که شارژ شده باشد';
+
+  @override
+  String get connectAgentIntroTitle => 'Omi را به عامل‌های هوش مصنوعی خود وصل کنید';
+
+  @override
+  String get connectAgentExampleNotifications => 'نمونه اعلان‌ها';
+
+  @override
+  String get connectAgentPricingExample => 'الکس در تماس دربارهٔ قیمت‌ها پرسید. برای پیگیری به او پیام بدهم؟';
+
+  @override
+  String get connectAgentGiftExample => 'برای سم از Steam Deck صحبت کردید. مدل‌ها را مقایسه کنم؟';
+
+  @override
+  String get connectAgentChoose => 'یک عامل انتخاب کنید';
 }

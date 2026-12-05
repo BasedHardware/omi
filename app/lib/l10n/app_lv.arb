@@ -5064,5 +5064,10 @@
     "deviceLinkNotConnected": "Nav savienots",
     "deviceLinkNotConnectedSince": "Nav savienots kopš {time}",
     "deviceLinkNotNearby": "{device} nav tuvumā",
-    "deviceLinkNotNearbyHint": "Paturiet to tuvāk vai pārbaudiet, vai tas ir uzlādēts"
+    "deviceLinkNotNearbyHint": "Paturiet to tuvāk vai pārbaudiet, vai tas ir uzlādēts",
+    "connectAgentIntroTitle": "Savienojiet Omi ar saviem MI aģentiem",
+    "connectAgentExampleNotifications": "Paziņojumu piemēri",
+    "connectAgentPricingExample": "Sarunas laikā Alekss jautāja par cenām. Vai uzrakstīt viņam par to?",
+    "connectAgentGiftExample": "Jūs minējāt Steam Deck kā dāvanu Semam. Vai salīdzināt modeļus?",
+    "connectAgentChoose": "Izvēlēties aģentu"
 }

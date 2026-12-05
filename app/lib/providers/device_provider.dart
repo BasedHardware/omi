@@ -106,6 +106,14 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     return connected ?? paired;
   }
 
+  bool get supportsInteractiveTutorial {
+    final device = capabilityNormalizedDevice;
+    return connectedDevice != null &&
+        device != null &&
+        device.type == DeviceType.omi &&
+        DeviceUtils.isOmiCv1(modelNumber: device.modelNumber, deviceName: device.name);
+  }
+
   DateTime? _deviceSessionStartedAt;
   String? _deviceSessionOperationId;
   final BleDiagnosticsLoader _bleDiagnosticsLoader;

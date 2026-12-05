@@ -5064,5 +5064,10 @@
     "deviceLinkNotConnected": "Не підключено",
     "deviceLinkNotConnectedSince": "Не підключено з {time}",
     "deviceLinkNotNearby": "Поруч немає {device}",
-    "deviceLinkNotNearbyHint": "Піднесіть ближче або перевірте, чи він заряджений"
+    "deviceLinkNotNearbyHint": "Піднесіть ближче або перевірте, чи він заряджений",
+    "connectAgentIntroTitle": "Підключіть Omi до своїх ШІ-агентів",
+    "connectAgentExampleNotifications": "Приклади сповіщень",
+    "connectAgentPricingExample": "Під час дзвінка Алекс запитав про ціни. Написати йому про це?",
+    "connectAgentGiftExample": "Ви згадували Steam Deck для Сема. Порівняти моделі?",
+    "connectAgentChoose": "Вибрати агента"
 }

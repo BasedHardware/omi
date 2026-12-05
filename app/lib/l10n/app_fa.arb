@@ -12570,5 +12570,10 @@
     "deviceLinkNotConnected": "متصل نیست",
     "deviceLinkNotConnectedSince": "از {time} متصل نیست",
     "deviceLinkNotNearby": "{device} نزدیک نیست",
-    "deviceLinkNotNearbyHint": "آن را نزدیک بیاورید یا بررسی کنید که شارژ شده باشد"
+    "deviceLinkNotNearbyHint": "آن را نزدیک بیاورید یا بررسی کنید که شارژ شده باشد",
+    "connectAgentIntroTitle": "Omi را به عامل‌های هوش مصنوعی خود وصل کنید",
+    "connectAgentExampleNotifications": "نمونه اعلان‌ها",
+    "connectAgentPricingExample": "الکس در تماس دربارهٔ قیمت‌ها پرسید. برای پیگیری به او پیام بدهم؟",
+    "connectAgentGiftExample": "برای سم از Steam Deck صحبت کردید. مدل‌ها را مقایسه کنم؟",
+    "connectAgentChoose": "یک عامل انتخاب کنید"
 }

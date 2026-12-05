@@ -41,6 +41,8 @@ void main() {
     await _pumpHomePage(tester);
     final button = find.byKey(const ValueKey('home_calendar_button'));
     expect(button, findsOneWidget);
+    expect(
+        find.descendant(of: find.byType(AppBar), matching: find.bySemanticsLabel(RegExp(r'^Activity'))), findsNothing);
 
     final provider = Provider.of<ConversationProvider>(tester.element(find.byType(HomePage)), listen: false);
     provider.selectedStartDate = DateTime(2026, 6, 1);

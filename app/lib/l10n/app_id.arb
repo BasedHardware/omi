@@ -5099,5 +5099,10 @@
     "deviceLinkNotConnected": "Tidak terhubung",
     "deviceLinkNotConnectedSince": "Tidak terhubung sejak {time}",
     "deviceLinkNotNearby": "{device} tidak berada di dekat Anda",
-    "deviceLinkNotNearbyHint": "Dekatkan perangkat, atau pastikan baterainya terisi"
+    "deviceLinkNotNearbyHint": "Dekatkan perangkat, atau pastikan baterainya terisi",
+    "connectAgentIntroTitle": "Hubungkan Omi ke agen AI Anda",
+    "connectAgentExampleNotifications": "Contoh notifikasi",
+    "connectAgentPricingExample": "Alex menanyakan harga saat Anda menelepon. Mau saya kirimi dia pesan tindak lanjut?",
+    "connectAgentGiftExample": "Anda sempat menyebut Steam Deck untuk Sam. Mau saya bandingkan modelnya?",
+    "connectAgentChoose": "Pilih agen"
 }

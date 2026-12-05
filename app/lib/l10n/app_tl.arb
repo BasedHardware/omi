@@ -12570,5 +12570,10 @@
     "deviceLinkNotConnected": "Hindi konektado",
     "deviceLinkNotConnectedSince": "Hindi konektado mula noong {time}",
     "deviceLinkNotNearby": "Wala sa malapitan ang {device}",
-    "deviceLinkNotNearbyHint": "Ilapit ito, o tingnan kung nakacharge ito"
+    "deviceLinkNotNearbyHint": "Ilapit ito, o tingnan kung nakacharge ito",
+    "connectAgentIntroTitle": "Ikonekta ang Omi sa mga AI agent mo",
+    "connectAgentExampleNotifications": "Mga halimbawang notification",
+    "connectAgentPricingExample": "Nagtanong si Alex tungkol sa presyo noong magkausap kayo. Gusto mo bang padalhan ko siya ng follow-up?",
+    "connectAgentGiftExample": "Nabanggit mo ang Steam Deck para kay Sam. Gusto mo bang ihambing ko ang mga modelo?",
+    "connectAgentChoose": "Pumili ng agent"
 }

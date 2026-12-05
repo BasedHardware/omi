@@ -5106,5 +5106,10 @@
     "deviceLinkNotConnected": "Ikke tilsluttet",
     "deviceLinkNotConnectedSince": "Ikke tilsluttet siden {time}",
     "deviceLinkNotNearby": "{device} er ikke i nærheden",
-    "deviceLinkNotNearbyHint": "Bring den tæt på, eller tjek at den er opladet"
+    "deviceLinkNotNearbyHint": "Bring den tæt på, eller tjek at den er opladet",
+    "connectAgentIntroTitle": "Forbind Omi med dine AI-agenter",
+    "connectAgentExampleNotifications": "Eksempler på notifikationer",
+    "connectAgentPricingExample": "Alex spurgte om priser under jeres opkald. Skal jeg følge op med en besked?",
+    "connectAgentGiftExample": "Du nævnte en Steam Deck til Sam. Skal jeg sammenligne modellerne?",
+    "connectAgentChoose": "Vælg en agent"
 }

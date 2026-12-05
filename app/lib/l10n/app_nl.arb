@@ -5064,5 +5064,10 @@
     "deviceLinkNotConnected": "Niet verbonden",
     "deviceLinkNotConnectedSince": "Niet verbonden sinds {time}",
     "deviceLinkNotNearby": "{device} is niet in de buurt",
-    "deviceLinkNotNearbyHint": "Breng het dichtbij of controleer of het is opgeladen"
+    "deviceLinkNotNearbyHint": "Breng het dichtbij of controleer of het is opgeladen",
+    "connectAgentIntroTitle": "Verbind Omi met je AI-agenten",
+    "connectAgentExampleNotifications": "Voorbeelden van meldingen",
+    "connectAgentPricingExample": "Alex vroeg tijdens jullie gesprek naar de prijzen. Zal ik hem daarover een bericht sturen?",
+    "connectAgentGiftExample": "Je had het over een Steam Deck voor Sam. Zal ik de modellen vergelijken?",
+    "connectAgentChoose": "Kies een agent"
 }

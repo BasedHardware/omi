@@ -5064,5 +5064,10 @@
     "deviceLinkNotConnected": "Nepripojené",
     "deviceLinkNotConnectedSince": "Nepripojené od {time}",
     "deviceLinkNotNearby": "{device} nie je v blízkosti",
-    "deviceLinkNotNearbyHint": "Priblížte ho alebo skontrolujte, či je nabitý"
+    "deviceLinkNotNearbyHint": "Priblížte ho alebo skontrolujte, či je nabitý",
+    "connectAgentIntroTitle": "Prepojte Omi so svojimi AI agentmi",
+    "connectAgentExampleNotifications": "Príklady upozornení",
+    "connectAgentPricingExample": "Alex sa počas hovoru pýtal na ceny. Mám mu o tom napísať?",
+    "connectAgentGiftExample": "Spomínali ste Steam Deck pre Sama. Mám porovnať modely?",
+    "connectAgentChoose": "Vybrať agenta"
 }

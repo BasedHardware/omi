@@ -15,7 +15,6 @@ import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/backend/schema/review.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/backend/http/api_result.dart';
-import 'package:omi/pages/activity/activity_bell_button.dart';
 import 'package:omi/pages/activity/activity_page.dart';
 import 'package:omi/pages/activity/activity_seen.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
@@ -207,10 +206,7 @@ final auditPendant = BtDevice(id: 'd1', name: 'Omi Device', type: DeviceType.omi
 /// Mirrors HomePage's layout: the header, the Home | Tasks switcher, Home, and the floating
 /// Ask Omi row.
 class HomeFrame extends StatelessWidget {
-  const HomeFrame({super.key, this.tasks, this.activitySeen});
-
-  /// The bell's state; null uses the app's.
-  final ActivitySeen? activitySeen;
+  const HomeFrame({super.key, this.tasks});
 
   /// The Tasks page to show instead of Home (Tasks selected in the switcher; no chat bar there).
   final Widget? tasks;
@@ -241,7 +237,6 @@ class HomeFrame extends StatelessWidget {
               onTap: () {},
               icon: Icon(Icons.search, size: 20, color: OmiColors.textSecondary),
             ),
-            ActivityBellButton(seen: activitySeen),
             HeaderCircleButton(
               semanticLabel: 'Settings',
               onTap: () {},
@@ -445,8 +440,7 @@ final captureScenarios = <AuditScenario>[
     id: 'home-capture-link-stall',
     title: 'Pendant recording, link stalled',
     page: _home,
-    state: 'The pendant streams, but the BLE link stalled: Home shows no banner; the bell\'s amber '
-        'dot is the only signal, and Activity lists the stall',
+    state: 'The pendant streams, but the BLE link stalled: Home shows no banner; Activity in Settings lists the stall',
     run: (a) {
       _seedVisibleWedgeEpisode();
       return _runHome(a, AuditLive.pendant, pendantConnected: true);
@@ -518,7 +512,7 @@ final captureScenarios = <AuditScenario>[
       expect(find.byKey(const Key('activity_attention_capture_link')), findsOneWidget);
       expect(find.byKey(const Key('activity_attention_storage')), findsOneWidget);
       expect(find.byKey(const Key('activity_attention_upload_stalled')), findsOneWidget);
-      await a.shot('Open the bell: capture problems sit under Needs attention');
+      await a.shot('Open Activity: capture problems sit under Needs attention');
     },
   ),
   AuditScenario(
@@ -557,7 +551,7 @@ final captureScenarios = <AuditScenario>[
       expect(find.text("Omi isn't syncing"), findsOneWidget);
       // The only capture problem: no other attention row shares the section.
       expect(find.byKey(const Key('activity_attention_upload_stalled')), findsNothing);
-      await a.shot('Open the bell: the sustained sync stall sits under Needs attention');
+      await a.shot('Open Activity: the sustained sync stall sits under Needs attention');
     },
   ),
   AuditScenario(
