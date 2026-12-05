@@ -280,6 +280,18 @@ def test_hidden_aged_items_count_toward_the_read_limit(monkeypatch):
     assert sum(snapshot.to_dict.called for snapshot in snapshots) == 2
 
 
+def test_expired_and_resolved_items_also_count_toward_the_hidden_read_limit(monkeypatch):
+    permanent = {'retryable': False, 'failure_code': 'recovery_structure_unavailable'}
+    items = [item(f'expired{index}', OLD, **permanent) for index in range(3)] + [item('recent', RECENT)]
+    client, snapshots = attention_client(monkeypatch, items)
+    monkeypatch.setattr(store, 'run_transactional', lambda *args, **kwargs: True)  # The expiry write succeeds.
+    assert store.list_items('owner', limit=2, firestore_client=client, hide_aged=True) == []
+    assert sum(snapshot.to_dict.called for snapshot in snapshots) == 2
+    # Without hide_aged the existing read keeps its old contract: expired items do not count.
+    client, _ = attention_client(monkeypatch, items)
+    assert [entry['id'] for entry in store.list_items('owner', limit=2, firestore_client=client)] == ['recent']
+
+
 def test_attention_kill_switch_shows_old_items(monkeypatch):
     monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', 'false')
     client, _ = attention_client(monkeypatch, [item('old', OLD)])

@@ -192,8 +192,9 @@ def list_items(
         return []
     client = firestore_client or get_firestore_client()
     result: list[dict[str, Any]] = []
-    # Hidden aged items count toward ``limit`` so a bounded read stays bounded.
-    aged_skipped = 0
+    # With ``hide_aged`` every scanned candidate counts toward ``limit``, so a bounded
+    # presentation read reads at most ``limit`` items however many it hides.
+    hidden = 0
     expiry_enabled = non_retryable_expiry_enabled()
     now = now_utc()
     for snapshot in _scan_pages(uid, start_after, firestore_client=client):
@@ -205,6 +206,9 @@ def list_items(
         row = conv.to_dict() if conv.exists else None
         if not unresolved(row):
             snapshot.reference.update({'active': False, 'resolved_at': datetime.now(timezone.utc)})
+            hidden += hide_aged
+            if limit is not None and hide_aged and len(result) + hidden >= limit:
+                return result
             continue
         claim_ref = conv_ref.collection('processing_retry_claims').document(
             claim_id(item['conversation_id'], item['generation'])
@@ -218,17 +222,20 @@ def list_items(
             item['retry'] = {'state': operation['state'], 'operation_id': operation['operation_id']}
         if expiry_enabled and expired_non_retryable(item, now):
             if run_transactional(client, firestore.transactional(expire_in_transaction), snapshot, now):
+                hidden += hide_aged
+                if limit is not None and hide_aged and len(result) + hidden >= limit:
+                    return result
                 continue
         if hide_aged and aged_out(item, operation):
-            aged_skipped += 1
-            if limit is not None and len(result) + aged_skipped >= limit:
+            hidden += 1
+            if limit is not None and len(result) + hidden >= limit:
                 return result
             continue
         item['title'] = (row or {}).get('user_title') or ((row or {}).get('structured') or {}).get('title')
         item.pop('generation', None)
         item.pop('active', None)
         result.append(item)
-        if limit is not None and len(result) + aged_skipped >= limit:
+        if limit is not None and len(result) + hidden >= limit:
             return result
     return result
 
