@@ -220,8 +220,13 @@ def aged_failure_step(row: Mapping[str, Any], step: str | None) -> str | None:
         return None
     if not failure_aged_out(capture_anchor(row)):
         return None
-    PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.AGED_OUT).inc()
+    record_aged_out()
     return READY if _has_content(row) else NOISE
+
+
+def record_aged_out() -> None:
+    """Count one failure presentation suppressed by the age cutoff (rows or attention items)."""
+    PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.AGED_OUT).inc()
 
 
 def _aged_wire(wire: dict[str, Any], step: str) -> dict[str, Any]:

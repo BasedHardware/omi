@@ -175,7 +175,7 @@ def aged_out(item: dict[str, Any], operation: dict[str, Any] | None = None) -> b
     known = [moment for moment in moments if moment is not None]
     if not known or not home_step.failure_aged_out(max(known)):
         return False
-    home_step.PROCESSING_AGE_TOTAL.labels(reason=home_step.HomeProcessingAgeReason.AGED_OUT).inc()
+    home_step.record_aged_out()
     return True
 
 
