@@ -453,7 +453,7 @@ def speech_probe(wav: bytes, *, surface: str) -> tuple[bytes | None, float | Non
         if total > SPEECH_SCAN_SECONDS * 16000:
             SPEECH_PROBES.labels(surface, 'unscanned').inc()
             return None, None
-        SPEECH_PROBES.labels(surface, 'silent').inc()
+        SPEECH_PROBES.labels(surface, 'silent' if not spans else 'sub_second').inc()
         return None, seconds
     speech = b''.join(pcm[int(span['start'] * 16000) * 2 : int(span['end'] * 16000) * 2] for span in spans)
     output = BytesIO()
@@ -475,42 +475,31 @@ def silent_decision(declared, seconds) -> 'LanguageDecision':
 async def speech_first_input(owner, declared, wav, strict_speech=None):
     """(probe audio, silent decision or None) for one batch unit under ``speech_first_lid``.
 
-    ``strict_speech`` is the caller's own VAD verdict: True when ``wav`` is already packed speech (sampled path),
-    False when the unit has none, None to scan here. A unit with under SPEECH_FLOOR_SECONDS of speech is decided
-    silent without a probe. A declared language that is never probed, the rule off for the owner, or a scan that
-    cannot decide: the audio unchanged and no decision. A VAD failure is not silence: it keeps today's raw probe.
+    A unit with no strict-VAD speech at all is decided silent without a probe; the GPU worker's own strict VAD then
+    closes it as silence. A unit with under SPEECH_FLOOR_SECONDS of speech keeps today's raw probe: if Parakeet
+    returned nothing for it, empty-ASR recovery would still call a vendor (SCA-6889). Longer speech is probed on its
+    packed speech. ``strict_speech`` is the caller's own VAD verdict (True: ``wav`` is packed speech; False: none;
+    None: scan here). A declared language that is never probed, the rule off, or an undecided scan or VAD failure:
+    the audio unchanged and no decision.
     """
     from config import reliability_experiments
     from utils.executors import run_blocking, sync_executor
 
-    if not would_probe(declared):
+    if strict_speech is True or not would_probe(declared):
         return wav, None
     await reliability_experiments.warm(owner, reliability_experiments.SPEECH_FIRST_LID_FLAG_KEY)
     if not speech_first_enabled(owner):
         return wav, None
-    if strict_speech is not None:
-        seconds = packed_seconds(wav) if strict_speech else 0.0
-        if seconds is None or seconds >= SPEECH_FLOOR_SECONDS:
-            SPEECH_PROBES.labels('sampled', 'speech').inc()
-            return wav, None
+    if strict_speech is False:
         SPEECH_PROBES.labels('sampled', 'silent').inc()
-        return wav, silent_decision(declared, seconds)
+        return wav, silent_decision(declared, 0.0)
     try:
         speech, seconds = await run_blocking(sync_executor, speech_probe, wav, surface='batch')
     except Exception:
         return wav, None
-    if speech is None and seconds is not None:
+    if speech is None and seconds == 0.0:
         return wav, silent_decision(declared, seconds)
     return (wav if speech is None else speech), None
-
-
-def packed_seconds(wav: bytes) -> float | None:
-    """Length of an already packed speech WAV (its first window holds up to 30 s of speech); None if unreadable."""
-    try:
-        with wave.open(BytesIO(wav), 'rb') as source:
-            return source.getnframes() / source.getframerate()
-    except Exception:
-        return None
 
 
 def resolve_file(language, path, *, selector, before_probe=None, uid=None):

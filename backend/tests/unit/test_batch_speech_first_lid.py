@@ -88,7 +88,7 @@ async def test_a_unit_with_speech_is_probed_on_its_packed_speech(monkeypatch):
 @pytest.mark.asyncio
 async def test_a_silent_unit_is_frozen_without_a_probe_and_never_remembered(monkeypatch):
     speech_first(monkeypatch)
-    scan(monkeypatch, (None, 0.4))
+    scan(monkeypatch, (None, 0.0))
     db = FakeFirestore()
     _, probe, contexts = await per_unit_upload(monkeypatch, db, [JA])
     assert not probe.called and db.writes == []
@@ -97,7 +97,7 @@ async def test_a_silent_unit_is_frozen_without_a_probe_and_never_remembered(monk
             'stt_language': 'en',
             'stt_language_evidence': 'no_speech',
             'stt_language_confidence': 1.0,
-            'stt_language_probe_seconds': 0.4,
+            'stt_language_probe_seconds': 0.0,
         }
     ]
 
@@ -105,7 +105,7 @@ async def test_a_silent_unit_is_frozen_without_a_probe_and_never_remembered(monk
 @pytest.mark.asyncio
 async def test_silence_after_speech_does_not_reuse_or_spread_the_speech_answer(monkeypatch):
     speech_first(monkeypatch)
-    scan(monkeypatch, (None, 0.0), (PACKED, 20.0), (None, 0.2))
+    scan(monkeypatch, (None, 0.0), (PACKED, 20.0), (None, 0.0))
     db = FakeFirestore()
     _, probe, contexts = await per_unit_upload(monkeypatch, db, [JA], unit_count=3)
     # Only the speech unit is probed. Its multilingual answer is remembered, but a later silent unit is still
@@ -121,7 +121,7 @@ async def test_silence_after_speech_does_not_reuse_or_spread_the_speech_answer(m
 @pytest.mark.asyncio
 async def test_a_conversation_remembered_multilingual_does_not_send_its_silent_units_to_a_vendor(monkeypatch):
     speech_first(monkeypatch)
-    scan(monkeypatch, (None, 0.1), (PACKED, 8.0))
+    scan(monkeypatch, (None, 0.0), (PACKED, 8.0))
     db = FakeFirestore()
     db.docs[COLLECTION, DOC_ID] = stored()
     _, probe, contexts = await per_unit_upload(monkeypatch, db, [], unit_count=2)
@@ -166,25 +166,25 @@ async def test_sampled_silent_unit_is_decided_without_a_probe_and_speech_is_not_
 
 
 @pytest.mark.asyncio
-async def test_sampled_unit_with_under_a_second_of_speech_is_silent_not_probed(monkeypatch):
+async def test_a_unit_with_under_a_second_of_speech_keeps_the_raw_probe(monkeypatch):
+    # Parakeet's empty answer for it would still start empty-ASR vendor recovery (SCA-6889), so it is not
+    # decided silent; today's raw probe decides it.
     speech_first(monkeypatch)
-    speaking(monkeypatch, pcm_wav(0.5), SPEECH)
-    before = probes('silent', 'sampled')
-    response, staged, probe = await upload(
-        monkeypatch, user_language='en', conversation_language='und', mode='on', unit_count=2, decision=EN
-    )
-    # Only the unit with real speech is probed; the sub-second fragment is never sent to language ID.
-    assert response.status_code == 503 and len(staged) == 1
-    assert probe.call_count == 1 and probe.call_args.args[1] == SPEECH
-    assert probes('silent', 'sampled') == before + 1
+    scan(monkeypatch, (None, 0.5))
+    _, probe, contexts = await per_unit_upload(monkeypatch, FakeFirestore(), [EN])
+    assert probe.call_count == 1 and probe.call_args.args[1] != PACKED
+    assert proofs(contexts)[0]['stt_language_evidence'] == 'audio_lid'
 
 
 @pytest.mark.asyncio
-async def test_sampled_upload_with_only_sub_second_speech_keeps_legacy(monkeypatch):
+async def test_sampled_unit_with_any_speech_keeps_its_probe(monkeypatch):
     speech_first(monkeypatch)
-    speaking(monkeypatch, pcm_wav(0.4))
-    response, staged, probe = await upload(monkeypatch, user_language='en', conversation_language='und', mode='on')
-    assert response is None and staged == [] and not probe.called
+    vad = scan(monkeypatch)
+    speaking(monkeypatch, pcm_wav(0.5), SPEECH)
+    response, staged, probe = await upload(
+        monkeypatch, user_language='en', conversation_language='und', mode='on', unit_count=2, decision=EN
+    )
+    assert response.status_code == 503 and len(staged) == 1 and probe.call_count == 2 and not vad.called
 
 
 @pytest.mark.asyncio
@@ -272,11 +272,13 @@ def test_speech_probe_packs_speech_and_caps_it_at_the_probe_length(monkeypatch):
     assert seconds == 40.0 and probes('speech') == before + 1
 
 
-def test_speech_probe_under_a_second_is_silent(monkeypatch):
+def test_speech_probe_under_a_second_is_sub_second_and_none_is_silent(monkeypatch):
     spans(monkeypatch, {'start': 3.0, 'end': 3.6})
-    before = probes('silent')
+    before = probes('sub_second'), probes('silent')
     assert batch_language.speech_probe(pcm_wav(60), surface='batch') == (None, pytest.approx(0.6))
-    assert probes('silent') == before + 1
+    spans(monkeypatch)
+    assert batch_language.speech_probe(pcm_wav(60), surface='batch') == (None, 0.0)
+    assert (probes('sub_second'), probes('silent')) == (before[0] + 1, before[1] + 1)
 
 
 def test_speech_probe_cannot_call_a_long_unit_silent_from_its_scan(monkeypatch):

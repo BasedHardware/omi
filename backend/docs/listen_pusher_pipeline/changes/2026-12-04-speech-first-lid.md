@@ -23,22 +23,27 @@ from Modulate (Velma) `multi` transcripts. Three loops feed it:
 
 - *Speech-first LID* (per-account rule `speech_first_lid`, default off). Before a probe, strict local VAD
   (`offline_pcm_speech_segments`, the sampled path's VAD) measures the unit's speech, up to 600 s:
-  - under 1 s (`SPEECH_FLOOR_SECONDS`): no probe and no vendor call. The unit is decided silent: the declared
-    language when Parakeet serves it, else `en`, evidence `no_speech`, confidence 1.0. It is frozen like any
-    Parakeet-safe decision and never remembered for the conversation. The GPU worker transcribes the unit's
-    clips with Parakeet, which returns nothing on noise; the worker's proof check accepts `no_speech`.
-  - otherwise the probe is the packed speech (at most 30 s) instead of the raw first 30 s.
-  - a VAD failure, audio that is not 16 kHz mono, or a unit longer than 600 s without speech in its first 600 s
+  - Batch intake (`intake._classify_unit` → `batch_language.speech_first_input`):
+    - No speech at all: no probe and no vendor call. The unit is decided silent: the declared language when
+      Parakeet serves it, else `en`, evidence `no_speech`. It is never remembered for the conversation. The GPU
+      worker's proof check accepts `no_speech`, and its own strict VAD closes the unit as silence.
+    - Under 1 s of speech: today's raw probe. Parakeet's empty answer for such a unit would still start empty-ASR
+      recovery, which calls a vendor. Closing those as silence needs the batch-custody silence rule, a follow-up on
+      SCA-6889.
+    - 1 s or more: the probe is the packed speech instead of the raw first 30 s.
+  - Legacy sync (`batch_language.resolve_file`): a file with under 1 s of speech goes to Parakeet with no probe.
+    Legacy sync has no empty-ASR recovery.
+  - A VAD failure, audio that is not 16 kHz mono, or a unit longer than 600 s without speech in its first 600 s
     keeps today's raw probe.
-  The check runs before the conversation memo, so a memo written from an earlier silent probe cannot send this
-  unit's silence to a vendor. A silent unit sends no audio anywhere, so it needs no probe authorization.
-  Batch intake (`intake._classify_unit`) and legacy sync (`batch_language.resolve_file`) both read the rule. The
-  sampled path already ran VAD; its silent units are decided silent without a second scan.
+  - The check runs before the conversation memo, so a memo written from an earlier silent probe cannot send a
+    silent unit to a vendor. A silent unit sends no audio anywhere, so it needs no probe authorization. The
+    sampled path already ran VAD; its silent units are decided silent without a second scan. A declared language
+    that is never probed pays no scan.
 - *Profile learns from evidence* (`STT_LANGUAGE_LEARNING_EVIDENCE_REQUIRED`, default on). A provider-labelled
   live segment teaches `language_counts` only with at least 24 letters (a Han, kana, Hangul or Thai letter
   counts 3). Telemetry counts are unchanged. Profiles already poisoned age out over the 20-session window.
 - *Subtitle credits are not speech* (`STT_PHANTOM_PHRASE_FILTER_ENABLED`, default on). A closed list of credit
-  phrases is removed from Modulate batch utterances ("… teksting av …", "Субтитры сделал …", "Продолжение
+  phrases is removed from Modulate batch utterances, only where the credit is a whole sentence ("… teksting av …", "Субтитры сделал …", "Продолжение
   следует", "Thanks for watching", "ご視聴ありがとうございました", amara.org and others). A trailing name is at most
   four tokens and stops at sentence punctuation. Real speech in any script is kept. An utterance of nothing but
   credits is dropped and is no language vote; a file of nothing but credits is an empty answer (as Velma's own
@@ -49,7 +54,7 @@ from Modulate (Velma) `multi` transcripts. Three loops feed it:
 `language_guarded` rules, the quarantine drain (SCA-6641) and the vendor routing table are untouched. The
 language receipt maps `no_speech` to `unavailable` like any other non-`audio_lid`/`declared` evidence.
 
-**Metrics.** `omi_batch_pipeline_speech_probe_total{surface,outcome}` (speech, silent, unscanned) counts only
+**Metrics.** `omi_batch_pipeline_speech_probe_total{surface,outcome}` (speech, sub_second, silent, unscanned) counts only
 admitted accounts. `omi_batch_pipeline_phantom_phrase_dropped_total{provider,outcome}` (utterance, partial).
 Both are inside the sync profiles' `batch_pipeline_` keep rule.
 
