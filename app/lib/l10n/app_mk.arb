@@ -12551,14 +12551,14 @@
     "connectMuseStepApproveBody": "Muse ќе ви прати линк за најава. Одобрете го Omi со истата сметка што ја користите тука, па вратете се назад.",
     "connectMuseCopyClientId": "Копирај клиентски ID",
     "connectMuseClientIdWhat": "Клиентски ID",
-    "homeAgentCardTitle": "Користете ги вашите Omi спомени во вашиот AI",
+    "homeAgentCardTitle": "Поврзи ги AI алатките што веќе ги користиш со Omi",
     "homeAgentCardBody": "Поврзете ChatGPT, Claude или вашиот агент за да може да одговара врз основа на вашите разговори и спомени.",
     "onboardingAiToolsTitle": "Кој AI користите?",
     "onboardingAiToolsSubtitle": "Omi може да им ги даде вашите спомени и разговори. Одберете ги сите што важат.",
     "onboardingAiToolsCoding": "Агенти за кодирање",
     "onboardingAiToolsPersonal": "Лични агенти",
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
-    "onboardingAiToolsOther": "Нешто друго",
+    "onboardingAiToolsOther": "Друго",
     "onboardingAiToolsConnect": "Поврзете сега",
     "onboardingAiToolsLater": "Подоцна",
     "connectAgentAgents": "Агенти",
@@ -12566,5 +12566,5 @@
     "connectAgentLinkOnce": "Линкот работи само еднаш и истекува по 1 час.",
     "connectAgentNewLinkShort": "Нов линк",
     "onboardingAiToolsNone": "Не користам AI алатки",
-    "onboardingAiToolsPick": "Изберете ги сите што важат."
+    "onboardingAiToolsPick": "Избери едно за да го поврзеш со Omi."
 }

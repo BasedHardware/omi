@@ -5045,14 +5045,14 @@
     "connectMuseStepApproveBody": "Muse nosūtīs pierakstīšanās saiti. Apstipriniet Omi ar to pašu kontu, ko lietojat šeit, tad atgriezieties.",
     "connectMuseCopyClientId": "Kopēt klienta ID",
     "connectMuseClientIdWhat": "Klienta ID",
-    "homeAgentCardTitle": "Lietojiet Omi atmiņu savā MI",
+    "homeAgentCardTitle": "Savienojiet jau izmantotos AI rīkus ar Omi",
     "homeAgentCardBody": "Pievienojiet ChatGPT, Claude vai savu aģentu, lai tas var atbildēt, balstoties uz jūsu sarunām un atmiņām.",
     "onboardingAiToolsTitle": "Kuru MI lietojat?",
     "onboardingAiToolsSubtitle": "Omi var sniegt tiem jūsu atmiņas un sarunas. Atzīmējiet visus, kas attiecas.",
     "onboardingAiToolsCoding": "Kodēšanas aģenti",
     "onboardingAiToolsPersonal": "Personīgie aģenti",
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
-    "onboardingAiToolsOther": "Kaut kas cits",
+    "onboardingAiToolsOther": "Citi",
     "onboardingAiToolsConnect": "Pievienot tagad",
     "onboardingAiToolsLater": "Vēlāk",
     "connectAgentAgents": "Aģenti",
@@ -5060,5 +5060,5 @@
     "connectAgentLinkOnce": "Saite darbojas tikai vienu reizi un beidzas pēc 1 stundas.",
     "connectAgentNewLinkShort": "Jauna saite",
     "onboardingAiToolsNone": "Neizmantoju AI rīkus",
-    "onboardingAiToolsPick": "Atlasiet visus atbilstošos variantus."
+    "onboardingAiToolsPick": "Izvēlieties vienu, lai to savienotu ar Omi."
 }

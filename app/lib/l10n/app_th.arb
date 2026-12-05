@@ -5045,14 +5045,14 @@
     "connectMuseStepApproveBody": "Muse จะส่งลิงก์ลงชื่อเข้าใช้ให้คุณ อนุมัติ Omi ด้วยบัญชีเดียวกับที่ใช้อยู่ที่นี่ แล้วกลับมา",
     "connectMuseCopyClientId": "คัดลอก Client ID",
     "connectMuseClientIdWhat": "Client ID",
-    "homeAgentCardTitle": "ใช้ความทรงจำ Omi ของคุณใน AI ของคุณ",
+    "homeAgentCardTitle": "เชื่อมต่อเครื่องมือ AI ที่คุณใช้อยู่แล้วกับ Omi",
     "homeAgentCardBody": "เชื่อมต่อ ChatGPT, Claude หรือเอเจนต์ของคุณเอง เพื่อให้ตอบได้จากบทสนทนาและความทรงจำของคุณ",
     "onboardingAiToolsTitle": "คุณใช้ AI ตัวไหน?",
     "onboardingAiToolsSubtitle": "Omi ส่งความทรงจำและบทสนทนาของคุณให้ AI เหล่านั้นได้ เลือกทุกข้อที่ตรงกับคุณ",
     "onboardingAiToolsCoding": "เอเจนต์เขียนโค้ด",
     "onboardingAiToolsPersonal": "เอเจนต์ส่วนตัว",
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
-    "onboardingAiToolsOther": "อื่น ๆ",
+    "onboardingAiToolsOther": "อื่นๆ",
     "onboardingAiToolsConnect": "เชื่อมต่อเลย",
     "onboardingAiToolsLater": "ภายหลัง",
     "connectAgentAgents": "เอเจนต์",
@@ -5060,5 +5060,5 @@
     "connectAgentLinkOnce": "ลิงก์นี้ใช้ได้ครั้งเดียวและหมดอายุใน 1 ชั่วโมง",
     "connectAgentNewLinkShort": "ลิงก์ใหม่",
     "onboardingAiToolsNone": "ฉันไม่ได้ใช้เครื่องมือ AI",
-    "onboardingAiToolsPick": "เลือกทุกข้อที่ตรงกับคุณ"
+    "onboardingAiToolsPick": "เลือกหนึ่งรายการเพื่อเชื่อมต่อกับ Omi"
 }

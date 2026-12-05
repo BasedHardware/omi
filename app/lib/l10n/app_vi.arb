@@ -5045,7 +5045,7 @@
     "connectMuseStepApproveBody": "Muse sẽ gửi cho bạn một liên kết đăng nhập. Phê duyệt Omi bằng đúng tài khoản bạn đang dùng ở đây, rồi quay lại.",
     "connectMuseCopyClientId": "Sao chép Client ID",
     "connectMuseClientIdWhat": "Client ID",
-    "homeAgentCardTitle": "Sử dụng kỷ niệm Omi của bạn trong AI của bạn",
+    "homeAgentCardTitle": "Kết nối các công cụ AI bạn đang dùng với Omi",
     "homeAgentCardBody": "Kết nối ChatGPT, Claude hoặc agent của riêng bạn để nó có thể trả lời dựa trên các cuộc trò chuyện và kỷ niệm của bạn.",
     "onboardingAiToolsTitle": "Bạn sử dụng AI nào?",
     "onboardingAiToolsSubtitle": "Omi có thể cung cấp cho chúng kỷ niệm và các cuộc trò chuyện của bạn. Chọn tất cả mục phù hợp.",
@@ -5060,5 +5060,5 @@
     "connectAgentLinkOnce": "Liên kết chỉ dùng một lần và hết hạn sau 1 giờ.",
     "connectAgentNewLinkShort": "Liên kết mới",
     "onboardingAiToolsNone": "Tôi không sử dụng công cụ AI",
-    "onboardingAiToolsPick": "Chọn tất cả mục phù hợp."
+    "onboardingAiToolsPick": "Chọn một mục để kết nối với Omi."
 }

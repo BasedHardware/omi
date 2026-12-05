@@ -12551,14 +12551,14 @@
     "connectMuseStepApproveBody": "Muse உள்நுழைவு லிங்கை அனுப்பும். இங்கே நீங்கள் பயன்படுத்தும் அதே கணக்கில் Omi-ஐ அனுமதித்துவிட்டு, பிறகு திரும்பி வாருங்கள்.",
     "connectMuseCopyClientId": "க்ளையண்ட் ID நகலெடு",
     "connectMuseClientIdWhat": "க்ளையண்ட் ID",
-    "homeAgentCardTitle": "உங்கள் Omi நினைவை உங்கள் AI-இல் பயன்படுத்துங்கள்",
+    "homeAgentCardTitle": "நீங்கள் ஏற்கனவே பயன்படுத்தும் AI கருவிகளை Omi உடன் இணைக்கவும்",
     "homeAgentCardBody": "ChatGPT, Claude அல்லது உங்கள் சொந்த ஏஜென்டை இணையுங்கள்; அது உங்கள் உரையாடல்கள் மற்றும் நினைவுகளின் அடிப்படையில் பதிலளிக்கும்.",
     "onboardingAiToolsTitle": "எந்த AI-ஐப் பயன்படுத்துகிறீர்கள்?",
     "onboardingAiToolsSubtitle": "Omi அவற்றுக்கு உங்கள் நினைவுகளையும் உரையாடல்களையும் தர முடியும். பொருந்தும் அனைத்தையும் தேர்ந்தெடுங்கள்.",
     "onboardingAiToolsCoding": "கோடிங் ஏஜென்டுகள்",
     "onboardingAiToolsPersonal": "தனிப்பட்ட ஏஜென்டுகள்",
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
-    "onboardingAiToolsOther": "வேறு ஏதேனும்",
+    "onboardingAiToolsOther": "மற்றவை",
     "onboardingAiToolsConnect": "இப்போது இணைக்கவும்",
     "onboardingAiToolsLater": "பின்னர்",
     "connectAgentAgents": "ஏஜென்ட்கள்",
@@ -12566,5 +12566,5 @@
     "connectAgentLinkOnce": "இணைப்பு ஒரு முறை மட்டுமே வேலை செய்யும், 1 மணி நேரத்தில் காலாவதியாகும்.",
     "connectAgentNewLinkShort": "புதிய இணைப்பு",
     "onboardingAiToolsNone": "நான் AI கருவிகளைப் பயன்படுத்துவதில்லை",
-    "onboardingAiToolsPick": "பொருந்தும் அனைத்தையும் தேர்ந்தெடுக்கவும்."
+    "onboardingAiToolsPick": "ஒன்றைத் தேர்ந்தெடுத்து Omi உடன் இணைக்கவும்."
 }

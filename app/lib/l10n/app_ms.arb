@@ -5045,7 +5045,7 @@
     "connectMuseStepApproveBody": "Muse akan hantar pautan log masuk kepada anda. Luluskan Omi dengan akaun yang sama anda guna di sini, kemudian kembali.",
     "connectMuseCopyClientId": "Salin ID Klien",
     "connectMuseClientIdWhat": "ID Klien",
-    "homeAgentCardTitle": "Guna memori Omi anda dalam AI anda",
+    "homeAgentCardTitle": "Sambungkan alat AI yang anda sudah gunakan ke Omi",
     "homeAgentCardBody": "Sambungkan ChatGPT, Claude, atau ejen sendiri supaya ia boleh menjawab daripada perbualan dan kenangan anda.",
     "onboardingAiToolsTitle": "AI mana yang anda guna?",
     "onboardingAiToolsSubtitle": "Omi boleh berikan mereka kenangan dan perbualan anda. Pilih semua yang berkenaan.",
@@ -5060,5 +5060,5 @@
     "connectAgentLinkOnce": "Pautan ini berfungsi sekali sahaja dan tamat tempoh dalam 1 jam.",
     "connectAgentNewLinkShort": "Pautan Baharu",
     "onboardingAiToolsNone": "Saya tidak menggunakan alat AI",
-    "onboardingAiToolsPick": "Pilih semua yang berkenaan."
+    "onboardingAiToolsPick": "Pilih satu untuk menyambungkannya ke Omi."
 }

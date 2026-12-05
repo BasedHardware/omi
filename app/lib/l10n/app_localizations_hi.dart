@@ -16781,7 +16781,7 @@ class AppLocalizationsHi extends AppLocalizations {
   String get connectMuseClientIdWhat => 'क्लाइंट ID';
 
   @override
-  String get homeAgentCardTitle => 'अपने AI में अपनी Omi मेमोरी का उपयोग करें';
+  String get homeAgentCardTitle => 'जिन AI टूल्स का आप पहले से इस्तेमाल करते हैं, उन्हें Omi से कनेक्ट करें';
 
   @override
   String get homeAgentCardBody =>
@@ -16803,7 +16803,7 @@ class AppLocalizationsHi extends AppLocalizations {
   String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
 
   @override
-  String get onboardingAiToolsOther => 'कुछ और';
+  String get onboardingAiToolsOther => 'अन्य';
 
   @override
   String get onboardingAiToolsConnect => 'अभी कनेक्ट करें';
@@ -16827,5 +16827,5 @@ class AppLocalizationsHi extends AppLocalizations {
   String get onboardingAiToolsNone => 'मैं AI टूल्स का उपयोग नहीं करता';
 
   @override
-  String get onboardingAiToolsPick => 'लागू होने वाले सभी विकल्प चुनें।';
+  String get onboardingAiToolsPick => 'उसे Omi से कनेक्ट करने के लिए एक चुनें।';
 }

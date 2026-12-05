@@ -12,6 +12,7 @@ import 'package:omi/pages/settings/connect_agent/connect_agent_widgets.dart';
 import 'package:omi/pages/settings/connect_agent/settings_gear_hint.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/services/agent_connect/agent_card_gate.dart';
+import 'package:omi/services/agent_connect/agent_connections.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
@@ -100,62 +101,103 @@ class _AgentCardState extends State<_AgentCard> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final tools = widget.gate.aiTools ?? const <AiTool>{};
+    final chatApps = [AgentLogos.chatGpt, AgentLogos.claude];
     // Lead with what the person said they use in onboarding.
     final logos = <String?>[
-      if (tools.contains(AiTool.claude) && !tools.contains(AiTool.chatgpt)) ...[
-        AgentLogos.claude,
-        AgentLogos.chatGpt
-      ] else ...[
-        AgentLogos.chatGpt,
-        AgentLogos.claude
-      ],
+      ...(tools.contains(AiTool.claude) && !tools.contains(AiTool.chatgpt) ? chatApps.reversed : chatApps),
+      AgentLogos.muse,
+      for (final agent in ComputerAgent.values) AgentLogos.forAgent(KeyAgent.listed(agent)),
       null,
     ];
-    final connect = OmiButton.secondary(
-      key: const ValueKey('home_agent_card_connect'),
-      label: l10n.connect,
-      size: OmiButtonSize.compact,
-      pill: true,
-      onPressed: widget.onOpen,
-    );
-    final dismiss = OmiIconButton(
-      key: const ValueKey('home_agent_card_dismiss'),
-      icon: const Icon(Icons.close_rounded, size: 18),
-      label: l10n.dismiss,
-      color: OmiColors.textTertiary,
-      onPressed: widget.onDismiss,
-    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, 0),
       child: DecoratedBox(
         key: const ValueKey('home_agent_card'),
         decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.xlAll),
         child: Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.xxs, OmiSpacing.md),
+          padding: const EdgeInsetsDirectional.fromSTEB(OmiSpacing.md, OmiSpacing.xxs, OmiSpacing.xxs, OmiSpacing.md),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
               Row(
                 children: [
-                  for (final logo in logos) ...[
-                    AgentLogo(logo, size: 24),
-                    const SizedBox(width: OmiSpacing.xxs),
-                  ],
-                  const Spacer(),
-                  dismiss,
+                  Expanded(child: _LogoRow(logos: logos)),
+                  const SizedBox(width: OmiSpacing.xs),
+                  OmiIconButton(
+                    key: const ValueKey('home_agent_card_dismiss'),
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                    label: l10n.dismiss,
+                    color: OmiColors.textTertiary,
+                    onPressed: widget.onDismiss,
+                  ),
                 ],
               ),
               Padding(
                 padding: const EdgeInsetsDirectional.only(end: OmiSpacing.sm),
-                child: Text(l10n.homeAgentCardTitle, style: OmiType.headline),
+                child: Row(
+                  children: [
+                    Expanded(child: Text(l10n.homeAgentCardTitle, style: OmiType.headline)),
+                    const SizedBox(width: OmiSpacing.md),
+                    OmiButton.secondary(
+                      key: const ValueKey('home_agent_card_connect'),
+                      label: l10n.connect,
+                      size: OmiButtonSize.compact,
+                      pill: true,
+                      onPressed: widget.onOpen,
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: OmiSpacing.sm),
-              connect,
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+/// The apps and agents Omi connects to, side by side; they overlap only when the row is too narrow
+/// for all of them.
+class _LogoRow extends StatelessWidget {
+  const _LogoRow({required this.logos});
+
+  final List<String?> logos;
+
+  static const _size = 28.0;
+  static const _ring = 2.0;
+  static const _gap = 4.0;
+
+  @override
+  Widget build(BuildContext context) {
+    const tile = _size + _ring * 2;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final room = (constraints.maxWidth - tile) / (logos.length - 1);
+        final step = room.clamp(tile * 0.55, tile + _gap - _ring * 2);
+        return SizedBox(
+          height: tile,
+          width: tile + step * (logos.length - 1),
+          child: Stack(
+            // The first ring sits outside the row, so the first icon lines up with the title.
+            clipBehavior: Clip.none,
+            children: [
+              for (var i = 0; i < logos.length; i++)
+                PositionedDirectional(
+                  start: step * i - _ring,
+                  child: Container(
+                    padding: const EdgeInsets.all(_ring),
+                    decoration: BoxDecoration(
+                      color: OmiColors.surface1,
+                      borderRadius: BorderRadius.circular(tile * 0.225),
+                    ),
+                    child: AgentLogo(logos[i], size: _size),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

@@ -191,18 +191,16 @@ void main() {
   });
 
   testWidgets('O1 onboarding: which AI do you use', (tester) async {
-    await pump(tester, FakeAgentBackend(), home: Scaffold(body: AiToolsStep(goNext: () {}, openConnect: (_) async {})));
-    await tester.tap(find.byKey(const ValueKey('ai_tools_chatgpt')));
-    await tester.tap(find.byKey(const ValueKey('ai_tools_personalAgents')));
-    await settle(tester);
+    await pump(tester, FakeAgentBackend(),
+        home: Scaffold(body: AiToolsStep(goNext: () {}, openConnect: (_, __) async {})));
     await shoot(tester, 'o1-onboarding-ai-tools');
   });
 
-  testWidgets('O1L onboarding: which AI do you use, light, nothing picked', (tester) async {
+  testWidgets('O1L onboarding: which AI do you use, light', (tester) async {
     await pump(
       tester,
       FakeAgentBackend(),
-      home: Scaffold(body: AiToolsStep(goNext: () {}, openConnect: (_) async {})),
+      home: Scaffold(body: AiToolsStep(goNext: () {}, openConnect: (_, __) async {})),
       brightness: Brightness.light,
     );
     await shoot(tester, 'o1l-onboarding-ai-tools-light');

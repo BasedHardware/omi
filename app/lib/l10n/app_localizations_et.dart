@@ -16790,7 +16790,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get connectMuseClientIdWhat => 'Kliendi ID';
 
   @override
-  String get homeAgentCardTitle => 'Kasutage Omi mälu oma AI-s';
+  String get homeAgentCardTitle => 'Ühendage Omiga AI-tööriistad, mida juba kasutate';
 
   @override
   String get homeAgentCardBody =>
@@ -16812,7 +16812,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
 
   @override
-  String get onboardingAiToolsOther => 'Midagi muud';
+  String get onboardingAiToolsOther => 'Muu';
 
   @override
   String get onboardingAiToolsConnect => 'Ühenda kohe';
@@ -16836,5 +16836,5 @@ class AppLocalizationsEt extends AppLocalizations {
   String get onboardingAiToolsNone => 'Ma ei kasuta AI tööriistu';
 
   @override
-  String get onboardingAiToolsPick => 'Valige kõik sobivad.';
+  String get onboardingAiToolsPick => 'Valige üks, et see Omiga ühendada.';
 }

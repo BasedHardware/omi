@@ -16860,7 +16860,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get connectMuseClientIdWhat => 'Ügyfélazonosító';
 
   @override
-  String get homeAgentCardTitle => 'Használd az Omi-emlékeidet a saját MI-ben';
+  String get homeAgentCardTitle => 'Csatlakoztasd a már használt AI-eszközeidet az Omihoz';
 
   @override
   String get homeAgentCardBody =>
@@ -16883,7 +16883,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
 
   @override
-  String get onboardingAiToolsOther => 'Valami más';
+  String get onboardingAiToolsOther => 'Egyéb';
 
   @override
   String get onboardingAiToolsConnect => 'Kapcsolódás most';
@@ -16907,5 +16907,5 @@ class AppLocalizationsHu extends AppLocalizations {
   String get onboardingAiToolsNone => 'Nem használok AI-eszközöket';
 
   @override
-  String get onboardingAiToolsPick => 'Jelöld be az összes megfelelőt.';
+  String get onboardingAiToolsPick => 'Válassz egyet, hogy csatlakoztasd az Omihoz.';
 }

@@ -5045,14 +5045,14 @@
     "connectMuseStepApproveBody": "Muse îți trimite un link de autentificare. Aprobă Omi cu același cont pe care îl folosești aici, apoi revino.",
     "connectMuseCopyClientId": "Copiază ID-ul clientului",
     "connectMuseClientIdWhat": "ID-ul clientului",
-    "homeAgentCardTitle": "Folosește memoria ta Omi în AI-ul tău",
+    "homeAgentCardTitle": "Conectează la Omi instrumentele AI pe care le folosești deja",
     "homeAgentCardBody": "Conectează ChatGPT, Claude sau propriul agent, ca să răspundă pe baza conversațiilor și amintirilor tale.",
     "onboardingAiToolsTitle": "Ce AI folosești?",
     "onboardingAiToolsSubtitle": "Omi le poate oferi amintirile și conversațiile tale. Bifează toate variantele potrivite.",
     "onboardingAiToolsCoding": "Agenți de programare",
     "onboardingAiToolsPersonal": "Agenți personali",
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
-    "onboardingAiToolsOther": "Altceva",
+    "onboardingAiToolsOther": "Altele",
     "onboardingAiToolsConnect": "Conectează acum",
     "onboardingAiToolsLater": "Mai târziu",
     "connectAgentAgents": "Agenți",
@@ -5060,5 +5060,5 @@
     "connectAgentLinkOnce": "Linkul funcționează o singură dată și expiră în 1 oră.",
     "connectAgentNewLinkShort": "Link nou",
     "onboardingAiToolsNone": "Nu folosesc instrumente AI",
-    "onboardingAiToolsPick": "Selectează toate opțiunile aplicabile."
+    "onboardingAiToolsPick": "Alege unul pentru a-l conecta la Omi."
 }

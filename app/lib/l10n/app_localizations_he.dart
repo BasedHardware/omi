@@ -16666,7 +16666,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get connectMuseClientIdWhat => 'מזהה לקוח';
 
   @override
-  String get homeAgentCardTitle => 'השתמש בזיכרון ה-Omi שלך ב-AI שלך';
+  String get homeAgentCardTitle => 'חבר ל-Omi את כלי ה-AI שאתה כבר משתמש בהם';
 
   @override
   String get homeAgentCardBody => 'חבר את ChatGPT, Claude או סוכן משלך כדי שיוכל להשיב על סמך השיחות והזיכרונות שלך.';
@@ -16687,7 +16687,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
 
   @override
-  String get onboardingAiToolsOther => 'משהו אחר';
+  String get onboardingAiToolsOther => 'אחר';
 
   @override
   String get onboardingAiToolsConnect => 'התחבר עכשיו';
@@ -16711,5 +16711,5 @@ class AppLocalizationsHe extends AppLocalizations {
   String get onboardingAiToolsNone => 'אני לא משתמש בכלי AI';
 
   @override
-  String get onboardingAiToolsPick => 'בחר את כל האפשרויות המתאימות.';
+  String get onboardingAiToolsPick => 'בחר אחד כדי לחבר אותו ל-Omi.';
 }

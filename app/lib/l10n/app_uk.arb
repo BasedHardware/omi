@@ -5045,7 +5045,7 @@
     "connectMuseStepApproveBody": "Muse надішле вам посилання для входу. Підтвердьте Omi за допомогою того самого облікового запису, який ви використовуєте тут, а потім поверніться.",
     "connectMuseCopyClientId": "Копіювати ID клієнта",
     "connectMuseClientIdWhat": "ID клієнта",
-    "homeAgentCardTitle": "Використовуйте пам'ять Omi у своєму ШІ",
+    "homeAgentCardTitle": "Підключіть AI-інструменти, якими ви вже користуєтеся, до Omi",
     "homeAgentCardBody": "Підключіть ChatGPT, Claude або власного агента, щоб він міг відповідати на основі ваших розмов і спогадів.",
     "onboardingAiToolsTitle": "Який ШІ ви використовуєте?",
     "onboardingAiToolsSubtitle": "Omi може передати їм ваші спогади та розмови. Виберіть усі відповідні варіанти.",
@@ -5060,5 +5060,5 @@
     "connectAgentLinkOnce": "Посилання працює лише один раз і діє 1 годину.",
     "connectAgentNewLinkShort": "Нове посилання",
     "onboardingAiToolsNone": "Я не використовую AI-інструменти",
-    "onboardingAiToolsPick": "Виберіть усі відповідні варіанти."
+    "onboardingAiToolsPick": "Виберіть один, щоб підключити його до Omi."
 }

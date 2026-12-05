@@ -5045,7 +5045,7 @@
     "connectMuseStepApproveBody": "Muse atsiųs prisijungimo nuorodą. Patvirtinkite Omi ta pačia paskyra, kurią naudojate čia, tada grįžkite.",
     "connectMuseCopyClientId": "Kopijuoti kliento ID",
     "connectMuseClientIdWhat": "Kliento ID",
-    "homeAgentCardTitle": "Naudokite Omi atmintį savo DI",
+    "homeAgentCardTitle": "Prijunkite prie Omi DI įrankius, kuriuos jau naudojate",
     "homeAgentCardBody": "Susiekite ChatGPT, Claude arba savo agentą, kad jis galėtų atsakinėti remdamasis jūsų pokalbiais ir prisiminimais.",
     "onboardingAiToolsTitle": "Kurią DI naudojate?",
     "onboardingAiToolsSubtitle": "Omi gali suteikti jiems jūsų prisiminimus ir pokalbius. Pasirinkite visas tinkamas.",
@@ -5060,5 +5060,5 @@
     "connectAgentLinkOnce": "Nuoroda veikia tik vieną kartą ir galioja 1 valandą.",
     "connectAgentNewLinkShort": "Nauja nuoroda",
     "onboardingAiToolsNone": "Nenaudoju DI įrankių",
-    "onboardingAiToolsPick": "Pasirinkite visus tinkamus variantus."
+    "onboardingAiToolsPick": "Pasirinkite vieną, kad prijungtumėte jį prie Omi."
 }

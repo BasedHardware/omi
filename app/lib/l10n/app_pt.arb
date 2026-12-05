@@ -5080,14 +5080,14 @@
     "connectMuseStepApproveBody": "O Muse envia um link de sessão. Aprove o Omi com a mesma conta que você usa aqui e depois volte.",
     "connectMuseCopyClientId": "Copiar ID do cliente",
     "connectMuseClientIdWhat": "ID do cliente",
-    "homeAgentCardTitle": "Use sua memória do Omi na sua IA",
+    "homeAgentCardTitle": "Conecte ao Omi as ferramentas de IA que você já usa",
     "homeAgentCardBody": "Conecte o ChatGPT, o Claude ou seu próprio agente para que ele responda com base nas suas conversas e memórias.",
     "onboardingAiToolsTitle": "Qual IA você usa?",
     "onboardingAiToolsSubtitle": "O Omi pode dar a eles suas memórias e conversas. Selecione todas que se aplicam.",
     "onboardingAiToolsCoding": "Agentes de programação",
     "onboardingAiToolsPersonal": "Agentes pessoais",
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
-    "onboardingAiToolsOther": "Algo mais",
+    "onboardingAiToolsOther": "Outro",
     "onboardingAiToolsConnect": "Conectar agora",
     "onboardingAiToolsLater": "Mais tarde",
     "connectAgentAgents": "Agentes",
@@ -5095,5 +5095,5 @@
     "connectAgentLinkOnce": "O link funciona uma vez e expira em 1 hora.",
     "connectAgentNewLinkShort": "Novo link",
     "onboardingAiToolsNone": "Não uso ferramentas de IA",
-    "onboardingAiToolsPick": "Selecione todas que se aplicam."
+    "onboardingAiToolsPick": "Escolha uma para conectar ao Omi."
 }

@@ -12551,14 +12551,14 @@
     "connectMuseStepApproveBody": "Muse שולח אליך קישור כניסה. אשר את Omi עם אותו חשבון שבו אתה משתמש כאן, ואז חזור.",
     "connectMuseCopyClientId": "העתק מזהה לקוח",
     "connectMuseClientIdWhat": "מזהה לקוח",
-    "homeAgentCardTitle": "השתמש בזיכרון ה-Omi שלך ב-AI שלך",
+    "homeAgentCardTitle": "חבר ל-Omi את כלי ה-AI שאתה כבר משתמש בהם",
     "homeAgentCardBody": "חבר את ChatGPT, Claude או סוכן משלך כדי שיוכל להשיב על סמך השיחות והזיכרונות שלך.",
     "onboardingAiToolsTitle": "באיזה AI אתה משתמש?",
     "onboardingAiToolsSubtitle": "Omi יכול לספק להם את הזיכרונות והשיחות שלך. בחר את כל מה שרלוונטי.",
     "onboardingAiToolsCoding": "סוכני קידוד",
     "onboardingAiToolsPersonal": "סוכנים אישיים",
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
-    "onboardingAiToolsOther": "משהו אחר",
+    "onboardingAiToolsOther": "אחר",
     "onboardingAiToolsConnect": "התחבר עכשיו",
     "onboardingAiToolsLater": "מאוחר יותר",
     "connectAgentAgents": "סוכנים",
@@ -12566,5 +12566,5 @@
     "connectAgentLinkOnce": "הקישור עובד פעם אחת ותוקפו פג בעוד שעה.",
     "connectAgentNewLinkShort": "קישור חדש",
     "onboardingAiToolsNone": "אני לא משתמש בכלי AI",
-    "onboardingAiToolsPick": "בחר את כל האפשרויות המתאימות."
+    "onboardingAiToolsPick": "בחר אחד כדי לחבר אותו ל-Omi."
 }

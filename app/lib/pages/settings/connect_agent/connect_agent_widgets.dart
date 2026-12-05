@@ -47,8 +47,12 @@ class AgentLogo extends StatelessWidget {
         decoration: BoxDecoration(
           color: OmiColors.surface3,
           // The iOS app-icon proportion, so every logo reads as an app. No outline: the icons are
-          // full-bleed, and a hairline over a clipped edge reads as a cut-off border.
+          // full-bleed, and a hairline over a clipped edge reads as a cut-off border. In light mode
+          // a soft shadow keeps white icons from melting into a white surface.
           borderRadius: BorderRadius.circular(size * 0.225),
+          boxShadow: Theme.of(context).brightness == Brightness.light
+              ? const [BoxShadow(color: Color(0x24000000), blurRadius: 3, offset: Offset(0, 1))]
+              : null,
         ),
         child: asset == null
             ? Icon(icon, size: size * 0.5, color: OmiColors.textPrimary)

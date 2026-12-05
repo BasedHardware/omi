@@ -46,6 +46,22 @@ void main() {
     expect(find.text('Connect'), findsNWidgets(6));
   });
 
+  testWidgets('a start opens that setup once the list has loaded', (tester) async {
+    useTallViewport(tester);
+    final backend = FakeAgentBackend();
+    await tester.pumpWidget(connectAgentHost(
+      ConnectAgentPage(service: backend.service(), start: ConnectAgentStart.instinct),
+    ));
+    await settle(tester);
+    expect(find.text('Connect Instinct'), findsOneWidget);
+    expect(find.byKey(const ValueKey('agent_key_copy_prompt')), findsOneWidget);
+    // Closing the sheet leaves the list, and the setup does not open again.
+    await tester.tapAt(const Offset(195, 10)); // the scrim
+    await settle(tester);
+    expect(find.byKey(const ValueKey('agent_key_copy_prompt')), findsNothing);
+    expect(find.byKey(const ValueKey('connect_agent_instinct')), findsOneWidget);
+  });
+
   testWidgets('a failed load says so and retries', (tester) async {
     final backend = await pumpPage(tester, FakeAgentBackend(failLoad: true));
     expect(find.text("Couldn't load your connections."), findsOneWidget);

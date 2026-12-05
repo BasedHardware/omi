@@ -16936,7 +16936,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get connectMuseClientIdWhat => 'Client ID';
 
   @override
-  String get homeAgentCardTitle => 'Gamitin ang iyong Omi memory sa iyong AI';
+  String get homeAgentCardTitle => 'Ikonekta sa Omi ang mga AI tool na ginagamit mo na';
 
   @override
   String get homeAgentCardBody =>
@@ -16983,5 +16983,5 @@ class AppLocalizationsTl extends AppLocalizations {
   String get onboardingAiToolsNone => 'Hindi ako gumagamit ng mga AI tool';
 
   @override
-  String get onboardingAiToolsPick => 'Piliin ang lahat ng angkop.';
+  String get onboardingAiToolsPick => 'Pumili ng isa para ikonekta ito sa Omi.';
 }

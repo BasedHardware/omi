@@ -16509,7 +16509,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connectMuseClientIdWhat => '客户端 ID';
 
   @override
-  String get homeAgentCardTitle => '在你的 AI 中使用你的 Omi 记忆';
+  String get homeAgentCardTitle => '将您已在使用的 AI 工具连接到 Omi';
 
   @override
   String get homeAgentCardBody => '连接 ChatGPT、Claude 或你自己的智能体，让它能基于你的对话和记忆作答。';
@@ -16554,5 +16554,5 @@ class AppLocalizationsZh extends AppLocalizations {
   String get onboardingAiToolsNone => '我不使用 AI 工具';
 
   @override
-  String get onboardingAiToolsPick => '选择所有适用的选项。';
+  String get onboardingAiToolsPick => '选择一个以将其连接到 Omi。';
 }

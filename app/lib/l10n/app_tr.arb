@@ -5080,14 +5080,14 @@
     "connectMuseStepApproveBody": "Muse size bir giriş bağlantısı gönderir. Burada kullandığınız hesapla Omi'yi onaylayın, sonra geri dönün.",
     "connectMuseCopyClientId": "İstemci kimliğini kopyala",
     "connectMuseClientIdWhat": "İstemci kimliği",
-    "homeAgentCardTitle": "Omi anılarınızı yapay zekanızda kullanın",
+    "homeAgentCardTitle": "Zaten kullandığınız yapay zeka araçlarını Omi'ye bağlayın",
     "homeAgentCardBody": "ChatGPT, Claude veya kendi ajanınızı bağlayın, böylece konuşmalarınıza ve anılarınıza dayanarak yanıt verebilsin.",
     "onboardingAiToolsTitle": "Hangi yapay zekayı kullanıyorsunuz?",
     "onboardingAiToolsSubtitle": "Omi, anılarınızı ve konuşmalarınızı onlarla paylaşabilir. Uygun olanların tümünü seçin.",
     "onboardingAiToolsCoding": "Kodlama Ajanları",
     "onboardingAiToolsPersonal": "Kişisel Ajanlar",
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
-    "onboardingAiToolsOther": "Başka bir şey",
+    "onboardingAiToolsOther": "Diğer",
     "onboardingAiToolsConnect": "Şimdi bağlanın",
     "onboardingAiToolsLater": "Daha sonra",
     "connectAgentAgents": "Ajanlar",
@@ -5095,5 +5095,5 @@
     "connectAgentLinkOnce": "Bağlantı yalnızca bir kez çalışır ve 1 saat sonra sona erer.",
     "connectAgentNewLinkShort": "Yeni Bağlantı",
     "onboardingAiToolsNone": "Yapay zeka araçları kullanmıyorum",
-    "onboardingAiToolsPick": "Uygun olanların tümünü seçin."
+    "onboardingAiToolsPick": "Omi'ye bağlamak için birini seçin."
 }

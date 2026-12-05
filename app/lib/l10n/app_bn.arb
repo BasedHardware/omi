@@ -12551,14 +12551,14 @@
     "connectMuseStepApproveBody": "Muse আপনাকে সাইন ইন লিঙ্ক পাঠাবে। এখানে যে অ্যাকাউন্ট ব্যবহার করেন সেই অ্যাকাউন্ট দিয়ে Omi অনুমোদন করুন, তারপর ফিরে আসুন।",
     "connectMuseCopyClientId": "ক্লায়েন্ট আইডি কপি করুন",
     "connectMuseClientIdWhat": "ক্লায়েন্ট আইডি",
-    "homeAgentCardTitle": "আপনার AI-তে আপনার Omi মেমরি ব্যবহার করুন",
+    "homeAgentCardTitle": "যে AI টুলগুলো আপনি ইতিমধ্যে ব্যবহার করছেন সেগুলো Omi-এর সাথে সংযোগ করুন",
     "homeAgentCardBody": "ChatGPT, Claude বা আপনার নিজের এজেন্ট সংযোগ করুন, যাতে এটি আপনার কথোপকথন ও স্মৃতি থেকে উত্তর দিতে পারে।",
     "onboardingAiToolsTitle": "আপনি কোন AI ব্যবহার করেন?",
     "onboardingAiToolsSubtitle": "Omi তাদের আপনার স্মৃতি ও কথোপকথন দিতে পারে। প্রযোজ্য সবগুলি বেছে নিন।",
     "onboardingAiToolsCoding": "কোডিং এজেন্ট",
     "onboardingAiToolsPersonal": "ব্যক্তিগত এজেন্ট",
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
-    "onboardingAiToolsOther": "অন্য কিছু",
+    "onboardingAiToolsOther": "অন্যান্য",
     "onboardingAiToolsConnect": "এখনই সংযোগ করুন",
     "onboardingAiToolsLater": "পরে",
     "connectAgentAgents": "এজেন্টসমূহ",
@@ -12566,5 +12566,5 @@
     "connectAgentLinkOnce": "লিংকটি একবার কাজ করে এবং ১ ঘণ্টা পর মেয়াদ শেষ হয়।",
     "connectAgentNewLinkShort": "নতুন লিংক",
     "onboardingAiToolsNone": "আমি কোনো AI টুল ব্যবহার করি না",
-    "onboardingAiToolsPick": "প্রযোজ্য সবগুলো নির্বাচন করুন।"
+    "onboardingAiToolsPick": "Omi-এর সাথে সংযোগ করতে একটি বেছে নিন।"
 }

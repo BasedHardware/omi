@@ -5080,14 +5080,14 @@
     "connectMuseStepApproveBody": "Muse mengirimkan tautan masuk. Setujui Omi dengan akun yang sama yang kamu pakai di sini, lalu kembali.",
     "connectMuseCopyClientId": "Salin ID klien",
     "connectMuseClientIdWhat": "ID klien",
-    "homeAgentCardTitle": "Gunakan memori Omi kamu di AI kamu",
+    "homeAgentCardTitle": "Hubungkan alat AI yang sudah Anda gunakan ke Omi",
     "homeAgentCardBody": "Hubungkan ChatGPT, Claude, atau agenmu sendiri agar bisa menjawab dari percakapan dan kenanganmu.",
     "onboardingAiToolsTitle": "AI apa yang kamu gunakan?",
     "onboardingAiToolsSubtitle": "Omi bisa memberikan kenangan dan percakapanmu kepada mereka. Pilih semua yang sesuai.",
     "onboardingAiToolsCoding": "Agen coding",
     "onboardingAiToolsPersonal": "Agen pribadi",
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
-    "onboardingAiToolsOther": "Sesuatu yang lain",
+    "onboardingAiToolsOther": "Lainnya",
     "onboardingAiToolsConnect": "Hubungkan sekarang",
     "onboardingAiToolsLater": "Nanti",
     "connectAgentAgents": "Agen",
@@ -5095,5 +5095,5 @@
     "connectAgentLinkOnce": "Tautan hanya berfungsi sekali dan kedaluwarsa dalam 1 jam.",
     "connectAgentNewLinkShort": "Tautan Baru",
     "onboardingAiToolsNone": "Saya tidak menggunakan alat AI",
-    "onboardingAiToolsPick": "Pilih semua yang berlaku."
+    "onboardingAiToolsPick": "Pilih satu untuk menghubungkannya ke Omi."
 }

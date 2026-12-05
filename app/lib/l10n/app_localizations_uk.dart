@@ -16832,7 +16832,7 @@ class AppLocalizationsUk extends AppLocalizations {
   String get connectMuseClientIdWhat => 'ID клієнта';
 
   @override
-  String get homeAgentCardTitle => 'Використовуйте пам\'ять Omi у своєму ШІ';
+  String get homeAgentCardTitle => 'Підключіть AI-інструменти, якими ви вже користуєтеся, до Omi';
 
   @override
   String get homeAgentCardBody =>
@@ -16879,5 +16879,5 @@ class AppLocalizationsUk extends AppLocalizations {
   String get onboardingAiToolsNone => 'Я не використовую AI-інструменти';
 
   @override
-  String get onboardingAiToolsPick => 'Виберіть усі відповідні варіанти.';
+  String get onboardingAiToolsPick => 'Виберіть один, щоб підключити його до Omi.';
 }

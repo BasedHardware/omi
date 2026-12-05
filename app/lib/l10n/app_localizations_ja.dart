@@ -16538,7 +16538,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get connectMuseClientIdWhat => 'クライアント ID';
 
   @override
-  String get homeAgentCardTitle => 'お使いの AI で Omi の記憶を活用';
+  String get homeAgentCardTitle => '普段使っているAIツールをOmiに接続';
 
   @override
   String get homeAgentCardBody => 'ChatGPT、Claude、自分のエージェントを接続すると、会話や記憶をもとに回答できるようになります。';
@@ -16583,5 +16583,5 @@ class AppLocalizationsJa extends AppLocalizations {
   String get onboardingAiToolsNone => 'AIツールを使用しない';
 
   @override
-  String get onboardingAiToolsPick => '該当するものをすべて選択してください。';
+  String get onboardingAiToolsPick => 'ひとつ選択してOmiに接続してください。';
 }

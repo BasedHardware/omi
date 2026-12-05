@@ -16825,7 +16825,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get connectMuseClientIdWhat => 'Kliento ID';
 
   @override
-  String get homeAgentCardTitle => 'Naudokite Omi atmintį savo DI';
+  String get homeAgentCardTitle => 'Prijunkite prie Omi DI įrankius, kuriuos jau naudojate';
 
   @override
   String get homeAgentCardBody =>
@@ -16872,5 +16872,5 @@ class AppLocalizationsLt extends AppLocalizations {
   String get onboardingAiToolsNone => 'Nenaudoju DI įrankių';
 
   @override
-  String get onboardingAiToolsPick => 'Pasirinkite visus tinkamus variantus.';
+  String get onboardingAiToolsPick => 'Pasirinkite vieną, kad prijungtumėte jį prie Omi.';
 }

@@ -11,10 +11,37 @@ import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 
-/// Onboarding's last step: which AI tools the person uses. Someone who uses any can connect it right
-/// away (Connect an Agent opens over onboarding); "I don't use AI tools" keeps Home's agent card
-/// away. The answer is kept on the device for Home ([AgentCardGate.aiTools]) and sent as one
-/// analytics event; it is optional, and Skip records nothing.
+/// One tile on the step: an app or agent, or Other.
+class AiToolChoice {
+  const AiToolChoice._(this.id, this.tool, this.start);
+
+  /// Stable key part for tests.
+  final String id;
+
+  /// What the answer means for Home's agent card ([AgentCardGate.aiTools]).
+  final AiTool tool;
+
+  /// The setup Connect an Agent opens on arrival; null opens the full list (Other).
+  final ConnectAgentStart? start;
+
+  static const chatGpt = AiToolChoice._('chatgpt', AiTool.chatgpt, ConnectAgentStart.chatGpt);
+  static const claude = AiToolChoice._('claude', AiTool.claude, ConnectAgentStart.claude);
+  static const muse = AiToolChoice._('muse', AiTool.personalAgents, ConnectAgentStart.muse);
+  static const grokBot = AiToolChoice._('grok_bot', AiTool.personalAgents, ConnectAgentStart.grokBot);
+  static const instinct = AiToolChoice._('instinct', AiTool.personalAgents, ConnectAgentStart.instinct);
+  static const hermes = AiToolChoice._('hermes', AiTool.personalAgents, ConnectAgentStart.hermes);
+  static const openClaw = AiToolChoice._('openclaw', AiTool.personalAgents, ConnectAgentStart.openClaw);
+  static const other = AiToolChoice._('other', AiTool.other, null);
+
+  static const all = [chatGpt, claude, muse, grokBot, instinct, hermes, openClaw, other];
+}
+
+/// Onboarding's last step: which AI the person uses, as a grid of app icons. Tapping one opens its
+/// setup in Connect an Agent right away; Other opens the full list (coding agents, any MCP agent,
+/// the developer keys). When Connect an Agent closes, onboarding moves on.
+///
+/// "I don't use AI tools" keeps Home's agent card away. The answer is kept on the device for Home
+/// ([AgentCardGate.aiTools]) and sent as one analytics event; Skip records nothing.
 class AiToolsStep extends StatefulWidget {
   const AiToolsStep({super.key, required this.goNext, this.gate, this.openConnect});
 
@@ -23,61 +50,53 @@ class AiToolsStep extends StatefulWidget {
   /// Test seam; defaults to [AgentCardGate.instance].
   final AgentCardGate? gate;
 
-  /// Test seam; defaults to opening Connect an Agent.
-  final Future<void> Function(BuildContext context)? openConnect;
+  /// Test seam; defaults to opening Connect an Agent at [AiToolChoice.start].
+  final Future<void> Function(BuildContext context, AiToolChoice choice)? openConnect;
 
   @override
   State<AiToolsStep> createState() => _AiToolsStepState();
 }
 
 class _AiToolsStepState extends State<AiToolsStep> {
-  final Set<AiTool> _selected = {};
   bool _busy = false;
 
-  bool get _usesAi => _selected.isNotEmpty && !_selected.contains(AiTool.none);
-
-  void _toggle(AiTool tool) {
-    OmiHaptics.light();
-    setState(() {
-      if (tool == AiTool.none) {
-        // "None" stands alone.
-        final wasOn = _selected.contains(AiTool.none);
-        _selected.clear();
-        if (!wasOn) _selected.add(AiTool.none);
-      } else {
-        _selected.remove(AiTool.none);
-        if (!_selected.remove(tool)) _selected.add(tool);
-      }
-    });
-  }
-
-  void _record() {
-    (widget.gate ?? AgentCardGate.instance).saveAiTools(_selected);
+  void _record(AiTool tool) {
+    (widget.gate ?? AgentCardGate.instance).saveAiTools({tool});
     const TypedEvents().emit(OnboardingAiToolsAnswered(
-      chatgpt: _selected.contains(AiTool.chatgpt),
-      claude: _selected.contains(AiTool.claude),
-      codingAgents: _selected.contains(AiTool.codingAgents),
-      personalAgents: _selected.contains(AiTool.personalAgents),
-      other: _selected.contains(AiTool.other),
-      none: _selected.contains(AiTool.none),
+      chatgpt: tool == AiTool.chatgpt,
+      claude: tool == AiTool.claude,
+      codingAgents: tool == AiTool.codingAgents,
+      personalAgents: tool == AiTool.personalAgents,
+      other: tool == AiTool.other,
+      none: tool == AiTool.none,
     ));
   }
 
-  Future<void> _connect() async {
+  Future<void> _pick(AiToolChoice choice) async {
     if (_busy) return;
+    OmiHaptics.selection();
     setState(() => _busy = true);
-    _record();
+    _record(choice.tool);
     final open = widget.openConnect ??
-        (context) => routeToPage(context, const ConnectAgentPage(surface: AgentConnectOptionTappedSurface.onboarding));
-    await open(context);
+        (context, choice) => routeToPage(
+              context,
+              ConnectAgentPage(surface: AgentConnectOptionTappedSurface.onboarding, start: choice.start),
+            );
+    await open(context, choice);
     if (!mounted) return;
     setState(() => _busy = false);
     widget.goNext();
   }
 
-  void _continue() {
+  void _noAi() {
     if (_busy) return;
-    if (_selected.isNotEmpty) _record();
+    OmiHaptics.selection();
+    _record(AiTool.none);
+    widget.goNext();
+  }
+
+  void _skip() {
+    if (_busy) return;
     OmiHaptics.selection();
     widget.goNext();
   }
@@ -85,19 +104,33 @@ class _AiToolsStepState extends State<AiToolsStep> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final options = <(AiTool, String, String?, String?)>[
-      (AiTool.chatgpt, chatGptBrandName, null, AgentLogos.chatGpt),
-      (AiTool.claude, claudeBrandName, null, AgentLogos.claude),
-      (AiTool.codingAgents, l10n.onboardingAiToolsCoding, l10n.connectAgentOtherAgentDetail, null),
-      (AiTool.personalAgents, l10n.onboardingAiToolsPersonal, l10n.onboardingAiToolsPersonalDetail, null),
-      (AiTool.other, l10n.onboardingAiToolsOther, null, null),
-      (AiTool.none, l10n.onboardingAiToolsNone, null, null),
-    ];
     final labelStyle = OmiType.callout
         .copyWith(fontWeight: FontWeight.w600, fontFamily: Theme.of(context).textTheme.labelLarge?.fontFamily);
+    final tiles = [
+      for (final choice in AiToolChoice.all)
+        _ToolTile(
+          key: ValueKey('ai_tools_${choice.id}'),
+          label: switch (choice.start) {
+            ConnectAgentStart.chatGpt => chatGptBrandName,
+            ConnectAgentStart.claude => claudeBrandName,
+            ConnectAgentStart.muse => museBrandName,
+            final start? => start.agent!.brandName,
+            null => l10n.onboardingAiToolsOther,
+          },
+          logo: switch (choice.start) {
+            ConnectAgentStart.chatGpt => AgentLogos.chatGpt,
+            ConnectAgentStart.claude => AgentLogos.claude,
+            ConnectAgentStart.muse => AgentLogos.muse,
+            final start? => AgentLogos.forAgent(KeyAgent.listed(start.agent!)),
+            null => null,
+          },
+          onTap: _busy ? null : () => _pick(choice),
+        ),
+    ];
+    const perRow = 4;
     return OnboardingStep(
       card: OnboardingCard(
-        padding: const EdgeInsets.fromLTRB(OmiSpacing.xxl, OmiSpacing.xl, OmiSpacing.xxl, 0),
+        padding: const EdgeInsets.fromLTRB(OmiSpacing.xl, OmiSpacing.xl, OmiSpacing.xl, 0),
         content: [
           Semantics(
             header: true,
@@ -109,42 +142,35 @@ class _AiToolsStepState extends State<AiToolsStep> {
             style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
             textAlign: TextAlign.center,
           ),
-          const SizedBox(height: OmiSpacing.lg),
-          for (final (tool, title, detail, logo) in options) ...[
-            _ToolTile(
-              key: ValueKey('ai_tools_${tool.name}'),
-              title: title,
-              detail: detail,
-              logo: logo,
-              icon: switch (tool) {
-                AiTool.codingAgents => Icons.terminal,
-                AiTool.personalAgents => Icons.smart_toy_outlined,
-                AiTool.other => Icons.more_horiz,
-                _ => Icons.block,
-              },
-              selected: _selected.contains(tool),
-              onTap: () => _toggle(tool),
+          const SizedBox(height: OmiSpacing.xl),
+          for (var row = 0; row < tiles.length; row += perRow) ...[
+            if (row > 0) const SizedBox(height: OmiSpacing.md),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final tile in tiles.skip(row).take(perRow)) Expanded(child: tile),
+              ],
             ),
-            const SizedBox(height: OmiSpacing.xs),
           ],
+          const SizedBox(height: OmiSpacing.lg),
         ],
         footer: [
           const SizedBox(height: OmiSpacing.sm),
           OmiButton(
-            key: const Key('ai_tools_primary'),
+            key: const Key('ai_tools_none'),
+            variant: OmiButtonVariant.secondary,
             labelStyle: labelStyle,
-            label: _usesAi ? l10n.onboardingAiToolsConnect : l10n.continueButton,
+            label: l10n.onboardingAiToolsNone,
             expand: true,
-            isLoading: _busy,
-            onPressed: _selected.isEmpty || _busy ? null : (_usesAi ? _connect : _continue),
+            onPressed: _busy ? null : _noAi,
           ),
           OmiButton(
-            key: const Key('ai_tools_secondary'),
+            key: const Key('ai_tools_skip'),
             variant: OmiButtonVariant.tertiary,
             labelStyle: labelStyle,
-            label: _usesAi ? l10n.onboardingAiToolsLater : l10n.skip,
+            label: l10n.skip,
             expand: true,
-            onPressed: _busy ? null : _continue,
+            onPressed: _busy ? null : _skip,
           ),
         ],
       ),
@@ -152,68 +178,38 @@ class _AiToolsStepState extends State<AiToolsStep> {
   }
 }
 
+/// An app icon with its name under it.
 class _ToolTile extends StatelessWidget {
-  const _ToolTile({
-    super.key,
-    required this.title,
-    required this.detail,
-    required this.logo,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-  });
+  const _ToolTile({super.key, required this.label, required this.logo, required this.onTap});
 
-  final String title;
-  final String? detail;
+  final String label;
   final String? logo;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final detail = this.detail;
     return Semantics(
       button: true,
-      selected: selected,
-      child: Material(
-        color: OmiColors.surface1,
-        shape: RoundedRectangleBorder(
-          borderRadius: OmiRadius.lgAll,
-          side: BorderSide(color: selected ? OmiColors.accent : OmiColors.border, width: selected ? 2 : 1),
-        ),
-        child: InkWell(
-          customBorder: const RoundedRectangleBorder(borderRadius: OmiRadius.lgAll),
-          onTap: onTap,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 52),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.sm),
-              child: Row(
-                children: [
-                  AgentLogo(logo, size: 28, icon: icon),
-                  const SizedBox(width: OmiSpacing.md),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(title, style: OmiType.callout.copyWith(fontWeight: FontWeight.w600)),
-                        if (detail != null)
-                          Text(detail, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
-                      ],
-                    ),
-                  ),
-                  ExcludeSemantics(
-                    child: Icon(
-                      selected ? Icons.check_circle : Icons.circle_outlined,
-                      size: 22,
-                      color: selected ? OmiColors.accent : OmiColors.textTertiary,
-                    ),
-                  ),
-                ],
+      label: label,
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: OmiRadius.lgAll,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: OmiSpacing.xs),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AgentLogo(logo, size: 56, icon: Icons.more_horiz),
+              const SizedBox(height: OmiSpacing.xs),
+              Text(
+                label,
+                style: OmiType.footnote.copyWith(fontWeight: FontWeight.w600),
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-            ),
+            ],
           ),
         ),
       ),

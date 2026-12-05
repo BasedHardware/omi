@@ -12551,14 +12551,14 @@
     "connectMuseStepApproveBody": "Muse дашле вам спасылку для ўваходу. Пацвердзіце Omi з тым жа ўліковым запісам, які выкарыстоўваеце тут, а потым вярніцеся.",
     "connectMuseCopyClientId": "Скапіраваць ID кліента",
     "connectMuseClientIdWhat": "ID кліента",
-    "homeAgentCardTitle": "Выкарыстоўвайце памяць Omi ў сваім ШІ",
+    "homeAgentCardTitle": "Падключыце да Omi AI-інструменты, якімі вы ўжо карыстаецеся",
     "homeAgentCardBody": "Падключыце ChatGPT, Claude або ўласнага агента, каб ён мог адказваць на аснове вашых размоў і ўспамінаў.",
     "onboardingAiToolsTitle": "Які ШІ вы выкарыстоўваеце?",
     "onboardingAiToolsSubtitle": "Omi можа перадаць ім вашыя ўспаміны і размовы. Выберыце ўсе адпаведныя варыянты.",
     "onboardingAiToolsCoding": "Агенты для праграмавання",
     "onboardingAiToolsPersonal": "Асабістыя агенты",
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
-    "onboardingAiToolsOther": "Нешта іншае",
+    "onboardingAiToolsOther": "Іншае",
     "onboardingAiToolsConnect": "Падключыць зараз",
     "onboardingAiToolsLater": "Пазней",
     "connectAgentAgents": "Агенты",
@@ -12566,5 +12566,5 @@
     "connectAgentLinkOnce": "Спасылка працуе адзін раз і мінае праз 1 гадзіну.",
     "connectAgentNewLinkShort": "Новая спасылка",
     "onboardingAiToolsNone": "Я не выкарыстоўваю інструменты AI",
-    "onboardingAiToolsPick": "Выберыце ўсе адпаведныя варыянты."
+    "onboardingAiToolsPick": "Абярыце адзін, каб падключыць яго да Omi."
 }

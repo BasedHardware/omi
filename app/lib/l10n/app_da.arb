@@ -5087,14 +5087,14 @@
     "connectMuseStepApproveBody": "Muse sender dig et login-link. Godkend Omi med den konto, du bruger her, og kom derefter tilbage.",
     "connectMuseCopyClientId": "Kopiér klient-ID",
     "connectMuseClientIdWhat": "Klient-ID",
-    "homeAgentCardTitle": "Brug din Omi-hukommelse i din AI",
+    "homeAgentCardTitle": "Forbind de AI-værktøjer, du allerede bruger, til Omi",
     "homeAgentCardBody": "Tilslut ChatGPT, Claude eller din egen agent, så den kan svare ud fra dine samtaler og minder.",
     "onboardingAiToolsTitle": "Hvilken AI bruger du?",
     "onboardingAiToolsSubtitle": "Omi kan give dem dine minder og samtaler. Vælg alle, der passer.",
     "onboardingAiToolsCoding": "Programmeringsagenter",
     "onboardingAiToolsPersonal": "Personlige agenter",
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
-    "onboardingAiToolsOther": "Noget andet",
+    "onboardingAiToolsOther": "Andet",
     "onboardingAiToolsConnect": "Tilslut nu",
     "onboardingAiToolsLater": "Senere",
     "connectAgentAgents": "Agenter",
@@ -5102,5 +5102,5 @@
     "connectAgentLinkOnce": "Linket fungerer én gang og udløber efter 1 time.",
     "connectAgentNewLinkShort": "Nyt link",
     "onboardingAiToolsNone": "Jeg bruger ikke AI-værktøjer",
-    "onboardingAiToolsPick": "Vælg alle relevante."
+    "onboardingAiToolsPick": "Vælg ét for at forbinde det til Omi."
 }

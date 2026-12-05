@@ -5045,7 +5045,7 @@
     "connectMuseStepApproveBody": "Muse からサインイン用リンクが届きます。こちらで使っているのと同じアカウントで Omi を承認し、その後戻ってきてください。",
     "connectMuseCopyClientId": "クライアント ID をコピー",
     "connectMuseClientIdWhat": "クライアント ID",
-    "homeAgentCardTitle": "お使いの AI で Omi の記憶を活用",
+    "homeAgentCardTitle": "普段使っているAIツールをOmiに接続",
     "homeAgentCardBody": "ChatGPT、Claude、自分のエージェントを接続すると、会話や記憶をもとに回答できるようになります。",
     "onboardingAiToolsTitle": "どの AI を使っていますか？",
     "onboardingAiToolsSubtitle": "Omi はそれらにあなたの記憶と会話を提供できます。該当するものをすべて選んでください。",
@@ -5060,5 +5060,5 @@
     "connectAgentLinkOnce": "このリンクは1回のみ使用でき、1時間で期限切れになります。",
     "connectAgentNewLinkShort": "新しいリンク",
     "onboardingAiToolsNone": "AIツールを使用しない",
-    "onboardingAiToolsPick": "該当するものをすべて選択してください。"
+    "onboardingAiToolsPick": "ひとつ選択してOmiに接続してください。"
 }

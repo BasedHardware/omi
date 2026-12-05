@@ -12551,14 +12551,14 @@
     "connectMuseStepApproveBody": "Muse برایتان لینک ورود می‌فرستد. Omi را با همان حسابی که اینجا استفاده می‌کنید تأیید کنید و سپس برگردید.",
     "connectMuseCopyClientId": "کپی شناسه کلاینت",
     "connectMuseClientIdWhat": "شناسه کلاینت",
-    "homeAgentCardTitle": "استفاده از حافظه Omi در هوش مصنوعی خود",
+    "homeAgentCardTitle": "ابزارهای هوش مصنوعی که از قبل استفاده می‌کنید را به Omi وصل کنید",
     "homeAgentCardBody": "ChatGPT، Claude یا ایجنت خودتان را متصل کنید تا بتواند از گفتگوها و یادداشت‌های شما پاسخ دهد.",
     "onboardingAiToolsTitle": "از کدام هوش مصنوعی استفاده می‌کنید؟",
     "onboardingAiToolsSubtitle": "Omi می‌تواند یادداشت‌ها و گفتگوهای شما را به آن‌ها بدهد. همه موارد مناسب را انتخاب کنید.",
     "onboardingAiToolsCoding": "ایجنت‌های کدنویسی",
     "onboardingAiToolsPersonal": "ایجنت‌های شخصی",
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
-    "onboardingAiToolsOther": "مورد دیگر",
+    "onboardingAiToolsOther": "سایر",
     "onboardingAiToolsConnect": "اتصال فوری",
     "onboardingAiToolsLater": "بعداً",
     "connectAgentAgents": "ایجنت‌ها",
@@ -12566,5 +12566,5 @@
     "connectAgentLinkOnce": "این پیوند فقط یک بار کار می‌کند و پس از ۱ ساعت منقضی می‌شود.",
     "connectAgentNewLinkShort": "پیوند جدید",
     "onboardingAiToolsNone": "از ابزارهای هوش مصنوعی استفاده نمی‌کنم",
-    "onboardingAiToolsPick": "همه موارد مناسب را انتخاب کنید."
+    "onboardingAiToolsPick": "یکی را انتخاب کنید تا به Omi وصل شود."
 }

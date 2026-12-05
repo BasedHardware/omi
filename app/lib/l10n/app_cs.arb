@@ -5045,14 +5045,14 @@
     "connectMuseStepApproveBody": "Muse vám pošle odkaz k přihlášení. Povolte Omi se stejným účtem, jaký používáte tady, a pak se vraťte.",
     "connectMuseCopyClientId": "Kopírovat ID klienta",
     "connectMuseClientIdWhat": "ID klienta",
-    "homeAgentCardTitle": "Používejte paměť Omi ve své AI",
+    "homeAgentCardTitle": "Připojit k Omi AI nástroje, které už používáte",
     "homeAgentCardBody": "Připojte ChatGPT, Claude nebo vlastního agenta, aby mohl odpovídat na základě vašich konverzací a vzpomínek.",
     "onboardingAiToolsTitle": "Jakou AI používáte?",
     "onboardingAiToolsSubtitle": "Omi jim může dát vaše vzpomínky a konverzace. Vyberte všechny, které odpovídají.",
     "onboardingAiToolsCoding": "Programovací agenti",
     "onboardingAiToolsPersonal": "Osobní agenti",
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
-    "onboardingAiToolsOther": "Něco jiného",
+    "onboardingAiToolsOther": "Jiné",
     "onboardingAiToolsConnect": "Připojit nyní",
     "onboardingAiToolsLater": "Později",
     "connectAgentAgents": "Agenti",
@@ -5060,5 +5060,5 @@
     "connectAgentLinkOnce": "Odkaz funguje pouze jednou a jeho platnost vyprší po 1 hodině.",
     "connectAgentNewLinkShort": "Nový odkaz",
     "onboardingAiToolsNone": "Nepoužívám AI nástroje",
-    "onboardingAiToolsPick": "Vyberte všechny odpovídající možnosti."
+    "onboardingAiToolsPick": "Vyberte jeden a připojte jej k Omi."
 }

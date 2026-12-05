@@ -29517,10 +29517,10 @@ abstract class AppLocalizations {
   /// **'Client ID'**
   String get connectMuseClientIdWhat;
 
-  /// Title of a Home card that offers connecting ChatGPT, Claude or an AI agent to Omi.
+  /// Home screen card title next to a Connect button; shows the logos of ChatGPT, Claude and AI agents
   ///
   /// In en, this message translates to:
-  /// **'Use your Omi memory in your AI'**
+  /// **'Connect the AI tools you already use to Omi'**
   String get homeAgentCardTitle;
 
   /// Body of the Home card that offers connecting an AI. Product names stay in English.
@@ -29559,10 +29559,10 @@ abstract class AppLocalizations {
   /// **'Grok Bot, Muse, Instinct, Hermes, OpenClaw'**
   String get onboardingAiToolsPersonalDetail;
 
-  /// Option in the onboarding AI tools step: an AI tool not listed.
+  /// Onboarding 'Which AI do you use?': grid tile for any other AI tool or agent; opens the full list of ways to connect. Keep very short (one word)
   ///
   /// In en, this message translates to:
-  /// **'Something else'**
+  /// **'Other'**
   String get onboardingAiToolsOther;
 
   /// Primary button on the onboarding AI tools step when the person picked a tool: opens the connect screen.
@@ -29607,10 +29607,10 @@ abstract class AppLocalizations {
   /// **'I don\'t use AI tools'**
   String get onboardingAiToolsNone;
 
-  /// Onboarding 'Which AI do you use?': subtitle under the title
+  /// Onboarding 'Which AI do you use?': subtitle above a grid of AI app icons; tapping one opens its setup
   ///
   /// In en, this message translates to:
-  /// **'Pick all that apply.'**
+  /// **'Pick one to connect it to Omi.'**
   String get onboardingAiToolsPick;
 }
 

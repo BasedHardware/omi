@@ -5141,14 +5141,14 @@
     "connectMuseStepApproveBody": "A Muse bejelentkezési linket küld neked. Erősítsd meg az Omi hozzáférését ugyanazzal a fiókkal, amelyet itt használsz, majd térj vissza.",
     "connectMuseCopyClientId": "Ügyfélazonosító másolása",
     "connectMuseClientIdWhat": "Ügyfélazonosító",
-    "homeAgentCardTitle": "Használd az Omi-emlékeidet a saját MI-ben",
+    "homeAgentCardTitle": "Csatlakoztasd a már használt AI-eszközeidet az Omihoz",
     "homeAgentCardBody": "Csatlakoztasd a ChatGPT-t, a Claude-ot vagy a saját ügynöködet, hogy a beszélgetéseid és emlékeid alapján tudjon válaszolni.",
     "onboardingAiToolsTitle": "Melyik MI-t használod?",
     "onboardingAiToolsSubtitle": "Az Omi odaadhatja nekik az emlékeidet és beszélgetéseidet. Jelöld be az összes vonatkozót.",
     "onboardingAiToolsCoding": "Kódolási ügynökök",
     "onboardingAiToolsPersonal": "Személyes ügynökök",
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
-    "onboardingAiToolsOther": "Valami más",
+    "onboardingAiToolsOther": "Egyéb",
     "onboardingAiToolsConnect": "Kapcsolódás most",
     "onboardingAiToolsLater": "Később",
     "connectAgentAgents": "Ügynökök",
@@ -5156,5 +5156,5 @@
     "connectAgentLinkOnce": "A link csak egyszer működik, és 1 óra múlva lejár.",
     "connectAgentNewLinkShort": "Új link",
     "onboardingAiToolsNone": "Nem használok AI-eszközöket",
-    "onboardingAiToolsPick": "Jelöld be az összes megfelelőt."
+    "onboardingAiToolsPick": "Válassz egyet, hogy csatlakoztasd az Omihoz."
 }

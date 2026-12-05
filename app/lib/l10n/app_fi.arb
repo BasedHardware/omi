@@ -5045,14 +5045,14 @@
     "connectMuseStepApproveBody": "Muse lähettää sinulle kirjautumislinkin. Hyväksy Omi samalla tilillä, jota käytät täällä, ja palaa sitten takaisin.",
     "connectMuseCopyClientId": "Kopioi asiakas-ID",
     "connectMuseClientIdWhat": "Asiakas-ID",
-    "homeAgentCardTitle": "Käytä Omi-muistiasi tekoälyssäsi",
+    "homeAgentCardTitle": "Yhdistä jo käyttämäsi tekoälytyökalut Omiin",
     "homeAgentCardBody": "Yhdistä ChatGPT, Claude tai oma agenttisi, jotta se voi vastata keskustelujesi ja muistojesi perusteella.",
     "onboardingAiToolsTitle": "Mitä tekoälyä käytät?",
     "onboardingAiToolsSubtitle": "Omi voi antaa niille muistosi ja keskustelusi. Valitse kaikki sopivat.",
     "onboardingAiToolsCoding": "Ohjelmointiagentit",
     "onboardingAiToolsPersonal": "Henkilökohtaiset agentit",
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
-    "onboardingAiToolsOther": "Jotain muuta",
+    "onboardingAiToolsOther": "Muu",
     "onboardingAiToolsConnect": "Yhdistä nyt",
     "onboardingAiToolsLater": "Myöhemmin",
     "connectAgentAgents": "Agentit",
@@ -5060,5 +5060,5 @@
     "connectAgentLinkOnce": "Linkki toimii vain kerran ja vanhenee 1 tunnin kuluttua.",
     "connectAgentNewLinkShort": "Uusi linkki",
     "onboardingAiToolsNone": "En käytä tekoälytyökaluja",
-    "onboardingAiToolsPick": "Valitse kaikki sopivat."
+    "onboardingAiToolsPick": "Valitse yksi yhdistääksesi sen Omiin."
 }

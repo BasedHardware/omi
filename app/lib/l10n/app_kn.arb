@@ -12551,14 +12551,14 @@
     "connectMuseStepApproveBody": "Muse ನಿಮಗೆ ಸೈನ್ ಇನ್ ಲಿಂಕ್ ಕಳುಹಿಸುತ್ತದೆ. ಇಲ್ಲಿ ನೀವು ಬಳಸುವ ಅದೇ ಖಾತೆಯಿಂದ Omi ಅನ್ನು ಅನುಮೋದಿಸಿ, ನಂತರ ಹಿಂತಿರುಗಿ.",
     "connectMuseCopyClientId": "ಕ್ಲೈಂಟ್ ID ನಕಲಿಸಿ",
     "connectMuseClientIdWhat": "ಕ್ಲೈಂಟ್ ID",
-    "homeAgentCardTitle": "ನಿಮ್ಮ AI ನಲ್ಲಿ Omi ಸ್ಮೃತಿಯನ್ನು ಬಳಸಿ",
+    "homeAgentCardTitle": "ನೀವು ಈಗಾಗಲೇ ಬಳಸುತ್ತಿರುವ AI ಟೂಲ್‌ಗಳನ್ನು ಓಮಿಗೆ ಸಂಪರ್ಕ ಮಾಡಿ",
     "homeAgentCardBody": "ChatGPT, Claude ಅಥವಾ ನಿಮ್ಮ ಸ್ವಂತ ಏಜೆಂಟ್ ಅನ್ನು ಸಂಪರ್ಕಿಸಿ, ಹೀಗಾಗಿ ಅದು ನಿಮ್ಮ ಸಂಭಾಷಣೆಗಳು ಮತ್ತು ಸ್ಮೃತಿಗಳಿಂದ ಉತ್ತರಿಸಬಹುದು.",
     "onboardingAiToolsTitle": "ನೀವು ಯಾವ AI ಬಳಸುತ್ತೀರಿ?",
     "onboardingAiToolsSubtitle": "Omi ಅವುಗಳಿಗೆ ನಿಮ್ಮ ಸ್ಮೃತಿಗಳು ಮತ್ತು ಸಂಭಾಷಣೆಗಳನ್ನು ನೀಡಬಲ್ಲದು. ಅನ್ವಯಿಸುವ ಎಲ್ಲವನ್ನೂ ಆಯ್ಕೆಮಾಡಿ.",
     "onboardingAiToolsCoding": "ಕೋಡಿಂಗ್ ಏಜೆಂಟ್‌ಗಳು",
     "onboardingAiToolsPersonal": "ವೈಯಕ್ತಿಕ ಏಜೆಂಟ್‌ಗಳು",
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
-    "onboardingAiToolsOther": "ಬೇರೆ ಏನಾದರೂ",
+    "onboardingAiToolsOther": "ಇತರೆ",
     "onboardingAiToolsConnect": "ಈಗಲೇ ಸಂಪರ್ಕಿಸಿ",
     "onboardingAiToolsLater": "ನಂತರ",
     "connectAgentAgents": "ಏಜೆಂಟ್‌ಗಳು",
@@ -12566,5 +12566,5 @@
     "connectAgentLinkOnce": "ಈ ಲಿಂಕ್ ಒಂದು ಬಾರಿ ಮಾತ್ರ ಕೆಲಸ ಮಾಡುತ್ತದೆ ಮತ್ತು 1 ಗಂಟೆಯಲ್ಲಿ ಅವಧಿ ಮುಗಿಯುತ್ತದೆ.",
     "connectAgentNewLinkShort": "ಹೊಸ ಲಿಂಕ್",
     "onboardingAiToolsNone": "ನಾನು AI ಟೂಲ್‌ಗಳನ್ನು ಬಳಸುವುದಿಲ್ಲ",
-    "onboardingAiToolsPick": "ಅನ್ವಯಿಸುವ ಎಲ್ಲವನ್ನೂ ಆಯ್ಕೆ ಮಾಡಿ."
+    "onboardingAiToolsPick": "ಓಮಿಗೆ ಸಂಪರ್ಕಿಸಲು ಒಂದನ್ನು ಆಯ್ಕೆ ಮಾಡಿ."
 }

@@ -7,6 +7,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/home/widgets/home_agent_card.dart';
 import 'package:omi/pages/onboarding/ai_tools/ai_tools_step.dart';
+import 'package:omi/pages/settings/connect_agent/connect_agent_page.dart';
 import 'package:omi/services/agent_connect/agent_card_gate.dart';
 import 'package:omi/ui/ui.dart';
 
@@ -90,33 +91,39 @@ void main() {
   });
 
   group('onboarding AI tools step', () {
-    testWidgets('picking a tool offers Connect Now, saves the answer and continues after', (tester) async {
+    testWidgets('tapping an app records it, opens its setup at once and continues after', (tester) async {
       var next = 0;
-      var opened = 0;
+      final opened = <AiToolChoice>[];
       final gate = AgentCardGate(hasAnyConnection: () async => false);
-      await _pumpStep(tester, AiToolsStep(goNext: () => next++, gate: gate, openConnect: (_) async => opened++));
-      expect(tester.widget<OmiButton>(find.byKey(const Key('ai_tools_primary'))).onPressed, isNull);
+      await _pumpStep(
+          tester, AiToolsStep(goNext: () => next++, gate: gate, openConnect: (_, c) async => opened.add(c)));
       await tester.tap(find.byKey(const ValueKey('ai_tools_claude')));
-      await tester.tap(find.byKey(const ValueKey('ai_tools_codingAgents')));
-      await tester.pump();
-      expect(find.text('Connect Now'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('ai_tools_primary')));
       await tester.pumpAndSettle();
-      expect(opened, 1);
+      expect(opened, [AiToolChoice.claude]);
+      expect(opened.single.start, ConnectAgentStart.claude);
       expect(next, 1);
-      expect(gate.aiTools, {AiTool.claude, AiTool.codingAgents});
+      expect(gate.aiTools, {AiTool.claude});
     });
 
-    testWidgets('"I don\'t use AI tools" stands alone, continues, and keeps the Home card away', (tester) async {
+    testWidgets('an agent counts as a personal agent; Other opens the full list', (tester) async {
+      final opened = <AiToolChoice>[];
+      final gate = AgentCardGate(hasAnyConnection: () async => false);
+      await _pumpStep(tester, AiToolsStep(goNext: () {}, gate: gate, openConnect: (_, c) async => opened.add(c)));
+      await tester.tap(find.byKey(const ValueKey('ai_tools_hermes')));
+      await tester.pumpAndSettle();
+      expect(gate.aiTools, {AiTool.personalAgents});
+      await tester.tap(find.byKey(const ValueKey('ai_tools_other')));
+      await tester.pumpAndSettle();
+      expect(opened.last.start, isNull);
+      expect(gate.aiTools, {AiTool.other});
+    });
+
+    testWidgets('"I don\'t use AI tools" continues and keeps the Home card away', (tester) async {
       var next = 0;
       final gate = AgentCardGate(hasAnyConnection: () async => false);
       await _pumpStep(
-          tester, AiToolsStep(goNext: () => next++, gate: gate, openConnect: (_) async => fail('no connect')));
-      await tester.tap(find.byKey(const ValueKey('ai_tools_chatgpt')));
-      await tester.tap(find.byKey(const ValueKey('ai_tools_none')));
-      await tester.pump();
-      expect(find.text('Connect Now'), findsNothing);
-      await tester.tap(find.byKey(const Key('ai_tools_primary')));
+          tester, AiToolsStep(goNext: () => next++, gate: gate, openConnect: (_, __) async => fail('no connect')));
+      await tester.tap(find.byKey(const Key('ai_tools_none')));
       await tester.pump();
       expect(next, 1);
       expect(gate.aiTools, {AiTool.none});
@@ -127,7 +134,7 @@ void main() {
       var next = 0;
       final gate = AgentCardGate(hasAnyConnection: () async => false);
       await _pumpStep(tester, AiToolsStep(goNext: () => next++, gate: gate));
-      await tester.tap(find.byKey(const Key('ai_tools_secondary')));
+      await tester.tap(find.byKey(const Key('ai_tools_skip')));
       await tester.pump();
       expect(next, 1);
       expect(gate.aiTools, isNull);

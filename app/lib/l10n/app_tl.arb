@@ -12551,7 +12551,7 @@
     "connectMuseStepApproveBody": "Nagpapadala ang Muse ng sign-in link sa iyo. I-approve ang Omi gamit ang parehong account na ginagamit mo rito, pagkatapos ay bumalik.",
     "connectMuseCopyClientId": "Kopyahin ang Client ID",
     "connectMuseClientIdWhat": "Client ID",
-    "homeAgentCardTitle": "Gamitin ang iyong Omi memory sa iyong AI",
+    "homeAgentCardTitle": "Ikonekta sa Omi ang mga AI tool na ginagamit mo na",
     "homeAgentCardBody": "I-connect ang ChatGPT, Claude, o ang iyong sariling agent para makasagot ito batay sa iyong mga pag-uusap at alaala.",
     "onboardingAiToolsTitle": "Anong AI ang ginagamit mo?",
     "onboardingAiToolsSubtitle": "Maaaring ibigay ng Omi sa mga ito ang iyong mga alaala at pag-uusap. Piliin ang lahat ng angkop.",
@@ -12566,5 +12566,5 @@
     "connectAgentLinkOnce": "Ang link ay gagana nang isang beses lamang at mag-e-expire sa loob ng 1 oras.",
     "connectAgentNewLinkShort": "Bagong Link",
     "onboardingAiToolsNone": "Hindi ako gumagamit ng mga AI tool",
-    "onboardingAiToolsPick": "Piliin ang lahat ng angkop."
+    "onboardingAiToolsPick": "Pumili ng isa para ikonekta ito sa Omi."
 }

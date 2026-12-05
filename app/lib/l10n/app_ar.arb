@@ -5045,14 +5045,14 @@
     "connectMuseStepApproveBody": "يرسل Muse لك رابط تسجيل دخول. وافق على Omi بالحساب نفسه الذي تستخدمه هنا، ثم عد.",
     "connectMuseCopyClientId": "نسخ معرّف العميل",
     "connectMuseClientIdWhat": "معرّف العميل",
-    "homeAgentCardTitle": "استخدم ذاكرة Omi في ذكائك الاصطناعي",
+    "homeAgentCardTitle": "اربط أدوات الذكاء الاصطناعي التي تستخدمها بالفعل بـ Omi",
     "homeAgentCardBody": "اربط ChatGPT أو Claude أو وكيلك الخاص حتى يجيب استنادًا إلى محادثاتك وذكرياتك.",
     "onboardingAiToolsTitle": "ما الذكاء الاصطناعي الذي تستخدمه؟",
     "onboardingAiToolsSubtitle": "يمكن لـOmi أن يمنحها ذكرياتك ومحادثاتك. اختر كل ما ينطبق.",
     "onboardingAiToolsCoding": "وكلاء البرمجة",
     "onboardingAiToolsPersonal": "وكلاء شخصيون",
     "onboardingAiToolsPersonalDetail": "Grok Bot، Muse، Instinct، Hermes، OpenClaw",
-    "onboardingAiToolsOther": "شيء آخر",
+    "onboardingAiToolsOther": "أخرى",
     "onboardingAiToolsConnect": "الربط الآن",
     "onboardingAiToolsLater": "لاحقًا",
     "connectAgentAgents": "الوكلاء",
@@ -5060,5 +5060,5 @@
     "connectAgentLinkOnce": "الرابط يعمل لمرة واحدة وينتهي بعد ساعة واحدة.",
     "connectAgentNewLinkShort": "رابط جديد",
     "onboardingAiToolsNone": "لا أستخدم أدوات الذكاء الاصطناعي",
-    "onboardingAiToolsPick": "اختر كل ما ينطبق."
+    "onboardingAiToolsPick": "اختر واحداً لربطه بـ Omi."
 }

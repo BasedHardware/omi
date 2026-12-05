@@ -16874,7 +16874,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get connectMuseClientIdWhat => 'ID-ul clientului';
 
   @override
-  String get homeAgentCardTitle => 'Folosește memoria ta Omi în AI-ul tău';
+  String get homeAgentCardTitle => 'Conectează la Omi instrumentele AI pe care le folosești deja';
 
   @override
   String get homeAgentCardBody =>
@@ -16897,7 +16897,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
 
   @override
-  String get onboardingAiToolsOther => 'Altceva';
+  String get onboardingAiToolsOther => 'Altele';
 
   @override
   String get onboardingAiToolsConnect => 'Conectează acum';
@@ -16921,5 +16921,5 @@ class AppLocalizationsRo extends AppLocalizations {
   String get onboardingAiToolsNone => 'Nu folosesc instrumente AI';
 
   @override
-  String get onboardingAiToolsPick => 'Selectează toate opțiunile aplicabile.';
+  String get onboardingAiToolsPick => 'Alege unul pentru a-l conecta la Omi.';
 }

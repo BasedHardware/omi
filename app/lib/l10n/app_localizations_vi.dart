@@ -16801,7 +16801,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get connectMuseClientIdWhat => 'Client ID';
 
   @override
-  String get homeAgentCardTitle => 'Sử dụng kỷ niệm Omi của bạn trong AI của bạn';
+  String get homeAgentCardTitle => 'Kết nối các công cụ AI bạn đang dùng với Omi';
 
   @override
   String get homeAgentCardBody =>
@@ -16848,5 +16848,5 @@ class AppLocalizationsVi extends AppLocalizations {
   String get onboardingAiToolsNone => 'Tôi không sử dụng công cụ AI';
 
   @override
-  String get onboardingAiToolsPick => 'Chọn tất cả mục phù hợp.';
+  String get onboardingAiToolsPick => 'Chọn một mục để kết nối với Omi.';
 }
