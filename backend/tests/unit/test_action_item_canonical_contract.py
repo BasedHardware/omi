@@ -304,15 +304,18 @@ def test_task_goal_only_link_requires_an_existing_goal():
 
 def test_action_item_router_writes_shared_contract_and_preserves_old_response(monkeypatch):
     written = {}
+    created_ids = []
     now = datetime(2026, 7, 9, tzinfo=timezone.utc)
     task_links.register_goal_existence_resolver(lambda uid, goal_id: goal_id == 'goal-1')
-    monkeypatch.setattr(action_items_router, 'upsert_action_item_vector', lambda *args: None)
+    monkeypatch.setattr(action_items_router, 'upsert_action_item_vector', lambda *args: [0.1])
     monkeypatch.setattr(action_items_router, 'submit_with_context', lambda *args: None)
     monkeypatch.setattr(action_items_router, 'send_action_item_data_message', lambda **kwargs: None)
     monkeypatch.setattr(
         action_items_router.action_items_db,
         'create_action_item',
-        lambda uid, data, idempotency_key=None: written.update(data) or 'task-1',
+        lambda uid, data, idempotency_key=None, **kwargs: (
+            written.update(data) or created_ids.append(kwargs.get('document_id', 'task-1')) or created_ids[-1]
+        ),
     )
     monkeypatch.setattr(
         action_items_router.action_items_db,
@@ -330,8 +333,8 @@ def test_action_item_router_writes_shared_contract_and_preserves_old_response(mo
 
     response = action_items_router.create_action_item(request, uid='user-1')
 
-    assert response.id == 'task-1'
-    assert response.task_id == 'task-1'
+    assert response.id == created_ids[0]
+    assert response.task_id == created_ids[0]
     assert written['goal_id'] == 'goal-1'
     assert written['provenance'][0]['id'] == 'manual-1'
 
