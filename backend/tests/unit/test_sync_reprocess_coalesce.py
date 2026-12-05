@@ -43,6 +43,7 @@ def state(monkeypatch):
         committed_version=None,
         live_user_out=None,
         live_generation_out=None,
+        observed_version=None,
     ):
         def apply(old):
             if not old or old.get('task_token') != wake_token:
@@ -1256,16 +1257,23 @@ def test_python_sync_refuses_foreign_finalization_before_processing(pipeline, mo
     processor.assert_not_called()
 
 
-def test_staged_wake_retries_admission_without_optional_field_on_old_worker(monkeypatch):
+@pytest.mark.parametrize('with_snapshot', [False, True])
+def test_staged_wake_retries_admission_without_optional_field_on_old_worker(monkeypatch, with_snapshot):
     from utils.sync import go_finalization
 
     endpoint = ('https://worker.invalid', 'fixture')
-    post = Mock(side_effect=[400, 200])
+    post = Mock(side_effect=[400, 400, 200] if with_snapshot else [400, 200])
     monkeypatch.setattr(go_finalization, '_post', post)
     monkeypatch.setattr(go_finalization, '_control_endpoint', lambda: endpoint)
     pending = {'finalization_owner_epoch': 1, 'sync_content_revision': 2, 'outbox_wake': 'original-token'}
+    body = {'owner': 'u', 'conversation': 'c', 'pending_epoch': 1, 'source_revision': 2}
+    wake = dict(body, outbox_wake='original-token')
+    expected = [wake, body]
+    if with_snapshot:
+        snapshot = {'update_time': '2026-12-05T00:00:00+00:00', 'due_at': 2000}
+        pending['outbox_snapshot'] = snapshot
+        expected.insert(0, dict(wake, outbox_snapshot=snapshot))
 
     assert go_finalization.admit_pending('u', 'c', pending) is False
-    assert [entry.args[:2] for entry in post.call_args_list] == [endpoint, endpoint]
-    body = {'owner': 'u', 'conversation': 'c', 'pending_epoch': 1, 'source_revision': 2}
-    assert [entry.args[-1] for entry in post.call_args_list] == [dict(body, outbox_wake='original-token'), body]
+    assert [entry.args[:2] for entry in post.call_args_list] == [endpoint] * len(expected)
+    assert [entry.args[-1] for entry in post.call_args_list] == expected
