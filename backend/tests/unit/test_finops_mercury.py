@@ -288,6 +288,22 @@ def test_category_rules_precedence_and_safe_aliases(mercury):
     tx['categoryData'] = {'name': 'Transfer'}
     assert costs.classify(tx, config) == ('excluded', 'excluded')
 
+    # David 2026-12-05 (ANX ev_adad241c): Micro Center dev hardware is excluded; Verizon is telecom (other_opex).
+    mc = {
+        'kind': 'debitCardTransaction',
+        'counterpartyName': 'Micro Center',
+        'mercuryCategory': None,
+        'categoryData': None,
+    }
+    assert costs.classify(mc, config) == ('excluded', 'excluded')
+    vz = {
+        'kind': 'debitCardTransaction',
+        'counterpartyName': 'Verizon Wireless',
+        'mercuryCategory': None,
+        'categoryData': None,
+    }
+    assert costs.classify(vz, config) == ('verizon', 'other_opex')
+
 
 def test_unlabelled_transfers_are_other_opex_but_unlabelled_cards_stay_uncategorized(mercury):
     costs = load('mercury_costs')

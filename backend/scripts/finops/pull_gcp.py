@@ -65,7 +65,7 @@ SELECT DATE(usage_start_time) AS usage_day,
             WHEN service.description = 'Cloud Storage'
               THEN REGEXP_CONTAINS(sku.description, r'Class A Operations|Class B Operations')
             WHEN service.description = 'Cloud Run'
-              THEN IFNULL(resource.name, '') IN ('backend', 'backend-integration', 'backend-sync')
+              THEN IFNULL(resource.name, '') IN ('backend', 'backend-integration', 'backend-sync', 'desktop-backend', 'backend-projection-pump')
             WHEN service.description IN ('Compute Engine', 'Kubernetes Engine')
               THEN REGEXP_CONTAINS(IFNULL((SELECT l.value FROM UNNEST(labels) l
                                            WHERE l.key = 'goog-k8s-node-pool-name' LIMIT 1), ''),

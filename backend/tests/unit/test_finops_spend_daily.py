@@ -64,6 +64,12 @@ def test_projection_flags_cover_entire_taxonomy_and_match_embedded_classes(modul
     assert basis['version'] == modules.loader.MARGIN_BASIS_VERSION
 
 
+def test_pull_gcp_margin_class_sql_includes_variable_cloud_run_services():
+    pull_gcp = load('pull_gcp')
+    for svc in ('backend', 'backend-integration', 'backend-sync', 'desktop-backend', 'backend-projection-pump'):
+        assert f"'{svc}'" in pull_gcp.MARGIN_CLASS_SQL
+
+
 def test_memo_lines_are_exactly_the_ruled_ones(modules):
     lines = json.loads(modules.assemble.BASIS.read_text())['lines']
     assert {line for line, rule in lines.items() if rule['basis_class'] == 'crosscheck'} == {'stt_modulate_modelled'}

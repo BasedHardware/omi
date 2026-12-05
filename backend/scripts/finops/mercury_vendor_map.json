@@ -573,6 +573,22 @@
         "mercury credit",
         "mercury card payment"
       ]
+    },
+    "micro_center": {
+      "category": "excluded",
+      "annual": false,
+      "aliases": [
+        "micro center",
+        "microcenter"
+      ]
+    },
+    "verizon": {
+      "category": "other_opex",
+      "annual": false,
+      "aliases": [
+        "verizon",
+        "verizon wireless"
+      ]
     }
   }
 }
