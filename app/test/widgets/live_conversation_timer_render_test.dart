@@ -92,7 +92,7 @@ void main() {
     WidgetTester tester, {
     required bool local,
     required bool live,
-    bool takeScreenshots = false,
+    (String home, String detail)? screenshots,
     bool startKnown = true,
     bool rolled = false,
   }) async {
@@ -187,11 +187,11 @@ void main() {
       expectBoth(rolled ? '30s' : (local || !startKnown ? '2m 39s' : '12s'));
       await tester.pump(const Duration(seconds: 1));
       expectBoth(rolled ? '31s' : (local ? '2m 40s' : (startKnown ? '13s' : '2m 39s')));
-      if (takeScreenshots) {
+      if (screenshots != null) {
         await show([row]);
-        await writeSurfaceRender(tester, '003-mobile-ios-home-live-timer');
+        await writeSurfaceRender(tester, screenshots.$1);
         await show([chip]);
-        await writeSurfaceRender(tester, '004-mobile-ios-detail-live-timer');
+        await writeSurfaceRender(tester, screenshots.$2);
       }
     } else {
       expect(find.byKey(_row), findsNothing);
@@ -204,11 +204,20 @@ void main() {
     }
   }
 
-  testWidgets('Home and detail tick from the verified local start with Experimental Design enabled',
-      (tester) => exercise(tester, local: true, live: true, takeScreenshots: true));
+  testWidgets(
+      'Home and detail tick from the verified local start with Experimental Design enabled',
+      (tester) => exercise(tester,
+          local: true,
+          live: true,
+          screenshots: ('003-mobile-ios-home-live-timer', '004-mobile-ios-detail-live-timer')));
 
-  testWidgets('a recording that streamed through an earlier close counts from that close, not its own start',
-      (tester) => exercise(tester, local: true, live: true, rolled: true));
+  testWidgets(
+      'a recording that streamed through an earlier close counts from that close, not its own start',
+      (tester) => exercise(tester,
+          local: true,
+          live: true,
+          rolled: true,
+          screenshots: ('001-mobile-ios-home-live-after-close', '002-mobile-ios-detail-live-after-close')));
 
   testWidgets('another device uses the same server start on both surfaces',
       (tester) => exercise(tester, local: false, live: true));
