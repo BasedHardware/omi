@@ -16868,4 +16868,22 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'Kemudian';
+
+  @override
+  String get connectAgentAgents => 'Ejen';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Menunggu sambungan';
+
+  @override
+  String get connectAgentLinkOnce => 'Pautan ini berfungsi sekali sahaja dan tamat tempoh dalam 1 jam.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Pautan Baharu';
+
+  @override
+  String get onboardingAiToolsNone => 'Saya tidak menggunakan alat AI';
+
+  @override
+  String get onboardingAiToolsPick => 'Pilih semua yang berkenaan.';
 }

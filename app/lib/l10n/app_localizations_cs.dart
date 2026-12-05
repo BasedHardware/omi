@@ -16824,4 +16824,22 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'Později';
+
+  @override
+  String get connectAgentAgents => 'Agenti';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Čeká na připojení';
+
+  @override
+  String get connectAgentLinkOnce => 'Odkaz funguje pouze jednou a jeho platnost vyprší po 1 hodině.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Nový odkaz';
+
+  @override
+  String get onboardingAiToolsNone => 'Nepoužívám AI nástroje';
+
+  @override
+  String get onboardingAiToolsPick => 'Vyberte všechny odpovídající možnosti.';
 }

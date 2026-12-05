@@ -74,33 +74,19 @@ class _MuseConnectSheetState extends State<MuseConnectSheet> {
               AgentLogo(AgentLogos.muse, size: 48),
               const SizedBox(width: OmiSpacing.md),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      connected ? l10n.connectAgentActiveTitle(museBrandName) : l10n.connectAgentNamed(museBrandName),
-                      style: OmiType.title3,
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      l10n.connectMuseSubtitle,
-                      style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
-                    ),
-                  ],
+                child: Text(
+                  connected ? l10n.connectAgentActiveTitle(museBrandName) : l10n.connectAgentNamed(museBrandName),
+                  style: OmiType.title3,
                 ),
               ),
             ],
           ),
           const SizedBox(height: OmiSpacing.lg),
-          AgentSetupStep(number: 1, title: l10n.connectMuseStepPrompt, body: l10n.connectMuseStepPromptBody),
+          AgentSetupStep(number: 1, title: l10n.connectMuseStepPrompt),
           const SizedBox(height: OmiSpacing.md),
-          AgentSetupStep(
-            number: 2,
-            title: l10n.connectMuseStepClientId,
-            body: l10n.connectMuseStepClientIdBody(museClientId),
-          ),
+          AgentSetupStep(number: 2, title: l10n.connectMuseStepClientId, detail: museClientId),
           const SizedBox(height: OmiSpacing.md),
-          AgentSetupStep(number: 3, title: l10n.connectMuseStepApprove, body: l10n.connectMuseStepApproveBody),
+          AgentSetupStep(number: 3, title: l10n.connectMuseStepApprove),
           const SizedBox(height: OmiSpacing.lg),
           OmiSectionHeader(l10n.prompt),
           AgentPromptPreview(prompt: prompt, maxHeight: 160),

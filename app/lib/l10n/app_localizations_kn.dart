@@ -16879,4 +16879,22 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'ನಂತರ';
+
+  @override
+  String get connectAgentAgents => 'ಏಜೆಂಟ್‌ಗಳು';
+
+  @override
+  String get connectAgentWaitingToConnect => 'ಸಂಪರ್ಕಕ್ಕಾಗಿ ಕಾಯುತ್ತಿದೆ';
+
+  @override
+  String get connectAgentLinkOnce => 'ಈ ಲಿಂಕ್ ಒಂದು ಬಾರಿ ಮಾತ್ರ ಕೆಲಸ ಮಾಡುತ್ತದೆ ಮತ್ತು 1 ಗಂಟೆಯಲ್ಲಿ ಅವಧಿ ಮುಗಿಯುತ್ತದೆ.';
+
+  @override
+  String get connectAgentNewLinkShort => 'ಹೊಸ ಲಿಂಕ್';
+
+  @override
+  String get onboardingAiToolsNone => 'ನಾನು AI ಟೂಲ್‌ಗಳನ್ನು ಬಳಸುವುದಿಲ್ಲ';
+
+  @override
+  String get onboardingAiToolsPick => 'ಅನ್ವಯಿಸುವ ಎಲ್ಲವನ್ನೂ ಆಯ್ಕೆ ಮಾಡಿ.';
 }

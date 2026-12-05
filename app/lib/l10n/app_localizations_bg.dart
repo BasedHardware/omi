@@ -16885,4 +16885,22 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'По-късно';
+
+  @override
+  String get connectAgentAgents => 'Агенти';
+
+  @override
+  String get connectAgentWaitingToConnect => 'В очакване на свързване';
+
+  @override
+  String get connectAgentLinkOnce => 'Линкът работи само веднъж и изтича след 1 час.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Нов линк';
+
+  @override
+  String get onboardingAiToolsNone => 'Не използвам AI инструменти';
+
+  @override
+  String get onboardingAiToolsPick => 'Изберете всички подходящи варианти.';
 }

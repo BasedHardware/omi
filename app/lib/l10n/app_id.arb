@@ -5089,5 +5089,11 @@
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
     "onboardingAiToolsOther": "Sesuatu yang lain",
     "onboardingAiToolsConnect": "Hubungkan sekarang",
-    "onboardingAiToolsLater": "Nanti"
+    "onboardingAiToolsLater": "Nanti",
+    "connectAgentAgents": "Agen",
+    "connectAgentWaitingToConnect": "Menunggu untuk terhubung",
+    "connectAgentLinkOnce": "Tautan hanya berfungsi sekali dan kedaluwarsa dalam 1 jam.",
+    "connectAgentNewLinkShort": "Tautan Baru",
+    "onboardingAiToolsNone": "Saya tidak menggunakan alat AI",
+    "onboardingAiToolsPick": "Pilih semua yang berlaku."
 }

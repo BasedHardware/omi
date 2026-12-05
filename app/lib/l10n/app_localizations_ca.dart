@@ -16914,4 +16914,22 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'Més tard';
+
+  @override
+  String get connectAgentAgents => 'Agents';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Esperant connexió';
+
+  @override
+  String get connectAgentLinkOnce => 'L\'enllaç funciona només un cop i caduca al cap d\'1 hora.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Nou enllaç';
+
+  @override
+  String get onboardingAiToolsNone => 'No utilitzo eines d\'IA';
+
+  @override
+  String get onboardingAiToolsPick => 'Seleccioneu totes les que s\'apliquin.';
 }

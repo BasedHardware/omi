@@ -16841,4 +16841,22 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'بعد میں';
+
+  @override
+  String get connectAgentAgents => 'ایجنٹس';
+
+  @override
+  String get connectAgentWaitingToConnect => 'جڑنے کا انتظار کر رہا ہے';
+
+  @override
+  String get connectAgentLinkOnce => 'یہ لنک صرف ایک بار کام کرتا ہے اور 1 گھنٹے بعد میعاد ختم ہو جاتی ہے۔';
+
+  @override
+  String get connectAgentNewLinkShort => 'نیا لنک';
+
+  @override
+  String get onboardingAiToolsNone => 'میں AI ٹولز استعمال نہیں کرتا';
+
+  @override
+  String get onboardingAiToolsPick => 'جو لاگو ہوں، سب منتخب کریں۔';
 }

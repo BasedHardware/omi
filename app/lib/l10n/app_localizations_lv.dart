@@ -16864,4 +16864,22 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'Vēlāk';
+
+  @override
+  String get connectAgentAgents => 'Aģenti';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Gaida savienojumu';
+
+  @override
+  String get connectAgentLinkOnce => 'Saite darbojas tikai vienu reizi un beidzas pēc 1 stundas.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Jauna saite';
+
+  @override
+  String get onboardingAiToolsNone => 'Neizmantoju AI rīkus';
+
+  @override
+  String get onboardingAiToolsPick => 'Atlasiet visus atbilstošos variantus.';
 }

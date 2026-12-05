@@ -16824,4 +16824,22 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'بعداً';
+
+  @override
+  String get connectAgentAgents => 'ایجنت‌ها';
+
+  @override
+  String get connectAgentWaitingToConnect => 'در انتظار اتصال';
+
+  @override
+  String get connectAgentLinkOnce => 'این پیوند فقط یک بار کار می‌کند و پس از ۱ ساعت منقضی می‌شود.';
+
+  @override
+  String get connectAgentNewLinkShort => 'پیوند جدید';
+
+  @override
+  String get onboardingAiToolsNone => 'از ابزارهای هوش مصنوعی استفاده نمی‌کنم';
+
+  @override
+  String get onboardingAiToolsPick => 'همه موارد مناسب را انتخاب کنید.';
 }

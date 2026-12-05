@@ -20888,5 +20888,29 @@
     "onboardingAiToolsLater": "Later",
     "@onboardingAiToolsLater": {
         "description": "Secondary button on the onboarding AI tools step: finish without connecting now."
+    },
+    "connectAgentAgents": "Agents",
+    "@connectAgentAgents": {
+        "description": "Connect an Agent: header of the group listing agents such as Muse, Grok Bot, Instinct, Hermes, OpenClaw"
+    },
+    "connectAgentWaitingToConnect": "Waiting to connect",
+    "@connectAgentWaitingToConnect": {
+        "description": "Connect an Agent: status under an agent that received a key but has not used it yet"
+    },
+    "connectAgentLinkOnce": "The link works once and expires in 1 hour.",
+    "@connectAgentLinkOnce": {
+        "description": "Connect an Agent: note after a one-time key link was copied inside the agent prompt"
+    },
+    "connectAgentNewLinkShort": "New Link",
+    "@connectAgentNewLinkShort": {
+        "description": "Connect an Agent: button that makes a fresh one-time key link for the agent"
+    },
+    "onboardingAiToolsNone": "I don't use AI tools",
+    "@onboardingAiToolsNone": {
+        "description": "Onboarding 'Which AI do you use?': option meaning the person uses no AI tools"
+    },
+    "onboardingAiToolsPick": "Pick all that apply.",
+    "@onboardingAiToolsPick": {
+        "description": "Onboarding 'Which AI do you use?': subtitle under the title"
     }
 }

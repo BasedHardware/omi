@@ -16832,4 +16832,22 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'नंतर';
+
+  @override
+  String get connectAgentAgents => 'एजंट्स';
+
+  @override
+  String get connectAgentWaitingToConnect => 'कनेक्ट होण्याची प्रतीक्षा';
+
+  @override
+  String get connectAgentLinkOnce => 'हा लिंक फक्त एकदाच काम करतो आणि 1 तासात कालबाह्य होतो.';
+
+  @override
+  String get connectAgentNewLinkShort => 'नवीन लिंक';
+
+  @override
+  String get onboardingAiToolsNone => 'मी AI टूल्स वापरत नाही';
+
+  @override
+  String get onboardingAiToolsPick => 'लागू होणारे सर्व पर्याय निवडा.';
 }

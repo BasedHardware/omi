@@ -5054,5 +5054,11 @@
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
     "onboardingAiToolsOther": "อื่น ๆ",
     "onboardingAiToolsConnect": "เชื่อมต่อเลย",
-    "onboardingAiToolsLater": "ภายหลัง"
+    "onboardingAiToolsLater": "ภายหลัง",
+    "connectAgentAgents": "เอเจนต์",
+    "connectAgentWaitingToConnect": "กำลังรอการเชื่อมต่อ",
+    "connectAgentLinkOnce": "ลิงก์นี้ใช้ได้ครั้งเดียวและหมดอายุใน 1 ชั่วโมง",
+    "connectAgentNewLinkShort": "ลิงก์ใหม่",
+    "onboardingAiToolsNone": "ฉันไม่ได้ใช้เครื่องมือ AI",
+    "onboardingAiToolsPick": "เลือกทุกข้อที่ตรงกับคุณ"
 }

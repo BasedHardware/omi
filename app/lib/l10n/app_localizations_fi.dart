@@ -16831,4 +16831,22 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'Myöhemmin';
+
+  @override
+  String get connectAgentAgents => 'Agentit';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Odotaa yhdistämistä';
+
+  @override
+  String get connectAgentLinkOnce => 'Linkki toimii vain kerran ja vanhenee 1 tunnin kuluttua.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Uusi linkki';
+
+  @override
+  String get onboardingAiToolsNone => 'En käytä tekoälytyökaluja';
+
+  @override
+  String get onboardingAiToolsPick => 'Valitse kaikki sopivat.';
 }

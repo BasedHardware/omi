@@ -16904,4 +16904,22 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'Mai târziu';
+
+  @override
+  String get connectAgentAgents => 'Agenți';
+
+  @override
+  String get connectAgentWaitingToConnect => 'În așteptarea conexiunii';
+
+  @override
+  String get connectAgentLinkOnce => 'Linkul funcționează o singură dată și expiră în 1 oră.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Link nou';
+
+  @override
+  String get onboardingAiToolsNone => 'Nu folosesc instrumente AI';
+
+  @override
+  String get onboardingAiToolsPick => 'Selectează toate opțiunile aplicabile.';
 }

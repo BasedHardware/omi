@@ -5054,5 +5054,11 @@
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
     "onboardingAiToolsOther": "Kaut kas cits",
     "onboardingAiToolsConnect": "Pievienot tagad",
-    "onboardingAiToolsLater": "Vēlāk"
+    "onboardingAiToolsLater": "Vēlāk",
+    "connectAgentAgents": "Aģenti",
+    "connectAgentWaitingToConnect": "Gaida savienojumu",
+    "connectAgentLinkOnce": "Saite darbojas tikai vienu reizi un beidzas pēc 1 stundas.",
+    "connectAgentNewLinkShort": "Jauna saite",
+    "onboardingAiToolsNone": "Neizmantoju AI rīkus",
+    "onboardingAiToolsPick": "Atlasiet visus atbilstošos variantus."
 }

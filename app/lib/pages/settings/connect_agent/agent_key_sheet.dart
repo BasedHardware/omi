@@ -143,17 +143,7 @@ class _AgentKeySheetState extends State<AgentKeySheet> {
               AgentLogo.forAgent(agent, size: 48),
               const SizedBox(width: OmiSpacing.md),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(l10n.connectAgentNamed(name), style: OmiType.title3),
-                    const SizedBox(height: 2),
-                    Text(
-                      l10n.connectAgentPromptSubtitle(name),
-                      style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
-                    ),
-                  ],
-                ),
+                child: Text(l10n.connectAgentNamed(name), style: OmiType.title3),
               ),
             ],
           ),
@@ -176,7 +166,7 @@ class _AgentKeySheetState extends State<AgentKeySheet> {
                           style: OmiType.subhead.copyWith(fontWeight: FontWeight.w600),
                         ),
                         const SizedBox(height: 2),
-                        Text(l10n.connectAgentKeyCreatedBody, style: OmiType.footnote),
+                        Text(l10n.connectAgentLinkOnce, style: OmiType.footnote),
                       ],
                     ),
                   ),
@@ -200,7 +190,7 @@ class _AgentKeySheetState extends State<AgentKeySheet> {
             const SizedBox(height: OmiSpacing.xs),
             OmiButton.tertiary(
               key: const ValueKey('agent_key_new_link'),
-              label: l10n.connectAgentNewLink,
+              label: l10n.connectAgentNewLinkShort,
               expand: true,
               onPressed: _working ? null : _newLink,
             ),
@@ -208,16 +198,17 @@ class _AgentKeySheetState extends State<AgentKeySheet> {
           const SizedBox(height: OmiSpacing.xs),
           OmiButton.tertiary(
             key: const ValueKey('agent_key_copy_key'),
-            label: l10n.connectAgentCopyKeyInstead,
+            label: l10n.connectAgentCopyKey,
             expand: true,
             onPressed: _working ? null : _copyKeyInstead,
           ),
-          Text(
-            _keyCopied ? l10n.connectAgentKeyCopiedNote : l10n.connectAgentCopyKeyHint,
-            key: const ValueKey('agent_key_copy_key_note'),
-            style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
-            textAlign: TextAlign.center,
-          ),
+          if (_keyCopied)
+            Text(
+              l10n.connectAgentKeyCopiedNote,
+              key: const ValueKey('agent_key_copy_key_note'),
+              style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
+              textAlign: TextAlign.center,
+            ),
           const SizedBox(height: OmiSpacing.md),
         ],
       ),
@@ -311,7 +302,7 @@ class _ActiveAgentSheetState extends State<ActiveAgentSheet> {
                     const SizedBox(height: 2),
                     Text(
                       lastUsed == null
-                          ? l10n.connectAgentWaiting
+                          ? l10n.connectAgentWaitingToConnect
                           : l10n.connectAgentLastUsed(OmiDateFormat.of(context).timestamp(lastUsed.toLocal())),
                       style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
                     ),
@@ -320,12 +311,10 @@ class _ActiveAgentSheetState extends State<ActiveAgentSheet> {
               ),
             ],
           ),
-          const SizedBox(height: OmiSpacing.lg),
-          Text(l10n.connectAgentActiveBody(_name), style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
           const SizedBox(height: OmiSpacing.xl),
           OmiButton.secondary(
             key: const ValueKey('agent_key_reconnect'),
-            label: lastUsed == null ? l10n.connectAgentNewLink : l10n.connectAgentReconnect,
+            label: l10n.connectAgentNewLinkShort,
             expand: true,
             onPressed: _revoking ? null : () => Navigator.of(context).pop(ActiveAgentAction.newLink),
           ),

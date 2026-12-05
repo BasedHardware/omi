@@ -5054,5 +5054,11 @@
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
     "onboardingAiToolsOther": "Друго",
     "onboardingAiToolsConnect": "Свържи сега",
-    "onboardingAiToolsLater": "По-късно"
+    "onboardingAiToolsLater": "По-късно",
+    "connectAgentAgents": "Агенти",
+    "connectAgentWaitingToConnect": "В очакване на свързване",
+    "connectAgentLinkOnce": "Линкът работи само веднъж и изтича след 1 час.",
+    "connectAgentNewLinkShort": "Нов линк",
+    "onboardingAiToolsNone": "Не използвам AI инструменти",
+    "onboardingAiToolsPick": "Изберете всички подходящи варианти."
 }

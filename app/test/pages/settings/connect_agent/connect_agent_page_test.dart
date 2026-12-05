@@ -21,9 +21,10 @@ void main() {
       tester,
       FakeAgentBackend(chatGptConnected: true, keys: {'Instinct': null}),
     );
-    expect(find.text('Use your Omi memory in ChatGPT and your AI agents'), findsOneWidget);
+    for (final header in ['Chat Apps', 'Agents', 'Other Agents']) {
+      expect(find.text(header), findsOneWidget);
+    }
     expect(find.text('ChatGPT'), findsOneWidget);
-    expect(find.text('Connected'), findsOneWidget);
     for (final name in [
       'Claude',
       'Dot',
@@ -37,12 +38,10 @@ void main() {
     ]) {
       expect(find.text(name), findsOneWidget);
     }
-    // Dot rides on the ChatGPT connection; Duet waits for Claude.
-    expect(find.text('Connected · Uses your ChatGPT connection'), findsOneWidget);
-    expect(find.text('Uses your Claude connection'), findsOneWidget);
-    expect(find.text('Connects with Omi sign-in'), findsOneWidget);
+    // ChatGPT and Dot, which rides on the ChatGPT connection. Only status lines sit under names.
+    expect(find.text('Connected'), findsNWidgets(2));
     // Instinct's key was never used: the prompt has not been run yet.
-    expect(find.text('Waiting for the agent to use its key'), findsOneWidget);
+    expect(find.text('Waiting to connect'), findsOneWidget);
     // Claude, Duet, Muse, Grok Bot, Hermes and OpenClaw offer Connect.
     expect(find.text('Connect'), findsNWidgets(6));
   });
@@ -100,7 +99,7 @@ void main() {
     await settle(tester);
     // The agent has not used the new key: the working one stays and the row still says active.
     expect(backend.revokedKeys, isEmpty);
-    expect(find.textContaining('Key active'), findsOneWidget);
+    expect(find.textContaining('Last used'), findsOneWidget);
 
     backend.useKey('key-new-1', DateTime.utc(2026, 10, 17));
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -128,7 +127,7 @@ void main() {
     expect(backend.revokedKeys, isEmpty);
     expect(find.text('Codex'), findsOneWidget);
     expect(find.text('My Assistant'), findsOneWidget);
-    expect(find.text('Waiting for the agent to use its key'), findsNWidgets(2));
+    expect(find.text('Waiting to connect'), findsNWidgets(2));
   });
 
   testWidgets('an agent name already in use is refused; a listed name opens that agent', (tester) async {
@@ -200,7 +199,7 @@ void main() {
   testWidgets('a key from the old catch-all row shows as its own agent', (tester) async {
     await pumpPage(tester, FakeAgentBackend(keys: {'Agent': DateTime.utc(2026, 10, 15)}));
     expect(find.byKey(const ValueKey('connect_agent_custom_agent')), findsOneWidget);
-    expect(find.textContaining('Key active'), findsOneWidget);
+    expect(find.textContaining('Last used'), findsOneWidget);
   });
 
   testWidgets('an active agent can be revoked after confirming', (tester) async {
@@ -214,7 +213,7 @@ void main() {
     await tester.tap(find.text('Revoke').last);
     await settle(tester);
     expect(backend.revokedKeys, ['key-Instinct']);
-    expect(find.text('Key active'), findsNothing);
+    expect(find.textContaining('Last used'), findsNothing);
   });
 
   testWidgets('ChatGPT not connected opens the one-tap sheet', (tester) async {
@@ -254,7 +253,7 @@ void main() {
     await settle(tester);
     expect(backend.created, ['Instinct (Omi app)']);
     expect(backend.revokedKeys, ['key-new-1']);
-    expect(find.text('Key active'), findsNothing);
+    expect(find.text('Waiting to connect'), findsNothing);
   });
 
   testWidgets('a link that fails after the sheet closed leaves no ghost key on the list', (tester) async {
@@ -271,7 +270,7 @@ void main() {
     await settle(tester);
     expect(backend.created, ['Instinct (Omi app)']);
     expect(backend.revokedKeys, ['key-new-1']);
-    expect(find.text('Waiting for the agent to use its key'), findsNothing);
+    expect(find.text('Waiting to connect'), findsNothing);
     // ChatGPT, Claude, Dot, Duet, Muse and the four listed agents.
     expect(find.text('Connect'), findsNWidgets(9));
   });
@@ -286,7 +285,7 @@ void main() {
     await tester.tap(find.text('Revoke').last);
     await settle(tester);
     expect(backend.revokedKeys, ['key-Instinct']);
-    expect(find.text('Key active'), findsNothing);
+    expect(find.text('Waiting to connect'), findsNothing);
     expect(find.text("Couldn't load your connections."), findsOneWidget);
   });
 

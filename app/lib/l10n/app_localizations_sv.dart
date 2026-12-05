@@ -16834,4 +16834,22 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'Senare';
+
+  @override
+  String get connectAgentAgents => 'Agenter';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Väntar på anslutning';
+
+  @override
+  String get connectAgentLinkOnce => 'Länken fungerar en gång och utgår om 1 timme.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Ny länk';
+
+  @override
+  String get onboardingAiToolsNone => 'Jag använder inte AI-verktyg';
+
+  @override
+  String get onboardingAiToolsPick => 'Välj alla som passar.';
 }

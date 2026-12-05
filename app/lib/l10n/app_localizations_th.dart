@@ -16741,4 +16741,22 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'ภายหลัง';
+
+  @override
+  String get connectAgentAgents => 'เอเจนต์';
+
+  @override
+  String get connectAgentWaitingToConnect => 'กำลังรอการเชื่อมต่อ';
+
+  @override
+  String get connectAgentLinkOnce => 'ลิงก์นี้ใช้ได้ครั้งเดียวและหมดอายุใน 1 ชั่วโมง';
+
+  @override
+  String get connectAgentNewLinkShort => 'ลิงก์ใหม่';
+
+  @override
+  String get onboardingAiToolsNone => 'ฉันไม่ได้ใช้เครื่องมือ AI';
+
+  @override
+  String get onboardingAiToolsPick => 'เลือกทุกข้อที่ตรงกับคุณ';
 }

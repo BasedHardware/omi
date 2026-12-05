@@ -12560,5 +12560,11 @@
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
     "onboardingAiToolsOther": "مورد دیگر",
     "onboardingAiToolsConnect": "اتصال فوری",
-    "onboardingAiToolsLater": "بعداً"
+    "onboardingAiToolsLater": "بعداً",
+    "connectAgentAgents": "ایجنت‌ها",
+    "connectAgentWaitingToConnect": "در انتظار اتصال",
+    "connectAgentLinkOnce": "این پیوند فقط یک بار کار می‌کند و پس از ۱ ساعت منقضی می‌شود.",
+    "connectAgentNewLinkShort": "پیوند جدید",
+    "onboardingAiToolsNone": "از ابزارهای هوش مصنوعی استفاده نمی‌کنم",
+    "onboardingAiToolsPick": "همه موارد مناسب را انتخاب کنید."
 }

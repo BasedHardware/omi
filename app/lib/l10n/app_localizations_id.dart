@@ -16846,4 +16846,22 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'Nanti';
+
+  @override
+  String get connectAgentAgents => 'Agen';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Menunggu untuk terhubung';
+
+  @override
+  String get connectAgentLinkOnce => 'Tautan hanya berfungsi sekali dan kedaluwarsa dalam 1 jam.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Tautan Baru';
+
+  @override
+  String get onboardingAiToolsNone => 'Saya tidak menggunakan alat AI';
+
+  @override
+  String get onboardingAiToolsPick => 'Pilih semua yang berlaku.';
 }

@@ -16826,4 +16826,22 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'Neskôr';
+
+  @override
+  String get connectAgentAgents => 'Agenti';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Čaká sa na pripojenie';
+
+  @override
+  String get connectAgentLinkOnce => 'Odkaz funguje iba raz a vyprší o 1 hodinu.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Nový odkaz';
+
+  @override
+  String get onboardingAiToolsNone => 'Nepoužívam nástroje AI';
+
+  @override
+  String get onboardingAiToolsPick => 'Vyberte všetky vhodné možnosti.';
 }

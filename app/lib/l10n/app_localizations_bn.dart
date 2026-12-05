@@ -16817,4 +16817,22 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'পরে';
+
+  @override
+  String get connectAgentAgents => 'এজেন্টসমূহ';
+
+  @override
+  String get connectAgentWaitingToConnect => 'সংযোগের অপেক্ষায়';
+
+  @override
+  String get connectAgentLinkOnce => 'লিংকটি একবার কাজ করে এবং ১ ঘণ্টা পর মেয়াদ শেষ হয়।';
+
+  @override
+  String get connectAgentNewLinkShort => 'নতুন লিংক';
+
+  @override
+  String get onboardingAiToolsNone => 'আমি কোনো AI টুল ব্যবহার করি না';
+
+  @override
+  String get onboardingAiToolsPick => 'প্রযোজ্য সবগুলো নির্বাচন করুন।';
 }

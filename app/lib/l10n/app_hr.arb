@@ -12560,5 +12560,11 @@
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
     "onboardingAiToolsOther": "Nešto drugo",
     "onboardingAiToolsConnect": "Poveži sada",
-    "onboardingAiToolsLater": "Kasnije"
+    "onboardingAiToolsLater": "Kasnije",
+    "connectAgentAgents": "Agenti",
+    "connectAgentWaitingToConnect": "Čeka povezivanje",
+    "connectAgentLinkOnce": "Link radi samo jednom i istječe za 1 sat.",
+    "connectAgentNewLinkShort": "Novi link",
+    "onboardingAiToolsNone": "Ne koristim AI alate",
+    "onboardingAiToolsPick": "Odaberi sve primjenjive opcije."
 }

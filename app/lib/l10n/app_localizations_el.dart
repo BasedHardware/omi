@@ -16947,4 +16947,22 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'Αργότερα';
+
+  @override
+  String get connectAgentAgents => 'Πράκτορες';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Αναμονή σύνδεσης';
+
+  @override
+  String get connectAgentLinkOnce => 'Ο σύνδεσμος λειτουργεί μία φορά και λήγει μετά από 1 ώρα.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Νέος σύνδεσμος';
+
+  @override
+  String get onboardingAiToolsNone => 'Δεν χρησιμοποιώ εργαλεία AI';
+
+  @override
+  String get onboardingAiToolsPick => 'Επιλέξτε όλα όσα ισχύουν.';
 }

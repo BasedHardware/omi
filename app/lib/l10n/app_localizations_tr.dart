@@ -16840,4 +16840,22 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'Daha sonra';
+
+  @override
+  String get connectAgentAgents => 'Ajanlar';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Bağlanmayı bekliyor';
+
+  @override
+  String get connectAgentLinkOnce => 'Bağlantı yalnızca bir kez çalışır ve 1 saat sonra sona erer.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Yeni Bağlantı';
+
+  @override
+  String get onboardingAiToolsNone => 'Yapay zeka araçları kullanmıyorum';
+
+  @override
+  String get onboardingAiToolsPick => 'Uygun olanların tümünü seçin.';
 }

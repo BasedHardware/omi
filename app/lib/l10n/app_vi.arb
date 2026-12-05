@@ -5054,5 +5054,11 @@
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
     "onboardingAiToolsOther": "Khác",
     "onboardingAiToolsConnect": "Kết nối ngay",
-    "onboardingAiToolsLater": "Sau này"
+    "onboardingAiToolsLater": "Sau này",
+    "connectAgentAgents": "Các agent",
+    "connectAgentWaitingToConnect": "Đang chờ kết nối",
+    "connectAgentLinkOnce": "Liên kết chỉ dùng một lần và hết hạn sau 1 giờ.",
+    "connectAgentNewLinkShort": "Liên kết mới",
+    "onboardingAiToolsNone": "Tôi không sử dụng công cụ AI",
+    "onboardingAiToolsPick": "Chọn tất cả mục phù hợp."
 }

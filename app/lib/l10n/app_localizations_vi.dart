@@ -16831,4 +16831,22 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'Sau này';
+
+  @override
+  String get connectAgentAgents => 'Các agent';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Đang chờ kết nối';
+
+  @override
+  String get connectAgentLinkOnce => 'Liên kết chỉ dùng một lần và hết hạn sau 1 giờ.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Liên kết mới';
+
+  @override
+  String get onboardingAiToolsNone => 'Tôi không sử dụng công cụ AI';
+
+  @override
+  String get onboardingAiToolsPick => 'Chọn tất cả mục phù hợp.';
 }

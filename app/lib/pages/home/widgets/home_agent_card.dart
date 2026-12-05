@@ -148,16 +148,7 @@ class _AgentCardState extends State<_AgentCard> {
               ),
               Padding(
                 padding: const EdgeInsetsDirectional.only(end: OmiSpacing.sm),
-                child: MergeSemantics(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(l10n.homeAgentCardTitle, style: OmiType.headline),
-                      const SizedBox(height: 2),
-                      Text(l10n.homeAgentCardBody, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
-                    ],
-                  ),
-                ),
+                child: Text(l10n.homeAgentCardTitle, style: OmiType.headline),
               ),
               const SizedBox(height: OmiSpacing.sm),
               connect,

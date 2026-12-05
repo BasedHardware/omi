@@ -16801,4 +16801,22 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'Later';
+
+  @override
+  String get connectAgentAgents => 'Agents';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Waiting to connect';
+
+  @override
+  String get connectAgentLinkOnce => 'The link works once and expires in 1 hour.';
+
+  @override
+  String get connectAgentNewLinkShort => 'New Link';
+
+  @override
+  String get onboardingAiToolsNone => 'I don\'t use AI tools';
+
+  @override
+  String get onboardingAiToolsPick => 'Pick all that apply.';
 }

@@ -16874,4 +16874,22 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'Later';
+
+  @override
+  String get connectAgentAgents => 'Agenten';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Wacht op verbinding';
+
+  @override
+  String get connectAgentLinkOnce => 'De link werkt één keer en verloopt na 1 uur.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Nieuwe link';
+
+  @override
+  String get onboardingAiToolsNone => 'Ik gebruik geen AI-tools';
+
+  @override
+  String get onboardingAiToolsPick => 'Selecteer alles wat van toepassing is.';
 }

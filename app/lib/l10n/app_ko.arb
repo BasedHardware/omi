@@ -5054,5 +5054,11 @@
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
     "onboardingAiToolsOther": "기타",
     "onboardingAiToolsConnect": "지금 연결",
-    "onboardingAiToolsLater": "나중에"
+    "onboardingAiToolsLater": "나중에",
+    "connectAgentAgents": "에이전트",
+    "connectAgentWaitingToConnect": "연결 대기 중",
+    "connectAgentLinkOnce": "이 링크는 1회만 사용할 수 있으며 1시간 후 만료됩니다.",
+    "connectAgentNewLinkShort": "새 링크",
+    "onboardingAiToolsNone": "AI 도구를 사용하지 않음",
+    "onboardingAiToolsPick": "해당하는 항목을 모두 선택하세요."
 }

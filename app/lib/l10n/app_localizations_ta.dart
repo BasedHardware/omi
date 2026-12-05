@@ -16957,4 +16957,22 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'பின்னர்';
+
+  @override
+  String get connectAgentAgents => 'ஏஜென்ட்கள்';
+
+  @override
+  String get connectAgentWaitingToConnect => 'இணைக்க காத்திருக்கிறது';
+
+  @override
+  String get connectAgentLinkOnce => 'இணைப்பு ஒரு முறை மட்டுமே வேலை செய்யும், 1 மணி நேரத்தில் காலாவதியாகும்.';
+
+  @override
+  String get connectAgentNewLinkShort => 'புதிய இணைப்பு';
+
+  @override
+  String get onboardingAiToolsNone => 'நான் AI கருவிகளைப் பயன்படுத்துவதில்லை';
+
+  @override
+  String get onboardingAiToolsPick => 'பொருந்தும் அனைத்தையும் தேர்ந்தெடுக்கவும்.';
 }

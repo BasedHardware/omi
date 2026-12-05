@@ -5054,5 +5054,11 @@
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
     "onboardingAiToolsOther": "其他",
     "onboardingAiToolsConnect": "立即连接",
-    "onboardingAiToolsLater": "稍后"
+    "onboardingAiToolsLater": "稍后",
+    "connectAgentAgents": "智能体",
+    "connectAgentWaitingToConnect": "等待连接",
+    "connectAgentLinkOnce": "该链接仅可使用一次，1 小时后过期。",
+    "connectAgentNewLinkShort": "新链接",
+    "onboardingAiToolsNone": "我不使用 AI 工具",
+    "onboardingAiToolsPick": "选择所有适用的选项。"
 }

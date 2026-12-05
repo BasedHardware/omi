@@ -16855,4 +16855,22 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'Vėliau';
+
+  @override
+  String get connectAgentAgents => 'Agentai';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Laukiama prisijungimo';
+
+  @override
+  String get connectAgentLinkOnce => 'Nuoroda veikia tik vieną kartą ir galioja 1 valandą.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Nauja nuoroda';
+
+  @override
+  String get onboardingAiToolsNone => 'Nenaudoju DI įrankių';
+
+  @override
+  String get onboardingAiToolsPick => 'Pasirinkite visus tinkamus variantus.';
 }

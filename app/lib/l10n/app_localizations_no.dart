@@ -16829,4 +16829,22 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'Senere';
+
+  @override
+  String get connectAgentAgents => 'Agenter';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Venter på å koble til';
+
+  @override
+  String get connectAgentLinkOnce => 'Lenken fungerer én gang og utløper om 1 time.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Ny lenke';
+
+  @override
+  String get onboardingAiToolsNone => 'Jeg bruker ikke AI-verktøy';
+
+  @override
+  String get onboardingAiToolsPick => 'Velg alle som gjelder.';
 }

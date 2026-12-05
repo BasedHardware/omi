@@ -91,7 +91,7 @@ class _AiToolsStepState extends State<AiToolsStep> {
       (AiTool.codingAgents, l10n.onboardingAiToolsCoding, l10n.connectAgentOtherAgentDetail, null),
       (AiTool.personalAgents, l10n.onboardingAiToolsPersonal, l10n.onboardingAiToolsPersonalDetail, null),
       (AiTool.other, l10n.onboardingAiToolsOther, null, null),
-      (AiTool.none, l10n.connectAiPromptNoAiTools, null, null),
+      (AiTool.none, l10n.onboardingAiToolsNone, null, null),
     ];
     final labelStyle = OmiType.callout
         .copyWith(fontWeight: FontWeight.w600, fontFamily: Theme.of(context).textTheme.labelLarge?.fontFamily);
@@ -105,7 +105,7 @@ class _AiToolsStepState extends State<AiToolsStep> {
           ),
           const SizedBox(height: OmiSpacing.xs),
           Text(
-            l10n.onboardingAiToolsSubtitle,
+            l10n.onboardingAiToolsPick,
             style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
             textAlign: TextAlign.center,
           ),

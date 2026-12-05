@@ -5089,5 +5089,11 @@
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
     "onboardingAiToolsOther": "Başka bir şey",
     "onboardingAiToolsConnect": "Şimdi bağlanın",
-    "onboardingAiToolsLater": "Daha sonra"
+    "onboardingAiToolsLater": "Daha sonra",
+    "connectAgentAgents": "Ajanlar",
+    "connectAgentWaitingToConnect": "Bağlanmayı bekliyor",
+    "connectAgentLinkOnce": "Bağlantı yalnızca bir kez çalışır ve 1 saat sonra sona erer.",
+    "connectAgentNewLinkShort": "Yeni Bağlantı",
+    "onboardingAiToolsNone": "Yapay zeka araçları kullanmıyorum",
+    "onboardingAiToolsPick": "Uygun olanların tümünü seçin."
 }

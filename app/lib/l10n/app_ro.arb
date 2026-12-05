@@ -5054,5 +5054,11 @@
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
     "onboardingAiToolsOther": "Altceva",
     "onboardingAiToolsConnect": "Conectează acum",
-    "onboardingAiToolsLater": "Mai târziu"
+    "onboardingAiToolsLater": "Mai târziu",
+    "connectAgentAgents": "Agenți",
+    "connectAgentWaitingToConnect": "În așteptarea conexiunii",
+    "connectAgentLinkOnce": "Linkul funcționează o singură dată și expiră în 1 oră.",
+    "connectAgentNewLinkShort": "Link nou",
+    "onboardingAiToolsNone": "Nu folosesc instrumente AI",
+    "onboardingAiToolsPick": "Selectează toate opțiunile aplicabile."
 }

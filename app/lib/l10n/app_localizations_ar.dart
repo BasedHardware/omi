@@ -16719,4 +16719,22 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'لاحقًا';
+
+  @override
+  String get connectAgentAgents => 'الوكلاء';
+
+  @override
+  String get connectAgentWaitingToConnect => 'في انتظار الاتصال';
+
+  @override
+  String get connectAgentLinkOnce => 'الرابط يعمل لمرة واحدة وينتهي بعد ساعة واحدة.';
+
+  @override
+  String get connectAgentNewLinkShort => 'رابط جديد';
+
+  @override
+  String get onboardingAiToolsNone => 'لا أستخدم أدوات الذكاء الاصطناعي';
+
+  @override
+  String get onboardingAiToolsPick => 'اختر كل ما ينطبق.';
 }

@@ -16898,4 +16898,22 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'Подоцна';
+
+  @override
+  String get connectAgentAgents => 'Агенти';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Се чека поврзување';
+
+  @override
+  String get connectAgentLinkOnce => 'Линкот работи само еднаш и истекува по 1 час.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Нов линк';
+
+  @override
+  String get onboardingAiToolsNone => 'Не користам AI алатки';
+
+  @override
+  String get onboardingAiToolsPick => 'Изберете ги сите што важат.';
 }

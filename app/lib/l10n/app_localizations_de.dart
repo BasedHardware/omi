@@ -16958,4 +16958,22 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'Später';
+
+  @override
+  String get connectAgentAgents => 'Agenten';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Wartet auf Verbindung';
+
+  @override
+  String get connectAgentLinkOnce => 'Der Link funktioniert einmal und läuft nach 1 Stunde ab.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Neuer Link';
+
+  @override
+  String get onboardingAiToolsNone => 'Ich nutze keine KI-Tools';
+
+  @override
+  String get onboardingAiToolsPick => 'Wählen Sie alle Zutreffenden aus.';
 }

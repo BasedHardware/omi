@@ -16966,4 +16966,22 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'Mamaya';
+
+  @override
+  String get connectAgentAgents => 'Mga Agent';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Naghihintay na makakonekta';
+
+  @override
+  String get connectAgentLinkOnce => 'Ang link ay gagana nang isang beses lamang at mag-e-expire sa loob ng 1 oras.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Bagong Link';
+
+  @override
+  String get onboardingAiToolsNone => 'Hindi ako gumagamit ng mga AI tool';
+
+  @override
+  String get onboardingAiToolsPick => 'Piliin ang lahat ng angkop.';
 }

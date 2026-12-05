@@ -5150,5 +5150,11 @@
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
     "onboardingAiToolsOther": "Valami más",
     "onboardingAiToolsConnect": "Kapcsolódás most",
-    "onboardingAiToolsLater": "Később"
+    "onboardingAiToolsLater": "Később",
+    "connectAgentAgents": "Ügynökök",
+    "connectAgentWaitingToConnect": "Kapcsolódásra vár",
+    "connectAgentLinkOnce": "A link csak egyszer működik, és 1 óra múlva lejár.",
+    "connectAgentNewLinkShort": "Új link",
+    "onboardingAiToolsNone": "Nem használok AI-eszközöket",
+    "onboardingAiToolsPick": "Jelöld be az összes megfelelőt."
 }

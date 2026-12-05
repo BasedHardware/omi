@@ -16893,4 +16893,22 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'తరువాత';
+
+  @override
+  String get connectAgentAgents => 'ఏజెంట్లు';
+
+  @override
+  String get connectAgentWaitingToConnect => 'కనెక్ట్ కావడానికి వేచి ఉంది';
+
+  @override
+  String get connectAgentLinkOnce => 'ఈ లింక్ ఒకసారి మాత్రమే పనిచేస్తుంది మరియు 1 గంటలో గడువు ముగుస్తుంది.';
+
+  @override
+  String get connectAgentNewLinkShort => 'కొత్త లింక్';
+
+  @override
+  String get onboardingAiToolsNone => 'నేను AI టూల్స్ ఉపయోగించను';
+
+  @override
+  String get onboardingAiToolsPick => 'వర్తించే అన్నింటినీ ఎంచుకోండి.';
 }

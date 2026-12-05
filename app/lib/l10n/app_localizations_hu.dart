@@ -16890,4 +16890,22 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'Később';
+
+  @override
+  String get connectAgentAgents => 'Ügynökök';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Kapcsolódásra vár';
+
+  @override
+  String get connectAgentLinkOnce => 'A link csak egyszer működik, és 1 óra múlva lejár.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Új link';
+
+  @override
+  String get onboardingAiToolsNone => 'Nem használok AI-eszközöket';
+
+  @override
+  String get onboardingAiToolsPick => 'Jelöld be az összes megfelelőt.';
 }

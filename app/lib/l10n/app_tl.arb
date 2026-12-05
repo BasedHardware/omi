@@ -12560,5 +12560,11 @@
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
     "onboardingAiToolsOther": "Iba pa",
     "onboardingAiToolsConnect": "I-connect Na",
-    "onboardingAiToolsLater": "Mamaya"
+    "onboardingAiToolsLater": "Mamaya",
+    "connectAgentAgents": "Mga Agent",
+    "connectAgentWaitingToConnect": "Naghihintay na makakonekta",
+    "connectAgentLinkOnce": "Ang link ay gagana nang isang beses lamang at mag-e-expire sa loob ng 1 oras.",
+    "connectAgentNewLinkShort": "Bagong Link",
+    "onboardingAiToolsNone": "Hindi ako gumagamit ng mga AI tool",
+    "onboardingAiToolsPick": "Piliin ang lahat ng angkop."
 }

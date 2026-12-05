@@ -16574,4 +16574,22 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => '나중에';
+
+  @override
+  String get connectAgentAgents => '에이전트';
+
+  @override
+  String get connectAgentWaitingToConnect => '연결 대기 중';
+
+  @override
+  String get connectAgentLinkOnce => '이 링크는 1회만 사용할 수 있으며 1시간 후 만료됩니다.';
+
+  @override
+  String get connectAgentNewLinkShort => '새 링크';
+
+  @override
+  String get onboardingAiToolsNone => 'AI 도구를 사용하지 않음';
+
+  @override
+  String get onboardingAiToolsPick => '해당하는 항목을 모두 선택하세요.';
 }

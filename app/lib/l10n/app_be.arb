@@ -12560,5 +12560,11 @@
     "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
     "onboardingAiToolsOther": "Нешта іншае",
     "onboardingAiToolsConnect": "Падключыць зараз",
-    "onboardingAiToolsLater": "Пазней"
+    "onboardingAiToolsLater": "Пазней",
+    "connectAgentAgents": "Агенты",
+    "connectAgentWaitingToConnect": "Чакае падключэння",
+    "connectAgentLinkOnce": "Спасылка працуе адзін раз і мінае праз 1 гадзіну.",
+    "connectAgentNewLinkShort": "Новая спасылка",
+    "onboardingAiToolsNone": "Я не выкарыстоўваю інструменты AI",
+    "onboardingAiToolsPick": "Выберыце ўсе адпаведныя варыянты."
 }

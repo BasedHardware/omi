@@ -16862,4 +16862,22 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => 'Пізніше';
+
+  @override
+  String get connectAgentAgents => 'Агенти';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Очікує підключення';
+
+  @override
+  String get connectAgentLinkOnce => 'Посилання працює лише один раз і діє 1 годину.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Нове посилання';
+
+  @override
+  String get onboardingAiToolsNone => 'Я не використовую AI-інструменти';
+
+  @override
+  String get onboardingAiToolsPick => 'Виберіть усі відповідні варіанти.';
 }

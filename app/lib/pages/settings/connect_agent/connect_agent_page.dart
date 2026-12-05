@@ -208,10 +208,6 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.md, OmiSpacing.xxl),
                 children: [
-                  Text(l10n.connectAgentHeadline, style: OmiType.title2),
-                  const SizedBox(height: OmiSpacing.sm),
-                  Text(l10n.connectAgentIntro, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
-                  const SizedBox(height: OmiSpacing.xl),
                   OmiSettingsGroup(
                     header: l10n.connectAgentChatApps,
                     children: [
@@ -239,7 +235,6 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
                         key: 'connect_agent_dot',
                         logo: AgentLogos.chatGpt,
                         name: dotBrandName,
-                        via: chatGptBrandName,
                         connected: connections.chatGptConnected && !connections.chatGptNeedsReconnect,
                         onTap: () => _openChatGpt(option: AgentConnectOptionTappedOption.dot),
                       ),
@@ -247,7 +242,6 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
                         key: 'connect_agent_duet',
                         logo: AgentLogos.claude,
                         name: duetBrandName,
-                        via: claudeBrandName,
                         connected: connections.claudeConnected,
                         onTap: () => _openClaude(option: AgentConnectOptionTappedOption.duet),
                       ),
@@ -255,14 +249,13 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
                   ),
                   const SizedBox(height: OmiSpacing.xl),
                   OmiSettingsGroup(
-                    header: l10n.connectAgentComputerAgents,
-                    headerSubtitle: l10n.connectAgentComputerAgentsSubtitle,
+                    header: l10n.connectAgentAgents,
                     children: [
                       OmiSettingsRow(
                         key: const ValueKey('connect_agent_muse'),
                         leading: AgentLogo(AgentLogos.muse),
                         title: museBrandName,
-                        subtitle: connections.museConnected ? l10n.connected : l10n.connectAgentSignInSubtitle,
+                        subtitle: connections.museConnected ? l10n.connected : null,
                         trailing: connections.museConnected ? null : _connectButton(_openMuse),
                         onTap: _openMuse,
                       ),
@@ -272,14 +265,12 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
                   const SizedBox(height: OmiSpacing.xl),
                   OmiSettingsGroup(
                     header: l10n.connectAgentYourAgents,
-                    headerSubtitle: l10n.connectAgentYourAgentsSubtitle,
                     children: [
                       for (final agent in connections.customAgents) _agentRow(context, agent, connections),
                       OmiSettingsRow(
                         key: const ValueKey('connect_agent_add'),
                         leading: const AgentLogo(null, icon: Icons.add),
                         title: l10n.connectAgentAdd,
-                        subtitle: connections.customAgents.isEmpty ? l10n.connectAgentOtherAgentDetail : null,
                         onTap: _addAgent,
                       ),
                     ],
@@ -305,18 +296,14 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
     required String key,
     required String logo,
     required String name,
-    required String via,
     required bool connected,
     required VoidCallback onTap,
   }) {
-    final l10n = context.l10n;
     return OmiSettingsRow(
       key: ValueKey(key),
       leading: AgentLogo(logo),
       title: name,
-      subtitle: connected
-          ? '${l10n.connected} · ${l10n.connectAgentUsesConnection(via)}'
-          : l10n.connectAgentUsesConnection(via),
+      subtitle: connected ? context.l10n.connected : null,
       trailing: connected ? null : _connectButton(onTap),
       onTap: onTap,
     );

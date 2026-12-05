@@ -61,8 +61,6 @@ class _AddAgentSheetState extends State<AddAgentSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(l10n.connectAgentAddBody, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
-          const SizedBox(height: OmiSpacing.lg),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.xs),
             decoration: BoxDecoration(

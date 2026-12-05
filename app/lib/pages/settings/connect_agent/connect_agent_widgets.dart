@@ -65,23 +65,24 @@ String? agentRowSubtitle(BuildContext context, KeyAgent agent, AgentConnections 
   final key = connections.keyFor(agent);
   if (key == null) return null;
   final lastUsed = key.lastUsedAt;
-  if (lastUsed == null) return l10n.connectAgentWaiting;
-  return '${l10n.connectAgentKeyActive} · '
-      '${l10n.connectAgentLastUsed(OmiDateFormat.of(context).timestamp(lastUsed.toLocal()))}';
+  if (lastUsed == null) return l10n.connectAgentWaitingToConnect;
+  return l10n.connectAgentLastUsed(OmiDateFormat.of(context).timestamp(lastUsed.toLocal()));
 }
 
 /// One numbered step in a setup sheet.
 class AgentSetupStep extends StatelessWidget {
-  const AgentSetupStep({super.key, required this.number, required this.title, required this.body});
+  const AgentSetupStep({super.key, required this.number, required this.title, this.detail});
 
   final int number;
   final String title;
-  final String body;
+
+  /// A value to type, shown in monospace under the title.
+  final String? detail;
 
   @override
   Widget build(BuildContext context) {
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: detail == null ? CrossAxisAlignment.center : CrossAxisAlignment.start,
       children: [
         ExcludeSemantics(
           child: Container(
@@ -98,8 +99,17 @@ class AgentSetupStep extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(title, style: OmiType.callout.copyWith(fontWeight: FontWeight.w600)),
-              const SizedBox(height: 2),
-              Text(body, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+              if (detail case final detail?) ...[
+                const SizedBox(height: 2),
+                SelectableText(
+                  detail,
+                  style: OmiType.subhead.copyWith(
+                    fontFamily: 'monospace',
+                    fontFamilyFallback: const ['Menlo', 'Courier'],
+                    color: OmiColors.textSecondary,
+                  ),
+                ),
+              ],
             ],
           ),
         ),

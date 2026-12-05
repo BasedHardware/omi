@@ -16537,4 +16537,22 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get onboardingAiToolsLater => '稍后';
+
+  @override
+  String get connectAgentAgents => '智能体';
+
+  @override
+  String get connectAgentWaitingToConnect => '等待连接';
+
+  @override
+  String get connectAgentLinkOnce => '该链接仅可使用一次，1 小时后过期。';
+
+  @override
+  String get connectAgentNewLinkShort => '新链接';
+
+  @override
+  String get onboardingAiToolsNone => '我不使用 AI 工具';
+
+  @override
+  String get onboardingAiToolsPick => '选择所有适用的选项。';
 }
