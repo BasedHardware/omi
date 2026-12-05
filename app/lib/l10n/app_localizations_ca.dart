@@ -16791,4 +16791,236 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get deviceLinkNotNearbyHint => 'Apropeu-lo o comproveu que està carregat';
+
+  @override
+  String get yourDaysTitle => 'Els teus dies';
+
+  @override
+  String get yourDaysPreviousWeek => 'Setmana anterior';
+
+  @override
+  String get yourDaysNextWeek => 'Setmana següent';
+
+  @override
+  String get yourDaysPreviousMonth => 'Mes anterior';
+
+  @override
+  String get yourDaysNextMonth => 'Mes següent';
+
+  @override
+  String get yourDaysLoadFailed => 'No s\'han pogut carregar els teus dies';
+
+  @override
+  String get yourDaysCountsPartial => 'Potser falten converses en aquests recomptes';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Pregunta sobre aquesta setmana';
+
+  @override
+  String get yourDaysTodaySoFar => 'Avui de moment';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'resum aquesta nit a les $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Encara no hi ha resum';
+
+  @override
+  String get yourDaysWriteRecap => 'Escriu el resum';
+
+  @override
+  String get yourDaysWriting => 'S\'està escrivint…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Res enregistrat';
+
+  @override
+  String get yourDaysLight => 'Poc';
+
+  @override
+  String get yourDaysBusy => 'Molt';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count dies',
+      one: '1 dia',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Resumeix aquests dies';
+
+  @override
+  String get yourDaysAsk => 'Pregunta-hi';
+
+  @override
+  String get yourDaysSeeConversations => 'Mostra les converses';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Resumeix els meus dies ($range): què ha passat, què he decidit i què queda pendent.';
+  }
+
+  @override
+  String get activityLogTitle => 'Registre d\'activitat';
+
+  @override
+  String get activityLogChangesTitle => 'Canvis fets per Omi';
+
+  @override
+  String get activityLogHistoryTitle => 'Historial de processament';
+
+  @override
+  String get activityLogHistoryEmpty => 'Res per mostrar';
+
+  @override
+  String get activityLogAllChanges => 'Tots els canvis';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'S\'han ordenat $count persones',
+      one: 'S\'ha ordenat 1 persona',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'S\'han actualitzat $count records',
+      one: 'S\'ha actualitzat 1 record',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'S\'han actualitzat $count tasques',
+      one: 'S\'ha actualitzat 1 tasca',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'S\'han corregit $count ortografies',
+      one: 'S\'ha corregit 1 ortografia',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'S\'han actualitzat $count converses',
+      one: 'S\'ha actualitzat 1 conversa',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'S\'han fet $count canvis',
+      one: 'S\'ha fet 1 canvi',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Enregistrament · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream ha ordenat $count persones',
+      one: 'Dream ha ordenat 1 persona',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream ha fet $count canvis',
+      one: 'Dream ha fet 1 canvi',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count gravacions només en aquest telèfon',
+      one: '1 gravació només en aquest telèfon',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'Envia abans de $date';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Toca per tornar-ho a provar';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Enregistrament en pausa';
+
+  @override
+  String get phoneOnlySheetTitle => 'Només en aquest telèfon';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi pot transcriure àudio de fins a 60 dies d\'antiguitat.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Queden $count dies',
+      one: 'Queda 1 dia',
+      zero: 'Últim dia',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Transcriu-ho tot';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'Transcriu ambdues';
+
+  @override
+  String get phoneOnlyRemindLater => 'Recorda-m\'ho d\'aquí a 3 dies';
 }

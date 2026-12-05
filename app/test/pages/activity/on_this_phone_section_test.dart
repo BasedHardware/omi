@@ -1,21 +1,15 @@
-// Activity's On this phone section and the bell it keeps lit (SCA-5226): recordings kept only on
-// this phone are listed here, not on Home; Transcribe all sends what can be sent; the bell's
-// warning dot stays lit for as long as any is here.
+// The Activity log's On this phone section (SCA-5226): recordings kept only on this phone are
+// listed here, not on Home; Transcribe all sends what can be sent.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:provider/provider.dart';
 
-import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
-import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/local_recording.dart';
-import 'package:omi/pages/activity/activity_bell_button.dart';
-import 'package:omi/pages/activity/activity_seen.dart';
 import 'package:omi/pages/activity/on_this_phone_section.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
-import 'package:omi/services/pending_work/pending_work_store.dart';
 
 class _Recordings extends ChangeNotifier implements LocalRecordingsProvider {
   _Recordings(this._recordings);
@@ -130,25 +124,5 @@ void main() {
     await tester.tap(find.byKey(const Key('activity_transcribe_all')));
     await _frames(tester);
     expect(recordings.sent, ['a']);
-  });
-
-  testWidgets('the bell keeps its warning dot while any recording is only on this phone', (tester) async {
-    final recordings = _Recordings([_rec('waiting', LocalRecordingState.pending)]);
-    final store = PendingWorkStore(
-      loadPending: () async => const ApiSuccess(PendingWorkSnapshot.disabled),
-      loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
-    );
-    addTearDown(store.dispose);
-    final seen = ActivitySeen(read: () => 1, write: (_) {}, owner: () => 'owner');
-    await tester.pumpWidget(_app(recordings, ActivityBellButton(seen: seen, pendingWork: store)));
-    await _frames(tester);
-    expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsOneWidget);
-    seen.markSeen();
-    await _frames(tester);
-    expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsOneWidget,
-        reason: 'seeing Activity does not clear it: the audio is still only here');
-    recordings.recordings = [_rec('sending', LocalRecordingState.uploading)];
-    await _frames(tester);
-    expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);
   });
 }

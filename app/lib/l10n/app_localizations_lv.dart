@@ -16742,4 +16742,236 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get deviceLinkNotNearbyHint => 'Paturiet to tuvāk vai pārbaudiet, vai tas ir uzlādēts';
+
+  @override
+  String get yourDaysTitle => 'Jūsu dienas';
+
+  @override
+  String get yourDaysPreviousWeek => 'Iepriekšējā nedēļa';
+
+  @override
+  String get yourDaysNextWeek => 'Nākamā nedēļa';
+
+  @override
+  String get yourDaysPreviousMonth => 'Iepriekšējais mēnesis';
+
+  @override
+  String get yourDaysNextMonth => 'Nākamais mēnesis';
+
+  @override
+  String get yourDaysLoadFailed => 'Nevarēja ielādēt jūsu dienas';
+
+  @override
+  String get yourDaysCountsPartial => 'Šajos skaitļos varētu trūkt dažas sarunas';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Jautāt par šo nedēļu';
+
+  @override
+  String get yourDaysTodaySoFar => 'Šodien līdz šim';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'kopsavilkums šovakar plkst. $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Vēl nav kopsavilkuma';
+
+  @override
+  String get yourDaysWriteRecap => 'Rakstīt kopsavilkumu';
+
+  @override
+  String get yourDaysWriting => 'Raksta…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Nekas nav ierakstīts';
+
+  @override
+  String get yourDaysLight => 'Maz';
+
+  @override
+  String get yourDaysBusy => 'Daudz';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count dienas',
+      one: '1 diena',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Apkopot šīs dienas';
+
+  @override
+  String get yourDaysAsk => 'Jautāt par tām';
+
+  @override
+  String get yourDaysSeeConversations => 'Skatīt sarunas';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Apkopo manas dienas ($range): kas notika, ko es izlēmu un kas vēl nav pabeigts.';
+  }
+
+  @override
+  String get activityLogTitle => 'Aktivitātes žurnāls';
+
+  @override
+  String get activityLogChangesTitle => 'Omi veiktās izmaiņas';
+
+  @override
+  String get activityLogHistoryTitle => 'Apstrādes vēsture';
+
+  @override
+  String get activityLogHistoryEmpty => 'Nav ko rādīt';
+
+  @override
+  String get activityLogAllChanges => 'Visas izmaiņas';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Sakārtotas $count personas',
+      one: 'Sakārtota 1 persona',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Atjauninātas $count atmiņas',
+      one: 'Atjaunināta 1 atmiņa',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Atjaunināti $count uzdevumi',
+      one: 'Atjaunināts 1 uzdevums',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Izlabotas $count rakstības kļūdas',
+      one: 'Izlabota 1 rakstības kļūda',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Atjauninātas $count sarunas',
+      one: 'Atjaunināta 1 saruna',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Veiktas $count izmaiņas',
+      one: 'Veikta 1 izmaiņa',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Ieraksts · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream sakārtoja $count personas',
+      one: 'Dream sakārtoja 1 personu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream veica $count izmaiņas',
+      one: 'Dream veica 1 izmaiņu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ieraksti tikai šajā tālrunī',
+      one: '1 ieraksts tikai šajā tālrunī',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'Nosūtīt līdz $date';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Pieskarieties, lai mēģinātu vēlreiz';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Ierakstīšana pauzēta';
+
+  @override
+  String get phoneOnlySheetTitle => 'Tikai šajā tālrunī';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi var transkribēt līdz 60 dienas vecu audio.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Atlikušas $count dienas',
+      one: 'Atlikusi 1 diena',
+      zero: 'Pēdējā diena',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Transkribēt visus';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'Transkribēt abus';
+
+  @override
+  String get phoneOnlyRemindLater => 'Atgādināt pēc 3 dienām';
 }

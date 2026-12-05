@@ -16457,4 +16457,236 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get deviceLinkNotNearbyHint => '가까이 가져오거나 충전 상태를 확인해 주세요';
+
+  @override
+  String get yourDaysTitle => '나의 날들';
+
+  @override
+  String get yourDaysPreviousWeek => '지난주';
+
+  @override
+  String get yourDaysNextWeek => '다음 주';
+
+  @override
+  String get yourDaysPreviousMonth => '지난달';
+
+  @override
+  String get yourDaysNextMonth => '다음 달';
+
+  @override
+  String get yourDaysLoadFailed => '나의 날들을 불러올 수 없습니다';
+
+  @override
+  String get yourDaysCountsPartial => '이 집계에는 일부 대화가 누락되었을 수 있습니다';
+
+  @override
+  String get yourDaysAskAboutWeek => '이번 주에 대해 물어보기';
+
+  @override
+  String get yourDaysTodaySoFar => '오늘 지금까지';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return '오늘 밤 $time에 요약';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => '아직 요약 없음';
+
+  @override
+  String get yourDaysWriteRecap => '요약 작성';
+
+  @override
+  String get yourDaysWriting => '작성 중…';
+
+  @override
+  String get yourDaysNothingRecorded => '기록된 내용 없음';
+
+  @override
+  String get yourDaysLight => '적음';
+
+  @override
+  String get yourDaysBusy => '많음';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count일',
+      one: '1일',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => '이 날들 요약하기';
+
+  @override
+  String get yourDaysAsk => '이 날들에 대해 물어보기';
+
+  @override
+  String get yourDaysSeeConversations => '대화 보기';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return '나의 날들($range)을 요약해 줘: 무슨 일이 있었는지, 무엇을 결정했는지, 무엇이 아직 남아 있는지.';
+  }
+
+  @override
+  String get activityLogTitle => '활동 로그';
+
+  @override
+  String get activityLogChangesTitle => 'Omi가 변경한 사항';
+
+  @override
+  String get activityLogHistoryTitle => '처리 기록';
+
+  @override
+  String get activityLogHistoryEmpty => '표시할 내용 없음';
+
+  @override
+  String get activityLogAllChanges => '모든 변경 사항';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count명의 사람을 정리했습니다',
+      one: '1명의 사람을 정리했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '기억 $count개를 업데이트했습니다',
+      one: '기억 1개를 업데이트했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '작업 $count개를 업데이트했습니다',
+      one: '작업 1개를 업데이트했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '철자 $count개를 수정했습니다',
+      one: '철자 1개를 수정했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '대화 $count개를 업데이트했습니다',
+      one: '대화 1개를 업데이트했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '변경 $count개를 수행했습니다',
+      one: '변경 1개를 수행했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return '녹음 · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream이 $count명의 사람을 정리했습니다',
+      one: 'Dream이 1명의 사람을 정리했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream이 $count개의 변경을 수행했습니다',
+      one: 'Dream이 1개의 변경을 수행했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '이 휴대전화에만 있는 녹음 $count개',
+      one: '이 휴대전화에만 있는 녹음 1개',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return '$date까지 전송';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => '탭하여 다시 시도';
+
+  @override
+  String get phoneOnlyRecordingPaused => '녹음 일시 중지됨';
+
+  @override
+  String get phoneOnlySheetTitle => '이 휴대전화에만 있음';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi는 60일 이내의 오디오를 텍스트로 변환할 수 있습니다.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count일 남음',
+      one: '1일 남음',
+      zero: '마지막 날',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => '모두 변환하기';
+
+  @override
+  String get phoneOnlyTranscribeBoth => '둘 다 변환하기';
+
+  @override
+  String get phoneOnlyRemindLater => '3일 후에 알림';
 }

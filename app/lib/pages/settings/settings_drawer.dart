@@ -243,6 +243,13 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               icon: FontAwesomeIcons.users,
               title: l10n.people,
             ),
+            // The Activity page left Home (David, 2026-12-05): its log is one row here.
+            _row(
+              SettingsDestination.activityLog,
+              key: 'settings_row_activityLog',
+              icon: FontAwesomeIcons.clockRotateLeft,
+              title: l10n.activityLogTitle,
+            ),
           ],
         ),
         const SizedBox(height: OmiSpacing.xl),

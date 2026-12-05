@@ -16835,4 +16835,236 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get deviceLinkNotNearbyHint => 'Bringen Sie es in die Nähe oder prüfen Sie, ob es geladen ist';
+
+  @override
+  String get yourDaysTitle => 'Deine Tage';
+
+  @override
+  String get yourDaysPreviousWeek => 'Vorherige Woche';
+
+  @override
+  String get yourDaysNextWeek => 'Nächste Woche';
+
+  @override
+  String get yourDaysPreviousMonth => 'Vorheriger Monat';
+
+  @override
+  String get yourDaysNextMonth => 'Nächster Monat';
+
+  @override
+  String get yourDaysLoadFailed => 'Deine Tage konnten nicht geladen werden';
+
+  @override
+  String get yourDaysCountsPartial => 'In diesen Zahlen fehlen möglicherweise einige Unterhaltungen';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Zu dieser Woche fragen';
+
+  @override
+  String get yourDaysTodaySoFar => 'Heute bisher';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'Zusammenfassung heute Abend um $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Noch keine Zusammenfassung';
+
+  @override
+  String get yourDaysWriteRecap => 'Zusammenfassung schreiben';
+
+  @override
+  String get yourDaysWriting => 'Wird geschrieben…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Nichts aufgezeichnet';
+
+  @override
+  String get yourDaysLight => 'Wenig';
+
+  @override
+  String get yourDaysBusy => 'Viel';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Tage',
+      one: '1 Tag',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Diese Tage zusammenfassen';
+
+  @override
+  String get yourDaysAsk => 'Zu diesen Tagen fragen';
+
+  @override
+  String get yourDaysSeeConversations => 'Unterhaltungen ansehen';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Fasse meine Tage ($range) zusammen: Was passiert ist, was ich entschieden habe und was noch offen ist.';
+  }
+
+  @override
+  String get activityLogTitle => 'Aktivitätsprotokoll';
+
+  @override
+  String get activityLogChangesTitle => 'Änderungen von Omi';
+
+  @override
+  String get activityLogHistoryTitle => 'Verarbeitungsverlauf';
+
+  @override
+  String get activityLogHistoryEmpty => 'Nichts anzuzeigen';
+
+  @override
+  String get activityLogAllChanges => 'Alle Änderungen';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Personen bereinigt',
+      one: '1 Person bereinigt',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Erinnerungen aktualisiert',
+      one: '1 Erinnerung aktualisiert',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Aufgaben aktualisiert',
+      one: '1 Aufgabe aktualisiert',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Schreibweisen korrigiert',
+      one: '1 Schreibweise korrigiert',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Unterhaltungen aktualisiert',
+      one: '1 Unterhaltung aktualisiert',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Änderungen vorgenommen',
+      one: '1 Änderung vorgenommen',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Aufnahme · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream hat $count Personen bereinigt',
+      one: 'Dream hat 1 Person bereinigt',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream hat $count Änderungen vorgenommen',
+      one: 'Dream hat 1 Änderung vorgenommen',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Aufnahmen nur auf diesem Telefon',
+      one: '1 Aufnahme nur auf diesem Telefon',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'Vor $date senden';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Zum erneuten Versuchen tippen';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Aufnahme pausiert';
+
+  @override
+  String get phoneOnlySheetTitle => 'Nur auf diesem Telefon';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi kann Audio bis zu 60 Tage nach der Aufnahme transkribieren.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Noch $count Tage',
+      one: 'Noch 1 Tag',
+      zero: 'Letzter Tag',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Alle transkribieren';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'Beide transkribieren';
+
+  @override
+  String get phoneOnlyRemindLater => 'In 3 Tagen erinnern';
 }

@@ -110,7 +110,7 @@ List<ServerConversation> failedActivityConversations({
     ..sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
 }
 
-/// The bell's Activity page keeps older work reachable until it finishes.
+/// The Activity log keeps older work reachable until it finishes.
 class PastProcessingSection extends StatelessWidget {
   const PastProcessingSection({super.key, required this.conversations, this.openConversation});
 
