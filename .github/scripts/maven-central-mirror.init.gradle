@@ -1,0 +1,61 @@
+// Route Maven Central through Google's mirror for CI Android builds.
+//
+// Run 47433285034 attempt 1 failed Android Emulator Acceptance while Gradle
+// configured Flutter's included `:gradle` plugin build: Maven Central answered
+// HTTP 429 for kotlin-stdlib and kotlin-gradle-plugin, after the five retry
+// tentatives in app/android/gradle.properties were exhausted. Attempt 2 of the
+// same commit passed, so the failure is throttling rather than a build defect.
+//
+// Maven Central rate-limits shared GitHub-hosted runner egress, so retrying
+// the same host is not durable. Flutter's included build declares no
+// pluginManagement repositories, so Gradle falls back to the Gradle Plugin
+// Portal, which redirects Central artifacts to repo.maven.apache.org; the
+// application build's repository blocks cannot reach an included build. An
+// init script is the one repo-owned hook that covers every build in the tree,
+// so the Android CI jobs install it into $GRADLE_USER_HOME/init.d before any
+// Gradle invocation.
+//
+// The mirror is CI-only on purpose: local and Codemagic builds keep the
+// canonical google()/mavenCentral()/gradlePluginPortal() order and do not
+// acquire a hard dependency on Google Cloud Storage.
+
+def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2/'
+
+beforeSettings { settings ->
+    def includedBuild = settings.gradle.parent != null
+    logger.lifecycle(
+        "[maven-central-mirror] ${includedBuild ? 'included build' : 'application build'} " +
+            "at ${settings.settingsDir} reads Maven Central through ${mirrorUrl}"
+    )
+
+    // Prepended: Gradle evaluates repositories in order and does not fall
+    // through to a later one after a transport error.
+    settings.pluginManagement.repositories.maven {
+        name = 'mavenCentralMirror'
+        url = mirrorUrl
+    }
+
+    if (includedBuild) {
+        // Included builds have no settings script of ours to supply fallbacks
+        // and keep their project repositories in dependencyResolutionManagement.
+        settings.pluginManagement.repositories.mavenCentral()
+        settings.pluginManagement.repositories.gradlePluginPortal()
+        settings.dependencyResolutionManagement.repositories.maven {
+            name = 'mavenCentralMirror'
+            url = mirrorUrl
+        }
+    }
+}
+
+beforeProject { project ->
+    // Included builds keep their project repositories in settings and Flutter's
+    // build forbids project-level repositories; the application build declares
+    // them per project in app/android/build.gradle.
+    if (project.gradle.parent != null) {
+        return
+    }
+    project.repositories.maven {
+        name = 'mavenCentralMirror'
+        url = mirrorUrl
+    }
+}

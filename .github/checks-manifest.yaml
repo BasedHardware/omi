@@ -667,6 +667,11 @@ checks:
     triggers: ["app/android/gradle.properties", ".github/scripts/test_android_gradle_heap.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "run 47101296070 failed the Android Compile Smoke dev debug build at :app:minifyDevDebugWithR8 after exhausting the existing 5 GiB Gradle heap"
+  - id: android-maven-mirror-contract
+    command: ["python3", ".github/scripts/test_android_maven_mirror.py"]
+    triggers: ["app/android/settings.gradle", "app/android/build.gradle", ".github/workflows/mobile-app-checks.yml", ".github/scripts/maven-central-mirror.init.gradle", ".github/scripts/test_android_maven_mirror.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "run 47433285034 attempt 1 exhausted Gradle's Maven Central retries on HTTP 429 during Android Emulator Acceptance; plugin and project resolution must read Central through Google's mirror first"
   - id: android-emulator-acceptance-contract
     command: ["python3", "app/scripts/android_startup_smoke_test.py"]
     triggers: ["app/scripts/android_emulator.py", "app/scripts/android_startup_smoke.py", "app/scripts/android_startup_smoke_test.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]

@@ -593,6 +593,17 @@ jobs:
           cache-provider: basic
           cache-read-only: false
 
+      - name: Route Maven Central through its mirror
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
+        # Flutter's included Gradle plugin build has no pluginManagement
+        # repositories, so Gradle falls back to the Plugin Portal and Maven
+        # Central, where run 47433285034 attempt 1 hit HTTP 429. An init script
+        # is the only repo-owned hook that reaches included builds.
+        run: |
+          gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$gradle_home/init.d"
+          cp .github/scripts/maven-central-mirror.init.gradle "$gradle_home/init.d/00-maven-central-mirror.init.gradle"
+
       - name: Restore pinned Android NDK
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         # Same corrupt-download flake as the emulator job hit (runs 39506049904,
@@ -739,6 +750,17 @@ jobs:
         working-directory: app
         run: dart run build_runner build --delete-conflicting-outputs
 
+      - name: Route Maven Central through its mirror
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
+        # Flutter's included Gradle plugin build has no pluginManagement
+        # repositories, so Gradle falls back to the Plugin Portal and Maven
+        # Central, where run 47433285034 attempt 1 hit HTTP 429. An init script
+        # is the only repo-owned hook that reaches included builds.
+        run: |
+          gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$gradle_home/init.d"
+          cp .github/scripts/maven-central-mirror.init.gradle "$gradle_home/init.d/00-maven-central-mirror.init.gradle"
+
       # gradlew, gradle-wrapper.jar, and local.properties are gitignored.
       # On main they were created by the APK compile in the same job before
       # this Gradle task ran. The parallel job never compiles an APK, so
@@ -835,6 +857,16 @@ jobs:
         with:
           gradle-version: '8.14.2'
           cache-read-only: true
+      - name: Route Maven Central through its mirror
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
+        # Flutter's included Gradle plugin build has no pluginManagement
+        # repositories, so Gradle falls back to the Plugin Portal and Maven
+        # Central, where run 47433285034 attempt 1 hit HTTP 429. An init script
+        # is the only repo-owned hook that reaches included builds.
+        run: |
+          gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$gradle_home/init.d"
+          cp .github/scripts/maven-central-mirror.init.gradle "$gradle_home/init.d/00-maven-central-mirror.init.gradle"
       - name: Install acceptance build tools
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         run: |
