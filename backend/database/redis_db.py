@@ -806,6 +806,20 @@ def cache_mcp_api_key(hashed_key: str, user_id: str, ttl: int = 3600) -> None:
     api_key_cache.fill_if_active(r, "mcp", hashed_key, [(f'mcp_api_key:{hashed_key}', user_id)], ttl)
 
 
+def claim_mcp_key_first_use(key_id: str, ttl: int = 7 * 24 * 60 * 60) -> bool:
+    """True for the first caller to report this MCP key's first use (telemetry only).
+
+    Concurrent first requests on a new key all read an empty ``last_used_at``;
+    this keeps ``MCP Key First Used`` to one row. Fails open: a Redis error
+    reports the use rather than losing it.
+    """
+    try:
+        return bool(r.set(f'mcp:key:first_use:{key_id}', '1', ex=ttl, nx=True))
+    except Exception as exc:  # noqa: BLE001 - telemetry dedupe must never fail auth
+        logger.warning('mcp key first-use claim failed error=%s', type(exc).__name__)
+        return True
+
+
 @try_catch_decorator
 def cache_mcp_api_key_auth_context(
     hashed_key: str,
@@ -816,8 +830,12 @@ def cache_mcp_api_key_auth_context(
     memory_grant_seeded: bool = True,
     auth_context_version: int = MCP_API_KEY_AUTH_CONTEXT_VERSION,
     ttl: int = 3600,
+    agent: Optional[str] = None,
 ) -> bool:
-    """Caches the user_id, key identity, and scopes for a given MCP API key."""
+    """Caches the user_id, key identity, and scopes for a given MCP API key.
+
+    ``agent`` is a telemetry label (config.mcp_agents); it never affects auth.
+    """
     cache_data = {
         "user_id": user_id,
         "scopes": scopes,
@@ -826,6 +844,8 @@ def cache_mcp_api_key_auth_context(
         "memory_grant_seeded": memory_grant_seeded,
         "auth_context_version": auth_context_version,
     }
+    if agent:
+        cache_data["agent"] = agent
     return api_key_cache.fill_if_active(
         r,
         "mcp",

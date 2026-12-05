@@ -66,10 +66,10 @@
   },
   "planned": [],
   "waiver": {
-   "monthly_usd": 675,
+   "monthly_usd": 685,
    "by": "David Zhang",
    "date": "2026-12-05",
-   "reason": "PostHog /flags requests from Android 1.0.573 (about 2,245 users) and other old builds cannot be cut without user-visible flag fallbacks; return to 500 when they upgrade (SCA-3665). Raised from 660 to 675 on 2026-12-04 to keep MCP Active in full for new-account retention indicators; confirmed by David Zhang on 2026-12-05 (ANX event:ev-46539da01ce0c492a125).",
+   "reason": "PostHog /flags requests from Android 1.0.573 (about 2,245 users) and other old builds cannot be cut without user-visible flag fallbacks; return to 500 when they upgrade (SCA-3665). Raised from 660 to 675 on 2026-12-04 to keep MCP Active in full for new-account retention indicators; confirmed by David Zhang on 2026-12-05 (ANX event:ev-46539da01ce0c492a125). Raised from 675 to 685 on 2026-12-05 by David Zhang in the agent connect PR (#27463) thread to keep Agent Key Created, Agent Connect Option Tapped and the Home agent card events in full, so the agent connect funnel reads exact counts.",
    "expires": "2027-01-31"
   }
  },
@@ -294,7 +294,14 @@
     "Pendant Stop Question Dismissed",
     "Capture Day Marked",
     "Add MCP Server Opened",
-    "MCP Active"
+    "MCP Active",
+    "Agent Key Created",
+    "Agent Connect Option Tapped",
+    "Home Agent Card Shown",
+    "Home Agent Card Tapped",
+    "Home Agent Card Dismissed",
+    "MCP Key Created",
+    "MCP Key First Used"
    ],
    "note": "Listed events skip the default sample; later sample stages still apply to them. $-events (except $rageclick) and names containing the hog-source markers also pass; that rule lives in the function source, not in inputs."
   },
@@ -3613,6 +3620,78 @@
     "contracts/analytics/consumers/capture-stall-prevalence.hogql"
    ],
    "note": "Pre-release sizing assumption (SCA-6567): one entry and at most one clear per condition per pendant user-day, while capture-stall-nudge-v1 resolves to shadow. Sized from the looser wedge signals measured in PostHog over 30 days to 2026-12-05 (upload_silence about 1,212 users/day, Local WAL Stuck about 738 users/day), assuming each stalled user-day also shows the matching signal that day: 2 x (1,212 + 738) = 3,900. Sampled at the 2% keep-list default, about 78 stored rows a day. Replace it with a 7-day count reweighted by omi_sample_pct once live."
+  },
+  "Agent Connect Option Tapped": {
+   "est_events_per_day": 300,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/agent-connect.sql"
+   ],
+   "note": "Mobile: a row tapped on Connect an Agent, the Home agent card or the onboarding AI step, with surface and option. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "Agent Key Created": {
+   "est_events_per_day": 40,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/agent-connect.sql"
+   ],
+   "note": "Mobile: an agent key made from Connect an Agent, by agent label and method (prompt or copied key). Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "Onboarding AI Tools Answered": {
+   "est_events_per_day": 155,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/agent-connect.sql"
+   ],
+   "note": "Mobile onboarding answer to which AI tools the person uses (one boolean per group). Kept by the onboard name rule. Estimate: Onboarding Step Found Omi Completed (155 a day), the step before it. Replace with a 7-day count once a release carries it."
+  },
+  "Home Agent Card Shown": {
+   "est_events_per_day": 2000,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/agent-connect.sql"
+   ],
+   "note": "Mobile Home card that offers Connect an Agent, at most once per local day per account. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "Home Agent Card Tapped": {
+   "est_events_per_day": 150,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/agent-connect.sql"
+   ],
+   "note": "Mobile Home agent card tapped. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "Home Agent Card Dismissed": {
+   "est_events_per_day": 400,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/agent-connect.sql"
+   ],
+   "note": "Mobile Home agent card swiped away. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "MCP Key Created": {
+   "est_events_per_day": 60,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "backend/docs/mcp-analytics.md"
+   ],
+   "note": "Server (backend/utils/mcp_key_telemetry.py): one row per MCP key made, with the bounded agent label from the key name. Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "MCP Key First Used": {
+   "est_events_per_day": 50,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "backend/docs/mcp-analytics.md"
+   ],
+   "note": "Server (backend/utils/mcp_key_telemetry.py): one row when an MCP key authenticates for the first time, with the agent label and hours since the key was made. Created minus first used, per agent, is the never-used count. Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
   }
  }
 }
