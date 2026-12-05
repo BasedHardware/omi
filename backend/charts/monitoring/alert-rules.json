@@ -22408,12 +22408,14 @@
       "user_impact": "An owner is missing the transcript for some recorded audio. Failed-held and quarantined units are the class that lost 165 segments on 2026-11-01.",
       "scope": "One lateness page: new-cohort uncommitted, quarantined, assignment-held and projection legs, plus all-epoch active compute commitments. Each source requires its own fresh sample; deliberate policy holds and dispositioned queue states remain excluded from the compute proxy.",
       "verification": "Read omi_batch_timeliness_new_over_sla_units and the leg label to find the class, then count that class with the batch custody census (counts only, ro-prod).",
-      "safe_next_action": "Redrive or settle the unit through the batch recovery runbook. Never delete staged audio. Set BATCH_TIMELINESS_ALARM_ENABLED=false only to silence a broken sample, never a real breach. Paused at the 2026-11-08 import preparation ruling; follow unpause_criteria before enabling notifications.",
+      "safe_next_action": "Redrive or settle the unit through the batch recovery runbook. Never delete staged audio. Set BATCH_TIMELINESS_ALARM_ENABLED=false only to silence a broken sample, never a real breach. For SCA-2116, see page_disposition and page_review_by.",
       "runbook": "backend/charts/monitoring/batch-projection/README.md",
       "threshold": "($A > 7200 && $B < 1200) || ($C > 7200 && $F < 120) for 5m",
       "evaluated_bad": "Synthetic: a new quarantined unit age 3h with a fresh timeliness sample, or an all-epoch compute commitment age 7201s with a fresh queue sample.",
       "evaluated_good": "Synthetic: neither fresh source measures a unit older than 7200s; unmeasured queue priorities are covered separately by the blind page.",
-      "unpause_criteria": "After #24731/#24893 drain work reaches production, require both fresh timeliness and queue sources below 7200s continuously for 24h, with no blind scan. The drain owner must approve a separate unpause change; missing or stale samples do not count as healthy."
+      "unpause_criteria": "After #24731/#24893 drain work reaches production, require both fresh timeliness and queue sources below 7200s continuously for 24h, with no blind scan. The drain owner must approve a separate unpause change; missing or stale samples do not count as healthy.",
+      "page_disposition": "Unpause with the scoped production apply (SCA-2116, R14). Counts-only replay ending 2026-12-01T12:55Z: 1,436 qualified minutes in one episode. Reduce the live 4h repeat to 24h. The replay estimates up to six notifications at 4h versus one at 24h for this sustained breach. This rule covers the lateness the Japanese provider-STT incident exposed. Owner: two-lane-lead. Review/expiry: 2026-12-08.",
+      "page_review_by": "2026-12-08"
     },
     "labels": {
       "alert_identity": "omi-batch-unit-unpublished-2h",
@@ -22425,7 +22427,7 @@
       "audience": "human",
       "owner": "two-lane-lead"
     },
-    "isPaused": true,
+    "isPaused": false,
     "notification_settings": {
       "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
@@ -22433,7 +22435,7 @@
       ],
       "group_wait": "30s",
       "group_interval": "5m",
-      "repeat_interval": "4h",
+      "repeat_interval": "24h",
       "mute_time_intervals": []
     },
     "record": null
@@ -22830,14 +22832,16 @@
       "user_impact": "A recording may wait without a transcript or summary; this observation does not change custody.",
       "scope": "record_pending entered via enqueued_at within the last 24h; legacy 8-72h stock is excluded from this page. Up to 1000 cohort rows, capped stock COUNT 5001. Entry must also be at/after the fixed 2026-11-04T09:27Z cutoff; rolling24h alone includes known 8-24h incident stock.",
       "verification": "Check the source observation timestamp and scan-truncated metric first. Bounded stock counts are lower bounds at their cap; compare consecutive samples.",
-      "safe_next_action": "Assign the affected lifecycle source to its owner. Restore the observer if stale or blind; use the approved bounded repair runbook after confirming the cohort. Do not replay historical stock automatically. Paused at the 2026-11-08 import preparation ruling; follow unpause_criteria before enabling notifications.",
+      "safe_next_action": "Assign the affected lifecycle source to its owner. Restore the observer if stale or blind; use the approved bounded repair runbook after confirming the cohort. Do not replay historical stock automatically. For SCA-2116, see page_disposition and page_review_by.",
       "runbook": "backend/charts/monitoring/lifecycle-alarms.md",
       "threshold": "max(omi_batch_record_pending_new_oldest_age_seconds and ignoring(state, lane) (time() - omi_batch_record_pending_observed_at_seconds < 900)) > 7200 for 10m",
       "evidence_date": "2026-11-04",
       "intended_final_threshold": ">7200 for 10m; review after the freshtitles backlog drain. Age thresholds remain the lifecycle budget.",
       "evaluated_bad": "Synthetic: a fresh observation exceeds 7200 continuously for 10m.",
       "evaluated_good": "Synthetic: only pre-cohort legacy rows are late, or the observed value is within its budget.",
-      "unpause_criteria": "After #24893 record-admission drain work reaches production, require fresh, untruncated record_pending cohort observations below 7200s continuously for 24h. The lifecycle owner must approve a separate unpause change; missing or stale samples do not count as healthy."
+      "unpause_criteria": "After #24893 record-admission drain work reaches production, require fresh, untruncated record_pending cohort observations below 7200s continuously for 24h. The lifecycle owner must approve a separate unpause change; missing or stale samples do not count as healthy.",
+      "page_disposition": "Unpause with the scoped production apply (SCA-2116, R14). Counts-only replay ending 2026-12-01T12:55Z: 1,431 qualified minutes in one episode. Reduce the live 4h repeat to 24h. The replay estimates up to six notifications at 4h versus one at 24h for this sustained breach. Owner: two-lane-lead. Review/expiry: 2026-12-08.",
+      "page_review_by": "2026-12-08"
     },
     "labels": {
       "severity": "critical",
@@ -22849,7 +22853,7 @@
       "audience": "human",
       "owner": "two-lane-lead"
     },
-    "isPaused": true,
+    "isPaused": false,
     "notification_settings": {
       "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
@@ -22857,7 +22861,7 @@
       ],
       "group_wait": "30s",
       "group_interval": "5m",
-      "repeat_interval": "4h",
+      "repeat_interval": "24h",
       "mute_time_intervals": []
     },
     "record": null
@@ -23783,14 +23787,16 @@
       "user_impact": "A recording may wait without a transcript or summary; this observation does not change custody.",
       "scope": "Active obligations entered via first_pending_at within the last 24h; fresh includes non-backfill and pending first summaries. Dormant receipts and legacy stock are excluded. Cohort page cap 1000. Entry must also be at/after the fixed 2026-11-04T09:27Z cutoff; rolling24h alone includes known 8-24h incident stock.",
       "verification": "Check the source observation timestamp and scan-truncated metric first. Bounded stock counts are lower bounds at their cap; compare consecutive samples.",
-      "safe_next_action": "Assign the affected lifecycle source to its owner. Restore the observer if stale or blind; use the approved bounded repair runbook after confirming the cohort. Do not replay historical stock automatically. Paused at the 2026-11-08 import preparation ruling; follow unpause_criteria before enabling notifications.",
+      "safe_next_action": "Assign the affected lifecycle source to its owner. Restore the observer if stale or blind; use the approved bounded repair runbook after confirming the cohort. Do not replay historical stock automatically. For SCA-2116, see page_disposition and page_review_by.",
       "runbook": "backend/charts/monitoring/lifecycle-alarms.md",
       "threshold": "max(omi_enrichment_obligation_new_oldest_age_seconds{lane=\"fresh\"} and ignoring(state, lane) (time() - omi_enrichment_obligation_observed_at_seconds < 1200)) > 3600 for 10m",
       "evidence_date": "2026-11-04",
       "intended_final_threshold": ">3600 for 10m; review after the freshtitles backlog drain. Age thresholds remain the lifecycle budget.",
       "evaluated_bad": "Synthetic: a fresh observation exceeds 3600 continuously for 10m.",
       "evaluated_good": "Synthetic: only pre-cohort legacy rows are late, or the observed value is within its budget.",
-      "unpause_criteria": "After #24893 enrichment drain work reaches production, require fresh, untruncated fresh-cohort observations below 3600s continuously for 24h. The lifecycle owner must approve a separate unpause change; missing or stale samples do not count as healthy."
+      "unpause_criteria": "After #24893 enrichment drain work reaches production, require fresh, untruncated fresh-cohort observations below 3600s continuously for 24h. The lifecycle owner must approve a separate unpause change; missing or stale samples do not count as healthy.",
+      "page_disposition": "Unpause with the scoped production apply (SCA-2116, R14). Counts-only replay ending 2026-12-01T12:55Z: 1,431 qualified minutes in one episode. Reduce the live 4h repeat to 24h. The replay estimates up to six notifications at 4h versus one at 24h for this sustained breach. Owner: two-lane-lead. Review/expiry: 2026-12-08.",
+      "page_review_by": "2026-12-08"
     },
     "labels": {
       "severity": "critical",
@@ -23802,7 +23808,7 @@
       "audience": "human",
       "owner": "two-lane-lead"
     },
-    "isPaused": true,
+    "isPaused": false,
     "notification_settings": {
       "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
@@ -23810,7 +23816,7 @@
       ],
       "group_wait": "30s",
       "group_interval": "5m",
-      "repeat_interval": "4h",
+      "repeat_interval": "24h",
       "mute_time_intervals": []
     },
     "record": null
@@ -26019,13 +26025,15 @@
       "user_impact": "Batch audio may wait longer for admission or publication.",
       "scope": "Completed owner_drain turns, fleet-weighted over 5m; only fresh all-epoch projection debt enables the alert. No turn samples while debt exists count as zero progress. Alert-only; no scheduler, ramp, rollback or autoscaling consumer. Log windows end 10m ago to allow ingestion; pending duration is unchanged.",
       "verification": "Compare turn count, stop=claim_busy count and sum(advanced) from the exact owner_drain turn log. Verify the timeliness observation is under 1200 seconds old; inspect existing stale/blind alerts if absent. Compare the window ending 10 minutes ago, not the current incomplete bucket.",
-      "safe_next_action": "Confirm source freshness and the serving release, then notify the drain coordinator. This alert authorizes no runtime changes. Paused at the 2026-11-08 import preparation ruling; follow unpause_criteria before enabling notifications.",
+      "safe_next_action": "Confirm source freshness and the serving release, then notify the drain coordinator. This alert authorizes no runtime changes. For SCA-2116, see page_disposition and page_review_by.",
       "runbook": "backend/charts/monitoring/batch-projection/pipeline-alerts.md",
       "threshold": "($A > 0.5 || $B < 10) && $C > 0 for 15m",
-      "review_by": "2026-11-07",
+      "review_by": "2026-12-08",
       "evaluated_bad": "Synthetic threshold breach sustained through the pending period.",
       "evaluated_good": "Synthetic recovery below the strict threshold; no held rows or no projection debt.",
-      "unpause_criteria": "After #24731 projection drain work reaches production, require fresh projection-debt samples and complete delayed turn metrics continuously for 24h: either no pending projection debt, or claim_busy share <=0.5 and progress >=10 rows/s. The drain owner must approve a separate unpause change; missing or stale samples do not count as healthy."
+      "unpause_criteria": "After #24731 projection drain work reaches production, require fresh projection-debt samples and complete delayed turn metrics continuously for 24h: either no pending projection debt, or claim_busy share <=0.5 and progress >=10 rows/s. The drain owner must approve a separate unpause change; missing or stale samples do not count as healthy.",
+      "page_disposition": "Unpause with the scoped production apply (SCA-2116, R14). Counts-only replay ending 2026-12-01T12:55Z: 1,426 qualified minutes in one episode. Keep the live 24h repeat. The replay estimates one notification for this sustained breach. Owner: omi-pipeline. Review/expiry: 2026-12-08.",
+      "page_review_by": "2026-12-08"
     },
     "labels": {
       "alert_identity": "omi-pipeline-projection-drain-stall",
@@ -26037,7 +26045,7 @@
       "audience": "human",
       "owner": "omi-pipeline"
     },
-    "isPaused": true,
+    "isPaused": false,
     "notification_settings": {
       "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
@@ -26126,13 +26134,15 @@
       "user_impact": "Batch audio may wait longer for admission or publication.",
       "scope": "All-epoch stock age by leg, including rows before the timeliness epoch and older than 24h. Fresh sample required; no capped lifecycle cohort gauge. Alert-only; no scheduler, ramp, rollback or autoscaling consumer.",
       "verification": "Read the leg label and compare the oldest indexed row timestamp: committed_at for quarantine_held, enqueued_at for assignment_held and record_pending. Check the existing sample-stale alert.",
-      "safe_next_action": "Confirm source freshness and the serving release, then notify the drain coordinator. This alert authorizes no runtime changes. Paused at the 2026-11-08 import preparation ruling; follow unpause_criteria before enabling notifications.",
+      "safe_next_action": "Confirm source freshness and the serving release, then notify the drain coordinator. This alert authorizes no runtime changes. For SCA-2116, see page_disposition and page_review_by.",
       "runbook": "backend/charts/monitoring/batch-projection/pipeline-alerts.md",
       "threshold": "$A > 21600 for 10m",
-      "review_by": "2026-11-07",
+      "review_by": "2026-12-08",
       "evaluated_bad": "Synthetic threshold breach sustained through the pending period.",
       "evaluated_good": "Synthetic recovery below the strict threshold; no held rows or no projection debt.",
-      "unpause_criteria": "After #24731/#24893 drain work and the N5 invalid-clock sampler guard reach production, require fresh samples of every held leg below 21600s continuously for 24h. The drain owner must approve a separate unpause change; missing, stale or undated samples do not count as healthy."
+      "unpause_criteria": "After #24731/#24893 drain work and the N5 invalid-clock sampler guard reach production, require fresh samples of every held leg below 21600s continuously for 24h. The drain owner must approve a separate unpause change; missing, stale or undated samples do not count as healthy.",
+      "page_disposition": "Unpause with the scoped production apply (SCA-2116, R14). Counts-only replay ending 2026-12-01T12:55Z: 1,431 qualified minutes across three simultaneous held-leg episodes in one notification group. Keep the live 24h repeat. The replay estimates one notification for this sustained breach. Owner: omi-pipeline. Review/expiry: 2026-12-08.",
+      "page_review_by": "2026-12-08"
     },
     "labels": {
       "alert_identity": "omi-pipeline-held-row-age",
@@ -26144,7 +26154,7 @@
       "audience": "human",
       "owner": "omi-pipeline"
     },
-    "isPaused": true,
+    "isPaused": false,
     "notification_settings": {
       "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
@@ -36648,5 +36658,323 @@
       "mute_time_intervals": []
     },
     "record": null
+  },
+  {
+    "uid": "omi-batch-privacy-late-sweep-stalled",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Batch privacy erasure",
+    "title": "Delayed privacy erasure made no progress for 6 hours",
+    "condition": "F",
+    "data": [
+      {
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max(omi_batch_pipeline_privacy_post_window_proof_due{project_id=\"based-hardware\"} and topk by (project_id) (1, (omi_batch_pipeline_privacy_post_window_census_observed_at_seconds{project_id=\"based-hardware\"} > 0) and (time() - omi_batch_pipeline_privacy_post_window_census_observed_at_seconds{project_id=\"based-hardware\"} < 900) and omi_batch_pipeline_privacy_post_window_proof_due{project_id=\"based-hardware\"})) or vector(0)",
+          "instant": true,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "sum(increase(omi_batch_pipeline_privacy_post_window_outcomes_total{project_id=\"based-hardware\",stage=\"proof\",outcome=~\"superseded|scope_verified|proof_unresolved\"}[15m])) or vector(0)",
+          "instant": true,
+          "refId": "B"
+        }
+      },
+      {
+        "refId": "C",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max(omi_batch_pipeline_privacy_post_window_execution_due{project_id=\"based-hardware\"} and topk by (project_id) (1, (omi_batch_pipeline_privacy_post_window_census_observed_at_seconds{project_id=\"based-hardware\"} > 0) and (time() - omi_batch_pipeline_privacy_post_window_census_observed_at_seconds{project_id=\"based-hardware\"} < 900) and omi_batch_pipeline_privacy_post_window_execution_due{project_id=\"based-hardware\"})) or vector(0)",
+          "instant": true,
+          "refId": "C"
+        }
+      },
+      {
+        "refId": "D",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "sum(increase(omi_batch_pipeline_privacy_post_window_outcomes_total{project_id=\"based-hardware\",stage=\"execution\",outcome=~\"completed|superseded\"}[15m])) or vector(0)",
+          "instant": true,
+          "refId": "D"
+        }
+      },
+      {
+        "refId": "E",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "E",
+          "type": "math",
+          "expression": "($A > 0 && $B == 0) || ($C > 0 && $D == 0)"
+        }
+      },
+      {
+        "refId": "F",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "F",
+          "type": "threshold",
+          "expression": "E",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  0
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "6h",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
+      "summary": "For six hours a late-sweep stage had due intents and settled none of them.",
+      "user_impact": "Artifacts that landed after a privacy change or account deletion stay stored until the stalled stage drains.",
+      "scope": "Production FSR-leader late-sweep census (exact due counts) and per-stage settled outcomes in 15-minute windows; proof settles as superseded, scope_verified or proof_unresolved, execution as completed or superseded. A paused bpp_late_erasure_execute with due execution rows fires this page.",
+      "verification": "In Grafana Explore on gmp-cloud-run, read omi_batch_pipeline_privacy_post_window_proof_due, _execution_due and increase(omi_batch_pipeline_privacy_post_window_outcomes_total[1h]) by stage and outcome; check the 'batch privacy late sweep tick' log line.",
+      "safe_next_action": "Check is_conversation_batch_purge_dispatch_configured, the FSR leader, bpp_late_erasure_execute and the tick's retry error types. Preserve legal-hold fences; do not bulk-delete intents.",
+      "runbook": "backend/docs/listen_pusher_pipeline/changes/2026-11-24-batch-privacy-window.md"
+    },
+    "labels": {
+      "alert_identity": "omi-batch-privacy-late-sweep-stalled",
+      "component": "batch-pipeline",
+      "impact": "product",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "tier": "page",
+      "audience": "human",
+      "owner": "omi-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": []
+    }
+  },
+  {
+    "uid": "omi-bpp-account-deletion-overdue",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Batch privacy erasure",
+    "title": "Sev1: account-deletion erasure pending over 24 hours",
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max(omi_batch_pipeline_privacy_post_window_account_deleted_oldest_age_seconds{project_id=\"based-hardware\"} and topk by (project_id) (1, (omi_batch_pipeline_privacy_post_window_census_observed_at_seconds{project_id=\"based-hardware\"} > 0) and (time() - omi_batch_pipeline_privacy_post_window_census_observed_at_seconds{project_id=\"based-hardware\"} < 900) and omi_batch_pipeline_privacy_post_window_account_deleted_oldest_age_seconds{project_id=\"based-hardware\"})) or vector(0)",
+          "instant": true,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "type": "threshold",
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  86400
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "0s",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
+      "summary": "An account_deleted late-sweep intent has been pending for more than 24 hours since the deletion wipe committed.",
+      "user_impact": "A deleted account may still have batch artifacts stored more than a day after deletion.",
+      "scope": "Production FSR-leader census of pending account_deleted intents (execute_at or due_at present), aged from the wipe commit. Dead-lettered rows alert through dead-letter stock instead.",
+      "verification": "In Grafana Explore on gmp-cloud-run, read omi_batch_pipeline_privacy_post_window_account_deleted_oldest_age_seconds with its census observation time.",
+      "safe_next_action": "Sev1. Confirm bpp_late_erasure_execute is on and BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS admits account_deleted, then check legal holds and the tick's error types for that row. Preserve legal-hold fences.",
+      "runbook": "backend/docs/listen_pusher_pipeline/changes/2026-11-24-batch-privacy-window.md"
+    },
+    "labels": {
+      "alert_identity": "omi-bpp-account-deletion-overdue",
+      "component": "batch-pipeline",
+      "impact": "product",
+      "severity": "critical",
+      "instatus_component": "speech-processing",
+      "tier": "page",
+      "audience": "human",
+      "owner": "omi-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "30s",
+      "group_interval": "5m",
+      "repeat_interval": "4h",
+      "mute_time_intervals": []
+    }
+  },
+  {
+    "uid": "omi-bpp-late-sweep-census-stale",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Batch privacy erasure",
+    "title": "Delayed privacy erasure census is stale",
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "((time() - max((omi_batch_pipeline_privacy_post_window_census_observed_at_seconds{project_id=\"based-hardware\"} > 0))) >= bool 900) or vector(1)",
+          "instant": true,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "type": "threshold",
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  0
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
+      "summary": "For five minutes no late-sweep census observation has been younger than 15 minutes.",
+      "user_impact": "The stall page and the account-deletion Sev1 cannot see the backlog.",
+      "scope": "Agent tier. Production census freshness across replicas; the FSR leader publishes it on each reconcile tick.",
+      "verification": "In Grafana Explore on gmp-cloud-run, check omi_batch_pipeline_privacy_post_window_census_observed_at_seconds.",
+      "safe_next_action": "Check the FSR leader's reconcile tick and the 'late sweep census unavailable' warning. Route to Omi Pipeline.",
+      "runbook": "backend/docs/listen_pusher_pipeline/changes/2026-11-24-batch-privacy-window.md"
+    },
+    "labels": {
+      "alert_identity": "omi-bpp-late-sweep-census-stale",
+      "component": "batch-pipeline",
+      "impact": "product",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "omi-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    }
   }
 ]

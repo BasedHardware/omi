@@ -1283,6 +1283,19 @@ class CaptureController extends ChangeNotifier
   DateTime? get liveCaptureStartedAt =>
       _usesNativeIngress ? (pendantCaptureVerified ? _verifiedIngressStartedAt : null) : _recordingTelemetry.startedAt;
 
+  /// When this recording's current conversation window opened on this phone, or null: the recording's
+  /// start, or the last close this recording kept streaming through, whichever is later. A pendant that
+  /// streams without a break carries many conversations, so [liveCaptureStartedAt] names the whole
+  /// session, never the conversation in progress.
+  DateTime? get liveWindowStartedAt {
+    final start = liveCaptureStartedAt;
+    final rolled = _liveWindowRolledAt;
+    if (start == null || rolled == null) return start;
+    return rolled.isAfter(start) ? rolled : start;
+  }
+
+  DateTime? _liveWindowRolledAt;
+
   StreamSubscription<Object>? _audioSubscriptionErrors;
   DateTime? _verifiedIngressStartedAt;
   String? _ingressDeviceId;

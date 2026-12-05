@@ -500,9 +500,6 @@ environments:
             category: ops_kill
           LIVE_PRIVACY_LEASE_SERVE_PERCENT: {value: '0', category: rollout}
           LIVE_PRIVACY_LEASE_TOMBSTONES: {value: 'false', category: rollout}
-          DELETION_MARKER_FOUND_CACHE:
-            value: 'false'
-            category: ops_kill
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
             category: ops_kill
@@ -511,9 +508,6 @@ environments:
             category: ops_kill
           LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
           PUSHER_CREATOR_FILTER_FIRST:
-            value: 'true'
-            category: ops_kill
-          BATCH_READY_COUNT_CAP_ENABLED:
             value: 'true'
             category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
@@ -631,6 +625,12 @@ environments:
           CONVERSATION_RELEVANCE_JEV_PERCENT:
             category: ops_kill
             value: '0'
+          DELETION_MARKER_FOUND_CACHE:
+            value: 'false'
+            category: ops_kill
+          BATCH_READY_COUNT_CAP_ENABLED:
+            value: 'true'
+            category: ops_kill
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
@@ -3061,10 +3061,10 @@ environments:
             category: reliability
           AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-          AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'false', category: rollout}
+          AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-          AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '0'}
-          BUCKET_AUDIO_DERIVED: {value: '', category: rollout}
+          AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
+          BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
           LIVE_CAPTURE_WINDOW_MERGE_UNION: {category: rollout, value: 'true'}
           LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS: {category: rollout, value: 'true'}
           SONIOX_CAPTURE_AXIS_DIAGNOSTICS: {category: rollout, value: 'true'}
@@ -3314,6 +3314,7 @@ environments:
           BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
           BATCH_PIPELINE_RECOVERY_UID_ALLOWLIST: {value: '', category: rollout}
+          BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
           STT_CAP_DISPATCH_ENFORCEMENT:
             secret:
@@ -3416,6 +3417,10 @@ environments:
             value: omi-flags
             category: service_discovery
           OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
+          BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
+          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
           PARAKEET_WINDOW_REPLICA_RECOVERY_ENABLED:
             value: 'false'
             category: ops_kill
@@ -3541,9 +3546,6 @@ environments:
             category: ops_kill
           LIVE_PRIVACY_LEASE_SERVE_PERCENT: {value: '0', category: rollout}
           LIVE_PRIVACY_LEASE_TOMBSTONES: {value: 'false', category: rollout}
-          DELETION_MARKER_FOUND_CACHE:
-            value: 'false'
-            category: ops_kill
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
             category: ops_kill
@@ -3552,9 +3554,6 @@ environments:
             category: ops_kill
           LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
           PUSHER_CREATOR_FILTER_FIRST:
-            value: 'true'
-            category: ops_kill
-          BATCH_READY_COUNT_CAP_ENABLED:
             value: 'true'
             category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
@@ -3622,10 +3621,10 @@ environments:
           CANDIDATES_COMPATIBILITY_CACHE_TTL_SECONDS: {value: '30', category: rollout}
           AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-          AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'false', category: rollout}
+          AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-          AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '0'}
-          BUCKET_AUDIO_DERIVED: {value: '', category: rollout}
+          AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
+          BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
           LIVE_CAPTURE_WINDOW_MERGE_UNION: {category: rollout, value: 'true'}
           LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS: {category: rollout, value: 'true'}
           SONIOX_CAPTURE_AXIS_DIAGNOSTICS: {category: rollout, value: 'true'}
@@ -3742,6 +3741,10 @@ environments:
             value: omi-flags
             category: service_discovery
           OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
+          BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
+          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
           HOSTED_DIARIZATION_API_URL:
             value: http://172.16.160.20/diarizer-batch
             category: service_discovery
@@ -4268,7 +4271,7 @@ environments:
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-            AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
+            AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '100'}
             BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
             REDIS_DB_PORT:
               value: '13151'
@@ -4438,6 +4441,7 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             FROM_SEGMENTS_CONTINUED_PROCESSING_MODE: {value: shadow, category: rollout}
             FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT: {value: '1', category: rollout}
             TYPESENSE_HOST_PORT: {value: '443', category: rollout}
@@ -4612,7 +4616,11 @@ environments:
               value: omi-flags
               category: service_discovery
             OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
-            MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD: {value: '0', category: rollout}
+            MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD: {value: '1683', category: rollout}
+            BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
+            AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
             HOSTED_DIARIZATION_API_URL:
               value: http://172.16.160.20/diarizer-batch
               category: service_discovery
@@ -4650,6 +4658,9 @@ environments:
             DREAM_AGENT_DAILY_USD: {value: '20', category: rollout}
             DREAM_AGENT_TOKENS_PER_MINUTE: {value: '2000000', category: rollout}
             POSTHOG_BILLING_API_KEY:
+              value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y
+              category: telemetry
+            POSTHOG_CAPTURE_MARK_TOKEN:
               value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y
               category: telemetry
             MENTOR_PIPELINE: {value: cohort, category: rollout}
@@ -4906,7 +4917,7 @@ environments:
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-            AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
+            AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '100'}
             BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
             OMI_VERTEX_RESERVATION_PROJECT:
               value: based-hardware
@@ -5087,6 +5098,7 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_DUPLICATE_SHADOW_PRE_FENCE: {value: 'true', category: rollout}
@@ -5263,6 +5275,10 @@ environments:
               category: service_discovery
             OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
             SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
+            BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
+            AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
             HOSTED_DIARIZATION_API_URL:
               value: http://172.16.160.20/diarizer-batch
               category: service_discovery
@@ -5564,7 +5580,7 @@ environments:
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-            AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
+            AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '100'}
             BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
             REDIS_DB_PORT:
               value: '13151'
@@ -5722,6 +5738,7 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             CONVERSATIONS_V3_FAST_FINISH:
               value: 'on'
               category: ops_kill
@@ -5895,6 +5912,10 @@ environments:
             ENRICHMENT_TASKS_OIDC_AUDIENCE:
               value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run
               category: service_auth
+            BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
+            AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
             HOSTED_DIARIZATION_API_URL:
               value: http://172.16.160.20/diarizer-batch
               category: service_discovery
@@ -6185,7 +6206,7 @@ environments:
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-            AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
+            AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '100'}
             BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
             REDIS_DB_PORT:
               value: '13151'
@@ -6312,6 +6333,7 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             TYPESENSE_HOST_PORT: {value: '443', category: rollout}
             SYNC_LINEAGE_RESOLVE_ENABLED: {value: 'true', category: rollout}
             NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
@@ -6512,6 +6534,9 @@ environments:
             BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS:
               value: '900'
               category: reliability
+            BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS:
+              value: '172800'
+              category: reliability
             BATCH_PIPELINE_SERVING_METRICS_MIN_REFRESH_SECONDS:
               value: '60'
               category: reliability
@@ -6524,6 +6549,10 @@ environments:
             BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED:
               value: 'true'
               category: ops_kill
+            BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
+            AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
             DREAM_AGENT_ENABLED: {value: 'true', category: rollout}
             DREAM_AGENT_CONCURRENCY:
@@ -6751,7 +6780,7 @@ environments:
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-            AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
+            AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '100'}
             BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
             REDIS_DB_PORT:
               value: '13151'
@@ -6878,6 +6907,7 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             TYPESENSE_HOST_PORT: {value: '443', category: rollout}
             SYNC_LINEAGE_RESOLVE_ENABLED: {value: 'true', category: rollout}
             NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
@@ -7078,9 +7108,16 @@ environments:
             BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS:
               value: '900'
               category: reliability
+            BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS:
+              value: '172800'
+              category: reliability
             BATCH_PIPELINE_SERVING_METRICS_MIN_REFRESH_SECONDS:
               value: '60'
               category: reliability
+            BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
+            AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
             DREAM_AGENT_ENABLED: {value: 'true', category: rollout}
             DREAM_AGENT_CONCURRENCY:

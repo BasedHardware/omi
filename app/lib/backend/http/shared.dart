@@ -854,6 +854,7 @@ Future<http.MultipartRequest> _buildMultipartRequest({
   required String method,
   Future<void>? abortTrigger,
   Map<String, File> namedFiles = const {},
+  Map<String, List<int>> wireBytes = const {},
 }) async {
   // Abortable when a trigger is supplied: an abandoned POST (setup deadline
   // expired) must not keep running server-side, or a user retry submits the
@@ -865,6 +866,11 @@ Future<http.MultipartRequest> _buildMultipartRequest({
   request.fields.addAll(fields);
 
   for (var file in files) {
+    final replacement = wireBytes[file.path];
+    if (replacement != null) {
+      request.files.add(http.MultipartFile.fromBytes(fileFieldName, replacement, filename: basename(file.path)));
+      continue;
+    }
     var stream = http.ByteStream(file.openRead());
     var length = await file.length();
     var multipartFile = http.MultipartFile(fileFieldName, stream, length, filename: basename(file.path));
@@ -899,6 +905,7 @@ Future<http.Response> makeMultipartApiCall({
   String method = 'POST',
   UploadProgressCallback? onUploadProgress,
   Map<String, File> namedFiles = const {},
+  Map<String, List<int>> wireBytes = const {},
   void Function() Function(int bytes)? onAttemptBody,
 }) async {
   Future<http.Response> send(http.MultipartRequest request) async {
@@ -928,6 +935,7 @@ Future<http.Response> makeMultipartApiCall({
       fileFieldName: fileFieldName,
       method: method,
       namedFiles: namedFiles,
+      wireBytes: wireBytes,
     );
 
     var response = await send(request);
@@ -947,6 +955,7 @@ Future<http.Response> makeMultipartApiCall({
             fileFieldName: fileFieldName,
             method: method,
             namedFiles: namedFiles,
+            wireBytes: wireBytes,
           );
           return send(request);
         },

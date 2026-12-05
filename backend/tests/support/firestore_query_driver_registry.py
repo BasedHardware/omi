@@ -178,11 +178,14 @@ BODY_DIGEST = {
     'utils.support.retention._select_conversations': 'f36920350f4e3a557e0e474e8801ae414c21ce67203e0627f7a39ba820243d16',
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
-    'database.conversations_v3.commit_projection': 'c1f4e0160e9fbe6fe0d8d0e7287d15cfe04f1748a3249f6c5b3c0960344aeee4',
+    'database.conversations_v3.commit_projection': '6e91d5a3629ebb1897b4580d7b4e5e5f12ac7d591a2fcf99c9b3fc6f256af1b8',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
-    'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': 'c6c886e2f62832e256bc55659a2526732015d4258d279740eadabcb5d976d718',
+    # Re-reviewed (SCA-6348): execution budget and reason filter reuse due_jobs; census in late_sweep_backlog.
+    'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': 'e9717726b19f23fbafa41d4a86b0e3248ac5978a142ce00030ef0aa9566b8b03',
+    'database.batch_privacy_late_sweeps._count': '1d0f2a0724be87826c3ced23fce12e569cf1a17c43ca51477bafd80dfd676d19',
+    'database.batch_privacy_late_sweeps._publish_backlog': '1978babe750f3a00173df5669bac7734854d37074b40cc7028d0f3bf2d785241',
     'database.batch_pipeline_conversation_purge_scans.run_job': 'fe5d30b77da198a7e0dc188115c8906fb6446925079a4e96339d36675a55faeb',
     'database.batch_pipeline_store.FirestoreStore.protected_retries': 'b55d2960c94057cb8df9b9cdd2e7728b6af63728bc0a2cb6f5bd333efed443a2',
     'database.batch_pipeline_store.FirestoreTransaction.protected_ready': 'c722019b927498cd74c6d5c4d3e52506c4e1318ef5ae74da4ddd17af978ae564',
@@ -503,6 +506,36 @@ _add(
         'database.new_owner_offers.closing_between',
         base={'after': T0, 'until': T0 + timedelta(hours=24)},
         neutrals={'limit': _LIMIT},
+    )
+)
+# Late-sweep census (SCA-6348): exact single-field range counts and oldest rows, the parked-proof
+# count, and a bounded single-field equality scan of account_deleted intents. No composite index.
+_add(DriverEntry('database.batch_privacy_late_sweeps.late_sweep_backlog', base={'now': T0}))
+_add(
+    CoveredByEntry(
+        'database.batch_privacy_late_sweeps._count',
+        ('database.batch_privacy_late_sweeps.late_sweep_backlog',),
+        'Aggregates the census queries late_sweep_backlog builds; it adds no shape of its own.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.batch_privacy_late_sweeps._count'],
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.batch_privacy_late_sweeps._publish_backlog',
+        ('database.batch_privacy_late_sweeps.late_sweep_backlog',),
+        'Publishes gauges from the census; its only Firestore reads are late_sweep_backlog.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.batch_privacy_late_sweeps._publish_backlog'],
+    )
+)
+# Operator re-drive of parked proofs: single-field equality on the cause, bounded.
+_add(
+    DriverEntry(
+        'database.batch_privacy_late_sweeps.resolve_unresolved_proofs',
+        base={'cause': 'scope_history_ambiguous', 'decision': 'retry'},
+        neutrals={'limit': _LIMIT, 'dry_run': (True, 'reads the same rows; only skips the guarded updates')},
+        domains={'include_dead_letters': [False, True]},
     )
 )
 # Play billing reconcile: one single-field ``next_check_at`` range, oldest first.
@@ -4981,3 +5014,20 @@ _add(
 
 for _composer_default_context_entry in composer_default_context_entries():
     _add(_composer_default_context_entry)
+
+
+for _entry in (
+    DriverEntry(
+        'database.raw_live_routes.committed_receipts',
+        base={'uid': UID, 'cid': 'conv-1'},
+        neutrals={
+            'limit': (64, 'inventory cap with one overflow sentinel'),
+            'timeout': (10, 'RPC deadline only, orthogonal to the query shape'),
+        },
+    ),
+    DriverEntry(
+        'database.raw_live_route_writes.delete_conversation_routes',
+        base={'uid': UID, 'cid': 'conv-1'},
+    ),
+):
+    _add(_entry)

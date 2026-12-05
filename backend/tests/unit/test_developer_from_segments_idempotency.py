@@ -1007,6 +1007,7 @@ async def test_notes_continue_after_http_deadline_and_same_row_replays(
         'phase',
         'client_kind',
         'keyed',
+        'continued',
         'http_status',
         'http_finished_ms',
         'intake_finished_ms',
@@ -1018,6 +1019,7 @@ async def test_notes_continue_after_http_deadline_and_same_row_replays(
     }
     assert all(entry.keys() <= allowed_fields for entry in timing_entries)
     assert all(entry['client_kind'] == client_kind and entry['keyed'] is True for entry in timing_entries)
+    assert all(entry['continued'] is (mode == 'serve') for entry in timing_entries)
 
 
 def test_timing_emits_closed_label_and_one_http_entry_when_worker_finishes_first(caplog):
@@ -1032,6 +1034,7 @@ def test_timing_emits_closed_label_and_one_http_entry_when_worker_finishes_first
     assert record.phase == 'http'
     assert record.client_kind == 'unknown'
     assert record.keyed is False
+    assert record.continued is False
     assert record.persisted_ms <= record.worker_finished_ms <= record.http_finished_ms
     assert 'untrusted-platform' not in record.getMessage()
 

@@ -345,9 +345,14 @@ def entries():
         ),
         DriverEntry(
             'database.batch_pipeline_quarantine_recovery.fresh_recovery_candidates',
-            domains={'namespace': namespaces, 'after': [None, {'at': 1.0, 'id': 'held-09'}], 'catchup': [False, True]},
+            domains={'namespace': namespaces, 'after': [None, {'at': 1.0, 'id': 'held-09'}]},
+            profiles=(
+                CallerProfile('fresh', {'catchup': [False], 'before': [None], 'recovery_state': ['held']}),
+                CallerProfile('catchup', {'catchup': [True], 'before': [None], 'recovery_state': ['held']}),
+                CallerProfile('parking', {'catchup': [False], 'before': [10.0], 'recovery_state': ['failed_held']}),
+            ),
             neutrals={
-                'since': (1.0, 'window lower bound operand only'),
+                'since': (1.0, 'quarantine-time lower bound operand only'),
                 'limit': (10, 'bounded page size'),
             },
         ),

@@ -6,6 +6,7 @@ import 'package:omi/services/capture/end_checkpoint.dart';
 import 'package:omi/services/experiments/wal_source_positions.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_ring_position.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 
 /// One batch is one server-side sync job, and a job must finish inside the
 /// backend's 600s stale guard (backend/database/sync_jobs.py). The job's cost
@@ -303,7 +304,12 @@ List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds, {String Functio
   if (indexed.isEmpty) return const [];
   final ordered = [for (final entry in indexed) entry.$1];
   bool isEndFile(Wal wal) => EndCheckpointUploads.endIdFor([wal.filePath ?? '']) != null;
-  if (isEndFile(ordered.first)) return [ordered.first];
+  // The backend admission key covers the entire bundle. Keep each positioned
+  // safety WAL's identity stable if more audio seals during an ambiguous POST.
+  final shared = ReliabilityExperiments.enabled('shared_capture_receipts');
+  bool singleJob(Wal wal) =>
+      isEndFile(wal) || (shared && wal.conversationId?.isNotEmpty == true && captureEvidenceWalClaimable(wal));
+  if (singleJob(ordered.first)) return [ordered.first];
   final conversationId = ordered.first.conversationId;
   final recordingSessionId = ordered.first.recordingSessionId;
   final phone = _isPhoneMicrophoneUpload(ordered.first);
@@ -313,7 +319,7 @@ List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds, {String Functio
   final group = ordered
       .where(
         (wal) =>
-            !isEndFile(wal) &&
+            !singleJob(wal) &&
             _isPhoneMicrophoneUpload(wal) == phone &&
             wal.conversationId == conversationId &&
             wal.recordingSessionId == recordingSessionId &&

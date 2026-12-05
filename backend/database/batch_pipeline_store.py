@@ -1214,7 +1214,7 @@ def is_queue_dispositioned(job: dict[str, Any]) -> bool:
     A completed terminal marker alone is insufficient: result_ready still owes
     its ordered commit. Unknown states remain measured, so schema drift fails closed.
     """
-    return job.get('state') in {'dead', 'quarantined', 'committed', 'privacy_blocked'}
+    return job.get('state') in {'dead', 'quarantined', 'quarantine_parked', 'committed', 'privacy_blocked'}
 
 
 def oldest_retry(client: Any, namespace: str, priority: int) -> float | None:

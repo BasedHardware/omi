@@ -500,6 +500,47 @@
       },
       "runs_on": "ubuntu-latest"
     },
+    "codeql.yml/analyze": {
+      "budget_p50_minutes": 8,
+      "display_name": "Analyze (${{ matrix.language }})",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 1,
+      "if": null,
+      "matrix": {
+        "include": [
+          {
+            "build-mode": "none",
+            "language": "actions"
+          },
+          {
+            "build-mode": "none",
+            "language": "c-cpp"
+          },
+          {
+            "build-mode": "autobuild",
+            "language": "go"
+          },
+          {
+            "build-mode": "none",
+            "language": "javascript-typescript"
+          },
+          {
+            "build-mode": "none",
+            "language": "python"
+          }
+        ]
+      },
+      "matrix_size": 5,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "SCA-6657 (David 2026-12-04): one nightly scan of main replaces CodeQL default setup on every PR and main push. On 2026-12-02 default setup used 12,655 Linux runner-minutes (19.3%); main-push analyses of these five languages averaged python 7.7, javascript-typescript 2.6, go 1.7, c-cpp 1.3 and actions 1.2 minutes, so 8 minutes per matrix job is a conservative p50 for one run a day. Not a PR workflow.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 5
+      },
+      "runs_on": "ubuntu-latest"
+    },
     "config_train.yml/config-train": {
       "budget_p50_minutes": 5,
       "display_name": "config-train",
@@ -2310,7 +2351,7 @@
       "budget_p50_minutes": 6,
       "display_name": "provision",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 2.5,
+      "expected_runs_per_day": 2.6,
       "if": "github.ref == 'refs/heads/main'",
       "matrix": {
         "environment": [
@@ -2320,7 +2361,7 @@
       "matrix_size": 1,
       "needs": "validate",
       "owner": "CI maintainers",
-      "rationale": "Existing main/manual Grafana workflow now includes the scoped Soniox apply/restore input. Push runs stay limited to dashboard and alert data changes; workflow and alert-helper-only changes are excluded so this PR's merge cannot itself provision dashboards. The Soniox scope uses the prod Environment and shared alert lock, and skips dashboard steps. Expected runs per day 2 conservatively covers data pushes plus the manual scoped operation; 6-minute p50 is retained for the existing environment job. #SCA-2119 adds the optional `scope` dispatch input and the provisioning-scopes.json trigger path: a scoped dispatch is production-only and still gated by the prod Environment, and a scoped run writes fewer objects than the full path it replaces. The extra 0.5 run/day covers one scoped census dispatch; push runs resolve to the dev environment, so the prod-only alert and Business steps cannot run from this trigger.",
+      "rationale": "Existing main/manual Grafana workflow now includes the scoped Soniox apply/restore input. Push runs stay limited to dashboard and alert data changes; workflow and alert-helper-only changes are excluded so this PR's merge cannot itself provision dashboards. The Soniox scope uses the prod Environment and shared alert lock, and skips dashboard steps. Expected runs per day 2 conservatively covers data pushes plus the manual scoped operation; 6-minute p50 is retained for the existing environment job. #SCA-2119 adds the optional `scope` dispatch input and the provisioning-scopes.json trigger path: a scoped dispatch is production-only and still gated by the prod Environment, and a scoped run writes fewer objects than the full path it replaces. The extra 0.5 run/day covers one scoped census dispatch; push runs resolve to the dev environment, so the prod-only alert and Business steps cannot run from this trigger. SCA-2116 adds a protected five-rule apply or restore on the same job, with 0.1 additional runs/day for the rollout.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2332,13 +2373,13 @@
       "budget_p50_minutes": 6,
       "display_name": "provision-prod-ops-dashboards",
       "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 2.5,
+      "expected_runs_per_day": 2.6,
       "if": "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'BasedHardware/omi'",
       "matrix": {},
       "matrix_size": 1,
       "needs": "validate",
       "owner": "CI maintainers",
-      "rationale": "Prod Ops dashboard apply on dashboard or provisioning-data pushes to main (approved by David 2026-11-09); workflow and alert-helper-only changes are excluded to prevent code-only merges from writing dashboards. The same job applies Business TV boards once BUSINESS_GRAFANA_TOKEN is added to grafana-dashboards-prod and warns and skips until then (David 2026-11-12). The apply remains idempotent and uses the production MONITOR_GRAFANA_TOKEN from the no-reviewer dashboard environment. Expected runs per day 2 conservatively covers dashboard changes after excluding workflow and alert-helper pushes; the reviewed 6-minute p50 covers Ops and Business API applies. The job runs only in BasedHardware/omi. #SCA-2119 adds backend/charts/monitoring/provisioning-scopes.json to the trigger paths, so a review of the monitoring scope file also runs this idempotent push apply; expected_runs_per_day rises from 2 to 2.5 for that occasional extra merge.",
+      "rationale": "Prod Ops dashboard apply on dashboard or provisioning-data pushes to main (approved by David 2026-11-09); workflow and alert-helper-only changes are excluded to prevent code-only merges from writing dashboards. The same job applies Business TV boards once BUSINESS_GRAFANA_TOKEN is added to grafana-dashboards-prod and warns and skips until then (David 2026-11-12). The apply remains idempotent and uses the production MONITOR_GRAFANA_TOKEN from the no-reviewer dashboard environment. Expected runs per day 2 conservatively covers dashboard changes after excluding workflow and alert-helper pushes; the reviewed 6-minute p50 covers Ops and Business API applies. The job runs only in BasedHardware/omi. #SCA-2119 adds backend/charts/monitoring/provisioning-scopes.json to the trigger paths, so a review of the monitoring scope file also runs this idempotent push apply; expected_runs_per_day rises from 2 to 2.5 for that occasional extra merge. SCA-2116 changes the workflow dispatch inventory; this push-only job remains excluded from manual runs. The common workflow budget carries 0.1 runs/day of headroom.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2350,13 +2391,13 @@
       "budget_p50_minutes": 6,
       "display_name": "validate",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 2.5,
+      "expected_runs_per_day": 2.6,
       "if": null,
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Existing workflow validates dashboard and alert sources on data pushes and workflow dispatch; code-only changes are checked in PR CI and do not trigger a dashboard deploy. Added the explicit Soniox-only prod scope and source-bound restore input. Expected runs per day 2 conservatively covers data pushes plus manual scoped operations; 6-minute p50 is retained for validation and dashboard data checks. #SCA-2119 adds the optional `scope` dispatch input and the provisioning-scopes.json trigger path; the extra 0.5 run/day covers one scoped census dispatch, whose lint now also resolves every monitoring scope offline.",
+      "rationale": "Existing workflow validates dashboard and alert sources on data pushes and workflow dispatch; code-only changes are checked in PR CI and do not trigger a dashboard deploy. Added the explicit Soniox-only prod scope and source-bound restore input. Expected runs per day 2 conservatively covers data pushes plus manual scoped operations; 6-minute p50 is retained for validation and dashboard data checks. #SCA-2119 adds the optional `scope` dispatch input and the provisioning-scopes.json trigger path; the extra 0.5 run/day covers one scoped census dispatch, whose lint now also resolves every monitoring scope offline. SCA-2116 adds validation for the five-rule dispatch, with 0.1 additional runs/day for the rollout.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4726,6 +4767,19 @@
         "workflow_dispatch": ""
       }
     },
+    "codeql.yml": {
+      "name": "CodeQL",
+      "owner": "CI maintainers",
+      "rationale": "SCA-6657: nightly CodeQL scan of main plus manual dispatch; owned results go to the Security executive (leads/security/charter.md).",
+      "triggers": {
+        "schedule": [
+          {
+            "cron": "17 6 * * *"
+          }
+        ],
+        "workflow_dispatch": ""
+      }
+    },
     "config_train.yml": {
       "name": "Config Train (ops file)",
       "owner": "backend deploy (two-lane lead)",
@@ -6989,7 +7043,7 @@
     "grafana_dashboard_provisioning.yml": {
       "name": "Provision Grafana dashboards",
       "owner": "CI maintainers",
-      "rationale": "Existing main/manual workflow validates dashboard and alert sources, selects one environment, and keeps production alert changes behind explicit prod dispatch. Its Soniox-only input applies or restores one rule under the same protected prod Environment and lock, while skipping dashboard steps. Workflow and alert-helper-only code changes are excluded from push paths so merging this route cannot itself write dashboards; dashboard and alert data changes retain their push behavior. Production Ops dashboards still use the no-reviewer grafana-dashboards-prod environment (David approved 2026-11-09), and Business TV dashboards use it when BUSINESS_GRAFANA_TOKEN is configured (David approved 2026-11-12). The Business API provisioning step remains in the existing job; no new workflow or PR matrix is added. #SCA-2119 adds the optional `scope` dispatch input and the provisioning-scopes.json push path: scope=full (default) is byte-for-byte the previous behaviour; scope=census applies only the stuck-state census dashboard and the 29 rules its registry renders, skips the Business boards, and records only those definitions in its rollback backup. Scoped dispatches are production-only and still gated by the prod Environment.",
+      "rationale": "Existing main/manual workflow validates dashboard and alert sources, selects one environment, and keeps production alert changes behind explicit prod dispatch. Its Soniox-only input applies or restores one rule under the same protected prod Environment and lock, while skipping dashboard steps. Workflow and alert-helper-only code changes are excluded from push paths so merging this route cannot itself write dashboards; dashboard and alert data changes retain their push behavior. Production Ops dashboards still use the no-reviewer grafana-dashboards-prod environment (David approved 2026-11-09), and Business TV dashboards use it when BUSINESS_GRAFANA_TOKEN is configured (David approved 2026-11-12). The Business API provisioning step remains in the existing job; no new workflow or PR matrix is added. #SCA-2119 adds the optional `scope` dispatch input and the provisioning-scopes.json push path: scope=full (default) is byte-for-byte the previous behaviour; scope=census applies only the stuck-state census dashboard and the 29 rules its registry renders, skips the Business boards, and records only those definitions in its rollback backup. Scoped dispatches are production-only and still gated by the prod Environment. SCA-2116 adds a five-rule alert-only apply and artifact-backed restore using the existing prod lock and approval.",
       "triggers": {
         "push": {
           "branches": [
@@ -7011,7 +7065,7 @@
           "inputs": {
             "alert_operation": {
               "default": "apply",
-              "description": "Apply alert definitions, or restore the selected Soniox apply",
+              "description": "Apply alert definitions or restore a scoped apply",
               "options": [
                 "apply",
                 "restore"
@@ -7021,10 +7075,11 @@
             },
             "alert_scope": {
               "default": "all",
-              "description": "Provision all alerts or only the Soniox daily-hours alert",
+              "description": "Select all alerts, the Soniox daily-hours alert, or the SCA-2116 page alarms",
               "options": [
                 "all",
-                "soniox-alert"
+                "soniox-alert",
+                "sca-2116-page-alarms"
               ],
               "required": "true",
               "type": "choice"
@@ -7050,12 +7105,12 @@
               "type": "choice"
             },
             "source_run_id": {
-              "description": "Original Soniox apply run ID (restore only)",
+              "description": "Original scoped apply run ID (restore only)",
               "required": "false",
               "type": "string"
             },
             "source_sha": {
-              "description": "Full source SHA from the original Soniox apply run (restore only)",
+              "description": "Full source SHA from the original scoped apply run (restore only)",
               "required": "false",
               "type": "string"
             }

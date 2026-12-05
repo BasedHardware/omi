@@ -50,6 +50,8 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     _deletedOwners.add(uid);
     _reconcileCurrentOwnerSync();
     final generation = _sessionGeneration;
+    // A repair stops before its next write once the owner is listed above.
+    await _cv1RepairSettled();
     // Startup may still be admitting a receipt into the index.
     await _initializationInFlight;
     if (!_isCurrent(generation)) return 0;
