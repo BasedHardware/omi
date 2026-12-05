@@ -2471,15 +2471,16 @@ class CaptureHealthWiringTests(unittest.TestCase):
             self.assertIn(("POST", "/v1/betaAppReviewSubmissions"), calls)
             calls.clear()
 
-        # Any other 422 is still a failure.
+        # Any other 422 is still a failure, on both paths.
         busy["errors"][0]["code"] = "ENTITY_UNPROCESSABLE"
-        with patch.dict(os.environ, CREDENTIALS), patch.object(train, "ios_review_sampling_builds", return_value=[]), patch.object(
-            train, "ios_phased_release", return_value=None
-        ), patch.object(train, "observe_ios_beta", return_value=(False, False, "x")), patch.object(
-            train, "_sync_canary_builds", return_value=True
-        ):
-            with self.assertRaisesRegex(train.TrainError, "HTTP 422"):
-                train.promote_ios_beta(dry_run=False, asc=Mock(side_effect=fake_asc), rest_call=fake_rest)
+        for already in (False, True):
+            with self.subTest(other_422_already=already), patch.dict(os.environ, CREDENTIALS), patch.object(
+                train, "ios_review_sampling_builds", return_value=[]
+            ), patch.object(train, "ios_phased_release", return_value=None), patch.object(
+                train, "observe_ios_beta", return_value=(already, False, "x")
+            ), patch.object(train, "_sync_canary_builds", return_value=True):
+                with self.assertRaisesRegex(train.TrainError, "HTTP 422"):
+                    train.promote_ios_beta(dry_run=False, asc=Mock(side_effect=fake_asc), rest_call=fake_rest)
 
     def test_promote_ios_beta_skips_live_build_and_prunes_canary_list(self):
         def fake_asc(*args):
