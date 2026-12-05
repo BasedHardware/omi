@@ -16704,102 +16704,102 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String get yourDaysTitle => 'Your days';
+  String get yourDaysTitle => 'Günleriniz';
 
   @override
-  String get yourDaysPreviousWeek => 'Previous week';
+  String get yourDaysPreviousWeek => 'Önceki hafta';
 
   @override
-  String get yourDaysNextWeek => 'Next week';
+  String get yourDaysNextWeek => 'Sonraki hafta';
 
   @override
-  String get yourDaysPreviousMonth => 'Previous month';
+  String get yourDaysPreviousMonth => 'Önceki ay';
 
   @override
-  String get yourDaysNextMonth => 'Next month';
+  String get yourDaysNextMonth => 'Sonraki ay';
 
   @override
-  String get yourDaysLoadFailed => 'Couldn\'t load your days';
+  String get yourDaysLoadFailed => 'Günleriniz yüklenemedi';
 
   @override
-  String get yourDaysCountsPartial => 'Some conversations may be missing from these counts';
+  String get yourDaysCountsPartial => 'Bu sayılarda bazı konuşmalar eksik olabilir';
 
   @override
-  String get yourDaysAskAboutWeek => 'Ask About This Week';
+  String get yourDaysAskAboutWeek => 'Bu Hafta Hakkında Sor';
 
   @override
-  String get yourDaysTodaySoFar => 'Today so far';
+  String get yourDaysTodaySoFar => 'Bugün şu ana kadar';
 
   @override
   String yourDaysRecapTonight(String time) {
-    return 'recap tonight at $time';
+    return 'özet bu akşam saat $time';
   }
 
   @override
-  String get yourDaysNoRecapYet => 'No recap yet';
+  String get yourDaysNoRecapYet => 'Henüz özet yok';
 
   @override
-  String get yourDaysWriteRecap => 'Write Recap';
+  String get yourDaysWriteRecap => 'Özet Yaz';
 
   @override
-  String get yourDaysWriting => 'Writing…';
+  String get yourDaysWriting => 'Yazılıyor…';
 
   @override
-  String get yourDaysNothingRecorded => 'Nothing recorded';
+  String get yourDaysNothingRecorded => 'Hiçbir şey kaydedilmedi';
 
   @override
-  String get yourDaysLight => 'Light';
+  String get yourDaysLight => 'Az';
 
   @override
-  String get yourDaysBusy => 'Busy';
+  String get yourDaysBusy => 'Yoğun';
 
   @override
   String yourDaysDayCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count days',
-      one: '1 day',
+      other: '$count gün',
+      one: '1 gün',
     );
     return '$_temp0';
   }
 
   @override
-  String get yourDaysSummarize => 'Summarize These Days';
+  String get yourDaysSummarize => 'Bu Günleri Özetle';
 
   @override
-  String get yourDaysAsk => 'Ask About Them';
+  String get yourDaysAsk => 'Bunlar Hakkında Sor';
 
   @override
-  String get yourDaysSeeConversations => 'See Conversations';
+  String get yourDaysSeeConversations => 'Konuşmaları Gör';
 
   @override
   String yourDaysSummarizePrompt(String range) {
-    return 'Summarize my days ($range): what happened, what I decided, and what\'s still open.';
+    return 'Günlerimi özetle ($range): ne oldu, neye karar verdim ve ne hâlâ açık.';
   }
 
   @override
-  String get activityLogTitle => 'Activity log';
+  String get activityLogTitle => 'Etkinlik günlüğü';
 
   @override
-  String get activityLogChangesTitle => 'Changes Omi made';
+  String get activityLogChangesTitle => 'Omi\'nin yaptığı değişiklikler';
 
   @override
-  String get activityLogHistoryTitle => 'Processing history';
+  String get activityLogHistoryTitle => 'İşleme geçmişi';
 
   @override
-  String get activityLogHistoryEmpty => 'Nothing to show';
+  String get activityLogHistoryEmpty => 'Gösterilecek bir şey yok';
 
   @override
-  String get activityLogAllChanges => 'All changes';
+  String get activityLogAllChanges => 'Tüm değişiklikler';
 
   @override
   String activityLogTidiedPeople(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Tidied up $count people',
-      one: 'Tidied up 1 person',
+      other: '$count kişiyi düzenledi',
+      one: '1 kişiyi düzenledi',
     );
     return '$_temp0';
   }
@@ -16809,8 +16809,8 @@ class AppLocalizationsTr extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Updated $count memories',
-      one: 'Updated 1 memory',
+      other: '$count anıyı güncelledi',
+      one: '1 anıyı güncelledi',
     );
     return '$_temp0';
   }
@@ -16820,8 +16820,8 @@ class AppLocalizationsTr extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Updated $count tasks',
-      one: 'Updated 1 task',
+      other: '$count görevi güncelledi',
+      one: '1 görevi güncelledi',
     );
     return '$_temp0';
   }
@@ -16831,8 +16831,8 @@ class AppLocalizationsTr extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Fixed $count spellings',
-      one: 'Fixed 1 spelling',
+      other: '$count yazımı düzeltti',
+      one: '1 yazımı düzeltti',
     );
     return '$_temp0';
   }
@@ -16842,8 +16842,8 @@ class AppLocalizationsTr extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Updated $count conversations',
-      one: 'Updated 1 conversation',
+      other: '$count konuşmayı güncelledi',
+      one: '1 konuşmayı güncelledi',
     );
     return '$_temp0';
   }
@@ -16853,15 +16853,15 @@ class AppLocalizationsTr extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Made $count changes',
-      one: 'Made 1 change',
+      other: '$count değişiklik yaptı',
+      one: '1 değişiklik yaptı',
     );
     return '$_temp0';
   }
 
   @override
   String dayPageRecordingAt(String time) {
-    return 'Recording · $time';
+    return 'Kayıt · $time';
   }
 
   @override
@@ -16869,8 +16869,8 @@ class AppLocalizationsTr extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Dream tidied up $count people',
-      one: 'Dream tidied up 1 person',
+      other: 'Dream $count kişiyi düzenledi',
+      one: 'Dream 1 kişiyi düzenledi',
     );
     return '$_temp0';
   }
@@ -16880,8 +16880,8 @@ class AppLocalizationsTr extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Dream made $count changes',
-      one: 'Dream made 1 change',
+      other: 'Dream $count değişiklik yaptı',
+      one: 'Dream 1 değişiklik yaptı',
     );
     return '$_temp0';
   }
@@ -16891,47 +16891,47 @@ class AppLocalizationsTr extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count recordings only on this phone',
-      one: '1 recording only on this phone',
+      other: 'Yalnızca bu telefonda $count kayıt',
+      one: 'Yalnızca bu telefonda 1 kayıt',
     );
     return '$_temp0';
   }
 
   @override
   String phoneOnlySendBefore(String date) {
-    return 'Send before $date';
+    return '$date tarihinden önce gönder';
   }
 
   @override
-  String get phoneOnlyTapToTryAgain => 'Tap to try again';
+  String get phoneOnlyTapToTryAgain => 'Tekrar denemek için dokunun';
 
   @override
-  String get phoneOnlyRecordingPaused => 'Recording paused';
+  String get phoneOnlyRecordingPaused => 'Kayıt duraklatıldı';
 
   @override
-  String get phoneOnlySheetTitle => 'Only on this phone';
+  String get phoneOnlySheetTitle => 'Yalnızca bu telefonda';
 
   @override
-  String get phoneOnlySheetBody => 'Omi can transcribe audio up to 60 days old.';
+  String get phoneOnlySheetBody => 'Omi, 60 güne kadar eski sesleri yazıya dökebilir.';
 
   @override
   String phoneOnlyDaysLeft(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count days left',
-      one: '1 day left',
-      zero: 'Last day',
+      other: '$count gün kaldı',
+      one: '1 gün kaldı',
+      zero: 'Son gün',
     );
     return '$_temp0';
   }
 
   @override
-  String get phoneOnlyTranscribeAll => 'Transcribe All';
+  String get phoneOnlyTranscribeAll => 'Tümünü Yazıya Dök';
 
   @override
-  String get phoneOnlyTranscribeBoth => 'Transcribe Both';
+  String get phoneOnlyTranscribeBoth => 'İkisini de Yazıya Dök';
 
   @override
-  String get phoneOnlyRemindLater => 'Remind Me in 3 Days';
+  String get phoneOnlyRemindLater => '3 Gün Sonra Hatırlat';
 }

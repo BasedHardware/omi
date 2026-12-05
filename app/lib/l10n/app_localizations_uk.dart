@@ -16726,102 +16726,102 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
-  String get yourDaysTitle => 'Your days';
+  String get yourDaysTitle => 'Ваші дні';
 
   @override
-  String get yourDaysPreviousWeek => 'Previous week';
+  String get yourDaysPreviousWeek => 'Попередній тиждень';
 
   @override
-  String get yourDaysNextWeek => 'Next week';
+  String get yourDaysNextWeek => 'Наступний тиждень';
 
   @override
-  String get yourDaysPreviousMonth => 'Previous month';
+  String get yourDaysPreviousMonth => 'Попередній місяць';
 
   @override
-  String get yourDaysNextMonth => 'Next month';
+  String get yourDaysNextMonth => 'Наступний місяць';
 
   @override
-  String get yourDaysLoadFailed => 'Couldn\'t load your days';
+  String get yourDaysLoadFailed => 'Не вдалося завантажити ваші дні';
 
   @override
-  String get yourDaysCountsPartial => 'Some conversations may be missing from these counts';
+  String get yourDaysCountsPartial => 'Деяких розмов може не бути в цих підрахунках';
 
   @override
-  String get yourDaysAskAboutWeek => 'Ask About This Week';
+  String get yourDaysAskAboutWeek => 'Запитати про цей тиждень';
 
   @override
-  String get yourDaysTodaySoFar => 'Today so far';
+  String get yourDaysTodaySoFar => 'Сьогодні поки що';
 
   @override
   String yourDaysRecapTonight(String time) {
-    return 'recap tonight at $time';
+    return 'підсумок сьогодні о $time';
   }
 
   @override
-  String get yourDaysNoRecapYet => 'No recap yet';
+  String get yourDaysNoRecapYet => 'Підсумку ще немає';
 
   @override
-  String get yourDaysWriteRecap => 'Write Recap';
+  String get yourDaysWriteRecap => 'Написати підсумок';
 
   @override
-  String get yourDaysWriting => 'Writing…';
+  String get yourDaysWriting => 'Пишемо…';
 
   @override
-  String get yourDaysNothingRecorded => 'Nothing recorded';
+  String get yourDaysNothingRecorded => 'Нічого не записано';
 
   @override
-  String get yourDaysLight => 'Light';
+  String get yourDaysLight => 'Мало';
 
   @override
-  String get yourDaysBusy => 'Busy';
+  String get yourDaysBusy => 'Багато';
 
   @override
   String yourDaysDayCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count days',
-      one: '1 day',
+      other: '$count днів',
+      one: '1 день',
     );
     return '$_temp0';
   }
 
   @override
-  String get yourDaysSummarize => 'Summarize These Days';
+  String get yourDaysSummarize => 'Підсумувати ці дні';
 
   @override
-  String get yourDaysAsk => 'Ask About Them';
+  String get yourDaysAsk => 'Запитати про них';
 
   @override
-  String get yourDaysSeeConversations => 'See Conversations';
+  String get yourDaysSeeConversations => 'Переглянути розмови';
 
   @override
   String yourDaysSummarizePrompt(String range) {
-    return 'Summarize my days ($range): what happened, what I decided, and what\'s still open.';
+    return 'Підсумуй мої дні ($range): що сталося, які рішення ухвалено та що ще залишається невирішеним.';
   }
 
   @override
-  String get activityLogTitle => 'Activity log';
+  String get activityLogTitle => 'Журнал активності';
 
   @override
-  String get activityLogChangesTitle => 'Changes Omi made';
+  String get activityLogChangesTitle => 'Зміни від Omi';
 
   @override
-  String get activityLogHistoryTitle => 'Processing history';
+  String get activityLogHistoryTitle => 'Історія обробки';
 
   @override
-  String get activityLogHistoryEmpty => 'Nothing to show';
+  String get activityLogHistoryEmpty => 'Немає даних';
 
   @override
-  String get activityLogAllChanges => 'All changes';
+  String get activityLogAllChanges => 'Усі зміни';
 
   @override
   String activityLogTidiedPeople(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Tidied up $count people',
-      one: 'Tidied up 1 person',
+      other: 'Упорядковано $count осіб',
+      one: 'Упорядковано 1 особу',
     );
     return '$_temp0';
   }
@@ -16831,8 +16831,8 @@ class AppLocalizationsUk extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Updated $count memories',
-      one: 'Updated 1 memory',
+      other: 'Оновлено $count спогадів',
+      one: 'Оновлено 1 спогад',
     );
     return '$_temp0';
   }
@@ -16842,8 +16842,8 @@ class AppLocalizationsUk extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Updated $count tasks',
-      one: 'Updated 1 task',
+      other: 'Оновлено $count завдань',
+      one: 'Оновлено 1 завдання',
     );
     return '$_temp0';
   }
@@ -16853,8 +16853,8 @@ class AppLocalizationsUk extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Fixed $count spellings',
-      one: 'Fixed 1 spelling',
+      other: 'Виправлено $count написань',
+      one: 'Виправлено 1 написання',
     );
     return '$_temp0';
   }
@@ -16864,8 +16864,8 @@ class AppLocalizationsUk extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Updated $count conversations',
-      one: 'Updated 1 conversation',
+      other: 'Оновлено $count розмов',
+      one: 'Оновлено 1 розмову',
     );
     return '$_temp0';
   }
@@ -16875,15 +16875,15 @@ class AppLocalizationsUk extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Made $count changes',
-      one: 'Made 1 change',
+      other: 'Зроблено $count змін',
+      one: 'Зроблено 1 зміну',
     );
     return '$_temp0';
   }
 
   @override
   String dayPageRecordingAt(String time) {
-    return 'Recording · $time';
+    return 'Запис · $time';
   }
 
   @override
@@ -16891,8 +16891,8 @@ class AppLocalizationsUk extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Dream tidied up $count people',
-      one: 'Dream tidied up 1 person',
+      other: 'Dream упорядкував $count осіб',
+      one: 'Dream упорядкував 1 особу',
     );
     return '$_temp0';
   }
@@ -16902,8 +16902,8 @@ class AppLocalizationsUk extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Dream made $count changes',
-      one: 'Dream made 1 change',
+      other: 'Dream зробив $count змін',
+      one: 'Dream зробив 1 зміну',
     );
     return '$_temp0';
   }
@@ -16913,47 +16913,47 @@ class AppLocalizationsUk extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count recordings only on this phone',
-      one: '1 recording only on this phone',
+      other: '$count записів лише на цьому телефоні',
+      one: '1 запис лише на цьому телефоні',
     );
     return '$_temp0';
   }
 
   @override
   String phoneOnlySendBefore(String date) {
-    return 'Send before $date';
+    return 'Надіслати до $date';
   }
 
   @override
-  String get phoneOnlyTapToTryAgain => 'Tap to try again';
+  String get phoneOnlyTapToTryAgain => 'Торкніться, щоб спробувати ще раз';
 
   @override
-  String get phoneOnlyRecordingPaused => 'Recording paused';
+  String get phoneOnlyRecordingPaused => 'Запис призупинено';
 
   @override
-  String get phoneOnlySheetTitle => 'Only on this phone';
+  String get phoneOnlySheetTitle => 'Лише на цьому телефоні';
 
   @override
-  String get phoneOnlySheetBody => 'Omi can transcribe audio up to 60 days old.';
+  String get phoneOnlySheetBody => 'Omi може транскрибувати аудіо віком до 60 днів.';
 
   @override
   String phoneOnlyDaysLeft(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count days left',
-      one: '1 day left',
-      zero: 'Last day',
+      other: 'Залишилося $count днів',
+      one: 'Залишився 1 день',
+      zero: 'Останній день',
     );
     return '$_temp0';
   }
 
   @override
-  String get phoneOnlyTranscribeAll => 'Transcribe All';
+  String get phoneOnlyTranscribeAll => 'Транскрибувати все';
 
   @override
-  String get phoneOnlyTranscribeBoth => 'Transcribe Both';
+  String get phoneOnlyTranscribeBoth => 'Транскрибувати обидва';
 
   @override
-  String get phoneOnlyRemindLater => 'Remind Me in 3 Days';
+  String get phoneOnlyRemindLater => 'Нагадати за 3 дні';
 }

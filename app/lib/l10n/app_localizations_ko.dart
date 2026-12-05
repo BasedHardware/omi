@@ -16443,102 +16443,102 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String get yourDaysTitle => 'Your days';
+  String get yourDaysTitle => '나의 날들';
 
   @override
-  String get yourDaysPreviousWeek => 'Previous week';
+  String get yourDaysPreviousWeek => '지난주';
 
   @override
-  String get yourDaysNextWeek => 'Next week';
+  String get yourDaysNextWeek => '다음 주';
 
   @override
-  String get yourDaysPreviousMonth => 'Previous month';
+  String get yourDaysPreviousMonth => '지난달';
 
   @override
-  String get yourDaysNextMonth => 'Next month';
+  String get yourDaysNextMonth => '다음 달';
 
   @override
-  String get yourDaysLoadFailed => 'Couldn\'t load your days';
+  String get yourDaysLoadFailed => '나의 날들을 불러올 수 없습니다';
 
   @override
-  String get yourDaysCountsPartial => 'Some conversations may be missing from these counts';
+  String get yourDaysCountsPartial => '이 집계에는 일부 대화가 누락되었을 수 있습니다';
 
   @override
-  String get yourDaysAskAboutWeek => 'Ask About This Week';
+  String get yourDaysAskAboutWeek => '이번 주에 대해 물어보기';
 
   @override
-  String get yourDaysTodaySoFar => 'Today so far';
+  String get yourDaysTodaySoFar => '오늘 지금까지';
 
   @override
   String yourDaysRecapTonight(String time) {
-    return 'recap tonight at $time';
+    return '오늘 밤 $time에 요약';
   }
 
   @override
-  String get yourDaysNoRecapYet => 'No recap yet';
+  String get yourDaysNoRecapYet => '아직 요약 없음';
 
   @override
-  String get yourDaysWriteRecap => 'Write Recap';
+  String get yourDaysWriteRecap => '요약 작성';
 
   @override
-  String get yourDaysWriting => 'Writing…';
+  String get yourDaysWriting => '작성 중…';
 
   @override
-  String get yourDaysNothingRecorded => 'Nothing recorded';
+  String get yourDaysNothingRecorded => '기록된 내용 없음';
 
   @override
-  String get yourDaysLight => 'Light';
+  String get yourDaysLight => '적음';
 
   @override
-  String get yourDaysBusy => 'Busy';
+  String get yourDaysBusy => '많음';
 
   @override
   String yourDaysDayCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count days',
-      one: '1 day',
+      other: '$count일',
+      one: '1일',
     );
     return '$_temp0';
   }
 
   @override
-  String get yourDaysSummarize => 'Summarize These Days';
+  String get yourDaysSummarize => '이 날들 요약하기';
 
   @override
-  String get yourDaysAsk => 'Ask About Them';
+  String get yourDaysAsk => '이 날들에 대해 물어보기';
 
   @override
-  String get yourDaysSeeConversations => 'See Conversations';
+  String get yourDaysSeeConversations => '대화 보기';
 
   @override
   String yourDaysSummarizePrompt(String range) {
-    return 'Summarize my days ($range): what happened, what I decided, and what\'s still open.';
+    return '나의 날들($range)을 요약해 줘: 무슨 일이 있었는지, 무엇을 결정했는지, 무엇이 아직 남아 있는지.';
   }
 
   @override
-  String get activityLogTitle => 'Activity log';
+  String get activityLogTitle => '활동 로그';
 
   @override
-  String get activityLogChangesTitle => 'Changes Omi made';
+  String get activityLogChangesTitle => 'Omi가 변경한 사항';
 
   @override
-  String get activityLogHistoryTitle => 'Processing history';
+  String get activityLogHistoryTitle => '처리 기록';
 
   @override
-  String get activityLogHistoryEmpty => 'Nothing to show';
+  String get activityLogHistoryEmpty => '표시할 내용 없음';
 
   @override
-  String get activityLogAllChanges => 'All changes';
+  String get activityLogAllChanges => '모든 변경 사항';
 
   @override
   String activityLogTidiedPeople(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Tidied up $count people',
-      one: 'Tidied up 1 person',
+      other: '$count명의 사람을 정리했습니다',
+      one: '1명의 사람을 정리했습니다',
     );
     return '$_temp0';
   }
@@ -16548,8 +16548,8 @@ class AppLocalizationsKo extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Updated $count memories',
-      one: 'Updated 1 memory',
+      other: '기억 $count개를 업데이트했습니다',
+      one: '기억 1개를 업데이트했습니다',
     );
     return '$_temp0';
   }
@@ -16559,8 +16559,8 @@ class AppLocalizationsKo extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Updated $count tasks',
-      one: 'Updated 1 task',
+      other: '작업 $count개를 업데이트했습니다',
+      one: '작업 1개를 업데이트했습니다',
     );
     return '$_temp0';
   }
@@ -16570,8 +16570,8 @@ class AppLocalizationsKo extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Fixed $count spellings',
-      one: 'Fixed 1 spelling',
+      other: '철자 $count개를 수정했습니다',
+      one: '철자 1개를 수정했습니다',
     );
     return '$_temp0';
   }
@@ -16581,8 +16581,8 @@ class AppLocalizationsKo extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Updated $count conversations',
-      one: 'Updated 1 conversation',
+      other: '대화 $count개를 업데이트했습니다',
+      one: '대화 1개를 업데이트했습니다',
     );
     return '$_temp0';
   }
@@ -16592,15 +16592,15 @@ class AppLocalizationsKo extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Made $count changes',
-      one: 'Made 1 change',
+      other: '변경 $count개를 수행했습니다',
+      one: '변경 1개를 수행했습니다',
     );
     return '$_temp0';
   }
 
   @override
   String dayPageRecordingAt(String time) {
-    return 'Recording · $time';
+    return '녹음 · $time';
   }
 
   @override
@@ -16608,8 +16608,8 @@ class AppLocalizationsKo extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Dream tidied up $count people',
-      one: 'Dream tidied up 1 person',
+      other: 'Dream이 $count명의 사람을 정리했습니다',
+      one: 'Dream이 1명의 사람을 정리했습니다',
     );
     return '$_temp0';
   }
@@ -16619,8 +16619,8 @@ class AppLocalizationsKo extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Dream made $count changes',
-      one: 'Dream made 1 change',
+      other: 'Dream이 $count개의 변경을 수행했습니다',
+      one: 'Dream이 1개의 변경을 수행했습니다',
     );
     return '$_temp0';
   }
@@ -16630,47 +16630,47 @@ class AppLocalizationsKo extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count recordings only on this phone',
-      one: '1 recording only on this phone',
+      other: '이 휴대전화에만 있는 녹음 $count개',
+      one: '이 휴대전화에만 있는 녹음 1개',
     );
     return '$_temp0';
   }
 
   @override
   String phoneOnlySendBefore(String date) {
-    return 'Send before $date';
+    return '$date까지 전송';
   }
 
   @override
-  String get phoneOnlyTapToTryAgain => 'Tap to try again';
+  String get phoneOnlyTapToTryAgain => '탭하여 다시 시도';
 
   @override
-  String get phoneOnlyRecordingPaused => 'Recording paused';
+  String get phoneOnlyRecordingPaused => '녹음 일시 중지됨';
 
   @override
-  String get phoneOnlySheetTitle => 'Only on this phone';
+  String get phoneOnlySheetTitle => '이 휴대전화에만 있음';
 
   @override
-  String get phoneOnlySheetBody => 'Omi can transcribe audio up to 60 days old.';
+  String get phoneOnlySheetBody => 'Omi는 60일 이내의 오디오를 텍스트로 변환할 수 있습니다.';
 
   @override
   String phoneOnlyDaysLeft(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count days left',
-      one: '1 day left',
-      zero: 'Last day',
+      other: '$count일 남음',
+      one: '1일 남음',
+      zero: '마지막 날',
     );
     return '$_temp0';
   }
 
   @override
-  String get phoneOnlyTranscribeAll => 'Transcribe All';
+  String get phoneOnlyTranscribeAll => '모두 변환하기';
 
   @override
-  String get phoneOnlyTranscribeBoth => 'Transcribe Both';
+  String get phoneOnlyTranscribeBoth => '둘 다 변환하기';
 
   @override
-  String get phoneOnlyRemindLater => 'Remind Me in 3 Days';
+  String get phoneOnlyRemindLater => '3일 후에 알림';
 }

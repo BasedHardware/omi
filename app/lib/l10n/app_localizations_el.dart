@@ -16810,102 +16810,102 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String get yourDaysTitle => 'Your days';
+  String get yourDaysTitle => 'Οι ημέρες σας';
 
   @override
-  String get yourDaysPreviousWeek => 'Previous week';
+  String get yourDaysPreviousWeek => 'Προηγούμενη εβδομάδα';
 
   @override
-  String get yourDaysNextWeek => 'Next week';
+  String get yourDaysNextWeek => 'Επόμενη εβδομάδα';
 
   @override
-  String get yourDaysPreviousMonth => 'Previous month';
+  String get yourDaysPreviousMonth => 'Προηγούμενος μήνας';
 
   @override
-  String get yourDaysNextMonth => 'Next month';
+  String get yourDaysNextMonth => 'Επόμενος μήνας';
 
   @override
-  String get yourDaysLoadFailed => 'Couldn\'t load your days';
+  String get yourDaysLoadFailed => 'Δεν ήταν δυνατή η φόρτωση των ημερών σας';
 
   @override
-  String get yourDaysCountsPartial => 'Some conversations may be missing from these counts';
+  String get yourDaysCountsPartial => 'Ορισμένες συνομιλίες ενδέχεται να λείπουν από αυτούς τους αριθμούς';
 
   @override
-  String get yourDaysAskAboutWeek => 'Ask About This Week';
+  String get yourDaysAskAboutWeek => 'Ρωτήστε για αυτή την εβδομάδα';
 
   @override
-  String get yourDaysTodaySoFar => 'Today so far';
+  String get yourDaysTodaySoFar => 'Σήμερα μέχρι τώρα';
 
   @override
   String yourDaysRecapTonight(String time) {
-    return 'recap tonight at $time';
+    return 'σύνοψη απόψε στις $time';
   }
 
   @override
-  String get yourDaysNoRecapYet => 'No recap yet';
+  String get yourDaysNoRecapYet => 'Χωρίς σύνοψη ακόμα';
 
   @override
-  String get yourDaysWriteRecap => 'Write Recap';
+  String get yourDaysWriteRecap => 'Σύνταξη σύνοψης';
 
   @override
-  String get yourDaysWriting => 'Writing…';
+  String get yourDaysWriting => 'Σύνταξη…';
 
   @override
-  String get yourDaysNothingRecorded => 'Nothing recorded';
+  String get yourDaysNothingRecorded => 'Καμία εγγραφή';
 
   @override
-  String get yourDaysLight => 'Light';
+  String get yourDaysLight => 'Λίγη δραστηριότητα';
 
   @override
-  String get yourDaysBusy => 'Busy';
+  String get yourDaysBusy => 'Πολλή δραστηριότητα';
 
   @override
   String yourDaysDayCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count days',
-      one: '1 day',
+      other: '$count ημέρες',
+      one: '1 ημέρα',
     );
     return '$_temp0';
   }
 
   @override
-  String get yourDaysSummarize => 'Summarize These Days';
+  String get yourDaysSummarize => 'Σύνοψη αυτών των ημερών';
 
   @override
-  String get yourDaysAsk => 'Ask About Them';
+  String get yourDaysAsk => 'Ρωτήστε για αυτές';
 
   @override
-  String get yourDaysSeeConversations => 'See Conversations';
+  String get yourDaysSeeConversations => 'Προβολή συνομιλιών';
 
   @override
   String yourDaysSummarizePrompt(String range) {
-    return 'Summarize my days ($range): what happened, what I decided, and what\'s still open.';
+    return 'Σύνοψη των ημερών μου ($range): τι έγινε, τι αποφάσισα και τι παραμένει ανοιχτό.';
   }
 
   @override
-  String get activityLogTitle => 'Activity log';
+  String get activityLogTitle => 'Ημερολόγιο δραστηριότητας';
 
   @override
-  String get activityLogChangesTitle => 'Changes Omi made';
+  String get activityLogChangesTitle => 'Αλλαγές που έκανε το Omi';
 
   @override
-  String get activityLogHistoryTitle => 'Processing history';
+  String get activityLogHistoryTitle => 'Ιστορικό επεξεργασίας';
 
   @override
-  String get activityLogHistoryEmpty => 'Nothing to show';
+  String get activityLogHistoryEmpty => 'Τίποτα προς εμφάνιση';
 
   @override
-  String get activityLogAllChanges => 'All changes';
+  String get activityLogAllChanges => 'Όλες οι αλλαγές';
 
   @override
   String activityLogTidiedPeople(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Tidied up $count people',
-      one: 'Tidied up 1 person',
+      other: 'Τακτοποίησε $count άτομα',
+      one: 'Τακτοποίησε 1 άτομο',
     );
     return '$_temp0';
   }
@@ -16915,8 +16915,8 @@ class AppLocalizationsEl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Updated $count memories',
-      one: 'Updated 1 memory',
+      other: 'Ενημέρωσε $count μνήμες',
+      one: 'Ενημέρωσε 1 μνήμη',
     );
     return '$_temp0';
   }
@@ -16926,8 +16926,8 @@ class AppLocalizationsEl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Updated $count tasks',
-      one: 'Updated 1 task',
+      other: 'Ενημέρωσε $count εργασίες',
+      one: 'Ενημέρωσε 1 εργασία',
     );
     return '$_temp0';
   }
@@ -16937,8 +16937,8 @@ class AppLocalizationsEl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Fixed $count spellings',
-      one: 'Fixed 1 spelling',
+      other: 'Διόρθωσε $count ορθογραφίες',
+      one: 'Διόρθωσε 1 ορθογραφία',
     );
     return '$_temp0';
   }
@@ -16948,8 +16948,8 @@ class AppLocalizationsEl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Updated $count conversations',
-      one: 'Updated 1 conversation',
+      other: 'Ενημέρωσε $count συνομιλίες',
+      one: 'Ενημέρωσε 1 συνομιλία',
     );
     return '$_temp0';
   }
@@ -16959,15 +16959,15 @@ class AppLocalizationsEl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Made $count changes',
-      one: 'Made 1 change',
+      other: 'Έκανε $count αλλαγές',
+      one: 'Έκανε 1 αλλαγή',
     );
     return '$_temp0';
   }
 
   @override
   String dayPageRecordingAt(String time) {
-    return 'Recording · $time';
+    return 'Ηχογράφηση · $time';
   }
 
   @override
@@ -16975,8 +16975,8 @@ class AppLocalizationsEl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Dream tidied up $count people',
-      one: 'Dream tidied up 1 person',
+      other: 'Το Dream τακτοποίησε $count άτομα',
+      one: 'Το Dream τακτοποίησε 1 άτομο',
     );
     return '$_temp0';
   }
@@ -16986,8 +16986,8 @@ class AppLocalizationsEl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Dream made $count changes',
-      one: 'Dream made 1 change',
+      other: 'Το Dream έκανε $count αλλαγές',
+      one: 'Το Dream έκανε 1 αλλαγή',
     );
     return '$_temp0';
   }
@@ -16997,47 +16997,47 @@ class AppLocalizationsEl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count recordings only on this phone',
-      one: '1 recording only on this phone',
+      other: '$count ηχογραφήσεις μόνο σε αυτό το τηλέφωνο',
+      one: '1 ηχογράφηση μόνο σε αυτό το τηλέφωνο',
     );
     return '$_temp0';
   }
 
   @override
   String phoneOnlySendBefore(String date) {
-    return 'Send before $date';
+    return 'Αποστολή πριν από $date';
   }
 
   @override
-  String get phoneOnlyTapToTryAgain => 'Tap to try again';
+  String get phoneOnlyTapToTryAgain => 'Πατήστε για να δοκιμάσετε ξανά';
 
   @override
-  String get phoneOnlyRecordingPaused => 'Recording paused';
+  String get phoneOnlyRecordingPaused => 'Παύση εγγραφής';
 
   @override
-  String get phoneOnlySheetTitle => 'Only on this phone';
+  String get phoneOnlySheetTitle => 'Μόνο σε αυτό το τηλέφωνο';
 
   @override
-  String get phoneOnlySheetBody => 'Omi can transcribe audio up to 60 days old.';
+  String get phoneOnlySheetBody => 'Το Omi μπορεί να μεταγράφει ήχο ηλικίας έως 60 ημερών.';
 
   @override
   String phoneOnlyDaysLeft(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count days left',
-      one: '1 day left',
-      zero: 'Last day',
+      other: 'Απομένουν $count ημέρες',
+      one: 'Απομένει 1 ημέρα',
+      zero: 'Τελευταία ημέρα',
     );
     return '$_temp0';
   }
 
   @override
-  String get phoneOnlyTranscribeAll => 'Transcribe All';
+  String get phoneOnlyTranscribeAll => 'Μεταγραφή όλων';
 
   @override
-  String get phoneOnlyTranscribeBoth => 'Transcribe Both';
+  String get phoneOnlyTranscribeBoth => 'Μεταγραφή και των δύο';
 
   @override
-  String get phoneOnlyRemindLater => 'Remind Me in 3 Days';
+  String get phoneOnlyRemindLater => 'Υπενθυμίστε μου σε 3 ημέρες';
 }
