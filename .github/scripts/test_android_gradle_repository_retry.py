@@ -22,10 +22,14 @@ MOBILE_WORKFLOW = ROOT / ".github/workflows/mobile-app-checks.yml"
 # The old 75 s budget failed; 300 s is the smallest window that gives a cold
 # job a real chance across the build and Flutter's own retry.
 MIN_RETRY_WINDOW_SECONDS = 300
-# Measured cold path from the workflow's own comments and the 2026-12-05 CI
-# runs on PR #27429: about 11 minutes of runner/Flutter setup before Gradle can
-# even start resolving the plugin classpath.
+# Measured cold path documented in mobile-app-checks.yml: about 11 minutes of
+# runner/Flutter setup before Gradle can even start resolving the plugin
+# classpath.
 COLD_SETUP_ALLOWANCE_SECONDS = 660
+# A cold Gradle home took 11-12 minutes in runs 40022514904/40025498700, and
+# that build only starts after the retry windows finish. Omitting it would
+# understate the worst case, so the ceiling must hold it too.
+COLD_GRADLE_BUILD_ALLOWANCE_SECONDS = 720
 # A throttled command makes one Gradle attempt, then Flutter retries it once
 # ("Retrying Gradle Build: #1"). Model the worst case as two full windows.
 COLD_ATTEMPTS = 2
@@ -100,12 +104,17 @@ class AndroidGradleRepositoryRetryTests(unittest.TestCase):
         self.assertTrue(ceilings, "mobile-app-checks.yml must define Android Gradle jobs")
 
         shortest_ceiling_seconds = min(ceilings) * 60
-        worst_case = COLD_SETUP_ALLOWANCE_SECONDS + COLD_ATTEMPTS * window_seconds
+        worst_case = (
+            COLD_SETUP_ALLOWANCE_SECONDS
+            + COLD_GRADLE_BUILD_ALLOWANCE_SECONDS
+            + COLD_ATTEMPTS * window_seconds
+        )
         self.assertLessEqual(
             worst_case,
             shortest_ceiling_seconds,
             "Two cold throttled attempts must still report inside the shortest Android job "
-            f"ceiling: {COLD_SETUP_ALLOWANCE_SECONDS}s setup + {COLD_ATTEMPTS} x "
+            f"ceiling: {COLD_SETUP_ALLOWANCE_SECONDS}s setup + "
+            f"{COLD_GRADLE_BUILD_ALLOWANCE_SECONDS}s cold build + {COLD_ATTEMPTS} x "
             f"{window_seconds:.0f}s = {worst_case:.0f}s, but timeout-minutes is "
             f"{shortest_ceiling_seconds / 60:.0f} min ({attempts} attempts from {initial_ms}ms)",
         )
