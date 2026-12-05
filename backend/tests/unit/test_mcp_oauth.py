@@ -916,6 +916,28 @@ def test_muse_client_is_builtin_public_read_only_with_meta_callback():
         mcp_oauth.normalize_scopes('memories.read memories.write', client)
 
 
+def test_disabled_muse_document_falls_back_to_the_builtin_client():
+    collection = mcp_oauth.db.collection('mcp_oauth_clients')
+    original_docs = dict(collection._docs)
+    try:
+        collection.document('meta-muse').set(
+            {
+                'id': 'meta-muse',
+                'name': 'Muse (manual)',
+                'allowed_redirect_uris': ['https://agent.meta.ai/api/hatch/oauth/callback'],
+                'token_endpoint_auth_method': 'none',
+                'disabled_at': '2026-12-06T00:00:00Z',
+            }
+        )
+        client = mcp_oauth.get_client('meta-muse')
+        assert client['name'] == 'Muse (Meta)'
+        assert not client.get('disabled_at')
+        assert mcp_oauth.validate_redirect_uri(client, 'https://agent.meta.ai/api/hatch/oauth/callback')
+    finally:
+        collection._docs.clear()
+        collection._docs.update(original_docs)
+
+
 @pytest.mark.parametrize(
     ('registered', 'requested', 'allowed'),
     [
