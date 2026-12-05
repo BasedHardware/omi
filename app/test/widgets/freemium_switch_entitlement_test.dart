@@ -73,9 +73,9 @@ class _Scenario {
     });
   }
 
-  void setPlan(PlanType plan, String mode, String reason) {
+  void setPlan(PlanType plan, String mode, String reason, {int? currentPeriodEnd}) {
     usage.debugSetSubscription(UserSubscriptionResponse(
-      subscription: Subscription(plan: plan, status: SubscriptionStatus.active),
+      subscription: Subscription(plan: plan, status: SubscriptionStatus.active, currentPeriodEnd: currentPeriodEnd),
       transcriptionSecondsUsed: 3600,
       transcriptionSecondsLimit: 3600,
       wordsTranscribedUsed: 0,
@@ -104,9 +104,10 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
+    await SharedPreferencesUtil().saveString('uid', 'synthetic-user');
     FreemiumTranscriptionService().resetDialogShownFlag();
     OnDeviceTranscriptionController.instance = OnDeviceTranscriptionController(model: FakeOnDeviceModel())
-      ..debugActivate();
+      ..debugActivate(storefront: false);
   });
 
   tearDown(() {
@@ -114,49 +115,61 @@ void main() {
     OnDeviceTranscriptionController.instance = originalController;
   });
 
-  testWidgets('P-Plus does not repeat the storefront prompt after dismissal, refresh and recreation', (tester) async {
+  testWidgets('P-Plus meter warning appears at most once per subscription period', (tester) async {
     final scenario = _Scenario();
     await scenario.mount(tester);
-    scenario.setPlan(PlanType.plus, TranscriptionAllowanceSnapshot.modeBlocked, planAllowanceExhaustedReason);
-
-    scenario.captureChanged(recording: true);
-    expect(scenario.queue.displays, 0);
+    scenario.setPlan(
+      PlanType.plus,
+      TranscriptionAllowanceSnapshot.modeOnDevice,
+      planAllowanceExhaustedReason,
+      currentPeriodEnd: 1800000000,
+    );
+    scenario.capture.freemiumThresholdReached = true;
     scenario.captureChanged(recording: false);
+    expect(scenario.queue.offers, 1);
+    expect(scenario.queue.displays, 1);
     scenario.queue.dismiss();
     await tester.pump();
 
+    // A capture-session reset and a rebuilt handler must not repeat the same paid-period warning.
     scenario.handler.resetDialogFlag();
-    await scenario.usage.fetchSubscription();
-    expect(scenario.usage.error, isNotNull);
-    expect(scenario.usage.subscription?.subscription.plan, PlanType.plus);
-    scenario.captureChanged(recording: true);
-    scenario.captureChanged(recording: false);
-
     scenario.recreateHandler();
     scenario.captureChanged(recording: false);
-    final counts = (scenario.queue.offers, scenario.queue.displays);
+    expect(scenario.queue.offers, 1);
+    expect(scenario.queue.displays, 1);
+
+    // The next subscription period gets its own warning.
+    scenario.capture.freemiumThresholdReached = false;
+    scenario.captureChanged(recording: false);
+    scenario.setPlan(
+      PlanType.plus,
+      TranscriptionAllowanceSnapshot.modeOnDevice,
+      planAllowanceExhaustedReason,
+      currentPeriodEnd: 1802592000,
+    );
+    scenario.capture.freemiumThresholdReached = true;
+    scenario.captureChanged(recording: false);
+    expect(scenario.queue.offers, 2);
+    expect(scenario.queue.displays, 2);
     scenario.queue.dismiss();
     await tester.pump();
-    expect(counts.$1, lessThanOrEqualTo(1), reason: 'queue count');
-    expect(counts.$2, lessThanOrEqualTo(1), reason: 'display count');
   });
 
   for (final plan in [PlanType.architect, PlanType.unlimited]) {
-    testWidgets('P-Unlimited (${plan.wireName}) never prompts during transient blocked or managed allowance',
-        (tester) async {
+    testWidgets('P-Unlimited (${plan.wireName}) never prompts during transient or managed allowance', (tester) async {
       final scenario = _Scenario();
       await scenario.mount(tester);
-      scenario.setPlan(plan, TranscriptionAllowanceSnapshot.modeBlocked, 'allowance_unavailable');
+      scenario.setPlan(plan, TranscriptionAllowanceSnapshot.modeOnDevice, 'allowance_unavailable');
       scenario.captureChanged(recording: true);
       scenario.captureChanged(recording: false);
-      final blockedCount = scenario.queue.offers;
+      final transientCount = scenario.queue.offers;
       scenario.queue.dismiss();
       await tester.pump();
 
       scenario.setPlan(plan, TranscriptionAllowanceSnapshot.modeManaged, 'within_allowance');
       scenario.captureChanged(recording: false);
-      expect(scenario.queue.offers - blockedCount, 0, reason: 'managed allowance');
-      expect(blockedCount, 0, reason: 'blocked allowance');
+      expect(scenario.queue.offers - transientCount, 0, reason: 'managed allowance');
+      expect(transientCount, 0, reason: 'transient unavailable allowance');
     });
   }
 
@@ -181,7 +194,8 @@ void main() {
   testWidgets('Plus can still receive its explicit capture-meter warning', (tester) async {
     final scenario = _Scenario();
     await scenario.mount(tester);
-    scenario.setPlan(PlanType.plus, TranscriptionAllowanceSnapshot.modeManaged, 'within_allowance');
+    scenario.setPlan(PlanType.plus, TranscriptionAllowanceSnapshot.modeManaged, 'within_allowance',
+        currentPeriodEnd: 1800000000);
     scenario.captureChanged(recording: false);
     expect(scenario.queue.offers, 0);
 
