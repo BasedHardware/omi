@@ -30,6 +30,7 @@ from utils.conversations import transcribing_hold
 from utils.conversations.layer import read_product
 from utils.executors import db_executor, postprocess_executor, run_blocking
 from utils.llm.usage_tracker import meter_tokens
+from utils.observability.reasons import ReasonFamily, SummaryAutoRetryOutcome, reason_label
 from utils.other.request_deadline import REPROCESS_REQUEST_BUDGET_SECONDS, reset_request_deadline, set_request_deadline
 
 logger = logging.getLogger(__name__)
@@ -40,36 +41,14 @@ PAGE_SIZE = 25
 PER_PASS = 6
 CONCURRENCY = 3
 
-OUTCOMES = (
-    'claimed',
-    'succeeded',
-    'failed',
-    'capped_global',
-    'capped_owner',
-    'deferred_busy',
-    'deferred_changed',
-    'skipped_already_attempted',
-    'skipped_account',
-    'skipped_aged',
-    'skipped_byok',
-    'skipped_claim_rejected',
-    'skipped_historical',
-    'skipped_missing',
-    'skipped_no_speech',
-    'skipped_not_due',
-    'skipped_not_owned',
-    'skipped_not_retryable',
-    'skipped_privacy',
-    'skipped_resolved',
-    'skipped_terminal',
-    'skipped_transcription_pending',
-    'error',
-)
+OUTCOMES = frozenset(outcome.value for outcome in SummaryAutoRetryOutcome)
 SUMMARY_AUTO_RETRY_TOTAL = Counter(
     'omi_summary_auto_retry_total', 'Automatic summary retry sweep rows by closed outcome', ['outcome']
 )
-for _outcome in OUTCOMES:
-    SUMMARY_AUTO_RETRY_TOTAL.labels(outcome=_outcome)
+for _outcome in SummaryAutoRetryOutcome:
+    SUMMARY_AUTO_RETRY_TOTAL.labels(
+        outcome=reason_label(ReasonFamily.SUMMARY_AUTO_RETRY, _outcome, SummaryAutoRetryOutcome)
+    )
 SUMMARY_AUTO_RETRY_LLM_TOKENS_TOTAL = Counter(
     'omi_summary_auto_retry_llm_tokens_total',
     'LLM tokens metered inside automatic summary retries (rate card x tokens = spend)',
@@ -196,6 +175,8 @@ async def run_pass(runner: Runner, *, now: datetime | None = None) -> dict[str, 
             logger.warning('event=summary_auto_retry_effects outcome=error exception_type=%s', type(error).__name__)
     for outcome, count in tally.items():
         if outcome in OUTCOMES:
-            SUMMARY_AUTO_RETRY_TOTAL.labels(outcome=outcome).inc(count)
+            SUMMARY_AUTO_RETRY_TOTAL.labels(
+                outcome=reason_label(ReasonFamily.SUMMARY_AUTO_RETRY, outcome, SummaryAutoRetryOutcome)
+            ).inc(count)
     logger.info('event=summary_auto_retry_pass %s', ' '.join(f'{key}={value}' for key, value in sorted(tally.items())))
     return dict(tally)

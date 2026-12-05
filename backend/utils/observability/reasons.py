@@ -1050,6 +1050,35 @@ def reason_label(family: ReasonFamily, value: object, enum: type[StrEnum]) -> st
     return _reason_label(family, value, enum)
 
 
+class SummaryAutoRetryOutcome(StrEnum):
+    """``omi_summary_auto_retry_total{outcome}``: one per automatic summary retry sweep row (SCA-6950)."""
+
+    UNKNOWN = 'unknown'
+    CLAIMED = 'claimed'
+    SUCCEEDED = 'succeeded'
+    FAILED = 'failed'
+    CAPPED_GLOBAL = 'capped_global'
+    CAPPED_OWNER = 'capped_owner'
+    DEFERRED_BUSY = 'deferred_busy'
+    DEFERRED_CHANGED = 'deferred_changed'
+    SKIPPED_ACCOUNT = 'skipped_account'
+    SKIPPED_AGED = 'skipped_aged'
+    SKIPPED_ALREADY_ATTEMPTED = 'skipped_already_attempted'
+    SKIPPED_BYOK = 'skipped_byok'
+    SKIPPED_CLAIM_REJECTED = 'skipped_claim_rejected'
+    SKIPPED_HISTORICAL = 'skipped_historical'
+    SKIPPED_MISSING = 'skipped_missing'
+    SKIPPED_NO_SPEECH = 'skipped_no_speech'
+    SKIPPED_NOT_DUE = 'skipped_not_due'
+    SKIPPED_NOT_OWNED = 'skipped_not_owned'
+    SKIPPED_NOT_RETRYABLE = 'skipped_not_retryable'
+    SKIPPED_PRIVACY = 'skipped_privacy'
+    SKIPPED_RESOLVED = 'skipped_resolved'
+    SKIPPED_TERMINAL = 'skipped_terminal'
+    SKIPPED_TRANSCRIPTION_PENDING = 'skipped_transcription_pending'
+    ERROR = 'error'
+
+
 class HistoricalSummaryOpenOutcome(StrEnum):
     """``omi_historical_summary_open_total{outcome}``: one per summary-on-open request (T1+)."""
 
