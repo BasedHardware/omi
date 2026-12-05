@@ -75,8 +75,13 @@ class _AgentKeySheetState extends State<AgentKeySheet> {
     setState(() => _working = true);
     try {
       final created = await widget.service.createRawKey(widget.agent);
+      if (!mounted) {
+        // Closed before the key arrived: its secret was never copied, so the key must not linger.
+        final onDiscarded = widget.onDiscarded;
+        widget.service.revokeKey(created.id).then((_) => onDiscarded?.call(), onError: (_) {});
+        return;
+      }
       const TypedEvents().emit(AgentKeyCreated(agent: _eventAgent, method: AgentKeyCreatedMethod.key));
-      if (!mounted) return;
       await OmiClipboard.copy(context, created.key, what: l10n.connectAgentKeyWhat);
       if (mounted) {
         setState(() {

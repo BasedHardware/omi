@@ -52,6 +52,20 @@ void main() {
     expect(gate.isDone, isTrue);
   });
 
+  test('another account signing in on the device gets its own check', () async {
+    var connected = true;
+    var calls = 0;
+    final gate = AgentCardGate(hasAnyConnection: () async {
+      calls++;
+      return connected;
+    });
+    expect(await gate.nothingConnected(), isFalse);
+    SharedPreferencesUtil().uid = 'u2';
+    connected = false;
+    expect(await gate.nothingConnected(), isTrue);
+    expect(calls, 2);
+  });
+
   test('a failed check hides it for the session without retiring it', () async {
     final gate = AgentCardGate(hasAnyConnection: () async => throw Exception('offline'));
     expect(await gate.nothingConnected(), isFalse);

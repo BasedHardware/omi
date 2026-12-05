@@ -32,8 +32,10 @@ class AgentCardGate {
   final Future<bool> Function() _hasAnyConnection;
   final DateTime Function() _now;
 
-  /// One connection check per app session (or until [refresh]), shared by every rebuild.
+  /// One connection check per account per app session (or until [refresh]), shared by every
+  /// rebuild. Keyed by uid so a later sign-in on the same device never reuses another account's answer.
   Future<bool>? _connectionCheck;
+  String? _checkedUid;
 
   String get _uid => SharedPreferencesUtil().uid;
 
@@ -81,6 +83,11 @@ class AgentCardGate {
   /// Whether nothing is connected yet, so the card may show. A failed check answers no for this
   /// session; the next app launch checks again.
   Future<bool> nothingConnected() {
+    final uid = _uid;
+    if (_checkedUid != uid) {
+      _checkedUid = uid;
+      _connectionCheck = null;
+    }
     return _connectionCheck ??= () async {
       try {
         if (await _hasAnyConnection()) {
@@ -95,7 +102,7 @@ class AgentCardGate {
     }();
   }
 
-  /// Checks the connection again, after the person came back from Connect an Agent.
+  /// Checks the connection again: after Connect an Agent closes, wherever it was opened from.
   void refresh() => _connectionCheck = null;
 
   /// True the first time it is asked on a local day, so "shown" counts once per account a day.

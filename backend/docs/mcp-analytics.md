@@ -202,7 +202,12 @@ that are made but never used:
 | `MCP Key First Used` | The key authenticated for the first time (its `last_used_at` was empty), on the REST or hosted MCP path | `agent`, `hours_since_created` (whole hours, capped at one year; `-1` when unknown), `source_platform` |
 
 Never-used keys per agent = `MCP Key Created` minus `MCP Key First Used`, by
-`agent`, over a window that ends at least a day before the read. A first use
+`agent`, over a window that ends at least a day before the read. The mobile
+prompt makes its key before the agent picks a way in, and an agent that signs
+in with OAuth (option 1) leaves that key unused on purpose, so the difference
+counts OAuth handoffs as well as failed or abandoned key setups. Read it next to
+the OAuth grants (`MCP Tool Call` with `transport` `hosted_oauth`, by `agent`)
+before calling a key path broken. A first use
 read from a cached auth context is not reported again, so the event fires once
 per key in practice; a Redis cache miss after the first use sees `last_used_at`
 set and stays quiet.

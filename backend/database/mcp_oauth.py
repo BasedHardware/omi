@@ -382,6 +382,9 @@ def get_client(client_id: str) -> Optional[Dict[str, Any]]:
         elif client_id == DEFAULT_PUBLIC_CLIENT_ID:
             client = _default_public_client()
         elif client_id == MUSE_CLIENT_ID:
+            # Only when no Firestore document exists: a document (even a
+            # disabled one) wins, so `disabled_at` on it is Muse's kill switch.
+            # To hand Muse back to this built-in, delete the document.
             client = _muse_client()
         else:
             client = _builtin_public_chatgpt_client(client_id)

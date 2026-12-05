@@ -338,4 +338,23 @@ void main() {
     expect(backend.revokedKeys, ['key-new-2']);
     expect(backend.keys.keys, ['key-new-1']);
   });
+
+  testWidgets('closing the sheet while Copy Key Instead is making the key revokes it', (tester) async {
+    final copied = captureClipboard(tester);
+    final backend = FakeAgentBackend()..holdCreate = Completer<void>();
+    await pumpPage(tester, backend);
+    await tester.tap(find.byKey(const ValueKey('connect_agent_hermes')));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('agent_key_copy_key')));
+    await settle(tester);
+    await tester.tap(find.text('Copy Key').last);
+    await tester.pump();
+    await tester.tapAt(const Offset(195, 10)); // the scrim
+    await settle(tester);
+    backend.holdCreate!.complete();
+    await settle(tester);
+    expect(backend.created, ['Hermes (Omi app)']);
+    expect(backend.revokedKeys, ['key-new-1']);
+    expect(copied, isEmpty);
+  });
 }

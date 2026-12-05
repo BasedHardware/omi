@@ -48,6 +48,9 @@ class FakeAgentBackend {
 
   /// When set, the zkr link is held until it completes.
   Completer<void>? holdShare;
+
+  /// When set, a new key is made at once but returned only when this completes.
+  Completer<void>? holdCreate;
   final Map<String, McpApiKey> keys;
   final created = <String>[];
   final revokedKeys = <String>[];
@@ -104,6 +107,7 @@ class FakeAgentBackend {
             'key_prefix': 'omi_mcp_ab',
             'created_at': createdAt,
           });
+          await holdCreate?.future;
           return McpApiKeyCreated.fromJson({
             'id': id,
             'name': name,

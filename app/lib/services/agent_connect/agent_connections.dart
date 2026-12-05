@@ -238,9 +238,6 @@ class AgentConnections {
 
   McpApiKey? keyFor(KeyAgent agent) => agentKeys[agent];
 
-  /// Whether anything shown here is connected or waiting for an agent.
-  bool get hasAny => chatGptConnected || claudeConnected || museConnected || agentKeys.isNotEmpty;
-
   AgentConnections _copy({
     List<String>? chatGptGrantIds,
     Set<String>? chatGptMissingScopes,

@@ -10,6 +10,7 @@ import 'package:omi/pages/settings/connect_agent/claude_connect_sheet.dart';
 import 'package:omi/pages/settings/connect_agent/connect_agent_widgets.dart';
 import 'package:omi/pages/settings/connect_agent/muse_connect_sheet.dart';
 import 'package:omi/pages/settings/settings_destinations.dart';
+import 'package:omi/services/agent_connect/agent_card_gate.dart';
 import 'package:omi/services/agent_connect/agent_connections.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -55,6 +56,8 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    // Something may have been connected here: Home's agent card checks again.
+    AgentCardGate.instance.refresh();
     super.dispose();
   }
 
