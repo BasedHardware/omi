@@ -30,6 +30,7 @@ import 'package:omi/pages/conversations/home/home_model.dart';
 import 'package:omi/pages/conversations/home/home_row_render_observer.dart';
 import 'package:omi/pages/conversations/home_rows.dart' show isFailedConversation;
 import 'package:omi/pages/conversations/home/home_prompt_slot.dart';
+import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/home_rows_health.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/pages/conversations/widgets/date_list_item.dart';
@@ -855,11 +856,13 @@ class _ConversationsPageState extends State<ConversationsPage>
     }
     final heldPresentation = _heldAllowancePresentation;
     // Flatten the model into list items: a header per day, then its rows.
+    final todayLead = <Widget>[];
     final items = <Widget>[];
     for (final (dayIndex, day) in model.days.indexed) {
       final isFirst = dayIndex == 0;
       final isToday = day.date == homeDay(now);
-      items.add(defaultView && !isToday
+      final todaySection = defaultView && isToday;
+      (todaySection ? todayLead : items).add(defaultView && !isToday
           ? DaySummaryHeader(
               key: ValueKey('date_${day.date.toIso8601String()}'),
               date: day.date,
@@ -869,6 +872,10 @@ class _ConversationsPageState extends State<ConversationsPage>
           : DateListItem(key: ValueKey('date_${day.date.toIso8601String()}'), date: day.date, isFirst: isFirst));
       for (final row in day.rows) {
         final child = _rowWidget(row, day.date);
+        if (todaySection && (row is HomeLiveRow || row is HomeFinishingRow)) {
+          todayLead.add(child);
+          continue;
+        }
         items.add(row is HomeLockedRow && heldPresentation != null
             ? AllowanceBlockObservation(
                 key: child.key,
@@ -969,8 +976,18 @@ class _ConversationsPageState extends State<ConversationsPage>
           controller: _scrollController,
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
-            // At most one prompt: payment, then device, then voice profile, then Review.
-            if (defaultView) const SliverToBoxAdapter(child: HomePromptSlot()),
+            // Keep the one prompt under Today, after live/finishing and before saved conversations.
+            if (defaultView)
+              SliverToBoxAdapter(
+                child: Column(children: [
+                  ...todayLead,
+                  HomePromptHeading(
+                    key: const ValueKey('today_prompt'),
+                    heading: todayLead.isEmpty ? DateListItem(date: homeDay(now), isFirst: true) : null,
+                    child: const HomePromptSlot(),
+                  ),
+                ]),
+              ),
             // The phone mic's explicit Start, only while nothing captures: the live row replaces it.
             // A live capture (or a finish) with nothing else listed yet still opens Today.
             if (!hasListRows && model.days.isNotEmpty) SliverList(delegate: SliverChildListDelegate([...items])),

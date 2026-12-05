@@ -10,6 +10,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/conversations/home/home_prompt_slot.dart';
+import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
@@ -63,7 +64,7 @@ Future<void> _mount(WidgetTester tester, {required bool hasVoice, bool trial = t
         theme: buildOmiTheme(brightness: Brightness.light),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: const Scaffold(body: HomePromptSlot())),
+        home: const Scaffold(body: HomePromptHeading(heading: Text('Today'), child: HomePromptSlot()))),
   ));
   await tester.pump();
 }
@@ -75,6 +76,7 @@ void main() {
 
   testWidgets('close voice, show guide in its place, close guide', (tester) async {
     await _mount(tester, hasVoice: false);
+    expect(find.text('Today'), findsOneWidget);
     expect(voice, findsOneWidget);
     expect(guide, findsNothing);
     await tester.tap(close);
@@ -85,6 +87,7 @@ void main() {
     await tester.pump();
     expect(guide, findsNothing);
     expect(voice, findsNothing);
+    expect(find.text('Today'), findsNothing);
   });
 
   testWidgets('known voice goes directly to the guide', (tester) async {

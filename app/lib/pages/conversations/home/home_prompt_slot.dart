@@ -1,4 +1,4 @@
-// Home's one prompt slot (SCA-5226): at most one card above the list, chosen by a pure order
+// Home's one prompt slot (SCA-5226): at most one card in Today, chosen by a pure order
 // (payment, then firmware, then voice profile, then free minutes running out, then Review), so
 // prompts never stack on Home. When none of those wants the slot, the Connect an Agent card may
 // take it, then the quiet-payer row; each decides for itself. Pairing a device is offered by the header's Connect pill, not by a prompt
@@ -35,7 +35,7 @@ import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/review_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 
-/// What can ask for the reader's attention above Home's list, most important first.
+/// What can ask for the reader's attention in Today, most important first.
 enum HomePrompt { payment, firmware, voiceProfile, deviceGuide, newOwnerOffer, freeMinutes, review }
 
 /// The one prompt Home shows, or null. Pure, so the order is tested without widgets.
@@ -60,7 +60,7 @@ HomePrompt? homePrompt({
   return null;
 }
 
-/// One slot above Home's list holding at most one prompt, chosen by [homePrompt]. The others wait
+/// One slot in Today holding at most one prompt, chosen by [homePrompt]. The others wait
 /// their turn instead of stacking. With none of them, the slot holds [HomeAgentCard] (Connect an
 /// Agent, until the person connects or dismisses it) and, when that does not show, [QuietPayerRow], which shows
 /// only for a paying monthly reader whose Omi is offline and has recorded nothing for 5 days (it

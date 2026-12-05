@@ -16,10 +16,10 @@ recordings saved on this phone, held audio and pending deletes. The page turns e
 | Saved recording | `RecordingListItem` | A recording from this phone while it is being sent or the server is processing it. |
 | Locked | `HomeLockedRowView` | A day's conversations and held audio over the plan's limit, as one row with their count and Unlock. |
 
-One prompt sits above the list at most: payment, then firmware, then voice profile,
+Today holds at most one prompt after Live or Finishing and before saved conversations: payment, then firmware, then voice profile,
 then the device guide, new-owner reminder, free minutes running out, then Review (`HomePromptSlot`). When none of those applies,
 the slot may hold the quiet-payer row ("No recordings in 5 days", `QuietPayerRow`), which
-decides for itself.
+decides for itself. A visible prompt can open Today when there are no recordings today; an empty slot leaves no heading.
 
 The voice and device guide use the same dismissible setup row. Answering or closing voice setup frees the row for “How to Use Your Omi” when a supported pendant is connected. The guide appears during the first 72 hours of a confirmed trial, at most once per day, or once after more than 30 days away. Opening or closing it retires that reminder on this phone.
 
