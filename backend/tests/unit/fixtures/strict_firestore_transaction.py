@@ -35,7 +35,7 @@ from copy import deepcopy
 from threading import RLock
 from typing import Any
 
-from google.cloud.firestore_v1.transforms import DELETE_FIELD, Increment
+from google.cloud.firestore_v1.transforms import Increment
 from google.cloud.firestore_v1.field_path import FieldPath
 
 
@@ -570,9 +570,6 @@ class StrictFirestoreTransaction:
                 if not isinstance(parent.get(part), dict):
                     parent[part] = {}
                 parent = parent[part]
-            if value is DELETE_FIELD:
-                parent.pop(parts[-1], None)
-                continue
             parent[parts[-1]] = value
 
     def delete(self, ref: StrictFirestoreDocument) -> None:

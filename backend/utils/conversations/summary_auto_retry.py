@@ -126,6 +126,11 @@ def _run_one(
     uid: str, item_id: str | None, operation: dict[str, Any], runner: Runner
 ) -> tuple[str, BackgroundTasks, list]:
     tasks = BackgroundTasks()
+    # Claims can wait behind earlier retries in the pass: re-check deletion right before
+    # conversation content can reach the model (the v3 notes path also fences admission).
+    if account_deletion_blocks_user_work(uid, fresh=True):
+        attention.finish(uid, operation, 'failed', item_id)
+        return 'skipped_account', tasks, []
     deadline = set_request_deadline(REPROCESS_REQUEST_BUDGET_SECONDS)
     try:
         with meter_tokens() as meter:

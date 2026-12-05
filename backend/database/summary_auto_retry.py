@@ -189,7 +189,7 @@ def claim_in_transaction(
 def forget_in_transaction(transaction: Any, client: Any, uid: str, conversation_id: str) -> bool:
     """After a successful retry, drop the queue document unless a newer failure re-armed it."""
     ref = client.collection('users').document(uid).collection(QUEUE).document(conversation_id)
-    if _data(ref.get(transaction=transaction)).get(DUE) is not None:
+    if _utc(_data(ref.get(transaction=transaction)).get(DUE)) is not None:
         return False
     transaction.delete(ref)
     return True

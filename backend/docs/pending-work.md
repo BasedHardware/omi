@@ -201,7 +201,8 @@ user does not have to press Retry. The default-on kill switch
   generation-fenced `processing_retry_claims` lease that Retry, retry-all and
   reprocess use. It then records `attempted_key`
   (`generation(row)|processing_hash(row)`), reserves budgets and clears `due_at`.
-  Every skip also clears `due_at`.
+  Every product or stored-row skip also clears `due_at`; `skipped_not_due`
+  (another pass took it) and `capped_global` (the pass stops) leave it due.
 - **Run.** At most 6 claims run per pass, 3 at a time. Each runs through
   `pending_work.run_claimed_retry` with `first_party_only=True` (Omi notes only,
   no apps) under the 165 s reprocess budget. The runner re-checks
@@ -218,8 +219,9 @@ user does not have to press Retry. The default-on kill switch
   Also rows with an overview, rows without speech, rows whose audio is awaiting
   transcription, and arms older than 7 days.
 - **Cleanup.** The queue document is deleted after a successful retry that was
-  not re-armed, and when its row is gone or resolved. It also goes with the
-  account's recursive subtree purge.
+  not re-armed, when its row is gone or resolved, when the conversation is
+  deleted (`delete_conversation`), and with the account's recursive subtree purge.
+  An account being deleted is re-checked immediately before each paid retry.
 - **Observability.** `omi_summary_auto_retry_total{outcome}` counts the outcome
   of every row. `omi_summary_auto_retry_llm_tokens_total{model,kind}` meters the
   tokens of each retry; multiply by the rate card for spend. Each pass logs one

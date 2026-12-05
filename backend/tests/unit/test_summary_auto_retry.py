@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
+from google.cloud.firestore_v1.transforms import DELETE_FIELD
 
 from database import processing_attention as store
 from database import summary_auto_retry as queue
@@ -54,6 +55,11 @@ def database(monkeypatch):
     return client
 
 
+def cleared(document):
+    """The strict fixture stores the DELETE_FIELD sentinel instead of removing the field."""
+    return document.get('due_at', DELETE_FIELD) is DELETE_FIELD
+
+
 def dead_letter(database, *, retryable=True, failure_code='processing_failed', now=FAILED_AT):
     row = database.rows[CONV_PATH]
     user_ref = database.collection('users').document(UID)
@@ -100,7 +106,7 @@ def test_claim_reserves_budgets_marks_the_input_and_clears_the_due_clock(databas
     assert outcome == 'claimed' and claimed_item == item_id
     assert operation['state'] == 'in_progress' and operation['generation'] == store.generation(ROW)
     armed = database.rows[QUEUE_PATH]
-    assert 'due_at' not in armed
+    assert cleared(armed)
     assert armed['attempted_key'] == sweep.attempt_key(PRODUCT)
     assert database.rows[OWNER_PATH]['count'] == 1 and database.rows[GLOBAL_PATH]['count'] == 1
     item = database.rows[('users', UID, 'processing_attention_items', item_id)]
@@ -120,7 +126,7 @@ def test_one_automatic_attempt_per_input(database):
     arm.arm_after_commit(UID, {**ROW, 'id': 'c1'}, firestore_client=_merge_client(database))
     database.rows[QUEUE_PATH]['due_at'] = NOW - timedelta(minutes=1)
     assert claim(database)[0] == 'skipped_already_attempted'
-    assert 'due_at' not in database.rows[QUEUE_PATH]
+    assert cleared(database.rows[QUEUE_PATH])
     # New content is a new input and earns one new attempt.
     database.rows[QUEUE_PATH]['due_at'] = NOW - timedelta(minutes=1)
     changed = {**PRODUCT, 'transcript_segments': [{'text': 'new words', 'start': 0.0, 'end': 1.0}]}
@@ -190,7 +196,7 @@ def test_stored_row_refusals_clear_the_due_clock(database, patch, outcome):
     if outcome in queue.FORGET_OUTCOMES:
         assert QUEUE_PATH not in database.rows  # Nothing left to retry: the queue document goes.
     else:
-        assert 'due_at' not in database.rows[QUEUE_PATH]
+        assert cleared(database.rows[QUEUE_PATH])
     assert GLOBAL_PATH not in database.rows
 
 
@@ -198,7 +204,7 @@ def test_byok_and_deleting_accounts_are_skipped(database):
     dead_letter(database)
     database.rows[('users', UID)] = {'byok': {'active': True}}
     assert claim(database)[0] == 'skipped_byok'
-    assert 'due_at' not in database.rows[QUEUE_PATH]
+    assert cleared(database.rows[QUEUE_PATH])
     database.rows[QUEUE_PATH]['due_at'] = NOW
     assert claim(database, reason='skipped_account')[0] == 'skipped_account'
     assert QUEUE_PATH not in database.rows
@@ -288,6 +294,18 @@ def test_one_pass_runs_claimed_retries_first_party_and_meters_tokens(database, m
     after = sweep.SUMMARY_AUTO_RETRY_LLM_TOKENS_TOTAL.labels(model='gpt-6-luna', kind='input')._value.get()
     assert after - before == 1000
     assert QUEUE_PATH not in database.rows  # Succeeded and not re-armed: the queue document is dropped.
+
+
+def test_a_deletion_marker_after_the_claim_stops_the_paid_retry(database, monkeypatch):
+    item_id = dead_letter(database)
+    outcome, operation, claimed_item = claim(database)
+    assert outcome == 'claimed'
+    monkeypatch.setattr(sweep, 'account_deletion_blocks_user_work', lambda uid, fresh: True)
+    runner_calls = []
+    result, _tasks, meter = sweep._run_one(UID, claimed_item, operation, lambda *a, **k: runner_calls.append(a))
+    assert result == 'skipped_account' and meter == [] and runner_calls == []
+    item = database.rows[('users', UID, 'processing_attention_items', item_id)]
+    assert item['retry']['state'] == 'failed'  # The claim is released, not left in progress.
 
 
 def test_pass_stops_at_the_per_pass_cap_and_on_the_global_cap(monkeypatch):
