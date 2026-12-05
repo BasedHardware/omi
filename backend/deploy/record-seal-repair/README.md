@@ -288,22 +288,56 @@ The rollback generator checks the packet marker and emits UID and
 resourceVersion preconditions. If a delete races with a status update, re-read
 the same object and regenerate its DeleteOptions. Stop on a marker mismatch.
 
+Use the following helper in the disposable rehearsal shell and define it
+again in the separately authorized rollback shell. Pass only targets created
+by that cutover, in the order shown.
+
+```bash
+prepare_projection_delete() {
+  local kind=$1 name=$2
+  kubectl -n "$ns" get "$kind" "$name" -o json > "$stage/current.json" || return
+  python3 "$tool" rollback --receipt "$packet/receipt.json" --current "$stage/current.json" \
+    --out "$packet/delete-$name.json"
+}
+```
+
+For rehearsal, run this block only on the isolated disposable API server.
+Use a bare URI and put the dry-run directive in the DeleteOptions body.
+Verify that each fixture still has the same UID and resourceVersion and has
+no deletion timestamp or foreground-deletion finalizer.
+
 ```bash
 for target in \
   'cronjob record-projection-consume /apis/batch/v1' \
   'cronjob record-projection-census /apis/batch/v1' \
   'podmonitoring record-projection-rebuild /apis/monitoring.googleapis.com/v1'; do
   read -r kind name api <<< "$target"
-  kubectl -n "$ns" get "$kind" "$name" -o json > "$stage/current.json"
-  python3 "$tool" rollback --receipt "$packet/receipt.json" --current "$stage/current.json" \
-    --out "$packet/delete-$name.json"
+  prepare_projection_delete "$kind" "$name"
   uri="$api/namespaces/$ns/${kind}s/$name"
-  kubectl delete --raw "$uri?dryRun=All" -f "$packet/delete-$name.json"
+  jq '.dryRun = ["All"]' "$packet/delete-$name.json" > "$packet/rehearse-delete-$name.json"
+  kubectl delete --raw "$uri" -f "$packet/rehearse-delete-$name.json"
 done
 ```
 
-For the approved inverse, use the same DELETE URI without `?dryRun=All`
-and wait for each deletion to finish before continuing. If the repair forward
+For an approved rollback, run the following block in the authorized target
+context. It takes a fresh GET for each deletion and sends the generator's
+guarded DeleteOptions body with dry run omitted. Use only the newly generated
+`delete-*.json` files and wait for each foreground deletion before continuing.
+
+```bash
+for target in \
+  'cronjob record-projection-consume /apis/batch/v1' \
+  'cronjob record-projection-census /apis/batch/v1' \
+  'podmonitoring record-projection-rebuild /apis/monitoring.googleapis.com/v1'; do
+  read -r kind name api <<< "$target"
+  prepare_projection_delete "$kind" "$name"
+  uri="$api/namespaces/$ns/${kind}s/$name"
+  kubectl delete --raw "$uri" -f "$packet/delete-$name.json"
+  kubectl -n "$ns" wait --for=delete "$kind/$name" --timeout=120s
+done
+```
+
+If the repair forward
 patch took effect, generate the guarded inverse below. If repair already
 matches the receipt's intake spec, it needs no patch.
 
