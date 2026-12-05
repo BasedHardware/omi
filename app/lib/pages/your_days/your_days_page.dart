@@ -140,18 +140,20 @@ class _YourDaysPageState extends State<YourDaysPage> {
       final start = _weekStart;
       if (start == null) return;
       await _ensure(_weekOf(start));
-      _prefetch(_weekOf(DateTime(start.year, start.month, start.day - 7)));
+      if (mounted) _prefetch(_weekOf(DateTime(start.year, start.month, start.day - 7)));
     } else {
-      await _ensure(_monthOf(_month));
-      _prefetch(_monthOf(DateTime(_month.year, _month.month - 1)));
+      final month = _month;
+      await _ensure(_monthOf(month));
+      if (mounted) _prefetch(_monthOf(DateTime(month.year, month.month - 1)));
     }
   }
 
-  /// Reads [range] unless this visit already did (or is doing) so.
+  /// Reads [range] unless this visit already read it whole (or is reading it). A range whose last
+  /// read failed, such as a prefetch while offline, is read again when it is shown.
   Future<void> _ensure(DayRange range) {
     final running = _inFlight[range];
     if (running != null) return running;
-    if (_reads.containsKey(range)) return Future.value();
+    if (_reads[range]?.ok == true) return Future.value();
     return _read(range);
   }
 
