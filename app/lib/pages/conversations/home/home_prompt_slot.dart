@@ -1,5 +1,6 @@
 // Home's one prompt slot (SCA-5226): at most one card above the list, chosen by a pure order
-// (payment, then firmware, then voice profile, then free minutes running out, then Review), so
+// (payment, then recordings at risk on this phone, then firmware, then voice profile, then free
+// minutes running out, then Review), so
 // prompts never stack on Home. When none of those wants the slot, the quiet-payer row may take it;
 // it decides for itself. Pairing a device is offered by the header's Connect pill, not by a prompt
 // here.
@@ -16,6 +17,7 @@ import 'package:omi/pages/capture/widgets/widgets.dart';
 import 'package:omi/pages/home/widgets/free_minutes_row.dart';
 import 'package:omi/pages/home/widgets/new_owner_offer_row.dart';
 import 'package:omi/pages/home/widgets/payment_issue_row.dart';
+import 'package:omi/pages/home/widgets/phone_only_alert.dart';
 import 'package:omi/pages/home/widgets/quiet_payer_row.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/review/widgets/review_entry_card.dart';
@@ -26,11 +28,12 @@ import 'package:omi/providers/review_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 
 /// What can ask for the reader's attention above Home's list, most important first.
-enum HomePrompt { payment, firmware, voiceProfile, newOwnerOffer, freeMinutes, review }
+enum HomePrompt { payment, phoneOnly, firmware, voiceProfile, newOwnerOffer, freeMinutes, review }
 
 /// The one prompt Home shows, or null. Pure, so the order is tested without widgets.
 HomePrompt? homePrompt({
   required bool paymentIssue,
+  bool phoneOnlyAlert = false,
   required bool firmwareUpdate,
   required bool voiceProfileMissing,
   bool freeMinutesWarning = false,
@@ -38,6 +41,9 @@ HomePrompt? homePrompt({
   required bool reviewWaiting,
 }) {
   if (paymentIssue) return HomePrompt.payment;
+  // Audio that exists only on this phone and is at risk (a failed send, near the 60-day limit, or a
+  // full phone pausing recording): it can be lost, so it goes before every other prompt.
+  if (phoneOnlyAlert) return HomePrompt.phoneOnly;
   if (firmwareUpdate) return HomePrompt.firmware;
   if (voiceProfileMissing) return HomePrompt.voiceProfile;
   // A dated, one-time price at the moment it matters (minutes used up, or its last day).
@@ -144,6 +150,12 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
 
   @override
   Widget build(BuildContext context) {
+    // The phone-only card also follows the capture monitor, on-device transcription and its snooze.
+    return ListenableBuilder(listenable: phoneOnlyAlertListenable, builder: (context, _) => _buildSlot(context));
+  }
+
+  Widget _buildSlot(BuildContext context) {
+    final phoneOnly = currentPhoneOnlyAlert(context);
     final payment = context
         .select<UsageProvider?, bool>((u) => u?.showSubscriptionUI == true && u?.subscription?.paymentIssue != null);
     final (firmware, deviceReady) = context.select<DeviceProvider?, (bool, bool)>((d) => (
@@ -164,6 +176,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
     final homeActive = context.select<HomeProvider?, bool>((h) => h == null || h.selectedIndex == HomeProvider.homeTab);
     final prompt = homePrompt(
       paymentIssue: payment,
+      phoneOnlyAlert: phoneOnly != null,
       firmwareUpdate: firmware,
       voiceProfileMissing: voiceMissing,
       freeMinutesWarning: minutes != null && minutes.due(ownsOmi: ownsOmi),
@@ -172,6 +185,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
     );
     return switch (prompt) {
       HomePrompt.payment => const PaymentIssueRow(),
+      HomePrompt.phoneOnly => PhoneOnlyAlertCard(alert: phoneOnly!),
       HomePrompt.firmware => const UpdateFirmwareCardWidget(),
       HomePrompt.voiceProfile => const SpeechProfileCardWidget(),
       HomePrompt.newOwnerOffer => NewOwnerOfferRow(

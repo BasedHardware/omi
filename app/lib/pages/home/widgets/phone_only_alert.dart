@@ -1,0 +1,505 @@
+// Home's alert card for recordings kept only on this phone (Transcribe Later). The user chose to
+// keep this audio on the phone and nothing uploads it on its own, so waiting is normal and is not an
+// alert. The card speaks up only when waiting has become a problem the user can fix:
+//
+// - a send failed and trying again can help;
+// - the oldest recording is 45 or more days old (the server refuses audio older than 60 days);
+// - the phone is low on storage and recording paused.
+//
+// It never shows while a recording is uploading or processing, or while on-device transcription is
+// working through them. Dismissing it, or Remind Me in 3 Days, hides it for 3 days unless a new
+// trigger appears. The rules are in [phoneOnlyAlert], a pure function.
+
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+
+import 'package:clock/clock.dart';
+import 'package:provider/provider.dart';
+
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/models/local_recording.dart';
+import 'package:omi/pages/activity/on_this_phone_section.dart' show sendableFromPhone;
+import 'package:omi/pages/conversations/sync_pending_work.dart' show openOfflineSyncDetails;
+import 'package:omi/providers/local_recordings_provider.dart';
+import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/app_review_service.dart';
+import 'package:omi/services/capture/capture_wedge_monitor.dart';
+import 'package:omi/services/on_device/on_device_transcription_controller.dart';
+import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
+
+/// The server transcribes audio up to this many days old.
+const int phoneOnlyMaxAgeDays = 60;
+
+/// From this age on, a recording kept on the phone is worth an alert.
+const int phoneOnlyWarnAgeDays = 45;
+
+/// How long Dismiss and Remind Me in 3 Days hide the card.
+const Duration phoneOnlySnoozeLength = Duration(days: 3);
+
+/// Why the card shows. The card's copy follows the first one present in this order.
+enum PhoneOnlyTrigger { storage, aging, failed }
+
+/// The last Dismiss or Remind: until when, and which triggers were present then.
+@immutable
+class PhoneOnlySnooze {
+  const PhoneOnlySnooze({required this.until, required this.keys});
+
+  final DateTime until;
+  final Set<String> keys;
+
+  Map<String, Object> toJson() => {'until': until.millisecondsSinceEpoch, 'keys': keys.toList()};
+
+  static PhoneOnlySnooze? fromJson(String raw) {
+    try {
+      final value = jsonDecode(raw);
+      if (value is! Map || value['until'] is! int || value['keys'] is! List) return null;
+      return PhoneOnlySnooze(
+        until: DateTime.fromMillisecondsSinceEpoch(value['until'] as int),
+        keys: {
+          for (final k in value['keys'] as List)
+            if (k is String) k
+        },
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// What the card says and the recordings its sheet lists.
+@immutable
+class PhoneOnlyAlertState {
+  const PhoneOnlyAlertState({required this.trigger, required this.keys, required this.recordings});
+
+  final PhoneOnlyTrigger trigger;
+
+  /// One key per trigger instance (`failed:<id>`, `aging:<id>`, `storage`): a key not in the
+  /// last snooze is a new trigger and brings the card back early.
+  final Set<String> keys;
+
+  /// The recordings kept only on this phone, oldest first.
+  final List<LocalRecording> recordings;
+
+  /// When the oldest recording reaches the server's age limit.
+  DateTime? get sendBefore =>
+      recordings.isEmpty ? null : recordings.first.startedAt.add(const Duration(days: phoneOnlyMaxAgeDays));
+}
+
+int phoneOnlyAgeDays(LocalRecording r, DateTime now) => now.difference(r.startedAt).inDays;
+
+/// Days until [r] passes the server's age limit, never below 0.
+int phoneOnlyDaysLeft(LocalRecording r, DateTime now) {
+  final left = phoneOnlyMaxAgeDays - phoneOnlyAgeDays(r, now);
+  return left < 0 ? 0 : left;
+}
+
+/// Whether the card shows, and why. Null when it stays hidden.
+PhoneOnlyAlertState? phoneOnlyAlert({
+  required List<LocalRecording> recordings,
+  required bool onDeviceActive,
+  required bool storagePaused,
+  required DateTime now,
+  PhoneOnlySnooze? snooze,
+}) {
+  // Work in progress is not an alert: sending, processing, or on-device transcription going
+  // through the waiting ones.
+  if (recordings.any((r) => r.isBusy)) return null;
+  if (onDeviceActive && recordings.any((r) => r.state == LocalRecordingState.pending)) return null;
+  // A recording kept for on-device transcription only is never sent, so it never ages out.
+  final kept = [
+    for (final r in recordings)
+      if (!r.onDeviceOnly) r,
+  ]..sort((a, b) => a.timerStart.compareTo(b.timerStart));
+  final keys = <String>{};
+  PhoneOnlyTrigger? trigger;
+  void add(PhoneOnlyTrigger t, String key) {
+    keys.add(key);
+    if (trigger == null || t.index < trigger!.index) trigger = t;
+  }
+
+  // One key for the condition: its start time is re-minted on every launch, and a snooze must
+  // outlive a restart.
+  if (storagePaused) add(PhoneOnlyTrigger.storage, 'storage');
+  for (final r in kept) {
+    if (phoneOnlyAgeDays(r, now) >= phoneOnlyWarnAgeDays) add(PhoneOnlyTrigger.aging, 'aging:${r.id}');
+    if (r.state == LocalRecordingState.failed && r.retryCanHelp) add(PhoneOnlyTrigger.failed, 'failed:${r.id}');
+  }
+  final shown = trigger;
+  if (shown == null) return null;
+  if (snooze != null && now.isBefore(snooze.until) && keys.every(snooze.keys.contains)) return null;
+  return PhoneOnlyAlertState(trigger: shown, keys: keys, recordings: kept);
+}
+
+/// The snooze, per signed-in account, in SharedPreferences.
+class PhoneOnlySnoozeStore extends ChangeNotifier {
+  PhoneOnlySnoozeStore._();
+
+  static final PhoneOnlySnoozeStore instance = PhoneOnlySnoozeStore._();
+
+  String get _key => 'phoneOnlyAlertSnooze:${SharedPreferencesUtil().uid}';
+
+  PhoneOnlySnooze? read() {
+    final raw = SharedPreferencesUtil().getString(_key);
+    return raw.isEmpty ? null : PhoneOnlySnooze.fromJson(raw);
+  }
+
+  Future<void> snooze(Set<String> keys, {DateTime? now}) async {
+    final value = PhoneOnlySnooze(until: (now ?? clock.now()).add(phoneOnlySnoozeLength), keys: keys);
+    await SharedPreferencesUtil().saveString(_key, jsonEncode(value.toJson()));
+    notifyListeners();
+  }
+}
+
+/// Reads the live inputs for [phoneOnlyAlert]. Callers rebuild on [phoneOnlyAlertListenable]; the
+/// recordings are selected by what the rules read, so playback progress does not rebuild Home.
+PhoneOnlyAlertState? currentPhoneOnlyAlert(BuildContext context) {
+  context.select<LocalRecordingsProvider?, String>((p) => [
+        for (final r in p?.recordings ?? const <LocalRecording>[])
+          '${r.id}|${r.state.name}|${r.retryCanHelp}|${r.onDeviceOnly}',
+      ].join(','));
+  final recordings = context.read<LocalRecordingsProvider?>()?.recordings ?? const <LocalRecording>[];
+  return phoneOnlyAlert(
+    recordings: recordings,
+    onDeviceActive: OnDeviceTranscriptionController.instance.isActive,
+    storagePaused: CaptureWedgeMonitor.instance.storageAtRisk != null,
+    now: clock.now(),
+    snooze: PhoneOnlySnoozeStore.instance.read(),
+  );
+}
+
+/// Everything besides the recordings list that can change the card.
+final Listenable phoneOnlyAlertListenable = Listenable.merge([
+  CaptureWedgeMonitor.instance,
+  OnDeviceTranscriptionController.instance,
+  PhoneOnlySnoozeStore.instance,
+]);
+
+/// The card: one title, one short line, ×. A tap opens the sheet (or, for a full phone with nothing
+/// kept on it, Offline Sync's phone storage).
+class PhoneOnlyAlertCard extends StatefulWidget {
+  const PhoneOnlyAlertCard({super.key, required this.alert, this.snoozeStore});
+
+  final PhoneOnlyAlertState alert;
+
+  /// Injectable for tests; defaults to [PhoneOnlySnoozeStore.instance].
+  final PhoneOnlySnoozeStore? snoozeStore;
+
+  @override
+  State<PhoneOnlyAlertCard> createState() => _PhoneOnlyAlertCardState();
+}
+
+class _PhoneOnlyAlertCardState extends State<PhoneOnlyAlertCard> {
+  String? _shownFor;
+
+  PhoneOnlySnoozeStore get _store => widget.snoozeStore ?? PhoneOnlySnoozeStore.instance;
+
+  void _dismiss() {
+    OmiHaptics.selection();
+    PlatformManager.instance.analytics.phoneOnlyAlertDismissed(trigger: widget.alert.trigger.name, via: 'card');
+    unawaited(_store.snooze(widget.alert.keys));
+  }
+
+  Future<void> _open() async {
+    OmiHaptics.selection();
+    PlatformManager.instance.analytics.phoneOnlyAlertTapped(trigger: widget.alert.trigger.name);
+    if (widget.alert.recordings.isEmpty) {
+      final sync = context.read<SyncProvider?>();
+      if (sync != null) openOfflineSyncDetails(context, sync, phoneLocal: true);
+      return;
+    }
+    await showPhoneOnlySheet(context, keys: widget.alert.keys, trigger: widget.alert.trigger, snoozeStore: _store);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final alert = widget.alert;
+    // omi-perf-allow: sort-in-build -- one key per trigger, a handful at most
+    final shownFor = (alert.keys.toList()..sort()).join(',');
+    if (_shownFor != shownFor) {
+      _shownFor = shownFor;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _shownFor == shownFor) {
+          PlatformManager.instance.analytics.phoneOnlyAlertShown(trigger: alert.trigger.name);
+        }
+      });
+    }
+    final l10n = context.l10n;
+    final dates = OmiDateFormat.of(context);
+    final (IconData icon, String title, String subtitle) = switch (alert.trigger) {
+      PhoneOnlyTrigger.storage => (
+          Icons.sd_storage_outlined,
+          l10n.capturePhoneStorageFull,
+          l10n.phoneOnlyRecordingPaused
+        ),
+      PhoneOnlyTrigger.aging => (
+          Icons.smartphone_rounded,
+          l10n.phoneOnlyCardTitle(alert.recordings.length),
+          l10n.phoneOnlySendBefore(dates.monthDay(alert.sendBefore!)),
+        ),
+      PhoneOnlyTrigger.failed => (
+          Icons.priority_high_rounded,
+          l10n.homeRecordingCouldNotSend,
+          l10n.phoneOnlyTapToTryAgain
+        ),
+    };
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, 0),
+      child: Material(
+        key: const ValueKey('phone_only_alert_card'),
+        color: OmiColors.surface1,
+        borderRadius: OmiRadius.lgAll,
+        clipBehavior: Clip.antiAlias,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 60),
+          child: Row(
+            children: [
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  label: '$title, $subtitle',
+                  excludeSemantics: true,
+                  onTap: _open,
+                  child: InkWell(
+                    key: const ValueKey('phone_only_alert_open'),
+                    onTap: _open,
+                    child: Padding(
+                      padding: const EdgeInsetsDirectional.fromSTEB(12, 10, 4, 10),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 32,
+                            height: 32,
+                            decoration: BoxDecoration(
+                              color: OmiColors.warning.withValues(alpha: 0.16),
+                              borderRadius: OmiRadius.smAll,
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(icon, size: 16, color: OmiColors.warning),
+                          ),
+                          const SizedBox(width: OmiSpacing.sm),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(title, style: OmiType.body.copyWith(fontWeight: FontWeight.w600), maxLines: 2),
+                                const SizedBox(height: 2),
+                                Text(subtitle, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
+                              ],
+                            ),
+                          ),
+                          Icon(Icons.chevron_right_rounded, size: 20, color: OmiColors.textTertiary),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              OmiIconButton(
+                key: const ValueKey('phone_only_alert_dismiss'),
+                icon: Icon(Icons.close_rounded, size: 18, color: OmiColors.textTertiary),
+                label: l10n.dismiss,
+                onPressed: _dismiss,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The sheet behind the card: every recording kept only on this phone with play, when it was
+/// recorded, its length and the days left before the 60-day limit, then Transcribe All and
+/// Remind Me in 3 Days.
+Future<void> showPhoneOnlySheet(
+  BuildContext context, {
+  required Set<String> keys,
+  required PhoneOnlyTrigger trigger,
+  PhoneOnlySnoozeStore? snoozeStore,
+}) {
+  return showOmiSheet<void>(
+    context: context,
+    title: context.l10n.phoneOnlySheetTitle,
+    builder: (sheetContext) => _PhoneOnlySheetBody(
+      keys: keys,
+      trigger: trigger,
+      snoozeStore: snoozeStore ?? PhoneOnlySnoozeStore.instance,
+    ),
+  );
+}
+
+class _PhoneOnlySheetBody extends StatefulWidget {
+  const _PhoneOnlySheetBody({required this.keys, required this.trigger, required this.snoozeStore});
+
+  final Set<String> keys;
+  final PhoneOnlyTrigger trigger;
+  final PhoneOnlySnoozeStore snoozeStore;
+
+  @override
+  State<_PhoneOnlySheetBody> createState() => _PhoneOnlySheetBodyState();
+}
+
+class _PhoneOnlySheetBodyState extends State<_PhoneOnlySheetBody> {
+  bool _sending = false;
+
+  /// One at a time, as the Activity log's Transcribe All does: out of allowance or a busy server
+  /// stops the rest, which would only fail the same way.
+  Future<void> _transcribeAll(LocalRecordingsProvider provider, List<LocalRecording> recordings) async {
+    if (_sending) return;
+    setState(() => _sending = true);
+    final outcomes = <LocalUploadOutcome>[];
+    for (final r in recordings) {
+      final outcome = await provider.upload(r);
+      outcomes.add(outcome);
+      if (outcome == LocalUploadOutcome.fairUseLimited || outcome == LocalUploadOutcome.backendBusy) break;
+    }
+    if (!mounted) return;
+    setState(() => _sending = false);
+    final l = context.l10n;
+    if (outcomes.contains(LocalUploadOutcome.fairUseLimited)) {
+      OmiFeedback.error(context, l.fairUseBudgetExhausted);
+    } else if (outcomes.contains(LocalUploadOutcome.backendBusy)) {
+      AppReviewService().recordBadExperience(AppReviewBadExperience.captureFailure);
+      OmiFeedback.error(context, l.msgUploadFileFailed);
+    } else if (outcomes.contains(LocalUploadOutcome.failed)) {
+      AppReviewService().recordBadExperience(AppReviewBadExperience.captureFailure);
+      OmiFeedback.error(context, l.anErrorOccurredTryAgain);
+    } else {
+      Navigator.of(context).maybePop();
+    }
+  }
+
+  void _remind() {
+    PlatformManager.instance.analytics.phoneOnlyAlertDismissed(trigger: widget.trigger.name, via: 'remind');
+    unawaited(widget.snoozeStore.snooze(widget.keys));
+    Navigator.of(context).maybePop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final provider = context.watch<LocalRecordingsProvider?>();
+    final now = clock.now();
+    final recordings = [
+      for (final r in provider?.recordings ?? const <LocalRecording>[])
+        if (!r.isBusy && !r.onDeviceOnly) r,
+      // omi-perf-allow: sort-in-build -- recordings kept on the phone, tens at most, sheet-only
+    ]..sort((a, b) => a.timerStart.compareTo(b.timerStart));
+    final onDevice = OnDeviceTranscriptionController.instance.isActive;
+    final sendable = [
+      for (final r in recordings)
+        if (sendableFromPhone(r, onDeviceActive: onDevice)) r,
+    ];
+    final dates = OmiDateFormat.of(context);
+    return SingleChildScrollView(
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: OmiSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(l10n.phoneOnlySheetBody, style: OmiType.body.copyWith(color: OmiColors.textSecondary)),
+            const SizedBox(height: OmiSpacing.md),
+            if (recordings.isNotEmpty)
+              Material(
+                color: OmiColors.surface2,
+                borderRadius: OmiRadius.mdAll,
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  children: [
+                    for (var i = 0; i < recordings.length; i++) ...[
+                      if (i > 0) Divider(height: 1, thickness: 1, indent: 62, color: OmiColors.surface3),
+                      _SheetRecordingRow(
+                        key: ValueKey('phone_only_row_${recordings[i].id}'),
+                        recording: recordings[i],
+                        playing: provider?.isPlaying(recordings[i]) ?? false,
+                        when: '${dates.weekdayDate(recordings[i].startedAt)} · ${dates.time(recordings[i].startedAt)}',
+                        daysLeft: phoneOnlyDaysLeft(recordings[i], now),
+                        onPlay: provider == null ? null : () => provider.togglePlayback(recordings[i]),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            const SizedBox(height: OmiSpacing.md),
+            OmiButton(
+              key: const ValueKey('phone_only_transcribe_all'),
+              label: sendable.length == 2 ? l10n.phoneOnlyTranscribeBoth : l10n.phoneOnlyTranscribeAll,
+              pill: true,
+              expand: true,
+              isLoading: _sending,
+              onPressed:
+                  sendable.isEmpty || _sending || provider == null ? null : () => _transcribeAll(provider, sendable),
+            ),
+            const SizedBox(height: OmiSpacing.xs),
+            OmiButton.tertiary(
+              key: const ValueKey('phone_only_remind'),
+              label: l10n.phoneOnlyRemindLater,
+              pill: true,
+              expand: true,
+              onPressed: _remind,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SheetRecordingRow extends StatelessWidget {
+  const _SheetRecordingRow({
+    super.key,
+    required this.recording,
+    required this.playing,
+    required this.when,
+    required this.daysLeft,
+    required this.onPlay,
+  });
+
+  final LocalRecording recording;
+  final bool playing;
+  final String when;
+  final int daysLeft;
+  final VoidCallback? onPlay;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final urgent = daysLeft <= phoneOnlyMaxAgeDays - phoneOnlyWarnAgeDays;
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(OmiSpacing.xs, OmiSpacing.xs, 14, OmiSpacing.xs),
+      child: Row(
+        children: [
+          OmiIconButton.filled(
+            icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 18),
+            label: playing ? l10n.pause : l10n.play,
+            onPressed: onPlay,
+          ),
+          const SizedBox(width: OmiSpacing.xs),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(when, style: OmiType.body.copyWith(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 2),
+                Text(
+                  l10n.phoneOnlyDaysLeft(daysLeft),
+                  style: OmiType.footnote.copyWith(color: urgent ? OmiColors.warning : OmiColors.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: OmiSpacing.sm),
+          Text(
+            OmiDuration.compact(recording.seconds, l10n),
+            style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+          ),
+        ],
+      ),
+    );
+  }
+}

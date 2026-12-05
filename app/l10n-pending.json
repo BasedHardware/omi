@@ -1,0 +1,304 @@
+{
+ "strings": [
+  {
+   "key": "yourDaysTitle",
+   "en": "Your days",
+   "description": "Title of the calendar page opened from Home's calendar button: the user's days, as recaps by week and a heat map by month."
+  },
+  {
+   "key": "yourDaysPreviousWeek",
+   "en": "Previous week",
+   "description": "Screen-reader label of the back arrow that shows the previous week in Your days."
+  },
+  {
+   "key": "yourDaysNextWeek",
+   "en": "Next week",
+   "description": "Screen-reader label of the forward arrow that shows the next week in Your days."
+  },
+  {
+   "key": "yourDaysPreviousMonth",
+   "en": "Previous month",
+   "description": "Screen-reader label of the back arrow that shows the previous month in Your days."
+  },
+  {
+   "key": "yourDaysNextMonth",
+   "en": "Next month",
+   "description": "Screen-reader label of the forward arrow that shows the next month in Your days."
+  },
+  {
+   "key": "yourDaysLoadFailed",
+   "en": "Couldn't load your days",
+   "description": "Error shown when Your days could not load the week's recaps or the month's conversations."
+  },
+  {
+   "key": "yourDaysCountsPartial",
+   "en": "Some conversations may be missing from these counts",
+   "description": "Quiet notice above the month heat map when the server returned only part of the month's conversations."
+  },
+  {
+   "key": "yourDaysAskAboutWeek",
+   "en": "Ask About This Week",
+   "description": "Button at the bottom of the week view that opens chat scoped to the days of the shown week. Title Case."
+  },
+  {
+   "key": "yourDaysTodaySoFar",
+   "en": "Today so far",
+   "description": "Title of today's card in the week view before today's recap exists."
+  },
+  {
+   "key": "yourDaysRecapTonight",
+   "en": "recap tonight at {time}",
+   "description": "Second half of today's card subtitle, after the conversation count: when the nightly recap is written. {time} is a clock time like '10 PM'.",
+   "placeholders": {
+    "time": {
+     "type": "String"
+    }
+   }
+  },
+  {
+   "key": "yourDaysNoRecapYet",
+   "en": "No recap yet",
+   "description": "Subtitle of a past day's card in the week view that has conversations but no recap."
+  },
+  {
+   "key": "yourDaysWriteRecap",
+   "en": "Write Recap",
+   "description": "Button on a past day's card that asks Omi to write that day's recap now. Title Case."
+  },
+  {
+   "key": "yourDaysWriting",
+   "en": "Writing…",
+   "description": "Shown on a day's card while its recap is being written. Uses a single ellipsis character."
+  },
+  {
+   "key": "yourDaysNothingRecorded",
+   "en": "Nothing recorded",
+   "description": "A day's card in the week view when nothing was recorded that day."
+  },
+  {
+   "key": "yourDaysLight",
+   "en": "Light",
+   "description": "Left end of the month heat map legend: lightly filled days had few conversations."
+  },
+  {
+   "key": "yourDaysBusy",
+   "en": "Busy",
+   "description": "Right end of the month heat map legend: strongly filled days had many conversations."
+  },
+  {
+   "key": "yourDaysDayCount",
+   "en": "{count, plural, =1{1 day} other{{count} days}}",
+   "description": "How many days the selection in the month view covers, shown before the conversation count.",
+   "placeholders": {
+    "count": {
+     "type": "int"
+    }
+   }
+  },
+  {
+   "key": "yourDaysSummarize",
+   "en": "Summarize These Days",
+   "description": "Primary button under a selection of days in the month view: opens chat with a prefilled request to summarize those days. Title Case."
+  },
+  {
+   "key": "yourDaysAsk",
+   "en": "Ask About Them",
+   "description": "Button under a selection of days in the month view: opens chat scoped to those days. Title Case."
+  },
+  {
+   "key": "yourDaysSeeConversations",
+   "en": "See Conversations",
+   "description": "Button under a selection of days in the month view: lists the conversations from those days. Title Case."
+  },
+  {
+   "key": "yourDaysSummarizePrompt",
+   "en": "Summarize my days ({range}): what happened, what I decided, and what's still open.",
+   "description": "Chat message prefilled (not sent) when the user taps Summarize These Days. {range} is a date or date range like 'Nov 20 – Nov 22'. Written as the user speaking to Omi.",
+   "placeholders": {
+    "range": {
+     "type": "String"
+    }
+   }
+  },
+  {
+   "key": "activityLogTitle",
+   "en": "Activity log",
+   "description": "Name of the Settings row and page listing what Omi changed on its own and its processing history. Keep sentence case: the product name is exactly 'Activity log'."
+  },
+  {
+   "key": "activityLogChangesTitle",
+   "en": "Changes Omi made",
+   "description": "Section header in the Activity log above the changes Omi made on its own (merging people, fixing spellings)."
+  },
+  {
+   "key": "activityLogHistoryTitle",
+   "en": "Processing history",
+   "description": "Section header in the Activity log above the history of recordings Omi processed, including ones that failed."
+  },
+  {
+   "key": "activityLogHistoryEmpty",
+   "en": "Nothing to show",
+   "description": "Shown under Processing history in the Activity log when there is no history to list."
+  },
+  {
+   "key": "activityLogAllChanges",
+   "en": "All changes",
+   "description": "Last row of the Changes Omi made section: opens the full list of changes."
+  },
+  {
+   "key": "activityLogTidiedPeople",
+   "en": "{count, plural, =1{Tidied up 1 person} other{Tidied up {count} people}}",
+   "description": "Activity log row title for one pass in which Omi cleaned up the user's people list (merged or dismissed people).",
+   "placeholders": {
+    "count": {
+     "type": "int"
+    }
+   }
+  },
+  {
+   "key": "activityLogChangedMemories",
+   "en": "{count, plural, =1{Updated 1 memory} other{Updated {count} memories}}",
+   "description": "Activity log row title for one pass in which Omi updated, merged or retired memories.",
+   "placeholders": {
+    "count": {
+     "type": "int"
+    }
+   }
+  },
+  {
+   "key": "activityLogChangedTasks",
+   "en": "{count, plural, =1{Updated 1 task} other{Updated {count} tasks}}",
+   "description": "Activity log row title for one pass in which Omi closed or merged tasks.",
+   "placeholders": {
+    "count": {
+     "type": "int"
+    }
+   }
+  },
+  {
+   "key": "activityLogFixedTerms",
+   "en": "{count, plural, =1{Fixed 1 spelling} other{Fixed {count} spellings}}",
+   "description": "Activity log row title for one pass in which Omi corrected how words or names were spelled in transcripts.",
+   "placeholders": {
+    "count": {
+     "type": "int"
+    }
+   }
+  },
+  {
+   "key": "activityLogChangedConversations",
+   "en": "{count, plural, =1{Updated 1 conversation} other{Updated {count} conversations}}",
+   "description": "Activity log row title for one pass in which Omi retitled or updated conversations.",
+   "placeholders": {
+    "count": {
+     "type": "int"
+    }
+   }
+  },
+  {
+   "key": "activityLogMadeChanges",
+   "en": "{count, plural, =1{Made 1 change} other{Made {count} changes}}",
+   "description": "Activity log row title for one pass of other changes Omi made on its own.",
+   "placeholders": {
+    "count": {
+     "type": "int"
+    }
+   }
+  },
+  {
+   "key": "dayPageRecordingAt",
+   "en": "Recording · {time}",
+   "description": "Title of an untitled conversation in a day's Conversations list. {time} is the clock time it started, like '2:05 PM'.",
+   "placeholders": {
+    "time": {
+     "type": "String"
+    }
+   }
+  },
+  {
+   "key": "dayPageDreamPeople",
+   "en": "{count, plural, =1{Dream tidied up 1 person} other{Dream tidied up {count} people}}",
+   "description": "One-line note on a day's recap page when Omi's nightly cleanup (called Dream) merged or dismissed people that day. Followed by a Review link.",
+   "placeholders": {
+    "count": {
+     "type": "int"
+    }
+   }
+  },
+  {
+   "key": "dayPageDreamChanges",
+   "en": "{count, plural, =1{Dream made 1 change} other{Dream made {count} changes}}",
+   "description": "One-line note on a day's recap page when Omi's nightly cleanup (called Dream) changed things that day. Followed by a Review link.",
+   "placeholders": {
+    "count": {
+     "type": "int"
+    }
+   }
+  },
+  {
+   "key": "phoneOnlyCardTitle",
+   "en": "{count, plural, =1{1 recording only on this phone} other{{count} recordings only on this phone}}",
+   "description": "Title of the Home alert card for recordings the user kept on the phone that have not been transcribed yet.",
+   "placeholders": {
+    "count": {
+     "type": "int"
+    }
+   }
+  },
+  {
+   "key": "phoneOnlySendBefore",
+   "en": "Send before {date}",
+   "description": "Second line of the Home alert card: the date after which the oldest recording kept on the phone can no longer be transcribed. {date} is like 'Dec 18'.",
+   "placeholders": {
+    "date": {
+     "type": "String"
+    }
+   }
+  },
+  {
+   "key": "phoneOnlyTapToTryAgain",
+   "en": "Tap to try again",
+   "description": "Second line of the Home alert card when sending a recording kept on the phone failed."
+  },
+  {
+   "key": "phoneOnlyRecordingPaused",
+   "en": "Recording paused",
+   "description": "Second line of the Home alert card when the phone is out of storage and recording stopped."
+  },
+  {
+   "key": "phoneOnlySheetTitle",
+   "en": "Only on this phone",
+   "description": "Title of the sheet listing recordings kept only on this phone."
+  },
+  {
+   "key": "phoneOnlySheetBody",
+   "en": "Omi can transcribe audio up to 60 days old.",
+   "description": "Explanation at the top of the sheet listing recordings kept only on this phone."
+  },
+  {
+   "key": "phoneOnlyDaysLeft",
+   "en": "{count, plural, =0{Last day} =1{1 day left} other{{count} days left}}",
+   "description": "Under each recording kept on the phone: days left before it is too old to transcribe (60-day limit).",
+   "placeholders": {
+    "count": {
+     "type": "int"
+    }
+   }
+  },
+  {
+   "key": "phoneOnlyTranscribeAll",
+   "en": "Transcribe All",
+   "description": "Primary button in the sheet: sends every recording kept on the phone to be transcribed. Title Case."
+  },
+  {
+   "key": "phoneOnlyTranscribeBoth",
+   "en": "Transcribe Both",
+   "description": "Primary button in the sheet when exactly two recordings are kept on the phone. Title Case."
+  },
+  {
+   "key": "phoneOnlyRemindLater",
+   "en": "Remind Me in 3 Days",
+   "description": "Button in the sheet that hides the Home alert card for 3 days. Title Case."
+  }
+ ]
+}

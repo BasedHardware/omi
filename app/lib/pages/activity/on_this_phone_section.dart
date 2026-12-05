@@ -1,7 +1,7 @@
-// Activity's On this phone section (SCA-5226): recordings kept only on this phone, waiting to be
-// transcribed or that could not be sent. Home shows a recording only while it is being sent or the
-// server is processing it, so this section is where waiting audio lives, and the bell stays lit
-// while any is here.
+// The Activity log's On this phone section (SCA-5226): recordings kept only on this phone, waiting
+// to be transcribed or that could not be sent. Home shows a recording only while it is being sent or
+// the server is processing it, so this section is where waiting audio lives; Home's alert card
+// (phone_only_alert.dart) speaks up only when waiting has become a problem.
 
 import 'package:flutter/material.dart';
 
@@ -92,7 +92,7 @@ class _OnThisPhoneSectionState extends State<OnThisPhoneSection> {
         children: [
           Text(
             l.activityOnThisPhone.toUpperCase(),
-            // The same header as Needs attention and Activity's day groups.
+            // The same header as the Activity log's sections.
             style: OmiType.footnote
                 .copyWith(fontWeight: FontWeight.w600, color: OmiColors.textSecondary, letterSpacing: 0.4),
           ),

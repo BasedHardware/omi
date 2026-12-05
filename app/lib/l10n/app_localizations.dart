@@ -29336,6 +29336,276 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Pro\'s first year for {price} ends {date}'**
   String newOwnerOfferLastDayMeta(String price, String date);
+
+  /// Title of the calendar page opened from Home's calendar button: the user's days, as recaps by week and a heat map by month.
+  ///
+  /// In en, this message translates to:
+  /// **'Your days'**
+  String get yourDaysTitle;
+
+  /// Screen-reader label of the back arrow that shows the previous week in Your days.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous week'**
+  String get yourDaysPreviousWeek;
+
+  /// Screen-reader label of the forward arrow that shows the next week in Your days.
+  ///
+  /// In en, this message translates to:
+  /// **'Next week'**
+  String get yourDaysNextWeek;
+
+  /// Screen-reader label of the back arrow that shows the previous month in Your days.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous month'**
+  String get yourDaysPreviousMonth;
+
+  /// Screen-reader label of the forward arrow that shows the next month in Your days.
+  ///
+  /// In en, this message translates to:
+  /// **'Next month'**
+  String get yourDaysNextMonth;
+
+  /// Error shown when Your days could not load the week's recaps or the month's conversations.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load your days'**
+  String get yourDaysLoadFailed;
+
+  /// Quiet notice above the month heat map when the server returned only part of the month's conversations.
+  ///
+  /// In en, this message translates to:
+  /// **'Some conversations may be missing from these counts'**
+  String get yourDaysCountsPartial;
+
+  /// Button at the bottom of the week view that opens chat scoped to the days of the shown week. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask About This Week'**
+  String get yourDaysAskAboutWeek;
+
+  /// Title of today's card in the week view before today's recap exists.
+  ///
+  /// In en, this message translates to:
+  /// **'Today so far'**
+  String get yourDaysTodaySoFar;
+
+  /// Second half of today's card subtitle, after the conversation count: when the nightly recap is written. {time} is a clock time like '10 PM'.
+  ///
+  /// In en, this message translates to:
+  /// **'recap tonight at {time}'**
+  String yourDaysRecapTonight(String time);
+
+  /// Subtitle of a past day's card in the week view that has conversations but no recap.
+  ///
+  /// In en, this message translates to:
+  /// **'No recap yet'**
+  String get yourDaysNoRecapYet;
+
+  /// Button on a past day's card that asks Omi to write that day's recap now. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Write Recap'**
+  String get yourDaysWriteRecap;
+
+  /// Shown on a day's card while its recap is being written. Uses a single ellipsis character.
+  ///
+  /// In en, this message translates to:
+  /// **'Writing…'**
+  String get yourDaysWriting;
+
+  /// A day's card in the week view when nothing was recorded that day.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing recorded'**
+  String get yourDaysNothingRecorded;
+
+  /// Left end of the month heat map legend: lightly filled days had few conversations.
+  ///
+  /// In en, this message translates to:
+  /// **'Light'**
+  String get yourDaysLight;
+
+  /// Right end of the month heat map legend: strongly filled days had many conversations.
+  ///
+  /// In en, this message translates to:
+  /// **'Busy'**
+  String get yourDaysBusy;
+
+  /// How many days the selection in the month view covers, shown before the conversation count.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 day} other{{count} days}}'**
+  String yourDaysDayCount(int count);
+
+  /// Primary button under a selection of days in the month view: opens chat with a prefilled request to summarize those days. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Summarize These Days'**
+  String get yourDaysSummarize;
+
+  /// Button under a selection of days in the month view: opens chat scoped to those days. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask About Them'**
+  String get yourDaysAsk;
+
+  /// Button under a selection of days in the month view: lists the conversations from those days. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'See Conversations'**
+  String get yourDaysSeeConversations;
+
+  /// Chat message prefilled (not sent) when the user taps Summarize These Days. {range} is a date or date range like 'Nov 20 – Nov 22'. Written as the user speaking to Omi.
+  ///
+  /// In en, this message translates to:
+  /// **'Summarize my days ({range}): what happened, what I decided, and what\'s still open.'**
+  String yourDaysSummarizePrompt(String range);
+
+  /// Name of the Settings row and page listing what Omi changed on its own and its processing history. Keep sentence case: the product name is exactly 'Activity log'.
+  ///
+  /// In en, this message translates to:
+  /// **'Activity log'**
+  String get activityLogTitle;
+
+  /// Section header in the Activity log above the changes Omi made on its own (merging people, fixing spellings).
+  ///
+  /// In en, this message translates to:
+  /// **'Changes Omi made'**
+  String get activityLogChangesTitle;
+
+  /// Section header in the Activity log above the history of recordings Omi processed, including ones that failed.
+  ///
+  /// In en, this message translates to:
+  /// **'Processing history'**
+  String get activityLogHistoryTitle;
+
+  /// Shown under Processing history in the Activity log when there is no history to list.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing to show'**
+  String get activityLogHistoryEmpty;
+
+  /// Last row of the Changes Omi made section: opens the full list of changes.
+  ///
+  /// In en, this message translates to:
+  /// **'All changes'**
+  String get activityLogAllChanges;
+
+  /// Activity log row title for one pass in which Omi cleaned up the user's people list (merged or dismissed people).
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Tidied up 1 person} other{Tidied up {count} people}}'**
+  String activityLogTidiedPeople(int count);
+
+  /// Activity log row title for one pass in which Omi updated, merged or retired memories.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Updated 1 memory} other{Updated {count} memories}}'**
+  String activityLogChangedMemories(int count);
+
+  /// Activity log row title for one pass in which Omi closed or merged tasks.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Updated 1 task} other{Updated {count} tasks}}'**
+  String activityLogChangedTasks(int count);
+
+  /// Activity log row title for one pass in which Omi corrected how words or names were spelled in transcripts.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Fixed 1 spelling} other{Fixed {count} spellings}}'**
+  String activityLogFixedTerms(int count);
+
+  /// Activity log row title for one pass in which Omi retitled or updated conversations.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Updated 1 conversation} other{Updated {count} conversations}}'**
+  String activityLogChangedConversations(int count);
+
+  /// Activity log row title for one pass of other changes Omi made on its own.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Made 1 change} other{Made {count} changes}}'**
+  String activityLogMadeChanges(int count);
+
+  /// Title of an untitled conversation in a day's Conversations list. {time} is the clock time it started, like '2:05 PM'.
+  ///
+  /// In en, this message translates to:
+  /// **'Recording · {time}'**
+  String dayPageRecordingAt(String time);
+
+  /// One-line note on a day's recap page when Omi's nightly cleanup (called Dream) merged or dismissed people that day. Followed by a Review link.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Dream tidied up 1 person} other{Dream tidied up {count} people}}'**
+  String dayPageDreamPeople(int count);
+
+  /// One-line note on a day's recap page when Omi's nightly cleanup (called Dream) changed things that day. Followed by a Review link.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Dream made 1 change} other{Dream made {count} changes}}'**
+  String dayPageDreamChanges(int count);
+
+  /// Title of the Home alert card for recordings the user kept on the phone that have not been transcribed yet.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 recording only on this phone} other{{count} recordings only on this phone}}'**
+  String phoneOnlyCardTitle(int count);
+
+  /// Second line of the Home alert card: the date after which the oldest recording kept on the phone can no longer be transcribed. {date} is like 'Dec 18'.
+  ///
+  /// In en, this message translates to:
+  /// **'Send before {date}'**
+  String phoneOnlySendBefore(String date);
+
+  /// Second line of the Home alert card when sending a recording kept on the phone failed.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap to try again'**
+  String get phoneOnlyTapToTryAgain;
+
+  /// Second line of the Home alert card when the phone is out of storage and recording stopped.
+  ///
+  /// In en, this message translates to:
+  /// **'Recording paused'**
+  String get phoneOnlyRecordingPaused;
+
+  /// Title of the sheet listing recordings kept only on this phone.
+  ///
+  /// In en, this message translates to:
+  /// **'Only on this phone'**
+  String get phoneOnlySheetTitle;
+
+  /// Explanation at the top of the sheet listing recordings kept only on this phone.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi can transcribe audio up to 60 days old.'**
+  String get phoneOnlySheetBody;
+
+  /// Under each recording kept on the phone: days left before it is too old to transcribe (60-day limit).
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =0{Last day} =1{1 day left} other{{count} days left}}'**
+  String phoneOnlyDaysLeft(int count);
+
+  /// Primary button in the sheet: sends every recording kept on the phone to be transcribed. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Transcribe All'**
+  String get phoneOnlyTranscribeAll;
+
+  /// Primary button in the sheet when exactly two recordings are kept on the phone. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Transcribe Both'**
+  String get phoneOnlyTranscribeBoth;
+
+  /// Button in the sheet that hides the Home alert card for 3 days. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Remind Me in 3 Days'**
+  String get phoneOnlyRemindLater;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

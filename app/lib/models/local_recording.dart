@@ -52,6 +52,10 @@ class LocalRecording {
   /// [walRetryCanHelp].
   final bool retryCanHelp;
 
+  /// Kept for on-device transcription only (no cloud upload): it cannot be sent, so the server's
+  /// age limit does not apply to it.
+  final bool onDeviceOnly;
+
   const LocalRecording({
     required this.fileName,
     required this.filePath,
@@ -65,6 +69,7 @@ class LocalRecording {
     this.jobId,
     this.uploadedAt,
     this.retryCanHelp = true,
+    this.onDeviceOnly = false,
   });
 
   factory LocalRecording.fromWal(Wal wal, {required String filePath, required int sizeBytes}) => LocalRecording(
@@ -78,6 +83,7 @@ class LocalRecording {
         geolocation: wal.geolocation,
         jobId: wal.jobId,
         retryCanHelp: walRetryCanHelp(wal),
+        onDeviceOnly: wal.onDeviceOnly,
         uploadedAt: wal.status == WalStatus.uploaded && wal.uploadedAt > 0
             ? DateTime.fromMillisecondsSinceEpoch(wal.uploadedAt * 1000)
             : null,

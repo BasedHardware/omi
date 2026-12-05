@@ -203,6 +203,8 @@ order and a 12-hour clock on everyone.
 | `dateTime` | Sep 23, 2026 10:43 AM | an absolute moment (details, exports) |
 | `timestamp` | 10:43 AM · Yesterday at 10:43 AM · Sep 21 10:43 AM | a moment in a feed or chat |
 | `timeRange` | 10:17 – 11:19 AM | a span; across days both ends carry the date |
+| `dayRange` | Nov 20 · Nov 20 – Nov 22 | a span of whole days (calendar selections) |
+| `monthYear` / `weekdayShort` / `narrowWeekdays` | November 2026 · Fri · S M T W T F S | calendar headings |
 | `OmiDuration.offset` | 0:05 · 3:38 · 1:02:05 | a position in a recording, time remaining |
 | `OmiDuration.compact` | 8s · 4m 10s · 42m · 1h 5m | a length — the list row and the detail page use the same one |
 | `OmiDuration.live` | 8s · 10m 1s · 1h 5m 1s | an elapsed live length that keeps ticking every second |

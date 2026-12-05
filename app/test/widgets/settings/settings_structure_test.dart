@@ -304,7 +304,11 @@ void main() {
       expect(keyDepth['settings_row_${destination.name}'], 1, reason: '${destination.name} stays one tap deep');
     }
     // People was on Profile too, and moved up onto the sheet (2026-12-01); Recording keeps its row.
-    const promotedToSheet = {SettingsDestination.people: 'settings_row_people'};
+    // The Activity log replaced Home's Activity page (2026-12-05) as one row on the sheet.
+    const promotedToSheet = {
+      SettingsDestination.people: 'settings_row_people',
+      SettingsDestination.activityLog: 'settings_row_activityLog',
+    };
     for (final entry in promotedToSheet.entries) {
       expect(keyDepth[entry.value], 0, reason: '${entry.key.name} is on the sheet');
     }
