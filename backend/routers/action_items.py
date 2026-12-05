@@ -1,6 +1,7 @@
 from utils.conversations.layer import read_product as read_product_conversation
 import asyncio
 import logging
+import time
 import uuid
 
 from utils.executors import postprocess_executor, submit_with_context
@@ -14,6 +15,7 @@ import database.action_items as action_items_db
 import database.conversations as conversations_db
 import database.redis_db as redis_db
 from database.firestore_transaction_retry import FirestoreContentionExhausted
+from database.legal_holds import DestructiveOperationInProgress
 from utils.task_intelligence.task_source_validation import TaskSourceValidationError
 from utils.retrieval.tool_services.action_items import (
     create_action_item as create_task,
@@ -42,6 +44,8 @@ from utils.metrics import record_action_items_list_cache
 from utils.users import get_user_display_name
 from utils.share_links import build_share_url
 from utils.other import endpoints as auth
+from utils.other.account_gate_http import account_gate_busy_http_exception
+from utils.action_item_vector_retry import enqueue_action_item_vector_retry
 from utils.product_metrics import record_product_event
 from utils.other.list_budget import (
     OMI_LIST_TRUNCATED_HEADER,
@@ -74,6 +78,9 @@ from utils.observability.fallback import record_fallback
 router = APIRouter()
 
 logger = logging.getLogger(__name__)
+
+ACTION_ITEM_VECTOR_GATE_RETRY_BUDGET_SECONDS = 25.0
+ACTION_ITEM_VECTOR_GATE_RETRY_INTERVAL_SECONDS = 2.0
 
 # Import-compatible aliases; canonical ownership lives in models.action_item.
 CreateActionItemRequest = ActionItemCreateRequest
@@ -373,6 +380,54 @@ def _client_idempotency_key(raw: Optional[str]) -> Optional[str]:
     return key or None
 
 
+def _upsert_created_action_item_vector(
+    uid: str,
+    action_item_id: str,
+    description: str,
+    *,
+    idempotent: bool,
+) -> None:
+    """Keep gate refusals from turning a committed create into an HTTP 500."""
+    try:
+        upsert_action_item_vector(uid, action_item_id, description)
+        return
+    except DestructiveOperationInProgress as error:
+        if idempotent:
+            raise account_gate_busy_http_exception() from error
+
+    deadline = time.monotonic() + ACTION_ITEM_VECTOR_GATE_RETRY_BUDGET_SECONDS
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(ACTION_ITEM_VECTOR_GATE_RETRY_INTERVAL_SECONDS, remaining))
+        try:
+            upsert_action_item_vector(uid, action_item_id, description)
+            return
+        except DestructiveOperationInProgress:
+            continue
+
+    # Older clients can omit Idempotency-Key, so never return a retryable
+    # response after the Firestore commit. Persist a named repair task before
+    # returning success; the task only repeats the fenced, stable-ID vector
+    # upsert and reschedules itself while the gate is held.
+    try:
+        enqueue_action_item_vector_retry(uid, action_item_id)
+    except Exception as error:  # noqa: BLE001 - indexing is post-commit maintenance
+        logger.error(
+            'event=action_item_vector outcome=durable_retry_schedule_failed exception_type=%s',
+            type(error).__name__,
+        )
+        record_fallback(
+            component='other',
+            from_mode='action_item_vector_gate',
+            to_mode='best_effort',
+            reason='enqueue_failed',
+            outcome='degraded',
+            log=logger,
+        )
+
+
 @router.post("/v1/action-items", response_model=ActionItemResponse, tags=['action-items'])
 def create_action_item(
     request: ActionItemCreateRequest,
@@ -418,7 +473,12 @@ def create_action_item(
             deleted=bool(action_item.get('deleted')),
         )
 
-    upsert_action_item_vector(uid, action_item_id, response.description)
+    _upsert_created_action_item_vector(
+        uid,
+        action_item_id,
+        response.description,
+        idempotent=bool(_client_idempotency_key(idempotency_key)),
+    )
 
     def _run_auto_sync():
         asyncio.run(auto_sync_action_item(uid, action_item, skip_apple_reminders=True))
