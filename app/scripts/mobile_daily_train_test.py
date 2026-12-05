@@ -2544,6 +2544,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
         self.assertEqual(submit.call_args.kwargs["status"], "halted")
         self.assertEqual(submit.call_args.args[4], "Bug fixes and improvements.")
 
+    @patch.dict(train.ANDROID_ROLLOUT_CEILINGS, {1698: Decimal("0.01")}, clear=True)
     def test_ceiling_capped_android_rollout_still_auto_halts_on_health_breach(self):
         client = Mock()
         staged_name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_ROLLOUT
