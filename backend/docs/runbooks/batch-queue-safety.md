@@ -131,9 +131,10 @@ cadence at approximately 514s; the prior 120s arm was a false positive. This
 alert-only budget does not alter producer cadence or adapter freshness. Other
 query arms remain unchanged. Read back the 900s expression after import.
 
-`omi-batch-unit-unpublished-2h` lands paused for the known backlog. Its threshold
-and source freshness gates are unchanged. Unpause only after #24731/#24893
-drain work ships and both fresh sources stay below 7200s for 24h with no blind
-scan, via a separate owner-approved change. Missing/stale samples cannot prove
-recovery. Full import disposition and the five paused UIDs are in
-[the pipeline alert runbook](../../charts/monitoring/batch-projection/pipeline-alerts.md#production-import-disposition-lead2-ruling-699300-2026-11-08t1513z).
+`omi-batch-unit-unpublished-2h` was paused at the 2026-11-08 import for the
+known backlog. SCA-2116 enables the rule in source at page tier and sets its
+repeat to 24h. The December 1 counts-only replay estimates one notification
+for the observed sustained breach. The threshold and source freshness gates
+are unchanged. The rule's annotations carry the disposition and review date.
+The scoped production apply and the other four UIDs are covered in
+[the pipeline alert runbook](../../charts/monitoring/batch-projection/pipeline-alerts.md#sca-2116-five-page-alarm-disposition).

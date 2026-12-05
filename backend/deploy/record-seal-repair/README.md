@@ -288,30 +288,79 @@ The rollback generator checks the packet marker and emits UID and
 resourceVersion preconditions. If a delete races with a status update, re-read
 the same object and regenerate its DeleteOptions. Stop on a marker mismatch.
 
+Use the following helper in the disposable rehearsal shell, with the
+rehearsal packet and scratch directory from preparation.
+
+```bash
+prepare_projection_delete() {
+  local kind=$1 name=$2
+  kubectl -n "$ns" get "$kind" "$name" -o json > "$stage/current.json" || return
+  python3 "$tool" rollback --receipt "$packet/receipt.json" --current "$stage/current.json" \
+    --out "$packet/delete-$name.json"
+}
+```
+
+For rehearsal, run this block only on the isolated disposable API server.
+Use a bare URI and put the dry-run directive in the DeleteOptions body.
+Verify that each fixture still has the same UID and resourceVersion and has
+no deletion timestamp or foreground-deletion finalizer.
+
 ```bash
 for target in \
   'cronjob record-projection-consume /apis/batch/v1' \
   'cronjob record-projection-census /apis/batch/v1' \
   'podmonitoring record-projection-rebuild /apis/monitoring.googleapis.com/v1'; do
   read -r kind name api <<< "$target"
-  kubectl -n "$ns" get "$kind" "$name" -o json > "$stage/current.json"
-  python3 "$tool" rollback --receipt "$packet/receipt.json" --current "$stage/current.json" \
-    --out "$packet/delete-$name.json"
+  prepare_projection_delete "$kind" "$name"
   uri="$api/namespaces/$ns/${kind}s/$name"
-  kubectl delete --raw "$uri?dryRun=All" -f "$packet/delete-$name.json"
+  jq '.dryRun = ["All"]' "$packet/delete-$name.json" > "$packet/rehearse-delete-$name.json"
+  kubectl delete --raw "$uri" -f "$packet/rehearse-delete-$name.json"
 done
 ```
 
-For the approved inverse, use the same DELETE URI without `?dryRun=All`
-and wait for each deletion to finish before continuing. If the repair forward
-patch took effect, generate the guarded inverse below. If repair already
+For an approved rollback, start a fresh Bash shell at the repository root.
+Enter the absolute path to the original cutover packet and the context named
+in the rollback authorization. Run the entire block in that shell. For a
+partially applied cutover, omit entries for resources that were never created.
+Each DELETE uses fresh guarded options written to a new private scratch
+directory. A failed GET, generation, DELETE, or wait exits the rollback shell
+before it touches any later target.
+
+```bash
+set -euo pipefail
+umask 077
+ns=prod-omi-backend
+tool=backend/deploy/record-seal-repair/render_projection_cutover.py
+read -r -p 'Original cutover packet directory: ' packet
+read -r -p 'Authorized Kubernetes context: ' context
+test -n "$context" && test "${packet:0:1}" = / &&
+  test -r "$packet/receipt.json" && test -r "$tool" || exit 1
+stage=$(mktemp -d)
+
+for target in \
+  'cronjob record-projection-consume /apis/batch/v1' \
+  'cronjob record-projection-census /apis/batch/v1' \
+  'podmonitoring record-projection-rebuild /apis/monitoring.googleapis.com/v1'; do
+  read -r kind name api <<< "$target"
+  kubectl --context "$context" -n "$ns" get "$kind" "$name" -o json > "$stage/current.json" || exit 1
+  options="$stage/delete-$name.json"
+  python3 "$tool" rollback --receipt "$packet/receipt.json" --current "$stage/current.json" \
+    --out "$options" || exit 1
+  uri="$api/namespaces/$ns/${kind}s/$name"
+  kubectl --context "$context" delete --raw "$uri" -f "$options" || exit 1
+  kubectl --context "$context" -n "$ns" wait --for=delete "$kind/$name" --timeout=120s || exit 1
+done
+```
+
+If the repair forward patch took effect, generate the guarded inverse below
+in the same rollback shell. If repair already
 matches the receipt's intake spec, it needs no patch.
 
 ```bash
-kubectl -n "$ns" get cronjob record-seal-repair -o json > "$stage/current.json"
+kubectl --context "$context" -n "$ns" get cronjob record-seal-repair -o json > "$stage/current.json"
 python3 "$tool" rollback --receipt "$packet/receipt.json" --current "$stage/current.json" \
   --out "$packet/repair-inverse.json"
-kubectl -n "$ns" patch cronjob record-seal-repair --type=json \
+kubectl --context "$context" -n "$ns" patch cronjob record-seal-repair --type=json \
   --patch-file "$packet/repair-inverse.json" --dry-run=server -o json > "$stage/restore-admitted.json"
 jq -e --slurpfile receipt "$packet/receipt.json" '.spec == $receipt[0].before' "$stage/restore-admitted.json"
 ```

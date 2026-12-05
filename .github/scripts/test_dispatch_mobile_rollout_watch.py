@@ -45,6 +45,15 @@ class AdvanceDispatchTests(unittest.TestCase):
                     },
                 )
 
+    def test_ios_canary_pin_and_canary_only_flag_travel_when_supplied(self):
+        variables = dispatcher.build_payload(
+            "app-1", dry_run=False, platform="ios", ios_pin="1.0.605/1695", canary_only=True
+        )["environment"]["variables"]
+        self.assertEqual(variables["TRAIN_IOS_CANARY_PIN"], "1.0.605/1695")
+        self.assertEqual(variables["TRAIN_IOS_CANARY_ONLY"], "true")
+        with self.assertRaises(dispatcher.DispatchError):
+            dispatcher.build_payload("app-1", dry_run=False, ios_pin="bad")
+
     def test_dispatch_requires_a_build_id(self):
         with patch.object(dispatcher, "_api_post", return_value={"buildId": "b-9"}) as post:
             self.assertEqual(dispatcher.dispatch("app-1", "token", dry_run=False), "b-9")

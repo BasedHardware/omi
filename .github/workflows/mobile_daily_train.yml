@@ -1,5 +1,5 @@
 name: Mobile daily train
-run-name: "Mobile train mode=${{ github.event.schedule == '0 14 * * *' && 'promote-beta' || (inputs.mode || 'train') }} scope=${{ inputs.platform || 'both' }} dry-run=${{ inputs.dry_run && 'true' || 'false' }}"
+run-name: "Mobile train mode=${{ github.event.schedule == '0 14 * * *' && 'promote-beta' || (inputs.mode || 'train') }} scope=${{ inputs.platform || 'both' }} dry-run=${{ inputs.dry_run && 'true' || 'false' }}${{ inputs.pin_ios && format(' ios-pin={0}', inputs.pin_ios) || '' }}"
 
 # Linear mobile release conveyor (SCA-6956):
 # - Daily (14:00 UTC): `promote-beta` auto-promotes the exact newest processed
@@ -46,6 +46,10 @@ on:
         description: "Optional audited Android candidate (X.Y.Z/build, or none); empty = self-gated"
         type: string
         default: ""
+      ios_replacement_reason:
+        description: "Release-blocking regression or fix reference required to replace an already attached iOS build"
+        type: string
+        default: ""
       capture_health_override:
         description: "Reason to let THIS run past a health HOLD; empty = no override"
         type: string
@@ -84,6 +88,7 @@ jobs:
           TRAIN_PLATFORM: ${{ inputs.platform }}
           TRAIN_PIN_IOS: ${{ inputs.pin_ios }}
           TRAIN_PIN_ANDROID: ${{ inputs.pin_android }}
+          TRAIN_IOS_REPLACEMENT_REASON: ${{ inputs.ios_replacement_reason }}
           TRAIN_CAPTURE_HEALTH_OVERRIDE: ${{ inputs.capture_health_override }}
         run: |
           set -euo pipefail
@@ -94,6 +99,7 @@ jobs:
             --platform "$TRAIN_PLATFORM" \
             --pin-ios "$TRAIN_PIN_IOS" \
             --pin-android "$TRAIN_PIN_ANDROID" \
+            --ios-replacement-reason "$TRAIN_IOS_REPLACEMENT_REASON" \
             --capture-health-override "$TRAIN_CAPTURE_HEALTH_OVERRIDE" | tee "$RUNNER_TEMP/dispatch.txt"
           {
             echo "### Mobile train ($TRAIN_MODE)"

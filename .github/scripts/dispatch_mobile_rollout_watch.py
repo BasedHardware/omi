@@ -13,7 +13,8 @@ for any live rollout on iOS and Android independently:
 
 Because the production train runs 2x/week (Tue/Thu) and each advance tick runs
 the deterministic health gate directly, there is no global 26-hour cross-platform
-ladder freeze.
+ladder freeze. Optional `ios_pin` / `canary_only` parameters remain supported
+for SCA-6858 TestFlight Everyone canary retries.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ import argparse
 import os
 import sys
 
-from dispatch_mobile_daily_train import BUILDS_API, PLATFORMS, SKIP_PIN, DispatchError, _api_post
+from dispatch_mobile_daily_train import BUILDS_API, PIN_RE, PLATFORMS, SKIP_PIN, DispatchError, _api_post
 
 WORKFLOW_ID = "mobile-rollout-advance"
 
@@ -34,6 +35,8 @@ def build_payload(
     branch: str = "main",
     platform: str = "both",
     capture_health_override: str = "",
+    ios_pin: str = "",
+    canary_only: bool = False,
 ) -> dict:
     """Codemagic drops the whole variables object on an empty string, so every value is non-empty."""
     if not app_id:
@@ -46,8 +49,14 @@ def build_payload(
         for excluded in PLATFORMS:
             if excluded != platform:
                 variables[f"TRAIN_PIN_{excluded.upper()}"] = SKIP_PIN
+    if ios_pin:
+        if not PIN_RE.fullmatch(ios_pin):
+            raise DispatchError(f"ios_pin must be X.Y.Z/build (got {ios_pin!r})")
+        variables["TRAIN_IOS_CANARY_PIN"] = ios_pin.strip()
+    if canary_only:
+        variables["TRAIN_IOS_CANARY_ONLY"] = "true"
     if capture_health_override.strip():
-        # One-shot: lets this run's hops past a health HOLD, with the reason in the log.
+        # One-shot: lets this run's hops past a capture-health HOLD, with the reason in the log.
         variables["TRAIN_CAPTURE_HEALTH_OVERRIDE"] = capture_health_override.strip()
     return {
         "appId": app_id,
@@ -64,11 +73,20 @@ def dispatch(
     dry_run: bool,
     platform: str = "both",
     capture_health_override: str = "",
+    ios_pin: str = "",
+    canary_only: bool = False,
 ) -> str:
     response = _api_post(
         BUILDS_API,
         token,
-        build_payload(app_id, dry_run=dry_run, platform=platform, capture_health_override=capture_health_override),
+        build_payload(
+            app_id,
+            dry_run=dry_run,
+            platform=platform,
+            capture_health_override=capture_health_override,
+            ios_pin=ios_pin,
+            canary_only=canary_only,
+        ),
     )
     build_id = response.get("buildId")
     if not isinstance(build_id, str) or not build_id:
@@ -81,10 +99,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--app-id", required=True)
     parser.add_argument("--dry-run", choices=("true", "false"), default="false")
     parser.add_argument("--platform", choices=("ios", "android", "both"), default="both")
+    parser.add_argument("--ios-pin", default="", help="Optional SCA-6858 TestFlight canary retry pin (X.Y.Z/build)")
     parser.add_argument(
         "--capture-health-override",
         default="",
-        help="reason to advance past a health HOLD for this run only (empty = no override)",
+        help="reason to advance past a capture-health HOLD for this run only (empty = no override)",
     )
     args = parser.parse_args(argv)
     token = os.environ.get("CODEMAGIC_API_TOKEN", "")
@@ -98,6 +117,7 @@ def main(argv: list[str] | None = None) -> int:
             dry_run=args.dry_run == "true",
             platform=args.platform,
             capture_health_override=args.capture_health_override,
+            ios_pin=args.ios_pin,
         )
     except DispatchError as error:
         print(f"dispatch failed: {error}", file=sys.stderr)

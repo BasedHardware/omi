@@ -552,19 +552,24 @@ def judge_play_vitals(
     baseline_build: str | None = None,
     issues_fetcher: Callable[[str], list[VitalsErrorIssue]] | None = None,
 ) -> CheckResult:
-    """Pure judge for Android Play Vitals crash + ANR rates."""
+    """Pure judge for Android Play Vitals crash + ANR rates.
+
+    Evaluates BOTH eligible windows (DAILY and HOURLY with >= VITALS_MIN_USERS)
+    and halts if EITHER confirms a crash or ANR breach, so a recent hourly
+    spike cannot be masked by a calm 7-day daily average.
+    """
     build = str(build)
     daily_row = daily_stats.get(build)
     hourly_row = hourly_stats.get(build)
-    # Prefer DAILY when it has enough users; otherwise use HOURLY so brand-new rollouts get fast signal.
-    chosen = daily_row if (daily_row and daily_row.distinct_users >= VITALS_MIN_USERS) else (hourly_row or daily_row)
-
+    eligible = [r for r in (daily_row, hourly_row) if r is not None and r.distinct_users >= VITALS_MIN_USERS]
     base_vc, base_row = _pick_vitals_baseline(daily_stats, build, baseline_build)
-    if chosen is None or chosen.distinct_users < VITALS_MIN_USERS:
-        users = chosen.distinct_users if chosen else 0
+
+    if not eligible:
+        fallback = daily_row or hourly_row
+        users = fallback.distinct_users if fallback else 0
         obs_note = (
-            f" (observed crash={100 * chosen.crash_rate:.1f}%)"
-            if chosen is not None and chosen.crash_rate is not None
+            f" (observed crash={100 * fallback.crash_rate:.1f}%)"
+            if fallback is not None and fallback.crash_rate is not None
             else ""
         )
         if stage == "admit":
@@ -584,11 +589,22 @@ def judge_play_vitals(
     crash_limit = max((base_row.crash_rate or 0.0) * CRASH_RATE_MULTIPLE, CRASH_RATE_FLOOR) if base_row else CRASH_RATE_FLOOR
     anr_limit = max((base_row.anr_rate or 0.0) * ANR_RATE_MULTIPLE, ANR_RATE_FLOOR) if base_row else ANR_RATE_FLOOR
 
+    chosen = eligible[0]
     breaches: list[str] = []
-    if chosen.crash_rate is not None and chosen.crash_rate > crash_limit:
-        breaches.append(f"crash {100 * chosen.crash_rate:.2f}% > limit {100 * crash_limit:.2f}%")
-    if chosen.anr_rate is not None and chosen.anr_rate > anr_limit:
-        breaches.append(f"ANR {100 * chosen.anr_rate:.2f}% > limit {100 * anr_limit:.2f}%")
+    for candidate_row in eligible:
+        row_breaches: list[str] = []
+        if candidate_row.crash_rate is not None and candidate_row.crash_rate > crash_limit:
+            row_breaches.append(
+                f"{candidate_row.granularity} crash {100 * candidate_row.crash_rate:.2f}% > limit {100 * crash_limit:.2f}%"
+            )
+        if candidate_row.anr_rate is not None and candidate_row.anr_rate > anr_limit:
+            row_breaches.append(
+                f"{candidate_row.granularity} ANR {100 * candidate_row.anr_rate:.2f}% > limit {100 * anr_limit:.2f}%"
+            )
+        if row_breaches:
+            if not breaches:
+                chosen = candidate_row
+            breaches.extend(row_breaches)
 
     base_text = (
         f"vs baseline {base_vc} (crash {100 * (base_row.crash_rate or 0.0):.2f}%, ANR {100 * (base_row.anr_rate or 0.0):.2f}%)"
@@ -847,6 +863,16 @@ def judge_capture_health(
     observed_wedge = row.raw_wedge_users if row is not None else 0
 
     if row is None or weighted_pendant <= 0:
+        if observed_wedge >= int(CAPTURE_MIN_WEDGE_USERS):
+            return CheckResult(
+                name="capture_health",
+                action="hold",
+                reason=(
+                    f"{os_name} {build}: {observed_wedge} observed capture-wedge users with 0 ended pendant "
+                    f"sessions in last {hours}h; holding until denominator is available"
+                ),
+                details={"observed_pendant_users": 0, "observed_wedge_users": observed_wedge, "stage": stage},
+            )
         if stage == "admit":
             return CheckResult(
                 name="capture_health",

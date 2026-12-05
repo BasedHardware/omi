@@ -114,6 +114,29 @@ class PlayVitalsTests(unittest.TestCase):
         self.assertEqual(client.issue_queries, ["1682"])
         self.assertEqual(len(res.details["top_issues"]), 2)
 
+    def test_hourly_breach_halts_even_when_daily_average_looks_calm(self):
+        client = FakePlayVitalsClient(
+            daily_crash_rows=[
+                _vitals_row("1500", "userPerceivedCrashRate", 0.010, 500),
+                _vitals_row("1700", "userPerceivedCrashRate", 0.012, 200),
+            ],
+            hourly_crash_rows=[
+                _vitals_row("1700", "userPerceivedCrashRate", 0.250, 100),
+            ],
+        )
+        res = health.check_play_vitals("1700", stage="hop", client=client)
+        self.assertEqual(res.action, "halt")
+        self.assertIn("HOURLY crash 25.00%", res.reason)
+
+    def test_observed_wedges_with_zero_ended_sessions_holds_even_on_admit(self):
+        runner = FakePostHog(
+            pendant=[],
+            wedges=[["iOS", "1705", 20.0, 20]],
+        )
+        res = health.check_capture_health("ios", "1705", stage="admit", runner=runner)
+        self.assertEqual(res.action, "hold")
+        self.assertIn("20 observed capture-wedge users with 0 ended pendant sessions", res.reason)
+
     def test_hourly_vitals_catch_bad_canary_before_daily_closes(self):
         client = FakePlayVitalsClient(
             daily_crash_rows=[_vitals_row("1500", "userPerceivedCrashRate", 0.010, 500)],

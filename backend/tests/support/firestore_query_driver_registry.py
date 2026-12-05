@@ -680,6 +680,7 @@ _add(
         'database.processing_attention.list_items',
         base={'uid': UID},
         domains={'limit': [None, 100], 'start_after': [None, 'doc-1']},
+        neutrals={'hide_aged': (True, 'in-memory age filter after the same bounded active-item scan')},
     )
 )
 _add(

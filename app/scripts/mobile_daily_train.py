@@ -59,6 +59,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mobile_capture_health as capture_health  # noqa: E402
 import mobile_release_health as release_health  # noqa: E402
 import mobile_store_promote as promote  # noqa: E402
+import mobile_testflight_canary as testflight  # noqa: E402
 
 IOS_PUBLIC_BETA_GROUP = "Discord Folks"
 
@@ -147,7 +148,7 @@ class TrainError(Exception):
     pass
 
 
-def capture_health_hold(platform: str, *, build: str | None) -> str | None:
+def capture_health_hold(platform: str, *, build: str | None, allow_override: bool = True) -> str | None:
     """Why a rollout hop must hold on capture health, or None to proceed.
 
     Legacy capture-health check (mobile_capture_health.py), kept for backwards
@@ -155,7 +156,12 @@ def capture_health_hold(platform: str, *, build: str | None) -> str | None:
     `evaluate_rollout_health`, which checks Play Vitals, Crashlytics BQ, and
     reweighted capture health.
     """
-    verdict = capture_health.check_rollout(platform, build=build)
+    if allow_override:
+        verdict = capture_health.check_rollout(platform, build=build)
+    else:
+        env = dict(os.environ)
+        env.pop(capture_health.OVERRIDE_ENV, None)
+        verdict = capture_health.check_rollout(platform, build=build, env=env)
     log(f"{platform} capture health: {verdict.reason}")
     return verdict.reason if verdict.hold else None
 
@@ -412,7 +418,8 @@ def ios_valid_builds(asc: Callable[..., object], version: str) -> list[tuple[int
         number = attrs.get("version")
         if not isinstance(number, str) or not promote.BUILD_RE.fullmatch(number):
             raise TrainError(f"TestFlight build for {version} has an invalid build number")
-        if attrs.get("processingState") != "VALID" or attrs.get("expired", False):
+        if (attrs.get("processingState") != "VALID" or attrs.get("expired", False)
+                or attrs.get("buildAudienceType") == "INTERNAL_ONLY"):
             continue
         builds.append((int(number), _resource_id(resource)))
     return builds
@@ -730,12 +737,46 @@ def promote_ios_beta(
     )
     if status != 200:
         raise TrainError(f"App Store Connect beta group builds lookup failed: HTTP {status}")
+    def _ios_canary_builds_with_live(beta_build: str) -> list[str]:
+        builds = [beta_build]
+        try:
+            live_versions = ios_versions_in_state(asc, LIVE_STATE)
+            live_ver = newest_version(v.version for v in live_versions)
+            if live_ver:
+                live_id = next(v.id for v in live_versions if v.version == live_ver)
+                phased = ios_phased_release(live_id)
+                if phased and str(_attributes(phased).get("phasedReleaseState")) == "ACTIVE":
+                    live_build = ios_version_build_number(live_id)
+                    if live_build and live_build not in builds:
+                        builds.append(live_build)
+        except Exception:  # noqa: BLE001 - best-effort preservation of live phased rollout exemption
+            pass
+        return builds
+
     already = any(
         isinstance(b, dict) and b.get("id") == candidate.build_id for b in (assigned_payload.get("data") or [])
     )
     if already:
+        if not dry_run:
+            # Retry Beta App Review submission in case a prior run assigned the group
+            # but failed before the review submission succeeded (409 = already submitted).
+            rev_status, rev_payload = rest_call(
+                "POST",
+                "/v1/betaAppReviewSubmissions",
+                {
+                    "data": {
+                        "type": "betaAppReviewSubmissions",
+                        "relationships": {"build": {"data": {"type": "builds", "id": candidate.build_id}}},
+                    }
+                },
+            )
+            if rev_status not in (200, 201, 409):
+                raise TrainError(
+                    f"App Store Connect betaAppReviewSubmissions failed for already-assigned build "
+                    f"{candidate.build_number}: HTTP {rev_status} {rev_payload}"
+                )
         log(f"iOS beta group {target_group!r} already has build {candidate.version} ({candidate.build_number})")
-        _sync_canary_builds([str(candidate.build_number)], platform="ios", dry_run=dry_run)
+        _sync_canary_builds(_ios_canary_builds_with_live(str(candidate.build_number)), platform="ios", dry_run=dry_run)
         return f"ios-beta=already-assigned {candidate.version} ({candidate.build_number}) -> {target_group}"
 
     if dry_run:
@@ -781,7 +822,7 @@ def promote_ios_beta(
             f"App Store Connect betaAppReviewSubmissions failed for build {candidate.build_number}: HTTP {rev_status} {rev_payload}"
         )
 
-    _sync_canary_builds([str(candidate.build_number)], platform="ios", dry_run=False)
+    _sync_canary_builds(_ios_canary_builds_with_live(str(candidate.build_number)), platform="ios", dry_run=False)
     review_note = "submitted for Beta App Review" if rev_status in (200, 201) else "already in/past Beta App Review"
     log(f"promoted iOS {candidate.version} ({candidate.build_number}) to {target_group!r} ({review_note})")
     return f"ios-beta=promoted {candidate.version} ({candidate.build_number}) -> {target_group} ({review_note})"
@@ -1059,6 +1100,86 @@ def _live_version_id(asc: Callable[..., object], state: IOSState) -> str:
     return next(v.id for v in ios_versions_in_state(asc, LIVE_STATE) if v.version == state.live_version)
 
 
+def check_ios_replacement(candidate: IOSCandidate) -> None:
+    """Preserve the attached binary unless Release records the blocking fix."""
+    try:
+        token = _asc_rest_token()
+        matches = list(testflight.versions(lambda path: testflight.asc_request(token, path), APP_ID, versionString=candidate.version))
+        if len(matches) > 1:
+            raise TrainError(f"multiple iOS App Store versions match {candidate.version}")
+        prior = matches[0][1] if matches else None
+        if prior is None or _resource_id(prior) == candidate.build_id:
+            return
+        old_number = _attributes(prior)["version"]
+    except (testflight.CanaryError, KeyError, TypeError, AttributeError) as exc:
+        raise TrainError(f"cannot verify the current App Store build for {candidate.version}: {exc}") from exc
+    reason = os.environ.get("TRAIN_IOS_REPLACEMENT_REASON", "").strip()
+    if not reason:
+        raise TrainError(
+            f"iOS {candidate.version}/{old_number} is already attached. "
+            "A release-blocking fix and its reason are required to replace it."
+        )
+    log("IOS_REPLACEMENT " + json.dumps({
+        "previous": f"{candidate.version}/{old_number}",
+        "replacement": f"{candidate.version}/{candidate.build_number}",
+        "reason": reason,
+    }))
+
+
+def run_ios_canary(pin: StorePin, *, retry: bool = False) -> None:
+    """A canary result is operator evidence and never grants App Store admission."""
+    receipt = {
+        "pin": f"{pin.version}/{pin.build}",
+        "group": testflight.EVERYONE,
+        "explicit_email_sent": False,
+        "member": None,
+        "external_state": None,
+    }
+    try:
+        token = _asc_rest_token()
+
+        def request(path, *args):
+            return testflight.asc_request(token, path, *args)
+
+        if retry:
+            # The initial operator audit already checked the exact candidate.
+            # Scheduled retries refresh the existing per-build regression check.
+            hold = capture_health_hold("ios", build=pin.build, allow_override=False)
+            if hold:
+                receipt.update(outcome="hold", reason=hold)
+                return
+
+        def current_build():
+            # Read the current submitted or public version and its exact build
+            # as a single App Store Connect snapshot. An upload alone can
+            # neither become a canary nor displace the pinned App Store build.
+            states = (*IN_FLIGHT_STATES, PENDING_STATE, LIVE_STATE)
+            rows = list(testflight.versions(request, APP_ID, appStoreState=",".join(states)))
+            if not rows:
+                return None
+            version, build = max(rows, key=lambda row: promote.version_parts(_attributes(row[0])["versionString"]))
+            if build is None or not pin.matches(_attributes(version)["versionString"], _attributes(build)["version"]):
+                return None
+            attrs = _attributes(build)
+            if attrs.get("processingState") != "VALID" or attrs.get("expired") is not False:
+                return None
+            if PHASED_RELEASE:
+                live = [row for row, _ in rows if _attributes(row)["appStoreState"] == LIVE_STATE]
+                if live:
+                    live_version = max(live, key=lambda row: promote.version_parts(_attributes(row)["versionString"]))
+                    if ios_phased_release_paused(_resource_id(live_version)):
+                        return None
+            receipt.update(app_store_version_id=_resource_id(version), build_id=_resource_id(build))
+            return build
+
+        outcome, member, external_state = testflight.reconcile(request, current_build)
+        receipt.update(outcome=outcome, member=member, external_state=external_state)
+    except (TrainError, testflight.CanaryError, KeyError, TypeError, AttributeError, ValueError) as exc:
+        receipt.update(outcome="error", reason=str(exc))
+    finally:
+        log("IOS_TESTFLIGHT_CANARY " + json.dumps(receipt, sort_keys=True))
+
+
 def run_ios(
     *,
     dry_run: bool,
@@ -1162,6 +1283,8 @@ def run_ios(
     release_path = ensure_release_notes(candidate.version, release_date, write=not dry_run)
     notes = promote.require_notes(release_path, candidate.version, "ios") if release_path.is_file() else "<collected at run time>"
     locales = ios_live_locales(asc, live_id)
+    if scoped_pin is not None:
+        check_ios_replacement(candidate)
     if dry_run:
         log(f"DRY RUN: would submit build {candidate.build_number} ({candidate.version}) with notes for {len(locales)} locales")
         return f"ios=dry-run:{plan.action} {candidate.version} ({candidate.build_number})"
@@ -1187,6 +1310,8 @@ def run_ios(
                 raise TrainError(f"phased rollout is not attached to {candidate.version}: {exc}") from exc
             log("phased rollout already attached; the create was rejected as a duplicate")
         phased_note = " (phased rollout attached; day 1 = 1%)"
+    if scoped_pin is not None:
+        run_ios_canary(scoped_pin)
     posture = RELEASE_TYPE + ("/phased" if PHASED_RELEASE else "")
     log(f"submitted {candidate.version} ({candidate.build_number}) for review; release type {posture}")
     return f"ios={plan.action} {candidate.version} ({candidate.build_number}) WAITING_FOR_REVIEW ({posture}){phased_note}"
@@ -1598,6 +1723,45 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                 f"android=staged {staged_version} {codes[0]} @{current:.0%} "
                 f"parked (held-changes mode; manual review submission)"
             )
+        # Evaluate auto-brake BEFORE receipt stamping so a crashing rollout is halted
+        # immediately on its first published watch tick instead of waiting 4 hours.
+        hop_verdict = evaluate_rollout_health("android", build=codes[0], stage="hop")
+        if hop_verdict.should_halt:
+            try:
+                notes = _staged_release_notes(staged) or promote.require_notes(
+                    ensure_release_notes(staged_version, release_date, write=False), staged_version, "android"
+                )
+            except promote.PromotionError:
+                notes = "Bug fixes and improvements."
+            if dry_run:
+                promote.discard_play_edit(client, edit_id)
+                return (
+                    f"android=dry-run:auto-halt {staged_version} {codes[0]} @{current:.0%} "
+                    f"({hop_verdict.summary})"
+                )
+            try:
+                promote.submit_android(
+                    client,
+                    edit_id,
+                    staged_version,
+                    codes[0],
+                    notes,
+                    status="halted",
+                    user_fraction=current,
+                    extra_codes=codes[1:],
+                    base_release=staged,
+                    release_name=staged_name,
+                    automatic_review=automatic_review,
+                    retained_releases=retained_base,
+                )
+            except promote.PromotionError as exc:
+                raise TrainError(f"AUTO_HALT failed for android {staged_version} {codes[0]}: {exc}") from exc
+            msg = (
+                f"AUTO_HALTED: android {staged_version} {codes[0]} @{current:.0%} halted on health breach "
+                f"({hop_verdict.summary})"
+            )
+            log(msg)
+            raise TrainError(msg)
         receipt = _gate_receipt_dt(str(staged.get("name") or ""))
         now = datetime.now(timezone.utc)
         awaiting_observation = automatic_review and staged_name.endswith(ANDROID_AUTO_REVIEW)
@@ -1650,43 +1814,6 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             # publication receipt is due. Wait briefly without widening early.
             time.sleep(remaining)
             now = datetime.now(timezone.utc)
-        hop_verdict = evaluate_rollout_health("android", build=codes[0], stage="hop")
-        if hop_verdict.should_halt:
-            try:
-                notes = _staged_release_notes(staged) or promote.require_notes(
-                    ensure_release_notes(staged_version, release_date, write=False), staged_version, "android"
-                )
-            except promote.PromotionError:
-                notes = "Bug fixes and improvements."
-            if dry_run:
-                promote.discard_play_edit(client, edit_id)
-                return (
-                    f"android=dry-run:auto-halt {staged_version} {codes[0]} @{current:.0%} "
-                    f"({hop_verdict.summary})"
-                )
-            try:
-                promote.submit_android(
-                    client,
-                    edit_id,
-                    staged_version,
-                    codes[0],
-                    notes,
-                    status="halted",
-                    user_fraction=current,
-                    extra_codes=codes[1:],
-                    base_release=staged,
-                    release_name=staged_name,
-                    automatic_review=automatic_review,
-                    retained_releases=retained_base,
-                )
-            except promote.PromotionError as exc:
-                raise TrainError(f"AUTO_HALT failed for android {staged_version} {codes[0]}: {exc}") from exc
-            msg = (
-                f"AUTO_HALTED: android {staged_version} {codes[0]} @{current:.0%} halted on health breach "
-                f"({hop_verdict.summary})"
-            )
-            log(msg)
-            raise TrainError(msg)
         age_hours = (now - receipt).total_seconds() / 3600
         if age_hours < ROLLOUT_HOP_MIN_HOURS:
             # This rollout was advanced inside its observation window
@@ -1939,6 +2066,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("TRAIN SUMMARY: ios-beta=FAILED", flush=True)
             return 1
         print(f"TRAIN SUMMARY: {summary}", flush=True)
+        return 0
+    canary_pin = None
+    if advance_only and selected_platform in ("ios", "both"):
+        try:
+            canary_pin = store_pin("TRAIN_IOS_CANARY_PIN")
+            if canary_pin is not None and canary_pin.is_none:
+                raise TrainError("TRAIN_IOS_CANARY_PIN must identify an exact candidate")
+        except TrainError as exc:
+            parser.error(str(exc))
+    if canary_pin is not None and not args.dry_run:
+        run_ios_canary(canary_pin, retry=True)
+    if advance_only and os.environ.get("TRAIN_IOS_CANARY_ONLY") == "true":
+        if canary_pin is None or selected_platform != "ios":
+            parser.error("canary-only mode needs iOS scope and an exact canary pin")
         return 0
     summaries = []
     failures = []
