@@ -816,6 +816,12 @@ class _ConversationsPageState extends State<ConversationsPage>
       callActive: callActive,
       listeningSuppressed: v3?.suppressListeningAfterFinish(captureId) ?? false,
       finishing: showFinish ? manualFinish : null,
+      // The server's conversation for this Finish, from the list or the processing rows: the row shows
+      // its status and stays the one row for it.
+      finishingServer: showFinish
+          ? homeFinishMatch(v3!.finishConversationId, [...listedNow, ...convoProvider.processingConversations],
+              placeholderId: OptimisticProcessingPlaceholder.id)
+          : null,
       saved: recordings.recordings,
       held: held,
       heldMore: heldMore,

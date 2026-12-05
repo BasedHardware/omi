@@ -3,9 +3,12 @@
 
 import 'package:flutter/material.dart';
 
+import 'package:clock/clock.dart';
+
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/pages/conversations/capture_state_labels.dart';
@@ -213,16 +216,25 @@ class HomeFinishingRowView extends StatelessWidget {
     final l10n = context.l10n;
     final id = context.select<ConversationsV3Provider?, String?>((p) => p?.finishConversationId);
     final seconds = row.conversation.getDurationInSeconds();
-    final parts = [if (seconds > 0) OmiDuration.compact(seconds, l10n), l10n.writingSummaryStatus];
+    final server = row.server;
+    // Local-only, the row claims no step: the transcript may still be queued. Once the server's
+    // conversation is here, its status (the same mapping every Home row uses) is the row's.
+    final (String? status, bool overdue) = switch (server == null ? null : homeTileState(server)) {
+      ConversationTileState.transcribing ||
+      ConversationTileState.writing when conversationStepOverdue(server!, clock.now()) =>
+        (l10n.homeTakingLonger, true),
+      ConversationTileState.transcribing => (l10n.homeStepTranscribing, false),
+      ConversationTileState.writing => (l10n.writingSummaryStatus, false),
+      _ => (null, false),
+    };
+    final length = seconds > 0 ? OmiDuration.compact(seconds, l10n) : null;
+    final parts = [if (length != null) length, if (status != null) status];
 
     void open() {
       // Wherever Home found its row: the list, or the processing rows the list has not caught up with.
       final list = context.read<ConversationProvider>();
-      final target = id == null
-          ? null
-          : [...list.conversations, ...list.processingConversations]
-              .where((c) => c.id == id && c.id != OptimisticProcessingPlaceholder.id)
-              .firstOrNull;
+      final target = homeFinishMatch(id, [...list.conversations, ...list.processingConversations],
+          placeholderId: OptimisticProcessingPlaceholder.id);
       if (target != null) {
         routeToPage(context, ConversationDetailPage(conversation: target));
         return;
@@ -235,7 +247,8 @@ class HomeFinishingRowView extends StatelessWidget {
       key: const Key('home_finishing_row'),
       tile: const HomeRowTile(child: OmiSpinner(size: OmiSpinnerSize.small)),
       title: l10n.episodeFinishingUp,
-      subtitle: parts.join(' · '),
+      subtitle: parts.isEmpty ? null : parts.join(' · '),
+      subtitleColor: overdue ? OmiColors.warning : null,
       onTap: open,
     );
   }

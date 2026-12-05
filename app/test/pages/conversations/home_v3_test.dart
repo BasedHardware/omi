@@ -3294,6 +3294,62 @@ void main() {
       });
     });
 
+    // SCA-6169: the same Finish, from local-only to the server's own status, as one row.
+    testWidgets('Finishing up shows the status of its own server conversation only', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        final home = await pumpGallery(tester, Brightness.dark, size: const Size(393, 852));
+        final v3 = home.conversationsV3;
+        final pending = OptimisticProcessingPlaceholder.conversation(targetConversationId: 'live-1');
+        v3.startManualFinish(pending, 'rec-1', liveConversationId: 'live-1', captureId: home.capture.activeRecordingId);
+        home.liveOpen = false;
+        await v3.refresh();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        final finishing = find.byKey(const Key('home_finishing'));
+        Finder inFinish(String text) => find.descendant(of: finishing, matching: find.textContaining(text));
+        ServerConversation server(String id, ConversationTileState state) =>
+            _conversation(id, home.liveStart, 'Launch checklist',
+                status: ConversationStatus.processing,
+                v3: ConversationV3Fields(kind: 'conversation', tileState: state));
+        Future<void> show(List<ServerConversation> processing) async {
+          home.conversations.processingConversations = processing;
+          home.conversations.ping();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+        }
+
+        // Local only: no step is claimed, the transcript may still be queued.
+        expect(finishing, findsOneWidget);
+        expect(inFinish('Writing summary'), findsNothing);
+        expect(inFinish('Transcribing'), findsNothing);
+        await shoot(tester, '013-mobile-ios-finish-local-neutral');
+
+        // Another conversation's progress is not this Finish's.
+        await show([server('other-1', ConversationTileState.writing)]);
+        expect(finishing, findsOneWidget);
+        expect(inFinish('Writing summary'), findsNothing);
+        expect(inFinish('Transcribing'), findsNothing);
+
+        // Its own conversation arrives with the transcript queued: one row, Transcribing.
+        await show([server('live-1', ConversationTileState.transcribing)]);
+        expect(finishing, findsOneWidget);
+        expect(find.byKey(const ValueKey('live-1')), findsNothing, reason: 'the Finish stays one row');
+        expect(inFinish('Transcribing'), findsOneWidget);
+        expect(inFinish('Writing summary'), findsNothing);
+        await shoot(tester, '014-mobile-ios-finish-transcribing');
+
+        // The notes are being written.
+        await show([server('live-1', ConversationTileState.writing)]);
+        expect(finishing, findsOneWidget);
+        expect(find.byKey(const ValueKey('live-1')), findsNothing);
+        expect(inFinish('Writing summary'), findsOneWidget);
+        expect(inFinish('Transcribing'), findsNothing);
+        await shoot(tester, '015-mobile-ios-finish-writing-summary');
+        await _dispose(tester, home);
+        debugDefaultTargetPlatformOverride = null;
+      });
+    });
+
     testWidgets('swiping a row shows its delete mark centred', (tester) async {
       await withClock(Clock.fixed(_now), () async {
         final home = await pumpGallery(tester, Brightness.dark, size: const Size(393, 852));

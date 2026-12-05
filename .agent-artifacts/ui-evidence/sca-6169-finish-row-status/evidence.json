@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-finish-local-neutral.png",
+      "platform": "mobile-ios",
+      "description": "Home after End, before the server names the conversation: Finishing up with no step claimed",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-finish-transcribing.png",
+      "platform": "mobile-ios",
+      "description": "Same Finish once its server conversation arrives in the processing rows with the transcript queued: Transcribing, one row",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-finish-writing-summary.png",
+      "platform": "mobile-ios",
+      "description": "Same Finish while the server writes its notes: Writing summary, one row",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

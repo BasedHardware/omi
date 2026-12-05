@@ -54,9 +54,14 @@ final class HomeLiveRow extends HomeRow {
 
 /// The conversation the reader just ended, until the server's own row takes its place.
 final class HomeFinishingRow extends HomeRow {
-  const HomeFinishingRow(this.conversation);
+  const HomeFinishingRow(this.conversation, {this.server});
 
+  /// This phone's optimistic row: its length, until the server names a conversation.
   final ServerConversation conversation;
+
+  /// The server's conversation for this Finish, once Home has it (in the list or the processing rows).
+  /// Its status is the one the row shows; while it is null the row claims no step.
+  final ServerConversation? server;
 
   @override
   String get key => 'finishing';
@@ -136,6 +141,7 @@ class HomeInputs {
     this.callActive = false,
     this.listeningSuppressed = false,
     this.finishing,
+    this.finishingServer,
     this.saved = const [],
     this.held = const [],
     this.heldMore = 0,
@@ -159,6 +165,10 @@ class HomeInputs {
   /// Right after End, until speech or a new conversation brings the live row back.
   final bool listeningSuppressed;
   final ServerConversation? finishing;
+
+  /// The server's conversation [finishing] stands for ([homeFinishMatch]). The Finish row shows its
+  /// status and it is not listed again, so the Finish stays one row.
+  final ServerConversation? finishingServer;
 
   final List<LocalRecording> saved;
   final List<HeldAudioRecording> held;
@@ -201,6 +211,17 @@ HomeLiveKind? homeLiveKind({
   return null;
 }
 
+/// The server's conversation a Finish named, among [rows]: only that id, never this phone's
+/// optimistic placeholder ([placeholderId]) and never another conversation.
+ServerConversation? homeFinishMatch(String? finishId, Iterable<ServerConversation> rows,
+    {required String placeholderId}) {
+  if (finishId == null || finishId == placeholderId) return null;
+  for (final c in rows) {
+    if (c.id == finishId) return c;
+  }
+  return null;
+}
+
 /// Where a conversation is in the pipeline, for its tile and status line. The v3 tile state wins;
 /// a row without one (a server holdout or rollback serves legacy-shaped rows) falls back to the
 /// server's Home step, so its progress still shows.
@@ -223,12 +244,15 @@ HomeModel buildHome(HomeInputs i) {
   void add(DateTime day, DateTime at, HomeRow row) => (byDay[day] ??= []).add((at, row));
 
   final liveId = i.defaultView && usableLiveConversation(i.live) ? i.live!.id : null;
+  final finishId = i.defaultView && i.finishing != null ? i.finishingServer?.id : null;
   final lockedByDay = <DateTime, List<ServerConversation>>{};
   var index = 0;
   final seen = <String>{};
   for (final c in i.listed) {
     final at = index++;
-    if (!seen.add(c.id) || c.id == liveId || i.hiddenIds.contains(c.id) || !listedOnHome(c)) continue;
+    if (!seen.add(c.id) || c.id == liveId || c.id == finishId || i.hiddenIds.contains(c.id) || !listedOnHome(c)) {
+      continue;
+    }
     final day = homeDay(_startOf(c));
     if (i.defaultView && c.isLocked) {
       (lockedByDay[day] ??= []).add(c);
@@ -287,7 +311,7 @@ HomeModel buildHome(HomeInputs i) {
     );
     final top = <HomeRow>[
       if (kind != null) HomeLiveRow(kind, conversation: kind == HomeLiveKind.conversation ? i.live : null),
-      if (i.finishing case final f?) HomeFinishingRow(f),
+      if (i.finishing case final f?) HomeFinishingRow(f, server: i.finishingServer),
     ];
     if (top.isNotEmpty) {
       // The live row leads Today, even when the conversation started before midnight.
