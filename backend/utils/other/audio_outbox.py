@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from config.record_wal_storage import new_raw_live_route, raw_live_regional_bucket
-from database import raw_live_routes
+from database import raw_live_route_writes
 from utils.other.raw_live_source import receipt_bucket
 from utils.other.private_sync_get_metrics import Reader, object_get_reader
 from utils.other import storage
@@ -104,7 +104,7 @@ def commit_capture(
                     return regional
                 return private.name
 
-            route = raw_live_routes.reserve(uid, cid, media_path, choose_bucket)
+            route = raw_live_route_writes.reserve(uid, cid, media_path, choose_bucket)
             bucket = receipt_bucket(private, route['bucket'])
             prior = route.get('receipt')
         routed = bucket.name != private.name
@@ -181,7 +181,7 @@ def commit_capture(
         )
         if routed:
             # Publish discovery only when both exact generations are durable.
-            raw_live_routes.publish(uid, cid, receipt.to_dict())
+            raw_live_route_writes.publish(uid, cid, receipt.to_dict())
         CUSTODY_COMMITS.inc()
         if metadata.get('conversation_id'):
             storage.invalidate_pack_index(private, uid, str(metadata['conversation_id']))

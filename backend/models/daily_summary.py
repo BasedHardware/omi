@@ -35,6 +35,21 @@ class DailySummaryKnowledgeNugget(BaseModel):
     conversation_id: Optional[str] = None
 
 
+class DailySummaryHourMinutes(BaseModel):
+    hour: Optional[datetime] = None
+    minutes: Optional[int] = None
+
+
+class DailySummaryConversationRef(BaseModel):
+    """One conversation the recap summarized, enough to list it without another read."""
+
+    id: Optional[str] = None
+    title: Optional[str] = None
+    emoji: Optional[str] = None
+    started_at: Optional[datetime] = None
+    duration_seconds: Optional[int] = None
+
+
 class DailySummaryDayStats(BaseModel):
     total_conversations: Optional[int] = None
     total_duration_minutes: Optional[int] = None
@@ -49,6 +64,8 @@ class DailySummaryDayStats(BaseModel):
     watching_minutes_basis: Optional[str] = None
     watching_coverage: Optional[str] = None
     reported_device_watching_minutes: Optional[int] = None
+    # Screen estimate per clock hour of the recap window: [{hour: ISO UTC, minutes}].
+    watching_by_hour: Optional[List[DailySummaryHourMinutes]] = None
 
 
 class DailySummaryLocationPin(BaseModel):
@@ -79,6 +96,11 @@ class DailySummaryResponse(BaseModel):
     # clients prefer this over `knowledge_nuggets` when it is non-empty.
     memories_learned: List[LearnedMemoryRef] = Field(default_factory=list)
     locations: Optional[List[DailySummaryLocationPin]] = None
+    # What the recap covers: [window_start, window_end) since the previous recap, and the
+    # conversations it summarized. Older recaps have neither (one calendar day).
+    window_start: Optional[datetime] = None
+    window_end: Optional[datetime] = None
+    conversation_refs: Optional[List[DailySummaryConversationRef]] = None
 
 
 class DailySummariesResponse(BaseModel):

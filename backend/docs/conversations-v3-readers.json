@@ -471,6 +471,10 @@
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
   },
+  "backend/routers/sync_finalization_reference.py:collection": {
+    "policy": "storage",
+    "reason": "The Go-owned receiver reads one raw conversation by ID inside the claim and output transactions to validate job ownership, revision and lifecycle eligibility before preparing or publishing finalization output."
+  },
   "backend/routers/speaker_tag_prompts.py:get_conversation": {
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
@@ -1054,5 +1058,9 @@
   "backend/database/notifications.py:collection": {
     "policy": "both",
     "reason": "The silent-device push reads only created_at of an owner's newest row and whether any row has an Omi source: a recording and a conversation both mean the Omi was heard. No content, model or derived work."
+  },
+  "backend/utils/other/recap_window.py:get_conversations_by_id": {
+    "policy": "conversations",
+    "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
   }
 }

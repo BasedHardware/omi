@@ -189,6 +189,7 @@ CaptureProvider composeProductionCaptureProvider({
         await ForegroundUtil.initializeForegroundService();
         await ForegroundUtil.startForegroundTask();
       },
+      startMicrophoneForeground: ForegroundUtil.startMicrophoneTask,
       stopForeground: ForegroundUtil.stopForegroundTask,
     ),
     localSegmentStore: localSegmentStore ?? LocalSegmentStore.appSupport(),
@@ -245,8 +246,8 @@ LiveWordsCoordinator _composeLiveWords(CaptureProvider provider, LivePreviewCont
     onAudioSent: livePreview.noteAudioSent,
     log: (event, fields) => LiveWordsLog.event('vendor_$event', fields),
   );
-  void onPendant(List<int> packet) => vendor.onPendantPacket(packet, provider.pendantTapCodec);
-  provider.addDeviceAudioListener(onPendant);
+  void onFrame(List<int> payload) => vendor.onCaptureFrame(payload, provider.pendantTapCodec);
+  provider.addCaptureFrameListener(onFrame);
   final coordinator = LiveWordsCoordinator(capture: provider, preview: livePreview, vendor: vendor)..start();
   // Reliability experiment live_words_cascade: an End cuts the live words and takes them for its request.
   provider.liveWordsOnEnd = coordinator.onEnd;
@@ -254,7 +255,7 @@ LiveWordsCoordinator _composeLiveWords(CaptureProvider provider, LivePreviewCont
   provider.lifetime.own(() {
     provider.liveWordsOnEnd = null;
     provider.liveWordsOnEndAccepted = null;
-    provider.removeDeviceAudioListener(onPendant);
+    provider.removeCaptureFrameListener(onFrame);
     coordinator.dispose();
   });
   return coordinator;
@@ -302,10 +303,13 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
     await phone.walReady;
     if (provider.lifetime.isClosed) return;
     final coordinator = RecordingTransferCoordinator.instance;
+    // One wake for a phone file that is ready, held or not. In the background the coordinator drops a
+    // periodic wake that arrives while a pass runs; the last file of a recording then waited for the watchdog.
+    void wakeReady() => unawaited(coordinator.wake(WakeTrigger.mobileBatchReady));
     final hold = MobileBatchUploadHold(
       enabled: MobileBatchUploadHoldGate.enabled,
       foreground: coordinator.foregroundState.value,
-      wake: () => unawaited(coordinator.wake(WakeTrigger.mobileBatchReady)),
+      wake: wakeReady,
       refreshFlags: MobileBatchUploadHoldGate.refresh,
     );
     final buffer = MobileBatchBuffer(
@@ -319,7 +323,7 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
               !await phone.hasDurableWal(wal, admittedGeneration: phone.sessionGeneration)) {
             throw StateError('Batch WAL index was not committed');
           }
-          if (!hold.published(wal)) unawaited(coordinator.wake(WakeTrigger.periodic));
+          if (!hold.published(wal)) wakeReady();
         });
     // Never delays the lane: capture starts on the default cap and the gate's
     // answer applies from the next frame after it arrives.

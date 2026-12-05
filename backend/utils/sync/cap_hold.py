@@ -20,6 +20,8 @@ from utils.observability.held_content import record_capture
 from utils.observability.stt_cap_dispatch import record_audio, record_allowance_decision, DispatchPath
 from utils.stt_cap_dispatch import funded_allowance
 
+from utils.observability.queue_flow import record_queue_rows
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 from google.api_core.exceptions import AlreadyExists, PreconditionFailed
 from database import redis_db
@@ -374,6 +376,7 @@ def _publish(uid: str, identity: str, seconds: float, fields: dict, started_at: 
             batch.commit()
         except AlreadyExists:
             return False  # Preserve the winner's immutable progress checkpoint.
+    record_queue_rows('cap_hold', 'parked')
     forget_request_reads(uid)
     return True
 
@@ -640,7 +643,7 @@ def checkpoint(uid: str, ref: Any, token: str, updates: dict) -> bool:
     ensure_summary(uid)
     client = get_firestore_client()
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(tx: Any) -> bool:
         snapshot = ref.get(transaction=tx)
         row = snapshot.to_dict() if snapshot.exists else {}
@@ -651,6 +654,10 @@ def checkpoint(uid: str, ref: Any, token: str, updates: dict) -> bool:
         delta = after - before
         count_delta = int(after > 0) - int(before > 0)
         summary_snapshot = summary_ref(uid).get(transaction=tx) if delta or count_delta else None
+        if row.get('state') == 'held' and updated.get('state') in {'completed', 'batch_admitted'}:
+            # Staged live uploads retained their staging creation time through compose.
+            accepted_at = None if row.get('stage_parts') else row.get('created_at')
+            stage_queue_rows(tx, 'cap_hold', 'released', accepted_at=accepted_at, disposition='released')
         tx.update(ref, updates)
         if summary_snapshot is not None:
             current = summary_snapshot.to_dict() if summary_snapshot.exists else None

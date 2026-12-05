@@ -24,7 +24,7 @@ from config.server_batch import proven_empty as server_batch_proven_empty
 from config.rollout_cohorts import warm_rollout_cohorts
 
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
-from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
+from models.finalization_owner import CUSTODY_FIELD, FinalizationOwnedElsewhere, python_owns_finalization
 from utils.sync.processing_hold import ProcessingDeferred
 from database import conversations as conversations_db
 from database import conversation_finalization_jobs as finalization_jobs_db
@@ -61,6 +61,11 @@ from utils.conversations.process_conversation import (
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.lifecycle_clocks import overlap_snapshot
 from utils.conversations.summary_delivery import finalization_pending
+from utils.llm.finalization_notes_operation import (
+    INTERRUPTED_APPLIED_REVISION_FIELD,
+    interrupted_notes_active,
+    recover_interrupted_notes,
+)
 from utils.executors import db_executor, lifecycle_executor, run_blocking
 from utils.metrics import OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL
 from utils.llm.gateway_error_contract import (
@@ -396,28 +401,36 @@ async def finalize_persisted_conversation(
         persistence: dict[str, bool] = {'owned': True}
         derived_effects: list = []
         derived_disposition: list[DerivedEffectsDisposition] = [DerivedEffectsDisposition.RUN]
-        if conversation.status != ConversationStatus.completed or finalization_pending(
-            conversation_data, uid, finalization_job_id
+        source_revision = conversation_data.get('sync_content_revision')
+        handback_pending = interrupted_notes_active() and (
+            (conversation_data.get(CUSTODY_FIELD) or {}).get(INTERRUPTED_APPLIED_REVISION_FIELD) != source_revision
+        )
+        if (
+            handback_pending
+            or conversation.status != ConversationStatus.completed
+            or finalization_pending(conversation_data, uid, finalization_job_id)
         ):
-            with background_flex(
-                conversation.finished_at if background_flex_eligible else None, features=frozenset({'conv_structure'})
-            ):
-                conversation = await run_blocking(
-                    lifecycle_executor(uid),
-                    process_conversation,
-                    uid,
-                    resolved_language,
-                    conversation,
-                    trigger=trigger,
-                    user_kept=bool(conversation_data.get('sync_relevance_user_kept')),
-                    recovery_transcript_decoded=conversation_data.get('_recovery_transcript_decoded') is True,
-                    defer_derived_effects=True,
-                    finalization_fence=(finalization_job_id, dispatch_generation, lease_epoch),
-                    recovery_final_attempt=final_attempt or recovery_minimum_terminal_enabled(),
-                    persistence_observer=lambda owned: persistence.__setitem__('owned', owned),
-                    derived_effects_observer=derived_effects.append,
-                    derived_effects_disposition_observer=lambda d: derived_disposition.__setitem__(0, d),
-                )
+            async with recover_interrupted_notes(uid, source_revision):
+                with background_flex(
+                    conversation.finished_at if background_flex_eligible else None,
+                    features=frozenset({'conv_structure'}),
+                ):
+                    conversation = await run_blocking(
+                        lifecycle_executor(uid),
+                        process_conversation,
+                        uid,
+                        resolved_language,
+                        conversation,
+                        trigger=trigger,
+                        user_kept=bool(conversation_data.get('sync_relevance_user_kept')),
+                        recovery_transcript_decoded=conversation_data.get('_recovery_transcript_decoded') is True,
+                        defer_derived_effects=True,
+                        finalization_fence=(finalization_job_id, dispatch_generation, lease_epoch),
+                        recovery_final_attempt=final_attempt or recovery_minimum_terminal_enabled(),
+                        persistence_observer=lambda owned: persistence.__setitem__('owned', owned),
+                        derived_effects_observer=derived_effects.append,
+                        derived_effects_disposition_observer=lambda d: derived_disposition.__setitem__(0, d),
+                    )
         elif conversation_data.get(TERMINAL_NO_DERIVED_EFFECTS_FIELD) or conversation_data.get('recording'):
             # The coordinator persisted a no-effects result (including budget waiting).
             # That write is durable; this request-scoped default is not. A

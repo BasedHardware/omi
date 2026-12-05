@@ -64,6 +64,7 @@ from database.redis_db import (
     delete_cached_signed_url,
 )
 from database.legal_holds import external_write_fence, destructive_operation_gate
+from database import live_privacy_lease
 from utils.other import audio_packs
 from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, delete_owner_bucket_prefix
 from utils import encryption
@@ -1393,7 +1394,7 @@ def delete_conversation_audio_files(uid: str, conversation_id: str, *, merged_in
                 real_gcs=_uses_real_gcs_bucket(bucket),
                 tolerate_object_races=False,
             )
-        from database.raw_live_routes import delete_conversation_routes
+        from database.raw_live_route_writes import delete_conversation_routes
 
         delete_conversation_routes(uid, conversation_id)
         invalidate_pack_index(get_private_cloud_sync_bucket(), uid, conversation_id)
@@ -2697,7 +2698,10 @@ def archive_capture_bytes(
     )
     created = True
     with owner_storage_write_gate(uid, bucket):
-        if custody_conversation and conversation_tombstones.is_deleted(uid, str(custody_conversation)):
+        # Before the write only: a live operation's socket lease may answer (SCA-3508 L1).
+        with live_privacy_lease.before_write():
+            deleted = bool(custody_conversation) and conversation_tombstones.is_deleted(uid, str(custody_conversation))
+        if deleted:
             raise audio_packs.CaptureDeleted('audio custody refused by conversation deletion intent')
         try:
             blob.upload_from_string(

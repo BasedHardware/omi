@@ -1,3 +1,4 @@
+import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'dart:async';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/utils/analytics/lag_work_registry.dart';
@@ -18,6 +19,7 @@ import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/services/capture/end_checkpoint.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/backend/http/http_pool_manager.dart';
 import 'package:omi/backend/schema/gen/action_items_folders_wire.g.dart' as action_items_wire;
 import 'package:omi/backend/schema/gen/apps_wire.g.dart' as apps_wire;
@@ -36,10 +38,13 @@ import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/wal_sync_upload.dart';
 import 'package:omi/services/wals/upload_trace.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/services/wals/wal_backlog_telemetry.dart';
 import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
 
 part 'sync_job_fetch.dart';
+part 'wal_receipt_lookup.dart';
 part 'conversation_home_list.dart';
 part 'conversation_search_decode.dart';
 
@@ -91,6 +96,16 @@ const endedAtHeader = 'X-Omi-Ended-At';
 Map<String, String> endedAtHeaders(DateTime? endedAt) =>
     endedAt == null ? const {} : {endedAtHeader: (endedAt.toUtc().millisecondsSinceEpoch / 1000).toStringAsFixed(3)};
 
+/// Every End, whatever the experiments: the instant the person asked for it, as seconds since the epoch
+/// on this phone's clock, taken before the request waits for anything. Measurement only: the server times
+/// the wait from this instant to the request's arrival. Nothing in the app reads it, and it is not the
+/// End time above, which only some experiments send and which decides where the conversation is cut.
+const endTappedAtHeader = 'X-Omi-End-Tapped-At';
+
+Map<String, String> endTappedAtHeaders(DateTime? tappedAt) => tappedAt == null
+    ? const {}
+    : {endTappedAtHeader: (tappedAt.toUtc().millisecondsSinceEpoch / 1000).toStringAsFixed(3)};
+
 /// Reliability experiment `end_checkpoint`: the End's id and the lane that carried its last audio.
 /// The server waits (bounded) until that audio is transcribed before finalizing.
 const endIdHeader = 'X-Omi-End-Id';
@@ -109,6 +124,8 @@ Map<String, String> endCheckpointHeaders(
 Future<InProgressProcessOutcome> processInProgressConversationOutcome({
   String? liveConversationId,
   DateTime? endedAt,
+  // When the person asked for this End ([endTappedAtHeader]); sent whatever the experiments.
+  DateTime? endTappedAt,
   // Reliability experiment `live_words_cascade`: the live words the phone was showing for the
   // conversation being ended (LiveTail.payload). The server keeps them with the stored End for that
   // conversation's first summary only. Null (the experiment is off, or no words): the field is not sent.
@@ -122,7 +139,10 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
 }) async {
   final request = ApiRequest(
     url: '${Env.apiBaseUrl}v1/conversations',
-    headers: endCheckpointHeaders(endedAt: endedAt, endId: endId, endLane: endLane, endBarrier: endBarrier),
+    headers: {
+      ...endCheckpointHeaders(endedAt: endedAt, endId: endId, endLane: endLane, endBarrier: endBarrier),
+      ...endTappedAtHeaders(endTappedAt),
+    },
     method: 'POST',
     body: jsonEncode({
       if (liveConversationId != null) 'live_conversation_id': liveConversationId,
@@ -1179,25 +1199,6 @@ bool syncWalCoverageIsPaced(String? filePath) =>
     filePath.isNotEmpty &&
     _walCoverageWaits.isPaced(SharedPreferencesUtil().uid, Uri.file(filePath).pathSegments.last);
 
-Future<List<Map<String, String>>> _syncFileClaims(List<File> files) async {
-  final claims = <Map<String, String>>[];
-  for (final file in files) {
-    final digest = await sha256.bind(file.openRead()).first;
-    claims.add({'name': file.uri.pathSegments.last, 'sha256': digest.toString()});
-  }
-  return claims;
-}
-
-String _syncProbeBody(String target, List<Map<String, String>> claims) => jsonEncode(
-      wire.GeneratedSyncCaptureManifestRequest(
-        conversationId: target,
-        files: [
-          for (final claim in claims)
-            wire.GeneratedSyncCaptureManifestFile(name: claim['name']!, sha256: claim['sha256']!),
-        ],
-      ).toJson(),
-    );
-
 Future<String?> _probeWalCoverage(
     String owner, String target, List<Map<String, String>> claims, String bundleKey, String? recordingSessionId) async {
   final nowMs = DateTime.now().millisecondsSinceEpoch;
@@ -1226,7 +1227,7 @@ Future<String?> _probeWalCoverage(
   if (!recovering && ticket == null) return null;
   const deadline = Duration(seconds: 3);
   final elapsed = Stopwatch()..start();
-  final probeUrl = Uri.parse('${Env.apiBaseUrl}v2/sync-local-files').replace(
+  final probeUrl = Uri.parse(_syncFilesEndpoint).replace(
     queryParameters: recovering && recordingSessionId != null ? {'recording_session_id': recordingSessionId} : null,
   );
   final probe = await makeApiCall(
@@ -1296,7 +1297,7 @@ Future<({String? manifest, String key})> _createSyncCaptureManifest(
     const deadline = Duration(seconds: 3);
     final elapsed = Stopwatch()..start();
     final probe = await makeApiCall(
-      url: '${Env.apiBaseUrl}v2/sync-local-files',
+      url: _syncFilesEndpoint,
       method: 'PUT',
       headers: {'X-Omi-Wal-Retry': handle},
       body: body,
@@ -1479,6 +1480,8 @@ UploadFilesResult? syncContentInProgressResult(http.Response response) {
       pollAfterMs: max(20000, max(pollAfterMs, (_parseRetryAfterSeconds(response) ?? 10) * 1000)));
 }
 
+String get _syncFilesEndpoint => '${Env.apiBaseUrl}v2/sync-local-files';
+
 /// Upload-only: POST files and return as soon as the server acknowledges
 /// (HTTP 202 with a job_id, or the 200 fast-path with a finished result).
 /// Does NOT wait for server-side processing — the caller marks the WAL
@@ -1499,7 +1502,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
   final work = lagWork.begin(LagWork.upload);
   try {
     assertWalSyncFilesAreFramedBins(files.map((file) => file.path));
-    var url = '${Env.apiBaseUrl}v2/sync-local-files';
+    var url = _syncFilesEndpoint;
     // A batch file sealed at an End names it, so the server finalizes that conversation once the
     // file is transcribed (end checkpoint).
     final endId = files.length == 1 ? EndCheckpointUploads.endIdFor([files.single.path]) : null;
@@ -1516,6 +1519,8 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     final owner = SharedPreferencesUtil().uid;
     final device = PlatformManager.instance.deviceIdHash;
     final target = query['conversation_id'] ?? '-';
+    final attempt = owner.isNotEmpty && endId == null ? _WalUploadAttempt(owner, url, files) : null;
+    if (await attempt?.recover(target) case _RecoveredJob(:final job)) return job;
     List<Map<String, String>>? coverageClaims;
     String? coverageKey, recoveryGrant;
     if (owner.isNotEmpty && files.any((file) => _walCoverageWaits.hasTrackedName(owner, file.uri.pathSegments.last))) {
@@ -1536,9 +1541,11 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     final captureManifest = capture?.manifest;
     // Measurement only; absent when nothing was parked for this upload.
     final uploadTrace = files.isEmpty ? null : UploadTrace.instance.take(files.first.path);
+    await attempt?.remember();
     var response = await makeMultipartApiCall(
       url: url,
       files: files,
+      onAttemptBody: PhoneResourceObservations.instance.uploadAttempt,
       headers: {
         if (captureManifest != null) 'X-Omi-Sync-Capture-Manifest': captureManifest,
         if (captureManifest != null) 'X-Omi-Wal-Retry': '1',
@@ -1564,6 +1571,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     if (SharedPreferencesUtil().uid != owner) {
       throw const SyncUploadHttpException(401, 'Upload account changed');
     }
+    if (_definitelyNotAdmitted(response)) await attempt?.forget();
     if (captureManifest != null) _walRetryManifests.remember(capture!.key, response);
 
     if (SharedPreferencesUtil().uid == owner) {
@@ -1589,6 +1597,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     if (response.statusCode == 200 || response.statusCode == 202) {
       // Phone-first: over this month's cloud minutes, the server kept nothing (contract §2).
       if (PhoneFirst.isKeptOnDeviceBody(response.body)) {
+        await attempt?.forget();
         if (coverageClaims != null && coverageKey != null) {
           await _walCoverageWaits.clear(owner, coverageClaims, coverageKey);
         }
@@ -1764,7 +1773,7 @@ Future<SyncReceiptBatch> waitForSyncReceipts(List<String> jobs, Future<void> abo
     ..headers.addAll(headers)
     ..headers['Content-Type'] = 'application/json'
     // omi-perf-allow: history-json-on-ui -- the job ids being waited on, a handful per request
-    ..body = jsonEncode({'job_ids': jobs});
+    ..body = jsonEncode({'job_ids': jobs, 'polls_waiting_jobs': true});
   final stream = await HttpPoolManager.instance.sendStreaming(request, timeout: const Duration(seconds: 28));
   final response = await http.Response.fromStream(stream).timeout(const Duration(seconds: 5));
   if (response.statusCode == 429) {

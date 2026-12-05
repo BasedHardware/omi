@@ -6,6 +6,7 @@ import threading
 import time
 from enum import Enum
 
+from config import batch_ready_count_cap
 from config.firestore_read_levers import lever_enabled
 from config.policy.kill_switches import kill_switch
 
@@ -57,6 +58,40 @@ PROJECTION_FINISH_CLASSIFICATION_FAILURES = Counter(
     'omi_batch_projection_finish_classification_failures_total',
     'Legacy async finish clock classification attempts that raised; rows remain eligible',
 )
+# SCA-6814 Phase 0: shadow sizing of one fleet-wide sweep discoverer. Metrics only;
+# every label is a small closed set, never an owner or row identifier.
+SWEEP_SHADOW_READS = ('newest', 'main', 'finish')
+SWEEP_SHADOW_OUTCOMES = ('completed', 'waiting', 'blocked', 'error', 'drain_skip', 'chained_skip', 'async_skip')
+SWEEP_SHADOW_SHARDS = 4
+SWEEP_SHADOW_ROWS = Counter(
+    'omi_batch_pipeline_sweep_shadow_rows_total',
+    'Projection sweep page rows by the read that found them and what the pass did with them. drain_skip: the '
+    'owner was already draining or handed off this pass; chained_skip: an earlier walk or page row of this pass '
+    'already handled it; async_skip: a finish-page row owned by the follow-up drain',
+    ['read', 'outcome'],
+)
+SWEEP_SHADOW_OWNER_SHARD = Counter(
+    'omi_batch_pipeline_sweep_shadow_owner_shard_total',
+    'Owner visits by owner_key hash shard: one per owner per projection sweep page, so an owner on several pages '
+    'counts on each. Size distinct owners from the sweep_owners HLL sketch',
+    ['shards', 'shard'],
+)
+SWEEP_SHADOW_OWNER_MISSING = Counter(
+    'omi_batch_pipeline_sweep_shadow_owner_missing_total',
+    'Projection sweep page rows whose already-read result document had no usable owner_key',
+    ['read'],
+)
+SWEEP_SHADOW_LEADER_CAPACITY = Counter(
+    'omi_batch_pipeline_sweep_shadow_leader_capacity_rows_total',
+    'Row limit each projection sweep read actually used (half a page on a paced newest-only pass); the '
+    'per-instance rate is one leader\'s row capacity',
+)
+for _read in SWEEP_SHADOW_READS:
+    SWEEP_SHADOW_OWNER_MISSING.labels(_read)
+    for _outcome in SWEEP_SHADOW_OUTCOMES:
+        SWEEP_SHADOW_ROWS.labels(_read, _outcome)
+for _shard in range(SWEEP_SHADOW_SHARDS):
+    SWEEP_SHADOW_OWNER_SHARD.labels(str(SWEEP_SHADOW_SHARDS), str(_shard))
 _SILENT_READ_SKIPS = Counter(
     'omi_batch_pipeline_silent_read_skips_total',
     'Silent projection read decisions by stage and outcome',
@@ -170,6 +205,9 @@ def age_seconds(started: float | None, now: float) -> float:
 
 
 QUEUE_SAMPLE_FRESH_SECONDS = 60.0
+# The queue sampler's admissible ready count is capped at the HPA saturation point (SCA-6363); one
+# uncapped count per priority this often keeps the backlog series true for dashboards.
+READY_UNCAPPED_SAMPLE_SECONDS = 300.0
 
 
 class _FreshQueueGauge(Gauge):
@@ -197,6 +235,7 @@ class QueueMetrics:
         live_ready_leader=None,
         timeliness_leader=None,
         oldest_min_refresh_seconds: float = 0.0,
+        uncapped_leader=None,
     ):
         self.timeliness_leader = timeliness_leader
         self.fresh_guard = FreshGuard(registry)
@@ -209,6 +248,8 @@ class QueueMetrics:
         self.scope = (worker_release, namespace)
         self.oldest_leader = oldest_leader
         self.live_ready_leader = live_ready_leader
+        # Every worker pod samples the capped count; only this lease's holder takes the 300 s uncapped one.
+        self.uncapped_leader = uncapped_leader
         self.oldest_min_refresh_seconds = oldest_min_refresh_seconds
         self._oldest_due = 0.0
         self._held_due = 0.0
@@ -216,6 +257,8 @@ class QueueMetrics:
         self._oldest_lock = threading.Lock()
         self._oldest_observed = None
         self._capacity_observed = None
+        self._uncapped_observed = None
+        self._uncapped_due = 0.0
         self._live_ready_observed = None
         self.held_expired = Counter(
             'omi_batch_held_expired_total',
@@ -417,6 +460,22 @@ class QueueMetrics:
             registry=registry,
             fresh=lambda: self._sample_fresh(self._capacity_observed),
         )
+        self.ready_units_capped = _FreshQueueGauge(
+            'omi_batch_pipeline_admissible_ready_units_capped',
+            '1 when omi_batch_pipeline_admissible_ready_units is held at the HPA saturation cap (the true count is '
+            'at least that value), else 0',
+            ['priority', 'worker_release', 'namespace'],
+            registry=registry,
+            fresh=lambda: self._sample_fresh(self._capacity_observed),
+        )
+        self.ready_units_uncapped = _FreshQueueGauge(
+            'omi_batch_pipeline_admissible_ready_units_uncapped',
+            'Uncapped admissible ready units, sampled by the queue leader at most every 300 s; for dashboards, '
+            'not the HPA',
+            ['priority', 'worker_release', 'namespace'],
+            registry=registry,
+            fresh=lambda: self._uncapped_fresh(),
+        )
         self.live_ready_gauges = tuple(
             _FreshQueueGauge(
                 f'omi_batch_pipeline_live_ready_{suffix}',
@@ -443,7 +502,7 @@ class QueueMetrics:
             'Per-item admission to lease wait; no owner labels; relet="true" is a re-lease, not fresh wait; '
             'priority is the leased queue class (fresh|recent|deep|unknown)',
             ['relet', 'priority'],
-            buckets=(1, 10, 30, 60, 300, 3600, 43200, 86400, 604800),
+            buckets=(1, 10, 30, 60, 300, 3600, 43200, 86400, 604800, 1209600, 2592000, 5184000),
             registry=registry,
         )
         self.scheduler_leases = Counter(
@@ -586,6 +645,19 @@ class QueueMetrics:
             observed is not None and time.monotonic() - observed < QUEUE_SAMPLE_FRESH_SECONDS
         )
 
+    def _uncapped_elected(self) -> bool:
+        # A local lease check, no read. Without a lease (tests, injected stores) each process samples.
+        leader = self.uncapped_leader
+        return leader is None or leader.is_current_holder()
+
+    def _uncapped_fresh(self) -> bool:
+        # Its own clock only: a pod that lost the lease stops exporting once its last sample ages out.
+        observed = self._uncapped_observed
+        return (
+            observed is not None
+            and time.monotonic() - observed < READY_UNCAPPED_SAMPLE_SECONDS + QUEUE_SAMPLE_FRESH_SECONDS
+        )
+
     def _forget_queue_sample(self) -> None:
         # Remove only this process's labelled children. A follower never writes
         # a synthetic zero, and cannot change another process's leader sample.
@@ -594,6 +666,8 @@ class QueueMetrics:
             self.ready_age,
             self.retry_age,
             self.ready_units,
+            self.ready_units_capped,
+            self.ready_units_uncapped,
             self.refreshed_at,
             self.capacity_refreshed_at,
             *self.live_ready_gauges,
@@ -606,6 +680,7 @@ class QueueMetrics:
         self._held_due = 0.0
         self._provider_observed = None
         self._oldest_observed = self._capacity_observed = self._live_ready_observed = None
+        self._uncapped_observed, self._uncapped_due = None, 0.0
 
     def _refresh(self, store: Store, now: float) -> None:
         elected = lever_enabled('batch_metrics_oldest_leader')
@@ -639,13 +714,20 @@ class QueueMetrics:
             ready = store.oldest(int(priority), ready_only=True)
             samples.append((priority, pending, ready, store.oldest_retry(int(priority))))
         capacity = []
+        # The HPA sums the three priorities and saturates at maxReplicas; past the chart-rendered cap
+        # every count yields maxReplicas (tests/unit/test_batch_ready_count_cap.py), so a count capped
+        # there scales identically (SCA-6363). Every READY_UNCAPPED_SAMPLE_SECONDS the uncapped_leader holder
+        # takes one uncapped sample for the dashboard series. No cap (unset, or the kill switch off) samples
+        # uncapped every time, as before.
+        cap = batch_ready_count_cap.hpa_cap() if batch_ready_count_cap.enabled() else None
+        uncapped = cap is None or (observed >= self._uncapped_due and self._uncapped_elected())
         # Older injected stores may expose only the age contract. Their absent
         # capacity clock stays never-observed, so no adapter can fabricate zero.
         sampler = getattr(store, 'ready_for_capacity', None)
         if self.capacity_sampling and callable(sampler):
             try:
                 for priority in Priority:
-                    count = sampler(int(priority), now)
+                    count = sampler(int(priority), now) if uncapped else sampler(int(priority), now, cap=cap)
                     if type(count) is not int or count < 0:
                         raise ValueError('nonnegative integer capacity count required')
                     capacity.append((priority, count))
@@ -665,9 +747,16 @@ class QueueMetrics:
         self._oldest_observed = observed
         if capacity:
             for priority, count in capacity:
-                self.ready_units.labels(LABELS[priority], *self.scope).set(count)
+                labels = (LABELS[priority], *self.scope)
+                self.ready_units.labels(*labels).set(count if cap is None else min(count, cap))
+                self.ready_units_capped.labels(*labels).set(int(cap is not None and count >= cap))
+                if uncapped:
+                    self.ready_units_uncapped.labels(*labels).set(count)
             self.capacity_refreshed_at.labels(*self.scope).set(now)
             self._capacity_observed = observed
+            if uncapped:
+                self._uncapped_observed = observed
+                self._uncapped_due = observed + READY_UNCAPPED_SAMPLE_SECONDS
         self._refresh_live_ready(store, now)
         self._refresh_vendor_held(store, now)
 

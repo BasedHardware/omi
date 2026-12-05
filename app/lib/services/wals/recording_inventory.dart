@@ -1,4 +1,6 @@
 import 'live_wal_receipt.dart';
+import 'orphan_dry_run_metrics.dart';
+import 'package:omi/services/capture/native_batch_geolocation.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -12,8 +14,11 @@ import 'package:omi/services/wals/capture_committed_journal.dart';
 import 'package:omi/utils/batch_recording.dart';
 
 import 'package:omi/utils/off_ui_isolate.dart';
+import 'package:omi/utils/wal_index_journal.dart';
 
 part 'orphan_audio_classifier.dart';
+part 'orphan_dry_run_counts.dart';
+part 'recording_inventory_index_mix.dart';
 part 'recording_inventory_sources.dart';
 
 /// Internal metadata only. Paths/owners are used to correlate locally and are
@@ -58,8 +63,9 @@ class _SourceMetadata extends _Metadata {
 }
 
 class _Decoded {
-  _Decoded(this.rows, this.error, {this.loaderEvents = const [], this.invalidRows = 0});
+  _Decoded(this.rows, this.error, {this.loaderEvents = const [], this.invalidRows = 0, this.indexMix});
   final List<RecordingInventoryRow> rows;
+  final _IndexMix? indexMix;
   final String? error;
   final List<Map<String, Object?>> loaderEvents;
   final int invalidRows;
@@ -215,6 +221,7 @@ Future<RecordingOrphanCensus> captureRecordingCensus(
     OrphanAudioFrameCache frameCache = const OrphanAudioFrameCache.empty(),
     int? freeBytes,
     bool bounded = const bool.fromEnvironment('OMI_BOUNDED_RECORDING_CENSUS', defaultValue: true),
+    OrphanDryRunObservation? dryRunObservation,
     Future<FileStat> Function(File)? statForTesting}) async {
   Future<RecordingOrphanCensus> scan() => _captureRecordingCensus(
       documents: documents,
@@ -229,6 +236,7 @@ Future<RecordingOrphanCensus> captureRecordingCensus(
       frameCache: frameCache,
       freeBytes: freeBytes,
       statForTesting: statForTesting,
+      dryRunObservation: dryRunObservation,
       pace: bounded ? _CensusPacer() : null);
   if (!bounded) return scan();
   // One private worker owns the directory stream, metadata and frame scratch.
@@ -268,6 +276,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
     OrphanAudioFrameCache frameCache = const OrphanAudioFrameCache.empty(),
     int? freeBytes,
     required _CensusPacer? pace,
+    OrphanDryRunObservation? dryRunObservation,
     Future<FileStat> Function(File)? statForTesting}) async {
   Future<T> compute<T>(T Function() work,
       {required int size, required int threshold, required String debugName}) async {
@@ -277,6 +286,11 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
     return result;
   }
 
+  final audit = const bool.fromEnvironment('OMI_ORPHAN_RECLAIM_DRY_RUN', defaultValue: true) &&
+      dryRunObservation != null &&
+      pace != null;
+  final cpuStart = audit ? dryRunProcessCpuUs() : null;
+  final timer = audit ? (Stopwatch()..start()) : null;
   final started = DateTime.now().millisecondsSinceEpoch;
   final roots =
       {path.normalize(documents), ...additionalDirectories.where((p) => p.isNotEmpty).map(path.normalize)}.toList();
@@ -353,6 +367,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
   final indexFiles = <Map<String, Object?>>[], references = <String>{};
   final loaderEvents = <Map<String, Object?>>[];
   var unreadable = 0, changed = 0, invalidRows = 0;
+  _IndexMix? indexMix;
   for (final meta in metadata) {
     final details = <String, Object?>{
       'kind': meta.kind,
@@ -368,8 +383,15 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
       } else {
         final bytes = await File(meta.filePath).readAsBytes();
         final name = path.basename(meta.filePath);
-        result = await compute(() => _decode(bytes, meta.kind, name),
-            size: bytes.length, threshold: 0, debugName: 'recording_inventory_decode');
+        // The index mix rides the daily audit only, for this install's own main index.
+        final mix = audit && meta.kind == 'main_index' && path.dirname(meta.filePath) == path.normalize(documents);
+        final checkpoint = pace?.checkpoint;
+        result = await compute(
+            () => _decode(bytes, meta.kind, name, indexMixAt: mix ? phoneSeconds : null, checkpoint: checkpoint),
+            size: bytes.length,
+            threshold: 0,
+            debugName: 'recording_inventory_decode');
+        if (result.indexMix != null) indexMix = result.indexMix;
         final after = await File(meta.filePath).stat();
         if (after.size != meta.bytes || after.modified.microsecondsSinceEpoch != meta.modifiedUs) changed++;
       }
@@ -449,6 +471,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
       'backup_index',
       'temporary_index',
       'quarantine_index',
+      'index_journal',
       'batch_journal',
       'ownership_receipts',
       'boot_journal',
@@ -576,7 +599,8 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
                 'main_index',
                 'backup_index',
                 'temporary_index',
-                'quarantine_index'
+                'quarantine_index',
+                'index_journal'
               }.contains(e.key))
           .expand((e) => e.value)
           .any((r) => r.owner == currentOwner);
@@ -603,7 +627,24 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
     'frame_files_read': classified.reads,
     'frame_cache_hits': classified.hits,
   };
-  return RecordingOrphanCensus(summary, classified.files, sourceDirectories, metadata, currentOwner, classified.cache);
+  final census =
+      RecordingOrphanCensus(summary, classified.files, sourceDirectories, metadata, currentOwner, classified.cache);
+  if (audit) {
+    try {
+      final journalReadable = await _dryRunJournalReadable(documents);
+      final report = withAllocationProbe(
+          (probe) => _dryRunCounts(census, audio, journalReadable, dryRunObservation, probe, pace.checkpoint));
+      try {
+        report['wal_index_mix'] = indexMix?.json(audio, documents);
+      } catch (_) {/* Losing the mix must not lose the dry-run report. */}
+      final end = dryRunProcessCpuUs();
+      report['census_process_cpu_seconds'] =
+          cpuStart != null && end != null && end >= cpuStart ? (end - cpuStart) / 1000000 : null;
+      report['census_wall_ms'] = timer!.elapsedMilliseconds;
+      census._dryRun = report;
+    } catch (_) {/* Optional measurement must never abort the custody census. */}
+  }
+  return census;
 }
 
 /// Aggregate-only diagnostics. Local paths/owners in the census never escape.

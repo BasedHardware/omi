@@ -512,13 +512,12 @@ def receipt_note_key(uid: str, job_id: str) -> str:
 
 
 def leave_receipt_note(uid: str, job_id: str) -> None:
-    """Experiment receipt_finished_note: record that this job finished, before its wake is published.
+    """Record that this job finished, before its wake is published.
 
     A waiter that subscribes after the wake finds the note; one that subscribed before gets the wake.
-    Either way it can skip the durable read for every job that has neither. Off, nothing is written.
+    Callers must already have admitted this account under receipt_long_poll before writing any note or wake.
     """
-    if experiment('receipt_finished_note', uid):
-        r.set(receipt_note_key(uid, job_id), '1', ex=RECEIPT_NOTE_TTL_SECONDS)
+    r.set(receipt_note_key(uid, job_id), '1', ex=RECEIPT_NOTE_TTL_SECONDS)
 
 
 def _cleanup_terminal_segments(job_id: str, job: Optional[Dict[str, Any]]) -> None:
@@ -530,7 +529,7 @@ def _cleanup_terminal_segments(job_id: str, job: Optional[Dict[str, Any]]) -> No
             leave_receipt_note(job['uid'], job_id)
             r.publish(receipt_channel(job['uid']), job_id)
         except Exception as error:
-            # The terminal CAS is authoritative. A waiter also rechecks on expiry.
+            # The terminal CAS is authoritative. The phone's paced poll recovers a missed wake.
             logger.warning('sync receipt wake unavailable exception_type=%s', type(error).__name__)
     try:
         r.delete(_key(f'{PROCESSED_SEGMENTS_KEY_PREFIX}{job_id}'))

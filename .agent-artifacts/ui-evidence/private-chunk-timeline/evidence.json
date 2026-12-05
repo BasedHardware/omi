@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-android-diagnostics.png",
+      "platform": "mobile-android",
+      "description": "Diagnostics screen showing account-linked reporting switched off, with synthetic device data in an Android Flutter widget fixture.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

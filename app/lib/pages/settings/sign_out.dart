@@ -95,7 +95,7 @@ Future<void> confirmAndSignOut(BuildContext context) async {
   // The caller's context (often the Settings sheet) may be gone after this; route through the
   // root navigator so we always land back on the auth screen.
   final rootCtx = globalNavigatorKey.currentContext;
-  if (rootCtx != null && rootCtx.mounted) clearAllUserState(rootCtx);
+  if (rootCtx != null && rootCtx.mounted) await clearAllUserState(rootCtx);
   await clearPreferencesForSignOut();
   await AuthService.instance.signOut();
   if (rootCtx != null && rootCtx.mounted) routeToPage(rootCtx, const AppShell(), replace: true);
