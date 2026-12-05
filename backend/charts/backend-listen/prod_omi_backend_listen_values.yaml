@@ -163,8 +163,22 @@ env:
     value: "false"
   - name: BPP_FENCE_PRECONDITION_EXEMPT
     value: "true"
+  - name: LISTEN_LIFECYCLE_EPOCH
+    value: "on"
+  - name: PUSHER_CREATOR_FILTER_FIRST
+    value: "true"
+  - name: BATCH_READY_COUNT_CAP_ENABLED
+    value: "true"
   - name: CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED
     value: "off"
+  - name: LIVE_PRIVACY_LEASE
+    value: "shadow"
+  - name: LIVE_PRIVACY_LEASE_SERVE_PERCENT
+    value: "0"
+  - name: LIVE_PRIVACY_LEASE_TOMBSTONES
+    value: "false"
+  - name: DELETION_MARKER_FOUND_CACHE
+    value: "false"
   - name: CONVERSATION_TERMINAL_FAMILY_MODE
     value: "on"
   - name: HOME_TRANSCRIPTION_PRESENTATION_GATE
@@ -313,8 +327,6 @@ env:
     value: "true"
   - name: AUDIO_ARCHIVE_READ_ENABLED
     value: "true"
-  - name: AUDIO_ARCHIVE_SYNC_ENABLED
-    value: "false"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED
     value: "true"
   - name: AUDIO_ARCHIVE_PERCENT
@@ -828,19 +840,6 @@ env:
         key: TWILIO_API_KEY_SECRET
   - name: VAD_GATE_MODE
     value: "active"
-  # D2 edge shadow (plan D): mirror a static uid-hash cohort's raw frames to
-  # listen-edge for decode+VAD agreement. The URL alone mirrors nothing: the
-  # mirror needs EDGE_SHADOW_PERCENT > 0, which stays 0 until the lead ramps
-  # it per the EDGE_SHADOW_PERCENT registry row
-  # (backend/docs/runbooks/edge-shadow-rollout.md).
-  - name: EDGE_SHADOW_URL
-    value: "ws://prod-omi-listen-edge.prod-omi-backend.svc.cluster.local:8080/v1/shadow"
-  # EDGE_SHADOW_TOKEN (sent as x-edge-shadow-token; must match listen-edge's)
-  # is a secret: never committed here. To set it, add it to the Secret Manager
-  # document LISTEN_PRIVATE_ENV and to privateSecretEnv.keys above. Unset,
-  # listen sends no token.
-  - name: EDGE_SHADOW_PERCENT
-    value: "0"
   # Audio-timeline v2: one capture coordinate for segments and stored audio.
   # Admits new eligible recordings only (single-channel, server STT);
   # existing v1 sessions and resumed v1 conversations are unaffected.
@@ -1075,4 +1074,4 @@ affinity:
 # Set bulkInterval to 60s to restore the prior bulk cadence.
 podMonitoring:
   bulkInterval: 120s
-  fastMetrics: 'omi_usage_month_total_shadow_total|backend_listen_active_ws_connections|pusher_active_ws_connections|privacy_.*|omi_audio_.*|omi_record_.*|omi_firestore_billed_reads_by_caller_total|omi_firestore_billed_writes_by_(caller|origin)_total|omi_firestore_caller_label_overflow_total|omi_batch_pipeline_(completed_audio_seconds|privacy_post_window_dead_letters)_total|omi_batch_pipeline_privacy_post_window_dead_letter_units|.*_(timestamp|refreshed_at|observed_at)_seconds'
+  fastMetrics: 'omi_usage_month_total_shadow_total|backend_listen_active_ws_connections|pusher_active_ws_connections|privacy_.*|omi_audio_.*|omi_record_.*|omi_firestore_billed_reads_by_caller_total|omi_firestore_billed_writes_by_(caller|origin)_total|omi_firestore_caller_label_overflow_total|omi_batch_pipeline_(completed_audio_seconds|privacy_post_window_dead_letters|backlog_refused)_total|omi_batch_pipeline_delivered_share_(ratio|admitted_units)|omi_batch_pipeline_privacy_post_window_(dead_letter_units|pending)|.*_(timestamp|refreshed_at|observed_at)_seconds'

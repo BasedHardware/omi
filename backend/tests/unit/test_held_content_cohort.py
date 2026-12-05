@@ -212,7 +212,6 @@ def test_fleet_snapshot_clears_when_empty_and_publishes_authoritative_totals():
     assert metrics.CAPTURE.labels(kind='lost')._value.get() == before + 1
     metrics.OLDEST_AGE.set(4)
     metrics.PENDING_COUNT.set(4)
-    metrics.PENDING_SECONDS.set(4)
     metrics.UNDATED_PENDING.set(4)
     metrics.BACKLOG.set(4)
     metrics.publish_fleet(
@@ -227,7 +226,6 @@ def test_fleet_snapshot_clears_when_empty_and_publishes_authoritative_totals():
     )
     assert metrics.OLDEST_AGE._value.get() == 0
     assert metrics.PENDING_COUNT._value.get() == 0
-    assert metrics.PENDING_SECONDS._value.get() == 0
     assert metrics.UNDATED_PENDING._value.get() == 0
     assert metrics.BACKLOG._value.get() == 0
     assert metrics.FLEET_SNAPSHOT_TIMESTAMP._value.get() == 1_700_000_000
@@ -242,7 +240,6 @@ def test_fleet_snapshot_clears_when_empty_and_publishes_authoritative_totals():
         now=1_700_000_010,
     )
     assert metrics.PENDING_COUNT._value.get() == 2
-    assert metrics.PENDING_SECONDS._value.get() == 3.5
     assert metrics.OLDEST_AGE._value.get() == 10
     assert metrics.UNDATED_PENDING._value.get() == 0
     assert metrics.BACKLOG._value.get() == 7
@@ -295,7 +292,7 @@ def _snapshot_client(*, pending, dated, oldest, backlog):
             return self
 
         def sum(self, field, alias=None):
-            return self
+            raise AssertionError("the fleet must not sum millions of hold rows")
 
         def get(self, timeout=None):
             return [[SimpleNamespace(alias=key, value=value) for key, value in self.values.items()]]
@@ -344,7 +341,6 @@ def test_fleet_snapshot_counts_undated_holds_apart_from_the_oldest_dated_row():
     store, client = _snapshot_client(pending=(4, 8.5), dated=1, oldest=50, backlog=3)
     assert store.fleet_snapshot(client) == {
         'pending_count': 4,
-        'pending_seconds': 8.5,
         'oldest_listed_at': 50.0,
         'undated_pending': 3,
         'backlog_items': 3,
@@ -382,15 +378,18 @@ def test_fleet_snapshot_rpc_budget_is_env_configured_and_clamped(monkeypatch):
     seen = []
 
     class Aggregate:
+        def __init__(self, alias):
+            self.alias = alias
+
         def count(self, alias=None):
             return self
 
         def sum(self, field, alias=None):
-            return self
+            raise AssertionError("the fleet must not sum millions of hold rows")
 
         def get(self, timeout=None):
             seen.append(timeout)
-            return [[SimpleNamespace(alias='count', value=0)]]
+            return [[SimpleNamespace(alias=self.alias, value=0)]]
 
     class Query:
         def where(self, *args, **kwargs):
@@ -403,10 +402,10 @@ def test_fleet_snapshot_rpc_budget_is_env_configured_and_clamped(monkeypatch):
             return self
 
         def count(self, alias=None):
-            return Aggregate()
+            return Aggregate(alias)
 
         def sum(self, field, alias=None):
-            return Aggregate()
+            return Aggregate(alias)
 
         def stream(self, timeout=None):
             seen.append(timeout)
@@ -430,3 +429,11 @@ def test_fleet_snapshot_rpc_budget_is_env_configured_and_clamped(monkeypatch):
     seen.clear()
     store.fleet_snapshot(Client(), timeout=12.5)  # an explicit caller budget wins
     assert set(seen) == {12.5}
+
+
+def test_incomplete_fleet_response_does_not_publish_healthy_zero():
+    metrics.PENDING_COUNT.set(32)
+    metrics.FLEET_SNAPSHOT_TIMESTAMP.set(1000)
+    metrics.publish_fleet({}, now=2000)
+    assert metrics.PENDING_COUNT._value.get() == 32
+    assert metrics.FLEET_SNAPSHOT_TIMESTAMP._value.get() == 1000

@@ -17,6 +17,7 @@ Future<ConversationDetailProvider> pumpPlaybackBar(
   WidgetTester tester,
   Future<ApiResult<AudioUrlsResponse>> Function(String) fetch, {
   ThemeData? theme,
+  bool withAudioStart = true,
 }) async {
   final start = DateTime.utc(2026, 9, 24, 9, 39);
   final conversation = ServerConversation(
@@ -25,7 +26,13 @@ Future<ConversationDetailProvider> pumpPlaybackBar(
     startedAt: start,
     structured: Structured('A call', ''),
     audioFiles: [
-      AudioFile(id: 'a', uid: 'u', conversationId: 'c', chunkTimestamps: const [], duration: 120, startedAt: start)
+      AudioFile(
+          id: 'a',
+          uid: 'u',
+          conversationId: 'c',
+          chunkTimestamps: const [],
+          duration: 120,
+          startedAt: withAudioStart ? start : null)
     ],
   );
   final provider = ConversationDetailProvider()

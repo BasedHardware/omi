@@ -203,11 +203,25 @@ describe('PlansSheet checkout', () => {
         },
       ],
     ]);
+    expect(capture.mock.calls.filter(([event]) => event === 'Checkout Opened')).toEqual(
+      [],
+    );
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
     fireEvent.focus(window);
     expect(onSubscriptionUpdate).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Continue to Payment' }));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(capture.mock.calls.filter(([event]) => event === 'Checkout Opened')).toEqual([
+      [
+        'Checkout Opened',
+        {
+          plan: 'unlimited_v2',
+          billing_interval: 'month',
+          source: 'web_plans',
+          provider: 'stripe',
+        },
+      ],
+    ]);
     expect(createCheckoutSession).toHaveBeenCalledTimes(2);
     expect(createCheckoutSession).toHaveBeenLastCalledWith('price_omi_pro_month');
     expect(screen.queryByText(CHECKOUT_POPUP_BLOCKED)).toBeNull();

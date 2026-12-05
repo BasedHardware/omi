@@ -137,7 +137,10 @@ async def execute_chat_completion(
     attempt_trace: AttemptTrace | None = None,
     max_provider_attempts: int | None = None,
     background_flex_budget_ms: int | None = None,
+    single_dispatch_flex: bool = False,
 ) -> ExecutorResult:
+    if single_dispatch_flex:
+        max_provider_attempts = 1
     # The builder durably claims only one paid attempt for a live title.
     if current_attempt() is not None or resolved_route.active_route.lane_id == 'omi:auto:conversation-v3-live-title':
         max_provider_attempts = 1
@@ -169,7 +172,9 @@ async def execute_chat_completion(
     if (
         has_background_budget
         and scoped_flex
-        and _background_flex_applies(resolved_route, serving_route, credential_context, max_provider_attempts)
+        and _background_flex_applies(
+            resolved_route, serving_route, credential_context, None if single_dispatch_flex else max_provider_attempts
+        )
     ):
         reserve_ms = BACKGROUND_FLEX_STANDARD_RESERVE_MS.get(serving_route.lane_id, 45_000)
         if budget_ms > reserve_ms:
@@ -192,6 +197,7 @@ async def execute_chat_completion(
             flex_deadline=flex_deadline,
             allow_legacy_flex=not scoped_flex,
             enforce_deadline=has_background_budget,
+            single_dispatch_flex=single_dispatch_flex,
         )
     except _BackgroundFlexTerminalError as exc:
         raise exc.gateway_error from exc.__cause__
@@ -680,6 +686,7 @@ async def _execute_route(
     flex_deadline: float | None = None,
     allow_legacy_flex: bool = True,
     enforce_deadline: bool = False,
+    single_dispatch_flex: bool = False,
 ) -> ExecutorResult:
     refs = [route.primary] if route.lane_id in DREAM_LANES else [route.primary, *route.fallbacks]
     last_error: GatewayError | None = None
@@ -713,6 +720,7 @@ async def _execute_route(
                     flex_deadline=flex_deadline if index == 0 else None,
                     allow_legacy_flex=allow_legacy_flex,
                     enforce_deadline=enforce_deadline,
+                    single_dispatch_flex=single_dispatch_flex,
                 )
             if error is None:
                 if response is None:
@@ -782,6 +790,7 @@ async def _attempt_provider(
     flex_deadline: float | None = None,
     allow_legacy_flex: bool = True,
     enforce_deadline: bool = False,
+    single_dispatch_flex: bool = False,
 ) -> tuple[ProviderResponse | None, GatewayError | None]:
     """Try a single provider up to ``route.retry.max_attempts`` times.
 
@@ -817,7 +826,13 @@ async def _attempt_provider(
         allow_legacy_flex
         and flex_deadline is None
         and fallback_reason is None
-        and _flex_first_applies(resolved_route, route, provider_ref, credential_context, max_provider_attempts)
+        and _flex_first_applies(
+            resolved_route,
+            route,
+            provider_ref,
+            credential_context,
+            None if single_dispatch_flex else max_provider_attempts,
+        )
     )
     flex_attempts = standard_attempts = 0
     error: GatewayError | None = None
@@ -897,6 +912,11 @@ async def _attempt_provider(
                 )
             rejected = exc.failure_class == FailureClass.PROVIDER_429_OMI_PAID and exc.upstream_http_status == 429
             if flex_attempt:
+                if single_dispatch_flex:
+                    FLEX_FIRST_TOTAL.labels(
+                        lane_id=route.lane_id, outcome=FlexFirstOutcome.STOPPED_AFTER_ERROR.value
+                    ).inc()
+                    return None, error
                 # A timeout leaves usage indeterminate. Only a confirmed rejection
                 # can spend the scoped Standard reserve without paying twice.
                 if exc.failure_class == FailureClass.TIMEOUT_BEFORE_OUTPUT or (

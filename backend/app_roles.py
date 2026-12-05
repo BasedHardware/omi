@@ -63,6 +63,7 @@ from routers import (
     apps,
     payment,
     retention_offer,
+    new_owner_offer,
     yearly_switch,
     monthly_switch,
     play_billing,
@@ -254,6 +255,8 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(auth),
     Mount(payment),
     Mount(retention_offer),
+    Mount(new_owner_offer),
+    Mount(new_owner_offer, attr='sweep_router', roles=API_WORKERS),  # Scheduler: new-owner last call
     Mount(yearly_switch),
     Mount(monthly_switch),
     Mount(play_billing, roles=API_WORKERS),  # Pub/Sub RTDN push and Scheduler reconcile

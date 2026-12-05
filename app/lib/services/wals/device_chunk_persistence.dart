@@ -135,6 +135,7 @@ extension DeviceChunkPersistence on LocalWalSync {
         } while (await File('${dir.path}/$name').exists());
       }
       await File('${dir.path}/$name').writeAsBytes(data, flush: true);
+      PhoneWorkCounters.walWritten += data.length;
       final fps = source.codec.getFramesPerSecond();
       final wal = Wal(
           codec: codec ?? source.codec,

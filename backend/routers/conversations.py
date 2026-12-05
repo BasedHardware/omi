@@ -211,6 +211,7 @@ from utils.conversations import beta_client_marker
 from models.conversation import ConversationsLiveResponse
 from utils.conversations.v3 import audio as v3_audio, client_capability as v3_client_capability, summary as v3_summary
 from utils.conversations.v3 import live as v3_live, manual_cuts as v3_manual_cuts, policy as v3_policy
+from utils.conversations.v3 import end_requests as v3_end_requests
 from utils.conversations.v3 import end_title as v3_end_title
 from utils.conversations.v3 import metrics as v3_metrics, summary_wake as v3_summary_wake
 from utils.conversations.v3 import end_answer as v3_end_answer
@@ -733,7 +734,9 @@ async def end_conversation_with_checkpoint(
     lane: Optional[str] = Header(None, alias='X-Omi-End-Lane', include_in_schema=False),
     barrier: Optional[str] = Header(None, alias='X-Omi-End-Barrier', include_in_schema=False),
     response: Response = None,  # type: ignore[assignment]
+    tapped_at: Optional[str] = Header(None, alias=v3_end_requests.TAPPED_AT_HEADER, include_in_schema=False),
 ):
+    arrived_at = datetime.now(timezone.utc)  # before any wait below: the End request series start here
     checkpoint = None
     checkpoint_id = end_checkpoint.identifier(end_id)
     if checkpoint_id:
@@ -746,7 +749,9 @@ async def end_conversation_with_checkpoint(
         checkpoint = await end_checkpoint.wait(uid, checkpoint_id, lane)
     elif checkpoint_id and lane == 'pending':
         checkpoint = end_checkpoint.receipt('missing', None, None, 0)
-    return await run_in_threadpool(process_in_progress_conversation, request, uid, ended_at, response, checkpoint)
+    return await run_in_threadpool(
+        process_in_progress_conversation, request, uid, ended_at, response, checkpoint, arrived_at, tapped_at
+    )
 
 
 def process_in_progress_conversation(
@@ -755,7 +760,13 @@ def process_in_progress_conversation(
     ended_at: Optional[str] = None,
     response: Response = None,  # type: ignore[assignment]
     checkpoint: Optional[dict] = None,
+    arrived_at: Optional[datetime] = None,
+    tapped_at: Optional[str] = None,
 ):
+    # Every account, no experiment: when this End request arrived and the tap instant the app sent with it,
+    # stored for the End series (utils/conversations/v3/end_requests.py): one bounded database write before
+    # the rest of the End. Best effort; nothing below reads either.
+    v3_end_requests.note(uid, arrived_at, v3_end_requests.tap(uid, tapped_at, arrived_at))
     # Experiment end_open_conversation: End also cuts the owner's v3 conversation, at the End time the app
     # sent in this header (else now), and wakes the builder at once, so it closes whatever the listening
     # session's recording below is doing. Off: the header is ignored and nothing is written.
@@ -950,6 +961,9 @@ def finalize_conversation(
     "current in-progress" pointer, so desktop retry/rotation cannot accidentally
     finalize a newer recording.
     """
+    if http_request is not None:
+        # A client's own finalize request (the End route's inner call passes no request and noted already).
+        v3_end_requests.note(uid)
     conversation = _get_valid_conversation_by_id(uid, conversation_id, allow_recording=True)
     conversation = deserialize_conversation(conversation)
 
@@ -1562,6 +1576,7 @@ def get_conversations(
             page_offset,
             cursor=page_cursor,
             cursor_page=page,
+            list_route='conversations',
             **options,
             **read_options,
         )

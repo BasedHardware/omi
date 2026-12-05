@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/pages/phone_calls/phone_calls_feature.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -9,7 +11,11 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/pages/capture/connect.dart';
+import 'package:omi/pages/episodes/live_episode_page.dart';
 import 'package:omi/pages/home/device.dart';
+import 'package:omi/pages/home/widgets/phone_mic_sheet.dart';
+import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/services/services.dart';
 import 'package:omi/pages/phone_calls/phone_calls_page.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
@@ -41,6 +47,22 @@ class BatteryInfoWidget extends StatefulWidget {
 class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
   @override
   Widget build(BuildContext context) {
+    // While the phone mic owns capture the pill is its recording indicator, on every tab: a dot,
+    // "Phone" and the running length. It opens the Listening page, whose Finish is the one stop.
+    final phone = context.select<CaptureProvider?, ({bool paused, DateTime? startedAt})?>((c) =>
+        c == null || c.liveCaptureSource != 'phone' ? null : (paused: c.isPaused, startedAt: c.liveCaptureStartedAt));
+    if (phone != null) {
+      final l10n = context.l10n;
+      return _DevicePill(
+        semanticsLabel: '${l10n.listening}, ${l10n.phone}',
+        onTap: () {
+          OmiHaptics.selection();
+          final capture = context.read<CaptureProvider>();
+          routeToPage(context, LiveEpisodePage(topConversationId: capture.topConversationId));
+        },
+        children: [PhoneMicRecordingPillContent(paused: phone.paused, startedAt: phone.startedAt)],
+      );
+    }
     return Selector<HomeProvider, bool>(
       selector: (context, state) => state.selectedIndex == 0,
       builder: (context, isMemoriesPage, child) {
@@ -144,6 +166,19 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                 semanticsLabel: '${pairedDevice.name}, $status',
                 onTap: () async {
                   OmiHaptics.selection();
+                  // The phone mic's one Start lives here: no pendant, so offer the phone.
+                  if (phoneMicSheetAvailable(context)) {
+                    await showPhoneMicSheet(
+                      context,
+                      deviceName: pairedDevice.name,
+                      connecting: isConnecting,
+                      onReconnect: () =>
+                          unawaited(ServiceManager.instance().device.reconnectSavedDevice('phone_mic_sheet')),
+                      onDeviceSettings: () => routeToPage(context, const ConnectedDevice()),
+                      onConnectDevice: () => routeToPage(context, const ConnectedDevice()),
+                    );
+                    return;
+                  }
                   await routeToPage(context, const ConnectedDevice());
                 },
                 children: [
@@ -173,12 +208,28 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                 semanticsLabel: label,
                 onTap: () async {
                   OmiHaptics.selection();
-                  if (SharedPreferencesUtil().btDevice.id.isEmpty) {
-                    routeToPage(context, const ConnectDevicePage());
-                    PlatformManager.instance.analytics.connectFriendClicked();
-                  } else {
-                    await routeToPage(context, const ConnectedDevice());
+                  Future<void> connect() async {
+                    if (SharedPreferencesUtil().btDevice.id.isEmpty) {
+                      routeToPage(context, const ConnectDevicePage());
+                      PlatformManager.instance.analytics.connectFriendClicked();
+                    } else {
+                      await routeToPage(context, const ConnectedDevice());
+                    }
                   }
+
+                  // No pendant at all: the phone is the way to record now, pairing the other.
+                  if (phoneMicSheetAvailable(context)) {
+                    await showPhoneMicSheet(
+                      context,
+                      deviceName: null,
+                      connecting: false,
+                      onReconnect: () {},
+                      onDeviceSettings: () {},
+                      onConnectDevice: () => unawaited(connect()),
+                    );
+                    return;
+                  }
+                  await connect();
                 },
                 children: [
                   // The asset is white; tint it so it shows on the light pill too.

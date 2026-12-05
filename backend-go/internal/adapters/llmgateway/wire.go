@@ -72,7 +72,15 @@ func (c *client) request(ctx context.Context, g queue.Guarded, in Request) (*htt
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(payload))
+	endpoint := c.endpoint
+	key := OperationID(g, in.Step)
+	if in.NotesV2OperationID != "" {
+		if in.Feature != ConversationStructure || in.BYOK != nil || !validNotesV2ID(in.NotesV2OperationID) {
+			return nil, classify(CauseRejected, 0, 0)
+		}
+		endpoint, key = c.notesV2Endpoint, in.NotesV2OperationID
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return nil, classify(CauseRejected, 0, 0)
 	}
@@ -80,7 +88,6 @@ func (c *client) request(ctx context.Context, g queue.Guarded, in Request) (*htt
 	req.GetBody = nil
 	req.Header.Set("Content-Type", "application/json")
 	c.authorize(req, g.Tenant())
-	key := OperationID(g, in.Step)
 	req.Header.Set(idempotencyHeader, key)
 	req.Header.Set("X-Omi-Request-Id", key)
 	req.Header.Set("X-Omi-LLM-Feature", string(payloadFeature(in)))
@@ -207,8 +214,8 @@ type completionResponse struct {
 	} `json:"choices"`
 }
 
-func (c *client) send(g queue.Guarded, req *http.Request, key string, lookup bool) (string, error) {
-	if err := g.Err(); err != nil {
+func (c *client) send(scope notesScope, req *http.Request, key string, lookup bool) (string, error) {
+	if err := scope.Err(); err != nil {
 		return "", err
 	}
 	if err := req.Context().Err(); err != nil {
@@ -218,24 +225,25 @@ func (c *client) send(g queue.Guarded, req *http.Request, key string, lookup boo
 	if err != nil {
 		return "", classify(CauseTransient, 0, 0)
 	}
-	text, err := c.read(resp, key, lookup)
+	text, err := c.read(resp, key, lookup, strings.HasPrefix(req.URL.String(), c.notesV2Endpoint))
 	if closeErr := resp.Body.Close(); closeErr != nil && err == nil {
 		return "", classify(CauseTransient, resp.StatusCode, 0)
 	}
 	return text, err
 }
 
-func (c *client) read(resp *http.Response, key string, lookup bool) (string, error) {
+func (c *client) read(resp *http.Response, key string, lookup, notesV2 bool) (string, error) {
 	if resp.StatusCode != http.StatusOK {
 		cause, code := readCause(resp)
-		if lookup && (code == "idempotency_not_found" || code == "idempotency_expired" || code == "idempotency_indeterminate") {
+		if lookup && ((resp.StatusCode == http.StatusNotFound && code == "idempotency_not_found") ||
+			(!notesV2 && (code == "idempotency_expired" || code == "idempotency_indeterminate"))) {
 			return "", ErrNotCommitted
 		}
 		delay := httpx.RetryAfter(resp.Header.Get("Retry-After"), c.clock.Now())
 		return "", classify(cause, resp.StatusCode, delay)
 	}
 	if resp.Header.Get(idempotencyAck) != key {
-		if lookup {
+		if lookup && !notesV2 {
 			return "", ErrNotCommitted
 		}
 		return "", classify(CauseIndeterminate, resp.StatusCode, 0)

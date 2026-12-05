@@ -83,15 +83,25 @@ POST_WINDOW_OPERATIONS = Counter(
 )
 POST_WINDOW_PENDING = Gauge(
     'omi_batch_pipeline_privacy_post_window_pending',
-    'Durable delayed erasure work by phase, capped at 10001 (10001 means at least that many)',
+    'Exact count of durable delayed erasure work by phase',
+    ['phase'],
+)
+POST_WINDOW_PENDING_OBSERVED_AT = Gauge(
+    'omi_batch_pipeline_privacy_post_window_pending_observed_at_seconds',
+    'Unix time of the last successful delayed erasure count by phase',
     ['phase'],
 )
 
 
 def observe_post_window_pending(collection, schedule_field: str, phase: str) -> None:
     try:
-        result = collection.order_by(schedule_field).limit(10001).count().get(timeout=5, retry=None)
-        POST_WINDOW_PENDING.labels(phase).set(result[0][0].value)
+        result = collection.order_by(schedule_field).count().get(timeout=5, retry=None)
+        count = result[0][0].value
+        # The Firestore SDK decodes zero COUNT through its double-value fallback.
+        if not (type(count) is int or (type(count) is float and count.is_integer())) or count < 0:
+            raise ValueError('invalid delayed erasure count')
+        POST_WINDOW_PENDING.labels(phase).set(count)
+        POST_WINDOW_PENDING_OBSERVED_AT.labels(phase).set(time.time())
     except (google_errors.GoogleAPICallError, TimeoutError, IndexError, TypeError, ValueError, AttributeError) as error:
         logger.warning('delayed privacy backlog count unavailable phase=%s error_type=%s', phase, type(error).__name__)
 
@@ -176,6 +186,156 @@ CENSUS = Histogram(
     buckets=(0, 1, 2, 3, 4, 8, 16, 32, 64, 128, 256),
 )
 
+# SCA-3508 site census: zero extra reads. It attributes every batch privacy
+# check to the code that asked for it, so step (d) can size check removal.
+CHECK_CENSUS = Counter(
+    'bpp_check_total',
+    'Batch privacy checks by calling site, how the decision was reached, and transactionality',
+    ['site', 'class', 'txn'],
+)
+FULL_WALK_DOCS = Histogram(
+    'bpp_full_walk_docs',
+    'Non-token authority documents read by one live batch privacy walk, by calling site',
+    ['site'],
+    buckets=(0, 2, 3, 4, 5, 6, 8, 12, 16, 32, 64, 128, 256, 520),
+)
+# The batch worker exports only counters from its job children, so the same
+# per-walk document count is also kept as a sum (mean = reads / full_walk checks).
+FULL_WALK_READS = Counter(
+    'bpp_full_walk_reads',
+    'Non-token authority documents read by live batch privacy walks, by calling site',
+    ['site'],
+)
+# Frames that only carry a check to its authority, never decide where it comes from.
+_CENSUS_PLUMBING = frozenset(
+    {
+        'database.batch_pipeline_privacy',
+        'database.privacy_check_metrics',
+        'database.batch_privacy_write_authority',
+        'database.batch_privacy_owner_cache',
+        'database.batch_pipeline_store',
+        'database.batch_pipeline_transaction_attempt',
+        'database.firestore_transaction_retry',
+        'database.firestore_document_probe',
+        'utils.executors',
+    }
+)
+_CENSUS_PLUMBING_PREFIXES = ('google.', 'grpc', 'contextlib', 'functools', 'concurrent.', 'threading', 'asyncio')
+_CENSUS_SITE_CAP = 256
+_CENSUS_SITES: set[str] = set()
+_CENSUS_LOCK = threading.Lock()
+
+
+@dataclass
+class _CensusCheck:
+    site: str
+    txn: str
+    called: bool = False
+    walks: int = 0
+    partial: int = 0
+
+
+_CENSUS: ContextVar['_CensusCheck | None'] = ContextVar('bpp_check_census', default=None)
+
+
+def census_site() -> str:
+    """``module:function`` of the first frame outside privacy and store plumbing.
+
+    Static code identity only, never arguments or identifiers. A process keeps
+    at most 256 distinct sites; later ones are counted as ``other``.
+    """
+    current = frame = None
+    try:
+        current = inspect.currentframe()
+        frame = current.f_back if current is not None else None
+        for _ in range(48):
+            if frame is None:
+                return 'other'
+            module = frame.f_globals.get('__name__', '') or ''
+            if module not in _CENSUS_PLUMBING and not module.startswith(_CENSUS_PLUMBING_PREFIXES):
+                site = f'{module}:{frame.f_code.co_name}'
+                with _CENSUS_LOCK:
+                    if site in _CENSUS_SITES:
+                        return site
+                    if len(_CENSUS_SITES) < _CENSUS_SITE_CAP:
+                        _CENSUS_SITES.add(site)
+                        return site
+                return 'other'
+            frame = frame.f_back
+        return 'other'
+    except Exception:
+        return 'other'
+    finally:
+        # Break the frame reference cycle so request frames are freed immediately.
+        del current, frame
+
+
+@contextmanager
+def census_check(transaction):
+    """Count one batch privacy check at its outermost entry; nested entries join it."""
+    if _CENSUS.get() is not None:
+        yield
+        return
+    try:
+        record = _CensusCheck(census_site(), 'true' if transaction is not None else 'false')
+    except Exception:
+        yield
+        return
+    token = _CENSUS.set(record)
+    unavailable = False
+    try:
+        yield
+    except BaseException as error:
+        unavailable = not _is_privacy_refusal(error)
+        raise
+    finally:
+        _CENSUS.reset(token)
+        if record.called or record.walks or record.partial:
+            try:
+                if unavailable:
+                    kind = 'unavailable'
+                elif record.walks:
+                    kind = 'full_walk'
+                elif record.partial:
+                    kind = 'partial_walk'
+                else:
+                    kind = 'token_only'
+                CHECK_CENSUS.labels(record.site, kind, record.txn).inc()
+            except Exception:
+                pass  # Metrics never alter authority.
+
+
+def _is_privacy_refusal(error) -> bool:
+    # Avoid importing the authority module here (it imports this one).
+    return type(error).__name__ == 'BatchPrivacyBlocked'
+
+
+def census_token_check() -> None:
+    """Mark the current census record as a check without touching privacy_check_calls_total."""
+    record = _CENSUS.get()
+    if record is not None:
+        record.called = True
+
+
+def census_walk(docs: int, *, partial: bool = False) -> None:
+    """Record one live walk (full or new-id only) and, for a full walk, its non-token reads."""
+    try:
+        if _MODE.get() != 'live':
+            return
+        record = _CENSUS.get()
+        if record is not None:
+            if partial:
+                record.partial += 1
+            else:
+                record.walks += 1
+        if not partial:
+            site = record.site if record is not None else census_site()
+            FULL_WALK_READS.labels(site).inc(docs)
+            FULL_WALK_DOCS.labels(site).observe(docs)
+    except Exception:
+        pass
+
+
 _MODE: ContextVar[str] = ContextVar('privacy_metrics_mode', default='live')
 _READ_CALLER: ContextVar[str | None] = ContextVar('privacy_read_caller', default=None)
 _READ_CALLERS = {
@@ -228,10 +388,12 @@ def with_batch_plan(function):
     @wraps(function)
     def wrapped(*args, **kwargs):
         uid = kwargs.get('uid', args[2] if len(args) > 2 else None)
+        transaction = kwargs.get('transaction', args[1] if len(args) > 1 else None)
         holder = _BatchPlan(uid, plan_group(current_tier(uid)) if uid is not None else 'unattributed')
         token = _BATCH_PLAN.set(holder)
         try:
-            return function(*args, **kwargs)
+            with census_check(transaction):
+                return function(*args, **kwargs)
         finally:
             try:
                 _BATCH_PLAN.reset(token)
@@ -389,6 +551,9 @@ def called(family):
     try:
         CALLS.labels(_family(family), _MODE.get()).inc()
         _count(family, 'checks')
+        record = _CENSUS.get()
+        if record is not None and _family(family) == 'batch':
+            record.called = True
     except Exception:
         pass
 

@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Print the workerd release identity a Release go-ahead binds to (SCA-3883).
+# Print the release identity a Release go-ahead binds to (SCA-3883).
 #
 #   release-identity.sh --digest sha256:<64 hex> --ref <source SHA> [-f release-values.yaml ...]
+#                       [--chart DIR] [--release NAME]
 #                       [--verify-image gcr.io/based-hardware/workerd] [--check-worktree]
+#
+# DIR is relative to backend-go/ in --ref (an optional backend-go/ prefix is accepted).
+# The defaults are deploy/workerd and prod-omi-workerd.
 #
 # Output: one JSON object with:
 #   backend_go_tree  git tree of backend-go/ at --ref (the image build context, this chart and
@@ -23,6 +27,8 @@ set -euo pipefail
 
 digest=''
 ref='HEAD'
+chart='deploy/workerd'
+release='prod-omi-workerd'
 verify_repo=''
 check_worktree=false
 values=()
@@ -30,6 +36,8 @@ while (($#)); do
   case "$1" in
     --digest) digest="${2:-}"; shift 2 ;;
     --ref) ref="${2:-}"; shift 2 ;;
+    --chart) chart="${2:-}"; shift 2 ;;
+    --release) release="${2:-}"; shift 2 ;;
     -f) values+=(-f "${2:-}"); shift 2 ;;
     --verify-image) verify_repo="${2:-}"; shift 2 ;;
     --check-worktree) check_worktree=true; shift ;;
@@ -37,6 +45,9 @@ while (($#)); do
   esac
 done
 [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo 'expected --digest sha256:<64 hex>' >&2; exit 2; }
+
+chart="${chart#backend-go/}"
+[[ -n "$chart" && -n "$release" ]] || { echo 'expected a chart directory and release name' >&2; exit 2; }
 
 repo="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
 tree="$(git -C "$repo" rev-parse --verify --quiet "$ref^{commit}:backend-go")" || {
@@ -74,10 +85,10 @@ helm_version="$(helm version --template '{{ .Version }}')"
 # Render from the exact tree, not the working copy, so local edits cannot change the identity.
 scratch="$(mktemp -d)"
 trap 'rm -r "$scratch"' EXIT
-git -C "$repo" archive --format=tar "$tree" deploy/workerd | tar -x -C "$scratch"
-chart="$scratch/deploy/workerd"
+git -C "$repo" archive --format=tar "$tree:$chart" | tar -x -C "$scratch"
+chart="$scratch"
 # ${values[@]+...} keeps an empty list valid under set -u on bash < 4.4.
-rendered="$(helm template prod-omi-workerd "$chart" --namespace prod-omi-backend \
+rendered="$(helm template "$release" "$chart" --namespace prod-omi-backend \
   -f "$chart/values-prod.yaml" ${values[@]+"${values[@]}"} --set-string "image.digest=$digest")"
 rendered_sha256="$(printf '%s' "$rendered" | shasum -a 256 | cut -d' ' -f1)"
 

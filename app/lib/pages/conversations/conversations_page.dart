@@ -62,6 +62,8 @@ import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/widgets/home_bottom_bar.dart';
 import 'package:omi/widgets/shimmer_with_timeout.dart';
+import 'package:omi/pages/held_audio/allowance_block_observation.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 
 String _conversationDateRangeLabel(BuildContext context, DateTime start, DateTime? end) {
   final dates = OmiDateFormat.of(context);
@@ -691,6 +693,8 @@ class _ConversationsPageState extends State<ConversationsPage>
 
   /// The conversations and recordings Home drew last build, so a row that leaves because it failed
   /// can say where it went.
+  AllowanceBlockPresentation? _heldAllowancePresentation;
+
   Set<String> _shownConversationIds = const {};
   Set<String> _shownSavedIds = const {};
 
@@ -741,12 +745,13 @@ class _ConversationsPageState extends State<ConversationsPage>
     final v3 = context.watch<ConversationsV3Provider?>();
     // Only what decides rows: the live row's own content listens for itself, so a capture tick does
     // not rebuild the whole list.
-    final (streaming, captureId, livePreview) =
-        context.select<CaptureProvider, (bool, String?, LivePreviewController?)>((c) => (
-              EpisodePresentation.streamingSource(c) != null,
+    final (source, captureId, livePreview) =
+        context.select<CaptureProvider, (String?, String?, LivePreviewController?)>((c) => (
+              EpisodePresentation.streamingSource(c),
               c.activeRecordingId,
               c.livePreview,
             ));
+    final streaming = source != null;
     // Under vendor_recognizer_on_opened_app the watched lines are the merged ones: the phone's own
     // recogniser's, and the vendor's where it returned nothing.
     if (ReliabilityExperiments.enabled('instant_live_text') ||
@@ -806,7 +811,8 @@ class _ConversationsPageState extends State<ConversationsPage>
       defaultView: defaultView,
       live: liveRemoved ? null : live,
       // The owner deleted the conversation in progress: nothing stands in for it.
-      streaming: streaming && !liveRemoved,
+      streaming: streaming && (!liveRemoved || source == 'phone'),
+      preferLocalCapture: source == 'phone',
       callActive: callActive,
       listeningSuppressed: v3?.suppressListeningAfterFinish(captureId) ?? false,
       finishing: showFinish ? manualFinish : null,
@@ -842,6 +848,12 @@ class _ConversationsPageState extends State<ConversationsPage>
 
     if (defaultView) HomeRowsHealth.note(model.rows.length);
 
+    if (allowanceExhaustionReason(usage) == null || !model.rows.any((row) => row is HomeLockedRow)) {
+      _heldAllowancePresentation = null;
+    } else {
+      _heldAllowancePresentation ??= AllowanceBlockPresentation();
+    }
+    final heldPresentation = _heldAllowancePresentation;
     // Flatten the model into list items: a header per day, then its rows.
     final items = <Widget>[];
     for (final (dayIndex, day) in model.days.indexed) {
@@ -856,7 +868,17 @@ class _ConversationsPageState extends State<ConversationsPage>
             )
           : DateListItem(key: ValueKey('date_${day.date.toIso8601String()}'), date: day.date, isFirst: isFirst));
       for (final row in day.rows) {
-        items.add(_rowWidget(row, day.date));
+        final child = _rowWidget(row, day.date);
+        items.add(row is HomeLockedRow && heldPresentation != null
+            ? AllowanceBlockObservation(
+                key: child.key,
+                subscription: usage,
+                source: AllowanceBlockShownSource.heldAudio,
+                presentation: heldPresentation,
+                isVisible: () => mounted && _homeTabActive,
+                child: child,
+              )
+            : child);
       }
       items.add(const SizedBox(height: 10));
     }
@@ -949,6 +971,7 @@ class _ConversationsPageState extends State<ConversationsPage>
           slivers: [
             // At most one prompt: payment, then device, then voice profile, then Review.
             if (defaultView) const SliverToBoxAdapter(child: HomePromptSlot()),
+            // The phone mic's explicit Start, only while nothing captures: the live row replaces it.
             // A live capture (or a finish) with nothing else listed yet still opens Today.
             if (!hasListRows && model.days.isNotEmpty) SliverList(delegate: SliverChildListDelegate([...items])),
             if (hasListRows && showTypedStatus && apiPhase != ApiViewPhase.empty)

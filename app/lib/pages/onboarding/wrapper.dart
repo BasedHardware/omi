@@ -1,3 +1,4 @@
+import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -258,14 +259,17 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
   /// The 30-day downsell, once, after the paywall was closed without a purchase.
   Future<void> _showDownsell({String? placement}) {
     final uid = SharedPreferencesUtil().uid;
-    return SignupOffers.upsell(
-      uid,
-      () => TrialUpsellSheet.show(
+    return SignupOffers.upsell(uid, () async {
+      // The one-time new-owner price takes the downsell's slot when the server offers it; otherwise the
+      // 30-day trial runs as before. Never both: one offer after the paywall closes.
+      final newOwner = await NewOwnerCloseOffer.showAfterClose(context, source: 'onboarding');
+      if (newOwner != null || !mounted) return newOwner;
+      return TrialUpsellSheet.show(
         context,
         source: 'onboarding',
         firstPresentation: placement == null ? null : () => SignupOffers.claimUpsellPresentation(uid),
-      ),
-    );
+      );
+    });
   }
 
   /// The after-Connect order: the same paywall, then the same 30-day downsell when it was closed
@@ -363,7 +367,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
     _closeEnrollment();
     final navigator = Navigator.of(context, rootNavigator: true);
     final rootContext = globalNavigatorKey.currentContext;
-    if (rootContext != null && rootContext.mounted) clearAllUserState(rootContext);
+    if (rootContext != null && rootContext.mounted) await clearAllUserState(rootContext);
     await SharedPreferencesUtil().clear();
     await AuthService.instance.signOut();
     navigator.pushAndRemoveUntil(omiPageRoute(builder: (_) => const AppShell()), (_) => false);

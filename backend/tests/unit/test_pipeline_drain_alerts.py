@@ -120,9 +120,10 @@ def test_log_metric_source_scopes_and_real_turn_extraction():
         for name in inventory['datasource_metrics']['gmp-cloud-run']['declared_metrics']
         if name.startswith('logging_googleapis_com:user_')
     }
+    start_failures = json.loads((MONITORING / 'cloud-run-start-failures.log-metric.json').read_text())
     expected = {
         'logging_googleapis_com:user_' + m['name'] + suffix
-        for m in metrics.values()
+        for m in [*metrics.values(), start_failures]
         for suffix in (['_sum', '_count'] if m['metricDescriptor']['valueType'] == 'DISTRIBUTION' else [''])
     }
     assert declared == expected

@@ -28,6 +28,9 @@ The fee leg refreshes the trailing 90 posted UTC days ending at --end into
 balance-transaction types, the gross charge volume, the row count, and how many
 rows were non-USD (counted, never summed: no implicit FX). Only aggregates are
 persisted. Fee semantics follow the documented contract (see `fee_minor`).
+For subscription charges the pull reaches back a further RECOGNITION_HISTORY_DAYS
+(366) so `subscription_fee_recognized_usd` can spread each fee over the billing
+period it paid for (David 2026-12-04); those earlier rows never enter the cash columns.
 
 A restricted key without balance-transaction read scope gets 401/403 here. That is
 an UNAVAILABLE state, never a guess: the artifact is written with
@@ -61,6 +64,18 @@ COUNTED_STATUSES = ("active", "trialing", "past_due")
 FEE_FILE = "stripe_fee_daily.json"
 FEE_WINDOW_DAYS = 90
 FEE_MAX_PAGES = 2000
+# A subscription fee is recognized over the billing period its charge paid for
+# (David 2026-12-04: the same basis as MRR, so an annual plan's upfront fee is
+# not booked against one day of revenue). An annual period that started up to a
+# year before the window still lands slices inside it, so the fee pull reaches
+# back this far for subscription charges only.
+RECOGNITION_HISTORY_DAYS = 366
+# Charges created before this UTC day keep cash timing. spend_daily days before the
+# rollout's restated window already hold those fees on their charge day; spreading
+# them as well would count them twice in any sum across the boundary. The rollout's
+# spend backfill must start on or before this day (panel F1, 2026-12-04).
+RECOGNITION_FROM = "2026-10-15"
+MAX_PERIOD_DAYS = 400  # longer than any plan interval: a wider period is booked on its charge day
 SCOPE_HINT = (
     "Stripe fee line unavailable: the restricted key lacks read access to balance "
     "transactions. Grant Read on the 'Balance' category (GET /v1/balance_transactions) "
@@ -242,12 +257,37 @@ def standalone_fee_minor(txn: dict) -> int:
     return -int(txn.get("amount") or 0)
 
 
-def invoice_charges(get, window: list[str]) -> set[str]:
+def invoice_period(invoice: dict) -> tuple[str, int] | None:
+    """The billing period an invoice paid for: (first UTC day, days), from its line
+    periods (min start, max end). The invoice's own period_start/period_end describe
+    the previous cycle's usage, not the service bought, so they are not used. None
+    when no line carries a usable period; the fee then stays on its charge day."""
+    lines = (invoice.get("lines") or {}).get("data") or []
+    starts, ends = [], []
+    for line in lines:
+        period = line.get("period") or {}
+        if period.get("start") is not None and period.get("end") is not None:
+            starts.append(int(period["start"]))
+            ends.append(int(period["end"]))
+    if not starts:
+        return None
+    first = dt.datetime.fromtimestamp(min(starts), dt.timezone.utc).date()
+    last = dt.datetime.fromtimestamp(max(ends), dt.timezone.utc).date()
+    span = (last - first).days
+    if span > MAX_PERIOD_DAYS:
+        return None  # not a plan interval (a custom or backdated invoice): book on the charge day
+    return first.isoformat(), max(1, span)
+
+
+def invoice_charges(get, window: list[str], history_days: int = 0) -> dict[str, tuple[str, int] | None]:
     """Charge ids that paid an invoice (Stripe Billing collects every subscription period
-    through one), for invoices created from INVOICE_LOOKBACK_DAYS before the window."""
-    start = dt.datetime.fromisoformat(window[0] + "T00:00:00+00:00") - dt.timedelta(days=INVOICE_LOOKBACK_DAYS)
+    through one), mapped to the billing period each paid for (`invoice_period`), for
+    invoices created from INVOICE_LOOKBACK_DAYS (plus `history_days`) before the window."""
+    start = dt.datetime.fromisoformat(window[0] + "T00:00:00+00:00") - dt.timedelta(
+        days=INVOICE_LOOKBACK_DAYS + history_days
+    )
     end_excl = dt.datetime.fromisoformat(window[-1] + "T00:00:00+00:00") + dt.timedelta(days=1)
-    charges, starting = set(), None
+    charges, starting = {}, None
     for _ in range(FEE_MAX_PAGES):
         params = {
             "limit": 100,
@@ -274,16 +314,16 @@ def invoice_charges(get, window: list[str]) -> set[str]:
                 charge = invoice.get("charge")
                 charge = charge.get("id") if isinstance(charge, dict) else charge
                 if charge:
-                    charges.add(charge)
+                    charges[charge] = invoice_period(invoice)
             if not page.get("has_more") or not data:
                 return charges
             starting = data[-1]["id"]
-        except (KeyError, TypeError, AttributeError):
+        except (KeyError, TypeError, AttributeError, ValueError):
             raise FeeUnavailable("invalid stripe invoice response") from None
     raise FeeUnavailable("stripe invoice pagination did not terminate")
 
 
-def subscription_fee(txn: dict, charges: set[str] | None) -> bool:
+def subscription_fee(txn: dict, charges: dict | set[str] | None) -> bool:
     """Whether a balance transaction's fee is a subscription cost (ruling (g), 2026-11-28).
 
     Subscription = a charge/payment that paid an invoice (`charges`, from the invoice
@@ -303,7 +343,18 @@ def subscription_fee(txn: dict, charges: set[str] | None) -> bool:
     return False
 
 
-def aggregate_fees(get, window: list[str], charges: set[str] | None = None, split: bool = False) -> list[dict]:
+def charge_period(txn: dict, charges: dict | None) -> tuple[str, int] | None:
+    """The billing period a subscription charge paid for, when the invoice list gave one."""
+    if not isinstance(charges, dict) or txn.get("type") not in ("charge", "payment"):
+        return None
+    source = txn.get("source")
+    source = source.get("id") if isinstance(source, dict) else source
+    return charges.get(source)
+
+
+def aggregate_fees(
+    get, window: list[str], charges: dict | set[str] | None = None, split: bool = False, history_days: int = 0
+) -> list[dict]:
     """Sum fee/amount/count per UTC created day over every balance-transaction type.
 
     Each row's `fee` is summed exactly as the API represents it (see
@@ -314,10 +365,24 @@ def aggregate_fees(get, window: list[str], charges: set[str] | None = None, spli
     `usd` row with `exchange_rate` set (docs: the EUR charge example lands as a
     USD balance transaction), so the foreign count covers only balances held in
     other currencies, which carry no conversion data of their own.
+
+    When `charges` maps each invoice charge to its billing period, every row also
+    carries `subscription_fee_recognized_usd`: each subscription charge's fee
+    spread evenly over the days of the period it paid for (an annual plan over
+    its year, a monthly plan over its month), the basis MRR uses (David
+    2026-12-04). Billing fees and charges without a period stay on their day.
+    `history_days` reaches back before the window so periods that began earlier
+    still land their slices in it; those earlier rows feed only the recognized
+    figure, never the cash columns.
     """
-    start = dt.datetime.fromisoformat(window[0] + "T00:00:00+00:00")
+    recognize = split and isinstance(charges, dict)
+    first = dt.date.fromisoformat(window[0]) - dt.timedelta(days=history_days if recognize else 0)
+    start = dt.datetime.combine(first, dt.time(), dt.timezone.utc)
     end_excl = dt.datetime.fromisoformat(window[-1] + "T00:00:00+00:00") + dt.timedelta(days=1)
-    days = {day: {"fee": 0, "subscription_fee": 0, "volume": 0, "count": 0, "foreign": 0} for day in window}
+    days = {
+        day: {"fee": 0, "subscription_fee": 0, "recognized": 0.0, "volume": 0, "count": 0, "foreign": 0}
+        for day in window
+    }
     starting = None
     for _ in range(FEE_MAX_PAGES):
         params = {
@@ -337,17 +402,35 @@ def aggregate_fees(get, window: list[str], charges: set[str] | None = None, spli
             for txn in data:
                 day = dt.datetime.fromtimestamp(int(txn["created"]), dt.timezone.utc).date().isoformat()
                 bucket = days.get(day)
-                if bucket is None:
+                if bucket is None and not (recognize and first.isoformat() <= day < window[0]):
                     raise FeeUnavailable("stripe fee day outside requested window")
                 if (txn.get("currency") or "usd") != "usd":
-                    bucket["foreign"] += 1
-                else:
-                    fee = fee_minor(txn) or standalone_fee_minor(txn)
-                    bucket["fee"] += fee
-                    if split and subscription_fee(txn, charges):
-                        bucket["subscription_fee"] += fee
-                    if txn.get("type") in ("charge", "payment"):
-                        bucket["volume"] += int(txn.get("amount") or 0)
+                    if bucket is not None:
+                        bucket["foreign"] += 1
+                        bucket["count"] += 1
+                    continue
+                fee = fee_minor(txn) or standalone_fee_minor(txn)
+                is_sub = split and subscription_fee(txn, charges)
+                if recognize and is_sub:
+                    period = charge_period(txn, charges) if day >= RECOGNITION_FROM else None
+                    if period is None:
+                        if bucket is not None:
+                            bucket["recognized"] += fee
+                    else:
+                        period_start, span = period
+                        slice_ = fee / span
+                        first_day = dt.date.fromisoformat(period_start)
+                        for offset in range(span):
+                            target = days.get((first_day + dt.timedelta(days=offset)).isoformat())
+                            if target is not None:
+                                target["recognized"] += slice_
+                if bucket is None:
+                    continue  # history rows feed only the recognized figure
+                bucket["fee"] += fee
+                if is_sub:
+                    bucket["subscription_fee"] += fee
+                if txn.get("type") in ("charge", "payment"):
+                    bucket["volume"] += int(txn.get("amount") or 0)
                 bucket["count"] += 1
             if not page.get("has_more") or not data:
                 break
@@ -363,6 +446,7 @@ def aggregate_fees(get, window: list[str], charges: set[str] | None = None, spli
             "date": day,
             "fee_usd": round(bucket["fee"] / 100, 6),
             **({"subscription_fee_usd": round(bucket["subscription_fee"] / 100, 6)} if split else {}),
+            **({"subscription_fee_recognized_usd": round(bucket["recognized"] / 100, 6)} if recognize else {}),
             "volume_usd": round(bucket["volume"] / 100, 6),
             "transaction_count": bucket["count"],
             "foreign_transaction_count": bucket["foreign"],
@@ -380,7 +464,9 @@ def split_fees(get, window: list[str]) -> tuple[list[dict], str]:
     scope still raises PermissionError from the final unsplit read.
     """
     try:
-        return aggregate_fees(get, window, invoice_charges(get, window), split=True), "invoice_charges"
+        charges = invoice_charges(get, window, RECOGNITION_HISTORY_DAYS)
+        rows = aggregate_fees(get, window, charges, split=True, history_days=RECOGNITION_HISTORY_DAYS)
+        return rows, "invoice_charges"
     except PermissionError:
         sys.stderr.write("WARNING: Stripe invoice read unavailable; trying expanded charges\n")
     try:

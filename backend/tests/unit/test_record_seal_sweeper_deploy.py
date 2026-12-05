@@ -71,7 +71,8 @@ def test_ship_on_cpu_cron_reuses_worker_identity_and_image():
 
 def test_chart_kill_switch_removes_job_and_rbac_and_plan_mode_is_explicit():
     result = render(
-        '--set', 'recordSealSweeper.enabled=false,recordSealRepair.enabled=false,recordSealWorker.enabled=false'
+        '--set',
+        'recordSealSweeper.enabled=false,recordSealRepair.enabled=false,recordSealWorker.enabled=false,recordProjectionRebuild.enabled=false',
     )
     assert result.returncode == 0
     assert not any(
