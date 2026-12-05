@@ -407,22 +407,25 @@ def _upsert_created_action_item_vector(
         except DestructiveOperationInProgress:
             continue
 
-    # Older clients can omit Idempotency-Key, so returning a retryable response
-    # after the Firestore commit could create a duplicate item. Persist a named
-    # repair task before returning success; the task only repeats the fenced,
-    # stable-ID vector upsert and reschedules itself while the gate is held.
+    # Older clients can omit Idempotency-Key, so never return a retryable
+    # response after the Firestore commit. Persist a named repair task before
+    # returning success; the task only repeats the fenced, stable-ID vector
+    # upsert and reschedules itself while the gate is held.
     try:
-        enqueue_action_item_vector_retry(
-            uid,
-            action_item_id,
-            description,
-        )
+        enqueue_action_item_vector_retry(uid, action_item_id)
     except Exception as error:  # noqa: BLE001 - indexing is post-commit maintenance
         logger.error(
             'event=action_item_vector outcome=durable_retry_schedule_failed exception_type=%s',
             type(error).__name__,
         )
-        raise HTTPException(status_code=503, detail='Action item indexing is temporarily unavailable') from error
+        record_fallback(
+            component='other',
+            from_mode='action_item_vector_gate',
+            to_mode='best_effort',
+            reason='enqueue_failed',
+            outcome='degraded',
+            log=logger,
+        )
 
 
 @router.post("/v1/action-items", response_model=ActionItemResponse, tags=['action-items'])

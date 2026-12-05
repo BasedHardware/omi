@@ -13,6 +13,7 @@ indexed, which is strictly better than reporting a committed write as failed.
 """
 
 from contextlib import nullcontext
+import hashlib
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -21,6 +22,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from database import action_items as action_items_db
 from database import vector_db
 from database.legal_holds import DestructiveOperationInProgress
 from routers import action_items as action_items_router
@@ -179,12 +181,14 @@ def test_create_action_item_persists_durable_retry_after_request_budget(monkeypa
 
     assert response.id == 'task-1'
     assert upsert.call_count == 1
-    enqueue.assert_called_once_with('uid-1', 'task-1', 'Ship the fix')
+    enqueue.assert_called_once_with('uid-1', 'task-1')
 
 
-def test_unkeyed_create_does_not_return_success_if_durable_retry_cannot_be_queued(monkeypatch):
+def test_unkeyed_create_returns_committed_item_if_durable_retry_cannot_be_queued(monkeypatch):
     _prepare_action_item_create(monkeypatch)
     monkeypatch.setattr(action_items_router, 'ACTION_ITEM_VECTOR_GATE_RETRY_BUDGET_SECONDS', 0)
+    create = MagicMock(return_value='task-1')
+    monkeypatch.setattr(action_items_router, 'create_task', create)
     monkeypatch.setattr(
         action_items_router,
         'upsert_action_item_vector',
@@ -195,40 +199,29 @@ def test_unkeyed_create_does_not_return_success_if_durable_retry_cannot_be_queue
         'enqueue_action_item_vector_retry',
         MagicMock(side_effect=RuntimeError('queue unavailable')),
     )
+    fallback = MagicMock()
+    monkeypatch.setattr(action_items_router, 'record_fallback', fallback)
 
     app = FastAPI()
     app.include_router(action_items_router.router)
     app.dependency_overrides[auth.get_current_user_uid] = lambda: 'uid-1'
     response = TestClient(app).post('/v1/action-items', json={'description': 'Ship the fix'})
 
-    assert response.status_code == 503
+    assert response.status_code == 200
+    assert response.json()['id'] == 'task-1'
+    create.assert_called_once()
+    fallback.assert_called_once_with(
+        component='other',
+        from_mode='action_item_vector_gate',
+        to_mode='best_effort',
+        reason='enqueue_failed',
+        outcome='degraded',
+        log=action_items_router.logger,
+    )
 
 
-def test_durable_vector_retry_reschedules_with_same_item_identity(monkeypatch):
-    payload = {
-        'kind': action_item_vector_retry.ACTION_ITEM_VECTOR_RETRY_KIND,
-        'uid': 'uid-1',
-        'action_item_id': 'task-1',
-        'description': 'Ship the fix',
-        'attempt': 0,
-    }
-    upsert = MagicMock(side_effect=[DestructiveOperationInProgress('busy'), None])
-    monkeypatch.setattr(vector_db, 'upsert_action_item_vector', upsert)
-    enqueue = MagicMock()
-    monkeypatch.setattr(action_item_vector_retry, 'enqueue_action_item_vector_retry', enqueue)
-
-    assert action_item_vector_retry.run_action_item_vector_retry(payload) == 'rescheduled'
-    enqueue.assert_called_once_with('uid-1', 'task-1', 'Ship the fix', attempt=1)
-
-    retry_payload = {**payload, 'attempt': 1}
-    assert action_item_vector_retry.run_action_item_vector_retry(retry_payload) == 'complete'
-    assert upsert.call_args_list == [
-        (("uid-1", "task-1", "Ship the fix"),),
-        (("uid-1", "task-1", "Ship the fix"),),
-    ]
-
-
-def test_vector_retry_task_uses_stable_named_task_and_existing_binding(monkeypatch):
+def test_durable_vector_retry_payload_has_no_raw_uid_or_description(monkeypatch):
+    uid_hash = hashlib.sha256(b'uid-1').hexdigest()
     binding = {
         'queue': 'conversation-finalization',
         'handler': 'https://worker.invalid/v1/conversation-finalization-jobs/run',
@@ -240,20 +233,165 @@ def test_vector_retry_task_uses_stable_named_task_and_existing_binding(monkeypat
     enqueue = MagicMock()
     monkeypatch.setattr(action_item_vector_retry, 'enqueue_named_task', enqueue)
 
-    action_item_vector_retry.enqueue_action_item_vector_retry('uid-1', 'task-1', 'Ship the fix')
-    action_item_vector_retry.enqueue_action_item_vector_retry('uid-1', 'task-1', 'Ship the fix')
+    action_item_vector_retry.enqueue_action_item_vector_retry('uid-1', 'task-1')
+
+    payload = enqueue.call_args.args[3]
+    assert set(payload) == {'kind', 'uid_hash', 'uid_token', 'action_item_id', 'attempt'}
+    assert payload['kind'] == 'action_item_vector_retry'
+    assert payload['uid_hash'] == uid_hash
+    assert payload['action_item_id'] == 'task-1'
+    assert payload['attempt'] == 0
+    assert 'uid-1' not in json.dumps(payload)
+    assert 'Ship the fix' not in json.dumps(payload)
+    assert action_item_vector_retry._unprotect_uid(payload['uid_token'], uid_hash) == 'uid-1'
+
+
+def test_durable_vector_retry_reads_current_item_and_reschedules_gate_refusal(monkeypatch):
+    uid_hash = hashlib.sha256(b'uid-1').hexdigest()
+    payload = {
+        'kind': action_item_vector_retry.ACTION_ITEM_VECTOR_RETRY_KIND,
+        'uid_hash': uid_hash,
+        'uid_token': action_item_vector_retry._protect_uid('uid-1'),
+        'action_item_id': 'task-1',
+        'attempt': 0,
+    }
+    current_item = {'id': 'task-1', 'description': 'Edited after create', 'deleted': False}
+    monkeypatch.setattr(
+        action_items_db,
+        'get_action_item',
+        MagicMock(return_value=current_item),
+    )
+    monkeypatch.setattr(action_item_vector_retry, 'account_deletion_blocks_user_work', lambda _uid: False)
+    upsert = MagicMock(side_effect=[DestructiveOperationInProgress('busy'), [0.2, 0.3]])
+    monkeypatch.setattr(vector_db, 'upsert_action_item_vector', upsert)
+    enqueue = MagicMock()
+    monkeypatch.setattr(action_item_vector_retry, 'enqueue_action_item_vector_retry', enqueue)
+
+    assert action_item_vector_retry.run_action_item_vector_retry(payload) == 'rescheduled'
+    enqueue.assert_called_once_with('uid-1', 'task-1', attempt=1)
+
+    retry_payload = {**payload, 'attempt': 1}
+    assert action_item_vector_retry.run_action_item_vector_retry(retry_payload) == 'complete'
+    assert upsert.call_args_list == [
+        (("uid-1", "task-1", "Edited after create"),),
+        (("uid-1", "task-1", "Edited after create"),),
+    ]
+
+
+def test_durable_vector_retry_rejects_tampered_uid_token_before_reading(monkeypatch):
+    uid_token = action_item_vector_retry._protect_uid('uid-1')
+    tampered_token = ('A' if uid_token[0] != 'A' else 'B') + uid_token[1:]
+    payload = {
+        'kind': action_item_vector_retry.ACTION_ITEM_VECTOR_RETRY_KIND,
+        'uid_hash': hashlib.sha256(b'uid-1').hexdigest(),
+        'uid_token': tampered_token,
+        'action_item_id': 'task-1',
+        'attempt': 0,
+    }
+    get_item = MagicMock()
+    monkeypatch.setattr(action_items_db, 'get_action_item', get_item)
+
+    assert action_item_vector_retry.run_action_item_vector_retry(payload) == 'invalid_payload'
+    get_item.assert_not_called()
+
+
+def test_durable_vector_retry_reschedules_provider_failure_and_exhausts_at_cap(monkeypatch):
+    uid_hash = hashlib.sha256(b'uid-1').hexdigest()
+    payload = {
+        'kind': action_item_vector_retry.ACTION_ITEM_VECTOR_RETRY_KIND,
+        'uid_hash': uid_hash,
+        'uid_token': action_item_vector_retry._protect_uid('uid-1'),
+        'action_item_id': 'task-1',
+        'attempt': 0,
+    }
+    monkeypatch.setattr(
+        action_items_db,
+        'get_action_item',
+        lambda *_args: {'id': 'task-1', 'description': 'Ship the fix'},
+    )
+    monkeypatch.setattr(action_item_vector_retry, 'account_deletion_blocks_user_work', lambda _uid: False)
+    monkeypatch.setattr(vector_db, 'upsert_action_item_vector', MagicMock(return_value=None))
+    enqueue = MagicMock()
+    monkeypatch.setattr(action_item_vector_retry, 'enqueue_action_item_vector_retry', enqueue)
+    monkeypatch.setattr(action_item_vector_retry, 'ACTION_ITEM_VECTOR_RETRY_MAX_ATTEMPTS', 2)
+    fallback = MagicMock()
+    monkeypatch.setattr(action_item_vector_retry, 'record_fallback', fallback)
+
+    assert action_item_vector_retry.run_action_item_vector_retry(payload) == 'rescheduled'
+    enqueue.assert_called_once_with('uid-1', 'task-1', attempt=1)
+    assert action_item_vector_retry.run_action_item_vector_retry({**payload, 'attempt': 1}) == 'exhausted'
+    assert enqueue.call_count == 1
+    fallback.assert_called_once_with(
+        component='other',
+        from_mode='action_item_vector_retry',
+        to_mode='terminal',
+        reason='unavailable',
+        outcome='exhausted',
+    )
+
+
+@pytest.mark.parametrize(
+    ('item', 'account_blocked', 'expected_status'),
+    [
+        (None, False, 'item_missing'),
+        ({'id': 'task-1', 'description': 'Ship the fix', 'deleted': True}, False, 'item_deleted'),
+        ({'id': 'task-1', 'description': 'Ship the fix'}, True, 'account_blocked'),
+    ],
+)
+def test_durable_vector_retry_stops_for_missing_deleted_or_blocked_items(
+    monkeypatch, item, account_blocked, expected_status
+):
+    payload = {
+        'kind': action_item_vector_retry.ACTION_ITEM_VECTOR_RETRY_KIND,
+        'uid_hash': hashlib.sha256(b'uid-1').hexdigest(),
+        'uid_token': action_item_vector_retry._protect_uid('uid-1'),
+        'action_item_id': 'task-1',
+        'attempt': 0,
+    }
+    get_item = MagicMock(return_value=item)
+    monkeypatch.setattr(action_items_db, 'get_action_item', get_item)
+    monkeypatch.setattr(action_item_vector_retry, 'account_deletion_blocks_user_work', lambda _uid: account_blocked)
+    upsert = MagicMock()
+    monkeypatch.setattr(vector_db, 'upsert_action_item_vector', upsert)
+    enqueue = MagicMock()
+    monkeypatch.setattr(action_item_vector_retry, 'enqueue_action_item_vector_retry', enqueue)
+
+    assert action_item_vector_retry.run_action_item_vector_retry(payload) == expected_status
+    if account_blocked:
+        get_item.assert_not_called()
+    else:
+        get_item.assert_called_once_with('uid-1', 'task-1')
+    upsert.assert_not_called()
+    enqueue.assert_not_called()
+
+
+def test_vector_retry_task_uses_stable_named_task_and_existing_binding(monkeypatch):
+    binding = {
+        'queue': 'conversation-finalization',
+        'handler': 'https://worker.invalid/v1/conversation-finalization-jobs/run',
+        'audience': 'https://worker.invalid/v1/conversation-finalization-jobs/run',
+        'invoker_sa': 'tasks@project.iam.gserviceaccount.com',
+    }
+    uid_hash = hashlib.sha256(b'uid-1').hexdigest()
+    monkeypatch.setattr(action_item_vector_retry, 'listen_finalization_binding', lambda: binding)
+    monkeypatch.setattr(action_item_vector_retry.time, 'time', lambda: 100)
+    enqueue = MagicMock()
+    monkeypatch.setattr(action_item_vector_retry, 'enqueue_named_task', enqueue)
+
+    action_item_vector_retry.enqueue_action_item_vector_retry('uid-1', 'task-1')
+    action_item_vector_retry.enqueue_action_item_vector_retry('uid-1', 'task-1')
 
     first = enqueue.call_args_list[0]
     second = enqueue.call_args_list[1]
     assert first.args[:2] == ('conversation-finalization', binding['handler'])
     assert first.args[2] == second.args[2]
-    assert first.args[3] == {
-        'kind': 'action_item_vector_retry',
-        'uid': 'uid-1',
-        'action_item_id': 'task-1',
-        'description': 'Ship the fix',
-        'attempt': 0,
-    }
+    assert 'uid-1' not in first.args[2]
+    assert set(first.args[3]) == {'kind', 'uid_hash', 'uid_token', 'action_item_id', 'attempt'}
+    assert first.args[3]['kind'] == 'action_item_vector_retry'
+    assert first.args[3]['uid_hash'] == uid_hash
+    assert first.args[3]['action_item_id'] == 'task-1'
+    assert first.args[3]['attempt'] == 0
+    assert action_item_vector_retry._unprotect_uid(first.args[3]['uid_token'], uid_hash) == 'uid-1'
     assert first.kwargs == {
         'audience': binding['audience'],
         'invoker_sa': binding['invoker_sa'],
@@ -265,9 +403,9 @@ def test_vector_retry_task_uses_stable_named_task_and_existing_binding(monkeypat
 async def test_conversation_task_route_dispatches_vector_retry_payload(monkeypatch):
     payload = {
         'kind': 'action_item_vector_retry',
-        'uid': 'uid-1',
+        'uid_hash': hashlib.sha256(b'uid-1').hexdigest(),
+        'uid_token': action_item_vector_retry._protect_uid('uid-1'),
         'action_item_id': 'task-1',
-        'description': 'Ship the fix',
         'attempt': 0,
     }
 
