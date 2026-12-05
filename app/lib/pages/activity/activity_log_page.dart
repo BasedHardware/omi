@@ -31,6 +31,7 @@ import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/local_day_rollover.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
@@ -89,12 +90,23 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
     if (mounted) setState(() {});
   }
 
+  /// Today's processing rows move into history at local midnight while the page stays open.
+  LocalDayRollover? _dayRollover;
+
+  void _scheduleDayRollover() {
+    _dayRollover?.cancel();
+    _dayRollover = LocalDayRollover(() {
+      if (mounted) setState(() {});
+    });
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _captureMonitor.addListener(_onAttentionChanged);
     _pendingWork.addListener(_onAttentionChanged);
+    _scheduleDayRollover();
     _refresh();
     // On this phone reads the recordings ledger: make it current for this visit.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -104,7 +116,10 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _refresh();
+    if (state == AppLifecycleState.resumed) {
+      _scheduleDayRollover();
+      _refresh();
+    }
   }
 
   @override
@@ -112,6 +127,7 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
     WidgetsBinding.instance.removeObserver(this);
     _captureMonitor.removeListener(_onAttentionChanged);
     _pendingWork.removeListener(_onAttentionChanged);
+    _dayRollover?.cancel();
     super.dispose();
   }
 

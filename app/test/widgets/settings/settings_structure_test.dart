@@ -175,7 +175,7 @@ void main() {
   });
 
   testWidgets(
-      'the sheet is Account, Plan, Referral, the groups, Connect an Agent, Memories, Goals and Feedback, in order, keyed',
+      'the sheet is Account, Plan, Referral, the groups, Connect an Agent, Memories, Goals, People, Activity log and Feedback, in order, keyed',
       (
     tester,
   ) async {
@@ -195,6 +195,7 @@ void main() {
       'settings_row_memories',
       'settings_row_goals',
       'settings_row_people',
+      'settings_row_activityLog',
       'settings_group_help',
       'settings_row_feedback', // where Intercom is supported (the host test is)
       'settings_group_developer',
@@ -215,6 +216,7 @@ void main() {
       en.memories,
       en.goals,
       en.people,
+      en.activityLogTitle,
       en.helpAndAbout,
       en.feedbackBug,
       en.developerSettings,

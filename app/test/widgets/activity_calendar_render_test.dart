@@ -125,7 +125,7 @@ final _conversations = [
   _c('w1', DateTime(2026, 12, 2, 8), 'Dentist follow-up'),
   _c('w2', DateTime(2026, 12, 2, 18), 'Running club'),
   for (var i = 0; i < 5; i++) _c('tu$i', DateTime(2026, 12, 1, 9 + i), 'Planning block $i'),
-  for (var d = 1; d <= 30; d++)
+  for (var d = 1; d <= 28; d++)
     for (var i = 0; i < (d * 7) % 9; i++) _c('n$d-$i', DateTime(2026, 11, d, 8 + i), 'November talk $i'),
 ];
 
@@ -308,7 +308,7 @@ void main() {
       await tester.drag(find.byType(CustomScrollView), const Offset(0, -200));
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('Dream tidied up 24 people'), findsOneWidget);
-      expect(find.text('Recording · 2:05 PM'), findsOneWidget);
+      expect(find.textContaining(RegExp(r'^Recording · 2:05\sPM$')), findsOneWidget);
       await shoot(tester, '003-mobile-ios-day-page-conversations');
       await tester.pumpWidget(const SizedBox());
     });

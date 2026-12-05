@@ -46,7 +46,7 @@ void main() {
     )));
     expect(find.text('Conversations'), findsOneWidget);
     expect(find.text('Invented roadmap review'), findsOneWidget);
-    expect(find.text('Recording · 2:05 PM'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^Recording · 2:05\sPM$')), findsOneWidget);
     expect(find.byKey(const ValueKey('day_conversation_retry_done-1')), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('day_conversation_retry_failed-1')));
