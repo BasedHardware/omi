@@ -286,9 +286,9 @@ def admit(
                     stamp(marked, 'source_reuse_version')
                     tx.put('jobs', item.segment_id, marked)
             created_units += int(bool(created) and not item.shadow)
-            if created and item.live_receipt_overlap_samples:
+            ranges = getattr(item, 'live_receipt_overlap_samples', ())
+            if created and ranges:
                 overlap_units += 1
-                ranges = item.live_receipt_overlap_samples
                 overlap_samples += sum(end - start for start, end in zip(ranges[::2], ranges[1::2]))
             if created and sync_gpu and ring_unit:
                 rule = 'unit_end' if promoted or (by_end and not park_allowance) else 'lane_start'
