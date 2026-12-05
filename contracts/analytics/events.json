@@ -5785,7 +5785,8 @@
         }
       },
       "consumers": [
-        "pendant-ring-read-disconnects"
+        "pendant-ring-read-disconnects",
+        "device-link-build-health"
       ],
       "correlation": null
     },
