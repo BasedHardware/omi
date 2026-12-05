@@ -59,11 +59,8 @@ func (s Store) AdmitFoldedSync(ctx context.Context, a queue.Admitting, req final
 		if bind == nil {
 			return nil
 		}
-		if err := bind(); err != nil {
-			return err
-		}
 		writeWithSnapshot = hasHeldWakeSnapshot(req)
-		return nil
+		return bind()
 	}
 	err := s.foldedAdmissionTxn(ctx, a, ref, "admission", admit)
 	if writeWithSnapshot && wakeVersionConflict(err) {

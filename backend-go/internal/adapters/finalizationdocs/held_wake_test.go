@@ -5,11 +5,12 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 func TestFoldedBindParksOnlyItsEnrolledWake(t *testing.T) {
@@ -27,12 +28,12 @@ func TestFoldedBindParksOnlyItsEnrolledWake(t *testing.T) {
 				pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 			})
 			wakeDoc := bench.Raw.Doc(key)
-			seen, err := wakeDoc.Set(t.Context(), document{
+			seen, setErr := wakeDoc.Set(t.Context(), document{
 				"uid": req.Ref.Owner, "conversation_id": req.Ref.ID, "sync_hold": true,
 				"task_token": token, "due_at": float64(2000), "first_pending_at": 1000,
 			})
-			if err != nil {
-				t.Fatal(err)
+			if setErr != nil {
+				t.Fatal(setErr)
 			}
 			req.OutboxWake = token
 			if name != "legacy" {
@@ -55,11 +56,12 @@ func TestFoldedBindParksOnlyItsEnrolledWake(t *testing.T) {
 			case "superseded":
 				taskToken = "fedcba9876543210fedcba9876543210"
 			}
-			if name == "missing" {
+			switch name {
+			case "missing":
 				if _, err := wakeDoc.Delete(t.Context()); err != nil {
 					t.Fatal(err)
 				}
-			} else if name == "superseded" || name == "changed_due" {
+			case "superseded", "changed_due":
 				put(t, bench, key, document{
 					"uid": req.Ref.Owner, "conversation_id": req.Ref.ID, "sync_hold": true,
 					"task_token": taskToken, "due_at": due, "first_pending_at": 1000,
@@ -84,8 +86,8 @@ func TestFoldedBindParksOnlyItsEnrolledWake(t *testing.T) {
 				t.Fatalf("reservations = %d, want %d", reservations, wantReservations)
 			}
 			if name == "missing" {
-				if _, err := wakeDoc.Get(t.Context()); status.Code(err) != codes.NotFound {
-					t.Fatalf("missing wake was recreated: %v", err)
+				if _, getErr := wakeDoc.Get(t.Context()); status.Code(getErr) != codes.NotFound {
+					t.Fatalf("missing wake was recreated: %v", getErr)
 				}
 				return
 			}
