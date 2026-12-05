@@ -6,7 +6,11 @@ import 'package:omi/pages/review/widgets/recent_change_groups.dart';
 /// tidies many people (or memories, or tasks) at once, and the Activity log shows that pass as one
 /// row ("Tidied up 24 people") with one Review and one Undo.
 class ChangeBatch {
-  ChangeBatch(this.section, this.day, this.changes);
+  ChangeBatch(this.section, this.day, this.changes, {this.partial = false});
+
+  /// The read stopped before this batch's day ended: more of its changes may exist than were
+  /// loaded, so the row offers Review but not an Undo that would revert only part of the pass.
+  final bool partial;
 
   final RecentChangeSection section;
 
@@ -46,15 +50,17 @@ DateTime _localDay(DateTime at) {
   return DateTime(local.year, local.month, local.day);
 }
 
-/// [changes] Omi made in batches, newest batch first.
-List<ChangeBatch> batchChanges(Iterable<ReviewChange> changes) {
+/// [changes] Omi made in batches, newest batch first. [partialFrom] is the local day where an
+/// incomplete read stopped: batches on that day are marked [ChangeBatch.partial].
+List<ChangeBatch> batchChanges(Iterable<ReviewChange> changes, {DateTime? partialFrom}) {
   final byKey = <(RecentChangeSection, DateTime), List<ReviewChange>>{};
   for (final change in changes.where(madeByOmi)) {
     (byKey[(recentChangeSection(change), _localDay(change.createdAt))] ??= []).add(change);
   }
   return [
     for (final MapEntry(key: (section, day), value: list) in byKey.entries)
-      ChangeBatch(section, day, [...list]..sort((a, b) => b.createdAt.compareTo(a.createdAt))),
+      ChangeBatch(section, day, [...list]..sort((a, b) => b.createdAt.compareTo(a.createdAt)),
+          partial: partialFrom != null && !day.isAfter(_localDay(partialFrom))),
   ]..sort((a, b) => b.latest.createdAt.compareTo(a.latest.createdAt));
 }
 

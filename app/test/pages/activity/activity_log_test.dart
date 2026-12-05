@@ -156,6 +156,47 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets('a pass larger than one page is read whole, so one Undo reverts all of it', (tester) async {
+      final toggled = <String>[];
+      final cursors = <String?>[];
+      await tester.pumpWidget(_app(ActivityLogPage(
+        pendingWork: _noWork(),
+        probeDreamReport: () async => false,
+        loadChanges: ({cursor}) async {
+          cursors.add(cursor);
+          return cursor == null
+              ? ApiSuccess(ReviewChangesPage(changes: [change('a'), change('b')], nextCursor: 'b'))
+              : ApiSuccess(ReviewChangesPage(changes: [change('c')]));
+        },
+        setUndone: (id, {required undone}) async {
+          toggled.add(id);
+          return ApiSuccess(change(id, undone: undone));
+        },
+      )));
+      await tester.pumpAndSettle();
+      expect(cursors, [null, 'b']);
+      expect(find.text('Tidied up 3 people'), findsOneWidget);
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(toggled, ['a', 'b', 'c']);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a read that stops partway offers Review but no Undo for the day it stopped in', (tester) async {
+      await tester.pumpWidget(_app(ActivityLogPage(
+        pendingWork: _noWork(),
+        probeDreamReport: () async => false,
+        loadChanges: ({cursor}) async => cursor == null
+            ? ApiSuccess(ReviewChangesPage(changes: [change('a'), change('b')], nextCursor: 'b'))
+            : const ApiFailure<ReviewChangesPage>(ApiProblem(ApiProblemKind.transport)),
+      )));
+      await tester.pumpAndSettle();
+      expect(find.text('Tidied up 2 people'), findsOneWidget);
+      expect(find.text('Review'), findsOneWidget);
+      expect(find.text('Undo'), findsNothing, reason: 'an Undo here would revert only part of the pass');
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('accounts outside Review show no changes section and no failure', (tester) async {
       await tester.pumpWidget(_app(page(failure: ApiProblemKind.notFound)));
       await tester.pumpAndSettle();

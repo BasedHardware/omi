@@ -82,6 +82,31 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
   late final CaptureWedgeMonitor _captureMonitor = widget.captureWedgeMonitor ?? CaptureWedgeMonitor.instance;
 
   List<ReviewChange> _changes = const [];
+
+  /// Where an incomplete read of the changes stopped (a page failed, or the page cap was reached):
+  /// the newest change it did not get is at or before this.
+  DateTime? _changesStoppedAt;
+
+  /// Pages of 30 read per visit: the recent-changes window rarely holds more, and a large Dream
+  /// pass must be loaded whole before one Undo can revert it.
+  static const _changePages = 10;
+
+  /// Every page of the recent changes, newest first, up to [_changePages].
+  Future<({ApiResult<ReviewChangesPage> first, List<ReviewChange> all, bool complete})> _loadChanges() async {
+    final load = widget.loadChanges ?? review_api.getReviewChanges;
+    final first = await load();
+    if (first is! ApiSuccess<ReviewChangesPage>) return (first: first, all: const <ReviewChange>[], complete: false);
+    final all = [...first.data.changes];
+    var cursor = first.data.nextCursor;
+    for (var page = 1; cursor != null && page < _changePages; page++) {
+      final next = await load(cursor: cursor);
+      if (next is! ApiSuccess<ReviewChangesPage>) return (first: first, all: all, complete: false);
+      all.addAll(next.data.changes);
+      cursor = next.data.nextCursor;
+    }
+    return (first: first, all: all, complete: cursor == null);
+  }
+
   bool _loading = true;
   bool _changesFailed = false;
   final Set<String> _busyBatches = {};
@@ -138,18 +163,20 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
     final generation = ++_generation;
     setState(() => _changesFailed = false);
     final results = await Future.wait<Object>([
-      (widget.loadChanges ?? review_api.getReviewChanges)(),
+      _loadChanges(),
       _pendingWork.refresh().then((_) => true),
     ]);
     if (!mounted || generation != _generation) return;
     // The section is on screen now: its items stop counting as unseen here and on the Mac.
     unawaited(_pendingWork.markSeen());
-    final changes = results[0] as ApiResult<ReviewChangesPage>;
+    final read = results[0] as ({ApiResult<ReviewChangesPage> first, List<ReviewChange> all, bool complete});
+    final changes = read.first;
     setState(() {
       _loading = false;
       switch (changes) {
-        case ApiSuccess(:final data):
-          _changes = data.changes;
+        case ApiSuccess():
+          _changes = read.all;
+          _changesStoppedAt = read.complete || read.all.isEmpty ? null : read.all.last.createdAt;
         // Review changes answer 404 for accounts outside the Review cohort: absent, not failed.
         case ApiFailure(:final problem) when problem.kind == ApiProblemKind.notFound:
           _changes = const [];
@@ -246,7 +273,7 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
         processing.isNotEmpty ||
         NeedsAttentionSection.hasContent(_pendingWork, context.watch<SyncProvider?>(), _captureMonitor, failures) ||
         OnThisPhoneSection.hasContent(context.watch<LocalRecordingsProvider?>());
-    final batches = batchChanges(_changes);
+    final batches = batchChanges(_changes, partialFrom: _changesStoppedAt);
 
     final Widget body;
     if (_loading) {
@@ -436,7 +463,7 @@ class _BatchRow extends StatelessWidget {
               size: OmiButtonSize.compact,
               onPressed: onReview,
             ),
-            if (!undone)
+            if (!undone && !batch.partial)
               OmiButton.tertiary(
                 key: ValueKey('activity_log_undo_${batch.key}'),
                 label: l10n.undo,
