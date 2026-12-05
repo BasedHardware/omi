@@ -30,6 +30,7 @@ train = importlib.util.module_from_spec(_SPEC)
 sys.modules[_SPEC.name] = train
 _SPEC.loader.exec_module(train)
 promote = train.promote
+_IOS_BETA_SOAK_STORAGE = train.ios_beta_soak_storage
 
 
 # Rollout hops call the read-only PostHog capture-health check, which fails
@@ -291,6 +292,63 @@ class IOSBetaSoakTests(unittest.TestCase):
                 self.receipt = {"x-goog-generation": "1234", "x-goog-meta-first-observed-at": timestamp}
                 self.assertFalse(self.observe()[1])
                 self.store.assert_called_with("PUT", "1234", self.now.isoformat())
+
+    def test_missing_bucket_configuration_fails_closed(self):
+        with patch.dict(os.environ, {}, clear=True), patch.object(
+            train, "ios_external_beta_group", return_value=self.group_id
+        ), patch.object(train, "ios_beta_soak_storage", _IOS_BETA_SOAK_STORAGE):
+            ready, reason = _BETA_SOAK_IMPLEMENTATION(self.build_id, dry_run=False)
+        self.assertFalse(ready)
+        self.assertIn("TRAIN_IOS_BETA_SOAK_BUCKET is not configured", reason)
+
+    def test_dedicated_receipt_credentials_are_required(self):
+        shared_credentials = json.dumps({"client_email": "play@example.iam.gserviceaccount.com", "private_key": "key"})
+        with patch.dict(
+            os.environ,
+            {"TRAIN_IOS_BETA_SOAK_BUCKET": "receipt-bucket", "GCLOUD_SERVICE_ACCOUNT_CREDENTIALS": shared_credentials},
+            clear=True,
+        ), patch.object(train, "ios_external_beta_group", return_value=self.group_id), patch.object(
+            train, "ios_beta_soak_storage", _IOS_BETA_SOAK_STORAGE
+        ):
+            ready, reason = _BETA_SOAK_IMPLEMENTATION(self.build_id, dry_run=False)
+        self.assertFalse(ready)
+        self.assertIn("TRAIN_IOS_BETA_SOAK_GCP_SERVICE_ACCOUNT_CREDENTIALS is not configured", reason)
+
+    def test_denied_create_and_tombstone_replacement_fail_closed(self):
+        cases = (
+            ({}, "IN_BETA_TESTING", "0"),
+            (
+                {"x-goog-generation": "1234", "x-goog-meta-first-observed-at": "2026-12-04T13:30:00+00:00"},
+                "BETA_APPROVED",
+                "1234",
+            ),
+        )
+        for receipt, external_state, expected_generation in cases:
+            with self.subTest(external_state=external_state):
+                payload = json.loads(json.dumps(self.readback.return_value[1]))
+                payload["included"][-1]["attributes"]["externalBuildState"] = external_state
+                attempts = []
+
+                def denied_write(method, generation=None, observed_at=""):
+                    if method == "HEAD":
+                        return receipt.copy()
+                    attempts.append((method, generation, observed_at))
+                    raise train.TrainError("iOS beta soak storage PUT returned HTTP 403")
+
+                with patch.object(train, "ios_external_beta_group", return_value=self.group_id), patch.object(
+                    train, "_asc_rest_json", return_value=(200, payload)
+                ), patch.object(train, "ios_beta_soak_storage", return_value=denied_write):
+                    ready, reason = _BETA_SOAK_IMPLEMENTATION(self.build_id, dry_run=False)
+                self.assertFalse(ready)
+                self.assertIn("HTTP 403", reason)
+                self.assertEqual(len(attempts), 1)
+                method, generation, observed_at = attempts[0]
+                self.assertEqual((method, generation), ("PUT", expected_generation))
+                if expected_generation == "0":
+                    parsed = datetime.fromisoformat(observed_at)
+                    self.assertEqual(parsed.utcoffset(), timedelta(0))
+                else:
+                    self.assertEqual(observed_at, "")
 
 
 
@@ -1515,6 +1573,33 @@ class AndroidTests(unittest.TestCase):
         self.assertNotIn("userFraction", body["releases"][0])
         client.edits().commit.assert_called_once()
 
+    def test_ladder_completion_reports_an_unverified_posthog_prune(self):
+        client = Mock()
+        staged = {
+            "name": STALE_RECEIPT_NAME,
+            "versionCodes": ["1340"],
+            "status": "inProgress",
+            "userFraction": 0.50,
+        }
+        tracks = {
+            "internal": self.internal,
+            "alpha": self.alpha,
+            "production": {"track": "production", "releases": [staged]},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            release = Path(tmp) / "1.0.554.json"
+            release.write_text(json.dumps({"version": "1.0.554", "date": "2026-10-06", "changes": ["Faster sync"]}))
+            with patch.object(promote, "play_edit", return_value=(client, "edit")), patch.object(
+                promote, "play_track", side_effect=lambda c, e, name: tracks[name]
+            ), patch.object(train, "ensure_release_notes", return_value=release), patch.object(
+                promote, "require_notes", return_value="Faster sync"
+            ), patch.object(train, "_sync_canary_builds", return_value=False) as sync:
+                with self.assertRaisesRegex(train.TrainError, "completed-build canary prune"):
+                    train.run_android(dry_run=False, release_date="2026-10-06")
+        sync.assert_called_once_with([], platform="android", dry_run=False)
+        client.edits().tracks().update.assert_called_once()
+        client.edits().commit.assert_called_once()
+
     def test_ladder_leaves_halted_staged_releases_to_a_human(self):
         client = Mock()
         halted = {"name": "1.0.554 (1340)", "versionCodes": ["1340"], "status": "halted", "userFraction": 0.05}
@@ -1821,6 +1906,18 @@ class AndroidTests(unittest.TestCase):
         client.edits().tracks().update.assert_not_called()
         client.edits().commit.assert_not_called()
 
+    def test_advance_mode_retries_completed_android_canary_prune_without_a_staged_rollout(self):
+        client = Mock()
+        tracks = {"internal": self.internal, "alpha": self.alpha, "production": self.production}
+        with patch.object(promote, "play_edit", return_value=(client, "edit")), patch.object(
+            promote, "play_track", side_effect=lambda c, e, name: tracks[name]
+        ), patch.object(train, "_sync_canary_builds", return_value=False) as sync:
+            with self.assertRaisesRegex(train.TrainError, "pruning completed Android builds"):
+                train.run_android(dry_run=False, release_date="2026-10-06", advance_only=True)
+        sync.assert_called_once_with([], platform="android", dry_run=False)
+        client.edits().tracks().update.assert_not_called()
+        client.edits().commit.assert_not_called()
+
     def test_a_drifted_android_pin_fails_closed_before_any_write(self):
         client = Mock()
         tracks = {"internal": self.internal, "alpha": self.alpha, "production": self.production}
@@ -2088,6 +2185,16 @@ class MainTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("TRAIN SUMMARY: ios=nothing android=FAILED", out.getvalue())
         self.assertIn("FAIL android: Play down", out.getvalue())
+
+    def test_promote_beta_hold_is_reported_as_a_failed_run(self):
+        out = io.StringIO()
+        with patch.object(
+            train, "promote_ios_beta", return_value="ios-beta=hold (PostHog readback failed)"
+        ), redirect_stdout(out):
+            code = train.main(["--promote-beta"])
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL ios-beta=hold (PostHog readback failed)", out.getvalue())
+        self.assertIn("TRAIN SUMMARY: ios-beta=FAILED", out.getvalue())
 
     def test_platform_selection(self):
         with patch.object(train, "run_ios", return_value="ios=nothing") as ios, patch.object(train, "run_android") as android:
@@ -2787,6 +2894,26 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
             self.assertEqual(train.main([]), 0)
         self.assertIn("android=parked (Play requires manual review submission)", output.getvalue())
         self.client.edits().commit.assert_called_once()
+
+    def test_play_rejecting_an_auto_halt_makes_the_train_fail(self):
+        self.staged(STALE_RECEIPT_NAME + train.ANDROID_AUTO_ROLLOUT)
+        halt_verdict = train.release_health.HealthVerdict(
+            "android", "1340", "hop", "halt", "Play Vitals crash breach", ()
+        )
+        out = io.StringIO()
+        with patch.object(train, "evaluate_rollout_health", return_value=halt_verdict), patch.object(
+            train, "_staged_release_notes", return_value="Faster sync"
+        ), patch.object(
+            promote, "play_release_lifecycle", return_value=train.PLAY_PUBLISHED
+        ), patch.object(
+            promote, "submit_android", side_effect=promote.PlayReviewBlocked("Play requires manual review submission")
+        ), redirect_stdout(out):
+            code = train.main(["--platform", "android", "--date", "2026-10-06"])
+        self.assertEqual(code, 1)
+        self.assertIn("AUTO_HALT failed for android", out.getvalue())
+        self.assertIn("TRAIN SUMMARY: android=FAILED", out.getvalue())
+        self.assertNotIn("android=parked", out.getvalue())
+
 
 def beta_snapshot(state, *, member=False):
     groups = [{"type": "betaGroups", "id": train.testflight.EVERYONE}] if member else []

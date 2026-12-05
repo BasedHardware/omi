@@ -772,7 +772,12 @@ def ios_beta_soak_storage(build_id: str, group_id: str):
     bucket = os.environ.get("TRAIN_IOS_BETA_SOAK_BUCKET", "").strip()
     if not bucket:
         raise TrainError("TRAIN_IOS_BETA_SOAK_BUCKET is not configured")
-    account = release_health.load_gcp_service_account(os.environ)
+    credentials = os.environ.get("TRAIN_IOS_BETA_SOAK_GCP_SERVICE_ACCOUNT_CREDENTIALS", "").strip()
+    if not credentials:
+        raise TrainError("TRAIN_IOS_BETA_SOAK_GCP_SERVICE_ACCOUNT_CREDENTIALS is not configured")
+    # Do not silently reuse the Play/BigQuery service account from Codemagic's
+    # shared environment groups; the soak receipt writer has its own IAM scope.
+    account = release_health.load_gcp_service_account({"GCLOUD_SERVICE_ACCOUNT_CREDENTIALS": credentials})
     if account is None:
         raise TrainError("iOS beta soak storage credentials are missing")
     token = release_health.mint_gcp_access_token(account, ["https://www.googleapis.com/auth/devstorage.read_write"])
@@ -1786,6 +1791,9 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             promote.discard_play_edit(client, edit_id)
             raise
     staged = existing_production_staged(production)
+    if staged is None and not _sync_canary_builds([], platform="android", dry_run=dry_run):
+        promote.discard_play_edit(client, edit_id)
+        raise TrainError("PostHog could not verify pruning completed Android builds from canaryBuilds")
     if staged is not None:
         # A rollout is in flight (inProgress, or halted by an operator). Play
         # allows only one staged release at a time (two inProgress in one PUT
@@ -1878,7 +1886,9 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                     retained_releases=retained_base,
                 )
             except promote.PromotionError as exc:
-                raise TrainError(f"AUTO_HALT failed for android {staged_version} {codes[0]}: {exc}") from exc
+                # A rejected automatic brake is an unresolved health breach,
+                # not the benign held-changes parking shape handled below.
+                raise TrainError(f"AUTO_HALT failed for android {staged_version} {codes[0]}: {exc}") from None
             msg = (
                 f"AUTO_HALTED: android {staged_version} {codes[0]} @{current:.0%} halted on health breach "
                 f"({hop_verdict.summary})"
@@ -2130,7 +2140,11 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
         except promote.PromotionError as exc:
             raise TrainError(str(exc)) from exc
         if hop >= 1.0:
-            _sync_canary_builds([], platform="android", dry_run=dry_run)
+            if not _sync_canary_builds([], platform="android", dry_run=dry_run):
+                raise TrainError(
+                    f"Android rollout {staged_version} {codes[0]} completed, but PostHog could not verify "
+                    "the completed-build canary prune"
+                )
             log(f"Android production rollout completed: {staged_version} {codes[0]} at 100%")
             return f"android=completed {staged_version} {codes[0]} 100%"
         if automatic_review:
@@ -2295,6 +2309,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             summary = promote_ios_beta(dry_run=args.dry_run)
         except TrainError as exc:
             log(f"FAIL ios-beta: {exc}")
+            print("TRAIN SUMMARY: ios-beta=FAILED", flush=True)
+            return 1
+        if summary.startswith("ios-beta=hold"):
+            log(f"FAIL {summary}")
             print("TRAIN SUMMARY: ios-beta=FAILED", flush=True)
             return 1
         print(f"TRAIN SUMMARY: {summary}", flush=True)
