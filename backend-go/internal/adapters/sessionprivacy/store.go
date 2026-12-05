@@ -23,6 +23,9 @@ var refreshSchema string
 //go:embed migrations/004_purge.sql
 var purgeSchema string
 
+//go:embed migrations/005_refused_staging.sql
+var refusedStagingSchema string
+
 // Store maintains session privacy projections and purge requests in Postgres.
 type Store struct{ pool *pgxpool.Pool }
 
@@ -35,14 +38,15 @@ func (s Store) Migrate(ctx context.Context) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(1347375698, 2)"); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, schema+refreshSchema+purgeSchema)
+		_, err := tx.Exec(ctx, schema+refreshSchema+purgeSchema+refusedStagingSchema)
 		return err
 	})
 }
 
 // Ready checks that the session privacy schema is available.
 func (s Store) Ready(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `SELECT FROM session_owner_privacy,session_privacy_refresh,session_privacy_purges LIMIT 0`)
+	_, err := s.pool.Exec(ctx, `SELECT purge_staging,staging_purge_at FROM
+		session_owner_privacy,session_privacy_refresh,session_privacy_purges,session_chunks LIMIT 0`)
 	return err
 }
 
@@ -54,6 +58,9 @@ type Notice struct {
 	MemoToken  string
 	Refused    bool
 	Deleting   bool
+	// PurgeStaging identifies a user policy refusal. A deletion grace
+	// period also refuses work, but can restore the outstanding chunks.
+	PurgeStaging bool
 }
 
 // ValidID reports whether an identifier can be used in a privacy request.
@@ -66,16 +73,21 @@ func ValidID(id string) bool {
 func (n Notice) Valid() bool {
 	return ValidID(n.UID) && !n.Revision.IsZero() && n.Revision.Nanosecond()%1000 == 0 &&
 		n.Generation >= 0 && len(n.MemoToken) <= 128 && !strings.ContainsRune(n.MemoToken, 0) &&
-		(!n.Deleting || n.Refused)
+		(!n.Deleting || n.Refused) && (!n.PurgeStaging || n.Refused && !n.Deleting)
 }
 
-const applyNotice = `INSERT INTO session_owner_privacy(uid, revision, generation, memo_token, refused, deleting)
-	VALUES ($1,$2,$3,$4,$5,$6)
+const applyNotice = `INSERT INTO session_owner_privacy(uid, revision, generation, memo_token, refused, deleting, purge_staging)
+	VALUES ($1,$2,$3,$4,$5,$6,$7)
 	ON CONFLICT (uid) DO UPDATE SET revision=excluded.revision, generation=excluded.generation,
-		memo_token=excluded.memo_token, refused=excluded.refused, deleting=excluded.deleting
-	WHERE session_owner_privacy.revision < excluded.revision`
+		memo_token=excluded.memo_token, refused=excluded.refused, deleting=excluded.deleting,
+		purge_staging=excluded.purge_staging
+	WHERE session_owner_privacy.revision < excluded.revision OR
+		(session_owner_privacy.revision=excluded.revision AND excluded.purge_staging
+		 AND session_owner_privacy.refused AND NOT session_owner_privacy.deleting
+		 AND NOT session_owner_privacy.purge_staging)`
 
-// Apply ignores retries and stale pushes, including a refresh racing a newer push.
+// Apply ignores retries and stale pushes. A refresh can add the staging duty
+// to a refusal delivered at the same revision by a sender without that field.
 func (s Store) Apply(ctx context.Context, notice Notice) error {
 	if !notice.Valid() {
 		return errors.New("invalid owner privacy notice")
@@ -85,12 +97,12 @@ func (s Store) Apply(ctx context.Context, notice Notice) error {
 			return err
 		}
 		result, err := tx.Exec(ctx, applyNotice, notice.UID, notice.Revision, notice.Generation,
-			notice.MemoToken, notice.Refused, notice.Deleting)
+			notice.MemoToken, notice.Refused, notice.Deleting, notice.PurgeStaging)
 		if err != nil || result.RowsAffected() == 0 {
 			return err
 		}
 		if notice.Refused {
-			if fenceErr := fenceReservations(ctx, tx, notice.UID); fenceErr != nil {
+			if fenceErr := fenceChunks(ctx, tx, notice.UID, notice.PurgeStaging); fenceErr != nil {
 				return fenceErr
 			}
 		}
@@ -103,19 +115,24 @@ func (s Store) Apply(ctx context.Context, notice Notice) error {
 	})
 }
 
-func fenceReservations(ctx context.Context, tx pgx.Tx, uid string) error {
-	// Revoke unpaid leases so they can resume if the owner becomes eligible
-	// again. An authorized call may have crossed the paid boundary already.
+func fenceChunks(ctx context.Context, tx pgx.Tx, uid string, purgeStaging bool) error {
+	// A non-deleting refusal retires the outstanding chunks at commit. Keep
+	// their receipts so a restore or upload retry cannot restage the audio.
+	// Authorized calls may already be paid and can still write late results.
 	_, err := tx.Exec(ctx, `WITH fenced AS (
 		UPDATE session_chunks SET
-			state=CASE WHEN authorized_at IS NULL THEN 'pending' ELSE 'failed' END,
+			state=CASE WHEN $2 OR authorized_at IS NOT NULL THEN 'failed' ELSE 'pending' END,
 			lease_until=NULL,paid=(authorized_at IS NOT NULL),
-			settled_at=CASE WHEN authorized_at IS NOT NULL THEN statement_timestamp() END,
+			settled_at=CASE WHEN $2 OR authorized_at IS NOT NULL THEN statement_timestamp() END,
+			staging_purge_at=CASE WHEN $2 AND object_uri IS NOT NULL THEN
+				CASE WHEN authorized_at IS NOT NULL THEN
+					GREATEST(statement_timestamp(), LEAST(lease_until,statement_timestamp()+interval '15 minutes'))
+				ELSE statement_timestamp() END END,
 			reservation=CASE WHEN authorized_at IS NOT NULL THEN reservation END,
 			reserved_at=CASE WHEN authorized_at IS NOT NULL THEN reserved_at END
-		WHERE uid=$1 AND state='reserved' RETURNING uid,paid
+		WHERE uid=$1 AND (state='reserved' OR ($2 AND state='pending')) RETURNING uid,paid
 	)
 	INSERT INTO owner_usage(uid,paid_calls) SELECT uid,count(*) FROM fenced WHERE paid GROUP BY uid
-	ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+excluded.paid_calls`, uid)
+	ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+excluded.paid_calls`, uid, purgeStaging)
 	return err
 }

@@ -138,6 +138,7 @@ def push_owner_privacy(client, uid: str) -> None:
         refused = deleting or any(
             row.get(field) is True for field in ('purging', 'go_user_refused', 'go_deletion_refused')
         )
+        staging = {'purge_staging': True} if not deleting and row.get('go_user_refused') is True else {}
         _send(
             target,
             {
@@ -147,6 +148,7 @@ def push_owner_privacy(client, uid: str) -> None:
                 'memo_token': row.get('memo_token') or '',
                 'state': 'refused' if refused else 'allowed',
                 'deleting': deleting,
+                **staging,
             },
         )
     except Exception as error:

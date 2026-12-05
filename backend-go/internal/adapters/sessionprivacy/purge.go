@@ -86,7 +86,8 @@ func (s Store) Purge(
 			WHERE finished_at IS NULL AND retry_at<=clock_timestamp()
 			ORDER BY retry_at,enqueued_at LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&uid, &conversation, &fenced, &inferred)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+			processed, err = purgeRefusedStaging(ctx, tx, remove, &cleanupErr)
+			return err
 		}
 		if err != nil {
 			return err
@@ -106,6 +107,36 @@ func (s Store) Purge(
 		return runPurge(ctx, tx, uid, conversation, fenced, remove, &cleanupErr)
 	})
 	return processed, errors.Join(err, cleanupErr)
+}
+
+func purgeRefusedStaging(ctx context.Context, tx pgx.Tx, remove func(context.Context, string, string) error, cleanupErr *error) (bool, error) {
+	var uid, key string
+	err := tx.QueryRow(ctx, `SELECT uid,chunk_key FROM session_chunks
+		WHERE staging_purge_at<=statement_timestamp()
+		ORDER BY staging_purge_at LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&uid, &key)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	// Lock ordering matches deletion cleanup. Try the owner lock to avoid a
+	// deadlock with an owner notice that is already waiting for this row.
+	var locked bool
+	if lockErr := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock("+ownerLockKey+")", uid).Scan(&locked); lockErr != nil {
+		return true, lockErr
+	}
+	if locked {
+		*cleanupErr = remove(ctx, uid, key)
+	}
+	if !locked || *cleanupErr != nil {
+		_, err = tx.Exec(ctx, `UPDATE session_chunks SET staging_purge_at=clock_timestamp()+interval '30 seconds'
+			WHERE uid=$1 AND chunk_key=$2`, uid, key)
+		return true, err
+	}
+	_, err = tx.Exec(ctx, `UPDATE session_chunks SET staging_purge_at=NULL,object_uri=NULL,object_generation=NULL
+		WHERE uid=$1 AND chunk_key=$2`, uid, key)
+	return true, err
 }
 
 func runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string, fenced bool, remove func(context.Context, string, string) error, cleanupErr *error) error {
@@ -206,6 +237,10 @@ func (s Store) OldestPendingAge(ctx context.Context) (time.Duration, error) {
 	var seconds float64
 	err := s.pool.QueryRow(ctx, `SELECT COALESCE(GREATEST(0,EXTRACT(epoch FROM
 		clock_timestamp()-min(enqueued_at))),0)::double precision
-		FROM session_privacy_purges WHERE finished_at IS NULL`).Scan(&seconds)
+		FROM (
+			SELECT enqueued_at FROM session_privacy_purges WHERE finished_at IS NULL
+			UNION ALL
+			SELECT settled_at FROM session_chunks WHERE staging_purge_at IS NOT NULL
+		) pending`).Scan(&seconds)
 	return time.Duration(seconds * float64(time.Second)), err
 }
