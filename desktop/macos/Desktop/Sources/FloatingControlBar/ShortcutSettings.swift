@@ -478,6 +478,23 @@ class ShortcutSettings: ObservableObject {
     didSet { UserDefaults.standard.set(draggableBarEnabled, forKey: "shortcut_draggableBarEnabled") }
   }
 
+  /// When true, hovering the closed notch only peeks it; a click expands it.
+  /// Off by default, so the notch keeps opening on hover.
+  @Published var notchOpensOnClick: Bool {
+    didSet { UserDefaults.standard.set(notchOpensOnClick, forKey: .shortcutNotchOpensOnClick) }
+  }
+
+  /// When true, the open notch shows the compact panel (listening status and tasks) instead
+  /// of the shortcut legend and capture controls. Off by default.
+  @Published var notchCompactPanel: Bool {
+    didSet { UserDefaults.standard.set(notchCompactPanel, forKey: .shortcutNotchCompactPanel) }
+  }
+
+  /// Compact notch panel: what the last button in the bottom row does.
+  @Published var notchCustomButton: NotchCustomButtonAction {
+    didSet { UserDefaults.standard.set(notchCustomButton.rawValue, forKey: NotchCustomButtonAction.defaultsKey) }
+  }
+
   /// Push-to-talk replies are always spoken aloud.
   let floatingBarVoiceAnswersEnabled: Bool = true
 
@@ -590,6 +607,10 @@ class ShortcutSettings: ObservableObject {
       self.pttTranscriptionMode = .batch
     }
     self.draggableBarEnabled = UserDefaults.standard.object(forKey: "shortcut_draggableBarEnabled") as? Bool ?? false
+    self.notchOpensOnClick = UserDefaults.standard.object(forKey: .shortcutNotchOpensOnClick) as? Bool ?? false
+    self.notchCompactPanel = UserDefaults.standard.object(forKey: .shortcutNotchCompactPanel) as? Bool ?? false
+    self.notchCustomButton = NotchCustomButtonAction.decode(
+      UserDefaults.standard.string(forKey: NotchCustomButtonAction.defaultsKey))
     self.floatingBarTypedQuestionVoiceAnswersEnabled =
       UserDefaults.standard.object(forKey: "shortcut_floatingBarTypedQuestionVoiceAnswersEnabled") as? Bool ?? false
     self.voicePlaybackSpeed = UserDefaults.standard.object(forKey: "shortcut_voicePlaybackSpeed") as? Float ?? 1.4

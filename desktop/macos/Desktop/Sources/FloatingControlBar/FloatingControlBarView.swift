@@ -82,8 +82,8 @@ enum NotchChromeLayout {
 /// Main floating control bar SwiftUI view composing all sub-views.
 struct FloatingControlBarView: View {
   @EnvironmentObject var state: FloatingControlBarState
-  @ObservedObject private var shortcutSettings = ShortcutSettings.shared
-  @ObservedObject private var agentPills = AgentPillsManager.shared
+  @ObservedObject var shortcutSettings = ShortcutSettings.shared
+  @ObservedObject var agentPills = AgentPillsManager.shared
   weak var window: NSWindow?
   var onPlayPause: () -> Void
   var onTogglePushToTalk: () -> Void
@@ -101,7 +101,11 @@ struct FloatingControlBarView: View {
   @State private var notchLogoHovering = false
   @State private var agentSwitcherCollapseWorkItem: DispatchWorkItem?
   /// 0 = hover rows hidden, 1 = hover rows revealed below the fixed header.
-  @State private var notchSwitcherProgress: CGFloat = 0
+  @State var notchSwitcherProgress: CGFloat = 0
+  /// The open-on-click peek and the compact panel's open sequence (`NotchSurfaceMotion`).
+  @State var surfaceMotion = NotchSurfaceMotion()
+  /// Audio reaching transcription, for the closed notch's level bars.
+  @State var isLiveCapturing = false
   /// Last reported text-editor height so inputViewHeight can be recomputed
   /// when the pill list changes while the input is open. (Cubic P2.)
   private let agentChatSwitchTransition = Animation.easeOut(duration: 0.10)
@@ -135,12 +139,12 @@ struct FloatingControlBarView: View {
     }
     return FloatingControlBarWindow.notchActiveSideWidth
   }
-  private var notchChromeWidth: CGFloat {
+  var notchChromeWidth: CGFloat {
     notchHiddenCenterWidth + notchSideWidth * 2
   }
-  private var notchChromeLayoutWidth: CGFloat {
+  var notchChromeLayoutWidth: CGFloat {
     isChatChromePinned || shouldShowNotchHoverMenu
-      ? max(notchChromeWidth, FloatingControlBarWindow.notchExpandedWidth)
+      ? max(notchChromeWidth, isChatChromePinned ? FloatingControlBarWindow.notchExpandedWidth : notchHoverOpenWidth)
       : notchChromeWidth
   }
   /// The surface can morph below it, but chrome always keeps the compact
@@ -159,8 +163,8 @@ struct FloatingControlBarView: View {
   private var notchSurfaceBottomInset: CGFloat {
     state.usesNotchIsland ? FloatingControlBarWindow.notchGlowOutsetBottom : 0
   }
-  private var notchHoverMenuHeight: CGFloat {
-    FloatingControlBarWindow.notchHoverMenuHeight(agentCount: agentPills.pills.count)
+  var notchHoverMenuHeight: CGFloat {
+    FloatingControlBarWindow.notchHoverMenuHeight(agentCount: agentPills.pills.count, compactPanel: compactPanelActive)
   }
   private var notchHoverRowWidth: CGFloat {
     max(
@@ -215,7 +219,7 @@ struct FloatingControlBarView: View {
     isHovering || state.isVoiceListening
   }
 
-  private var shouldShowNotchHoverMenu: Bool {
+  var shouldShowNotchHoverMenu: Bool {
     state.isNotchHoverMenuVisible
       && NotchAgentMenuPresentation.shouldPresent(agentCount: agentPills.pills.count)
   }
@@ -227,7 +231,7 @@ struct FloatingControlBarView: View {
   /// The trailing notch lobe becomes the visible stop/send action while a
   /// voice turn is capturing. A failure hint keeps its dedicated status
   /// treatment instead of suggesting that a finished turn can be sent.
-  private var showingNotchVoiceControl: Bool {
+  var showingNotchVoiceControl: Bool {
     state.voiceProjection.isListening
   }
 
@@ -240,7 +244,7 @@ struct FloatingControlBarView: View {
       && !state.isVoiceListening
   }
 
-  private var showingPTTStatusBanner: Bool {
+  var showingPTTStatusBanner: Bool {
     !state.pttHintText.isEmpty
   }
 
@@ -311,24 +315,7 @@ struct FloatingControlBarView: View {
           .frame(width: notchChromeLayoutWidth, height: notchChromeHeight + notchHoverMenuHeight)
           .allowsHitTesting(notchSwitcherProgress > 0.6)
 
-          // Shortcut legend + capture controls, hugging the trailing edge of the
-          // expanded surface — the notch's right side, revealed on hover.
-          VStack {
-            NotchSystemControlsView(progress: notchSwitcherProgress, onHide: hideNotchFromControls)
-              .padding(
-                .top,
-                notchChromeHeight
-                  + FloatingControlBarWindow.notchControlPanelTopOffset(agentCount: agentPills.pills.count)
-                  + OmiSpacing.xs
-              )
-              .padding(.trailing, OmiSpacing.md)
-            Spacer(minLength: 0)
-          }
-          .frame(
-            width: notchChromeLayoutWidth,
-            height: notchChromeHeight + notchHoverMenuHeight,
-            alignment: .topTrailing
-          )
+          notchOpenPanelContent
 
           notchAgentLogoHitTarget
             .frame(width: notchChromeLayoutWidth, height: notchChromeHeight)
@@ -337,12 +324,12 @@ struct FloatingControlBarView: View {
         .onHover { setAgentSwitcherHovering($0) }
       }
     }
-    .onAppear { notchSwitcherProgress = shouldShowNotchHoverMenu ? 1 : 0 }
+    .onAppear(perform: syncNotchSurfaceOnAppear)
     .padding(.horizontal, notchSurfaceHorizontalInset)
     .padding(.bottom, notchSurfaceBottomInset)
     .background(alignment: .top) {
       GeometryReader { geometry in
-        let bottomRadius: CGFloat = state.showingAIConversation || state.currentNotification != nil ? 22 : 18
+        let bottomRadius: CGFloat = surfaceBottomRadius
         let surfaceSize = floatingSurfaceSize(geometry: geometry)
         let surfaceWidth = surfaceSize.width
         let surfaceHeight = surfaceSize.height
@@ -445,6 +432,7 @@ struct FloatingControlBarView: View {
     .contentShape(Rectangle())
     .contextMenu { barContextMenu }
     .onHover(perform: handleBarHover)
+    .onChange(of: state.notchPeeking) { _, peeking in notchPeekingChanged(peeking) }
     .onChange(of: shouldShowNotchHoverMenu) { _, visible in
       if state.isVoicePresentationActive {
         // A PTT transition replaces the idle hover surface with a separately sized panel. Do not
@@ -453,11 +441,14 @@ struct FloatingControlBarView: View {
         transaction.animation = nil
         withTransaction(transaction) {
           notchSwitcherProgress = 0
+          surfaceMotion.reset()
         }
         return
       }
+      if hoverMenuChangedForCompactPanel(visible) { return }
       // SwiftUI carries the visible morph. The panel expands before the content
       // and collapses only when this animation reports that it has settled.
+      let openGeneration = visible ? beginNotchOpen() : surfaceMotion.openGeneration
       let morphAnim: Animation =
         visible
         ? FloatingControlBarWindow.notchHoverMenuExpandAnimation
@@ -465,7 +456,8 @@ struct FloatingControlBarView: View {
       withAnimation(OmiMotion.gated(morphAnim), completionCriteria: .logicallyComplete) {
         notchSwitcherProgress = visible ? 1 : 0
       } completion: {
-        guard !visible, !state.isNotchHoverMenuVisible else { return }
+        guard !visible else { return finishOpenFromPeek(generation: openGeneration) }
+        guard !state.isNotchHoverMenuVisible else { return }
         (window as? FloatingControlBarWindow)?.settleNotchAgentSwitcherCollapse()
       }
     }
@@ -479,8 +471,13 @@ struct FloatingControlBarView: View {
         isHovering = false
         notchLogoHovering = false
         notchSwitcherProgress = 0
+        surfaceMotion.reset()
+        state.notchPeeking = false
       }
     }
+    .onReceive(liveCaptureUpdates) { isLiveCapturing = $0 }
+    .onChange(of: shortcutSettings.notchCompactPanel) { _, _ in compactPanelSettingChanged() }
+    .onChange(of: shortcutSettings.notchOpensOnClick) { _, on in if !on { state.notchPeeking = false } }
     .onChange(of: state.showingAIConversation) { _, isShowing in
       guard state.usesNotchIsland, !isShowing, shouldShowNotchHoverMenu else { return }
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
@@ -508,18 +505,7 @@ struct FloatingControlBarView: View {
       showingAIConversation: state.showingAIConversation,
       isVoicePresentationActive: state.isVoicePresentationActive,
       isShowingNotification: state.isShowingNotification)
-    if notchHoverLifecycle {
-      let openWidth = max(notchChromeWidth, FloatingControlBarWindow.notchExpandedWidth)
-      return CGSize(
-        width: notchChromeWidth + (openWidth - notchChromeWidth) * notchSwitcherProgress,
-        height: notchChromeHeight + notchHoverMenuHeight * notchSwitcherProgress
-      )
-    }
-    let hasExpandedSurface =
-      state.showingAIConversation
-      || state.currentNotification != nil
-      || shouldShowNotchHoverMenu
-      || showingPTTStatusBanner
+    if notchHoverLifecycle { return notchHoverSurfaceSize }
     guard hasExpandedSurface else {
       return CGSize(width: notchChromeWidth, height: notchChromeHeight)
     }
@@ -539,11 +525,14 @@ struct FloatingControlBarView: View {
 
         notchControlLobe
           .frame(width: notchSideWidth, height: notchChromeHeight)
+          .overlay(alignment: .leading) { closedLevelBars }
       }
 
       Color.clear
         .frame(width: notchHiddenCenterWidth, height: notchChromeHeight)
-        .allowsHitTesting(false)
+        .contentShape(Rectangle())
+        .onTapGesture { expandNotchFromClick() }
+        .allowsHitTesting(notchClickExpands)
     }
     .frame(height: notchChromeHeight)
     .frame(width: notchChromeMorphWidth)
@@ -799,6 +788,8 @@ struct FloatingControlBarView: View {
     Button {
       if showingNotchVoiceControl {
         onTogglePushToTalk()
+      } else if notchClickExpands {
+        expandNotchFromClick()
       } else {
         openMainChatFromIdleNotch()
       }
@@ -831,7 +822,7 @@ struct FloatingControlBarView: View {
     .accessibilityLabel(
       showingNotchVoiceControl
         ? NotchVoiceControlPresentation.accessibilityLabel(isLocked: state.isVoiceLocked)
-        : "Open Omi chat"
+        : notchIdleLobeLabel
     )
     .accessibilityValue(
       showingNotchVoiceControl
@@ -841,16 +832,16 @@ struct FloatingControlBarView: View {
     .accessibilityHint(
       showingNotchVoiceControl
         ? NotchVoiceControlPresentation.accessibilityHint(isLocked: state.isVoiceLocked)
-        : "Open the main Omi chat window"
+        : notchIdleLobeHint
     )
     .help(
       showingNotchVoiceControl
         ? NotchVoiceControlPresentation.accessibilityHint(isLocked: state.isVoiceLocked)
-        : "Open the main Omi chat window"
+        : notchIdleLobeHint
     )
   }
 
-  private var notchChromeHeight: CGFloat {
+  var notchChromeHeight: CGFloat {
     FloatingControlBarWindow.notchChromeHeight(for: window?.screen ?? NSScreen.main)
   }
 
@@ -1011,7 +1002,7 @@ struct FloatingControlBarView: View {
   /// the collapsed header rather than the expanded panel, then runs the bar's own hide path —
   /// retract, order out, persist `isEnabled = false` — the same end state as switching
   /// "Show floating bar" off in Settings.
-  private func hideNotchFromControls() {
+  func hideNotchFromControls() {
     agentSwitcherCollapseWorkItem?.cancel()
     agentSwitcherCollapseWorkItem = nil
     state.setNotchHoverMenuOpen(false)
@@ -1024,7 +1015,7 @@ struct FloatingControlBarView: View {
     agentSwitcherCollapseWorkItem = nil
 
     if hovering {
-      (window as? FloatingControlBarWindow)?.openNotchHoverMenuUntilExit()
+      (window as? FloatingControlBarWindow)?.openNotchHoverMenuUntilExit(for: .pointer)
       return
     }
 
@@ -1134,6 +1125,13 @@ struct FloatingControlBarView: View {
     }
   }
 
+  /// The compact panel's custom button. Each action reuses the path the app already has.
+  func runCompactPanelCustomAction(_ action: NotchCustomButtonAction) {
+    switch action {
+    case .askOmi: openMainChatFromIdleNotch()
+    }
+  }
+
   private func openMainChatFromIdleNotch() {
     NotchIdleTapRoute.perform(
       isVoicePresentationActive: state.isVoicePresentationActive,
@@ -1221,7 +1219,7 @@ struct FloatingControlBarView: View {
       : FloatingControlBarWindow.notchActivationHeight
     let visibleWidth =
       state.isAgentSwitcherExpanded
-      ? max(notchChromeWidth, FloatingControlBarWindow.notchExpandedWidth)
+      ? max(notchChromeWidth, notchHoverOpenWidth)
       : notchChromeWidth
     let horizontalOutset = max(
       FloatingControlBarWindow.notchGlowOutsetX,

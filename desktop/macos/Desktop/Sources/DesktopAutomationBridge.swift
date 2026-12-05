@@ -4024,6 +4024,7 @@ final class DesktopAutomationActionRegistry {
     registerNotificationActions()
     registerRatingPromptActions()
     registerGlassTransparencyActions()
+    registerNotchPanelActions()
     registerRemotePromptActions()
     registerRealtimeHubActions()
     register(
