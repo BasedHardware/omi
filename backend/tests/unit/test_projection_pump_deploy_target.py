@@ -244,6 +244,10 @@ def test_prod_pump_is_integration_plus_the_dark_overrides():
     for name in recovery_empty_switches:
         assert integration['env'][name] == {'value': 'true', 'category': 'rollout'}
         assert pump['env'][name] == {'value': 'false', 'category': 'rollout'}
+    # SCA-4790 (David 2026-12-04): PR1 activates on integration and sync only; the pump stays off.
+    first_week_key = 'FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED'
+    assert integration['env'][first_week_key] == {'value': 'true', 'category': 'ops_kill'}
+    assert pump['env'][first_week_key] == {'value': 'false', 'category': 'ops_kill'}
     overridden = (
         set(ACTIVE_OVERRIDES)
         | integration_only_logging
@@ -258,6 +262,7 @@ def test_prod_pump_is_integration_plus_the_dark_overrides():
             'BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH',
             live_title_key,
             fast_finish_key,
+            first_week_key,
         }
         | train_pins
         | set(long_finish_pins)

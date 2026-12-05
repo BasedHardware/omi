@@ -223,6 +223,32 @@ consumer's threshold or label semantics; complete per-consumer rewrites and
 Grafana evaluation comparisons remain a separate admission gate. The report
 always records `cutover_authorized=false`, including a matched comparison.
 
+Alert rules moved to `gmp-cloud-run` after a shadow comparison:
+
+- `omi-stt-fallback-leg-dead` (A, B) and `omi-owner-identified-share-drop` (A, B, C) read GMP by
+  David's exception of 2026-12-03 to the 5% per-point value gate. Fire/no-fire matched at 289 of
+  289 five-minute points (2026-12-02T21:00Z to 2026-12-03T21:00Z) with wide margins, while
+  values missed 5%: GMP's 120 s `-bulk` scrapes lose the last increments of draining pods, and
+  the Cloud Run bridge drops each new instance's first count. The in-cluster fallback query
+  could not finish inside the evaluation timeout. Evidence:
+  `omi-workspace data/run-2026-12-03-core-features-dashboard/alert-shadow/` (`README.md`, `results.json`).
+- The same change narrowed `omi-stt-fallback-leg-dead` to provider-to-provider legs
+  (`from_mode` and `to_mode` in `parakeet|modulate|soniox|deepgram`, excluding
+  `capability_mismatch|allocation_rejected|config_incomplete`). The old selector fired on marker
+  to_modes that can only emit `degraded` (`omi-workspace data/run-2026-12-03-core-features-dashboard/fallback-leg/`).
+  The 289/289 match covers only the datasource move, not this selector. A GMP-only readback
+  (2026-12-02T23:00Z to 2026-12-03T23:00Z, read 2026-12-03 23:34Z to 23:49Z) still fires on soniox
+  at every point and on modulate until 17:10Z; both are expected until their emitter fixes land.
+  Evidence: `omi-workspace data/run-2026-12-03-core-features-dashboard/alert-shadow-2/fallback-new-selector-readback.json`.
+- The three `omi-slo-*-warning` rules stay in-cluster. GMP `increase()` over 24h and 3d windows
+  overcounts, and the rewrite from hour-aligned 1h tiles
+  (`sum(sum_over_time((sum(increase(X[1h])))[24h:1h]))`) lags by up to an hour, so 2h and 6h windows
+  miss the 5% gate. In the 2026-12-02T23:00Z to 2026-12-03T23:00Z shadow, decisions differed at
+  10 of 289 points for chat and 8 for pusher. Live matched at 289 of 289 only because its slow
+  branch was true throughout on both sides; its fast branch differed at 47. Evidence:
+  `omi-workspace data/run-2026-12-03-core-features-dashboard/alert-shadow-2/` (`README.md`, `results.json`,
+  `attribution.json`).
+
 ## Architecture
 
 ```
@@ -827,7 +853,9 @@ curl -s -X POST -H "Authorization: Bearer $MONITOR_GRAFANA_TOKEN" \
 
 Alerting is configured through Grafana unified alerting (not Prometheus AlertManager rules directly). Alert screenshots are disabled: renders call back into Grafana and stalled it under load (2026-10-13). Notifications link to the dashboard panel instead.
 
-Alert rules never query a log datasource (Cloud Logging or Loki) for raw lines. Each 60s tick re-scans raw lines, exceeds the 30s datasource timeout, drops evaluation ticks, and has twice loaded the alerting plane into 502s: 2026-10-13 via Cloud Logging (#21390) and 2026-10-14 via Loki (`{namespace="prod-omi-backend"}` regex scans; one rule alone failed 196 times in 3h). `test_live_alert_rules_never_query_log_datasources` rejects any unpaused rule that tries. Held rules stay paused via `metric-inventory.prod.json` `admission_holds`; re-admit only on a bounded counter (a Cloud Monitoring log-based metric or an exported Prometheus counter). The paused corrupted-stream rule's signal lives on `omi_listen_audio_decode_failures_total`, replaced by `omi-listen-audio-decode-failures`; the listen-429, ASGI-handshake and direct-OpenAI-quota signals have no counter yet — tracked in #21461.
+Alert rules never query a log datasource (Cloud Logging or Loki) for raw lines. Each 60s tick re-scans raw lines, exceeds the 30s datasource timeout, drops evaluation ticks, and has twice loaded the alerting plane into 502s: 2026-10-13 via Cloud Logging (#21390) and 2026-10-14 via Loki (`{namespace="prod-omi-backend"}` regex scans; one rule alone failed 196 times in 3h). `test_live_alert_rules_never_query_log_datasources` rejects any unpaused rule that tries. Held rules stay paused via `metric-inventory.prod.json` `admission_holds`; re-admit only on a bounded counter (a Cloud Monitoring log-based metric or an exported Prometheus counter). The paused corrupted-stream rule's signal lives on `omi_listen_audio_decode_failures_total`, replaced by `omi-listen-audio-decode-failures`; the listen-429, ASGI-handshake and direct-OpenAI-quota signals have no counter yet — tracked in #21461. The guard matches the Cloud Logging plugin type `googlecloud-logging-datasource`; `omi-cr-start-fail` slipped past it on Cloud Logging rows, failed every evaluation, and never fired. It now reads the log-based counter `omi_cloud_run_instance_start_failures` ([`cloud-run-start-failures.log-metric.json`](cloud-run-start-failures.log-metric.json)) through the `gmp-cloud-run` PromQL datasource with `sum_over_time`. Do not use `increase` on a GMP DELTA log metric: it returns no sample for a single-point window and extrapolates otherwise.
+
+Every reduce node names its `reducer`. Without one Grafana fails each evaluation with `no reducer specified`, and `KeepLast` shows the rule as Normal. `test_every_reduce_node_names_its_reducer` enforces this.
 
 The Loki values contain a legacy Alertmanager URL, but live Loki3.5.2 has no
 configured notifier destination. Its empty URL has no discovery fallback; it
@@ -948,19 +976,12 @@ A rule must not be added for a signal that is not yet ingested. The Cloud Run br
 [Proposed journey SLOs](./SLOS.md) record measured ingestion, targets and backtests; sync/upload
 remains withheld until a valid terminal-outcome pair is ingested.
 
-Parakeet stream-capacity alerts use the existing `parakeet_active_streams` gauge divided by ready Parakeet replicas:
-
-```promql
-sum(parakeet_active_streams{container="parakeet", namespace="prod-omi-backend"})
-  / clamp_min(sum(kube_deployment_status_replicas_ready{
-      deployment="prod-omi-parakeet", namespace="prod-omi-backend"}), 1)
-```
-
-This avoids a cluster-total threshold that would become misleading as HPA replica count changes. The warning threshold is
-15 streams per ready replica for five minutes and the critical threshold is 20 for two minutes, both below the known
-approximately 25–30 stream per-replica capability. No-data is healthy for these capacity rules: absent metrics are not
-evidence of saturation. Operator response is in
-[`parakeet-stream-capacity.md`](../../docs/runbooks/parakeet-stream-capacity.md).
+Parakeet and Parakeet-window alerts were retired from source on 2026-12-03: 18 rules (13 Parakeet, 4 STT-window,
+1 Deepgram engine) whose series had been absent from both the in-cluster Prometheus and Managed Prometheus for at
+least 7 days while `prod-omi-parakeet` runs at 0/0. `omi-stt-pressure-sampler-stuck` stays: its progress-timestamp
+series is still exported. The importer never deletes live rules, so live pause and delete is a Release step. If the
+Parakeet fleet returns, restore the rules from Git history together with a fresh series check; the capacity
+operator response remains in [`parakeet-stream-capacity.md`](../../docs/runbooks/parakeet-stream-capacity.md).
 
 ## Dashboard & Metrics Lifecycle
 
@@ -1425,7 +1446,7 @@ python3 backend/scripts/alert_backtest.py \
 python3 backend/scripts/alert_backtest.py --lint
 python3 backend/scripts/alert_backtest.py \
   --kube-context gke_based-hardware_us-central1_prod-omi-gke \
-  --uids omi-parakeet-stream-capacity-warning --json-output /tmp/backtest.json \
+  --uids omi-stt-window-saturated --json-output /tmp/backtest.json \
   --markdown-output /tmp/backtest.md
 ```
 

@@ -609,9 +609,9 @@ class PostgresStore:
                     'token': '',
                     'lease_until': 0.0,
                     'privacy_blocked_at': now,
+                    # Terminal: every fenced unit leaves the owner's merge (Firestore parity).
+                    'merge_pending': False,
                 }
-                if job['state'] in PROVIDER_STATES:
-                    revoked['merge_pending'] = False
                 tx.store.write_doc(tx.conn, 'jobs', segment_id, revoked)
                 return True
             return False

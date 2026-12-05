@@ -250,6 +250,22 @@ keep-list and take the 2% default, like the rest of the recording journey
 `Device Connected`), on the same `distinct_id` hash. Readers that count them
 weight by `omi_sample_pct`:
 
+Per-account capture frequency does not survive this sampling: reweighting
+restores counts, not which days one account captured. The server's
+`Capture Day Marked` (`backend/docs/server-product-telemetry.md`) exists for
+that: one row per account per captured UTC day. Readers that need "captured on
+N days" use it; readers that count captures keep the weights below. The
+keep-list lists it, so it is kept for every account from the apply that follows
+its PR.
+
+The new-account MCP set-up funnel (opened set-up, connected a client, retrieved)
+reads the mobile `Add MCP Server Opened`, `MCP Active` and `MCP Daily Activity`.
+`Add MCP Server Opened` is kept in full from the same apply. `MCP Active` (one
+row per account and client per UTC day) is kept in full from the apply that
+follows its own change. Before that apply it took the 2% default (since
+2026-10-17), so earlier account counts need the `omi_sample_pct` weight and the
+funnel's "connected" step reads low for earlier sign-up weeks.
+
 - Omi TV qualified actors (`activityQuery`, `mauOffsetsQuery` in
   `lib/wall-posthog.ts`): an actor seen only through saved captures counts
   100/pct; one with foreground or MCP activity counts once. Saved creators,
@@ -295,6 +311,10 @@ python3 scripts/posthog/apply.py apply --config posthog-step-a.json --snapshot-d
 After step A, drift against the checked-in file should show only this event's
 keep-list and drop-stage input changes. At step B, plan and apply the
 checked-in file after the first full UTC day matches the raw-row reader.
+
+The waiver cap was raised from $660 to $675 on 2026-12-04 to keep `MCP Active`
+in full; David's own confirmation of that raise was pending when it merged
+(the waiver's `reason` records it).
 
 For the $660 waiver (David, 2026-11-23: `/flags` traffic from old builds such
 as Android 1.0.573 cannot be cut without user-visible flag fallbacks), four

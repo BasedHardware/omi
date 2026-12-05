@@ -941,6 +941,12 @@ FIELD_SITES = {
     ],
     'database/batch_pipeline_quarantine_recovery.py': [
         (
+            'RecoveryStore.park_quarantined.commit',
+            'state',
+            "'quarantine_parked'",
+            ('quarantine_parked_at', 'recovery_state', 'state'),
+        ),
+        (
             'RecoveryStore.settle.commit',
             'state',
             "'result_ready'",
@@ -977,7 +983,7 @@ FIELD_SITES = {
             'quarantine_fenced.revoke',
             'state',
             "'privacy_blocked'",
-            ('lease_until', 'privacy_blocked_at', 'state', 'token'),
+            ('lease_until', 'merge_pending', 'privacy_blocked_at', 'state', 'token'),
         )
     ],
     'database/batch_pipeline_shadow.py': [
@@ -4820,6 +4826,10 @@ FIELD_SITES = {
     'utils/conversations/empty_capture.py': [
         # Expired-placeholder wire copy, not a stored terminal transition.
         ('project', 'status', "'completed'", ('status', 'structured', 'summary_retryable')),
+    ],
+    'utils/conversations/home_step.py': [
+        # A failure past Home's age cutoff: list wire copy only, never stored (HOME_FAILURE_AGE_CUTOFF_ENABLED).
+        ('_aged_wire', 'status', "'completed'", ('status',)),
     ],
 }
 

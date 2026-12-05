@@ -523,6 +523,14 @@ def test_owner_identified_share_alert_is_in_both_exports():
     assert rule['noDataState'] == 'OK'
     assert rule['for'] == '2h'
     assert len(rule['uid']) <= 40
+    # GMP, approved by David on 2026-12-03 despite the 5 % per-point value gate: fire/no-fire matched
+    # at 289/289 shadow points with wide margins (omi-workspace data/run-2026-12-03-core-features-dashboard/alert-shadow/).
+    queries = [node for node in rule['data'] if node['model'].get('expr')]
+    assert [node['refId'] for node in queries] == ['A', 'B', 'C']
+    for node in queries:
+        assert node['datasourceUid'] == 'gmp-cloud-run'
+        assert node['model']['datasource'] == {'type': 'prometheus', 'uid': 'gmp-cloud-run'}
+        assert 'job=~"prod-omi-pusher-bulk|omi-cloud-run-application-metrics"' in node['model']['expr']
     expressions = ' '.join(node['model'].get('expr', '') for node in rule['data'])
     assert 'omi_owner_recognition_conversations_total' in expressions
     assert 'surface=~"live|sync"' in expressions

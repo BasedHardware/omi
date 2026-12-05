@@ -14,7 +14,7 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 
 import routers.apps as apps
 import utils.app_integrations as integrations
-from utils.plugin_transport import PluginTransport
+from utils.plugin_transport import ZAPIER_CONNECTION_SCOPE, PluginTransport
 
 KEY = 'synthetic-transport-secret-at-least-32-bytes'
 APP = 'signed-backup'
@@ -47,6 +47,25 @@ def app_record():
 def config(monkeypatch):
     monkeypatch.setenv('OMI_PLUGIN_TRANSPORT_JSON', json.dumps({APP: {'base_url': BASE, 'key': KEY}}))
     return PluginTransport(APP, BASE, KEY)
+
+
+def test_zapier_connect_issues_a_backend_credential_for_the_setup_subject(config, monkeypatch):
+    api = FastAPI()
+    api.include_router(apps.router)
+    path = f'/v1/apps/{APP}/zapier-connection'
+    with TestClient(api) as client:
+        setup = config.token('user-a', 'setup')
+        response = client.post(path, headers={'Authorization': f'Bearer {setup}'})
+        assert response.status_code == 200
+        assert response.headers['Cache-Control'] == 'no-store'
+        assert config.decode(response.json()['token'], ZAPIER_CONNECTION_SCOPE)['sub'] == 'user-a'
+
+        assert client.post(path).status_code == 401
+        for token in (config.token('user-a', 'status'), config.token('user-a', 'setup', ttl=-1)):
+            assert client.post(path, headers={'Authorization': f'Bearer {token}'}).status_code == 401
+
+        monkeypatch.delenv('OMI_PLUGIN_TRANSPORT_JSON')
+        assert client.post(path, headers={'Authorization': f'Bearer {setup}'}).status_code == 503
 
 
 def test_app_http_response_receives_a_fresh_account_bound_launch(config, monkeypatch):

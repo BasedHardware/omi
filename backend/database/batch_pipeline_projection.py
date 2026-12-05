@@ -144,7 +144,7 @@ class ProjectionStore:
     def _wake_receipt_waiters(binding: ProjectionBinding, members: list[tuple[str, str]]) -> None:
         """Publish the completed upload's job id, and each coalesced member's own handle.
 
-        Best-effort: the ledger is authoritative and a waiter rechecks on expiry, so a
+        Best-effort: the ledger is authoritative and the phone polls as a backstop, so a
         Redis fault must neither fail nor undo a completion that already committed.
         """
         for job_id in (binding.job_id, *(member for _, member in members)):

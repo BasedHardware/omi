@@ -51,7 +51,10 @@ from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from database.batch_pipeline_quarantine_recovery import (
     RecoveryStore,
     recovery_candidates,
+    checkpoint_recovery_walk,
+    RECOVERY_PARK_CURSOR,
     fresh_recovery_candidates,
+    recovery_walk_cursor,
     cancel_fenced_recovery,
     has_words_receipt,
     MISSING_RESULT_DWELL_SECONDS,
@@ -119,7 +122,7 @@ WINDOW_PAGES_PER_PASS = 4
 FRESH_SKIP_LIMIT = 4096
 FRESH_SKIP_SECONDS = 1800
 HANDED_OVER = frozenset({'queued', 'pending', 'recovered', 'reconciled'})
-DISPATCH_OUTCOMES = HANDED_OVER | {'held', 'disabled', 'cancelled', 'failed_held', 'result_held'}
+DISPATCH_OUTCOMES = HANDED_OVER | {'held', 'disabled', 'cancelled', 'failed_held', 'result_held', 'parked'}
 # Prefix omi_batch_pipeline_ so the sync-fleet keep-list already retains both series.
 DISPATCHES = Counter(
     'omi_batch_pipeline_recovery_dispatch_total',
@@ -214,7 +217,6 @@ class QuarantineRecovery:
         self.store, self.artifacts, self.stt, self.clock = store, artifacts, stt, clock
         self.second_stt = second_stt
         self.protocol = RecoveryStore(store)
-        self._candidate_after: str | None = None
         self._window_after: dict[str, dict | None] = {'fresh': None, 'catchup': None}
         self._fresh_skip: dict[str, float] = {}
         # Candidates of one window pass are handed over side by side (Serving.dispatch_fresh_recovery).
@@ -905,21 +907,32 @@ class QuarantineRecovery:
         budget = recovery_dispatch_batch_size()
         # Discovery is independent of today's admission/recovery cohort. Every
         # candidate is authorized by its recorded policy; rollback must drain it.
+        cursor = recovery_walk_cursor(self.store)
         candidates = recovery_candidates(
-            self.store.client, self.store.namespace, None, limit=budget, after_id=self._candidate_after
+            self.store.client, self.store.namespace, None, limit=budget, after_id=cursor.get('after')
         )
-        if not candidates:
-            self._candidate_after = None
+        now = self.clock()
+        horizon = recovery_catchup_window_seconds(recovery_fresh_window_seconds())
+        cutoff = now - horizon if horizon else None
         for segment_id, owner_id in candidates[:budget]:
-            self._candidate_after = segment_id
             try:
-                _, policy = load_stage_policy(self.store, segment_id, 'recovery')
+                job, policy = load_stage_policy(self.store, segment_id, 'recovery')
                 task = (
                     kill_switch('BATCH_PIPELINE_RECOVERY_TASKS_ENABLED', policy_id=policy.policy_id)
                     if policy
                     else False
                 )
-                outcome = (self.dispatch if task else self.recover)(segment_id, owner_id)
+                quarantined_at = (job or {}).get('quarantined_at')
+                if (
+                    cutoff is not None
+                    and isinstance(quarantined_at, (int, float))
+                    and not isinstance(quarantined_at, bool)
+                    and 0 < quarantined_at < cutoff
+                    and job.get('recovery_state') == 'held'
+                ):
+                    outcome = 'parked' if self.protocol.park_quarantined(segment_id, now, before=cutoff) else 'held'
+                else:
+                    outcome = (self.dispatch if task else self.recover)(segment_id, owner_id)
             except Exception as error:
                 logger.warning(
                     'event=batch_quarantine_recovery action=dispatch outcome=retry exception_type=%s',
@@ -932,12 +945,34 @@ class QuarantineRecovery:
                 logger.info('event=batch_quarantine_recovery outcome=%s', outcome)
             except Exception:
                 pass
-        if len(candidates) < budget:
-            # A short page reached the end of the scan. Resuming after its last
-            # ID would skip every earlier candidate, including new quarantines,
-            # for a whole pass.
-            self._candidate_after = None
+        # Checkpoint only after the page has been handled. A crash before
+        # checkpoint replays the page through the existing intent fences.
+        after_id = candidates[budget - 1][0] if len(candidates) >= budget else None
+        if after_id != cursor.get('after'):
+            checkpoint_recovery_walk(self.store, cursor, after_id)
+        if cutoff is not None:
+            self._park_failed_holds(now, cutoff, budget)
         return counts
+
+    def _park_failed_holds(self, now, cutoff, budget):
+        cursor = recovery_walk_cursor(self.store, RECOVERY_PARK_CURSOR)
+        rows = fresh_recovery_candidates(
+            self.store.client,
+            self.store.namespace,
+            0,
+            limit=budget,
+            after=cursor.get('after'),
+            before=cutoff,
+            recovery_state='failed_held',
+        )
+        for segment_id, _, _, _ in rows:
+            try:
+                self.protocol.park_quarantined(segment_id, now, before=cutoff)
+            except (BatchPrivacyBlocked, ProjectionBlocked):
+                continue
+        after = {'at': rows[-1][2], 'id': rows[-1][0]} if len(rows) == budget else None
+        if after != cursor.get('after'):
+            checkpoint_recovery_walk(self.store, cursor, after, RECOVERY_PARK_CURSOR)
 
     # -- Window pass: lately refused units first. Runs beside the sweep above, never inside it. --
 
@@ -979,6 +1014,7 @@ class QuarantineRecovery:
                     now - window,
                     limit=budget,
                     after=self._window_after[lane],
+                    catchup=lane == 'catchup',
                 )
             except Exception as error:
                 self._window_after[lane] = None
@@ -989,7 +1025,7 @@ class QuarantineRecovery:
                 )
                 break
             full = len(rows) >= min(budget, 64)
-            for index, (segment_id, owner_id, enqueued_at) in enumerate(rows):
+            for index, (segment_id, owner_id, _, enqueued_at) in enumerate(rows):
                 if len(admitted) >= budget:
                     # The pass is full: the next one continues right after the last row taken.
                     rows, full = rows[:index], True
@@ -997,10 +1033,11 @@ class QuarantineRecovery:
                 if (
                     owner_id
                     and segment_id not in skipped
-                    and experiment_enabled(RECOVERY_FRESH_DISPATCH_FLAG_KEY, owner_id)
+                    and (lane == 'catchup' or experiment_enabled(RECOVERY_FRESH_DISPATCH_FLAG_KEY, owner_id))
                 ):
                     admitted.append((segment_id, owner_id))
-                    oldest = enqueued_at if oldest is None else min(oldest, enqueued_at)
+                    if isinstance(enqueued_at, (float, int)):
+                        oldest = enqueued_at if oldest is None else min(oldest, enqueued_at)
             # A full page continues from its last row; a short one reached the newest unit, so the
             # next pass starts again at the window's oldest edge and finds what was refused since.
             self._window_after[lane] = {'at': rows[-1][2], 'id': rows[-1][0]} if full and rows else None
@@ -1023,7 +1060,9 @@ class QuarantineRecovery:
         window = recovery_fresh_window_seconds()
         fresh = self._window_candidates('fresh', window, budget)
         catchup = self._window_candidates(
-            'catchup', recovery_catchup_window_seconds(window) if window else 0, max(1, budget // CATCHUP_SHARE_DIVISOR)
+            'catchup',
+            recovery_catchup_window_seconds(window) if window else 0,
+            max(1, budget // CATCHUP_SHARE_DIVISOR),
         )
         planned, taken = [], set()
         for lane, rows in (('fresh', fresh), ('catchup', catchup)):

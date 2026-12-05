@@ -201,6 +201,8 @@ READINESS_DEPLOY_PROVIDERS = (
 RUNTIME_PROJECT_INPUT = '${{ vars.RUNTIME_GCP_PROJECT_ID }}'
 QA_PROJECT_INPUT = '${{ env.QA_PROJECT }}'
 QA_DATABASE_INPUT = '${{ env.QA_FIRESTORE_DATABASE }}'
+# SCA-6184: the runtime database follows the prod-environment variable FIRESTORE_DATABASE_ID; unset is (default).
+RUNTIME_DATABASE_INPUT = "${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}"
 DEPLOY_ENVIRONMENT = re.compile(
     r"^\$\{\{\s*github\.event\.inputs\.environment\s*==\s*'prod'\s*&&\s*'prod'\s*\|\|\s*'development'\s*\}\}$"
 )
@@ -820,8 +822,10 @@ def _gate_errors(step: dict, expanded: list[dict], index: int, job: dict, job_id
     project = str(with_block.get('project_id', ''))
     database = str(with_block.get('database', ''))
     if project == RUNTIME_PROJECT_INPUT:
-        if database and database != '(default)':
-            errors.append('readiness gate on the runtime project must use the (default) database')
+        if database and database not in ('(default)', RUNTIME_DATABASE_INPUT):
+            errors.append(
+                f'readiness gate on the runtime project must use the runtime database {RUNTIME_DATABASE_INPUT}'
+            )
     elif project == QA_PROJECT_INPUT:
         if database != QA_DATABASE_INPUT:
             errors.append('QA readiness gate must set database: ${{ env.QA_FIRESTORE_DATABASE }}')
