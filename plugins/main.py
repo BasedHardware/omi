@@ -55,3 +55,4 @@ app.include_router(subscription_router.router)
 
 # Notifications
 app.include_router(hey_omi.router)
+app.add_api_route('/health', hey_omi.health, include_in_schema=False)

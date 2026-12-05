@@ -75,6 +75,11 @@ checks:
     triggers: ["plugins/omi-pcloud-app/**", "plugins/omi-plugin-sdk/**", "backend/utils/plugin_transport.py", "backend/utils/plugin_backup_audio.py", "scripts/run-plugin-pcloud-tests.sh", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#20498 passed unrelated checks while UID-only relinking, default-on private export and destructive upload retries escaped its direct-coroutine tests; exercise real installed HTTP routing, encrypted durable state, backend-issued grants and failure recovery"
+  - id: zapier-contract-tests
+    command: ["bash", "scripts/run-plugin-zapier-tests.sh"]
+    triggers: ["plugins/zapier/**", "plugins/main.py", "plugins/notifications/hey_omi.py", "plugins/templates/setup_zapier.html", "plugins/requirements.txt", "plugins/omi-plugin-sdk/**", "backend/utils/plugin_transport.py", "scripts/run-plugin-zapier-tests.sh", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "#27253 exposed a shared health route collision and missing setup recovery page while the Zapier Python suite was absent from preflight"
   - id: speaker-identity-interpolation-ratchet
     command: ["python3", ".github/scripts/check_speaker_label_interpolation.py", "--changed-files", "{changed_files}", "--base", "{base}"]
     triggers: ["backend/**/*.py", "app/lib/**/*.dart", ".github/scripts/*speaker_label_interpolation.py", ".github/checks-manifest.yaml"]

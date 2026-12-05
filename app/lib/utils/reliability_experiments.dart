@@ -36,6 +36,7 @@ class ReliabilityExperiments {
 
   /// name -> what turning it on changes. Register here before using a name.
   static const Map<String, String> registered = {
+    'shared_capture_receipts': 'For positioned mono WALs, reconcile durable Listen packs before multipart upload.',
     'receipt_long_poll': 'In the foreground, wait for the 16 newest uploaded jobs using completion notes and '
         'poll outstanding jobs once a minute as a backstop, honoring longer server hints. Off: paced GETs only.',
     'receipt_check_during_drain': 'While one upload or drain is in flight, accepted jobs are status-checked every '
