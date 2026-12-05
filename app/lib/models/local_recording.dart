@@ -1,9 +1,11 @@
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/geolocation.dart';
+import 'package:omi/services/wals/recording_inventory.dart' show serverSyncLookbackSeconds;
 import 'package:omi/services/wals/wal.dart';
 
-/// The server transcribes audio up to this many days old, by recording time.
-const int phoneOnlyMaxAgeDays = 60;
+/// The server transcribes audio up to this many days old, by recording time: the same lookback
+/// orphan recovery derives from ([serverSyncLookbackSeconds]), so the two cannot drift.
+const int phoneOnlyMaxAgeDays = serverSyncLookbackSeconds ~/ Duration.secondsPerDay;
 
 /// Whole days since [r] was recorded.
 int phoneOnlyAgeDays(LocalRecording r, DateTime now) => now.difference(r.startedAt).inDays;

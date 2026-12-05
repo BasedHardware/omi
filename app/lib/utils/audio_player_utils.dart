@@ -184,15 +184,21 @@ class AudioPlayerUtils extends ChangeNotifier {
 
   /// One WAV per WAL, all in one system share sheet (Save to Files on iOS). Each file is decoded in a
   /// background isolate. Reads only: the WALs and their files are left as they were. Throws when a
-  /// WAL has no audio on this phone or a WAV cannot be built.
+  /// WAL has no audio on this phone or a WAV cannot be built. The WAVs go in one folder that the next
+  /// share empties first, so repeated saves of long recordings do not fill the phone.
   Future<ShareResultStatus> shareWalsAsAudio(List<Wal> wals) async {
     if (wals.isEmpty || !wals.every(canPlayOrShare)) {
       throw Exception('Audio file not available for sharing');
     }
 
+    final shareDir = Directory('${(await getTemporaryDirectory()).path}/omi-shared-audio');
+    // The previous share's files: its share sheet has closed by the time another share starts.
+    if (await shareDir.exists()) await shareDir.delete(recursive: true);
+    await shareDir.create(recursive: true);
+
     final files = <XFile>[];
     for (final wal in wals) {
-      final audioFilePath = await _getOrCreateAudioFile(wal, forSharing: true);
+      final audioFilePath = await _getOrCreateAudioFile(wal, forSharing: true, tempDir: shareDir);
       if (audioFilePath == null) {
         throw Exception('Unable to create shareable audio file');
       }
@@ -309,9 +315,9 @@ class AudioPlayerUtils extends ChangeNotifier {
     );
   }
 
-  Future<String?> _getOrCreateAudioFile(Wal wal, {bool forSharing = false}) async {
+  Future<String?> _getOrCreateAudioFile(Wal wal, {bool forSharing = false, Directory? tempDir}) async {
     final cacheKey = forSharing ? '${wal.id}_share' : wal.id;
-    final tempDir = await getTemporaryDirectory();
+    tempDir ??= await getTemporaryDirectory();
     final item = await _prepareWalWavWorkItem(wal, tempDir: tempDir, forSharing: forSharing);
     if (item == null) return null;
     if (item.cachedWavPath != null) return item.cachedWavPath;

@@ -120,7 +120,8 @@ class _YourDaysPageState extends State<YourDaysPage> {
     if (mounted) setState(() => _recapSettings = settings);
   }
 
-  Future<void> _loadWeek() async {
+  /// [fresh]: a pull to refresh, which reads the recaps again instead of reusing the pages read.
+  Future<void> _loadWeek({bool fresh = false}) async {
     final start = _weekStart;
     if (start == null) return;
     final generation = ++_weekGeneration;
@@ -129,7 +130,8 @@ class _YourDaysPageState extends State<YourDaysPage> {
       _weekFailed = false;
     });
     final range = DayRange(start, DateTime(start.year, start.month, start.day + 6));
-    final results = await Future.wait<Object>([_source.countsIn(range), _source.recapsFrom(start, today: _today)]);
+    final results =
+        await Future.wait<Object>([_source.countsIn(range), _source.recapsFrom(start, today: _today, fresh: fresh)]);
     if (!mounted || generation != _weekGeneration) return;
     final counts = results[0] as ({Map<DateTime, int> counts, bool ok, bool truncated});
     final recaps = results[1] as ({Map<String, DailySummary> byDate, bool ok, bool complete});
@@ -335,7 +337,7 @@ class _YourDaysPageState extends State<YourDaysPage> {
       list = OmiErrorState(message: l10n.yourDaysLoadFailed, onRetry: _loadWeek);
     } else {
       list = RefreshIndicator(
-        onRefresh: _loadWeek,
+        onRefresh: () => _loadWeek(fresh: true),
         color: OmiColors.onAccent,
         backgroundColor: OmiColors.accent,
         child: ListView(

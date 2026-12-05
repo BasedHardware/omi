@@ -119,4 +119,30 @@ void main() {
     expect(results.last.byDate.length, 90);
     expect(results.last.complete, isTrue);
   });
+
+  test('a fresh read reads the recaps again, so a recap written since shows', () async {
+    var all = [for (var i = 0; i < 10; i++) _recap(recapDateKey(DateTime(2026, 12, 4 - i)))];
+    final source = YourDaysSource(
+        loadRecaps: ({int limit = 30, int offset = 0}) async =>
+            (items: all.skip(offset).take(limit).toList(), ok: true));
+    final today = DateTime(2026, 12, 4);
+    final first = await source.recapsFrom(DateTime(2026, 11, 29), today: today);
+    expect(first.byDate['2026-12-04']?.headline, 'Invented headline 2026-12-04');
+
+    final rewritten = DailySummary(
+      id: 'r-2026-12-04',
+      date: '2026-12-04',
+      createdAt: DateTime(2026, 12, 4, 22),
+      headline: 'Rewritten headline',
+      overview: '',
+      stats: DayStats(totalConversations: 3),
+    );
+    all = [rewritten, ...all.skip(1)];
+    final again = await source.recapsFrom(DateTime(2026, 11, 29), today: today);
+    expect(again.byDate['2026-12-04']?.headline, 'Invented headline 2026-12-04',
+        reason: 'a plain read reuses the pages');
+    final fresh = await source.recapsFrom(DateTime(2026, 11, 29), today: today, fresh: true);
+    expect(fresh.byDate['2026-12-04']?.headline, 'Rewritten headline');
+    expect(fresh.complete, isTrue);
+  });
 }

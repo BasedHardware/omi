@@ -38,8 +38,6 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
-export 'package:omi/models/local_recording.dart' show phoneOnlyMaxAgeDays, phoneOnlyAgeDays, phoneOnlyTooOld;
-
 /// From this age on, a recording kept on the phone is worth an alert.
 const int phoneOnlyWarnAgeDays = 45;
 

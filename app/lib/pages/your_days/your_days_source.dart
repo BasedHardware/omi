@@ -47,15 +47,23 @@ class YourDaysSource {
   /// shared offset across its awaits, and two at once would skip a page.
   Future<void> _recapWalk = Future.value();
 
-  Future<({Map<String, DailySummary> byDate, bool ok, bool complete})> recapsFrom(DateTime from, {DateTime? today}) {
-    final walk = _recapWalk.then((_) => _walkRecaps(from, today: today));
+  /// [fresh] (a pull to refresh) reads the pages again from the newest, so recaps written or
+  /// rewritten since the last read replace the ones held here.
+  Future<({Map<String, DailySummary> byDate, bool ok, bool complete})> recapsFrom(DateTime from,
+      {DateTime? today, bool fresh = false}) {
+    final walk = _recapWalk.then((_) => _walkRecaps(from, today: today, fresh: fresh));
     _recapWalk = walk.then((_) {}, onError: (Object _) {});
     return walk;
   }
 
   Future<({Map<String, DailySummary> byDate, bool ok, bool complete})> _walkRecaps(DateTime from,
-      {DateTime? today}) async {
+      {DateTime? today, bool fresh = false}) async {
     final fromKey = recapDateKey(from);
+    if (fresh) {
+      _recapOffset = 0;
+      _recapsExhausted = false;
+      _oldestRecapDate = null;
+    }
     // About one recap a day: enough pages to reach [from], plus one, read at most this call.
     final daysBack = dayOnly(today ?? clock.now()).difference(dayOnly(from)).inDays;
     final budget = (daysBack ~/ _recapPage) + 2;
@@ -68,7 +76,12 @@ class YourDaysSource {
       pages++;
       _recapOffset += page.items.length;
       for (final r in page.items) {
-        _recaps.putIfAbsent(r.date, () => r);
+        // A first read keeps a recap this page wrote ([remember]); a fresh read takes the server's.
+        if (fresh) {
+          _recaps[r.date] = r;
+        } else {
+          _recaps.putIfAbsent(r.date, () => r);
+        }
         if (_oldestRecapDate == null || r.date.compareTo(_oldestRecapDate!) < 0) _oldestRecapDate = r.date;
       }
       if (page.items.length < _recapPage) _recapsExhausted = true;

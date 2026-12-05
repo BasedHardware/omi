@@ -306,6 +306,12 @@ void main() {
       expect(player.lastWorkerIsolateName, equals('decodeWalAudio'));
       expect(player.lastWorkerIsolateName, isNot(equals(Isolate.current.debugName)));
       expect(await File('${dir.path}/audio_2100.bin').exists(), isTrue, reason: 'sharing only reads the file');
+      final firstShare = List.of(shares);
+      await player.shareWalsAsAudio([first]);
+      for (final path in firstShare) {
+        expect(await File(path).exists(), isFalse, reason: 'the next share clears the last one\'s WAVs');
+      }
+      expect(await File(shares.last).exists(), isTrue);
     });
 
     test('refuses to share when a WAL has no audio on this phone', () async {
