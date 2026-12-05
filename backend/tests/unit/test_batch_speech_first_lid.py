@@ -1,8 +1,8 @@
-"""Speech-first language ID: probes hear a unit's speech, and a unit without speech is never probed.
+"""Speech-first language ID on the legacy sync file route, and the subtitle-credit filter.
 
-Covers the ``speech_first_lid`` experiment at batch intake (``intake._classify_unit``), the legacy sync file
-route (``batch_language.resolve_file``), the GPU worker's acceptance of the frozen ``no_speech`` proof, and
-the two kill-switched helpers in the same change (learned-profile evidence and subtitle-credit phrases).
+Covers the ``speech_first_lid`` experiment in ``batch_language.resolve_file`` (a file with under a second of
+strict-VAD speech goes to Parakeet without a probe; otherwise the probe hears the packed speech), the scan itself,
+and the kill-switched subtitle-credit filter in Velma batch parsing.
 """
 
 import io
@@ -13,20 +13,7 @@ import pytest
 from prometheus_client import REGISTRY
 
 from config import reliability_experiments
-from diarizer.batch_pipeline_models import stt_language
-from tests.unit.test_batch_admission_language import SPEECH, speaking
-from tests.unit.test_batch_language_decision_reuse import (
-    COLLECTION,
-    DOC_ID,
-    FakeFirestore,
-    JA,
-    defaults,  # noqa: F401  (autouse fixture: the batch language switches at their defaults)
-    per_unit_upload,
-    proofs,
-    store_for,
-    stored,
-)
-from tests.unit.test_batch_language_eligibility import upload
+from tests.unit.test_batch_language_decision_reuse import JA
 from utils.stt import batch_language, phantom_phrases, pre_recorded
 from utils.stt.batch_language import LanguageDecision, silent_decision
 
@@ -61,140 +48,6 @@ def probes(outcome, surface='batch'):
         REGISTRY.get_sample_value('omi_batch_pipeline_speech_probe_total', {'surface': surface, 'outcome': outcome})
         or 0.0
     )
-
-
-# Batch intake, per-unit route
-
-
-@pytest.mark.asyncio
-async def test_off_the_raw_unit_is_probed_and_vad_never_runs(monkeypatch):
-    speech_first(monkeypatch, on=False)
-    vad = scan(monkeypatch)
-    _, probe, contexts = await per_unit_upload(monkeypatch, FakeFirestore(), [EN])
-    assert not vad.called and probe.call_count == 1 and probe.call_args.args[1] != PACKED
-    assert proofs(contexts)[0]['stt_language_evidence'] == 'audio_lid'
-
-
-@pytest.mark.asyncio
-async def test_a_unit_with_speech_is_probed_on_its_packed_speech(monkeypatch):
-    speech_first(monkeypatch)
-    vad = scan(monkeypatch, (PACKED, 12.0))
-    _, probe, contexts = await per_unit_upload(monkeypatch, FakeFirestore(), [EN])
-    assert vad.call_count == 1 and vad.call_args.kwargs == {'surface': 'batch'}
-    assert probe.call_count == 1 and probe.call_args.args[1] == PACKED
-    assert proofs(contexts)[0]['stt_language'] == 'en'
-
-
-@pytest.mark.asyncio
-async def test_a_silent_unit_is_frozen_without_a_probe_and_never_remembered(monkeypatch):
-    speech_first(monkeypatch)
-    scan(monkeypatch, (None, 0.0))
-    db = FakeFirestore()
-    _, probe, contexts = await per_unit_upload(monkeypatch, db, [JA])
-    assert not probe.called and db.writes == []
-    assert proofs(contexts) == [
-        {
-            'stt_language': 'en',
-            'stt_language_evidence': 'no_speech',
-            'stt_language_confidence': 1.0,
-            'stt_language_probe_seconds': 0.0,
-        }
-    ]
-
-
-@pytest.mark.asyncio
-async def test_silence_after_speech_does_not_reuse_or_spread_the_speech_answer(monkeypatch):
-    speech_first(monkeypatch)
-    scan(monkeypatch, (None, 0.0), (PACKED, 20.0), (None, 0.0))
-    db = FakeFirestore()
-    _, probe, contexts = await per_unit_upload(monkeypatch, db, [JA], unit_count=3)
-    # Only the speech unit is probed. Its multilingual answer is remembered, but a later silent unit is still
-    # decided silent rather than inheriting it.
-    assert probe.call_count == 1 and probe.call_args.args[1] == PACKED and db.writes
-    assert [(p['stt_language'], p['stt_language_evidence']) for p in proofs(contexts)] == [
-        ('en', 'no_speech'),
-        ('ja', 'audio_lid'),
-        ('en', 'no_speech'),
-    ]
-
-
-@pytest.mark.asyncio
-async def test_a_conversation_remembered_multilingual_does_not_send_its_silent_units_to_a_vendor(monkeypatch):
-    speech_first(monkeypatch)
-    scan(monkeypatch, (None, 0.0), (PACKED, 8.0))
-    db = FakeFirestore()
-    db.docs[COLLECTION, DOC_ID] = stored()
-    _, probe, contexts = await per_unit_upload(monkeypatch, db, [], unit_count=2)
-    # The silent unit is frozen to English; the speech unit reuses the remembered answer without a probe.
-    assert not probe.called
-    assert [(p['stt_language'], p['stt_language_evidence']) for p in proofs(contexts)] == [
-        ('en', 'no_speech'),
-        ('ja', 'audio_lid'),
-    ]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('result', [RuntimeError('vad'), (None, None)], ids=['vad_failure', 'unscanned'])
-async def test_a_vad_failure_or_an_undecided_scan_keeps_the_raw_probe(monkeypatch, result):
-    speech_first(monkeypatch)
-    scan(monkeypatch, result)
-    _, probe, contexts = await per_unit_upload(monkeypatch, FakeFirestore(), [EN])
-    assert probe.call_count == 1 and probe.call_args.args[1] != PACKED
-    assert proofs(contexts)[0]['stt_language_evidence'] == 'audio_lid'
-
-
-# Batch intake, sampled route (its own VAD already ran)
-
-
-@pytest.mark.asyncio
-async def test_sampled_silent_unit_is_decided_without_a_probe_and_speech_is_not_rescanned(monkeypatch):
-    speech_first(monkeypatch)
-    vad = scan(monkeypatch)
-    speaking(monkeypatch, None, SPEECH)
-    db = FakeFirestore()
-    response, staged, probe = await upload(
-        monkeypatch,
-        user_language='en',
-        conversation_language='und',
-        mode='on',
-        unit_count=2,
-        store=store_for(db),
-        decision=EN,
-    )
-    assert response.status_code == 503 and len(staged) == 1
-    assert not vad.called and probe.call_count == 1 and probe.call_args.args[1] == SPEECH and db.writes == []
-
-
-@pytest.mark.asyncio
-async def test_a_unit_with_under_a_second_of_speech_keeps_the_raw_probe(monkeypatch):
-    # Parakeet's empty answer for it would still start empty-ASR vendor recovery (SCA-6889), so it is not
-    # decided silent; today's raw probe decides it.
-    speech_first(monkeypatch)
-    scan(monkeypatch, (None, 0.5))
-    _, probe, contexts = await per_unit_upload(monkeypatch, FakeFirestore(), [EN])
-    assert probe.call_count == 1 and probe.call_args.args[1] != PACKED
-    assert proofs(contexts)[0]['stt_language_evidence'] == 'audio_lid'
-
-
-@pytest.mark.asyncio
-async def test_sampled_unit_with_any_speech_keeps_its_probe(monkeypatch):
-    speech_first(monkeypatch)
-    vad = scan(monkeypatch)
-    speaking(monkeypatch, pcm_wav(0.5), SPEECH)
-    response, staged, probe = await upload(
-        monkeypatch, user_language='en', conversation_language='und', mode='on', unit_count=2, decision=EN
-    )
-    assert response.status_code == 503 and len(staged) == 1 and probe.call_count == 2 and not vad.called
-
-
-@pytest.mark.asyncio
-async def test_a_declared_language_that_is_never_probed_pays_no_scan(monkeypatch):
-    speech_first(monkeypatch)
-    vad = scan(monkeypatch)
-    response, staged, probe = await upload(
-        monkeypatch, user_language='en', single=True, conversation_language='en', mode='dark'
-    )
-    assert not vad.called
 
 
 # Legacy sync file route
@@ -301,15 +154,6 @@ def test_speech_probe_skips_audio_it_cannot_scan():
 def test_silent_decision_keeps_a_parakeet_declaration_else_english(declared, language):
     decision = silent_decision(declared, 0.5)
     assert (decision.language, decision.evidence, decision.parakeet_safe) == (language, 'no_speech', True)
-
-
-# The GPU worker's view of the frozen proof
-
-
-@pytest.mark.parametrize(('evidence', 'accepted'), [('no_speech', True), ('audio_lid', True), ('guess', False)])
-def test_worker_accepts_a_no_speech_proof_for_a_supported_language(evidence, accepted):
-    context = {'stt_language': 'en', 'stt_language_evidence': evidence, 'stt_language_confidence': 1.0}
-    assert stt_language(context, duration_seconds=60.0) == ('en' if accepted else None)
 
 
 # Subtitle-credit phrases

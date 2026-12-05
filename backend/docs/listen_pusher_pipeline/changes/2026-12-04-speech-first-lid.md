@@ -1,4 +1,4 @@
-# Language ID hears speech, not silence
+# Legacy sync language ID hears speech, not silence
 
 Contract: [batch admission language](../../listen_pusher_pipeline.mdx). Related: the multilingual-profile rule
 ([2026-11-26](2026-11-26-multilingual-profile-routing.md)) and
@@ -21,24 +21,17 @@ from Modulate (Velma) `multi` transcripts. Three loops feed it:
 
 **Change.** Three parts, each with its own switch.
 
-- *Speech-first LID* (per-account rule `speech_first_lid`, default off). Before a probe, strict local VAD
-  (`offline_pcm_speech_segments`, the sampled path's VAD) measures the unit's speech, up to 600 s:
-  - Batch intake (`intake._classify_unit` → `batch_language.speech_first_input`):
-    - No speech at all: no probe and no vendor call. The unit is decided silent: the declared language when
-      Parakeet serves it, else `en`, evidence `no_speech`. It is never remembered for the conversation. The GPU
-      worker's proof check accepts `no_speech`, and its own strict VAD closes the unit as silence.
-    - Under 1 s of speech: today's raw probe. Parakeet's empty answer for such a unit would still start empty-ASR
-      recovery, which calls a vendor. Closing those as silence needs the batch-custody silence rule, a follow-up on
-      SCA-6889.
-    - 1 s or more: the probe is the packed speech instead of the raw first 30 s.
-  - Legacy sync (`batch_language.resolve_file`): a file with under 1 s of speech goes to Parakeet with no probe.
-    Legacy sync has no empty-ASR recovery.
-  - A VAD failure, audio that is not 16 kHz mono, or a unit longer than 600 s without speech in its first 600 s
+- *Speech-first LID on legacy sync* (per-account rule `speech_first_lid`, default off). Before a legacy sync file's
+  probe (`batch_language.resolve_file`), strict local VAD (`offline_pcm_speech_segments`) measures its speech, up to
+  600 s:
+  - under 1 s: no probe and no vendor call; the file goes to Parakeet (declared language when Parakeet serves it,
+    else `en`). Legacy sync has no empty-ASR recovery, so Parakeet's empty answer means no segments.
+  - otherwise the probe is the packed speech (at most 30 s) instead of the raw first 30 s.
+  - a VAD failure, audio that is not 16 kHz mono, or a file longer than 600 s without speech in its first 600 s
     keeps today's raw probe.
-  - The check runs before the conversation memo, so a memo written from an earlier silent probe cannot send a
-    silent unit to a vendor. A silent unit sends no audio anywhere, so it needs no probe authorization. The
-    sampled path already ran VAD; its silent units are decided silent without a second scan. A declared language
-    that is never probed pays no scan.
+  Batch-pipeline intake is unchanged here. There, a sub-second unit sent to Parakeet would still start empty-ASR
+  recovery and a Modulate call, because the batch-custody silence rule closes only zero measured speech. That part
+  moves to a follow-up with that rule (SCA-6889, branch `fix/speech-first-batch-intake`).
 - *Profile learns from evidence* (`STT_LANGUAGE_LEARNING_EVIDENCE_REQUIRED`, default on). A provider-labelled
   live segment teaches `language_counts` only with at least 24 letters (a Han, kana, Hangul or Thai letter
   counts 3). Telemetry counts are unchanged. Profiles already poisoned age out over the 20-session window.
@@ -50,18 +43,15 @@ from Modulate (Velma) `multi` transcripts. Three loops feed it:
   silence answer is), not a parse error. On the provider route an empty answer is `empty_asr`, so it enters the
   same bounded recovery as Velma's silence today.
 
-**Unchanged.** Shadow intake still probes raw audio (its comparison rows describe today's serving). Recovery's
-`language_guarded` rules, the quarantine drain (SCA-6641) and the vendor routing table are untouched. The
-language receipt maps `no_speech` to `unavailable` like any other non-`audio_lid`/`declared` evidence.
+**Unchanged.** Batch-pipeline intake, shadow intake, the GPU worker, recovery's `language_guarded` rules, the
+quarantine drain (SCA-6641) and the vendor routing table.
 
-**Metrics.** `omi_batch_pipeline_speech_probe_total{surface,outcome}` (speech, sub_second, silent, unscanned) counts only
-admitted accounts. `omi_batch_pipeline_phantom_phrase_dropped_total{provider,outcome}` (utterance, partial).
+**Metrics.** `omi_batch_pipeline_speech_probe_total{surface,outcome}` (speech, sub_second, silent, unscanned;
+surface `prerecorded`) counts only admitted accounts. `omi_batch_pipeline_phantom_phrase_dropped_total{provider,outcome}` (utterance, partial).
 Both are inside the sync profiles' `batch_pipeline_` keep rule.
 
-**Rollout.** No rule exists, so a merge changes nothing for batch LID. The GPU workers must run this build
-before the first rule (an older worker treats a `no_speech` unit as having no proven language). Then: internal
-allow list → 5% → 25% → 100%, 24 h each. Clean: silent outcomes rise with the admitted share while probe audio,
-Modulate seconds and the `ja` share of `omi_batch_pipeline_language_detection_total` fall; Soniox seconds,
-vendor errors and quarantine inflow do not rise. Guard: Parakeet empty-ASR share and words per speech second
-must not fall more than 10% over a full 24 h window. Rollback: deactivate the rule, or set either env switch to
-false. No data migration.
+**Rollout.** No rule exists, so a merge changes nothing for language ID. Internal allow list → 5% → 25% → 100%, 24 h
+each. Clean: silent and sub-second outcomes rise with the admitted share while probe audio, Modulate seconds and the
+`ja` share of `omi_batch_pipeline_language_detection_total` fall; vendor errors do not rise. Guard: real-word counts
+on legacy-synced conversations of internal accounts do not fall. Rollback: deactivate the rule, or set either env
+switch to false. No data migration.

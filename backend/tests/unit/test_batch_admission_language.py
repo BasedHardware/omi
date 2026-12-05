@@ -825,8 +825,7 @@ def declared_route(monkeypatch):
     state = SimpleNamespace(on=False, reads=[], routes=[])
 
     def resolver(key, uid):
-        if key == DECLARED_ROUTE:  # other experiments (speech_first_lid) are read per unit and stay off
-            state.reads.append((key, uid))
+        state.reads.append((key, uid))
         return state.on and key == DECLARED_ROUTE and uid == 'synthetic-owner'
 
     async def warmer(uid):

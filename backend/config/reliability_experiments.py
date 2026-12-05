@@ -256,13 +256,11 @@ EXPERIMENTS = {
         'recent. The same pause applies. Off, every such upload is queued as recent, as before.'
     ),
     SPEECH_FIRST_LID_FLAG_KEY: (
-        'Batch and legacy-sync language ID hear speech, never silence (utils/stt/batch_language.py speech_probe). '
-        'A unit or legacy segment is first scanned with the local strict VAD. With less than 1 s of speech it is '
-        'silence for routing: no paid language probe, frozen to the declared Parakeet language (else en), '
-        'transcribed by Parakeet, and never remembered as the conversation\'s multilingual decision. With speech, '
-        'the language probe is that packed speech instead of the raw first 30 s. Off: every unit is probed on its '
-        'raw first 30 s, where near-silence reads as Japanese, Norwegian or Swedish and the multilingual vendor '
-        'then writes invented text.'
+        'Legacy-sync language ID hears speech, never silence (utils/stt/batch_language.py resolve_file). A legacy '
+        'segment file is first scanned with the local strict VAD. With less than 1 s of speech it goes to Parakeet '
+        '(declared language when Parakeet serves it, else en) with no paid language probe. With speech, the probe '
+        'is that packed speech instead of the raw first 30 s. Off: every file is probed on its raw first 30 s, where '
+        'near-silence reads as Japanese, Norwegian or Swedish and Velma multi then writes invented text.'
     ),
     DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY: (
         'Batch upload intake, for a multilingual-profile user only (config/batch_pipeline_language.py '

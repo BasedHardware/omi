@@ -472,36 +472,6 @@ def silent_decision(declared, seconds) -> 'LanguageDecision':
     return LanguageDecision(language, 1.0, 'no_speech', seconds)
 
 
-async def speech_first_input(owner, declared, wav, strict_speech=None):
-    """(probe audio, silent decision or None) for one batch unit under ``speech_first_lid``.
-
-    A unit with no strict-VAD speech at all is decided silent without a probe; the GPU worker's own strict VAD then
-    closes it as silence. A unit with under SPEECH_FLOOR_SECONDS of speech keeps today's raw probe: if Parakeet
-    returned nothing for it, empty-ASR recovery would still call a vendor (SCA-6889). Longer speech is probed on its
-    packed speech. ``strict_speech`` is the caller's own VAD verdict (True: ``wav`` is packed speech; False: none;
-    None: scan here). A declared language that is never probed, the rule off, or an undecided scan or VAD failure:
-    the audio unchanged and no decision.
-    """
-    from config import reliability_experiments
-    from utils.executors import run_blocking, sync_executor
-
-    if strict_speech is True or not would_probe(declared):
-        return wav, None
-    await reliability_experiments.warm(owner, reliability_experiments.SPEECH_FIRST_LID_FLAG_KEY)
-    if not speech_first_enabled(owner):
-        return wav, None
-    if strict_speech is False:
-        SPEECH_PROBES.labels('sampled', 'silent').inc()
-        return wav, silent_decision(declared, 0.0)
-    try:
-        speech, seconds = await run_blocking(sync_executor, speech_probe, wav, surface='batch')
-    except Exception:
-        return wav, None
-    if speech is None and seconds == 0.0:
-        return wav, silent_decision(declared, seconds)
-    return (wav if speech is None else speech), None
-
-
 def resolve_file(language, path, *, selector, before_probe=None, uid=None):
     """Return the final provider before a sync segment's dispatch/accounting.
 
