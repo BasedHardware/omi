@@ -19,6 +19,10 @@
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
+  "backend/database/batch_pipeline_projection_hold.py:collection": {
+    "policy": "storage",
+    "reason": "Follow-up precheck hint: reads the owner-scoped target conversation's record seal barrier, by id, only to decide whether a quarantine hold would expedite first notes; never authorizes a write."
+  },
   "backend/database/batch_pipeline_projection_release.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."

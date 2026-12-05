@@ -997,6 +997,7 @@ NON_JOB_STATE_MODULES = {
 PROJECTION_STATE_MODULES = (
     'database/batch_pipeline_source_fallback.py',
     'database/batch_pipeline_projection.py',
+    'database/batch_pipeline_projection_hold.py',
     'database/batch_pipeline_projection_privacy.py',
     'database/batch_pipeline_projection_release.py',
     'database/batch_pipeline_projection_session.py',

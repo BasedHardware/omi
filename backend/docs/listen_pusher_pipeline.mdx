@@ -8700,6 +8700,21 @@ It verifies their full binding, owner and segment identity before any write;
 persisted side effects and receipt payloads are untouched. This prevents ready
 siblings leaving discovery one per later pass. The same kill switch restores
 single-row hold hints as well as independent completion probes.
+With the default-on `BATCH_PIPELINE_PROJECTION_HOLD_UNCHANGED_SKIP_ENABLED`,
+the hold leaves an already-ready row with a finite follow-up due stamp
+unwritten unless its state, finish clock or backoff step would change, and a
+repair of those keeps the stamp: a stamp at or before now is already due and a
+later one is a deferral. A sibling hint without a job bound to the upload
+makes the precheck take the full path. `false`
+restores the unconditional update. With the default-on
+`BATCH_PIPELINE_FOLLOWUP_SIBLING_PRECHECK_ENABLED`, a periodically discovered
+attempt on a ready async row returns `incomplete` before its session check when
+sibling hints show that accounting would stop and the hold would write
+nothing. Same-page siblings share one verdict per binding, wakes and owed or
+outbox attempts never use it, and the exit seeds no durable due-clock
+preimage. While the durable follow-up due clock is active the precheck stands
+down, so the full path defers the row from its validated snapshot. `false`
+restores the full attempt (#27410).
 
 The execution read origin `task:batch_projection_followup` covers these row
 fences and sibling completion scans; candidate discovery runs in its caller's
