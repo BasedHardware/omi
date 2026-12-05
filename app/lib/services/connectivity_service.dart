@@ -21,8 +21,23 @@ class ConnectivityService with WidgetsBindingObserver {
     Duration(minutes: 5),
   ];
 
-  static final ConnectivityService _instance = ConnectivityService._internal();
-  factory ConnectivityService() => _instance;
+  static ConnectivityService? _instance;
+  factory ConnectivityService() => _instance ??= ConnectivityService._internal();
+
+  /// The HTTP pool can report a failed transport even before app startup.
+  /// Only probe an initialized, online service. Offline recovery has its own
+  /// backoff, and a test that never initializes the singleton stays hermetic.
+  static void recheckIfInitialized() {
+    final service = _instance;
+    if (service == null ||
+        service._disposed ||
+        !service._isInitialized ||
+        !service._eventDriven ||
+        !service._isConnected) {
+      return;
+    }
+    unawaited(service.recheck());
+  }
 
   ConnectivityService._internal()
       : _readInterfaces = null,
@@ -103,6 +118,7 @@ class ConnectivityService with WidgetsBindingObserver {
   bool _resumeAgain = false;
   Future<bool>? _inFlightProbe;
   Stopwatch? _sinceLastProbe;
+  ({Timer timer, Completer<bool> result})? _queuedRecheck;
   Timer? _offlineRetry;
   int _offlineRetryIndex = 0;
 
@@ -121,7 +137,7 @@ class ConnectivityService with WidgetsBindingObserver {
       // Subscribe before the snapshot so an interface change during startup
       // takes precedence over the older snapshot.
       _connectivitySubscription = (_interfaceChanges ?? _connectivity.onConnectivityChanged).listen(
-        (result) => unawaited(_handleConnectivityChange(result)),
+        (result) => unawaited(_handleConnectivityChange(result, debounceUnchanged: true)),
         onError: (Object error) {
           _interfaceStale = true;
           Logger.debug('Network interface stream failed: ${error.runtimeType}');
@@ -134,7 +150,7 @@ class ConnectivityService with WidgetsBindingObserver {
         );
       }
       final result = await _checkConnectivity();
-      if (_isCurrentNetwork(revision)) await _handleConnectivityChange(result, refreshUnchanged: true);
+      if (_isCurrentNetwork(revision)) await _handleConnectivityChange(result);
       if (!_disposed) _isInitialized = true;
     } catch (_) {
       _invalidateNetworkWork();
@@ -200,11 +216,11 @@ class ConnectivityService with WidgetsBindingObserver {
       // A same-type replacement can still invalidate a pre-resume probe.
       _invalidateNetworkWork();
     }
-    await _handleConnectivityChange(result, refreshUnchanged: true);
+    await _handleConnectivityChange(result);
   }
 
-  /// Revalidate after a transport failure. Concurrent callers join the current
-  /// interface's probe. A recent probe supplies the cached answer for 3 seconds.
+  /// Revalidate after a transport failure. Concurrent callers share a probe,
+  /// deferring it if necessary to keep three seconds between probe starts.
   Future<bool> recheck() => _refreshInternet(debounce: true);
 
   void dispose() {
@@ -234,16 +250,20 @@ class ConnectivityService with WidgetsBindingObserver {
     _probeRevision++;
     _inFlightProbe = null;
     _sinceLastProbe = null;
+    final queued = _takeQueuedRecheck();
+    // Let the synchronous interface update publish before answering a
+    // superseded recheck with the current state.
+    queued?.complete(Future<bool>.microtask(() => _isConnected));
     _resetOfflineRetry();
   }
 
   bool _isCurrentNetwork(int network) => !_disposed && network == _networkRevision;
 
-  Future<void> _handleConnectivityChange(List<ConnectivityResult> result, {bool refreshUnchanged = false}) async {
+  Future<void> _handleConnectivityChange(List<ConnectivityResult> result, {bool debounceUnchanged = false}) async {
     if (_disposed) return;
     final signature = networkSignature(result);
     if (_eventDriven && _networkSignature == signature) {
-      if (refreshUnchanged) await _refreshInternet();
+      await _refreshInternet(debounce: debounceUnchanged);
       return;
     }
     _invalidateNetworkWork();
@@ -267,12 +287,35 @@ class ConnectivityService with WidgetsBindingObserver {
       final pending = _inFlightProbe;
       if (pending != null) return pending;
     }
-    final sinceLastProbe = _sinceLastProbe;
-    if (debounce && sinceLastProbe != null && sinceLastProbe.elapsed < _recheckInterval) {
-      return Future.value(_isConnected);
+    final elapsed = _sinceLastProbe?.elapsed ?? _recheckInterval;
+    if (debounce && elapsed < _recheckInterval) {
+      return _queueRecheck(_recheckInterval - elapsed);
     }
     _sinceLastProbe = _newStopwatch()..start();
-    return _inFlightProbe = _probe(_networkRevision, ++_probeRevision);
+    final pending = _inFlightProbe = _probe(_networkRevision, ++_probeRevision);
+    _takeQueuedRecheck()?.complete(pending);
+    return pending;
+  }
+
+  Future<bool> _queueRecheck(Duration delay) {
+    final queued = _queuedRecheck;
+    if (queued != null) return queued.result.future;
+    final network = _networkRevision;
+    final result = Completer<bool>();
+    _queuedRecheck = (
+      timer: Timer(delay, () {
+        if (_isCurrentNetwork(network)) unawaited(_refreshInternet());
+      }),
+      result: result,
+    );
+    return result.future;
+  }
+
+  Completer<bool>? _takeQueuedRecheck() {
+    final queued = _queuedRecheck;
+    _queuedRecheck = null;
+    queued?.timer.cancel();
+    return queued?.result;
   }
 
   Future<bool> _probe(int network, int probe) async {

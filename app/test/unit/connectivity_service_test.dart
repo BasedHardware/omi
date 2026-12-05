@@ -93,39 +93,69 @@ void main() {
     });
   });
 
-  test('observed interface distinguishes mixed transports and ignores reordering', () {
+  test('a same-interface OS event rechecks once without reporting a network switch', () {
     _exercise((h) {
       expect(h.service.observedInterface, 'unknown');
       h.boot();
       expect(h.service.observedInterface, 'wifi');
       h.interfaces.add([ConnectivityResult.vpn, ConnectivityResult.wifi]);
       h.answer(true);
-      h.interfaces.add([ConnectivityResult.wifi, ConnectivityResult.vpn]);
-      h.time.flushMicrotasks();
+      for (var i = 0; i < 5; i++) {
+        h.interfaces.add([ConnectivityResult.wifi, ConnectivityResult.vpn]);
+      }
       expect(h.service.observedInterface, 'mixed');
       expect(h.networkChanges, 1);
       expect(h.probes, hasLength(2));
+      expect(h.time.pendingTimers, hasLength(1));
+      h.time.elapse(const Duration(seconds: 3));
+      expect(h.probes, hasLength(3));
+      h.answer(true);
+      expect(h.networkChanges, 1);
+      expect(h.time.pendingTimers, isEmpty);
     });
   });
 
-  test('recheck debounces recent results and coalesces concurrent callers', () {
+  test('a transport recheck within the debounce window detects same-interface outage and recovery', () {
     _exercise((h) {
       h.boot();
-      bool? cached;
+      bool? reached;
+      final pending = h.service.recheck();
+      expect(h.service.recheck(), same(pending));
+      pending.then((value) => reached = value);
       h.time.elapse(const Duration(milliseconds: 2999));
-      h.service.recheck().then((value) => cached = value);
-      h.time.flushMicrotasks();
-      expect(cached, isTrue);
+      expect(reached, isNull, reason: 'the only failure signal must get a fresh probe');
       expect(h.probes, hasLength(1));
 
       h.time.elapse(const Duration(milliseconds: 1));
-      bool? fresh;
-      final pending = h.service.recheck();
-      expect(h.service.recheck(), same(pending));
-      pending.then((value) => fresh = value);
       h.answer(false);
-      expect(fresh, isFalse);
+      expect(reached, isFalse);
+      expect(h.service.isConnected, isFalse);
+      expect(h.service.observedInterface, 'wifi');
+      expect(h.changes, [false]);
+      expect(h.time.pendingTimers, hasLength(1));
+      h.time.elapse(const Duration(seconds: 14));
       expect(h.probes, hasLength(2));
+      h.time.elapse(const Duration(seconds: 1));
+      expect(h.probes, hasLength(3));
+      h.answer(true);
+      expect(h.changes, [false, true]);
+      expect(h.networkChanges, 0);
+      expect(h.time.pendingTimers, isEmpty);
+      h.time.elapse(const Duration(hours: 1));
+      expect(h.probes, hasLength(3));
+    });
+  });
+
+  test('interface loss cancels a deferred recheck', () {
+    _exercise((h) {
+      h.boot();
+      bool? reached;
+      h.service.recheck().then((value) => reached = value);
+      h.emit(ConnectivityResult.none);
+      h.time.elapse(const Duration(seconds: 3));
+      expect(reached, isFalse);
+      expect(h.probes, hasLength(1));
+      expect(h.time.pendingTimers, isEmpty);
     });
   });
 

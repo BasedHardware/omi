@@ -197,6 +197,33 @@ void main() {
     });
   });
 
+  test('a hung platform location fix is bounded by the remaining capture budget', () {
+    final original = GeolocatorPlatform.instance;
+    final platform = _HangingLocationPlatform();
+    GeolocatorPlatform.instance = platform;
+    addTearDown(() => GeolocatorPlatform.instance = original);
+
+    fakeAsync((time) {
+      final capture = ConversationLocationCapture(
+        newStopwatch: clock.stopwatch,
+        isLocationServiceEnabled: () async => true,
+        checkPermission: () async => LocationPermission.whileInUse,
+        getLastKnownPosition: () => Future<Position?>.delayed(const Duration(milliseconds: 2500), () => null),
+      );
+      var completed = false;
+      capture.capture().then((result) {
+        expect(result, isNull);
+        completed = true;
+      });
+
+      time.elapse(const Duration(milliseconds: 2999));
+      expect(platform.settings?.timeLimit, const Duration(milliseconds: 500));
+      expect(completed, isFalse);
+      time.elapse(const Duration(milliseconds: 1));
+      expect(completed, isTrue);
+    });
+  });
+
   test('preserves the snapshot when the compatibility upload fails', () async {
     final capture = ConversationLocationCapture(
       isLocationServiceEnabled: () async => true,
@@ -266,6 +293,16 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(uploadedLatitudes, [1, 2]);
   });
+}
+
+class _HangingLocationPlatform extends GeolocatorPlatform {
+  LocationSettings? settings;
+
+  @override
+  Future<Position> getCurrentPosition({LocationSettings? locationSettings}) {
+    settings = locationSettings;
+    return Completer<Position>().future;
+  }
 }
 
 Position _position({required double latitude, required double longitude, DateTime? timestamp}) {

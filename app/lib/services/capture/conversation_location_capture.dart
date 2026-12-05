@@ -181,7 +181,7 @@ class ConversationLocationCapture {
       final budget = remaining < currentPositionTimeout ? remaining : currentPositionTimeout;
       try {
         final readCurrent = _getCurrentPosition;
-        position = await (readCurrent == null ? _defaultCurrentPosition(budget) : readCurrent().timeout(budget));
+        position = await (readCurrent == null ? _defaultCurrentPosition(budget) : readCurrent()).timeout(budget);
       } catch (e) {
         Logger.log('Fresh conversation location fix failed: $e');
       }
