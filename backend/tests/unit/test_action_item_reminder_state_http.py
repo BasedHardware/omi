@@ -28,11 +28,11 @@ class ReminderMemoryRepository:
         assert uid == TEST_UID
         return deepcopy(self.rows.get(task_id))
 
-    def create(self, uid, payload, idempotency_key=None):
+    def create(self, uid, payload, idempotency_key=None, *, document_id=None, **_kwargs):
         assert uid == TEST_UID
         if idempotency_key and idempotency_key in self.idempotency:
             return self.idempotency[idempotency_key]
-        task_id = f'task-{len(self.created) + 1}'
+        task_id = document_id or f'task-{len(self.created) + 1}'
         self.rows[task_id] = {'id': task_id, **deepcopy(payload)}
         self.created.append(task_id)
         if idempotency_key:
@@ -75,7 +75,7 @@ def build_reminder_test_app(monkeypatch, *, expose_effects=False):
     monkeypatch.setattr(action_items.action_items_db, 'update_action_item', repo.update)
     monkeypatch.setattr(action_items.action_items_db, 'mark_action_item_completed', repo.mark_completed)
     monkeypatch.setattr(action_items.task_links, 'validate_task_links', lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(action_items, 'upsert_action_item_vector', lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(action_items, 'upsert_action_item_vector', lambda *_args, **_kwargs: [0.1])
     monkeypatch.setattr(action_items, 'upsert_action_item_vectors_batch', lambda *_args, **_kwargs: None)
     monkeypatch.setattr(action_items, 'submit_with_context', lambda *_args, **_kwargs: None)
     monkeypatch.setattr(action_items, 'record_product_event', lambda *_args, **_kwargs: None)
