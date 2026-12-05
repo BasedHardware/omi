@@ -11,7 +11,11 @@ class OmiFlagsApi {
   final ApiSend? send;
 
   Future<ApiResult<List<wire.GeneratedClientFlag>>> getClientFlags() => executeApi(
-        request: ApiRequest(url: '${Env.apiBaseUrl}v1/flags?surface=mobile', method: 'GET'),
+        request: ApiRequest(
+          url: '${Env.apiBaseUrl}v1/flags?surface=mobile',
+          method: 'GET',
+          headers: {if (Env.isTestFlight) 'X-Omi-Install-Channel': 'testflight'},
+        ),
         send: send,
         decode: (body) {
           final row = jsonDecode(body);

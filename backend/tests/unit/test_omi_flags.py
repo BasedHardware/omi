@@ -212,6 +212,41 @@ def test_first_load_failure_resolves_none(store, monkeypatch):
     assert omi_flags.resolve('proactivity_v2', 'u') is None
 
 
+@pytest.mark.parametrize(
+    'platform,channels,uid,active,enabled',
+    [
+        ('ios', ['testflight'], 'new', True, True),
+        ('ios', [], 'new', True, False),
+        ('ios', ['beta'], 'new', True, False),
+        ('ios', ['testflight', 'store'], 'new', True, False),
+        ('android', ['testflight'], 'new', True, False),
+        ('ios', [], 'pilot', True, True),
+        ('ios', ['testflight'], 'denied', True, False),
+        ('ios', ['testflight'], 'new', False, False),
+    ],
+)
+def test_chunk_diagnostics_install_or_account_cohort(store, platform, channels, uid, active, enabled):
+    key = 'mobile-private-chunk-diagnostics'
+    config = {
+        'active': active,
+        'rollout_percentage': 0,
+        'surfaces': ['mobile'],
+        'allow_uids': ['pilot'],
+        'deny_uids': ['denied'],
+    }
+    store.docs = {key: config, 'unrelated': config}
+    app = FastAPI()
+    app.include_router(flags_router.router)
+    app.dependency_overrides[get_current_user_uid] = lambda: uid
+    headers = [('X-App-Platform', platform), *(('X-Omi-Install-Channel', channel) for channel in channels)]
+    response = TestClient(app).get('/v1/flags', params={'surface': 'mobile'}, headers=headers)
+    assert response.status_code == 200
+    assert {f['key']: f['enabled'] for f in response.json()['flags']} == {
+        key: enabled,
+        'unrelated': uid == 'pilot' and active,
+    }
+
+
 def test_client_flags_endpoint_filters_by_surface(store):
     store.docs = {
         'mac-on': {'active': True, 'rollout_percentage': 100, 'surfaces': ['macos'], 'payload': '{"a":1}'},
