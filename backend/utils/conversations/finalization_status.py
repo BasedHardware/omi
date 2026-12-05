@@ -25,7 +25,7 @@ def project(uid: str, conversation_id: str, conversation: dict[str, Any] | None)
     ):
         revision = conversation.get('finalization_revision')
         if type(revision) is int and revision > 0:
-            job_id = jobs_db._job_id(uid, conversation_id, revision)
+            job_id = jobs_db.derive_job_id(uid, conversation_id, revision)
     if not isinstance(job_id, str) or not job_id:
         return None
     folded = (

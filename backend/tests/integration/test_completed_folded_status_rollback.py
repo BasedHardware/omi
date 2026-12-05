@@ -91,7 +91,7 @@ def test_status_route_resolves_unreadable_terminal_custody_without_live_binding(
     client, uid, _ = store
     cid = 'unreadable-capture'
     row = client.document(f'users/{uid}/conversations/{cid}')
-    job_id = jobs_db._job_id(uid, cid, 1)
+    job_id = jobs_db.derive_job_id(uid, cid, 1)
     row.set(
         {
             'id': cid,

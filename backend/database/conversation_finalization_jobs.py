@@ -365,6 +365,10 @@ def _job_id(uid: str, conversation_id: str, revision: int) -> str:
     return document_id_from_seed(f'listen-finalization:{uid}:{conversation_id}:{revision}')
 
 
+# Status readers use the same durable identity as the job writer.
+derive_job_id = _job_id
+
+
 def _intent_from_job(job_id: str, data: dict[str, Any], *, created: bool = False) -> FinalizationIntent:
     return {
         'job_id': job_id,
