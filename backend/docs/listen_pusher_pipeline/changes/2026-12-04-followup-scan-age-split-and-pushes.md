@@ -87,6 +87,21 @@ is durable, so off restores today's reads and requests on the next pass.
 ## Evidence
 
 Unit tests: `tests/unit/test_batch_pipeline_followup_recent.py`,
-`tests/unit/test_batch_pipeline_followup_push.py`. Whole chain, three arms at 5,130 old unfinished rows
-and four serving processes: `python -m testing.batch_push_chain.followup_study run --mode real`
-(`testing/batch_push_chain/followup_study.py` describes the arms and phases).
+`tests/unit/test_batch_pipeline_followup_push.py`.
+
+Whole chain, off against on: `python -m testing.batch_push_chain.followup_study run --mode real`
+(`testing/batch_push_chain/followup_study.py` describes the arms and phases). Three arms, each with
+5,130 old unfinished rows and four serving processes at production durations: A today (discovery read on
+every pass), B the 300 s pace alone, C the 300 s pace with both rules on. Run of 2026-12-04:
+
+- Quiet reads of the follow-up step fell from 20,863 a minute (A) to 1,284 (C); all reads from 29,966 to
+  8,468, against 8,986 for the pace alone. Writes were the same in all three arms.
+- A follower, and then the maintenance leader, was killed while holding follow-ups in memory. Arm C
+  closed every upload 84 to 86 s after the kill, the age at which the read first offers a row. Arm A
+  took 255 s and 322 s, one lap of its cursor over that stock. Arm B closed none within 25 minutes.
+- A duplicate waiting on its source was written about 3 s after its commit with the pushes, 240 s
+  without; the walk stopped on it 3 times against 263.
+- Commit to first text and text to closed under healthy load were the same within a second or two.
+
+Not covered by the whole chain: a process killed inside an attempt, while it holds the row's claim. The
+re-offer half a claim lease later is covered by a unit test only.
