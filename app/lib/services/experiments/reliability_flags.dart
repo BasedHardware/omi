@@ -18,7 +18,6 @@ abstract final class ReliabilityFlags {
     'instant_live_text': _InstantLiveText.enabledFlag,
     'early_title_icon': _EarlyTitleIcon.enabledFlag,
     'receipt_long_poll': _ReceiptLongPoll.enabledFlag,
-    'receipt_finished_note': _ReceiptFinishedNote.enabledFlag,
     'vendor_recognizer_on_opened_app': _VendorRecognizerOnOpenedApp.enabledFlag,
     'no_live_player': _NoLivePlayer.enabledFlag,
     'title_at_end': _TitleAtEnd.enabledFlag,
@@ -66,10 +65,6 @@ abstract final class _EarlyTitleIcon {
 
 abstract final class _ReceiptLongPoll {
   static const enabledFlag = 'receipt_long_poll';
-}
-
-abstract final class _ReceiptFinishedNote {
-  static const enabledFlag = 'receipt_finished_note';
 }
 
 abstract final class _VendorRecognizerOnOpenedApp {
