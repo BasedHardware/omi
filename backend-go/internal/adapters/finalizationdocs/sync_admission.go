@@ -45,11 +45,12 @@ func (s Store) AdmitFoldedSync(ctx context.Context, a queue.Admitting, req final
 		if !bound {
 			var err error
 			bind, err = s.checkPendingBind(tx, req, intent, path, row, version)
-			if err == nil && bind == nil {
-				reserved = finalization.Intent{}
-			}
-			if err != nil || bind == nil {
+			if err != nil {
 				return err
+			}
+			if bind == nil {
+				reserved = finalization.Intent{}
+				return nil
 			}
 		}
 		if err := reserve(intent, bound); err != nil {
