@@ -423,7 +423,22 @@ def test_a_real_user_title_still_wins_on_read():
     assert conversations_db.effective_user_title('Mine') == 'Mine'
 
 
-# ------------------------------------------------------------ 1 MiB ceiling
+# ------------------------------------------------------------ document ceiling
+
+
+@pytest.fixture
+def scaled_document_ceiling(monkeypatch):
+    """Exercise the ceiling math against a small limit.
+
+    The guard is a pure comparison of estimated bytes against the ceiling plus
+    headroom, so its magnitude changes no decision. A real ~1 MiB transcript
+    makes the dead-letter relevance path tokenise a megabyte of text twice,
+    which pushed these tests past the fast-unit CPU budget without covering
+    anything the smaller document does not (SCA-6884). Production still runs
+    against the real 1 MiB ``FIRESTORE_MAX_DOCUMENT_BYTES``.
+    """
+    monkeypatch.setattr(terminal_title, 'FIRESTORE_MAX_DOCUMENT_BYTES', 16_384)
+    monkeypatch.setattr(terminal_title, 'TERMINAL_SIZE_HEADROOM_BYTES', 1_024)
 
 
 def _near_limit_segments(slack: int) -> list[dict]:
@@ -434,7 +449,7 @@ def _near_limit_segments(slack: int) -> list[dict]:
     return _segments('Near the ceiling. ' + 'x' * filler)
 
 
-def test_dead_letter_at_the_document_limit_still_terminalizes_without_growth():
+def test_dead_letter_at_the_document_limit_still_terminalizes_without_growth(scaled_document_ceiling):
     conversation = _conversation({'transcript_segments': _near_limit_segments(slack=8)})
 
     patch = _dead_letter(conversation)
@@ -446,7 +461,7 @@ def test_dead_letter_at_the_document_limit_still_terminalizes_without_growth():
     assert 'structured' not in patch
 
 
-def test_dead_letter_at_the_document_limit_counts_and_logs_the_dropped_title(capsys):
+def test_dead_letter_at_the_document_limit_counts_and_logs_the_dropped_title(scaled_document_ceiling, capsys):
     conversation = _conversation({'transcript_segments': _near_limit_segments(slack=8)})
     metric = 'omi_conversation_terminal_title_dropped_total'
     before = REGISTRY.get_sample_value(metric, {'path': 'dead_letter'}) or 0
@@ -467,7 +482,7 @@ def test_dead_letter_at_the_document_limit_counts_and_logs_the_dropped_title(cap
     } in events
 
 
-def test_dead_letter_with_room_below_the_limit_keeps_title_and_no_drop_count(capsys):
+def test_dead_letter_with_room_below_the_limit_keeps_title_and_no_drop_count(scaled_document_ceiling, capsys):
     conversation = _conversation({'transcript_segments': _near_limit_segments(slack=512)})
     metric = 'omi_conversation_terminal_title_dropped_total'
     before = REGISTRY.get_sample_value(metric, {'path': 'dead_letter'}) or 0
@@ -479,7 +494,7 @@ def test_dead_letter_with_room_below_the_limit_keeps_title_and_no_drop_count(cap
     assert REGISTRY.get_sample_value(metric, {'path': 'dead_letter'}) == before
 
 
-def test_orphan_at_the_document_limit_still_terminalizes_without_growth():
+def test_orphan_at_the_document_limit_still_terminalizes_without_growth(scaled_document_ceiling):
     admitted = _NOW
     orphan = _conversation(
         {'status': 'processing', 'processing_admitted_at': admitted, 'transcript_segments': _near_limit_segments(8)}
@@ -540,8 +555,8 @@ def test_estimator_matches_an_independent_reference_including_nested_maps_and_ar
     assert _reference_size({'g': b'12', 'h': {'i': []}}) == 32 + 4 + 36
 
 
-def test_many_action_item_maps_near_the_limit_drop_the_title():
-    """Sol's repro: 128 action-item maps plus structured near 1 MiB.
+def test_many_action_item_maps_near_the_limit_drop_the_title(scaled_document_ceiling):
+    """Sol's repro: 128 action-item maps plus structured near the ceiling.
 
     Without the 32-byte-per-map overhead the old estimator under-counted by
     ~4 KiB and admitted a title that pushed the document past the ceiling.
@@ -551,7 +566,8 @@ def test_many_action_item_maps_near_the_limit_drop_the_title():
         {'structured': {'title': '', 'overview': '', 'action_items': items}, 'transcript_segments': _segments('Hi.')}
     )
     base = _reference_document_size(probe.data, probe.path)
-    # A few dozen bytes of room, like the 1,048,549-byte document in the review repro.
+    # A few dozen bytes of room, like the 1,048,549-byte document in the review
+    # repro (this test scales the ceiling down; see the fixture above).
     near_limit = _conversation(
         {
             'structured': {'title': '', 'overview': '', 'action_items': items},
