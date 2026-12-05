@@ -33,8 +33,6 @@ try:
 except ImportError:
     agent_config_context = contextvars.ContextVar('agent_config', default=None)
 
-TOOL_NAME = 'get_daily_recaps_tool'
-
 # Production readback: outcome per call, day coverage, and the size the model actually receives.
 OMI_CHAT_RECAP_TOOL_TOTAL = Counter(
     'omi_chat_recap_tool_total',
@@ -99,6 +97,16 @@ def _as_scope_bound(value: Optional[str], clock: DisplayClock, *, end: bool) -> 
             return None, f'Invalid date: {stripped}. Use YYYY-MM-DD.'
         moment = datetime.combine(day, time(23, 59, 59) if end else time(0, 0, 0), tzinfo=clock.tz)
         return moment.isoformat(), None
+    try:
+        parsed = datetime.fromisoformat(stripped.replace('Z', '+00:00'))
+    except ValueError:
+        return None, f'Invalid date: {stripped}. Use YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS+HH:MM.'
+    if parsed.tzinfo is None:
+        # Never let astimezone() read a naive bound in the server's zone.
+        return None, (
+            "Date must include timezone in YYYY-MM-DDTHH:MM:SS+HH:MM form "
+            f"(e.g. '2024-01-19T15:00:00-08:00'), or be a plain YYYY-MM-DD local day: {stripped}"
+        )
     return stripped, None
 
 
@@ -344,9 +352,18 @@ def get_daily_recaps_tool(
     if not uid:
         return _finish('invalid', 'Error: User ID not found in configuration')
 
+    scope = chat_scope_from_config(configurable)
+    if scope and scope.get('conversation_id'):
+        # Recaps summarize every conversation of a day; conversation hard-scope forbids that (#4515).
+        return _finish(
+            'invalid',
+            'Error: Chat is scoped to a single conversation. Use get_conversations_tool or '
+            'search_conversations_tool for that conversation; daily recaps are unavailable while '
+            'conversation scope is active.',
+        )
+
     clock = clock_for_turn(configurable, str(uid))
     today = datetime.now(clock.tz).date()
-    scope = chat_scope_from_config(configurable)
     first, last, notes, err = resolve_recap_days(scope, start_date, end_date, clock, today=today)
     if err or first is None or last is None:
         return _finish('invalid', f'Error: {err}')
@@ -363,8 +380,11 @@ def get_daily_recaps_tool(
         logger.error('get_daily_recaps_tool read failed error_type=%s', type(error).__name__)
         return _finish('error', 'Daily recaps could not be read right now. Use get_conversations_tool for this range.')
 
+    # A pending/failed/not_generated state row is not a recap (same rule as daily_recap.delivery_allowed);
+    # leaving it out reports the day as missing so the model falls back to conversations.
+    generated = [row for row in rows if isinstance(row, dict) and row.get('status') in (None, 'generated')]
     try:
-        recaps = validate_daily_summaries(rows, uid=str(uid), operation='chat_recap_tool')
+        recaps = validate_daily_summaries(generated, uid=str(uid), operation='chat_recap_tool')
     except DailySummaryUnavailable:
         recaps = []
     by_day = _latest_per_day(recaps, first, last)

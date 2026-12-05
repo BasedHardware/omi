@@ -159,6 +159,28 @@ def test_week_payload_stays_compact():
     assert len(out) // 4 < 15000
 
 
+def test_conversation_scope_refuses_without_reading():
+    scope = {"conversation_id": "conv-1", "title": "Standup"}
+    out, read = _invoke({"start_date": "2026-10-25", "end_date": "2026-10-31"}, [_recap("2026-10-25")], scope=scope)
+    assert out.startswith("Error: Chat is scoped to a single conversation")
+    read.assert_not_called()
+
+
+def test_naive_iso_bounds_are_refused_without_reading():
+    out, read = _invoke({"start_date": "2026-10-25T00:00:00", "end_date": "2026-10-31T23:59:59"}, [])
+    assert out.startswith("Error: Date must include timezone")
+    read.assert_not_called()
+
+
+def test_status_only_state_rows_count_as_missing():
+    state_row = {"id": "recap-2026-10-26", "date": "2026-10-26", "status": "failed", "generated_at": None}
+    rows = [_recap("2026-10-25"), state_row, _recap("2026-10-27", status="generated")]
+    out, _ = _invoke({"start_date": "2026-10-25", "end_date": "2026-10-27"}, rows)
+    assert "2 of 3 days have a recap" in out
+    assert "Missing recaps: 2026-10-26." in out
+    assert "(empty recap)" not in out
+
+
 def test_kill_switch_off_tool_declines(monkeypatch):
     monkeypatch.setenv(chat_daily_recaps.CHAT_DAILY_RECAPS_TOOL_ENV, "false")
     out, read = _invoke({}, [], scope=WEEK_SCOPE)
