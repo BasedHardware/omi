@@ -250,6 +250,22 @@ keep-list and take the 2% default, like the rest of the recording journey
 `Device Connected`), on the same `distinct_id` hash. Readers that count them
 weight by `omi_sample_pct`:
 
+Per-account capture frequency does not survive this sampling: reweighting
+restores counts, not which days one account captured. The server's
+`Capture Day Marked` (`backend/docs/server-product-telemetry.md`) exists for
+that: one row per account per captured UTC day. Readers that need "captured on
+N days" use it; readers that count captures keep the weights below. The
+keep-list lists it, so it is kept for every account from the apply that follows
+its PR.
+
+The new-account MCP set-up funnel (opened set-up, connected a client, retrieved)
+reads the mobile `Add MCP Server Opened`, `MCP Active` and `MCP Daily Activity`.
+`Add MCP Server Opened` is kept in full from the same apply. `MCP Active` (one
+row per account and client per UTC day) still takes the 2% default, as it has
+since 2026-10-17, so the funnel's "connected" step reads low: keeping it in full
+puts the estimate above the waiver cap and needs the cost owner's signature
+(see the row's `sampled` note).
+
 - Omi TV qualified actors (`activityQuery`, `mauOffsetsQuery` in
   `lib/wall-posthog.ts`): an actor seen only through saved captures counts
   100/pct; one with foreground or MCP activity counts once. Saved creators,
