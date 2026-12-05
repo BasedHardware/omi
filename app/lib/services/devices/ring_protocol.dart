@@ -212,6 +212,148 @@ class RingProtocol {
   }
 }
 
+/// Validation of what the CV1 3.0.20/3.0.21 writer can store, used to resync a
+/// legacy read after a lost or repeated DATA notification.
+///
+/// The encoder (firmware config.h) is Opus CELT-only, mono, 320 samples per
+/// packet at 16 kHz, so every stored frame is one 20 ms frame of at most
+/// [maxFrameBytes] bytes (CODEC_OUTPUT_MAX_BYTES). Its TOC byte (RFC 6716
+/// section 3.1) has a CELT config (16..31) with the 20 ms size code, the mono
+/// bit clear and frame-count code 0; the fielded encoder emits 0xb8.
+abstract final class LegacyRingFrames {
+  static const int maxFrameBytes = 160;
+
+  /// The 3.0.21 writer refuses records without a valid RTC or earlier than
+  /// this (sd_card.c process_write_data_req), so a real record never has one.
+  static const int minRecordTimestamp = 1700000000;
+
+  /// How far past the newest believable time a record timestamp may be.
+  static const int futureSlackSeconds = 86400;
+
+  static bool frameValid(int size, int toc) {
+    if (size < 2 || size > maxFrameBytes) return false;
+    final config = toc >> 3;
+    return config >= 16 && (config & 0x3) == 3 && (toc & 0x7) == 0;
+  }
+
+  /// Number of leading [frames] that pass [frameValid].
+  static int validPrefixLength(List<List<int>> frames) {
+    for (var i = 0; i < frames.length; i++) {
+      final frame = frames[i];
+      if (frame.isEmpty || !frameValid(frame.length, frame[0])) return i;
+    }
+    return frames.length;
+  }
+
+  /// Whether the packed audio of the record at [start] in [bytes] walks, with
+  /// the same rules as [RingProtocol.parseAudioPayload], to at least one frame
+  /// and only to frames that pass [frameValid].
+  static bool audioPlausible(List<int> bytes, int start) {
+    final end = start + RingProtocol.recordSize;
+    var offset = start + RingProtocol.timestampBytes;
+    var frames = 0;
+    while (offset < end - 1) {
+      final size = bytes[offset];
+      if (size == 0) {
+        offset += 1;
+        continue;
+      }
+      if (offset + 1 + size >= end) break;
+      if (!frameValid(size, bytes[offset + 1])) return false;
+      frames++;
+      offset += size + 1;
+    }
+    return frames > 0;
+  }
+}
+
+/// One record from [LegacyRingRecordResync], with the bytes discarded since
+/// the previous record (0 on an aligned stream).
+class LegacyRingRecord {
+  final Uint8List record;
+  final int skippedBefore;
+
+  const LegacyRingRecord(this.record, this.skippedBefore);
+}
+
+/// [RingRecordReassembler] for CV1 3.0.20/3.0.21 reads, which carry no record
+/// framing: one lost or repeated DATA notification would otherwise shift every
+/// later 444-byte record of the read. A window is taken as a record only when
+/// its timestamp is one the firmware could have written and its packed audio
+/// passes [LegacyRingFrames.audioPlausible]; otherwise the window slides one
+/// byte. Clean streams yield exactly the records [RingRecordReassembler] does.
+///
+/// Timestamp rule. It narrows realignment and never refuses a window on the
+/// stream's stride (the read's first window, or the one right after an
+/// accepted record), so a pendant clock that is ahead, jumps or is unusable
+/// costs no record there. While realigning, a candidate must have a usable time
+/// (at least [LegacyRingFrames.minRecordTimestamp], uptime flag clear; the
+/// 3.0.21 writer stores nothing else) no later than
+/// [LegacyRingFrames.futureSlackSeconds] past the later of the phone clock and
+/// the newest record accepted in this read. Two exceptions keep a read from
+/// being refused whole: after a record with an unusable time, realignment
+/// relies on the packed audio alone; and a realignment that has skipped more
+/// than [relaxAfterBytes] drops the upper bound, then ignores the timestamp
+/// after twice that, so a clock far ahead or unusable (for example with the
+/// read's first notification lost) costs a bounded number of records, never
+/// the rest of the read. A lost or repeated notification on a read with a sane
+/// clock realigns within one record, before either tier engages.
+class LegacyRingRecordResync {
+  LegacyRingRecordResync({required this.phoneNowSeconds});
+
+  final int phoneNowSeconds;
+  final List<int> _buffer = [];
+  static const int relaxAfterBytes = 4 * RingProtocol.recordSize;
+
+  int _newestTimestamp = 0;
+  bool _accepted = false;
+  bool _lastUsable = false;
+  int _skipping = 0;
+
+  /// Bytes discarded over the whole read, and the number of separate runs.
+  int skippedBytes = 0;
+  int resyncs = 0;
+
+  void append(List<int> bytes) => _buffer.addAll(bytes);
+
+  List<LegacyRingRecord> drainRecords() {
+    final out = <LegacyRingRecord>[];
+    var pos = 0;
+    while (_buffer.length - pos >= RingProtocol.recordSize) {
+      final ts = (_buffer[pos] << 24) | (_buffer[pos + 1] << 16) | (_buffer[pos + 2] << 8) | _buffer[pos + 3];
+      if (_timestampPlausible(ts) && LegacyRingFrames.audioPlausible(_buffer, pos)) {
+        out.add(LegacyRingRecord(Uint8List.fromList(_buffer.sublist(pos, pos + RingProtocol.recordSize)), _skipping));
+        _accepted = true;
+        _lastUsable = _usable(ts);
+        if (_lastUsable && ts > _newestTimestamp) _newestTimestamp = ts;
+        _skipping = 0;
+        pos += RingProtocol.recordSize;
+      } else {
+        if (_skipping == 0) resyncs++;
+        _skipping++;
+        skippedBytes++;
+        pos++;
+      }
+    }
+    _buffer.removeRange(0, pos);
+    return out;
+  }
+
+  static bool _usable(int ts) =>
+      ts >= LegacyRingFrames.minRecordTimestamp && ts & RingProtocol.recordTimestampUptimeFlag == 0;
+
+  bool _timestampPlausible(int ts) {
+    if (_skipping == 0 || (_accepted && !_lastUsable)) return true;
+    if (_skipping > 2 * relaxAfterBytes) return true;
+    if (!_usable(ts)) return false;
+    if (_skipping > relaxAfterBytes) return true;
+    final newest = phoneNowSeconds > _newestTimestamp ? phoneNowSeconds : _newestTimestamp;
+    return ts <= newest + LegacyRingFrames.futureSlackSeconds;
+  }
+
+  int get pendingBytes => _buffer.length;
+}
+
 class LiveMarkNotification {
   final int ringId;
   final int ringSeq;
