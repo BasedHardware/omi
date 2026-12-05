@@ -75,7 +75,7 @@ class PhoneResourceObservations {
   final _rows = <Map<String, Object>>[];
   PhoneResourcePoint? _previous;
   bool _previousReportEligible = false;
-  ResourceReleaseSampler _releaseSampler = ResourceReleaseSampler();
+  final _releaseSampler = ResourceReleaseSampler();
   Object? _captureOwner;
   String _capture = 'idle';
   String? _presentation;
@@ -118,7 +118,7 @@ class PhoneResourceObservations {
 
   void _reset() {
     _generation++;
-    _releaseSampler = ResourceReleaseSampler();
+    _releaseSampler.clearEndpoints();
     _previousReportEligible = false;
     _previous = null;
     _presentation = null;

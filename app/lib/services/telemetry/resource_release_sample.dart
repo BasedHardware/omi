@@ -1,11 +1,16 @@
 /// A sparse sample of completed recording/upload intervals for product analytics.
 /// Never replays disk or support-report rows. Both endpoints must belong to the
-/// same admitted identity and build. The owner replaces this sampler on retirement.
+/// same admitted identity and build. Retiring an owner clears the endpoints and preserves the process-wide cap.
 class ResourceReleaseSampler {
   static const eventName = 'Mobile Recording Resource Sample';
   String? _previousBuild;
   String? _previousJournal;
   int? _lastSentTick;
+
+  void clearEndpoints() {
+    _previousBuild = null;
+    _previousJournal = null;
+  }
 
   static Future<void> publish(
     Map<String, Object> sample, {
@@ -33,14 +38,14 @@ class ResourceReleaseSampler {
     if (lastSent != null && tick - lastSent < Duration.millisecondsPerHour) return null;
     _lastSentTick = tick;
     return {
-      'trigger': 'background',
+      'trigger': 'system',
+      if (interval['app_state'] case final String state) 'interval_app_state': state,
+      if (interval['network'] case final String network) 'interval_network': network,
       'observation_build': admittedBuild,
       'wal_journal_setting': journal == previousJournal ? journal : 'mixed',
       'observed_ms': duration,
       for (final key in const [
         'mode',
-        'app_state',
-        'network',
         'cpu_ms',
         'rss_start_bytes',
         'rss_end_bytes',
