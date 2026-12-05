@@ -2364,6 +2364,24 @@
       },
       "runs_on": "ubuntu-latest"
     },
+    "grafana_sca6845_alert_recovery.yml/recover": {
+      "budget_p50_minutes": 5,
+      "display_name": "recover",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 0,
+      "if": "github.repository == 'BasedHardware/omi' && github.ref == 'refs/heads/main'",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "One standard Linux runner per operator dispatch. The five-minute estimate covers checkout, a handful of Grafana requests, and a small rollback artifact; there is no scheduled or PR load.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
     "main.yml/sync": {
       "budget_p50_minutes": 5,
       "display_name": "sync",
@@ -7058,6 +7076,36 @@
               "description": "Full source SHA from the original Soniox apply run (restore only)",
               "required": "false",
               "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "grafana_sca6845_alert_recovery.yml": {
+      "name": "Recover Grafana alerts from PR 27298",
+      "owner": "CI maintainers",
+      "rationale": "SCA-6845 recovery for the three alert definitions changed by #27298. Manual main-only dispatch with the existing prod environment and Grafana alert lock; merging does not run the workflow.",
+      "triggers": {
+        "workflow_dispatch": {
+          "inputs": {
+            "approved_plan": {
+              "description": "SHA-256 printed by the reviewed dry run (apply only)",
+              "type": "string"
+            },
+            "backup_run": {
+              "description": "Production apply run ID holding the preimage (restore only)",
+              "type": "string"
+            },
+            "operation": {
+              "default": "plan",
+              "description": "Preview, apply the reviewed plan, or restore an apply backup",
+              "options": [
+                "plan",
+                "apply",
+                "restore"
+              ],
+              "required": "true",
+              "type": "choice"
             }
           }
         }
