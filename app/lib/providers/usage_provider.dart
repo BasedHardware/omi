@@ -756,6 +756,7 @@ class UsageProvider with ChangeNotifier {
 
     final generation = _sessionGeneration;
     final backlogGeneration = _backlogMutationGeneration;
+    final allowanceOwner = PhoneFirst.captureAllowanceOwner();
     final askedCloudHeld = PhoneFirst.active;
     _isSubscriptionLoading = true;
     _subscriptionReadFailed = false;
@@ -779,7 +780,13 @@ class UsageProvider with ChangeNotifier {
       _lastReadAskedCloudHeld = askedCloudHeld;
       _afterSubscriptionLoaded();
       TranscriptionAllowanceCache.replace(subscription.transcriptionAllowance);
-      unawaited(PhoneFirst.recordAllowance(freeOutOfMinutes: freeOutOfCloudMinutes(subscription), at: _now()));
+      if (allowanceOwner != null) {
+        unawaited(PhoneFirst.recordAllowance(
+          owner: allowanceOwner,
+          freeOutOfMinutes: freeOutOfCloudMinutes(subscription),
+          at: _now(),
+        ));
+      }
       unawaited(_prepareOnDeviceNearCap(subscription.transcriptionAllowance));
       PlatformManager.instance.analytics.setSubscriptionTier(subscription.subscription.plan.name);
     } catch (e) {

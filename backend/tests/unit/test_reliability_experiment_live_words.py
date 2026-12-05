@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from fakeredis import FakeAsyncRedis
 from fastapi import WebSocketException
 
 from config import reliability_experiments
@@ -59,6 +60,7 @@ class Phone:
 
 @pytest.fixture
 def h(monkeypatch):
+    monkeypatch.setattr(module, 'get_async_redis_client', AsyncMock(return_value=FakeAsyncRedis()))
     monkeypatch.setenv(reliability_experiments.ENV, EXPERIMENT)
     monkeypatch.setattr(module, 'RECEIVE_POLL_SECONDS', 0.02)
     module._sessions.clear()
@@ -193,22 +195,61 @@ async def test_opus_frames_are_decoded_and_a_bad_frame_is_skipped(h, monkeypatch
     await asyncio.wait_for(task, timeout=1)
 
 
-async def test_a_new_connection_from_the_same_install_replaces_the_old_one(h):
-    first, second, other = Phone('abc'), Phone('abc'), Phone('other')
-    one = start(first)
-    first.audio()
-    await until(lambda: ('owner', 'ios_abc') in module._sessions)
-    three = start(other)
-    await until(lambda: ('owner', 'ios_other') in module._sessions)
-    two = start(second)
-    await asyncio.wait_for(one, timeout=1)
-    assert first.closed == (module.CLOSE_REPLACED, 'replaced')
-    assert other.closed is None and second.closed is None
-    assert set(module._sessions) == {('owner', 'ios_abc'), ('owner', 'ios_other')}
-    second.leave()
-    other.leave()
-    await asyncio.wait_for(asyncio.gather(two, three), timeout=1)
+@pytest.mark.parametrize('other_replica', [False, True])
+async def test_an_install_can_reconnect_at_the_account_limit_after_cleanup(h, monkeypatch, other_replica):
+    monkeypatch.setattr(module, 'SLOT_REPLACEMENT_POLL_SECONDS', 0.02)
+    phones = [Phone(install) for install in ('abc', 'other', 'third')]
+    tasks = [start(phone) for phone in phones]
+    finishing, cleaned = asyncio.Event(), asyncio.Event()
+
+    async def finish_provider(*args, **kwargs):
+        finishing.set()
+        await cleaned.wait()
+
+    h.aborted.side_effect = finish_provider
+    try:
+        await until(lambda: h.dial.await_count == 3)
+        if other_replica:
+            # Redis is shared, but a different replica has no local incumbent registry.
+            monkeypatch.setattr(module, '_sessions', {})
+        reconnect = Phone('abc')
+        phones.append(reconnect)
+        tasks.append(start(reconnect))
+
+        await asyncio.wait_for(finishing.wait(), timeout=1)
+        assert not reconnect.accepted and h.dial.await_count == 3
+        cleaned.set()
+        await until(lambda: reconnect.accepted)
+        assert phones[0].closed == (module.CLOSE_REPLACED, 'replaced')
+        assert all(phone.closed is None for phone in phones[1:])
+        await until(lambda: h.dial.await_count == 4)
+    finally:
+        cleaned.set()
+        for phone in phones:
+            phone.leave()
+        await asyncio.wait_for(asyncio.gather(*tasks), timeout=2)
     assert module._sessions == {}
+
+
+async def test_three_devices_can_stream_and_a_slot_is_reused_after_cleanup(h):
+    phones = [Phone(install) for install in ('one', 'two', 'three')]
+    tasks = [start(phone) for phone in phones]
+    await until(lambda: all(phone.accepted for phone in phones))
+    fourth = Phone('four')
+    try:
+        with pytest.raises(WebSocketException, match='Session limit'):
+            await module.run_live_words(fourth, 'owner', language='en', sample_rate=16000, codec='pcm16')
+        assert not fourth.accepted
+        phones[0].leave()
+        await asyncio.wait_for(tasks[0], timeout=1)
+        tasks.append(start(fourth))
+        phones.append(fourth)
+        await until(lambda: fourth.accepted)
+        assert all(phone.closed is None for phone in phones[1:])
+    finally:
+        for phone in phones:
+            phone.leave()
+        await asyncio.wait_for(asyncio.gather(*tasks), timeout=1)
 
 
 async def test_a_connection_without_audio_for_long_is_closed(h, monkeypatch):

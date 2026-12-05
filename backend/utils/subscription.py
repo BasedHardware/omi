@@ -1558,8 +1558,6 @@ def resolve_transcription_allowance(
     *,
     subscription: Any = _UNRESOLVED,
     usage: Any = _UNRESOLVED,
-    byok_active: Any = _UNRESOLVED,
-    omi_funded: bool = False,
     usage_cache: Any = None,
     provision_subscription: bool = True,
     ready_usage_only: bool = False,
@@ -1571,15 +1569,14 @@ def resolve_transcription_allowance(
     ``phone_call``, ...) or the HTTP ``X-App-Platform`` header. It is retained
     for callers; all sources use the same allowance authority.
 
-    ``subscription`` / ``usage`` / ``byok_active`` let a caller that has
-    already read the valid subscription (``None`` when there is none), the
-    monthly usage and the BYOK enrolment pass them in, so the startup snapshot
-    and this answer come from the same reads.
+    ``subscription`` and ``usage`` let callers reuse their plan and usage reads.
+    All serving STT providers use Omi credentials, so allowance follows the
+    plan's funding policy.
 
     Spend admission passes ``provision_subscription=False``: checking an
     allowance must not create a subscription or restore an erased user root.
 
-    Order: reviewer → BYOK → plan → unlimited → remaining. A
+    Order: reviewer → plan → unlimited → remaining. A
     subscription the lookup calls invalid (an inactive basic account) has no
     managed minutes; an expired paid subscription is downgraded to a fresh
     basic one by that lookup and gets basic's minutes. Any dependency that
@@ -1594,14 +1591,6 @@ def resolve_transcription_allowance(
             return TranscriptionAllowance(TRANSCRIPTION_MODE_MANAGED, None, 'marketplace_reviewer', limit_seconds=None)
         if uid == RELEASE_PROBE_UID:
             return TranscriptionAllowance(TRANSCRIPTION_MODE_MANAGED, None, 'release_probe', limit_seconds=None)
-        # Require the Deepgram header on this request so a user cannot activate
-        # BYOK with fake fingerprints and then omit x-byok-deepgram to ride Omi's key.
-        if omi_funded:
-            byok_active = False
-        if byok_active is _UNRESOLVED:
-            byok_active = users_db.is_byok_active(uid)
-        if byok_active and get_byok_key('deepgram'):
-            return TranscriptionAllowance(TRANSCRIPTION_MODE_MANAGED, None, 'byok', limit_seconds=None)
         if subscription is _UNRESOLVED:
             subscription_kwargs = {} if provision_subscription else {'provision': False}
             subscription = users_db.get_user_valid_subscription(uid, **subscription_kwargs)

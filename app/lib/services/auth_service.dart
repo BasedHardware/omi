@@ -21,6 +21,7 @@ import 'package:omi/env/environment_profile.dart';
 import 'package:omi/flavors.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/siri_integration.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/utils/auth/sign_in_failure.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -416,17 +417,19 @@ class AuthService {
         await _tokenGateway.signOut();
       });
 
-  void _invalidateRefreshes() {
+  void _invalidateRefreshes({bool clearPhoneFirstAllowance = true}) {
     PendingWorkStore.instance.reset();
     _sessionGeneration++;
+    unawaited(PhoneFirst.resetSession(clearAllowance: clearPhoneFirstAllowance));
     _refreshInFlight = null;
     _sessionGenerationController.add(_sessionGeneration);
   }
 
   void handleAuthUserChanged(String? uid) {
     if (_refreshUserUid == uid) return;
+    final restoringSameAccount = _refreshUserUid == null && uid == SharedPreferencesUtil().uid;
     _refreshUserUid = uid;
-    _invalidateRefreshes();
+    _invalidateRefreshes(clearPhoneFirstAllowance: !restoringSameAccount);
   }
 
   void markAuthenticatedUser(String uid) {
@@ -569,10 +572,7 @@ class AuthService {
       return Future<AuthTokenResult>.value(const AuthTokenMissingUser());
     }
     final currentUid = _tokenGateway.currentUser?.uid;
-    if (_refreshUserUid != currentUid) {
-      _refreshUserUid = currentUid;
-      _invalidateRefreshes();
-    }
+    handleAuthUserChanged(currentUid);
     final inFlight = _refreshInFlight;
     if (inFlight != null) return inFlight;
 
@@ -719,7 +719,9 @@ class AuthService {
       await runAccountMutation(() async {
         if (_sessionGeneration != generation ||
             _tokenGateway.currentUser?.uid != ownerUid ||
-            !identical(_expirationOwner, owner)) return;
+            !identical(_expirationOwner, owner)) {
+          return;
+        }
         await _tokenGateway.signOut();
       });
     } catch (e) {

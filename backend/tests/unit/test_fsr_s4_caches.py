@@ -749,9 +749,9 @@ def test_usage_allowance_exhausts_immediately_after_write(env, monkeypatch):
     enable(monkeypatch, 'usage_month_cache', 'subscription_cache')
     monkeypatch.setenv('SUBSCRIPTION_LAUNCH_DATE', '2020-01-01')
     monkeypatch.setattr(subscription, 'transcription_allowance_seconds', lambda plan: 100)
-    assert subscription.resolve_transcription_allowance('u', byok_active=False).remaining_seconds == 100
+    assert subscription.resolve_transcription_allowance('u').remaining_seconds == 100
     user_usage.update_hourly_usage('u', datetime.now(timezone.utc), {'transcription_seconds': 100})
-    allowance = subscription.resolve_transcription_allowance('u', byok_active=False)
+    allowance = subscription.resolve_transcription_allowance('u')
     assert allowance.remaining_seconds == 0
     assert not allowance.managed
 

@@ -1009,3 +1009,27 @@ def test_an_overage_plan_still_mints(monkeypatch) -> None:
         },
     )
     subscription.enforce_desktop_chat_quota(UID, 'desktop', byok_exempt=False)
+
+
+@pytest.mark.parametrize(
+    'provider, model',
+    [
+        ('openai', 'gpt-realtime-2'),
+        ('gemini', 'gemini-3.1-flash-live-preview'),
+        ('gemini', 'gemini-2.5-flash-native-audio-preview-12-2025'),
+    ],
+)
+def test_managed_relay_preserves_shipped_model_selection(provider, model):
+    assert omni_relay._managed_relay_model(provider, model) == model
+    assert omni_relay._managed_relay_model(provider, 'unavailable') is None
+
+
+def test_managed_gemini_setup_uses_canonical_model_and_keeps_session_settings():
+    setup = {
+        'setup': {
+            'model': 'models/gemini-3.1-flash-live-preview',
+            'generationConfig': {'responseModalities': ['AUDIO']},
+        }
+    }
+    frame = json.dumps(setup)
+    assert json.loads(omni_relay._managed_gemini_setup(frame, 'gemini-3.1-flash-live-preview')) == setup

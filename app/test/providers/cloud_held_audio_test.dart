@@ -179,6 +179,7 @@ void main() {
     setUp(() async {
       SharedPreferences.setMockInitialValues({});
       await SharedPreferencesUtil.init();
+      SharedPreferencesUtil().uid = 'owner-a';
       PhoneFirst.debugReset();
       PhoneFirst.update(active: true, capable: true);
     });
@@ -266,15 +267,33 @@ void main() {
       expect(PhoneFirst.knownOutOfMinutes(now), isFalse);
     });
 
+    test('only the current account and session can supply an allowance', () async {
+      final original = PhoneFirst.captureAllowanceOwner()!;
+      await PhoneFirst.recordAllowance(owner: original, freeOutOfMinutes: true, at: now);
+      expect(PhoneFirst.knownOutOfMinutes(now), isTrue);
+
+      SharedPreferencesUtil().uid = 'owner-b';
+      expect(PhoneFirst.knownOutOfMinutes(now), isFalse);
+      await PhoneFirst.resetSession(clearAllowance: true);
+      expect(PhoneFirst.subscriptionHeaders(), isEmpty);
+      expect(PhoneFirst.headers(), isEmpty);
+
+      SharedPreferencesUtil().uid = original.uid;
+      PhoneFirst.update(active: true, capable: true);
+      await PhoneFirst.recordAllowance(owner: original, freeOutOfMinutes: true, at: now);
+      expect(PhoneFirst.knownOutOfMinutes(now), isFalse);
+    });
+
     test('unsure means upload: stale, next month, no read, or a phone that cannot transcribe', () async {
       expect(PhoneFirst.knownOutOfMinutes(now), isFalse);
-      await PhoneFirst.recordAllowance(freeOutOfMinutes: true, at: now);
+      await PhoneFirst.recordAllowance(owner: PhoneFirst.captureAllowanceOwner()!, freeOutOfMinutes: true, at: now);
       expect(PhoneFirst.knownOutOfMinutes(now.add(const Duration(minutes: 15))), isTrue);
       expect(PhoneFirst.knownOutOfMinutes(now.add(const Duration(minutes: 16))), isFalse);
       expect(PhoneFirst.knownOutOfMinutes(now.subtract(const Duration(minutes: 1))), isFalse);
-      await PhoneFirst.recordAllowance(freeOutOfMinutes: true, at: DateTime.utc(2026, 11, 30, 23, 55));
+      await PhoneFirst.recordAllowance(
+          owner: PhoneFirst.captureAllowanceOwner()!, freeOutOfMinutes: true, at: DateTime.utc(2026, 11, 30, 23, 55));
       expect(PhoneFirst.knownOutOfMinutes(DateTime.utc(2026, 12, 1, 0, 1)), isFalse);
-      await PhoneFirst.recordAllowance(freeOutOfMinutes: true, at: now);
+      await PhoneFirst.recordAllowance(owner: PhoneFirst.captureAllowanceOwner()!, freeOutOfMinutes: true, at: now);
       PhoneFirst.update(active: true, capable: false);
       expect(PhoneFirst.knownOutOfMinutes(now), isFalse);
     });

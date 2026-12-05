@@ -567,9 +567,7 @@ def test_byok_llm_only_subscription_meters_the_resolved_transcription_budget(rea
     basic_limits = users_router.PlanLimits(transcription_seconds=600, words_transcribed=8000)
     with patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=True)), patch.object(
         users_router, 'request_has_llm_byok_key', MagicMock(return_value=True)
-    ), patch.object(users_router, 'get_byok_key', MagicMock(return_value=None)), patch.object(
-        users_router, 'get_basic_plan_limits', MagicMock(return_value=basic_limits)
-    ), patch.object(
+    ), patch.object(users_router, 'get_basic_plan_limits', MagicMock(return_value=basic_limits)), patch.object(
         users_router,
         'get_monthly_usage_for_subscription',
         MagicMock(return_value={'transcription_seconds': 120, 'words_transcribed': 500}),
@@ -594,29 +592,6 @@ def test_byok_llm_only_subscription_meters_the_resolved_transcription_budget(rea
     assert response.transcription_seconds_limit == 600
     assert response.words_transcribed_limit == 8000
     assert response.words_transcribed_used == 500
-    assert response.cloud_screen_vectors is False
-    real_subscription_authority.assert_called_once_with('uid1', provision=False)
-
-
-def test_byok_llm_deepgram_subscription_returns_fully_unlimited_plan(real_subscription_authority):
-    # With a validated x-byok-deepgram header the whole snapshot is unlimited,
-    # including transcription (None in the catalog, wire 0).
-    with patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=True)), patch.object(
-        users_router, 'request_has_llm_byok_key', MagicMock(return_value=True)
-    ), patch.object(
-        users_router, 'get_byok_key', MagicMock(side_effect=lambda p: 'dg-key' if p == 'deepgram' else None)
-    ):
-        response = users_router.get_user_subscription_endpoint(
-            request=Request({'type': 'http', 'headers': []}), uid='uid1'
-        )
-
-    assert response.subscription.plan == users_router.PlanType.unlimited
-    assert response.subscription.features == ['byok']
-    assert response.subscription.limits.transcription_seconds is None
-    assert response.subscription.limits.words_transcribed is None
-    assert response.transcription_seconds_used == 0
-    assert response.transcription_seconds_limit == 0
-    assert response.words_transcribed_limit == 0
     assert response.cloud_screen_vectors is False
     real_subscription_authority.assert_called_once_with('uid1', provision=False)
 
@@ -861,11 +836,7 @@ def test_subscription_snapshot_carries_the_one_transcription_allowance_answer(re
 
     with patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=True)), patch.object(
         users_router, 'request_has_llm_byok_key', MagicMock(return_value=True)
-    ), patch.object(
-        users_router, 'get_byok_key', MagicMock(side_effect=lambda p: 'dg-key' if p == 'deepgram' else None)
-    ), patch.object(
-        users_router, 'resolve_transcription_allowance', resolver
-    ):
+    ), patch.object(users_router, 'resolve_transcription_allowance', resolver):
         response = users_router.get_user_subscription_endpoint(
             request=Request({'type': 'http', 'headers': []}), uid='uid1', x_app_platform='desktop'
         )
@@ -984,8 +955,7 @@ def test_subscription_snapshot_reuses_its_own_reads_for_the_allowance(
             users_router.PlanType(real_plan), 'ios', '1.0.0', identity_version
         )
 
-    assert [sorted(read) for read in seen] == [['byok_active', 'subscription', 'usage']]
-    assert seen[0]['byok_active'] is False
+    assert [sorted(read) for read in seen] == [['subscription', 'usage']]
     assert seen[0]['usage'] == {'transcription_seconds': 9}
     assert seen[0]['subscription'].plan is users_router.PlanType(real_plan)  # not the client-facing remap
     assert seen[0]['subscription'].current_price_id == (refreshed_price or stored_price)
@@ -1000,13 +970,9 @@ def test_subscription_snapshot_survives_a_resolver_that_cannot_read_its_dependen
     and the snapshot the endpoint already built is still returned."""
     import utils.subscription as subscription_module
 
-    with patch.object(
-        subscription_module, 'get_byok_key', side_effect=RuntimeError('firestore unavailable')
-    ), patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=True)), patch.object(
+    with patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=True)), patch.object(
         users_router, 'request_has_llm_byok_key', MagicMock(return_value=True)
-    ), patch.object(
-        users_router, 'get_byok_key', MagicMock(side_effect=lambda p: 'dg-key' if p == 'deepgram' else None)
-    ), patch.object(
+    ), patch.object(users_router, 'get_monthly_usage_for_subscription', MagicMock(return_value={})), patch.object(
         users_router, 'resolve_transcription_allowance', subscription_module.resolve_transcription_allowance
     ), patch.object(
         users_router.users_db,
@@ -1081,21 +1047,14 @@ def test_an_expired_paid_subscription_is_downgraded_to_basic_by_the_real_lookup(
 
 
 def test_llm_only_byok_snapshot_reads_monthly_usage_once_for_snapshot_and_allowance():
-    """An enrolled BYOK request with an LLM key but no Deepgram key takes the early metered branch,
-    which reads usage; the allowance must come from that same read, not a second one (S16)."""
+    """The BYOK display snapshot and allowance reuse the same monthly usage read."""
     import utils.subscription as subscription_module
 
     usage_reads = MagicMock(return_value={'transcription_seconds': 17_000})
     with patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=True)), patch.object(
         users_router, 'request_has_llm_byok_key', MagicMock(return_value=True)
-    ), patch.object(
-        users_router, 'get_byok_key', MagicMock(side_effect=lambda p: 'llm-key' if p == 'openai' else None)
-    ), patch.object(
-        users_router, 'get_monthly_usage_for_subscription', usage_reads
-    ), patch.object(
+    ), patch.object(users_router, 'get_monthly_usage_for_subscription', usage_reads), patch.object(
         users_router, 'resolve_transcription_allowance', subscription_module.resolve_transcription_allowance
-    ), patch.object(
-        subscription_module, 'get_byok_key', MagicMock(return_value=None)
     ), patch.object(
         subscription_module.users_db,
         'get_user_valid_subscription',
@@ -1237,14 +1196,12 @@ def test_closed_real_allowance_preserves_finite_snapshot_budget(monkeypatch, rea
         users_router, 'resolve_transcription_allowance', subscription_module.resolve_transcription_allowance
     )
 
-    def allowance_key(provider):
-        if reason == 'allowance_unavailable':
-            raise RuntimeError('dependency unavailable')
-        return None
-
-    monkeypatch.setattr(subscription_module, 'get_byok_key', allowance_key)
     if reason == 'allowance_unavailable':
-        monkeypatch.setattr(subscription_module.users_db, 'is_byok_active', lambda uid: True)
+
+        def unavailable(*args, **kwargs):
+            raise RuntimeError('dependency unavailable')
+
+        monkeypatch.setattr(subscription_module.ladder_v1, 'budget_snapshot', unavailable)
     monkeypatch.setenv('MARKETPLACE_APP_REVIEWERS', '')
     response = users_router.get_user_subscription_endpoint(
         # Shipped clients do not declare the new six-plan capability.
