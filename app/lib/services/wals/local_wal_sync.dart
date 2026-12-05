@@ -709,6 +709,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         _coverageTelemetryOverride = coverageTelemetry,
         _staleWalTelemetry = staleWalTelemetry,
         _stopDrainTelemetry = stopDrainTelemetry,
+        _liveWalReceiptTelemetry = liveWalReceiptTelemetry,
         _freeDiskBytesOverride = freeDiskBytes,
         _walFileLengthOverride = walFileLength,
         _retentionPayloadOverride = retentionPayload,
