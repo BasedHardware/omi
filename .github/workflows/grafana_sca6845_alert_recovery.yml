@@ -1,20 +1,12 @@
-name: Recover Grafana alerts from PR 27298
+name: Restore Grafana alerts from PR 27298
 
 on:
   workflow_dispatch:
     inputs:
-      operation:
-        description: Preview, apply the reviewed plan, or restore an apply backup
-        type: choice
-        options: [plan, apply, restore]
-        default: plan
-        required: true
-      approved_plan:
-        description: SHA-256 printed by the reviewed dry run (apply only)
-        type: string
       backup_run:
-        description: Production apply run ID holding the preimage (restore only)
+        description: Approved production apply run ID (47541636970)
         type: string
+        required: true
 
 permissions:
   actions: read
@@ -35,58 +27,11 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
-      - name: Validate dispatch coordinates
+      - name: Confirm the approved apply run
         env:
-          OPERATION: ${{ inputs.operation }}
-          APPROVED_PLAN: ${{ inputs.approved_plan }}
           BACKUP_RUN: ${{ inputs.backup_run }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          case "$OPERATION" in
-            plan) [[ -z "$APPROVED_PLAN" && -z "$BACKUP_RUN" ]] ;;
-            apply) [[ "$APPROVED_PLAN" =~ ^[0-9a-f]{64}$ && -z "$BACKUP_RUN" ]] ;;
-            restore)
-              [[ -z "$APPROVED_PLAN" && "$BACKUP_RUN" =~ ^[1-9][0-9]*$ ]]
-              gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BACKUP_RUN" |
-                jq -e '.path == ".github/workflows/grafana_sca6845_alert_recovery.yml"
-                       and .head_branch == "main" and .event == "workflow_dispatch" and .status == "completed"'
-              ;;
-            *) exit 1 ;;
-          esac
-      - name: Preview the three rule changes
-        if: inputs.operation == 'plan'
-        env:
-          MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
-        run: python3 backend/scripts/provision_sca6845_alerts.py plan
-      - name: Capture the reviewed live preimage
-        if: inputs.operation == 'apply'
-        env:
-          MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
-          APPROVED_PLAN: ${{ inputs.approved_plan }}
-        run: |
-          python3 backend/scripts/provision_sca6845_alerts.py prepare \
-            --approved-plan "$APPROVED_PLAN" --run-id "$GITHUB_RUN_ID" \
-            --backup "$RUNNER_TEMP/sca6845-preimage.json"
-      - name: Preserve the preimage before any write
-        if: inputs.operation == 'apply'
-        uses: actions/upload-artifact@v7
-        with:
-          name: grafana-sca6845-preimage-${{ github.run_id }}
-          path: ${{ runner.temp }}/sca6845-preimage.json
-          if-no-files-found: error
-          retention-days: 15
-      - name: Apply the reviewed plan
-        if: inputs.operation == 'apply'
-        env:
-          MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
-          APPROVED_PLAN: ${{ inputs.approved_plan }}
-        run: |
-          python3 backend/scripts/provision_sca6845_alerts.py apply \
-            --approved-plan "$APPROVED_PLAN" --run-id "$GITHUB_RUN_ID" \
-            --backup "$RUNNER_TEMP/sca6845-preimage.json"
-      - name: Fetch the selected apply preimage
-        if: inputs.operation == 'restore'
+        run: test "$BACKUP_RUN" = 47541636970
+      - name: Fetch the approved apply preimage
         uses: actions/download-artifact@v7
         with:
           name: grafana-sca6845-preimage-${{ inputs.backup_run }}
@@ -94,10 +39,9 @@ jobs:
           run-id: ${{ inputs.backup_run }}
           path: ${{ runner.temp }}/sca6845-restore
       - name: Restore the three rules from the backup
-        if: inputs.operation == 'restore'
         env:
           MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
           BACKUP_RUN: ${{ inputs.backup_run }}
         run: |
-          python3 backend/scripts/provision_sca6845_alerts.py restore \
+          python3 backend/scripts/provision_sca6845_alerts.py \
             --run-id "$BACKUP_RUN" --backup "$RUNNER_TEMP/sca6845-restore/sca6845-preimage.json"

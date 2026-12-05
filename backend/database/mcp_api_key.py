@@ -29,6 +29,7 @@ from database.api_key_metadata import (
 )
 from models.mcp_api_key import McpApiKey
 from utils.mcp_api_keys import generate_api_key, hash_api_key
+from config.mcp_agents import agent_for_key_name, bounded_agent
 from utils.mcp_scopes import (
     MCP_APP_KEY_MEMORY_GRANTS_DOC_ID,
     MCP_DEFAULT_APP_ID,
@@ -401,6 +402,8 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
                     "scopes": normalize_mcp_scopes(cached_data.get("scopes"), explicit_scopes=True),
                     "key_id": cached_data["key_id"],
                     "app_id": cached_data["app_id"],
+                    # Telemetry only; entries cached before the label existed read "unknown".
+                    "agent": bounded_agent(cached_data.get("agent")),
                 }
             )
         cache_available = False
@@ -451,6 +454,14 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
     ):
         repairs.add(ApiKeyAuthRepair.SCOPES)
 
+    # Telemetry only: which agent the key was made for, and whether this is the
+    # first authentication it has ever had (a key's first auth is always a cache
+    # miss, so it always reaches this Firestore path). Concurrent first requests
+    # all see no last_used_at; the Redis claim lets one of them report it.
+    agent = agent_for_key_name(key_data.get("name"))
+    first_use = key_data.get("last_used_at") is None and bool(key_id) and redis_db.claim_mcp_key_first_use(key_id)
+    key_created_at = key_data.get("created_at")
+
     key_ref = key_doc.reference
     # Firestore batches are atomic; update requires the key to still exist.
     # If revoke deletes it before commit, the grant SET cannot commit either.
@@ -479,6 +490,7 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
             key_id=key_id,
             app_id=app_id,
             auth_context_version=MCP_API_KEY_AUTH_CONTEXT_VERSION,
+            agent=agent,
         )
         if cache_written is not True:
             repairs.add(ApiKeyAuthRepair.CACHE_WRITE)
@@ -491,7 +503,15 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
     if revoked is None and cache_available:
         return _get_api_key_auth_result(hashed_key, cache_available=False)
     return ApiKeyAuthLookupResult(
-        context={"user_id": user_id, "scopes": scopes, "key_id": key_id, "app_id": app_id},
+        context={
+            "user_id": user_id,
+            "scopes": scopes,
+            "key_id": key_id,
+            "app_id": app_id,
+            "agent": agent,
+            "first_use": first_use,
+            "key_created_at": key_created_at if isinstance(key_created_at, datetime) else None,
+        },
         repairs=frozenset(repairs),
     )
 

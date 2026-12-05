@@ -197,6 +197,23 @@ class PlayVitalsTests(unittest.TestCase):
         self.assertEqual(hop.action, "hold")
         self.assertIn("30.0%", hop.reason)
 
+    def test_eligible_calm_daily_row_cannot_mask_thin_breaching_hourly_row(self):
+        client = FakePlayVitalsClient(
+            daily_crash_rows=[_vitals_row("1696", "userPerceivedCrashRate", 0.004, 400)],
+            hourly_crash_rows=[_vitals_row("1696", "userPerceivedCrashRate", 0.25, 12)],
+        )
+        admit = health.check_play_vitals("1696", stage="admit", client=client)
+        self.assertEqual(admit.action, "halt")
+        self.assertIn("thin-sample BREACH (HOURLY thin window (12 users): crash 25.0% > floor 2.5%", admit.reason)
+        self.assertNotIn("ANR", admit.reason.split("thin-sample BREACH", 1)[1])
+        hop = health.check_play_vitals("1696", stage="hop", client=client)
+        self.assertEqual(hop.action, "hold")
+        calm = FakePlayVitalsClient(
+            daily_crash_rows=[_vitals_row("1696", "userPerceivedCrashRate", 0.004, 400)],
+            hourly_crash_rows=[_vitals_row("1696", "userPerceivedCrashRate", 0.01, 12)],
+        )
+        self.assertEqual(health.check_play_vitals("1696", stage="hop", client=calm).action, "proceed")
+
     def test_parse_vitals_rows_weights_multi_day_and_paginates(self):
         pages = [
             {"rows": [_vitals_row("1500", "userPerceivedCrashRate", 0.01, 100)], "nextPageToken": "p2"},

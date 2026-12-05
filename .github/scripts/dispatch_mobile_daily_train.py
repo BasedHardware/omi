@@ -124,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app-id", required=True)
     parser.add_argument("--dry-run", choices=("true", "false"), default="false")
-    parser.add_argument("--mode", choices=MODES, default="train", help="train (prod release) or promote-beta (daily iOS Discord Folks)")
+    parser.add_argument("--mode", choices=MODES, default="train", help="train (prod release) or promote-beta (daily iOS TestFlight Everyone)")
     parser.add_argument("--platform", default="", help="admitted platform scope (ios, android, both; empty = self-gated both)")
     parser.add_argument(
         "--pin-ios",

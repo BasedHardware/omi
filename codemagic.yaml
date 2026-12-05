@@ -596,9 +596,9 @@ workflows:
         submit_to_testflight: true
         # Internal-type TestFlight groups auto-receive every processed build;
         # Apple rejects explicit assignment ("Cannot add internal group to a
-        # build"). Only external groups (Discord Folks) are named here.
-        beta_groups:
-          - Discord Folks
+        # build"). External promotion (TestFlight `Everyone`) is owned by the
+        # daily mobile-daily-train promote-beta pass, which gates it on PostHog
+        # sampling and starts the 20h soak, so no external group is named here.
         submit_to_app_store: false
 
   macos-prod-appstore:
@@ -766,9 +766,9 @@ workflows:
         submit_to_testflight: true
         # Internal-type TestFlight groups auto-receive every processed build;
         # Apple rejects explicit assignment ("Cannot add internal group to a
-        # build"). Only external groups (Discord Folks) are named here.
-        beta_groups:
-          - Discord Folks
+        # build"). External promotion (TestFlight `Everyone`) is owned by the
+        # daily mobile-daily-train promote-beta pass, which gates it on PostHog
+        # sampling and starts the 20h soak, so no external group is named here.
         submit_to_app_store: false
 
   android-prod-internal:
@@ -3047,7 +3047,7 @@ workflows:
       vars:
         # "true" reads store state and prints the plan without submitting or drafting anything.
         TRAIN_DRY_RUN: "false"
-        # "true" promotes the exact newest processed iOS build to TestFlight Discord Folks.
+        # "true" promotes the exact newest processed iOS build to TestFlight external group Everyone.
         TRAIN_PROMOTE_BETA: "false"
     working_directory: app
     scripts:
@@ -3056,7 +3056,7 @@ workflows:
           set -euo pipefail
           # Dispatched by .github/workflows/mobile_daily_train.yml:
           # - Daily (TRAIN_PROMOTE_BETA=true): auto-promote newest processed iOS internal
-          #   build to TestFlight external group `Discord Folks` + sync PostHog canaryBuilds.
+          #   build to TestFlight external group `Everyone` + sync PostHog canaryBuilds.
           # - Tue/Thu (TRAIN_PROMOTE_BETA=false): run unified health gate (Play Vitals +
           #   Crashlytics BQ + reweighted capture health) and release clean candidates
           #   independently on iOS (AFTER_APPROVAL + phased) and Android (1% staged rollout).

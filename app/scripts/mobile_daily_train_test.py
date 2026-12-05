@@ -2385,7 +2385,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
         def fake_rest(method, path, body=None):
             rest_calls.append((method, path, body))
             if method == "GET" and path.startswith("/v1/betaGroups?filter%5Bapp%5D="):
-                return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Discord Folks", "isInternalGroup": False}}]}
+                return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Everyone", "isInternalGroup": False}}]}
             if method == "GET" and path.startswith("/v1/betaGroups/grp-discord/builds?"):
                 return 200, {"data": []}
             if method == "POST" and path == "/v1/betaBuildLocalizations":
@@ -2412,14 +2412,14 @@ class CaptureHealthWiringTests(unittest.TestCase):
             held = train.promote_ios_beta(dry_run=False, asc=asc, rest_call=fake_rest)
         self.assertIn("unverified PostHog sampling", held)
         self.assertTrue(all(method == "GET" for method, _, _ in rest_calls))
-        self.assertIn("ios-beta=promoted 1.0.605 (1695) -> Discord Folks", result)
+        self.assertIn("ios-beta=promoted 1.0.605 (1695) -> Everyone", result)
         self.assertIn("already in/past Beta App Review", result)
         self.assertTrue(any(p == "/v1/betaGroups/grp-discord/relationships/builds" for _, p, _ in successful_rest_calls))
 
         # Second run sees the build already assigned -> retries Beta App Review (409 OK), does not re-add to group
         def fake_rest_already(method, path, body=None):
             if method == "GET" and path.startswith("/v1/betaGroups?filter%5Bapp%5D="):
-                return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Discord Folks", "isInternalGroup": False}}]}
+                return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Everyone", "isInternalGroup": False}}]}
             if method == "GET" and path.startswith("/v1/betaGroups/grp-discord/builds?"):
                 return 200, {"data": []}
             if method == "POST" and path == "/v1/betaAppReviewSubmissions":
@@ -2432,7 +2432,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
             train, "observe_ios_beta", return_value=(True, True, "soaked")
         ):
             result2 = train.promote_ios_beta(dry_run=False, asc=asc, rest_call=fake_rest_already)
-        self.assertEqual(result2, "ios-beta=already-assigned 1.0.605 (1695) -> Discord Folks")
+        self.assertEqual(result2, "ios-beta=already-assigned 1.0.605 (1695) -> Everyone")
 
     def test_promote_ios_beta_skips_live_build_and_prunes_canary_list(self):
         def fake_asc(*args):
@@ -2468,7 +2468,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
 
         def fake_rest(method, path, body=None):
             if method == "GET" and path.startswith("/v1/betaGroups?filter%5Bapp%5D="):
-                return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Discord Folks", "isInternalGroup": False}}]}
+                return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Everyone", "isInternalGroup": False}}]}
             if method == "GET" and path.startswith("/v1/betaGroups/grp-discord/builds?"):
                 return 200, group_builds
             raise AssertionError(f"unexpected REST call {method} {path}")
@@ -2490,6 +2490,37 @@ class CaptureHealthWiringTests(unittest.TestCase):
         self.assertIn("ios-beta=hold", held)
         self.assertIn("incomplete", held)
         sync.assert_not_called()
+
+    def test_held_changes_auto_halt_is_reported_as_queued_and_missing_notes_do_not_block_it(self):
+        client = Mock()
+        staged_name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_ROLLOUT
+        staged = {"name": staged_name, "versionCodes": ["1698"], "status": "inProgress", "userFraction": 0.05}
+        tracks = {
+            "internal": {"track": "internal", "releases": []},
+            "alpha": {"track": "alpha", "releases": []},
+            "production": {
+                "track": "production",
+                "releases": [{"name": "1.0.603", "versionCodes": ["1682"], "status": "completed"}, staged],
+            },
+        }
+        halt_verdict = train.release_health.HealthVerdict(
+            "android", "1698", "hop", "halt", "Play Vitals crash 14.71% > 2.50%", ()
+        )
+        with patch.dict(train.os.environ, {"TRAIN_ANDROID_AUTO_SUBMIT": "false"}), patch.object(
+            promote, "play_edit", return_value=(client, "edit")
+        ), patch.object(
+            promote, "play_track", side_effect=lambda c, e, name: tracks[name]
+        ), patch.object(
+            promote, "play_release_lifecycle", return_value=train.PLAY_PUBLISHED
+        ), patch.object(train, "evaluate_rollout_health", return_value=halt_verdict), patch.object(
+            train, "_staged_release_notes", return_value=None
+        ), patch.object(
+            train, "ensure_release_notes", side_effect=train.TrainError("no changelog for 1.0.604")
+        ), patch.object(promote, "submit_android", return_value=True) as submit:
+            with self.assertRaisesRegex(train.TrainError, "AUTO_HALT_QUEUED.*Send for review"):
+                train.run_android(dry_run=False, release_date="2026-12-05", advance_only=True)
+        self.assertEqual(submit.call_args.kwargs["status"], "halted")
+        self.assertEqual(submit.call_args.args[4], "Bug fixes and improvements.")
 
     def test_ceiling_capped_android_rollout_still_auto_halts_on_health_breach(self):
         client = Mock()

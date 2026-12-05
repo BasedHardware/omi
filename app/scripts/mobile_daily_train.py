@@ -5,7 +5,7 @@ Self-driving posture (2026-10-14): releases proceed once the stores approve.
 
 iOS: the newest processed TestFlight build newer than the live App Store version
 is submitted for review with AFTER_APPROVAL and phased release after its exact
-Discord Folks beta soak and PostHog sampling are verified. The watch pauses on a
+Everyone (external TestFlight) beta soak and PostHog sampling are verified. The watch pauses on a
 confirmed health breach or an active phase on HOLD at or after 12 hours. Only
 operators resume. An approved version still pending release must pass the same
 admission gates before the worker attaches its phase and requests release.
@@ -57,7 +57,7 @@ import mobile_release_health as release_health  # noqa: E402
 import mobile_store_promote as promote  # noqa: E402
 import mobile_testflight_canary as testflight  # noqa: E402
 
-IOS_PUBLIC_BETA_GROUP = "Discord Folks"
+IOS_PUBLIC_BETA_GROUP = "Everyone"
 IOS_BETA_MIN_SOAK_HOURS = 20.0
 
 APP_ID = promote.APP_ID
@@ -1419,7 +1419,7 @@ def run_ios(
                 _complete_phased_release(live_id)
                 review_builds = [ios_version_build_number(v.id) for v in (*state.in_flight, *state.pending)]
                 try:
-                    # Keep every installable Discord Folks build sampled while
+                    # Keep every installable external beta (Everyone) build sampled while
                     # pruning the completed rollout (same rule as promote-beta).
                     beta_builds = ios_beta_group_sampling_builds(
                         _asc_rest_json, ios_external_beta_group(_asc_rest_json, IOS_PUBLIC_BETA_GROUP)
@@ -1902,7 +1902,8 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                 notes = _staged_release_notes(staged) or promote.require_notes(
                     ensure_release_notes(staged_version, release_date, write=False), staged_version, "android"
                 )
-            except promote.PromotionError:
+            except (promote.PromotionError, TrainError):
+                # Missing notes must never stop the emergency brake.
                 notes = "Bug fixes and improvements."
             if dry_run:
                 promote.discard_play_edit(client, edit_id)
@@ -1911,7 +1912,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                     f"({hop_verdict.summary})"
                 )
             try:
-                promote.submit_android(
+                halt_held = promote.submit_android(
                     client,
                     edit_id,
                     staged_version,
@@ -1929,10 +1930,19 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                 # A rejected automatic brake is an unresolved health breach,
                 # not the benign held-changes parking shape handled below.
                 raise TrainError(f"AUTO_HALT failed for android {staged_version} {codes[0]}: {exc}") from None
-            msg = (
-                f"AUTO_HALTED: android {staged_version} {codes[0]} @{current:.0%} halted on health breach "
-                f"({hop_verdict.summary})"
-            )
+            if halt_held:
+                # Held-changes mode only queues the halt in Play's Publishing
+                # overview; the rollout stays live until an operator sends it.
+                msg = (
+                    f"AUTO_HALT_QUEUED: android {staged_version} {codes[0]} @{current:.0%} halt committed as a "
+                    f"held change on health breach ({hop_verdict.summary}); the rollout is still live until "
+                    "an operator presses Send for review in Play Console"
+                )
+            else:
+                msg = (
+                    f"AUTO_HALTED: android {staged_version} {codes[0]} @{current:.0%} halted on health breach "
+                    f"({hop_verdict.summary})"
+                )
             log(msg)
             raise TrainError(msg)
         # A publication stamp also writes the staged release. Hold before that
@@ -2331,7 +2341,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--promote-beta",
         action="store_true",
-        help="Auto-promote the newest processed iOS internal build to the public TestFlight beta group (Discord Folks).",
+        help="Auto-promote the newest processed iOS internal build to the public TestFlight beta group (Everyone).",
     )
     args = parser.parse_args(argv)
     promote_beta = args.promote_beta or str(os.environ.get("TRAIN_PROMOTE_BETA", "")).strip().lower() == "true"

@@ -2424,7 +2424,7 @@
       "runs_on": "ubuntu-latest"
     },
     "grafana_sca6845_alert_recovery.yml/recover": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 3,
       "display_name": "recover",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 0,
@@ -2433,7 +2433,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "One standard Linux runner per operator dispatch. The five-minute estimate covers checkout, a handful of Grafana requests, and a small rollback artifact; there is no scheduled or PR load.",
+      "rationale": "One standard Linux runner per manual rollback. The three-minute estimate covers checkout, downloading the existing backup, and a handful of Grafana requests; there is no apply or datasource probe.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3515,7 +3515,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-12-05 (SCA-6956 + SCA-6858): self-driving linear mobile conveyor \u2014 daily 14:00 UTC promote-beta (iOS TestFlight Discord Folks) + Tue/Thu 14:30 UTC self-gated prod train (Play Vitals + capture health) + occasional manual dispatch / iOS replacement (<=3/day, ~35s dispatch-only linux job).",
+      "rationale": "2026-12-05 (SCA-6956 + SCA-6858): self-driving linear mobile conveyor \u2014 daily 14:00 UTC promote-beta (iOS TestFlight Everyone) + Tue/Thu 14:30 UTC self-gated prod train (Play Vitals + capture health) + occasional manual dispatch / iOS replacement (<=3/day, ~35s dispatch-only linux job).",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -7160,30 +7160,16 @@
       }
     },
     "grafana_sca6845_alert_recovery.yml": {
-      "name": "Recover Grafana alerts from PR 27298",
+      "name": "Restore Grafana alerts from PR 27298",
       "owner": "CI maintainers",
-      "rationale": "SCA-6845 recovery for the three alert definitions changed by #27298. Manual main-only dispatch with the existing prod environment and Grafana alert lock; merging does not run the workflow.",
+      "rationale": "SCA-6845 rollback for the three alert definitions updated by run 47541636970. Manual main-only restore remains under the existing prod environment and Grafana alert lock.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
-            "approved_plan": {
-              "description": "SHA-256 printed by the reviewed dry run (apply only)",
-              "type": "string"
-            },
             "backup_run": {
-              "description": "Production apply run ID holding the preimage (restore only)",
-              "type": "string"
-            },
-            "operation": {
-              "default": "plan",
-              "description": "Preview, apply the reviewed plan, or restore an apply backup",
-              "options": [
-                "plan",
-                "apply",
-                "restore"
-              ],
+              "description": "Approved production apply run ID (47541636970)",
               "required": "true",
-              "type": "choice"
+              "type": "string"
             }
           }
         }
@@ -7292,7 +7278,7 @@
     "mobile_daily_train.yml": {
       "name": "Mobile daily train",
       "owner": "CI maintainers",
-      "rationale": "2026-12-05 (SCA-6956 + SCA-6858): linear mobile release conveyor. Tue/Thu 13:30 UTC schedule runs the self-gated production train BEFORE daily 14:00 UTC promote-beta (TestFlight Discord Folks + PostHog canaryBuilds sync) so unpinned iOS candidates soak >=20h in external beta before prod submission. Manual workflow_dispatch supports mode, platform, dry_run, optional pins, ios_replacement_reason, and capture_health_override.",
+      "rationale": "2026-12-05 (SCA-6956 + SCA-6858): linear mobile release conveyor. Tue/Thu 13:30 UTC schedule runs the self-gated production train BEFORE daily 14:00 UTC promote-beta (TestFlight Everyone + PostHog canaryBuilds sync) so unpinned iOS candidates soak >=20h in external beta before prod submission. Manual workflow_dispatch supports mode, platform, dry_run, optional pins, ios_replacement_reason, and capture_health_override.",
       "triggers": {
         "schedule": [
           {
