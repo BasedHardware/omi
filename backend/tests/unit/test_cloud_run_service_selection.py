@@ -130,10 +130,13 @@ import json, os, sys
 print(json.dumps({
     'metadata': {'name': sys.argv[4], 'labels': {'serving.knative.dev/service': 'backend-sync'},
                  'annotations': {'autoscaling.knative.dev/maxScale': os.environ['CANDIDATE_CAP']}},
-    'spec': {'containers': [{'env': [
-        {'name': 'OMI_BACKEND_RELEASE_SHA', 'value': 'a' * 40},
-        {'name': 'OMI_BACKEND_SYNC_WORKERS', 'value': os.environ['CANDIDATE_COUNT']},
-    ]}]},
+    'spec': {'containers': [
+        {'name': 'collector', 'env': [{'name': 'OMI_BACKEND_SYNC_WORKERS', 'value': '2'}]},
+        {'name': 'app', 'ports': [{'containerPort': 8080}], 'env': [
+            {'name': 'OMI_BACKEND_RELEASE_SHA', 'value': 'a' * 40},
+            {'name': 'OMI_BACKEND_SYNC_WORKERS', 'value': os.environ['CANDIDATE_COUNT']},
+        ]},
+    ]},
 }))
 ''')
     fake.chmod(0o700)
