@@ -300,3 +300,13 @@ paired owner, have the index document shape, and appear in that checkpoint.
 For a proved erasure, the rule applies only to the before-erasure lifecycle
 view. Field differences and captures with missing or mismatched checkpoints
 remain unexplained. Keep the checkpoint in the private stock input.
+
+## Home ledger completion clocks
+
+Platform's 2026-12-05 ruling covers `home_ready_at` and `episode_done_at` on
+`users/{owner}/pipeline_ledger/{capture}`. Both lanes must have written these
+numeric clocks within their replay windows. Each completed ledger must preserve
+its seeded `end_at`, order capture end before or at Home readiness, completion,
+and the terminal write, and expire exactly 26 hours after that write at
+Firestore microsecond precision. The same check applies to the paired
+pre-erasure snapshot. Other ledger fields still compare independently.
