@@ -291,14 +291,22 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     await Future.wait(writes);
     // Sent only once the day record holds the mark: a failed write sends nothing, never twice.
     if (generation != _stallGeneration) return;
+    var entrySent = false;
     for (final transition in sending) {
       _captureStallTransitions.add(transition);
       try {
         _onCaptureStallTransition?.call(transition);
+        // Kept only once the entry went out, so an episode whose entry did not is never cleared.
+        if (transition.isEntry) {
+          transition.markSentIn(_stallDetector);
+          entrySent = true;
+        }
       } catch (e) {
         Logger.debug('CaptureWedgeMonitor: capture stall episode not sent: $e');
       }
     }
+    final marked = _stallDetector.clocks;
+    if (entrySent && marked != null) await _stallLedger.saveClocks(marked);
   }
 
   static bool _clearedWithin24h(DateTime? firedAt, DateTime now) =>

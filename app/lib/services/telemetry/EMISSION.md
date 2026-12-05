@@ -47,7 +47,9 @@ device with no drain progress for 6 h). It is sent only by a client whose
 `capture-stall-nudge-v1` resolved to `shadow`: one entry and one clear per
 episode, each at most once per user per local day and condition, judged only at
 the existing inventory refresh, upload and connectivity events (no timer, BLE
-read or request). Properties are closed: transition, condition, a
+read or request). A clear follows only an entry that was sent: an episode
+opened while the flag was unresolved, or past that day's cap, sends neither.
+Properties are closed: transition, condition, a
 pending-audio bucket (upper bound exclusive), whole hours without progress,
 network up and device connected. No recording, WAL or device identifier, and
 nothing is shown (SCA-6567 ruling 15). It stays at the 2% default: each (user,

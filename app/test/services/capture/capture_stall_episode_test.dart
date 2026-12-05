@@ -277,18 +277,41 @@ void main() {
       monitor.onUploadCompleted();
       await monitor.observeCaptureStall(phoneStuck()); // its clear, capped
 
-      // A third episode opens at 14:10 and outlasts the day, then clears after 24 h.
+      // A third episode opens at 14:10 and outlasts the day, then clears after 24 h. Its entry was
+      // capped, so it sends nothing.
       await keepObserving(monitor, const Duration(hours: 6), phoneStuck());
       await keepObserving(monitor, const Duration(hours: 24, minutes: 55), phoneStuck());
       monitor.onUploadCompleted();
       await monitor.observeCaptureStall(phoneStuck());
-      await keepObserving(monitor, const Duration(hours: 6), phoneStuck());
+      expect(sent, hasLength(2));
+
+      await keepObserving(monitor, const Duration(hours: 6), phoneStuck()); // fourth episode at 21:05
+      await pass(const Duration(minutes: 5));
+      monitor.onUploadCompleted();
+      await monitor.observeCaptureStall(phoneStuck());
 
       expect(sent, [
         episode(entered, phoneQueue, pendingSeconds: 1200, stalledHours: 6),
         episode(cleared, phoneQueue, pendingSeconds: 1200, stalledHours: 0),
-        episode(cleared, phoneQueue, pendingSeconds: 1200, stalledHours: 24),
         episode(entered, phoneQueue, pendingSeconds: 1200, stalledHours: 6),
+        episode(cleared, phoneQueue, pendingSeconds: 1200, stalledHours: 0),
+      ]);
+      final dec6 = (await ledger.dayRecord(DateTime(2026, 12, 6)))!;
+      expect(dec6.phoneEntrySent, isTrue, reason: "Dec 6's own entry");
+      expect(dec6.phoneClearSent, isTrue, reason: "Dec 6's own clear");
+    });
+
+    test('an episode that outlasts its day clears on the next day', () async {
+      now = DateTime(2026, 12, 4, 17, 50);
+      final monitor = makeMonitor();
+      await monitor.observeCaptureStall(phoneStuck());
+      await keepObserving(monitor, const Duration(hours: 6), phoneStuck()); // enters 23:50 on Dec 4
+      await pass(const Duration(minutes: 20));
+      monitor.onUploadCompleted();
+      await monitor.observeCaptureStall(phoneStuck()); // clears 00:10 on Dec 5
+      expect(sent, [
+        episode(entered, phoneQueue, pendingSeconds: 1200, stalledHours: 6),
+        episode(cleared, phoneQueue, pendingSeconds: 1200, stalledHours: 0),
       ]);
     });
 
@@ -348,6 +371,143 @@ void main() {
       expect(monitor.debugCaptureStallTransitions, hasLength(1));
       monitor.reset();
       expect(monitor.debugCaptureStallTransitions, isEmpty);
+    });
+  });
+
+  // Review F1 on #27455: the detector opens an episode at an evaluation that sends nothing, and
+  // the next evaluation does not enter an episode that is already open. So an episode can reach its
+  // clear with no entry row; its clear is then held back, and every clear row has an entry row.
+  group('a clear needs the entry of the same episode', () {
+    test('an episode entered while the flag was unresolved never clears', () async {
+      variant = null;
+      final monitor = makeMonitor();
+      await monitor.observeCaptureStall(phoneStuck());
+      await keepObserving(monitor, const Duration(hours: 6, minutes: 10), phoneStuck()); // fires 15:00
+      expect(monitor.debugLastCaptureStallVerdict?.phoneFired, isTrue);
+      expect(sent, isEmpty);
+
+      // The flag resolves while the condition still holds: the episode is open, so there is no entry.
+      variant = 'shadow';
+      await monitor.observeCaptureStall(phoneStuck());
+      expect(sent, isEmpty);
+
+      await pass(const Duration(minutes: 5));
+      monitor.onUploadCompleted();
+      await monitor.observeCaptureStall(phoneStuck());
+      expect(sent, isEmpty, reason: 'a clear without its entry would count a user no entry counted');
+      expect(monitor.debugLastCaptureStallVerdict?.phoneClearedFiredAt, DateTime(2026, 12, 4, 15));
+      expect((await ledger.dayRecord(DateTime(2026, 12, 4)))?.phoneClearSent, isFalse);
+    });
+
+    test('nor after a restart', () async {
+      variant = null;
+      final first = makeMonitor();
+      await first.observeCaptureStall(phoneStuck());
+      await keepObserving(first, const Duration(hours: 6, minutes: 10), phoneStuck()); // 15:10
+
+      // Restarted 20 min later with the flag resolved: the restored episode is open and unsent.
+      variant = 'shadow';
+      await pass(const Duration(minutes: 20));
+      final restarted = makeMonitor();
+      await restarted.observeCaptureStall(phoneStuck());
+      expect(restarted.debugLastCaptureStallVerdict?.phoneFired, isTrue);
+
+      await pass(const Duration(minutes: 5));
+      restarted.onUploadCompleted();
+      await restarted.observeCaptureStall(phoneStuck());
+      expect(restarted.debugLastCaptureStallVerdict?.phoneClearedFiredAt, isNotNull);
+      expect(restarted.debugCaptureStallTransitions, isEmpty);
+    });
+
+    test('condition B entered while the flag was unresolved never clears either', () async {
+      variant = null;
+      final monitor = makeMonitor();
+      await monitor.observeCaptureStall(deviceStuck());
+      await pass(const Duration(hours: 6));
+      await monitor.observeCaptureStall(deviceStuck());
+      expect(monitor.debugLastCaptureStallVerdict?.deviceFired, isTrue);
+
+      variant = 'shadow';
+      await monitor.observeCaptureStall(deviceStuck());
+      await monitor.observeCaptureStall(deviceStuck(offsets: const {'d1': 4196, 'd2': 0})); // the device drains
+      expect(sent, isEmpty);
+    });
+
+    test('an episode past the day\'s entry cap does not clear the next day', () async {
+      now = DateTime(2026, 12, 4, 20);
+      final monitor = makeMonitor();
+      await monitor.observeCaptureStall(phoneStuck());
+      await keepObserving(monitor, const Duration(hours: 6), phoneStuck()); // enters 02:00 on Dec 5
+      await pass(const Duration(minutes: 5));
+      monitor.onUploadCompleted();
+      await monitor.observeCaptureStall(phoneStuck()); // clears 02:05
+
+      // A second episode opens at 08:05 with the day's entry already sent, outlasts the day and
+      // clears at 09:00 on Dec 6.
+      await keepObserving(monitor, const Duration(hours: 6), phoneStuck());
+      await keepObserving(monitor, const Duration(hours: 24, minutes: 55), phoneStuck());
+      monitor.onUploadCompleted();
+      await monitor.observeCaptureStall(phoneStuck());
+      expect(sent, hasLength(2), reason: 'no clear for an episode whose entry was never sent');
+      expect((await ledger.dayRecord(DateTime(2026, 12, 6)))?.phoneClearSent, isFalse);
+    });
+
+    test('a sent entry keeps its clear across a lapse and a restart', () async {
+      final first = await phoneEpisode(); // entry sent 15:00
+      await pass(const Duration(minutes: 10));
+      await first.observeCaptureStall(phoneStuck(network: false)); // lapsed offline, the episode stays open
+      expect(first.debugCaptureStallTransitions, hasLength(1));
+
+      await pass(const Duration(minutes: 20));
+      final restarted = makeMonitor();
+      restarted.onUploadCompleted();
+      await restarted.observeCaptureStall(phoneStuck());
+      expect(restarted.debugCaptureStallTransitions, [
+        episode(cleared, phoneQueue, pendingSeconds: 1200, stalledHours: 0),
+      ]);
+    });
+
+    test('an entry the sink refused is not cleared', () async {
+      final monitor = CaptureWedgeMonitor(
+        now: () => now,
+        featureGate: () async => true,
+        track: (_, __) {},
+        bleRetry: (_) async {},
+        appBuild: () => '1',
+        platform: () => 'ios',
+        stallNudgePolicy: CaptureStallNudgePolicy(readVariant: (_) async => variant),
+        stallLedger: ledger,
+        onCaptureStallTransition: (transition) {
+          if (transition.transition == entered) throw StateError('sink down');
+          sent.add(transition);
+        },
+      );
+      await monitor.observeCaptureStall(phoneStuck());
+      await keepObserving(monitor, const Duration(hours: 6), phoneStuck());
+      await pass(const Duration(minutes: 5));
+      monitor.onUploadCompleted();
+      await monitor.observeCaptureStall(phoneStuck());
+      expect(sent, isEmpty);
+      expect(monitor.debugCaptureStallTransitions, hasLength(1), reason: 'the refused entry is not retried');
+    });
+
+    test('the episode marks round-trip with the clocks and read false in a row written before them', () {
+      final clocks = CaptureStallClocks(
+        phoneProgressAt: now,
+        deviceProgressAt: now,
+        phoneFiredAt: now,
+        phoneEpisodeEntrySent: true,
+        deviceEpisodeEntrySent: true,
+      );
+      expect(CaptureStallClocks.fromJson(clocks.toJson()), clocks);
+
+      final before = CaptureStallClocks.fromJson({
+        'phone_progress_at': now.millisecondsSinceEpoch,
+        'device_progress_at': now.millisecondsSinceEpoch,
+        'phone_fired_at': now.millisecondsSinceEpoch,
+      });
+      expect(before?.phoneEpisodeEntrySent, isFalse);
+      expect(before?.deviceEpisodeEntrySent, isFalse);
     });
   });
 

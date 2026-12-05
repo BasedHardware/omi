@@ -2,7 +2,8 @@
 // keeps about sending them. A stall is judged only at existing events (the sync inventory refresh,
 // an upload completing, a connectivity restore): no timer, no BLE read, no request. Entry and clear
 // are each sent at most once per local day and condition, so a long stall is one entry and one
-// clear, not a row per refresh. Nothing is shown (SCA-6567 ruling 15, 2026-12-04).
+// clear, not a row per refresh; a clear never goes out without the entry of the same episode.
+// Nothing is shown (SCA-6567 ruling 15, 2026-12-04).
 
 import 'package:flutter/foundation.dart';
 
@@ -35,6 +36,9 @@ class CaptureStallTransition {
   final bool networkUp;
   final bool deviceConnected;
 
+  /// An episode's entry, as against its clear.
+  bool get isEntry => transition == CaptureStallEpisodeTransition.entered;
+
   CaptureStallEpisode toEvent() => CaptureStallEpisode(
         transition: transition,
         condition: condition,
@@ -64,8 +68,10 @@ class CaptureStallTransition {
 /// The episode transitions of one evaluation, condition A's before condition B's. An entry is a
 /// condition firing with no episode open before it ([prior]'s episode start is null, or that
 /// episode cleared on this same evaluation); a clear is the episode start the verdict reports as
-/// ended by real progress. A condition still firing in an open episode, or lapsed with the episode
-/// still open, reports nothing.
+/// ended by real progress, and only for an episode whose entry was sent ([prior]'s mark): one
+/// opened while the flag was unresolved, or past the day's cap, has no entry row, so it never ends
+/// in a clear row without one. A condition still firing in an open episode, or lapsed with the
+/// episode still open, reports nothing.
 List<CaptureStallTransition> captureStallTransitions(
   CaptureStallSnapshot snapshot,
   CaptureStallClocks? prior,
@@ -78,6 +84,7 @@ List<CaptureStallTransition> captureStallTransitions(
     required CaptureStallEpisodeCondition condition,
     required bool fired,
     required DateTime? openEpisode,
+    required bool entrySent,
     required DateTime? clearedEpisode,
     required Duration pending,
     required Duration stalledFor,
@@ -94,7 +101,9 @@ List<CaptureStallTransition> captureStallTransitions(
     }
 
     // Clear before entry: one evaluation can end an episode and start the next, in that order.
-    if (clearedEpisode != null) add(CaptureStallEpisodeTransition.cleared, now.difference(clearedEpisode).inHours);
+    if (clearedEpisode != null && entrySent) {
+      add(CaptureStallEpisodeTransition.cleared, now.difference(clearedEpisode).inHours);
+    }
     if (fired && (openEpisode == null || clearedEpisode != null)) {
       add(CaptureStallEpisodeTransition.entered, stalledFor.inHours);
     }
@@ -104,6 +113,7 @@ List<CaptureStallTransition> captureStallTransitions(
     condition: CaptureStallEpisodeCondition.phoneQueue,
     fired: verdict.phoneFired,
     openEpisode: prior?.phoneFiredAt,
+    entrySent: prior?.phoneEpisodeEntrySent ?? false,
     clearedEpisode: verdict.phoneClearedFiredAt,
     pending: verdict.phonePending,
     stalledFor: verdict.phoneStalledFor,
@@ -112,6 +122,7 @@ List<CaptureStallTransition> captureStallTransitions(
     condition: CaptureStallEpisodeCondition.deviceAudio,
     fired: verdict.deviceFired,
     openEpisode: prior?.deviceFiredAt,
+    entrySent: prior?.deviceEpisodeEntrySent ?? false,
     clearedEpisode: verdict.deviceClearedFiredAt,
     pending: verdict.devicePending,
     stalledFor: verdict.deviceStalledFor,
@@ -164,6 +175,20 @@ extension CaptureStallDaySent on CaptureStallDay {
           phoneClearSent || any(CaptureStallEpisodeTransition.cleared, CaptureStallEpisodeCondition.phoneQueue),
       deviceClearSent:
           deviceClearSent || any(CaptureStallEpisodeTransition.cleared, CaptureStallEpisodeCondition.deviceAudio),
+    );
+  }
+}
+
+/// The episode a clear may follow. The day record caps a transition per day; the detector keeps,
+/// per episode, whether its entry went out, because only that episode may send a clear.
+extension CaptureStallTransitionSent on CaptureStallTransition {
+  /// Keeps it in [detector] that this entry was sent, so its episode may send its clear. Nothing
+  /// to keep for a clear.
+  void markSentIn(CaptureStallDetector detector) {
+    if (!isEntry) return;
+    detector.markEpisodeEntrySent(
+      phone: condition == CaptureStallEpisodeCondition.phoneQueue,
+      device: condition == CaptureStallEpisodeCondition.deviceAudio,
     );
   }
 }
