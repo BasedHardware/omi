@@ -13,5 +13,6 @@
     "backend/charts/monitoring/alert-rules.json",
     "backend/charts/monitoring/prometheus-stackdriver-exporter/"
   ],
-  "status": "open"
+  "status": "dormant",
+  "dormant_since": "2026-11-30T09:18:33.215447Z"
 }
