@@ -10,6 +10,7 @@ from database import conversations_v3_leases as leases
 from datetime import datetime, timedelta, timezone
 from copy import deepcopy
 import logging
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -42,7 +43,7 @@ def strict(monkeypatch):
 
     def get(self, *args, **kwargs):
         snapshot = original_get(self, *args, **kwargs)
-        snapshot.path = self.path
+        snapshot.reference = self
         return snapshot
 
     def stamping(name):
@@ -67,7 +68,7 @@ def strict(monkeypatch):
     monkeypatch.setattr(
         StrictFirestoreSnapshot,
         'update_time',
-        property(lambda s: revisions.get(getattr(s, 'path', None), 1)),
+        property(lambda s: revisions.get(getattr(s.reference, 'path', None), 1)),
         raising=False,
     )
     monkeypatch.setattr(store.firestore, 'transactional', transactional)
@@ -76,7 +77,7 @@ def strict(monkeypatch):
     return client
 
 
-def planned(count, *, text_bytes=60000):
+def planned(count, *, text_bytes=60000) -> list[dict[str, Any]]:
     # Rows rebuilt from a prior carry its stored home stamp, exactly as planner.build merges **existing.
     return [
         {
@@ -218,3 +219,103 @@ def test_live_speech_between_batches_is_moved_not_a_conflict(strict, monkeypatch
     assert commit(strict, planned(64)) == {'r'}
     # The new speech stays owed to the next pass.
     assert strict.rows[R]['v3_pending'] is True
+
+
+@pytest.mark.parametrize('outcome', ['hide', 'manual', 'too_short', 'off', 'filter_off', 'edit'])
+def test_late_full_patches_unplanned_short_without_replacing_claims(strict, monkeypatch, outcome):
+    from database import home_visibility_index
+    from utils.conversations.v3 import Conflict
+
+    monkeypatch.setenv('CONVERSATIONS_V3_HOME_LIST_SHORT', 'off' if outcome == 'off' else 'on')
+    if outcome == 'filter_off':
+        monkeypatch.setenv('CONVERSATIONS_V3_HOME_FRAGMENT_FILTER', 'off')
+    full = planned(1, text_bytes=1)[0]
+    full.update(
+        status='completed',
+        v3_derived=True,
+        home_hidden=False,
+        home_hidden_reason='conversation',
+        transcript_segments=[{'text': 'word ' * (149 if outcome == 'too_short' else 150)}],
+    )
+    short_path = (*R[:-1], 'short')
+    short = dict(
+        id='short',
+        status='completed',
+        started_at=AT - timedelta(minutes=2),
+        finished_at=AT - timedelta(minutes=1),
+        home_hidden=False,
+        home_hidden_reason='below_word_minimum',
+        v3_derived=True,
+        user_title='My edit',
+        v3_recording_ids=['r'],
+        manual_end=outcome == 'manual',
+    )
+    strict.rows[short_path] = deepcopy(short)
+    claim = {'conversation_id': 'short', 'start': short['started_at'], 'end': short['finished_at']}
+    source = {'id': 'r', 'recording': True, 'status': 'completed', 'started_at': short['started_at'], 'claims': [claim]}
+    strict.rows[R] = deepcopy(source)
+    token = leases.acquire(UID, 'builder', firestore_client=strict)
+
+    def write():
+        store.commit_projection(
+            UID,
+            token,
+            {'r': dict(source, _v3_revision=1)},
+            {'short': dict(short, _v3_revision=0 if outcome == 'edit' else 1)},
+            [full],
+            [],
+            firestore_client=strict,
+        )
+
+    if outcome == 'edit':
+        with pytest.raises(Conflict, match='source_changed'):
+            write()
+    else:
+        write()
+    assert strict.rows[short_path]['home_hidden'] is (outcome == 'hide')
+    if outcome == 'hide':
+        assert strict.rows[short_path][home_visibility_index.FIELD] is False
+    assert strict.rows[short_path]['user_title'] == 'My edit'
+    assert claim in strict.rows[R]['claims']
+
+
+def test_many_unplanned_shorts_fit_the_final_write_budget_and_drain(strict, monkeypatch):
+    from database import home_visibility_index
+
+    monkeypatch.setenv('CONVERSATIONS_V3_HOME_LIST_SHORT', 'on')
+    monkeypatch.setattr(store, 'BATCH_MAX_WRITES', 4)
+    full = planned(1)[0]
+    full.update(
+        status='completed',
+        v3_derived=True,
+        home_hidden=False,
+        home_hidden_reason='conversation',
+        transcript_segments=[{'text': 'real ' * 160}],
+    )
+    strict.rows[R] = dict(id='r', status='completed', started_at=AT, recording=True, v3_pending=True)
+    coll = store.user_conversations(strict, UID)
+    shorts = ['short-a', 'short-b', 'short-c']
+    for cid in shorts:
+        strict.rows[(*R[:-1], cid)] = dict(
+            id=cid,
+            status='completed',
+            started_at=AT - timedelta(minutes=2),
+            finished_at=AT - timedelta(minutes=1),
+            home_hidden=False,
+            home_hidden_reason='below_word_minimum',
+            v3_derived=True,
+        )
+    token = leases.acquire(UID, 'builder', firestore_client=strict)
+
+    def loaded(cid):
+        snap = coll.document(cid).get()
+        return {**(snap.to_dict() or {}), '_v3_revision': getattr(snap, 'update_time')}
+
+    for remaining in (2, 1, 0):
+        existing = {cid: loaded(cid) for cid in [*shorts, full['id']] if (*R[:-1], cid) in strict.rows}
+        store.commit_projection(UID, token, {'r': loaded('r')}, existing, [full], [], firestore_client=strict)
+        assert (
+            sum(strict.rows[(*R[:-1], cid)].get(home_visibility_index.FIELD) is not False for cid in shorts)
+            == remaining
+        )
+        assert strict.rows[R]['v3_pending'] is bool(remaining)

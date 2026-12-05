@@ -9,6 +9,13 @@ class AppLocalizationsUk extends AppLocalizations {
   AppLocalizationsUk([String locale = 'uk']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Надсилати звіти про надійність запису';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Надсилайте час запису, стан завантаження та стан пристрою до служби підтримки Omi для перевірки зниклих записів. Звіти не містять аудіо чи розшифровок.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Сеанс завершено — увійдіть знову.';
 
   @override
@@ -216,6 +223,36 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'Натисніть Синхронізувати, щоб почати';
+
+  @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
 
   @override
   String get pendantNotConnected => 'Підвіска не підключена. Підключіть для синхронізації.';
@@ -9168,8 +9205,10 @@ class AppLocalizationsUk extends AppLocalizations {
   String get syncCardThrottlePaused => 'Синхронізацію ненадовго призупинено — вона відновиться автоматично';
 
   @override
-  String get syncCardBackendBusy =>
-      'Сервери Omi перевантажені — ваші записи синхронізуються, щойно з\'явиться доступна потужність';
+  String get syncCardBackendBusy => 'Завантаження поки призупинено';
+
+  @override
+  String get syncCardPausedOnPhone => 'Ваші записи збережено на цьому телефоні.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Не вдається визначити поточну версію мікропрограми';
@@ -13383,7 +13422,7 @@ class AppLocalizationsUk extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Аудіофайли';
 
   @override
-  String get syncDetailsServerJobs => 'Завдання сервера (виконано / усього)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Завантажені файли, що очікують на результати';
 
   @override
   String get syncDetailsCopy => 'Скопіювати дані для підтримки';
@@ -15335,6 +15374,27 @@ class AppLocalizationsUk extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString безкоштовних хвилин',
+      one: '$limitString безкоштовної хвилини',
+    );
+    return 'Використано $usedString із $_temp0';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Скидання: $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'Ви використали $minutes хвилин цього місяця';
   }
@@ -15680,6 +15740,24 @@ class AppLocalizationsUk extends AppLocalizations {
   @override
   String get firmwareSyncRecordingsFirstMessage =>
       'Деякі записи ще зберігаються на вашому пристрої. Дочекайтеся завершення синхронізації з телефоном, а потім почніть оновлення.';
+
+  @override
+  String get deleteFromServerTitle => 'Видалити всюди?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Цей запис завантажено, але ще не розшифровано. Видалення також назавжди зітре копію на серверах Omi, тож його ніколи не буде розшифровано. Цю дію не можна скасувати.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Уже розшифровано. Щоб прибрати запис, видаліть його розмову.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Обробка цього запису триватиме. Коли розмова з’явиться, її можна буде видалити.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Видалення тут прибирає копію з телефона. Розмови з уже транскрибованих записів залишаються.';
 
   @override
   String get batteryRestartToRefresh => 'Перезавантажте Omi, щоб оновити';
@@ -16570,4 +16648,80 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Змінити';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Покладіть Omi на зарядний пристрій, щоб оновити. Показання батареї можуть бути застарілими.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Триває підключення · тримайте пристрій поруч із телефоном';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Торкніться, щоб спробувати ще раз';
+
+  @override
+  String get pairingStopConnecting => 'Скасувати підключення';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Немає поруч ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Записано';
+
+  @override
+  String get recapRecordedExplainer => 'Мовлення, записане в розмовах цього підсумку.';
+
+  @override
+  String get recapScreenTimeTitle => 'Екранний час';
+
+  @override
+  String get recapScreenTimeExplainer => 'З Omi для Mac. Перерви понад 5 хвилин не враховуються.';
+
+  @override
+  String get recapNoMemories => 'У цьому підсумку немає нових спогадів.';
+
+  @override
+  String get recapNoTasks => 'У цьому підсумку немає нових завдань.';
+
+  @override
+  String get newOwnerOfferTitle => 'Перш ніж піти';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Отримайте перший рік Omi Pro за одноразовою ціною для нових власників.';
+
+  @override
+  String get newOwnerOfferPeriod => 'за перший рік';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Потім $regular/рік. Скасовуйте будь-коли.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Пропозиція закінчується $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Отримати пропозицію';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Сьогодні списується $price. Підписка продовжується за $regular/рік, якщо ви не скасуєте її в «Налаштування > План та використання».';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Перший рік Pro за $price до $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Останній день ціни для нових власників';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Пропозиція $price за перший рік Pro закінчується $date';
+  }
 }

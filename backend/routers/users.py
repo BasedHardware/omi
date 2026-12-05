@@ -19,6 +19,7 @@ import asyncio
 import pytz
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
+from google.api_core.exceptions import NotFound
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from database import (
@@ -73,7 +74,7 @@ from database.users import (
     resolve_deletion_wipe_job_id,
     set_user_transcription_preferences,
 )
-from utils import ai_profile_refresh, billing_recovery, local_currency, screen_vector_entitlements
+from utils import ai_profile_refresh, billing_recovery, free_minutes_warning, local_currency, screen_vector_entitlements
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import RetryReason
 from utils.workers.retry import retry_response
@@ -186,6 +187,7 @@ from utils.other.daily_recap import delivery_allowed as daily_summary_delivery_a
 from utils.memory.learned_today import memories_learned_payload, memory_review_card_block
 from utils.memory.recap_review import refresh_recap_learning_refs
 from utils.other import endpoints as auth
+from utils.other import recap_window
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.other.list_budget import finish_list_budget
 from utils.other.storage import (
@@ -326,6 +328,34 @@ def _location_context_consent_response(consent) -> LocationContextConsentRespons
 class DailySummaryTestResponse(UserStatusResponse):
     summary_id: str
     conversations_count: int
+
+
+class PendantStopFeedbackRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+
+    reason: Literal[
+        'uncomfortable_to_wear',
+        'forgot_or_no_habit',
+        'charging_is_a_hassle',
+        'not_useful_enough',
+        'device_problem',
+        'other',
+        'note_only',
+    ]
+    details: Annotated[str, Field(min_length=1, max_length=4000)]
+    days_without_connection: Annotated[int, Field(strict=True, ge=3, le=100_000_000)]
+
+
+@router.post('/v1/users/pendant-stop-feedback', tags=['v1'], status_code=204)
+def submit_pendant_stop_feedback(
+    data: PendantStopFeedbackRequest,
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, 'memories:modify')),
+):
+    """Store the optional note on the authenticated user's existing profile."""
+    try:
+        users_db.set_user_pendant_stop_feedback(uid, data.reason, data.details, data.days_without_connection)
+    except NotFound as exc:
+        raise HTTPException(status_code=404, detail='User profile not found') from exc
 
 
 @router.get('/v1/users/profile', tags=['v1'], response_model=UserProfileResponse)
@@ -1443,6 +1473,7 @@ def get_user_subscription_endpoint(
         except Exception:  # noqa: BLE001 - the map only helps bind notification-only tokens
             logger.warning('play_billing account map write failed')
     _apply_prepaid_code_switch(response, uid, uses_play=uses_play)
+    free_minutes_warning.attach(response, uid, already_read, allowance, x_app_platform)
     return response
 
 
@@ -1467,6 +1498,16 @@ def process_waiting_recordings(
     if snapshot is not None and snapshot.state == 'capped':
         raise HTTPException(status_code=402, detail={'error': 'usage_budget_exhausted', 'trigger': 'usage_budget'})
     return snapshot
+
+
+def _read_usage_with_period(uid: str, already_read: dict[str, Any]) -> Any:
+    """The month's usage; ``already_read['usage_period']`` is its UTC month, None when the read crossed one."""
+    from utils.funded_processing import monthly_usage
+
+    read = monthly_usage if funded_processing_enabled(uid) else get_monthly_usage_for_subscription
+    usage, already_read['usage_period'] = free_minutes_warning.read_in_one_month(lambda: read(uid))
+    already_read['usage'] = dict(usage) if isinstance(usage, dict) else usage
+    return usage
 
 
 def _never_subscribed(uid: str) -> bool:
@@ -1511,13 +1552,7 @@ def _user_subscription_response(
                 show_subscription_ui=False,
                 phone_call_quota=unlimited_phone_quota,
             )
-        if funded_processing_enabled(uid):
-            from utils.funded_processing import monthly_usage
-
-            usage = monthly_usage(uid)
-        else:
-            usage = get_monthly_usage_for_subscription(uid)
-        already_read['usage'] = dict(usage) if isinstance(usage, dict) else usage
+        usage = _read_usage_with_period(uid, already_read)
         basic_limits = get_basic_plan_limits()
         return UserSubscriptionResponse(
             subscription=_byok_unlimited_subscription(
@@ -1600,14 +1635,8 @@ def _user_subscription_response(
     if not new_plans_enabled and subscription.plan == PlanType.operator:
         subscription.plan = PlanType.unlimited
 
-    # Get current usage
-    if funded_processing_enabled(uid):
-        from utils.funded_processing import monthly_usage
-
-        usage = monthly_usage(uid)
-    else:
-        usage = get_monthly_usage_for_subscription(uid)
-    already_read['usage'] = dict(usage) if isinstance(usage, dict) else usage
+    # Get current usage, with the UTC month that read belongs to
+    usage = _read_usage_with_period(uid, already_read)
 
     # Calculate usage metrics
     transcription_seconds_used = usage.get('transcription_seconds', 0)
@@ -2239,8 +2268,11 @@ def create_user_daily_summary(
         )
 
     start_date_utc, end_date_utc = local_day_bounds_utc(target_date, time_zone_name)
+    since_last = target_date == today and recap_window.since_last_enabled()  # like the scheduled recap
     try:
-        record, declined = generate_daily_summary_on_demand(uid, date_str, start_date_utc, end_date_utc)
+        record, declined = generate_daily_summary_on_demand(
+            uid, date_str, start_date_utc, end_date_utc, since_last=since_last
+        )
     except DailySummaryUnavailable:
         raise HTTPException(status_code=502, detail='Daily recap generation returned invalid data') from None
     if record:
@@ -2395,9 +2427,13 @@ def regenerate_daily_summary(
         start_date_utc = datetime.combine(target_date, time.min).replace(tzinfo=pytz.utc)
         end_date_utc = datetime.combine(target_date, time.max).replace(tzinfo=pytz.utc)
 
-    conversations_data = conversations_db.get_conversations(
-        uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
-    )
+    window_kept = recap_window.stored_window(summary)  # a since-last recap keeps its window
+    if window_kept:
+        start_date_utc, end_date_utc, conversations_data = recap_window.regenerate_inputs(uid, summary)
+    else:
+        conversations_data = conversations_db.get_conversations(
+            uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
+        )
     if conversations_data:
         conversations_data = [c for c in conversations_data if not c.get('is_locked', False)]
     if not conversations_data:
@@ -2423,6 +2459,8 @@ def regenerate_daily_summary(
     if 'created_at' in summary:
         summary_data['created_at'] = summary['created_at']
     summary_data['regenerated_at'] = datetime.utcnow().isoformat()
+    if window_kept:
+        summary_data.update(window_kept)
 
     try:
         validated = require_daily_summary({**summary_data, 'id': summary_id}, uid=uid, operation='regenerate_result')
@@ -2474,7 +2512,7 @@ def get_shared_daily_summary(summary_id: str):
     }
     try:
         return require_daily_summary(
-            {k: v for k, v in summary.items() if k in _PUBLIC_FIELDS}, uid=uid, operation='shared'
+            recap_window.public_projection(summary, _PUBLIC_FIELDS), uid=uid, operation='shared'
         )
     except DailySummaryUnavailable:
         raise HTTPException(status_code=404, detail='Daily summary not found') from None
@@ -2803,6 +2841,7 @@ _AI_PROFILE_REFRESH_STATUS = {
     'ai_profile_refresh_in_progress': 409,
     'ai_profile_insufficient_data': 422,
     'ai_profile_synthesis_failed': 502,
+    'ai_profile_synthesis_insufficient_credits': 503,
 }
 
 
@@ -2861,20 +2900,23 @@ async def synthesize_ai_profile(
 
     if generated_compute_configured():
         await run_blocking(db_executor, require_generated_compute, uid, 'memories')
-    synthesis = await run_blocking(
-        llm_executor,
-        lambda: ai_user_profile_llm.synthesize_ai_user_profile(
-            uid,
-            ai_user_profile_llm.ProfileSources(
-                memories=body.memories,
-                tasks=body.tasks,
-                goals=body.goals,
-                conversations=body.conversations,
-                messages=body.messages,
+    try:
+        synthesis = await run_blocking(
+            llm_executor,
+            lambda: ai_user_profile_llm.synthesize_ai_user_profile(
+                uid,
+                ai_user_profile_llm.ProfileSources(
+                    memories=body.memories,
+                    tasks=body.tasks,
+                    goals=body.goals,
+                    conversations=body.conversations,
+                    messages=body.messages,
+                ),
+                past_profiles=body.past_profiles,
             ),
-            past_profiles=body.past_profiles,
-        ),
-    )
+        )
+    except ai_user_profile_llm.ProfileSynthesisInsufficientCredits as error:
+        raise HTTPException(status_code=503, detail="ai_profile_synthesis_insufficient_credits") from error
     if synthesis is None:
         raise HTTPException(status_code=502, detail="ai_profile_synthesis_failed")
     return SynthesizeAIUserProfileResponse(

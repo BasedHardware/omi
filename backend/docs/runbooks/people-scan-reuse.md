@@ -101,6 +101,26 @@ asserts the create and the generation write in one transaction. Only this scope
 is re-pinned, regenerated with the backend Python 3.11 environment. The merge had
 left the pinned fingerprint behind, which kept the inventory test red on main.
 
+## Listen-epoch retraction scope audit 2026-12-04
+
+1491479b0b9 (SCA-6366) changes `speaker_auto_enroll.retract_conversation` only by
+wrapping its existing `_client.run_transactional(client, commit)` call in
+`bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.USER_DELETE)`, a
+Redis epoch hint around the commit for the live listen socket. Re-audit found the
+inner `commit` transaction unchanged (its `retract_conversation.commit` fingerprint
+still matches): the same People reads, writes and generation-helper calls in the
+same order. The epoch context touches no People document and adds or removes no
+generation bump. Only the outer `retract_conversation` scope is re-pinned. The merge
+had left the pinned fingerprint behind, which kept the inventory test red on main.
+
+## Keyed Notes account erasure scope audit 2026-12-04
+
+#27077 added a call to erase root-level keyed Notes claims and receipts at the
+end of `purge_user_subtree`. The helper deletes owner-scoped rows from
+`llm_gateway_attempts`. The recursive People deletions still bump generation
+in each delete batch, and the purge still deletes the generation head after
+the subtree walk. The audit re-pins only `purge_user_subtree`.
+
 ## Measure before enabling
 
 `people_scan_dedupe` remains **0**. The closed-label counter

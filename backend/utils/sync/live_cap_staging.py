@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from google.api_core.exceptions import AlreadyExists, FailedPrecondition, NotFound, PreconditionFailed
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 from database._client import (
     get_data_plane_firestore_client as get_firestore_client,
@@ -475,7 +476,7 @@ def seal(uid: str, identity: str, *, expired_only: bool = False) -> bool:
     # after the commit, never inside the transaction callback.
     unpublished: tuple[list[str], list[str]] | None = None
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(tx: Any):
         nonlocal unpublished
         with external_write_fence(uid, firestore_client=client, transaction=tx):
@@ -554,6 +555,7 @@ def seal(uid: str, identity: str, *, expired_only: bool = False) -> bool:
             metadata = cap_hold.metadata(uid, row)
             metadata['source_frames'] = sum(part['frames'] for part in claimed)
             counted = _counted_seconds(row, parts, claimed)
+            stage_queue_rows(tx, 'cap_hold', 'parked')
             body = cap_hold.hold_manifest(
                 {
                     'audio_path': target.name,

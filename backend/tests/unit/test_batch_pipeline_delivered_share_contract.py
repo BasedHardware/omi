@@ -28,7 +28,22 @@ def test_split_and_combined_exports_carry_the_rule_identically():
 
 def test_rule_thresholds_match_the_sampler_constants():
     rule = _rules(MONITORING / 'alerts/batch-delivered-share.json')[RULE_UID]
-    expr = rule['data'][0]['model']['expr']
+    query = rule['data'][0]
+    model = query['model']
+    assert query['datasourceUid'] == 'gmp-cloud-run'
+    assert model['datasource'] == {'type': 'prometheus', 'uid': query['datasourceUid']}
+    assert query.get('queryType', '') == ''
+    assert model.get('queryType', '') == ''
+    assert query['relativeTimeRange'] == {'from': 60, 'to': 0}
+    expr = model['expr']
+    assert model['instant'] is True
+    assert model['intervalMs'] == 1000
+    assert model['maxDataPoints'] == 43200
+    assert expr.count('job="omi-cloud-run-application-metrics"') == 3
+    # A complete outage must produce a breach value of 1, even when the delivered share is zero.
+    assert '< bool' in expr
+    threshold = next(query['model'] for query in rule['data'] if query['refId'] == rule['condition'])
+    assert threshold['conditions'][0]['evaluator'] == {'params': [0], 'type': 'gt'}
     assert f'{module.BASELINE_FACTOR:g} *' in expr
     assert f'>= {module.MIN_VOLUME}' in expr
     assert 'omi_batch_pipeline_delivered_share_ratio' in expr
@@ -45,7 +60,10 @@ def test_dashboard_row_names_the_signal_and_reads_the_same_metrics():
     row = next(panel for panel in doc['panels'] if panel.get('title') == 'Did the user get a transcript?')
     assert row['type'] == 'row'
     children = [panel for panel in doc['panels'] if panel['gridPos']['y'] > row['gridPos']['y']][:3]
-    exprs = ' '.join(target['expr'] for panel in children for target in panel.get('targets', []))
+    # Cloud Monitoring targets (where these Cloud Run gauges live) keep their PromQL under promQLQuery.
+    exprs = ' '.join(
+        target.get('expr') or target['promQLQuery']['expr'] for panel in children for target in panel.get('targets', [])
+    )
     assert 'omi_batch_pipeline_delivered_share_ratio' in exprs
     assert 'omi_batch_pipeline_delivered_share_units' in exprs
     assert 'omi_batch_pipeline_delivered_share_admitted_units' in exprs

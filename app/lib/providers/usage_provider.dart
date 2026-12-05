@@ -4,12 +4,16 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/foundation.dart';
+
+import 'package:clock/clock.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:omi/backend/http/api/payment.dart';
+import 'package:omi/backend/http/api/payment.dart' as payment_api show getNewOwnerOffer, startNewOwnerOffer;
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/http/api/users.dart';
+import 'package:omi/models/new_owner_offer.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/user_usage.dart';
 import 'package:omi/models/transcription_allowance.dart';
@@ -59,7 +63,9 @@ class UsageProvider with ChangeNotifier {
     SubscriptionCodeRequest? redeemCodeRequest,
     DateTime Function()? now,
     PlayBilling? playBilling,
+    Stopwatch Function()? stopwatch,
   })  : _playBilling = playBilling,
+        _newStopwatch = stopwatch ?? Stopwatch.new,
         _deviceTimeZone = deviceTimeZone ?? getUsageDeviceTimeZone,
         _usageRequest = usageRequest ?? getUserUsage,
         _subscriptionRequest = subscriptionRequest ?? getUserSubscription,
@@ -184,8 +190,8 @@ class UsageProvider with ChangeNotifier {
     }
   }
 
-  /// Fences a confirmation across account changes while allowing plan refreshes.
-  int get backlogDecisionSession => _sessionGeneration;
+  /// Changes when the account is cleared, independently of ordinary plan refreshes.
+  int get accountSession => _sessionGeneration;
 
   /// A cancelled choice ends its retry identity. An in-flight request owns its
   /// identity until it answers, even if another surface is postponed.
@@ -263,6 +269,28 @@ class UsageProvider with ChangeNotifier {
   /// read sets or clears this (not the shared [error], which usage and plans reads also clear).
   bool get billingProviderFailed => billingProviderUnknown && _subscriptionReadFailed;
   bool _subscriptionReadFailed = false;
+
+  /// The last subscription read failed: what [subscription] holds is from an earlier read.
+  bool get subscriptionReadFailed => _subscriptionReadFailed;
+
+  /// The last finished read of the plan failed, so [subscription] is an earlier answer. Unlike the
+  /// failure flag above it holds while the next read is in flight, until one succeeds.
+  bool get subscriptionStale => _subscriptionStale;
+  bool _subscriptionStale = false;
+
+  /// When the read that brought the plan on hand was sent, on this phone's clock, and how long ago
+  /// on a clock nobody can set. Both null until a read succeeds. A server deadline is timed from
+  /// here, not from the phone's date: counted from the send, a slow answer cannot outlive it.
+  DateTime? get subscriptionReadAt => _subscriptionReadAt;
+  Duration? get subscriptionAge => _subscriptionAge?.elapsed;
+  DateTime? _subscriptionReadAt;
+  Stopwatch? _subscriptionAge;
+  final Stopwatch Function() _newStopwatch;
+
+  void _markSubscriptionRead({DateTime? sentAt, Stopwatch? sinceSent}) {
+    _subscriptionReadAt = sentAt ?? clock.now();
+    _subscriptionAge = sinceSent ?? (_newStopwatch()..start());
+  }
 
   /// The provider is not known yet and a read is (or will be) in flight: show loading, not an error.
   bool get billingProviderPending => billingProviderUnknown && !billingProviderFailed;
@@ -496,9 +524,55 @@ class UsageProvider with ChangeNotifier {
     });
   }
 
+  // The one-time new-owner price (backend/utils/new_owner_offer.py). Read for a free, never-billed
+  // reader who buys through Stripe; never for a Google Play build, where the code cannot apply.
+  NewOwnerOffer? _newOwnerOffer;
+  NewOwnerOffer? get newOwnerOffer => _newOwnerOffer;
+  Future<NewOwnerOffer?>? _newOwnerOfferRead;
+
+  /// The reader may be offered the new-owner price on this build at all.
+  bool get mayOfferNewOwnerPrice =>
+      showSubscriptionUI &&
+      !playBilledPurchaser &&
+      !buysThroughPlay &&
+      !billingProviderUnknown &&
+      _subscription?.trialEligible == true &&
+      _subscription?.subscription.plan.isPaid != true;
+
+  /// Reads the offer once at a time; keeps the last answer when a read fails.
+  Future<NewOwnerOffer?> loadNewOwnerOffer({Future<NewOwnerOffer?> Function()? read}) {
+    if (!mayOfferNewOwnerPrice && _newOwnerOffer?.state != NewOwnerOfferState.open) {
+      return Future.value(_newOwnerOffer);
+    }
+    return _newOwnerOfferRead ??= (read ?? payment_api.getNewOwnerOffer)().then((offer) {
+      if (offer != null && offer != _newOwnerOffer) {
+        _newOwnerOffer = offer;
+        notifyListeners();
+      }
+      return _newOwnerOffer;
+    }).whenComplete(() => _newOwnerOfferRead = null);
+  }
+
+  /// Opens the window as the offer is about to be shown. Null when it could not be opened: then it is not shown.
+  Future<NewOwnerOffer?> startNewOwnerOffer({Future<NewOwnerOffer?> Function()? start}) async {
+    final offer = await (start ?? payment_api.startNewOwnerOffer)();
+    if (offer != null) {
+      _newOwnerOffer = offer;
+      notifyListeners();
+    }
+    return offer;
+  }
+
+  @visibleForTesting
+  void debugSetNewOwnerOffer(NewOwnerOffer? value) {
+    _newOwnerOffer = value;
+    notifyListeners();
+  }
+
   @visibleForTesting
   void debugSetSubscription(UserSubscriptionResponse? value) {
     _subscription = value;
+    if (value != null) _markSubscriptionRead();
     TranscriptionAllowanceCache.replace(value?.transcriptionAllowance);
     notifyListeners();
   }
@@ -572,6 +646,9 @@ class UsageProvider with ChangeNotifier {
     _playPendingSent = false;
     _error = null;
     _subscriptionReadFailed = false;
+    _subscriptionStale = false;
+    _subscriptionReadAt = null;
+    _subscriptionAge = null;
     _sessionGeneration++;
     _cloudHeldKeys.clear();
     _cloudHeldInFlight.clear();
@@ -686,14 +763,19 @@ class UsageProvider with ChangeNotifier {
     notifyListeners();
 
     try {
+      final sentAt = clock.now();
+      final sinceSent = _newStopwatch()..start();
       final subscription = await _subscriptionRequest();
       if (generation != _sessionGeneration || backlogGeneration != _backlogMutationGeneration) return;
       if (subscription == null) {
         _subscriptionReadFailed = true;
+        _subscriptionStale = true;
         _error = 'Failed to load subscription data. Please try again later.';
         return;
       }
       _subscription = subscription;
+      _subscriptionStale = false;
+      _markSubscriptionRead(sentAt: sentAt, sinceSent: sinceSent);
       _lastReadAskedCloudHeld = askedCloudHeld;
       _afterSubscriptionLoaded();
       TranscriptionAllowanceCache.replace(subscription.transcriptionAllowance);
@@ -703,6 +785,7 @@ class UsageProvider with ChangeNotifier {
     } catch (e) {
       if (generation != _sessionGeneration) return;
       _subscriptionReadFailed = true;
+      _subscriptionStale = true;
       _error = 'Failed to load subscription data. Please try again later.';
       Logger.debug('Failed to fetch subscription: $e');
     } finally {
@@ -947,23 +1030,28 @@ class UsageProvider with ChangeNotifier {
   Future<void> loadAvailablePlans() async {
     if (_isLoadingPlans) return;
 
+    final session = _sessionGeneration;
     _isLoadingPlans = true;
     _error = null;
     notifyListeners();
 
     try {
       final response = await getAvailablePlans();
+      if (session != _sessionGeneration) return;
       if (response != null) {
         _availablePlans = response;
       } else {
         _error = 'Failed to load available plans. Please try again later.';
       }
     } catch (e) {
+      if (session != _sessionGeneration) return;
       _error = 'Failed to load available plans. Please try again later.';
       Logger.debug('Error loading available plans: $e');
     } finally {
-      _isLoadingPlans = false;
-      notifyListeners();
+      if (session == _sessionGeneration) {
+        _isLoadingPlans = false;
+        notifyListeners();
+      }
     }
   }
 

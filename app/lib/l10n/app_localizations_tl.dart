@@ -9,6 +9,13 @@ class AppLocalizationsTl extends AppLocalizations {
   AppLocalizationsTl([String locale = 'tl']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Ibahagi ang mga ulat sa pagiging maaasahan ng pag-record';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Ipadala ang mga oras ng pagrekord, status ng pag-upload at kondisyon ng device sa suporta ng Omi para masuri ang mga nawawalang recording. Walang audio o transcript sa mga ulat.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Nag-expire ang session — mag-sign in ulit.';
 
   @override
@@ -216,6 +223,36 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'I-tap ang Sync para magsimula';
+
+  @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
 
   @override
   String get pendantNotConnected => 'Pendant ay hindi konektado. Ikonekta para mag-sync.';
@@ -9232,8 +9269,10 @@ class AppLocalizationsTl extends AppLocalizations {
   String get syncCardThrottlePaused => 'Pansamantalang naka-pause ang pag-sync — awtomatiko itong magpapatuloy';
 
   @override
-  String get syncCardBackendBusy =>
-      'Abala ang mga server ng Omi — masi-sync ang iyong mga recording kapag may bakanteng kapasidad na muli';
+  String get syncCardBackendBusy => 'Naka-pause muna ang mga upload';
+
+  @override
+  String get syncCardPausedOnPhone => 'Naka-save sa phone na ito ang audio mo.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Hindi matukoy ang kasalukuyang bersyon ng firmware';
@@ -13458,7 +13497,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Mga audio file';
 
   @override
-  String get syncDetailsServerJobs => 'Mga server job (tapos / kabuuan)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Mga na-upload na file na naghihintay ng resulta';
 
   @override
   String get syncDetailsCopy => 'Kopyahin ang mga detalye para sa support';
@@ -15427,6 +15466,27 @@ class AppLocalizationsTl extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString libreng minuto',
+      one: '$limitString libreng minuto',
+    );
+    return '$usedString sa $_temp0 ang nagamit';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Magre-reset sa $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'Nagamit mo na ang $minutes minuto ngayong buwan';
   }
@@ -15777,6 +15837,24 @@ class AppLocalizationsTl extends AppLocalizations {
   @override
   String get firmwareSyncRecordingsFirstMessage =>
       'May mga recording pa na nasa iyong device. Hayaang matapos munang i-sync ang mga ito sa iyong phone, pagkatapos ay simulan ang pag-update.';
+
+  @override
+  String get deleteFromServerTitle => 'Burahin sa lahat ng lugar?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Na-upload na ang recording na ito pero hindi pa naita-transcribe. Kapag binura mo ito, permanente ring mabubura ang kopya sa mga server ng Omi, kaya hindi na ito kailanman maita-transcribe. Hindi na ito maaaring bawiin.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Naita-transcribe na. Burahin ang usapan nito para alisin ito.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Patuloy na ipoproseso ang recording na ito. Maaari mong burahin ang pag-uusap kapag lumabas na ito.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Aalisin ng pagbura rito ang kopya sa telepono. Mananatili ang mga pag-uusap para sa mga recording na na-transcribe na.';
 
   @override
   String get batteryRestartToRefresh => 'I-restart ang Omi upang i-refresh';
@@ -16673,4 +16751,80 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Palitan';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Ilagay ang Omi sa charger nito para i-update. Posibleng luma na ang battery reading nito.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Nagkokonekta pa rin · panatilihin itong malapit sa iyong telepono';
+
+  @override
+  String get pairingDeviceTapToRetry => 'I-tap para subukan ulit';
+
+  @override
+  String get pairingStopConnecting => 'Itigil ang pagkonekta';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Hindi malapit ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Naitala';
+
+  @override
+  String get recapRecordedExplainer => 'Pananalitang naitala sa mga pag-uusap ng buod na ito.';
+
+  @override
+  String get recapScreenTimeTitle => 'Oras sa screen';
+
+  @override
+  String get recapScreenTimeExplainer => 'Mula sa Omi para sa Mac. Hindi binibilang ang mga pahinga na higit 5 minuto.';
+
+  @override
+  String get recapNoMemories => 'Walang bagong alaala sa buod na ito.';
+
+  @override
+  String get recapNoTasks => 'Walang bagong gawain sa buod na ito.';
+
+  @override
+  String get newOwnerOfferTitle => 'Bago ka umalis';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Kunin ang unang taon ng Omi Pro sa minsanang presyo para sa mga bagong may-ari.';
+
+  @override
+  String get newOwnerOfferPeriod => 'para sa unang taon';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Pagkatapos ay $regular/taon. Kanselahin anumang oras.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Magtatapos ang alok sa $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Kunin ang alok';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Sisingilin ang $price ngayon. Magre-renew sa $regular/taon maliban kung magkansela ka sa Mga Setting > Plan & Paggamit.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Unang taon ng Pro sa $price hanggang $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Huling araw ng presyo para sa bagong may-ari';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Ang $price para sa unang taon ng Pro ay magtatapos sa $date';
+  }
 }

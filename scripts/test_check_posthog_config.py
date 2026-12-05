@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fixture tests for scripts/check_posthog_config.py (stdlib unittest)."""
 import contextlib
+from copy import deepcopy
 import datetime as dt
 import io
 import json
@@ -8,6 +9,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_posthog_config as check  # noqa: E402
@@ -67,6 +69,8 @@ class CheckPostHogConfig(unittest.TestCase):
 
     def test_repository_config_passes_under_davids_waiver(self):
         # David, 2026-11-23: $660 until Android 1.0.573 flag traffic falls, then $500.
+        # 2026-12-04: $675 to keep MCP Active in full; the waiver's reason records that David's own
+        # confirmation of that raise is pending.
         doc = json.loads((check.ROOT / check.SOURCE).read_text())
         self.assertEqual(doc['budget']['monthly_usd'], 500)
         self.assertEqual(doc['budget']['waiver']['by'], 'David Zhang')
@@ -105,10 +109,56 @@ class CheckPostHogConfig(unittest.TestCase):
         doc['functions'][0]['events'].append('Brand New Event')
         self.assertOneError(doc, 'Brand New Event: kept at 100% without a measured est_events_per_day')
 
+    def test_new_active_event_without_config_row_fails_even_when_config_is_unchanged(self):
+        doc = passing()
+        old_event = {'wire_name': 'Legacy Event', 'status': 'active'}
+        prior_registry = {'events': [old_event]}
+        registry = {'events': [
+            old_event,
+            {'wire_name': 'Retired Event', 'status': 'deprecated'},
+            {'wire_name': 'Memory Created', 'status': 'active'},
+            {'wire_name': 'Brand New Event', 'status': 'active'},
+        ]}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / check.SOURCE
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps(doc))
+            (root / check.EVENT_REGISTRY).write_text(json.dumps(registry))
+            with (patch.object(check, 'ROOT', root),
+                  patch.object(check, 'merge_base', return_value='base'),
+                  patch.object(check, 'base_doc', side_effect=[doc, prior_registry]),
+                  contextlib.redirect_stdout(io.StringIO())):
+                found = check.run(path, 'base', TODAY, enforce=False)
+        self.assertEqual(found, [f'Brand New Event: active typed event needs an events row in {check.SOURCE}'])
+
     def test_kept_event_without_reader(self):
         doc = passing()
         del doc['events']['Memory Created']['reader']
         self.assertOneError(doc, 'kept at 100% with no reader')
+
+    def test_protected_event_coverage_across_all_sampling_stages(self):
+        prior = passing()
+        name = 'Memory Created'
+        prior['events'][name]['preserve_coverage'] = True
+        sampled = deepcopy(prior)
+        sampled['functions'][0]['events'].remove(name)
+        self.assertIn('100% to 2%', check.protected_coverage_errors(prior, sampled)[0])
+        self.assertEqual(check.protected_coverage_errors(sampled, prior), [])
+        dropped = deepcopy(prior)
+        dropped['functions'][2]['events'].append(name)
+        self.assertIn('100% to 0%', check.protected_coverage_errors(prior, dropped)[0])
+        self.assertIn('2% to 0%', check.protected_coverage_errors(sampled, dropped)[0])
+
+    def test_removing_protection_or_the_event_row_is_reported(self):
+        prior = passing()
+        name = 'Memory Created'
+        prior['events'][name]['preserve_coverage'] = True
+        doc = deepcopy(prior)
+        del doc['events'][name]['preserve_coverage']
+        self.assertIn('preserve_coverage was removed', check.protected_coverage_errors(prior, doc)[0])
+        del doc['events'][name]
+        self.assertIn('preserve_coverage was removed', check.protected_coverage_errors(prior, doc)[0])
 
     def test_debug_purpose_above_ceiling_without_waiver(self):
         doc = passing()

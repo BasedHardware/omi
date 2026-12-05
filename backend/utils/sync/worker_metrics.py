@@ -12,6 +12,7 @@ from prometheus_client.metrics_core import Metric
 from prometheus_client.multiprocess import MultiProcessCollector
 from prometheus_client.parser import text_string_to_metric_families
 from prometheus_client.registry import Collector
+from prometheus_client.samples import Sample
 
 from utils.executors import cleanup_executor, run_blocking
 
@@ -36,6 +37,9 @@ _SUM_GAUGES = frozenset(
         'process_resident_memory_bytes',
         'process_virtual_memory_bytes',
         'process_open_fds',
+        # SCA-3508 (c') drain: per-process series (the pod label carries the pid), so a sum is a union.
+        'bpp_global_epoch_seen',
+        'bpp_cert_inflight',
     }
 )
 
@@ -46,6 +50,34 @@ _MAX_GAUGES = frozenset(
         'omi_prerecorded_vendor_breaker_open',
     }
 )
+
+_AGE_CLOCK = 'omi_batch_pipeline_census_state_age_observed_at_seconds'
+_AGE_BUCKETS = 'omi_batch_pipeline_census_state_units_older_than'
+
+
+def _hourly_census_families(workers: list[dict[str, Metric]]) -> Iterator[Metric]:
+    """Scheduler requests can land on either worker. Select each stock as one group."""
+    newest: dict[tuple[str, str], tuple[Sample, list[Sample]]] = {}
+    metrics: dict[str, Metric] = {}
+    for worker in workers:
+        clock, buckets = worker.get(_AGE_CLOCK), worker.get(_AGE_BUCKETS)
+        if not clock or not buckets:
+            continue
+        by_stock: dict[tuple[str, str], list[Sample]] = {}
+        for sample in buckets.samples:
+            stock = sample.labels['machine'], sample.labels['state']
+            by_stock.setdefault(stock, []).append(sample)
+        for sample in clock.samples:
+            stock = sample.labels['machine'], sample.labels['state']
+            if stock in by_stock and (stock not in newest or sample.value > newest[stock][0].value):
+                newest[stock] = sample, by_stock[stock]
+        for family in (clock, buckets):
+            metrics.setdefault(family.name, Metric(family.name, family.documentation, 'gauge'))
+    for sample, stock_buckets in newest.values():
+        metrics[_AGE_CLOCK].add_sample(sample.name, sample.labels, sample.value)
+        for bucket in stock_buckets:
+            metrics[_AGE_BUCKETS].add_sample(bucket.name, bucket.labels, bucket.value)
+    yield from metrics.values()
 
 
 async def _send_worker_metrics(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -109,10 +141,15 @@ class WorkerGroupCollector(Collector):
 
         owned: dict[str, Metric] = {}
         aggregated: dict[str, Metric] = {}
+        hourly: list[dict[str, Metric]] = []
         values: dict[tuple[str, str, tuple[tuple[str, str], ...]], float] = {}
         for address in addresses:
+            worker_hourly = {}
             for family in _scrape(address):
                 if family.name in persisted:
+                    continue
+                if family.name in {_AGE_CLOCK, _AGE_BUCKETS}:
+                    worker_hourly[family.name] = family
                     continue
                 take_max = family.name in _MAX_GAUGES
                 if family.type != 'gauge' or (not take_max and family.name not in _SUM_GAUGES):
@@ -125,11 +162,13 @@ class WorkerGroupCollector(Collector):
                         values[key] = max(values.get(key, sample.value), sample.value)
                     else:
                         values[key] = values.get(key, 0) + sample.value
+            hourly.append(worker_hourly)
         for (family_name, sample_name, labels), value in values.items():
             aggregated[family_name].add_sample(sample_name, dict(labels), value)
 
         yield from owned.values()
         yield from aggregated.values()
+        yield from _hourly_census_families(hourly)
 
 
 def worker_group_registry(directory: str) -> CollectorRegistry:

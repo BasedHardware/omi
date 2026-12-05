@@ -62,6 +62,7 @@ from models.conversation_enums import ConversationStatus
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils.conversations.v3 import silent_finish
 from utils.conversations.v3 import (
+    card_trace,
     Conflict,
     SiblingReads,
     UnlockedPage,
@@ -75,7 +76,7 @@ from utils.conversations.v3 import (
 )
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers
-from utils.conversations.v3 import end_record, live_tail, locked_append, size_check
+from utils.conversations.v3 import end_record, end_requests, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
@@ -851,7 +852,7 @@ async def _plan_projection(
     immutable = {cid: row for cid, row in existing.items() if cid not in revoked_native_ids and cid not in settled_ids}
     # One ownership index per plan (adoption can add rows before a replan), shared by the
     # two-hour cap and both projections below.
-    ownership = planner.Ownership(immutable, recordings)
+    ownership = planner.Ownership(immutable, recordings, cuts=owner_cuts, silence_gap=silence_gap)
     multipart = (
         not derive
         and multipart_transcript_write_enabled(uid)
@@ -1102,6 +1103,12 @@ async def _plan_projection(
             if tail_only:
                 unseen_words = new_words
                 row[policy.END_RECORD] = False
+            # Once stored speech covers the expected live words, schedule the final pass and clear its
+            # timing evidence. The last time chunk can land before the middle of the conversation.
+            complete = bool(prior and not prior.get('deleted') and end_record.caught_up(prior, row))
+            if complete:
+                row[policy.END_WORDS_UNTIL] = None
+                row[policy.END_WORD_TIMES] = None
             if prior and prior.get(live_tail.CREDIT_FIELD) and tail_credit != prior[live_tail.CREDIT_FIELD]:
                 row[live_tail.CREDIT_FIELD] = tail_credit
                 # A summary pass still running read these words as tail: mark the landing, so its
@@ -1176,6 +1183,7 @@ async def _plan_projection(
                 and was_ended
                 and (
                     tail_only
+                    or complete
                     or not custom_timing
                     and planner.late_rewrite(
                         previous_words=before,
@@ -1244,7 +1252,8 @@ async def _plan_projection(
                         )
                 else:
                     row.pop('v3_process_retry_after', None)
-                row['v3_rewrites'] = int((prior or {}).get('v3_rewrites') or 0) + int(rewrite and not tail_only)
+                uncounted = tail_only or complete
+                row['v3_rewrites'] = int((prior or {}).get('v3_rewrites') or 0) + int(rewrite and not uncounted)
             if (
                 (recovered_native_notes or (prior and prior.get('home_hidden')))
                 and not row.get('v3_process_pending')
@@ -1276,7 +1285,7 @@ async def _plan_projection(
         if not (derive or on_open):
             rows.extend(silent_finish.rows_for_sources(uid, recordings, existing, rows))
         rows.extend(planner.unavailable_preview(row, recordings) for row in unavailable.values())
-        return rows
+        return visibility.with_short_beside_hidden(rows, existing)
 
     if not size_cap and not multipart:
         return await build(*await plan())  # the rollback: main's plan and writer, behind the commit's hard guard
@@ -1323,6 +1332,7 @@ async def _plan_projection(
 
 
 @_measure_reconcile_writes
+@card_trace.timed_pass
 @pass_timing.measured
 async def reconcile(
     uid,
@@ -1648,11 +1658,13 @@ async def reconcile(
             # Experiment end_open_conversation: an End with live words and no stored speech gets its
             # conversation written by this pass (end_record). Off, nothing is read and nothing is added.
             ends = await run_blocking(db_executor, end_record.load, uid, now)
-            for record in end_record.rows(uid, ends, rows, existing, silence_gap=silence_gap) if ends else ():
-                # The id may be held outside what this pass loaded, by a row the user has since deleted
-                # included: writing over it would park the owner (target_exists, target_deleted).
-                if await run_blocking(db_executor, store.id_free, uid, record['id']):
-                    rows.append(record)
+            if ends:
+                seen = {*existing, *(row['id'] for row in rows)}
+                for record in end_record.rows(uid, ends, rows, existing, silence_gap=silence_gap):
+                    # This pass loaded only what its own work is near. The End's conversation, or the id, may
+                    # be held outside that: the store decides (end_record.free), and unknown is not free.
+                    if await run_blocking(db_executor, end_record.free, uid, record, seen, silence_gap=silence_gap):
+                        rows.append(record)
         planned = {row['id'] for row in rows}
         unclaimed = _exclude_unclaimed_backfill_donors(recordings, rows, rederive=rederive) if derive else []
         # The commit removes unplanned prior copies only if they have no task or memory links.
@@ -2172,6 +2184,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
     passive = row.get('kind') in {'media', 'background'}
     manual = policy.manual_intent(row)
     notes = False
+    result, stored_at = None, []
     tail_words = None
     # Memory extraction is its own stage for an account whose stages are split (handoff.py): this pass
     # then leaves it out and the settle below records that the conversation owes it.
@@ -2189,6 +2202,8 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
             # at that moment instead of after them; settle_processing below still owns the obligation.
             # Off, this is the baseline observer and nothing else is written.
             persisted.append(current)
+            if current and not stored_at:
+                stored_at.append(datetime.now(timezone.utc))
             if current and reliability_experiments.enabled('fast_end_feedback', uid):
                 try:
                     if writers.show_summary_stored(uid, row['id'], token):
@@ -2263,6 +2278,9 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
             lambda: metrics.SUMMARY_WRITES.labels('rewrite' if row.get('v3_rewrites') else 'first').inc()
         )
     metrics.safe_metric(lambda: metrics.observe_summary_latency(row, manual, datetime.now(timezone.utc), uid))
+    # Every account, no experiment: the End request that ended this conversation, for the End request
+    # series, stamped on the row by the settle below (end_requests.py). Empty for any other row.
+    end_request = end_requests.at_summary(uid, row, stored_at[0] if stored_at else None, result)
     memory_args: dict[str, Any] = {'memory_hash': writers.processing_hash(row)} if memory_owed else {}
     word_floor_outcomes = None
     if not (passive or manual or row.get('backfilled') or row.get('v3_rewrites')) and any(
@@ -2282,6 +2300,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         # Experiment live_words_cascade: how many tail words this summary used, for the rewrite rule.
         tail_words=tail_words if notes and tail_words is not None else None,
         **memory_args,
+        **end_request,
     )
     # Experiment fast_end_feedback: a client waiting on this row (GET .../summary/wait) is woken again at
     # the end of the pass, for the passes that had no early summary write. Off, nothing is published.

@@ -13,7 +13,7 @@ from routers import sync
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_sync_poll_limit import poll_client, poll_lua, poll_redis  # noqa: F401
 from utils.batch_pipeline import live_upload
-from utils.sync import capture_manifest
+from utils.sync import capture_manifest, wal_receipt_lookup
 
 URL = '/v2/sync-local-files'
 DEVICE = 'android_abcdef01'
@@ -89,6 +89,7 @@ def multipart_sync(monkeypatch, tmp_path):
     monkeypatch.setattr(sync, 'get_sync_ledger_fence_mode', lambda: sync.SyncLedgerFenceMode.ACTIVE)
     monkeypatch.setattr(sync, '_capture_matches_server_conversation', lambda *a, **kw: True)
     monkeypatch.setattr(sync.legacy_dark, 'current_mode', lambda *_: sync.legacy_dark.LegacySyncMode.ON)
+    monkeypatch.setattr(sync.legacy_dark, 'read_ledger_row', lambda _uid, _content_id: None)
     monkeypatch.setattr(sync, 'get_hard_restriction_status', lambda *_: (False, None))
     monkeypatch.setattr(sync, 'is_daily_audio_ceiling_exceeded', lambda *_: False)
     monkeypatch.setattr(sync, 'lever_enabled', lambda *_: True)
@@ -242,7 +243,7 @@ def test_recovery_prepare_defaults_off_and_only_permits_one_exact_file(poll_clie
     def first_wait(device, target, content_id):
         return first_seen if (device, target, content_id) == (DEVICE, 'target', content) else None
 
-    monkeypatch.setattr(sync, 'first_recovery_wait', first_wait)
+    monkeypatch.setattr(wal_receipt_lookup, 'first_recovery_wait', first_wait)
     assert capture_manifest.RECOVERY_HEADER not in poll_client.put(URL, headers=headers, json=payload).headers
     first_seen = now
     assert capture_manifest.RECOVERY_HEADER not in poll_client.put(URL, headers=headers, json=payload).headers
@@ -308,7 +309,7 @@ def test_recovery_grant_refuses_replay_on_a_different_session(poll_client, monke
             observed.setdefault((device, target, content_id), observed_at)
 
     monkeypatch.setattr(sync, 'remember_recovery_waits', remember_waits)
-    monkeypatch.setattr(sync, 'first_recovery_wait', lambda *args: observed.get(args))
+    monkeypatch.setattr(wal_receipt_lookup, 'first_recovery_wait', lambda *args: observed.get(args))
 
     name = f'audio_omi_{int(time.time()) - 10}.bin'
     audio = b'\0\0\0\x01x'
