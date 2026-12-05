@@ -49,6 +49,12 @@ INDEX_ONLY_REQUIREMENTS = (
         (_asc('folder_id'), _asc('discarded'), _asc('__name__')),
     ),
     FirestoreIndexRequirement(
+        'native_finish_transcript_coverage',
+        'conversation_finalization_jobs',
+        'COLLECTION',
+        (_asc('native_finish_transcript.state'), _asc('native_finish_transcript.updated_at'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
         'enrichment_age_gate_unpark_newest',
         'sync_reprocess_outbox',
         'COLLECTION',
@@ -209,6 +215,12 @@ INDEX_ONLY_REQUIREMENTS = (
         'COLLECTION',
         (_asc('account_generation'), _asc('dedupe_key'), _asc('device_id'), _desc('attempt_number'), _desc('__name__')),
     ),
+    FirestoreIndexRequirement(
+        'memory_items_collection_group_uid_generation_updated',
+        'memory_items',
+        'COLLECTION_GROUP',
+        (_asc('uid'), _asc('generation'), _desc('updated_at'), _asc('__name__')),
+    ),
     # Admin cost dashboard: server-side SUM aggregations over the gateway
     # accounting ledger (web/admin lib/services/gateway-ledger.ts). Unlike
     # plain equality queries, SUM aggregations need the summed field
@@ -328,6 +340,24 @@ INDEX_ONLY_REQUIREMENTS = (
         (_desc('scoring'), _desc('created_at'), _desc('__name__')),
     ),
     FirestoreIndexRequirement(
+        'memory_items_tier_status_updated',
+        'memory_items',
+        'COLLECTION',
+        (_asc('tier'), _asc('status'), _desc('updated_at'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'memory_items_tier_status_expires',
+        'memory_items',
+        'COLLECTION',
+        (_asc('tier'), _asc('status'), _asc('expires_at'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'memory_operations_status_created',
+        'memory_operations',
+        'COLLECTION',
+        (_asc('status'), _desc('created_at'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
         'screen_activity_app_timestamp',
         'screen_activity',
         'COLLECTION',
@@ -391,6 +421,12 @@ INDEX_ONLY_REQUIREMENTS = (
         'candidate_integration_outbox',
         'COLLECTION',
         (_asc('account_generation'), _asc('status'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'frame_requests_device_state_created',
+        'frame_requests',
+        'COLLECTION',
+        (_asc('device_id'), _asc('state'), _asc('created_at'), _asc('__name__')),
     ),
     FirestoreIndexRequirement(
         'frame_requests_device_generation_state_created',
@@ -1819,6 +1855,7 @@ QUERY_SPECS = (
     REVIEW_QUEUE_BY_FACT_QUERY,
     REVIEW_QUEUE_BY_CONFLICT_QUERY,
     REVIEW_QUEUE_BY_STATUS_QUERY,
+    REVIEW_QUEUE_ORDERED_QUERY,
     REVIEW_QUEUE_BY_STATUS_ID_QUERY,
     REQUIRED_MEMORY_PROCESSING_QUERY,
     CANONICAL_CONSOLIDATION_QUERY,
@@ -1827,6 +1864,7 @@ QUERY_SPECS = (
     RECENT_REJECTED_MEMORY_FEEDBACK_QUERY,
     POLICY_EXPIRED_SHORT_TERM_QUERY,
     EXPIRY_URGENT_SHORT_TERM_BY_CAPTURE_QUERY,
+    CANONICAL_GRAPH_READ_QUERY,
     CANONICAL_MEMORY_ATLAS_READ_QUERY,
     UNIVERSAL_CANONICAL_LIST_SCAN_QUERY,
     UNIVERSAL_CANONICAL_RELEASED_PROCESSED_QUERY,
