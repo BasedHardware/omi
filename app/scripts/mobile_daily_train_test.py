@@ -2766,6 +2766,7 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.assertIn("unverified review state", self.run_train())
         self.client.edits().tracks().update.assert_not_called()
 
+    @patch.dict(train.ANDROID_ROLLOUT_CEILINGS, {1698: Decimal("0.01")}, clear=True)
     def test_ceiling_blocks_eligible_hop_and_pending_stamp_on_both_entry_points(self):
         for advance_only in (False, True):
             for marker in (train.ANDROID_AUTO_ROLLOUT, train.ANDROID_AUTO_REVIEW):
@@ -2785,6 +2786,12 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
                     self.assertIn("Android rollout hold: code 1698 at 1.00%", output.getvalue())
         self.client.edits().tracks().update.assert_not_called()
         self.client.edits().commit.assert_not_called()
+
+    def test_authorized_1698_ceiling_allows_the_full_health_gated_ladder(self):
+        self.assertEqual(train.ANDROID_ROLLOUT_CEILINGS[1698], Decimal("1"))
+        for current, nxt in ((0.01, 0.10), (0.10, 0.50), (0.50, 1.0)):
+            self.assertIsNone(train._android_ceiling_hold("1698", current, nxt))
+        self.assertEqual(train._android_ceiling_hold("1699", 0.01, 0.10), "missing ceiling")
 
     def test_newer_code_missing_or_invalid_ceiling_holds_on_both_entry_points(self):
         name = STALE_RECEIPT_NAME.replace("1.0.554", "1.0.553") + train.ANDROID_AUTO_REVIEW
@@ -2811,6 +2818,7 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.client.edits().tracks().update.assert_not_called()
         self.client.edits().commit.assert_not_called()
 
+    @patch.dict(train.ANDROID_ROLLOUT_CEILINGS, {1698: Decimal("0.01")}, clear=True)
     def test_shared_watcher_still_advances_ios_while_android_is_held(self):
         name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_REVIEW
         self.staged(name)
