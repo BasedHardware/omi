@@ -1,0 +1,432 @@
+#!/usr/bin/env python3
+"""omi-flags: the only writer of the Omi feature-flag store.
+
+    python scripts/omi_flags.py list
+    python scripts/omi_flags.py show KEY
+    python scripts/omi_flags.py preview KEY --active --rollout 5 --platforms ios
+    python scripts/omi_flags.py set KEY --rollout 25 --reason "ramp to 25%"
+    python scripts/omi_flags.py set KEY --rollout 0 --reason "rollback" --dry-run
+    python scripts/omi_flags.py set KEY --inactive --reason "kill"
+    python scripts/omi_flags.py delete KEY --reason "hand back to PostHog"
+    python scripts/omi_flags.py history KEY
+    python scripts/omi_flags.py import-posthog [--keys a,b] [--apply]
+
+Target: ``--project``/``--database`` or ``OMI_FLAGS_FIRESTORE_PROJECT``/``OMI_FLAGS_FIRESTORE_DATABASE``.
+Writes need the flag project's writer identity (``prod-operator`` tier for prod).
+Only ``kind: posthog`` registry keys can be written; registry ``surfaces`` are
+copied onto the rule. ``experiment`` rows stay on PostHog. ``--mirror-posthog``
+also patches the matching PostHog row (single unconditioned group only) so
+released clients that still read PostHog agree. Runbook:
+``backend/docs/runbooks/omi-flags.md``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import hashlib
+import json
+import os
+import socket
+import sys
+import urllib.request
+from contextlib import nullcontext, redirect_stdout
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'backend'))
+sys.path.insert(0, str(ROOT / 'scripts'))
+
+from database import omi_flags as store  # noqa: E402
+from scripts.rollout import live_preflight  # noqa: E402
+from utils.omi_flags import FlagRule, evaluate  # noqa: E402
+from posthog_flag_sync import list_feature_flags  # noqa: E402
+
+REGISTRY_PATH = ROOT / 'config' / 'feature-flags.yaml'
+POSTHOG_HOST = 'https://us.posthog.com'
+POSTHOG_PROJECT = '302298'
+RULE_FIELDS = ('active', 'rollout_percentage', 'variant', 'payload', 'allow_uids', 'deny_uids', 'surfaces', 'platforms')
+PREVIEW_UID_COUNT = 10_000
+
+
+class FlagCliError(RuntimeError):
+    pass
+
+
+def load_registry(path: Path = REGISTRY_PATH) -> dict[str, dict[str, Any]]:
+    source = path.read_text()
+    # Both implementations use safe constructors; LibYAML avoids repeatedly
+    # spending a full CPU second parsing the growing repository registry.
+    data = (
+        yaml.load(source, Loader=yaml.CSafeLoader)
+        if getattr(yaml, '__with_libyaml__', False)
+        else yaml.safe_load(source)
+    )
+    return {row['key']: row for row in data.get('flags', []) if row.get('kind') == 'posthog'}
+
+
+def registry_entry(registry: dict[str, dict[str, Any]], key: str) -> dict[str, Any]:
+    entry = registry.get(key)
+    if entry is None:
+        raise FlagCliError(f'{key}: not a kind: posthog flag in config/feature-flags.yaml')
+    if entry.get('lifecycle') == 'experiment':
+        raise FlagCliError(f'{key}: experiments stay on PostHog until they conclude')
+    return entry
+
+
+def merge_rule(current: dict[str, Any] | None, entry: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
+    previous = {'platforms': (), **(current or {})}
+    rule = {field: previous.get(field) for field in RULE_FIELDS}
+    rule.update({k: v for k, v in changes.items() if v is not None})
+    rule['active'] = rule.get('active') is True
+    pct = float(rule.get('rollout_percentage') or 0)
+    if not 0 <= pct <= 100:
+        raise FlagCliError('--rollout must be within 0..100')
+    rule['rollout_percentage'] = pct
+    payload = rule.get('payload')
+    if payload is not None:
+        json.loads(payload)  # must be valid JSON text
+    rule['allow_uids'] = sorted(set(rule.get('allow_uids') or ()))
+    rule['deny_uids'] = sorted(set(rule.get('deny_uids') or ()))
+    rule['surfaces'] = list(entry['surfaces'])
+    rule['platforms'] = list(store.parse_platforms(rule['platforms']))
+    if rule['platforms'] and rule['surfaces'] != ['mobile']:
+        raise FlagCliError('platform targeting requires a mobile-only flag')
+    return rule
+
+
+def rule_from_posthog_row(row: dict[str, Any], entry: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+    """A rule equivalent to a simple PostHog row, or (None, why it needs a human)."""
+    if entry.get('lifecycle') == 'experiment':
+        return None, 'experiment stays on PostHog'
+    if row.get('active') is not True:
+        return None, 'inactive row reads as unknown, not false; leave it on PostHog'
+    filters = row.get('filters') or {}
+    groups = filters.get('groups') or []
+    if len(groups) != 1 or (groups[0] or {}).get('properties'):
+        return None, 'targeting conditions need a manual rule'
+    if (filters.get('multivariate') or {}).get('variants'):
+        return None, 'multivariate row needs a manual rule'
+    if groups[0].get('variant'):
+        return None, 'group variant override needs a manual rule'
+    pct = groups[0].get('rollout_percentage')
+    payload = (filters.get('payloads') or {}).get('true')
+    if payload is not None and not isinstance(payload, str):
+        payload = json.dumps(payload)
+    rule = {
+        'active': True,
+        'rollout_percentage': 100.0 if pct is None else float(pct),
+        'variant': None,
+        'payload': payload,
+        'allow_uids': [],
+        'deny_uids': [],
+        'surfaces': list(entry['surfaces']),
+    }
+    return rule, 'ok'
+
+
+def posthog_mirror_body(row: dict[str, Any], rule: dict[str, Any] | None) -> dict[str, Any]:
+    """PATCH body that makes a simple PostHog row serve ``rule``; refuses anything it cannot express."""
+    filters = dict(row.get('filters') or {})
+    groups = filters.get('groups') or []
+    if len(groups) != 1 or (groups[0] or {}).get('properties') or (filters.get('multivariate') or {}).get('variants'):
+        raise FlagCliError(f"{row.get('key')}: PostHog row is not a single unconditioned group; mirror by hand")
+    if rule is None:
+        raise FlagCliError('delete hands the key back to PostHog; there is nothing to mirror')
+    if rule.get('platforms'):
+        raise FlagCliError('platform targeting cannot be mirrored to PostHog')
+    if rule['allow_uids'] or rule['deny_uids'] or rule['variant']:
+        raise FlagCliError('allow/deny lists and variants cannot be mirrored to PostHog')
+    filters['groups'] = [{**groups[0], 'properties': [], 'rollout_percentage': rule['rollout_percentage']}]
+    payloads = {k: v for k, v in (filters.get('payloads') or {}).items() if k != 'true'}
+    if rule.get('payload') is not None:
+        payloads['true'] = rule['payload']
+    filters['payloads'] = payloads
+    # A kill row stays an active 0% group: an inactive PostHog row reads unknown on released clients.
+    if not rule['active']:
+        filters['groups'][0]['rollout_percentage'] = 0
+    return {'active': True, 'filters': filters}
+
+
+def _posthog_request(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
+    token = os.getenv('POSTHOG_PERSONAL_API_KEY', '').strip()
+    if not token:
+        raise FlagCliError('POSTHOG_PERSONAL_API_KEY is required for PostHog reads/mirrors')
+    request = urllib.request.Request(
+        f'{POSTHOG_HOST}/api/projects/{POSTHOG_PROJECT}/{path}',
+        method=method,
+        data=None if body is None else json.dumps(body).encode(),
+        headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
+    )
+    with urllib.request.urlopen(request, timeout=15) as response:
+        return json.loads(response.read())
+
+
+def posthog_rows() -> dict[str, dict[str, Any]]:
+    token = os.getenv('POSTHOG_PERSONAL_API_KEY', '').strip()
+    if not token:
+        raise FlagCliError('POSTHOG_PERSONAL_API_KEY is required for PostHog reads/mirrors')
+    return {row['key']: row for row in list_feature_flags(POSTHOG_HOST, POSTHOG_PROJECT, token)}
+
+
+def _client(args: argparse.Namespace) -> Any:
+    if args.project:
+        os.environ['OMI_FLAGS_FIRESTORE_PROJECT'] = args.project
+    if args.database:
+        os.environ['OMI_FLAGS_FIRESTORE_DATABASE'] = args.database
+    client = store.flags_client()
+    if client is None:
+        raise FlagCliError('set --project or OMI_FLAGS_FIRESTORE_PROJECT')
+    return client
+
+
+def _actor() -> str:
+    return os.getenv('OMI_FLAGS_ACTOR') or f'{getpass.getuser()}@{socket.gethostname()}'
+
+
+def _write(client: Any, key: str, rule: dict[str, Any] | None, reason: str, *, expected: dict[str, Any] | None) -> None:
+    try:
+        version = store.write_rule(client, key, rule, actor=_actor(), reason=reason, expected=expected)
+    except store.StaleRuleError:
+        raise FlagCliError(f'{key}: rule changed since it was read; nothing written, rerun to re-check it') from None
+    published = store.publish_redis_version(version)
+    print(f'{key}: version {version}' + ('' if published else ' (Redis not updated; pods pick it up within 60 s)'))
+
+
+def _print(value: Any) -> None:
+    print(json.dumps(value, indent=2, sort_keys=True, default=str))
+
+
+def _print_set_receipt(
+    client: Any,
+    key: str,
+    rule: dict[str, Any],
+    reason: str,
+    current: dict[str, Any] | None,
+    mirror: tuple[int, dict[str, Any]] | None,
+) -> None:
+    target = store.store_target()
+    if target is None:
+        raise FlagCliError('set --project or OMI_FLAGS_FIRESTORE_PROJECT')
+    project, database = target
+    try:
+        plan = store.plan_rule_write(client, key, rule, actor=_actor(), reason=reason, expected=current)
+    except store.StaleRuleError:
+        raise FlagCliError(f'{key}: flag state changed while planning; rerun to re-check it') from None
+    prefix = f'projects/{project}/databases/{database}/documents'
+    writes = [
+        {'operation': 'set', 'document_path': f'{prefix}/{ref.path}', 'fields': fields} for ref, fields in plan.writes
+    ]
+    encoded = json.dumps(writes, sort_keys=True, separators=(',', ':'), default=str, allow_nan=False).encode('utf-8')
+    receipt = {
+        'dry_run': True,
+        'project': project,
+        'database': database,
+        'document_path': writes[0]['document_path'],
+        'before': plan.before,
+        'after': writes[0]['fields'],
+        'previous_version': plan.previous_version,
+        'version': plan.version,
+        'writes': writes,
+        'writes_sha256': hashlib.sha256(encoded).hexdigest(),
+    }
+    if mirror is not None:
+        receipt['posthog_patch'] = {'path': f'feature_flags/{mirror[0]}/', 'body': mirror[1]}
+    _print(receipt)
+
+
+def _targeting_changes(args: argparse.Namespace) -> dict[str, Any]:
+    return {
+        'active': True if args.active else (False if args.inactive else None),
+        'rollout_percentage': args.rollout,
+        'platforms': args.platforms,
+    }
+
+
+def cmd_preview(args: argparse.Namespace) -> None:
+    entry = registry_entry(load_registry(), args.key)
+    _, docs = store.read_all(_client(args))
+    proposed = merge_rule(docs.get(args.key), entry, _targeting_changes(args))
+    rule = FlagRule.from_doc(args.key, proposed)
+    exposure = {}
+    for platform in (*store.FLAG_PLATFORMS, None):
+        enabled = sum(evaluate(rule, f'preview-{n}', platform).enabled for n in range(PREVIEW_UID_COUNT))
+        exposure[platform or 'missing_header'] = {
+            'enabled': enabled,
+            'percentage': 100 * enabled / PREVIEW_UID_COUNT,
+        }
+    # Show rule settings without emitting stored account identifiers.
+    public_rule = {key: value for key, value in proposed.items() if key not in ('allow_uids', 'deny_uids')}
+    _print(
+        {
+            'rule': {
+                'key': rule.key,
+                **public_rule,
+                'allow_count': len(rule.allow_uids),
+                'deny_count': len(rule.deny_uids),
+            },
+            'synthetic_uid_count': PREVIEW_UID_COUNT,
+            'exposure': exposure,
+        }
+    )
+
+
+def cmd_set(args: argparse.Namespace) -> None:
+    entry = registry_entry(load_registry(), args.key)
+    client = _client(args)
+    _, docs = store.read_all(client)
+    current = docs.get(args.key)
+    changes = {**_targeting_changes(args), 'payload': args.payload}
+    if args.boolean:
+        changes['variant'] = ''
+    elif args.variant is not None:
+        changes['variant'] = args.variant
+    rule = merge_rule(current, entry, changes)
+    rule['variant'] = rule.get('variant') or None
+    if args.no_payload:
+        rule['payload'] = None
+    rule['allow_uids'] = sorted((set(rule['allow_uids']) | set(args.allow or ())) - set(args.unallow or ()))
+    rule['deny_uids'] = sorted((set(rule['deny_uids']) | set(args.deny or ())) - set(args.undeny or ()))
+    if args.mirror_posthog and rule['platforms']:
+        raise FlagCliError('platform targeting cannot be mirrored to PostHog')
+    widening = live_preflight.widens_exposure(current, rule)
+    reason = live_preflight.override_reason(args.reason, args.accept_not_live)
+    if widening:
+        with redirect_stdout(sys.stderr) if args.dry_run else nullcontext():
+            live_preflight.require(args.key, rule['rollout_percentage'], args.accept_not_live)
+    if not args.dry_run:
+        _print({'before': current, 'after': rule})
+    mirror = None
+    if args.mirror_posthog:
+        row = posthog_rows().get(args.key)
+        if row is None:
+            raise FlagCliError(f'{args.key}: no PostHog row to mirror')
+        mirror = (row['id'], posthog_mirror_body(row, rule))
+        if not args.dry_run:
+            _print({'posthog_patch': mirror[1]})
+    if args.dry_run:
+        _print_set_receipt(client, args.key, rule, reason, current, mirror)
+        return
+    if not args.yes and input('write? [y/N] ').strip().lower() != 'y':
+        print('aborted')
+        return
+    _write(client, args.key, rule, reason, expected=current)
+    if mirror is not None:
+        _posthog_request('PATCH', f'feature_flags/{mirror[0]}/', mirror[1])
+        print(f'{args.key}: PostHog row mirrored')
+
+
+def cmd_delete(args: argparse.Namespace) -> None:
+    client = _client(args)
+    _, docs = store.read_all(client)
+    if args.key not in docs:
+        raise FlagCliError(f'{args.key}: no rule in the Omi store')
+    if live_preflight.widens_exposure(docs[args.key], None):
+        live_preflight.require(args.key, 100)
+    _print({'before': docs[args.key], 'after': None})
+    if not args.yes and input('delete (key returns to PostHog)? [y/N] ').strip().lower() != 'y':
+        print('aborted')
+        return
+    _write(client, args.key, None, args.reason, expected=docs[args.key])
+
+
+def cmd_import(args: argparse.Namespace) -> None:
+    registry = load_registry()
+    rows = posthog_rows()
+    keys = args.keys.split(',') if args.keys else sorted(set(rows) & set(registry))
+    client = _client(args)
+    _, docs = store.read_all(client)
+    planned = []
+    for key in keys:
+        if key not in registry or key not in rows:
+            print(f'skip {key}: needs a registry kind: posthog row and a PostHog row')
+            continue
+        if key in docs:
+            print(f'skip {key}: already in the Omi store')
+            continue
+        rule, why = rule_from_posthog_row(rows[key], registry[key])
+        if rule is None:
+            print(f'skip {key}: {why}')
+            continue
+        planned.append((key, rule))
+        print(f"import {key}: active={rule['active']} rollout={rule['rollout_percentage']}")
+    if not args.apply:
+        print(f'dry run: {len(planned)} rule(s); pass --apply to write')
+        return
+    reason = live_preflight.override_reason(args.reason or 'import from PostHog', args.accept_not_live)
+    # Classify every planned rule before any imported raise reads live evidence.
+    raises = [(key, rule) for key, rule in planned if live_preflight.widens_exposure(None, rule)]
+    for key, rule in raises:
+        live_preflight.require(key, rule['rollout_percentage'], args.accept_not_live)
+    for key, rule in planned:
+        _write(client, key, rule, reason, expected=None)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--project')
+    parser.add_argument('--database')
+    sub = parser.add_subparsers(dest='command', required=True)
+    sub.add_parser('list')
+    for name in ('show', 'history'):
+        sub.add_parser(name).add_argument('key')
+    p_set = sub.add_parser('set')
+    p_preview = sub.add_parser('preview', help='show proposed targeting over synthetic UIDs without writing')
+    for command in (p_set, p_preview):
+        command.add_argument('key')
+        state = command.add_mutually_exclusive_group()
+        state.add_argument('--active', action='store_true')
+        state.add_argument('--inactive', action='store_true')
+        command.add_argument('--rollout', type=float)
+        platforms = command.add_mutually_exclusive_group()
+        platforms.add_argument('--platforms', nargs='+', choices=store.FLAG_PLATFORMS)
+        platforms.add_argument('--all-platforms', dest='platforms', action='store_const', const=[])
+    variant = p_set.add_mutually_exclusive_group()
+    variant.add_argument('--variant')
+    variant.add_argument('--boolean', action='store_true')
+    payload = p_set.add_mutually_exclusive_group()
+    payload.add_argument('--payload', help='JSON text served with the flag when it is on')
+    payload.add_argument('--no-payload', action='store_true')
+    for name in ('allow', 'unallow', 'deny', 'undeny'):
+        p_set.add_argument(f'--{name}', nargs='+', metavar='UID')
+    p_set.add_argument('--mirror-posthog', action='store_true')
+    p_set.add_argument('--accept-not-live')
+    p_set.add_argument('--reason', required=True)
+    p_set.add_argument('--yes', action='store_true')
+    p_set.add_argument('--dry-run', action='store_true', help='print a JSON write receipt without writing or prompting')
+    p_del = sub.add_parser('delete')
+    p_del.add_argument('key')
+    p_del.add_argument('--reason', required=True)
+    p_del.add_argument('--yes', action='store_true')
+    p_imp = sub.add_parser('import-posthog')
+    p_imp.add_argument('--keys')
+    p_imp.add_argument('--apply', action='store_true')
+    p_imp.add_argument('--reason')
+    p_imp.add_argument('--accept-not-live')
+    args = parser.parse_args(argv)
+    try:
+        if args.command == 'list':
+            _print(store.read_all(_client(args)))
+        elif args.command == 'show':
+            _print(store.read_all(_client(args))[1].get(args.key))
+        elif args.command == 'history':
+            _print(store.read_audit(_client(args), args.key))
+        elif args.command == 'preview':
+            cmd_preview(args)
+        elif args.command == 'set':
+            cmd_set(args)
+        elif args.command == 'delete':
+            cmd_delete(args)
+        else:
+            cmd_import(args)
+    except (FlagCliError, ValueError) as exc:
+        print(f'error: {exc}', file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

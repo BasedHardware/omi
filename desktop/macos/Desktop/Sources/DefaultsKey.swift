@@ -107,6 +107,8 @@ enum DefaultsKey: String {
   /// skip separately so later microphone sessions do not test the tap anyway.
   case onboardingSystemAudioSkipped = "onboardingSystemAudioSkipped"
   case screenAnalysisEnabled = "screenAnalysisEnabled"
+  /// This Mac's user turned screen capture off. Account sync must not turn it back on.
+  case screenAnalysisHeldOffByUser = "screenAnalysisHeldOffByUser"
   case ratingPromptQuestionCount = "ratingPromptQuestionCount"
   case ratingPromptSubmittedRating = "ratingPromptSubmittedRating"
   case ratingPromptDismissed = "ratingPromptDismissed"
@@ -127,6 +129,10 @@ enum DefaultsKey: String {
   /// (contract §3/§9). Absent key means enabled (default on) — see
   /// `MeetingNoteScreenshotsFeature.isEnabled`.
   case meetingNoteScreenshotsEnabled = "meetingNoteScreenshotsEnabled"
+  /// Explicit local opt-in for read-only pre-meeting context in Conversations.
+  case meetingMemoryBriefsEnabled = "meetingMemoryBriefsEnabled"
+  /// Last meeting brief dismissed on this Mac; includes owner identity to prevent cross-account carryover.
+  case meetingMemoryBriefDismissedKey = "meetingMemoryBriefDismissedKey"
   /// Test hook: forces TTS playback start to report failure (non-prod gauntlets).
   case forceTTSPlaybackStartFalse = "forceTTSPlaybackStartFalse"
   case shortcutPTTInputDeviceUID = "shortcut_pttInputDeviceUID"

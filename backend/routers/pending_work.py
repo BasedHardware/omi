@@ -1,16 +1,21 @@
 """Filter-independent processing projection and owner-only recovery endpoints."""
 
 from __future__ import annotations
+from utils.conversations.layer import read_product as read_product_conversation
 
 import hashlib
 import logging
-from typing import Any
+from typing import Any, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from fastapi.responses import JSONResponse, Response
 from google.cloud import firestore
 
+from config.app_channel import APP_CHANNEL_HEADER
+from config.home import home_step_projection_enabled
+from config.home_processing import ownership_enabled
 from database import processing_attention as store
+from database import sync_jobs
 from database._client import db, run_transactional
 from models.pending_work import (
     AttentionItemsPage,
@@ -24,22 +29,35 @@ from utils.other import endpoints as auth
 
 router = APIRouter(tags=['processing'])
 
+# Released apps still send these headers. Episodes are retired (SCA-5535), so no live
+# episode owns a recording and both are ignored; they stay declared so the spec is unchanged.
+OWNERSHIP_HEADER = 'X-Omi-Home-Ownership'
 
-@router.get('/v1/pending-work', response_model=PendingWorkSnapshot)
-def pending_work(uid: str = Depends(auth.get_current_user_uid)):
-    from database.sync_jobs import pending_sync_jobs
 
-    attention = store.list_items(uid, limit=store.LIMIT)
+@router.get('/v1/pending-work', response_model=PendingWorkSnapshot, response_model_exclude_unset=True)
+def pending_work(
+    uid: str = Depends(auth.get_current_user_uid),
+    channel: Optional[str] = Header(None, alias=APP_CHANNEL_HEADER),
+    home_ownership: Optional[str] = Header(None, alias=OWNERSHIP_HEADER),
+):
+    attention = store.list_items(uid, limit=store.LIMIT, hide_aged=True)
+    conversations = store.pending_conversations(uid)
+    if ownership_enabled(uid):
+        represented = {cid for item in conversations for cid in item['conversation_ids']}
+        syncs = sync_jobs.pending_sync_jobs(uid, listed_conversation_ids=represented)
+    else:
+        syncs = sync_jobs.pending_sync_jobs(uid)
     return {
         'enabled': True,
-        'items': store.pending_conversations(uid) + pending_sync_jobs(uid),
+        'home_processing_today': home_step_projection_enabled(),
+        'items': conversations + syncs,
         'attention_unseen_count': sum(not item['seen'] for item in attention),
     }
 
 
 @router.get('/v1/attention-items', response_model=AttentionItemsPage)
 def attention_items(uid: str = Depends(auth.get_current_user_uid)):
-    items = store.list_items(uid)
+    items = store.list_items(uid, hide_aged=True)
     return {'enabled': True, 'items': items, 'unseen_count': sum(not item['seen'] for item in items)}
 
 
@@ -54,7 +72,7 @@ def _run(uid: str, item_id: str, operation: dict[str, Any], background_tasks: Ba
     from utils.conversations.factory import deserialize_conversation
 
     try:
-        raw = conversations_db.get_conversation(uid, operation['conversation_id'])
+        raw = read_product_conversation(conversations_db.get_conversation, uid, operation['conversation_id'])
         if not raw or conversations_db.is_soft_deleted(raw) or store.generation(raw) != operation['generation']:
             store.finish(uid, operation, 'failed', item_id)
             operation['state'] = 'failed'
@@ -103,7 +121,8 @@ def _claim_item(uid: str, item_id: str, idempotency_key: str | None = None) -> t
 def retry_all(
     request: RetryAllRequest, background_tasks: BackgroundTasks, uid: str = Depends(auth.get_current_user_uid)
 ):
-    items = [item for item in store.list_items(uid) if item['retryable']]
+    # Retry only what Activity shows; aged items stay hidden and unpaid.
+    items = [item for item in store.list_items(uid, hide_aged=True) if item['retryable']]
     request_ref = (
         db.collection('users')
         .document(uid)

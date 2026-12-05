@@ -12,9 +12,13 @@ import os
 import sys
 import unittest
 from datetime import datetime
+from contextlib import ExitStack
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fastapi import HTTPException
+
+from config import audio_archive
 
 # routers.sync (imported at module scope below) constructs Typesense / OpenAI
 # clients at import; provide hermetic dummy config so the import succeeds without
@@ -177,6 +181,91 @@ class TestEnqueueAudioMergeJob:
         assert verify.call_args.kwargs['audience'] == merge_url
         assert verify.call_args.kwargs['audience'] != BACKFILL_CLONE_ENV['SYNC_TASKS_OIDC_AUDIENCE']
 
+    @pytest.mark.parametrize('tag', ['probe-w1', 'probe-w2'])
+    def test_staging_tag_tasks_use_base_service_audience(self, tag):
+        ct = _load_cloud_tasks()
+        host = 'backend-sync-staging-abc-uc.a.run.app'
+        handler = f'https://{tag}---{host}/v2/audio-merge-jobs/run'
+        base = f'https://{host}'
+        env = {
+            **AUDIO_ENV,
+            'K_SERVICE': 'backend-sync-staging',
+            'OMI_DEPLOYMENT': 'staging',
+            'AUDIO_MERGE_HANDLER_URL': handler,
+            'SYNC_TASKS_OIDC_AUDIENCE': base,
+        }
+        payload = {'conversation_id': 'conv1', 'audio_file_id': 'file1', 'uid': 'owner'}
+        with patch.dict(os.environ, env), patch.object(ct, 'enqueue_named_task') as enqueue, patch.object(
+            ct, 'verify_configured_cloud_tasks_oidc'
+        ) as verify:
+            ct.enqueue_audio_merge_job(payload)
+            ct.enqueue_audio_merge_job_deferred(payload, 10)
+            ct.verify_audio_merge_cloud_tasks_oidc(_request_with({'authorization': 'Bearer t'}))
+            for call in enqueue.call_args_list:
+                assert call.args[1] == handler
+                assert call.kwargs['audience'] == base
+            assert verify.call_args.kwargs['audience'] == base
+
+        with patch.dict(os.environ, {**env, 'K_SERVICE': 'backend-sync'}):
+            assert ct._audio_merge_oidc_audience() == handler
+
+    def test_retired_separate_merge_worker_env_is_inert(self):
+        """The separate merge worker phase was retired on 2026-11-22 (SCA-3691).
+
+        A leftover or reintroduced worker URL and enable flag must change
+        neither the dispatch target, the minted audience, nor the accepted
+        audience: widening any of them would send paid merge work to an
+        unprovisioned service.
+        """
+        ct = _load_cloud_tasks()
+        merge_url = AUDIO_ENV['AUDIO_MERGE_HANDLER_URL']
+        retired_env = {
+            **AUDIO_ENV,
+            'AUDIO_MERGE_WORKER_URL': 'https://retired-merge-worker.example.com/v2/audio-merge-jobs/run',
+            'AUDIO_ARCHIVE_SEPARATE_MERGE_ENABLED': 'true',
+            'AUDIO_ARCHIVE_PERCENT': '100',
+        }
+        claims = {'email': AUDIO_ENV['SYNC_TASKS_INVOKER_SA'], 'email_verified': True}
+        with patch.dict(os.environ, retired_env), patch.object(ct, 'enqueue_named_task') as enqueue, patch.object(
+            ct.id_token, 'verify_oauth2_token', return_value=claims
+        ) as verify:
+            assert audio_archive.admitted('owner', 'SEPARATE_MERGE') is False
+            assert ct._audio_merge_handler_url() == merge_url
+            ct.enqueue_audio_merge_job({'conversation_id': 'conv1', 'audio_file_id': 'file1', 'uid': 'owner'})
+            assert enqueue.call_args.args[1] == merge_url
+            assert enqueue.call_args.kwargs['audience'] == merge_url
+            assert ct.verify_audio_merge_cloud_tasks_oidc(_request_with({'authorization': 'Bearer t'})) == 0
+            assert verify.call_args.kwargs['audience'] == merge_url
+            assert not isinstance(verify.call_args.kwargs['audience'], list)
+
+    def test_token_minted_for_retired_worker_audience_is_refused(self):
+        """A task token whose audience is the retired worker URL gets a 403.
+
+        Stands in for google.oauth2.id_token.verify_oauth2_token's audience
+        check with its permissive shape: the token audience may match the
+        expected audience or any member of a list. Only the signature check
+        is faked; the accepted-audience decision is the production code's.
+        """
+        ct = _load_cloud_tasks()
+        handler_url = AUDIO_ENV['AUDIO_MERGE_HANDLER_URL']
+        worker_url = 'https://retired-merge-worker.example.com/v2/audio-merge-jobs/run'
+        token_audience = {'handler-token': handler_url, 'worker-token': worker_url}
+
+        def verify_stub(token, request, audience):
+            allowed = audience if isinstance(audience, list) else [audience]
+            if token_audience[token] not in allowed:
+                raise ValueError("Audience doesn't match")
+            return {'email': AUDIO_ENV['SYNC_TASKS_INVOKER_SA'], 'email_verified': True}
+
+        with patch.dict(os.environ, {**AUDIO_ENV, 'AUDIO_MERGE_WORKER_URL': worker_url}), patch.object(
+            ct.id_token, 'verify_oauth2_token', side_effect=verify_stub
+        ):
+            accepted = ct.verify_audio_merge_cloud_tasks_oidc(_request_with({'authorization': 'Bearer handler-token'}))
+            with pytest.raises(HTTPException) as refused:
+                ct.verify_audio_merge_cloud_tasks_oidc(_request_with({'authorization': 'Bearer worker-token'}))
+        assert accepted == 0
+        assert refused.value.status_code == 403
+
 
 class TestPlaybackReadPathsStructure:
     """Request paths must never merge when artifact dispatch is enabled."""
@@ -203,8 +292,8 @@ class TestPlaybackReadPathsStructure:
 
     def test_urls_endpoint_gated(self):
         src = _read_source(os.path.join('utils', 'sync', 'playback.py'))
-        fn = src[src.index('def get_audio_signed_urls') :]
-        assert 'is_audio_merge_dispatch_enabled()' in fn[:1500]
+        fn = src[src.index('def get_audio_signed_urls') : src.index('def _get_artifact_download_payload')]
+        assert 'is_audio_merge_dispatch_enabled()' in fn
 
     def test_download_endpoint_returns_202_on_miss(self):
         src = _read_source(os.path.join('utils', 'sync', 'playback.py'))
@@ -237,12 +326,18 @@ class TestUnavailableContract:
         missing = handler[handler.index('except FileNotFoundError') : handler.index("'chunks_missing'}")]
         assert 'mark_playback_unavailable' in missing
 
-    def test_urls_reports_unavailable_without_enqueue(self):
-        src = _read_source(os.path.join('utils', 'sync', 'playback.py'))
-        fn = src[src.index('def _get_audio_urls_via_artifacts') : src.index('def get_audio_signed_urls')]
-        unavailable = fn[fn.index('is_playback_unavailable') : fn.index('else:')]
-        assert '"unavailable"' in unavailable
-        assert 'to_enqueue.append' not in unavailable
+    def test_urls_reports_unavailable_without_enqueue(self, monkeypatch):
+        playback = routers_sync.sync_playback
+        monkeypatch.setattr(playback, 'get_playback_artifact_signed_url', lambda *_: None)
+        monkeypatch.setattr(playback, 'get_merged_audio_signed_url', lambda *_: None)
+        monkeypatch.setattr(playback, 'is_playback_unavailable', lambda *_: True)
+        monkeypatch.setattr(playback, 'get_playback_failure_retry_epoch', lambda *_: None)
+        monkeypatch.setattr(playback, '_conversation_audio_urls_entry', lambda *_: {'status': 'unavailable'})
+        enqueue = MagicMock()
+        monkeypatch.setattr(playback, 'enqueue_conversation_audio_merge', enqueue)
+        result = playback._get_audio_urls_via_artifacts('u', 'c', [{'id': 'file'}])
+        assert result['audio_files'][0]['status'] == 'unavailable'
+        enqueue.assert_not_called()
 
     def test_storage_marker_helpers(self):
         src = _read_source(os.path.join('utils', 'other', 'storage.py'))
@@ -262,7 +357,7 @@ class TestStorageArtifactHelpers:
         assert 'def get_playback_artifact_signed_url' in src
         assert 'def download_playback_artifact' in src
         assert 'def upload_playback_artifact' in src
-        assert "content_type='audio/mpeg'" in src
+        assert "content_type='audio/mpeg'" in _read_source(os.path.join('utils', 'other', 'playback_cache.py'))
 
     def test_precache_gates_to_enqueue(self):
         src = _read_source(os.path.join('utils', 'other', 'storage.py'))
@@ -321,10 +416,12 @@ class TestConversationMergeStartedAtCoercion:
             patch.object(routers_sync, 'should_skip_background_account_mutation', return_value=False),
             patch.object(routers_sync.conversations_db, 'get_conversation', return_value=conversation),
             patch.object(routers_sync, 'compute_audio_files_fingerprint', return_value='fp1'),
+            patch.object(routers_sync.sync_playback, 'conversation_merge_fingerprint', return_value='fp1'),
             patch.object(
-                routers_sync.sync_playback, 'build_conversation_playback_artifact', side_effect=build_side_effect
+                routers_sync.playback_build, 'build_conversation_playback_artifact', side_effect=build_side_effect
             ),
-            patch.object(routers_sync, 'upload_conversation_playback_artifact'),
+            patch.object(routers_sync.playback_build, 'upload_conversation_playback_artifact'),
+            patch.object(routers_sync.playback_build, 'get_conversation_playback_manifest', return_value=None),
             patch.object(routers_sync.conversations_db, 'update_conversation'),
         )
 
@@ -336,12 +433,14 @@ class TestConversationMergeStartedAtCoercion:
         payload = {'uid': 'u1', 'conversation_id': 'c1', 'fingerprint': 'fp1'}
         captured = {}
 
-        def fake_build(uid, conversation_id, audio_files, started_at_ts):
+        def fake_build(uid, conversation_id, audio_files, started_at_ts, *, strict_sources=False):
             captured['started_at_ts'] = started_at_ts
             return b'mp3', [{'len': 1.0, 'wall_offset': 0.0}]
 
         patches = self._patched(conversation, fake_build)
-        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], patches[7]:
+        with ExitStack() as stack:
+            for patcher in patches:
+                stack.enter_context(patcher)
             result = await routers_sync._run_conversation_merge_job(payload, task_retry_count=0)
 
         assert result.status_code == 200
@@ -355,12 +454,14 @@ class TestConversationMergeStartedAtCoercion:
         payload = {'uid': 'u1', 'conversation_id': 'c1', 'fingerprint': 'fp1'}
         captured = {}
 
-        def fake_build(uid, conversation_id, audio_files, started_at_ts):
+        def fake_build(uid, conversation_id, audio_files, started_at_ts, *, strict_sources=False):
             captured['started_at_ts'] = started_at_ts
             return b'mp3', [{'len': 1.0, 'wall_offset': 0.0}]
 
         patches = self._patched(conversation, fake_build)
-        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], patches[7]:
+        with ExitStack() as stack:
+            for patcher in patches:
+                stack.enter_context(patcher)
             result = await routers_sync._run_conversation_merge_job(payload, task_retry_count=0)
 
         assert result.status_code == 200

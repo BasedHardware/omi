@@ -299,6 +299,7 @@ extension AppState {
           speakerLabel: segment.speaker,
           translationsJson: translationsJson
         )
+        await RewindDatabase.shared.reportQuerySuccess()
       } catch {
         logError("Transcription: Failed to persist segment to DB", error: error)
         await RewindDatabase.shared.reportQueryError(error)
@@ -520,16 +521,7 @@ extension AppState {
       }
 
     case "speaker_label_suggestion":
-      let speakerId = event.raw["speaker_id"] as? Int ?? 0
-      let personId = event.raw["person_id"] as? String
-      let personName = event.raw["person_name"] as? String ?? "Unknown"
-      log(
-        "Transcription: Speaker \(speakerId) identified as \(personName) (person_id: \(personId ?? "nil"))"
-      )
-      // Update live speaker-person mapping
-      if let personId = personId {
-        liveSpeakerPersonMap[speakerId] = personId
-      }
+      applyRefactorSpeakerEvent(event.raw)
 
     case "segments_deleted":
       if let segmentIds = event.raw["segment_ids"] as? [String] {
@@ -653,14 +645,7 @@ extension AppState {
     case "photo_described":
       log("Transcription: Photo described event (not used on desktop)")
 
-    case "proactivity_v2":
-      ProactivityFeedConsumer.shared.handleListenEvent(event.raw)
-
     case "proactive_message":
-      if event.raw["notification_type"] as? String == "proactivity_v2" {
-        ProactivityFeedConsumer.shared.handleListenEvent(event.raw)
-        return
-      }
       let appId = event.raw["app_id"] as? String ?? ""
       let title = event.raw["title"] as? String ?? "Omi"
       let message = event.raw["message"] as? String ?? ""

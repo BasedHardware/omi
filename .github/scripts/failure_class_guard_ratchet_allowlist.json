@@ -1,5 +1,11 @@
 {
   "schema_version": 1,
   "note": "Classes already over the guard-artifact threshold when the ratchet landed (2026-07-24). This list only shrinks: adding an entry is an explicit admission that a class recurs without a reusable guard, and an entry must be removed once its class records a canonical_prevention_artifact. See docs/product/failure-classes.md.",
-  "grandfathered": []
+  "grandfathered": [
+    {
+      "id": "FC-episode-membership-waits-for-enrichment",
+      "declarations_at_baseline": 4,
+      "reason": "SCA-5535 PR4b deleted the Episodes engine and its only guard (test_episodes_service.py); no episode membership exists for a guard to cover, and PR6 marked the class dormant. The ratchet counts declarations regardless of status, so remove this entry once its declarations age out of the 90-day window."
+    }
+  ]
 }

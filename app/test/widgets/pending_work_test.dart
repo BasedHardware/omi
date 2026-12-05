@@ -1,3 +1,4 @@
+import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -5,22 +6,20 @@ import 'package:provider/provider.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/pending_work.dart';
-import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/activity/activity_bell_button.dart';
+import 'package:omi/pages/conversations/on_the_way_page.dart';
 import 'package:omi/pages/activity/activity_seen.dart';
 import 'package:omi/pages/activity/needs_attention_section.dart';
-import 'package:omi/pages/conversations/widgets/home_pending_row.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/services/wals/wal.dart';
 
-/// Home's one row also stands for conversations still processing and for server work; failures
-/// live behind the bell, which lights in the warning color.
+/// Failures stay behind the bell; catch-up work alone never lights its dot.
 
-class _IdleSync extends ChangeNotifier implements SyncProvider {
+class _IdleSync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
   @override
   List<Wal> get allWals => const [];
   @override
@@ -33,9 +32,10 @@ class _IdleSync extends ChangeNotifier implements SyncProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-AttentionItem _item(String id, {String? title, bool seen = false}) => AttentionItem(
+AttentionItem _item(String id, {String? title, bool seen = false, String kind = 'conversation_summary_failed'}) =>
+    AttentionItem(
       id: id,
-      kind: 'conversation_summary_failed',
+      kind: kind,
       conversationId: 'c-$id',
       title: title,
       retryable: true,
@@ -48,6 +48,7 @@ Future<PendingWorkStore> _store({
   List<AttentionItem> attention = const [],
   List<String>? retried,
   List<String>? retriedAll,
+  List<String>? dismissed,
 }) async {
   final store = PendingWorkStore(
     loadPending: () async => ApiSuccess(PendingWorkSnapshot(enabled: true, items: pending, attentionUnseenCount: 0)),
@@ -61,6 +62,10 @@ Future<PendingWorkStore> _store({
       return const ApiSuccess([]);
     },
     markSeen: (_) async => const ApiSuccess(null),
+    dismiss: (id) async {
+      dismissed?.add(id);
+      return const ApiSuccess(null);
+    },
   );
   await store.refresh();
   return store;
@@ -83,54 +88,29 @@ Widget _app(Widget child, {ConversationProvider? conversations, SyncProvider? sy
       ),
     );
 
-ServerConversation _processing(String id) {
-  final now = DateTime.now();
-  return ServerConversation(
-    id: id,
-    createdAt: now,
-    startedAt: now,
-    structured: Structured('', ''),
-    status: ConversationStatus.processing,
-  );
-}
-
 void main() {
-  group('HomePendingRow', () {
-    testWidgets('a processing conversation shows the one calm row', (tester) async {
-      final store = await _store();
-      await tester.pumpWidget(
-          _app(HomePendingRow(pendingWork: store), conversations: _conversations(processing: [_processing('a')])));
-      expect(find.byKey(const Key('home_pending_row')), findsOneWidget);
-      expect(find.text('Conversations on the way'), findsOneWidget);
-      expect(find.text('Processing'), findsOneWidget);
-      expect(find.textContaining('taking longer'), findsNothing);
-    });
-
-    testWidgets('server work the phone did not start also shows the row', (tester) async {
-      final store = await _store(pending: const [
-        PendingWorkItem(id: 'sync:j', kind: 'sync_job', state: 'transcribing', conversationIds: []),
-      ]);
-      await tester.pumpWidget(_app(HomePendingRow(pendingWork: store)));
-      expect(find.byKey(const Key('home_pending_row')), findsOneWidget);
-    });
-
-    testWidgets('On the Way lists the server work the row stands for', (tester) async {
-      final store = await _store(pending: const [
-        PendingWorkItem(id: 'conv:a', kind: 'conversation', state: 'summarizing', conversationIds: ['a']),
-      ]);
-      await tester.pumpWidget(_app(HomePendingRow(pendingWork: store)));
-      await tester.tap(find.byKey(const Key('home_pending_row')));
-      await tester.pumpAndSettle();
-
-      expect(find.text('All recordings are synced'), findsNothing);
-      expect(find.text('Processing'), findsOneWidget);
-    });
-
-    testWidgets('nothing pending: no row', (tester) async {
-      final store = await _store();
-      await tester.pumpWidget(_app(HomePendingRow(pendingWork: store)));
-      expect(find.byKey(const Key('home_pending_row')), findsNothing);
-    });
+  testWidgets('one server job counts each recording on the day row', (tester) async {
+    final now = DateTime(2026, 11, 7, 12);
+    final store = await _store(pending: [
+      PendingWorkItem(
+          id: 'sync:j',
+          kind: 'sync_job',
+          state: 'transcribing',
+          conversationIds: const ['c1'],
+          recordingCount: 3,
+          startedAt: now),
+    ]);
+    await tester.pumpWidget(MultiProvider(
+      providers: [ChangeNotifierProvider<SyncProvider>.value(value: _IdleSync())],
+      child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: OnTheWayPage(multiFileSync: true, pendingWork: store, clock: () => now)),
+    ));
+    expect(find.text('3 recordings'), findsOneWidget);
+    expect(find.text('1 recording'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    store.dispose();
   });
 
   group('Needs attention', () {
@@ -163,11 +143,39 @@ void main() {
       await tester.pump();
       expect(retriedAll, hasLength(1));
     });
+
+    testWidgets('swiping a server row left dismisses it; VoiceOver gets the same action', (tester) async {
+      final dismissed = <String>[];
+      final store = await _store(attention: [_item('x', title: 'Launch planning'), _item('y')], dismissed: dismissed);
+      await tester.pumpWidget(_app(NeedsAttentionSection(store: store, syncProvider: _IdleSync())));
+
+      final semantics = tester.ensureSemantics();
+      final node = tester.getSemantics(find.byKey(const ValueKey('activity_attention_dismiss_y')));
+      expect(node.getSemanticsData().customSemanticsActionIds, isNotEmpty);
+      semantics.dispose();
+
+      await tester.drag(find.text('Launch planning'), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(dismissed, ['x']);
+      expect(find.text('Launch planning'), findsNothing);
+      expect(find.text("Couldn't summarize this conversation"), findsOneWidget);
+    });
   });
 
   group('bell', () {
-    testWidgets('unseen attention lights the warning dot; no recap needed', (tester) async {
-      final store = await _store(attention: [_item('x')]);
+    testWidgets('catch-up alone never lights either bell dot', (tester) async {
+      final store = await _store(pending: const [
+        PendingWorkItem(id: 'sync:j', kind: 'sync_job', state: 'transcribing', conversationIds: ['a', 'b']),
+      ]);
+      var stored = DateTime.now().millisecondsSinceEpoch;
+      final seen = ActivitySeen(read: () => stored, write: (v) => stored = v, owner: () => 'u');
+      await tester.pumpWidget(_app(ActivityBellButton(seen: seen, pendingWork: store)));
+      expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);
+      expect(find.byKey(const ValueKey('home_activity_dot')), findsNothing);
+    });
+
+    testWidgets('other unseen attention lights the warning dot even with an unseen summary failure', (tester) async {
+      final store = await _store(attention: [_item('x'), _item('y', kind: 'future_kind')]);
       var stored = DateTime.now().millisecondsSinceEpoch;
       final seen = ActivitySeen(read: () => stored, write: (v) => stored = v, owner: () => 'u');
       await tester.pumpWidget(_app(ActivityBellButton(seen: seen, pendingWork: store)));

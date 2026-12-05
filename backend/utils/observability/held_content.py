@@ -1,7 +1,7 @@
 """Held-content ramp signals. Labels are closed sets and never identify a person.
 
 Counters are armed at import so a quiet process still exports zero. Fleet gauges
-stay absent until the redrive scheduler publishes one snapshot. Read each gauge
+are NaN until the redrive scheduler publishes one snapshot. Read each gauge
 from the replica whose snapshot timestamp is newest. Do not sum() them, and do
 not max() the gauge itself: a previous replica can still export an older value.
 
@@ -12,8 +12,18 @@ is an empty population, or a dated hold listed at the snapshot clock.
 
 import logging
 import time
+from typing import TypeGuard
 
 from prometheus_client import Counter, Gauge, Histogram
+
+from utils.observability.reasons import (
+    BacklogChoiceOutcome,
+    HeldRecoverySkipOutcome,
+    ReasonFamily,
+    StagingRetryOutcome,
+    TransitionTailOutcome,
+    reason_label,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +31,35 @@ CAPTURE_KINDS = ('lost', 'byte_mismatch', 'frame_mismatch', 'ack_without_authori
 CHOICE_OUTCOMES = ('ok', 'stale_period_409', 'no_capability', 'intent_only')
 RECOVERY_RESULTS = ('attempt', 'completed')
 ERASURE_OUTCOMES = ('failure', 'post_delete_publication')
+PUBLICATION_RETRY_OUTCOMES = ('retried_ok', 'exhausted', 'staged_unverified', 'source_orphaned')
+PUBLICATION_RETRY_CAUSES = ('throttle', 'timeout', 'connection', 'other')
+STAGING_RETRY_OUTCOMES = (
+    StagingRetryOutcome.RETRIED_OK,
+    StagingRetryOutcome.DEFERRED,
+    StagingRetryOutcome.EXHAUSTED,
+    StagingRetryOutcome.PERMANENT,
+    StagingRetryOutcome.RETAINED,
+)
+STAGING_RETRY = Counter(
+    'omi_held_content_staging_retry',
+    'Held upload outcomes: deferred has a durable journal; retained still owns volatile PCM after both stores failed',
+    ['outcome'],
+)
+DEFERRED_SECONDS = Counter('omi_held_content_deferred_seconds', 'Held seconds handed to encrypted staging journals')
+PCM_CUSTODY_SECONDS = Gauge('omi_held_content_pcm_custody_seconds', 'Process-local pending held PCM seconds')
+LIVE_STORAGE_QUOTA_REFUSALS = Counter(
+    'omi_held_content_live_storage_quota_refusals',
+    'Live sessions that hit the monthly held-audio storage quota at least once',
+)
+for _outcome in STAGING_RETRY_OUTCOMES:
+    STAGING_RETRY.labels(outcome=reason_label(ReasonFamily.HELD_CONTENT, _outcome, StagingRetryOutcome))
 CHOICE_METHODS = ('get', 'put')
+TRANSITION_TAIL_OUTCOMES = (TransitionTailOutcome.COALESCED, TransitionTailOutcome.SEALED)
+TRANSITION_TAIL = Counter(
+    'omi_held_content_transition_tail',
+    'Deferred tiny PCM tails joined by compatible capture or sealed without a neighbour',
+    ['outcome'],
+)
 
 CAPTURE = Counter(
     'omi_held_content_capture',
@@ -50,11 +88,6 @@ PENDING_COUNT = Gauge(
     'Pending held items in the redrive fleet snapshot. Read the replica whose '
     'omi_held_content_fleet_snapshot_timestamp_seconds is newest; do not sum() or max() this gauge',
 )
-PENDING_SECONDS = Gauge(
-    'omi_held_content_pending_seconds',
-    'Pending held seconds in the redrive fleet snapshot. Read the replica whose '
-    'omi_held_content_fleet_snapshot_timestamp_seconds is newest; do not sum() or max() this gauge',
-)
 UNDATED_PENDING = Gauge(
     'omi_held_content_undated_pending_count',
     'Pending holds with no positive listed_at in the redrive fleet snapshot. '
@@ -62,6 +95,45 @@ UNDATED_PENDING = Gauge(
     'omi_held_content_fleet_snapshot_timestamp_seconds is newest; do not sum() or max() this gauge',
 )
 RECOVERY = Counter('omi_held_content_recovery', 'Held recovery attempts and completions', ['result'])
+RECOVERY_SKIPPED = Counter(
+    'omi_held_content_recovery_skipped',
+    'Backlog items a processing choice skipped with no recovery attempt, so recovery_total never sees them: '
+    'out_of_scope owner or lane, unknown_origin hold metadata, text_out_of_scope, '
+    'or not_paid (a Free owner, by design)',
+    ['outcome'],
+)
+BACKLOG_CHOICE_SOURCES = ('manual', 'trial', 'conversion')
+RELEASE_DECISIONS = (
+    'granted',
+    'kill_switch',
+    'owner_day',
+    'legacy_route',
+    'legacy_started',
+    'not_idle',
+    'fleet_budget',
+)
+RELEASE = Counter(
+    'omi_held_content_backlog_release',
+    'Automatic release decisions per recording; granted is the only one that spends budget',
+    ['decision'],
+)
+for _decision in RELEASE_DECISIONS:
+    RELEASE.labels(decision=_decision)
+BACKLOG_CHOICE = Counter(
+    'omi_processing_backlog_choice',
+    'Processing-backlog choices by source: manual is POST /v1/users/processing-backlog/process, trial is a '
+    'Stripe trial start (the one automatic grant). A retried idempotency key counts again. '
+    'Labels never identify a person',
+    ['source', 'outcome'],
+)
+PACING_OUTCOMES = ('granted', 'deferred', 'refused')
+PACING = Counter('omi_held_recovery_pacing_intents', 'Recovery intent budget decisions', ['outcome'])
+PACING_AUDIO = Counter('omi_held_recovery_pacing_audio_seconds', 'Audio tokens requested by decision', ['outcome'])
+PACING_AGE = Histogram(
+    'omi_held_recovery_pacing_deferred_age_seconds',
+    'Age since first durable pacing deferral, sampled when a held item is deferred again; not a fleet maximum',
+    buckets=(0, 60, 300, 1800, 3600, 21600, 86400, 604800, 2592000),
+)
 BACKLOG = Gauge(
     'omi_held_content_backlog_items',
     'Processing-backlog items in the redrive fleet snapshot. Read the replica whose '
@@ -72,7 +144,24 @@ FLEET_SNAPSHOT_TIMESTAMP = Gauge(
     'Unix time of the latest held-content fleet snapshot on this process. '
     'Select sibling gauges from the replica where this equals the max',
 )
+# A replica without a successful sweep has no measurement. PromQL consumers
+# select values using the successful-snapshot timestamp.
+for _fleet_gauge in (PENDING_COUNT, OLDEST_AGE, UNDATED_PENDING, BACKLOG):
+    _fleet_gauge.set(float('nan'))
+
 ERASURE = Counter('omi_held_content_erasure', 'Held erasure failures and post-delete publication', ['outcome'])
+PUBLICATION_RETRY = Counter(
+    'omi_held_content_publication_retry',
+    'Live cap publication attempts that retried a transient failure, as a Firestore '
+    'transaction restart or an immutable GCS upload retry. '
+    'retried_ok completed a later upload or fresh transaction; '
+    'exhausted spent the bounded budget; '
+    'staged_unverified means the staging write landed and a later read failed; '
+    'source_orphaned means the flush failed closed after uploading a fragment no row names. '
+    'cause separates Firestore throttling (throttle) from transport timeouts (timeout) '
+    'and dropped connections (connection). Labels are a closed set and never identify a person',
+    ['outcome', 'cause'],
+)
 COHORT_SOURCE = Gauge('omi_held_content_cohort_source', 'Active held-content cohort source', ['source'])
 COHORT_PERCENT = Gauge('omi_held_content_cohort_percent', 'Active held-content cohort percent; 0 denies by percent')
 COHORT_REFRESH_FAILURES = Counter(
@@ -81,6 +170,8 @@ COHORT_REFRESH_FAILURES = Counter(
     ['reason'],
 )
 
+for _outcome in TRANSITION_TAIL_OUTCOMES:
+    TRANSITION_TAIL.labels(outcome=reason_label(ReasonFamily.HELD_CONTENT, _outcome, TransitionTailOutcome))
 for _kind in CAPTURE_KINDS:
     CAPTURE.labels(kind=_kind)
 for _outcome in CHOICE_OUTCOMES:
@@ -89,8 +180,21 @@ for _method in CHOICE_METHODS:
     CHOICE_LATENCY.labels(method=_method)
 for _result in RECOVERY_RESULTS:
     RECOVERY.labels(result=_result)
+for _source in BACKLOG_CHOICE_SOURCES:
+    for _outcome in BacklogChoiceOutcome:
+        BACKLOG_CHOICE.labels(
+            source=_source, outcome=reason_label(ReasonFamily.HELD_CONTENT, _outcome, BacklogChoiceOutcome)
+        )
+for _outcome in HeldRecoverySkipOutcome:
+    RECOVERY_SKIPPED.labels(outcome=reason_label(ReasonFamily.HELD_CONTENT, _outcome, HeldRecoverySkipOutcome))
+for _outcome in PACING_OUTCOMES:
+    PACING.labels(outcome=_outcome)
+    PACING_AUDIO.labels(outcome=_outcome)
 for _outcome in ERASURE_OUTCOMES:
     ERASURE.labels(outcome=_outcome)
+for _outcome in PUBLICATION_RETRY_OUTCOMES:
+    for _cause in PUBLICATION_RETRY_CAUSES:
+        PUBLICATION_RETRY.labels(outcome=_outcome, cause=_cause)
 for _source in ('doc', 'env', 'none'):
     COHORT_SOURCE.labels(source=_source)
 for _reason in ('read', 'schedule'):
@@ -104,9 +208,18 @@ def _inc(counter, **labels) -> None:
         logger.warning('event=held_content_metric outcome=dropped')
 
 
+def record_transition_tail(outcome: str) -> None:
+    if outcome in TRANSITION_TAIL_OUTCOMES:
+        _inc(TRANSITION_TAIL, outcome=reason_label(ReasonFamily.HELD_CONTENT, outcome, TransitionTailOutcome))
+
+
 def record_capture(kind: str) -> None:
     if kind in CAPTURE_KINDS:
         _inc(CAPTURE, kind=kind)
+
+
+def record_live_storage_quota_refusal() -> None:
+    _inc(LIVE_STORAGE_QUOTA_REFUSALS)
 
 
 def record_choice(outcome: str) -> None:
@@ -133,15 +246,60 @@ def record_recovery(result: str) -> None:
         _inc(RECOVERY, result=result)
 
 
+def record_recovery_skipped(outcome: str) -> None:
+    _inc(RECOVERY_SKIPPED, outcome=reason_label(ReasonFamily.HELD_CONTENT, outcome, HeldRecoverySkipOutcome))
+
+
+def record_release(decision: str) -> None:
+    if decision in RELEASE_DECISIONS:
+        _inc(RELEASE, decision=decision)
+
+
+def record_backlog_choice(source: str, outcome: str) -> None:
+    if source in BACKLOG_CHOICE_SOURCES:
+        _inc(
+            BACKLOG_CHOICE,
+            source=source,
+            outcome=reason_label(ReasonFamily.HELD_CONTENT, outcome, BacklogChoiceOutcome),
+        )
+
+
+def record_pacing(outcome: str, seconds: float, deferred_age: float = 0) -> None:
+    if outcome not in PACING_OUTCOMES:
+        return
+    try:
+        PACING.labels(outcome=outcome).inc()
+        PACING_AUDIO.labels(outcome=outcome).inc(seconds)
+        if outcome != 'granted':
+            PACING_AGE.observe(max(0, deferred_age))
+    except Exception:
+        logger.warning('event=held_content_metric outcome=dropped')
+
+
 def record_erasure(outcome: str) -> None:
     if outcome in ERASURE_OUTCOMES:
         _inc(ERASURE, outcome=outcome)
 
 
-def _gauge_number(value, *, whole: bool) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
-        return 0
-    return int(value) if whole else float(value)
+def record_publication_retry(outcome: str, cause: str = 'other') -> None:
+    if outcome in PUBLICATION_RETRY_OUTCOMES and cause in PUBLICATION_RETRY_CAUSES:
+        _inc(PUBLICATION_RETRY, outcome=outcome, cause=cause)
+
+
+def record_staging_retry(outcome: str) -> None:
+    if outcome in STAGING_RETRY_OUTCOMES:
+        _inc(STAGING_RETRY, outcome=reason_label(ReasonFamily.HELD_CONTENT, outcome, StagingRetryOutcome))
+
+
+def record_deferred_seconds(seconds: float) -> None:
+    try:
+        DEFERRED_SECONDS.inc(seconds)
+    except Exception:
+        logger.warning('event=held_content_metric outcome=dropped')
+
+
+def _is_count(value: object) -> TypeGuard[int]:
+    return type(value) is int and value >= 0
 
 
 def publish_fleet(snapshot: dict, *, now: float | None = None) -> None:
@@ -154,10 +312,12 @@ def publish_fleet(snapshot: dict, *, now: float | None = None) -> None:
     """
     moment = time.time() if now is None else now
     body = snapshot or {}
-    pending_count = _gauge_number(body.get('pending_count'), whole=True)
-    pending_seconds = _gauge_number(body.get('pending_seconds'), whole=False)
-    backlog = _gauge_number(body.get('backlog_items'), whole=True)
-    undated = _gauge_number(body.get('undated_pending'), whole=True)
+    pending_count = body.get('pending_count')
+    backlog = body.get('backlog_items')
+    undated = body.get('undated_pending')
+    if not (_is_count(pending_count) and _is_count(backlog) and _is_count(undated)):
+        logger.warning('event=held_content_metric outcome=invalid_snapshot')
+        return
     listed = body.get('oldest_listed_at')
     if isinstance(listed, bool) or not isinstance(listed, (int, float)) or listed <= 0:
         age = UNDATED_OLDEST_AGE_SENTINEL if pending_count > 0 else 0.0
@@ -166,7 +326,6 @@ def publish_fleet(snapshot: dict, *, now: float | None = None) -> None:
     try:
         OLDEST_AGE.set(age)
         PENDING_COUNT.set(pending_count)
-        PENDING_SECONDS.set(pending_seconds)
         UNDATED_PENDING.set(undated)
         BACKLOG.set(backlog)
         FLEET_SNAPSHOT_TIMESTAMP.set(moment)

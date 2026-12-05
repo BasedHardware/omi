@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/backend/schema/mcp_api_key.dart';
+import 'package:omi/backend/schema/connector_access.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/services/agent_connect/agent_connections.dart';
 import 'package:omi/services/agent_connect/zkr_share.dart';
@@ -17,6 +18,7 @@ const fakeAgentLink = 'https://zkr.scalingforever.com/a/AbCdEfGhIjKlMnOpQrStUv#v
 class FakeAgentBackend {
   FakeAgentBackend({
     this.chatGptConnected = false,
+    this.claudeConnected = false,
     Map<String, DateTime?> keys = const {},
     this.failLoad = false,
     this.chatGptScopes,
@@ -32,6 +34,9 @@ class FakeAgentBackend {
         };
 
   bool chatGptConnected;
+
+  /// A Claude custom connector, granted through Claude's metadata-document client id.
+  bool claudeConnected;
   bool failLoad;
 
   /// Scopes on the ChatGPT grant; null leaves them off the record.
@@ -48,7 +53,7 @@ class FakeAgentBackend {
         apiBase: 'https://api.omi.me/',
         loadGrants: () async {
           if (failLoad) throw Exception('offline');
-          return [
+          return McpOauthGrants(grants: [
             if (chatGptConnected)
               {
                 'id': 'grant-chatgpt',
@@ -56,11 +61,18 @@ class FakeAgentBackend {
                 'client_id': 'omi-chatgpt-prod',
                 if (chatGptScopes != null) 'scopes': chatGptScopes
               },
-          ];
+            if (claudeConnected)
+              {
+                'id': 'grant-claude',
+                'status': 'active',
+                'client_id': 'https://claude.ai/oauth/mcp-oauth-client-metadata',
+              },
+          ]);
         },
         revokeGrant: (id) async {
           revokedGrants.add(id);
-          chatGptConnected = false;
+          if (id == 'grant-chatgpt') chatGptConnected = false;
+          if (id == 'grant-claude') claudeConnected = false;
         },
         loadKeys: () async => keys.values.toList(),
         createKey: (name) async {

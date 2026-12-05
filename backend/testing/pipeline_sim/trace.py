@@ -46,15 +46,23 @@ _BUCKETS = ((1, '<1s'), (5, '<5s'), (30, '<30s'), (60, '<1m'), (300, '<5m'), (90
 _DROP_FIELDS = frozenset(
     (
         'audio_uri',
+        'input_uri_sha256',  # derivative of the dropped immutable input URI
         'result_uri',
         'owner_key',
         'next',
         'previous',
-        'shared_gpu_key',
         'projection_binding',
+        # Scheduling metadata is pinned by outbox conformance and replay tests.
+        'projection_outbox_kind',
+        'projection_outbox_reason',
         'policy',  # metadata, not part of the pre-E1 external behavior trace
         'policy_source',
         'policy_parts',
+        # Slice D's per-vendor attempt ledger (tokens, timings): metadata like 'policy'. Its rules
+        # are pinned by test_batch_provider_failover.py; provider_intent stays in the trace.
+        'provider_attempts',
+        'provider_eligibility_source',
+        'eligibility_source',
         'segment_id',
         'segment_ids',
         'log_tail',
@@ -397,6 +405,15 @@ def _config(name: str, *, seed: int = 7, workload: dict | None = None, **changes
     return replace(SimConfig(name=name, seed=seed, horizon_seconds=2 * 3600.0), workload=spec, **changes)
 
 
+# The provider traces admit late uploads as catch-up and pin that path: release on, and the
+# 10-minute bar the traces were recorded with (provider admission now defaults to a day).
+_PROVIDER_BACKLOG_RELEASE = {
+    'BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED': 'true',
+    # The characterization traces predate the metered lane: they record the unmetered release.
+    'BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED': 'false',
+    'BATCH_PIPELINE_PROVIDER_FRESH_CAPTURE_LAG_SECONDS': '600',
+}
+
 GOLDEN_CONFIGS: dict[str, Callable[[], SimConfig]] = {
     # Speech only, healthy fleet: admitted -> ready -> leased -> committed -> projected.
     'healthy': lambda: _config('healthy'),
@@ -428,24 +445,45 @@ GOLDEN_CONFIGS: dict[str, Callable[[], SimConfig]] = {
     # 10-18: creation at percent zero must not acquire a 120s obligation after a ramp.
     'policy_window': lambda: _config(
         'policy_window',
-        flags={'FIRST_SUMMARY_DEADLINE_PERCENT': '0'},
         summary_seconds=300.0,
         summary_sigma=0.0,
     ),
     # Near-silence with empty first ASR: padded retry recovers some; the rest quarantine as empty_asr,
-    # spend one paid call and either recover or settle as terminal empty (no_recoverable_speech).
+    # spend one paid call and either recover or retain measured positive-VAD held custody.
     'empty_asr_padded_retry': lambda: _config(
         'empty_asr_padded_retry',
         workload={'near_silence_fraction': 0.7},
         stt=STTProfile(min_replicas=2, max_replicas=2, near_silence_empty_rate=0.6),
         modulate=ModulateProfile(near_silence_recover_rate=0.5),
     ),
-    # Every first and padded ASR attempt is empty and the paid provider finds no speech: terminal empty.
+    # Historical terminal-empty case: every recognizer is empty on positive VAD.
+    # Ship-on safety retains these units; its explicit rollback is mutation-tested.
     'empty_asr_terminal': lambda: _config(
         'empty_asr_terminal',
         workload={'near_silence_fraction': 1.0, 'owners': 2},
         stt=STTProfile(min_replicas=2, max_replicas=2, near_silence_empty_rate=1.0),
         modulate=ModulateProfile(near_silence_recover_rate=0.0),
+    ),
+    # C8 with legacy draining: a language Parakeet cannot serve is admitted to the provider-STT stage,
+    # never leased by a GPU pump, pays exactly one vendor call per unit and merges in capture order.
+    # These uploads are admitted more than the fresh lag after capture, so they are catch-up rows:
+    # the traces pin the release path (commit and projection), which is opt-in in production.
+    'provider_stt_ja': lambda: _config(
+        'provider_stt_ja', language='ja', legacy_sync='draining', flags=_PROVIDER_BACKLOG_RELEASE
+    ),
+    'provider_stt_unsupported': lambda: _config(
+        'provider_stt_unsupported', language='sw', legacy_sync='draining', flags=_PROVIDER_BACKLOG_RELEASE
+    ),
+    # BYOK routes like everyone (David, 10-19): Parakeet, no vendor spend; the admission policy
+    # records provider_reason=byok so the keyless dispatch re-check never re-holds it.
+    'provider_stt_byok': lambda: _config('provider_stt_byok', byok=True, legacy_sync='draining', trace_policy=True),
+    # Unknown language reaches the real worker barrier, then fenced recovery.
+    'legacy_retirement_multi': lambda: _config(
+        'legacy_retirement_multi', language='multi', worker_language='und', legacy_sync='draining'
+    ),
+    # The real intake normalizes an unrecognized und preference to multi.
+    'legacy_retirement_und': lambda: _config(
+        'legacy_retirement_und', language='multi', worker_language='und', legacy_sync='draining'
     ),
     # Provider errors for a window: retries exhaust attempts -> quarantine -> one paid recovery each.
     'provider_failure_quarantine': lambda: _config(

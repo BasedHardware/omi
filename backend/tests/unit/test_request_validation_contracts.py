@@ -88,11 +88,31 @@ def test_parse_sync_filename_timestamp_rejects_invalid_or_out_of_range_values(fi
         parse_sync_filename_timestamp(filename)
 
 
-def test_parse_sync_filename_timestamp_rejects_future_values():
+def test_parse_sync_filename_timestamp_rejects_future_values_when_recovery_is_off(monkeypatch):
+    monkeypatch.setenv('SYNC_FUTURE_CAPTURE_CLAMP_ENABLED', 'false')
     future = int(datetime.now(timezone.utc).timestamp()) + 3600
 
     with pytest.raises(ValueError):
         parse_sync_filename_timestamp(f'audio_{future}.bin')
+
+
+def test_parse_sync_filename_timestamp_accepts_future_values_within_shared_skew_tolerance(monkeypatch):
+    monkeypatch.delenv('SYNC_CAPTURE_MAX_FUTURE_SKEW_SECONDS', raising=False)
+    within_tolerance = int(datetime.now(timezone.utc).timestamp()) + 170
+
+    assert parse_sync_filename_timestamp(f'audio_{within_tolerance}.bin') == within_tolerance
+
+
+def test_parse_sync_filename_timestamp_tolerance_follows_the_shared_setting(monkeypatch):
+    monkeypatch.setenv('SYNC_FUTURE_CAPTURE_CLAMP_ENABLED', 'false')
+    ahead = int(datetime.now(timezone.utc).timestamp()) + 170
+
+    monkeypatch.setenv('SYNC_CAPTURE_MAX_FUTURE_SKEW_SECONDS', '60')
+    with pytest.raises(ValueError):
+        parse_sync_filename_timestamp(f'audio_{ahead}.bin')
+
+    monkeypatch.setenv('SYNC_CAPTURE_MAX_FUTURE_SKEW_SECONDS', '300')
+    assert parse_sync_filename_timestamp(f'audio_{ahead}.bin') == ahead
 
 
 @pytest.mark.parametrize(

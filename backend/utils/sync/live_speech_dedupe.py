@@ -4,7 +4,7 @@ Live and sync transcribe the same audio with different wording, so the existing
 exact-text/exact-range merge dedupe cannot drop a reworded repeat. There is no
 reliable constant offset between WAL and live clocks, so this helper never
 rewrites timestamps and never drops on time coverage alone: an incoming segment
-is dropped only when its capture is independently proven (``verified_capture_indices``)
+is dropped by default only when its capture is independently proven (``verified_capture_indices``)
 AND a contiguous window of canonical live segments in its time neighborhood
 lexically covers every substantive incoming token.
 
@@ -29,6 +29,8 @@ from bisect import bisect_left, bisect_right
 from collections import Counter
 from difflib import SequenceMatcher
 from typing import Optional
+
+from utils.sync.occurrence_alignment import OccurrenceMatch, aligned_occurrence_indices
 
 MAX_MIDPOINT_DISTANCE_SECONDS = 1800.0
 MAX_INCOMING_SEGMENTS = 64
@@ -118,7 +120,8 @@ def _duration(seconds_pair: tuple[float, float]) -> float:
     return max(0.0, end - start)
 
 
-def _incoming_span(segment: dict) -> Optional[tuple[float, float]]:
+def incoming_speech_span(segment: dict) -> Optional[tuple[float, float]]:
+    """Finite absolute incoming speech bounds, shared with bridge observation."""
     start = _finite(segment.get('timestamp'))
     offset_start, offset_end = _finite(segment.get('start')), _finite(segment.get('end'))
     if start is None or offset_start is None or offset_end is None or offset_end <= offset_start:
@@ -129,7 +132,8 @@ def _incoming_span(segment: dict) -> Optional[tuple[float, float]]:
     return start, abs_end
 
 
-def _live_segment_bounds(segment: dict, origin: float, pinned: bool) -> Optional[tuple[float, float, str]]:
+def live_speech_bounds(segment: dict, origin: float, pinned: bool) -> Optional[tuple[float, float, str]]:
+    """Resolve capture bounds before falling back to stored content offsets."""
     capture_start = _finite(segment.get('audio_capture_start'))
     capture_end = _finite(segment.get('audio_capture_end'))
     if capture_start is not None and capture_end is not None and capture_end > capture_start:
@@ -150,9 +154,59 @@ def pinned_audio_timeline(marker: object) -> bool:
     return isinstance(marker, dict) and marker.get('version') == 2
 
 
-def _eligible_live(segment: dict) -> bool:
+def eligible_live_segment(segment: dict) -> bool:
+    """Stored sync contributions cannot serve as original live speech proof."""
     scope = segment.get('speaker_id_scope') or ''
     return not any(scope.startswith(prefix) for prefix in EXCLUDED_SCOPES)
+
+
+def live_speech_union(
+    live: list[dict], *, live_origin: float, live_pinned: bool
+) -> tuple[list[tuple[float, float]], bool]:
+    """Eligible original-live timing union and whether every range was measured."""
+    ranges = []
+    complete = True
+    for segment in live:
+        if not eligible_live_segment(segment):
+            continue
+        bounds = live_speech_bounds(segment, live_origin, live_pinned)
+        if bounds is None:
+            complete = False
+        else:
+            ranges.append(bounds[:2])
+    union = []
+    for low, high in sorted(ranges):
+        if union and low <= union[-1][1]:
+            union[-1] = (union[-1][0], max(high, union[-1][1]))
+        else:
+            union.append((low, high))
+    return union, complete
+
+
+def speech_overlap_seconds(
+    incoming: list[dict], live: list[dict], *, live_origin: float, live_pinned: bool
+) -> Optional[float]:
+    """Sum source speech intersecting the live timing union, or unknown.
+
+    Each source segment contributes once even when several live windows cover
+    it. Invalid timing cannot certify zero overlap. This never authorizes drops.
+    """
+    try:
+        union, complete = live_speech_union(live, live_origin=live_origin, live_pinned=live_pinned)
+        if not complete:
+            return None
+        seconds = total = 0.0
+        for segment in incoming:
+            span = incoming_speech_span(segment)
+            if span is None:
+                return None
+            total += span[1] - span[0]
+            seconds += sum(max(0.0, min(span[1], high) - max(span[0], low)) for low, high in union)
+        # The existing append denominator saturates here; never certify a ratio
+        # against an incomplete denominator.
+        return seconds if total <= MAX_TOTAL_SPAN_SECONDS and math.isfinite(seconds) else None
+    except Exception:
+        return None  # Observation failure must never abort content persistence.
 
 
 def _aggregate_method(methods: list[str]) -> str:
@@ -174,6 +228,20 @@ def bounded_span_seconds(segments: list[dict]) -> float:
         if start is not None and end is not None:
             total += min(max(0.0, end - start), MAX_TOTAL_SPAN_SECONDS)
     return min(max(total, 0.0), MAX_TOTAL_SPAN_SECONDS)
+
+
+def measured_speech_seconds(segments: list[dict]) -> Optional[float]:
+    """Unclamped append duration; invalid or over-budget timing is unknown."""
+    try:
+        total = 0.0
+        for segment in segments:
+            span = incoming_speech_span(segment)
+            if span is None:
+                return None
+            total += span[1] - span[0]
+        return total if math.isfinite(total) and total <= MAX_TOTAL_SPAN_SECONDS else None
+    except Exception:
+        return None
 
 
 def append_alignment_method(report: dict, exact_retries: int) -> str:
@@ -310,6 +378,10 @@ def drop_covered_repeats(
     live_origin: float,
     live_pinned: bool,
     verified_capture_indices: frozenset[int] = frozenset(),
+    require_capture_proof: bool = True,
+    incoming_limit: int = MAX_INCOMING_SEGMENTS,
+    midpoint_distance_seconds: float = MAX_MIDPOINT_DISTANCE_SECONDS,
+    require_occurrence_alignment: bool = False,
 ) -> tuple[list[dict], dict]:
     """Return (kept incoming segments, drop report) for one bound intake.
 
@@ -318,15 +390,19 @@ def drop_covered_repeats(
     every other incoming segment is kept before any candidate work. The report
     carries ``dropped_seconds``, the per-drop ``methods`` and ``repeat_only``
     (every evaluated incoming segment was covered). Callers own telemetry
-    aggregation; nothing here mutates the inputs.
+    aggregation; nothing here mutates the inputs. Stored donor consolidation may
+    explicitly set ``require_capture_proof=False`` to use the same lexical rule
+    when WAL context is unavailable. The incoming default remains proof-gated.
+    Long stored pools additionally require an unambiguous placed occurrence;
+    local lexical proximity alone never authorizes their unproved drops.
     """
-    if not verified_capture_indices or len(live_segments) > MAX_LIVE_SEGMENTS:
+    if (require_capture_proof and not verified_capture_indices) or len(live_segments) > MAX_LIVE_SEGMENTS:
         return list(incoming_segments), _zero_report()
     live_index = []
     for segment in live_segments:
-        if not _eligible_live(segment):
+        if not eligible_live_segment(segment):
             continue
-        bounds = _live_segment_bounds(segment, live_origin, live_pinned)
+        bounds = live_speech_bounds(segment, live_origin, live_pinned)
         text = segment.get('text') or ''
         if bounds is None or len(text) > MAX_CHARS:
             continue
@@ -336,22 +412,31 @@ def drop_covered_repeats(
         live_index.append((midpoint, bounds, segment))
     live_index.sort(key=lambda item: (item[0], item[1][0], item[1][1], item[2].get('text') or ''))
     midpoints = [item[0] for item in live_index]
+    live_phrases: dict[tuple[str, ...], list[tuple[float, float]]] = {}
+    if require_occurrence_alignment:
+        for _, bounds, segment in live_index:
+            live_phrases.setdefault(tuple(_tokens(segment.get('text') or '')), []).append(bounds[:2])
 
     kept: list[dict] = []
     dropped_seconds = 0.0
     methods: list[str] = []
     dropped_count = 0
     evaluated = 0
+    occurrence_options: dict[int, list[OccurrenceMatch]] = {}
+    occurrence_signatures: dict[int, tuple[tuple[str, ...], float | None]] = {}
+    deferred: set[int] = set()
     for index, segment in enumerate(incoming_segments):
-        if index >= MAX_INCOMING_SEGMENTS:
+        if index >= min(incoming_limit, MAX_LIVE_SEGMENTS):
             kept.append(segment)
             continue
-        if index not in verified_capture_indices:
+        if require_capture_proof and index not in verified_capture_indices:
             kept.append(segment)
             continue
         evaluated += 1
-        span = _incoming_span(segment)
+        span = incoming_speech_span(segment)
         text = segment.get('text') or ''
+        if require_occurrence_alignment and len(text) <= MAX_CHARS:
+            occurrence_signatures[index] = (tuple(_tokens(text)), None if span is None else sum(span) / 2)
         if span is None or len(text) > MAX_CHARS:
             kept.append(segment)
             continue
@@ -364,8 +449,21 @@ def drop_covered_repeats(
         if not math.isfinite(midpoint):
             kept.append(segment)
             continue
-        low = bisect_left(midpoints, midpoint - MAX_MIDPOINT_DISTANCE_SECONDS)
-        high = bisect_right(midpoints, midpoint + MAX_MIDPOINT_DISTANCE_SECONDS)
+        if (
+            require_occurrence_alignment
+            and index not in verified_capture_indices
+            and sum(
+                abs(bounds[0] - span[0]) <= midpoint_distance_seconds
+                or abs(sum(bounds) / 2 - midpoint) <= midpoint_distance_seconds
+                for bounds in live_phrases.get(tuple(tokens), [])
+            )
+            > 1
+        ):
+            kept.append(segment)
+            continue
+        distance_limit = min(midpoint_distance_seconds, MAX_MIDPOINT_DISTANCE_SECONDS)
+        low = bisect_left(midpoints, midpoint - distance_limit)
+        high = bisect_right(midpoints, midpoint + distance_limit)
         if high - low > MAX_CANDIDATE_SEGMENTS:
             kept.append(segment)
             continue
@@ -400,13 +498,16 @@ def drop_covered_repeats(
         incoming_protected = _protected(tokens)
         incoming_trigrams = _trigrams(tokens)
         eligible = []
+        align_occurrence = require_occurrence_alignment and index not in verified_capture_indices
         for parts, window_tokens in windows:
             window_start, window_end = parts[0][1][0], parts[-1][1][1]
             window_duration = _duration((window_start, window_end))
             if not math.isfinite(window_duration) or window_duration <= 0:
                 continue
             ratio = incoming_duration / window_duration
-            if not math.isfinite(ratio) or not DURATION_RATIO_MIN <= ratio <= DURATION_RATIO_MAX:
+            if not math.isfinite(ratio) or (
+                not align_occurrence and not DURATION_RATIO_MIN <= ratio <= DURATION_RATIO_MAX
+            ):
                 continue
             window_substantive = Counter(_substantive(window_tokens))
             if any(window_substantive[token] < count for token, count in incoming_substantive.items()):
@@ -419,7 +520,13 @@ def drop_covered_repeats(
             window_text = ' '.join(part[2].get('text') or '' for part in parts)
             eligible.append((distance, window_start, window_end, window_text, window_tokens, parts))
         eligible.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+        if align_occurrence and (
+            len(eligible) > MAX_WINDOWS_EVALUATED or segment.get('audio_alignment') not in {None, 'placed'}
+        ):
+            kept.append(segment)
+            continue
         matched = None
+        occurrences = []
         for distance, window_start, window_end, window_text, window_tokens, parts in eligible[:MAX_WINDOWS_EVALUATED]:
             matched_blocks = SequenceMatcher(None, window_tokens, tokens, autojunk=False).get_matching_blocks()
             covered = sum(block.size for block in matched_blocks)
@@ -428,14 +535,47 @@ def drop_covered_repeats(
                 or covered / len(window_tokens) < COVERAGE_CANDIDATE_RATIO
             ):
                 continue
-            matched = parts
-            break
+            duration_consistent = (
+                DURATION_RATIO_MIN <= incoming_duration / (window_end - window_start) <= DURATION_RATIO_MAX
+            )
+            if align_occurrence:
+                occurrences.append(
+                    OccurrenceMatch(
+                        span[0],
+                        span[1],
+                        window_start,
+                        window_end,
+                        frozenset(id(part[2]) for part in parts),
+                        duration_consistent
+                        and all(part[2].get('audio_alignment') in {None, 'placed'} for part in parts),
+                        tokens == window_tokens,
+                    )
+                )
+            if duration_consistent and matched is None:
+                matched = parts
+            if not align_occurrence:
+                break
+        if align_occurrence and occurrences:
+            occurrence_options[index] = occurrences
+            deferred.add(index)
+            kept.append(segment)
+            continue
         if matched is None:
             kept.append(segment)
             continue
         dropped_count += 1
         dropped_seconds += incoming_duration
-        methods.append('source_frame_lexical')
+        methods.append('source_frame_lexical' if index in verified_capture_indices else 'lexical')
+    if deferred:
+        aligned = aligned_occurrence_indices(occurrence_options, occurrence_signatures)
+        excluded = {id(incoming_segments[index]) for index in aligned}
+        kept = [segment for segment in kept if id(segment) not in excluded]
+        for index in sorted(aligned):
+            span = incoming_speech_span(incoming_segments[index])
+            if span is not None:
+                dropped_seconds += span[1] - span[0]
+        dropped_count += len(aligned)
+        methods.extend(['lexical'] * len(aligned))
     report = {
         'dropped_seconds': dropped_seconds,
         'dropped_segments': dropped_count,

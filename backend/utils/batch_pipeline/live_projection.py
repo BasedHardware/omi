@@ -1,8 +1,18 @@
 """Transactional replacement of a finalized provisional record, preserving annotations."""
 
 from copy import deepcopy
+from datetime import datetime, timezone
 
+import math
+
+from config.record_audio import restore_pending
+from config.server_batch import manual_end_marker_enabled
+from utils.conversations.v3.policy import NATIVE_MANUAL_STOP
+from utils.batch_pipeline import empty_transcription
 from utils.conversations.final_pass_remap import remap_final_record
+from utils.conversations.fragment_visibility import is_automatic_discard
+from utils.conversations.summary_delivery import stamp_projection_debt
+from utils.conversations.v3.live import FINISH_RECORDING_FIELD
 from utils.manual_speaker_assignments import (
     apply_manual_assignments,
     manual_assignment_decision,
@@ -11,34 +21,56 @@ from utils.manual_speaker_assignments import (
 from utils.observability.fallback import record_fallback
 from utils.stt.speaker_identity import ConversationSpeakerIdAllocator
 from utils.sync.assignment_errors import SyncAssignmentConflict
+from utils.sync.assignment_errors import SyncAssignmentConflictReason as Reason
 
 
-def replace_record(current: dict, incoming: dict, span: dict) -> tuple[dict, list[dict]]:
+def replace_record(
+    current: dict, incoming: dict, span: dict, *, obligations: tuple[dict, ...] = ()
+) -> tuple[dict, list[dict]]:
     if current.get('record_lane_owner') not in {'batch_live_v1', 'batch_sync_v1'}:
-        raise SyncAssignmentConflict('record route owner changed', subtype='other')
-    if current.get('status') != 'completed' or current.get('deleted') or current.get('discarded'):
-        raise SyncAssignmentConflict('record finalize still pending', subtype='other')
+        raise SyncAssignmentConflict('record route owner changed', subtype=Reason.RECORD_ROUTE_OWNER_CHANGED)
+    if current.get('deleted'):
+        raise SyncAssignmentConflict('record target retired', subtype=Reason.RECORD_TARGET_RETIRED)
+    if current.get('discarded') and not is_automatic_discard(current):
+        # Recoverable: the user can restore a discarded record without a status change.
+        raise SyncAssignmentConflict('record target discarded', subtype=Reason.RECORD_TARGET_DISCARDED)
+    if current.get('status') != 'completed':
+        raise SyncAssignmentConflict('record finalize still pending', subtype=Reason.RECORD_FINALIZE_PENDING)
     if current.get('uses_custom_stt') or current.get('data_protection_level', 'enhanced') not in {
         'standard',
         'enhanced',
     }:
-        raise SyncAssignmentConflict('record privacy changed', subtype='other')
+        raise SyncAssignmentConflict('record privacy changed', subtype=Reason.RECORD_PRIVACY_CHANGED)
     result = deepcopy(current)
     origin = current['started_at'].timestamp()
     start, end = span['start'] - origin, span['end'] - origin
     old = current.get('transcript_segments') or []
-    covered = [s for s in old if start <= (s['start'] + s['end']) / 2 < end]
+    # Every partial pass fills empty spans, including the initial generation.
+    covered = [] if span.get('preserve_existing') else [s for s in old if start <= (s['start'] + s['end']) / 2 < end]
     retained = [s for s in old if s not in covered]
     new = deepcopy(incoming['transcript_segments'])
     shift = incoming['started_at'].timestamp() - origin
     allocator = ConversationSpeakerIdAllocator()
     allocator.hydrate(old)
+    placed = []
     for segment in new:
+        if span.get('preserve_existing') and not _placed(segment):
+            continue
         segment['start'] += shift
         segment['end'] += shift
+        if span.get('preserve_existing'):
+            # A partial result may only fill demonstrably empty time. Never
+            # split an ASR sentence across existing text or guess its alignment.
+            if not _placed(segment) or any(
+                not _placed(existing) or segment['start'] < existing['end'] and existing['start'] < segment['end']
+                for existing in old
+            ):
+                continue
         if segment['start'] < 0:
             segment['audio_alignment'], segment['audio_capture_run'] = 'unplaced', None
         allocator.assign(segment)
+        placed.append(segment)
+    new = placed
     receipt = current.get('manual_speaker_assignments') or {}
     # IDs can be referenced by summaries, corrections and translation caches.
     # Preserve those anchors and the user's text verbatim; fail closed when a
@@ -108,10 +140,51 @@ def replace_record(current: dict, incoming: dict, span: dict) -> tuple[dict, lis
         has_content=bool(segments),
         sync_live_target=True,
     )
+    # A no-pointer Finish can arrive after the admission worker read its snapshot.
+    # The single-unit transcript commit can honor a window-targeted request.
+    # Recording-only requests wait for the native whole-record ledger commit.
+    if (
+        new
+        and span.get('whole_native_record')
+        and current.get('recording')
+        and current.get('v3_manual_end_requested')
+        and not current.get(NATIVE_MANUAL_STOP)
+        and not current.get(FINISH_RECORDING_FIELD)
+        and not current.get('v3_manual_end')
+        and manual_end_marker_enabled()
+    ):
+        result.update(
+            v3_manual_end=True,
+            v3_pending=True,
+            v3_pending_since=current.get('v3_pending_since') or datetime.now(timezone.utc),
+        )
+    empty_transcription.stamp(current, result, span)
+    if new and is_automatic_discard(current) and not restore_pending(current, *obligations):
+        # Later speech supersedes an ordinary automatic verdict. A pending
+        # explicit restore keeps its discard until the metadata commit wins.
+        result['discarded'] = False
+        result['relevance_decision'] = None
     finish = incoming.get('finished_at')
     if finish is not None and (result.get('finished_at') is None or finish > result['finished_at']):
         result['finished_at'] = finish
+    if new:
+        # A batch row that completes with no title never passes through the
+        # server-minimum intake path, so the projection is the only write that
+        # can stamp the first-summary debt Home and the repair read.
+        stamp_projection_debt(result)
     return result, new
+
+
+def _placed(segment):
+    start, end = segment.get('start'), segment.get('end')
+    return (
+        type(start) in {int, float}
+        and type(end) in {int, float}
+        and math.isfinite(start)
+        and math.isfinite(end)
+        and 0 <= start < end
+        and segment.get('audio_alignment') in {None, 'placed'}
+    )
 
 
 def _has_refs(value):

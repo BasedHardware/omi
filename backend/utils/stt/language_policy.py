@@ -11,13 +11,15 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Collection
 
 from config.stt_provider_policy import (
+    LANGUAGE_EQUIVALENCE,
+    canonical_language,
     SONIOX_PROVIDER,
     STTServingSurface,
     normalized_stt_language,
     provider_is_enabled,
     soniox_accepts_language_hint,
 )
-from config.policy.listen import hintable_allocation, listen_value
+from config.policy.listen import current_listen_policy, hintable_allocation, listen_value
 from database.live_language_profile import append_live_language_session
 from langdetect import DetectorFactory, detect_langs
 from utils.executors import db_executor, run_blocking, start_background_task, sync_executor
@@ -30,15 +32,7 @@ MAX_PENDING_DETECTIONS = 32
 MAX_DETECTION_CHARS = 512
 LIVE_PROVIDERS = frozenset({'soniox', 'modulate', 'deepgram', 'parakeet'})
 MIN_LEARNED_SESSIONS = 3
-# Only near-identical spoken language pairs belong here. Codes are normalized
-# to their base form before this intentionally small equivalence map is used.
-LANGUAGE_EQUIVALENCE = {'ur': 'hi', 'hr': 'sr', 'bs': 'sr', 'id': 'ms'}
 MAX_SONIOX_LANGUAGE_HINTS = 3
-
-
-def canonical_language(language: str | None) -> str:
-    code = normalized_stt_language(language)
-    return LANGUAGE_EQUIVALENCE.get(code, code)
 
 
 def learned_expected(primary: str, sessions: list[dict[str, int]]) -> tuple[str, ...]:
@@ -144,13 +138,15 @@ def prefer_hintable_soniox(
 
 
 def soniox_hints(language: str, profile: LiveLanguageProfile | None = None) -> list[str]:
+    # Newly resolved sessions always enable hints; honor a recorded older arm.
+    policy = current_listen_policy.get()
     normalized = normalized_stt_language(language)
     if (
         profile
         and profile.in_scope
         and profile.multi
         and profile.primary_group == 'non_en'
-        and str(listen_value('multi_language_hints', 'STT_MULTI_LANGUAGE_HINTS', 'true')).lower() == 'true'
+        and (policy is None or policy.multi_language_hints)
     ):
         candidates = profile.expected
     else:

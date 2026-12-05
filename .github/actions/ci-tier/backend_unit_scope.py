@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Decide whether the backend unit suite applies to this run.
+
+The workflow now starts on every pull request, so its `Backend unit suite` check always reports and can be a
+required check. On a pull request that changes nothing the suite covers, the shards are skipped and the gate
+job reports success.
+
+"Covers" is the workflow's own `push: paths:` list, read from the workflow file, so the pull-request scope and
+the main-push trigger cannot drift apart. Every event other than pull_request applies, and so does any failure
+to read the list or the changed files: the suite runs when in doubt.
+
+    backend_unit_scope.py --workflow .github/workflows/backend-unit-tests.yml --event pull_request \
+        --repo OWNER/REPO --pr 123        # writes applies=true|false and reason=... to $GITHUB_OUTPUT
+"""
+import argparse
+import os
+import re
+import subprocess
+import sys
+
+FILE_LIMIT = 3000      # the pull-request files API stops here; at or past it the list is not trusted
+
+
+def push_paths(text):
+    """The `on: push: paths:` entries of a workflow, by indentation (no YAML library on the runner is assumed)."""
+    paths, state = [], None
+    for line in text.splitlines():
+        if re.fullmatch(r"  push:\s*", line):
+            state = "push"
+        elif state and re.fullmatch(r"  \S.*", line):
+            break                                   # the next trigger
+        elif state == "push" and re.fullmatch(r"    paths:\s*", line):
+            state = "paths"
+        elif state == "paths":
+            match = re.fullmatch(r"      - (['\"]?)(.+)\1\s*", line)
+            if match:
+                paths.append(match.group(2))
+            elif line.strip() and not line.strip().startswith("#"):
+                break
+    return paths
+
+
+def glob_regex(pattern):
+    out, i = [], 0
+    while i < len(pattern):
+        if pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif pattern[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(pattern[i]))
+            i += 1
+    return re.compile("".join(out))
+
+
+def covers(patterns, files):
+    regexes = [glob_regex(pattern) for pattern in patterns]
+    return next((name for name in files if any(regex.fullmatch(name) for regex in regexes)), None)
+
+
+def changed_files(repo, pr, runner=subprocess.run):
+    done = runner(["gh", "api", "--paginate", f"repos/{repo}/pulls/{pr}/files?per_page=100",
+                   "--jq", ".[] | .filename, (.previous_filename // empty)"],
+                  capture_output=True, text=True, timeout=120)
+    if done.returncode:
+        raise RuntimeError(f"gh api exited {done.returncode}: {(done.stderr or '').strip()[:200]}")
+    return [line for line in done.stdout.splitlines() if line]
+
+
+def decide(event, workflow_text, repo, pr, runner=subprocess.run):
+    """(applies, reason). Anything unexpected applies."""
+    if event != "pull_request":
+        return True, f"{event or 'unknown'} event"
+    try:
+        patterns = push_paths(workflow_text)
+        if not patterns:
+            return True, "no push paths found in the workflow"
+        if not repo or not str(pr).isdigit():
+            return True, "pull request not identified"
+        files = changed_files(repo, pr, runner)
+        if not files:
+            return True, "the pull request lists no changed files"
+        if len(files) >= FILE_LIMIT:
+            return True, f"{len(files)} changed paths, at the API limit"
+        hit = covers(patterns, files)
+        if hit:
+            return True, f"changes {hit}"
+        return False, f"none of {len(files)} changed paths is covered by the suite"
+    except Exception as error:  # noqa: BLE001 - run the suite rather than skip it on any doubt
+        return True, f"scope lookup failed: {error}"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--workflow", required=True)
+    parser.add_argument("--event", default=os.environ.get("EVENT_NAME", ""))
+    parser.add_argument("--repo", default=os.environ.get("REPO", ""))
+    parser.add_argument("--pr", default=os.environ.get("PR_NUMBER", ""))
+    args = parser.parse_args(argv)
+    try:
+        with open(args.workflow, encoding="utf-8") as stream:
+            text = stream.read()
+    except OSError:
+        text = ""
+    applies, reason = decide(args.event, text, args.repo, args.pr)
+    line = f"applies={'true' if applies else 'false'}\nreason={reason}\n"
+    output = os.environ.get("GITHUB_OUTPUT")
+    if output:
+        with open(output, "a", encoding="utf-8") as stream:
+            stream.write(line)
+    print(f"Backend unit scope: applies={'true' if applies else 'false'} ({reason})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

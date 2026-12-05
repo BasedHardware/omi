@@ -27,7 +27,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: exporter
-          image: "{{ required "image.repository is required" .Values.image.repository }}:{{ required "image.tag is required" .Values.image.tag }}"
+          image: "{{ required "image.repository is required" .Values.image.repository }}{{ if .Values.image.digest }}@{{ .Values.image.digest }}{{ else }}:{{ required "image.tag is required" .Values.image.tag }}{{ end }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: [python, -B, -u, scripts/neg_coverage_exporter.py]
           env:

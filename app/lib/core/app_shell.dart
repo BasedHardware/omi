@@ -7,6 +7,9 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api/action_items.dart' as action_items_api;
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/http/api/account_deletion.dart';
+import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/core/launch_pendant_connect.dart';
 import 'package:omi/mobile/mobile_app.dart';
 import 'package:omi/pages/action_items/widgets/accept_shared_tasks_sheet.dart';
 import 'package:omi/pages/apps/app_detail/app_detail.dart';
@@ -19,6 +22,7 @@ import 'package:omi/pages/settings/wrapped_2025_page.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/auth_provider.dart';
+import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/integration_provider.dart';
 import 'package:omi/providers/message_provider.dart';
@@ -26,6 +30,9 @@ import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/providers/user_provider.dart';
+import 'package:omi/services/account_cutover/account_cutover_gate.dart';
+import 'package:omi/services/time_zone_sync.dart';
+import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices/transports/native_ble_transport.dart';
 import 'package:omi/services/external_haptic_trigger.dart';
@@ -51,6 +58,8 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   late AppLinks _appLinks;
   StreamSubscription<Uri>? _linkSubscription;
+  Future<void>? _subscriptionReady;
+  final Completer<void> _disposed = Completer<void>();
   Future<void> initDeepLinks() async {
     _appLinks = AppLinks();
 
@@ -72,6 +81,13 @@ class _AppShellState extends State<AppShell> {
   static const Set<String> _appLinkRoutes = {'action-items', 'capture', 'conversation', 'conversations', 'settings'};
 
   void openAppLink(Uri uri) async {
+    final auth = context.read<AuthenticationProvider>();
+    if (auth.isSignedIn()) {
+      final owner = SharedPreferencesUtil().uid;
+      final deletion = await auth.checkAccountDeletion();
+      if (!mounted || SharedPreferencesUtil().uid != owner) return;
+      if (deletion is! ApiSuccess<AccountDeletionStatus> || deletion.data.pendingDeletion) return;
+    }
     final externalHapticResult = await runExternalHapticTrigger(
       uri,
       deviceId: SharedPreferencesUtil().btDevice.id,
@@ -145,6 +161,9 @@ class _AppShellState extends State<AppShell> {
         _handleSharedTasksDeepLink(token);
       }
     } else if (uri.pathSegments.first == 'unlimited') {
+      // This destination needs the server's paid-surface policy, rather than
+      // support identity readiness. Other links need only hydrated caches.
+      await _subscriptionReady;
       if (mounted) {
         if (!context.read<UsageProvider>().showSubscriptionUI) return;
         final plan = context.read<UsageProvider>().subscription?.subscription.plan.wireName ?? 'unknown';
@@ -395,20 +414,47 @@ class _AppShellState extends State<AppShell> {
   @override
   void initState() {
     super.initState();
+    // Not a frame callback: a background relaunch draws no frame to run one on.
+    unawaited(_connectSavedPendantAtLaunch());
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await _initializeProviders();
+      final ready = await _initializeProviders();
       // Start deep link handling AFTER providers are ready,
       // so getInitialLink() doesn't race against cache loading (#4763)
-      if (mounted) {
+      if (mounted && ready) {
         initDeepLinks();
       }
     });
   }
 
-  Future<void> _initializeProviders() async {
-    if (!mounted) return;
+  Future<void> _connectSavedPendantAtLaunch() async {
+    final auth = context.read<AuthenticationProvider>();
+    final cutover = AccountCutoverRuntime.instance;
+    try {
+      await connectSavedPendantAtLaunch(
+        signedIn: auth.isSignedIn(),
+        owner: () => SharedPreferencesUtil().uid,
+        deletion: auth.checkAccountDeletion,
+        cutover: cutover,
+        cutoverAllows: () => cutover.decision == AccountCutoverGateDecision.allowProductTraffic,
+        opensHome: MobileApp.opensHome,
+        active: () => mounted,
+        disposed: _disposed.future,
+        connect: () => context.read<DeviceProvider>().initiateConnection('AppLaunch', boundDeviceOnly: true),
+      );
+    } catch (e) {
+      Logger.debug('Launch pendant connect failed: $e');
+    }
+  }
+
+  Future<bool> _initializeProviders() async {
+    if (!mounted) return false;
     final isSignedIn = context.read<AuthenticationProvider>().isSignedIn();
     if (isSignedIn) {
+      final auth = context.read<AuthenticationProvider>();
+      final owner = SharedPreferencesUtil().uid;
+      final deletion = await auth.checkAccountDeletion();
+      if (!mounted || SharedPreferencesUtil().uid != owner) return false;
+      if (deletion is! ApiSuccess<AccountDeletionStatus> || deletion.data.pendingDeletion) return false;
       final homeProvider = context.read<HomeProvider>();
       homeProvider.setupHasSpeakerProfile();
       // Not awaited: the picker must not open on the bundled list while the
@@ -422,28 +468,31 @@ class _AppShellState extends State<AppShell> {
         Logger.debug('Failed to login to Intercom: $e');
       }
 
-      if (!mounted) return;
+      if (!mounted) return false;
       context.read<MessageProvider>().setMessagesFromCache();
       context.read<AppProvider>().setAppsFromCache();
       context.read<MessageProvider>().refreshMessages();
-      context.read<UsageProvider>().fetchSubscription();
+      _subscriptionReady = context.read<UsageProvider>().fetchSubscription();
       context.read<TaskIntegrationProvider>().loadFromBackend();
       // Same fire-and-forget as task integrations: chat/settings must not
       // treat an empty in-memory map as "not connected" after process death.
       context.read<IntegrationProvider>().loadFromBackend();
 
       NotificationService.instance.saveNotificationToken();
+      unawaited(TimeZoneSync.instance.syncIfChanged());
     } else {
       if (!PlatformManager.instance.isAnalyticsSupported) {
         await PlatformManager.instance.intercom.loginUnidentifiedUser();
       }
-      if (!mounted) return;
+      if (!mounted) return false;
     }
     PlatformManager.instance.intercom.setUserAttributes();
+    return true;
   }
 
   @override
   void dispose() {
+    _disposed.complete();
     _linkSubscription?.cancel();
     super.dispose();
   }

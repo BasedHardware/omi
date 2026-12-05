@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nested/nested.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:omi/backend/http/api/memories.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/schema.dart';
@@ -111,6 +112,12 @@ class AuditDeviceProvider extends ChangeNotifier implements DeviceProvider {
   bool get hasRememberedDevice => device?.id.isNotEmpty ?? false;
   @override
   int get batteryLevel => battery;
+
+  @override
+  int get displayBatteryLevel => batteryLevel;
+
+  @override
+  bool get batteryReadingStuck => false;
   @override
   bool get isCharging => charging;
   @override
@@ -139,7 +146,7 @@ class AuditDeviceProvider extends ChangeNotifier implements DeviceProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class InertSyncProvider extends ChangeNotifier implements SyncProvider {
+class InertSyncProvider extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
   @override
   SyncState get syncState => const SyncState();
   @override

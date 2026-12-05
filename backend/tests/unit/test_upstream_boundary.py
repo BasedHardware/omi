@@ -76,7 +76,6 @@ def _ensure_process_conversation_importable():
         "database.apps",
         "database.goals",
         "database.notifications",
-        "database.tasks",
         "database.trends",
         "database.calendar_meetings",
         "database.auth",
@@ -101,11 +100,9 @@ def _ensure_process_conversation_importable():
         "typesense",
         "modal",
         "utils.other.storage",
-        "utils.other.hume",
         "utils.webhooks",
         "utils.task_sync",
         "utils.analytics",
-        "utils.retrieval.rag",
         "utils.llm.memories",
         "utils.llm.conversation_processing",
         "utils.llm.external_integrations",
@@ -195,7 +192,7 @@ class TestExtractionSeamFanOut:
         source = PROCESS_CONVERSATION_PATH.read_text(encoding="utf-8")
         # Memory source replacement is synchronous/fail-closed; task and goal
         # projections remain independent postprocess destinations.
-        assert "_extract_memories(uid, conversation)" in source
+        assert "_extract_memories(uid, conversation, **effect_kwargs)" in source
         assert "submit_with_context(postprocess_executor, _extract_memories" not in source
         assert "submit_with_context(postprocess_executor, _save_action_items" in source
         assert "_save_action_items(uid, conversation, people, trigger)" in source
@@ -244,16 +241,15 @@ class TestExtractionSeamFanOut:
         structured = conversation.structured
 
         with (
-            patch.object(pc, "is_trial_paywalled", return_value=False),
-            patch.object(pc, "should_skip_omi_paid_postprocessing", return_value=False),
-            patch.object(pc.redis_db, "get_conversation_meeting_id", return_value=None),
-            patch.object(pc, "_get_structured", return_value=(structured, False)),
-            patch.object(pc, "_get_conversation_obj", return_value=conversation),
-            patch.object(pc, "trigger_conversation_apps"),
-            patch.object(pc, "_extract_memories", extract_memories),
-            patch.object(pc, "_save_action_items", save_action_items),
-            patch.object(pc.conversations_db, "upsert_conversation"),
-            patch.object(pc, "submit_with_context", side_effect=_capture_submit),
+            patch.object(pc, 'should_skip_omi_paid_postprocessing', return_value=False),
+            patch.object(pc.redis_db, 'get_conversation_meeting_id', return_value=None),
+            patch.object(pc, '_get_structured', return_value=(structured, False)),
+            patch.object(pc, '_get_conversation_obj', return_value=conversation),
+            patch.object(pc, 'trigger_conversation_apps'),
+            patch.object(pc, '_extract_memories', extract_memories),
+            patch.object(pc, '_save_action_items', save_action_items),
+            patch.object(pc.conversations_db, 'upsert_conversation'),
+            patch.object(pc, 'submit_with_context', side_effect=_capture_submit),
         ):
             pc.process_conversation("uid-boundary", "en", conversation, trigger=pc.ProcessingTrigger.USER_REPROCESS)
 
@@ -345,7 +341,10 @@ class TestNoConversationAsMemory:
         assert "structured" not in row
         assert row.get("id") != conversation.id
 
-    def test_extract_memories_inner_external_integration_uses_text_not_conversation(self):
+    def test_extract_memories_inner_external_integration_uses_text_not_conversation(self, monkeypatch):
+        # This asserts the eager extraction seam; the dedupe-on external path
+        # (prompt-memories resolution + l1 fingerprint) is covered separately.
+        monkeypatch.setenv('CONVERSATION_LLM_INPUT_DEDUPE_ENABLED', 'false')
         pc = _ensure_process_conversation_importable()
 
         from models.conversation import Conversation
@@ -389,6 +388,7 @@ class TestNoConversationAsMemory:
             content_date="2026-06-01",
             strict=True,
             known_spellings='',
+            before_model_call=None,
         )
 
         text_arg = mock_text_extractor.call_args[0][1]

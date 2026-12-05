@@ -1,9 +1,11 @@
 """Unified Review orchestration; source lifecycles retain their existing owners."""
 
+from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timedelta, timezone
 from typing import Sequence
 
 from database import candidates, conversations, review_changes, review_store as store
+from database.legal_holds import DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
 from models.action_item import TaskCreatePayload
 from models.review_context import enrich_spelling
 from models.candidate import CandidateAction, CandidateStatus, CandidateSubjectKind
@@ -26,6 +28,7 @@ from models.review import (
 )
 from models.speaker_tag_prompts import SpeakerTagPrompt, SpeakerTagPromptAnswer, SpeakerTagPromptAnswerRequest
 from utils import entity_pages
+from utils.speakers.display import display_participants
 from utils.speaker_tag_prompts import service as speakers
 from utils.task_intelligence import candidate_service
 from config.dream_agent import eligible
@@ -59,7 +62,7 @@ def rank_review_items(items: Sequence[ReviewItem | ReviewItemV2], remaining: int
 
 
 def _speaker_item(uid: str, prompt: SpeakerTagPrompt) -> ReviewItem | None:
-    conversation = conversations.get_conversation(uid, prompt.conversation_id)
+    conversation = read_product_conversation(conversations.get_conversation, uid, prompt.conversation_id)
     if not conversation or not conversations.is_visible_conversation(conversation):
         return None
     segments = conversation.get('transcript_segments') or []
@@ -67,11 +70,12 @@ def _speaker_item(uid: str, prompt: SpeakerTagPrompt) -> ReviewItem | None:
     target_index = next((i for i, s in enumerate(segments) if s.get('id') in target), 0)
     start = conversation.get('started_at') or conversation.get('created_at') or datetime.now(timezone.utc)
     context = []
+    display = display_participants(segments, resolution=conversation.get('speaker_resolution'))
     for segment in segments[max(0, target_index - 1) : max(0, target_index - 1) + 3]:
         # Generic labels avoid leaking inferred names in a question quote/context.
         context.append(
             TranscriptLine(
-                speaker_label=f"Speaker {segment.get('speaker_id', 0)}",
+                speaker_label=display.label(segment),
                 text=one_line(segment.get('text')) or '',
                 at=start + timedelta(seconds=float(segment.get('start') or 0)),
                 is_target=segment.get('id') in target,
@@ -108,7 +112,7 @@ def _task_item(uid: str, candidate) -> ReviewItem:
     for ref in candidate.evidence_refs:
         if ref.kind.value != 'conversation':
             continue
-        conversation = conversations.get_conversation(uid, ref.id)
+        conversation = read_product_conversation(conversations.get_conversation, uid, ref.id)
         if not conversation or not conversations.is_visible_conversation(conversation):
             continue
         segments = conversation.get('transcript_segments') or []
@@ -117,7 +121,7 @@ def _task_item(uid: str, candidate) -> ReviewItem:
         if quote and segment is not None:
             evidence = ReviewEvidence(
                 quote=quote,
-                speaker_label=f"Speaker {segment.get('speaker_id', 0)}",
+                speaker_label=display_participants(segments).label(segment),
                 at=conversation.get('started_at'),
                 conversation_id=ref.id,
                 conversation_title=(conversation.get('structured') or {}).get('title') or '',
@@ -188,7 +192,11 @@ def get_items(uid: str, *, include_agent_proposals: bool = False):
         for item, source, version in _sources(uid):
             if item.kind == 'agent_proposal' and not include_agent_proposals:
                 continue
-            item = enrich_spelling(item, source, load_conversation=lambda key: conversations.get_conversation(uid, key))
+            item = enrich_spelling(
+                item,
+                source,
+                load_conversation=lambda key: read_product_conversation(conversations.get_conversation, uid, key),
+            )
             if store.offer_item(uid, item, source, version):
                 eligible.append(item)
     ranked = rank_review_items(eligible, remaining)
@@ -320,6 +328,11 @@ def answer_item(uid: str, item_id: str, answer: ReviewAnswer | ReviewAnswerV2, *
         candidates.CandidateStoreError,
         TaskLinkValidationError,
     ):
+        store.release_failed_answer(uid, item_id)
+        raise
+    except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable):
+        # The assignment transaction fences before committing speaker/person changes;
+        # release the offered answer so the client's retry can apply it after the gate clears.
         store.release_failed_answer(uid, item_id)
         raise
     except LookupError as exc:

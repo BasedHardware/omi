@@ -51,13 +51,22 @@ def get_notion_database_id(uid: str) -> str:
 # **********************************************************
 # ************ ZAPIER UTILS ************
 # **********************************************************
-def store_zapier_user_status(uid: str, status: str):
-    r.set(f'zapier_user_status:{uid}', status)
+def store_zapier_user_status(uid: str, status: str, connection_id: str | None = None):
+    status_key = f'zapier_user_status:{uid}'
+    if connection_id is not None or status == 'disabled':
+        r.mset({status_key: status, f'zapier_connection_id:{uid}': connection_id or ''})
+    else:
+        r.set(status_key, status)
 
 
 def get_zapier_user_status(uid: str) -> str:
     val = r.get(f'zapier_user_status:{uid}')
     return val.decode('utf-8') if val else None
+
+
+def get_zapier_connection_id(uid: str) -> str | None:
+    status, connection_id = r.mget(f'zapier_user_status:{uid}', f'zapier_connection_id:{uid}')
+    return connection_id.decode('utf-8') if status == b'enabled' and connection_id else None
 
 
 def get_zapier_subscribes(uid: str):

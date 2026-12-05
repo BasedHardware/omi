@@ -1,14 +1,35 @@
+"""Developer-platform API (/v1/dev/*): transcript ingestion into conversations,
+plus memories, action items, facts, folders, apps and people for SDK clients.
+
+This is a released-client surface: request/response shapes are consumed by the
+shipped Python CLI SDK (sdks/python-cli) and external tooling, and the
+from-segments intake carries capture evidence lineage, so compatibility rules
+apply here that do not apply to app-facing routes.
+"""
+
+from utils.conversations.layer import read_product as read_product_conversation
 from models.developer_transcript import SimpleTranscriptSegment
+from routers import developer_segments
+from routers.developer_segments_models import (
+    CreateConversationFromTranscriptRequest,
+    DevTranscriptSegment,
+    CaptureEvidenceLineage,
+    CaptureEvidenceLineageUnit,
+)
+import asyncio
+import hashlib
 import json
 import uuid
 from datetime import datetime, timezone, timedelta
+from functools import partial
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from enum import Enum
-from typing import Any, List, Literal, Optional
+from typing import Any, Callable, List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Depends, Query, Request, Response
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError, field_validator, model_serializer
+from starlette.concurrency import run_in_threadpool
 
 import database.folders as folders_db
 import database.conversations as conversations_db
@@ -17,6 +38,7 @@ import database.goals as goals_db
 import database.users as users_db
 import database.daily_summaries as daily_summaries_db
 from database._client import db
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database import conversation_tombstones
 from database.firestore_read_metrics import FirestoreReadSite
 
@@ -24,6 +46,7 @@ from models.calendar_context import DevCalendarMeetingContext
 from models.folder import Folder
 from models.goal import GoalHistoryEntryResponse, GoalMetric
 from models.daily_summary import DailySummariesResponse, DailySummaryResponse
+from utils.daily_summary_validation import DailySummaryUnavailable, read_daily_summary_page, require_daily_summary
 from utils.client_device import resolve_client_device_from_request
 from utils.product_metrics import extract_app_build, extract_client_kind, record_product_event
 from utils.goals_response import list_developer_goals, normalize_goal_history_entry, normalize_goal_response
@@ -70,6 +93,23 @@ from dependencies import (
 from utils.apps import update_personas_async
 from utils.log_sanitizer import sanitize
 from utils.other.endpoints import with_rate_limit, get_current_user_uid
+from utils.other.from_segments_503 import FromSegments503Route
+from utils.other.from_segments_timing import FromSegmentsTiming, mark_from_segments_persisted
+from utils.other.raise_site import raise_site_of
+from utils.other.request_deadline import (
+    FromSegmentsEnrichmentSaturated,
+    RequestDeadlineExceeded,
+    await_within_request_deadline,
+    from_segments_request_deadline,
+    require_request_budget,
+    reset_request_deadline,
+    set_request_deadline,
+)
+from utils.llm.gateway_error_contract import (
+    is_retryable_processing_http_exception,
+    retryable_processing_response,
+    retryable_provider_failure_http_exception,
+)
 from utils.other.list_budget import finish_list_budget, list_read_budget_for_request
 from utils.observability.external_lists import (
     observe_action_items_page,
@@ -78,11 +118,17 @@ from utils.observability.external_lists import (
 )
 from utils.observability.firestore_request_reads import ReadComponent, read_component
 from utils import external_list_reads as external_lists
+from utils import external_polling_cache as polling_cache
+from utils.developer_item_reads import project_structured_defaults, read_conversation_item
+from utils.conversations import transcribing_hold
+from config.home import home_transcription_presentation_gate_enabled
+from config.refactor_modes import FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_ENV, serving_for
 from utils.mcp_server.handlers.conversations import conversation_cards_page_core
 from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.helpers import conversation_participants
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
-from utils.conversations.process_conversation import process_conversation
+from utils.conversations.process_conversation import continued_conversation_steps, process_conversation
+from utils.conversations.processing_steps import Steps, run_async, run_inline
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.projection_payload import (
     client_processing_mutation,
@@ -92,7 +138,6 @@ from utils.conversations.projection_payload import (
 )
 from utils.conversations.transcript_hash import (
     stored_transcript_segment,
-    transcript_sha256,
     transcript_sha256_for_binding,
 )
 from utils.conversations import lifecycle as lifecycle_service
@@ -105,12 +150,20 @@ from utils.conversations.meeting_receipt import (
     projected_meeting_treatment_eligible,
     record_finalized_meeting_receipt,
 )
-from utils.executors import postprocess_executor
+from utils.executors import (
+    db_executor,
+    from_segments_executor,
+    ios_from_segments_executor,
+    postprocess_executor,
+    run_blocking,
+    start_background_task,
+)
 from utils.external_read_contract import ignore_unknown_query, pagination_headers, utc_window
 from utils.request_validation import HistoryDays
 from utils.llm.memories import identify_category_for_memory
 from utils.memory.developer_memory_list import read_developer_memories
-from utils.memory.memory_service import MemoryService, fetch_memory_dict
+from utils.memory.canonical_memory_adapter import CanonicalVisibilityRetryError
+from utils.memory.memory_service import MemoryService, fetch_memory_dict, visibility_retry_http_exception
 from testing.parity_pack_v0.live_capture import capture_memory_write
 from utils.memory.memory_system import MemorySystem
 from utils.memory.product_authorization import (
@@ -122,8 +175,9 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(route_class=external_lists.ExternalListCacheRoute)
+router = APIRouter(route_class=FromSegments503Route)
 FROM_SEGMENTS_CLAIM_STALE_AFTER = timedelta(minutes=15)
+FROM_SEGMENTS_PROCESSING_BUDGET_SECONDS = 300.0
 
 _FROM_SEGMENTS_CONVERSATION_NAMESPACE = uuid.UUID('fb2f1f36-3c84-47a4-9c62-b3f6fdb3fd13')
 
@@ -739,7 +793,10 @@ def update_memory(
     if request.visibility is not None:
         if request.visibility not in ['public', 'private']:
             raise HTTPException(status_code=422, detail="visibility must be 'public' or 'private'")
-        memory_service.update_visibility(uid, memory_id, request.visibility)
+        try:
+            memory_service.update_visibility(uid, memory_id, request.visibility)
+        except CanonicalVisibilityRetryError as exc:
+            raise visibility_retry_http_exception(exc) from exc
     if request.tags is not None or request.category is not None:
         memory_service.update_product_fields(
             uid,
@@ -1153,6 +1210,13 @@ class CreateConversationRequest(BaseModel):
     language: Optional[str] = Field(default='en', description="Language code (ISO 639-1, e.g., 'en', 'es', 'fr')")
     geolocation: Optional[GeolocationInput] = Field(default=None, description="Geolocation where conversation occurred")
 
+    @field_validator('started_at', 'finished_at')
+    @classmethod
+    def read_naive_timestamp_as_utc(cls, value: Optional[datetime]) -> Optional[datetime]:
+        # Naive next to aware made the handler's finished_at < started_at comparison a TypeError (500).
+        # Two naive values were always accepted here, so read them as UTC instead of the from-segments 422.
+        return value.replace(tzinfo=timezone.utc) if value is not None and value.tzinfo is None else value
+
 
 class ConversationResponse(BaseModel):
     model_config = ConfigDict(title='ConversationCreateResponse')
@@ -1183,116 +1247,6 @@ class UpdateConversationRequest(BaseModel):
     @classmethod
     def title_cannot_be_blank(cls, value: Optional[str]) -> Optional[str]:
         return _optional_patch_text(value, 'title')
-
-
-class DevTranscriptSegment(BaseModel):
-    stt_provider: Optional[str] = Field(default=None, max_length=120)
-    model_config = ConfigDict(title='CreateConversationTranscriptSegment')
-
-    text: str = Field(description="The text spoken in this segment")
-    speaker: Optional[str] = Field(
-        default='SPEAKER_00', description="Speaker identifier (e.g., 'SPEAKER_00', 'SPEAKER_01')"
-    )
-    speaker_id: Optional[int] = Field(default=None, description="Numeric speaker ID")
-    is_user: bool = Field(default=False, description="Whether this segment is from the user")
-    person_id: Optional[str] = Field(default=None, description="ID of person speaking (if known)")
-    start: float = Field(description="Start time in seconds (e.g., 0.0, 1.5, 60.2)")
-    end: float = Field(description="End time in seconds (e.g., 1.5, 3.0, 65.8)")
-
-
-class CaptureEvidenceLineageUnit(BaseModel):
-    id: str = Field(min_length=1, max_length=64)
-    start_ms: int = Field(ge=0)
-    end_ms: int = Field(gt=0)
-
-
-class CaptureEvidenceLineage(BaseModel):
-    version: Literal[1] = 1
-    capability: Literal['stable_artifact']
-    capture_root: str = Field(min_length=1, max_length=200)
-    clock_domain: Literal['desktop_session_ms']
-    lineage: Literal['complete', 'incomplete']
-    units: List[CaptureEvidenceLineageUnit] = Field(max_length=64)
-
-
-class CreateConversationFromTranscriptRequest(BaseModel):
-    model_config = ConfigDict(title='CreateConversationFromTranscriptRequest')
-
-    transcript_segments: List[DevTranscriptSegment] = Field(
-        description="List of transcript segments with speaker and timing info", min_length=1, max_length=500
-    )
-    client_processing: Optional[Any] = Field(
-        default=None,
-        description=(
-            "Untrusted client-authored display projection. Accepted as a raw payload "
-            "and validated in the handler: a malformed projection is dropped and the "
-            "conversation still lands. Display only — never an input to intelligence."
-        ),
-    )
-    capture_evidence: Optional[CaptureEvidenceLineage] = None
-    client_session_id: Optional[str] = Field(
-        default=None,
-        validation_alias=AliasChoices('client_session_id', 'client_conversation_id', 'session_id', 'client_id'),
-        min_length=1,
-        max_length=200,
-        description="Stable client-generated session ID. When provided, retries return the same conversation ID.",
-    )
-    source: Optional[ConversationSource] = Field(
-        default=ConversationSource.phone,
-        description="Source of the conversation (e.g., omi, friend, openglass, phone, external_integration)",
-    )
-    started_at: Optional[datetime] = Field(default=None, description="When conversation started (defaults to now)")
-    finished_at: Optional[datetime] = Field(
-        default=None, description="When conversation finished (calculated from segments duration if not provided)"
-    )
-    language: Optional[str] = Field(default='en', description="Language code (ISO 639-1, e.g., 'en', 'es', 'fr')")
-    geolocation: Optional[GeolocationInput] = Field(default=None, description="Geolocation where conversation occurred")
-    client_device_id: Optional[str] = Field(default=None, description="Capture device id ({platform}_{hash})")
-    client_platform: Optional[str] = Field(default=None, description="Client platform (ios/android/macos)")
-    conversation_role: Literal['ambient', 'meeting'] = 'ambient'
-    folder_id: Optional[str] = Field(
-        default=None,
-        min_length=1,
-        max_length=200,
-        description="ID of one of your folders (GET /v1/dev/user/folders). Files the conversation there instead of "
-        "letting AI pick a folder.",
-    )
-    calendar_meeting_context: Optional[DevCalendarMeetingContext] = Field(
-        default=None,
-        description="Calendar meeting this conversation belongs to. Used as context for the summary and to identify "
-        "participants, like the meetings Omi reads from a connected calendar.",
-    )
-    # Optional for backwards compatibility. When supplied, rotation fragments
-    # are persisted but do not create a notes-ready receipt.
-    # Plain string, not a Literal: this is opaque client-versioned metadata
-    # (only 'max_duration_rotation' is ever compared downstream), and a closed
-    # enum here previously fell out of sync with the desktop client's finalization
-    # reasons, causing every upload carrying a newer reason to fail with a 422.
-    conversation_finalization_reason: Optional[str] = None
-
-    @field_validator('client_session_id')
-    @classmethod
-    def normalize_client_session_id(cls, value: Optional[str]) -> Optional[str]:
-        if value is None:
-            return None
-        value = value.strip()
-        if not value:
-            raise ValueError('client_session_id cannot be empty')
-        return value
-
-    @field_validator('started_at', 'finished_at')
-    @classmethod
-    def require_timezone_offset(cls, value: Optional[datetime]) -> Optional[datetime]:
-        """Reject offset-naive timestamps with a 422 instead of a 500.
-
-        A naive ``finished_at`` against the tz-aware ``started_at`` default (or
-        the reverse) makes the handler's ``finished_at <= started_at`` check
-        raise TypeError — an uncaught 500 on a malformed body. Both from-segments
-        routes (developer and first-party) share this model, so both get the 422.
-        """
-        if value is not None and value.tzinfo is None:
-            raise ValueError('must include a timezone offset (e.g. 2026-09-11T12:00:00Z)')
-        return value
 
 
 class DeveloperFolder(BaseModel):
@@ -1333,13 +1287,13 @@ def get_developer_daily_summaries(
     status = 500
     returned_count = 0
     try:
-        summaries = daily_summaries_db.get_daily_summaries(
-            auth.uid,
-            limit=limit,
-            offset=offset,
-            start_date=start_date,
-            end_date=end_date,
-        )
+        try:
+            summaries = read_daily_summary_page(
+                auth.uid, limit=limit, offset=offset, start_date=start_date, end_date=end_date, request=request
+            )
+        except DailySummaryUnavailable:
+            status = 503
+            raise HTTPException(status_code=503, detail='Daily recap data is temporarily unavailable') from None
         returned_count = len(summaries)
         status = 200
         return {'summaries': summaries}
@@ -1370,13 +1324,26 @@ def get_developer_daily_summary(
     status = 500
     returned_count = 0
     try:
+        negative_key = polling_cache.negative_key(request, auth.uid, auth, summary_id)
+        if negative_key and polling_cache.missing(external_lists._redis(), negative_key):
+            status = 404
+            raise HTTPException(
+                404, detail='Daily summary not found', headers={'X-Omi-List-Cache': 'negative; max-age=10'}
+            )
         summary = daily_summaries_db.get_daily_summary(auth.uid, summary_id)
+        if summary is None and negative_key:
+            polling_cache.remember_missing(external_lists._redis(), negative_key)
         if not summary:
             status = 404
             raise HTTPException(status_code=404, detail='Daily summary not found')
+        try:
+            validated = require_daily_summary(summary, uid=auth.uid, operation='developer_detail')
+        except DailySummaryUnavailable:
+            status = 503
+            raise HTTPException(status_code=503, detail='Daily recap data is temporarily unavailable') from None
         status = 200
         returned_count = 1
-        return summary
+        return validated
     finally:
         _audit_developer_read(
             request=request,
@@ -1413,17 +1380,16 @@ def get_user_folders(uid: str = Depends(get_uid_with_conversations_read)):
     folders = folders_db.get_folders(uid)
     valid_folders = []
     for folder in folders:
-        if not folder or not folder.get('id'):
+        if not folder or not folder.id:
             logger.warning('Skipping malformed folder in Developer API folder list')
             continue
         try:
-            DeveloperFolder.model_validate(folder)
-            valid_folders.append(folder)
+            DeveloperFolder.model_validate(folder.model_dump(exclude_unset=True))
+            valid_folders.append(folder.model_dump(exclude_unset=True))
         except ValidationError as e:
             invalid_fields = [err['loc'][0] for err in e.errors() if err.get('loc')]
             logger.warning(
-                f"Skipping invalid folder doc {folder.get('id', 'unknown')} for uid {uid}: "
-                f"missing/invalid fields {invalid_fields}"
+                f"Skipping invalid folder doc {folder.id} for uid {uid}: " f"missing/invalid fields {invalid_fields}"
             )
             continue
     return valid_folders
@@ -1597,7 +1563,11 @@ def get_conversations(
             raise HTTPException(status_code=400, detail="Invalid category. Please provide a valid category.")
 
         budget = external_lists.developer_conversation_offset_budget(request, response, offset, auth)
-        cached = external_lists.cached_external_list(request, response, auth, locals())
+        cached = (
+            external_lists.cached_external_list(request, response, auth, locals())
+            if not home_transcription_presentation_gate_enabled()
+            else None
+        )
         if cached is not None:
             status = 200
             returned_count = len(json.loads(bytes(cached.body)))
@@ -1616,7 +1586,13 @@ def get_conversations(
                     end_dt=end_date,
                     categories=[c.value for c in category_list],
                     cursor_kind="developer_conversations",
-                    extra_field_paths=["structured", "source", "geolocation", "folder_id"],
+                    extra_field_paths=[
+                        "structured",
+                        "source",
+                        "geolocation",
+                        "folder_id",
+                        *transcribing_hold.READ_FIELDS,
+                    ],
                     **budget_kwargs,
                 )
             except ToolExecutionError as exc:
@@ -1632,12 +1608,14 @@ def get_conversations(
                 limit + 1,
                 offset,
                 include_discarded=False,
+                presentation=True,
                 statuses=["completed"],
                 start_date=start_date,
                 end_date=end_date,
                 categories=[c.value for c in category_list],
                 folder_id=folder_id,
                 starred=starred,
+                list_route='developer-conversations',
                 **budget_kwargs,
             )
             has_more = len(conversations) > limit
@@ -1656,8 +1634,9 @@ def get_conversations(
         # Filter out locked conversations completely
         unlocked_conversations = [conv for conv in conversations if not conv.get('is_locked', False)]
 
+        unlocked_conversations = [transcribing_hold.project(row) for row in unlocked_conversations]
         for conv in unlocked_conversations:
-            conv.update(conversation_participants(conv))
+            conv.update(conversation_participants(conv, include_display=False))
             conv['transcript_included'] = include_transcript
 
         # Remove transcript_segments if not requested
@@ -1665,7 +1644,7 @@ def get_conversations(
             for conv in unlocked_conversations:
                 conv.pop('transcript_segments', None)
         else:
-            populate_speaker_names(uid, unlocked_conversations)
+            populate_speaker_names(uid, unlocked_conversations, preserve_api_values=True)
 
         populate_folder_names(uid, unlocked_conversations)
 
@@ -1677,7 +1656,7 @@ def get_conversations(
                 logger.warning('Skipping malformed conversation in Developer API conversation list')
                 continue
             try:
-                valid_conversations.append(Conversation.model_validate(conv))
+                valid_conversations.append(Conversation.model_validate(project_structured_defaults(conv)))
             except ValidationError as e:
                 invalid_fields = [err['loc'][0] for err in e.errors() if err.get('loc')]
                 logger.warning(
@@ -1803,60 +1782,45 @@ def get_conversation_endpoint(
     - **include_transcript**: If True, includes full transcript_segments in the response
     """
     ignore_unknown_query(request, {"include_transcript"}, response)
-    auth = uid
-    uid = auth.uid
-    status = 500
-    returned_count = None
-    try:
-        if include_transcript:
-            check_conversation_transcript_read_limit(auth, request=request)
-
-        conversation = conversations_db.get_conversation(uid, conversation_id)
-        if not conversation:
-            status = 404
-            returned_count = 0
-            raise HTTPException(status_code=404, detail="Conversation ID not found or unknown conversation sub-route")
-
-        # Filter out locked conversations
-        if conversation.get('is_locked', False):
-            status = 404
-            returned_count = 0
-            raise HTTPException(status_code=404, detail="Conversation ID not found or unknown conversation sub-route")
-
-        from utils.mcp_server.helpers import conversation_participants
-
-        conversation.update(conversation_participants(conversation))
-        conversation['transcript_included'] = include_transcript
-
-        # Remove transcript_segments if not requested
-        if not include_transcript:
-            conversation.pop('transcript_segments', None)
-        else:
-            populate_speaker_names(uid, [conversation])
-
-        populate_folder_names(uid, [conversation])
-
-        status = 200
-        returned_count = 1
-        return conversation
-    except HTTPException as e:
-        status = e.status_code
-        returned_count = 0 if returned_count is None else returned_count
-        raise
-    finally:
-        _audit_developer_read(
-            request=request,
-            auth=auth,
-            operation='get_conversation',
-            status=status,
-            include_transcript=include_transcript,
-            returned_count=returned_count,
-            resource_id=conversation_id,
-        )
+    return read_conversation_item(
+        conversation_id,
+        include_transcript,
+        uid,
+        request,
+        conversations_db=conversations_db,
+        cache_client=external_lists._redis,
+        check_transcript=check_conversation_transcript_read_limit,
+        populate_speaker_names=populate_speaker_names,
+        populate_folder_names=populate_folder_names,
+        audit=_audit_developer_read,
+    )
 
 
 def _from_segments_conversation_id(uid: str, client_session_id: str) -> str:
     return str(uuid.uuid5(_FROM_SEGMENTS_CONVERSATION_NAMESPACE, f'{uid}\0{client_session_id}'))
+
+
+# Recording facts that identify a blank-id upload: the same values hash to one
+# conversation across retries, different recordings hash apart. Routing fields a
+# retry may legitimately resend differently (folder, calendar context, client
+# projection, finalization reason) are deliberately absent so a retry lands on
+# the first attempt's conversation instead of forking a duplicate.
+_BLANK_SESSION_ID_IDENTITY_FIELDS = frozenset(
+    {'source', 'started_at', 'finished_at', 'language', 'geolocation', 'transcript_segments'}
+)
+
+
+def _derived_client_session_id(uid: str, request: CreateConversationFromTranscriptRequest) -> str:
+    """Stable retry identity for uploads whose client persisted a blank session id.
+
+    These clients resend byte-identical requests (BasedHardware/omi#15500), so a
+    digest of the recording's own facts is identical on every retry while a
+    different recording — different segments or clock — digests apart.
+    """
+    payload = dict(request.model_dump(mode='json', by_alias=False, include=_BLANK_SESSION_ID_IDENTITY_FIELDS))
+    payload['uid'] = uid
+    digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    return f'derived:{digest}'
 
 
 def _is_stale_from_segments_claim(conversation: dict, client_session_id: str, now: datetime) -> bool:
@@ -1865,7 +1829,9 @@ def _is_stale_from_segments_claim(conversation: dict, client_session_id: str, no
         return False
     if conversation.get('status') != ConversationStatus.processing.value:
         return False
-    claimed_at = external_data.get('from_segments_claimed_at')
+    claimed_at = conversation.get('processing_admitted_at')
+    if not isinstance(claimed_at, datetime):
+        claimed_at = external_data.get('from_segments_claimed_at')
     if not isinstance(claimed_at, datetime):
         return False
     if claimed_at.tzinfo is None:
@@ -1961,16 +1927,13 @@ def _bind_projection_to_segments(
     row must bind through ``transcript_sha256_for_binding``, which refuses a
     legacy row whose identity was written before canonicalization: there, a
     matching digest would not imply matching rendered attribution. Request
-    segments are not stored yet -- they are canonicalized on write -- so they
-    bind with the plain client-reproducible digest.
+    segments have already been canonicalized by ingest. Both paths share the
+    fail-closed scope guard without changing the client-reproducible encoding.
     """
-    if stored:
-        expected = transcript_sha256_for_binding(segments or [])
-        if expected is None:
-            _log_client_projection_rejected('stored_transcript_not_canonical', raw)
-            return None
-    else:
-        expected = transcript_sha256(segments or [])
+    expected = transcript_sha256_for_binding(segments or [])
+    if expected is None:
+        _log_client_projection_rejected('stored_transcript_not_canonical' if stored else 'unsafe_ingest_binding', raw)
+        return None
     if expected != projection.transcript_sha256:
         _log_client_projection_rejected('hash_mismatch', raw)
         return None
@@ -2059,21 +2022,23 @@ def _apply_late_from_segments_context(
         if folders_db.get_folder(uid, folder_id):
             updates['folder_id'] = folder_id
         else:
-            logger.warning(
-                'from-segments retry names a folder that no longer exists uid=%s folder_id=%s; keeping the stored folder',
-                uid,
-                folder_id,
-            )
+            logger.warning('from_segments_retry_folder_missing')
 
     calendar_context = request.calendar_meeting_context.to_context() if request.calendar_meeting_context else None
     external_data = dict(existing_conversation.get('external_data') or {})
     stored_calendar_context = None
     if calendar_context is not None and 'calendar_meeting_context' not in external_data:
         # Dotted path, so a concurrent writer's other external_data keys survive.
-        stored_calendar_context = calendar_context.model_dump(mode='json')
+        stored_calendar_context = calendar_context.to_storage_dict()
         updates['external_data.calendar_meeting_context'] = stored_calendar_context
 
-    if not updates or not conversations_db.update_conversation(uid, conversation_id, updates):
+    if not updates:
+        return existing_conversation
+    # A live socket times its rollover from the calendar window (SCA-6366).
+    calendar_row = conversation_id if stored_calendar_context is not None else None
+    with bump_conversation_epoch(uid, calendar_row, writer=EpochWriter.CALENDAR_CONTEXT):
+        applied = conversations_db.update_conversation(uid, conversation_id, updates)
+    if not applied:
         return existing_conversation
 
     if 'folder_id' in updates:
@@ -2085,11 +2050,7 @@ def _apply_late_from_segments_context(
             try:
                 folders_db.update_folder_conversation_count(uid, affected_folder)
             except Exception:
-                logger.exception(
-                    'from-segments late folder count refresh failed uid=%s folder_id=%s',
-                    uid,
-                    affected_folder,
-                )
+                logger.warning('from_segments_late_folder_count_refresh_failed')
 
     updated = dict(existing_conversation)
     if 'folder_id' in updates:
@@ -2099,7 +2060,34 @@ def _apply_late_from_segments_context(
     return updated
 
 
+PreparedFromSegments = ConversationResponse | Callable[[], Steps[ConversationResponse]]
+
+
 def _create_conversation_from_segments(
+    uid: str, request: CreateConversationFromTranscriptRequest, **kwargs
+) -> ConversationResponse:
+    prepared = _prepare_conversation_from_segments(uid, request, **kwargs)
+    return run_inline(prepared()) if callable(prepared) else prepared
+
+
+def _prepare_conversation_from_segments(
+    uid: str, request: CreateConversationFromTranscriptRequest, **kwargs
+) -> PreparedFromSegments:
+    if request.chunk_index is None:
+        return _ingest_conversation_from_segments(uid, request, **kwargs)
+
+    conversation_id = _from_segments_conversation_id(uid, request.client_session_id)
+    if conversation_tombstones.is_deleted(uid, conversation_id) or conversation_tombstones.is_deleted(
+        uid, request.client_session_id
+    ):
+        return ConversationResponse(id=conversation_id, status='deleted', discarded=True)
+    # Chunked continuation uploads are retired and no released client sends them. This is
+    # the refusal the server gave while the continuation mode was off, so a client never
+    # treats a first chunk as the whole recording.
+    raise HTTPException(status_code=409, detail='Continuation uploads are not enabled')
+
+
+def _ingest_conversation_from_segments(
     uid: str,
     request: CreateConversationFromTranscriptRequest,
     *,
@@ -2107,7 +2095,8 @@ def _create_conversation_from_segments(
     client_platform: Optional[str] = None,
     client_kind: Optional[str] = None,
     app_build: Optional[str] = None,
-) -> ConversationResponse:
+    async_notes: bool = False,
+) -> PreparedFromSegments:
     """Shared impl: validate already-transcribed segments, build a CreateConversation, run the full
     processing pipeline (title, memories, action items, sync), and return the result. Used by both
     the developer-API-key endpoint and the Firebase-authed user endpoint (on-device transcription)."""
@@ -2116,6 +2105,18 @@ def _create_conversation_from_segments(
 
     if len(request.transcript_segments) > 500:
         raise HTTPException(status_code=422, detail="Maximum 500 transcript segments allowed")
+
+    # A sent-blank client_session_id must not take the unkeyed create path: these
+    # clients resend byte-identical requests, so a lost 200 followed by the retry
+    # would fork a duplicate conversation (Luna review of #23886). Derive the
+    # stable id the client failed to send; an id that was never sent keeps the
+    # plain create path.
+    if request.client_session_id is None and request.sent_blank_client_session_id:
+        request = request.model_copy(update={'client_session_id': _derived_client_session_id(uid, request)})
+
+    request, covered_response = developer_segments.admit_segments(uid, request, ConversationResponse)
+    if covered_response is not None:
+        return covered_response
 
     # Validate segments
     for idx, segment in enumerate(request.transcript_segments):
@@ -2157,9 +2158,6 @@ def _create_conversation_from_segments(
         raise HTTPException(status_code=422, detail="folder_id does not match any of your folders")
     calendar_context = request.calendar_meeting_context.to_context() if request.calendar_meeting_context else None
 
-    # Process geolocation if provided (keeps the raw coordinates when the geocode lookup misses)
-    geolocation = resolve_geolocation(validated_geolocation_or_none(request.geolocation))
-
     # Language defaults
     language_code = request.language or 'en'
 
@@ -2168,6 +2166,8 @@ def _create_conversation_from_segments(
     source = request.source or ConversationSource.phone
 
     conversation_id = None
+    resumable_conversation = None
+    stale_claim = None
     if request.client_session_id:
         conversation_id = _from_segments_conversation_id(uid, request.client_session_id)
         # One point read suppresses retries even when a prior delete failed during cleanup.
@@ -2178,49 +2178,41 @@ def _create_conversation_from_segments(
         if conversation_tombstones.is_deleted(uid, conversation_id) or conversation_tombstones.is_deleted(
             uid, request.client_session_id
         ):
-            logger.info(
-                "from_segments_tombstoned_reject uid=%s client_session_id=%s conversation_id=%s",
-                uid,
-                sanitize(request.client_session_id),
-                conversation_id,
-            )
+            logger.info('from_segments_tombstoned_reject')
             return ConversationResponse(id=conversation_id, status='deleted', discarded=True)
-        existing_conversation = conversations_db.get_conversation(
-            uid, conversation_id, read_site=FirestoreReadSite.DEVELOPER_FROM_SEGMENTS_IDEMPOTENCY
+        existing_conversation = read_product_conversation(
+            conversations_db.get_conversation,
+            uid,
+            conversation_id,
+            read_site=FirestoreReadSite.DEVELOPER_FROM_SEGMENTS_IDEMPOTENCY,
         )
         if existing_conversation:
+            metadata = existing_conversation.get('external_data') or {}
             if _is_stale_from_segments_claim(
                 existing_conversation, request.client_session_id, datetime.now(timezone.utc)
             ):
-                logger.warning(
-                    "from-segments idempotency stale claim for uid=%s client_session_id=%s conversation_id=%s; retrying",
-                    uid,
-                    request.client_session_id,
-                    conversation_id,
+                stale_claim = {
+                    'processing_admitted_at': existing_conversation.get('processing_admitted_at'),
+                    'external_data': metadata,
+                }
+            if (
+                existing_conversation.get('status') == ConversationStatus.in_progress
+                and metadata.get('from_segments_client_session_id') == request.client_session_id
+            ) or (stale_claim is not None and (client_kind == 'mobile_ios' or async_notes)):
+                # The persisted projection is display data. Strip it before
+                # model validation so it cannot block or drive transcript reuse.
+                resumable_conversation = OmiConversation.model_validate(
+                    strip_client_processing(dict(existing_conversation))
                 )
-                conversations_db.delete_conversation(uid, conversation_id)
-            else:
-                logger.info(
-                    "from-segments idempotency hit for uid=%s client_session_id=%s conversation_id=%s",
-                    uid,
-                    request.client_session_id,
-                    conversation_id,
-                )
-                existing_conversation = _bind_late_client_projection(uid, existing_conversation, request)
-                existing_conversation = _apply_late_from_segments_context(uid, existing_conversation, request)
-                receipt = record_finalized_meeting_receipt(uid, existing_conversation)
-                if receipt is not None:
-                    existing_conversation['meeting_treatment_eligible'] = bool(
-                        receipt.get('meeting_treatment_eligible')
-                    )
-                return _conversation_response_from_data(existing_conversation)
+            elif stale_claim is None:
+                return _replay_from_segments(uid, existing_conversation, request)
 
     resolved_client_device_id = client_device_id or request.client_device_id
     resolved_client_platform = client_platform or request.client_platform
 
-    # Bind before any persist so the ingest-owner mutation can stamp the
-    # projection onto the processing row. The coordinator's generic persists
-    # never write this field.
+    # Validate against the submitted transcript for the existing content-free
+    # rejection logs. The resume branch below discards the candidate because
+    # it reuses the first attempt's persisted transcript.
     client_projection = _accepted_client_projection(request, transcript_segments)
 
     # Keep original desktop segment IDs before client compaction. Only a bounded,
@@ -2250,8 +2242,19 @@ def _create_conversation_from_segments(
         }
     OMI_CAPTURE_EVIDENCE_ENVELOPES_TOTAL.labels(path='from_segments', status=evidence_status).inc()
 
-    # Create conversation object with transcript segments
-    if conversation_id:
+    geolocation = (
+        resolve_geolocation(validated_geolocation_or_none(request.geolocation))
+        if resumable_conversation is None
+        else None
+    )
+    create_payload = None
+    if resumable_conversation is not None:
+        create_conversation_obj = resumable_conversation
+        # The stored projection stays display-only. A retry uses the stored
+        # transcript and does not replace its projection with a new candidate.
+        client_projection = None
+        language_code = resumable_conversation.language or 'en'
+    elif conversation_id:
         create_conversation_obj = OmiConversation(
             id=conversation_id,
             created_at=started_at,
@@ -2288,24 +2291,6 @@ def _create_conversation_from_segments(
         create_payload = omit_null_processing_state(strip_client_processing(create_conversation_obj.model_dump()))
         if client_projection is not None:
             create_payload.update(client_processing_mutation(client_projection))
-        if not lifecycle_service.create_processing_conversation(uid, create_payload, idempotent=True):
-            existing_conversation = conversations_db.get_conversation(uid, conversation_id)
-            if existing_conversation:
-                logger.info(
-                    "from-segments idempotency concurrent hit for uid=%s client_session_id=%s conversation_id=%s",
-                    uid,
-                    request.client_session_id,
-                    conversation_id,
-                )
-                existing_conversation = _bind_late_client_projection(uid, existing_conversation, request)
-                existing_conversation = _apply_late_from_segments_context(uid, existing_conversation, request)
-                receipt = record_finalized_meeting_receipt(uid, existing_conversation)
-                if receipt is not None:
-                    existing_conversation['meeting_treatment_eligible'] = bool(
-                        receipt.get('meeting_treatment_eligible')
-                    )
-                return _conversation_response_from_data(existing_conversation)
-            raise HTTPException(status_code=409, detail="Conversation creation already in progress")
     else:
         create_conversation_obj = CreateConversation(
             transcript_segments=transcript_segments,
@@ -2329,10 +2314,82 @@ def _create_conversation_from_segments(
             },
         )
 
+    return partial(
+        _process_validated_from_segments,
+        uid,
+        request,
+        create_conversation_obj,
+        language_code=language_code,
+        conversation_id=conversation_id,
+        create_payload=create_payload,
+        stale_claim=stale_claim,
+        client_projection=client_projection,
+        client_kind=client_kind,
+        app_build=app_build,
+        async_notes=async_notes,
+    )
+
+
+def _replay_from_segments(
+    uid: str, existing_conversation: dict, request: CreateConversationFromTranscriptRequest
+) -> ConversationResponse:
+    existing_conversation = _bind_late_client_projection(uid, existing_conversation, request)
+    if existing_conversation.get('status') == ConversationStatus.processing:
+        # Clients can acknowledge uploads by HTTP status alone. Keep them retrying
+        # until the admitted worker has persisted the completed conversation.
+        raise retryable_processing_response('from_segments_processing_in_flight')
+    existing_conversation = _apply_late_from_segments_context(uid, existing_conversation, request)
+    receipt = record_finalized_meeting_receipt(uid, existing_conversation)
+    if receipt is not None:
+        existing_conversation['meeting_treatment_eligible'] = bool(receipt.get('meeting_treatment_eligible'))
+    return _conversation_response_from_data(existing_conversation)
+
+
+def _process_validated_from_segments(
+    uid: str,
+    request: CreateConversationFromTranscriptRequest,
+    create_conversation_obj: OmiConversation | CreateConversation,
+    *,
+    language_code: str,
+    conversation_id: str | None,
+    create_payload: dict | None,
+    stale_claim: dict | None,
+    client_projection: ClientProcessing | None,
+    client_kind: str | None,
+    app_build: str | None,
+    async_notes: bool,
+) -> Steps[ConversationResponse]:
+    require_request_budget()
+    resumable_processing = bool(conversation_id and (client_kind == 'mobile_ios' or async_notes))
+    if conversation_id:
+        if create_payload is None:
+            claim_updates = {'external_data.from_segments_claimed_at': datetime.now(timezone.utc)}
+            if stale_claim is None:
+                admitted = lifecycle_service.admit_processing(uid, conversation_id, extra_updates=claim_updates)
+            else:
+                admitted = lifecycle_service.reclaim_stale_processing(
+                    uid, conversation_id, expected_fields=stale_claim, extra_updates=claim_updates
+                )
+            if not admitted:
+                if resumable_processing:
+                    raise retryable_processing_response('from_segments_processing_in_flight')
+                raise HTTPException(status_code=409, detail="Conversation creation already in progress")
+            create_conversation_obj.status = ConversationStatus.processing
+        else:
+            if stale_claim is not None:
+                conversations_db.delete_conversation(uid, conversation_id)
+            if not lifecycle_service.create_processing_conversation(uid, create_payload, idempotent=True):
+                existing_conversation = read_product_conversation(
+                    conversations_db.get_conversation, uid, conversation_id
+                )
+                if existing_conversation:
+                    return _replay_from_segments(uid, existing_conversation, request)
+                raise HTTPException(status_code=409, detail="Conversation creation already in progress")
+
     # Process conversation. The idempotent (client_session_id) path creates a
     # processing row; the admission guard's lease heartbeat keeps it fresh so the
     # crash-orphan sweep can never terminalize active work. rollback_on_failure is
-    # False because this path owns its own recovery (delete on exception below).
+    # False because this route owns failure classification and claim cleanup.
     # Only pass client_projection when accepted: mocks and other callers that
     # still use a 3-positional signature stay compatible, and omitting it is
     # the same as None on the coordinator.
@@ -2346,14 +2403,48 @@ def _create_conversation_from_segments(
     process_kwargs['trigger'] = ProcessingTrigger.CLIENT_FINALIZE
     try:
         if conversation_id:
-            with lifecycle_service.processing_admission_guard(uid, conversation_id, rollback_on_failure=False):
-                conversation = process_conversation(uid, language_code, create_conversation_obj, **process_kwargs)
+            with lifecycle_service.processing_admission_guard(
+                uid, conversation_id, rollback_on_failure=False, log_errors=not resumable_processing
+            ):
+                if async_notes:
+                    yield
+                    conversation = yield from continued_conversation_steps(
+                        uid, language_code, create_conversation_obj, **process_kwargs
+                    )
+                else:
+                    conversation = process_conversation(uid, language_code, create_conversation_obj, **process_kwargs)
         else:
             conversation = process_conversation(uid, language_code, create_conversation_obj, **process_kwargs)
-    except Exception:
-        if request.client_session_id and conversation_id:
-            conversations_db.delete_conversation(uid, conversation_id)
+    except Exception as error:
+        budget_cut = isinstance(error, RequestDeadlineExceeded) or raise_site_of(error) == 'request_budget_exhausted'
+        enrichment_saturated = isinstance(error, FromSegmentsEnrichmentSaturated)
+        provider_error = None
+        if resumable_processing and not isinstance(error, (HTTPException, RequestDeadlineExceeded)):
+            provider_error = retryable_provider_failure_http_exception(error, route='conversation_processing')
+        if conversation_id:
+            retain_claim = (
+                budget_cut
+                or enrichment_saturated
+                or (
+                    resumable_processing
+                    and (provider_error is not None or is_retryable_processing_http_exception(error))
+                )
+            )
+            if retain_claim:
+                try:
+                    lifecycle_service.rollback_processing_admission(uid, conversation_id)
+                except Exception:
+                    logger.warning('from_segments_claim_rollback_failed')
+            else:
+                conversations_db.delete_conversation(uid, conversation_id)
+        if isinstance(error, RequestDeadlineExceeded):
+            raise retryable_processing_response('request_budget_exhausted') from error
+        if enrichment_saturated:
+            raise retryable_processing_response('from_segments_enrichment_saturated') from error
+        if provider_error is not None:
+            raise provider_error from error
         raise
+    yield
     # Non-idempotent ingest: the coordinator's generic persist stripped the
     # field (paid / flag-off deferred). Stamp it now. The session-id path
     # already wrote at create_processing and must not write again after a
@@ -2374,26 +2465,17 @@ def _create_conversation_from_segments(
         elif conversation_tombstones.is_deleted(uid, request.client_session_id):
             suppress_id = request.client_session_id
         if suppress_id is not None:
-            logger.info(
-                "from_segments_tombstoned_suppress uid=%s client_session_id=%s conversation_id=%s suppress_id=%s",
-                uid,
-                sanitize(request.client_session_id),
-                conversation.id,
-                suppress_id,
-            )
+            logger.info('from_segments_tombstoned_suppress')
             try:
                 conversations_db.delete_conversation(uid, conversation.id)
             except Exception:
-                logger.exception('tombstone suppress row cleanup failed uid=%s conversation=%s', uid, conversation.id)
+                logger.warning('from_segments_tombstoned_cleanup_failed')
             return ConversationResponse(id=conversation.id, status='deleted', discarded=True)
-        logger.info(
-            "from-segments idempotency persisted returned conversation uid=%s client_session_id=%s conversation_id=%s",
-            uid,
-            request.client_session_id,
-            conversation.id,
-        )
-        lifecycle_service.persist_processed_conversation(
-            uid, omit_null_processing_state(strip_client_processing(conversation.model_dump()))
+
+        mark_from_segments_persisted(
+            lifecycle_service.persist_processed_conversation(
+                uid, omit_null_processing_state(strip_client_processing(conversation.model_dump()))
+            )
         )
 
     if request.folder_id is not None:
@@ -2401,7 +2483,7 @@ def _create_conversation_from_segments(
         try:
             folders_db.update_folder_conversation_count(uid, request.folder_id)
         except Exception:
-            logger.exception('from-segments folder count refresh failed uid=%s folder_id=%s', uid, request.folder_id)
+            logger.warning('from_segments_folder_count_refresh_failed')
 
     conversation.external_data = {
         **(conversation.external_data or {}),
@@ -2431,10 +2513,52 @@ def _create_conversation_from_segments(
     )
 
 
+def _timed_from_segments_steps(
+    process: Callable[[], Steps[ConversationResponse]], timing: FromSegmentsTiming
+) -> Steps[ConversationResponse]:
+    with timing.worker():
+        return (yield from process())
+
+
+def _budgeted_from_segments_steps(
+    process: Callable[[], Steps[ConversationResponse]],
+) -> Steps[ConversationResponse]:
+    require_request_budget()
+    # Start the longer budget when the first worker is ready to admit the
+    # claim. The HTTP waiter keeps its own, shorter deadline.
+    token = set_request_deadline(FROM_SEGMENTS_PROCESSING_BUDGET_SECONDS)
+    try:
+        return (yield from process())
+    finally:
+        reset_request_deadline(token)
+
+
+async def _run_continued_from_segments(
+    process: Callable[[], Steps[ConversationResponse]],
+) -> ConversationResponse | Exception:
+    try:
+        return await run_async(_budgeted_from_segments_steps(process), postprocess_executor)
+    except Exception as error:
+        # The request may already have returned. Keep detached failures
+        # visible without logging the provider error body or transcript.
+        logger.warning('from_segments_processing_failed error_type=%s', type(error).__name__)
+        return error
+
+
+def _run_inline_ios_from_segments(process: Callable[[], Steps[ConversationResponse]]) -> ConversationResponse:
+    try:
+        return run_inline(_budgeted_from_segments_steps(process))
+    except Exception as error:
+        # An expired HTTP waiter may no longer receive the worker's result.
+        logger.warning('from_segments_processing_failed error_type=%s', type(error).__name__)
+        raise
+
+
 @router.post("/v1/conversations/from-segments", response_model=ConversationResponse, tags=["conversations"])
-def create_conversation_from_segments_user(
+async def create_conversation_from_segments_user(
     request: CreateConversationFromTranscriptRequest,
     http_request: Request,
+    _deadline: Any = Depends(from_segments_request_deadline),
     uid: str = Depends(with_rate_limit(get_current_user_uid, "conversations:from-segments")),
 ):
     """Create a conversation from already-transcribed segments (Firebase-authed).
@@ -2443,14 +2567,62 @@ def create_conversation_from_segments_user(
     the conversation persisted, processed (memories/summaries), and synced across devices — exactly
     like a cloud-transcribed conversation, but without the live `/v4/listen` websocket."""
     device_ctx = resolve_client_device_from_request(http_request)
-    return _create_conversation_from_segments(
-        uid,
-        request,
-        client_device_id=device_ctx.client_device_id,
-        client_platform=device_ctx.platform,
-        client_kind=extract_client_kind(http_request),
-        app_build=extract_app_build(http_request),
+    client_kind = extract_client_kind(http_request)
+    keyed = bool(request.client_session_id or request.sent_blank_client_session_id)
+    timing = FromSegmentsTiming(http_request.state.from_segments_started, client_kind, keyed)
+    http_request.state.from_segments_timing = timing
+    keyed_ios = keyed and client_kind == 'mobile_ios'
+    async_notes = (
+        keyed
+        and client_kind in {'desktop_macos', 'mobile_ios'}
+        and serving_for(FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_ENV, uid, default='off')
     )
+    timing.continued = async_notes
+    try:
+        prepared = await await_within_request_deadline(
+            lambda: run_blocking(
+                db_executor,
+                timing.intake,
+                partial(
+                    _prepare_conversation_from_segments,
+                    uid,
+                    request,
+                    client_device_id=device_ctx.client_device_id,
+                    client_platform=device_ctx.platform,
+                    client_kind=client_kind,
+                    app_build=extract_app_build(http_request),
+                    async_notes=async_notes,
+                ),
+            )
+        )
+        if not callable(prepared):
+            return prepared
+        prepared = partial(_timed_from_segments_steps, prepared, timing)
+        if not keyed:
+            # After an unkeyed create commits, a retry has no stable identity
+            # to reuse. Keep waiting for its response once processing starts.
+            return await run_in_threadpool(lambda: run_inline(prepared()))
+        if not async_notes and not keyed_ios:
+            return await await_within_request_deadline(
+                lambda: run_blocking(from_segments_executor, lambda: run_inline(prepared()))
+            )
+        if not async_notes:
+            return await await_within_request_deadline(
+                lambda: run_blocking(ios_from_segments_executor, _run_inline_ios_from_segments, prepared)
+            )
+
+        require_request_budget()
+        task = start_background_task(_run_continued_from_segments(prepared), name='from_segments_processing')
+
+        async def wait_for_result() -> ConversationResponse:
+            result = await asyncio.shield(task)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        return await await_within_request_deadline(wait_for_result)
+    except RequestDeadlineExceeded as error:
+        raise retryable_processing_response('request_budget_exhausted') from error
 
 
 @router.post(
@@ -2543,17 +2715,29 @@ def delete_conversation_endpoint(
     - **conversation_id**: The ID of the conversation to delete
     """
     conversation = conversations_db.get_conversation(uid, conversation_id)
-    if not conversation:
+    if not conversation or conversation.get('deleted', False):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
 
     # Lazy: keep developer routes off the merge/memory import graph so stubbed
     # ``utils.memory.*`` tests can load this module without a complete retraction_scope.
-    from utils.conversations.merge_conversations import delete_conversation_with_sync_sources
+    from services.conversation_frame_evidence import delete_conversation_and_frame_evidence
+    from utils.other.storage import delete_owner_prompt_embedding_cache
+    from utils.screen_frames.store import delete_conversation_screen_frames
 
     conversation_tombstones.record_deletion(uid, conversation_id)
-    delete_conversation_with_sync_sources(uid, conversation_id)
+    # Prompt vectors are derived evidence even when primary audio is retained.
+    delete_owner_prompt_embedding_cache(uid, conversation_id)
+    # Must run before delete_conversation_and_frame_evidence purges the parent doc
+    # below: Firestore does not cascade subcollection deletes, and the GCS objects
+    # have no other cleanup path once the parent doc is gone.
+    delete_conversation_screen_frames(uid, conversation_id)
+    # Deletes the conversation doc itself (and any sync-merge sources) as its
+    # default deleter, alongside photo/frame-request GCS evidence.
+    delete_conversation_and_frame_evidence(uid, conversation_id)
+    vector_db.delete_vector(uid, conversation_id)
+    vector_db.delete_transcript_chunk_vectors(uid, conversation_id)
     return {"success": True}
 
 
@@ -2575,8 +2759,8 @@ def update_conversation_endpoint(
     - **title**: New title for the conversation (optional)
     - **discarded**: Whether the conversation is discarded (optional)
     """
-    conversation = conversations_db.get_conversation(uid, conversation_id)
-    if not conversation:
+    conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
+    if not conversation or conversation.get('deleted', False):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
@@ -2593,10 +2777,10 @@ def update_conversation_endpoint(
         else:
             lifecycle_service.restore_discarded(uid, conversation_id)
 
-    conversation = conversations_db.get_conversation(uid, conversation_id)
+    conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
     if conversation:
         populate_folder_names(uid, [conversation])
-    return conversation
+    return project_structured_defaults(conversation) if conversation else conversation
 
 
 # ******************************************************
@@ -2726,14 +2910,28 @@ def get_goals(
 def get_goal(
     goal_id: str,
     uid: str = Depends(get_uid_with_goals_read),
+    auth: ApiKeyAuth = Depends(get_api_key_auth),
+    request: Request = None,
 ):
     """
     Get a single goal by ID.
 
     - **goal_id**: The ID of the goal to retrieve
     """
-    goals = goals_db.get_all_goals(uid, include_inactive=True)
-    goal = next((g for g in goals if g.get('id') == goal_id), None)
+    negative_key = polling_cache.negative_key(request, uid, auth, goal_id)
+    if negative_key and polling_cache.missing(external_lists._redis(), negative_key):
+        raise HTTPException(404, detail='Goal not found', headers={'X-Omi-List-Cache': 'negative; max-age=10'})
+    if negative_key:
+        try:
+            goal = goals_db.get_goal_by_id(uid, goal_id)
+        except (AttributeError, TypeError, ValueError):
+            goal = None  # List projection also hides corrupt rows; never cache them as absent.
+        else:
+            if goal is None:
+                polling_cache.remember_missing(external_lists._redis(), negative_key)
+    else:
+        goals = goals_db.get_all_goals(uid, include_inactive=True)
+        goal = next((g for g in goals if g.get('id') == goal_id), None)
 
     if not goal:
         raise HTTPException(status_code=404, detail="Goal not found")

@@ -49,8 +49,8 @@ actor RewindDatabase {
   /// on open does not break the in-flight-close detection in `initialize()`.
   private var poolEpoch: Int = 0
 
-  /// Lock-gated (`OSAllocatedUnfairLock`) so concurrent access from the actor,
-  /// `MainActor` (`AgentVMService`), and nonisolated shutdown is race-free (SCA-8).
+  /// Lock-gated (`OSAllocatedUnfairLock`) so concurrent access from the actor
+  /// and nonisolated shutdown is race-free (SCA-8).
   private static let currentUserIdLock = OSAllocatedUnfairLock<String?>(initialState: nil)
   static var currentUserId: String? {
     get { currentUserIdLock.withLock { $0 } }
@@ -156,7 +156,7 @@ actor RewindDatabase {
   }
 
   /// Handle corruption/I/O failures from cleanup and other maintenance operations.
-  /// Those paths can otherwise run repeatedly and emit the same Sentry error forever.
+  /// Those paths can otherwise run repeatedly and emit the same error forever.
   private func recoverFromMaintenanceError(_ error: Error, operation: String) async {
     guard dbQueue != nil else { return }
     guard isRecoverableDatabaseError(error) else { return }
@@ -2466,7 +2466,7 @@ actor RewindDatabase {
     SiriMemoryExpirySchema.registerMigration(on: &migrator)
     LocalEmbeddingStore.registerMigration(on: &migrator)
     ProactivityRetirementMigration.registerMigration(on: &migrator)
-    return migrator
+    return addingSpeakerLabelSourceMigration(migrator)
   }
 
   /// Kept as one callable migration boundary so a populated legacy table can be exercised in a

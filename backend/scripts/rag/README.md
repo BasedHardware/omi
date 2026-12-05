@@ -4,7 +4,7 @@
 2. Go to _shared.py and replace the uid variable for yours.
 3. Set `os.environ['OPENAI_API_KEY']` manually on _`shared.py`
 4. Set your .env file in `../../.env`
-5. Run `streamlit run app.py`
+5. Run one of the scripts directly, for example `python basic.py`
 
 #### Troubleshooting
 

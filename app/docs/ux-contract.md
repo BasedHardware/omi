@@ -77,12 +77,17 @@ There are exactly two ways out, and they mean different things.
   destructive: true)`. A clean sheet just closes.
 - A progress sheet that cannot be cancelled blocks back with `PopScope` and pops with its **own**
   context, never the page's.
+- **Every editor guards unsaved input, not only sheets.** An inline editor (a summary or title
+  being edited in place) and a full-page form (create or edit an app, a profile page with Save)
+  ask the same `confirmDiscardChanges` question on back, the iOS edge swipe and system back while
+  dirty. A full page wraps its body in `OmiUnsavedChangesGuard(isDirty:, child:)`
+  (`lib/ui/components/omi_edit_sheet.dart`). A clean editor just closes.
 
 ## 3. Controls
 
 | Need | Use | Not |
 |---|---|---|
-| Text action | `OmiButton` — `.primary` (white fill and black label in dark mode; inverse in light mode), `.secondary`, `.destructive`, `.tertiary`; size regular (48) or compact (36 visual, 44 target); `isLoading` | `ElevatedButton.styleFrom(...)` with a local colour, height or radius |
+| Text action | `OmiButton` — `.primary` (white fill and black label in dark mode; inverse in light mode), `.secondary`, `.destructive`, `.tertiary`; size regular (48) or compact (36 visual, 44 target); `isLoading`; `maxLines: null` on every variant lets a long label wrap at large text instead of cutting off | `ElevatedButton.styleFrom(...)` with a local colour, height or radius |
 | Icon-only action | `OmiIconButton(icon, label: …)` — `label` is required and is the tooltip and the screen-reader name | a bare `GestureDetector`/`InkWell` around an `Icon`, an `IconButton` with no tooltip |
 | Header circle button | `OmiIconButton` filled-circle style (`HeaderCircleButton` is an alias) | a 36 pt circle with a 36 pt target |
 | On/off setting | `OmiSwitch` in an `OmiSettingsRow` | a checkbox, a purple/green/indigo switch |
@@ -93,10 +98,12 @@ There are exactly two ways out, and they mean different things.
 | A removable **date** filter | `OmiDateFilterChip(start:, end:, onClear:)` — calendar glyph, localized date or `start – end`, ×; remove semantics `removeFilter` + the date | a raw `InputChip`, a filter with no way off |
 | A level (how sure Omi is, how close a voice is) | `OmiLevelMeter(level: 0–3, semanticsLabel:)` — three neutral steps; a newly filled step animates in (`OmiMotion.standard`) | a percentage, a coloured or traffic-light bar |
 | Loading indicator | `OmiSpinner` (small / regular / large) | `CircularProgressIndicator(` with a local colour and stroke (`raw-spinner`) |
+| Something happening live (Omi listening, a device syncing quietly) | `OmiLiveDot(live:)` — a small success-green dot that pulses while live and holds still otherwise (reduced motion: still); `OmiActivityRing(active:, child:)` — a thin spinning ring around a glyph, no text, hidden when idle | a local `AnimationController` pulse per page, a "Syncing…" label in a header |
 | Locked card preview | `OmiLockedPreview(child:, label:, onPressed:)` — clips a child-only blur and a translucent surface beneath an `OmiButton.tertiary`; excludes the obscured content from touch and semantics | a dark strip with readable content overlapping its upgrade label |
 
 - Every tappable control is at least **44×44 pt** (48 dp on Android is fine), including the label
   next to a checkbox (`OmiCheckboxRow`).
+- A compact pill action uses `OmiButton(size: OmiButtonSize.compact, pill: true)` with `OmiRadius.pillAll`.
 - A button label is a verb in Title Case ("Save", "Delete Task", "Try Again"). A button that is
   busy keeps its size and shows a spinner in place of or beside its label.
 - A disabled control looks disabled. A Send that cannot send is not white.
@@ -169,7 +176,8 @@ One policy, and never neither:
 | progress | `OmiFeedback.progress(context, msg)` | until replaced (≤ 1 min) | ongoing work, replaced by its result |
 
 - Neutral surface with a small coloured status icon; never a red or green slab (white on red fails
-  contrast). Floating, above Home's chat bar. A pushed page with a pinned bottom action (conversation
+  contrast). Floating, above the root screen's bottom controls (Home's chat bar, the sign-in buttons;
+  `OmiFeedback.claimBottomClearance`). A pushed page with a pinned bottom action (conversation
   detail's Ask Omi bar) wraps its body in `OmiFeedbackClearance(bottom:)` so toasts float above it.
 - Code without a `BuildContext` uses `AppSnackbar` (same toasts on the global navigator).
 - An informational toast has no "OK" action.
@@ -197,6 +205,7 @@ order and a 12-hour clock on everyone.
 | `timeRange` | 10:17 – 11:19 AM | a span; across days both ends carry the date |
 | `OmiDuration.offset` | 0:05 · 3:38 · 1:02:05 | a position in a recording, time remaining |
 | `OmiDuration.compact` | 8s · 4m 10s · 42m · 1h 5m | a length — the list row and the detail page use the same one |
+| `OmiDuration.live` | 8s · 10m 1s · 1h 5m 1s | an elapsed live length that keeps ticking every second |
 | `OmiDuration.long` | 12 mins 34 secs | screen-reader labels and sentences |
 
 A row inside a day group shows only the time. Group rows by the same date the row displays.
@@ -215,11 +224,13 @@ participant lists, the speaker filter and every copied, shared or exported trans
 - Everyone else is **Speaker N**, N dense per conversation (1, 2, 3… in order of first
   appearance, skipping the owner and Omi). Never a raw id, never a gap. Naming a person does not
   renumber the others. `TranscriptSegment.getDisplaySpeakerId` returns the same N.
+- Live capture passes `deferShortVoices: true`: unnamed voices remain plain **Speaker** until five seconds of non-overlapping placed speech. Unplaced text cannot qualify. Number at qualification time so a short earlier voice cannot renumber an established voice; owner and known-person names still use their existing authority. This display floor does not identify or merge voices.
 - When the server could not resolve speakers across the conversation (`speaker_resolution.status`
   is `unavailable`), raw ids from different recordings are not comparable, so an unnamed voice is
   the plain **Speaker** (`l10n.unnamedSpeakerLabel`), never "Speaker ?" and never a number, and the
   transcript heading omits its speaker count. A saved transcript names each speaker once per turn
   (consecutive lines from the same voice), so a change of voice is still visible.
+- When diarization splits into more than eight unnamed voices, group tiny-evidence voices as **Others** and omit exact counts in conversation headers and the transcript heading. `DiarizationLabel` keeps storage ids out of display text.
 - On-device overflow transcripts (`stt_provider=on_device:<engine>`) have one **unlabeled** voice: omit speaker names and the speaker count. Local engines never imply diarization or identity.
 - The speaker filter is "Filter by speaker" (`l10n.filterBySpeaker`), never the loudspeaker string
   `phoneSpeaker`.
@@ -238,6 +249,18 @@ participant lists, the speaker filter and every copied, shared or exported trans
 - **Motion** `OmiMotion`: quick 150 ms (a control answering a press), standard 250 ms (content
   changing in place), emphasized 400 ms (a surface arriving or leaving). Read durations through
   `OmiMotion.of(context)`, which is zero under Reduce Motion.
+  Motion rules (David, 2026-11-19). New and changed motion follows them; existing motion moves to
+  them as its code is touched:
+  - *Direction is meaning.* A deeper page slides in from the side, something over the page rises
+    from below, and content changing in the same place cross-fades. There are no other route
+    transitions.
+  - *Nothing teleports.* A thing that changes state changes in place; a thing that moves is seen
+    moving.
+  - *The control answers first.* Press feedback lands within `OmiMotion.quick`, before any network.
+  - *Loading keeps the shape.* Placeholders match the final layout. A full-page spinner is for first
+    launch only.
+  - *Leaving is faster than arriving.* An exit runs at about two thirds of its entrance.
+  - *One thing moves at a time.* Reduce Motion turns every movement into a fade.
 - **Haptics** `OmiHaptics`: `selection()` for tabs, segments and navigation, `light()` for
   toggles, `medium()` for record start/stop and completions, `success()` / `error()` for outcomes.
 - The theme (`buildOmiTheme()`) sets the app bar (black, centred title, white icons), the spinner,
@@ -251,7 +274,7 @@ for every locale (`hardcoded-text` counts `Text('…')` with letters in it).
 | Say | Not |
 |---|---|
 | **Omi** | omi, OMI |
-| **Task(s)** (D3) | Action Item(s), To-Do(s) |
+| **Tasks** (D3) | Action Item(s), To-Do(s), except the meeting-note section of extracted items is **Action items** |
 | **Memories** | Facts |
 | **Try Again** | Retry, Try again |
 | **Not Now** (postpone) | Later, Maybe Later, No |
@@ -321,8 +344,59 @@ guidance.
 - Motion honours Reduce Motion (`OmiMotion.of`); live status changes (toasts, recording state) are
   announced (`OmiFeedback` marks its text as a live region).
 
+## 17. Outcomes
+
+Every tap ends in something the reader can see. §1–§16 cover what a control looks like; these
+rules cover what happens after it is tapped. Guards: `silent-catch`, `generic-error`,
+`material-page-route` and `pop-before-await` in the ratchet, and the outcome tests beside each
+primary action (Finish: `test/widgets/finish_outcome_test.dart`).
+
+1. **A finishing action lands on its result.** Finish, Save, Submit and Import open the thing they
+   made, in a processing state until it is ready. On Home, the Finishing up… row under Today
+   (after the live row) is the visible result of a manual finish until the conversation's own row
+   takes its place; tapping it opens that conversation once it exists. For
+   other finishing actions, opening Home is the reader's choice. Finish from the live page,
+   Home's Wrap Up or the record button returns one typed `FinishOutcome` (`lib/services/capture/finish_outcome.dart`)
+   and is presented by `presentFinishOutcome`, so no caller can receive a bare null.
+2. **A failure is never a value.** A request that failed is not "empty", "up to date", "Free plan"
+   or "no change". A function a page calls separates *nothing there* from *could not find out*,
+   and the page shows `OmiErrorState` or `OmiPartialNotice` for the second.
+3. **Nothing is cleared before the request that could fail.** The transcript, form, selection or
+   sheet stays until the server has answered. On failure the reader is still looking at what they
+   made, with Try Again. Close a sheet after its request succeeds, not before (`pop-before-await`).
+4. **A write that fails says so where the reader is looking.** An optimistic change that rolls
+   back shows `OmiFeedback.error(…, actionLabel: l10n.tryAgain, onAction:)`. A rollback with no
+   message is a bug, and so is a `catch` that only logs (`silent-catch`).
+5. **A guard that refuses says why.** If an action cannot run now, the control is disabled with a
+   stated reason, or the tap answers with `OmiFeedback.info`. A bare `return` after the reader
+   chose is a bug.
+6. **Quiet unless they must act, never silent.** Work the app retries on its own shows a small
+   persistent status where the thing lives (the row, the header) and no toast. The app interrupts
+   only when the reader has to do something or data is at risk.
+7. **One job, one path.** Two controls that do the same thing call the same function and give the
+   same feedback (Finish and Wrap Up; Share and the visibility menu). The phone mic has one Start
+   (Record with Phone Mic in the sheet behind a disconnected or unpaired device pill, offered while
+   the capture layer says it may start; while it records the pill reads Phone and its running length)
+   and no Stop of its own: Finish on its Listening page, or End on its conversation, is one Finish request that
+   stops the phone, seals its audio and processes it, sent even when nothing was heard
+   (`finishLiveCapture`, `finishPhoneCapture`). A failed Finish reports failed; it never offers to
+   record again. A denied microphone says `micBlockedCannotRecord` with Open Settings.
+8. **The message names the cause.** `somethingWentWrong` is the last resort for a cause the app
+   does not know, and then it carries Try Again (`generic-error`). A known cause has its own
+   sentence and its own next step: offline, mic blocked (Open Settings), locked, timed out, and a
+   target that no longer exists (`OmiMissingTarget.message`, `lib/ui/feedback/omi_missing_target.dart`).
+9. **A busy control shows it on itself**, stays the same size, and ignores a second tap. A wait
+   with no end has a timeout that leads to an error state.
+
+Push a page with `routeToPage` / `omiPageRoute`, never `MaterialPageRoute(` (`material-page-route`):
+the shared route keeps the platform transition and back swipe in one place.
+
 ## Adding to this contract
 
 Changing a rule here is a product decision: update the primitive, migrate its callers in the same PR,
 and add or tighten a rule in `check_mobile_ux_contract.py` (with a failing case in
 `test_check_mobile_ux_contract.py`) so the old pattern cannot come back.
+
+Closed episode headers use `OmiDateFormat.weekdayDate` with `timeRange` and `OmiDuration.compact`.
+
+Home's rows follow [home.md](home.md): one model (`buildHome`), one row shape (`HomeRowShell`), one swipe-delete.

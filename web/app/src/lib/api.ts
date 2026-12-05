@@ -37,6 +37,8 @@ import type {
   ActionItemsResponse,
   FairUseStatusResponse,
   StoreRecordingPermissionResponse,
+  ClientFlagsResponse,
+  ConnectorAccess,
 } from './omiApi.generated';
 import {
   normalizeKnowledgeLedgerMemories,
@@ -70,7 +72,13 @@ const API_BASE_URL = '/api/proxy';
 
 /** Retain the status for safe endpoint-specific recovery messages. */
 export class ApiHttpError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(
+    public readonly status: number,
+    message: string,
+    public readonly state?: string,
+    /** The server's own `detail` sentence, when it sent one. */
+    public readonly detail?: string,
+  ) {
     super(message);
     this.name = 'ApiHttpError';
   }
@@ -134,9 +142,21 @@ async function fetchWithAuthResponse<T>(
       if (response.status === 401) {
         throw new ApiHttpError(401, 'Unauthorized - please sign in again');
       }
+      let state: string | undefined;
+      let detail: string | undefined;
+      try {
+        const body = JSON.parse(errorText);
+        const value = body?.state ?? body?.detail?.state;
+        if (typeof value === 'string') state = value;
+        if (typeof body?.detail === 'string') detail = body.detail;
+      } catch {
+        /* Non-JSON errors retain their HTTP status. */
+      }
       throw new ApiHttpError(
         response.status,
         `API error: ${response.status} ${response.statusText}`,
+        state,
+        detail,
       );
     }
 
@@ -174,6 +194,36 @@ export interface GetConversationsParams {
   endDate?: Date;
   folderId?: string;
   starred?: boolean;
+}
+
+/** Flags owned by Omi's flag store for this account; unlisted keys keep reading PostHog. */
+/** Missing/error confirmation keeps the previous Home failure rows. */
+export async function getHomeFailurePlacement(): Promise<boolean> {
+  const snapshot = await fetchWithAuth<import('./omiApi.generated').PendingWorkSnapshot>(
+    '/v1/pending-work',
+  );
+  return snapshot.enabled === true && snapshot.home_processing_today === true;
+}
+
+export async function getAttentionItems(): Promise<{
+  enabled?: boolean;
+  items: import('./attentionItems').AttentionItem[];
+}> {
+  return fetchWithAuth('/v1/attention-items');
+}
+
+export async function retryAttentionItem(
+  id: string,
+  key: string,
+): Promise<{ operation_id: string; state: string }> {
+  return fetchWithAuth(`/v1/attention-items/${encodeURIComponent(id)}/retry`, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': key },
+  });
+}
+
+export async function getClientFlags(): Promise<ClientFlagsResponse> {
+  return fetchWithAuth<ClientFlagsResponse>('/v1/flags?surface=web-app');
 }
 
 export async function getConversations(
@@ -489,10 +539,11 @@ export async function toggleActionItemCompleted(
 export async function updateActionItemDueDate(
   id: string,
   due_at: string | null,
+  due?: ActionItem['due'],
 ): Promise<void> {
   await fetchWithAuth(`/v1/action-items/${id}`, {
     method: 'PATCH',
-    body: JSON.stringify({ due_at }),
+    body: JSON.stringify({ due_at, ...(due === undefined ? {} : { due }) }),
   });
 }
 
@@ -2005,6 +2056,14 @@ export async function createCheckoutSession(
   }
 }
 
+/** Apply a promotion code to the current subscription, including during a free trial. */
+export async function redeemCode(code: string): Promise<RedeemCodeResponse> {
+  return fetchWithAuth<RedeemCodeResponse>('/v1/payments/redeem-code', {
+    method: 'POST',
+    body: JSON.stringify({ code }),
+  });
+}
+
 /**
  * Upgrade subscription to a different plan
  */
@@ -2029,6 +2088,14 @@ export async function upgradeSubscription(
 /**
  * Cancel subscription
  */
+const cancelSubscriptionRefusalDetails = new Set([
+  'No active Stripe subscription found.',
+  'Stripe subscription not found.',
+  "Your prepaid plan ends on its own and nothing will be charged. It can't be changed until it ends.",
+  'Your Omi Pro subscription is billed through Google Play. ' +
+    'Manage or cancel it in Google Play: https://play.google.com/store/account/subscriptions',
+]);
+
 export async function cancelSubscription(): Promise<CancelSubscriptionResponse | null> {
   try {
     const response = await fetchWithAuth<CancelSubscriptionResponse>(
@@ -2040,6 +2107,15 @@ export async function cancelSubscription(): Promise<CancelSubscriptionResponse |
     return response;
   } catch (error) {
     console.error('cancelSubscription error:', error);
+    if (
+      error instanceof ApiHttpError &&
+      error.status >= 400 &&
+      error.status < 500 &&
+      error.detail &&
+      cancelSubscriptionRefusalDetails.has(error.detail)
+    ) {
+      return { status: 'error', message: error.detail };
+    }
     return null;
   }
 }
@@ -2140,7 +2216,7 @@ export async function assignBulkTranscriptSegments(
  * (backend returns HTTP 402 for `/segments/text` on gated accounts).
  */
 export class SegmentEditPlanRequiredError extends Error {
-  constructor(message = 'Editing the transcript requires the Unlimited plan.') {
+  constructor(message = 'Editing the transcript requires Omi Pro.') {
     super(message);
     this.name = 'SegmentEditPlanRequiredError';
   }
@@ -2218,6 +2294,7 @@ import type {
   UpgradeSubscriptionResponse,
   CancelSubscriptionResponse,
   CustomerPortalResponse,
+  RedeemCodeResponse,
 } from '@/types/user';
 
 /** Get user's developer API keys; opt into errors for settings. */
@@ -2273,7 +2350,7 @@ export async function getMcpApiKeys(
   }
 }
 
-/** Default read-only scopes for newly minted MCP API keys. */
+/** Offline fallback for older/unavailable scope-contract endpoints. */
 export const MCP_READ_ONLY_SCOPES = [
   'memories.read',
   'conversations.read',
@@ -2281,14 +2358,38 @@ export const MCP_READ_ONLY_SCOPES = [
   'goals.read',
 ] as const;
 
+async function getMcpDefaultScopes(): Promise<readonly string[]> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const contract = await fetchWithAuth<ConnectorAccess>('/v1/mcp/keys/scopes', {
+      signal: controller.signal,
+    });
+    if (
+      Array.isArray(contract.default_scopes) &&
+      contract.default_scopes.length > 0 &&
+      contract.default_scopes.every((scope) => typeof scope === 'string')
+    ) {
+      return contract.default_scopes;
+    }
+  } catch {
+    // Older/offline backends keep the existing explicit read-only request.
+  } finally {
+    clearTimeout(timeout);
+  }
+  console.warn('MCP scope contract unavailable; using read-only fallback');
+  return MCP_READ_ONLY_SCOPES;
+}
+
 /** Create a new MCP API key */
 export async function createMcpApiKey(
   name: string,
-  scopes: readonly string[] = MCP_READ_ONLY_SCOPES,
+  scopes?: readonly string[],
 ): Promise<McpApiKey> {
+  const requestedScopes = scopes ?? (await getMcpDefaultScopes());
   return fetchWithAuth<McpApiKey>('/v1/mcp/keys', {
     method: 'POST',
-    body: JSON.stringify({ name, scopes }),
+    body: JSON.stringify({ name, scopes: requestedScopes }),
   });
 }
 
@@ -2305,25 +2406,93 @@ export async function deleteMcpApiKey(keyId: string): Promise<void> {
 // Data Export & Knowledge Graph
 // ============================================================================
 
-/**
- * Export all user data as a downloadable JSON blob (streamed from backend).
- */
+const EXPORT_ROUTE = '/v1/users/export';
+// Match the backend's final bytes, including the closing brace.
+const EXPORT_COMPLETION_SUFFIX = new TextEncoder().encode(
+  ',\n  "export_complete": true\n}\n',
+);
+
+const EXPORT_ERROR_MESSAGES = {
+  timeout: 'Data export timed out. Please try again.',
+  incomplete: 'The data export was interrupted. Please try again.',
+  failed: 'Failed to export data. Please try again.',
+} as const;
+
+export class DataExportError extends Error {
+  constructor(
+    public readonly reason: keyof typeof EXPORT_ERROR_MESSAGES,
+    public readonly status?: number,
+  ) {
+    super(EXPORT_ERROR_MESSAGES[reason]);
+    this.name = 'DataExportError';
+  }
+}
+
+function hasExportCompletionSuffix(chunks: readonly Uint8Array[]): boolean {
+  let remaining = EXPORT_COMPLETION_SUFFIX.length;
+  for (let i = chunks.length - 1; i >= 0 && remaining > 0; i--) {
+    const chunk = chunks[i];
+    for (let j = chunk.length - 1; j >= 0 && remaining > 0; j--) {
+      if (chunk[j] !== EXPORT_COMPLETION_SUFFIX[--remaining]) return false;
+    }
+  }
+  return remaining === 0;
+}
+
+/** Read the streamed export and build the download only after a complete response. */
 export async function exportAllData(): Promise<Blob> {
-  const token = await getIdToken();
-  if (!token) {
-    throw new Error('Not authenticated');
+  let status: number | undefined;
+  try {
+    const token = await getIdToken();
+    if (!token) throw new DataExportError('failed');
+
+    const response = await fetch(`${API_BASE_URL}${EXPORT_ROUTE}?stream=true`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    status = response.status;
+    if (status !== 200) {
+      void response.body?.cancel().catch(() => {});
+      throw new DataExportError(
+        status === 504 || status === 408 ? 'timeout' : 'failed',
+        status,
+      );
+    }
+    if (!response.body) throw new DataExportError('incomplete', status);
+
+    const reader = response.body.getReader();
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value.length > 0) chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    if (!hasExportCompletionSuffix(chunks))
+      throw new DataExportError('incomplete', status);
+    return new Blob(chunks, {
+      type: response.headers.get('content-type') || 'application/json',
+    });
+  } catch (error) {
+    const failure =
+      error instanceof DataExportError
+        ? error
+        : new DataExportError(
+            error instanceof Error && error.name === 'TimeoutError'
+              ? 'timeout'
+              : status === 200
+              ? 'incomplete'
+              : 'failed',
+            status,
+          );
+    console.error(
+      `GET ${EXPORT_ROUTE} status=${status ?? 'unavailable'} export=${failure.reason}`,
+    );
+    throw failure;
   }
-  const response = await fetch(`${API_BASE_URL}/v1/users/export`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!response.ok) {
-    throw new Error(`Export failed: ${response.status} ${response.statusText}`);
-  }
-  const blob = await response.blob();
-  if (blob.size === 0) {
-    throw new Error('Export failed: server returned an empty file');
-  }
-  return blob;
 }
 
 /**

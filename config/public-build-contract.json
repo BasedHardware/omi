@@ -28,6 +28,7 @@
           "TYPESENSE_HOST": "WEB_ADMIN_TYPESENSE_HOST:latest",
           "TYPESENSE_API_KEY": "WEB_ADMIN_TYPESENSE_API_KEY:latest",
           "STRIPE_SECRET_KEY": "WEB_ADMIN_STRIPE_SECRET_KEY:latest",
+          "STRIPE_READ_API_KEY": "STRIPE_READ_API_KEY:latest",
           "STRIPE_UNLIMITED_MONTHLY_PRICE_ID": "WEB_ADMIN_STRIPE_UNLIMITED_MONTHLY_PRICE_ID:latest",
           "STRIPE_UNLIMITED_ANNUAL_PRICE_ID": "WEB_ADMIN_STRIPE_UNLIMITED_ANNUAL_PRICE_ID:latest",
           "REDIS_HOST": "WEB_ADMIN_REDIS_HOST:latest",
@@ -78,6 +79,14 @@
         },
         {
           "name": "NEXT_PUBLIC_FIREBASE_PROJECT_ID",
+          "required": true,
+          "source": "repository_config",
+          "allowed_scopes": [
+            "repository"
+          ]
+        },
+        {
+          "name": "NEXT_PUBLIC_FIRESTORE_DATABASE_ID",
           "required": true,
           "source": "repository_config",
           "allowed_scopes": [
@@ -464,6 +473,14 @@
         },
         {
           "name": "NEXT_PUBLIC_FIREBASE_PROJECT_ID",
+          "required": true,
+          "source": "repository_config",
+          "allowed_scopes": [
+            "repository"
+          ]
+        },
+        {
+          "name": "NEXT_PUBLIC_FIRESTORE_DATABASE_ID",
           "required": true,
           "source": "repository_config",
           "allowed_scopes": [

@@ -27,7 +27,6 @@ from testing.parity_pack_v0.schema import RequestFingerprint
 def environment(monkeypatch):
     for key in (
         'FIRST_SUMMARY_DEADLINE_ENABLED',
-        'FIRST_SUMMARY_UID_ALLOWLIST',
         'FIRST_SUMMARY_DEADLINE_PERCENT',
         'BATCH_PIPELINE_ENABLED',
         'BATCH_PIPELINE_PERCENT',
@@ -69,42 +68,30 @@ def host():
     )
 
 
-def test_all_three_cohorts_share_batch_bucket_and_summary_survives_admission_rollback(monkeypatch):
+def test_batch_cohorts_share_bucket_and_universal_summary_survives_admission_rollback(monkeypatch):
     enable(monkeypatch, '5')
-    monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_ENABLED', 'true')
-    monkeypatch.setenv('FIRST_SUMMARY_UID_ALLOWLIST', '')
-    monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_PERCENT', '5')
     results = []
     for index in range(1000):
         owner = f'synthetic-{index}'
         expected = batch_pipeline.enabled_for(owner)
         assert batch_live_preview.selected(owner) == expected
-        assert summary_guarantee.enabled(owner) == expected
+        assert summary_guarantee.first_summary_pending({'uid': owner})
         results.append(expected)
     assert 20 < sum(results) < 80
+    # The kill switch is all-or-nothing and the summary guarantee is independent of it, so a
+    # 100-owner prefix proves both. The full 1000-owner sweep above keeps the bucket bound
+    # statistically meaningful; each policy resolution copies the whole process environment.
     monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'false')
-    assert not any(batch_pipeline.enabled_for(f'synthetic-{i}') for i in range(1000))
-    assert [summary_guarantee.enabled(f'synthetic-{i}') for i in range(1000)] == results
+    assert not any(batch_pipeline.enabled_for(f'synthetic-{i}') for i in range(100))
+    assert all(summary_guarantee.first_summary_pending({'uid': f'synthetic-{i}'}) for i in range(100))
 
 
-def test_summary_kill_allowlist_legacy_global_and_invalid(monkeypatch):
-    assert not summary_guarantee.enabled('synthetic')
-    monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_ENABLED', 'true')
-    assert not summary_guarantee.enabled('synthetic')  # fail-safe at zero percent with no allowlist
-    monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_PERCENT', '100')
-    assert summary_guarantee.enabled('synthetic')
-    monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_PERCENT', '0')
-    monkeypatch.setenv('FIRST_SUMMARY_UID_ALLOWLIST', ' synthetic-allowed ')
-    assert summary_guarantee.enabled('synthetic-allowed')
-    assert not summary_guarantee.enabled('synthetic')
+def test_summary_is_universal_and_batch_preview_rejects_invalid_percent(monkeypatch):
+    assert summary_guarantee.first_summary_pending({'uid': 'synthetic'})
     for invalid in ('nan', 'inf', '-1', '101', 'bad'):
-        monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_PERCENT', invalid)
-        assert not summary_guarantee.enabled('synthetic')
-        assert summary_guarantee.enabled('synthetic-allowed')
         monkeypatch.setenv('BATCH_LIVE_STT_RETIRE_PERCENT', invalid)
         assert not batch_live_preview.selected('synthetic')
-    monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_ENABLED', 'false')
-    assert not summary_guarantee.enabled('synthetic-allowed')
+        assert summary_guarantee.first_summary_pending({'uid': 'synthetic'})
 
 
 @pytest.mark.parametrize(
@@ -193,7 +180,9 @@ async def test_actual_soniox_writes_and_capture_pin_retirement_denominator():
     attached = telemetry.attach_demand_telemetry(h, 'ineligible')
     attached.batch_cohort = 'admitted'
     wire = SimpleNamespace(send=AsyncMock(), close=AsyncMock())
-    before = telemetry.BATCH_WIRE_AUDIO.labels(provider='soniox', batch_cohort='admitted')._value.get()
+    before = telemetry.BATCH_WIRE_AUDIO.labels(
+        provider='soniox', batch_cohort='admitted', origin='initial'
+    )._value.get()
     capture_before = telemetry.BATCH_CAPTURE_AUDIO.labels(batch_cohort='admitted')._value.get()
     sock = SafeSonioxSocket(wire, lambda _: None, asyncio.get_running_loop(), sample_rate=8000)
     sock._recv_task.cancel()
@@ -211,7 +200,11 @@ async def test_actual_soniox_writes_and_capture_pin_retirement_denominator():
             await sock._write(pcm)
     finally:
         await sock.drain_and_close()
-    assert telemetry.BATCH_WIRE_AUDIO.labels(provider='soniox', batch_cohort='admitted')._value.get() - before == 2
+    assert (
+        telemetry.BATCH_WIRE_AUDIO.labels(provider='soniox', batch_cohort='admitted', origin='initial')._value.get()
+        - before
+        == 2
+    )
     assert telemetry.BATCH_CAPTURE_AUDIO.labels(batch_cohort='admitted')._value.get() - capture_before == 1
 
 
@@ -299,12 +292,12 @@ def test_batch_treatment_is_excluded_from_all_existing_live_demand_arms(monkeypa
     h._demand_cohort = 'admitted'
     h.receiver = SimpleNamespace(lane_meter=LiveLaneMeter())
     h.receiver.lane_meter.demand_cohort = 'admitted'
-    old_before = telemetry.CAPTURE_AUDIO.labels(demand_cohort='admitted')._value.get()
+    old_before = telemetry.CAPTURE_AUDIO.labels(demand_cohort='admitted', visibility='unreported')._value.get()
     assert batch_preview.capture_batch_preview(h, select_provider=False)
     assert h._demand_cohort == attached.cohort == h.receiver.lane_meter.demand_cohort == 'ineligible'
     assert demand_routing.attach_live_demand(SimpleNamespace(host=h)) is None
     attached.capture(1)
-    assert telemetry.CAPTURE_AUDIO.labels(demand_cohort='admitted')._value.get() == old_before
+    assert telemetry.CAPTURE_AUDIO.labels(demand_cohort='admitted', visibility='unreported')._value.get() == old_before
 
 
 @pytest.mark.parametrize('language,expected', [('en', ('en',)), ('pt', ('pt', 'en'))])

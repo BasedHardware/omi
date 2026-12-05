@@ -9,17 +9,29 @@
    "final_job": {
     "attempt": 5,
     "client_status": "completed",
+    "compute_decision": {
+     "outcome": "unattempted"
+    },
     "conversation_id": "conv-1",
     "duration_seconds": 117.77,
     "failure": "worker_failed",
     "fresh_capture": false,
     "late_capture": false,
+    "measured_held_vad_speech_seconds": 117.77,
     "merge_pending": false,
     "owner_id": "owner-1",
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "quarantine_diagnostic": {
+     "artifact_kind": "unknown",
+     "exception_class": "unknown",
+     "provider_error": "unknown",
+     "stage": "unknown",
+     "worker_reason": "unknown"
+    },
     "quarantine_reason": "worker_failed",
+    "record_origin": false,
     "recovery": {
      "epoch": 1,
      "privacy_generation": 0,
@@ -35,10 +47,18 @@
      "outcome": "success"
     },
     "state": "committed",
-    "unit_kind": "capture_span"
+    "unit_kind": "capture_span",
+    "worker_vad_receipt": {
+     "captured_samples": 1884320,
+     "sample_rate_hz": 16000,
+     "speech_samples": 1884320,
+     "state": "measured",
+     "version": 1
+    }
    },
    "final_result": {
     "conversation_id": "conv-1",
+    "fresh_capture": false,
     "late_capture": false,
     "log_sequence": 1,
     "owner_id": "owner-1",
@@ -101,17 +121,29 @@
    "final_job": {
     "attempt": 5,
     "client_status": "completed",
+    "compute_decision": {
+     "outcome": "unattempted"
+    },
     "conversation_id": "conv-2",
     "duration_seconds": 217.61,
     "failure": "worker_failed",
     "fresh_capture": true,
     "late_capture": false,
+    "measured_held_vad_speech_seconds": 217.61,
     "merge_pending": false,
     "owner_id": "owner-1",
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "quarantine_diagnostic": {
+     "artifact_kind": "unknown",
+     "exception_class": "unknown",
+     "provider_error": "unknown",
+     "stage": "unknown",
+     "worker_reason": "unknown"
+    },
     "quarantine_reason": "worker_failed",
+    "record_origin": false,
     "recovery": {
      "epoch": 1,
      "privacy_generation": 0,
@@ -127,10 +159,18 @@
      "outcome": "success"
     },
     "state": "committed",
-    "unit_kind": "capture_span"
+    "unit_kind": "capture_span",
+    "worker_vad_receipt": {
+     "captured_samples": 3481760,
+     "sample_rate_hz": 16000,
+     "speech_samples": 3481760,
+     "state": "measured",
+     "version": 1
+    }
    },
    "final_result": {
     "conversation_id": "conv-2",
+    "fresh_capture": true,
     "late_capture": false,
     "log_sequence": 2,
     "owner_id": "owner-1",
@@ -193,17 +233,29 @@
    "final_job": {
     "attempt": 5,
     "client_status": "completed",
+    "compute_decision": {
+     "outcome": "unattempted"
+    },
     "conversation_id": "conv-3",
     "duration_seconds": 329.81,
     "failure": "worker_failed",
     "fresh_capture": true,
     "late_capture": false,
+    "measured_held_vad_speech_seconds": 329.81,
     "merge_pending": false,
     "owner_id": "owner-2",
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "quarantine_diagnostic": {
+     "artifact_kind": "unknown",
+     "exception_class": "unknown",
+     "provider_error": "unknown",
+     "stage": "unknown",
+     "worker_reason": "unknown"
+    },
     "quarantine_reason": "worker_failed",
+    "record_origin": false,
     "recovery": {
      "epoch": 1,
      "privacy_generation": 0,
@@ -219,10 +271,18 @@
      "outcome": "success"
     },
     "state": "committed",
-    "unit_kind": "capture_span"
+    "unit_kind": "capture_span",
+    "worker_vad_receipt": {
+     "captured_samples": 5276960,
+     "sample_rate_hz": 16000,
+     "speech_samples": 5276960,
+     "state": "measured",
+     "version": 1
+    }
    },
    "final_result": {
     "conversation_id": "conv-3",
+    "fresh_capture": true,
     "late_capture": false,
     "log_sequence": 1,
     "owner_id": "owner-2",
@@ -241,7 +301,7 @@
    },
    "job_transitions": [
     "<1s ready",
-    "<1s leased",
+    "<5s leased",
     "<5s retry",
     "<30s ready",
     "<30s leased",
@@ -285,17 +345,29 @@
    "final_job": {
     "attempt": 5,
     "client_status": "completed",
+    "compute_decision": {
+     "outcome": "unattempted"
+    },
     "conversation_id": "conv-4",
     "duration_seconds": 559.77,
     "failure": "worker_failed",
     "fresh_capture": true,
     "late_capture": false,
+    "measured_held_vad_speech_seconds": 559.77,
     "merge_pending": false,
     "owner_id": "owner-2",
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "quarantine_diagnostic": {
+     "artifact_kind": "unknown",
+     "exception_class": "unknown",
+     "provider_error": "unknown",
+     "stage": "unknown",
+     "worker_reason": "unknown"
+    },
     "quarantine_reason": "worker_failed",
+    "record_origin": false,
     "recovery": {
      "epoch": 1,
      "privacy_generation": 0,
@@ -311,10 +383,18 @@
      "outcome": "success"
     },
     "state": "committed",
-    "unit_kind": "capture_span"
+    "unit_kind": "capture_span",
+    "worker_vad_receipt": {
+     "captured_samples": 8956320,
+     "sample_rate_hz": 16000,
+     "speech_samples": 8956320,
+     "state": "measured",
+     "version": 1
+    }
    },
    "final_result": {
     "conversation_id": "conv-4",
+    "fresh_capture": true,
     "late_capture": false,
     "log_sequence": 2,
     "owner_id": "owner-2",
@@ -333,7 +413,7 @@
    },
    "job_transitions": [
     "<1s ready",
-    "<1s leased",
+    "<5s leased",
     "<5s retry",
     "<30s ready",
     "<30s leased",
@@ -377,17 +457,29 @@
    "final_job": {
     "attempt": 5,
     "client_status": "completed",
+    "compute_decision": {
+     "outcome": "unattempted"
+    },
     "conversation_id": "conv-5",
     "duration_seconds": 552.98,
     "failure": "worker_failed",
     "fresh_capture": true,
     "late_capture": false,
+    "measured_held_vad_speech_seconds": 552.98,
     "merge_pending": false,
     "owner_id": "owner-3",
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "quarantine_diagnostic": {
+     "artifact_kind": "unknown",
+     "exception_class": "unknown",
+     "provider_error": "unknown",
+     "stage": "unknown",
+     "worker_reason": "unknown"
+    },
     "quarantine_reason": "worker_failed",
+    "record_origin": false,
     "recovery": {
      "epoch": 1,
      "privacy_generation": 0,
@@ -403,10 +495,18 @@
      "outcome": "success"
     },
     "state": "committed",
-    "unit_kind": "capture_span"
+    "unit_kind": "capture_span",
+    "worker_vad_receipt": {
+     "captured_samples": 8847680,
+     "sample_rate_hz": 16000,
+     "speech_samples": 8847680,
+     "state": "measured",
+     "version": 1
+    }
    },
    "final_result": {
     "conversation_id": "conv-5",
+    "fresh_capture": true,
     "late_capture": true,
     "log_sequence": 3,
     "owner_id": "owner-3",
@@ -432,7 +532,7 @@
     "<30s retry",
     "<30s ready",
     "<30s leased",
-    "<30s retry",
+    "<1m retry",
     "<1m ready",
     "<1m leased",
     "<1m retry",
@@ -469,17 +569,29 @@
    "final_job": {
     "attempt": 5,
     "client_status": "completed",
+    "compute_decision": {
+     "outcome": "unattempted"
+    },
     "conversation_id": "conv-6",
     "duration_seconds": 447.66,
     "failure": "worker_failed",
     "fresh_capture": true,
     "late_capture": false,
+    "measured_held_vad_speech_seconds": 447.66,
     "merge_pending": false,
     "owner_id": "owner-3",
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "quarantine_diagnostic": {
+     "artifact_kind": "unknown",
+     "exception_class": "unknown",
+     "provider_error": "unknown",
+     "stage": "unknown",
+     "worker_reason": "unknown"
+    },
     "quarantine_reason": "worker_failed",
+    "record_origin": false,
     "recovery": {
      "epoch": 1,
      "privacy_generation": 0,
@@ -495,10 +607,18 @@
      "outcome": "success"
     },
     "state": "committed",
-    "unit_kind": "capture_span"
+    "unit_kind": "capture_span",
+    "worker_vad_receipt": {
+     "captured_samples": 7162560,
+     "sample_rate_hz": 16000,
+     "speech_samples": 7162560,
+     "state": "measured",
+     "version": 1
+    }
    },
    "final_result": {
     "conversation_id": "conv-6",
+    "fresh_capture": true,
     "late_capture": false,
     "log_sequence": 1,
     "owner_id": "owner-3",
@@ -524,7 +644,7 @@
     "<30s retry",
     "<30s ready",
     "<30s leased",
-    "<30s retry",
+    "<1m retry",
     "<1m ready",
     "<1m leased",
     "<1m retry",
@@ -561,17 +681,29 @@
    "final_job": {
     "attempt": 5,
     "client_status": "completed",
+    "compute_decision": {
+     "outcome": "unattempted"
+    },
     "conversation_id": "conv-7",
     "duration_seconds": 525.29,
     "failure": "worker_failed",
     "fresh_capture": true,
     "late_capture": false,
+    "measured_held_vad_speech_seconds": 525.29,
     "merge_pending": false,
     "owner_id": "owner-3",
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "quarantine_diagnostic": {
+     "artifact_kind": "unknown",
+     "exception_class": "unknown",
+     "provider_error": "unknown",
+     "stage": "unknown",
+     "worker_reason": "unknown"
+    },
     "quarantine_reason": "worker_failed",
+    "record_origin": false,
     "recovery": {
      "epoch": 1,
      "privacy_generation": 0,
@@ -587,10 +719,18 @@
      "outcome": "success"
     },
     "state": "committed",
-    "unit_kind": "capture_span"
+    "unit_kind": "capture_span",
+    "worker_vad_receipt": {
+     "captured_samples": 8404640,
+     "sample_rate_hz": 16000,
+     "speech_samples": 8404640,
+     "state": "measured",
+     "version": 1
+    }
    },
    "final_result": {
     "conversation_id": "conv-7",
+    "fresh_capture": true,
     "late_capture": false,
     "log_sequence": 2,
     "owner_id": "owner-3",
@@ -616,7 +756,7 @@
     "<30s retry",
     "<30s ready",
     "<30s leased",
-    "<30s retry",
+    "<1m retry",
     "<1m ready",
     "<1m leased",
     "<1m retry",

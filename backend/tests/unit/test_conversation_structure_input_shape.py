@@ -43,7 +43,7 @@ def processing(stack, monkeypatch):
     monkeypatch.setattr(pc, 'conversation_known_spellings', lambda *_: '')
     monkeypatch.setattr(pc, '_proposes_task_candidates', lambda *_: False)
     monkeypatch.setattr(pc, 'track_usage', lambda *_, **__: nullcontext())
-    monkeypatch.setattr(pc, '_fetch_dedup_candidates_for_query', lambda *_, **__: [])
+    monkeypatch.setattr(pc, '_fetch_dedup_candidates_for_query', Mock(return_value=[]))
     monkeypatch.setattr(pc, 'decide_relevance', lambda **_: SimpleNamespace(discard=False, reason='kept'))
     return pc
 
@@ -55,7 +55,12 @@ def test_segment_models_use_transcript_even_with_integration_provenance(
 ):
     now = datetime(2026, 10, 1, tzinfo=timezone.utc)
     segment = stack.segments.TranscriptSegment(
-        id='segment-1', text='Synthetic transcript', speaker='SPEAKER_00', is_user=False, start=0, end=10
+        id='segment-1',
+        text='Synthetic transcript with enough workshop planning details to reach the real notes model',
+        speaker='SPEAKER_00',
+        is_user=False,
+        start=0,
+        end=10,
     )
     fields = dict(started_at=now, finished_at=now, source=source, transcript_segments=[segment])
     if model_name == 'Conversation':
@@ -79,6 +84,9 @@ def test_segment_models_use_transcript_even_with_integration_provenance(
     transcript.assert_called_once_with('synthetic-uid', conversation, None)
     message.assert_not_called()
     notes.assert_called_once()
+    processing._fetch_dedup_candidates_for_query.assert_called_once_with(
+        'synthetic-uid', 'Synthetic transcript', conversation
+    )
     assert prefix.call_args.kwargs['transcript_segment_ids'] == ['segment-1']
 
 
@@ -123,7 +131,11 @@ def test_external_create_models_keep_text_summarization(stack, processing, monke
             provider.assert_not_called()
     if text_source == 'audio':
         assert prefix.call_args.kwargs['transcript'] == conversation.text
+        processing._fetch_dedup_candidates_for_query.assert_called_once_with(
+            'synthetic-uid', conversation.text, conversation
+        )
     else:
+        processing._fetch_dedup_candidates_for_query.assert_not_called()
         assert providers[expected].call_args.args[0] == conversation.text
         if text_source == 'message':
             assert providers[expected].call_args.args[4] == conversation.text_source_spec
@@ -167,7 +179,7 @@ def test_empty_capture_is_rule_discarded_before_the_notes_model(stack, processin
     )
     monkeypatch.setattr(transcript_for_llm, 'get_user_name', lambda *_args, **_kwargs: 'User')
     monkeypatch.setattr(processing, 'decide_relevance', decide_relevance)
-    monkeypatch.setattr(processing, '_calendar_overlap_retains_conversation', lambda *_args: False)
+    monkeypatch.setattr(processing, 'calendar_overlap_retains_conversation', lambda *_args: False)
     notes = Mock(side_effect=AssertionError('empty capture reached the notes model'))
     monkeypatch.setattr(processing, 'get_conversation_notes', notes)
     decisions = []
@@ -194,7 +206,7 @@ def test_restored_blank_capture_keeps_deterministic_title_without_a_model_call(s
     monkeypatch.setattr(transcript_for_llm, 'get_user_name', lambda *_args, **_kwargs: 'User')
     monkeypatch.setattr(processing, 'decide_relevance', decide_relevance)
     monkeypatch.setattr(processing, 'relevance_arm', lambda *_args: 'nano')
-    monkeypatch.setattr(processing, '_calendar_overlap_retains_conversation', lambda *_args: False)
+    monkeypatch.setattr(processing, 'calendar_overlap_retains_conversation', lambda *_args: False)
     get_llm = Mock(side_effect=AssertionError('content-free capture reached the notes model'))
     monkeypatch.setattr(notes_module, 'get_llm', get_llm)
 
@@ -217,3 +229,74 @@ def test_restored_blank_capture_keeps_deterministic_title_without_a_model_call(s
     )
     assert restored.discarded is False
     assert restored.structured.title.startswith('Recording · ')
+
+
+@pytest.mark.parametrize('model_name', ['Conversation', 'CreateConversation'])
+@pytest.mark.parametrize('output_kind', ['notes', 'minimum'])
+def test_completed_boundary_finalizes_salience(stack, processing, monkeypatch, model_name, output_kind):
+    from utils.conversations import relevance_salience as contract
+    from models.speaker_evidence import SpeakerEvidence, VoiceCluster
+
+    now = datetime(2026, 10, 1, tzinfo=timezone.utc)
+    rows = [
+        stack.segments.TranscriptSegment(
+            id=f's{i}',
+            text='Synthetic broadcast. Synthetic broadcast.',
+            speaker_id=i % 2,
+            is_user=output_kind == 'notes' and i % 2 == 0,
+            start=i * 2,
+            end=i * 2 + 1,
+        )
+        for i in range(4)
+    ]
+    fields = dict(started_at=now, finished_at=now, transcript_segments=rows)
+    if model_name == 'Conversation':
+        fields.update(id='synthetic-salience', created_at=now, structured=stack.structured.Structured())
+    capture = getattr(stack.models, model_name)(**fields)
+    ev = SpeakerEvidence(
+        status='resolved',
+        policy_version='synthetic',
+        clusters=[
+            VoiceCluster(id=f'v{i}', segment_ids=[s.id for s in rows if s.speaker_id == i], speech_seconds=2)
+            for i in range(2)
+        ],
+    )
+    monkeypatch.setattr(contract, 'get_evidence', lambda *_: ev)
+    note = (
+        stack.structured.Structured(title='Synthetic note', salience='background')
+        if output_kind == 'notes'
+        else stack.structured.Structured(title='Synthetic minimum', title_provenance='server_minimum')
+    )
+    result = processing._get_conversation_obj('synthetic-account', note, capture, relevance_discarded=False)
+    assert result.structured.salience == ('highlight' if output_kind == 'notes' else 'background')
+    assert result.discarded is False
+
+
+@pytest.fixture(autouse=True)
+def _isolated_relevance_policy(monkeypatch):
+    # This legacy model/input fixture has no episode or neighbor database.
+    monkeypatch.setenv('CONVERSATION_OCCASION_RELEVANCE_ENABLED', 'false')
+
+
+@pytest.mark.parametrize('marked', [False, True])
+def test_first_open_summary_replaces_preview_in_returned_conversation(stack, processing, monkeypatch, marked):
+    now = datetime(2026, 10, 1, tzinfo=timezone.utc)
+    speech = 'We should review the pilot budget before Friday'
+    row = stack.models.Conversation(
+        id='synthetic-preview',
+        created_at=now,
+        started_at=now,
+        finished_at=now,
+        transcript_segments=[stack.segments.TranscriptSegment(text=speech, is_user=False, start=0, end=5)],
+        structured=stack.structured.Structured(
+            title=' '.join(speech.split()[:8]),
+            **({'title_provenance': 'server_minimum'} if marked else {}),
+        ),
+    )
+    monkeypatch.setattr(processing, 'finish_home_salience', lambda uid, note, *args, **kw: note)
+    note = stack.structured.Structured(title='Pilot budget approval', overview='Approval is due Friday.')
+    result = processing._get_conversation_obj('synthetic-account', note, row, relevance_discarded=False)
+    assert result.structured.title == 'Pilot budget approval'
+    changed = stack.structured.Structured(title='New headline wording', overview='Approval is due Friday.')
+    result = processing._get_conversation_obj('synthetic-account', changed, result, relevance_discarded=False)
+    assert result.structured.title == 'Pilot budget approval'

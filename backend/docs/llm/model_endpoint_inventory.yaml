@@ -28,6 +28,8 @@ model_config_features:
     - conv_app_result
     - conv_discard
     - conv_folder
+    - open_loop_card
+    - open_loop_daily
     - conv_structure
     - daily_summary
     - daily_summary_simple
@@ -49,6 +51,8 @@ model_config_features:
     - session_titles
     - smart_glasses
     - sync_redrive_title
+    - episode_composer
+    - episode_incremental
     - wrapped_analysis
     - x_memory_extraction_flex
     - app_generator
@@ -129,10 +133,12 @@ surfaces:
   - utils/llm/chat.py::feature:chat_responses
   - utils/llm/chat.py::feature:chat_extraction
   - utils/llm/conversation_folder.py::feature:conv_folder
+  - utils/open_loops/card.py::feature:open_loop_card
+  - utils/open_loops/daily.py::feature:open_loop_daily
+  - utils/open_loops/daily.py::feature:daily_summary_simple
   - utils/llm/conversation_processing.py::feature:conv_discard
   - utils/sync/minimal_redrive.py::feature:sync_redrive_title
   - utils/llm/conversation_processing.py::feature:conv_structure
-  - utils/llm/episode_writer.py::feature:conv_structure
   - utils/llm/conversation_processing.py::feature:conv_app_result
   - utils/llm/conversation_processing.py::feature:conv_app_select
   - utils/llm/conversation_processing.py::feature:daily_summary
@@ -147,6 +153,7 @@ surfaces:
   - utils/llm/trends.py::feature:trends
   - utils/llm/wake_word_adjudication.py::feature:wake_word_adjudication
   - utils/llm/working_observations.py::feature:memory_l1
+  - utils/memory/canonical_consolidation.py::feature:memory_l2
   - utils/retrieval/graph.py::feature:chat_graph
   - utils/screen_frames/judge.py::feature:<dynamic>
   - utils/translation_core/providers.py::feature:translation
@@ -443,10 +450,10 @@ surfaces:
   call_sites:
   - utils/llm/ai_user_profile.py::feature:memories
   current_provider_model: openai/gpt-x-luna memories feature
-  request_shape: return-only two-stage user profile document from desktop source lines
+  request_shape: two-stage user profile document from backend-selected sources (utils/ai_profile_refresh.py, daily per owner and POST /v1/users/ai-profile/refresh); the return-only synthesize route remains for released desktop builds
   gateway_lane_capability_needed: generated omi:auto:memories lane
-  migration_status: get_llm_routed; desktop assistants should call this instead of Haiku chat completions
-  test_guardrail_coverage: backend/tests/unit/test_ai_user_profile_route.py
+  migration_status: get_llm_routed; backend owns generation, clients only read and edit users/{uid}.ai_user_profile
+  test_guardrail_coverage: backend/tests/unit/test_ai_user_profile_route.py, backend/tests/unit/test_ai_profile_refresh.py
 - surface: desktop_realtime_token_mint
   funded_budget_gate: routers/desktop_realtime.py:mint_session
   code_path: backend/routers/desktop_realtime.py:mint_session

@@ -8,8 +8,8 @@ from google.cloud import firestore
 
 from database import sync_ledger, sync_jobs
 from database.firestore_transaction_retry import FirestoreContentionExhausted
-from routers.sync import _terminal_repeat_failure_kwargs
-from utils.sync.assignment_errors import SyncAssignmentConflict
+from utils.sync.job_retry_policy import terminal_repeat_failure_kwargs
+from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason
 from utils.sync.pipeline import _persistence_failure_fingerprint, _whole_job_persistence_fingerprint
 
 
@@ -38,6 +38,9 @@ class _Transaction:
                 ref.data.pop(key, None)
             else:
                 ref.data[key] = value
+
+    def update(self, ref, updates):
+        ref.data.update(updates)
 
 
 def _claim(ref, job_id, now):
@@ -150,6 +153,7 @@ def test_bad_deploy_for_an_hour_does_not_pause_before_the_third_strike_and_recov
         after_fix,
     )
     assert completed and fixed_early.data['status'] == 'completed'
+    assert fixed_early.data['completed_at'] == after_fix
 
     # Three failures inside the hour: paused for 24 hours, then admitted again
     # with no operator repair, and the fixed code completes it.
@@ -171,6 +175,32 @@ def test_bad_deploy_for_an_hour_does_not_pause_before_the_third_strike_and_recov
     assert paused.data['status'] == 'completed'
 
 
+def test_batch_projection_completion_stores_terminal_timestamp():
+    now = datetime(2026, 11, 22, 1, 0, tzinfo=timezone.utc)
+    ref = _Ref()
+    existing = {
+        'dispatch_protocol': 'batch_v1',
+        'status': 'partial',
+        'job_id': 'batch-job',
+        'ledger_run_token': '1:token',
+        'ledger_run_epoch': 1,
+    }
+    result = {'failed_segments': 0, 'total_segments': 1, 'errors': [], 'outcome': 'success'}
+
+    sync_ledger.complete_batch_projection_in_transaction(
+        _Transaction(),
+        ref,
+        existing,
+        'batch-job',
+        result,
+        now,
+        run_token='1:token',
+        run_epoch=1,
+    )
+
+    assert ref.data['completed_at'] == now
+
+
 def test_partial_batch_earns_strikes_pauses_after_three_and_keeps_sibling_checkpoints():
     """Two healthy siblings must not let one failing segment retry forever."""
     ref = _Ref()
@@ -188,7 +218,7 @@ def test_partial_batch_earns_strikes_pauses_after_three_and_keeps_sibling_checkp
             'result': {'repeat_failure_key': 'persistent_persistence', 'repeat_failure_fingerprint': fingerprint},
         }
         # The router's terminal cleanup carries the same strike as the worker.
-        assert release(_Transaction(), ref, job_id, now, **_terminal_repeat_failure_kwargs(job))
+        assert release(_Transaction(), ref, job_id, now, **terminal_repeat_failure_kwargs(job))
         assert ref.data['repeat_failure_count'] == index + 1
     capped = _claim(ref, 'job-3', start + timedelta(minutes=3))
     assert capped['outcome'] == 'capped' and capped['failure_key'] == 'persistent_persistence'
@@ -202,12 +232,12 @@ def test_polling_release_records_strike_once_for_the_terminal_owner():
     ref = _Ref()
     now = datetime(2026, 9, 27, tzinfo=timezone.utc)
     assert _claim(ref, 'job', now)['outcome'] == 'owned'
-    kwargs = _terminal_repeat_failure_kwargs({'status': 'failed', 'reason_code': 'sync_invalid_audio'})
+    kwargs = terminal_repeat_failure_kwargs({'status': 'failed', 'reason_code': 'sync_invalid_audio'})
     release = sync_ledger._release_claim_after_job_retired_transaction.to_wrap
     assert release(_Transaction(), ref, 'job', now, **kwargs)
     assert not release(_Transaction(), ref, 'job', now, **kwargs)
     assert ref.data['repeat_failure_count'] == 1
-    assert _terminal_repeat_failure_kwargs(
+    assert terminal_repeat_failure_kwargs(
         {
             'status': 'failed',
             'result': {
@@ -216,8 +246,8 @@ def test_polling_release_records_strike_once_for_the_terminal_owner():
             },
         }
     ) == {'failure_key': 'persistent_persistence', 'failure_fingerprint': 'persistence:ValueError'}
-    assert _terminal_repeat_failure_kwargs({'status': 'failed', 'reason_code': 'stt_invalid_input'}) == {}
-    assert _terminal_repeat_failure_kwargs({'status': 'partial_failure', 'reason_code': 'sync_invalid_audio'}) == {}
+    assert terminal_repeat_failure_kwargs({'status': 'failed', 'reason_code': 'stt_invalid_input'}) == {}
+    assert terminal_repeat_failure_kwargs({'status': 'partial_failure', 'reason_code': 'sync_invalid_audio'}) == {}
 
 
 def test_only_known_data_shape_persistence_errors_receive_fingerprints():
@@ -236,6 +266,21 @@ def test_only_known_data_shape_persistence_errors_receive_fingerprints():
     assert _persistence_failure_fingerprint(TimeoutError('timeout'), 'persistence') is None
 
 
+def test_named_assignment_conflicts_strike_instead_of_retrying_paid_work_forever():
+    # 10-15..10-20: backfill SyncAssignmentConflict(subtype=other) grew to ~7k jobs/day with no
+    # strike, re-running segment STT on every retry. Each raise site now names its reason.
+    owner_changed = SyncAssignmentConflict('owner', subtype=SyncAssignmentConflictReason.RECORD_ROUTE_OWNER_CHANGED)
+    for lane in ('fresh', 'backfill'):
+        assert _persistence_failure_fingerprint(owner_changed, 'persistence', lane) == (
+            'persistence:record_route_owner_changed'
+        )
+    live_pending = SyncAssignmentConflict('live', subtype=SyncAssignmentConflictReason.LIVE_TARGET_NOT_PERSISTED)
+    # Fresh content may still see listen persist its row; hours-old backfill content will not.
+    assert _persistence_failure_fingerprint(live_pending, 'persistence', 'fresh') is None
+    fingerprint = _persistence_failure_fingerprint(live_pending, 'persistence', 'backfill')
+    assert sync_ledger._validated_failure_fingerprint('persistent_persistence', fingerprint) == fingerprint
+
+
 def test_one_classified_segment_failure_gives_a_partial_or_mixed_batch_a_strike():
     fingerprint = 'persistence:ValueError'
     assert _whole_job_persistence_fingerprint(2, 2, [fingerprint, fingerprint]) == fingerprint
@@ -249,11 +294,11 @@ def test_one_classified_segment_failure_gives_a_partial_or_mixed_batch_a_strike(
     assert _whole_job_persistence_fingerprint(2, 2, []) is None
     assert _whole_job_persistence_fingerprint(0, 2, [fingerprint]) is None
     result = {'repeat_failure_key': 'persistent_persistence', 'repeat_failure_fingerprint': fingerprint}
-    assert _terminal_repeat_failure_kwargs({'status': 'partial_failure', 'result': result}) == {
+    assert terminal_repeat_failure_kwargs({'status': 'partial_failure', 'result': result}) == {
         'failure_key': 'persistent_persistence',
         'failure_fingerprint': fingerprint,
     }
-    assert _terminal_repeat_failure_kwargs({'status': 'completed', 'result': result}) == {}
+    assert terminal_repeat_failure_kwargs({'status': 'completed', 'result': result}) == {}
 
 
 def test_different_or_unclassified_persistence_failures_reset_the_streak():

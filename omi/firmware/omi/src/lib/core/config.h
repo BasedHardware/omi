@@ -1,9 +1,10 @@
+#ifndef CONFIG_OMI_NATIVE_SIM
 #include <haly/nrfy_gpio.h>
+#endif
 
 // #define SAMPLE_RATE 16000
 #define MIC_GAIN 64
 #define MIC_IRC_PRIORITY 7
-#define MIC_BUFFER_SAMPLES 1600    // 100ms
 #define AUDIO_BUFFER_SAMPLES 16000 // 1s
 #define NETWORK_RING_BUF_SIZE 32   // number of frames * CODEC_OUTPUT_MAX_BYTES
 #define MINIMAL_PACKET_SIZE 100    // Less than that doesn't make sence to send anything at all
@@ -25,7 +26,7 @@
 #endif
 
 #if CODEC_OPUS
-#define CODEC_PACKAGE_SAMPLES 160 * 2
+#define CODEC_PACKAGE_SAMPLES 320
 #define CODEC_OUTPUT_MAX_BYTES CODEC_PACKAGE_SAMPLES / 2
 #define CODEC_OPUS_APPLICATION OPUS_APPLICATION_RESTRICTED_LOWDELAY
 #define CODEC_OPUS_BITRATE 32000

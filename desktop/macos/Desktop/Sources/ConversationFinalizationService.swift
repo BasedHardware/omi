@@ -269,9 +269,11 @@ actor ConversationFinalizationService {
         captureInterval: Self.captureInterval(of: bundle.session), conversationID: nil, fetchSelectionWindow: nil)
     }
 
-    var merged: [APIClient.UploadSegment] = []
-    for seg in bundle.segments {
-      let upload = APIClient.UploadSegment(
+    // Keep timed utterances even when a local source uses one speaker throughout.
+    // Merging by identity alone turns an entire recording (including silence)
+    // into one segment and loses the windows used by transcript reads/evidence.
+    let segments = bundle.segments.map { seg in
+      APIClient.UploadSegment(
         text: seg.text,
         speaker: seg.speakerLabel ?? String(format: "SPEAKER_%02d", seg.speaker),
         speaker_id: seg.speaker,
@@ -280,30 +282,12 @@ actor ConversationFinalizationService {
         start: seg.startTime,
         end: seg.endTime
       )
-      if let last = merged.last,
-        last.speaker_id == upload.speaker_id,
-        last.speaker == upload.speaker,
-        last.is_user == upload.is_user,
-        last.person_id == upload.person_id
-      {
-        merged[merged.count - 1] = APIClient.UploadSegment(
-          text: last.text + " " + upload.text,
-          speaker: last.speaker,
-          speaker_id: last.speaker_id,
-          is_user: last.is_user,
-          person_id: last.person_id,
-          start: last.start,
-          end: upload.end
-        )
-      } else {
-        merged.append(upload)
-      }
     }
 
-    let uploadSegments = Self.compactSegmentsForBackendLimit(merged)
-    if uploadSegments.count != merged.count {
+    let uploadSegments = Self.compactSegmentsForBackendLimit(segments)
+    if uploadSegments.count != segments.count {
       log(
-        "ConversationFinalization: Compacted local session \(sessionId) from \(merged.count) to \(uploadSegments.count) segments for backend upload"
+        "ConversationFinalization: Compacted local session \(sessionId) from \(segments.count) to \(uploadSegments.count) segments for backend upload"
       )
     }
 
@@ -504,41 +488,6 @@ actor ConversationFinalizationService {
       }
     }
     return false
-  }
-
-  static func compactSegmentsForBackendLimit(
-    _ segments: [APIClient.UploadSegment],
-    maxSegments: Int = 500
-  ) -> [APIClient.UploadSegment] {
-    guard maxSegments > 0, segments.count > maxSegments else { return segments }
-
-    var compacted: [APIClient.UploadSegment] = []
-    compacted.reserveCapacity(maxSegments)
-    for index in 0..<maxSegments {
-      let startIndex = index * segments.count / maxSegments
-      let endIndex = (index + 1) * segments.count / maxSegments
-      let group = Array(segments[startIndex..<endIndex])
-      guard let first = group.first, let last = group.last else { continue }
-
-      let sameSpeaker = group.allSatisfy { segment in
-        segment.speaker == first.speaker
-          && segment.speaker_id == first.speaker_id
-          && segment.is_user == first.is_user
-          && segment.person_id == first.person_id
-      }
-      compacted.append(
-        APIClient.UploadSegment(
-          text: group.map(\.text).joined(separator: " "),
-          speaker: sameSpeaker ? first.speaker : "MIXED",
-          speaker_id: sameSpeaker ? first.speaker_id : nil,
-          is_user: sameSpeaker ? first.is_user : false,
-          person_id: sameSpeaker ? first.person_id : nil,
-          start: first.start,
-          end: last.end
-        )
-      )
-    }
-    return compacted
   }
 
   private func finalizeCloudSession(
@@ -912,7 +861,11 @@ actor ConversationFinalizationService {
 
   static func localClientConversationId(session: TranscriptionSessionRecord, sessionId: Int64) -> String {
     let startedAtMs = Int64((session.startedAt.timeIntervalSince1970 * 1000).rounded())
-    return session.clientConversationId ?? "macos-local-\(sessionId)-\(startedAtMs)"
+    // A blank persisted id must never reach the wire: the chunked upload requires
+    // a real session id, and a blank one is a 422 that strands the only copy of
+    // the transcript on every retry (BasedHardware/omi#15500).
+    let stored = session.clientConversationId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return stored.isEmpty ? "macos-local-\(sessionId)-\(startedAtMs)" : stored
   }
 
   /// Meeting completion is a post-sync signal. Persisted max-duration

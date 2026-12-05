@@ -8,6 +8,9 @@ header marker, never from wall-clock time, so CI drift checks are stable.
 from __future__ import annotations
 
 import argparse
+
+from feature_flag_parser_defaults import parser_defaults
+from feature_flag_registry import effective_due
 import json
 import re
 import sys
@@ -275,6 +278,11 @@ def _preamble() -> list[str]:
         "",
         GENERATED_NOTICE,
         "",
+        "Boolean `fail` fields for migrated switches are generated from the shared parser's",
+        "missing-value policy. `CAPTURE_COVERAGE_MODE` off/shadow preserves the legacy token",
+        "grammar; serve uses `refactor_modes.default_on/default_off`. Explicit child settings",
+        "override repeat-work inheritance only in serve mode. Check with `--check-parsers`.",
+        "",
         "Flipping a row here does not turn a feature on; PostHog / bundle identity /",
         "`runtime_env` remain the live levers. This file is a catalog of *which* lever",
         "owns each gate, not the switch itself.",
@@ -284,6 +292,16 @@ def _preamble() -> list[str]:
         "no terminal ruling is recorded yet.",
         "",
         "## Contributing registry rows",
+        "",
+        "- Deadline and decided-reader failures gate new or edited rows and keys with added readers, including aliases, against the merge-base with `origin/main`. The registry's consistency checks still scan the entire tree.",
+        "- [The committed debt baseline](../../config/feature-flag-registry-baseline.json) records the initial overdue keys and their required actions. It may only shrink as rows are resolved. The daily deadline tracker lists overdue rows even when the diff leaves them untouched.",
+        "- A reviewed [ruling record](../../config/feature-flag-registry-rulings.json) lists approved `keys`, a `decision_ref`, and a `done_by` date. For those keys, it defers earlier review and ramp deadlines through the completion date and seven-day grace. Keep the original dates and extension. After the grace period, the original deadlines apply again.",
+        "- One due date: the later of `review_by` and `extension.until`; pending rollout ramps also enforce `done_by` with the same extension and seven-day grace.",
+        "- One `extension: {until, reason, by, granted}` per row, at most 14 days; grants cannot be future-dated. Explain the delay and name the owning lane. Do not move original dates later or remove an applicable ramp deadline.",
+        "- The owner cap of five counts pending/undecided rollout rows without a live dated ramp, including ramps past grace and all additions in the same diff; shared rows count once per distinct lane token, and new rows cannot name account tokens.",
+        "- `ops_kill` defaults on: off is the kill; opt-in behavior is a `rollout` or `config_switch`.",
+        "- Default to merging live with no flag for pure code changes with a clean revert.",
+        "- Use a flag only for a cohort ramp, an incident kill, cost, or custody risk.",
         "",
         "Edit `config/feature-flags.yaml`, then regenerate this document with",
         "`python3 scripts/render_feature_flag_registry.py`. A `ramp` object is optional",
@@ -309,7 +327,7 @@ def _preamble() -> list[str]:
         "```",
         "",
         "Rows created before the cutoff stay grandfathered when `ramp` is absent;",
-        "the checker warns and reports their count. Do not backfill plans into them.",
+        "the checker warns and reports their count. Ramp or retire this debt.",
         "",
         "This is **not** a second classification of deployment wiring. Secret vs config",
         "vs `public_build` still lives only in",
@@ -445,7 +463,7 @@ def render(root: Path, registry: dict[str, list[dict[str, Any]]], as_of: date) -
             prereg = entry.get("prereg")
             prereg_cell = f"[{_md(prereg)}](../../{prereg})" if prereg else "—"
             review_by = entry.get("review_by", "—")
-            if entry.get("review_by") and date.fromisoformat(entry["review_by"]) < as_of:
+            if entry.get("review_by") and effective_due(entry) < as_of:
                 review_by += " OVERDUE"
             lines.append(
                 f"| `{entry['key']}` | {entry['terminal']} | {_md(entry['owner'])} | {prereg_cell} | {review_by} |"
@@ -460,17 +478,18 @@ def render(root: Path, registry: dict[str, list[dict[str, Any]]], as_of: date) -
         for entry in flags
         if entry.get("lifecycle") in {"experiment", "rollout"}
         and entry.get("review_by")
-        and date.fromisoformat(entry["review_by"]) < as_of
+        and effective_due(entry) < as_of
     ]
     if overdue:
         lines += [
-            "These rollout/experiment entries passed `review_by`. The checker warns",
-            "during the seven-day grace, then fails unless a dated `review_overdue`",
-            "exception is recorded for David.",
+            "These rollout/experiment entries passed their effective review due date.",
+            "The checker warns during the seven-day grace, then gates touched keys. Ramp, retire,",
+            "or use the row's one bounded extension; decided rows must retire the code path.",
             "",
         ]
         for entry in overdue:
-            lines.append(f"- `{entry['key']}` — review_by {entry['review_by']} ({_md(entry['owner'])})")
+            extension = f"; effective due {effective_due(entry)}" if "extension" in entry else ""
+            lines.append(f"- `{entry['key']}` — review_by {entry['review_by']}{extension} ({_md(entry['owner'])})")
     else:
         lines.append(f"None as of {as_of.isoformat()}.")
     lines.append("")
@@ -572,6 +591,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--as-of", dest="as_of", help="YYYY-MM-DD; required on first render")
+    parser.add_argument(
+        '--check-parsers', action='store_true', help='Check migrated boolean fail fields without writing'
+    )
     args = parser.parse_args()
 
     root = args.root.resolve()
@@ -589,7 +611,30 @@ def main() -> int:
             return 2
         as_of = date.fromisoformat(match[1])
 
-    registry = _parse_yaml_subset(root / REGISTRY_PATH)
+    registry_path = root / REGISTRY_PATH
+    defaults = parser_defaults(root)
+    original = registry_path.read_text(encoding='utf-8')
+    updated = []
+    mismatches = []
+    for line in original.splitlines(keepends=True):
+        match = re.search(r'"key"\s*:\s*"([A-Z0-9_]+)"', line)
+        if match and match[1] in defaults:
+            expected = defaults[match[1]]
+            declared = re.search(r'"fail"\s*:\s*"(open|closed)"', line)
+            if declared is None:
+                raise ValueError(f"{match[1]}: missing or invalid fail field")
+            if declared[1] != expected:
+                mismatches.append(match[1])
+                line = line[: declared.start(1)] + expected + line[declared.end(1) :]
+        updated.append(line)
+    if args.check_parsers:
+        if mismatches:
+            print('parser fail field mismatch: ' + ', '.join(mismatches), file=sys.stderr)
+            return 1
+        print(f'checked {len(defaults)} migrated boolean parser defaults')
+        return 0
+    registry_path.write_text(''.join(updated), encoding='utf-8')
+    registry = _parse_yaml_subset(registry_path)
     rendered = render(root, registry, as_of)
     doc = root / DOC_PATH
     doc.parent.mkdir(parents=True, exist_ok=True)

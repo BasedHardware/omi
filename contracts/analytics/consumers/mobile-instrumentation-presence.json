@@ -144,6 +144,10 @@
     "onboardingStepCompleted",
     "paywallVariantShown",
     "paywallVariantFallback",
+    "paywallMonthlyFallbackShown",
+    "paywallMonthlyFallbackAccepted",
+    "paywallMonthlyFallbackDismissed",
+    "paywallProofShown",
     "onboardingWebviewShown",
     "onboardingWebviewCompleted",
     "onboardingWebviewFallback"

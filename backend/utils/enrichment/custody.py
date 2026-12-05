@@ -1,0 +1,197 @@
+"""Atomic, content-free custody transfer for absorbed sync conversations."""
+
+from typing import Any
+import uuid
+
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
+from google.cloud import firestore
+
+from config.record_latency import record_notes_eager_enabled
+from database.firestore_transaction_retry import run_with_transaction_contention_retry
+from database.record_notes_hold import merge_producers
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, assert_batch_write_allowed
+from models.finalization_owner import python_owns_finalization
+from utils.conversations.summary_delivery import EMPTY_BLOCKED_REASONS
+from utils.sync import processing_hold
+
+
+def discard_blocked(document_id: str) -> bool:
+    """A deletion/protection fence retires derived work without recreating it."""
+    from utils.enrichment import outbox
+
+    client = outbox.get_firestore_client()
+    ref = client.collection(outbox.COLLECTION).document(document_id)
+
+    @track_queue_transaction(firestore.transactional)
+    def discard(transaction):
+        row = ref.get(transaction=transaction).to_dict() or {}
+        if not row or (row.get('dormant') and not outbox.ownership_parked(row)):
+            return False
+        try:
+            assert_batch_write_allowed(client, transaction, row['uid'], conversation_ids=[row['conversation_id']])
+        except BatchPrivacyBlocked as error:
+            if error.reason in {
+                BatchPrivacyReason.CONVERSATION_REDIRECT_CYCLE,
+                BatchPrivacyReason.CONVERSATION_REDIRECT_MISSING,
+                BatchPrivacyReason.CONVERSATION_FENCE_BUDGET,
+            }:
+                # Invalid topology is not evidence of user deletion. The real
+                # callback defers unresolved redirects without forgetting debt.
+                return False
+            if not row.get('dormant'):
+                stage_queue_rows(transaction, 'enrichment_outbox', 'done')
+            transaction.delete(ref)
+            return True
+        return False
+
+    return run_with_transaction_contention_retry(
+        lambda: client.transaction(max_attempts=1), discard, operation_name='enrichment_custody_discard', max_attempts=3
+    )
+
+
+def transfer_redirect(document_id: str, token: str, owner: str, canonical: str, *, now: float) -> dict | None:
+    """Coalesce into one canonical outbox before retiring the donor.
+
+    Revalidate the same-owner redirect/privacy chain in the transaction. The
+    canonical callback still takes its normal snapshot and publication fences;
+    transferring metadata is never a summary/provider completion receipt.
+    """
+    from utils.enrichment import outbox as reprocess
+
+    client = reprocess.get_firestore_client()
+    source = client.collection(reprocess.COLLECTION).document(document_id)
+
+    @track_queue_transaction(firestore.transactional)
+    def transfer(transaction: Any):
+        donor = source.get(transaction=transaction).to_dict() or {}
+        if donor.get('owner') != owner or donor.get('task_token') != token or donor.get('dormant'):
+            return None
+        snapshots: dict = {}
+        try:
+            assert_batch_write_allowed(
+                client, transaction, donor['uid'], conversation_ids=[donor['conversation_id']], snapshots=snapshots
+            )
+        except BatchPrivacyBlocked as error:
+            if error.reason in {
+                BatchPrivacyReason.CONVERSATION_REDIRECT_CYCLE,
+                BatchPrivacyReason.CONVERSATION_REDIRECT_MISSING,
+                BatchPrivacyReason.CONVERSATION_FENCE_BUDGET,
+            }:
+                raise reprocess.FirstSummaryCallbackPending('redirect topology changed') from None
+            stage_queue_rows(transaction, 'enrichment_outbox', 'done')
+            transaction.delete(source)
+            return None
+        # The callback's resolution may have raced another merge. Never retire
+        # its debt onto a target no longer named by the transactional chain.
+        current = donor['conversation_id']
+        seen: set[str] = set()
+        data: dict = {}
+        while isinstance(current, str) and current not in seen:
+            seen.add(current)
+            data = snapshots.get('conversations', {}).get(current, {})
+            if not data:
+                # A certified memo decision serves no rows; read the redirect
+                # hop this caller needs in the same transaction.
+                data = (
+                    client.collection('users')
+                    .document(donor['uid'])
+                    .collection('conversations')
+                    .document(current)
+                    .get(transaction=transaction)
+                    .to_dict()
+                    or {}
+                )
+            if data.get('owner_uid', donor['uid']) != donor['uid'] or data.get('id', current) != current:
+                raise reprocess.FirstSummaryCallbackPending('redirect ownership changed')
+            if not data.get('deleted'):
+                break
+            current = data.get('sync_merged_into')
+        if current != canonical or current == donor['conversation_id'] or not data:
+            raise reprocess.FirstSummaryCallbackPending('redirect target changed')
+        if not python_owns_finalization(data):
+            raise processing_hold.finalization_owner_deferral()
+        target_id = reprocess.key(donor['uid'], canonical)
+        target = client.collection(reprocess.COLLECTION).document(target_id)
+        previous = target.get(transaction=transaction).to_dict() or {}
+        ownership_parked = reprocess.ownership_parked(previous)
+        dormant_receipt = previous.get('dormant') and not ownership_parked
+        if (
+            previous
+            and not dormant_receipt
+            and (previous.get('uid') != donor['uid'] or previous.get('conversation_id') != canonical)
+        ):
+            raise reprocess.FirstSummaryCallbackPending('canonical custody binding changed')
+        pending = dict(previous)
+        if ownership_parked:
+            pending.update(finalization_owner_parked=False, deferred_reason=None)
+        if dormant_receipt:
+            pending.pop('merge_hold', None)
+            pending.pop('sync_hold_requested', None)
+        elif previous.get('sync_hold') and not previous.get('merge_hold'):
+            pending['sync_hold_requested'] = True
+        prior_due = None if ownership_parked else previous.get('due_at')
+        pending.update(
+            document_id=target_id,
+            uid=donor['uid'],
+            conversation_id=canonical,
+            language=previous.get('language') or donor['language'],
+            version=previous.get('version', 0) + 1,
+            first_pending_at=min(previous.get('first_pending_at', float('inf')), donor['first_pending_at']),
+            due_at=min(float('inf') if prior_due is None else prior_due, donor['due_at']),
+            summary_lane=previous.get('summary_lane') or donor.get('summary_lane'),
+            effects_only=False,
+            summary_repair=False,
+            summary_expected_revision=None,
+        )
+        if record_notes_eager_enabled() and donor.get('record_notes_producers'):
+            pending['record_notes_producers'] = merge_producers(
+                None if dormant_receipt else previous.get('record_notes_producers'),
+                donor['record_notes_producers'],
+            )
+        if donor.get('sync_hold'):
+            pending['sync_hold'] = True
+            if donor.get('sync_hold_requested') or not donor.get('merge_hold'):
+                pending['sync_hold_requested'] = True
+            if donor.get('merge_hold'):
+                pending['merge_hold'] = True
+        if donor.get('summary_deadline_at') is not None:
+            prior_deadline = previous.get('summary_deadline_at')
+            pending['summary_deadline_at'] = min(
+                float('inf') if prior_deadline is None else prior_deadline, donor['summary_deadline_at']
+            )
+            pending['due_at'] = min(pending['due_at'], pending['summary_deadline_at'])
+        # A canonical empty-output budget remains terminal. Redirects cannot
+        # reset it, nor can they grant another paid processing epoch.
+        if previous.get('summary_blocked_reason') in EMPTY_BLOCKED_REASONS:
+            pending.update(dormant=True, due_at=None)
+        else:
+            pending.update(dormant=False, summary_seen=bool(previous.get('summary_seen')))
+        if not reprocess.valid_dispatch_binding(pending.get('dispatch')):
+            pending['dispatch'] = donor.get('dispatch')
+        if (
+            not previous
+            or previous.get('dormant')
+            or (previous.get('lease_until', 0) <= now and previous.get('task_due_at', float('inf')) > pending['due_at'])
+        ):
+            pending.update(task_token=uuid.uuid4().hex, task_due_at=pending['due_at'], lease_until=0, owner=None)
+            pending.pop('wake_generation', None)
+        pending.pop('wake_check_after', None)
+        pending.pop('expires_at', None)
+        # A redirect carries the donor's obligation forward. Re-keying it
+        # without changing the runnable population is neither admission nor drain.
+        live_rows_before = 2 if reprocess.flow_state(previous or None) == 'live' else 1
+        if pending['dormant']:
+            stage_queue_rows(transaction, 'enrichment_outbox', 'parked', live_rows_before)
+        elif live_rows_before == 2:
+            # Two live rows coalesce into one surviving obligation.
+            stage_queue_rows(transaction, 'enrichment_outbox', 'done')
+        transaction.set(target, pending)
+        transaction.delete(source)
+        return None if pending.get('dormant') else pending
+
+    return run_with_transaction_contention_retry(
+        lambda: client.transaction(max_attempts=1),
+        transfer,
+        operation_name='enrichment_custody_transfer',
+        max_attempts=3,
+    )

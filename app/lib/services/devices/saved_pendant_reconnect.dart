@@ -17,15 +17,20 @@ void recordSavedReconnect(String trigger, int attempt, String result, int discon
     'result': result,
     'disconnected_ms': disconnectedMs,
   };
-  const TypedEvents().emit(SavedPendantReconnectObserved(
-    trigger: SavedPendantReconnectObservedTrigger.values.firstWhere((value) => value.wireName == trigger),
-    attempt: attempt,
-    result: SavedPendantReconnectObservedResult.values.firstWhere(
-      (value) => value.wireName == result.replaceAll(':', '_'),
-      orElse: () => SavedPendantReconnectObservedResult.failedConnection,
-    ),
-    disconnectedMs: disconnectedMs,
-  ));
+  // An unregistered trigger skips analytics; it must never throw on the reconnect path.
+  final typedTrigger =
+      SavedPendantReconnectObservedTrigger.values.where((value) => value.wireName == trigger).firstOrNull;
+  if (typedTrigger != null) {
+    const TypedEvents().emit(SavedPendantReconnectObserved(
+      trigger: typedTrigger,
+      attempt: attempt,
+      result: SavedPendantReconnectObservedResult.values.firstWhere(
+        (value) => value.wireName == result.replaceAll(':', '_'),
+        orElse: () => SavedPendantReconnectObservedResult.failedConnection,
+      ),
+      disconnectedMs: disconnectedMs,
+    ));
+  }
   unawaited(DebugLogManager.logEvent('saved_pendant_reconnect', properties));
 }
 
@@ -231,7 +236,6 @@ class SavedPendantReconnect {
       _emit(trigger, _attempt, 'skipped:user_or_pairing_block', _elapsed);
       return;
     }
-    if (connected(id)) return;
     final generation = _generation;
     _runningGeneration = generation;
     _timer?.cancel();
@@ -241,11 +245,11 @@ class SavedPendantReconnect {
         await configure(id, false);
         if (!current()) return;
         _emit(trigger, _attempt, 'skipped:kill_switch', _elapsed);
-        if (trigger == 'launch') await connect(id, true);
+        if (trigger == 'launch' && !connected(id)) await connect(id, true);
         return;
       }
       await configure(id, true);
-      if (!current()) return;
+      if (!current() || connected(id)) return;
       _disconnectedAt ??= DateTime.now();
       if (_attempt == 0) _trigger = trigger;
       _attempt++;

@@ -9,11 +9,17 @@ the owner-drain kill-switch path (``BATCH_PIPELINE_OWNER_DRAIN_ENABLED=false``);
 
 import asyncio
 import itertools
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
 from contextlib import contextmanager
 from unittest.mock import Mock
 
 import pytest
 
+from omi_logging import JsonFormatter
 from database.batch_pipeline_store import (
     PROJECTION_DISCOVERY_STATES,
     projection_page,
@@ -30,6 +36,8 @@ SWITCHES = ('BATCH_PIPELINE_SWEEP_OWNER_CHAIN_ENABLED', 'BATCH_PIPELINE_PROJECTI
 @pytest.fixture(autouse=True)
 def claims(monkeypatch):
     """Advisory owner claim that records nesting; a busy set refuses entry."""
+    # Trace assertions exercise the exact head-first discovery rollback.
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED', 'off')
     state = SimpleClaims()
 
     @contextmanager
@@ -89,6 +97,95 @@ class Recording:
 
 
 # --- owner chain inside the sweep ------------------------------------------------
+
+
+def test_blocked_successor_rebuilds_missing_predecessor_in_same_pass():
+    log = ResultLog()
+    ids = chain(log, BURST, 'a', 5)
+    projector = projector_for(log)
+    # The cursor already paged past the head. Only a successor is discovered.
+    projector.assignment_discovery.after = (log.results[ids[2]]['committed_at'], ids[2])
+    counts = projector.sweep(limit=1)
+    assert counts['blocked'] == 1
+    assert log.persist_order == ids
+    assert set(projector.chain_followups) == set(ids)
+    assert projector.has_async_followups
+
+
+def test_blocked_successor_requests_owner_drain(monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_OWNER_DRAIN_ENABLED', 'true')
+    log = ResultLog()
+    ids = chain(log, BURST, 'a', 5)
+    projector = projector_for(log)
+    projector.assignment_discovery.after = (log.results[ids[2]]['committed_at'], ids[2])
+    projector.sweep(limit=1)
+    assert projector.owes_drains
+    assert log.persist_order == []
+    walk = projector.drain_step(BURST, budget_seconds=30)
+    assert walk.advanced == ids
+
+
+def test_predecessor_error_before_binding_read_never_reuses_previous_owner(monkeypatch):
+    from database.batch_pipeline_projection_protocol import ProjectionPredecessorPending
+
+    monkeypatch.setenv('BATCH_PIPELINE_OWNER_DRAIN_ENABLED', 'true')
+    log = ResultLog()
+    log.commit('done-owner', 'done', 'done', ['done'], state='ready')
+    log.commit(BURST, 'a', 'head', ['head'])
+    real = log.read
+
+    def read(sid):
+        if sid == 'head':
+            raise ProjectionPredecessorPending('synthetic read failure')
+        return real(sid)
+
+    log.read = read
+    projector = projector_for(log)
+    counts = projector.sweep()
+    assert counts['blocked'] == 1
+    assert not projector.owes_drains
+
+
+def test_blocked_successor_replay_kill_switch_restores_previous_behavior(monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PREDECESSOR_REPLAY_ENABLED', 'off')
+    log = ResultLog()
+    ids = chain(log, BURST, 'a', 5)
+    projector = projector_for(log)
+    projector.assignment_discovery.after = (log.results[ids[2]]['committed_at'], ids[2])
+    assert projector.sweep(limit=1)['blocked'] == 1
+    assert log.persist_order == []
+    assert not projector.owes_drains
+
+
+def test_missing_predecessor_replay_does_not_bypass_head_binding_fence():
+    from database.batch_pipeline_projection import ProjectionBlocked
+
+    log = ResultLog()
+    ids = chain(log, BURST, 'a', 5)
+    real = log.session
+
+    def fenced(sid, *args, **kwargs):
+        if sid == ids[0]:
+            raise ProjectionBlocked('immutable result binding mismatch')
+        return real(sid, *args, **kwargs)
+
+    log.session = fenced
+    projector = projector_for(log)
+    projector.assignment_discovery.after = (log.results[ids[2]]['committed_at'], ids[2])
+    projector.sweep(limit=1)
+    assert log.persist_order == []
+    assert not projector.chain_followups
+
+
+def test_missing_predecessor_replay_respects_row_budget(monkeypatch):
+    monkeypatch.setattr(projection, 'OWNER_CHAIN_LIMIT', 2)
+    log = ResultLog()
+    ids = chain(log, BURST, 'a', 5)
+    projector = projector_for(log)
+    projector.assignment_discovery.after = (log.results[ids[2]]['committed_at'], ids[2])
+    projector.sweep(limit=1)
+    assert log.persist_order == ids[:2]
+    assert set(projector.chain_followups) == set(ids[:2])
 
 
 def test_owner_backlog_drains_in_one_sweep_pass_up_to_the_chain_limit(monkeypatch, claims):
@@ -228,7 +325,7 @@ async def test_walked_async_tails_behind_parked_cursors_still_start_followups(mo
     service = Serving(MemoryStore(), projector=projector)
     started = []
 
-    async def run(self, segment):
+    async def run(self, segment, *, source='discovered'):
         started.append(segment)
 
     monkeypatch.setattr(projection_followup.ProjectionFollowups, 'run', run)
@@ -266,7 +363,7 @@ async def test_owed_tails_start_even_when_the_queue_was_busy_at_handoff(monkeypa
     service = Serving(MemoryStore(), projector=projector)
     release, started = asyncio.Event(), []
 
-    async def run(self, segment):
+    async def run(self, segment, *, source='discovered'):
         if segment.startswith('busy'):
             await release.wait()
         started.append(segment)
@@ -307,7 +404,7 @@ def test_walk_read_failure_after_a_persisted_async_row_still_hands_it_off():
 @pytest.mark.asyncio
 async def test_owed_rows_fall_through_to_discovery_once_the_queue_launches():
     runner = projection_followup.ProjectionFollowups(Mock())
-    runner.candidates = lambda: ['page-a']
+    runner.candidates = lambda hints=None: ['page-a']
     snapshots = []
 
     def launch():
@@ -337,7 +434,7 @@ async def test_owed_overflow_restarts_followup_discovery_at_the_head():
 async def test_owed_rows_join_behind_the_discovered_page_and_never_block_discovery():
     projector = Mock()
     runner = projection_followup.ProjectionFollowups(projector)
-    runner.candidates = lambda: ['page-a', 'page-b']
+    runner.candidates = lambda hints=None: ['page-a', 'page-b']
     launched = []
     runner.launch = lambda: launched.append(list(runner.pending))
     runner.pending.append('queued')
@@ -374,6 +471,120 @@ def test_finish_page_contention_on_async_receipts_still_logs_the_summary(monkeyp
     with caplog.at_level('INFO', logger=projection.logger.name):
         projector_for(log).sweep()
     assert any('action=sweep outcome=summary' in record.getMessage() for record in caplog.records)
+
+
+@pytest.mark.parametrize('contention', [False, True])
+def test_blocked_summary_reconciles_both_pages_and_uses_only_the_committed_result(monkeypatch, caplog, contention):
+    switches(monkeypatch, chain_on=False, pending_on=True)
+    log = ResultLog(async_projection=False)
+    log.policy['projection_contention'] = contention
+    projector = projector_for(log)
+    a, b = ('sha256:' + digit * 64 for digit in 'ab')
+    private = 'synthetic-private@example.invalid'
+    cases = [
+        ('first', 'pending', a, projection.ProjectionPredecessorPending()),
+        ('second', 'pending', a, projection.ProjectionPredecessorPending()),
+        ('malformed', 'pending', private, projection.ProjectionBlocked(private)),
+        ('held', 'pending', b, ValueError()),
+        (
+            'finish',
+            'persisted',
+            b,
+            projection.ProjectionBlocked('privacy disposition requires a source deletion tombstone'),
+        ),
+        ('legacy', 'persisted', None, projection.BatchPrivacyBlocked('account_deleted')),
+        ('unread', 'persisted', a, projection.BatchPrivacyBlocked(private)),
+    ]
+    failures = {}
+    for sid, state, digest, error in cases:
+        log.commit('owner', sid, sid, [sid], state=state)
+        log.jobs[sid]['worker_image_digest'] = b
+        if digest is not None:
+            log.results[sid]['result']['worker_image_digest'] = digest
+        failures[sid] = error
+
+    real_read = log.read
+
+    def read(sid):
+        if sid == 'unread':
+            raise failures[sid]
+        return real_read(sid)
+
+    def project(sid, *args):
+        raise failures[sid]
+
+    monkeypatch.setattr(log, 'read', read)
+    monkeypatch.setattr(projector, '_project_read', project)
+    monkeypatch.setattr(projector, 'resolve_failing_head', lambda *args: True)
+    with caplog.at_level('INFO', logger=projection.logger.name):
+        counts = projector.sweep()
+    assert counts == {'completed': 0, 'waiting': 0, 'blocked': 7, 'error': 1}
+    action = 'sweep' if contention else 'sweep_blocked'
+    (summary,) = (r.getMessage() for r in caplog.records if 'blocked_groups=' in r.getMessage())
+    assert f'action={action} outcome=summary' in summary
+    assert private not in summary
+    assert 'blocked=7 error=1' in summary
+    assert json.loads(summary.split('blocked_groups=')[1]) == [
+        ['failing_head_held', b, 1],
+        ['other', 'unknown', 1],
+        ['predecessor_pending', a, 2],
+        ['privacy_account_deleted', 'unknown', 1],
+        ['privacy_unknown', 'unknown', 1],
+        ['source_deletion_tombstone_required', b, 1],
+    ]
+
+
+@pytest.mark.skipif(shutil.which('jq') is None, reason='Release readback requires jq')
+def test_release_command_reconciles_actual_sweep_logs(monkeypatch, tmp_path, caplog):
+    switches(monkeypatch, chain_on=False, pending_on=True)
+    revision = 'backend-integration-test'
+    formatter = JsonFormatter('backend-integration', 'test', None)
+    entries = []
+    for contention in (False, True):
+        log = ResultLog(async_projection=False)
+        log.policy['projection_contention'] = contention
+        for segment in ('first', 'second'):
+            log.commit('owner', segment, segment, [segment])
+        projector = projector_for(log)
+        monkeypatch.setattr(projector, '_project_read', Mock(side_effect=projection.ProjectionPredecessorPending()))
+        caplog.clear()
+        with caplog.at_level('INFO', logger=projection.logger.name):
+            assert projector.sweep()['blocked'] == 2
+        (record,) = (r for r in caplog.records if 'blocked_groups=' in r.getMessage())
+        entries.append(
+            {'jsonPayload': json.loads(formatter.format(record))}
+            if contention
+            else {'textPayload': record.getMessage()}
+        )
+
+    # Substitute only the Cloud Logging read. The production script, shell
+    # pipeline and jq program run unmodified against the emitted log records.
+    gcloud = tmp_path / 'gcloud'
+    gcloud.write_text('#!/bin/sh\ncat\n')
+    gcloud.chmod(0o755)
+    command = Path(__file__).resolve().parents[2] / 'scripts' / 'projection_sweep_blocked_counts.sh'
+
+    def readback():
+        return subprocess.run(
+            [str(command), 'synthetic-project', revision],
+            input=json.dumps(entries),
+            text=True,
+            capture_output=True,
+            env={**os.environ, 'PATH': f"{tmp_path}:{os.environ['PATH']}"},
+        )
+
+    valid = readback()
+    assert valid.returncode == 0, valid.stderr
+    assert json.loads(valid.stdout) == {
+        'revision': revision,
+        'summaries': 2,
+        'blocked': 4,
+        'groups': [{'reason': 'predecessor_pending', 'worker_image_digest': 'unknown', 'blocked': 4}],
+    }
+    entries[0]['textPayload'] = entries[0]['textPayload'].replace('blocked=2 ', 'blocked=3 ')
+    mismatch = readback()
+    assert mismatch.returncode != 0
+    assert 'blocked groups differ from sweep total' in mismatch.stderr
 
 
 def test_single_segment_contents_hand_off_the_page_row_too():
@@ -502,7 +713,9 @@ def test_pending_page_skips_receipts_and_follow_ups_still_run(monkeypatch):
     projector.sweep()
     assert projector.has_async_followups
     pages = [call for call in recorder.calls if call[0] == 'projection_page']
-    assert [dict(call[2]).get('states') for call in pages] == [('pending',), ('persisted', 'ready')]
+    # The pending page is two queries since 2026-11-13: the newest commits, then the main cursor.
+    assert [dict(call[2]).get('states') for call in pages] == [('pending',), ('pending',), ('persisted', 'ready')]
+    assert [dict(call[2]).get('limit') for call in pages[:2]] == [50, 100]
     # Async receipts are not replayed through the assignment claim/check.
     assert [call for call in recorder.calls if call[0] in {'session', 'check'}] == []
 
@@ -524,7 +737,7 @@ async def test_no_follow_up_is_starved_behind_a_pending_backlog(monkeypatch):
     service = Serving(MemoryStore(), projector=projector)
     started = []
 
-    async def run(self, segment):
+    async def run(self, segment, *, source='discovered'):
         started.append(segment)
 
     monkeypatch.setattr(projection_followup.ProjectionFollowups, 'run', run)

@@ -492,6 +492,54 @@ function _ios_device_is_physical() {
   [[ "$emulator" == "false" ]]
 }
 
+# The CocoaPods CDN fails transiently ("Error in the HTTP2 framing layer"). Retry, and after the
+# first failure drop --repo-update: the local specs repo can already resolve this Podfile.lock.
+function pod_install_with_retry() {
+  local attempt
+  for attempt in 1 2 3; do
+    if [[ "$attempt" == 1 ]]; then
+      pod install --repo-update && return 0
+    else
+      pod install && return 0
+    fi
+    echo "⚠️  pod install failed (attempt $attempt of 3)." >&2
+    [[ "$attempt" == 3 ]] || sleep "${OMI_POD_RETRY_DELAY_S:-5}"
+  done
+  return 1
+}
+
+# This Mac's address on the local network, for a phone to reach the local stack.
+function detect_mac_lan_host() {
+  local iface addr
+  for iface in en0 en1; do
+    addr=$(ipconfig getifaddr "$iface" 2>/dev/null || true)
+    if [[ -n "$addr" ]]; then
+      echo "$addr"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# A phone build against the local stack only works if the stack answers at the address baked into
+# the build. Probe it from this Mac, so a stack started without OMI_DEV_HOST (loopback only) fails
+# here instead of producing an app that hangs on its loading screen. This proves the Mac reaches it,
+# not the phone (a phone on another network still cannot).
+function check_local_stack_reachable() {
+  local host="$1" api_base_url="$2"
+  if [[ "${OMI_SKIP_LOCAL_STACK_CHECK:-}" == 1 ]]; then
+    return 0
+  fi
+  local auth_port="${OMI_FIREBASE_AUTH_EMULATOR_PORT:-9099}"
+  if ! curl -s -o /dev/null --max-time 3 "$api_base_url" \
+    || ! curl -s -o /dev/null --max-time 3 "http://${host}:${auth_port}/"; then
+    echo "❌ The local stack does not answer (backend ${api_base_url}, Auth emulator ${host}:${auth_port})." >&2
+    echo "   Start it for a phone with: OMI_DEV_HOST=${host} make dev-up" >&2
+    echo "   (without OMI_DEV_HOST it listens on loopback only). OMI_SKIP_LOCAL_STACK_CHECK=1 builds anyway." >&2
+    return 1
+  fi
+}
+
 # #########
 # Build iOS
 # #########
@@ -538,18 +586,39 @@ function run_build_ios() {
   if _ios_device_is_physical "$device_id"; then
     physical_device=1
   fi
-  if [[ "$flavor" == "dev" && -z "${OMI_DEV_HOST:-}" && "$physical_device" == 1 ]]; then
-    echo "⚠️  Building for a physical device with OMI_DEV_HOST unset — the dev backend" >&2
-    echo "   will default to 127.0.0.1, which on the device is itself, not this Mac." >&2
-    echo "   Set OMI_DEV_HOST to this Mac's LAN or Tailscale address before running" >&2
-    echo "   both setup.sh and make dev-up, or the app will hang waiting for the" >&2
-    echo "   backend. See the physical-device tip in docs/doc/developer/AppSetup.mdx." >&2
+  if [[ "$flavor" == "dev" && "$physical_device" == 1 ]]; then
+    # 127.0.0.1 on the phone is the phone itself: use this Mac's LAN address when none is set.
+    local device_host="${OMI_DEV_HOST:-}"
+    if [[ -z "$device_host" ]] && device_host=$(detect_mac_lan_host); then
+      echo "ℹ️  Physical device and OMI_DEV_HOST unset: building against this Mac at ${device_host}." >&2
+    fi
+    case "$device_host" in
+      "" | 127.* | localhost | ::1)
+        echo "❌ A physical device cannot reach a local stack at '${device_host:-127.0.0.1}'." >&2
+        echo "   Set OMI_DEV_HOST to this Mac's LAN or Tailscale address for both setup.sh and make dev-up." >&2
+        return 1
+        ;;
+    esac
+    # Only the build's defines change; app/.dev.env stays loopback for hermetic tests
+    # (Env.apiBaseUrl prefers the define).
+    local api_base_url="${OMI_LOCAL_API_BASE_URL:-http://${device_host}:8000/}"
+    check_local_stack_reachable "$device_host" "$api_base_url" || return 1
+    local rewritten=()
+    for arg in "${flutter_args[@]}"; do
+      case "$arg" in
+        --dart-define=OMI_API_BASE_URL=* | --dart-define=OMI_FIREBASE_AUTH_EMULATOR_HOST=*) ;;
+        *) rewritten+=("$arg") ;;
+      esac
+    done
+    flutter_args=("${rewritten[@]}"
+      "--dart-define=OMI_API_BASE_URL=$api_base_url"
+      "--dart-define=OMI_FIREBASE_AUTH_EMULATOR_HOST=$device_host")
   fi
   if [[ "$flavor" == "dev" && -z "$mode_flag" && "$physical_device" == 1 ]]; then
     warn_ios_debug_build_untethered
   fi
   flutter pub get \
-    && pushd ios && pod install --repo-update && popd \
+    && pushd ios && pod_install_with_retry && popd \
     && dart run build_runner build \
     && flutter run --flavor "$flavor" -d "$device_id" "${flutter_args[@]}"
 }

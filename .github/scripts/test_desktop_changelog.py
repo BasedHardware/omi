@@ -11,6 +11,10 @@ on every platform.
 from __future__ import annotations
 
 import importlib.util
+import json
+import os
+import shutil
+import subprocess
 import tempfile
 import unittest
 import unittest.mock
@@ -228,6 +232,74 @@ class MergeBoundaryAgreementTests(unittest.TestCase):
         self.assertEqual(code, 1)
 
 
+@unittest.skipUnless(shutil.which("git"), "git binary required for the diff gate fixtures")
+class RenamePairingTests(unittest.TestCase):
+    """Integration sync 15: a new fragment identical to a deleted one paired as R100 and vanished."""
+
+    OLD_FRAGMENT = "desktop/macos/changelog/unreleased/20260901-old.json"
+    NEW_FRAGMENT = "desktop/macos/changelog/unreleased/20261021-new.json"
+    SOURCE = "desktop/macos/Desktop/Sources/AppDelegate.swift"
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        # checker.run_git uses the process cwd and environment; drop GIT_* so a hook's
+        # GIT_DIR cannot point the checker at the outer repository.
+        clean_env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        env_patch = unittest.mock.patch.dict(os.environ, clean_env, clear=True)
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        previous_cwd = os.getcwd()
+        os.chdir(self.repo)
+        self.addCleanup(os.chdir, previous_cwd)
+        self.git("init", "-q")
+        # Force rename detection so these fixtures fail without --no-renames on any host config.
+        self.git("config", "diff.renames", "true")
+
+    def git(self, *args: str) -> str:
+        return subprocess.check_output(
+            [
+                "git",
+                "-c",
+                "user.email=desktop-changelog-test@example.invalid",
+                "-c",
+                "user.name=desktop-changelog-test",
+                *args,
+            ],
+            text=True,
+            cwd=self.repo,
+        ).strip()
+
+    def commit(self, files: dict[str, str]) -> str:
+        for name, content in files.items():
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "fixture")
+        return self.git("rev-parse", "HEAD")
+
+    def test_new_fragment_identical_to_deleted_one_counts_as_added(self) -> None:
+        base = self.commit({self.SOURCE: "// v1\n", self.OLD_FRAGMENT: '{"kind": "none"}\n'})
+        self.git("rm", "-q", self.OLD_FRAGMENT)
+        head = self.commit({self.SOURCE: "// v2\n", self.NEW_FRAGMENT: '{"kind": "none"}\n'})
+
+        self.assertEqual(checker.added_unreleased_fragment_paths(base, head), [self.NEW_FRAGMENT])
+        self.assertTrue(checker.has_new_unreleased_fragment(base, head))
+
+    def test_renamed_desktop_source_still_requires_a_changelog(self) -> None:
+        base = self.commit({self.SOURCE: "// v1\n"})
+        renamed = "desktop/macos/Desktop/Sources/AppLifecycle.swift"
+        self.git("mv", self.SOURCE, renamed)
+        head = self.commit({})
+
+        requiring = [
+            path for path in checker.changed_files(base, head) if checker.is_desktop_change_requiring_changelog(path)
+        ]
+        self.assertEqual(requiring, [renamed])
+
+
 class NoneKindFragmentIOTests(unittest.TestCase):
     def test_none_kind_fragment_contributes_no_release_notes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -240,6 +312,54 @@ class NoneKindFragmentIOTests(unittest.TestCase):
             path = Path(tmp) / "20260818-dead-code.json"
             changelog.write_json(path, {"kind": "none"})
             self.assertEqual(changelog.read_unreleased_fragment(path), [])
+
+
+class BundledNodeRuntimeReleaseNoteTests(unittest.TestCase):
+    def test_runtime_note_uses_verified_artifact_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt = Path(tmp) / "smoke.json"
+            receipt.write_text(json.dumps({"ok": True, "bundled_node_version": "v22.23.5"}))
+            self.assertEqual(changelog.verified_runtime_version(receipt), "v22.23.5")
+            for result in (
+                {"ok": False, "bundled_node_version": "v22.23.5"},
+                {"ok": True},
+                {"ok": True, "bundled_node_version": "v24.0.0"},
+                [],
+            ):
+                receipt.write_text(json.dumps(result))
+                with self.assertRaises(changelog.ChangelogError):
+                    changelog.verified_runtime_version(receipt)
+            receipt.write_text("broken")
+            with self.assertRaises(changelog.ChangelogError):
+                changelog.verified_runtime_version(receipt)
+
+    def test_reads_pinned_bundled_node_runtime_version_from_prepare_script(self) -> None:
+        self.assertEqual(changelog.bundled_node_runtime_version(), "v22.23.5")
+
+    def test_with_bundled_runtime_note_replaces_stale_runtime_note(self) -> None:
+        notes = changelog.with_bundled_runtime_note(
+            ["Fixed audio routing", "Bundled Node.js runtime: v22.19.0"],
+            runtime_version="v22.23.5",
+        )
+        self.assertEqual(
+            notes,
+            ["Fixed audio routing", "Bundled Node.js runtime: v22.23.5"],
+        )
+        self.assertEqual(
+            changelog.with_bundled_runtime_note(notes, runtime_version="v22.23.5"),
+            notes,
+        )
+
+    def test_latest_release_changes_publishes_bundled_runtime_version(self) -> None:
+        with unittest.mock.patch.object(
+            changelog,
+            "release_entries",
+            return_value=[{"version": "0.12.99", "date": "2026-11-06", "changes": ["Improved desktop stability"]}],
+        ):
+            self.assertEqual(
+                changelog.latest_release_changes(),
+                ["Improved desktop stability", "Bundled Node.js runtime: v22.23.5"],
+            )
 
 
 if __name__ == "__main__":

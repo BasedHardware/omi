@@ -45,7 +45,9 @@ def merge():
     the same module its patches target.
     """
     database_pkg = ModuleType("database")
-    database_pkg.__path__ = []  # type: ignore[attr-defined]
+    # Resolve pure database helpers (including the merge-receipt policy) while
+    # keeping the client and IO modules below explicitly isolated.
+    database_pkg.__path__ = [str(_BACKEND / 'database')]  # type: ignore[attr-defined]
 
     client_stub = ModuleType("database._client")
     client_stub.db = MagicMock(name="db")
@@ -61,6 +63,11 @@ def merge():
     tombstones_stub.COLLECTION = "deleted_conversations"
     tombstones_stub.is_deleted = MagicMock(return_value=False)
     tombstones_stub.record_deletion = MagicMock()
+
+    record_audio_stub = ModuleType("database.record_audio")
+    record_audio_stub.fence_record_audio_removal = MagicMock(
+        side_effect=AssertionError('copy cannot remove source custody')
+    )
 
     vector_db_stub = ModuleType("database.vector_db")
     vector_db_stub.delete_vector = MagicMock()
@@ -131,6 +138,8 @@ def merge():
         "database._client": client_stub,
         "database.conversations": conversations_stub,
         "database.conversation_tombstones": tombstones_stub,
+        "database.record_audio": record_audio_stub,
+        "database.conversations_v3_backfill_runs": ModuleType("database.conversations_v3_backfill_runs"),
         "database.vector_db": vector_db_stub,
         "utils.cloud_tasks": cloud_tasks_stub,
         "utils.other.storage": storage_stub,
@@ -392,6 +401,7 @@ class TestListAudioChunksBatchAware:
             mock_blob = MagicMock()
             mock_blob.name = name
             mock_blob.size = 1000
+            mock_blob.metadata = None
             mock_blobs.append(mock_blob)
         mock_bucket.list_blobs.return_value = mock_blobs
         storage_mod.storage_client.bucket.return_value = mock_bucket
@@ -582,6 +592,7 @@ class TestDownloadAudioChunksMergeBatchAware:
             mb = MagicMock()
             mb.name = name
             mb.size = size
+            mb.metadata = None
             list_blobs.append(mb)
         mock_bucket.list_blobs.return_value = list_blobs
 
@@ -691,6 +702,52 @@ class TestDownloadAudioChunksMergeBatchAware:
 
 class TestCopyAudioChunksForMergeBatchAware:
     """Tests for _copy_audio_chunks_for_merge preserving batch blob filenames."""
+
+    @pytest.mark.parametrize('complete', [True, False])
+    def test_merge_projects_pinned_regional_raw_into_normal_chunks(self, merge, monkeypatch, complete):
+        regional = 'canonical-test-bucket'
+        monkeypatch.setenv('BUCKET_AUDIO_CANONICAL_REGIONAL', regional)
+        client = MagicMock()
+        monkeypatch.setattr(merge, '_get_storage_client', lambda: client)
+        conv_db = MagicMock()
+        monkeypatch.setattr(merge, 'conversations_db', conv_db)
+        chunk = {
+            'bucket': regional,
+            'generation': 321,
+            'path': 'raw-live/uid/conv-old/capture-hash.bin',
+            'timestamp': 1000.25,
+            'span': {'start': 1000.25, 'samples': 2, 'sample_rate': 16000},
+        }
+        monkeypatch.setattr(merge, 'list_audio_chunks', MagicMock(return_value=[chunk]))
+        pcm = b'\x01\x00' * (2 if complete else 1)
+        read = MagicMock(return_value=pcm)
+        write = MagicMock()
+        monkeypatch.setattr(storage_mod, 'download_audio_chunks_and_merge', read)
+        monkeypatch.setattr(storage_mod, 'upload_audio_chunks_batch', write)
+
+        with stub_modules({"utils.other.storage": storage_mod}):
+            if complete:
+                merge._copy_audio_chunks_for_merge('uid', [{'id': 'conv-old'}], 'conv-new')
+                write.assert_called_once_with(
+                    [{'timestamp': chunk['timestamp'], 'data': pcm, 'span': chunk['span']}], 'uid', 'conv-new'
+                )
+                conv_db.create_audio_files_from_chunks.assert_called_once_with('uid', 'conv-new')
+            else:
+                with pytest.raises(ValueError, match='complete span'):
+                    merge._copy_audio_chunks_for_merge('uid', [{'id': 'conv-old'}], 'conv-new')
+                write.assert_not_called()
+                conv_db.create_audio_files_from_chunks.assert_not_called()
+        read.assert_called_once_with(
+            'uid',
+            'conv-old',
+            [chunk['timestamp']],
+            fill_gaps=False,
+            sample_rate=16000,
+            listed_chunks=[chunk],
+            strict_sources=True,
+        )
+        client.bucket.return_value.copy_blob.assert_not_called()
+        client.bucket.return_value.list_blobs.assert_not_called()
 
     def test_copy_preserves_batch_filename(self, merge, monkeypatch):
         """Batch blob filenames are preserved during copy (not renamed to single-timestamp)."""
@@ -865,6 +922,33 @@ class TestBatchUploadNoOverwriteByContent:
             with pytest.raises(ValueError):
                 storage_mod.upload_audio_chunks_batch(self._chunks(b'\x06' * 200), 'uid', 'conv')
         assert bytes(written) == b''
+
+    @patch.object(storage_mod, 'users_db')
+    def test_reconcile_prefix_false_skips_the_replay_listing(self, mock_users_db):
+        """GCS-3b: reconcile_prefix=False skips the replay-reconcile listing.
+
+        The write stays create-only (span path), so a precondition collision
+        still re-runs reconciliation on the upload's own retry loop.
+        """
+        mock_users_db.get_data_protection_level.return_value = 'standard'
+        reconcile_calls = []
+
+        def counting_reconcile(*args, **kwargs):
+            reconcile_calls.append(kwargs)
+            return 0, []
+
+        with patch.object(storage_mod, 'reconcile_audio_chunk_prefix', counting_reconcile):
+            _bucket, _blob, written = self._bucket_with_existing(None)
+            paths = storage_mod.upload_audio_chunks_batch(
+                self._chunks(b'\x07' * 200), 'uid', 'conv', reconcile_prefix=False
+            )
+            assert reconcile_calls == [], 'the replay-reconcile listing must be skipped'
+            assert paths == ['chunks/uid/conv/1000.000.batch.bin']
+            assert bytes(written) == b'\x07' * 200, 'the payload still writes create-only'
+
+            self._bucket_with_existing(None)
+            storage_mod.upload_audio_chunks_batch(self._chunks(b'\x07' * 200), 'uid', 'conv')
+            assert len(reconcile_calls) == 1, 'the default reconciles as before'
 
     @patch.object(storage_mod, 'users_db')
     def test_unreadable_existing_blob_fails_closed(self, mock_users_db):

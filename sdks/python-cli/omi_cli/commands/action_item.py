@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
 import typer
 from rich.markup import escape
 
 from omi_cli.client import path_segment
-from omi_cli.datetime_options import ISO_DATETIME_FORMATS
+from omi_cli.datetime_options import ISO_DATETIME_FORMATS, as_utc
 from omi_cli.errors import NotFoundError, UsageError
 from omi_cli.output import shorten
+from omi_cli.validation import bounded_text
 
 if TYPE_CHECKING:
     from omi_cli.main import AppContext
@@ -41,14 +42,11 @@ def list_action_items(
     offset: int = typer.Option(0, "--offset", min=0),
 ) -> None:
     ctx = _ctx(typer_ctx)
-    if start_date is not None and end_date is not None:
-        s_cmp = start_date.astimezone(timezone.utc) if start_date.tzinfo is not None else start_date.replace(tzinfo=timezone.utc)
-        e_cmp = end_date.astimezone(timezone.utc) if end_date.tzinfo is not None else end_date.replace(tzinfo=timezone.utc)
-        if s_cmp > e_cmp:
-            raise UsageError(
-                message="Invalid date range",
-                detail="--start-date cannot be later than --end-date.",
-            )
+    if start_date is not None and end_date is not None and as_utc(start_date) > as_utc(end_date):
+        raise UsageError(
+            message="Invalid date range",
+            detail="--start-date cannot be later than --end-date.",
+        )
 
     params: dict[str, object] = {"limit": limit, "offset": offset}
     if completed is not None:
@@ -122,12 +120,8 @@ def create_action_item(
     due_at: Optional[datetime] = typer.Option(None, "--due-at", formats=ISO_DATETIME_FORMATS, help="ISO datetime."),
 ) -> None:
     ctx = _ctx(typer_ctx)
-    if not description or not description.strip():
-        raise UsageError(
-            message="Invalid description",
-            detail="Description cannot be empty or whitespace.",
-        )
-    body: dict[str, object] = {"description": description.strip(), "completed": completed}
+    description = bounded_text(description, label="description")
+    body: dict[str, object] = {"description": description, "completed": completed}
     if due_at is not None:
         body["due_at"] = due_at.isoformat()
     with ctx.make_client() as client:
@@ -155,7 +149,7 @@ def update_action_item(
         )
     body: dict[str, object] = {}
     if description is not None:
-        body["description"] = description.strip()
+        body["description"] = bounded_text(description, label="description")
     if completed is not None:
         body["completed"] = completed
     if clear_due_at:

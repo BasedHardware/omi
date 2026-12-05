@@ -19,6 +19,7 @@ import pytest
 
 from config import conversation_smart_merge as config
 from config import merge_ancestry
+from config.record_wal_duplicate import SETTLED_FIELD
 from database import conversations as conversations_db
 from database.legal_holds import DestructiveOperationInProgress
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
@@ -446,6 +447,15 @@ def test_absorb_writes_ancestor_updates_in_the_same_transaction(world):
     assert next(patch for path, patch in absorb.updates if path[-1] == 'g1')['sync_merged_into'] == 'p'
 
 
+def test_smart_merge_refuses_to_repoint_a_settled_wal_donor(world):
+    _setup_pair(world)
+    world.raw('g1')[SETTLED_FIELD] = True
+    before = _rows_without_decision(world)
+    assert world.finish('n') is False
+    assert _rows_without_decision(world) == before
+    assert not world.retracted
+
+
 def test_flatten_replay_does_not_duplicate_cleanup(world):
     _setup_pair(world)
     assert world.finish('n') is True
@@ -468,7 +478,8 @@ def test_flatten_off_donor_with_ancestry_is_ineligible(world, reads):
     assert not any(path[-1] in ('g1', 'g2') for _, path in reads)
 
 
-def test_flatten_off_plain_pair_keeps_baseline_write_shape(world, reads):
+def test_flatten_off_plain_pair_keeps_baseline_write_shape(world, reads, monkeypatch):
+    monkeypatch.setenv('CONVERSATION_OCCASION_RELEVANCE_ENABLED', 'false')
     world.add('p', 0, 10)
     world.add('n', 15, 10)
     world.raw('n')['sync_content_revision'] = 7
@@ -534,6 +545,17 @@ def test_flatten_off_persisted_patches_equal_absorb_payloads_output(world, monke
         UID, survivor_patch['transcript_segments'], bool(survivor_patch.get('transcript_segments_compressed'))
     )
     decoded_patch.pop('transcript_segments_compressed', None)
+    # Recording metadata is global even when ancestor flattening is disabled.
+    expected_survivor.update(
+        recorded_start=T0,
+        recorded_end=T0 + timedelta(minutes=25),
+        arrival_at=survivor_in['arrival_at'],
+        clock='device',
+        recording_speaker_scopes=['legacy-conversation:n:0'],
+    )
+    # The survivor must keep its original creation epoch for the first-week
+    # stamp; this metadata is carried by the write path, outside absorb_payloads.
+    assert decoded_patch.pop('created_at') == survivor_in['created_at']
     assert decoded_patch == expected_survivor
     assert donor_patch == expected_donor
     audit = world.store.rows[_audit_path('n')]
@@ -763,7 +785,7 @@ def test_off_keeps_sync_donor_temporal_fallback(world):
 def test_sync_absorb_then_smart_merge_flattens_one_hop(world):
     world.add('p', 0, 10)
     world.add('n', 15, 10, sync_content_revision=2)
-    world.add('g', 14, 2, sync_content_revision=1)
+    world.add('g', 14, 2, sync_content_revision=1, structured={})
     _seed_index(world, 'n', 'g')
     start_ids = {seg['id'] for cid in ('p', 'n', 'g') for seg in world.transcript(cid)}
     result, _, _ = _assign(world, _sync_chunk('wal-7', 15, minutes=2), target_id='n')
@@ -780,10 +802,22 @@ def test_sync_absorb_then_smart_merge_flattens_one_hop(world):
     assert len(ids) == len(expected)
 
 
+def test_sync_absorb_refuses_to_reassign_a_settled_wal_donor(world):
+    world.add('n', 15, 10, sync_content_revision=2)
+    world.add('g', 14, 2, sync_content_revision=1, structured={})
+    _seed_index(world, 'n', 'g')
+    world.raw('g')[SETTLED_FIELD] = True
+    before = deepcopy(world.store.rows)
+    with pytest.raises(SyncAssignmentConflict) as denied:
+        _assign(world, _sync_chunk('wal-protected', 15, minutes=2), target_id='n')
+    assert denied.value.subtype == 'ancestry_flatten_rejected'
+    assert world.store.rows == before
+
+
 def test_smart_merge_then_sync_absorb_flattens_new_donor_ancestry(world, monkeypatch):
     monkeypatch.setenv('SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST', UID)
     _flattened_world(world)
-    world.add('d', 20, 8, sync_content_revision=1)
+    world.add('d', 20, 8, sync_content_revision=1, structured={})
     world.add('g3', 19, 2)
     _tombstone(world, 'g3', merged_into='d')
     world.raw('d')['sync_merged_from'] = ['g3']
@@ -806,7 +840,7 @@ def test_smart_merge_then_sync_absorb_flattens_new_donor_ancestry(world, monkeyp
 
 def test_invalid_grand_donor_blocks_the_whole_assignment(world):
     _flattened_world(world)
-    world.add('d', 20, 8, sync_content_revision=1)
+    world.add('d', 20, 8, sync_content_revision=1, structured={})
     world.raw('d')['sync_merged_from'] = ['missing-ancestor']
     _seed_index(world, 'd')
     before = deepcopy(world.store.rows)
@@ -819,7 +853,7 @@ def test_size_rollover_abandons_the_flatten_plan_without_ancestor_writes(world, 
     from utils.sync import assignment
 
     _flattened_world(world)
-    world.add('d', 24, 8, sync_content_revision=1)
+    world.add('d', 24, 8, sync_content_revision=1, structured={})
     world.add('g3', 23, 2)
     _tombstone(world, 'g3', merged_into='d')
     world.raw('d')['sync_merged_from'] = ['g3']
@@ -844,7 +878,7 @@ def test_size_rollover_abandons_the_flatten_plan_without_ancestor_writes(world, 
 
 def test_over_cap_sync_donor_ancestry_conflicts_before_grand_reads(world, reads):
     _flattened_world(world)
-    world.add('d', 20, 8, sync_content_revision=1)
+    world.add('d', 20, 8, sync_content_revision=1, structured={})
     world.raw('d')['sync_merged_from'] = [f'zz{i}' for i in range(12)]
     _seed_index(world, 'd')
     before = deepcopy(world.store.rows)
@@ -858,7 +892,7 @@ def test_over_cap_sync_donor_ancestry_conflicts_before_grand_reads(world, reads)
 @pytest.mark.parametrize('bad', [[{'a': 1}], 'notalist', 42], ids=['unhashable', 'non_list', 'non_string'])
 def test_malformed_sync_donor_ancestry_conflicts_without_typeerror(world, bad):
     _flattened_world(world)
-    world.add('d', 20, 8, sync_content_revision=1)
+    world.add('d', 20, 8, sync_content_revision=1, structured={})
     world.raw('d')['sync_merged_from'] = bad
     _seed_index(world, 'd')
     before = deepcopy(world.store.rows)
@@ -870,7 +904,7 @@ def test_malformed_sync_donor_ancestry_conflicts_without_typeerror(world, bad):
 def test_ordinary_sync_merge_keeps_no_flatten_cap(world):
     """A normal sync intake with many fragments stays under the old behavior."""
     for i in range(12):
-        world.add(f'f{i}', 0, 10, sync_content_revision=1)
+        world.add(f'f{i}', 0, 10, sync_content_revision=1, structured={})
     _seed_index(world, *(f'f{i}' for i in range(12)))
     result, created, _ = _assign(world, _sync_chunk('wal-10', 2, minutes=6), target_id='f0')
     assert not created
@@ -1038,7 +1072,7 @@ def test_flatten_cleanup_copies_donor_and_ancestor_audio_once(world, monkeypatch
         def blob(self, name):
             return _Blob(name)
 
-        def copy_blob(self, source_blob, bucket, new_path):
+        def copy_blob(self, source_blob, bucket, new_path, **preconditions):
             copied_paths.append(new_path)
             blobs[new_path] = True
 
@@ -1164,6 +1198,7 @@ def test_default_caps_refuse_a_flatten_eligible_pair(capped_pair, monkeypatch):
 
 
 def test_flattened_lineage_delete_purges_every_source(world, monkeypatch):
+    from database import batch_pipeline_purge
     from tests.unit.test_delete_conversation_cascade import _FakeFirestore
     from utils.conversations import merge_conversations
     from utils.other import storage
@@ -1186,7 +1221,7 @@ def test_flattened_lineage_delete_purges_every_source(world, monkeypatch):
             blobs.pop(self.name, None)
 
     class _Bucket:
-        def list_blobs(self, prefix=''):
+        def list_blobs(self, prefix='', *, versions=False):
             return [_Blob(name) for name in list(blobs) if name.startswith(prefix)]
 
     for cid in ('p', 'n', 'g1', 'g2'):
@@ -1213,11 +1248,19 @@ def test_flattened_lineage_delete_purges_every_source(world, monkeypatch):
             for key in [key for key, row in memory_map.items() if row['conversation_id'] == cid]:
                 del memory_map[key]
 
-    calls = {'vector': [], 'index': [], 'survivor': []}
+    calls = {'vector': [], 'index': [], 'survivor': [], 'batch_purge': []}
     monkeypatch.setattr(merge_conversations, 'firestore_db', store)
+    monkeypatch.setattr(merge_conversations, '_purge_rederive_priors', lambda *a: None)
     # Merge-source tombstone writes go through their own module-level client;
     # bind it to the same fake store or the write hits real Firestore.
     monkeypatch.setattr(merge_conversations.conversation_tombstones, 'db', store)
+
+    def purge_batch(uid, *, conversation_id):
+        owner = store.collection('users').document(uid)
+        assert owner.collection('deleted_conversations').document(conversation_id).exists
+        calls['batch_purge'].append(conversation_id)
+
+    monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', purge_batch)
     monkeypatch.setattr(merge_conversations, 'MemoryService', FakeMemoryService)
     monkeypatch.setattr(merge_conversations, 'retraction_can_be_skipped', lambda *a, **k: False)
     monkeypatch.setattr(merge_conversations, 'delete_vector', lambda uid, cid: calls['vector'].append(cid))
@@ -1262,6 +1305,7 @@ def test_flattened_lineage_delete_purges_every_source(world, monkeypatch):
         assert f'users/{UID}/conversations/{cid}/photos/ph' in deleted
         assert f'users/{UID}/conversations/{cid}/deepgram_streaming/seg' in deleted
         assert cid in calls['vector']
+    assert sorted(calls['batch_purge']) == ['g1', 'g2', 'n']
     assert calls['survivor'] == ['p']
     assert not memory_map
     assert not task_map
@@ -1301,3 +1345,15 @@ def test_ordinary_target_hint_falls_back_without_chain_checks(world):
     assert created is True
     assert world.raw('g1')['sync_merged_into'] == 'n'
     assert world.raw('n')['sync_merged_into'] == 'p'
+
+
+def test_absorb_cap_checks_every_inherited_redirect_before_writing(world):
+    _setup_pair(world)
+    world.raw('g1')['retained_metadata'] = 'x' * (801 * 1024)
+    before = deepcopy(world.store.rows)
+    assert not world.finish('n')
+    assert world.raw('n')['smart_merge_decision']['reason'] == 'size_cap_stop'
+    for cid in ('p', 'g1', 'g2'):
+        assert world.raw(cid) == before[_path(cid)]
+    assert not world.raw('n').get('deleted')
+    assert not world.retracted and not world.processed

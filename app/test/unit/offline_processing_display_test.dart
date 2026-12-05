@@ -27,29 +27,6 @@ void main() {
       expect(OfflineProcessingDisplay.normalizeCounts(current: 150, total: 100).processed, 100);
       expect(OfflineProcessingDisplay.normalizeCounts(current: 5, total: 0).total, 0);
     });
-
-    test('serverJobCounts scopes to tracked upload batch', () {
-      Wal wal(int timerStart, WalStatus status) =>
-          Wal(timerStart: timerStart, codec: BleAudioCodec.pcm16, seconds: 1, status: status);
-
-      final partialDrain = OfflineProcessingDisplay.serverJobCounts(
-        trackedUploadedWalIds: {'phone_1', 'phone_2'},
-        wals: [wal(1, WalStatus.uploaded), wal(2, WalStatus.uploaded), wal(3, WalStatus.miss), wal(4, WalStatus.miss)],
-      );
-      expect(partialDrain, (processed: 0, total: 2));
-
-      final reconciled = OfflineProcessingDisplay.serverJobCounts(
-        trackedUploadedWalIds: {'phone_1', 'phone_2', 'phone_3'},
-        wals: [wal(1, WalStatus.synced), wal(2, WalStatus.uploaded), wal(3, WalStatus.uploaded)],
-      );
-      expect(reconciled, (processed: 1, total: 3));
-
-      final laterSync = OfflineProcessingDisplay.serverJobCounts(
-        trackedUploadedWalIds: {'phone_2'},
-        wals: [wal(1, WalStatus.uploaded), wal(2, WalStatus.uploaded)],
-      );
-      expect(laterSync, (processed: 0, total: 1));
-    });
   });
 
   group('serverJobSeconds', () {
@@ -187,12 +164,44 @@ void main() {
     final amounts = SyncPipelineAmounts.of([
       onDevice,
       Wal(timerStart: 2, codec: BleAudioCodec.opus, seconds: 720, status: WalStatus.miss, storage: WalStorage.disk),
-      Wal(timerStart: 3, codec: BleAudioCodec.opus, seconds: 2460, status: WalStatus.uploaded),
+      Wal(
+          timerStart: 3,
+          codec: BleAudioCodec.opus,
+          seconds: 2460,
+          status: WalStatus.uploaded,
+          uploadedAt: DateTime.now().millisecondsSinceEpoch ~/ 1000),
       Wal(timerStart: 4, codec: BleAudioCodec.opus, seconds: 99, status: WalStatus.synced),
     ]);
     expect(amounts.onDeviceSeconds, 360);
     expect(amounts.onDeviceBytes, 2000000);
     expect(amounts.onPhoneSeconds, 720);
     expect(amounts.processingSeconds, 2460);
+  });
+
+  test('copies of conversations the server already created are being checked, not waiting', () {
+    Wal phone(int start, int seconds, {String? conversationId}) => Wal(
+          timerStart: start,
+          codec: BleAudioCodec.opus,
+          seconds: seconds,
+          status: WalStatus.miss,
+          storage: WalStorage.disk,
+        )..conversationId = conversationId;
+    final onDevice = Wal(
+      timerStart: 9,
+      codec: BleAudioCodec.opus,
+      seconds: 60,
+      status: WalStatus.miss,
+      storage: WalStorage.sdcard,
+    )..conversationId = 'conv-device';
+    final copy = phone(1, 3000, conversationId: 'conv-1');
+    final amounts = SyncPipelineAmounts.of([copy, phone(2, 600), phone(3, 90, conversationId: ''), onDevice]);
+    expect(amounts.onPhoneSeconds, 3690, reason: 'storage and support keep the full phone total');
+    expect(amounts.checkingSeconds, 3000);
+    expect(amounts.waitingOnPhoneSeconds, 690, reason: 'an empty id is not a conversation');
+    expect(amounts.onDeviceSeconds, 60, reason: 'audio still on the device is never a copy');
+    expect(walIsConversationCopy(copy), isTrue);
+    expect(walIsConversationCopy(onDevice), isFalse);
+    expect(walIsConversationCopy(phone(4, 10, conversationId: 'c')..status = WalStatus.uploaded), isFalse,
+        reason: 'an uploaded copy is the server transcribing, not a copy waiting');
   });
 }

@@ -1,5 +1,6 @@
 """Shared user-requested edits; domain services remain the mutation authority."""
 
+from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, cast
 
@@ -18,9 +19,15 @@ from utils.mcp_server.handlers import other as mcp_people
 from utils.retrieval.turn_refs import resolve_edit_ref, tool_error
 
 
+def _configurable(config: Any) -> Dict[str, Any]:
+    # Runtime callers may pass a non-dict despite the RunnableConfig annotation (#23408).
+    return (config.get('configurable') if isinstance(config, dict) else None) or {}
+
+
 def owner(config):
     config = config or {}
-    uid = config.get('configurable', {}).get('user_id')
+    configurable = config.get('configurable') if isinstance(config, dict) else None
+    uid = (configurable or {}).get('user_id')
     if not uid:
         raise PermissionError('Authenticated owner required')
     return uid
@@ -43,8 +50,9 @@ def update_conversation(
     a transcript or delete a whole conversation. Returns a structured undo receipt.
     """
     uid = owner(config)
+    configurable = _configurable(config)
     conversation_id, error = resolve_edit_ref(
-        config.get('configurable', {}),
+        configurable,
         'conversations',
         conversation_id,
         parameter='conversation_id',
@@ -59,7 +67,7 @@ def update_conversation(
         return tool_error('invalid_title', 'Title must contain 1 to 300 characters.')
     if overview is not None and (not overview.strip() or len(overview) > 20000):
         return tool_error('invalid_overview', 'Overview must contain 1 to 20000 characters.')
-    row = conversations.get_conversation(uid, conversation_id)
+    row = read_product_conversation(conversations.get_conversation, uid, conversation_id)
     if not row or row.get('deleted'):
         return tool_error('conversation_not_found', 'Conversation not found for the authenticated owner.')
     if row.get('is_locked'):
@@ -76,9 +84,11 @@ def update_conversation(
     if title is not None:
         structured['title'] = title.strip()
         patch['user_title'] = title.strip()
+        patch['summary_due_at'] = None
     if overview is not None:
         structured['overview'] = overview.strip()
         patch['user_overview'] = overview.strip()
+        patch['summary_due_at'] = None
     patch['structured'] = structured
     after = conversations.update_conversation_chat(uid, conversation_id, before, patch)
     summary = 'Title → ' + title.strip() if title is not None else 'Overview updated'
@@ -94,16 +104,22 @@ def rename_person(person_id: str, name: str, *, config: RunnableConfig) -> str:
     retaining the previous name as an alias. Undo restores the prior name and aliases.
     """
     uid = owner(config)
-    resolved_id, error = resolve_edit_ref(config.get('configurable', {}), 'people', person_id, parameter='person_id')
+    configurable = _configurable(config)
+    resolved_id, error = resolve_edit_ref(configurable, 'people', person_id, parameter='person_id')
     if error:
         return error
     assert resolved_id is not None
     person_id = resolved_id
+    clean_name = str(name or '').strip()
+    if not clean_name or len(clean_name) > 100:
+        return tool_error('invalid_name', 'Person name must contain 1 to 100 characters.')
     if not users.get_person(uid, person_id):
         return 'Error: person not found.'
     before = chat_edits.snapshot(uid, 'person', person_id)
     write_state = {'before': before}
-    result = mcp_people.rename_person(uid, {'person_id': person_id, 'name': name}, expected_chat_state=write_state)
+    result = mcp_people.rename_person(
+        uid, {'person_id': person_id, 'name': clean_name}, expected_chat_state=write_state
+    )
     after = write_state['after']
     summary = 'Name → ' + result['person']['name']
     record_write(uid, 'person', person_id, envelope(before, 'Person'), envelope(after, summary))
@@ -118,7 +134,8 @@ def edit_memory(memory_id: str, content: str, *, config: RunnableConfig) -> str:
     preserving canonical correction history. Returns a structured undo receipt.
     """
     uid = owner(config)
-    resolved_id, error = resolve_edit_ref(config.get('configurable', {}), 'memories', memory_id, parameter='memory_id')
+    configurable = _configurable(config)
+    resolved_id, error = resolve_edit_ref(configurable, 'memories', memory_id, parameter='memory_id')
     if error:
         return error
     assert resolved_id is not None
@@ -150,7 +167,8 @@ def delete_memory(memory_id: str, *, config: RunnableConfig) -> str:
     controls for permanent erasure. Returns a structured undo receipt.
     """
     uid = owner(config)
-    resolved_id, error = resolve_edit_ref(config.get('configurable', {}), 'memories', memory_id, parameter='memory_id')
+    configurable = _configurable(config)
+    resolved_id, error = resolve_edit_ref(configurable, 'memories', memory_id, parameter='memory_id')
     if error:
         return error
     assert resolved_id is not None

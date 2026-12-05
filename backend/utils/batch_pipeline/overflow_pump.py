@@ -1,0 +1,312 @@
+"""GPU-capacity overflow to batch STT vendors: one rule for every recording (SCA-5986).
+
+A GPU-capable unit that has waited for the GPU longer than ``BATCH_VENDOR_OVERFLOW_ENTER_SECONDS``
+moves to a vendor, oldest first, whatever its priority. The GPU keeps serving in priority order;
+the vendors take whatever has waited longest. A vendor takes a unit only into a free fleet-wide
+in-flight slot (``VendorHealthService.reserve_slot``), so overflow can never send a vendor more than its
+bound; a unit that does not fit stays in the GPU ring and waits for the GPU or the next free slot.
+
+Admission decides once whether a unit may ever move (contract (c)): inside the vendor-routing cohort,
+with the owner's legacy sync draining or dark, a unit that starts on the GPU while the served table
+lists a capable vendor for its language is stamped ``overflow_language``. A unit without the stamp
+(outside the cohort, legacy on, the GPU floor share, a GPU-only language, admitted before this
+build) never moves. The cohort is re-checked at the current percent, so a ramp rollback stops moves.
+
+Each move is one transaction: on its own fresh reads it moves the unit only if it is still ready,
+admissible, never offered to GPU compute admission (``unattempted``: no GPU allowance reserved),
+past the threshold, inside the cohort at the current percent, and still linked in its owner's FIFO.
+It takes the unit out of the ring (``scheduler.unlink_ready_in_transaction``: a head as a lease
+does, a later unit spliced after its ready predecessor, so an unstamped or GPU-only head never
+blocks the stamped units behind it), writes the provider route an admission-time vendor start
+writes (``route_selection._as_stt_route``), bumps the owner revision and arms the provider-stt
+outbox row; the wake follows the commit, and a lost wake is re-woken by the outbox sweep. A scanned
+row the pump cannot move leaves the scan (``settle_in_transaction``), so it never holds the prefix.
+
+A pass runs at most once per ``PUMP_INTERVAL_SECONDS`` fleet-wide (a Redis token): after each
+provider-stage delivery, which frees a slot, and from the enrichment maintenance sweep (every 2 min).
+``BATCH_VENDOR_OVERFLOW_ENABLED=false`` stops it; every unit then stays on the GPU.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, replace
+import logging
+import time
+from typing import Any, Callable, cast
+
+from config.batch_pipeline_vendor_overflow import overflow_enabled, thresholds
+from config.policy import BatchUnitPolicy
+from database.batch_pipeline_store import AGED_READY_SCAN_LIMIT, is_admissible_ready
+from utils.batch_pipeline import vendor_route_contracts as contracts
+from utils.batch_pipeline import vendor_route_metrics as metrics
+from utils.batch_pipeline.provider_stt_admission import (
+    ELIGIBILITY_SOURCE_FIELD,
+    ELIGIBILITY_SOURCE_OVERFLOW,
+    ELIGIBLE_AT_FIELD,
+    OVERFLOW_DUE_FIELD,
+    OVERFLOW_LANGUAGE_FIELD,
+    PENDING,
+    ProviderService,
+    SttRoute,
+)
+from utils.batch_pipeline.scheduler import owner_key, unlink_ready_in_transaction
+
+logger = logging.getLogger(__name__)
+
+PUMP_INTERVAL_SECONDS = 5.0
+# Moves per pass; with the 5 s pacing this is far above any vendor's slot bound.
+MAX_MOVES_PER_PASS = 32
+
+
+@dataclass
+class PumpPass:
+    scanned: int = 0
+    moved: int = 0
+    # Scanned rows that could not move, taken out of the scan: re-dated to their wait's end, or unstamped.
+    settled: int = 0
+
+
+def waited_since(job: dict) -> float:
+    """When the unit last became runnable on the GPU: admission, or a later deferral's end."""
+    enqueued = float(job.get('enqueued_at') or 0.0)
+    available = job.get('available_at')
+    return max(enqueued, float(available)) if isinstance(available, (int, float)) else enqueued
+
+
+def movable(job: dict, now: float, cutoff: float) -> bool:
+    """The pump's rule on one row; the move transaction checks it again on the fresh read."""
+    return (
+        bool(job)
+        and job.get('state') == 'ready'
+        and isinstance(job.get(OVERFLOW_LANGUAGE_FIELD), str)
+        and bool(job[OVERFLOW_LANGUAGE_FIELD])
+        and (job.get('compute_decision') or {}).get('outcome') == 'unattempted'
+        and is_admissible_ready(job, now)
+        and waited_since(job) <= cutoff
+    )
+
+
+def move_in_transaction(
+    tx: Any,
+    segment_id: str,
+    service: str,
+    *,
+    now: float,
+    cutoff: float,
+    outbox: Any,
+    wakes: dict[str, str],
+    in_cohort: Callable[[dict], bool] = lambda job: True,
+) -> bool:
+    """Move one waiting GPU unit to ``service`` (see the module docstring); False changes nothing.
+
+    Every predicate is checked on this transaction's fresh reads: the rule, the cohort at the
+    current percent, and the unit's link in its owner's FIFO.
+    """
+    job = tx.get('jobs', segment_id)
+    if not movable(job, now, cutoff) or not in_cohort(job):
+        return False
+    language = job[OVERFLOW_LANGUAGE_FIELD]
+    if not unlink_ready_in_transaction(tx, job):
+        return False
+    policy = BatchUnitPolicy.from_dict(job['policy'])
+    route = SttRoute(
+        'provider',
+        'byok' if policy.provider_reason == 'byok' else 'none',
+        cast(ProviderService, service),
+        language[:16],
+    )
+    job.update(
+        {
+            'state': PENDING,
+            'stt_route': asdict(route),
+            'policy': replace(
+                policy, stt_route='provider', provider_reason=route.provider_reason, provider_service=service
+            ).to_dict(),
+            # The shape an admission-time vendor start writes (provider_stt_admission.enqueue_in_transaction).
+            'requires_compute_admission': False,
+            'next': '',
+            'attempt': 0,
+            'token': '',
+            'lease_until': 0.0,
+            'available_at': now,
+            'merge_pending': True,
+            ELIGIBLE_AT_FIELD: now,
+            ELIGIBILITY_SOURCE_FIELD: ELIGIBILITY_SOURCE_OVERFLOW,
+            'vendor_overflow': {'moved_at': now, 'from_priority': int(job['priority']), 'language': language},
+        }
+    )
+    # Dropping the stamp takes the unit out of the pump's query for good.
+    for name in (
+        OVERFLOW_LANGUAGE_FIELD,
+        OVERFLOW_DUE_FIELD,
+        'compute_decision',
+        'admission_refusals',
+        'retry_started_at',
+        'shared_gpu_key',
+    ):
+        job.pop(name, None)
+    tx.put('jobs', segment_id, job)
+    key = owner_key(job['owner_id'])
+    owner = tx.get('owners', key)
+    owner['revision'] = owner.get('revision', 0) + 1
+    tx.put('owners', key, owner)
+    result = outbox.enqueue(segment_id, job['owner_id'], {'segment_id': segment_id}, now, tx=tx, now=now)
+    if result.wake_token:
+        wakes[result.row_id] = result.wake_token
+    return True
+
+
+def settle_in_transaction(tx: Any, segment_id: str, *, now: float, enter_seconds: float) -> bool:
+    """Take a due row the pump could not move out of the scan, so it never blocks the bounded prefix.
+
+    A row whose wait is not over (a later deferral, or a raised threshold) is re-dated to when it
+    is; any other (outside the cohort now, not admissible, no vendor for its language) loses its
+    stamp and stays on the GPU, today's routing. False changes nothing.
+    """
+    job = tx.get('jobs', segment_id)
+    if not job or job.get('state') != 'ready' or not isinstance(job.get(OVERFLOW_DUE_FIELD), (int, float)):
+        return False
+    wait_ends = waited_since(job) + enter_seconds
+    if wait_ends > now:
+        job[OVERFLOW_DUE_FIELD] = wait_ends
+    else:
+        job.pop(OVERFLOW_LANGUAGE_FIELD, None)
+        job.pop(OVERFLOW_DUE_FIELD, None)
+    tx.put('jobs', segment_id, job)
+    return True
+
+
+def run_pass(
+    store: Any,
+    outbox: Any,
+    health: Any,
+    *,
+    now: float,
+    vendors_for: Callable[[str], tuple[str, ...]],
+    in_cohort: Callable[[dict], bool],
+) -> PumpPass:
+    """One pump pass: fill the vendors' free slots with the oldest movable units. Never raises."""
+    result = PumpPass()
+    try:
+        aged = getattr(store, 'aged_ready', None)
+        if not overflow_enabled() or aged is None:
+            return result
+        free = {service: health.free_slots(service) for service in sorted(contracts.VENDOR_SERVICES)}
+        if not any(free.values()):
+            return result
+        enter_seconds = thresholds()[0]
+        cutoff = now - enter_seconds
+        rows = aged(now, AGED_READY_SCAN_LIMIT)
+        result.scanned = len(rows)
+        # Oldest first by the stamped due clock; the current threshold and a deferral's later availability are re-checked.
+
+        def settle(segment_id: str) -> bool:
+            try:
+                return bool(
+                    store.run(lambda tx: settle_in_transaction(tx, segment_id, now=now, enter_seconds=enter_seconds))
+                )
+            except Exception as error:
+                logger.warning(
+                    'event=batch_vendor_overflow_settle outcome=error exception_type=%s', type(error).__name__
+                )
+                return False
+
+        candidates = []
+        for job in rows:
+            if movable(job, now, cutoff) and in_cohort(job) and vendors_for(job[OVERFLOW_LANGUAGE_FIELD]):
+                candidates.append(job)
+            else:
+                result.settled += bool(settle(job['segment_id']))
+        wakes: dict[str, str] = {}
+        for job in candidates:
+            if result.moved >= MAX_MOVES_PER_PASS or not any(free.values()):
+                break
+            service = next((s for s in vendors_for(job[OVERFLOW_LANGUAGE_FIELD]) if free.get(s, 0) > 0), None)
+            if service is None:
+                continue
+            segment_id = job['segment_id']
+            # A fresh reservation only (another pass or a running call may hold this unit's slot), with
+            # a lease token so the rollback below removes exactly this reservation.
+            lease = health.reserve_slot(service, segment_id)
+            if lease is None:
+                free[service] = 0
+                continue
+            moved, failed = False, False
+
+            def move(tx: Any, segment_id: str = segment_id, service: str = service) -> bool:
+                return move_in_transaction(
+                    tx, segment_id, service, now=now, cutoff=cutoff, outbox=outbox, wakes=wakes, in_cohort=in_cohort
+                )
+
+            try:
+                moved = store.run(move)
+            except Exception as error:
+                failed = True
+                logger.warning('event=batch_vendor_overflow_move outcome=error exception_type=%s', type(error).__name__)
+            if not moved:
+                health.release_reservation(service, segment_id, lease)
+                if not failed:
+                    # The fresh read refused it (changed, or no longer linked): out of the scan too.
+                    result.settled += bool(settle(segment_id))
+                continue
+            free[service] -= 1
+            result.moved += 1
+            metrics.overflow_diverted(service, int(job['priority']))
+        for row_id, wake_token in wakes.items():
+            try:
+                outbox.wake(row_id, wake_token)
+            except Exception as error:
+                # The row is durable; the outbox sweep re-wakes it (contract (b), invariant 4).
+                logger.warning(
+                    'event=batch_vendor_overflow_wake outcome=deferred exception_type=%s', type(error).__name__
+                )
+    except Exception as error:
+        logger.warning('event=batch_vendor_overflow_pump outcome=error exception_type=%s', type(error).__name__)
+    if result.scanned:
+        # Rows scanned on every pass that read any (the production-Firestore read contract).
+        logger.info(
+            'event=batch_vendor_overflow_pump rows_scanned=%d moved=%d settled=%d',
+            result.scanned,
+            result.moved,
+            result.settled,
+        )
+    return result
+
+
+def serving_store() -> Any:
+    """The provider stage's serving job store (``provider_stt._service_stage``'s, without its artifacts)."""
+    from database.batch_pipeline_shadow_hook import shadow_from_env
+    from database.batch_pipeline_store import FirestoreStore
+    from utils.sync.stage import current_stage
+
+    return shadow_from_env(FirestoreStore(f'batch_pipeline_{current_stage()}'))
+
+
+def maybe_pump(store: Any = None, outbox: Any = None, *, clock: Callable[[], float] = time.time) -> PumpPass:
+    """A serving pass, at most one per ``PUMP_INTERVAL_SECONDS`` fleet-wide. Never raises."""
+    try:
+        if not overflow_enabled():
+            return PumpPass()
+        from utils.batch_pipeline import route_selection
+
+        health = route_selection.serving_health()
+        try_pump = getattr(health, 'try_overflow_pump', None)
+        if try_pump is None or not try_pump(PUMP_INTERVAL_SECONDS):
+            return PumpPass()
+        if store is None:
+            store = serving_store()
+        if outbox is None:
+            from database.outbox import OutboxKind, outbox_for
+
+            outbox = outbox_for(OutboxKind.PROVIDER_STT)
+        return run_pass(
+            store,
+            outbox,
+            health,
+            now=clock(),
+            vendors_for=route_selection.overflow_vendors,
+            in_cohort=route_selection.overflow_in_cohort,
+        )
+    except Exception as error:
+        logger.warning('event=batch_vendor_overflow_pump outcome=error exception_type=%s', type(error).__name__)
+        return PumpPass()

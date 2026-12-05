@@ -100,7 +100,6 @@ RULES: tuple[InventoryRule, ...] = (
         (
             "backend/utils/memory/*.py",
             "backend/jobs/short_term_lifecycle_worker.py",
-            "backend/modal/memory_maintenance_job.py",
             "backend/routers/memory_admin.py",
             "backend/database/product_memory_items.py",
         ),
@@ -112,19 +111,20 @@ RULES: tuple[InventoryRule, ...] = (
         "consolidation_promotion",
         (
             "backend/utils/memory/*.py",
-            "backend/modal/memory_maintenance_job.py",
             "backend/scripts/memory-continuity-gauntlet.py",
         ),
         CONSOLIDATION_PROMOTION_MARKER,
         "consolidation_symbol",
         ("reader", "writer", "job"),
     ),
+    # The backend owner of users/{uid}.ai_user_profile (routers/users.py,
+    # database/users.py, utils/llm/ai_user_profile.py, utils/ai_profile_refresh.py)
+    # is not tracked: David ruled on 2026-11-16 that the backend owns the one
+    # profile for every client. Client-side generation and storage stay tracked
+    # and keep shrinking.
     InventoryRule(
         "profile_synthesis",
         (
-            "backend/routers/users.py",
-            "backend/database/users.py",
-            "backend/utils/llm/ai_user_profile.py",
             "backend/routers/mcp.py",
             "backend/routers/mcp_sse.py",
             "desktop/macos/Desktop/Sources/ProactiveAssistants/Services/AIUserProfileService.swift",
@@ -155,9 +155,7 @@ RULES: tuple[InventoryRule, ...] = (
     InventoryRule(
         "maintenance_resources",
         (
-            ".github/workflows/gcp_memory_maintenance_job*.yml",
             "backend/deploy/runtime_env/*.yaml",
-            "backend/scripts/validate_memory_maintenance_scheduler.py",
             "backend/runtime_images.json",
         ),
         r"memory-maintenance-job|memory-maintenance-hourly|MEMORY_CANONICAL_(?:MAINTENANCE|CONSOLIDATION)|short_term_lifecycle",

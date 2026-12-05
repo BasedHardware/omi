@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/limitless_clock_drift.dart';
+import 'package:omi/services/devices/connectors/limitless_realtime_health.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
 import 'package:omi/services/devices/transports/native_ble_transport.dart';
@@ -13,6 +15,14 @@ import 'package:omi/utils/logger.dart';
 class LimitlessDeviceConnection extends DeviceConnection {
   static const Duration _defaultStreamHealthWindow = Duration(seconds: 8);
   static const Duration _defaultStorageStatusTimeout = Duration(seconds: 3);
+
+  /// Firmware settle windows between the setup writes. Injected shorter by
+  /// tests over an in-memory transport, where the window is only an
+  /// event-loop yield; the defaults match the real pendant's needs.
+  static const Duration _defaultSetupSettleDelay = Duration(seconds: 1);
+  static const Duration _defaultReconnectSettleDelay = Duration(milliseconds: 400);
+  final Duration _setupSettleDelay;
+  final Duration _reconnectSettleDelay;
 
   int _messageIndex = 0;
   int _requestId = 0;
@@ -52,6 +62,8 @@ class LimitlessDeviceConnection extends DeviceConnection {
   int _audioFramesSinceStreamActivation = 0;
   int _streamReactivationAttempts = 0;
   bool _streamHealthCheckInFlight = false;
+  LimitlessRealtimeHealth? _customLiveHealth;
+  ({bool Function() captureIsCurrent, bool Function(int epoch) start})? _customLiveWatch;
 
   /// Drift of pendant RTC vs phone at connect, before forward clock sync.
   /// Null when no Type-8 clock was observed (fail-open: no correction).
@@ -70,8 +82,12 @@ class LimitlessDeviceConnection extends DeviceConnection {
     super.transport, {
     Duration streamHealthWindow = _defaultStreamHealthWindow,
     Duration storageStatusTimeout = _defaultStorageStatusTimeout,
+    Duration setupSettleDelay = _defaultSetupSettleDelay,
+    Duration reconnectSettleDelay = _defaultReconnectSettleDelay,
   })  : _streamHealthWindow = streamHealthWindow,
-        _storageStatusTimeout = storageStatusTimeout;
+        _storageStatusTimeout = storageStatusTimeout,
+        _setupSettleDelay = setupSettleDelay,
+        _reconnectSettleDelay = reconnectSettleDelay;
 
   /// Injected in main.dart; true while Transcribe Later keeps the pendant recording to flash.
   static bool Function()? realtimeSuppressionPolicy;
@@ -119,14 +135,14 @@ class LimitlessDeviceConnection extends DeviceConnection {
   }
 
   Future<void> _completeInitialSetup(int epoch) async {
-    await Future.delayed(const Duration(seconds: 1));
+    await Future.delayed(_setupSettleDelay);
     if (!_isCurrentSession(epoch)) return;
 
     _attachRxSubscription();
 
     // Wait the same 1s settle window as before, but return early if a Type-8
     // clock arrives so we measure drift before SetCurrentTime (#5734).
-    await _awaitPreSyncClock(const Duration(seconds: 1));
+    await _awaitPreSyncClock(_setupSettleDelay);
     if (!_isCurrentSession(epoch)) return;
 
     await _initialize(epoch);
@@ -138,6 +154,7 @@ class LimitlessDeviceConnection extends DeviceConnection {
   Future<void> _disconnect() async {
     _closed = true;
     _pendingReinit = false;
+    stopCustomLiveAudioWatch();
     _cancelStreamHealthWatch();
     await _transportReconnectSubscription?.cancel();
     _transportReconnectSubscription = null;
@@ -150,7 +167,58 @@ class LimitlessDeviceConnection extends DeviceConnection {
   }
 
   @override
-  void onPhysicalConnectionLost() => _cancelStreamHealthWatch();
+  void onPhysicalConnectionLost() {
+    // Native recovery can retain the capture owner without starting it again.
+    // Close the old epoch now and let reconnect setup try the retained binding.
+    _closeCustomLiveAudioWatch();
+    _cancelStreamHealthWatch();
+  }
+
+  bool get supportsCustomLiveRecovery => Platform.isAndroid;
+
+  void watchCustomLiveAudio({
+    required bool Function() captureIsCurrent,
+    required void Function() onEnabled,
+    required void Function(LimitlessRealtimeHealthOutcome) report,
+  }) {
+    // The existing binding checks the recording, capture policy and STT config.
+    // Keep its timer and spent retry budget while it still owns the link.
+    if (_customLiveHealth?.isClosed != true && (_customLiveWatch?.captureIsCurrent() ?? false)) return;
+    stopCustomLiveAudioWatch();
+    // The coordinator may install the listener while the first BLE setup settles.
+    bool start(int epoch) {
+      bool isCurrent() =>
+          _isCurrentSession(epoch) && _isInitialized && !_isBatchMode && !_realtimeSuppressed && captureIsCurrent();
+
+      if (!isCurrent()) return false;
+      _cancelStreamHealthWatch();
+      _customLiveHealth = LimitlessRealtimeHealth(
+        window: _streamHealthWindow,
+        isCurrent: isCurrent,
+        reactivate: () async {
+          if (_isReinitializing) return; // The current setup already enables the stream.
+          await transport.writeCharacteristic(limitlessServiceUuid, limitlessTxCharUuid, _encodeEnableDataStream());
+        },
+        report: report,
+      );
+      onEnabled();
+      return true;
+    }
+
+    _customLiveWatch = (captureIsCurrent: captureIsCurrent, start: start);
+    if (_isInitialized) start(connectionEpoch);
+  }
+
+  void stopCustomLiveAudioWatch() {
+    _customLiveWatch = null;
+    _closeCustomLiveAudioWatch();
+  }
+
+  void _closeCustomLiveAudioWatch() {
+    final previous = _customLiveHealth;
+    _customLiveHealth = null;
+    previous?.close();
+  }
 
   void _attachRxSubscription() {
     _rxSubscription?.cancel();
@@ -211,7 +279,7 @@ class LimitlessDeviceConnection extends DeviceConnection {
       final timeSyncCmd = _encodeSetCurrentTime(DateTime.now().millisecondsSinceEpoch);
       await transport.writeCharacteristic(limitlessServiceUuid, limitlessTxCharUuid, timeSyncCmd);
       if (!_isCurrentSession(epoch)) return;
-      await Future.delayed(const Duration(milliseconds: 400));
+      await Future.delayed(_reconnectSettleDelay);
       if (!_isCurrentSession(epoch) || _isBatchMode) return;
 
       if (!_realtimeSuppressed) {
@@ -233,7 +301,10 @@ class LimitlessDeviceConnection extends DeviceConnection {
   Future<void> setRealtimeAudioSuppressed(bool suppressed) async {
     if (_closed) return;
     _realtimeSuppressed = suppressed;
-    if (suppressed) _cancelStreamHealthWatch();
+    if (suppressed) {
+      stopCustomLiveAudioWatch();
+      _cancelStreamHealthWatch();
+    }
     final epoch = connectionEpoch;
     if (!_isInitialized || _isBatchMode || !_isCurrentSession(epoch)) return;
     try {
@@ -320,7 +391,7 @@ class LimitlessDeviceConnection extends DeviceConnection {
       final timeSyncCmd = _encodeSetCurrentTime(DateTime.now().millisecondsSinceEpoch);
       await transport.writeCharacteristic(limitlessServiceUuid, limitlessTxCharUuid, timeSyncCmd);
       if (!_isCurrentSession(epoch)) return;
-      await Future.delayed(const Duration(seconds: 1));
+      await Future.delayed(_setupSettleDelay);
       if (!_isCurrentSession(epoch)) return;
 
       // Command 2: Enable data streaming (skipped in Transcribe Later — pendant records to flash)
@@ -328,7 +399,7 @@ class LimitlessDeviceConnection extends DeviceConnection {
         final dataStreamCmd = _encodeEnableDataStream();
         await transport.writeCharacteristic(limitlessServiceUuid, limitlessTxCharUuid, dataStreamCmd);
         if (!_isCurrentSession(epoch)) return;
-        await Future.delayed(const Duration(seconds: 1));
+        await Future.delayed(_setupSettleDelay);
         if (!_isCurrentSession(epoch)) return;
         // A mode change during setup must win even before _isInitialized admits
         // ordinary mode writes. Reconcile changes arriving during the write too.
@@ -439,6 +510,7 @@ class LimitlessDeviceConnection extends DeviceConnection {
       DebugLogManager.logEvent('limitless_first_audio_frame', {'frames': frames.length});
     }
     _audioFramesSinceStreamActivation += frames.length;
+    _customLiveHealth?.observeFrame();
     _streamHealthTimer?.cancel();
     _streamHealthTimer = null;
     for (final frame in frames) {
@@ -464,6 +536,7 @@ class LimitlessDeviceConnection extends DeviceConnection {
   }
 
   void _armStreamHealthWatch({required String reason, bool resetAttempts = true}) {
+    if (_customLiveHealth != null || (_customLiveWatch?.start(connectionEpoch) ?? false)) return;
     _streamHealthGeneration++;
     final generation = _streamHealthGeneration;
     _streamHealthTimer?.cancel();
@@ -1339,6 +1412,7 @@ class LimitlessDeviceConnection extends DeviceConnection {
     if (!_isInitialized) return;
 
     try {
+      stopCustomLiveAudioWatch();
       _cancelStreamHealthWatch();
       // Clear all buffers before switching modes to prevent cross-contamination
       _rawDataBuffer.clear();

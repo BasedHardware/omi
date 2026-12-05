@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseStorefront, type PlanStorefront } from '@/lib/planStorefront';
+import { CHECKOUT_POPUP_BLOCKED } from '@/lib/checkoutWindow';
 
 const api = vi.hoisted(() => ({
   getStorefront: vi.fn(),
@@ -11,10 +12,15 @@ const api = vi.hoisted(() => ({
   getCustomerPortal: vi.fn(),
 }));
 
+const { selected, checkoutOpened } = vi.hoisted(() => ({
+  selected: vi.fn(),
+  checkoutOpened: vi.fn(),
+}));
 vi.mock('@/lib/api', () => api);
 vi.mock('@/lib/analytics/subscriptionFunnel', () => ({
   trackPaywallOpened: vi.fn(),
-  trackUpgradePlanSelected: vi.fn(),
+  trackCheckoutOpened: checkoutOpened,
+  trackUpgradePlanSelected: selected,
   trackUpgradeSucceeded: vi.fn(),
 }));
 
@@ -23,6 +29,18 @@ import {
   BudgetUpsellBanner,
   StorefrontPanel,
 } from '@/components/settings/storefront/StorefrontHost';
+
+beforeEach(() => {
+  Object.values(api).forEach((fn) => fn.mockReset());
+  selected.mockClear();
+  checkoutOpened.mockClear();
+  vi.stubGlobal('open', vi.fn());
+  window.localStorage.clear();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 const GOLDEN_DIR = resolve(process.cwd(), '../../backend/tests/fixtures/storefront_v2');
 function golden(name: string): PlanStorefront {
@@ -59,7 +77,7 @@ describe('StorefrontPlans', () => {
     const onSelect = renderPlans(golden('free_settings'));
     fireEvent.click(screen.getByRole('radio', { name: 'Yearly · 2 months free' }));
     const plus = screen.getByTestId('storefront-tier-plus');
-    expect(within(plus).getByText('$16.66/month')).toBeTruthy();
+    expect(within(plus).getByText('US$16.66/month')).toBeTruthy();
     fireEvent.click(within(plus).getByRole('button', { name: 'Get Plus' }));
     expect(onSelect.mock.calls[0][1].id).toBe('price_plus_year');
   });
@@ -106,16 +124,57 @@ describe('StorefrontPlans', () => {
 });
 
 describe('StorefrontPanel purchase routing', () => {
-  beforeEach(() => {
-    Object.values(api).forEach((fn) => fn.mockReset());
-    vi.stubGlobal('open', vi.fn());
+  it('keeps the selected annual offer retryable after a blocked checkout tab', async () => {
+    const checkout = { opener: window };
+    vi.stubGlobal('open', vi.fn().mockReturnValueOnce(null).mockReturnValue(checkout));
+    const data = golden('free_settings');
+    api.getStorefront.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return data;
+    });
+    api.createCheckoutSession.mockResolvedValue({
+      url: 'https://checkout.stripe.test/s',
+    });
+    const onUpdate = vi.fn();
+    render(
+      <StorefrontPanel
+        source="web_plans"
+        initial={data}
+        onSubscriptionUpdate={onUpdate}
+      />,
+    );
+    fireEvent.click(screen.getByRole('radio', { name: 'Yearly · 2 months free' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get Plus' }));
+    expect(await screen.findByText(CHECKOUT_POPUP_BLOCKED)).toBeInTheDocument();
+    expect(
+      await screen.findByRole('radio', { name: 'Yearly · 2 months free' }),
+    ).toHaveAttribute('aria-checked', 'true');
+    expect(selected.mock.calls).toEqual([['plus', 'year', 'web_plans']]);
+    expect(checkoutOpened).not.toHaveBeenCalled();
+    fireEvent.focus(window);
+    expect(onUpdate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Get Plus' }));
+    await waitFor(() => expect(api.createCheckoutSession).toHaveBeenCalledTimes(2));
+    expect(api.createCheckoutSession.mock.calls).toEqual([
+      ['price_plus_year'],
+      ['price_plus_year'],
+    ]);
+    expect(selected.mock.calls).toEqual([
+      ['plus', 'year', 'web_plans'],
+      ['plus', 'year', 'web_plans'],
+    ]);
+    await waitFor(() => expect(screen.queryByText(CHECKOUT_POPUP_BLOCKED)).toBeNull());
+    expect(checkoutOpened.mock.calls).toEqual([['plus', 'year', 'web_plans']]);
+    expect(checkout.opener).toBeNull();
+    fireEvent.focus(window);
+    expect(onUpdate).toHaveBeenCalledTimes(1);
   });
 
   it('same-tier annual requires backend confirmation before any billing call', async () => {
     api.getStorefront.mockResolvedValue(golden('plus_monthly_yearly_toggle'));
     api.upgradeSubscription.mockResolvedValue({ status: 'success' });
     render(<StorefrontPanel source="web_plans" onSubscriptionUpdate={vi.fn()} />);
-    const label = 'Switch to yearly · save $39.98';
+    const label = 'Switch to yearly · save US$39.98';
     fireEvent.click(await screen.findByRole('button', { name: label }));
     expect(
       await screen.findByText('Your monthly plan continues until Nov 1'),
@@ -187,11 +246,6 @@ describe('StorefrontPanel purchase routing', () => {
 });
 
 describe('BudgetUpsellBanner', () => {
-  beforeEach(() => {
-    Object.values(api).forEach((fn) => fn.mockReset());
-    window.localStorage.clear();
-  });
-
   it('stays dark while the contextual gate is off', async () => {
     const readGate = vi.fn(async () => false);
     const { container } = render(
@@ -229,5 +283,32 @@ describe('BudgetUpsellBanner', () => {
     expect(
       await screen.findByRole('button', { name: 'Upgrade to Architect' }),
     ).toBeTruthy();
+  });
+  it('a new buyer renders the single-plan Omi Pro sheet and checks it out, never a dead panel', async () => {
+    // 2026-10-24 ruling: /v2/payments/plans answers a single unlimited_v2 tier
+    // for a new buyer. The panel must render that card with a working CTA
+    // (offLadder used to refuse unlimited_v2) and start checkout on it.
+    api.getStorefront.mockResolvedValue(golden('single_plan_omi_pro'));
+    api.createCheckoutSession.mockResolvedValue({
+      url: 'https://checkout.stripe.test/pro',
+    });
+    render(<StorefrontPanel source="web_plans" onSubscriptionUpdate={vi.fn()} />);
+    expect(await screen.findByText("You're on Free")).toBeTruthy();
+    expect(screen.queryByText(/Couldn.t load plans/)).toBeNull();
+    const card = screen.getByTestId('storefront-tier-unlimited_v2');
+    fireEvent.click(within(card).getByRole('button', { name: 'Get Unlimited' }));
+    await waitFor(() =>
+      expect(api.createCheckoutSession).toHaveBeenCalledWith('price_omi_pro_month'),
+    );
+    expect(window.open).toHaveBeenCalledWith(
+      'https://checkout.stripe.test/pro',
+      '_blank',
+    );
+    // The yearly chip offers the annual Omi Pro price too.
+    fireEvent.click(screen.getByRole('radio', { name: 'Yearly · 3 months free' }));
+    fireEvent.click(within(card).getByRole('button', { name: 'Get Unlimited' }));
+    await waitFor(() =>
+      expect(api.createCheckoutSession).toHaveBeenCalledWith('price_omi_pro_year'),
+    );
   });
 });

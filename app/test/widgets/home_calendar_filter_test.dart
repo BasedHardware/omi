@@ -117,7 +117,7 @@ Future<void> _pumpHomePage(WidgetTester tester) async {
   }
   await tester.runAsync(() async {
     await JourneyHermeticBoot.start(
-      extraPrefs: {'onboardingCompleted': true, 'permissionsCompleted': true, 'aiConsentGiven': true},
+      extraPrefs: {'onboardingCompleted': true, 'aiConsentGiven': true},
     );
     try {
       await ServiceManager.init();
@@ -132,7 +132,7 @@ List<SingleChildWidget> _homeProviders() {
   return [
     ChangeNotifierProvider(create: (_) => AuthenticationProvider(initializeListeners: false)),
     ChangeNotifierProvider(create: (_) => CaptureProvider(localSegmentStore: LocalSegmentStore.disabled())),
-    ChangeNotifierProvider(create: (_) => LocalRecordingsProvider()),
+    ChangeNotifierProvider(create: (_) => LocalRecordingsProvider(initialize: false)),
     ChangeNotifierProvider(
       create: (_) => DeviceProvider(
         bleDiagnosticsLoader: (_) async => throw StateError('fixture: BLE diagnostics unused'),

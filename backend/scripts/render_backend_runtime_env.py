@@ -6,6 +6,8 @@ import json
 import os
 import re
 import sys
+from collections.abc import Mapping
+from copy import deepcopy
 from pathlib import Path
 from typing import Any, cast
 
@@ -16,10 +18,16 @@ if str(ROOT / 'backend') not in sys.path:
     sys.path.insert(0, str(ROOT / 'backend'))
 
 from scripts.runtime_env_compat import normalize_runtime_manifest  # noqa: E402
+from scripts.runtime_env_canary_ops import compose  # noqa: E402
 
 DEFAULT_MANIFEST = ROOT / 'backend/deploy/runtime_env.yaml'
 ConfigDict = dict[str, Any]
 _DEPLOY_CLOUD_RUN_ENV_SEPARATORS = frozenset({',', '\n', '\r', '\u2028', '\u2029'})
+DESKTOP_CONVERSATIONS_V3_ENV_NAMES = ('CONVERSATIONS_V3', 'CONVERSATIONS_V3_STAGE', 'CONVERSATIONS_V3_FIRST_APP_BUILD')
+# desktop-backend's Firestore database (SCA-6184). Its deploy workflows pass these through from the
+# manifest like every other runtime, so the cutover is one manifest edit; absent means (default).
+DESKTOP_FIRESTORE_DATABASE_ENV_NAMES = ('FIRESTORE_DATABASE_ID', 'OMI_FIRESTORE_DATA_PLANE_DATABASE_ID')
+
 # Env names that once carried an exportable service-account key (or the path to one). A service
 # pinned to an attached runtime identity drops them in the same deploy: its runtime SA deliberately
 # cannot read the key secret, so a lingering ref would fail revision creation.
@@ -88,6 +96,7 @@ FIRESTORE_READ_RUNTIME_ENV_NAMES = (
     'DELETION_WIPE_RECONCILE_INTERVAL_SECONDS',
     'FSR_DELETION_NEGATIVE_TTL_SECONDS',
     'FSR_USAGE_MONTH_TTL_SECONDS',
+    'FSR_USAGE_MONTH_TOTAL_EPOCH',
     'FSR_SUBSCRIPTION_TTL_SECONDS',
     'FSR_SERVING_CONFIG_TTL_SECONDS',
     'ACTION_ITEMS_PAGE_CACHE_TTL_SECONDS',
@@ -95,12 +104,80 @@ FIRESTORE_READ_RUNTIME_ENV_NAMES = (
 )
 
 
-def _remove_env_extra(service: str, service_config: ConfigDict) -> str:
-    """Manifest forbidden keys the action's literal list lacks, each with a leading comma."""
+def _action_removed_env_names(service: str) -> set[str]:
+    """The literal --remove-env-vars names the deploy action passes for this service."""
     listed: set[str] = set(RETIRED_ENV_NAMES)
     if service not in PUSHER_CLIENT_SERVICES:
         listed.add('HOSTED_PUSHER_API_URL')
+    return listed
+
+
+def _remove_env_extra(service: str, service_config: ConfigDict) -> str:
+    """Manifest forbidden keys the action's literal list lacks, each with a leading comma."""
+    listed = _action_removed_env_names(service)
     return ''.join(f',{name}' for name in sorted(set(service_config.get('forbidden_env', [])) - listed))
+
+
+def _job_removed_env_names(job_config: ConfigDict) -> set[str]:
+    """Names a job deploy removes: its forbidden_env plus its own rendered --remove-env-vars flag."""
+    flags = _render_flag_values(_as_config_dict(job_config.get('flags')) or {})
+    listed = {name for name in flags.get('--remove-env-vars', '').split(',') if name}
+    return listed | set(job_config.get('forbidden_env', []))
+
+
+def _parse_deploy_cloud_run_env_vars(rendered: str) -> list[tuple[str, str]]:
+    """Invert _render_env_vars: split deploy-cloudrun's escaped grammar back into pairs."""
+    entries: list[str] = []
+    current: list[str] = []
+    characters = iter(rendered)
+    for character in characters:
+        if character == '\\':
+            current.append(next(characters, ''))
+        elif character == '\n':
+            entries.append(''.join(current))
+            current = []
+        else:
+            current.append(character)
+    entries.append(''.join(current))
+    pairs: list[tuple[str, str]] = []
+    for entry in entries:
+        if entry:
+            name, _, value = entry.partition('=')
+            pairs.append((name, value))
+    return pairs
+
+
+def assert_manifest_env_renders(workload: str, config: ConfigDict, rendered: str, removed: set[str]) -> None:
+    """Fail the deploy before it mutates anything if a manifest env key would not land.
+
+    Ops keys silently reverting after every train is what this guards: each manifest
+    key must come back out of the exact text handed to deploy-cloudrun, once, with its
+    manifest value, and must not also be named for removal in the same deploy. A
+    provisional key with no supplied value is the documented preserve-live omission.
+    """
+    expected = {
+        entry['name']: entry['value'] for entry in _render_env_entries(_as_config_dict(config.get('env')) or {})
+    }
+    pairs = _parse_deploy_cloud_run_env_vars(rendered)
+    names = [name for name, _ in pairs]
+    errors: list[str] = []
+    duplicated = sorted({name for name in names if names.count(name) > 1})
+    if duplicated:
+        errors.append(f'rendered more than once: {", ".join(duplicated)}')
+    missing = sorted(set(expected) - set(names))
+    if missing:
+        errors.append(f'manifest keys missing from the rendered env: {", ".join(missing)}')
+    unexpected = sorted(set(names) - set(expected))
+    if unexpected:
+        errors.append(f'rendered keys not in the manifest: {", ".join(unexpected)}')
+    changed = sorted(name for name, value in pairs if name in expected and expected[name] != value)
+    if changed:
+        errors.append(f'rendered value differs from the manifest: {", ".join(changed)}')
+    removed_too = sorted(set(expected) & removed)
+    if removed_too:
+        errors.append(f'manifest keys also removed by the deploy: {", ".join(removed_too)}')
+    if errors:
+        raise ValueError(f'Cloud Run {workload} env does not render every manifest key; ' + '; '.join(errors))
 
 
 def _as_config_dict(value: object) -> ConfigDict | None:
@@ -128,6 +205,29 @@ def require_sync_lineage_rollout(env: str, env_config: dict[str, Any]) -> None:
         raise ValueError('; '.join(errors))
 
 
+def bind_backend_sync_lease(env_config: ConfigDict, env: str, environ: Mapping[str, str]) -> ConfigDict:
+    """Apply the approved SCA-4463 shadow pair to the two prod Cloud Run readers."""
+    if env != 'prod':
+        return env_config
+    mode = environ.get('BACKEND_SYNC_RECORD_TOKEN_LEASE_MODE', '')
+    epoch = environ.get('BACKEND_SYNC_RECORD_TOKEN_LEASE_DEPLOYED_AT', '')
+    if not mode and not epoch:
+        return env_config
+    if (mode, epoch) != ('shadow', '1795662310'):
+        raise ValueError('Backend/Sync lease override requires both shadow mode and epoch 1795662310')
+    bound = deepcopy(env_config)
+    for service in ('backend', 'backend-sync'):
+        entries = bound['cloud_run']['services'][service]['env']
+        for key, value in {
+            'RECORD_TOKEN_LEASE_MODE': mode,
+            'RECORD_TOKEN_LEASE_DEPLOYED_AT': epoch,
+            'RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT': '0',
+            'RECORD_TOKEN_LEASE_SECONDS': '3600',
+        }.items():
+            entries[key] = {'value': value, 'category': 'rollout'}
+    return bound
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description='Render backend Cloud Run runtime env from the manifest.')
     parser.add_argument('--env', choices=('dev', 'prod'), required=True)
@@ -136,6 +236,8 @@ def main() -> int:
         help='render only this Cloud Run job and the shared network flags; services remain full-environment only',
     )
     parser.add_argument('--manifest', type=Path, default=DEFAULT_MANIFEST)
+    parser.add_argument('--integration-canary-state', type=Path)
+    parser.add_argument('--integration-canary-source')
     parser.add_argument(
         '--state-output',
         type=Path,
@@ -158,6 +260,19 @@ def main() -> int:
     manifest = _load_yaml(args.manifest)
     environments = _as_config_dict(manifest['environments']) or {}
     env_config = _as_config_dict(environments[args.env]) or {}
+    if not args.job and (not args.desktop_state_output or args.state_output):
+        env_config = bind_backend_sync_lease(env_config, args.env, os.environ)
+    if args.integration_canary_state or args.integration_canary_source:
+        if (
+            args.env != 'prod'
+            or args.job
+            or args.desktop_state_output
+            or not (args.integration_canary_state and args.integration_canary_source)
+        ):
+            parser.error('integration canary requires a full prod render and bound source/state')
+        env_config = compose(
+            env_config, json.loads(args.integration_canary_state.read_text()), args.integration_canary_source
+        )
 
     if args.desktop_state_output:
         desktop_state = _render_desktop_backend_state(env_config)
@@ -193,6 +308,22 @@ def main() -> int:
             # deploy action binds the same selected-environment reference directly,
             # without copying credential-shaped mappings through workflow outputs.
             _emit_output('firestore_read_env_vars', firestore_read_env_vars)
+            _emit_output(
+                'conversations_v3_env_vars',
+                '\n'.join(
+                    f'{name}={_escape_deploy_cloud_run_env_value(desktop_env[name])}'
+                    for name in DESKTOP_CONVERSATIONS_V3_ENV_NAMES
+                    if name in desktop_env
+                ),
+            )
+            _emit_output(
+                'firestore_database_env_vars',
+                '\n'.join(
+                    f'{name}={_escape_deploy_cloud_run_env_value(desktop_env[name])}'
+                    for name in DESKTOP_FIRESTORE_DATABASE_ENV_NAMES
+                    if name in desktop_env
+                ),
+            )
             return 0
 
     if not args.job:
@@ -232,9 +363,16 @@ def main() -> int:
             if service_config is None:
                 raise ValueError(f'Cloud Run service {service} must be a mapping')
             output_prefix = _output_prefix(service)
+            service_env_vars = _render_env_vars(service_config.get('env', {}))
+            assert_manifest_env_renders(
+                f'service {service}',
+                service_config,
+                service_env_vars,
+                _action_removed_env_names(service) | set(service_config.get('forbidden_env', [])),
+            )
             rendered_outputs.extend(
                 (
-                    (f'{output_prefix}_env_vars', _render_env_vars(service_config.get('env', {}))),
+                    (f'{output_prefix}_env_vars', service_env_vars),
                     (f'{output_prefix}_secrets', _render_secrets(service_config.get('secrets', {}))),
                     (f'{output_prefix}_secret_names', _render_secret_names(service_config.get('secrets', {}))),
                     (f'{output_prefix}_identity_flags', _render_identity_flags(service, service_config)),
@@ -248,17 +386,23 @@ def main() -> int:
         if job_config is None:
             raise ValueError(f'Cloud Run job {job} must be a mapping')
         output_prefix = _output_prefix(job)
+        job_env_vars = _render_env_vars(job_config.get('env', {}))
+        assert_manifest_env_renders(f'job {job}', job_config, job_env_vars, _job_removed_env_names(job_config))
         rendered_outputs.extend(
             (
                 (f'{output_prefix}_flags', _render_flags(_as_config_dict(job_config.get('flags')) or {})),
-                (f'{output_prefix}_env_vars', _render_env_vars(job_config.get('env', {}))),
+                (f'{output_prefix}_env_vars', job_env_vars),
                 (f'{output_prefix}_secrets', _render_secrets(job_config.get('secrets', {}))),
                 (f'{output_prefix}_secret_names', _render_secret_names(job_config.get('secrets', {}))),
             )
         )
     if args.state_output:
+        state = _render_cloud_run_state(env_config)
+        if args.integration_canary_state:
+            for service, service_config in env_config['cloud_run']['services'].items():
+                state['services'][service]['forbidden_env'] = list(service_config.get('forbidden_env', []))
         args.state_output.write_text(
-            json.dumps(_render_cloud_run_state(env_config), indent=2, sort_keys=True) + '\n',
+            json.dumps(state, indent=2, sort_keys=True) + '\n',
             encoding='utf-8',
         )
     for name, value in rendered_outputs:

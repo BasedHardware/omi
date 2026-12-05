@@ -2,7 +2,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/services/capture/end_checkpoint.dart';
+import 'package:omi/services/experiments/wal_source_positions.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_ring_position.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 
 /// One batch is one server-side sync job, and a job must finish inside the
 /// backend's 600s stale guard (backend/database/sync_jobs.py). The job's cost
@@ -45,28 +49,30 @@ final _captureClaimNamePattern = RegExp(r'^[A-Za-z0-9_.\-]{1,255}$');
 String _walUploadFileName(Wal wal) =>
     (wal.filePath != null && wal.filePath!.isNotEmpty) ? wal.filePath!.split('/').last : wal.getFileName();
 
-Map<String, dynamic>? _captureEvidenceClaim(Wal wal, String name) {
+bool _legacyCaptureClaimable(Wal wal, String name) {
   final root = wal.captureRoot;
   final start = wal.sourceFrameStart;
   final epoch = wal.sourceClockEpoch;
-  if (root == null ||
-      !_captureClaimRootPattern.hasMatch(root) ||
-      start == null ||
-      start < 0 ||
-      epoch == null ||
-      epoch < 0 ||
-      wal.totalFrames <= 0 ||
-      wal.sampleRate <= 0 ||
-      wal.channel != 1 ||
-      (!wal.codec.isOpusSupported() && wal.codec != BleAudioCodec.pcm16) ||
-      !_captureClaimNamePattern.hasMatch(name)) {
-    return null;
-  }
+  return root != null &&
+      start != null &&
+      start >= 0 &&
+      epoch != null &&
+      epoch >= 0 &&
+      wal.totalFrames > 0 &&
+      wal.sampleRate > 0 &&
+      wal.channel == 1 &&
+      (wal.codec.isOpusSupported() || wal.codec == BleAudioCodec.pcm16) &&
+      _captureClaimRootPattern.hasMatch(root) &&
+      _captureClaimNamePattern.hasMatch(name);
+}
+
+Map<String, dynamic>? _legacyCaptureClaim(Wal wal, String name) {
+  if (!_legacyCaptureClaimable(wal, name)) return null;
   return {
     'name': name,
-    'capture_root': root,
-    'clock_epoch': epoch,
-    'source_frame_start': start,
+    'capture_root': wal.captureRoot!,
+    'clock_epoch': wal.sourceClockEpoch!,
+    'source_frame_start': wal.sourceFrameStart!,
     'frame_count': wal.totalFrames,
     'rate_hz': wal.sampleRate,
     'codec': wal.codec == BleAudioCodec.pcm16 ? 'pcm16' : 'opus',
@@ -74,9 +80,51 @@ Map<String, dynamic>? _captureEvidenceClaim(Wal wal, String name) {
   };
 }
 
-bool captureEvidenceWalClaimable(Wal wal) => _captureEvidenceClaim(wal, _walUploadFileName(wal)) != null;
+bool captureEvidenceWalClaimable(Wal wal) => _legacyCaptureClaimable(wal, _walUploadFileName(wal));
+
+Map<String, dynamic>? _captureEvidenceClaim(Wal wal, String name) {
+  final legacy = _legacyCaptureClaim(wal, name);
+  if (!WalSourcePositions.enabled ||
+      wal.fileSha256 == null ||
+      wal.totalFrames <= 0 ||
+      wal.channel != 1 ||
+      !_captureClaimNamePattern.hasMatch(name)) {
+    return legacy;
+  }
+  final ring = wal.ringPosition;
+  final mic = wal.micSampleStart;
+  final Map<String, dynamic> position;
+  if (ring != null && wal.codec.isOpusSupported()) {
+    position = {
+      ...ring.toJson(),
+      'device': ringDeviceKey(wal.device),
+      'kind': wal.downloadRingId == null ? 'live' : 'drain'
+    };
+  } else if (mic != null && wal.micEpoch != null && legacy != null && wal.codec == BleAudioCodec.pcm16) {
+    position = {'kind': 'mic', 'sample': mic, 'epoch': wal.micEpoch};
+  } else {
+    return legacy;
+  }
+  final claim = {
+    ...?legacy,
+    'name': name,
+    'frame_count': wal.totalFrames,
+    'rate_hz': wal.sampleRate,
+    'channel': 'mono',
+    'codec': wal.codec == BleAudioCodec.pcm16 ? 'pcm16' : 'opus',
+    'position': {...position, 'sha256': wal.fileSha256, 'samples_per_frame': wal.frameSize},
+  };
+  // A single oversized record table must still be uploadable.
+  return _encodeCaptureEvidenceClaims([claim]) == null ? legacy : claim;
+}
 
 final _syncTimestampTokenPattern = RegExp(r'_([0-9]+(?:\.[0-9]+)?)\.bin$');
+
+// The sync endpoint assigns one source per multipart request, including recovered id-less files.
+bool _isPhoneMicrophoneUpload(Wal wal) {
+  final name = _walUploadFileName(wal).toLowerCase();
+  return name.contains('phonemic') || name.contains('omibatchphone');
+}
 
 bool isMobileStandardBatchWal(Wal wal) => _walUploadFileName(wal).startsWith('audio_omimobilebatch');
 
@@ -131,26 +179,160 @@ String? _walLocationBatchKey(Wal wal) {
   return '${geolocation.time?.toUtc().toIso8601String()}|${geolocation.latitude}|${geolocation.longitude}';
 }
 
-List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds) {
+/// The upload grouping key shared by every WAL of one recording: conversation,
+/// recording session, batch family and location — exactly the tuple
+/// [nextSyncUploadBatch] groups a batch by. The drain's per-recording share
+/// cap counts batches with this key.
+String recordingGroupKey(Wal wal) =>
+    '${wal.conversationId}|${wal.recordingSessionId}|${isMobileStandardBatchWal(wal)}|${_walLocationBatchKey(wal) ?? ''}';
+
+/// Legacy WALs without a session ID can share a conversation with unrelated
+/// audio. The upload gate paces those by the individual submitted file names.
+String? recordingWaitGroupKey(Wal wal) => wal.recordingSessionId?.isNotEmpty == true ? recordingGroupKey(wal) : null;
+
+/// Gap at which two id-less recordings on one device count as separate runs.
+/// Chunks of one file are exactly contiguous; the chunker's floor division can
+/// shave a second off a computed run boundary.
+const _deviceRunGapToleranceSeconds = 5;
+
+/// Per-WAL share-cap group keys for [wals]: WALs carrying a conversation or
+/// recording-session identity keep [recordingGroupKey]. Id-less WALs — device
+/// imports (StorageSync → persistDeviceChunk, and the legacy SD card path)
+/// carry neither id, so their tuple key is the same null|null|false| for every
+/// recording on every device — instead key by contiguous audio run on one
+/// device, which is the recording boundary the cap means to count (#14688).
+///
+/// Pass the full WAL list, not the drain's candidates: uploaded members stay
+/// listed, so a run's key (anchored at its first chunk) stays stable while the
+/// run uploads, defers and re-enters later passes. A batch may still span a
+/// run boundary — [nextSyncUploadBatch] merges id-less WALs up to its audio
+/// budget — but it counts toward its first member's run, and a deferred run
+/// never rides along while it waits: the drain drops deferred groups from the
+/// candidate list until nothing else is pending, at which point they resume.
+Map<Wal, String> recordingGroupKeys(List<Wal> wals) {
+  final keys = <Wal, String>{};
+  final byDevice = <String, List<Wal>>{};
+  for (final wal in wals) {
+    if (wal.conversationId != null || wal.recordingSessionId != null) {
+      keys[wal] = recordingGroupKey(wal);
+    } else {
+      byDevice.putIfAbsent(wal.device, () => []).add(wal);
+    }
+  }
+  for (final entry in byDevice.entries) {
+    final run = entry.value..sort((a, b) => a.timerStart.compareTo(b.timerStart));
+    var runStart = run.first.timerStart;
+    var runEnd = run.first.timerStart + run.first.seconds;
+    for (final wal in run) {
+      if (wal.timerStart > runEnd + _deviceRunGapToleranceSeconds) {
+        runStart = wal.timerStart;
+        runEnd = wal.timerStart + wal.seconds;
+      } else if (wal.timerStart + wal.seconds > runEnd) {
+        runEnd = wal.timerStart + wal.seconds;
+      }
+      keys[wal] = 'device-run|${entry.key}|$runStart';
+    }
+  }
+  return keys;
+}
+
+/// Batches one recording may consume before a drain with other recordings
+/// waiting moves on to them (36 × 300s = 3h of audio). Oldest-first ordering
+/// is kept for the server's backfill deadline, but a pathological recording
+/// (hours of overnight noise) otherwise monopolizes every interrupted pass —
+/// each restart re-enters it at the head — and the small recordings behind it
+/// starve (#14688). A drain with nothing else pending keeps its full-pass
+/// order, so a lone backlog is never throttled.
+const maxBatchesPerRecordingPerDrain = 36;
+
+/// Valid audio leads, but continuous arrivals may not starve unknown clocks.
+/// The ledger persists this class budget on waiting WALs across drains and
+/// restarts, independently of a session containing both trusted and unknown clocks.
+const maxValidBatchesBeforeClockRecovery = 36;
+
+/// How long a recording's spent share keeps counting across drain passes. A
+/// rate-limit break ends a pass before the cap fires; with a pass-local
+/// counter the oldest recording could spend 35 batches of every pass and
+/// starve the rest without ever deferring (#14688). The window outlasts the
+/// server's rate-limit cooldowns, and entries expire so a share measured
+/// days ago stops deferring a backlog that is now alone.
+const drainRecordingShareWindowSeconds = 24 * 3600;
+
+/// An End-tagged upload can certify only a committed capture prefix. Leave incomplete
+/// prefixes to the existing bounded End wait and late-tail repair while uploading the audio normally.
+void clearEndTagForUncommittedPrefix(Wal closing, Iterable<Wal> indexed) {
+  final path = closing.filePath;
+  if (path == null || EndCheckpointUploads.endIdFor([path]) == null) return;
+  if (!hasCommittedEndPrefix(closing, indexed)) EndCheckpointUploads.forget(path);
+}
+
+bool hasCommittedEndPrefix(Wal closing, Iterable<Wal> indexed) {
+  final session = closing.recordingSessionId;
+  return session != null &&
+      !indexed.any((wal) =>
+          !identical(wal, closing) &&
+          wal.filePath != closing.filePath &&
+          wal.recordingSessionId == session &&
+          isMobileStandardBatchWal(wal) &&
+          wal.timerStart <= closing.timerStart &&
+          wal.status != WalStatus.synced);
+}
+
+/// Upload priority for a pending set: live capture first (newest first), then
+/// the historical backlog oldest first, then unknown/future clocks. Untrusted
+/// clocks remain eligible for recovery, without spending valid audio's turn or
+/// contaminating its request with an invalid-date refusal.
+///
+/// Live capture keeps newest-first because only it can still claim a capture
+/// manifest and reach its still-running conversation. Everything older is
+/// racing a hard server deadline — `SYNC_BACKFILL_MAX_AGE_SECONDS` (60 days in
+/// prod, 30 on dev; mirrored as `serverSyncLookbackSeconds`), after which the upload is refused with `backfill_lookback_exceeded` and the
+/// recording can never sync. A drain that is interrupted (rate-limit break,
+/// cancelled run, app backgrounding) truncates from the tail, so ordering
+/// history newest-first starved exactly the recordings with the least recovery
+/// time left; oldest-first makes every interruption cost the newest audio,
+/// which has the most slack, instead.
+List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds, {String Function(Wal)? holdLabel}) {
   final indexed = [for (var i = 0; i < pending.length; i++) (pending[i], i)]..sort((a, b) {
-      final byStart = b.$1.timerStart.compareTo(a.$1.timerStart);
+      final aClass = walCaptureTimeClass(a.$1, nowSeconds);
+      final bClass = walCaptureTimeClass(b.$1, nowSeconds);
+      if (aClass != bClass) return aClass.index.compareTo(bClass.index);
+      final aLive = aClass == WalCaptureTimeClass.live;
+      final byStart = aLive ? b.$1.timerStart.compareTo(a.$1.timerStart) : a.$1.timerStart.compareTo(b.$1.timerStart);
       return byStart != 0 ? byStart : a.$2.compareTo(b.$2);
     });
   if (indexed.isEmpty) return const [];
   final ordered = [for (final entry in indexed) entry.$1];
+  bool isEndFile(Wal wal) => EndCheckpointUploads.endIdFor([wal.filePath ?? '']) != null;
+  // The backend admission key covers the entire bundle. Keep each positioned
+  // safety WAL's identity stable if more audio seals during an ambiguous POST.
+  final shared = ReliabilityExperiments.enabled('shared_capture_receipts');
+  bool singleJob(Wal wal) =>
+      isEndFile(wal) || (shared && wal.conversationId?.isNotEmpty == true && captureEvidenceWalClaimable(wal));
+  if (singleJob(ordered.first)) return [ordered.first];
   final conversationId = ordered.first.conversationId;
   final recordingSessionId = ordered.first.recordingSessionId;
+  final phone = _isPhoneMicrophoneUpload(ordered.first);
   final locationKey = _walLocationBatchKey(ordered.first);
+  final hold = holdLabel?.call(ordered.first);
+  final recovered = ordered.first.recoveredMobileBatchHold;
   final group = ordered
       .where(
         (wal) =>
+            !singleJob(wal) &&
+            _isPhoneMicrophoneUpload(wal) == phone &&
             wal.conversationId == conversationId &&
             wal.recordingSessionId == recordingSessionId &&
+            (walClockPriorityOff ||
+                walCaptureTimeClass(wal, nowSeconds) == walCaptureTimeClass(ordered.first, nowSeconds)) &&
             isMobileStandardBatchWal(wal) == isMobileStandardBatchWal(ordered.first) &&
+            holdLabel?.call(wal) == hold &&
+            wal.recoveredMobileBatchHold == recovered &&
             _walLocationBatchKey(wal) == locationKey,
       )
       .toList();
-  if (_captureEvidenceClaim(group.first, _walUploadFileName(group.first)) == null) {
+  final firstClaim = _captureEvidenceClaim(group.first, _walUploadFileName(group.first));
+  if (firstClaim == null) {
     return _takeWithinBudget(group.where((wal) => _captureEvidenceClaim(wal, _walUploadFileName(wal)) == null));
   }
   final batch = <Wal>[];
@@ -161,7 +343,7 @@ List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds) {
     if (!_batchHasRoom(batch.length, batchSeconds, wal)) break;
     final name = _walUploadFileName(wal);
     final claim = _captureEvidenceClaim(wal, name);
-    if (claim == null) continue;
+    if (claim == null || claim.containsKey('position') != firstClaim.containsKey('position')) continue;
     if (names.contains(name)) break;
     if (_encodeCaptureEvidenceClaims([...claims, claim]) == null) break;
     claims.add(claim);

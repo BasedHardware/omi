@@ -35,11 +35,6 @@ _NOTIFICATIONS_JOB_FORBIDDEN_MEMORY_ENV = frozenset(
 _NOTIFICATIONS_JOB_FORBIDDEN_MEMORY_SECRETS = frozenset({'TYPESENSE_HOST', 'TYPESENSE_API_KEY'})
 _SYNC_LEDGER_FENCE_SERVICES = ('backend', 'backend-sync', 'backend-sync-backfill')
 _SYNC_LEDGER_FENCE_MODES = frozenset({'legacy', 'standby', 'active'})
-_MEMORY_MAINTENANCE_DEV_REQUIRED_FLAGS = {
-    '--task-timeout': '3600s',
-    '--cpu': '2',
-    '--memory': '2Gi',
-}
 
 
 def compute_project(env_config: ConfigDict) -> str:
@@ -103,6 +98,21 @@ def _env_entries_by_name(raw_env: object) -> EnvEntryMap:
         entry_dict = _as_config_dict(entry)
         if entry_dict is not None and isinstance(entry_dict.get('name'), str):
             result[entry_dict['name']] = entry_dict
+    return result
+
+
+def _chart_env_entries(values: ConfigDict) -> EnvEntryMap:
+    """A chart values file's effective env: `env`, plus one secretKeyRef per
+    `privateSecretEnv` name (the listen template's rendering, which replaces any
+    public entry of the same name)."""
+    result = _env_entries_by_name(values.get('env', []))
+    secret_env = _as_config_dict(values.get('privateSecretEnv')) or {}
+    for name in _as_config_list(secret_env.get('keys')) or []:
+        if isinstance(name, str):
+            result[name] = {
+                'name': name,
+                'valueFrom': {'secretKeyRef': {'name': secret_env.get('secretName'), 'key': name, 'optional': False}},
+            }
     return result
 
 

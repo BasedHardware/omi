@@ -33,7 +33,14 @@ class Request:
 @pytest.fixture
 def lane(monkeypatch):
     state = SimpleNamespace(
-        event=None, current=None, replacement=None, calls=[], error=None, owner=True, stripe_obj=None
+        event=None,
+        current=None,
+        replacement=None,
+        calls=[],
+        error=None,
+        owner=True,
+        stripe_obj=None,
+        deletion_blocked=False,
     )
 
     async def run_blocking(executor, fn, *args, **kwargs):
@@ -58,6 +65,7 @@ def lane(monkeypatch):
     monkeypatch.setattr(payment.time, 'time', lambda: NOW)
     monkeypatch.setattr(payment.stripe_utils, 'parse_event', lambda *args: state.event)
     monkeypatch.setattr(payment, 'record_subscription_event', lambda **kwargs: None)
+    monkeypatch.setattr(payment, 'account_deletion_blocks_user_work', lambda _uid: state.deletion_blocked)
     monkeypatch.setattr(payment, 'get_plan_type_from_price_id', lambda price: PlanType(price.removeprefix('price_')))
     monkeypatch.setattr(payment, 'get_plan_limits', lambda plan: PlanLimits(transcription_seconds=123))
     monkeypatch.setattr(payment, 'get_basic_plan_limits', lambda: PlanLimits(transcription_seconds=7))
@@ -69,7 +77,6 @@ def lane(monkeypatch):
     monkeypatch.setattr(payment.users_db, 'set_stripe_customer_id', effect('customer'))
     monkeypatch.setattr(payment, 'find_active_paid_subscription_for_user', lambda uid: state.replacement)
     monkeypatch.setattr(payment, 'set_credits_invalidation_signal', effect('credits'))
-    monkeypatch.setattr(payment, 'clear_trial_paywall_cache', effect('trial_cache'))
     monkeypatch.setattr(payment, 'clear_fair_use_on_upgrade', effect('fair_use'))
     for module, method, name in (
         (payment.conversations_db, 'unlock_all_conversations', 'conversations'),
@@ -86,6 +93,7 @@ def lane(monkeypatch):
     )
     monkeypatch.setattr(payment.stripe.Subscription, 'modify', effect('stripe_metadata'))
     monkeypatch.setattr(payment.stripe.Subscription, 'cancel', effect('stripe_cancel'))
+    monkeypatch.setattr(payment.stripe_utils, 'cancel_subscription_for_account_deletion', effect('deletion_cancel'))
     return state
 
 
@@ -104,6 +112,7 @@ def event(kind, status, plan=PlanType.plus, sub_id='sub-current', created=NOW):
                 'current_period_start': NOW - 100,
                 'current_period_end': NOW + 100,
                 'cancel_at_period_end': True,
+                'latest_invoice': {'id': 'in-fixture', 'status': 'paid'},
             }
         },
     }
@@ -140,9 +149,9 @@ def test_every_lifecycle_status_and_paid_plan_preserves_bytes_and_effect_order(l
     # Includes every model field and default, especially current_price_id=None.
     assert wire(lane.current.model_dump()) == wire(expected.model_dump())
     assert [name for name, _ in lane.calls] == (
-        ['customer', 'conversations', 'memories', 'actions', 'write', 'telemetry', 'credits', 'trial_cache', 'fair_use']
+        ['customer', 'conversations', 'memories', 'actions', 'write', 'telemetry', 'credits', 'fair_use']
         if keeps_paid
-        else ['write', 'telemetry', 'credits', 'trial_cache']
+        else ['write', 'telemetry', 'credits']
     )
 
 
@@ -173,7 +182,6 @@ def test_adoption_preserves_replacement_bytes_and_does_not_copy_stale_customer(l
         'actions',
         'write',
         'credits',
-        'trial_cache',
         'fair_use',
     ]
 
@@ -193,6 +201,53 @@ def test_retry_currently_repeats_writes_and_unlocks(lane):
     run(lane)
     assert [name for name, _ in lane.calls].count('write') == 2
     assert [name for name, _ in lane.calls].count('conversations') == 2
+
+
+@pytest.mark.parametrize('kind', ['customer.subscription.created', 'customer.subscription.updated'])
+def test_pending_deletion_cancels_late_subscription_webhook_without_entitlement_writes(lane, kind):
+    lane.deletion_blocked = True
+    lane.event = event(kind, 'active', sub_id='sub-late')
+
+    assert run(lane) == {'status': 'success', 'message': 'Account deletion is in progress.'}
+
+    assert lane.current is None
+    assert lane.calls == [('deletion_cancel', ('sub-late',))]
+
+
+def test_pending_deletion_cancels_late_checkout_without_entitlement_writes(lane):
+    lane.deletion_blocked = True
+    lane.event = {
+        'id': 'evt-checkout',
+        'type': 'checkout.session.completed',
+        'data': {
+            'object': {
+                'id': 'cs-late',
+                'client_reference_id': 'fixture-user',
+                'subscription': 'sub-checkout-late',
+                'metadata': {'sub_type': PlanType.plus.value},
+            }
+        },
+    }
+
+    assert run(lane) == {'status': 'success', 'message': 'Account deletion is in progress.'}
+
+    assert lane.current is None
+    assert lane.calls == [('deletion_cancel', ('sub-checkout-late',))]
+
+
+def test_pending_deletion_authority_outage_retries_webhook_before_entitlement_mutation(lane, monkeypatch):
+    lane.event = event('customer.subscription.created', 'active', sub_id='sub-late')
+
+    def unavailable(_uid):
+        raise RuntimeError('synthetic marker outage')
+
+    monkeypatch.setattr(payment, 'account_deletion_blocks_user_work', unavailable)
+    with pytest.raises(HTTPException) as error:
+        run(lane)
+
+    assert error.value.status_code == 503
+    assert lane.current is None
+    assert lane.calls == []
 
 
 @pytest.mark.parametrize('status', ['active', 'trialing'])
@@ -248,7 +303,7 @@ def test_schedule_event_status_matrix(lane, kind, status, schedule_status):
         if schedule_status == 'canceled'
         else lane.current.cancel_at_period_end == (status in ('active', 'trialing'))
     )
-    assert [name for name, _ in lane.calls] == ['write', 'credits', 'trial_cache'] + (
+    assert [name for name, _ in lane.calls] == ['write', 'credits'] + (
         ['fair_use'] if schedule_status == 'completed' and status in ('active', 'trialing') else []
     )
 
@@ -268,7 +323,16 @@ def test_schedule_write_failure_is_currently_acknowledged(lane):
     'stored_plan,same_id,duplicate',
     [(PlanType.basic, True, False), (PlanType.plus, True, True), (PlanType.plus, False, False)],
 )
-def test_checkout_created_before_completed_and_duplicate_paths(lane, stored_plan, same_id, duplicate):
+def test_checkout_created_before_completed_and_duplicate_paths(lane, monkeypatch, stored_plan, same_id, duplicate):
+    if duplicate:
+
+        def forbidden(*args, **kwargs):
+            pytest.fail('discount-free duplicate added a Stripe dependency')
+
+        monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', forbidden)
+        monkeypatch.setattr(payment.stripe.Subscription, 'modify', forbidden)
+        monkeypatch.setattr(payment.stripe.Subscription, 'cancel', forbidden)
+        monkeypatch.setattr(payment.stripe.PromotionCode, 'retrieve', forbidden)
     lane.current = Subscription(plan=stored_plan, stripe_subscription_id='sub-current' if same_id else 'sub-old')
     lane.stripe_obj = event(EVENTS[1], 'active')['data']['object']
     lane.event = {
@@ -296,7 +360,6 @@ def test_checkout_created_before_completed_and_duplicate_paths(lane, stored_plan
             'customer',
             'write',
             'credits',
-            'trial_cache',
             'conversations',
             'memories',
             'actions',
@@ -346,7 +409,6 @@ def test_checkout_session_completed_normal_path_unchanged(lane):
         'customer',
         'write',
         'credits',
-        'trial_cache',
         'conversations',
         'memories',
         'actions',
@@ -431,7 +493,9 @@ def _arm_cross_plan_upgrade(lane, monkeypatch, current_price='price_plus'):
     monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', retrieve)
     monkeypatch.setattr(payment.stripe.Subscription, 'modify', modify)
     monkeypatch.setattr(
-        payment.stripe.Price, 'retrieve', lambda price_id: SimpleNamespace(recurring=SimpleNamespace(interval='month'))
+        payment.stripe.Price,
+        'retrieve',
+        lambda price_id: SimpleNamespace(currency='usd', recurring=SimpleNamespace(interval='month')),
     )
     monkeypatch.setattr(payment, '_release_attached_schedules', lambda stripe_sub: None)
 
@@ -439,16 +503,15 @@ def _arm_cross_plan_upgrade(lane, monkeypatch, current_price='price_plus'):
 def test_upgrade_subscription_normal_path_unchanged(lane, monkeypatch):
     _arm_cross_plan_upgrade(lane, monkeypatch)
     result = payment.upgrade_subscription_endpoint(
-        payment.UpgradeSubscriptionRequest(price_id='price_unlimited'), uid='fixture-user'
+        payment.UpgradeSubscriptionRequest(price_id='price_unlimited_v2'), uid='fixture-user'
     )
     assert result['status'] == 'success'
     assert 'upgraded' in result['message'].lower()
-    assert lane.current.plan == PlanType.unlimited
+    assert lane.current.plan == PlanType.unlimited_v2
     assert _call_names(lane) == [
         'modify',
         'write',
         'credits',
-        'trial_cache',
         'conversations',
         'memories',
         'actions',
@@ -470,12 +533,12 @@ def test_upgrade_subscription_retries_unlock_after_fence_clears(lane, monkeypatc
     _arm_cross_plan_upgrade(lane, monkeypatch)
     monkeypatch.setattr(payment.conversations_db, 'unlock_all_conversations', conversations)
     monkeypatch.setattr(payment, 'has_recoverable_locked_content', lambda uid: True)
-    request = payment.UpgradeSubscriptionRequest(price_id='price_unlimited')
+    request = payment.UpgradeSubscriptionRequest(price_id='price_unlimited_v2')
 
     with pytest.raises(HTTPException) as first:
         payment.upgrade_subscription_endpoint(request, uid='fixture-user')
     assert first.value.status_code == 500
-    assert lane.current.plan == PlanType.unlimited
+    assert lane.current.plan == PlanType.unlimited_v2
     assert _call_names(lane).count('write') == 1
     assert _call_names(lane).count('modify') == 1
     assert 'memories' not in _call_names(lane)
@@ -508,10 +571,10 @@ _ALREADY_SUBSCRIBED = "You are already subscribed to this plan. Please select a 
 
 
 def test_already_subscribed_replays_unlock_only_when_locked_content_remains(lane, monkeypatch):
-    _arm_cross_plan_upgrade(lane, monkeypatch, current_price='price_unlimited')
+    _arm_cross_plan_upgrade(lane, monkeypatch, current_price='price_unlimited_v2')
     locked = {'on': False}
     monkeypatch.setattr(payment, 'has_recoverable_locked_content', lambda uid: locked['on'])
-    request = payment.UpgradeSubscriptionRequest(price_id='price_unlimited')
+    request = payment.UpgradeSubscriptionRequest(price_id='price_unlimited_v2')
 
     with pytest.raises(HTTPException) as first:
         payment.upgrade_subscription_endpoint(request, uid='fixture-user')
@@ -686,7 +749,7 @@ def test_unresolved_checkout_preserves_cache_and_valid_stored_plan_effects(
     monkeypatch.setattr(payment, '_update_subscription_from_session', lambda uid, session: False)
     monkeypatch.setattr(payment, 'webhook_ledger_enabled', lambda: ledger_enabled)
     result = asyncio.run(payment._handle_stripe_event(lane.event))
-    expected = ['credits', 'trial_cache']
+    expected = ['credits']
     if stored_plan == PlanType.plus:
         expected += ['conversations', 'memories', 'actions', 'fair_use']
     assert _call_names(lane)[: len(expected)] == expected
@@ -695,3 +758,280 @@ def test_unresolved_checkout_preserves_cache_and_valid_stored_plan_effects(
     assert isinstance(result, payment.RetryableBillingSkip) == ledger_enabled
     if ledger_enabled:
         assert _call_names(lane) == expected
+
+
+# ── Paid-through grace requires a paid period (voided / unpaid renewals) ─────
+
+
+def _stored_paid(plan=PlanType.unlimited_v2, sub_id='sub-current'):
+    return Subscription(
+        plan=plan,
+        status=SubscriptionStatus.active,
+        stripe_subscription_id=sub_id,
+        current_period_start=NOW - 100,
+        current_period_end=NOW + 100,
+        cancel_at_period_end=True,
+        limits=PlanLimits(transcription_seconds=123),
+    )
+
+
+@pytest.mark.parametrize('invoice_status', ['void', 'uncollectible', 'open', 'draft'])
+def test_canceled_with_unpaid_latest_invoice_gets_no_grace(lane, invoice_status):
+    lane.event = event('customer.subscription.deleted', 'canceled', PlanType.unlimited_v2)
+    lane.event['data']['object']['latest_invoice'] = {'id': 'in-renewal', 'status': invoice_status}
+    assert run(lane) == {'status': 'success'}
+    assert lane.current.plan == PlanType.basic
+    assert lane.current.cancel_at_period_end is False
+    assert 'conversations' not in [name for name, _ in lane.calls]
+
+
+def test_canceled_without_latest_invoice_gets_no_grace(lane):
+    lane.event = event('customer.subscription.deleted', 'canceled', PlanType.unlimited_v2)
+    lane.event['data']['object']['latest_invoice'] = None
+    run(lane)
+    assert lane.current.plan == PlanType.basic
+
+
+@pytest.mark.parametrize('invoice_status,keeps_paid', [('paid', True), ('void', False), ('open', False)])
+def test_canceled_latest_invoice_id_is_read_from_stripe(lane, monkeypatch, invoice_status, keeps_paid):
+    reads = []
+
+    def retrieve(invoice_id):
+        reads.append(invoice_id)
+        return stripe.Invoice.construct_from({'id': invoice_id, 'status': invoice_status}, 'fixture')
+
+    monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', retrieve)
+    lane.event = event('customer.subscription.deleted', 'canceled', PlanType.unlimited_v2)
+    lane.event['data']['object']['latest_invoice'] = 'in-renewal'
+    run(lane)
+    assert reads == ['in-renewal']
+    assert lane.current.plan == (PlanType.unlimited_v2 if keeps_paid else PlanType.basic)
+    assert lane.current.cancel_at_period_end is keeps_paid
+
+
+def test_invoice_read_failure_retries_instead_of_guessing(lane, monkeypatch):
+    def retrieve(invoice_id):
+        raise stripe.error.APIConnectionError('fixture outage')
+
+    monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', retrieve)
+    lane.current = _stored_paid()
+    lane.event = event('customer.subscription.deleted', 'canceled', PlanType.unlimited_v2)
+    lane.event['data']['object']['latest_invoice'] = 'in-renewal'
+    with pytest.raises(stripe.error.APIConnectionError):
+        run(lane)
+    assert lane.current == _stored_paid()
+    assert lane.calls == []
+
+
+def test_active_or_expired_period_never_reads_the_invoice(lane, monkeypatch):
+    monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', lambda *_: pytest.fail('no invoice read expected'))
+    lane.event = event('customer.subscription.updated', 'active', PlanType.unlimited_v2)
+    lane.event['data']['object']['latest_invoice'] = 'in-renewal'
+    run(lane)
+    assert lane.current.plan == PlanType.unlimited_v2
+    lane.event = event('customer.subscription.deleted', 'canceled', PlanType.unlimited_v2)
+    lane.event['data']['object']['current_period_end'] = NOW - 1
+    lane.event['data']['object']['latest_invoice'] = 'in-renewal'
+    run(lane)
+    assert lane.current.plan == PlanType.basic
+
+
+def _invoice_event(kind, invoice_id='in-renewal', sub_id='sub-current'):
+    return {'id': 'evt-invoice', 'type': kind, 'data': {'object': {'id': invoice_id, 'subscription': sub_id}}}
+
+
+def _canceled_snapshot(latest_invoice='in-renewal', status='canceled'):
+    obj = event('customer.subscription.deleted', status, PlanType.unlimited_v2)['data']['object']
+    obj['latest_invoice'] = latest_invoice
+    return obj
+
+
+@pytest.mark.parametrize('kind', ['invoice.voided', 'invoice.marked_uncollectible'])
+def test_voided_renewal_ends_an_existing_grace(lane, kind):
+    lane.current = _stored_paid()
+    lane.stripe_obj = _canceled_snapshot()
+    lane.event = _invoice_event(kind)
+    assert run(lane) == {'status': 'success'}
+    assert lane.current.plan == PlanType.basic
+    assert lane.current.stripe_subscription_id == 'sub-current'
+    assert lane.current.cancel_at_period_end is False
+    assert lane.current.limits == PlanLimits(transcription_seconds=7)
+    assert [name for name, _ in lane.calls] == ['write', 'credits']
+
+
+def test_voided_invoice_on_newer_api_shape_ends_grace(lane):
+    lane.current = _stored_paid()
+    lane.stripe_obj = _canceled_snapshot()
+    lane.event = {
+        'id': 'evt-invoice',
+        'type': 'invoice.voided',
+        'data': {'object': {'id': 'in-renewal', 'parent': {'subscription_details': {'subscription': 'sub-current'}}}},
+    }
+    run(lane)
+    assert lane.current.plan == PlanType.basic
+
+
+@pytest.mark.parametrize(
+    'snapshot,stored',
+    [
+        # A live subscription voiding a superseded invoice (monthly switch) keeps its plan.
+        (lambda: _canceled_snapshot(status='active'), _stored_paid),
+        # The voided invoice is not the canceled subscription's latest invoice.
+        (lambda: _canceled_snapshot(latest_invoice='in-newer'), _stored_paid),
+        # The user's stored subscription is a different (replacement) subscription.
+        (_canceled_snapshot, lambda: _stored_paid(sub_id='sub-replacement')),
+        # Already Basic: nothing to end.
+        (_canceled_snapshot, lambda: _stored_paid(plan=PlanType.basic)),
+        # No stored subscription.
+        (_canceled_snapshot, lambda: None),
+    ],
+)
+def test_voided_invoice_without_a_matching_grace_has_no_entitlement_effect(lane, snapshot, stored):
+    lane.current = stored()
+    before = lane.current
+    lane.stripe_obj = snapshot()
+    lane.event = _invoice_event('invoice.voided')
+    assert run(lane) == {'status': 'success'}
+    assert lane.current == before
+    assert lane.calls == []
+
+
+def test_voided_creator_app_invoice_has_no_entitlement_effect(lane):
+    lane.current = _stored_paid()
+    lane.stripe_obj = _canceled_snapshot()
+    lane.stripe_obj['metadata']['app_id'] = 'creator-fixture'
+    lane.event = _invoice_event('invoice.voided')
+    run(lane)
+    assert lane.current == _stored_paid()
+    assert lane.calls == []
+
+
+def test_voided_invoice_respects_pending_account_deletion(lane):
+    lane.current = _stored_paid()
+    lane.stripe_obj = _canceled_snapshot()
+    lane.deletion_blocked = True
+    lane.event = _invoice_event('invoice.voided')
+    run(lane)
+    assert lane.current == _stored_paid()
+    assert 'write' not in [name for name, _ in lane.calls]
+
+
+def test_stored_paid_row_of_the_same_sub_loses_grace_when_renewal_unpaid(lane):
+    lane.current = _stored_paid()
+    lane.event = event('customer.subscription.deleted', 'canceled', PlanType.unlimited_v2)
+    lane.event['data']['object']['latest_invoice'] = {'id': 'in-renewal', 'status': 'open'}
+    run(lane)
+    assert lane.current.plan == PlanType.basic
+    assert lane.current.stripe_subscription_id == 'sub-current'
+
+
+def test_missing_latest_invoice_object_means_unpaid_not_retry(lane, monkeypatch):
+    def retrieve(invoice_id):
+        raise stripe.error.InvalidRequestError('No such invoice', 'id', code='resource_missing')
+
+    monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', retrieve)
+    lane.event = event('customer.subscription.deleted', 'canceled', PlanType.unlimited_v2)
+    lane.event['data']['object']['latest_invoice'] = 'in-gone'
+    assert run(lane) == {'status': 'success'}
+    assert lane.current.plan == PlanType.basic
+
+
+def _stored_basic(sub_id='sub-current'):
+    return Subscription(
+        plan=PlanType.basic,
+        status=SubscriptionStatus.active,
+        stripe_subscription_id=sub_id,
+        current_period_start=NOW - 100,
+        current_period_end=NOW + 100,
+        limits=PlanLimits(transcription_seconds=7),
+    )
+
+
+@pytest.mark.parametrize('kind', ['invoice.paid', 'invoice.payment_succeeded'])
+def test_renewal_paid_after_dunning_cancel_restores_grace(lane, kind):
+    lane.current = _stored_basic()
+    lane.stripe_obj = _canceled_snapshot()
+    lane.event = {
+        'id': 'evt-invoice',
+        'type': kind,
+        'data': {'object': {'id': 'in-renewal', 'subscription': 'sub-current', 'status': 'paid'}},
+    }
+    assert run(lane) == {'status': 'success'}
+    assert lane.current.plan == PlanType.unlimited_v2
+    assert lane.current.cancel_at_period_end is True
+    assert lane.current.current_period_end == NOW + 100
+    assert [name for name, _ in lane.calls] == ['conversations', 'memories', 'actions', 'write', 'credits']
+
+
+def test_cancel_then_late_payment_sequence_ends_on_paid_grace(lane):
+    lane.event = event('customer.subscription.deleted', 'canceled', PlanType.unlimited_v2)
+    lane.event['data']['object']['latest_invoice'] = {'id': 'in-renewal', 'status': 'open'}
+    run(lane)
+    assert lane.current.plan == PlanType.basic
+    lane.stripe_obj = _canceled_snapshot()
+    lane.event = _invoice_event('invoice.paid')
+    run(lane)
+    assert lane.current.plan == PlanType.unlimited_v2
+
+
+@pytest.mark.parametrize(
+    'snapshot,stored',
+    [
+        (lambda: _canceled_snapshot(status='active'), _stored_basic),
+        (lambda: _canceled_snapshot(latest_invoice='in-newer'), _stored_basic),
+        (_canceled_snapshot, lambda: _stored_basic(sub_id='sub-replacement')),
+        (_canceled_snapshot, _stored_paid),
+        (_canceled_snapshot, lambda: None),
+    ],
+)
+def test_late_paid_invoice_without_a_matching_withheld_grace_changes_nothing(lane, snapshot, stored):
+    lane.current = stored()
+    before = lane.current
+    lane.stripe_obj = snapshot()
+    lane.event = _invoice_event('invoice.paid')
+    run(lane)
+    assert lane.current == before
+    assert lane.calls == []
+
+
+def test_late_paid_restore_failure_is_retried(lane):
+    lane.current = _stored_basic()
+    lane.stripe_obj = _canceled_snapshot()
+    lane.error = RuntimeError('fixture write failure')
+    lane.event = _invoice_event('invoice.paid')
+    with pytest.raises(HTTPException) as raised:
+        run(lane)
+    assert raised.value.status_code == 503
+
+
+def test_late_paid_subscription_read_outage_is_retried(lane, monkeypatch):
+    def retrieve(*args):
+        raise stripe.error.APIConnectionError('fixture outage')
+
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', retrieve)
+    lane.current = _stored_basic()
+    lane.event = _invoice_event('invoice.paid')
+    with pytest.raises(HTTPException) as raised:
+        run(lane)
+    assert raised.value.status_code == 503
+    assert lane.current == _stored_basic()
+
+
+def test_late_paid_restore_uses_customer_lookup_and_newer_invoice_shape(lane, monkeypatch):
+    monkeypatch.setattr(payment.users_db, 'get_user_by_stripe_customer_id', lambda customer: {'uid': 'fixture-user'})
+    lane.current = _stored_basic()
+    lane.stripe_obj = _canceled_snapshot()
+    lane.stripe_obj['metadata'] = {}
+    lane.event = {
+        'id': 'evt-invoice',
+        'type': 'invoice.paid',
+        'data': {
+            'object': {
+                'id': 'in-renewal',
+                'status': 'paid',
+                'parent': {'subscription_details': {'subscription': 'sub-current'}},
+            }
+        },
+    }
+    run(lane)
+    assert lane.current.plan == PlanType.unlimited_v2

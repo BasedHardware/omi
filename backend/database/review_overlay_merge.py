@@ -1,12 +1,27 @@
 """Explicit conversation merge moves correction anchors and their Undo receipts atomically."""
 
+from database import transcript_pointer
+from config.record_wal_duplicate import MERGE_PLAN_FIELD
+from database.record_wal_merge import publication
+
 from copy import deepcopy
+from datetime import datetime, timezone
 from google.cloud import firestore
+from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database import review_store as store
 from utils.agent_capabilities.transcripts import original_fingerprint, apply_entries
 
 
-def transfer(uid, source_ids, destination_id, *, placements: list[list[int]] | None = None, firestore_client=None):
+def transfer(
+    uid,
+    source_ids,
+    destination_id,
+    *,
+    placements: list[list[int]] | None = None,
+    firestore_client=None,
+    merge_job_id: str | None = None,
+    merge_lease_epoch: int = 0
+):
     """``placements[k][i]`` is the destination index of segment ``i`` of ``source_ids[k]``.
 
     The merge sorts its transcript by time, so overlapping sources interleave. Without
@@ -20,8 +35,28 @@ def transfer(uid, source_ids, destination_id, *, placements: list[list[int]] | N
     def commit(tx):
         from database.conversations import decode_transcript_segments_verified
 
-        if database.collection('account_deletions').document(uid).get(transaction=tx).exists:
+        deletion = database.collection('account_deletions').document(uid).get(transaction=tx)
+        if account_deletion_marker_blocks_access(
+            marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('wipe_status')
+        ):
             raise store.ReviewConflict('Account deletion fences correction transfer')
+        merge_ref = None
+        retention_plan = {}
+        if merge_job_id is not None:
+            from database import conversation_merge_jobs
+
+            merge_ref = database.collection(conversation_merge_jobs.COLLECTION).document(merge_job_id)
+            job = merge_ref.get(transaction=tx).to_dict() or {}
+            if not conversation_merge_jobs.owned(job, merge_lease_epoch, datetime.now(timezone.utc)):
+                raise store.ReviewConflict('Merge lease expired before correction transfer')
+            if job.get('merge_target_id') != destination_id or job.get('uid') != uid:
+                raise store.ReviewConflict('Merge target does not match admission')
+            retention_plan = job.get(MERGE_PLAN_FIELD) or {}
+
+        def seal():
+            if merge_ref is not None:
+                tx.update(merge_ref, {'phase': 'source_cleanup', 'updated_at': datetime.now(timezone.utc)})
+
         raw_target = target.get(transaction=tx).to_dict()
         if not raw_target or raw_target.get('deleted') or raw_target.get('is_locked'):
             raise store.ReviewConflict('Merged correction destination unavailable')
@@ -30,14 +65,20 @@ def transfer(uid, source_ids, destination_id, *, placements: list[list[int]] | N
         )
         combined, journals, sources, placed = [], {}, [], []
         offset = 0
+        source_rows = {}
         for source_index, source_id in enumerate(source_ids):
             source_ref = owner.collection('conversations').document(source_id)
             source = source_ref.get(transaction=tx).to_dict() or {}
+            if merge_job_id is not None and (
+                source.get('merge_job_id') != merge_job_id or source.get('status') != 'merging'
+            ):
+                raise store.ReviewConflict('Merge source binding changed')
             if source.get('deleted') or source.get('is_locked'):
                 raise store.ReviewConflict('Merge source unavailable')
             if source.get('transcript_corrections_moved_to'):
                 raise store.ReviewConflict('Correction anchors already moved by another merge')
             sources.append(source_ref)
+            source_rows[source_id] = source
             captured = decode_transcript_segments_verified(
                 uid, source.get('transcript_segments') or [], bool(source.get('transcript_segments_compressed'))
             )
@@ -71,6 +112,9 @@ def transfer(uid, source_ids, destination_id, *, placements: list[list[int]] | N
             offset += len(captured)
         if sorted(placed) != list(range(len(segments))):
             raise store.ReviewConflict('Merged speech shape changed')
+        retained_updates = publication(tx, owner, source_rows, destination_id, raw_target, retention_plan)
+        for cid, patch in retained_updates.items():
+            tx.update(owner.collection('conversations').document(cid), patch)
         if not combined:
             # Seal every source against a correction arriving between merge
             # finalization and deletion, even when no overlay existed at read time.
@@ -83,6 +127,7 @@ def transfer(uid, source_ids, destination_id, *, placements: list[list[int]] | N
                         'dream_duplicate_of': destination_id,
                     },
                 )
+            seal()
             return True
         apply_entries(segments, combined)  # Strict validation before any writes.
         for change_id, (ref, data) in journals.items():
@@ -125,6 +170,10 @@ def transfer(uid, source_ids, destination_id, *, placements: list[list[int]] | N
             )
         for ref, data in journals.values():
             tx.set(ref, store.encode_doc(uid, data))
+        seal()
         return True
 
-    return commit(database.transaction())
+    try:
+        return transcript_pointer.run_preloaded_transactional(database, commit)
+    except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
+        raise store.ReviewConflict('Merged correction destination/source unavailable') from None

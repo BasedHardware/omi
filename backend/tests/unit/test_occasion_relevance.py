@@ -1,0 +1,180 @@
+"""Occasion retention precedes rules and paid rejection; only actual merges absorb."""
+
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from config import occasion_relevance
+from utils.conversations import relevance_io
+from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.conversations.relevance import Neighbor, decide_relevance
+from tests.unit.test_sync_cross_job_assignment import chunk, intake
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
+T0 = datetime(2026, 10, 29, 1, 4, tzinfo=timezone.utc)
+
+
+def decide(*, member=None, neighbor=None, text='Mm-hmm.', model=None):
+    return decide_relevance(
+        trigger=ProcessingTrigger.SYNC_UPDATE,
+        texts=[text],
+        speech_seconds=5,
+        has_photos=False,
+        user_kept=False,
+        exempt=False,
+        trusted_wake_word=False,
+        model_discards=model,
+        calendar_retains=lambda: False,
+        occasion_retains=lambda: member,
+        neighbor=lambda: neighbor,
+    )
+
+
+@pytest.mark.parametrize('context', ['occasion_member', 'occasion_neighbor', 'occasion_context'])
+def test_related_content_never_has_an_independent_rule_or_model_discard(context):
+    model = Mock(return_value=True)
+    decision = decide(member=context, text='Coming over there in a second.', model=model)
+    assert not decision.discard and decision.reason == context
+    model.assert_not_called()
+
+
+@pytest.mark.parametrize('context', ['occasion_member', 'occasion_neighbor', 'occasion_context'])
+@pytest.mark.parametrize(
+    'text,rule', [('Thank you', 'no_content_words'), ("I don't know", 'no_content_words'), ('Yeah.', 'filler_only')]
+)
+def test_content_free_text_is_no_evidence_of_an_occasion(context, text, rule):
+    member = Mock(return_value=context)
+    decision = decide_relevance(
+        trigger=ProcessingTrigger.SYNC_UPDATE,
+        texts=[text],
+        speech_seconds=1,
+        has_photos=False,
+        user_kept=False,
+        exempt=False,
+        trusted_wake_word=False,
+        model_discards=None,
+        calendar_retains=lambda: False,
+        occasion_retains=member,
+    )
+    assert decision.discard and (decision.decided_by, decision.reason) == ('rule', rule)
+    member.assert_not_called()
+
+
+def test_neighbor_content_is_kept_until_absorption_and_isolated_clip_can_discard():
+    model = Mock(return_value=True)
+    decision = decide(neighbor=Neighbor('kept', 12, 'before'), text='Coming over there in a second.', model=model)
+    assert not decision.discard and decision.reason == 'occasion_neighbor'
+    assert decision.neighbor_id == 'kept'
+    assert decide(neighbor=Neighbor('kept', 12, 'before'), text='Mm-hmm.').discard
+    assert decide(text='Mm-hmm.').discard
+    assert decide(text='Coming over there in a second.', model=model).discard
+    model.assert_called_once()
+
+
+def test_kill_switch_restores_independent_rules_and_intake(monkeypatch):
+    monkeypatch.delenv('CONVERSATION_OCCASION_RELEVANCE_ENABLED', raising=False)
+    assert occasion_relevance.enabled()
+    assert not intake(StrictFirestore(), chunk('a', T0.timestamp(), 'Mm-hmm.'))[0]['discarded']
+    monkeypatch.setenv('CONVERSATION_OCCASION_RELEVANCE_ENABLED', 'false')
+    assert not occasion_relevance.enabled()
+    assert decide(member='occasion_member').discard
+    assert intake(StrictFirestore(), chunk('a', T0.timestamp(), 'Mm-hmm.'))[0]['discarded']
+
+
+def test_failed_neighbor_read_is_not_proof_of_isolation(monkeypatch):
+    monkeypatch.setattr(
+        relevance_io.conversations_db, 'get_conversations_finished_after', Mock(side_effect=RuntimeError('offline'))
+    )
+    assert (
+        relevance_io.occasion_retention('u', SimpleNamespace(id='c', started_at=T0, finished_at=T0))
+        == 'occasion_lookup_unavailable'
+    )
+
+
+def test_without_a_complete_neighbor_nothing_retains_the_clip(monkeypatch):
+    # Episodes are retired (SCA-5535): an old episode row is no longer evidence.
+    monkeypatch.setattr(relevance_io, 'adjacent_conversation', lambda *a, **kw: None)
+    conversation = SimpleNamespace(id='c', started_at=T0, finished_at=T0 + timedelta(seconds=18))
+    assert relevance_io.occasion_retention('u', conversation) is None
+
+
+@pytest.fixture(scope='module')
+def discard_prompt_module():
+    # Import/setup cost is separate from the fast policy behavior under test.
+    from utils.llm import conversation_processing
+
+    return conversation_processing
+
+
+def test_neighbor_prompt_cannot_reject_unabsorbed_content(monkeypatch, discard_prompt_module):
+    conversation_processing = discard_prompt_module
+    model = Mock(side_effect=AssertionError('continuation must never buy a discard call'))
+    monkeypatch.setattr(conversation_processing, 'get_llm', model)
+    assert not conversation_processing.should_discard_conversation('Coming over there.', neighbor_gap_seconds=10)
+    model.assert_not_called()
+
+
+def test_full_neighbor_page_cannot_prove_isolation(monkeypatch):
+    rows = [
+        dict(id=f'future-{i}', started_at=T0 + timedelta(hours=3), finished_at=T0 + timedelta(hours=4))
+        for i in range(10)
+    ]
+    monkeypatch.setattr(relevance_io.conversations_db, 'get_conversations_finished_after', lambda *a, **kw: rows)
+    with pytest.raises(RuntimeError, match='neighbor_window_incomplete'):
+        relevance_io.adjacent_conversation(
+            'u', SimpleNamespace(id='c', started_at=T0, finished_at=T0), 'c', require_complete=True
+        )
+
+
+def test_hidden_neighbor_candidates_count_toward_isolation_proof(monkeypatch):
+    seen = {}
+
+    def read(*a, **kw):
+        seen.update(kw)
+        return [dict(id=f'donor-{i}', deleted=True) for i in range(10)]
+
+    monkeypatch.setattr(relevance_io.conversations_db, 'get_conversations_finished_after', read)
+    with pytest.raises(RuntimeError, match='neighbor_window_incomplete'):
+        relevance_io.adjacent_conversation(
+            'u', SimpleNamespace(id='c', started_at=T0, finished_at=T0), 'c', require_complete=True
+        )
+    assert seen['include_hidden'] is True
+
+
+@pytest.mark.parametrize('skew', [-600, 600])
+@pytest.mark.parametrize('arrival_delay', [0, 6 * 60 * 60])
+def test_neighbor_discovery_retains_recorded_adjacency_despite_skew_and_delayed_ingest(
+    monkeypatch, skew, arrival_delay
+):
+    neighbor = dict(
+        id='kept',
+        status='completed',
+        discarded=False,
+        started_at=T0 - timedelta(seconds=90),
+        finished_at=T0 + timedelta(seconds=skew - 10),
+        recorded_start=T0 - timedelta(seconds=90),
+        recorded_end=T0 - timedelta(seconds=10),
+        clock='live_capture',
+        arrival_at=T0,
+    )
+    far = dict(neighbor, id='far', recorded_start=T0 - timedelta(hours=3), recorded_end=T0 - timedelta(hours=2))
+
+    def query(uid, *, status, finished_after, limit, **kwargs):
+        return [row for row in [far, neighbor] if row['status'] == status and row['finished_at'] >= finished_after][
+            :limit
+        ]
+
+    monkeypatch.setattr(relevance_io.conversations_db, 'get_conversations_finished_after', query)
+    conversation = SimpleNamespace(
+        id='new',
+        started_at=T0,
+        finished_at=T0 + timedelta(seconds=20 + arrival_delay),
+        recorded_start=T0,
+        recorded_end=T0 + timedelta(seconds=20),
+        clock='device',
+        arrival_at=T0 + timedelta(seconds=20 + arrival_delay),
+    )
+    assert relevance_io.adjacent_conversation('u', conversation, 'new') == Neighbor('kept', 10, 'before')
+    assert relevance_io.occasion_retention('u', conversation) == 'occasion_neighbor'

@@ -8,6 +8,7 @@ from config.proactivity_v2 import AttemptEnvelope, ProactivityDenied, daily_cap
 from database import proactivity as ledger
 from database import proactivity_budget as money
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from tests.support.synthetic_proactivity_producers import synthetic_producers  # noqa: F401
 
 NOW = datetime(2026, 10, 3, 12, tzinfo=timezone.utc)
 
@@ -132,6 +133,17 @@ def test_duplicate_reservation_and_settlement(store):
     with pytest.raises(ProactivityDenied, match='settlement_conflict'):
         authority.settle(reservation=first, event=event(first, 999))
     assert store.rows[('users', 'u', ledger.DAYS, '2026-10-03')]['charged_micro_usd'] == 1000
+
+
+def test_settlement_enables_account_deletion_fence(store, monkeypatch):
+    captured = []
+    monkeypatch.setattr(money, 'record_llm_gateway_attempt', lambda _event, **kwargs: captured.append(kwargs) or True)
+    authority = money.BudgetAuthority(firestore_client=store, redis_client=Redis(), clock=lambda: NOW)
+    reservation = reserve(authority, claim(store))
+
+    assert authority.settle(reservation=reservation, event=event(reservation))
+
+    assert captured[0]['fence_account_deletion'] is True
 
 
 def test_unknown_retains_hold_and_stops_item(store):

@@ -1,0 +1,10 @@
+**
+!go.mod
+!go.sum
+!cmd/
+!cmd/workerd/
+!cmd/workerd/*.go
+!cmd/batchshadowd/
+!cmd/batchshadowd/*.go
+!internal/
+!internal/**

@@ -22,11 +22,12 @@ from types import SimpleNamespace
 from typing import Any, Callable, Iterable
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 
 import database.conversations as conversations_db
 import database.conversation_scan as conversation_scan
 import database.users as users_db
+from database.ports.folders import FolderEntity
 import routers.conversations as conversations_router
 import routers.developer as developer_router
 import routers.google_calendar as google_calendar_router
@@ -34,11 +35,13 @@ import routers.integration as integration_router
 import routers.search as search_router
 import routers.support as support_router
 import routers.users as users_router
+import utils.ai_profile_refresh as ai_profile_refresh
 import utils.apps as apps_utils
 import utils.conversations.meeting_context_pack as meeting_context_pack
 import utils.imports.limitless as limitless
 import utils.llm.fair_use_classifier as fair_use_classifier
 import utils.llm.goals as llm_goals
+import utils.open_loops.daily as open_loops_daily
 import utils.other.notifications as notifications_utils
 import utils.retrieval.tool_services.conversations as tool_conversations
 import utils.retrieval.tools.conversation_tools as conversation_tools
@@ -200,6 +203,56 @@ def _run_main_list(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> N
                             else:
                                 trial(capture, call)
 
+    # A served owner reads through get_home_hybrid_conversations (its own witness below); an
+    # owner the index refuses (no certified cutoff) stays on this route's legacy read.
+    monkeypatch.setattr(conversations_router, 'conversations_v3_enabled', lambda uid: True)
+    monkeypatch.setenv('OMI_HOME_VISIBILITY_INDEX_OWNERS', 'u1')
+    monkeypatch.setattr(conversations_router.home_visibility_index, 'cutoff', lambda uid, **kwargs: None)
+    trial(
+        capture,
+        conversations_router.get_conversations,
+        request=SimpleNamespace(headers={'X-Omi-Home-Page-Mode': 'auto'}),
+        response=None,
+        limit=50,
+        offset=0,
+        cursor=None,
+        statuses='processing,completed',
+        sources=None,
+        start_date=None,
+        end_date=None,
+        folder_id=None,
+        starred=None,
+        uid='u1',
+    )
+
+
+def _run_home_hybrid(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
+    """A cursorless hybrid page reads the recent branch, then (that slice exhausted) the tail."""
+    before = len(capture.calls)
+    conversations_db.get_home_hybrid_conversations(
+        'u1',
+        limit=50,
+        cutoff_at=FROZEN_NOW,
+        cursor=None,
+        cursor_page={},
+        include_discarded=False,
+        statuses=['processing', 'completed'],
+        sources=[],
+        start_date=None,
+        end_date=None,
+        folder_id=None,
+        starred=None,
+        budget=None,
+        list_fields_only=True,
+        presentation=True,
+        include_recordings=False,
+        capture_only=False,
+        hide_home=True,
+        show_held=False,
+    )
+    branches = [call['home_branch'] for call in capture.calls[before:]]
+    assert branches == ['recent', 'tail'], branches
+
 
 def _run_main_count(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
     for statuses in (None, '', 'completed', 'processing,completed'):
@@ -294,12 +347,12 @@ def _run_integration_list(monkeypatch: pytest.MonkeyPatch, capture: HelperCaptur
 
 def _run_search_overview(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
     _stub(monkeypatch, search_router, 'run_blocking', _inline_run_blocking)
-    _stub(monkeypatch, search_router, '_list_folders', lambda uid: [{'id': 'folder-1', 'name': 'F'}])
+    _stub(monkeypatch, search_router, '_list_folders', lambda uid: [FolderEntity(id='folder-1', name='F')])
     _stub(monkeypatch, search_router.daily_summaries_db, 'get_summaries_count', lambda uid: 0)
     _stub(monkeypatch, search_router.memories_db, 'count_default_visible_memories', lambda uid: 0)
     _stub(monkeypatch, users_db, 'count_people', lambda uid: 0)
     _stub(monkeypatch, conversations_db, 'count_conversations_with_geolocation', lambda uid: 0)
-    asyncio.run(search_router.get_search_overview(uid='u1'))
+    asyncio.run(search_router.get_search_overview(Request({'type': 'http'}), uid='u1'))
     assert len(capture.calls) == 2, f'expected the starred and folder count call sites, got {capture.calls}'
 
 
@@ -386,6 +439,10 @@ def _run_prior_meetings(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture)
     )
 
 
+def _run_ai_profile_conversations(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
+    trial(capture, ai_profile_refresh._conversations, 'u1', FROZEN_NOW)
+
+
 def _run_limitless_lookup(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
     trial(capture, limitless.find_legacy_limitless_conversation_id, 'u1', FROZEN_NOW)
 
@@ -409,11 +466,44 @@ def _run_daily_summary_generation(monkeypatch: pytest.MonkeyPatch, capture: Help
     )
     trial(
         capture,
-        notifications_utils._generate_and_store_daily_summary,
+        notifications_utils._legacy_generate_and_store_daily_summary,
         'u1',
         '2026-01-15',
         FROZEN_NOW,
         FROZEN_LATER,
+    )
+
+
+def _run_recap_window_read(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
+    from utils.other import recap_window
+
+    trial(capture, recap_window._read_all, 'u1', FROZEN_NOW, FROZEN_LATER)
+
+
+def _run_completed_day_generation(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
+    from utils.other import daily_recap
+
+    monkeypatch.setenv('CALLS_RECAP_MODE', 'serve')
+    _stub(monkeypatch, daily_recap, 'account_deletion_blocks_user_work', lambda _uid: False)
+    _stub(monkeypatch, notifications_utils, 'generated_compute_allowed', lambda *_: True)
+    _stub(monkeypatch, notifications_utils, 'try_acquire_daily_summary_lock', lambda *_: True)
+    _stub(monkeypatch, notifications_utils, 'release_daily_summary_lock', lambda *_: None)
+    _stub(monkeypatch, notifications_utils.daily_summaries_db, 'get_daily_summary_by_date', lambda *_: None)
+    _stub(monkeypatch, notifications_utils.daily_summaries_db, 'create_daily_summary', lambda _uid, row: row['id'])
+    trial(capture, daily_recap.generate, 'u1', '2026-01-15', FROZEN_NOW, FROZEN_LATER, legacy=lambda *_: None)
+
+
+def _run_open_loops_daily_pass(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
+    monkeypatch.setenv('OPEN_LOOPS_ENABLED', 'on')
+    _stub(monkeypatch, open_loops_daily.open_loops_db, 'get_cards_doc', lambda *a, **k: None)
+    trial(
+        capture,
+        open_loops_daily.run_daily_pass,
+        'u1',
+        date_str='2026-01-15',
+        start_utc=FROZEN_NOW,
+        end_utc=FROZEN_LATER,
+        tz='UTC',
     )
 
 
@@ -525,12 +615,21 @@ WITNESSES: dict[str, CallerWitness] = {
             _run_support_trace,
         ),
         CallerWitness(
-            'routers/conversations.py:get_conversations:database.conversations.get_conversations_without_photos',
+            'routers/conversations.py:get_conversations.read_page:database.conversations.get_conversations_without_photos',
             'database.conversations.get_conversations_without_photos',
             'database.conversations.get_conversations_without_photos',
             ('main-list-single-status', 'main-list-default-or-multi-status'),
             1,
             _run_main_list,
+        ),
+        CallerWitness(
+            'database/conversations.py:get_home_hybrid_conversations.read:database.conversations.get_conversations_without_photos',
+            'database.conversations.get_conversations_without_photos',
+            'database.conversations.get_conversations_without_photos',
+            ('main-list-home-recent', 'main-list-home-tail'),
+            1,
+            _run_home_hybrid,
+            abort=False,
         ),
         CallerWitness(
             'routers/conversations.py:get_conversations_count:database.conversations.get_conversations_count',
@@ -638,6 +737,14 @@ WITNESSES: dict[str, CallerWitness] = {
             _run_persona_update,
         ),
         CallerWitness(
+            'utils/ai_profile_refresh.py:_conversations:database.conversations.get_conversations_without_photos',
+            'database.conversations.get_conversations_without_photos',
+            'database.conversations.get_conversations_without_photos',
+            ('ai-profile-recent',),
+            1,
+            _run_ai_profile_conversations,
+        ),
+        CallerWitness(
             'utils/conversations/meeting_context_pack.py:_gather_prior_meetings:database.conversations.get_conversations_without_photos',
             'database.conversations.get_conversations_without_photos',
             'database.conversations.get_conversations_without_photos',
@@ -670,12 +777,36 @@ WITNESSES: dict[str, CallerWitness] = {
             _run_goal_context,
         ),
         CallerWitness(
-            'utils/other/notifications.py:_generate_and_store_daily_summary:database.conversations.get_conversations',
+            'utils/other/daily_recap.py:generate:database.conversations.get_conversations',
+            'database.conversations.get_conversations',
+            'database.conversations.get_conversations',
+            ('daily-summary-generation',),
+            1,
+            _run_completed_day_generation,
+        ),
+        CallerWitness(
+            'utils/other/notifications.py:_legacy_generate_and_store_daily_summary:database.conversations.get_conversations',
             'database.conversations.get_conversations',
             'database.conversations.get_conversations',
             ('daily-summary-generation',),
             1,
             _run_daily_summary_generation,
+        ),
+        CallerWitness(
+            'utils/other/recap_window.py:_read_all:database.conversations.get_conversations',
+            'database.conversations.get_conversations',
+            'database.conversations.get_conversations',
+            ('daily-summary-generation',),
+            1,
+            _run_recap_window_read,
+        ),
+        CallerWitness(
+            'utils/open_loops/daily.py:run_daily_pass:database.conversations.get_conversations',
+            'database.conversations.get_conversations',
+            'database.conversations.get_conversations',
+            ('open-loops-daily-pass',),
+            1,
+            _run_open_loops_daily_pass,
         ),
         CallerWitness(
             'utils/retrieval/tool_services/conversations.py:get_conversations_text:database.conversations.get_conversations',

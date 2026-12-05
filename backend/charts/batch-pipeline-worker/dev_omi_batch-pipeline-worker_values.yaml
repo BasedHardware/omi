@@ -1,4 +1,6 @@
 enabled: true
+podLabels:
+  service_name: batch-pipeline-worker
 image:
   repository: gcr.io/based-hardware-dev/batch-pipeline-worker
   digest: ""
@@ -6,6 +8,9 @@ serviceAccountName: batch-pipeline-worker
 gcpServiceAccount: batch-pipeline-worker@based-hardware-dev.iam.gserviceaccount.com
 bucket: based-hardware-dev-batch-pipeline-staging
 dataPlaneProject: based-hardware
+# Dev's data plane is prod: the SCA-6184 cutover sets firestoreDataPlaneDatabaseId to omi-uc1.
+# firestoreDatabaseId stays empty in dev (the chart refuses it).
+firestoreDataPlaneDatabaseId: ""
 stage: dev
 namespace: batch_pipeline_dev
 secretName: dev-omi-backend-secrets
@@ -26,4 +31,25 @@ tolerations:
     value: present
     effect: NoSchedule
 worker:
+  # Dev qualification of three MPS clients per L4 (SCA-5987): +32% over two
+  # time-sliced processes on the dev bench, identical outputs. The supervisor
+  # starts MPS for counts above 1; the cap keeps each client's device memory
+  # bounded. Rollback: processes 2 (or 1), mpsClientMemoryLimit "".
+  processes: 3
+  mpsClientMemoryLimit: 7G
+  RECORD_FRESH_MERGE_ENABLED: false
+  # Staged OFF until every merge writer runs the sibling guard.
+  heldDeadLetterEnabled: true
+  inputExpiringEnabled: true
+  servingMetricsMinRefreshSeconds: 30
+  shadowRecoveryApiUrl: "https://backend-integration-dt5lrfkkoa-uc.a.run.app"
   headPriorityEnabled: false
+  # Matches the dev backend hosts (deploy contract reader-split invariant).
+  parakeetWindowAllocationPercent: '1'
+recordSealSweeper:
+  # Producer identity proof is scoped to prod; dev validation is hermetic, no ambient writes.
+  enabled: false
+recordSealRepair:
+  enabled: false
+recordSealWorker:
+  enabled: false

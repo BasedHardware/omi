@@ -50,14 +50,15 @@ void main() {
   testWidgets('shows the catalog prices, the yearly saving and both exits', (tester) async {
     await _open(tester, checkout: (_, __, ___) async => PaywallCheckoutOutcome.cancelled, onClosed: (_) {});
     expect(find.text('Never miss a word again.'), findsOneWidget);
-    expect(find.text(r'$22.49'), findsOneWidget, reason: 'yearly shown per month');
-    expect(find.text(r'$269.91'), findsOneWidget, reason: 'yearly total');
-    expect(find.text(r'$29.99'), findsNWidgets(2), reason: 'monthly price and subtitle');
+    expect(find.textContaining(r'US$22.49'), findsOneWidget, reason: 'secondary monthly equivalent');
+    expect(find.text(r'US$269.91'), findsOneWidget, reason: 'yearly total');
+    expect(find.text(r'US$29.99'), findsNWidgets(2), reason: 'monthly price and subtitle');
     expect(find.text('SAVE ~25%'), findsOneWidget);
-    expect(find.text('Upgrade to Unlimited'), findsOneWidget);
+    expect(find.text('Upgrade to Omi Pro'), findsOneWidget);
     expect(find.text('Use Free Plan'), findsOneWidget);
     expect(find.text('Cancel anytime.'), findsOneWidget);
     expect(find.byKey(const Key('outline_paywall_close')), findsOneWidget);
+    expect(find.byKey(const Key('trial_paywall_proof')), findsNothing, reason: 'the quotes are the trial page only');
   });
 
   testWidgets('the button sends the yearly price by default and closes on purchase', (tester) async {
@@ -77,6 +78,16 @@ void main() {
     expect(closed, isTrue);
   });
 
+  testWidgets('a reader who already pays outside Google Play closes the page without a purchase', (tester) async {
+    Object? closed = 'unset';
+    await _open(tester,
+        checkout: (_, __, ___) async => PaywallCheckoutOutcome.alreadyPaid, onClosed: (result) => closed = result);
+    await tester.tap(find.byKey(const Key('outline_paywall_cta')));
+    await tester.pumpAndSettle();
+    expect(find.byType(OutlinePaywallPage), findsNothing);
+    expect(closed, isFalse);
+  });
+
   testWidgets('selecting monthly sends the monthly price and a cancelled checkout keeps the page', (tester) async {
     final sent = <String>[];
     Object? closed = 'unset';
@@ -94,7 +105,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(sent, ['price_month']);
     expect(closed, 'unset');
-    expect(find.text('Upgrade to Unlimited'), findsOneWidget);
+    expect(find.text('Upgrade to Omi Pro'), findsOneWidget);
   });
 
   testWidgets('Use Free Plan closes without charging', (tester) async {

@@ -17,6 +17,8 @@ import types
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 os.environ.setdefault('ENCRYPTION_SECRET', 'test-secret-for-ci')
 
 # ---------------------------------------------------------------------------
@@ -47,6 +49,7 @@ setattr(_fake_client_mod, 'delete_collection_recursive', MagicMock())
 setattr(_fake_client_mod, 'document_id_from_seed', MagicMock())
 setattr(_fake_client_mod, 'get_firestore_client', MagicMock())
 setattr(_fake_client_mod, 'get_data_plane_firestore_client', MagicMock())
+setattr(_fake_client_mod, 'run_transactional', MagicMock())
 setattr(_fake_client_mod, 'data_plane_db', getattr(_fake_client_mod, 'db'))
 _install_stub('database._client', _fake_client_mod)
 
@@ -70,13 +73,15 @@ _utils_sub = types.ModuleType('utils.subscription')
 setattr(_utils_sub, 'get_default_basic_subscription', MagicMock())
 _install_stub('utils.subscription', _utils_sub)
 
-# database.users is imported against the stubs above, so record its prior
+# The deletion modules are imported against the stubs above, so record their prior
 # sys.modules entry now; the autouse fixture below restores/removes it so the
 # half-stubbed module does not leak into other unit-test modules.
-if 'database.users' not in _STUB_PRIORS:
-    _STUB_PRIORS['database.users'] = sys.modules.get('database.users')
+for _module_name in ('database.account_deletion_grace', 'database.users'):
+    if _module_name not in _STUB_PRIORS:
+        _STUB_PRIORS[_module_name] = sys.modules.get(_module_name)
 
 from database import users as users_db  # noqa: E402
+from database import account_deletion_grace as deletion_grace_db  # noqa: E402
 
 # Restore all stubbed sys.modules entries IMMEDIATELY after capturing the
 # users_db reference. pytest imports/collects later test modules before any
@@ -90,8 +95,17 @@ for _name, _prior in _STUB_PRIORS.items():
     else:
         sys.modules[_name] = _prior
 _db_pkg = sys.modules.get('database')
-if _db_pkg is not None and hasattr(_db_pkg, 'users'):
-    delattr(_db_pkg, 'users')
+if _db_pkg is not None:
+    for _attribute in ('users', 'account_deletion_grace'):
+        if hasattr(_db_pkg, _attribute):
+            delattr(_db_pkg, _attribute)
+
+
+@pytest.fixture(autouse=True)
+def legacy_transition_fixture(monkeypatch):
+    # These stubbed references test transition guards only. The emulator suite
+    # exercises those guards with the atomic writer and actual SDK transactions.
+    monkeypatch.setenv('BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED', 'false')
 
 
 def _make_snapshot(data):
@@ -131,8 +145,41 @@ def _run_claim(data, stale_after=timedelta(minutes=10), running_stale_after=user
         def get(self, transaction=None):
             return snapshot
 
-    result = raw_fn(txn, FakeDocRef(), stale_after, running_stale_after)
+    result = raw_fn(txn, FakeDocRef(), stale_after, running_stale_after, operation_id='claim')
     return result, txn._updates
+
+
+def _run_task_claim(data):
+    txn = _make_txn()
+    snapshot = _make_snapshot(data)
+    doc_ref = types.SimpleNamespace(get=lambda transaction=None: snapshot)
+    raw_fn = getattr(users_db._claim_deletion_wipe_task_txn, 'to_wrap', users_db._claim_deletion_wipe_task_txn)
+    return raw_fn(txn, doc_ref, users_db.DELETION_WIPE_RUNNING_STALE_AFTER, operation_id='task-claim'), txn._updates
+
+
+def _run_restore(data):
+    txn = _make_txn()
+    snapshot = _make_snapshot(data)
+    doc_ref = types.SimpleNamespace(get=lambda transaction=None: snapshot)
+    raw_fn = getattr(
+        deletion_grace_db._restore_user_deletion_txn,
+        'to_wrap',
+        deletion_grace_db._restore_user_deletion_txn,
+    )
+    return raw_fn(txn, doc_ref, operation_id='restore'), txn._updates
+
+
+def _run_mark_grace(data, due_at):
+    txn = _make_txn()
+    snapshot = _make_snapshot(data)
+    doc_ref = types.SimpleNamespace(id='uid1', get=lambda transaction=None: snapshot)
+    raw_fn = getattr(
+        deletion_grace_db._mark_user_deletion_grace_intent_txn,
+        'to_wrap',
+        deletion_grace_db._mark_user_deletion_grace_intent_txn,
+    )
+    result = raw_fn(txn, doc_ref, 'new-job', due_at)
+    return result, txn._sets, txn._updates
 
 
 def _run_mark_billing_failed(data):
@@ -145,7 +192,7 @@ def _run_mark_billing_failed(data):
         def get(self, transaction=None):
             return snapshot
 
-    result = raw_fn(txn, FakeDocRef(), 'uid1', 'sub_123', 'stripe down')
+    result = raw_fn(txn, FakeDocRef(), 'uid1', 'sub_123', 'stripe down', operation_id='billing')
     return result, txn._sets
 
 
@@ -159,7 +206,7 @@ def _run_mark_completed(data):
         def get(self, transaction=None):
             return snapshot
 
-    result = raw_fn(txn, FakeDocRef())
+    result = raw_fn(txn, FakeDocRef(), operation_id='complete')
     return result, txn._sets
 
 
@@ -179,6 +226,7 @@ def _run_record_late_cleanup(data, expected_instance_id='707'):
         'omi-agent-late',
         'us-central1-a',
         expected_instance_id,
+        operation_id='late-cleanup',
     )
     return result, txn._sets
 
@@ -378,6 +426,112 @@ def test_claim_txn_reclaims_stale_retrying_claim():
     assert 'wipe_claimed_at' in updates[0][1]
 
 
+def test_grace_wipe_cannot_be_reconciled_before_its_deadline_or_action_receipt():
+    now = datetime.now(timezone.utc)
+    for data in (
+        {
+            'uid': 'uid1',
+            'wipe_status': 'pending_deletion',
+            'wipe_due_at': now + timedelta(seconds=1),
+            'grace_actions_complete': True,
+        },
+        {
+            'uid': 'uid1',
+            'wipe_status': 'pending_deletion',
+            'wipe_due_at': now - timedelta(seconds=1),
+            'grace_actions_complete': False,
+        },
+    ):
+        result, updates = _run_claim(data)
+        assert result is None
+        assert updates == []
+
+
+def test_grace_intent_persists_due_time_and_starts_fenced():
+    due_at = datetime.now(timezone.utc) + timedelta(days=14)
+    result, sets, updates = _run_mark_grace(None, due_at)
+
+    assert result['wipe_job_id'] == 'new-job'
+    assert result['mode'] == 'created'
+    assert sets[0][1]['wipe_status'] == 'pending_deletion'
+    assert sets[0][1]['wipe_due_at'] == due_at
+    assert sets[0][1]['grace_actions_complete'] is False
+    assert updates == []
+
+
+def test_repeated_grace_intent_preserves_the_original_deadline():
+    original_due_at = datetime.now(timezone.utc) + timedelta(days=7)
+    result, sets, updates = _run_mark_grace(
+        {
+            'uid': 'uid1',
+            'wipe_status': 'pending_deletion',
+            'wipe_job_id': 'existing-job',
+            'wipe_due_at': original_due_at,
+            'grace_actions_complete': True,
+        },
+        original_due_at + timedelta(days=14),
+    )
+
+    assert result == {
+        'wipe_job_id': 'existing-job',
+        'dispatch_claimed': False,
+        'mode': 'joined',
+        'wipe_status': 'pending_deletion',
+        'wipe_due_at': original_due_at,
+    }
+    assert sets == []
+    assert updates == []
+
+
+def test_grace_wipe_becomes_reconcilable_only_after_deadline_and_immediate_actions():
+    data = {
+        'uid': 'uid1',
+        'wipe_status': 'pending_deletion',
+        'wipe_due_at': datetime.now(timezone.utc) - timedelta(seconds=1),
+        'grace_actions_complete': True,
+    }
+    result, updates = _run_claim(data)
+    assert result == 'uid1'
+    assert updates[0][1]['wipe_status'] == 'retrying'
+
+
+def test_cloud_task_wipe_claim_rechecks_grace_deadline():
+    future = {
+        'uid': 'uid1',
+        'wipe_status': 'pending_deletion',
+        'wipe_due_at': datetime.now(timezone.utc) + timedelta(days=1),
+        'grace_actions_complete': True,
+    }
+    result, updates = _run_task_claim(future)
+    assert result == 'not_actionable'
+    assert updates == []
+
+    due = {
+        **future,
+        'wipe_due_at': datetime.now(timezone.utc) - timedelta(seconds=1),
+    }
+    result, updates = _run_task_claim(due)
+    assert result == 'claimed'
+    assert updates[0][1]['wipe_status'] == 'retrying'
+
+
+def test_restore_and_due_wipe_race_has_one_transactional_winner():
+    future = {
+        'uid': 'uid1',
+        'wipe_status': 'pending_deletion',
+        'wipe_due_at': datetime.now(timezone.utc) + timedelta(days=1),
+        'grace_actions_complete': True,
+    }
+    result, updates = _run_restore(future)
+    assert result == 'restored'
+    assert updates[0][1]['wipe_status'] == 'cancelled'
+
+    expired = {**future, 'wipe_due_at': datetime.now(timezone.utc) - timedelta(seconds=1)}
+    result, updates = _run_restore(expired)
+    assert result == 'window_expired'
+    assert updates == []
+
+
 def test_claim_txn_returns_none_for_missing_doc():
     """A non-existent document returns None."""
     result, updates = _run_claim(None)
@@ -528,6 +682,44 @@ def test_get_pending_deletion_wipes_finds_stale_after_fresh_window():
     assert 'fresh2' not in uids
 
 
+def test_get_pending_deletion_wipes_selects_incomplete_grace_and_due_completed_markers():
+    now = datetime.now(timezone.utc)
+    docs_by_status = {
+        'failed': [],
+        'billing_failed': [],
+        'pending_deletion': [
+            {
+                'uid': 'due',
+                'wipe_status': 'pending_deletion',
+                'wipe_due_at': now - timedelta(seconds=1),
+                'grace_actions_complete': True,
+            },
+            {
+                'uid': 'early',
+                'wipe_status': 'pending_deletion',
+                'wipe_due_at': now + timedelta(days=1),
+                'grace_actions_complete': True,
+            },
+            {
+                'uid': 'unfinished',
+                'wipe_status': 'pending_deletion',
+                'wipe_due_at': now - timedelta(seconds=1),
+                'grace_actions_complete': False,
+            },
+        ],
+        'pending': [],
+        'running': [],
+        'deleting_auth': [],
+        'retrying': [],
+    }
+    fake_collection = _FakeCollection(docs_by_status)
+
+    with patch.object(users_db, 'account_deletion_collection', lambda **_kwargs: fake_collection):
+        result = users_db.get_pending_deletion_wipes(limit=100)
+
+    assert [row['uid'] for row in result] == ['due', 'unfinished']
+
+
 def test_get_pending_deletion_wipes_respects_limit_with_over_fetch():
     """The limit is still honoured even when over-fetching: only ``limit``
     actionable records are returned (failed first, then stale pending)."""
@@ -637,7 +829,7 @@ def test_task_delivery_can_retry_transient_billing_failure():
     snapshot = _make_snapshot({'uid': 'uid1', 'wipe_status': 'billing_failed', 'billing_error': 'Stripe timeout'})
     doc_ref = types.SimpleNamespace(get=lambda transaction=None: snapshot)
     raw_fn = getattr(users_db._claim_deletion_wipe_task_txn, 'to_wrap', users_db._claim_deletion_wipe_task_txn)
-    assert raw_fn(txn, doc_ref, users_db.DELETION_WIPE_RUNNING_STALE_AFTER) == 'claimed'
+    assert raw_fn(txn, doc_ref, users_db.DELETION_WIPE_RUNNING_STALE_AFTER, operation_id='task-claim') == 'claimed'
     assert txn._updates[0][1]['wipe_status'] == 'retrying'
 
 
@@ -660,3 +852,160 @@ def test_heartbeat_keeps_running_wipe_unclaimable_without_resurrecting_other_sta
             assert _run_claim(data)[0] is None
         else:
             assert txn._updates == []
+
+
+# ---------------------------------------------------------------------------
+# R14 (David, 2026-11-08): legacy markers with no wipe_status stay quarantined
+# ---------------------------------------------------------------------------
+
+_LEGACY_MARKER = {
+    'uid': 'legacy1',
+    'reason': 'synthetic',
+    'reason_details': 'synthetic',
+    'timestamp': datetime(2026, 6, 1, tzinfo=timezone.utc),
+}
+
+
+class _StatusEqualityCollection:
+    """Serve every marker by real equality on its stored wipe_status."""
+
+    def __init__(self, docs):
+        self._docs, self.queried = docs, []
+
+    def where(self, field, op, value):
+        assert (field, op) == ('wipe_status', '==')
+        self.queried.append(value)
+        matched = _StatusEqualityCollection([d for d in self._docs if d.get('wipe_status') == value])
+        matched.queried = self.queried
+        return matched
+
+    def limit(self, n):
+        return self
+
+    def stream(self):
+        for data in self._docs:
+            yield _FakeDocSnapshot(data)
+
+
+def test_r14_legacy_marker_without_status_is_never_claimed_or_redriven():
+    # Neither claim path may write or enqueue a marker with no wipe_status,
+    # and the reconciler's equality-only queries can never return one.
+    result, updates = _run_claim(dict(_LEGACY_MARKER))
+    assert result is None and updates == []
+    result, updates = _run_task_claim(dict(_LEGACY_MARKER))
+    assert result == 'not_actionable' and updates == []
+
+    stale = datetime.now(timezone.utc) - timedelta(days=1)
+    collection = _StatusEqualityCollection(
+        [dict(_LEGACY_MARKER), {'uid': 'failed1', 'wipe_status': 'failed', 'wipe_failed_at': stale}]
+    )
+    with patch.object(users_db, 'account_deletion_collection', lambda **_kwargs: collection):
+        uids = [row['uid'] for row in users_db.get_pending_deletion_wipes(limit=100)]
+    assert 'legacy1' not in uids and collection.queried
+    assert None not in collection.queried
+
+
+def test_stale_task_cannot_claim_a_replacement_deletion_generation():
+    txn = _make_txn()
+    snapshot = _make_snapshot({'uid': 'uid1', 'wipe_status': 'pending', 'wipe_job_id': 'replacement'})
+    doc_ref = types.SimpleNamespace(get=lambda transaction=None: snapshot)
+    raw_fn = getattr(users_db._claim_deletion_wipe_task_txn, 'to_wrap', users_db._claim_deletion_wipe_task_txn)
+    assert (
+        raw_fn(txn, doc_ref, users_db.DELETION_WIPE_RUNNING_STALE_AFTER, operation_id='old', expected_job_id='original')
+        == 'not_actionable'
+    )
+    assert txn._updates == []
+    assert txn._sets == []
+
+
+def test_legacy_task_defers_if_wipe_arms_after_job_lookup():
+    result, updates = _run_task_claim(
+        {
+            'uid': 'uid1',
+            'wipe_status': 'failed',
+            'go_queue_erase_armed_at': datetime.now(timezone.utc),
+        }
+    )
+    assert result == 'erase_required'
+    assert updates == []
+
+
+def test_legacy_mark_running_uses_the_original_authority_merge():
+    from unittest.mock import Mock
+
+    client, document = Mock(), Mock()
+    with (
+        patch.object(users_db, 'account_deletion_firestore_client', return_value=client),
+        patch.object(users_db, 'account_deletion_document', return_value=document),
+        patch.object(users_db, 'merge_account_authority') as merge,
+    ):
+        assert users_db.mark_user_deletion_wipe_running('uid1') is None
+
+    merge.assert_called_once()
+    assert merge.call_args.args[:2] == (client, document)
+    assert set(merge.call_args.args[2]) == {'wipe_status', 'wipe_running_at'}
+    assert merge.call_args.args[2]['wipe_status'] == 'running'
+    client.transaction.assert_not_called()
+
+
+@pytest.mark.parametrize(('age', 'expected'), [(5, 'claimed'), (3, 'running')])
+def test_protected_task_reclaims_only_after_four_minutes(age, expected):
+    txn = _make_txn()
+    snapshot = _make_snapshot(
+        {
+            'uid': 'uid1',
+            'wipe_status': 'running',
+            'wipe_job_id': 'job',
+            'wipe_running_at': datetime.now(timezone.utc) - timedelta(minutes=age),
+            'go_queue_erase_armed_at': datetime.now(timezone.utc) - timedelta(minutes=age),
+        }
+    )
+    ref = types.SimpleNamespace(get=lambda transaction=None: snapshot)
+    raw_fn = users_db._claim_deletion_wipe_task_txn.to_wrap
+    assert (
+        raw_fn(txn, ref, users_db.DELETION_WIPE_RUNNING_STALE_AFTER, operation_id='redelivery', expected_job_id='job')
+        == expected
+    )
+    assert bool(txn._sets or txn._updates) == (expected == 'claimed')
+
+
+def test_unprotected_wipe_heartbeat_refuses_armed_generation_without_writing():
+    txn = _make_txn()
+    snapshot = _make_snapshot(
+        {
+            'wipe_status': 'running',
+            'go_queue_erase_armed_at': datetime.now(timezone.utc),
+        }
+    )
+    ref = types.SimpleNamespace(get=lambda transaction=None: snapshot)
+    assert users_db._heartbeat_user_deletion_wipe_txn.to_wrap(txn, ref) is False
+    assert not (txn._sets or txn._updates)
+
+
+def test_restore_and_a_new_intent_start_the_failed_admission_record_from_zero():
+    # A first deletion failed its admission cancel 5 times and went overdue, then finished and was restored.
+    marker = {
+        'uid': 'uid1',
+        'wipe_status': 'pending_deletion',
+        'wipe_due_at': datetime.now(timezone.utc) + timedelta(days=1),
+        'grace_actions_complete': True,
+        'grace_actions_failed_attempts': 5,
+        'grace_actions_last_failed_at': datetime.now(timezone.utc),
+        'grace_actions_overdue': True,
+    }
+    result, updates = _run_restore(marker)
+    assert result == 'restored'
+    marker = {**marker, **updates[0][1]}
+    assert marker['grace_actions_failed_attempts'] == 0 and marker['grace_actions_overdue'] is False
+    assert marker['grace_actions_last_failed_at'] is None
+
+    # The account is deleted again: the merged intent write resets the record even if a restore never ran.
+    stale = {**marker, 'grace_actions_failed_attempts': 5, 'grace_actions_overdue': True}
+    result, sets, _ = _run_mark_grace(stale, datetime.now(timezone.utc) + timedelta(days=14))
+    assert result['mode'] == 'created'
+    fields, kwargs = sets[0][1], sets[0][2]
+    assert kwargs.get('merge') is True
+    merged = {**stale, **fields}
+    assert merged['grace_actions_failed_attempts'] == 0
+    assert merged['grace_actions_overdue'] is False
+    assert merged['grace_actions_last_failed_at'] is None

@@ -11,6 +11,33 @@ from starlette.responses import PlainTextResponse
 from scripts import route_policy_inventory as inventory
 
 
+def test_spaces_policies_declare_auth_byok_validation():
+    manifest = inventory.load_manifest(Path(__file__).parents[2] / 'route_policy_manifest.yaml')
+    spaces = [route for route in manifest['routes'] if route['path'].startswith('/v1/spaces/{sid}/')]
+    assert {route['path'].rsplit('/', 1)[1] for route in spaces} == {'changes', 'snapshot', 'mutations', 'cursors'}
+    assert all(route['policy']['byok'] == 'validated_when_headers_present' for route in spaces)
+
+
+def test_app_review_lifecycle_routes_have_scoped_auth_and_billing_policy():
+    manifest = inventory.load_manifest(Path(__file__).parents[2] / 'route_policy_manifest.yaml')
+    policies = {route['path']: route['policy'] for route in manifest['routes']}
+
+    submission = policies['/v2/internal/app-review-config/submissions']
+    assert submission['auth'] == {
+        'mechanisms': ['codemagic_submission_token'],
+        'placement': 'handler',
+        'scopes': [],
+    }
+    assert submission['surface'] == 'internal_task'
+    assert submission['visibility'] == 'internal'
+    assert submission['data_domain'] == 'billing'
+
+    sweep = policies['/v2/app-review-config/sweep']
+    assert sweep['auth']['mechanisms'] == ['service_oidc']
+    assert sweep['timeout_class'] == 'sync_job'
+    assert sweep['data_domain'] == 'billing'
+
+
 def _policy(**overrides):
     policy = {
         'review_status': 'reviewed',
@@ -108,8 +135,14 @@ def test_inventory_expands_multi_method_and_websocket_routes():
     assert entries[2]['observed']['timeout_class_hint'] == 'websocket'
 
 
-def test_beta_promotion_token_is_registered_for_only_the_two_beta_admission_routes():
-    manifest = inventory.load_manifest(inventory.DEFAULT_MANIFEST_PATH)
+@pytest.fixture(scope='module')
+def shipped_manifest():
+    """Parse the shipped manifest once; it is large, and parsing is setup, not the behavior under test."""
+    return inventory.load_manifest(inventory.DEFAULT_MANIFEST_PATH)
+
+
+def test_beta_promotion_token_is_registered_for_only_the_two_beta_admission_routes(shipped_manifest):
+    manifest = shipped_manifest
     assert 'beta_promotion_token' in inventory.AUTH_MECHANISMS
     routes = [
         route
@@ -122,8 +155,25 @@ def test_beta_promotion_token_is_registered_for_only_the_two_beta_admission_rout
     ]
 
 
-def test_beta_breakglass_routes_reuse_existing_admin_key_authority():
-    manifest = inventory.load_manifest(inventory.DEFAULT_MANIFEST_PATH)
+def test_plugin_capability_routes_declare_their_required_scopes(shipped_manifest):
+    routes = {
+        (route['method'], route['path']): route['policy']['auth']
+        for route in shipped_manifest['routes']
+        if 'plugin_capability' in route.get('policy', {}).get('auth', {}).get('mechanisms', [])
+    }
+    scopes = {
+        ('GET', '/v1/apps/{app_id}/backup-audio/{conversation_id}'): ['audio'],
+        ('HEAD', '/v1/apps/{app_id}/backup-audio/{conversation_id}'): ['audio'],
+        ('POST', '/v1/apps/{app_id}/zapier-connection'): ['setup'],
+    }
+    assert routes == {
+        route: {'mechanisms': ['plugin_capability'], 'placement': 'handler', 'scopes': required}
+        for route, required in scopes.items()
+    }
+
+
+def test_beta_breakglass_routes_reuse_existing_admin_key_authority(shipped_manifest):
+    manifest = shipped_manifest
     routes = [route for route in manifest['routes'] if route.get('path') == '/v2/desktop/beta/breakglass']
     assert [(route.get('method'), route.get('path')) for route in routes] == [
         ('POST', '/v2/desktop/beta/breakglass'),

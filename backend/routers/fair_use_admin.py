@@ -1,9 +1,7 @@
 """Admin endpoints for fair-use management."""
 
 import hashlib
-import hmac
 import logging
-import os
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
@@ -13,6 +11,7 @@ from models.shared import StatusResponse
 
 import database.fair_use as fair_use_db
 from database.serving_query_reads import find_fair_use_case_snapshots
+from utils.admin_key import has_valid_admin_key
 from utils.other.endpoints import get_current_user_uid, rate_limit_dependency
 from utils.fair_use import (
     get_rolling_speech_ms,
@@ -20,6 +19,8 @@ from utils.fair_use import (
     invalidate_enforcement_cache,
     normalize_expired_restriction_state,
     FAIR_USE_ENABLED,
+    FAIR_USE_THROTTLE_DECAY_ENABLED,
+    FAIR_USE_STAGE_QUIET_PERIOD,
     FAIR_USE_DAILY_SPEECH_MS,
     FAIR_USE_3DAY_SPEECH_MS,
     FAIR_USE_WEEKLY_SPEECH_MS,
@@ -28,8 +29,6 @@ from utils.fair_use import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-
-ADMIN_KEY = os.getenv('ADMIN_KEY', '')
 
 
 class FairUseLimitsResponse(BaseModel):
@@ -115,7 +114,7 @@ def _verify_admin_key(x_admin_key: str = Header(..., alias='X-Admin-Key')) -> st
 
     Returns a short hash of the key for audit logging (not the key itself).
     """
-    if not ADMIN_KEY or not hmac.compare_digest(x_admin_key, ADMIN_KEY):
+    if not has_valid_admin_key(x_admin_key):
         raise HTTPException(status_code=403, detail='Invalid admin key')
     return f'admin:{hashlib.sha256(x_admin_key.encode()).hexdigest()[:8]}'
 
@@ -181,7 +180,7 @@ def set_user_stage(uid: str, stage: str = Query(...), admin_id: str = Depends(_v
     if stage not in valid_stages:
         raise HTTPException(status_code=400, detail=f'Invalid stage. Must be one of: {valid_stages}')
 
-    updates = {'stage': stage}
+    updates: Dict[str, Any] = {'stage': stage}
     if stage == 'none':
         updates['throttle_until'] = None
         updates['restrict_until'] = None
@@ -189,6 +188,13 @@ def set_user_stage(uid: str, stage: str = Query(...), admin_id: str = Depends(_v
         # Stage reads expire a restriction with no future restrict_until, so give a manual
         # restrict the same 30-day window escalate_enforcement applies.
         updates['restrict_until'] = datetime.now(timezone.utc) + timedelta(days=30)
+
+    if FAIR_USE_THROTTLE_DECAY_ENABLED:
+        now = datetime.now(timezone.utc)
+        updates['stage_entered_at'] = now
+        updates['warning_until'] = now + FAIR_USE_STAGE_QUIET_PERIOD if stage == 'warning' else None
+        if stage == 'throttle':
+            updates['throttle_until'] = now + FAIR_USE_STAGE_QUIET_PERIOD
 
     fair_use_db.update_fair_use_state(uid, updates)
     invalidate_enforcement_cache(uid)

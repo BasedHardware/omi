@@ -39,6 +39,13 @@ def _load_repo_script(name: str):
     return module
 
 
+@pytest.fixture(autouse=True)
+def graph_selection_on(monkeypatch):
+    # Graph assertions must not depend on the ambient kill switch; tests that
+    # exercise the switch set it off explicitly.
+    monkeypatch.setenv("BACKEND_UNIT_GRAPH_SELECTION", "1")
+
+
 @pytest.fixture(scope="module")
 def selector_and_all_tests():
     selector = _load_script("select_backend_unit_tests")
@@ -76,20 +83,27 @@ def test_background_task_ratchet_change_selects_the_ratchet(selector_and_all_tes
         assert reason == "selected backend unit tests from changed paths and workflow contracts"
 
     # Negatives: narrow-area paths outside the ratchet's scanned directories.
-    # (backend/database/_client.py is not a valid negative: database/ changes
-    # fall back to the full suite, which includes the ratchet.)
+    # (backend/database/_client.py is not a valid negative: almost every test
+    # reaches it through the import graph, including the ratchet.)
     for path in ("backend/models/users.py", "backend/database/csat.py"):
         selected, reason = selector.tests_for_changed_paths([path], all_tests)
         assert ratchet not in selected, path
         assert reason == "selected backend unit tests from changed paths and workflow contracts"
 
 
-def test_workflow_contract_sources_select_adjacent_tests(selector_and_all_tests):
+GRAPH_REASON_PREFIX = "selected backend unit tests from changed paths, workflow contracts and the import graph"
+
+
+def test_workflow_contract_sources_select_adjacent_tests(selector_and_all_tests, monkeypatch):
     selector, all_tests = selector_and_all_tests
 
-    full_run_cases = {
+    # Blanket database/ prefix paths now select through the import graph, and
+    # still include their workflow-contract tests (union, never replace).
+    graph_cases = {
         "backend/database/memory_vector_repair_outbox_worker.py": "tests/unit/test_vector_repair_outbox_worker.py",
         "backend/database/projection_repair.py": "tests/unit/test_memory_ledger.py",
+    }
+    full_run_cases = {
         "backend/main.py": "tests/unit/test_vector_repair_outbox_worker.py",
         "backend/utils/executors.py": "tests/unit/test_vector_repair_outbox_worker.py",
     }
@@ -118,6 +132,7 @@ def test_workflow_contract_sources_select_adjacent_tests(selector_and_all_tests)
         "backend/scripts/validate_rendered_deployment_contract.py": "tests/unit/test_rendered_deployment_contract.py",
         ".github/workflows/gcp_backend_auto_dev.yml": "tests/unit/test_llm_gateway_deploy_contract.py",
         ".github/workflows/gcp_llm_gateway.yml": "tests/unit/test_preflight_cloud_run_deploy.py",
+        ".github/workflows/gcp_diarizer.yml": "tests/unit/test_record_seal_cluster_repair_deploy.py",
         "backend/jobs/short_term_lifecycle_worker.py": "tests/unit/test_ws_b_short_term_lifecycle.py",
         "backend/utils/memory_ingestion/export_runner.py": "tests/unit/test_memory_ingestion_pipeline.py",
     }
@@ -133,6 +148,36 @@ def test_workflow_contract_sources_select_adjacent_tests(selector_and_all_tests)
         assert reason == f"{source_path} requires the full backend unit suite"
         assert selected == all_tests
 
+    for source_path, expected_test in graph_cases.items():
+        selected, reason = selector.tests_for_changed_paths([source_path], all_tests)
+        assert expected_test in selected, source_path
+        assert reason.startswith(GRAPH_REASON_PREFIX), (source_path, reason)
+        assert selected != all_tests, source_path
+
+    # Kill switch: graph selection off restores the full-suite fallback.
+    monkeypatch.setenv(selector.GRAPH_SELECTION_ENV, "0")
+    for source_path in graph_cases:
+        selected, reason = selector.tests_for_changed_paths([source_path], all_tests)
+        assert reason == f"{source_path} requires the full backend unit suite"
+        assert selected == all_tests
+
+
+@pytest.mark.parametrize(
+    'source',
+    [
+        'backend/charts/backend-secrets/templates/metrics-scrape-token.yaml',
+        'backend/charts/backend-secrets/prod_omi_backend_secrets_values.yaml',
+        'backend/charts/pusher/templates/podmonitoring.yaml',
+        'backend/charts/backend-listen/templates/collector-rbac.yaml',
+    ],
+)
+def test_monitoring_sources_select_scrape_auth_contracts(selector_and_all_tests, source):
+    selector, all_tests = selector_and_all_tests
+    selected, reason = selector.tests_for_changed_paths([source], all_tests)
+    assert 'tests/unit/test_serving_podmonitoring_chart.py' in selected
+    assert 'tests/unit/test_backend_secrets_chart.py' in selected
+    assert reason == 'selected backend unit tests from changed paths and workflow contracts'
+
 
 def test_workflow_contract_directory_glob_selects_nested_chart_test(selector_and_all_tests):
     selector, all_tests = selector_and_all_tests
@@ -144,6 +189,24 @@ def test_workflow_contract_directory_glob_selects_nested_chart_test(selector_and
 
     assert "tests/unit/test_rendered_deployment_contract.py" in selected
     assert reason == "selected backend unit tests from changed paths and workflow contracts"
+
+
+@pytest.mark.parametrize(
+    'source',
+    [
+        'backend/charts/batch-pipeline-worker/prod_omi_batch-pipeline-worker_values.yaml',
+        'backend/charts/batch-pipeline-worker/values.yaml',
+    ],
+)
+def test_batch_worker_chart_edits_select_the_hpa_replay_pins(selector_and_all_tests, source):
+    # A floor or target edit in the worker chart must run the replay tests that pin the live
+    # bounds and the queueing witness (#25842 changed the floor without running them).
+    selector, all_tests = selector_and_all_tests
+    selected, reason = selector.tests_for_changed_paths([source], all_tests)
+    assert 'tests/unit/test_batch_pipeline_hpa_capacity_replay.py' in selected
+    assert 'tests/unit/test_batch_pipeline_hpa_retune_replay.py' in selected
+    assert 'tests/unit/test_batch_pipeline_hpa_max_replay.py' in selected
+    assert reason == 'selected backend unit tests from changed paths and workflow contracts'
 
 
 def test_selector_docs_and_flat_utils_do_not_force_full_suite_via_globs(selector_and_all_tests):
@@ -170,9 +233,10 @@ def test_selector_docs_and_flat_utils_do_not_force_full_suite_via_globs(selector
     assert reason == "selected backend unit tests from changed paths and workflow contracts"
 
     selected, reason = selector.tests_for_changed_paths(["backend/utils/metrics.py"], all_tests)
-    # Not a FULL_RUN_GLOBS path; unmapped flat utils still use the fallback.
-    assert reason == "backend/utils/metrics.py did not match a backend test-selection contract", reason
-    assert selected == all_tests
+    # Not a FULL_RUN_GLOBS path; an unmapped module selects its importers.
+    assert reason.startswith(GRAPH_REASON_PREFIX), reason
+    assert selected != all_tests
+    assert "tests/unit/test_auth_callback_failure_class_cardinality.py" in selected  # imports utils.metrics
 
     selected, reason = selector.tests_for_changed_paths(["backend/routers/sync.py"], all_tests)
     assert "tests/unit/test_sync_v2.py" in selected
@@ -185,7 +249,10 @@ def test_selector_docs_and_flat_utils_do_not_force_full_suite_via_globs(selector
         assert reason == f"{path} requires the full backend unit suite"
 
 
-def test_unmapped_source_forces_full_suite_even_when_direct_test_changed(selector_and_all_tests):
+def test_absent_unmapped_source_forces_full_suite_even_when_direct_test_changed(selector_and_all_tests):
+    """A deleted or not-yet-existing unmapped source cannot be resolved by the
+    import graph, so one direct test must not narrow it. (A present unmapped
+    module selects its importers; see the utils/metrics.py case above.)"""
     selector, all_tests = selector_and_all_tests
 
     selected, reason = selector.tests_for_changed_paths(
@@ -267,9 +334,16 @@ def test_query_guard_paths_select_firestore_shape_guard_tests(selector_and_all_t
     assert reason == "selected backend unit tests from changed paths and workflow contracts"
 
 
-def test_regular_conversations_path_remains_full_run(selector_and_all_tests):
+def test_regular_conversations_path_selects_its_importers(selector_and_all_tests, monkeypatch):
     selector, all_tests = selector_and_all_tests
 
+    selected, reason = selector.tests_for_changed_paths(["backend/database/conversations.py"], all_tests)
+    assert reason.startswith(GRAPH_REASON_PREFIX), reason
+    assert selected != all_tests
+    # A direct importer and a conftest-free router test that loads it transitively.
+    assert "tests/unit/test_conversation_lifecycle_contract.py" in selected
+
+    monkeypatch.setenv(selector.GRAPH_SELECTION_ENV, "off")
     selected, reason = selector.tests_for_changed_paths(["backend/database/conversations.py"], all_tests)
     assert selected == all_tests
     assert reason == "backend/database/conversations.py requires the full backend unit suite"
@@ -309,6 +383,108 @@ def test_every_external_workflow_contract_source_triggers_backend_unit_workflow(
     assert missing == set()
 
 
+def test_registered_deployment_workflows_have_exact_discovered_tests(selector_and_all_tests):
+    selector, all_tests = selector_and_all_tests
+    registry = json.loads(selector.RUNTIME_IMAGES_PATH.read_text(encoding='utf-8'))
+    contracts = selector.load_workflow_contracts()
+
+    assert selector.deployment_workflow_contract_errors(registry, contracts, all_tests) == []
+
+
+@pytest.mark.parametrize('registration', ['image', 'service'])
+@pytest.mark.parametrize('sources', [[], ['.github/workflows/**'], ['.github/workflows/new_*.yml']])
+def test_new_deployment_workflow_requires_exact_mapping(selector_and_all_tests, registration, sources):
+    selector, all_tests = selector_and_all_tests
+    path = '.github/workflows/new_deploy.yml'
+    registry = {'images': [], 'services': {}}
+    if registration == 'image':
+        registry['images'].append({'deployment_workflows': [path]})
+    else:
+        registry['services']['new-service'] = {'current_deploy': [path, 'backend/deploy/new-service.yaml']}
+    contracts = [{'sources': sources, 'tests': ['tests/unit/test_workflow_contracts.py']}]
+
+    assert selector.deployment_workflow_contract_errors(registry, contracts, all_tests) == [
+        f'{path}: registered deployment workflow has no exact-path workflow contract'
+    ]
+
+
+@pytest.mark.parametrize(
+    'targets', [[], ['tests/unit/test_nonexistent_deploy.py'], ['tests/integration/test_deploy.py']]
+)
+def test_deployment_workflow_exact_mapping_requires_discovered_target(selector_and_all_tests, targets):
+    selector, all_tests = selector_and_all_tests
+    path = '.github/workflows/gcp_diarizer.yml'
+    registry = {'images': [{'deployment_workflows': [path]}], 'services': {}}
+    contracts = [
+        {'sources': [path], 'tests': targets},
+        # A broad contract selecting a real test cannot repair an empty exact entry.
+        {'sources': ['.github/workflows/**'], 'tests': ['tests/unit/test_workflow_contracts.py']},
+    ]
+
+    assert selector.deployment_workflow_contract_errors(registry, contracts, all_tests) == [
+        f'{path}: exact-path workflow contracts select no existing discovered backend tests'
+    ]
+    contracts[0]['tests'] = ['tests/unit/test_workflow_contracts.py']
+    assert selector.deployment_workflow_contract_errors(registry, contracts, all_tests) == []
+
+
+@pytest.mark.parametrize('registration', ['image', 'service'])
+def test_renamed_deployment_workflow_rejects_stale_registry_and_catalog(
+    selector_and_all_tests, monkeypatch, tmp_path, registration
+):
+    selector, all_tests = selector_and_all_tests
+    monkeypatch.setattr(selector, 'REPO_DIR', tmp_path)
+    path = '.github/workflows/deploy.yml'
+    workflow = tmp_path / path
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text('jobs: {}\n', encoding='utf-8')
+    registry = {'images': [], 'services': {}}
+    if registration == 'image':
+        registry['images'].append({'deployment_workflows': [path]})
+    else:
+        registry['services']['service'] = {'current_deploy': [path]}
+    contracts = [{'sources': [path], 'tests': ['tests/unit/test_workflow_contracts.py']}]
+    assert selector.deployment_workflow_contract_errors(registry, contracts, all_tests) == []
+
+    workflow.rename(workflow.with_name('renamed_deploy.yml'))
+    assert selector.deployment_workflow_contract_errors(registry, contracts, all_tests) == [
+        f'{path}: registered deployment workflow does not exist; update registry and exact mapping'
+    ]
+
+
+@pytest.mark.parametrize('mode', ['--all', '--changed-files', '--from-test-list', '--check-deployment-contracts'])
+def test_selector_cli_fails_before_emitting_tests_for_unmapped_deployment(
+    selector_and_all_tests, monkeypatch, tmp_path, capsys, mode
+):
+    selector, _ = selector_and_all_tests
+    registry = json.loads(selector.RUNTIME_IMAGES_PATH.read_text(encoding='utf-8'))
+    registry['images'].append({'deployment_workflows': ['.github/workflows/new_deploy.yml']})
+    registry_path = tmp_path / 'runtime_images.json'
+    registry_path.write_text(json.dumps(registry), encoding='utf-8')
+    monkeypatch.setattr(selector, 'RUNTIME_IMAGES_PATH', registry_path)
+    argv = ['select_backend_unit_tests.py', mode]
+    if mode in ('--changed-files', '--from-test-list'):
+        inputs = tmp_path / 'inputs.txt'
+        inputs.write_text('backend/runtime_images.json\n', encoding='utf-8')
+        argv.append(str(inputs))
+    monkeypatch.setattr(sys, 'argv', argv)
+
+    with pytest.raises(SystemExit, match='new_deploy.yml: registered deployment workflow has no exact-path'):
+        selector.main()
+    assert capsys.readouterr().out == ''
+
+
+def test_deployment_inventory_and_selector_changes_select_coverage_guard(selector_and_all_tests):
+    selector, all_tests = selector_and_all_tests
+    for path in ('backend/runtime_images.json', 'backend/scripts/select_backend_unit_tests.py'):
+        selected, _ = selector.tests_for_changed_paths([path], all_tests)
+        assert 'tests/unit/test_workflow_contracts.py' in selected
+
+    selected, _ = selector.tests_for_changed_paths(['backend/scripts/prepare_backend_unit_shards.sh'], all_tests)
+    assert 'tests/unit/test_workflow_contracts.py' in selected
+    assert 'tests/unit/test_backend_unit_sharding.py' in selected
+
+
 def test_backend_unit_ci_runner_stays_in_ci_while_pre_push_keeps_its_budget():
     """#9440: CI is full-suite authority; push latency must remain bounded."""
     repo = BACKEND_DIR.parent
@@ -331,43 +507,64 @@ def test_backend_unit_ci_runner_stays_in_ci_while_pre_push_keeps_its_budget():
 
 def test_expensive_pr_contracts_cancel_only_superseded_pull_request_runs():
     repo = BACKEND_DIR.parent
-    workflows = {
-        "backend-unit-tests.yml": "backend-unit-tests-",
-        "openapi-contract.yml": "openapi-contract-",
-    }
-
-    for filename, group_prefix in workflows.items():
-        workflow = (repo / ".github/workflows" / filename).read_text(encoding="utf-8")
-        assert "concurrency:" in workflow
-        assert f"group: {group_prefix}${{{{ github.event_name == 'pull_request'" in workflow
-        assert "format('pr-{0}', github.event.pull_request.number)" in workflow
-        assert "format('run-{0}', github.run_id)" in workflow
-        assert "cancel-in-progress: true" in workflow
+    # backend-unit-tests (2026-10-21 runner economy, named by David): PR runs
+    # still cancel that PR's older run, but main pushes share one ref-keyed
+    # group with cancel-in-progress false — the running suite finishes and
+    # only the newest pending main SHA runs next, so a merge burst no longer
+    # queues a full superseded suite per intermediate SHA. Manual dispatches
+    # keep per-run groups so they can never evict a pending push run.
+    backend_unit_tests = (repo / ".github/workflows/backend-unit-tests.yml").read_text(encoding="utf-8")
+    assert "concurrency:" in backend_unit_tests
+    assert "group: backend-unit-tests-${{ github.event_name == 'pull_request'" in backend_unit_tests
+    assert "format('pr-{0}', github.event.pull_request.number)" in backend_unit_tests
+    assert (
+        "|| (github.event_name == 'push' && github.ref) || format('run-{0}', github.run_id) }}-" in backend_unit_tests
+    )
+    assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in backend_unit_tests
+    # openapi-contract keeps per-run main isolation: its runs are cheap and
+    # path-filtered, and its pending-run accounting is not release evidence.
+    openapi_contract = (repo / ".github/workflows/openapi-contract.yml").read_text(encoding="utf-8")
+    assert "concurrency:" in openapi_contract
+    assert "group: openapi-contract-${{ github.event_name == 'pull_request'" in openapi_contract
+    assert "format('pr-{0}', github.event.pull_request.number)" in openapi_contract
+    assert "format('run-{0}', github.run_id)" in openapi_contract
+    assert "cancel-in-progress: true" in openapi_contract
 
 
 def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
-    """The suite is per-file pytest process bound; CI fans it out, guarded.
+    """The suite is per-file pytest process bound; CI sizes its guarded matrix.
 
     Measured 2026-09-10 (run 34430370667): 1126 files each in its own pytest
     session cost 19m18s of a 21m53s run while only two files exceeded 4.5s of
     test time, and sharing processes across files is blocked by dense
     sys.modules contamination (see the BACKEND_PYTEST_PARALLEL_SESSION
-    measurement in backend/test.sh). The workflow therefore runs the SAME
-    selection as six parallel shard jobs whose interleaved slices partition
-    the sorted file list exactly (union = full selection), plus a concurrent
-    guardrails job, and publishes the verdict through a literal-named gate so
-    the required check surface never changes. Each shard carries a wall-clock
-    regression budget; duration drift fails the run instead of publishing
-    green.
+    measurement in backend/test.sh). Eligible PRs use weighted LPT to choose
+    the smallest shard count with a 20% cushion under the existing wall budget;
+    full-CI paths keep eight. The weighted partitions still cover the selected
+    file list exactly, and the literal-named gate preserves the required check.
     """
     repo = BACKEND_DIR.parent
     workflow = (repo / ".github/workflows/backend-unit-tests.yml").read_text(encoding="utf-8")
     runner = (BACKEND_DIR / "scripts/run-unit-ci.sh").read_text(encoding="utf-8")
 
-    assert "shard: [1, 2, 3, 4, 5, 6]" in workflow
-    assert "--shard 6/${{ matrix.shard }}" in workflow
-    assert "name: Backend unit shard ${{ matrix.shard }}/6" in workflow
-    assert 'BACKEND_UNIT_STEP_BUDGET_SECONDS: "720"' in workflow
+    assert "shard: ${{ fromJSON(needs.ci-tier.outputs.unit_shards) }}" in workflow
+    assert "max-parallel: 8" in workflow
+    assert "name: Backend unit shard ${{ matrix.shard }}/${{ needs.ci-tier.outputs.unit_shard_count }}" in workflow
+    assert "fetch-depth: 1" in workflow
+    assert "fetch-depth: 0" in workflow
+    assert "unit_history_required: ${{ steps.unit-shards.outputs.history_required }}" in workflow
+    assert "unit_artifact_attempt: ${{ github.run_attempt }}" in workflow
+    assert "name: backend-unit-changed-files-${{ github.run_id }}-${{ github.run_attempt }}" in workflow
+    assert (
+        "name: backend-unit-changed-files-${{ github.run_id }}-${{ needs.ci-tier.outputs.unit_artifact_attempt }}"
+        in workflow
+    )
+    assert "if: needs.ci-tier.outputs.unit_history_required == 'true'" in workflow
+    assert "if: needs.ci-tier.outputs.unit_history_required != 'true'" in workflow
+    assert "actions/upload-artifact@v7" in workflow
+    assert "actions/download-artifact@v8" in workflow
+    assert "BACKEND_UNIT_SHARD_TARGET_FRACTION: \"0.8\"" in workflow
+    assert 'BACKEND_UNIT_STEP_BUDGET_SECONDS: "900"' in workflow
     assert "backend unit shard wall: ${elapsed}s" in workflow
     # The gate keeps the exact check name and fails closed on any shard or
     # guardrail result that is not a plain success.
@@ -381,12 +578,79 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
     assert '::notice title=Heavy CI deferred::' in workflow
     assert 'echo "Heavy CI deferred: $notice" >> "$GITHUB_STEP_SUMMARY"' in workflow
     assert 'guardrails_required=skipped' in workflow
-    # The runner slices the deterministic selection round-robin with the
-    # one-based mapping (line i runs in shard ((i - 1) % total) + 1, so
-    # shard labels match the files they carry); `index` is an awk builtin,
-    # so the shard variable must be named anything else.
-    assert "(NR - 1) % total == shard - 1" in runner
-    assert "awk -v index=" not in runner
+    # The shared planner deals the deterministic selection heaviest-first
+    # (measured weights) to the least loaded shard (PR #23767: round-robin left
+    # walls 433-754s); ties use file count, then one-based shard index.
+    sharding = (BACKEND_DIR / "scripts/backend_unit_sharding.py").read_text(encoding="utf-8")
+    prepare = (repo / "backend/scripts/prepare_backend_unit_shards.sh").read_text(encoding="utf-8")
+    assert "backend_unit_sharding.py" in runner
+    assert "backend_unit_shard_weights.tsv" in sharding
+    assert (BACKEND_DIR / "scripts/backend_unit_shard_weights.tsv").is_file()
+    assert "key=lambda index: (loads[index], counts[index], index)" in sharding
+    assert "assigned[path] = target" in sharding
+    assert 'if [[ "${FULL_CI:-false}" != true ]]' in prepare
+    assert 'target_met="$(python3 -c' in prepare
+
+
+@pytest.mark.parametrize(
+    ("full_ci", "changed_path", "expected_shard_count", "expected_history"),
+    [
+        ("false", "backend/tests/unit/test_backend_unit_sharding.py", 1, "false"),
+        ("false", "backend/tests/unit/test_audio_fleet_helm.py", 1, "true"),
+        ("false", "backend/tests/unit/test_capture_window_resolution_r4.py", 1, "true"),
+        ("true", "backend/tests/unit/test_backend_unit_sharding.py", 8, "true"),
+    ],
+)
+def test_backend_unit_tier_sizes_fork_selection_and_retains_full_ci(
+    tmp_path, full_ci, changed_path, expected_shard_count, expected_history
+):
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    backend_scripts = repo / "backend/scripts"
+    backend_scripts.mkdir(parents=True)
+    (repo / "backend/tests").mkdir(parents=True)
+    os.symlink(BACKEND_DIR / "tests/unit", repo / "backend/tests/unit")
+    changed_files = repo / "scripts/changed-files"
+    changed_files.write_text(
+        f"#!/usr/bin/env bash\nprintf '%s\\n' '{changed_path}'\n",
+        encoding="utf-8",
+    )
+    changed_files.chmod(0o755)
+    for name in (
+        "select_backend_unit_tests.py",
+        "backend_unit_sharding.py",
+        "backend_unit_shard_weights.tsv",
+        "needs-typecheck.sh",
+    ):
+        os.symlink(BACKEND_DIR / "scripts" / name, backend_scripts / name)
+
+    runner_temp = tmp_path / "runner"
+    output = tmp_path / "github-output"
+    result = subprocess.run(
+        ["bash", str(BACKEND_DIR / "scripts/prepare_backend_unit_shards.sh")],
+        cwd=repo,
+        env={
+            **os.environ,
+            "APPLIES": "true",
+            "BASE_REF": "main",
+            "BACKEND_UNIT_GRAPH_SELECTION": "1",
+            "FULL_CI": full_ci,
+            "GITHUB_OUTPUT": str(output),
+            "RUNNER_TEMP": str(runner_temp),
+            "UNIT_MODE": "pr",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    outputs = output.read_text(encoding="utf-8")
+    expected_shards = "[" + ",".join(str(index) for index in range(1, expected_shard_count + 1)) + "]"
+    assert f"shard_count={expected_shard_count}" in outputs
+    assert f"shards={expected_shards}" in outputs
+    assert f"history_required={expected_history}" in outputs
+    assert (runner_temp / "backend-unit-selection/changed-files.txt").read_text().strip() == (changed_path)
 
 
 def test_backend_test_runner_defaults_python_to_utf8():
@@ -447,7 +711,9 @@ def test_shared_change_detection_and_backend_isolation_are_ci_wired():
     swift_test_suites = (repo / "desktop/macos/scripts/swift-test-suites.sh").read_text(encoding="utf-8")
     pre_push = (repo / "scripts/pre-push").read_text(encoding="utf-8")
 
-    assert 'FILES=$(scripts/changed-files "$DIFF_BASE"...HEAD)' in detect_changes
+    assert 'DIFF_SPEC="$DIFF_BASE...HEAD"' in detect_changes
+    assert 'DIFF_SPEC="$DIFF_BASE..HEAD"' in detect_changes
+    assert 'FILES=$(scripts/changed-files "$DIFF_SPEC")' in detect_changes
     assert "has_backend_isolation_gate" in detect_changes
     assert "has_desktop_rust" not in desktop_checks
     assert "scan_import_time_side_effects.py" in manifest
@@ -476,7 +742,7 @@ def test_backend_static_contract_job_uses_the_pinned_backend_environment():
     pre_deploy = (BACKEND_DIR / 'scripts/pre-deploy-check.sh').read_text(encoding='utf-8')
 
     assert 'uses: actions/setup-python@v6' in workflow
-    assert 'uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84' in workflow
+    assert 'uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a' in workflow
     assert 'uv pip sync pylock.toml --system' in workflow
     assert 'backend/scripts/pre-deploy-check.sh' in workflow
     assert 'python3 -m pip install' not in pre_deploy
@@ -524,8 +790,10 @@ def test_mobile_generated_files_only_run_for_codegen_or_localization_changes():
     assert asset_outputs["has_flutter_generated"] == "true"
 
     assert "needs.changes.outputs.has_flutter_generated == 'true'" in generated
-    assert "if: needs.changes.outputs.has_app_codegen == 'true'" in generated
-    assert "if: needs.changes.outputs.has_app_l10n == 'true'" in generated
+    assert "HAS_APP_CODEGEN: ${{ needs.changes.outputs.has_app_codegen }}" in generated
+    assert "HAS_APP_L10N: ${{ needs.changes.outputs.has_app_l10n }}" in generated
+    assert "steps.merge_group_scope.outputs.has_app_codegen == 'true'" in generated
+    assert "steps.merge_group_scope.outputs.has_app_l10n == 'true'" in generated
     assert 'fetch-depth: 1' in generated
     assert 'fetch-depth: 1' in android
     assert 'fetch-depth: 0' in changes
@@ -561,6 +829,69 @@ def test_backend_hermetic_fork_deferral_stays_neutral_and_requires_skipped_jobs(
     assert '[[ "$HERMETIC_E2E_RESULT" == "$required_result" ]]' in gate
     assert '[[ "$LISTEN_PUSHER_RESULT" == "$listen_required" ]]' in gate
     assert '[[ "$SYNC_CLOUD_TASKS_RESULT" == "$sync_required" ]]' in gate
+
+
+def test_backend_hermetic_merge_group_work_self_scopes_and_gate_fails_closed():
+    repo = BACKEND_DIR.parent
+    workflow_path = repo / ".github/workflows/backend-hermetic-e2e.yml"
+    workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
+    if "on" not in workflow and True in workflow:
+        workflow["on"] = workflow.pop(True)
+    jobs = workflow["jobs"]
+    assert jobs["scope"]["if"] == "github.event_name != 'merge_group'"
+
+    merge_group_jobs = (
+        "hermetic-e2e-merge-group",
+        "listen-pusher-stack-gauntlet-merge-group",
+        "sync-cloud-tasks-stack-gauntlet-merge-group",
+    )
+    for job_id in merge_group_jobs:
+        job = jobs[job_id]
+        assert job["if"] == "github.event_name == 'merge_group'"
+        assert "needs" not in job
+        checkout = next(i for i, step in enumerate(job["steps"]) if step.get("uses") == "actions/checkout@v7")
+        scope = next(i for i, step in enumerate(job["steps"]) if step.get("uses") == "./.github/actions/detect-changes")
+        assert scope == checkout + 1
+        assert job["steps"][scope]["with"]["backend_hermetic"] == "true"
+        assert job["steps"][scope].get("continue-on-error") is True
+        assert any(
+            "steps.merge_group_scope.outputs.applies != 'false'" in str(step.get("if", ""))
+            for step in job["steps"][scope + 1 :]
+        )
+
+    gate = jobs["merge-gate"]
+    assert set(merge_group_jobs) <= set(gate["needs"])
+    gate_text = (
+        workflow_path.read_text(encoding="utf-8")
+        .split("  merge-gate:\n", 1)[1]
+        .split("  post-merge-failure-issues:\n", 1)[0]
+    )
+    assert 'if [[ "$SCOPE_RESULT" != \'skipped\' ]]' in gate_text
+    assert 'if [[ "$scope_ready" != true ]]' in gate_text
+    assert 'if [[ "$result" != success ]]' in gate_text
+    assert 'if [[ "$selected" != true && "$selected" != false ]]' in gate_text
+    assert (
+        "steps.merge_group_scope.outputs.run_listen == 'true'"
+        in jobs["listen-pusher-stack-gauntlet-merge-group"]["outputs"]["scope_ready"]
+    )
+    assert (
+        "steps.merge_group_scope.outputs.run_sync == 'true'"
+        in jobs["sync-cloud-tasks-stack-gauntlet-merge-group"]["outputs"]["scope_ready"]
+    )
+
+    # PR jobs retain the shared scope dependency and applicability expression.
+    for job_id in ("hermetic-e2e", "listen-pusher-stack-gauntlet", "sync-cloud-tasks-stack-gauntlet"):
+        assert jobs[job_id]["needs"] == "scope"
+        assert "needs.scope.outputs.applies" in jobs[job_id]["if"]
+
+    pipeline_lab = jobs["pipeline-lab-scenarios"]
+    assert pipeline_lab["needs"] == "scope"
+    assert any(
+        step.get("uses") == "./.github/actions/detect-changes"
+        and step.get("if") == "github.event_name == 'merge_group'"
+        and step["with"]["backend_hermetic"] == "true"
+        for step in pipeline_lab["steps"]
+    )
 
 
 def test_python_cli_fork_deferral_uses_the_standard_notice():
@@ -602,10 +933,23 @@ def test_mobile_android_compile_smoke_uploads_debug_apk_and_runs_jvm_tests_in_pa
     assert "app/build/app/outputs/flutter-apk/app-dev-debug.apk" in android
     assert "retention-days: 5" in android
     assert "${{ secrets." not in android
-    # Compile-smoke is the wall: restore-only so main does not pay Gradle
-    # save+cleanup after the APK, and so it does not race the JVM writer
-    # for the same content keys (runs 35256814704 / 35268313733).
-    assert "cache-read-only: true" in android
+    # Cold Gradle homes took 11-12m (40022514904 / 40025498700), and
+    # 40030083284 hit the 25m cap. Compile-smoke must seed its own cache on
+    # PRs and main; basic and enhanced use separate key namespaces, avoiding
+    # the old ReserveCacheError race with the parallel JVM writer.
+    android_gradle = next(
+        step["with"]
+        for step in yaml.safe_load(android)["steps"]
+        if step.get("uses") == "gradle/actions/setup-gradle@v6"
+    )
+    unit_gradle = next(
+        step["with"]
+        for step in yaml.safe_load(unit_tests)["steps"]
+        if step.get("uses") == "gradle/actions/setup-gradle@v6"
+    )
+    assert android_gradle["cache-provider"] == "basic"
+    assert android_gradle["cache-read-only"] is False
+    assert unit_gradle.get("cache-provider", "enhanced") == "enhanced"
     assert "cache-read-only: ${{ github.ref != 'refs/heads/main' }}" not in android
 
     # Size report is a zip breakdown of the debug APK this job already built.
@@ -639,30 +983,151 @@ def test_mobile_android_compile_smoke_uploads_debug_apk_and_runs_jvm_tests_in_pa
     assert "app/setup/prebuilt/debug.keystore" in unit_tests
 
 
-def test_mobile_kiritimati_dart_suite_is_a_parallel_second_pass():
+def test_mobile_far_timezone_suites_are_independent_parallel_jobs():
     repo = BACKEND_DIR.parent
     mobile_checks = (repo / ".github/workflows/mobile-app-checks.yml").read_text(encoding="utf-8")
     jobs = _github_jobs(mobile_checks)
 
-    tz_job = jobs["dart-tests-kiritimati"]
+    kiritimati = jobs["dart-tests-kiritimati"]
+    pago_pago = jobs["dart-tests-pago-pago"]
     journeys = jobs["journeys-hermetic"]
     analyze = jobs["analyze-and-test"]
 
     assert "name: Dart Tests (Pacific/Kiritimati)" in mobile_checks
-    assert "needs: changes" in tz_job
-    assert "needs: analyze-and-test" not in tz_job
-    assert "needs: android-compile-smoke" not in tz_job
-    assert "needs: journeys-hermetic" not in tz_job
-    assert "has_app_dart" in tz_job
-    assert "TZ=Pacific/Kiritimati bash app/test.sh" in tz_job
-    assert "TZ=Pacific/Pago_Pago bash app/test.sh" in tz_job
-    assert "${{ secrets." not in tz_job
+    assert "name: Dart Tests (Pacific/Pago_Pago)" in mobile_checks
+    for job_id, zone in (
+        ("dart-tests-kiritimati", "Pacific/Kiritimati"),
+        ("dart-tests-pago-pago", "Pacific/Pago_Pago"),
+    ):
+        body = jobs[job_id]
+        assert "needs: changes" in body, job_id
+        assert "needs: analyze-and-test" not in body, job_id
+        assert "needs: android-compile-smoke" not in body, job_id
+        assert "needs: journeys-hermetic" not in body, job_id
+        assert "has_app_dart" in body, job_id
+        # Each zone owns a full ceiling; the sequential pair used 59m51s of
+        # steps before the prelude and was cancelled at the 60-minute cap.
+        assert "timeout-minutes: 60" in body, job_id
+        assert f"TZ={zone} bash app/test.sh" in body, job_id
+        assert "${{ secrets." not in body, job_id
+    # Neither zone may run inside the other's job: that is the serialization
+    # that exhausted the single ceiling.
+    assert "TZ=Pacific/Pago_Pago" not in kiritimati
+    assert "TZ=Pacific/Kiritimati" not in pago_pago
     # The UTC Dart job and the journeys lane must not grow this TZ serial
     # dependency — a needs: edge here would lengthen the critical path.
     assert "dart-tests-kiritimati" not in analyze
+    assert "dart-tests-pago-pago" not in analyze
     assert "TZ=" not in journeys
     assert "Pacific/Kiritimati" not in journeys
     assert "Pacific/Pago_Pago" not in journeys
+
+
+def _mobile_eligibility_env(**overrides: str) -> dict[str, str]:
+    env = {
+        "EVENT_NAME": "pull_request",
+        "CHANGES_RESULT": "success",
+        "DART_EXPECTED": "false",
+        "FULL_CI": "true",
+        "HAS_GENERATED": "false",
+        "GENERATED_EXPECTED": "false",
+        "HAS_DART": "false",
+        "HAS_JOURNEYS": "false",
+        "JOURNEYS_EXPECTED": "false",
+        "HAS_ANDROID": "false",
+        "ANDROID_COMPILE_EXPECTED": "false",
+        "ANDROID_UNIT_EXPECTED": "false",
+        "HAS_IOS": "false",
+        "IOS_EXPECTED": "false",
+        "GENERATED_FILES_RESULT": "skipped",
+        "ANALYZE_AND_TEST_RESULT": "skipped",
+        "JOURNEYS_RESULT": "skipped",
+        "ANDROID_COMPILE_RESULT": "skipped",
+        "ANDROID_UNIT_RESULT": "skipped",
+        "ANDROID_EMULATOR_RESULT": "skipped",
+        "EMULATOR_EXPECTED": "false",
+        "IOS_COMPILE_RESULT": "skipped",
+        "DART_TIMEZONE_KIRITIMATI_RESULT": "skipped",
+        "DART_TIMEZONE_PAGO_PAGO_RESULT": "skipped",
+        "DART_TIMEZONE_EXPECTED": "false",
+    }
+    env.update(overrides)
+    return env
+
+
+def test_mobile_release_eligibility_requires_both_far_timezone_suites(tmp_path):
+    step = _workflow_run_step("mobile-app-checks.yml", "Aggregate conditional mobile checks")
+    run = step["run"]
+
+    def aggregate(name: str, **overrides: str):
+        case = tmp_path / name
+        case.mkdir(parents=True, exist_ok=True)
+        env = _mobile_eligibility_env(**overrides)
+        env["GITHUB_STEP_SUMMARY"] = str(case / "summary.md")
+        return _run_step(run, env, {}, case)
+
+    # Both zones green on a full-CI run that selected the timezone jobs.
+    proc, _ = aggregate(
+        "both-green",
+        HAS_DART="true",
+        DART_EXPECTED="true",
+        ANALYZE_AND_TEST_RESULT="success",
+        DART_TIMEZONE_EXPECTED="true",
+        DART_TIMEZONE_KIRITIMATI_RESULT="success",
+        DART_TIMEZONE_PAGO_PAGO_RESULT="success",
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "Mobile Release Eligibility: success" in proc.stdout
+
+    # An expected zone that was cancelled or skipped is a missing result, not
+    # an inapplicable lane: the aggregate must fail either way.
+    for zone, result in (
+        ("DART_TIMEZONE_KIRITIMATI_RESULT", "cancelled"),
+        ("DART_TIMEZONE_PAGO_PAGO_RESULT", "cancelled"),
+        ("DART_TIMEZONE_KIRITIMATI_RESULT", "skipped"),
+        ("DART_TIMEZONE_PAGO_PAGO_RESULT", "skipped"),
+        ("DART_TIMEZONE_PAGO_PAGO_RESULT", "failure"),
+    ):
+        env = _mobile_eligibility_env(
+            HAS_DART="true",
+            DART_EXPECTED="true",
+            ANALYZE_AND_TEST_RESULT="success",
+            DART_TIMEZONE_EXPECTED="true",
+            DART_TIMEZONE_KIRITIMATI_RESULT="success",
+            DART_TIMEZONE_PAGO_PAGO_RESULT="success",
+        )
+        env[zone] = result
+        proc, _ = aggregate(f"{zone}-{result}", **env)
+        assert proc.returncode == 1, (zone, result, proc.stdout)
+        required_job = {
+            "DART_TIMEZONE_KIRITIMATI_RESULT": "Dart Tests Pacific/Kiritimati",
+            "DART_TIMEZONE_PAGO_PAGO_RESULT": "Dart Tests Pacific/Pago_Pago",
+        }[zone]
+        assert f"Required {required_job} did not pass" in proc.stderr
+
+    # A PR that did not select the timezone jobs keeps them skipped and stays
+    # eligible; the requirement is scoped to the jobs' own selection.
+    proc, _ = aggregate(
+        "pr-not-selected",
+        HAS_DART="true",
+        DART_EXPECTED="true",
+        ANALYZE_AND_TEST_RESULT="success",
+        DART_TIMEZONE_EXPECTED="false",
+    )
+    assert proc.returncode == 0, proc.stderr
+
+    # The fork deferral path must also see both zones skipped, not just one.
+    proc, _ = aggregate(
+        "fork-deferral",
+        FULL_CI="false",
+        HAS_DART="true",
+        HAS_ANDROID="true",
+        DART_EXPECTED="true",
+        ANALYZE_AND_TEST_RESULT="success",
+        DART_TIMEZONE_PAGO_PAGO_RESULT="success",
+    )
+    assert proc.returncode == 1
+    assert "A deferred mobile check must be skipped" in proc.stderr
 
 
 def test_mobile_ios_compile_check_is_path_gated_simulator_unsigned_and_secret_free():
@@ -680,8 +1145,11 @@ def test_mobile_ios_compile_check_is_path_gated_simulator_unsigned_and_secret_fr
     assert "has_app_ios_compile" in ios
     assert "has_app_ios_compile" in changes
     assert "has_app_ios_compile:" in detect_changes
-    assert "timeout-minutes: 40" in ios
-    assert "fetch-depth: 0" in ios
+    assert "timeout-minutes: 50" in ios
+    assert "fetch-depth: ${{ github.event_name == 'merge_group' && '1' || '0' }}" in ios
+    assert 'BASE_SHA: ${{ needs.changes.outputs.diff_base }}' in ios
+    assert 'echo "BASE_SHA=${{ steps.merge_group_scope.outputs.diff_base }}"' in ios
+    assert '--exclusive-platform --base "$BASE_SHA"' in ios
     assert "run-swift-ci.sh --select-toolchain" in ios
     assert "Prove stable iOS compiler emits no Siri metadata" in ios
     assert "hashFiles('app/ios/Podfile.lock')" in ios
@@ -710,9 +1178,13 @@ def test_mobile_ios_compile_check_is_path_gated_simulator_unsigned_and_secret_fr
     # Stacked PRs whose base is not main must still start this workflow.
     # `pull_request: branches: main` skipped the entire run for #14358.
     header = mobile_checks.split("jobs:", 1)[0]
-    assert "pull_request:" in header
-    assert "push:\n    branches: main" in header
-    assert "pull_request:\n    branches:" not in header
+    dispatcher = yaml.safe_load((BACKEND_DIR.parent / ".github/workflows/mobile-pr-checks.yml").read_text())
+    assert dispatcher[True]["pull_request"] is None
+    assert dispatcher["jobs"]["standard"]["uses"] == "./.github/workflows/mobile-app-checks.yml"
+    assert "pull_request:" not in header
+    assert "push:" not in header
+    assert "merge_group:" in header
+    assert "workflow_dispatch:" in header
 
 
 def test_installed_pre_push_hook_falls_back_for_older_worktrees():
@@ -890,6 +1362,51 @@ def _workflow_policy():
     return module
 
 
+def _file_test_step_indices(steps):
+    # A unary operator starts a test or a new operand of a compound [[ condition.
+    # Skip quoted words when looking for && or || inside that condition.
+    word = r"""(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s"']+)"""
+    matcher = re.compile(
+        r"(?<![^\s;()&|])(?:\[\[|\[|test)[ \t]+(?:[!(][ \t]*)*-[fe](?=[ \t])"
+        r"|(?<![^\s;()&|])\[\[[ \t]+"
+        rf"(?:(?!\]\](?=\s|$)){word}[ \t]+)*?"
+        r"(?:&&|\|\|)[ \t]+(?:[!(][ \t]*)*-[fe](?=[ \t])"
+    )
+    return [index for index, step in enumerate(steps) if matcher.search(step.get("run", "").replace("\\\n", ""))]
+
+
+@pytest.mark.parametrize("operator", ["-f", "-e"])
+@pytest.mark.parametrize(
+    "file_test",
+    [
+        "[[ {operator} {path} ]]",
+        "[ ! {operator} {path} ]",
+        "test {operator} {path}",
+        "[[ ( {operator} {path} ) ]]",
+        '[[ "$ready" == yes && {operator} {path} ]]',
+    ],
+)
+def test_diarizer_file_test_matcher_detects_pre_checkout_checks(operator, file_test):
+    steps = [
+        {"run": file_test.format(operator=operator, path="backend/charts/diarizer/prod_values.yaml")},
+        {"uses": "actions/checkout@v4"},
+    ]
+    assert _file_test_step_indices(steps) == [0]
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        '[[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]',
+        '[[ "$SOURCE_REF" =~ "literal -e text" ]]',
+        '[[ "$SOURCE_REF" == "-f" ]]',
+        'docker build -f "$dockerfile" .',
+    ],
+)
+def test_diarizer_file_test_matcher_ignores_non_operators(script):
+    assert _file_test_step_indices([{"run": script}]) == []
+
+
 def test_gcp_diarizer_checks_deployment_files_only_after_checkout():
     workflow_path = BACKEND_DIR.parent / ".github/workflows/gcp_diarizer.yml"
     workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
@@ -898,11 +1415,7 @@ def test_gcp_diarizer_checks_deployment_files_only_after_checkout():
         index for index, step in enumerate(steps) if step.get("uses", "").startswith("actions/checkout@")
     )
     target_index = next(index for index, step in enumerate(steps) if step.get("name") == "Resolve deployment target")
-    file_check_indices = [
-        index
-        for index, step in enumerate(steps)
-        if re.search(r"(?:\[\[?|\btest\b)[^\n]*(?:-f|-e)\b", step.get("run", ""))
-    ]
+    file_check_indices = _file_test_step_indices(steps)
 
     assert file_check_indices
     assert target_index > checkout_index
@@ -912,11 +1425,150 @@ def test_gcp_diarizer_checks_deployment_files_only_after_checkout():
     assert re.search(r"(?:\[\[?|\btest\b)[^\n]*-f[^\n]*\$values_file", target_script)
 
 
+def test_gcp_diarizer_batch_deploys_dedicated_release_like_the_runbook():
+    """W1: the diarizer-batch dispatch must reproduce the lead-only install.
+
+    backend/scripts/diarization_eval/batch_install.md installs the separate
+    prod-omi-diarizer-batch release from the same chart and image as diarizer,
+    stacking the batch values on the base values and pinning the published
+    digest with the tag emptied. The workflow option must not drift from that.
+    """
+    workflow_path = BACKEND_DIR.parent / ".github/workflows/gcp_diarizer.yml"
+    workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
+
+    service_input = workflow[True]["workflow_dispatch"]["inputs"]["service"]
+    assert "diarizer-batch" in service_input["options"]
+
+    steps = workflow["jobs"]["deploy"]["steps"]
+    target_step = next(step for step in steps if step.get("name") == "Resolve deployment target")
+    target_script = target_step["run"]
+    assert 'diarizer-batch)' in target_script
+    assert 'values_overlay="backend/charts/diarizer/${DEPLOY_ENV}_omi_diarizer_batch_values.yaml"' in target_script
+    assert '[[ -n "$values_overlay" && ! -f "$values_overlay" ]]' in target_script
+    assert 'echo "values_overlay=$values_overlay"' in target_script
+    # release_name stays ${DEPLOY_ENV}-omi-${SERVICE}, so diarizer-batch targets
+    # prod-omi-diarizer-batch, never prod-omi-diarizer.
+    assert 'echo "release_name=${DEPLOY_ENV}-omi-${SERVICE}"' in target_script
+
+    build_step = next(step for step in steps if step.get("name") == "Build and Push Docker image")
+    assert '"$SERVICE" == "batch-pipeline-worker" || "$SERVICE" == "diarizer-batch"' in build_step["run"]
+
+    helm_step = next(step for step in steps if "Helm" in step.get("name", ""))
+    helm_script = helm_step["run"]
+    assert helm_step["env"]["TARGET_VALUES_OVERLAY"] == "${{ steps.target.outputs.values_overlay }}"
+    assert '-f "./$TARGET_VALUES" -f "./$TARGET_VALUES_OVERLAY"' in helm_script
+    assert "--set-string image.tag= --set-string" in helm_script
+    assert '--atomic --wait --timeout 15m' in helm_script
+
+    verify_step = next(step for step in steps if step.get("name") == "Verify rollout")
+    assert '"$SERVICE" == "diarizer-batch"' in verify_step["run"]
+    assert "rollout_timeout=900s" in verify_step["run"]
+
+
+def test_gcp_diarizer_verify_rollout_asserts_the_digest_helm_deploys():
+    """Promotion deploys verify the promoted digest, not only freshly built ones.
+
+    bramp2 (2026-10-25) found Verify rollout asserting against steps.build only,
+    while Helm deploys steps.build || steps.promote, so an image_digest
+    promotion skipped the exact deployed-digest check entirely. EXPECTED_DIGEST
+    must stay the same selection Helm deploys for batch-pipeline-worker.
+    """
+    workflow_path = BACKEND_DIR.parent / ".github/workflows/gcp_diarizer.yml"
+    workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["deploy"]["steps"]
+
+    verify_step = next(step for step in steps if step.get("name") == "Verify rollout")
+    assert (
+        verify_step["env"]["EXPECTED_DIGEST"]
+        == "${{ steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}"
+    )
+    # The message must be right for both paths: it reports what was expected, not what was built.
+    assert "not the expected digest" in verify_step["run"]
+    assert "not the built digest" not in verify_step["run"]
+
+    # The expression Helm deploys for batch-pipeline-worker is exactly the one
+    # Verify rollout asserts, so the two selections cannot drift apart again.
+    helm_step = next(step for step in steps if "Helm" in step.get("name", ""))
+    assert f'"image.digest={verify_step["env"]["EXPECTED_DIGEST"]}"' in helm_step["run"]
+
+
 def test_firestore_readiness_gate_covers_every_backend_image_shipment():
     """Every backend-source image push/deploy needs the shared immutable gate."""
     policy = _workflow_policy()
     assert policy.repository_gate_violations(BACKEND_DIR.parent, validate_unrelated_workflows=False) == []
     assert policy._yaml_document.cache_info().hits > 0
+
+
+def test_mobile_priority_call_cannot_forward_deployment_credentials():
+    policy = _workflow_policy()
+    name = '.github/workflows/mobile-pr-checks.yml'
+    original = (BACKEND_DIR.parent / name).read_text()
+    call = 'uses: BasedHardware/omi/.github/workflows/mobile-app-checks.yml@main'
+    for changed in (
+        original.replace(call, call + '\n    secrets: inherit'),
+        original.replace('issues: write', 'id-token: write'),
+        original.replace(call, call.replace('@main', '@candidate')),
+    ):
+        assert any(
+            'cannot prove Firestore gate coverage' in error
+            for error in policy.workflow_gate_violations(changed, name=name)
+        )
+
+
+def test_firestore_notifications_forward_gate_cannot_be_bypassed():
+    policy = _workflow_policy()
+    repo = BACKEND_DIR.parent
+    name = 'gcp_notifications_job.yml'
+    text = (repo / '.github/workflows' / name).read_text(encoding='utf-8')
+    dockerfiles = policy._runtime_images(repo)
+    mutations = (
+        (
+            "if: inputs.mode != 'image-only-rollback' && inputs.mode == 'image-only-validate'",
+            "if: inputs.mode == 'image-only-validate'",
+            'lacks an earlier successful Firestore readiness gate',
+        ),
+        (
+            'source_sha: ${{ inputs.release_sha }}',
+            'source_sha: ${{ env.CHECKED_OUT_SHA }}',
+            'notifications image-only readiness must use inputs.release_sha',
+        ),
+        (
+            "if: inputs.mode != 'image-only-rollback'\n        uses: ./.github/firestore-workflow/",
+            'uses: ./.github/firestore-workflow/',
+            'notifications image-only readiness must gate validate and apply while allowing rollback',
+        ),
+    )
+    for original, replacement, expected in mutations:
+        assert original in text
+        violations = policy.workflow_gate_violations(
+            text.replace(original, replacement), name=name, dockerfiles=dockerfiles
+        )
+        assert any(expected in violation for violation in violations), violations
+
+
+def test_firestore_pusher_image_only_forward_gate_cannot_be_bypassed():
+    policy = _workflow_policy()
+    repo = BACKEND_DIR.parent
+    name = 'gcp_backend_pusher.yml'
+    text = (repo / '.github/workflows' / name).read_text(encoding='utf-8')
+    dockerfiles = policy._runtime_images(repo)
+    mutations = (
+        (
+            "if: inputs.pusher_image_only != 'rollback'",
+            "if: inputs.pusher_image_only == 'promote'",
+            'pusher image-only readiness must gate forward operations while allowing rollback',
+        ),
+        (
+            'source_sha: ${{ inputs.branch }}',
+            'source_sha: ${{ env.CHECKED_OUT_SHA }}',
+            'pusher image-only readiness must use inputs.branch',
+        ),
+    )
+    for original, replacement, expected in mutations:
+        assert original in text
+        mutated = text.replace(original, replacement)
+        violations = policy.workflow_gate_violations(mutated, name=name, dockerfiles=dockerfiles)
+        assert any(expected in violation for violation in violations), violations
 
 
 def test_firestore_repository_scan_keeps_worker_workflow_in_scope():
@@ -995,7 +1647,7 @@ def test_firestore_gate_policy_rejects_ungated_deploy_mutations():
     policy = _workflow_policy()
     repo = BACKEND_DIR.parent
     dockerfiles = policy._runtime_images(repo)
-    workflow = (repo / '.github/workflows/gcp_memory_maintenance_job.yml').read_text(encoding='utf-8')
+    workflow = (repo / '.github/workflows/gcp_frame_request_retention_job.yml').read_text(encoding='utf-8')
 
     gate_block = re.search(r'      - name: Verify serving Firestore indexes\n(?:        .*\n)+', workflow).group(0)
     removed = workflow.replace(gate_block, '')
@@ -1031,11 +1683,6 @@ def test_firestore_gate_policy_rejects_ungated_deploy_mutations():
     )
     assert policy.workflow_gate_violations(tolerated_control, name='tolerated-control.yml', dockerfiles=dockerfiles)
 
-    push_step = re.search(r'      - name: Push verified runtime image\n(?:        .*\n)+', workflow).group(0)
-    reordered = workflow.replace(gate_block, '')
-    reordered = reordered.replace(push_step, push_step + gate_block)
-    assert policy.workflow_gate_violations(reordered, name='reordered.yml', dockerfiles=dockerfiles)
-
 
 def _synthetic_deploy(steps: str, *, extra_jobs: str = '', job_prefix: str = '') -> str:
     return f"""name: synthetic-deploy
@@ -1061,7 +1708,8 @@ _SYNTHETIC_GATE = """      - uses: actions/checkout@v7
         with:
           source_sha: ${{ github.sha }}
           project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
-          credentials_json: ${{ secrets.GCP_FIRESTORE_READONLY_CREDENTIALS }}
+          workload_identity_provider: projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github
+          service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
 """
 
 
@@ -1430,12 +2078,11 @@ def test_firestore_gate_policy_rejects_orphaned_readiness_dependency():
 
 _LANE_SOURCE_BINDINGS = {
     'gcp_backend.yml': '${{ steps.admitted_source.outputs.admitted_sha }}',
-    'gcp_backend_auto_dev.yml': '${{ steps.admitted_source.outputs.admitted_sha }}',
+    'gcp_diarizer.yml': '${{ steps.vars.outputs.source_sha }}',
+    'gcp_backend_auto_dev.yml': '${{ needs.admit_source.outputs.admitted_sha }}',
     'desktop_backend_prod.yml': '${{ steps.admitted-source.outputs.source_sha }}',
     'desktop_backend_auto_dev.yml': '${{ steps.candidate-identity.outputs.source_sha }}',
     'gcp_llm_gateway.yml': '${{ env.CHECKED_OUT_SHA }}',
-    'gcp_memory_maintenance_job.yml': '${{ env.CHECKED_OUT_SHA }}',
-    'gcp_memory_maintenance_job_auto_dev.yml': '${{ github.sha }}',
     'gcp_notifications_job.yml': '${{ env.CHECKED_OUT_SHA }}',
     'gcp_x_connector_sync_job.yml': '${{ env.CHECKED_OUT_SHA }}',
     'gcp_day3_reengagement_email_job.yml': '${{ steps.admitted_source.outputs.admitted_sha }}',
@@ -1489,14 +2136,22 @@ def test_firestore_gate_lane_source_and_target_bindings():
     auto_dev = (workflows / 'gcp_backend_auto_dev.yml').read_text(encoding='utf-8')
     assert "verify_credential_project: 'true'" in auto_dev
 
-    scope_match = re.search(r"grep -Eq '([^']+)' <<<\"\$changed_files\"", auto_dev)
-    assert scope_match, 'auto-dev scope grep must keep its changed-files contract'
-    pattern = scope_match.group(1)
+    scope_patterns = re.findall(r"grep -Eq '([^']+)' <<<\"\$changed_files\"", auto_dev)
+    assert len(scope_patterns) >= 2, 'auto-dev must independently scope workerd publication and backend deployment'
+    workerd_pattern = next(
+        (pattern for pattern in scope_patterns if re.search(pattern, 'backend-go/cmd/workerd/main.go')),
+        None,
+    )
+    assert workerd_pattern, 'auto-dev scope must select backend-go source for workerd publication'
     for gate_path in (
         '.github/actions/firestore-readiness/action.yml',
         '.github/actions/deploy-backend-stack/action.yml',
     ):
-        assert re.search(pattern, gate_path), f'auto deploy scope regex must match {gate_path}'
+        backend_pattern = next((pattern for pattern in scope_patterns if re.search(pattern, gate_path)), None)
+        assert backend_pattern, f'auto backend deploy scope regex must match {gate_path}'
+        assert not re.search(
+            workerd_pattern, gate_path
+        ), f'workerd-only scope must not match backend deployment input {gate_path}'
 
 
 def test_listen_gate_is_the_conditional_source_sha_gate():
@@ -1611,7 +2266,7 @@ def test_firestore_gate_checkouts_are_sparse():
         count = text.count('path: .github/firestore-workflow')
         assert text.count(controls_sparse) == count, path
         gated += count
-    assert gated == len(_LANE_SOURCE_BINDINGS)
+    assert gated == len(_LANE_SOURCE_BINDINGS) + 2  # Notifications and Pusher image-only gates.
 
     action = (repo / '.github/actions/firestore-readiness/action.yml').read_text(encoding='utf-8')
     assert (
@@ -1728,7 +2383,7 @@ def test_no_customer_data_gate_for_central_or_qa():
             workflow, name=workflow_name, local_actions=local_actions, dockerfiles=dockerfiles
         )
         assert violations == [], violations
-        assert 'project_id: based-hardware' not in workflow, workflow_name
+        assert not re.search(r"(?m)^\s*project_id:\s*['\"]?based-hardware['\"]?\s*$", workflow), workflow_name
 
 
 def test_firestore_gate_contract_selects_the_coverage_guard(selector_and_all_tests):
@@ -1826,9 +2481,13 @@ if args[:3] == ['container', 'images', 'describe']:
     ref = args[3]
     tag = ref.rsplit(':', 1)[-1]
     tags = json.load(open(os.environ['STUB_GIT_TAGS']))
+    if tag in tags and '--format=value(image_summary.digest)' in args:
+        print(os.environ.get('STUB_GCLOUD_DIGEST', 'sha256:' + 'e' * 64))
     sys.exit(0 if tag in tags else 1)
 if args[:2] == ['config', 'get-value']:
     print(os.environ.get('STUB_GCLOUD_PROJECT', '(unset)'))
+    sys.exit(0)
+if args == ['auth', 'configure-docker', 'gcr.io', '--quiet']:
     sys.exit(0)
 if args[:2] == ['auth', 'print-access-token']:
     print('stub-token')
@@ -1874,6 +2533,128 @@ def _run_step(run: str, env: dict[str, str], substitutions: dict[str, str], tmp_
                     key, value = line.split('=', 1)
                     outputs[key] = value
     return proc, outputs
+
+
+def _listen_digest_env(tmp_path, bin_dir, *, reference, source, label=None, **listen):
+    """A digest deploy: the registry answers only for ``reference`` and labels it ``label`` (default ``source``)."""
+    docker = bin_dir / 'docker'
+    docker.write_text(
+        '#!/bin/bash\n'
+        f'[[ "$1 $2 $3 $4" == "buildx imagetools inspect {reference}" ]] || exit 1\n'
+        f'echo {source if label is None else label}\n',
+        encoding='utf-8',
+    )
+    docker.chmod(0o755)
+    return (
+        {'PATH': f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+        | _listen_env(tmp_path, {source[:7]: source, source: source}, **listen)
+        | {'REQUESTED_TAG': '', 'REQUESTED_IMAGE_REFERENCE': reference}
+    )
+
+
+def test_listen_image_reference_admits_only_a_contained_listen_digest(tmp_path):
+    step = _workflow_run_step('gcp_backend_listen_helm.yml', 'Resolve backend-listen image tag')
+    assert step['env']['REQUESTED_IMAGE_REFERENCE'] == '${{ github.event.inputs.image_reference }}'
+    run = step['run']
+    bin_dir = _stub_bin(tmp_path)
+    digest = 'sha256:' + 'a' * 64
+    source = 'c' * 40
+    reference = f'gcr.io/test-project/backend@{digest}'
+    running = 'gcr.io/test-project/backend:abc1234'
+
+    case = tmp_path / 'admitted'
+    env = _listen_digest_env(case, bin_dir, reference=reference, source=source, image=running)
+    proc, outputs = _run_step(run, env, _LISTEN_SUBSTITUTIONS, case)
+    assert proc.returncode == 0, proc.stderr
+    # The digest is what Helm pins, the exporter follows it, and the index gate reads the image's commit.
+    assert outputs == {
+        'BACKEND_LISTEN_SOURCE_SHA': source,
+        'BACKEND_LISTEN_IMAGE_DIGEST': digest,
+        'neg_coverage_exporter_image_digest': digest,
+    }
+    assert f'Deploying image digest {reference} ' in proc.stdout
+
+    # No running release is needed: a digest deploy never reads the serving tag.
+    case = tmp_path / 'admitted-without-release'
+    env = _listen_digest_env(case, bin_dir, reference=reference, source=source, image='')
+    proc, outputs = _run_step(run, env, _LISTEN_SUBSTITUTIONS, case)
+    assert proc.returncode == 0, proc.stderr
+    assert outputs['BACKEND_LISTEN_IMAGE_DIGEST'] == digest
+
+    refused = {
+        'with-image-tag': ({'REQUESTED_TAG': source[:7]}, {}, 'mutually exclusive'),
+        'other-project': ({'REQUESTED_IMAGE_REFERENCE': f'gcr.io/other-project/backend@{digest}'}, {}, 'exactly'),
+        'other-image': ({'REQUESTED_IMAGE_REFERENCE': f'gcr.io/test-project/pusher@{digest}'}, {}, 'exactly'),
+        'tag-reference': ({'REQUESTED_IMAGE_REFERENCE': 'gcr.io/test-project/backend:abc1234'}, {}, 'exactly'),
+        'short-digest': ({'REQUESTED_IMAGE_REFERENCE': reference[:-1]}, {}, 'exactly'),
+        'trailing-text': ({'REQUESTED_IMAGE_REFERENCE': reference + ' x'}, {}, 'exactly'),
+        'unlabelled': ({}, {'label': ''}, 'cohort-aware commit'),
+        'short-label': ({}, {'label': source[:7]}, 'cohort-aware commit'),
+        'not-contained': ({}, {'ancestors': []}, 'cohort-aware commit'),
+    }
+    for name, (overrides, stub, message) in refused.items():
+        case = tmp_path / name
+        env = _listen_digest_env(case, bin_dir, reference=reference, source=source, image=running, **stub)
+        proc, outputs = _run_step(run, env | overrides, _LISTEN_SUBSTITUTIONS, case)
+        assert proc.returncode == 1, name
+        assert message in proc.stderr, name
+        assert outputs == {}, name
+
+    case = tmp_path / 'pre-cohort'
+    env = _listen_digest_env(case, bin_dir, reference=reference, source=source, image=running)
+    (case / 'cohort-commits.json').write_text(json.dumps([]), encoding='utf-8')
+    env |= {'STUB_GIT_COHORT_PATH_COMMITS': str(case / 'cohort-commits.json')}
+    proc, outputs = _run_step(run, env, _LISTEN_SUBSTITUTIONS, case)
+    assert proc.returncode == 1
+    assert 'cohort-aware commit' in proc.stderr
+    assert outputs == {}
+
+    # The exporter job takes the same digest and never a tag.
+    workflow = yaml.safe_load(
+        (BACKEND_DIR.parent / '.github/workflows/gcp_backend_listen_helm.yml').read_text(encoding='utf-8')
+    )
+    exporter = workflow['jobs']['deploy-neg-coverage-exporter']
+    assert 'neg_coverage_exporter_image_digest' in exporter['if']
+    deploy = exporter['steps'][-1]
+    assert deploy['env'] == {'IMAGE_DIGEST': '${{ needs.helm-upgrade.outputs.neg_coverage_exporter_image_digest }}'}
+    assert deploy['run'].count('--set-string "image.digest=${IMAGE_DIGEST}" --set-string image.tag= \\\n') == 2
+    assert 'image.tag=${' not in deploy['run']
+
+
+@pytest.mark.parametrize(
+    'resolved,pin',
+    [
+        ({'BACKEND_LISTEN_IMAGE_DIGEST': 'sha256:' + 'a' * 64}, 'image.digest=sha256:' + 'a' * 64),
+        ({'BACKEND_LISTEN_IMAGE_TAG': 'abc1234'}, 'image.tag=abc1234'),
+    ],
+)
+def test_listen_dry_run_builds_the_helm_argv_from_one_full_reference(tmp_path, resolved, pin):
+    """The dry-run step composes repository plus pin, and the real argv builder turns it into the Helm pin."""
+    run = _workflow_run_step('gcp_backend_listen_helm.yml', 'Helm diff (dry run)')['run']
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    calls = tmp_path / 'helm-calls'
+    (bin_dir / 'helm').write_text(f'#!/bin/bash\nprintf \'%s\\n\' "$*" >> "{calls}"\n', encoding='utf-8')
+    (bin_dir / 'python3').write_text(f'#!/bin/bash\nexec "{sys.executable}" "$@"\n', encoding='utf-8')
+    for stub in bin_dir.iterdir():
+        stub.chmod(0o755)
+    overrides = tmp_path / 'overrides.argv'
+    overrides.write_text('', encoding='utf-8')
+    rendered = _render_run(
+        run, {'vars.ENV': 'prod', 'vars.GCP_PROJECT_ID': 'infra-control', 'vars.RUNTIME_GCP_PROJECT_ID': 'runtime-data'}
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith('BACKEND_LISTEN_')}
+    env |= {'PATH': f"{bin_dir}{os.pathsep}{os.environ['PATH']}", 'RUNNER_TEMP': str(tmp_path)}
+    env |= {'LISTEN_HELM_ENV_OVERRIDES_ARGV': str(overrides)} | resolved
+    bash = shutil.which('bash', path=os.pathsep.join(('/opt/homebrew/bin', os.environ.get('PATH', '')))) or 'bash'
+    proc = subprocess.run([bash, '-c', rendered], cwd=BACKEND_DIR.parent, env=env, capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    argv = (tmp_path / 'listen-deploy.argv').read_text(encoding='utf-8').splitlines()
+    assert argv[-2:] == ['--set-string', pin]
+    assert argv[argv.index('--set') + 1] == 'image.repository=gcr.io/infra-control/backend'
+    assert sum(arg.startswith(('image.tag=', 'image.digest=')) for arg in argv) == 1
+    # The same argv, plus the client dry run, is what Helm was asked to render.
+    assert calls.read_text(encoding='utf-8').splitlines()[-1] == ' '.join([*argv[1:], '--dry-run=client'])
 
 
 def _listen_env(tmp_path: Path, tags: dict, *, image='', ancestors=None):
@@ -1944,7 +2725,32 @@ def test_listen_deploy_tag_resolution_executes_against_stubbed_tools(tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert outputs['BACKEND_LISTEN_IMAGE_TAG'] == 'ddddddd'
     assert outputs['BACKEND_LISTEN_SOURCE_SHA'] == 'd' * 40
-    assert outputs['neg_coverage_exporter_image_tag'] == 'ddddddd'
+    # The exporter is pinned by the digest the admitted tag resolves to.
+    assert outputs['neg_coverage_exporter_image_digest'] == 'sha256:' + 'e' * 64
+
+    case = tmp_path / 'explicit-tag-without-digest'
+    env |= {'STUB_GCLOUD_DIGEST': ''}
+    proc, outputs = _run_step(run, env, _LISTEN_SUBSTITUTIONS, case)
+    assert proc.returncode == 1
+    assert 'does not exist' in proc.stderr
+    assert 'neg_coverage_exporter_image_digest' not in outputs
+
+    case = tmp_path / 'kept-digest'
+    digest = 'sha256:' + 'a' * 64
+    source = 'c' * 40
+    registry = 'gcr.io/based-hardware/backend'
+    docker = bin_dir / 'docker'
+    docker.write_text(
+        '#!/bin/bash\n'
+        f'[[ "$1 $2 $3 $4" == "buildx imagetools inspect {registry}@{digest}" ]] || exit 1\n'
+        f'echo {source}\n',
+        encoding='utf-8',
+    )
+    docker.chmod(0o755)
+    env = base_env | _listen_env(case, {'ccccccc': source}, image=f'{registry}@{digest}') | {'REQUESTED_TAG': ''}
+    proc, outputs = _run_step(run, env, _LISTEN_SUBSTITUTIONS, case)
+    assert proc.returncode == 0, proc.stderr
+    assert outputs == {'BACKEND_LISTEN_IMAGE_DIGEST': digest}
 
     case = tmp_path / 'missing-tag'
     env = base_env | _listen_env(case, {'abc1234': 'c' * 40}, image='') | {'REQUESTED_TAG': ''}
@@ -1966,9 +2772,13 @@ def _composite_control_root(tmp_path: Path) -> Path:
         '__init__.py',
         'firestore_index_registry.py',
         'firestore_query_types.py',
+        'home_feed_queries.py',
+        'mcp_read_queries.py',
         'review_queries.py',
         'messaging_queries.py',
         'sync_pipeline_indexes.py',
+        'batch_pipeline_indexes.py',
+        'lifecycle_metrics_indexes.py',
     ):
         (database_dir / name).write_text((backend / 'database' / name).read_text(encoding='utf-8'), encoding='utf-8')
     (scripts_dir / '__init__.py').write_text('', encoding='utf-8')
@@ -2003,7 +2813,6 @@ def _run_composite(
     live_indexes,
     source_sha='e' * 40,
     head_sha=None,
-    credentials='{}',
     verify_credential_project='false',
     run_validate_step=False,
 ):
@@ -2033,7 +2842,7 @@ def _run_composite(
     runner_temp.mkdir(exist_ok=True)
     _stub_bin(tmp_path)
     credentials_path = tmp_path / 'credentials.json'
-    credentials_path.write_text(credentials or '', encoding='utf-8')
+    credentials_path.write_text('{}', encoding='utf-8')
     indexes_file = tmp_path / 'live-indexes.json'
     indexes_file.write_text(json.dumps(live_indexes), encoding='utf-8')
 
@@ -2041,7 +2850,6 @@ def _run_composite(
         'inputs.source_sha': source_sha,
         'inputs.project_id': 'dev-project',
         'inputs.database': '(default)',
-        'inputs.credentials_json': credentials,
         'inputs.verify_credential_project': verify_credential_project,
         'inputs.artifact_suffix': '',
         'runner.temp': str(runner_temp),
@@ -2121,10 +2929,6 @@ def test_firestore_readiness_composite_executes_hermetically(tmp_path):
     assert check.returncode == 1
     assert 'Invalid Firestore source SHA' in check.stdout
 
-    check, _ = _run_composite(tmp_path / 'no-creds', live_indexes=ready_live, credentials='')
-    assert check.returncode == 1
-    assert 'Missing Firestore read-only credentials' in check.stdout
-
     check, _ = _run_composite(tmp_path / 'mismatch', live_indexes=ready_live, head_sha='0' * 40)
     assert check.returncode == 1
     assert 'Firestore source mismatch' in check.stdout
@@ -2168,3 +2972,166 @@ def test_notifications_job_renders_the_verified_gateway_endpoint():
     assert "--github-output" in steps[gate]["run"]
     assert steps[render]["env"]["OMI_LLM_GATEWAY_URL"] == "${{ steps.gateway-serving.outputs.gateway_url }}"
     assert "http://127.0.0.1:9" in steps[render]["run"]
+
+
+def _gcp_backend_workflow() -> dict:
+    return yaml.safe_load((BACKEND_DIR.parent / '.github/workflows/gcp_backend.yml').read_text(encoding='utf-8'))
+
+
+def test_backend_dispatch_input_names_its_requester():
+    """Every manual backend dispatch names who requested it (lead ruling 310a7c).
+
+    Prod run 40214727824 (2026-10-25) could not be traced to any session: every
+    agent dispatches as the shared account, so the run itself must carry the
+    requester. `required` alone is not enough -- the REST API does not enforce
+    required string inputs -- so the prod boundary step checks it again.
+    """
+    workflow = _gcp_backend_workflow()
+    triggers = workflow.get('on', workflow.get(True))
+    inputs = triggers['workflow_dispatch']['inputs']
+
+    requested_by = inputs['requested_by']
+    assert requested_by['type'] == 'string'
+    assert requested_by['required'] is True
+    assert 'lane label or session' in requested_by['description']
+
+    run_name = workflow['run-name']
+    assert 'inputs.requested_by' in run_name
+    # Non-dispatch triggers still render the event and actor instead of blanks.
+    assert 'inputs.environment || github.event_name' in run_name
+    assert 'inputs.requested_by || github.actor' in run_name
+
+
+def test_backend_prod_boundary_rejects_dispatches_without_a_requester(tmp_path):
+    """The prod boundary check fails closed when requested_by is empty or
+    whitespace, echoes the requester into the log, and ignores it for
+    development dispatches."""
+    workflow = _gcp_backend_workflow()
+    job = workflow['jobs']['validate-production-boundary']
+    step = next(step for step in job['steps'] if step.get('env', {}).get('DEPLOY_ENVIRONMENT') is not None)
+    assert step['env']['REQUESTED_BY'] == '${{ github.event.inputs.requested_by }}'
+
+    script = tmp_path / 'boundary.sh'
+    # Expand the inline deploy_gateway expressions the way the dispatcher does;
+    # literal ${{ }} is not valid bash and is irrelevant to the requester check.
+    script.write_text(re.sub(r'\$\{\{[^}]*\}\}', 'false', step['run']), encoding='utf-8')
+
+    def run_boundary(environment: str, requested_by: str) -> subprocess.CompletedProcess:
+        env = {
+            **os.environ,
+            'DEPLOY_ENVIRONMENT': environment,
+            'DEPLOY_TARGETS': 'cloud-run-only',
+            'WORKFLOW_MODE': 'deploy',
+            'SERVICE_IMAGES': '',
+            'GITHUB_OUTPUT': str(tmp_path / 'boundary-output'),
+            'REQUESTED_BY': requested_by,
+            'RELEASE_SHA': '',
+            'SKIP_ELIGIBILITY': 'false',
+            'BREAK_GLASS_LOCK': 'false',
+        }
+        return subprocess.run(['bash', str(script)], env=env, capture_output=True, text=True)
+
+    rejected = run_boundary('prod', '   ')
+    assert rejected.returncode != 0
+    assert '::error::' in rejected.stdout and 'requested_by' in rejected.stdout
+
+    accepted = run_boundary('prod', 'train:nightly-42')
+    assert accepted.returncode == 0, accepted.stderr
+    assert 'requested_by=train:nightly-42' in accepted.stdout
+
+    development = run_boundary('development', '')
+    assert development.returncode == 0, development.stderr
+
+
+def test_backend_traffic_repair_prod_dispatch_needs_a_requester(tmp_path):
+    """repair-traffic-only is an independent prod mutation path: it skips
+    validate-production-boundary and validates in its own first step, so the
+    requester check must live there too (Luna round 1, PR #23694)."""
+    workflow = _gcp_backend_workflow()
+    steps = workflow['jobs']['repair-traffic']['steps']
+    step = next(step for step in steps if step.get('name') == 'Validate Environment Input')
+    assert step['env']['REQUESTED_BY'] == '${{ github.event.inputs.requested_by }}'
+
+    script = tmp_path / 'repair.sh'
+    # Expand the inline github.event.inputs.environment expressions the way the
+    # dispatcher does; literal ${{ }} is not valid bash.
+    script.write_text(
+        re.sub(r'\$\{\{\s*github\.event\.inputs\.(\w+)\s*\}\}', r'${INPUT_\1}', step['run']),
+        encoding='utf-8',
+    )
+
+    def run_repair(environment: str, requested_by: str) -> subprocess.CompletedProcess:
+        env = {**os.environ, 'INPUT_environment': environment, 'REQUESTED_BY': requested_by}
+        return subprocess.run(['bash', str(script)], env=env, capture_output=True, text=True)
+
+    rejected = run_repair('prod', '')
+    assert rejected.returncode != 0
+    assert '::error::' in rejected.stdout and 'requested_by' in rejected.stdout
+
+    accepted = run_repair('prod', 'op1')
+    assert accepted.returncode == 0, accepted.stderr
+    assert 'requested_by=op1' in accepted.stdout
+
+    development = run_repair('development', '')
+    assert development.returncode == 0, development.stderr
+
+
+DETECT_CHANGES_WORKFLOWS = ("backend-checks", "desktop-checks", "mobile-app-checks", "repo-checks", "web-checks")
+
+
+def _detect_job_sparse_paths(workflow: str) -> set[str]:
+    path = BACKEND_DIR.parent / ".github" / "workflows" / f"{workflow}.yml"
+    job = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["changes"]
+    checkout = next(step for step in job["steps"] if str(step.get("uses", "")).startswith("actions/checkout@"))
+    options = checkout.get("with", {})
+    assert options.get("sparse-checkout-cone-mode") is False, workflow
+    assert options.get("filter") == "blob:none", workflow
+    return {line.strip().lstrip("/") for line in str(options["sparse-checkout"]).splitlines() if line.strip()}
+
+
+def test_detect_changes_sparse_checkout_covers_every_file_the_action_loads():
+    """SCA-6656: detect jobs check out only what detection reads.
+
+    Static tripwire: the file closure is derived from the action's run script
+    and the prediction script's import-time loads, so adding a dependency
+    without widening the five sparse lists fails here instead of failing every
+    Detect Changes job in CI (panel review-20261204t032053-cf2e F1).
+    """
+    repo = BACKEND_DIR.parent
+    action = (repo / ".github/actions/detect-changes/action.yml").read_text(encoding="utf-8")
+    predictor = (repo / "scripts/pre_push_ci_prediction.py").read_text(encoding="utf-8")
+    required = {".github/actions/detect-changes/"}
+    required |= set(re.findall(r"(?<![\w./-])(scripts/[\w.-]+)", action))
+    required |= set(re.findall(r'REPO_ROOT / "([^"]+)"', predictor))
+    assert {"scripts/changed-files", "scripts/pre_push_ci_prediction.py"} <= required
+    for workflow in DETECT_CHANGES_WORKFLOWS:
+        missing = sorted(required - _detect_job_sparse_paths(workflow))
+        assert not missing, f"{workflow} Detect Changes sparse checkout omits {missing}"
+
+
+def test_detect_changes_reads_changed_files_from_head_in_a_sparse_worktree(tmp_path):
+    """A changed file outside the sparse set must classify as it does in a full checkout.
+
+    Before SCA-6656's fix the worktree read returned None for an absent file,
+    which _is_codegen_input treats as a deleted codegen input, so every plain
+    Dart change would wake Flutter Codegen.
+    """
+    resolver = _load_repo_script("pre_push_ci_prediction")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    dart = tmp_path / "app/lib/utils/date_formats.dart"
+    dart.parent.mkdir(parents=True)
+    dart.write_text("class DateFormats {}\n", encoding="utf-8")
+    (tmp_path / "keep.txt").write_text("x\n", encoding="utf-8")
+    subprocess.run([*git, "-C", str(tmp_path), "add", "-A"], check=True)
+    subprocess.run([*git, "-C", str(tmp_path), "commit", "-qm", "seed"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "sparse-checkout", "set", "--no-cone", "/keep.txt"], check=True)
+    assert not dart.exists()
+
+    read = resolver.current_text_reader(tmp_path)
+    assert read("app/lib/utils/date_formats.dart") == "class DateFormats {}\n"
+    plan = resolver.resolve_impact(["app/lib/utils/date_formats.dart"], read_text=read, read_base_text=read)
+    assert resolver.github_outputs(plan)["has_app_codegen"] == "false"
+
+    subprocess.run(["git", "-C", str(tmp_path), "sparse-checkout", "disable"], check=True)
+    assert resolver.current_text_reader(tmp_path) is resolver._default_read_text

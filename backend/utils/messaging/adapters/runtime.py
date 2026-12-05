@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 
+from config.backend_sync_workers import worker_directory
 from utils.executors import start_background_task, run_blocking, sync_executor
 from utils.messaging.adapters.decoder import MediaDecoderUnavailable, get_media_decoder
 
@@ -11,9 +12,9 @@ logger = logging.getLogger(__name__)
 
 
 def configured_adapters():
-    from config.messaging import channel_enabled
+    from config.messaging import MESSAGING_CHANNELS, channel_enabled
 
-    if not any(channel_enabled(c) for c in ('telegram', 'imessage')):
+    if not any(channel_enabled(c) for c in MESSAGING_CHANNELS):
         return ()
     from utils.messaging.adapters.telegram import TelegramAdapter
     from utils.messaging.adapters.linq import IMessageAdapter, LinqProvider
@@ -34,8 +35,13 @@ def configured_adapters():
         )
     if os.getenv('OMI_IMESSAGE_ENABLED', 'off') == 'on':
         provider = os.getenv('OMI_IMESSAGE_PROVIDER', 'linq')
-        if provider != 'linq':
+        if provider not in ('linq', 'keiki'):
             raise ValueError('iMessage provider is not installed')
+    else:
+        provider = None
+    if provider == 'keiki':
+        adapters.append(_keiki_adapter('imessage'))
+    elif provider == 'linq':
         transport = Transport()
         client = LinqProvider(
             os.environ['LINQ_API_KEY'],
@@ -52,10 +58,41 @@ def configured_adapters():
                 contact_card=os.getenv('OMI_IMESSAGE_CONTACT_CARD', 'off') == 'on',
             )
         )
+    if os.getenv('OMI_WHATSAPP_ENABLED', 'off') == 'on':
+        if os.getenv('OMI_WHATSAPP_PROVIDER', 'keiki') != 'keiki':
+            raise ValueError('WhatsApp provider is not installed')
+        adapters.append(_keiki_adapter('whatsapp'))
     return tuple(adapters)
 
 
+def _keiki_adapter(channel):
+    """One Keiki agent per channel: each has its own dispatch URL and signing secret."""
+    from utils.messaging.adapters.keiki import API_BASE, KeikiAdapter, KeikiClient
+    from utils.messaging.adapters.transport import Transport
+
+    prefix = channel.upper()
+    transport = Transport()
+    client = KeikiClient(
+        os.environ[f'KEIKI_{prefix}_AGENT_ID'],
+        os.environ[f'KEIKI_{prefix}_SIGNING_SECRET'],
+        transport=transport,
+        sleep=asyncio.sleep,
+        api_base=os.getenv('KEIKI_API_BASE', API_BASE),
+    )
+    return KeikiAdapter(
+        channel,
+        client,
+        transport=transport,
+        max_ratio=int(os.getenv(f'OMI_{prefix}_MAX_SEND_RECEIVE_RATIO', '3')),
+    )
+
+
 async def recover_pending(gateways, stop, *, interval=30):
+    if directory := worker_directory():
+        # Only the two-worker profile coordinates recovery across processes.
+        from utils.sync.worker_maintenance import acquire_worker_lease
+
+        await acquire_worker_lease(directory, 'messaging-recovery')
     # Pending wakes transactionally settle expired heads without replaying ambiguous effects.
     while not stop.is_set():
         for gateway in gateways:

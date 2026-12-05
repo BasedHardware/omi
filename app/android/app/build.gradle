@@ -26,6 +26,16 @@ if (flutterVersionName == null) {
     flutterVersionName = '1.0'
 }
 
+// The synthetic heavy harness never initializes Firebase in Dart. Remove its
+// native eager initializer too, without changing ordinary dev/prod builds.
+def dartTarget = project.findProperty('target')?.toString()
+def dartTargetFile = dartTarget == null ? null : new File(dartTarget)
+if (dartTargetFile != null && !dartTargetFile.isAbsolute()) {
+    dartTargetFile = rootProject.file("../${dartTarget}")
+}
+def isHeavyPerfTarget = dartTargetFile != null && dartTargetFile.canonicalFile ==
+        rootProject.file('../integration_test/perf/heavy_profile_main.dart').canonicalFile
+
 def keystoreProperties = new Properties()
 def keystorePropertiesFile = rootProject.file('key.properties')
 if (keystorePropertiesFile.exists()) {
@@ -43,6 +53,29 @@ if (envFile.exists()) {
 
 kotlin {
     jvmToolchain(21)
+}
+
+// Match the Flutter plugin's SDK attribution in our first native setup.
+// Read the resolved package, so dependency upgrades cannot silently stale it.
+def flutterPlugins = new groovy.json.JsonSlurper().parse(rootProject.file('../.flutter-plugins-dependencies'))
+def posthogPlugin = flutterPlugins.plugins.android.find { it.name == 'posthog_flutter' }
+def posthogFlutterVersion = new File(posthogPlugin.path, 'pubspec.yaml').readLines()
+        .find { it.startsWith('version:') }.split(':', 2)[1].trim()
+
+// Keep both SDKs used by @Config in src/test aligned with Robolectric 4.16.1's
+// DefaultSdkProvider. Resolve each version separately so Gradle keeps both jars.
+def robolectricSdkJars = [
+        '15-robolectric-13954326-i7',
+        '16-robolectric-13921718-i7',
+].collect { version ->
+    configurations.detachedConfiguration(
+            dependencies.create("org.robolectric:android-all-instrumented:${version}")
+    ).tap { transitive = false }
+}
+def robolectricSdkDir = layout.buildDirectory.dir('robolectric-sdks')
+def stageRobolectricSdks = tasks.register('stageRobolectricSdks', Sync) {
+    from(robolectricSdkJars)
+    into(robolectricSdkDir)
 }
 
 android {
@@ -74,6 +107,14 @@ android {
 
     compileSdkVersion 36
 
+    testOptions {
+        unitTests.all { test ->
+            test.dependsOn(stageRobolectricSdks)
+            test.inputs.dir(robolectricSdkDir)
+            test.systemProperty 'robolectric.dependency.dir', robolectricSdkDir.get().asFile.absolutePath
+        }
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_21
         targetCompatibility JavaVersion.VERSION_21
@@ -81,6 +122,9 @@ android {
 
     sourceSets {
         main.java.srcDirs += 'src/main/kotlin'
+        if (isHeavyPerfTarget) {
+            maybeCreate('devProfile').manifest.srcFile 'src/heavyPerf/AndroidManifest.xml'
+        }
     }
 
     externalNativeBuild {
@@ -94,7 +138,20 @@ android {
         checkReleaseBuilds false
     }
 
+    packaging {
+        jniLibs {
+            // sherpa_onnx_android 1.12.36 and onnxruntime-android 1.23.2 (onnxruntime_v2, batch VAD)
+            // both ship libonnxruntime.so; the copies are byte-identical for every ABI (ORT 1.23.2).
+            // See app/packages/sherpa_onnx_stubs/README.md before bumping either.
+            pickFirsts += ['lib/*/libonnxruntime.so']
+            // On-device speech runs on arm64 only (asr_model_catalog.dart); drop sherpa-onnx elsewhere.
+            excludes += ['lib/armeabi-v7a/libsherpa-onnx-*.so', 'lib/x86/libsherpa-onnx-*.so',
+                         'lib/x86_64/libsherpa-onnx-*.so']
+        }
+    }
+
     defaultConfig {
+        buildConfigField "String", "POSTHOG_FLUTTER_VERSION", "\"${posthogFlutterVersion}\""
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId "com.friend.ios"
         minSdkVersion 29
@@ -163,6 +220,9 @@ dependencies {
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.2.0'
     implementation 'androidx.multidex:multidex:2.0.1'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    // Pinned to the last 3.x release; see the force in android/build.gradle.
+    // posthog_flutter 5.28.0 does not compile against posthog-android 4.0.0.
+    implementation 'com.posthog:posthog-android:3.77.1'
     implementation 'androidx.constraintlayout:constraintlayout:2.0.0-alpha3'
     implementation 'io.intercom.android:intercom-sdk:latest.release'
     implementation 'com.twilio:voice-android:6.10.2'

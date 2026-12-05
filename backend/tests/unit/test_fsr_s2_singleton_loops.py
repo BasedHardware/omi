@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from config.listen_quiet_finalization import enabled as quiet_finalization_enabled
 from database import durable_queue_age as ages
 from utils.other import fsr_leader_lease as leases
 
@@ -484,6 +485,10 @@ def _main_loop_functions():
         '_drain_stale_processing_conversations',
         '_drain_stale_in_progress_conversations',
         '_drain_abandoned_byok_finalization_jobs',
+        '_drain_conversation_batch_purges',
+        '_reconcile_batch_erasure',
+        '_conversation_batch_purge_reconcile_interval_seconds',
+        '_periodic_conversation_batch_purge_reconcile',
     }
     module = ast.Module(
         body=[
@@ -493,7 +498,15 @@ def _main_loop_functions():
         ],
         type_ignores=[],
     )
-    namespace = {'os': os, 'asyncio': asyncio, 'db_executor': None, 'logger': logging.getLogger('fsr_s2')}
+    namespace = {
+        'os': os,
+        'asyncio': asyncio,
+        'db_executor': None,
+        'erasure_executor': None,
+        'logger': logging.getLogger('fsr_s2'),
+        'quiet_finalization_enabled': quiet_finalization_enabled,
+        'is_conversation_batch_purge_dispatch_configured': lambda: True,
+    }
     exec(compile(module, 'main_loop_functions', 'exec'), namespace)
     return namespace
 
@@ -504,6 +517,7 @@ def test_real_startup_and_periodic_bodies_are_leased_and_attributed(fleet, monke
 
     namespace = _main_loop_functions()
     calls = []
+    namespace['reconcile_batch_privacy_late_sweeps'] = lambda: calls.append(('late_sweeps', current_read_origin()))
     replicas = [{}, {}]
     current = [0]
 
@@ -515,7 +529,13 @@ def test_real_startup_and_periodic_bodies_are_leased_and_attributed(fleet, monke
     for loop in loops:
         namespace[loop] = lambda loop=loop: calls.append((loop, current_read_origin())) or {}
 
-    async def run_blocking(_, callback, *args):
+    namespace['db_executor'] = object()
+    namespace['erasure_executor'] = object()
+    executions = {}
+
+    async def run_blocking(executor, callback, *args):
+        if callback is namespace['_run_fsr_loop']:
+            executions[args[0]] = executor
         return callback(*args)
 
     namespace['run_blocking'] = run_blocking
@@ -537,6 +557,7 @@ def test_real_startup_and_periodic_bodies_are_leased_and_attributed(fleet, monke
             for function in (
                 '_periodic_deletion_wipe_reconcile',
                 '_periodic_listen_finalization_reconcile',
+                '_periodic_conversation_batch_purge_reconcile',
                 '_periodic_durable_queue_age_publish',
             ):
                 sleep_calls[0] = int(function == '_periodic_durable_queue_age_publish')
@@ -549,26 +570,38 @@ def test_real_startup_and_periodic_bodies_are_leased_and_attributed(fleet, monke
                 '_drain_stale_processing_conversations',
                 '_drain_stale_in_progress_conversations',
                 '_drain_abandoned_byok_finalization_jobs',
+                '_drain_conversation_batch_purges',
             ):
                 namespace[function]()
+    late_sweeps = [origin for name, origin in calls if name == 'late_sweeps']
+    assert late_sweeps == ['job:reconcile_conversation_batch_purges']
+    calls = [(name, origin) for name, origin in calls if name != 'late_sweeps']
     expected = set(loops if periodic else loops[:-1])
     assert {name for name, _ in calls} == expected
     assert len(calls) == len(expected)
     assert all(origin == f'job:{name}' for name, origin in calls)
+    if periodic:
+        for name in expected - {'reconcile_conversation_batch_purges'}:
+            assert executions[name] is namespace['db_executor'], name
+        assert executions['reconcile_conversation_batch_purges'] is namespace['erasure_executor']
 
 
 def test_cadence_defaults_overrides_and_ttl_floor(monkeypatch):
+    monkeypatch.delenv('LISTEN_QUIET_FINALIZATION_ENABLED', raising=False)
     namespace = _main_loop_functions()
     for key, function in [
         ('LISTEN_FINALIZATION_RECONCILE_INTERVAL_SECONDS', '_listen_finalization_reconcile_interval_seconds'),
         ('DELETION_WIPE_RECONCILE_INTERVAL_SECONDS', '_deletion_wipe_reconcile_interval_seconds'),
     ]:
         monkeypatch.delenv(key, raising=False)
-        assert namespace[function]() == 300
+        expected = 60 if key == 'LISTEN_FINALIZATION_RECONCILE_INTERVAL_SECONDS' else 300
+        assert namespace[function]() == expected
         monkeypatch.setenv(key, '17')
         assert namespace[function]() == 17
         monkeypatch.setenv(key, 'bad')
-        assert namespace[function]() == 300
+        assert namespace[function]() == expected
+    monkeypatch.setenv('LISTEN_QUIET_FINALIZATION_ENABLED', 'false')
+    assert namespace['_listen_finalization_reconcile_interval_seconds']() == 300
     monkeypatch.setenv('FSR_LEADER_LEASE_TTL_SECONDS', '2')
     assert leases._ttl_ms(300) > 300000
 

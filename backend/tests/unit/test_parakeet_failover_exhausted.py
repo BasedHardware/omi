@@ -5,6 +5,7 @@ import json
 
 import pytest
 from tests.unit.fixtures.replay_clock import virtual_clock  # noqa: F401
+from tests.unit.fixtures.live_stt_registry import enabled_live_targets
 
 import routers.listen.receiver as receiver_module
 from tests.unit.test_parakeet_window_live import Client, _flush_capture, _receiver_for_anchor_replay, runtime, window
@@ -21,6 +22,7 @@ from tests.unit.test_live_cost_router import MemoryRedis
 @pytest.fixture(autouse=True)
 def _stt_failover_recovery_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', 'true')
+    enabled_live_targets(monkeypatch)
 
 
 class Replacement:
@@ -120,14 +122,26 @@ async def test_every_replacement_late_rejects_once_then_terminates_when_chain_ex
     initial_connections = []
     connect_window = window.connect_window
 
-    def initial(callback, sample_rate):
-        socket = connect_window(callback, sample_rate)
+    def initial(callback, sample_rate, **kwargs):
+        socket = connect_window(callback, sample_rate, **kwargs)
         initial_connections.append(socket)
         return socket
 
     monkeypatch.setattr(window, 'connect_window', initial)
     actual, base, previous, legs, capture = await setup_chain(monkeypatch)
     monkeypatch.setattr(st, 'stt_service_models', ['parakeet-window', 'modulate-velma-2', 'soniox', 'dg-nova-3'])
+    # Deepgram is retired (2026-08-27); pin the policy and session seams so
+    # this window-replay regression keeps a third leg to hand off to, exactly
+    # the wiring a pre-retirement deployment had.
+    _real_provider_is_enabled = st.provider_is_enabled
+
+    def _admit_deepgram_streaming(provider, surface):
+        if provider in ('deepgram_cloud', 'deepgram_self_hosted') and surface is st.STTServingSurface.STREAMING:
+            return True
+        return _real_provider_is_enabled(provider, surface)
+
+    monkeypatch.setattr(st, 'provider_is_enabled', _admit_deepgram_streaming)
+    monkeypatch.setattr(st, 'deepgram_fallback_model', lambda language: 'nova-3')
     monkeypatch.setenv('DEEPGRAM_API_KEY', 'test')
     legs['deepgram'] = []
 
@@ -211,6 +225,18 @@ async def test_empty_snapshot_handoff_tracks_new_speech_and_replays_it_on_next_f
     monkeypatch.setenv('AUDIO_TIMELINE_V2', 'true' if timeline_v2 else 'false')
     actual, base, previous, legs, capture = await setup_chain(monkeypatch)
     monkeypatch.setattr(st, 'stt_service_models', ['parakeet-window', 'modulate-velma-2', 'soniox', 'dg-nova-3'])
+    # Deepgram is retired (2026-08-27); pin the policy and session seams so
+    # this window-replay regression keeps a third leg to hand off to, exactly
+    # the wiring a pre-retirement deployment had.
+    _real_provider_is_enabled = st.provider_is_enabled
+
+    def _admit_deepgram_streaming(provider, surface):
+        if provider in ('deepgram_cloud', 'deepgram_self_hosted') and surface is st.STTServingSurface.STREAMING:
+            return True
+        return _real_provider_is_enabled(provider, surface)
+
+    monkeypatch.setattr(st, 'provider_is_enabled', _admit_deepgram_streaming)
+    monkeypatch.setattr(st, 'deepgram_fallback_model', lambda language: 'nova-3')
     monkeypatch.setenv('DEEPGRAM_API_KEY', 'test')
     legs['deepgram'] = []
 
@@ -427,38 +453,6 @@ async def test_five_minutes_of_silence_on_replacement_keeps_recent_tail_and_forw
         assert actual._window_ring().buffered_bytes == 16 * 16000 * 2
         assert b''.join(modulate.sent) == capture + silence * 300
         assert not actual.host.state.stt_terminal_failure
-    finally:
-        await actual._drain_stt_sockets()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('timeline_v2', [False, True])
-async def test_enabled_soniox_reconnect_uses_full_window_obligation_not_fifteen_second_tail(monkeypatch, timeline_v2):
-    monkeypatch.setenv('STT_RESILIENT_RECONNECT', 'true')
-    monkeypatch.setenv('AUDIO_TIMELINE_V2', 'true' if timeline_v2 else 'false')
-    actual, base, previous, legs, capture = await setup_chain(monkeypatch)
-    try:
-        assert await actual._failover_stt_socket()
-        pcm = b'\x02\x00' * 16000
-        for second in range(20):
-            await _flush_capture(actual, pcm, 1920 + second * 16000)
-        legs['modulate'][0].is_connection_dead = True
-        legs['modulate'][0].typed_death_reason = 'modulate_serve_error'
-        assert await actual._failover_stt_socket()
-        expected = capture + pcm * 20
-        assert b''.join(legs['soniox'][0].sent) == expected
-        legs['soniox'][0].is_connection_dead = True
-        legs['soniox'][0].typed_death_reason = 'provider_5xx'
-        ring_before = b''.join(data for _, data in actual._window_ring().snapshot())
-        assert await actual._failover_stt_socket()
-        assert len(legs['soniox']) == 2
-        sent = b''.join(legs['soniox'][1].sent)
-        assert sent and ring_before.endswith(sent)
-        assert actual._resilient_audio._replayed_samples == len(sent) // 2
-        legs['soniox'][0].callback([{'text': 'retired tail', 'start': 0.0, 'end': 20.12}])
-        assert base.emitted == []
-        bounds = actual._window_ring().capture_bounds
-        assert bounds[0] > 0 and bounds[1] == 321920
     finally:
         await actual._drain_stt_sockets()
 

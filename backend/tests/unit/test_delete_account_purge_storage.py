@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 import pytest
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
+from tests.support.account_deletion_import_stubs import account_deletion_holds_stub, account_deletion_policy_stub
 
 _BACKEND = Path(__file__).resolve().parents[2]
 
@@ -32,6 +33,8 @@ def users_service():
     """Load a fresh services.users.account_deletion against stubbed database/utils namespaces."""
     fakes = {
         "database": _pkg("database"),
+        "database.directory": _pkg("database.directory"),
+        "database.directory.wipe": AutoMockModule("database.directory.wipe"),
         "database.sync_jobs": AutoMockModule("database.sync_jobs"),
         "database.users": AutoMockModule("database.users"),
         "database.action_items": AutoMockModule("database.action_items"),
@@ -45,8 +48,12 @@ def users_service():
         "database.mcp_api_key": AutoMockModule("database.mcp_api_key"),
         "database.mcp_oauth": AutoMockModule("database.mcp_oauth"),
         "database.messaging": AutoMockModule("database.messaging"),
+        "database.account_deletion_policy": account_deletion_policy_stub(),
+        "database.account_deletion_operational_holds": account_deletion_holds_stub(),
         "services.users.agent_vm_account_cleanup": AutoMockModule("services.users.agent_vm_account_cleanup"),
         "utils": _pkg("utils"),
+        "utils.sync": _pkg("utils.sync"),
+        "utils.sync.cap_hold": AutoMockModule("utils.sync.cap_hold"),
         "utils.cloud_tasks": AutoMockModule("utils.cloud_tasks"),
         "utils.stripe": AutoMockModule("utils.stripe"),
         "utils.executors": AutoMockModule("utils.executors"),
@@ -56,6 +63,7 @@ def users_service():
         "utils.integration_telemetry": AutoMockModule("utils.integration_telemetry"),
         "utils.other": _pkg("utils.other"),
         "utils.other.endpoints": AutoMockModule("utils.other.endpoints"),
+        "utils.other.lake_wipe": AutoMockModule("utils.other.lake_wipe"),
         "utils.other.storage": AutoMockModule("utils.other.storage"),
         "utils.memory": _pkg("utils.memory"),
         "utils.memory.canonical_memory_adapter": AutoMockModule("utils.memory.canonical_memory_adapter"),
@@ -98,8 +106,28 @@ def _purge_patches(users_service, **overrides):
         "delete_user_caller_ids",
     ):
         patchers[name] = patch.object(users_service, name, create=True, **(overrides.get(name) or {}))
+    patchers['purge_user_conversation_index'] = patch.object(
+        users_service,
+        'purge_user_conversation_index',
+        create=True,
+        **(overrides.get('purge_user_conversation_index') or {}),
+    )
     patchers["delete_user_data"] = patch.object(
-        users_service.users_db, "delete_user_data", create=True, **(overrides.get("delete_user_data") or {})
+        users_service.users_db,
+        "delete_user_data",
+        create=True,
+        **(overrides.get("delete_user_data") or {"return_value": {"status": "ok"}}),
+    )
+    patchers['cancel_subscription_for_account_deletion'] = patch.object(
+        users_service,
+        '_cancel_subscription_for_account_deletion',
+        **(overrides.get('cancel_subscription_for_account_deletion') or {}),
+    )
+    patchers['mark_user_deletion_wipe_completed'] = patch.object(
+        users_service.users_db,
+        'mark_user_deletion_wipe_completed',
+        create=True,
+        **(overrides.get('mark_user_deletion_wipe_completed') or {}),
     )
     started = {name: p.start() for name, p in patchers.items()}
     return patchers, started
@@ -125,6 +153,58 @@ def test_purge_runs_all_backends_before_firestore_wipe(users_service):
     # GCS + Firestore
     m["delete_all_conversation_recordings"].assert_called_once_with("uid1")
     m["delete_user_data"].assert_called_once_with("uid1")
+    m['purge_user_conversation_index'].assert_called_once_with('uid1')
+    m['cancel_subscription_for_account_deletion'].assert_called_once_with('uid1')
+
+
+def test_grace_admission_receipt_does_not_skip_final_billing_verification(users_service):
+    users_service.deletion_marker_db.read_account_deletion_marker.return_value = {'grace_actions_complete': True}
+    patchers, m = _purge_patches(users_service)
+    try:
+        users_service.background_wipe_user_data('uid1')
+    finally:
+        _stop(patchers)
+
+    users_service.deletion_marker_db.read_account_deletion_marker.assert_not_called()
+    m['cancel_subscription_for_account_deletion'].assert_called_once_with('uid1')
+
+
+def test_typesense_failure_keeps_wipe_incomplete_and_retryable(users_service):
+    patchers, m = _purge_patches(
+        users_service, purge_user_conversation_index={'side_effect': RuntimeError('typesense down')}
+    )
+    try:
+        result = users_service.background_wipe_user_data('uid1')
+    finally:
+        _stop(patchers)
+
+    assert result is False
+    m['delete_user_data'].assert_called_once_with('uid1')
+    users_service.users_db.mark_user_deletion_wipe_completed.assert_not_called()
+    users_service.users_db.mark_user_deletion_wipe_failed.assert_called_once_with('uid1')
+
+
+def test_typesense_wrapper_requires_verified_purge(users_service, monkeypatch):
+    calls = []
+
+    def fail_if_unverified(uid, *, raise_on_failure=False):
+        calls.append((uid, raise_on_failure))
+        if raise_on_failure:
+            raise RuntimeError('typesense down')
+        return 0
+
+    fake_typesense = AutoMockModule('utils.conversations.typesense_index')
+    fake_typesense.purge_user_conversation_index = fail_if_unverified
+    with stub_modules(
+        {
+            'utils.conversations': _pkg('utils.conversations'),
+            'utils.conversations.typesense_index': fake_typesense,
+        }
+    ):
+        with pytest.raises(RuntimeError, match='typesense down'):
+            users_service.purge_user_conversation_index('uid1')
+
+    assert calls == [('uid1', True)]
 
 
 def test_id_enumeration_happens_before_firestore_wipe(users_service):

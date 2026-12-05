@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-android-reliability-reports.png",
+      "platform": "mobile-android",
+      "description": "The default-on recording reports switch on Data & Privacy, rendered in the Flutter test host with the Android theme.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
