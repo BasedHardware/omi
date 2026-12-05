@@ -7,6 +7,15 @@ class ResourceReleaseSampler {
   String? _previousJournal;
   int? _lastSentTick;
 
+  static Future<void> publish(
+    Map<String, Object> sample, {
+    required Future<bool> Function() refresh,
+    required bool Function() stillEligible,
+    required void Function(Map<String, Object>) send,
+  }) async {
+    if (await refresh() && stillEligible()) send(sample);
+  }
+
   Map<String, Object>? observe({
     required Map<String, Object>? interval,
     required int tick,
@@ -30,6 +39,8 @@ class ResourceReleaseSampler {
       'observed_ms': duration,
       for (final key in const [
         'mode',
+        'app_state',
+        'network',
         'cpu_ms',
         'rss_start_bytes',
         'rss_end_bytes',

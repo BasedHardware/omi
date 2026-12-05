@@ -1,10 +1,11 @@
-// Separate admission for identified product analytics from the anonymous fleet pilot.
-import 'package:omi/services/experiments/sync_backlog_fleet_gate.dart';
+// Only enroll accounts that explicitly volunteered for account-linked release measurements.
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
 abstract final class ResourceReleaseSampleGate {
   static const enabledFlag = 'mobile-resource-release-samples';
 
-  static bool get cached =>
-      SyncBacklogFleetGate.cached && AnalyticsManager().isBooleanFeatureEnabledCached(enabledFlag);
+  static bool get cached => AnalyticsManager().isBooleanFeatureEnabledCached(enabledFlag);
+
+  static Future<bool> refresh() =>
+      AnalyticsManager().refreshBooleanFeatureFlag(enabledFlag, requireSuccessfulReload: true);
 }
