@@ -20,9 +20,15 @@ UNREADABLE_SCOPE_CASE = 'unreadable-ciphertext-dead-letters'
 
 def seed_matched_unreadable(state, *, binding=None):
     """Install the frozen business row, then inject the archived fault."""
+    from google.cloud.firestore_v1._helpers import pbs_for_set_no_merge, pbs_for_update
+    from google.cloud.firestore_v1.types import CommitRequest
+
     from testing.finalization_replay.corpus import pack, seed_document
     from testing.finalization_replay.metrics import suspend_meter
 
+    client = state.client
+    if not client._emulator_host or not client.project.startswith('demo-sync-replay-'):
+        raise RuntimeError('matched unreadable seed requires the isolated replay emulator')
     seed = seed_document(state.case, state.cid)
     fault = {'transcript_segments': seed['transcript_segments']}
     if 'transcript_segments_compressed' in seed:
@@ -34,16 +40,25 @@ def seed_matched_unreadable(state, *, binding=None):
     readable.pop('transcript_segments_compressed', None)
     if not readable['transcript_segments'] or not isinstance(fault['transcript_segments'], str):
         raise RuntimeError('matched unreadable diagnostic requires a readable recording and archived ciphertext')
+    # These are fixture writes. The serving Commit hook would stamp Home
+    # metadata on the Go arm's seed and on ciphertext injection.
+    commit = client._firestore_api.transport.commit
+    path = state.conversation._document_path
     with suspend_meter():
-        state.conversation.set({**readable, **(binding or {})})
+        writes = pbs_for_set_no_merge(path, {**readable, **(binding or {})})
+        commit(CommitRequest(database=client._database_string, writes=writes), timeout=5)
         committed = state.conversation.get().to_dict()
         business = {**committed, 'status': readable['status']}
         for field in binding or {}:
             if field != 'status':
                 business.pop(field)
         if business != readable:
-            raise RuntimeError('matched unreadable diagnostic did not persist the shared readable row')
-        state.conversation.update(fault)
+            different = sorted(
+                field for field in business.keys() | readable.keys() if business.get(field) != readable.get(field)
+            )
+            raise RuntimeError(f'matched unreadable diagnostic did not persist the shared readable row: {different}')
+        writes = pbs_for_update(path, fault, None)
+        commit(CommitRequest(database=client._database_string, writes=writes), timeout=5)
         injected = state.conversation.get().to_dict()
         if injected != {**committed, **fault}:
             raise RuntimeError('matched unreadable diagnostic changed fields outside the transcript fault')

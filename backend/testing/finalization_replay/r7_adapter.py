@@ -398,6 +398,8 @@ def run(args):
         report = report_tools.gateway_report(observations, manifest['entrypoint_contract'])
         if args.matched_case040:
             case = next(case for case in observations if case['name'] == 'unreadable-ciphertext-dead-letters')
+            if case['errors']:
+                raise RuntimeError(f"case 040 matched fixture failed: {case['errors']}")
             python_witness = case['python']['scope_witness']['matched_unreadable']
             go_witness = case['go']['held_assignment']['scope_witness']['matched_unreadable']
             if python_witness != go_witness:
