@@ -5776,7 +5776,7 @@
             },
             "pump_release_disposition": {
               "default": "",
-              "description": "Existing projection pump only. Release comment UUID, serving revision, source SHA, digest-pinned image (space-separated).",
+              "description": "Existing projection pump only. Release comment UUID, serving revision, source SHA, digest-pinned image; append \"cache-only <true|false> <guard-id> <revision-pattern> <admitted-sha> <image@sha256:digest>\" for the SCA-6964 env-preserving activation (space-separated).",
               "required": "false"
             },
             "release_branch": {
