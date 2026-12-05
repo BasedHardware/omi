@@ -277,6 +277,7 @@ from utils.sync.receipt_clock import (
     retained_source_offsets,
 )
 from utils.stt.outcomes import TranscriptionOutcome, sync_failure_from_exception
+from utils.stt.pod_drain import is_draining
 from utils.speaker_learning_jobs import schedule_person_voice_learning_retries
 from utils.sync.rate_limit import (
     FAIR_USE_RATE_LIMIT_CODE,
@@ -2623,6 +2624,11 @@ async def _wait_for_sync_receipts(body: SyncReceiptsWaitRequest, request: Reques
             result = await run_blocking(db_executor, snapshot)
         deadline = time.monotonic() + 20
         while not result['receipts'] and not result['fallback']:
+            # Redis is polled at most one second at a time. On SIGTERM release this connection
+            # before Cloud Run's ten-second shutdown deadline; the phone can wait on a new replica.
+            if is_draining():
+                logger.info('event=sync_receipts_wait outcome=instance_draining')
+                return result
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return result if noted else await run_blocking(db_executor, snapshot)
