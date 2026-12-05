@@ -1,6 +1,6 @@
 # iOS beta soak receipt storage access review
 
-Status: proposal for David's access approval. No bucket, service account, IAM binding, or Codemagic secret has been provisioned. Keep PR #27452 unmerged and auto-merge off until this proposal is approved and the replacement permission is verified.
+Status: approved by David and provisioned 2026-12-05 (SCA-6956). The bucket, service account, custom role, conditional binding and Codemagic group `mobile_ios_beta_soak_receipts` exist as specified below. Live checks with the service account's own token passed: create (`ifGenerationMatch=0`), replacement at the observed generation, HTTP 412 on stale and duplicate generations, delete of the probe, and HTTP 403 on bucket list, bucket metadata, objects outside the prefix and a non-public bucket elsewhere in the project. The account has no project, folder or org bindings. Public `allUsers` buckets elsewhere in the project are readable by any identity and are outside this grant.
 
 ## Design
 
@@ -22,6 +22,10 @@ Create a dedicated environment-variable group named `mobile_ios_beta_soak_receip
 - No receipt credential is needed by `mobile-rollout-advance`; the receipt is observed as part of the daily train's beta and production-admission paths.
 
 The code reads these dedicated names and returns a not-ready/HOLD result when the bucket, credential, token, receipt read, conditional create, or replacement is missing or denied. It does not fall back to `GCLOUD_SERVICE_ACCOUNT_CREDENTIALS` or `GOOGLE_APPLICATION_CREDENTIALS`.
+
+## OAuth scope
+
+The writer mints its token with `https://www.googleapis.com/auth/devstorage.read_write`. That is the narrowest Cloud Storage OAuth scope that permits object writes (the alternatives are `read_only` and `full_control`). The scope only caps what the token may attempt; effective access is the intersection with IAM, and this principal's only grant is the prefix-conditioned role below, so the token cannot read, write or list anything outside `ios-beta-soak/` in the dedicated bucket (verified live; see Status).
 
 ## Proposed IAM grant
 

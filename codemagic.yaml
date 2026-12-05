@@ -3040,6 +3040,10 @@ workflows:
       groups:
         - google_play
         - app_review_config
+        # Dedicated iOS beta soak receipt bucket + scoped writer credential
+        # (.github/agent-docs/mobile-ios-beta-soak-access-review.md). Only this
+        # workflow gets it; missing values make iOS admission HOLD.
+        - mobile_ios_beta_soak_receipts
       vars:
         # "true" reads store state and prints the plan without submitting or drafting anything.
         TRAIN_DRY_RUN: "false"

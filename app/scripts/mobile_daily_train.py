@@ -1418,11 +1418,21 @@ def run_ios(
             else:
                 _complete_phased_release(live_id)
                 review_builds = [ios_version_build_number(v.id) for v in (*state.in_flight, *state.pending)]
-                if all(review_builds):
+                try:
+                    # Keep every installable Discord Folks build sampled while
+                    # pruning the completed rollout (same rule as promote-beta).
+                    beta_builds = ios_beta_group_sampling_builds(
+                        _asc_rest_json, ios_external_beta_group(_asc_rest_json, IOS_PUBLIC_BETA_GROUP)
+                    )
+                except BETA_READBACK_ERRORS as exc:
+                    beta_builds = None
+                    log(f"PostHog pruning deferred: external beta group builds are unreadable ({exc})")
+                if beta_builds is not None and all(review_builds):
+                    review_builds.extend(beta_builds)
                     if state.candidate:
                         review_builds.append(str(state.candidate.build_number))
                     _sync_canary_builds(review_builds, platform="ios", dry_run=False)
-                else:
+                elif beta_builds is not None:
                     log("PostHog pruning deferred: a production review build is unreadable")
                 log("released the live phased rollout to everyone (jump to 100%)")
                 jump_note = "released to everyone (jump to 100%)"

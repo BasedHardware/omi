@@ -2780,6 +2780,30 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.client.edits().tracks().update.assert_not_called()
         self.client.edits().commit.assert_not_called()
 
+    def test_completing_ios_rollout_keeps_installable_beta_builds_sampled(self):
+        name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_REVIEW
+        self.staged(name)
+        self.production["releases"][-1]["versionCodes"] = ["1698"]
+        self.lifecycle(name, train.PLAY_PUBLISHED, 1698)
+        run_ios = train.run_ios
+        with (
+            patch.dict(train.os.environ, CREDENTIALS | {
+                "TRAIN_PLATFORM": "both", "TRAIN_ADVANCE_ROLLOUTS": "true",
+            }),
+            patch.object(train, "run_ios", side_effect=lambda **kwargs: run_ios(asc=FakeASC(live_responses()), **kwargs)),
+            patch.object(train, "ios_phased_release_action", return_value=("complete", "window closed")),
+            patch.object(train, "_complete_phased_release"),
+            patch.object(train, "ios_external_beta_group", return_value="grp-discord"),
+            patch.object(train, "ios_beta_group_sampling_builds", return_value=["1690"]) as beta,
+            patch.object(train, "_sync_canary_builds", return_value=True) as sync,
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(train.main([]), 0)
+        beta.assert_called_once()
+        ios_syncs = [c for c in sync.call_args_list if c.kwargs.get("platform") == "ios"]
+        self.assertTrue(ios_syncs)
+        self.assertIn("1690", ios_syncs[0].args[0])
+
     def test_first_published_observation_starts_the_window_without_a_hop(self):
         name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_REVIEW
         self.staged(name)
