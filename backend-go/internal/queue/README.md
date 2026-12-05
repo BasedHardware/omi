@@ -11,6 +11,8 @@ own causes, and the queue supplies everything about when and whether work runs.
 | Enqueue once per key | `Store.Enqueue`, or `Scope.Enqueue` inside `Store.Tenant` when admission must do more under the erasure barrier |
 | Bind a job to its subject before it can run | `NewJob.Initializing`, then `Scope.Activate` or `Scope.CancelInitialization`; `Scope.Subject` serializes admissions for one subject |
 | Run work with bounded concurrency | `Start` with a `Handler` per kind; `Workers.Drain` for bounded shutdown, `Workers.Stop` for immediate cancellation |
+| Lease and settle work held by an external process | `Store.LeaseExternal`, `Store.RenewExternal`, `Store.SettleExternal` |
+| Limit an external pull to jobs within an audio duration ceiling | `Store.LeaseExternalWithOptions` |
 | Report what happened in `Work` | one of the sealed outcomes: `Done`, `DoneWith`, `DoneAt`, `Retry`, `Fail`, `Yield`, `Hold`, `Fence`, `Activate`, `BlockForSecret`, `Abort` |
 | Report what had already happened in `Exhausted` | one of the sealed resolutions: `Resolved`, `ResolvedWith`, `Fenced`, `Park`, `Later`, `Dropped` |
 | Turn an error into an outcome | `FromError`, `LaterOnError`; adapters wrap with `Classify` |
@@ -37,9 +39,14 @@ against Postgres, each test in its own database (`internal/platform/pgtest`).
 | Drain stops intake while running handlers can renew and save | `Workers.Drain` | `TestDrainLetsRunningHandlerSaveAndFinish` |
 | At the deadline, drain refunds each still-owned claim once, preserving its checkpoint, terminal intent, and secret requirement | `Store.releaseClaims` | `TestDrainDeadlineRefundsWorkAndReconciliationForAnotherReplica` |
 | Enqueue is idempotent on the key; the first enqueue fixes the input | `Scope.Enqueue` | `TestEnqueueIdempotencyProperty` |
+| Caller rows and queue rows commit together under a tenant barrier with ordinary admission, funding, dedupe, and lane order. | `Store.EnqueueBatchTx` | `TestEnqueueBatchTxAtomic`, `TestEnqueueBatchTxRequiresTenantLock`, `TestEnqueueBatchTxValidatesBeforeInsert`, `TestEnqueueBatchTxPreservesFunding`, `TestEnqueueBatchTxRespectsLaneOrder` |
 | A kind, format or step nobody declared is refused at enqueue and at save | `Scope.admissible`, `Run.Save` | `TestUndeclaredKindFormatAndStepAreRejected` |
 | Invalid policy or declarations fail at `Open`, before any connection | `Config.Validate`, `newRegistry` | `TestOpenRejectsInvalidPolicyAndDeclarations` |
 | A replica claims only the kinds it has a handler for and the formats it declares; the rest stays untouched for a replica that can run it, and is reported | `candidate` in `claim.go`, `Store.Stranded` | `TestReplicaClaimsOnlyKindsAndFormatsItDeclares`, `TestWorkersLeaveKindsTheyHaveNoHandlerFor`, `TestStartRejectsWhatIsNotDeclared` |
+| An external claim selects only named kinds, charges the attempt at lease, and reclaims expiry on the next claim with a new token | `Store.LeaseExternal` | `TestExternalClaimsExcludeFinalization`, `TestExternalClaimChargesAndReclaims` |
+| An external audio ceiling is inclusive and requires a positive recorded duration. It filters before spending an attempt, preserves ordered lane heads, and uses the caller's kind allowlist for priority classes | `Store.LeaseExternalWithOptions` | `TestExternalAudioCeilingPreservesAttempts`, `TestExternalAudioCeilingKeepsOrderedLaneHead`, `TestExternalAudioCeilingLeavesOtherKindsForTheirWorkers` |
+| Expired, superseded, completed and erased external tokens cannot renew or settle | `Store.RenewExternal`, `Store.SettleExternal` | `TestExternalClaimChargesAndReclaims`, `TestExternalEraseRefusesSettlement` |
+| External takeovers expose terminal intent for recovery. Exhaustion with no local handler parks or spends the one allowed budget requeue | `Leased.ReconcileCause`, `externalHandler.Exhausted` | `TestExternalExhaustionParks` |
 | One lease holder at a time; a takeover gets a larger token; a stale holder can neither save nor call out | `Store.lease`, `Run.transition`, `Run.Guard` | `TestSingleLeaseProperty`, `TestGuardReadsLeaseAfterWaitingForErase` |
 | The heartbeat keeps a long handler's lease while it saves progress | `Run.execute`, `Store.renewUntilDone` | `TestWorkersRenewTheLeaseWhileTheHandlerSavesProgress` |
 | A claim is charged when it is issued, so a worker that dies has spent it; a yield refunds it | `Store.lease`, `Run.wait` | `TestAttemptAccountingProperty` |

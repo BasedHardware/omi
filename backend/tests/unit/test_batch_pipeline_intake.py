@@ -9,6 +9,7 @@ import pytest
 from database.batch_pipeline_intake import AdmissionDisabled, admit
 from config.record_audio import record_identity
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
+from utils.batch_pipeline import intake_support
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.intake import durable_status, get_durable_job_status
 from utils.batch_pipeline.scheduler import owner_key
@@ -352,7 +353,7 @@ async def test_prior_legacy_receipt_uses_canonical_legacy_recovery_without_stagi
     def forbidden(*args, **kwargs):
         raise AssertionError('legacy receipt entered batch staging')
 
-    monkeypatch.setattr(intake, 'decode_units', forbidden)
+    monkeypatch.setattr(intake_support, 'decode_units', forbidden)
     monkeypatch.setattr(intake, 'artifacts_for', forbidden)
     response = await intake.accept_upload(
         uid='synthetic-owner',

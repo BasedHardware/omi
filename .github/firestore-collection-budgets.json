@@ -243,6 +243,30 @@
   ],
   "dynamic": [
     {
+      "site": "backend/database/batch_engine_pin.py",
+      "expression": "f'{store.namespace}_owners'",
+      "collection_pattern": "batch_pipeline_*_owners",
+      "unit": "one pre-admission Go ownership handoff",
+      "reads_per_unit_budget": 5,
+      "reads_per_day_budget": 500,
+      "source": "SCA-4373. Existing batch owner collection. One keyed owner-row read per attempt, up to five default Firestore transaction attempts. Initial operator cohort envelope: at most 100 handoff calls per day. This budget covers the owner collection only. Review measured volume before expanding the cohort.",
+      "owner": "Goal: Pipeline / SCA-4373",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-04"
+    },
+    {
+      "site": "backend/utils/sync/go_batch_status.py",
+      "expression": "collection_name('sync_content_ledger')",
+      "collection_pattern": "sync_content_ledger*",
+      "unit": "one legacy Go upload status poll",
+      "reads_per_unit_budget": 10,
+      "reads_per_day_budget": 100000,
+      "source": "SCA-4373. Existing owner-scoped ledger family. Legacy Go handle only: one job_id equality query limited to two documents, up to five default Firestore transaction attempts. Initial planning envelope: 10000 polls/day, including released clients. Session log handles use SQL and skip this query. Privacy and tombstone reads target other collections. Validate the envelope before expanding the Go cohort.",
+      "owner": "Goal: Pipeline / SCA-4373",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-04"
+    },
+    {
       "site": "backend/scripts/batch_provider_stt_wait_sample.py",
       "expression": "f'batch_pipeline_{stage}_jobs'",
       "collection_pattern": "batch_pipeline_*_jobs",
