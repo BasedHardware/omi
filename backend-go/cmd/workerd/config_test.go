@@ -147,3 +147,40 @@ func TestEraseConfigPinsTheAuthoritativeFirestorePlane(t *testing.T) {
 		t.Fatal("erase listener started without a valid explicit marker project")
 	}
 }
+
+func TestConfigSelectsOnlyAListedProductionFirestoreDatabase(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, project, input, want string
+		ok                         bool
+	}{
+		{"unset keeps the default database", "based-hardware", "", "", true},
+		{"explicit default", "based-hardware", "(default)", "", true},
+		{"listed database in production", "based-hardware", "omi-uc1", "omi-uc1", true},
+		{"listed database outside production", "based-hardware-dev", "omi-uc1", "", false},
+		{"unlisted database in production", "based-hardware", "omi-uc2", "", false},
+		{"staging database", "based-hardware-dev", "staging", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := fixtureEnv()
+			env["FIRESTORE_PROJECT"] = tc.project
+			if tc.input != "" {
+				env["FIRESTORE_DATABASE_ID"] = tc.input
+			}
+			cfg, err := readConfig(envLookup(env), false)
+			if !tc.ok {
+				if err == nil || !strings.Contains(err.Error(), "FIRESTORE_DATABASE_ID") {
+					t.Fatalf("expected a refusal naming FIRESTORE_DATABASE_ID, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.firestoreDatabase != tc.want {
+				t.Fatalf("firestoreDatabase = %q, want %q", cfg.firestoreDatabase, tc.want)
+			}
+		})
+	}
+}

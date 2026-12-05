@@ -30,7 +30,6 @@ ENV = 'OMI_RELIABILITY_EXPERIMENTS'
 
 # Flag store keys. The names double as the experiment names used at call sites.
 RECEIPT_LONG_POLL_FLAG_KEY = 'receipt_long_poll'
-RECEIPT_FINISHED_NOTE_FLAG_KEY = 'receipt_finished_note'
 BATCH_FRAME_OUTCOMES_FLAG_KEY = 'batch_frame_outcomes'
 END_OPEN_CONVERSATION_FLAG_KEY = 'end_open_conversation'
 FAST_END_FEEDBACK_FLAG_KEY = 'fast_end_feedback'
@@ -56,15 +55,9 @@ PENDING_AUDIO_CARD_FLAG_KEY = 'pending_audio_card'
 EXPERIMENTS = {
     RECEIPT_LONG_POLL_FLAG_KEY: (
         'POST /v2/sync-local-files/receipts/wait exists: a client waits up to 20 s on several upload jobs and '
-        'gets the finished ones together; a finished legacy job and a batch upload whose ledger just completed '
-        'publish a wake. Off, the path is a 404 and nothing is published.'
-    ),
-    RECEIPT_FINISHED_NOTE_FLAG_KEY: (
-        'With receipt_long_poll. A finished upload job also leaves a note in Redis for an hour, written before '
-        'the wake. The receipts wait reads job state only for jobs that have a note (checked once when the '
-        'request starts) or that a wake names, one job at a time, and answers an expired wait without reading '
-        'anything; a noted job whose state is not final is returned as fallback. Jobs without a note are left to '
-        'the client\'s paced status polls. Off, every start, wake and expiry of a wait re-reads every listed job.'
+        'gets the finished ones together. Finished legacy and batch jobs leave a one-hour Redis note before '
+        'publishing a wake. Only named jobs are read; the mobile app polls older jobs as a backstop. '
+        'Off, the path returns 404 and neither notes nor wakes are written.'
     ),
     BATCH_FRAME_OUTCOMES_FLAG_KEY: (
         'A completed batch upload that carried capture-evidence claims reports frame_outcomes_v1 in its status '
@@ -248,8 +241,11 @@ EXPERIMENTS = {
         'process) and resumes under 300. That bounds what the rule adds to the fresh ring; a unit that is '
         'fresh without the rule shares the ring with the promoted ones and can wait behind them. An '
         'unreadable count means no promotion. Vendor-route uploads, automatic releases, repair re-drives '
-        'and uploads held to be combined are never promoted. Off, every such upload is queued as recent, '
-        'as before.'
+        'and uploads held to be combined are never promoted. The upload age is counted from the start of '
+        'its oldest file, so one long file, or a new file sent with older ones, is older than the bar as a '
+        'whole. In such an upload a unit is served fresh when its own audio ended at most 10 minutes before '
+        'admission, not after it, and its capture clock is not flagged untrusted; the other units stay '
+        'recent. The same pause applies. Off, every such upload is queued as recent, as before.'
     ),
     DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY: (
         'Batch upload intake, for a multilingual-profile user only (config/batch_pipeline_language.py '
@@ -308,9 +304,9 @@ EXPERIMENTS = {
     PENDING_AUDIO_CARD_FLAG_KEY: (
         'The first default Home page of the phone app (GET /v1/conversations, X-App-Platform ios or android) '
         'carries one unstored row, status processing and tile_state transcribing, while the owner has audio '
-        'on the server that is not a conversation yet: batch units not merged, captured in the last 2 hours, '
-        'at least 60 s of audio in one stretch whose oldest unit has waited at least 60 s and whose last '
-        'unit ended at least 120 s ago, not held by the allowance. The row is left out when one of the '
+        'on the server that is not transcribed yet: batch units without a result, captured in the last 2 hours, '
+        'at least 60 s of audio in one stretch whose last unit ended at least 120 s ago, from the moment '
+        'it is queued, not held by the allowance. The row is left out when one of the '
         'owner\'s conversations, listed or hidden, covers that time, or an open one\'s last speech is within '
         '5 minutes of it. GET /v1/conversations/{id} answers the same row for its id (one id per owner) from '
         'the same decision, so the app keeps it until the list would drop it. One indexed read of the '

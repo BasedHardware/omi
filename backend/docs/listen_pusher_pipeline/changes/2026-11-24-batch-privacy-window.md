@@ -80,8 +80,9 @@ missing or at least 15 minutes old for five minutes. A single publisher admitted
 through a shared Redis cooldown counts the indexed timestamps at most every
 five minutes.
 
-Pipeline owns recovery. The collection has no separate resolution field or
-in-tree operator redrive command. A retained row with the dead-letter timestamp
+Pipeline owns recovery. The collection has no separate resolution field. The
+only in-tree operator redrive is for `migration_epoch` dead letters after a
+database copy ([runbook](../../runbooks/firestore-migration-epoch.md)). A retained row with the dead-letter timestamp
 is unresolved. A verified retry that completes through the existing sweeper
 removes the row and lowers the next stock sample. Hold activation, check the
 aggregate counter by `error`, and match the error
@@ -112,8 +113,7 @@ the sweep clears the receipt and reconciles its mirror without touching storage.
 An absent or invalid address without that cleanup evidence still enters retry.
 
 `omi_batch_pipeline_privacy_post_window_pending` counts proof, artifact
-execution, and conversation execution work. `10001` means at least that many
-rows. Proof and artifact execution share four slots a minute, reserving one
+execution, and conversation execution work with an exact indexed COUNT. Proof and artifact execution share four slots a minute, reserving one
 for execution when both queues have due work and the switch is open. A slot
 allows up to 100 artifact rows plus 150 planned supporting
 reads. Two capped counts add up to 31,680/day, for 1,471,680/day. Sampling

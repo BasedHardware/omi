@@ -28,10 +28,14 @@ class _Listener implements IWalSyncListener {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory directory;
+  late Directory root;
   late String documentsPath;
 
-  setUpAll(() async {
-    directory = await Directory.systemTemp.createTemp('pendant_storage_admission_');
+  setUpAll(() async => root = await Directory.systemTemp.createTemp('pendant_storage_admission_'));
+
+  setUp(() async {
+    // Each admission scenario starts with its own durable recording history.
+    directory = await root.createTemp('case-');
     documentsPath = directory.path;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
@@ -46,9 +50,6 @@ void main() {
         return null;
       },
     );
-  });
-
-  setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     await WalFileManager.init();
@@ -60,9 +61,6 @@ void main() {
     // Also drains queued diagnostics before the next test or directory removal.
     await DebugLogManager.clear();
     await DebugLogManager.setEnabled(false);
-  });
-
-  tearDownAll(() async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
       null,
@@ -73,6 +71,8 @@ void main() {
     );
     await directory.delete(recursive: true);
   });
+
+  tearDownAll(() => root.delete(recursive: true));
 
   WalFrame frame(int counter) => WalFrame(
         payload: [0xAA, counter & 0xFF],

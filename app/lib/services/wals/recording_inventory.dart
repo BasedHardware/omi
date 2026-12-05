@@ -1,4 +1,6 @@
 import 'live_wal_receipt.dart';
+import 'orphan_dry_run_metrics.dart';
+import 'package:omi/services/capture/native_batch_geolocation.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -12,8 +14,11 @@ import 'package:omi/services/wals/capture_committed_journal.dart';
 import 'package:omi/utils/batch_recording.dart';
 
 import 'package:omi/utils/off_ui_isolate.dart';
+import 'package:omi/utils/wal_index_journal.dart';
 
 part 'orphan_audio_classifier.dart';
+part 'orphan_dry_run_counts.dart';
+part 'recording_inventory_index_mix.dart';
 part 'recording_inventory_sources.dart';
 
 /// Internal metadata only. Paths/owners are used to correlate locally and are
@@ -65,13 +70,9 @@ class _SourceMetadata extends _Metadata {
 }
 
 class _Decoded {
-  _Decoded(
-    this.rows,
-    this.error, {
-    this.loaderEvents = const [],
-    this.invalidRows = 0,
-  });
+  _Decoded(this.rows, this.error, {this.loaderEvents = const [], this.invalidRows = 0, this.indexMix});
   final List<RecordingInventoryRow> rows;
+  final _IndexMix? indexMix;
   final String? error;
   final List<Map<String, Object?>> loaderEvents;
   final int invalidRows;
@@ -107,8 +108,8 @@ RecordingInventoryRow _row(Map row) {
   final duration = frames > 0
       ? frames / (codec.contains('320') ? 50 : 100)
       : seconds is num && seconds.isFinite && seconds >= 0
-      ? seconds.toDouble()
-      : null;
+          ? seconds.toDouble()
+          : null;
   return RecordingInventoryRow(
     status: _string(row['status']) ?? 'unknown',
     captureSeconds: _integer(row['timer_start']),
@@ -117,18 +118,14 @@ RecordingInventoryRow _row(Map row) {
     disk: row['storage'] == 'disk',
     filePath: _string(row['file_path']),
     owner: _string(row['owner_uid']),
-    onDeviceOnly:
-        row['on_device_only'] != null && row['on_device_only'] != false,
+    onDeviceOnly: row['on_device_only'] != null && row['on_device_only'] != false,
     holdForUser: row['hold_for_user'] != null && row['hold_for_user'] != false,
   );
 }
 
 bool _audio(String name) =>
     name.startsWith('audio_') &&
-    (name.endsWith('.bin') ||
-        name.endsWith('.bin.part') ||
-        name.endsWith('.bin.torn') ||
-        name.endsWith('.wav'));
+    (name.endsWith('.bin') || name.endsWith('.bin.part') || name.endsWith('.bin.torn') || name.endsWith('.wav'));
 
 String? _reference(RecordingInventoryRow row, String documents) {
   final name = row.filePath;
@@ -137,8 +134,8 @@ String? _reference(RecordingInventoryRow row, String documents) {
     row.rebase
         ? path.join(documents, path.basename(name))
         : path.isAbsolute(name)
-        ? name
-        : path.join(documents, name),
+            ? name
+            : path.join(documents, name),
   );
 }
 
@@ -150,15 +147,8 @@ Map<String, Object?> _summarize(
   Map<String, _Metadata> audio,
   _CensusPacer? pace,
 ) {
-  final statuses = <String, int>{},
-      clocks = <String, int>{},
-      owners = <String, int>{};
-  var seconds = 0.0,
-      bytes = 0,
-      fileBytes = 0,
-      missing = 0,
-      noReference = 0,
-      unknownDuration = 0;
+  final statuses = <String, int>{}, clocks = <String, int>{}, owners = <String, int>{};
+  var seconds = 0.0, bytes = 0, fileBytes = 0, missing = 0, noReference = 0, unknownDuration = 0;
   int? oldest, newest, oldestModified, newestModified;
   for (final row in rows) {
     pace?.checkpoint();
@@ -168,22 +158,22 @@ Map<String, Object?> _summarize(
     final clock = ts == null
         ? 'unknown'
         : ts <= 0
-        ? 'zero'
-        : ts < 1704067200
-        ? 'before_2024'
-        : ts > phone + 86400
-        ? 'future'
-        : 'plausible';
+            ? 'zero'
+            : ts < 1704067200
+                ? 'before_2024'
+                : ts > phone + 86400
+                    ? 'future'
+                    : 'plausible';
     clocks[clock] = (clocks[clock] ?? 0) + 1;
     final owner = row.owner == null || row.owner!.isEmpty
         ? 'unstamped'
         : row.owner == 'legacy'
-        ? 'legacy'
-        : uid.isEmpty
-        ? 'unresolved'
-        : row.owner == uid
-        ? 'current'
-        : 'foreign';
+            ? 'legacy'
+            : uid.isEmpty
+                ? 'unresolved'
+                : row.owner == uid
+                    ? 'current'
+                    : 'foreign';
     owners[owner] = (owners[owner] ?? 0) + 1;
     if (ts != null) {
       oldest = oldest == null || ts < oldest ? ts : oldest;
@@ -208,14 +198,8 @@ Map<String, Object?> _summarize(
         continue;
       }
       fileBytes += file.bytes;
-      oldestModified =
-          oldestModified == null || file.modifiedMs < oldestModified
-          ? file.modifiedMs
-          : oldestModified;
-      newestModified =
-          newestModified == null || file.modifiedMs > newestModified
-          ? file.modifiedMs
-          : newestModified;
+      oldestModified = oldestModified == null || file.modifiedMs < oldestModified ? file.modifiedMs : oldestModified;
+      newestModified = newestModified == null || file.modifiedMs > newestModified ? file.modifiedMs : newestModified;
     }
   }
   return {
@@ -241,39 +225,36 @@ Map<String, Object?> _summarize(
 /// Async metadata reads never acquire the WAL writer/custody locks. JSON decode
 /// and all large correlation/aggregation run off the UI isolate. Never call the
 /// production loader here: it quarantines, repairs, recovers and writes indexes.
-Future<RecordingOrphanCensus> captureRecordingCensus({
-  required String documents,
-  required Map<String, List<RecordingInventoryRow>> memoryBuckets,
-  required int phoneSeconds,
-  String currentOwner = '',
-  List<String> additionalDirectories = const [],
-  List<String> legacyFiles = const [],
-  String legacyJobs = '',
-  String corruptLegacyJobs = '',
-  bool legacyPreferencesComplete = true,
-  OrphanAudioFrameCache frameCache = const OrphanAudioFrameCache.empty(),
-  int? freeBytes,
-  bool bounded = const bool.fromEnvironment(
-    'OMI_BOUNDED_RECORDING_CENSUS',
-    defaultValue: true,
-  ),
-  Future<FileStat> Function(File)? statForTesting,
-}) async {
+Future<RecordingOrphanCensus> captureRecordingCensus(
+    {required String documents,
+    required Map<String, List<RecordingInventoryRow>> memoryBuckets,
+    required int phoneSeconds,
+    String currentOwner = '',
+    List<String> additionalDirectories = const [],
+    List<String> legacyFiles = const [],
+    String legacyJobs = '',
+    String corruptLegacyJobs = '',
+    bool legacyPreferencesComplete = true,
+    OrphanAudioFrameCache frameCache = const OrphanAudioFrameCache.empty(),
+    int? freeBytes,
+    bool bounded = const bool.fromEnvironment('OMI_BOUNDED_RECORDING_CENSUS', defaultValue: true),
+    OrphanDryRunObservation? dryRunObservation,
+    Future<FileStat> Function(File)? statForTesting}) async {
   Future<RecordingOrphanCensus> scan() => _captureRecordingCensus(
-    documents: documents,
-    memoryBuckets: memoryBuckets,
-    phoneSeconds: phoneSeconds,
-    currentOwner: currentOwner,
-    additionalDirectories: additionalDirectories,
-    legacyFiles: legacyFiles,
-    legacyJobs: legacyJobs,
-    corruptLegacyJobs: corruptLegacyJobs,
-    legacyPreferencesComplete: legacyPreferencesComplete,
-    frameCache: frameCache,
-    freeBytes: freeBytes,
-    statForTesting: statForTesting,
-    pace: bounded ? _CensusPacer() : null,
-  );
+      documents: documents,
+      memoryBuckets: memoryBuckets,
+      phoneSeconds: phoneSeconds,
+      currentOwner: currentOwner,
+      additionalDirectories: additionalDirectories,
+      legacyFiles: legacyFiles,
+      legacyJobs: legacyJobs,
+      corruptLegacyJobs: corruptLegacyJobs,
+      legacyPreferencesComplete: legacyPreferencesComplete,
+      frameCache: frameCache,
+      freeBytes: freeBytes,
+      statForTesting: statForTesting,
+      dryRunObservation: dryRunObservation,
+      pace: bounded ? _CensusPacer() : null);
   if (!bounded) return scan();
   // One private worker owns the directory stream, metadata and frame scratch.
   // Isolate.run transfers the final result when the worker exits.
@@ -299,39 +280,34 @@ class _CensusPacer {
   }
 }
 
-Future<RecordingOrphanCensus> _captureRecordingCensus({
-  required String documents,
-  required Map<String, List<RecordingInventoryRow>> memoryBuckets,
-  required int phoneSeconds,
-  String currentOwner = '',
-  List<String> additionalDirectories = const [],
-  List<String> legacyFiles = const [],
-  String legacyJobs = '',
-  String corruptLegacyJobs = '',
-  bool legacyPreferencesComplete = true,
-  OrphanAudioFrameCache frameCache = const OrphanAudioFrameCache.empty(),
-  int? freeBytes,
-  required _CensusPacer? pace,
-  Future<FileStat> Function(File)? statForTesting,
-}) async {
-  Future<T> compute<T>(
-    T Function() work, {
-    required int size,
-    required int threshold,
-    required String debugName,
-  }) async {
-    if (pace == null)
-      return offUiIsolate(
-        work,
-        size: size,
-        threshold: threshold,
-        debugName: debugName,
-      );
+Future<RecordingOrphanCensus> _captureRecordingCensus(
+    {required String documents,
+    required Map<String, List<RecordingInventoryRow>> memoryBuckets,
+    required int phoneSeconds,
+    String currentOwner = '',
+    List<String> additionalDirectories = const [],
+    List<String> legacyFiles = const [],
+    String legacyJobs = '',
+    String corruptLegacyJobs = '',
+    bool legacyPreferencesComplete = true,
+    OrphanAudioFrameCache frameCache = const OrphanAudioFrameCache.empty(),
+    int? freeBytes,
+    required _CensusPacer? pace,
+    OrphanDryRunObservation? dryRunObservation,
+    Future<FileStat> Function(File)? statForTesting}) async {
+  Future<T> compute<T>(T Function() work,
+      {required int size, required int threshold, required String debugName}) async {
+    if (pace == null) return offUiIsolate(work, size: size, threshold: threshold, debugName: debugName);
     final result = work();
     pace.checkpoint();
     return result;
   }
 
+  final audit = const bool.fromEnvironment('OMI_ORPHAN_RECLAIM_DRY_RUN', defaultValue: true) &&
+      dryRunObservation != null &&
+      pace != null;
+  final cpuStart = audit ? dryRunProcessCpuUs() : null;
+  final timer = audit ? (Stopwatch()..start()) : null;
   final started = DateTime.now().millisecondsSinceEpoch;
   final roots = {
     path.normalize(documents),
@@ -361,13 +337,9 @@ Future<RecordingOrphanCensus> _captureRecordingCensus({
           continue;
         }
         final name = path.basename(entry.path);
-        final kind =
-            path.basename(path.dirname(entry.path)) == 'pendant_ring_custody'
-            ? 'ring_custody'
-            : _kind(name);
+        final kind = path.basename(path.dirname(entry.path)) == 'pendant_ring_custody' ? 'ring_custody' : _kind(name);
         final key = path.normalize(entry.path);
-        final modified = stat.modified.microsecondsSinceEpoch,
-            changed = stat.changed.microsecondsSinceEpoch;
+        final modified = stat.modified.microsecondsSinceEpoch, changed = stat.changed.microsecondsSinceEpoch;
         final value = kind == null
             ? _Metadata(key, stat.size, modified, changed)
             : _SourceMetadata(key, stat.size, modified, changed, kind);
@@ -398,8 +370,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus({
           continue;
         }
         if (entry is File && addToBatch(entry)) await drainBatch();
-        if (entry is Directory &&
-            path.basename(entry.path) == 'pendant_ring_custody') {
+        if (entry is Directory && path.basename(entry.path) == 'pendant_ring_custody') {
           sourceDirectories[entry.path] = await entry.stat();
           await for (final receipt in entry.list(followLinks: false)) {
             if (receipt is File) {
@@ -435,8 +406,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus({
       var entriesSeen = 0;
       await for (final entry in receipts.list(followLinks: false)) {
         final name = path.basename(entry.path);
-        if (entry is Directory && const {'staging', 'retired'}.contains(name))
-          continue;
+        if (entry is Directory && const {'staging', 'retired'}.contains(name)) continue;
         if (++entriesSeen > LiveWalReceipt.maxInventorySourceEntries) {
           // Unscanned sidecars can only belong to managed basenames, which are
           // classified receiptless and never adopted or reclaimed.
@@ -447,9 +417,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus({
           receiptScanErrors++;
           continue;
         }
-        final receiptName = name.endsWith('.json')
-            ? name.substring(0, name.length - 5)
-            : '';
+        final receiptName = name.endsWith('.json') ? name.substring(0, name.length - 5) : '';
         if (!LiveWalReceipt.isManagedBasename(receiptName)) {
           receiptScanErrors++;
           continue;
@@ -480,12 +448,12 @@ Future<RecordingOrphanCensus> _captureRecordingCensus({
     receiptScanErrors++;
   }
   final buckets = {
-    for (final e in memoryBuckets.entries)
-      e.key: List<RecordingInventoryRow>.of(e.value),
+    for (final e in memoryBuckets.entries) e.key: List<RecordingInventoryRow>.of(e.value),
   };
   final indexFiles = <Map<String, Object?>>[], references = <String>{};
   final loaderEvents = <Map<String, Object?>>[];
   var unreadable = 0, changed = 0, invalidRows = 0;
+  _IndexMix? indexMix;
   for (final meta in metadata) {
     final details = <String, Object?>{
       'kind': meta.kind,
@@ -498,12 +466,10 @@ Future<RecordingOrphanCensus> _captureRecordingCensus({
     try {
       // Bound one allocation; skipped/unreadable sources prevent certainty about orphans.
       if (meta.kind == 'live_receipt') {
-        final valid =
-            meta.bytes <= LiveWalReceipt.maxInventoryReceiptBytes &&
+        final valid = meta.bytes <= LiveWalReceipt.maxInventoryReceiptBytes &&
             await LiveWalReceipt.isValidPendingReceipt(File(meta.filePath));
         final after = await File(meta.filePath).stat();
-        final unchanged =
-            after.size == meta.bytes &&
+        final unchanged = after.size == meta.bytes &&
             after.modified.microsecondsSinceEpoch == meta.modifiedUs &&
             after.changed.microsecondsSinceEpoch == meta.changedUs;
         if (valid && unchanged) {
@@ -527,16 +493,17 @@ Future<RecordingOrphanCensus> _captureRecordingCensus({
       } else {
         final bytes = await File(meta.filePath).readAsBytes();
         final name = path.basename(meta.filePath);
+        // The index mix rides the daily audit only, for this install's own main index.
+        final mix = audit && meta.kind == 'main_index' && path.dirname(meta.filePath) == path.normalize(documents);
+        final checkpoint = pace?.checkpoint;
         result = await compute(
-          () => _decode(bytes, meta.kind, name),
-          size: bytes.length,
-          threshold: 0,
-          debugName: 'recording_inventory_decode',
-        );
+            () => _decode(bytes, meta.kind, name, indexMixAt: mix ? phoneSeconds : null, checkpoint: checkpoint),
+            size: bytes.length,
+            threshold: 0,
+            debugName: 'recording_inventory_decode');
+        if (result.indexMix != null) indexMix = result.indexMix;
         final after = await File(meta.filePath).stat();
-        if (after.size != meta.bytes ||
-            after.modified.microsecondsSinceEpoch != meta.modifiedUs)
-          changed++;
+        if (after.size != meta.bytes || after.modified.microsecondsSinceEpoch != meta.modifiedUs) changed++;
       }
     } catch (_) {
       if (meta.kind == 'live_receipt') {
@@ -547,25 +514,17 @@ Future<RecordingOrphanCensus> _captureRecordingCensus({
         result = _Decoded([], 'unreadable');
       }
     }
-    details['read_result'] = receiptReadError
-        ? 'invalid_receipt'
-        : result.error ?? 'readable';
+    details['read_result'] = receiptReadError ? 'invalid_receipt' : result.error ?? 'readable';
     if (result.error != null) unreadable++;
-    details['rows'] = result.error == null && !receiptReadError
-        ? result.rows.length
-        : null;
+    details['rows'] = result.error == null && !receiptReadError ? result.rows.length : null;
     details['invalid_minimum_schema_rows'] = result.invalidRows;
     invalidRows += result.invalidRows;
     if (meta.kind != 'live_receipt') indexFiles.add(details);
     loaderEvents.addAll(result.loaderEvents);
-    if (meta.kind != 'live_receipt')
-      buckets.putIfAbsent(meta.kind, () => []).addAll(result.rows);
+    if (meta.kind != 'live_receipt') buckets.putIfAbsent(meta.kind, () => []).addAll(result.rows);
     if (meta.kind == 'capture_committed') {
-      final expected =
-          'capture_committed_${sha256.convert(utf8.encode(currentOwner))}';
-      final name = path
-          .basename(meta.filePath)
-          .replaceFirst(RegExp(r'\.tmp$'), '');
+      final expected = 'capture_committed_${sha256.convert(utf8.encode(currentOwner))}';
+      final name = path.basename(meta.filePath).replaceFirst(RegExp(r'\.tmp$'), '');
       buckets[meta.kind]!.add(
         RecordingInventoryRow(
           status: 'unknown',
@@ -573,9 +532,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus({
           audioSeconds: null,
           indexBytes: 0,
           disk: false,
-          owner: name == '$expected.json' || name == '$expected.jsonl'
-              ? currentOwner
-              : 'unknown-journal-owner',
+          owner: name == '$expected.json' || name == '$expected.jsonl' ? currentOwner : 'unknown-journal-owner',
         ),
       );
     }
@@ -645,6 +602,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus({
         'backup_index',
         'temporary_index',
         'quarantine_index',
+        'index_journal',
         'batch_journal',
         'ownership_receipts',
         'boot_journal',
@@ -665,33 +623,22 @@ Future<RecordingOrphanCensus> _captureRecordingCensus({
           pace,
         );
         final sources = indexFiles.where((f) => f['kind'] == entry.key);
-        summary['readable_source_files'] = sources
-            .where((f) => f['read_result'] == 'readable')
-            .length;
-        summary['unreadable_source_files'] = sources
-            .where((f) => f['read_result'] != 'readable')
-            .length;
+        summary['readable_source_files'] = sources.where((f) => f['read_result'] == 'readable').length;
+        summary['unreadable_source_files'] = sources.where((f) => f['read_result'] != 'readable').length;
         summaries[entry.key] = summary;
         unresolvedReferences += summary['rows_without_file_reference']! as int;
-        if (entry.key == 'boot_journal' || entry.key == 'capture_committed')
-          continue;
+        if (entry.key == 'boot_journal' || entry.key == 'capture_committed') continue;
         for (final row in entry.value) {
           final ref = _reference(row, documents);
           if (ref != null) references.add(ref);
         }
       }
       loaderEvents.sort(
-        (a, b) =>
-            ((a['at_ms'] as int?) ?? 0).compareTo((b['at_ms'] as int?) ?? 0),
+        (a, b) => ((a['at_ms'] as int?) ?? 0).compareTo((b['at_ms'] as int?) ?? 0),
       );
       final directories = <Map<String, Object?>>[];
       for (var i = 0; i < roots.length; i++) {
-        int regular = 0,
-            count = 0,
-            bytes = 0,
-            working = 0,
-            orphanCount = 0,
-            orphanBytes = 0;
+        int regular = 0, count = 0, bytes = 0, working = 0, orphanCount = 0, orphanBytes = 0;
         int? oldest, newest, oldestOrphan, newestOrphan;
         for (final file in audio.values) {
           pace?.checkpoint();
@@ -703,9 +650,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus({
           final ms = file.modifiedMs;
           if (oldest == null || ms < oldest) oldest = ms;
           if (newest == null || ms > newest) newest = ms;
-          if (file.filePath.endsWith('.part') ||
-              file.filePath.endsWith('.torn'))
-            working++;
+          if (file.filePath.endsWith('.part') || file.filePath.endsWith('.torn')) working++;
           if (references.contains(file.filePath)) continue;
           orphanCount++;
           orphanBytes += file.bytes;
@@ -737,8 +682,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus({
         'snapshot_consistency': 'best_effort_no_writer_lock',
         'memory_snapshot_available': memoryBuckets.containsKey('active'),
         'capture_time_reference_seconds': phoneSeconds,
-        'capture_time_reference_plausible':
-            phoneSeconds >= 1704067200 && phoneSeconds <= 0x7fffffff,
+        'capture_time_reference_plausible': phoneSeconds >= 1704067200 && phoneSeconds <= 0x7fffffff,
         'capture_time_future_tolerance_seconds': 86400,
         'buckets': summaries,
         'index_files': indexFiles,
@@ -749,17 +693,13 @@ Future<RecordingOrphanCensus> _captureRecordingCensus({
         'metadata_changed_during_read': changed,
         'file_stat_errors': statErrors,
         'symlinks_skipped': linksSkipped,
-        'orphan_scope':
-            'unreferenced_by_readable_indexes_journals_preferences_and_memory_snapshot',
+        'orphan_scope': 'unreferenced_by_readable_indexes_journals_preferences_and_memory_snapshot',
         'audio_file_scope': 'audio_prefix_bin_part_torn_and_wav',
-        'local_only_history': buckets.values
-            .expand((rows) => rows)
-            .any((r) => r.onDeviceOnly || r.holdForUser),
+        'local_only_history': buckets.values.expand((rows) => rows).any((r) => r.onDeviceOnly || r.holdForUser),
         'legacy_preferences_complete': legacyPreferencesComplete,
         'receipt_scan_errors': receiptScanErrors,
         'receipt_scan_truncated': receiptScanTruncated,
-        'orphan_census_complete':
-            legacyPreferencesComplete &&
+        'orphan_census_complete': legacyPreferencesComplete &&
             unreadable == 0 &&
             invalidRows == 0 &&
             unresolvedReferences == 0 &&
@@ -767,22 +707,14 @@ Future<RecordingOrphanCensus> _captureRecordingCensus({
             statErrors == 0 &&
             linksSkipped == 0 &&
             directoryErrors.isEmpty,
-        'missing_file_scope':
-            'not_observed_as_regular_file_in_scanned_directories',
-        'unique_missing_file_references': references
-            .where((ref) => !audio.containsKey(ref))
-            .length,
-        'creation_time_availability':
-            'not_recorded_in_wal_schema_or_portable_dart_filestat',
+        'missing_file_scope': 'not_observed_as_regular_file_in_scanned_directories',
+        'unique_missing_file_references': references.where((ref) => !audio.containsKey(ref)).length,
+        'creation_time_availability': 'not_recorded_in_wal_schema_or_portable_dart_filestat',
         'free_disk_bytes': freeBytes,
-        'last_recorded_loader_or_recovery': loaderEvents.isEmpty
-            ? null
-            : loaderEvents.last,
-        'recorded_loader_events': loaderEvents.length > 24
-            ? loaderEvents.sublist(loaderEvents.length - 24)
-            : loaderEvents,
-        'totals_note':
-            'bucket_rows_and_durations_can_overlap_backups_and_duplicate_audio',
+        'last_recorded_loader_or_recovery': loaderEvents.isEmpty ? null : loaderEvents.last,
+        'recorded_loader_events':
+            loaderEvents.length > 24 ? loaderEvents.sublist(loaderEvents.length - 24) : loaderEvents,
+        'totals_note': 'bucket_rows_and_durations_can_overlap_backups_and_duplicate_audio',
       };
     },
     size: audio.length + buckets.values.fold<int>(0, (n, r) => n + r.length),
@@ -801,23 +733,19 @@ Future<RecordingOrphanCensus> _captureRecordingCensus({
   // Historical preference/job references have no owner stamp; they must not
   // disappear from phone-wide ownership proof merely because they are legacy.
   final ownerBuckets = buckets.entries.where((e) => e.key != 'boot_journal');
-  final singleOwner =
-      currentOwner.isNotEmpty &&
-      ownerBuckets
-          .expand((e) => e.value)
-          .every((r) => r.owner == currentOwner) &&
+  final singleOwner = currentOwner.isNotEmpty &&
+      ownerBuckets.expand((e) => e.value).every((r) => r.owner == currentOwner) &&
       buckets.entries
-          .where(
-            (e) => const {
-              'active',
-              'retired',
-              'foreign',
-              'main_index',
-              'backup_index',
-              'temporary_index',
-              'quarantine_index',
-            }.contains(e.key),
-          )
+          .where((e) => const {
+                'active',
+                'retired',
+                'foreign',
+                'main_index',
+                'backup_index',
+                'temporary_index',
+                'quarantine_index',
+                'index_journal'
+              }.contains(e.key))
           .expand((e) => e.value)
           .any((r) => r.owner == currentOwner);
   final complete = summary['orphan_census_complete'] == true;
@@ -829,9 +757,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus({
   final unreferenced = audio.values.where((m) {
     pace?.checkpoint();
     final name = path.basename(m.filePath);
-    return _audio(name) &&
-        !allReferences.contains(m.filePath) &&
-        !referencedNames.contains(name.toLowerCase());
+    return _audio(name) && !allReferences.contains(m.filePath) && !referencedNames.contains(name.toLowerCase());
   });
   final candidates = pace == null ? unreferenced.toList() : unreferenced;
   final classified = await compute(
@@ -857,14 +783,24 @@ Future<RecordingOrphanCensus> _captureRecordingCensus({
     'frame_files_read': classified.reads,
     'frame_cache_hits': classified.hits,
   };
-  return RecordingOrphanCensus(
-    summary,
-    classified.files,
-    sourceDirectories,
-    metadata,
-    currentOwner,
-    classified.cache,
-  );
+  final census =
+      RecordingOrphanCensus(summary, classified.files, sourceDirectories, metadata, currentOwner, classified.cache);
+  if (audit) {
+    try {
+      final journalReadable = await _dryRunJournalReadable(documents);
+      final report = withAllocationProbe(
+          (probe) => _dryRunCounts(census, audio, journalReadable, dryRunObservation, probe, pace.checkpoint));
+      try {
+        report['wal_index_mix'] = indexMix?.json(audio, documents);
+      } catch (_) {/* Losing the mix must not lose the dry-run report. */}
+      final end = dryRunProcessCpuUs();
+      report['census_process_cpu_seconds'] =
+          cpuStart != null && end != null && end >= cpuStart ? (end - cpuStart) / 1000000 : null;
+      report['census_wall_ms'] = timer!.elapsedMilliseconds;
+      census._dryRun = report;
+    } catch (_) {/* Optional measurement must never abort the custody census. */}
+  }
+  return census;
 }
 
 /// Aggregate-only diagnostics. Local paths/owners in the census never escape.
@@ -880,16 +816,18 @@ Future<Map<String, Object?>> captureRecordingInventory({
   bool legacyPreferencesComplete = true,
   OrphanAudioFrameCache frameCache = const OrphanAudioFrameCache.empty(),
   int? freeBytes,
-}) async => (await captureRecordingCensus(
-  documents: documents,
-  memoryBuckets: memoryBuckets,
-  phoneSeconds: phoneSeconds,
-  currentOwner: currentOwner,
-  additionalDirectories: additionalDirectories,
-  legacyFiles: legacyFiles,
-  legacyJobs: legacyJobs,
-  corruptLegacyJobs: corruptLegacyJobs,
-  legacyPreferencesComplete: legacyPreferencesComplete,
-  frameCache: frameCache,
-  freeBytes: freeBytes,
-)).summary;
+}) async =>
+    (await captureRecordingCensus(
+      documents: documents,
+      memoryBuckets: memoryBuckets,
+      phoneSeconds: phoneSeconds,
+      currentOwner: currentOwner,
+      additionalDirectories: additionalDirectories,
+      legacyFiles: legacyFiles,
+      legacyJobs: legacyJobs,
+      corruptLegacyJobs: corruptLegacyJobs,
+      legacyPreferencesComplete: legacyPreferencesComplete,
+      frameCache: frameCache,
+      freeBytes: freeBytes,
+    ))
+        .summary;

@@ -45,6 +45,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -94,7 +95,9 @@ RETIRING_MODULES: dict[str, str] = {
 # may only shrink. Raising a ceiling is a reviewed decision to change dead code; prefer
 # fixing the batch pipeline, which serves every sync upload.
 RETIRING_LINE_CEILINGS: dict[str, int] = {
-    'utils.sync.pipeline': 4072,
+    # +9, then +6: SCA-3508 (c') summary pre-call and its dispatch refusal mirrored into the
+    # frozen copy (test_enrichment_callback_parity).
+    'utils.sync.pipeline': 4087,
     'utils.sync.uid_sequencer': 776,
     'database.sync_backfill_sequencer': 988,
     'utils.sync.owner_prefetch': 60,
@@ -314,6 +317,10 @@ def deleted_artifact_references():
             except UnicodeDecodeError:
                 continue
             relative = path.relative_to(BACKEND_DIR).as_posix()
+            if name.endswith(('.yaml', '.yml')):
+                # A deploy manifest may name a retired key only as a bare list item, which is how
+                # `forbidden_env` makes every deploy remove it (SCA-6792). Setting it still fails.
+                source = '\n'.join(line for line in source.splitlines() if not re.match(r'\s*- [A-Z0-9_]+\s*$', line))
             if name == module_path.rsplit('/', 1)[1] or any(needle in source for needle in needles):
                 found.append(relative)
             if name.endswith('.py') and module.rsplit('.', 1)[1] in source:

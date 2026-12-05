@@ -12,9 +12,9 @@ class OrphanAudioFrameCache {
 
 class _CachedAudioFrames {
   _CachedAudioFrames(_Metadata file, this.frames, this.checkedAt)
-    : bytes = file.bytes,
-      modifiedUs = file.modifiedUs,
-      changedUs = file.changedUs;
+      : bytes = file.bytes,
+        modifiedUs = file.modifiedUs,
+        changedUs = file.changedUs;
   final int bytes, modifiedUs, changedUs, frames, checkedAt;
 
   /// Unparseable results are cached too, so unchanged malformed files are not reread on every
@@ -28,8 +28,7 @@ class _CachedAudioFrames {
 
 /// Device-local data only. Export [summary], never this object or its candidates.
 class RecordingOrphanCensus {
-  static const _maxFenceSources =
-      512 + LiveWalReceipt.maxInventorySourceEntries;
+  static const _maxFenceSources = 512 + LiveWalReceipt.maxInventorySourceEntries;
   static const _maxFenceDirectories = 5;
 
   RecordingOrphanCensus(
@@ -40,6 +39,8 @@ class RecordingOrphanCensus {
     this.owner,
     this.frameCache,
   );
+  Map<String, Object?>? _dryRun;
+  Map<String, Object?>? get dryRun => _dryRun;
   final Map<String, Object?> summary;
 
   /// Actionable per-file candidates. Receiptless managed audio is summary-only.
@@ -48,8 +49,7 @@ class RecordingOrphanCensus {
   final List<_Metadata> _sources;
   final String owner;
   final OrphanAudioFrameCache frameCache;
-  bool isDocumentsFile(OrphanAudioFile file) =>
-      path.dirname(file.filePath) == _directories.keys.first;
+  bool isDocumentsFile(OrphanAudioFile file) => path.dirname(file.filePath) == _directories.keys.first;
   bool get complete => summary['orphan_census_complete'] == true;
 
   /// Only call immediately after this queue turn unlinked a Documents orphan,
@@ -68,9 +68,7 @@ class RecordingOrphanCensus {
   bool sourcesUnchanged() {
     // An unusually large receipt archive remains classified but is deferred
     // rather than doing unbounded synchronous work on the capture queue.
-    if (_sources.length > _maxFenceSources ||
-        _directories.length > _maxFenceDirectories)
-      return false;
+    if (_sources.length > _maxFenceSources || _directories.length > _maxFenceDirectories) return false;
     try {
       for (final e in _directories.entries) {
         // omi-perf-allow: sync-file-io -- At most five directory stamps; no traversal, and no await between final fence and publication.
@@ -118,8 +116,7 @@ class OrphanAudioFile {
   /// Independent of the adoption owner class: multiple accounts may reclaim.
   String? reclaimSkipReason(DateTime now) {
     if (classification == 'working') return 'working';
-    if (classification == 'receiptless_managed')
-      return 'managed_receipt_missing';
+    if (classification == 'receiptless_managed') return 'managed_receipt_missing';
     // Legacy Limitless wrote random + milliseconds without the later sequence
     // field. Its capture clock is known even though it is not adoptable by the
     // strict current producer/framing classifier. Do not loosen adoption.
@@ -135,9 +132,7 @@ class OrphanAudioFile {
     final seconds = raw >= 100000000000 ? raw / 1000 : raw;
     final captureUs = (seconds * 1000000).ceil();
     final currentUs = now.microsecondsSinceEpoch;
-    if (seconds < 1704067200 ||
-        currentUs > 0x7fffffff * 1000000 ||
-        seconds > currentUs / 1000000) {
+    if (seconds < 1704067200 || currentUs > 0x7fffffff * 1000000 || seconds > currentUs / 1000000) {
       return 'unknown_capture_time';
     }
     const ageUs = orphanReclaimAgeSeconds * 1000000;
@@ -148,9 +143,7 @@ class OrphanAudioFile {
 
   bool unchanged() {
     try {
-      if (FileSystemEntity.typeSync(filePath, followLinks: false) !=
-          FileSystemEntityType.file)
-        return false;
+      if (FileSystemEntity.typeSync(filePath, followLinks: false) != FileSystemEntityType.file) return false;
       // omi-perf-allow: sync-file-io -- At most 200 adopted-file stamps per pass, with no await between identity validation and admission.
       final stat = FileStat.statSync(filePath);
       return stat.size == bytes &&
@@ -180,8 +173,7 @@ const orphanReclaimMarginSeconds = 7 * 86400;
 
 /// Reclaim deletes an unreferenced orphan only when both its capture time and mtime are strictly
 /// older than this (67 days): never audio the server would still admit or recovery could adopt.
-const orphanReclaimAgeSeconds =
-    serverSyncLookbackSeconds + orphanReclaimMarginSeconds;
+const orphanReclaimAgeSeconds = serverSyncLookbackSeconds + orphanReclaimMarginSeconds;
 const orphanAudioClasses = [
   'working',
   'unparseable',
@@ -198,8 +190,7 @@ const orphanAudioClasses = [
   int hits,
   int receiptlessManagedCount,
   int receiptlessManagedBytes,
-})
-_classifyOrphans(
+}) _classifyOrphans(
   Iterable<_Metadata> candidates,
   int phoneSeconds,
   bool owned,
@@ -221,8 +212,7 @@ _classifyOrphans(
       receiptlessManagedBytes += file.bytes;
       continue;
     }
-    final working =
-        name.endsWith('.part') ||
+    final working = name.endsWith('.part') ||
         name.endsWith('.torn') ||
         name.startsWith('audio_omibatch') ||
         name.startsWith('audio_omimobilebatch');
@@ -266,8 +256,7 @@ _classifyOrphans(
         // audio reads on any wake.
         if (!owned) {
           classification = 'owner_unknown';
-        } else if (phoneSeconds - info.timerStart >
-            orphanRecoveryWindowSeconds) {
+        } else if (phoneSeconds - info.timerStart > orphanRecoveryWindowSeconds) {
           classification = 'expired';
         } else {
           final previous = frameCache._entries[file.filePath];
@@ -304,10 +293,10 @@ _classifyOrphans(
       classification = frames <= 0
           ? 'unparseable'
           : !owned
-          ? 'owner_unknown'
-          : phoneSeconds - info!.timerStart > orphanRecoveryWindowSeconds
-          ? 'expired'
-          : 'recoverable';
+              ? 'owner_unknown'
+              : phoneSeconds - info!.timerStart > orphanRecoveryWindowSeconds
+                  ? 'expired'
+                  : 'recoverable';
     }
     files.add(
       OrphanAudioFile(
@@ -369,9 +358,7 @@ int _strictFrameCount(
         }
       }
     }
-    return bytes == expectedBytes && remaining == 0 && headerHave == 0
-        ? frames
-        : 0;
+    return bytes == expectedBytes && remaining == 0 && headerHave == 0 ? frames : 0;
   } catch (_) {
     return 0;
   } finally {
@@ -387,8 +374,7 @@ Map<String, Object?> orphanClassificationSummary(
   int receiptlessManagedBytes = 0,
 }) {
   final classes = {
-    for (final c in orphanAudioClasses)
-      c: <String, int>{'count': 0, 'bytes': 0},
+    for (final c in orphanAudioClasses) c: <String, int>{'count': 0, 'bytes': 0},
   };
   classes['receiptless_managed']!['count'] = receiptlessManagedCount;
   classes['receiptless_managed']!['bytes'] = receiptlessManagedBytes;
@@ -398,30 +384,26 @@ Map<String, Object?> orphanClassificationSummary(
   };
   for (final file in files) {
     checkpoint?.call();
-    classes[file.classification]!['count'] =
-        classes[file.classification]!['count']! + 1;
-    classes[file.classification]!['bytes'] =
-        classes[file.classification]!['bytes']! + file.bytes;
+    classes[file.classification]!['count'] = classes[file.classification]!['count']! + 1;
+    classes[file.classification]!['bytes'] = classes[file.classification]!['bytes']! + file.bytes;
     // Receiptless managed files are visible and counted by class, but have no
     // trusted capture/ownership metadata for age buckets. Keeping them out of
     // those totals prevents the age census from exceeding the classified
     // recoverable/retained corpus.
     if (file.classification == 'receiptless_managed') continue;
     final time = file.info?.timerStart ?? _filenameTime(file.filePath);
-    final age = time == null || time < 1704067200 || time > phoneSeconds
-        ? null
-        : phoneSeconds - time;
+    final age = time == null || time < 1704067200 || time > phoneSeconds ? null : phoneSeconds - time;
     final bucket = age == null
         ? 'unknown'
         : age <= 7 * 86400
-        ? '0_7'
-        : age <= 14 * 86400
-        ? '8_14'
-        : age <= 28 * 86400
-        ? '15_28'
-        : age <= 45 * 86400
-        ? '29_45'
-        : 'over_45';
+            ? '0_7'
+            : age <= 14 * 86400
+                ? '8_14'
+                : age <= 28 * 86400
+                    ? '15_28'
+                    : age <= 45 * 86400
+                        ? '29_45'
+                        : 'over_45';
     ages[bucket]!['count'] = ages[bucket]!['count']! + 1;
     ages[bucket]!['bytes'] = ages[bucket]!['bytes']! + file.bytes;
   }

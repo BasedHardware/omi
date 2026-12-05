@@ -120,11 +120,12 @@ Native batch directory and WAL documents directory must match. A mismatch (for e
 absolute path after an iOS update moves the app container) emits `Native Custody Observed /
 directory_mismatch`, repoints `batchAudioDir` at the documents directory, and scans there.
 
-Chunked on-device transcript exports freeze their prepared segments, language, duration and optional
-projection in the same owner-scoped WAL index before sending the first chunk. A restart reuses
-that immutable input instead of running speech recognition again and changing an accepted chunk.
-The outbox remains on failure and clears only with the durable conversation result. Flag:
-`clients_from_segments_chunks`; guard: `unit/on_device_runner_test.dart` restart test.
+On-device transcript exports send one from-segments request of at most 500 segments; a longer
+transcript keeps its audio and is not uploaded. The chunked continuation export (flag
+`clients_from_segments_chunks`, never served) is retired. A WAL that still carries its prepared
+snapshot (`on_device_prepared_upload`) is rejected once with `continuation_disabled`: the snapshot is
+dropped, the audio file stays, and no speech model or upload runs. Guard:
+`unit/on_device_runner_test.dart` prepared-snapshot test.
 
 ## Synced retention policy (new installs)
 
@@ -235,6 +236,23 @@ against the local length-prefixed frames before applying synced retention. S1 so
 `captureEvidenceUploadHeader` on both batch and single safety-WAL uploads; legacy/unpositioned
 WALs omit claims rather than deriving them from wall clock. Batch must apply L1 coverage before
 the legacy coverage trim is deleted (plan C, C11).
+
+## Owner delete of an uploaded recording
+
+When the owner deletes an `uploaded` row that has a job handle, the phone also cancels the server job
+(`DELETE /v2/sync-local-files/{job_id}`, `wal_server_cancel.dart`). Batch (`bp_`) and legacy handles
+both go there; the server erases a legacy upload's cap holds.
+
+- **Order.** The job id is written to a durable tombstone before the local file goes. If the
+  tombstone cannot be saved, the recording is kept.
+- **Retries.** A 409 (the job is being processed), an offline phone or a server error keeps the
+  tombstone. Later reconcile passes retry it, backing off from 5 min to 6 h, until the server settles the request.
+- **Siblings.** While a cancel is unanswered, the job is not polled. Rows that shared the upload
+  but were not deleted keep waiting. Once the server confirms the fence, they return to `miss`
+  and re-upload on their own.
+- **Already processed.** That answer clears the tombstone, and the normal poll acknowledges the
+  siblings.
+- **No re-upload.** A cancelled recording has no file or row left, so it is never re-uploaded.
 
 ## Guards
 

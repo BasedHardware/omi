@@ -28,7 +28,7 @@ class BGTaskLaunchRegistrationTest < Minitest::Test
   end
 
   def test_each_runner_identifier_has_one_registration_site
-    sites = Dir[File.join(RUNNER, '**', '*.swift')].sum { |f| File.read(f).scan('register(forTaskWithIdentifier').size }
+    sites = Dir[File.join(RUNNER, '**', '*.swift')].sum { |f| File.read(f, encoding: 'UTF-8').scan('register(forTaskWithIdentifier').size }
     assert_equal 2, sites, 'periodic sync + on-device overflow, both from didFinishLaunching'
   end
 

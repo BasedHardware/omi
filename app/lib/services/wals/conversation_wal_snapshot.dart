@@ -1,5 +1,22 @@
 part of 'local_wal_sync.dart';
 
+typedef _CloseKey = (int generation, String owner, String? recording, int start);
+
+class _ConversationWalReservations {
+  final _owners = Expando<Object>('conversationWalReservations');
+  final failed = <_CloseKey, List<ConversationWalSnapshot>>{};
+  Object? operator [](Wal wal) => _owners[wal];
+  void operator []=(Wal wal, Object token) => _owners[wal] = token;
+
+  ConversationWalSnapshot? takeFailed(_CloseKey key) {
+    final cuts = failed[key];
+    if (cuts == null) return null;
+    final snapshot = cuts.removeAt(0);
+    if (cuts.isEmpty) failed.remove(key);
+    return snapshot;
+  }
+}
+
 /// An exclusive conversation close admitted by one WAL ledger/account.
 ///
 /// Callers can retain this token across asynchronous server responses, but
@@ -11,6 +28,7 @@ class ConversationWalSnapshot {
   final String? _recordingSessionId;
   final Object _reservation;
   final Map<Wal, String?> _walRecordings;
+  String? _linkAwaitingSave;
 
   ConversationWalSnapshot._(
     this._ledger,
@@ -28,6 +46,9 @@ extension _ConversationWalSnapshots on LocalWalSyncImpl {
     final owner = _currentWalOwnerUid();
     final normalizedRecording = recordingSessionId?.trim();
     final recording = normalizedRecording == null || normalizedRecording.isEmpty ? null : normalizedRecording;
+    final key = (generation, owner, recording, sessionStartSeconds);
+    final retry = _conversationWalReservations.takeFailed(key);
+    if (retry != null) return _persistConversationCut(key, retry);
     final through = _now().millisecondsSinceEpoch ~/ 1000;
 
     // Ingress appends outside the I/O queue. Seal and reserve now, including
@@ -50,11 +71,24 @@ extension _ConversationWalSnapshots on LocalWalSyncImpl {
     }
     final snapshot = ConversationWalSnapshot._(this, generation, owner, recording, reservation, recordings);
 
+    return _persistConversationCut(key, snapshot);
+  }
+
+  Future<ConversationWalSnapshot?> _persistConversationCut(_CloseKey key, ConversationWalSnapshot snapshot) {
     return _enqueueBuffer(() async {
       if (!_ownsConversationSnapshot(snapshot)) return null;
-      await _flush(generation);
+      try {
+        await _flush(snapshot._generation);
+      } catch (_) {
+        // The caller never received this token. A retry of the same close
+        // must flush exactly its original reservation, without sealing new frames.
+        if (_ownsConversationSnapshot(snapshot)) {
+          (_conversationWalReservations.failed[key] ??= []).add(snapshot);
+        }
+        rethrow;
+      }
       if (!_ownsConversationSnapshot(snapshot)) return null;
-      _notifyUpdated(generation);
+      _notifyUpdated(snapshot._generation);
       return snapshot;
     });
   }
@@ -89,8 +123,10 @@ extension _ConversationWalSnapshots on LocalWalSyncImpl {
         wal.conversationId = conversationId;
         stamped++;
       }
-      if (stamped == 0) return;
+      if (stamped == 0 && snapshot._linkAwaitingSave != conversationId) return;
+      snapshot._linkAwaitingSave = conversationId;
       if (await _saveWalsToFile(snapshot._generation) && _ownsConversationSnapshot(snapshot)) {
+        snapshot._linkAwaitingSave = null;
         try {
           await refreshWatchCoverage(watchCoverage);
         } catch (e) {

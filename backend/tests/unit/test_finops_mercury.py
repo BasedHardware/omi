@@ -394,23 +394,25 @@ def test_partial_history_and_uncategorized_threshold(mercury):
     assert result['unmapped_count'] == 1 and result['inputs_complete'] is True
 
 
-def test_uncategorized_threshold_boundary_and_large_wire_window(mercury):
+def test_unmapped_spend_is_excluded_and_never_holds_the_day_incomplete(mercury):
+    """David 2026-12-04: unmapped payments stay out of the run rate and are reported in
+    `unmapped_usd`, but no longer gate `inputs_complete` (the undercount is accepted)."""
     costs = load('mercury_costs')
     config = costs.load_map()
-    rows = coverage(costs, '2026-09-18', '2026-10-17') + [cash('2026-10-17', 'unmapped', '2500', 'unmapped', 1)]
-    at_limit = costs.saas_rows(rows, ['2026-10-17'], config)[0]
-    assert at_limit['unmapped_usd'] == '2500'
-    assert at_limit['unmapped_count'] == 1
-    assert at_limit['inputs_complete'] is True
-
-    rows[-1] = cash('2026-10-17', 'unmapped', '2500.01', 'unmapped', 1)
+    base = coverage(costs, '2026-09-18', '2026-10-17')
+    clean = costs.saas_rows(base, ['2026-10-17'], config)[0]
+    rows = base + [cash('2026-10-17', 'unmapped', '2500.01', 'unmapped', 1)]
     above_limit = costs.saas_rows(rows, ['2026-10-17'], config)[0]
-    assert above_limit['inputs_complete'] is False
+    assert above_limit['unmapped_usd'] == '2500.01'
+    assert above_limit['unmapped_count'] == 1
+    assert above_limit['inputs_complete'] is True
+    assert above_limit['amount_usd'] == clean['amount_usd']  # excluded, not counted
 
-    # A large one-off remains blocking while it is in the rolling 30-day window.
+    # A large one-off in the window is reported, not blocking; coverage still gates.
     rows = coverage(costs, '2026-09-18', '2026-10-18') + [cash('2026-09-18', 'unmapped', 50000, 'unmapped', 1)]
-    assert costs.saas_rows(rows, ['2026-10-17'], config)[0]['inputs_complete'] is False
-    assert costs.saas_rows(rows, ['2026-10-18'], config)[0]['inputs_complete'] is True
+    assert costs.saas_rows(rows, ['2026-10-17'], config)[0]['inputs_complete'] is True
+    short = coverage(costs, '2026-09-20', '2026-10-17')
+    assert costs.saas_rows(short, ['2026-10-17'], config)[0]['inputs_complete'] is False
 
 
 def test_reconciliation_categories_do_not_enter_the_saas_line(mercury):

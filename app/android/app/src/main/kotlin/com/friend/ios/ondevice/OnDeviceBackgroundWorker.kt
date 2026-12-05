@@ -1,6 +1,7 @@
 package com.friend.ios.ondevice
 
 import android.content.Context
+import com.friend.ios.batch.CapturePolicyChannel
 import androidx.work.*
 import io.flutter.FlutterInjector
 import io.flutter.embedding.engine.FlutterEngine
@@ -78,6 +79,7 @@ class OnDeviceBackgroundWorker(context: Context, params: WorkerParameters) : Cor
                     LiveWalReceiptDurabilityChannel.register(applicationContext, engine!!)
                     headlessStop = false
                     headless = engine
+                    CapturePolicyChannel.register(applicationContext, engine!!)
                     PhoneBatteryChannel.register(applicationContext, engine!!)
                     MethodChannel(engine!!.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
                         if (call.method == "shouldStopBackground") { result.success(headlessStop) }

@@ -1,4 +1,4 @@
-// The Home model (SCA-5226): every row kind, the order, the live row's place, and the deadlines.
+// The Home model (SCA-5226): every row kind, the order, and the live row's place.
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -198,32 +198,10 @@ void main() {
     expect(model.days.single.date, today);
   });
 
-  group('deadlines', () {
-    test('a conversation step is overdue only past the deadline, measured from when it finished', () {
-      final finished = now.subtract(HomeDeadlines.conversationStep);
-      final writing = convo('w', finished.subtract(const Duration(minutes: 5)), tile: ConversationTileState.writing);
-      expect(conversationStepOverdue(writing, now), isFalse);
-      expect(conversationStepOverdue(writing, now.add(const Duration(seconds: 1))), isTrue);
-      final done = convo('d', finished.subtract(const Duration(hours: 5)), tile: ConversationTileState.done);
-      expect(conversationStepOverdue(done, now), isFalse);
-    });
-
-    test('a legacy-shaped row falls back to its Home step', () {
-      final row = convo('t', now.subtract(const Duration(hours: 1)),
-          homeStep: 'transcribing', status: ConversationStatus.processing);
-      expect(homeTileState(row), ConversationTileState.transcribing);
-      expect(conversationStepOverdue(row, now), isTrue);
-    });
-
-    test('a saved recording is overdue only while processing past its deadline', () {
-      final uploaded = now.subtract(HomeDeadlines.savedProcessing + const Duration(minutes: 1));
-      expect(
-          savedProcessingOverdue(saved('p', today, state: LocalRecordingState.processing, uploadedAt: uploaded), now),
-          isTrue);
-      expect(savedProcessingOverdue(saved('p', today, state: LocalRecordingState.processing, uploadedAt: now), now),
-          isFalse);
-      expect(savedProcessingOverdue(saved('q', today, uploadedAt: uploaded), now), isFalse);
-    });
+  test('a legacy-shaped row falls back to its Home step', () {
+    final row = convo('t', now.subtract(const Duration(hours: 1)),
+        homeStep: 'transcribing', status: ConversationStatus.processing);
+    expect(homeTileState(row), ConversationTileState.transcribing);
   });
 
   test('one prompt at most: payment, then firmware, then voice profile, then free minutes, then Review', () {

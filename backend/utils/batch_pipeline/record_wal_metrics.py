@@ -32,10 +32,24 @@ settled_speech_seconds = Counter(
     'omi_record_wal_handoff_settled_speech_seconds_total',
     'Phone-copy speech seconds proven heard by the record at settlement',
 )
-pending = _SampleGauge('omi_record_wal_handoff_pending_files', 'Reserved/unsettled WAL originals; capped at 10001')
+pending = _SampleGauge('omi_record_wal_handoff_pending_files', 'Exact count of reserved/unsettled WAL originals')
 pending_bytes = _SampleGauge('omi_record_wal_handoff_pending_bytes', 'Reserved WAL bytes including crash orphans')
 capacity_refusals = Counter(
     'omi_record_wal_handoff_capacity_refusals_total', 'WAL admission stopped by pending quota', ['scope']
+)
+settle_shadow = Counter(
+    'omi_record_wal_settle_shadow_total',
+    'Read-only settle-proof shadow on strict-path uploads: v1 (level) and v2 (level + shape) outcomes',
+    ['v1', 'v2'],
+)
+settle_shadow_skipped = Counter(
+    'omi_record_wal_settle_shadow_skipped_total', 'Settle-proof shadow skipped: another shadow was running'
+)
+settle_shadow_fetch_bytes = Counter(
+    'omi_record_wal_settle_shadow_fetch_bytes_total', 'Record-unit bytes fetched by the settle-proof shadow'
+)
+settle_shadow_seconds = Counter(
+    'omi_record_wal_settle_shadow_seconds_total', 'Wall seconds spent in the settle-proof shadow'
 )
 age = _SampleGauge('omi_record_wal_handoff_oldest_age_seconds', 'Age of oldest unsettled original')
 sampled_at = Gauge('omi_record_wal_handoff_sampled_at_seconds', 'Last successful durable backlog sample')

@@ -11,6 +11,7 @@ import 'package:uuid/uuid.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
+import 'package:omi/utils/wal_index_journal.dart';
 import 'package:omi/utils/wal_index_row.dart';
 import 'wal.dart';
 
@@ -574,7 +575,7 @@ class LiveWalReceipt {
     int revision,
   ) async =>
       LiveWalPurgeSnapshot(
-        await _indexedBasenames(primary, backup),
+        await indexedBasenames(primary, backup),
         revision,
         primary.parent.path,
       );
@@ -590,6 +591,27 @@ class LiveWalReceipt {
       if (entry is File && _receiptBasename(entry.path) != null) return true;
     }
     return false;
+  }
+
+  static Future<bool> matchesPendingPurge(
+    File audio,
+    Wal wal,
+    File primary,
+    File backup,
+  ) async {
+    if (!purgeEnabled || audio.parent.path != primary.parent.path) return false;
+    final name = path.basename(audio.path);
+    final expected = _binding(name, wal.toJson());
+    if (expected == null) return false;
+    final pending = _receipt(audio.parent, name);
+    if (await FileSystemEntity.type(pending.parent.path, followLinks: false) != FileSystemEntityType.directory) {
+      return false;
+    }
+    final record = await _read(pending, name);
+    return record != null &&
+        record.binding == expected &&
+        !(await indexedBasenames(primary, backup)).contains(name.toLowerCase()) &&
+        await _matchesPurgeAudio(audio, record.length, record.binding.digest);
   }
 
   static Future<bool> matchesPendingPurgeInSnapshot(
@@ -610,11 +632,7 @@ class LiveWalReceipt {
     final pending = _receipt(audio.parent, name);
     int? length;
     try {
-      if (await FileSystemEntity.type(
-            pending.parent.path,
-            followLinks: false,
-          ) ==
-          FileSystemEntityType.directory) {
+      if (await FileSystemEntity.type(pending.parent.path, followLinks: false) == FileSystemEntityType.directory) {
         final record = await _read(pending, name);
         if (record != null && record.binding == expected) length = record.length;
       }
@@ -626,12 +644,10 @@ class LiveWalReceipt {
         memoryProof?.binding.owner == wal.ownerUid &&
         memoryProof?.binding.id == (expected?.id ?? managedId(name)) &&
         (expected == null || memoryProof?.binding == expected);
-    if (length == null && proofMatches) {
-      length = memoryProof!.length;
-    }
+    if (length == null && proofMatches) length = memoryProof!.length;
     final digest = expected?.digest ?? (proofMatches ? memoryProof?.binding.digest : null);
     if (length == null || digest == null) return false;
-    return await _matchesPurgeAudio(audio, length, digest);
+    return _matchesPurgeAudio(audio, length, digest);
   }
 
   static void rememberWriterProof(
@@ -643,20 +659,37 @@ class LiveWalReceipt {
     _writerProofs[wal] = _LiveWalMemoryProof(basename, length, binding);
   }
 
-  static Future<Set<String>> _indexedBasenames(
+  static Future<Set<String>> indexedBasenames(
     File primary,
-    File backup,
-  ) async {
+    File backup, {
+    Set<String> exceptOwners = const <String>{},
+  }) async {
     final names = <String>{};
-    final indexes = [
+    final journal = File(walIndexJournalPath(primary.path));
+    final journalType = await FileSystemEntity.type(journal.path, followLinks: false);
+    WalJournalScan? scan;
+    if (journalType != FileSystemEntityType.notFound) {
+      if (journalType != FileSystemEntityType.file) {
+        throw const FileSystemException('invalid WAL index journal path');
+      }
+      final bytes = await journal.readAsBytes();
+      scan = await offUiIsolate<WalJournalScan>(
+        () => scanWalJournal(bytes),
+        size: bytes.length,
+        threshold: 0,
+        debugName: 'live_wal_purge_journal',
+      );
+      if (scan.snapshotId == null || scan.torn) {
+        throw const FileSystemException('incomplete WAL index journal');
+      }
+    }
+    var hasSnapshot = false;
+    final indexes = <File>[
       primary,
       backup,
       File('${primary.path}.tmp'),
       File('${backup.path}.tmp'),
     ];
-    // Index repair can discard a malformed row while retaining its file
-    // reference in the quarantine copy. Missing canonical files alone do
-    // not establish that the basename was unreferenced.
     final quarantinePrefixes = indexes.map((index) => walIndexQuarantinePrefix(index.path)).toList();
     var directoryEntries = 0;
     var quarantineCount = 0;
@@ -667,7 +700,9 @@ class LiveWalReceipt {
         );
       }
       if (quarantinePrefixes.any((prefix) => entry.path.startsWith(prefix))) {
-        if (entry is! File) throw const FileSystemException('invalid quarantined WAL index path');
+        if (entry is! File) {
+          throw const FileSystemException('invalid quarantined WAL index path');
+        }
         if (++quarantineCount > _maxQuarantineIndexes) {
           throw const FileSystemException(
             'WAL index reference scan exceeded quarantine limit',
@@ -680,32 +715,51 @@ class LiveWalReceipt {
     for (final index in indexes) {
       final type = await FileSystemEntity.type(index.path, followLinks: false);
       if (type == FileSystemEntityType.notFound) continue;
-      if (type != FileSystemEntityType.file) throw const FileSystemException('invalid WAL index path');
+      if (type != FileSystemEntityType.file) {
+        throw const FileSystemException('invalid WAL index path');
+      }
       final length = await index.length();
-      if (length > bytesRemaining)
+      if (length > bytesRemaining) {
         throw const FileSystemException(
           'WAL index reference scan exceeded byte limit',
         );
+      }
       bytesRemaining -= length;
-      final content = await index.readAsString();
-      names.addAll(
-        await offUiIsolate(
-          () {
-            final decoded = jsonDecode(content);
-            if (decoded is! Map || decoded['wals'] is! List) throw const FormatException('invalid WAL index schema');
-            final rows = decoded['wals'] as List;
-            final basenames = <String>[];
-            for (final row in rows) {
-              final filePath = (row as Map)['file_path'];
-              if (filePath != null) basenames.add(path.basename(filePath as String).toLowerCase());
+      final bytes = await index.readAsBytes();
+      final canonical = index == primary || index == backup;
+      hasSnapshot = hasSnapshot || canonical;
+      final journalScan = canonical ? scan : null;
+      names.addAll(await offUiIsolate(() {
+        final envelope = jsonDecode(utf8.decode(bytes));
+        if (envelope is! Map<String, dynamic> || envelope['wals'] is! List) {
+          throw const FormatException('invalid WAL index schema');
+        }
+        final basenames = <String>{};
+        void include(Iterable<dynamic> rows) {
+          for (final row in rows) {
+            if (exceptOwners.contains((row as Map)['owner_uid'])) continue;
+            final filePath = row['file_path'];
+            if (filePath != null) {
+              basenames.add(path.basename(filePath as String).toLowerCase());
             }
-            return basenames;
-          },
-          size: content.length,
-          threshold: 0,
-          debugName: 'live_wal_purge_index',
-        ),
-      );
+          }
+        }
+
+        include(envelope['wals'] as List);
+        if (journalScan != null) {
+          final effective = overlayWalJournal(
+            envelope,
+            bytes.length,
+            journalScan,
+            fingerprint: walSnapshotFingerprint(bytes),
+          );
+          if (effective.journalApplies) include(effective.entries);
+        }
+        return basenames;
+      }, size: bytes.length, threshold: 0, debugName: 'live_wal_purge_index'));
+    }
+    if (scan != null && !hasSnapshot) {
+      throw const FileSystemException('missing WAL journal snapshot');
     }
     return names;
   }

@@ -3,6 +3,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -15,11 +16,17 @@ import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/transcription_allowance.dart';
+import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/settings/payment_webview_page.dart';
 import 'package:omi/pages/settings/widgets/plans_sheet.dart';
+import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/transcription_allowance_cache.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
+
+import '../support/recording_analytics.dart';
 
 const _freeAllowance = TranscriptionAllowanceSnapshot(mode: 'on_device', reason: 'free_plan', remainingSeconds: 600);
 const _paidAllowance = TranscriptionAllowanceSnapshot(mode: 'managed', reason: 'paid_plan');
@@ -56,11 +63,13 @@ class _Usage extends UsageProvider {
     int? trialDays,
     String? currency,
   }) async {
+    checkoutRequests++;
     await checkoutGate?.future;
     return checkoutAnswer;
   }
 
   Map<String, dynamic>? checkoutAnswer = {'url': 'https://checkout.stripe.com/session'};
+  int checkoutRequests = 0;
 
   /// Holds the checkout request open until the test completes it.
   Completer<void>? checkoutGate;
@@ -165,10 +174,6 @@ Future<_Usage> _pumpSheet(
   Map<String, dynamic>? checkoutAnswer,
   Completer<void>? checkoutGate,
 }) async {
-  tester.view.physicalSize = const Size(430, 2400);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.resetPhysicalSize);
-  addTearDown(tester.view.resetDevicePixelRatio);
   WebViewPlatform.instance = webView;
 
   // The sheet re-reads the plan when it opens; that read still sees the free plan.
@@ -207,9 +212,36 @@ Future<_Usage> _pumpSheet(
 
   if (checkoutAnswer != null) usage.checkoutAnswer = checkoutAnswer;
   usage.checkoutGate = checkoutGate;
+  await _renderSheet(tester, usage, openedFrom: openedFrom);
+
+  opened = true;
+  await tester.ensureVisible(find.byKey(const ValueKey('plans_sheet_upgrade_button')));
+  await tester.tap(find.byKey(const ValueKey('plans_sheet_upgrade_button')));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
+  if (checkoutAnswer == null) {
+    expect(find.byType(PaymentWebViewPage), findsOneWidget);
+  }
+  return usage;
+}
+
+Future<void> _renderSheet(
+  WidgetTester tester,
+  _Usage usage, {
+  String? openedFrom,
+  AuthenticationProvider? auth,
+}) async {
+  tester.view.physicalSize = const Size(430, 2400);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+
   await tester.pumpWidget(
-    ChangeNotifierProvider<UsageProvider>.value(
-      value: usage,
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider<UsageProvider>.value(value: usage),
+        if (auth != null) ChangeNotifierProvider<AuthenticationProvider>.value(value: auth),
+      ],
       child: MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: const [Locale('en')],
@@ -236,27 +268,139 @@ Future<_Usage> _pumpSheet(
   }
   await tester.pump();
   await tester.pump();
-  opened = true;
-  await tester.ensureVisible(find.byKey(const ValueKey('plans_sheet_upgrade_button')));
-  await tester.tap(find.byKey(const ValueKey('plans_sheet_upgrade_button')));
-  await tester.pump();
-  await tester.pump(const Duration(milliseconds: 400));
-  if (checkoutAnswer == null) expect(find.byType(PaymentWebViewPage), findsOneWidget);
+}
+
+_Usage _usageWithPlans(List<Map<String, dynamic>> plans) {
+  final subscription = _subscription(PlanType.basic, _freeAllowance);
+  final usage = _Usage(subscriptionRequest: () async => subscription)
+    ..debugSetSubscription(subscription)
+    ..debugSetAvailablePlans({'plans': plans});
+  addTearDown(usage.dispose);
   return usage;
 }
 
 void main() {
+  late RecordingAnalytics analytics;
+
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     TranscriptionAllowanceCache.clear();
     Env.overrideApiBaseUrl('http://127.0.0.1:1/');
     PlatformManager.initializeForLocalHarness();
+    AnalyticsManager.resetForTesting();
+    analytics = RecordingAnalytics();
+    AnalyticsManager.configure(analytics.adapter);
+    await AnalyticsManager.init();
   });
 
   tearDown(() {
+    AnalyticsManager.resetForTesting();
     TranscriptionAllowanceCache.clear();
     Env.clearApiBaseUrlOverrideForTesting();
+  });
+
+  testWidgets('empty catalog shows the load error with retry and hides Upgrade', (tester) async {
+    await _renderSheet(tester, _usageWithPlans([]));
+
+    expect(tester.takeException(), isNull);
+    final error = find.byType(OmiErrorState);
+    expect(error, findsOneWidget);
+    final l10n = AppLocalizations.of(tester.element(error));
+    expect(find.descendant(of: error, matching: find.text(l10n.tryAgain)), findsOneWidget);
+    expect(find.byKey(const ValueKey('plans_sheet_upgrade_button')), findsNothing);
+    expect(find.byKey(const ValueKey('plans_sheet_terms')), findsNothing);
+    expect(find.byKey(const ValueKey('plans_sheet_privacy')), findsNothing);
+  });
+
+  testWidgets('free purchase links launch the existing legal URLs without starting checkout', (tester) async {
+    final auth = AuthenticationProvider(initializeListeners: false);
+    addTearDown(auth.dispose);
+    final usage = _usageWithPlans([
+      {
+        'id': 'price_unlimited_v2_year',
+        'plan_id': 'unlimited_v2',
+        'title': 'Omi Pro',
+        'interval': 'year',
+        'unit_amount': 26991,
+      },
+    ]);
+    const launcher = MethodChannel('plugins.flutter.io/url_launcher');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final launches = <MethodCall>[];
+    messenger.setMockMethodCallHandler(launcher, (call) async {
+      launches.add(call);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(launcher, null));
+
+    await _renderSheet(tester, usage, auth: auth);
+    final l10n = AppLocalizations.of(tester.element(find.byType(PlansSheet)));
+    final links = [
+      ('plans_sheet_terms', l10n.termsOfUse, 'https://www.omi.me/pages/terms-of-service'),
+      ('plans_sheet_privacy', l10n.privacyPolicy, 'https://www.omi.me/pages/privacy'),
+    ];
+    for (final (key, label, url) in [...links, links.first]) {
+      final link = find.byKey(ValueKey(key));
+      expect(find.descendant(of: link, matching: find.text(label)), findsOneWidget);
+      await tester.ensureVisible(link);
+      await tester.tap(link);
+      await tester.pump();
+      expect(launches.last.method, 'launch');
+      expect(launches.last.arguments['url'], url);
+      expect(launches.last.arguments['useSafariVC'], isTrue);
+    }
+    expect(launches, hasLength(3));
+    expect(usage.checkoutRequests, 0);
+    expect(analytics.propertiesOf('Checkout Opened'), isEmpty);
+    expect(find.byType(PaymentWebViewPage), findsNothing);
+    expect(find.byType(PlansSheet), findsOneWidget);
+    expect(usage.subscription?.subscription.plan, PlanType.basic);
+  });
+
+  testWidgets('monthly-only catalog hides Upgrade until monthly is selected', (tester) async {
+    await _renderSheet(
+      tester,
+      _usageWithPlans([
+        {
+          'id': 'price_unlimited_v2_month',
+          'plan_id': 'unlimited_v2',
+          'title': 'Omi Pro',
+          'interval': 'month',
+          'unit_amount': 2999,
+        },
+      ]),
+    );
+    final upgrade = find.byKey(const ValueKey('plans_sheet_upgrade_button'));
+    expect(upgrade, findsNothing);
+
+    // The legacy layout has a fallback card in the yearly position.
+    final monthlyCard = find.text('Omi Pro · Monthly').last;
+    await tester.ensureVisible(monthlyCard);
+    await tester.tap(monthlyCard);
+    await tester.pump();
+    expect(upgrade, findsOneWidget);
+  });
+
+  testWidgets('Stripe session without a URL emits no checkout opening', (tester) async {
+    final usage = _usageWithPlans([
+      {
+        'id': 'price_unlimited_v2_year',
+        'plan_id': 'unlimited_v2',
+        'title': 'Omi Pro',
+        'interval': 'year',
+        'unit_amount': 26991,
+        'price_string': r'$269.91/yr',
+      },
+    ])
+      ..checkoutAnswer = null;
+    await _renderSheet(tester, usage);
+    final upgrade = find.byKey(const ValueKey('plans_sheet_upgrade_button'));
+    await tester.ensureVisible(upgrade);
+    await tester.tap(upgrade);
+    await tester.pump();
+    expect(find.byType(PaymentWebViewPage), findsNothing);
+    expect(analytics.propertiesOf('Checkout Opened'), isEmpty);
   });
 
   testWidgets('successful checkout refreshes the authoritative subscription and allowance cache', (tester) async {
@@ -269,6 +413,15 @@ void main() {
       onSubscriptionRequest: () => subscriptionRequests++,
     );
 
+    analytics.expectSingle('Checkout Opened', {
+      'plan': 'unlimited_v2',
+      'billing_interval': 'year',
+      'provider': 'stripe',
+    });
+    usage.notifyListeners();
+    await tester.pump();
+    expect(analytics.propertiesOf('Checkout Opened'), hasLength(1));
+
     webView.navigation.navigate(NavigationRequest(url: '${Env.apiBaseUrl}v1/payments/success', isMainFrame: true));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
@@ -277,6 +430,49 @@ void main() {
     expect(usage.subscription?.subscription.plan, PlanType.unlimitedV2);
     expect(TranscriptionAllowanceCache.current?.mode, TranscriptionAllowanceSnapshot.modeManaged);
     expect(find.byType(PlansSheet), findsOneWidget);
+    expect(find.byKey(const ValueKey('plans_sheet_terms')), findsNothing);
+    expect(find.byKey(const ValueKey('plans_sheet_privacy')), findsNothing);
+  });
+
+  testWidgets('paywall variants emit once when their Stripe route presents', (tester) async {
+    final webView = _WebView();
+    WebViewPlatform.instance = webView;
+    final usage = _usageWithPlans([]);
+    await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>.value(
+      value: usage,
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: const [Locale('en')],
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => PaywallCheckout.start(
+                context,
+                priceId: 'price_unlimited_v2_month',
+                plan: 'unlimited_v2',
+                interval: 'month',
+                source: 'onboarding',
+              ),
+              child: const Text('Start checkout'),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('Start checkout'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(PaymentWebViewPage), findsOneWidget);
+    analytics.expectSingle('Checkout Opened', {
+      'plan': 'unlimited_v2',
+      'billing_interval': 'month',
+      'provider': 'stripe',
+      'source': 'onboarding',
+    });
+    webView.navigation.navigate(NavigationRequest(url: '${Env.apiBaseUrl}v1/payments/cancel', isMainFrame: true));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(analytics.propertiesOf('Checkout Opened'), hasLength(1));
   });
 
   testWidgets('cancelled checkout neither reports success nor refreshes subscription state', (tester) async {
@@ -315,6 +511,13 @@ void main() {
       openedFrom: 'free_minutes_warning',
     );
 
+    analytics.expectSingle('Checkout Opened', {
+      'source': 'free_minutes_warning',
+      'plan': 'unlimited_v2',
+      'billing_interval': 'year',
+      'provider': 'stripe',
+    });
+
     // A declined card is answered inside Stripe's page: nothing navigates, the checkout stays.
     await tester.pump(const Duration(seconds: 5));
     expect(find.byType(PaymentWebViewPage), findsOneWidget);
@@ -327,6 +530,7 @@ void main() {
     expect(find.byType(PaymentWebViewPage), findsNothing);
     expect(find.byType(PlansSheet), findsNothing);
     expect(find.text('home'), findsOneWidget);
+    expect(analytics.propertiesOf('Checkout Opened'), hasLength(1));
     expect(subscriptionRequests, 0);
     expect(usage.subscription?.subscription.plan, PlanType.basic);
   });
@@ -347,6 +551,7 @@ void main() {
     expect(find.byType(PlansSheet), findsNothing);
     expect(find.text('home'), findsOneWidget);
     expect(find.text('Your card was declined.'), findsOneWidget, reason: 'the reason is still said');
+    expect(analytics.propertiesOf('Checkout Opened'), isEmpty);
   });
 
   // The answer can come late. It closes the plans it belongs to and nothing else.

@@ -36,6 +36,8 @@ def test_pusher_auto_deploy_tracks_its_shared_lifecycle_and_observability_import
         'backend/scripts/pusher_release_receipt.py',
         'backend/scripts/pusher_semantic_probe.py',
         'backend/scripts/pusher_prod_canary.py',
+        'backend/scripts/listen_canary_routes.py',
+        'backend/scripts/listen_canary_guard.py',
         'backend/scripts/verify_pusher_live_alert_route.py',
         'backend/scripts/runtime_env_capability_contracts.py',
         'backend/scripts/runtime_env_validation/**',

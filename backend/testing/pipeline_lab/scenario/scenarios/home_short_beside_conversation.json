@@ -1,0 +1,125 @@
+{
+  "name": "home_short_beside_conversation",
+  "description": "Owner-account shape 2026-12-03, synthetic. A (0-600 s) is a full conversation, published. A 30 s device-sync piece F (610-640 s) lands at 1500 s, after A locked, and becomes a short card of its own right beside A. S2 (4000-4030 s) is a short capture on its own. With short conversations listed (CONVERSATIONS_V3_HOME_LIST_SHORT, production), F is a fragment of the talk Home already shows and stays hidden; S2 has nothing beside it and stays listed.",
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "A",
+      "origin": "O",
+      "session": "S1",
+      "audio": [
+        0,
+        600
+      ],
+      "transcript_at": 620,
+      "speech": [
+        {
+          "fill": [
+            0.5,
+            598
+          ],
+          "every": 4,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2",
+      "origin": "O",
+      "session": "S2",
+      "audio": [
+        4000,
+        4030
+      ],
+      "transcript_at": 4040,
+      "speech": [
+        {
+          "fill": [
+            4000.5,
+            4029
+          ],
+          "every": 5,
+          "words": 8,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "sync": [
+    {
+      "id": "F",
+      "origin": "O",
+      "audio": [
+        610,
+        640
+      ],
+      "arrives_at": 1500,
+      "speech": [
+        {
+          "fill": [
+            610.5,
+            639
+          ],
+          "every": 5,
+          "words": 8,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "label": "full_talk_listed",
+      "conversation_of": "A",
+      "visible": true,
+      "on_home": true
+    },
+    {
+      "label": "fragment_beside_full_hidden",
+      "conversation_of": "F",
+      "recordings": [
+        "F"
+      ],
+      "visible": false,
+      "on_home": false,
+      "hidden_reason": "below_word_minimum"
+    },
+    {
+      "label": "lone_short_listed",
+      "conversation_of": "S2",
+      "recordings": [
+        "S2"
+      ],
+      "visible": true,
+      "on_home": true,
+      "hidden_reason": "below_word_minimum"
+    }
+  ],
+  "tail_seconds": 1800,
+  "budget": {
+    "reads": 490,
+    "writes": 136,
+    "deletes": 3,
+    "noop_writes": 12,
+    "vendor_calls": {
+      "stt": 0,
+      "llm": 19
+    },
+    "note": "Measured 2026-12-03 at the head that added it (446 reads, 123 writes, 3 deletes, 12 no-op, 0 STT, 17 LLM; the same counts as main, so the rule reads nothing more; caps about +10%). The no-op writes are v3 lease renewals at the frozen lab-clock instant."
+  }
+}
