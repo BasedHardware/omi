@@ -245,3 +245,77 @@ final class OmiRingReadDiagnostics {
         return fields
     }
 }
+
+/// The central, Pigeon handlers and timer callbacks all run on the main queue.
+final class OmiBleAudioBatches<Link: AnyObject> {
+    struct Stream: Hashable {
+        let service: String
+        let characteristic: String
+    }
+
+    private struct Batch {
+        let token: UUID
+        let cancel: () -> Void
+        var values: [Data]
+    }
+
+    private struct Connection {
+        let link: Link
+        var batches: [Stream: Batch] = [:]
+    }
+
+    private var connections: [String: Connection] = [:]
+    private let schedule: (TimeInterval, @escaping () -> Void) -> () -> Void
+    private let send: (String, Stream, [Data]) -> Void
+
+    init(schedule: @escaping (TimeInterval, @escaping () -> Void) -> () -> Void,
+         send: @escaping (String, Stream, [Data]) -> Void) {
+        self.schedule = schedule
+        self.send = send
+    }
+
+    func begin(_ uuid: String, link: Link) {
+        end(uuid)
+        connections[uuid] = Connection(link: link)
+    }
+
+    func append(_ uuid: String, link: Link, stream: Stream, value: Data) {
+        guard connections[uuid]?.link === link else { return }
+        if connections[uuid]?.batches[stream] == nil {
+            let token = UUID()
+            let cancel = schedule(0.2) { [weak self] in
+                guard let self, self.connections[uuid]?.batches[stream]?.token == token else { return }
+                self.flush(uuid, stream: stream)
+            }
+            connections[uuid]?.batches[stream] = Batch(token: token, cancel: cancel, values: [])
+        }
+        connections[uuid]?.batches[stream]?.values.append(value)
+        if connections[uuid]?.batches[stream]?.values.count == 12 {
+            flush(uuid, stream: stream)
+        }
+    }
+
+    func flush(_ uuid: String, stream: Stream) {
+        guard let batch = connections[uuid]?.batches.removeValue(forKey: stream) else { return }
+        deliver(uuid, stream, batch)
+    }
+
+    func flush(_ uuid: String) {
+        guard let streams = connections[uuid]?.batches.keys else { return }
+        for stream in streams { flush(uuid, stream: stream) }
+    }
+
+    func flushAll() {
+        for uuid in Array(connections.keys) { flush(uuid) }
+    }
+
+    func end(_ uuid: String) {
+        guard let connection = connections.removeValue(forKey: uuid) else { return }
+        for (stream, batch) in connection.batches { deliver(uuid, stream, batch) }
+    }
+
+    private func deliver(_ uuid: String, _ stream: Stream, _ batch: Batch) {
+        batch.cancel()
+        send(uuid, stream, batch.values)
+    }
+}
