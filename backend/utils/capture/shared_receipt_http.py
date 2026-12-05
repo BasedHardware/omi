@@ -1,9 +1,9 @@
 """Authenticated reconciliation of a sparse multipart before normal sync admission."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.capture import shared_receipts as receipts
@@ -19,7 +19,12 @@ class SparseFile(receipts.ReceiptQuery):
     sha256: str = Field(pattern=r'^[0-9a-f]{64}$')
 
 
-@router.post('/v2/capture-receipts', include_in_schema=False)
+class SharedCaptureReceiptResponse(BaseModel):
+    version: Literal[1] = 1
+    ranges: list[tuple[int, int]]
+
+
+@router.post('/v2/capture-receipts', response_model=SharedCaptureReceiptResponse)
 async def probe(query: receipts.ReceiptQuery, uid: str = Depends(auth.get_current_user_uid)):
     await run_blocking(db_executor, limit_capture_query, uid)
     try:

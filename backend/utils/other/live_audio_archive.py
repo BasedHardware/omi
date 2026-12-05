@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import uuid
+from functools import cached_property
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterator
 
@@ -41,13 +42,6 @@ class LiveAudioArchive:
         self.inflight: set[asyncio.Task] = set()
         self.capture_session_id = uuid.uuid4().hex
         self.durable = audio_outbox_enabled()
-        query = getattr(getattr(host.request, 'websocket', None), 'query_params', {})
-        self.shared_receipts = (
-            query.get('audio_custody') == '1'
-            and query.get('capture_receipts') == '1'
-            and framed_pack(host.request.uid)
-            and getattr(host, 'is_multi_channel', False) is False
-        )
         self.lock = asyncio.Lock()
         self.uncommitted: dict[int, tuple[CapturePack, int]] = {}
         self.running: set[int] = set()
@@ -70,6 +64,16 @@ class LiveAudioArchive:
         # Retired recording -> successor. A frame still addressed to a retired recording
         # (bound before the switch, appended after) joins the successor, never the sealed row.
         self.retargets: dict[str, str] = {}
+
+    @cached_property
+    def shared_receipts(self) -> bool:
+        query = getattr(getattr(self.host.request, 'websocket', None), 'query_params', {})
+        return (
+            query.get('audio_custody') == '1'
+            and query.get('capture_receipts') == '1'
+            and framed_pack(self.host.request.uid)
+            and getattr(self.host, 'is_multi_channel', False) is False
+        )
 
     def _privacy_lease(self, uid: str) -> SocketLease:
         # One allow-only lease per socket and owner (SCA-3508 L1); never shared across sockets.

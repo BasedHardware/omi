@@ -824,7 +824,7 @@ def _backfill_day_cap_defers(uid: str, lane: SyncLane, repair_identity: Optional
     dependencies=[Depends(shared_receipt_http.expand_upload)],
     status_code=202,
     response_model=SyncJobStartResponse,
-    include_in_schema=False,
+    responses=SYNC_LOCAL_FILES_V2_RESPONSES,
 )
 @router.post(  # v2 async sync-local-files
     "/v2/sync-local-files",
