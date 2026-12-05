@@ -2424,7 +2424,7 @@
       "runs_on": "ubuntu-latest"
     },
     "grafana_sca6845_alert_recovery.yml/recover": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 3,
       "display_name": "recover",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 0,
@@ -2433,7 +2433,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "One standard Linux runner per operator dispatch. The five-minute estimate covers checkout, a handful of Grafana requests, and a small rollback artifact; there is no scheduled or PR load.",
+      "rationale": "One standard Linux runner per manual rollback. The three-minute estimate covers checkout, downloading the existing backup, and a handful of Grafana requests; there is no apply or datasource probe.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -7160,30 +7160,16 @@
       }
     },
     "grafana_sca6845_alert_recovery.yml": {
-      "name": "Recover Grafana alerts from PR 27298",
+      "name": "Restore Grafana alerts from PR 27298",
       "owner": "CI maintainers",
-      "rationale": "SCA-6845 recovery for the three alert definitions changed by #27298. Manual main-only dispatch with the existing prod environment and Grafana alert lock; merging does not run the workflow.",
+      "rationale": "SCA-6845 rollback for the three alert definitions updated by run 47541636970. Manual main-only restore remains under the existing prod environment and Grafana alert lock.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
-            "approved_plan": {
-              "description": "SHA-256 printed by the reviewed dry run (apply only)",
-              "type": "string"
-            },
             "backup_run": {
-              "description": "Production apply run ID holding the preimage (restore only)",
-              "type": "string"
-            },
-            "operation": {
-              "default": "plan",
-              "description": "Preview, apply the reviewed plan, or restore an apply backup",
-              "options": [
-                "plan",
-                "apply",
-                "restore"
-              ],
+              "description": "Approved production apply run ID (47541636970)",
               "required": "true",
-              "type": "choice"
+              "type": "string"
             }
           }
         }
