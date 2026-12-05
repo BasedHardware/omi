@@ -213,10 +213,10 @@ def _probe(pcm16: bytes) -> tuple[bytes, float]:
 
 
 def lid_probe_usd(seconds: float) -> float:
-    """List price of one vendor LID probe, from the repo's finops card (``modulate_prices.json``)."""
-    from testing.pipeline_lab.cassette.adapters import _PRICES
+    """List price of one vendor LID probe."""
+    from testing.pipeline_lab.cassette.adapters import _load_modulate_prices
 
-    micro = json.loads(Path(_PRICES).read_text(encoding='utf-8'))['lid']['micro_usd_per_hour']
+    micro = _load_modulate_prices()['lid']['micro_usd_per_hour']
     return micro / 1_000_000 * float(seconds) / 3600
 
 

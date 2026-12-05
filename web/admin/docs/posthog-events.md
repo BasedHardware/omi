@@ -161,7 +161,7 @@ David Zhang, 2026-11-23 (SCA-3665); budget under $500 a month.
 
 The ingestion config lives in
 [`contracts/analytics/posthog.json`](../../../contracts/analytics/posthog.json):
-the ordered Hog transformations (project `302298`), the keep-list, the 2%
+the ordered Hog transformations, the keep-list, the 2%
 default, warehouse syncs, the budget and price tiers, and one entry per event
 with its measured `est_events_per_day`, `identified`, `purpose` and `reader`.
 It is the source of truth; this page does not repeat its rates.
@@ -312,14 +312,11 @@ After step A, drift against the checked-in file should show only this event's
 keep-list and drop-stage input changes. At step B, plan and apply the
 checked-in file after the first full UTC day matches the raw-row reader.
 
-The waiver cap was raised from $660 to $675 on 2026-12-04 to keep `MCP Active`
-in full; David's own confirmation of that raise was pending when it merged
-(the waiver's `reason` records it).
-
-For the $660 waiver (David, 2026-11-23: `/flags` traffic from old builds such
-as Android 1.0.573 cannot be cut without user-visible flag fallbacks), four
-events with only presence checks or long-unviewed insights as readers also take
-the 2% default: `Rewind Screenshot Viewed`, `Battery Indicator Clicked`,
+The waiver cap is tracked in `contracts/analytics/posthog.json` (`budget.waiver`): it
+covers residual `/flags` requests from older mobile builds and returns to the target
+budget once those builds upgrade (see `budget.waiver.reason`). Separately, four events with only presence
+checks or long-unviewed insights as readers also take the 2% default:
+`Rewind Screenshot Viewed`, `Battery Indicator Clicked`,
 `Apple Reminders Sync Completed` and `Action Items Page Opened`.
 
 ### Sampled windows on 2026-10-17
