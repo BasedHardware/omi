@@ -593,3 +593,256 @@ def test_allowed_decision_ends_the_parked_hold_for_the_age_proxy(monkeypatch):
         )
         == 1860
     )
+
+
+# --- A unit whose shared capture_span intake is gone (SCA: admission ValueError loop) ---
+
+
+def _drop_intake(store):
+    del store.rows['intakes', 'bp_job']
+
+
+def test_missing_intake_prices_backfill_from_the_unit_duration(monkeypatch, caplog):
+    store, queue, lease, reserve = setup(monkeypatch)
+    _drop_intake(store)
+    duration = store.rows['jobs', 'segment']['duration_seconds']
+    assert duration > 0
+    receipt = authorize(store, tokens(lease), now=1)
+    assert receipt == {'allowed': ['segment'], 'retry_after': {}, 'held_reason': {}}
+    # The non-fresh lane by the same priority fallback, reserving the unit's own length.
+    # Its own key: the shared content key may cover only a sibling's length.
+    reserve.assert_called_once_with('synthetic-owner', 'content:unit:segment', duration * 1000)
+    # The lane is unknown without the intake, so the fresh fair-use checks run too.
+    admission.get_hard_restriction_status.assert_called_once()
+    assert store.rows['jobs', 'segment']['compute_decision']['outcome'] == 'allowed'
+    assert 'batch_compute_admission_unevaluated' not in caplog.text
+    assert queue.complete(WorkResult('segment', 'gs://synthetic/result'), lease.token, 2)
+
+
+def test_missing_intake_at_recent_priority_keeps_fresh_fair_use_checks(monkeypatch):
+    # A fresh-lane catch-up unit leases at RECENT; without its intake the lane cannot be proven,
+    # so a fresh restriction or daily ceiling must still hold it before any backfill reservation.
+    store, _, lease, reserve = setup(monkeypatch, priority=1, lane='fresh')
+    _drop_intake(store)
+    admission.get_hard_restriction_status.return_value = (True, 900)
+    assert authorize(store, tokens(lease), now=1) == {
+        'allowed': [],
+        'retry_after': {'segment': 900},
+        'held_reason': {'segment': 'fair_use_restricted'},
+    }
+    admission.get_hard_restriction_status.return_value = (False, None)
+    admission.is_daily_audio_ceiling_exceeded.return_value = True
+    daily = authorize(store, tokens(lease), now=1)
+    assert daily['allowed'] == [] and daily['held_reason'] == {'segment': 'daily_audio_ceiling'}
+    reserve.assert_not_called()
+
+
+def test_missing_intake_at_fresh_priority_keeps_the_fresh_checks(monkeypatch):
+    store, _, lease, reserve = setup(monkeypatch, fresh=True)
+    _drop_intake(store)
+    assert authorize(store, tokens(lease), now=1)['allowed'] == ['segment']
+    reserve.assert_not_called()
+    admission.get_hard_restriction_status.assert_called_once()
+
+
+@pytest.mark.parametrize('funding', [False, True])
+@pytest.mark.parametrize('duration', [0, -5, float('nan'), float('inf'), None, 'thirty', True, 'absent'])
+def test_missing_intake_without_a_unit_duration_records_a_durable_hold(monkeypatch, caplog, duration, funding):
+    store, queue, lease, reserve = setup(monkeypatch)
+    # The funding gate parses duration_seconds too; the hold must come first.
+    monkeypatch.setattr(admission, 'cap_dispatch_enabled', lambda *a: funding)
+    monkeypatch.setattr(admission, 'batch_admission', Mock(return_value=(True, 'entitled')))
+    _drop_intake(store)
+    if duration == 'absent':
+        del store.rows['jobs', 'segment']['duration_seconds']
+    else:
+        store.rows['jobs', 'segment']['duration_seconds'] = duration
+    receipt = authorize(store, tokens(lease), now=1)
+    assert receipt == {
+        'allowed': [],
+        'retry_after': {'segment': admission.INTAKE_MISSING_HOLD_SECONDS},
+        'held_reason': {'segment': 'intake_missing'},
+    }
+    assert admission.INTAKE_MISSING_HOLD_SECONDS == 86400
+    reserve.assert_not_called()
+    assert 'batch_compute_admission_unevaluated' not in caplog.text
+    assert 'compute_admission_token' not in store.rows['jobs', 'segment']
+    # The worker's defer turns the receipt into a durable decision with the long retry.
+    assert queue.defer(
+        'segment',
+        lease.token,
+        2,
+        receipt['retry_after']['segment'],
+        held_reason='intake_missing',
+        admission_refused=True,
+    )
+    job = store.rows['jobs', 'segment']
+    assert job['compute_decision'] == {'reason': 'intake_missing', 'outcome': 'held', 'at': 2}
+    assert job['last_policy_hold'] == {'reason': 'intake_missing', 'at': 2}
+    assert job['available_at'] == 2 + 86400 and job['attempt'] == 0
+
+
+def test_missing_intake_fresh_unit_without_a_duration_is_held_too(monkeypatch):
+    store, _, lease, reserve = setup(monkeypatch, fresh=True)
+    _drop_intake(store)
+    store.rows['jobs', 'segment']['duration_seconds'] = 0
+    assert authorize(store, tokens(lease), now=1) == {
+        'allowed': [],
+        'retry_after': {'segment': admission.INTAKE_MISSING_HOLD_SECONDS},
+        'held_reason': {'segment': 'intake_missing'},
+    }
+    reserve.assert_not_called()
+
+
+def test_missing_intake_siblings_each_reserve_their_own_audio(monkeypatch):
+    # The Redis guard charges a key once; two siblings under the shared content key would be
+    # admitted while only the first one's length was reserved.
+    monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '100')
+    store = MemoryStore()
+    units = [
+        replace(
+            item(segment, owner='synthetic-owner', duration=duration, priority=2, unit_kind='capture_span'),
+            privacy_generation=0,
+            requires_compute_admission=True,
+        )
+        for segment, duration in (('first', 40), ('second', 25))
+    ]
+    binding = ProjectionBinding('synthetic-owner', 'bp_job', 'content', ('first', 'second'))
+    admit(
+        store,
+        units,
+        binding,
+        0,
+        namespace='batch_pipeline_test_spend',
+        intake={'owner_id': 'synthetic-owner', 'segment_ids': ['first', 'second'], 'total_audio_seconds': 65},
+    )
+    _drop_intake(store)
+    for segment in ('first', 'second'):
+        store.rows['jobs', segment].update(state='leased', token=f'{segment}-token', lease_until=1000.0, attempt=1)
+    monkeypatch.setattr(admission, 'get_hard_restriction_status', Mock(return_value=(False, None)))
+    monkeypatch.setattr(admission, 'is_daily_audio_ceiling_exceeded', Mock(return_value=False))
+    reserve = Mock(return_value=SimpleNamespace(allowed=True))
+    monkeypatch.setattr(admission, 'reserve_backfill_speech', reserve)
+    leases = [{'segment_id': s, 'token': f'{s}-token'} for s in ('first', 'second')]
+    assert sorted(authorize(store, leases, now=1)['allowed']) == ['first', 'second']
+    assert sorted(c.args for c in reserve.call_args_list) == [
+        ('synthetic-owner', 'content:unit:first', 40_000),
+        ('synthetic-owner', 'content:unit:second', 25_000),
+    ]
+
+
+def test_receipt_with_the_intake_missing_hold_passes_the_worker_decoder(monkeypatch):
+    store, _, lease, _ = setup(monkeypatch)
+    _drop_intake(store)
+    store.rows['jobs', 'segment']['duration_seconds'] = 0
+    receipt = authorize(store, tokens(lease), now=1)
+    client = ComputeClient(
+        'https://synthetic.invalid',
+        'synthetic',
+        'dev',
+        token=lambda: 'synthetic',
+        send=lambda *a, **k: BytesIO(json.dumps(receipt).encode()),
+    )
+    assert client([lease]) == receipt
+
+
+def test_intake_missing_hold_reason_is_a_bounded_metric_label():
+    registry = CollectorRegistry()
+    QueueMetrics(registry).record('admission_policy_deferred', reason='intake_missing')
+    assert (
+        registry.get_sample_value('omi_batch_pipeline_admission_hold_reasons_total', {'reason': 'intake_missing'}) == 1
+    )
+
+
+def test_privacy_fence_runs_before_the_missing_intake_fallback(monkeypatch):
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+    from tests.unit.test_batch_pipeline_scheduler import MemoryTransaction
+
+    store, _, lease, reserve = setup(monkeypatch)
+    _drop_intake(store)
+    store.rows['jobs', 'segment']['duration_seconds'] = 0
+
+    def fenced(tx, uid, conversation_ids=(), expected_generation=None):
+        raise BatchPrivacyBlocked('synthetic deletion')
+
+    monkeypatch.setattr(MemoryTransaction, 'check_privacy', fenced)
+    receipt = authorize(store, tokens(lease), now=1)
+    assert receipt['held_reason'] == {'segment': 'privacy_blocked'}
+    assert receipt['retry_after'] == {'segment': 30}
+    reserve.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'case, reason',
+    [
+        ('no_content_id', 'no_content_id'),
+        ('zero_duration', 'zero_duration'),
+        ('dependency', 'other'),
+        ('dependency_without_intake', 'intake_missing'),
+    ],
+)
+def test_unevaluated_warning_carries_a_bounded_reason(monkeypatch, caplog, case, reason):
+    store, _, lease, reserve = setup(monkeypatch)
+    if case == 'no_content_id':
+        store.rows['jobs', 'segment']['projection_binding']['content_id'] = ''
+    elif case == 'zero_duration':
+        store.rows['intakes', 'bp_job']['total_audio_seconds'] = 0
+    else:
+        reserve.side_effect = TimeoutError('synthetic Redis unavailable')
+        if case == 'dependency_without_intake':
+            _drop_intake(store)
+    receipt = authorize(store, tokens(lease), now=1)
+    assert receipt['allowed'] == [] and receipt['held_reason'] == {}
+    assert receipt['retry_after'] == {'segment': 30}
+    lines = [r.getMessage() for r in caplog.records if 'batch_compute_admission_unevaluated' in r.getMessage()]
+    assert len(lines) == 1
+    assert lines[0].endswith(f' reason={reason}')
+    assert 'synthetic-owner' not in lines[0] and 'bp_job' not in lines[0] and 'segment' not in lines[0]
+
+
+def test_surviving_unit_of_a_partially_purged_intake_passes_admission(monkeypatch):
+    """(c) After a conversation purge trims a shared intake, its other conversation's unit is admitted."""
+    from database.batch_pipeline_purge import trimmed_intake
+
+    monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '100')
+    store = MemoryStore()
+    units = [
+        replace(
+            item(segment, owner='synthetic-owner', duration=duration, priority=2, unit_kind='capture_span'),
+            privacy_generation=0,
+            requires_compute_admission=True,
+        )
+        for segment, duration in (('purged', 40), ('survivor', 25))
+    ]
+    binding = ProjectionBinding('synthetic-owner', 'bp_job', 'content', ('purged', 'survivor'))
+    admit(
+        store,
+        units,
+        binding,
+        0,
+        namespace='batch_pipeline_test_spend',
+        intake={
+            'owner_id': 'synthetic-owner',
+            'segment_ids': ['purged', 'survivor'],
+            'total_audio_seconds': 65,
+            'repair_languages': {'purged': {'stt_language': 'en'}, 'survivor': {'stt_language': 'en'}},
+        },
+    )
+    # The partial purge's single write: the purged unit and all of its intake data go, the total is recomputed.
+    intake = store.rows['intakes', 'bp_job']
+    store.rows['intakes', 'bp_job'] = trimmed_intake(intake, {'purged'}, {'survivor': 25.0})
+    assert store.rows['intakes', 'bp_job']['segment_ids'] == ['survivor']
+    assert store.rows['intakes', 'bp_job']['total_audio_seconds'] == 25.0
+    assert store.rows['intakes', 'bp_job']['repair_languages'] == {'survivor': {'stt_language': 'en'}}
+    # The survivor holds a lease (as after the scheduler's ready -> leased transition).
+    store.rows['jobs', 'survivor'].update(state='leased', token='survivor-token', lease_until=1000.0, attempt=1)
+    monkeypatch.setattr(admission, 'get_hard_restriction_status', Mock(return_value=(False, None)))
+    monkeypatch.setattr(admission, 'is_daily_audio_ceiling_exceeded', Mock(return_value=False))
+    reserve = Mock(return_value=SimpleNamespace(allowed=True))
+    monkeypatch.setattr(admission, 'reserve_backfill_speech', reserve)
+    receipt = authorize(store, [{'segment_id': 'survivor', 'token': 'survivor-token'}], now=1)
+    assert receipt == {'allowed': ['survivor'], 'retry_after': {}, 'held_reason': {}}
+    reserve.assert_called_once_with('synthetic-owner', 'content', 25_000)
+    assert store.rows['jobs', 'survivor']['compute_admission_token'] == 'survivor-token'

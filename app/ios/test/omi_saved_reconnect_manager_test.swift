@@ -64,11 +64,13 @@ enum OmiBleDiscoveryNaming {
 struct TestDeliveryError: Error { let code = "test" }
 final class TestFlutterApi {
     var disconnectReasons: [String?] = []
+    var deliveries: [String] = []
     func onBluetoothStateChanged(state: String, completion: (Bool) -> Void) { completion(true) }
     func onStateRestored(peripheralUuids: [String], completion: (Bool) -> Void) { completion(true) }
     func onPeripheralDiscovered(peripheral: BlePeripheral, completion: (Bool) -> Void) { completion(true) }
     func onPeripheralDisconnected(peripheralUuid: String, error: String?, completion: (Result<Void, TestDeliveryError>) -> Void) {
         disconnectReasons.append(error)
+        deliveries.append("disconnect")
         completion(.success(()))
     }
 }
@@ -126,6 +128,13 @@ final class ManagerHarness {
     // Production holds an optional central (created after the accessory session activates).
     var centralManager: TestCentral? { testCentral }
     var flutterApi: TestFlutterApi? = TestFlutterApi()
+    lazy var audioBatches = OmiBleAudioBatches<TestPeripheral>(
+        schedule: { [queue] delay, flush in
+            let task = TestWorkItem(block: flush)
+            queue.asyncAfter(deadline: queue.now + delay, execute: task)
+            return { task.cancel() }
+        }, send: { [weak self] _, _, _ in self?.flutterApi?.deliveries.append("audio") }
+    )
     var dartConnectionTargets: Set<String> = []
     var deferredConnects: [String] = []
     var deferredConnectCalls: [String] = []
@@ -182,6 +191,7 @@ final class ManagerHarness {
     func peripheralUuidString(_ peripheral: TestPeripheral) -> String { peripheral.identifier.uuidString }
     func fullUuidString(_ uuid: CBUUID) -> String { uuid.uuidString }
     func cleanupPeripheral(_ uuid: String) {
+        audioBatches.end(uuid)
         headlessRetiringLinks.remove(uuid)
         failedReadyRequests.remove(uuid)
     }
@@ -192,6 +202,9 @@ final class ManagerHarness {
     func getBluetoothState() -> String { "on" }
     func appendLifecycleEvent(_ event: String) {}
     func markBackgroundTelemetryStart() {}
+    func beginPowerPolicies(for peripheral: TestPeripheral, uuid: String) {
+        audioBatches.begin(uuid, link: peripheral)
+    }
     func startScan(timeout: Int, serviceUuids: [String]) {}
     func completedBleServices(for peripheral: TestPeripheral) -> [Int]? { nil }
     func completeDeviceReady(_ peripheral: TestPeripheral, uuid: String, bleServices: [Int], source: String) {}
@@ -325,7 +338,11 @@ final class ManagerHarness {
             let (manager, peripheral, uuid) = fixture()
             peripheral.state = .connected
             manager.readyRequests.insert(uuid)
+            manager.beginPowerPolicies(for: peripheral, uuid: uuid)
+            manager.audioBatches.append(uuid, link: peripheral,
+                                        stream: .init(service: "service", characteristic: "audio"), value: Data([1]))
             manager.reportDiscoveryFailure(peripheral: peripheral, uuid: uuid, reason: "timeout")
+            precondition(manager.flutterApi?.deliveries == ["audio", "disconnect"], "discovery failure overtook trailing audio")
             precondition(manager.testCentral.disconnects == 1, "unusable connected link was left in place")
             precondition(peripheral.state == .connected, "CoreBluetooth state should change on its callback")
             let retryAt = manager.savedSetupRetryAfter[uuid]!

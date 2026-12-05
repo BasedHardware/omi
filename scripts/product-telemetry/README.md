@@ -187,3 +187,5 @@ not on v3 conversations have no listed `v3_derived` rows and are not counted.
 The per-account read uses the `owner_id` + `enqueued_at` index of the batch
 job collection and the collection-group index (`created_at`, `id`) of
 `conversations`.
+
+The [Churn factors dashboard](readiness/README.md) builds on this reader. Its manifest covers conversation readiness, batch-stage timing, paid churn and diagnostic screen openings.

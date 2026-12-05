@@ -13,7 +13,7 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'প্রায় ১২ ঘণ্টা পরপর Omi সাপোর্টকে প্রতিটি অংশ রেকর্ডের সঠিক সময়, আপলোড ও নিশ্চিতকরণের অবস্থা এবং ডিভাইসের অবস্থা জানান। রিপোর্ট আপনার অ্যাকাউন্টের সঙ্গে যুক্ত থাকে এবং ৩০ দিন রাখা হয়। এতে অডিও বা কথোপকথনের লেখা থাকে না। এই স্ক্রিন খুললেও রিপোর্ট পাঠানো হয়, প্রতি মিনিটে সর্বোচ্চ একবার।';
+      'হারিয়ে যাওয়া রেকর্ডিংয়ের কারণ খুঁজতে Omi সাপোর্টে রেকর্ডিংয়ের সময়, আপলোডের অবস্থা ও ডিভাইসের অবস্থা পাঠান। রিপোর্টে অডিও বা প্রতিলিপি থাকে না।';
 
   @override
   String get sessionExpiredSignInAgain => 'সেশনের মেয়াদ শেষ হয়েছে — আবার সাইন ইন করুন।';
@@ -13589,7 +13589,7 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get connectAgentComputerAgentsSubtitle =>
-      'একটি প্রম্পট কপি করুন। Omi শুধু সেই এজেন্টের জন্য একটি চাবি তৈরি করে নিরাপদে পাঠায়।';
+      'Muse সাইন ইন করে। বাকিরা প্রত্যেকে শুধু তাদের জন্যই কী সহ একটি প্রম্পট পায়, যা নিরাপদভাবে পাঠানো হয়।';
 
   @override
   String get connectAgentOtherAgent => 'অন্য এজেন্ট';
@@ -16623,4 +16623,232 @@ class AppLocalizationsBn extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'কাছাকাছি নেই ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'রেকর্ডিং';
+
+  @override
+  String get recapRecordedExplainer => 'এই রিক্যাপের কথোপকথনগুলিতে রেকর্ড করা কথা।';
+
+  @override
+  String get recapScreenTimeTitle => 'স্ক্রিন টাইম';
+
+  @override
+  String get recapScreenTimeExplainer => 'Mac-এর জন্য Omi থেকে। 5 মিনিটের বেশি বিরতি গণনা করা হয় না।';
+
+  @override
+  String get recapNoMemories => 'এই রিক্যাপে কোনো নতুন স্মৃতি নেই।';
+
+  @override
+  String get recapNoTasks => 'এই রিক্যাপে কোনো নতুন কাজ নেই।';
+
+  @override
+  String get newOwnerOfferTitle => 'যাওয়ার আগে';
+
+  @override
+  String get newOwnerOfferSubtitle => 'নতুন মালিকদের জন্য এককালীন দামে Omi Pro-র প্রথম বছর নিন।';
+
+  @override
+  String get newOwnerOfferPeriod => 'প্রথম বছরের জন্য';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'তারপর $regular/বছর। যেকোনো সময় বাতিল করুন।';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'অফার শেষ হবে $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'অফারটি নিন';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'আজ $price চার্জ করা হবে। সেটিংস > পরিকল্পনা এবং ব্যবহার থেকে বাতিল না করলে $regular/বছর দামে নবায়ন হবে।';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro-র প্রথম বছর $price-এ, $date পর্যন্ত';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'নতুন মালিকের দামের শেষ দিন';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return '$price-এ Pro-র প্রথম বছরের অফার শেষ হবে $date';
+  }
+
+  @override
+  String get connectAgentAdd => 'একটি এজেন্ট যোগ করুন';
+
+  @override
+  String get connectAgentAddTitle => 'একটি এজেন্ট যোগ করুন';
+
+  @override
+  String get connectAgentAddBody =>
+      'যে এজেন্টটি সংযোগ করতে চান তার একটি নাম দিন। এর নিজস্ব একটি কী থাকে, ফলে এটি সর্বশেষ কখন Omi ব্যবহার করেছে তা আপনি দেখতে পারবেন এবং এটি আলাদাভাবে বাতিল করতে পারবেন।';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, আমার সহকারী…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'এজেন্টের জন্য একটি নাম লিখুন।';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return '$max অক্ষর বা তার কম ব্যবহার করুন।';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => '“(Omi app)” ছাড়া অন্য নাম ব্যবহার করুন।';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'আপনি ইতিমধ্যে $name নামের একটি এজেন্ট সংযোগ করেছেন। পরিবর্তে তালিকা থেকে সেটি খুলুন।';
+  }
+
+  @override
+  String get connectAgentCopyKeyInstead => 'লিঙ্ক খুলতে পারছেন না? পরিবর্তে কী কপি করুন';
+
+  @override
+  String get connectAgentCopyKeyHint => 'যেসব এজেন্ট গোপন তথ্য শুধু আপনার নিজে পূরণ করা ভল্টে রাখে, তাদের জন্য।';
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'কী কপি হয়েছে। শুধু আপনার এজেন্টের সিক্রেট ভল্টে পেস্ট করুন, তারপর ক্লিপবোর্ড পরিষ্কার করুন।';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'সরাসরি কী কপি করবেন?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'এই কী যার হাতে থাকবে, সে আপনি এটি বাতিল না করা পর্যন্ত আপনার Omi স্মৃতি ও কথোপকথন পড়তে পারবে। শুধু $name-এর সিক্রেট ভল্টে পেস্ট করুন, কখনোই চ্যাটে নয়।';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'কী কপি করুন';
+
+  @override
+  String get connectAgentKeyWhat => 'কী';
+
+  @override
+  String get connectAgentReconnect => 'নতুন লিঙ্ক দিয়ে আবার সংযোগ করুন';
+
+  @override
+  String get connectAgentSignInSubtitle => 'Omi সাইন ইন দিয়ে সংযোগ হয়';
+
+  @override
+  String connectAgentUsesConnection(String app) {
+    return 'আপনার $app সংযোগ ব্যবহার করে';
+  }
+
+  @override
+  String get connectAgentYourAgents => 'অন্যান্য এজেন্ট';
+
+  @override
+  String get connectAgentYourAgentsSubtitle => 'কোডিং এজেন্ট এবং MCP বোঝা যেকোনো এজেন্ট। যত খুশি যোগ করুন।';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return '$name বিচ্ছিন্ন করবেন?';
+  }
+
+  @override
+  String get connectMuseSubtitle => 'Muse Omi-তে সাইন ইন করে। কপি করার কোনো কী নেই।';
+
+  @override
+  String get connectMuseStepPrompt => 'প্রম্পটটি Muse-এ পেস্ট করুন';
+
+  @override
+  String get connectMuseStepPromptBody => 'Muse Omi সংযোগ সেট আপ করে এবং আপনার কাছে ক্লায়েন্ট আইডি চায়।';
+
+  @override
+  String get connectMuseStepClientId => 'Omi-এর ক্লায়েন্ট আইডি লিখুন';
+
+  @override
+  String connectMuseStepClientIdBody(String clientId) {
+    return 'Muse জিজ্ঞেস করলে $clientId লিখুন এবং ক্লায়েন্ট সিক্রেট ফাঁকা রাখুন।';
+  }
+
+  @override
+  String get connectMuseStepApprove => 'লিঙ্কটি খুলুন এবং Omi-তে সাইন ইন করুন';
+
+  @override
+  String get connectMuseStepApproveBody =>
+      'Muse আপনাকে সাইন ইন লিঙ্ক পাঠাবে। এখানে যে অ্যাকাউন্ট ব্যবহার করেন সেই অ্যাকাউন্ট দিয়ে Omi অনুমোদন করুন, তারপর ফিরে আসুন।';
+
+  @override
+  String get connectMuseCopyClientId => 'ক্লায়েন্ট আইডি কপি করুন';
+
+  @override
+  String get connectMuseClientIdWhat => 'ক্লায়েন্ট আইডি';
+
+  @override
+  String get homeAgentCardTitle => 'যে AI টুলগুলো আপনি ইতিমধ্যে ব্যবহার করছেন সেগুলো Omi-এর সাথে সংযোগ করুন';
+
+  @override
+  String get homeAgentCardBody =>
+      'ChatGPT, Claude বা আপনার নিজের এজেন্ট সংযোগ করুন, যাতে এটি আপনার কথোপকথন ও স্মৃতি থেকে উত্তর দিতে পারে।';
+
+  @override
+  String get onboardingAiToolsTitle => 'আপনি কোন AI ব্যবহার করেন?';
+
+  @override
+  String get onboardingAiToolsSubtitle => 'Omi তাদের আপনার স্মৃতি ও কথোপকথন দিতে পারে। প্রযোজ্য সবগুলি বেছে নিন।';
+
+  @override
+  String get onboardingAiToolsCoding => 'কোডিং এজেন্ট';
+
+  @override
+  String get onboardingAiToolsPersonal => 'ব্যক্তিগত এজেন্ট';
+
+  @override
+  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
+
+  @override
+  String get onboardingAiToolsOther => 'অন্যান্য';
+
+  @override
+  String get onboardingAiToolsConnect => 'এখনই সংযোগ করুন';
+
+  @override
+  String get onboardingAiToolsLater => 'পরে';
+
+  @override
+  String get connectAgentAgents => 'এজেন্টসমূহ';
+
+  @override
+  String get connectAgentWaitingToConnect => 'সংযোগের অপেক্ষায়';
+
+  @override
+  String get connectAgentLinkOnce => 'লিংকটি একবার কাজ করে এবং ১ ঘণ্টা পর মেয়াদ শেষ হয়।';
+
+  @override
+  String get connectAgentNewLinkShort => 'নতুন লিংক';
+
+  @override
+  String get onboardingAiToolsNone => 'আমি কোনো AI টুল ব্যবহার করি না';
+
+  @override
+  String get onboardingAiToolsPick => 'Omi-এর সাথে সংযোগ করতে একটি বেছে নিন।';
+
+  @override
+  String get deviceLinkNotConnected => 'সংযুক্ত নয়';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return '$time থেকে সংযুক্ত নয়';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device কাছাকাছি নেই';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'এটি কাছে আনুন অথবা চার্জ আছে কিনা পরীক্ষা করুন';
 }

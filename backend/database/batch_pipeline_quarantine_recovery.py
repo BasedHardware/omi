@@ -17,10 +17,16 @@ from database.batch_pipeline_policy import (
     record_policy_observations,
 )
 from database.batch_pipeline_projection_protocol import ProjectionBlocked, normalized_binding
-from config.batch_language_recovery import MAX_AUDIO_SECONDS, language_guarded
+from config.batch_language_recovery import MAX_AUDIO_SECONDS, SPEECH_FLOOR_SECONDS, below_speech_floor, language_guarded
 from config.batch_paid_attempt import attempted, renewed, retryable
 from utils.batch_pipeline.correctness_metrics import record as record_correctness, record_recovery_settlement
-from utils.batch_pipeline.contracts import WorkResult, held_vad_census, held_silence_allowed, held_result_allowed
+from utils.batch_pipeline.contracts import (
+    WorkResult,
+    held_vad_census,
+    held_silence_allowed,
+    held_result_allowed,
+    worker_vad_speech,
+)
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
 from utils.batch_pipeline.input_retention import (
     held_input_leg,
@@ -54,6 +60,35 @@ def has_words_receipt(marker):
         for provider, receipt in receipts.items()
         if provider in {'modulate', 'soniox'}
     )
+
+
+def has_speech_floor_intent(marker):
+    """A token-bound no-vendor floor close, kept separate from paid words receipts."""
+    intent = marker.get('no_vendor_call') if isinstance(marker, dict) else None
+    if not isinstance(intent, dict) or set(intent) != {'version', 'reason', 'vad_speech_seconds', 'floor_seconds'}:
+        return False
+    measured, floor = intent['vad_speech_seconds'], intent['floor_seconds']
+    return (
+        type(intent['version']) is int
+        and intent['version'] == 1
+        and intent['reason'] == 'speech_floor'
+        and type(measured) in {int, float}
+        and math.isfinite(measured)
+        and type(floor) in {int, float}
+        and math.isfinite(floor)
+        and 0 < floor <= 10
+        and 0 <= measured < floor
+        and not marker.get('recognizers')
+        and not marker.get('paid_attempt')
+        and not marker.get('paid_state')
+    )
+
+
+def speech_floor_intent_matches(marker, floor_limit_seconds, measured_seconds):
+    if not has_speech_floor_intent(marker):
+        return False
+    intent = marker['no_vendor_call']
+    return intent['floor_seconds'] == floor_limit_seconds and intent['vad_speech_seconds'] == measured_seconds
 
 
 def _entitled_for_allowance_release(owner_id: str) -> bool:
@@ -112,6 +147,46 @@ def _decrement_allowance_hold(tx: Any, hold: dict[str, Any] | None, owner_key_va
     tx.put(ALLOWANCE_OWNERS, owner_key_value, hold)
 
 
+RECOVERY_WALK_CURSOR = 'quarantine_recovery_walk'
+RECOVERY_PARK_CURSOR = 'quarantine_recovery_park'
+
+
+def recovery_walk_cursor(store, key=RECOVERY_WALK_CURSOR):
+    return store.run(lambda tx: tx.get('control', key))
+
+
+def checkpoint_recovery_walk(store, previous, after, key=RECOVERY_WALK_CURSOR):
+    def commit(tx):
+        if tx.get('control', key) == previous:
+            tx.put('control', key, {'after': after, 'revision': previous.get('revision', 0) + 1})
+
+    store.run(commit)
+
+
+def held_recovery_can_prepare(job):
+    marker = job.get('recovery') or {}
+    if _active_operator_intent(job):
+        return False
+    settled = marker.get('settled_at')
+    redriven = job.get('held_requeued_at')
+    quarantined = job.get('quarantined_at')
+    if (
+        isinstance(settled, (int, float))
+        and isinstance(redriven, (int, float))
+        and isinstance(quarantined, (int, float))
+        and not any(isinstance(stamp, bool) for stamp in (settled, redriven, quarantined))
+    ):
+        # A fenced redrive created a later worker attempt. Its quarantine
+        # cannot reuse the settled recovery token from the previous episode.
+        if 0 < settled <= redriven <= quarantined:
+            return True
+    # Never replace a provider attempt solely because a row says "held".
+    return not any(
+        key in marker
+        for key in ('started_at', 'settled_at', 'recognizers', 'provider', 'paid_attempt', 'missing_result_history')
+    )
+
+
 class RecoveryStore(RecoveryFence):
     # Serving workers resolve an unpinned part from their own env; operator
     # subclasses replace this with explicit server settings or None (refuse).
@@ -126,6 +201,27 @@ class RecoveryStore(RecoveryFence):
             if expire_input_in_transaction(tx, job, now):
                 return 'expired'
             return expire_held_in_transaction(tx, job, now)
+
+        return self.store.run(commit)
+
+    def park_quarantined(self, segment_id, now, *, before):
+        """Remove a dormant GPU hold from queues while its staged input is still recoverable."""
+
+        def commit(tx):
+            job, _ = self.checked(tx, segment_id)
+            quarantined_at = job.get('quarantined_at', 0)
+            staged = staged_enqueue(job)
+            if (
+                type(quarantined_at) not in (float, int)
+                or not 0 < quarantined_at < before
+                or staged is None
+                or now - staged >= TERMINAL_SECONDS
+                or not Scheduler.held_requeue_eligible(tx, job, now, allow_dead=False)
+            ):
+                return False
+            job.update(state='quarantine_parked', recovery_state='parked', quarantine_parked_at=now)
+            tx.put('jobs', segment_id, job)
+            return True
 
         return self.store.run(commit)
 
@@ -222,10 +318,12 @@ class RecoveryStore(RecoveryFence):
                 or result
             ):
                 return None
-            if job.get('recovery_state') == 'held' and not job.get('recovery'):
+            if job.get('recovery_state') == 'held' and held_recovery_can_prepare(job):
+                previous = job.get('recovery') or {}
+                job.pop('recovery_wake', None)
                 job['recovery'] = {
                     'token': token,
-                    'epoch': 1,
+                    'epoch': previous.get('epoch', 0) + 1,
                     'privacy_generation': binding.privacy_generation,
                     'prepared_at': now,
                 }
@@ -325,6 +423,8 @@ class RecoveryStore(RecoveryFence):
         provider="legacy_sync",
         operator_paid_attempt=False,
         local_silence=False,
+        speech_floor_seconds=None,
+        speech_floor_limit_seconds=None,
         legacy_usage_period=None,
     ):
         """``legacy_usage_period`` records a legacy funding decision (SCA-6157) with the intent."""
@@ -356,6 +456,39 @@ class RecoveryStore(RecoveryFence):
                     'reason': 'strict_vad_silence',
                     'vad_speech_seconds': 0,
                 }
+            if speech_floor_seconds is not None:
+                if (
+                    not isinstance(speech_floor_seconds, (int, float))
+                    or isinstance(speech_floor_seconds, bool)
+                    or not isinstance(speech_floor_limit_seconds, (int, float))
+                    or isinstance(speech_floor_limit_seconds, bool)
+                ):
+                    raise ValueError('speech-floor limit requires its measured VAD evidence')
+                floor_measure = float(speech_floor_seconds)
+                floor_limit = float(speech_floor_limit_seconds)
+                census = held_vad_census(job, floor_measure)
+                if (
+                    not math.isfinite(floor_limit)
+                    or floor_limit != SPEECH_FLOOR_SECONDS
+                    or local_silence
+                    or not below_speech_floor(floor_measure)
+                    or floor_measure >= floor_limit
+                    or census is None
+                    or not below_speech_floor(census)
+                    or census >= floor_limit
+                    or job['recovery'].get('recognizers')
+                    or operator_paid_attempt
+                ):
+                    raise ValueError('unattempted unit below the speech floor required')
+                # Below the floor there is no language to recognize: no vendor call, guarded or not.
+                job['recovery']['no_vendor_call'] = {
+                    'version': 1,
+                    'reason': 'speech_floor',
+                    'vad_speech_seconds': floor_measure,
+                    'floor_seconds': floor_limit,
+                }
+            elif speech_floor_limit_seconds is not None:
+                raise ValueError('speech-floor limit requires its measured VAD evidence')
             job['recovery']['provider'] = provider
             job['recovery']['started_at'] = now
             if operator_paid_attempt:
@@ -387,7 +520,7 @@ class RecoveryStore(RecoveryFence):
         return self.store.run(commit)
 
     def retry_missing_result(self, segment_id, token, now):
-        """Requeue a words-without-object intent once; fence every old writer.
+        """Requeue a paid words or no-vendor floor intent once; fence every old writer.
 
         Called only after an authorized artifact lookup found no result. This
         transaction rechecks custody, privacy, ownership, dwell and the receipt.
@@ -405,7 +538,7 @@ class RecoveryStore(RecoveryFence):
                 or job.get('recovery_state') != 'running'
                 or marker.get('token') != token
                 or now - marker.get('started_at', now) <= MISSING_RESULT_DWELL_SECONDS
-                or not has_words_receipt(marker)
+                or not (has_words_receipt(marker) or has_speech_floor_intent(marker))
                 or job.get('result')
                 or existing
                 or job.get('token')
@@ -427,7 +560,7 @@ class RecoveryStore(RecoveryFence):
                 tx.put('jobs', segment_id, job)
                 return 'exhausted'
             marker['missing_result_history'] = [
-                {key: marker[key] for key in ('token', 'started_at', 'recognizers') if key in marker}
+                {key: marker[key] for key in ('token', 'started_at', 'recognizers', 'no_vendor_call') if key in marker}
             ]
             marker.update(token=next_token, prepared_at=now, missing_result_retries=retries + 1)
             for key in ('started_at', 'settled_at', 'failure', 'recognizers', 'provider', 'no_vendor_call'):
@@ -634,24 +767,41 @@ class RecoveryStore(RecoveryFence):
         failure=None,
         measured_held_vad_speech_seconds=None,
         independent_silence=False,
+        speech_floor_limit_seconds=None,
         previous_token=None,
     ):
         def commit(tx):
             job, _ = self.checked(tx, segment_id)
             existing = tx.get('results', segment_id)
             marker = job.get('recovery') or {}
+            previous_entry = next(
+                (
+                    entry
+                    for entry in marker.get('missing_result_history', [])
+                    if previous_token is not None and entry.get('token') == previous_token
+                ),
+                None,
+            )
+            intent_marker = previous_entry if previous_token is not None else marker
+            floor_intent = has_speech_floor_intent(intent_marker)
+            floor_result_matches = speech_floor_intent_matches(
+                intent_marker, speech_floor_limit_seconds, measured_held_vad_speech_seconds
+            )
+            previous_evidence = (
+                floor_result_matches
+                if speech_floor_limit_seconds is not None
+                else bool(previous_entry) and has_words_receipt(previous_entry) and not floor_intent
+            )
             # A replacement may adopt its predecessor's late encrypted result
-            # without starting another paid intent. CAS against prepared keeps
+            # without starting another paid intent. Paid words and a no-vendor
+            # floor close use distinct receipts. CAS against prepared keeps
             # adoption and the replacement's start mutually exclusive.
             previous_result = (
                 previous_token is not None
                 and job.get('recovery_state') == 'prepared'
                 and result_uri is not None
                 and failure is None
-                and any(
-                    entry.get('token') == previous_token and has_words_receipt(entry)
-                    for entry in marker.get('missing_result_history', [])
-                )
+                and previous_evidence
             )
             if (
                 job.get('state') != 'quarantined'
@@ -667,8 +817,25 @@ class RecoveryStore(RecoveryFence):
             if failure == {'stage': 'provider', 'reason': 'abandoned_running'} and has_words_receipt(job['recovery']):
                 return False, 0
             census = held_vad_census(job, measured_held_vad_speech_seconds)
-            if result_uri and not held_result_allowed(
-                job, outcome, measured_held_vad_speech_seconds, independent=independent_silence
+            floor_intent_matches = (
+                floor_result_matches
+                if previous_token is not None
+                else speech_floor_intent_matches(marker, speech_floor_limit_seconds, measured_held_vad_speech_seconds)
+            )
+            floor_context_valid = (
+                floor_intent_matches and outcome == 'no_recoverable_speech'
+                if speech_floor_limit_seconds is not None
+                else not has_speech_floor_intent(intent_marker)
+            )
+            if result_uri and (
+                not floor_context_valid
+                or not held_result_allowed(
+                    job,
+                    outcome,
+                    measured_held_vad_speech_seconds,
+                    independent=independent_silence,
+                    floor_limit_seconds=speech_floor_limit_seconds,
+                )
             ):
                 if job.get('measured_held_vad_speech_seconds') != census:
                     job['measured_held_vad_speech_seconds'] = census
@@ -855,29 +1022,35 @@ def recovery_candidates(client, namespace: str, owner_id: str | None, limit: int
 
 
 @read_origin('job:batch_pipeline_quarantine_recovery:fresh_recovery_candidates')
-def fresh_recovery_candidates(client, namespace: str, since: float, limit: int = 64, *, after: dict | None = None):
-    """Recently admitted quarantined units no recovery intent was prepared for, oldest admission first.
-
-    ``recovery_candidates`` walks every quarantined unit in document order, so a new one
-    waits for the walk to reach its id. This page is bounded below by admission time and
-    leaves out prepared and running units, so it holds only what was refused lately and
-    not yet handed over. Served by the state / recovery_state / enqueued_at index that
-    ``input_expiring_candidates`` already uses. Returns ``(segment_id, owner_id, enqueued_at)``.
-    """
+def fresh_recovery_candidates(
+    client,
+    namespace: str,
+    since: float,
+    limit: int = 64,
+    *,
+    after: dict | None = None,
+    catchup: bool = False,
+    before: float | None = None,
+    recovery_state: str = 'held',
+):
+    """Page fresh refusals by quarantine time; catch-up also reaches rows with only an admission clock."""
     collection = client.collection(f'{namespace}_jobs')
+    clock = 'enqueued_at' if catchup else 'quarantined_at'
     query = (
         collection.where('state', '==', 'quarantined')
-        .where('recovery_state', '==', 'held')
-        .where('enqueued_at', '>=', since)
-        .order_by('enqueued_at')
-        .order_by('__name__')
+        .where('recovery_state', '==', recovery_state)
+        .where(clock, '>=', since)
     )
+    if before is not None:
+        query = query.where(clock, '<', before)
+    query = query.order_by(clock).order_by('__name__')
     if after:
-        query = query.start_after({'enqueued_at': after['at'], '__name__': collection.document(after['id'])})
+        query = query.start_after({clock: after['at'], '__name__': collection.document(after['id'])})
+    fields = ('owner_id', 'enqueued_at') if catchup else ('owner_id', 'enqueued_at', 'quarantined_at')
     rows = []
-    for doc in query.select(('owner_id', 'enqueued_at')).limit(max(1, min(limit, 64))).stream():
+    for doc in query.select(fields).limit(max(1, min(limit, 64))).stream():
         job = doc.to_dict() or {}
-        rows.append((doc.id, job.get('owner_id'), job['enqueued_at']))
+        rows.append((doc.id, job.get('owner_id'), job[clock], job.get('enqueued_at')))
     return rows
 
 
@@ -1024,6 +1197,21 @@ def cancel_fenced_recovery(store, segment_id):
     return cancelled
 
 
+def silence_disposition_eligible(job, *, include_unattempted=True):
+    if job.get('state') not in {'quarantined', 'quarantine_parked'}:
+        return False
+    recovery_state = job.get('recovery_state')
+    intent = job.get('recovery') or {}
+    if recovery_state == 'failed_held' or (recovery_state == 'parked' and intent):
+        return bool(intent.get('settled_at'))
+    return (
+        include_unattempted
+        and recovery_state in {'held', 'parked'}
+        and not intent
+        and (job.get('worker_failure') or {}).get('reason') == 'empty_asr'
+    )
+
+
 class SilenceDispositionStore(RecoveryStore):
     """Explicit operator-only no-provider intent. The spent STT intent stays intact."""
 
@@ -1055,14 +1243,12 @@ class SilenceDispositionStore(RecoveryStore):
                 raise ProjectionBlocked('disposition owner mismatch')
             if marker.get('plan_digest') == plan_digest and marker.get('state') == 'completed':
                 return job
-            if not held_silence_allowed(job, 0):
+            if worker_vad_speech(job) is not None or not held_silence_allowed(job, 0):
                 raise ProjectionBlocked('held speech blocks no-provider silence')
             if (
                 binding.owner_id != owner_id
-                or job.get('state') != 'quarantined'
                 or job.get('quarantine_reason') != 'worker_failed'
-                or job.get('recovery_state') != 'failed_held'
-                or not job.get('recovery', {}).get('settled_at')
+                or not silence_disposition_eligible(job)
                 or job.get('speech_redrive')
                 or job.get('token')
                 or job.get('lease_until', 0) > now
@@ -1112,8 +1298,7 @@ class SilenceDispositionStore(RecoveryStore):
             if marker.get('state') == 'completed':
                 return WorkResult(segment_id, result_uri, 'silence').matches_persisted(job.get('result'))
             if (
-                job.get('state') != 'quarantined'
-                or job.get('recovery_state') != 'failed_held'
+                not silence_disposition_eligible(job)
                 or marker.get('state') != 'prepared'
                 or job.get('result')
                 or existing
@@ -1123,7 +1308,7 @@ class SilenceDispositionStore(RecoveryStore):
             ):
                 return False
             census = held_vad_census(job, measured_held_vad_speech_seconds)
-            if not held_silence_allowed(job, measured_held_vad_speech_seconds):
+            if worker_vad_speech(job) is not None or not held_silence_allowed(job, measured_held_vad_speech_seconds):
                 if job.get('measured_held_vad_speech_seconds') != census:
                     job['measured_held_vad_speech_seconds'] = census
                     tx.put('jobs', segment_id, job)

@@ -195,6 +195,22 @@ def test_standalone_pusher_reconciles_non_secret_config_before_preflight():
     assert "secrets." not in reconcile
 
 
+def test_rendered_prod_pusher_carries_only_admitted_firestore_switches(preflight: SimpleNamespace):
+    deployment = preflight.rendered_pusher_deployment("prod")
+    literals = preflight.literal_pusher_values(deployment)
+    expected = {
+        "PUSHER_CREATOR_FILTER_FIRST": "true",
+        "LISTEN_LIFECYCLE_EPOCH": "on",
+        "LIVE_PRIVACY_LEASE": "shadow",
+        "LIVE_PRIVACY_LEASE_SERVE_PERCENT": "0",
+        "LIVE_PRIVACY_LEASE_TOMBSTONES": "false",
+    }
+    assert {key: literals.get(key) for key in expected} == expected
+    entries = preflight.pusher_env_entries(deployment)
+    assert "BATCH_READY_COUNT_CAP_ENABLED" not in entries
+    assert "DELETION_MARKER_FOUND_CACHE" not in entries
+
+
 def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: SimpleNamespace):
     deployment = preflight.rendered_pusher_deployment("dev")
     expected, literals, clear_historical_secret = preflight.dev_pusher_binding_contract()
@@ -209,10 +225,20 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
         "CONVERSATION_NOTES_SCALED_DETAIL_ENABLED": "true",
         # Dev-only canary (lead2 2afa3e); prod stays "0".
         "PUSHER_STORAGE_PCM_BUDGET_MB": "512",
+        # SCA-6366: the listen lifecycle epoch ships on (kill switch: shadow or off).
+        "LISTEN_LIFECYCLE_EPOCH": "on",
+        # SCA-3508 L1 ships shadow; tombstone reuse and found-status caching ship off.
+        "LIVE_PRIVACY_LEASE": "shadow",
+        "LIVE_PRIVACY_LEASE_SERVE_PERCENT": "0",
+        "LIVE_PRIVACY_LEASE_TOMBSTONES": "false",
+        "DELETION_MARKER_FOUND_CACHE": "false",
         "BPP_FENCE_PRECONDITION_EXEMPT": "true",
         "CONVERSATION_TERMINAL_FAMILY_MODE": "on",
         "BPP_FENCE_PRECONDITION_EXEMPT": "true",
+        "PUSHER_CREATOR_FILTER_FIRST": "true",
         "PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED": "true",
+        "BPP_FENCE_PRECONDITION_EXEMPT": "true",
+        "BATCH_READY_COUNT_CAP_ENABLED": "true",
         "SYNC_RECORD_COVERAGE_WAIT_MEMO": "true",
         "SYNC_RECORD_WAIT_MEMO_FIRST": "true",
         "SYNC_RECORD_DECODE_FAILURE_MEMO": "true",

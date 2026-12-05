@@ -13,7 +13,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Přibližně každých 12 hodin odešlete podpoře Omi přesné časy nahrávání jednotlivých úseků, stav nahrání a potvrzení a stav zařízení. Zprávy jsou propojené s vaším účtem, uchovávají se 30 dní a neobsahují zvuk ani text rozhovorů. Zpráva se odešle také při otevření této obrazovky, nejvýše jednou za minutu.';
+      'Odesílejte podpoře Omi časy nahrávání, stav nahrávání na server a stav zařízení, aby mohla prověřit chybějící nahrávky. Hlášení neobsahují zvuk ani přepisy.';
 
   @override
   String get sessionExpiredSignInAgain => 'Platnost relace vypršela — přihlaste se znovu.';
@@ -13592,7 +13592,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get connectAgentComputerAgentsSubtitle =>
-      'Zkopírujte jeden prompt. Omi vytvoří klíč jen pro tohoto agenta a bezpečně ho odešle.';
+      'Muse se přihlásí. Ostatní dostanou jednu výzvu s klíčem jen pro sebe, poslanou bezpečně.';
 
   @override
   String get connectAgentOtherAgent => 'Jiný agent';
@@ -16628,4 +16628,234 @@ class AppLocalizationsCs extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'Mimo dosah ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'Nahráno';
+
+  @override
+  String get recapRecordedExplainer => 'Řeč nahraná v konverzacích tohoto souhrnu.';
+
+  @override
+  String get recapScreenTimeTitle => 'Čas u obrazovky';
+
+  @override
+  String get recapScreenTimeExplainer => 'Z Omi pro Mac. Přestávky delší než 5 minut se nezapočítávají.';
+
+  @override
+  String get recapNoMemories => 'Žádné nové vzpomínky v tomto souhrnu.';
+
+  @override
+  String get recapNoTasks => 'Žádné nové úkoly v tomto souhrnu.';
+
+  @override
+  String get newOwnerOfferTitle => 'Než odejdete';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Získejte první rok Omi Pro za jednorázovou cenu pro nové majitele.';
+
+  @override
+  String get newOwnerOfferPeriod => 'za první rok';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Poté $regular/rok. Zrušte kdykoli.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Nabídka končí $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Využít nabídku';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Dnes bude strženo $price. Předplatné se obnoví za $regular/rok, pokud ho nezrušíte v „Nastavení > Plán a využití“.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'První rok Pro za $price do $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Poslední den ceny pro nové majitele';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Cena $price za první rok Pro končí $date';
+  }
+
+  @override
+  String get connectAgentAdd => 'Přidat agenta';
+
+  @override
+  String get connectAgentAddTitle => 'Přidat agenta';
+
+  @override
+  String get connectAgentAddBody =>
+      'Pojmenujte agenta, kterého chcete připojit. Získá vlastní klíč, takže uvidíte, kdy naposledy používal Omi, a odvolat ho můžete samostatně.';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, můj asistent…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Zadejte název agenta.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Použijte $max znaků nebo méně.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Použijte název bez „(Omi app)“.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'Agenta s názvem $name už máte připojeného. Otevřete ho raději ze seznamu.';
+  }
+
+  @override
+  String get connectAgentCopyKeyInstead => 'Nemůžete otevřít odkazy? Zkopírujte místo toho klíč';
+
+  @override
+  String get connectAgentCopyKeyHint => 'Pro agenty, které ukládají tajné údaje jen do trezoru, který vyplňujete sami.';
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Klíč byl zkopírován. Vložte ho jen do trezoru tajemství vašeho agenta a poté vymažte schránku.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Zkopírovat samotný klíč?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Kdokoli s tímto klíčem může číst vaše vzpomínky a konverzace v Omi, dokud ho neodvoláte. Vložte ho jen do trezoru tajemství agenta $name, nikdy do chatu.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Kopírovat klíč';
+
+  @override
+  String get connectAgentKeyWhat => 'Klíč';
+
+  @override
+  String get connectAgentReconnect => 'Znovu připojit pomocí nového odkazu';
+
+  @override
+  String get connectAgentSignInSubtitle => 'Připojuje se přihlášením do Omi';
+
+  @override
+  String connectAgentUsesConnection(String app) {
+    return 'Využívá vaše připojení k $app';
+  }
+
+  @override
+  String get connectAgentYourAgents => 'Další agenti';
+
+  @override
+  String get connectAgentYourAgentsSubtitle =>
+      'Programovací agenti a jakýkoli agent, který rozumí MCP. Přidejte jich, kolik chcete.';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'Odpojit $name?';
+  }
+
+  @override
+  String get connectMuseSubtitle => 'Muse se přihlašuje do Omi. Žádný klíč ke kopírování.';
+
+  @override
+  String get connectMuseStepPrompt => 'Vložte výzvu do Muse';
+
+  @override
+  String get connectMuseStepPromptBody => 'Muse nastaví připojení k Omi a požádá vás o ID klienta.';
+
+  @override
+  String get connectMuseStepClientId => 'Zadejte ID klienta Omi';
+
+  @override
+  String connectMuseStepClientIdBody(String clientId) {
+    return 'Zadejte $clientId, když se Muse zeptá, a tajemství klienta nechte prázdné.';
+  }
+
+  @override
+  String get connectMuseStepApprove => 'Otevřete odkaz a přihlaste se do Omi';
+
+  @override
+  String get connectMuseStepApproveBody =>
+      'Muse vám pošle odkaz k přihlášení. Povolte Omi se stejným účtem, jaký používáte tady, a pak se vraťte.';
+
+  @override
+  String get connectMuseCopyClientId => 'Kopírovat ID klienta';
+
+  @override
+  String get connectMuseClientIdWhat => 'ID klienta';
+
+  @override
+  String get homeAgentCardTitle => 'Připojit k Omi AI nástroje, které už používáte';
+
+  @override
+  String get homeAgentCardBody =>
+      'Připojte ChatGPT, Claude nebo vlastního agenta, aby mohl odpovídat na základě vašich konverzací a vzpomínek.';
+
+  @override
+  String get onboardingAiToolsTitle => 'Jakou AI používáte?';
+
+  @override
+  String get onboardingAiToolsSubtitle =>
+      'Omi jim může dát vaše vzpomínky a konverzace. Vyberte všechny, které odpovídají.';
+
+  @override
+  String get onboardingAiToolsCoding => 'Programovací agenti';
+
+  @override
+  String get onboardingAiToolsPersonal => 'Osobní agenti';
+
+  @override
+  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
+
+  @override
+  String get onboardingAiToolsOther => 'Jiné';
+
+  @override
+  String get onboardingAiToolsConnect => 'Připojit nyní';
+
+  @override
+  String get onboardingAiToolsLater => 'Později';
+
+  @override
+  String get connectAgentAgents => 'Agenti';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Čeká na připojení';
+
+  @override
+  String get connectAgentLinkOnce => 'Odkaz funguje pouze jednou a jeho platnost vyprší po 1 hodině.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Nový odkaz';
+
+  @override
+  String get onboardingAiToolsNone => 'Nepoužívám AI nástroje';
+
+  @override
+  String get onboardingAiToolsPick => 'Vyberte jeden a připojte jej k Omi.';
+
+  @override
+  String get deviceLinkNotConnected => 'Nepřipojeno';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Nepřipojeno od $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device není poblíž';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Přibližte jej nebo zkontrolujte, zda je nabitý';
 }

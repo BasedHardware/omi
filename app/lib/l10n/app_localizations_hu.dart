@@ -13,7 +13,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Körülbelül 12 óránként megosztja az Omi ügyfélszolgálatával a szakaszok pontos rögzítési idejét, a feltöltés és a visszaigazolás állapotát, valamint az eszköz állapotát. A fiókjához kapcsolt jelentéseket 30 napig tároljuk. Hangot és beszélgetésszöveget nem tartalmaznak. A képernyő megnyitásakor is küldünk jelentést, percenként legfeljebb egyszer.';
+      'A hiányzó felvételek kivizsgálásához küldje el a rögzítés idejét, a feltöltés és a készülék állapotát az Omi ügyfélszolgálatának. A jelentések nem tartalmaznak hangot vagy átiratot.';
 
   @override
   String get sessionExpiredSignInAgain => 'A munkamenet lejárt — jelentkezz be újra.';
@@ -13642,7 +13642,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get connectAgentComputerAgentsSubtitle =>
-      'Másolj ki egy promptot. Az Omi csak annak az ügynöknek készít kulcsot, és biztonságosan elküldi.';
+      'A Muse bejelentkezik. A többiek egyetlen promptot kapnak, egy csak nekik szóló kulccsal, biztonságosan elküldve.';
 
   @override
   String get connectAgentOtherAgent => 'Másik ügynök';
@@ -16693,4 +16693,235 @@ class AppLocalizationsHu extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'Nincs a közelben ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'Rögzítve';
+
+  @override
+  String get recapRecordedExplainer => 'Az összefoglaló beszélgetéseiben rögzített beszéd.';
+
+  @override
+  String get recapScreenTimeTitle => 'Képernyőidő';
+
+  @override
+  String get recapScreenTimeExplainer => 'Az Omi for Macből. Az 5 percnél hosszabb szünetek nem számítanak bele.';
+
+  @override
+  String get recapNoMemories => 'Nincsenek új emlékek ebben az összefoglalóban.';
+
+  @override
+  String get recapNoTasks => 'Nincsenek új feladatok ebben az összefoglalóban.';
+
+  @override
+  String get newOwnerOfferTitle => 'Mielőtt elmész';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Szerezd meg az Omi Pro első évét egyszeri, új tulajdonosoknak szóló áron.';
+
+  @override
+  String get newOwnerOfferPeriod => 'az első évre';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Utána $regular/év. Bármikor lemondható.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Az ajánlat vége: $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Kérem az ajánlatot';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Ma $price kerül terhelésre. Megújul $regular/év áron, hacsak nem mondod le: Beállítások > Előfizetés és használat.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'A Pro első éve $price áron, eddig: $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Utolsó nap az új tulajdonosi áron';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'A Pro első éve $price áron, az ajánlat vége: $date';
+  }
+
+  @override
+  String get connectAgentAdd => 'Ügynök hozzáadása';
+
+  @override
+  String get connectAgentAddTitle => 'Ügynök hozzáadása';
+
+  @override
+  String get connectAgentAddBody =>
+      'Adj nevet a csatlakoztatni kívánt ügynöknek. Saját kulcsot kap, így láthatod, mikor használta utoljára az Omit, és külön is visszavonhatod.';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, a segédem…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Adj meg egy nevet az ügynöknek.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Használj legfeljebb $max karaktert.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Olyan nevet használj, amelynek nem része a „(Omi app)”.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'Már csatlakoztattál egy $name nevű ügynököt. Inkább nyisd meg a listáról.';
+  }
+
+  @override
+  String get connectAgentCopyKeyInstead => 'Nem nyílnak meg a linkek? Inkább másold ki a kulcsot';
+
+  @override
+  String get connectAgentCopyKeyHint =>
+      'Olyan ügynököknek, amelyek a titkokat csak olyan széfben tárolják, amelyet te töltesz ki.';
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Kulcs másolva. Csak az ügynöked titkos széfjébe illeszd be, majd töröld a vágólap tartalmát.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Maga a kulcs másolása?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Bárki, aki birtokolja ezt a kulcsot, elolvashatja az Omi-emlékeidet és a beszélgetéseidet, amíg vissza nem vonod. Csak a(z) $name titkos széfjébe illeszd be, soha ne chatbe.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Kulcs másolása';
+
+  @override
+  String get connectAgentKeyWhat => 'Kulcs';
+
+  @override
+  String get connectAgentReconnect => 'Újracsatlakozás új linkkel';
+
+  @override
+  String get connectAgentSignInSubtitle => 'Omi-bejelentkezéssel csatlakozik';
+
+  @override
+  String connectAgentUsesConnection(String app) {
+    return 'A(z) $app kapcsolatot használja';
+  }
+
+  @override
+  String get connectAgentYourAgents => 'Egyéb ügynökök';
+
+  @override
+  String get connectAgentYourAgentsSubtitle =>
+      'Kódolási ügynökök és minden ügynök, amely támogatja az MCP-t. Adj hozzá annyit, amennyit csak szeretnél.';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'Kapcsolatbontás: $name?';
+  }
+
+  @override
+  String get connectMuseSubtitle => 'A Muse bejelentkezik az Omiba. Nincs másolandó kulcs.';
+
+  @override
+  String get connectMuseStepPrompt => 'Illeszd be a promptot a Muse-ba';
+
+  @override
+  String get connectMuseStepPromptBody => 'A Muse beállítja az Omi-kapcsolatot, és ügyfélazonosítót kér tőled.';
+
+  @override
+  String get connectMuseStepClientId => 'Add meg az Omi ügyfélazonosítóját';
+
+  @override
+  String connectMuseStepClientIdBody(String clientId) {
+    return 'Írd be a(z) $clientId azonosítót, amikor a Muse kéri, és hagyd üresen a client secret mezőt.';
+  }
+
+  @override
+  String get connectMuseStepApprove => 'Nyisd meg a linket és jelentkezz be az Omiba';
+
+  @override
+  String get connectMuseStepApproveBody =>
+      'A Muse bejelentkezési linket küld neked. Erősítsd meg az Omi hozzáférését ugyanazzal a fiókkal, amelyet itt használsz, majd térj vissza.';
+
+  @override
+  String get connectMuseCopyClientId => 'Ügyfélazonosító másolása';
+
+  @override
+  String get connectMuseClientIdWhat => 'Ügyfélazonosító';
+
+  @override
+  String get homeAgentCardTitle => 'Csatlakoztasd a már használt AI-eszközeidet az Omihoz';
+
+  @override
+  String get homeAgentCardBody =>
+      'Csatlakoztasd a ChatGPT-t, a Claude-ot vagy a saját ügynöködet, hogy a beszélgetéseid és emlékeid alapján tudjon válaszolni.';
+
+  @override
+  String get onboardingAiToolsTitle => 'Melyik MI-t használod?';
+
+  @override
+  String get onboardingAiToolsSubtitle =>
+      'Az Omi odaadhatja nekik az emlékeidet és beszélgetéseidet. Jelöld be az összes vonatkozót.';
+
+  @override
+  String get onboardingAiToolsCoding => 'Kódolási ügynökök';
+
+  @override
+  String get onboardingAiToolsPersonal => 'Személyes ügynökök';
+
+  @override
+  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
+
+  @override
+  String get onboardingAiToolsOther => 'Egyéb';
+
+  @override
+  String get onboardingAiToolsConnect => 'Kapcsolódás most';
+
+  @override
+  String get onboardingAiToolsLater => 'Később';
+
+  @override
+  String get connectAgentAgents => 'Ügynökök';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Kapcsolódásra vár';
+
+  @override
+  String get connectAgentLinkOnce => 'A link csak egyszer működik, és 1 óra múlva lejár.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Új link';
+
+  @override
+  String get onboardingAiToolsNone => 'Nem használok AI-eszközöket';
+
+  @override
+  String get onboardingAiToolsPick => 'Válassz egyet, hogy csatlakoztasd az Omihoz.';
+
+  @override
+  String get deviceLinkNotConnected => 'Nincs csatlakoztatva';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return '$time óta nincs csatlakoztatva';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device nincs a közelben';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Hozd közelebb, vagy ellenőrizd, hogy fel van-e töltve';
 }

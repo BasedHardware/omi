@@ -13,7 +13,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Deel ongeveer elke 12 uur de exacte opnametijden van segmenten, de upload- en bevestigingsstatus en de toestand van het apparaat met Omi-support. De rapporten zijn gekoppeld aan je account, worden 30 dagen bewaard en bevatten geen audio of gesprekstekst. Bij het openen van dit scherm wordt ook een rapport verzonden, maximaal één keer per minuut.';
+      'Stuur opnametijden, de uploadstatus en de toestand van het apparaat naar Omi-ondersteuning om ontbrekende opnamen te onderzoeken. Rapporten bevatten geen audio of transcripties.';
 
   @override
   String get sessionExpiredSignInAgain => 'De sessie is verlopen — log opnieuw in.';
@@ -13627,7 +13627,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get connectAgentComputerAgentsSubtitle =>
-      'Kopieer één prompt. Omi maakt een sleutel speciaal voor die agent en verstuurt hem veilig.';
+      'Muse meldt zich aan. De anderen krijgen één prompt met een sleutel alleen voor hen, veilig verzonden.';
 
   @override
   String get connectAgentOtherAgent => 'Andere agent';
@@ -16678,4 +16678,234 @@ class AppLocalizationsNl extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'Niet in de buurt ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'Opgenomen';
+
+  @override
+  String get recapRecordedExplainer => 'Opgenomen spraak in de gesprekken van deze samenvatting.';
+
+  @override
+  String get recapScreenTimeTitle => 'Schermtijd';
+
+  @override
+  String get recapScreenTimeExplainer => 'Van Omi voor Mac. Pauzes langer dan 5 minuten worden niet meegeteld.';
+
+  @override
+  String get recapNoMemories => 'Geen nieuwe herinneringen in deze samenvatting.';
+
+  @override
+  String get recapNoTasks => 'Geen nieuwe taken in deze samenvatting.';
+
+  @override
+  String get newOwnerOfferTitle => 'Voordat je gaat';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Krijg je eerste jaar Omi Pro voor een eenmalige prijs voor nieuwe eigenaren.';
+
+  @override
+  String get newOwnerOfferPeriod => 'het eerste jaar';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Daarna $regular/jaar. Opzeggen kan altijd.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Aanbieding eindigt op $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Pak de aanbieding';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Vandaag wordt $price afgeschreven. Wordt verlengd voor $regular/jaar, tenzij je opzegt via Instellingen > Abonnement en gebruik.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Eerste jaar Pro voor $price tot $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Laatste dag van je prijs voor nieuwe eigenaren';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Je aanbieding van $price voor het eerste jaar Pro eindigt op $date';
+  }
+
+  @override
+  String get connectAgentAdd => 'Agent toevoegen';
+
+  @override
+  String get connectAgentAddTitle => 'Agent toevoegen';
+
+  @override
+  String get connectAgentAddBody =>
+      'Geef de agent die je wilt verbinden een naam. Hij krijgt een eigen sleutel, zodat je kunt zien wanneer hij Omi voor het laatst heeft gebruikt en de sleutel apart kunt intrekken.';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, mijn assistent…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Voer een naam voor de agent in.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Gebruik $max tekens of minder.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Gebruik een naam zonder “(Omi app)”.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'Je hebt al een agent genaamd $name verbonden. Open die in plaats daarvan vanuit de lijst.';
+  }
+
+  @override
+  String get connectAgentCopyKeyInstead => 'Kun je links niet openen? Kopieer dan de sleutel';
+
+  @override
+  String get connectAgentCopyKeyHint => 'Voor agents die geheimen alleen bewaren in een kluis die je zelf invult.';
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Sleutel gekopieerd. Plak hem alleen in de geheime kluis van je agent en maak daarna je klembord leeg.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'De sleutel zelf kopiëren?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Iedereen met deze sleutel kan je Omi-herinneringen en gesprekken lezen totdat je hem intrekt. Plak hem alleen in de geheime kluis van $name, nooit in een chat.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Sleutel kopiëren';
+
+  @override
+  String get connectAgentKeyWhat => 'Sleutel';
+
+  @override
+  String get connectAgentReconnect => 'Opnieuw verbinden met een nieuwe link';
+
+  @override
+  String get connectAgentSignInSubtitle => 'Verbindt via Omi-aanmelding';
+
+  @override
+  String connectAgentUsesConnection(String app) {
+    return 'Gebruikt je $app-verbinding';
+  }
+
+  @override
+  String get connectAgentYourAgents => 'Andere agents';
+
+  @override
+  String get connectAgentYourAgentsSubtitle =>
+      'Coding agents en elke agent die MCP ondersteunt. Voeg er zo veel toe als je wilt.';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return '$name verbreken?';
+  }
+
+  @override
+  String get connectMuseSubtitle => 'Muse meldt zich aan bij Omi. Geen sleutel om te kopiëren.';
+
+  @override
+  String get connectMuseStepPrompt => 'Plak de prompt in Muse';
+
+  @override
+  String get connectMuseStepPromptBody => 'Muse stelt de Omi-verbinding in en vraagt om een client-ID.';
+
+  @override
+  String get connectMuseStepClientId => 'Voer de client-ID van Omi in';
+
+  @override
+  String connectMuseStepClientIdBody(String clientId) {
+    return 'Typ $clientId wanneer Muse erom vraagt en laat het client-secret leeg.';
+  }
+
+  @override
+  String get connectMuseStepApprove => 'Open de link en meld je aan bij Omi';
+
+  @override
+  String get connectMuseStepApproveBody =>
+      'Muse stuurt je een aanmeldlink. Keur Omi goed met hetzelfde account dat je hier gebruikt en kom daarna terug.';
+
+  @override
+  String get connectMuseCopyClientId => 'Client-ID kopiëren';
+
+  @override
+  String get connectMuseClientIdWhat => 'Client-ID';
+
+  @override
+  String get homeAgentCardTitle => 'Verbind de AI-tools die je al gebruikt met Omi';
+
+  @override
+  String get homeAgentCardBody =>
+      'Verbind ChatGPT, Claude of je eigen agent zodat deze uit je gesprekken en herinneringen kan antwoorden.';
+
+  @override
+  String get onboardingAiToolsTitle => 'Welke AI gebruik je?';
+
+  @override
+  String get onboardingAiToolsSubtitle =>
+      'Omi kan hen je herinneringen en gesprekken geven. Selecteer alles wat van toepassing is.';
+
+  @override
+  String get onboardingAiToolsCoding => 'Coding agents';
+
+  @override
+  String get onboardingAiToolsPersonal => 'Persoonlijke agents';
+
+  @override
+  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
+
+  @override
+  String get onboardingAiToolsOther => 'Overig';
+
+  @override
+  String get onboardingAiToolsConnect => 'Nu verbinden';
+
+  @override
+  String get onboardingAiToolsLater => 'Later';
+
+  @override
+  String get connectAgentAgents => 'Agenten';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Wacht op verbinding';
+
+  @override
+  String get connectAgentLinkOnce => 'De link werkt één keer en verloopt na 1 uur.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Nieuwe link';
+
+  @override
+  String get onboardingAiToolsNone => 'Ik gebruik geen AI-tools';
+
+  @override
+  String get onboardingAiToolsPick => 'Kies er één om deze te verbinden met Omi.';
+
+  @override
+  String get deviceLinkNotConnected => 'Niet verbonden';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Niet verbonden sinds $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device is niet in de buurt';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Breng het dichtbij of controleer of het is opgeladen';
 }

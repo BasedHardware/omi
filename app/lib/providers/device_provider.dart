@@ -1221,6 +1221,18 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     notifyListeners();
   }
 
+  /// A reconnect the reader asked for (the phone mic sheet's Connect). The saved-pendant reconnect
+  /// has no connecting state of its own, so its attempt shows as [isConnecting] on the header pill
+  /// until it ends, connected or not. Completes when the attempt has ended.
+  Future<void> reconnectSavedDeviceFromUser(String trigger) async {
+    updateConnectingStatus(true);
+    try {
+      await ServiceManager.instance().device.reconnectSavedDevice(trigger);
+    } finally {
+      updateConnectingStatus(false);
+    }
+  }
+
   void setIsConnected(bool value) {
     isConnected = value;
     // Every path that drops the mirror must allow the live link to be re-admitted.

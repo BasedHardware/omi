@@ -21,6 +21,7 @@ import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/http/api/sync_job_cancel.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/services/capture/capture_stall_detector.dart';
 import 'package:omi/services/connectivity_service.dart';
 import 'package:omi/services/experiments/pendant_ring_drain_gate.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
@@ -571,6 +572,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         onTransferAdmitted: () => _admittedWorkGeneration = _isDisposed ? -1 : _sessionGeneration,
         acquireTransferLease: _keepAlive.acquireScoped,
         onConnectivityRestored: () async {
+          _captureWedgeMonitor.noteConnectivityRestored();
           if (_isCurrent(_admittedWorkGeneration)) await phone.resetExhaustedAutoRetries();
         },
         networkChanges: ConnectivityService().onNetworkChange,
@@ -695,6 +697,13 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       return const RecordingTransferDrainResult.contended();
     }
 
+    // SCA-6839: refused CV1 legacy-ring recordings get a repaired copy, which
+    // uploads like any new recording. The refused original is left as it is.
+    if (!liveCaptureOnly && syncs is WalSyncs) {
+      await syncs.phone.repairRefusedLegacyRingWals();
+      if (!_isCurrent(generation)) return const RecordingTransferDrainResult.contended();
+    }
+
     final nowSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final eligibleWals = [
       ...missingWals,
@@ -780,6 +789,30 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       wal.status == WalStatus.miss &&
       (wal.isSyncing || wal.retryCount < walMaxAutoRetries);
 
+  /// A stable key for an on-device WAL's storage slot: the ring's virtual WAL is rebuilt with a
+  /// new timerStart (and so a new id) on every probe.
+  @visibleForTesting
+  static String captureStallDeviceSlot(Wal wal) => '${wal.storage.name}:${wal.fileNum}';
+
+  /// SCA-6567: the in-memory slice the capture-stall detector judges, built from the inventory this
+  /// refresh already loaded. No BLE read, no request: device state is what the drains last listed.
+  CaptureStallSnapshot _captureStallSnapshot(List<Wal> uploadEligible, int pendingSeconds) {
+    final deviceId = _deviceSyncs?.attachedDeviceId;
+    final onDevice = deviceId == null ? const <Wal>[] : missingWalsOnDevice.where((w) => w.device == deviceId);
+    return CaptureStallSnapshot(
+      phonePendingSeconds: pendingSeconds,
+      phoneWalStates: {for (final wal in uploadEligible) wal.id: '${wal.status.name}:${wal.retryCount}'},
+      hasNetwork: ConnectivityService().isConnected,
+      connectedDeviceId: deviceId,
+      devicePendingSeconds: onDevice.fold<int>(0, (sum, wal) => sum + (wal.seconds > 0 ? wal.seconds : 0)),
+      deviceOffsets: {for (final wal in onDevice) captureStallDeviceSlot(wal): wal.storageOffset},
+      deviceDownloadFractions: {
+        for (final wal in onDevice)
+          if (wal.deviceDownloadFraction != null) captureStallDeviceSlot(wal): wal.deviceDownloadFraction!,
+      },
+    );
+  }
+
   Future<void> _refreshWals(int generation) async {
     if (!_isCurrent(generation)) return;
     final work = lagWork.begin(LagWork.walLoad);
@@ -819,6 +852,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         oldestPendingAt: oldestPendingAt,
         pendingSeconds: pendingSeconds,
       );
+      unawaited(_captureWedgeMonitor.observeCaptureStall(_captureStallSnapshot(uploadEligible, pendingSeconds)));
       try {
         final risk = _walService.getSyncs().phone.retentionRisk as WalRetentionRisk?;
         if (risk != null) {

@@ -196,6 +196,7 @@ async def test_openai_compatible_provider_maps_transport_error(monkeypatch):
         (401, FailureClass.INVALID_CONFIG),
         (403, FailureClass.INVALID_CONFIG),
         (408, FailureClass.TIMEOUT_BEFORE_OUTPUT),
+        (402, FailureClass.PROVIDER_402_OMI_PAID),
         (429, FailureClass.PROVIDER_429_OMI_PAID),
         (500, FailureClass.PROVIDER_5XX_OMI_PAID),
     ],
@@ -412,10 +413,11 @@ async def test_openai_compatible_provider_uses_byok_key_and_succeeds(monkeypatch
     [
         (401, FailureClass.BYOK_AUTH),
         (403, FailureClass.BYOK_AUTH),
+        (402, FailureClass.BYOK_QUOTA),
         (429, FailureClass.BYOK_RATE_LIMIT),
     ],
 )
-async def test_openai_compatible_provider_maps_byok_auth_and_rate_limit(monkeypatch, status_code, failure_class):
+async def test_openai_compatible_provider_maps_byok_credential_failures(monkeypatch, status_code, failure_class):
     monkeypatch.setenv('OPENAI_API_KEY', 'omi-paid-key')
     provider = OpenAICompatibleChatCompletionProvider(
         http_client=httpx.AsyncClient(

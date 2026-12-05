@@ -13,7 +13,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Jaga umbes iga 12 tunni järel Omi toega lõikude täpseid salvestusaegu, üleslaadimise ja kinnitamise olekut ning seadme seisundit. Aruanded seotakse sinu kontoga, neid säilitatakse 30 päeva ning need ei sisalda heli ega vestluste teksti. Aruanne saadetakse ka selle kuva avamisel, kõige rohkem kord minutis.';
+      'Saada Omi toele salvestusajad, üleslaadimise olek ja seadme seisund, et aidata uurida puuduvaid salvestisi. Aruanded ei sisalda heli ega transkriptsioone.';
 
   @override
   String get sessionExpiredSignInAgain => 'Seanss aegus — logige uuesti sisse.';
@@ -13584,7 +13584,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get connectAgentComputerAgentsSubtitle =>
-      'Kopeeri üks viip. Omi loob võtme ainult sellele agendile ja saadab selle turvaliselt.';
+      'Muse logib sisse. Teised saavad turvaliselt ühe käsu koos võtmega, mis on mõeldud ainult neile.';
 
   @override
   String get connectAgentOtherAgent => 'Muu agent';
@@ -16623,4 +16623,234 @@ class AppLocalizationsEt extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'Pole lähedal ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'Salvestatud';
+
+  @override
+  String get recapRecordedExplainer => 'Selle kokkuvõtte vestlustes salvestatud kõne.';
+
+  @override
+  String get recapScreenTimeTitle => 'Ekraaniaeg';
+
+  @override
+  String get recapScreenTimeExplainer => 'Pärineb rakendusest Omi for Mac. Üle 5 minuti kestvaid pause ei arvestata.';
+
+  @override
+  String get recapNoMemories => 'Selles kokkuvõttes pole uusi mälestusi.';
+
+  @override
+  String get recapNoTasks => 'Selles kokkuvõttes pole uusi ülesandeid.';
+
+  @override
+  String get newOwnerOfferTitle => 'Enne kui lähed';
+
+  @override
+  String get newOwnerOfferSubtitle =>
+      'Saa Omi Pro esimene aasta ühekordse hinnaga, mis kehtib ainult uutele omanikele.';
+
+  @override
+  String get newOwnerOfferPeriod => 'esimese aasta eest';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Seejärel $regular/aasta. Tühista igal ajal.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Pakkumine lõpeb $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Võta pakkumine';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Täna võetakse tasu $price. Uueneb hinnaga $regular/aasta, kui sa ei tühista: Seaded > Plaan ja kasutus.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro esimene aasta $price eest kuni $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Uue omaniku hinna viimane päev';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Pro esimese aasta hind $price kehtib kuni $date';
+  }
+
+  @override
+  String get connectAgentAdd => 'Lisa agent';
+
+  @override
+  String get connectAgentAddTitle => 'Lisa agent';
+
+  @override
+  String get connectAgentAddBody =>
+      'Nimetage agent, kelle soovite ühendada. Tal on oma võti, nii et näete, millal ta Omi viimati kasutas, ja saate selle eraldi tühistada.';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, minu assistent…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Sisestage agendile nimi.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Kasutage $max tähemärki või vähem.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Kasutage nime ilma „(Omi app)“.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'Te olete juba ühendanud agendi nimega $name. Avage see hoopis loendist.';
+  }
+
+  @override
+  String get connectAgentCopyKeyInstead => 'Kas lingid ei avane? Kopeerige hoopis võti';
+
+  @override
+  String get connectAgentCopyKeyHint => 'Agentidele, kes hoiavad saladusi ainult hoidlas, mille täidate ise.';
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Võti kopeeritud. Kleepige see ainult oma agendi saladuste hoidlasse ja tühjendage seejärel lõikelaud.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Kas kopeerida võti ise?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Igaüks, kellel on see võti, saab lugeda teie Omi mälestusi ja vestlusi, kuni võtme tühistate. Kleepige see ainult agendi $name saladuste hoidlasse, mitte kunagi vestlusesse.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Kopeeri võti';
+
+  @override
+  String get connectAgentKeyWhat => 'Võti';
+
+  @override
+  String get connectAgentReconnect => 'Taasühenda uue lingiga';
+
+  @override
+  String get connectAgentSignInSubtitle => 'Ühendub Omi sisselogimisega';
+
+  @override
+  String connectAgentUsesConnection(String app) {
+    return 'Kasutab teie $app ühendust';
+  }
+
+  @override
+  String get connectAgentYourAgents => 'Muud agendid';
+
+  @override
+  String get connectAgentYourAgentsSubtitle =>
+      'Koodiagendid ja mis tahes agent, mis räägib MCP-d. Lisage neid nii palju, kui soovite.';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'Kas ühendada $name lahti?';
+  }
+
+  @override
+  String get connectMuseSubtitle => 'Muse logib Omi sisse. Kopeeritavat võtit pole.';
+
+  @override
+  String get connectMuseStepPrompt => 'Kleepige käsk Musesse';
+
+  @override
+  String get connectMuseStepPromptBody => 'Muse seadistab Omi ühenduse ja küsib teilt kliendi ID-d.';
+
+  @override
+  String get connectMuseStepClientId => 'Sisestage Omi kliendi ID';
+
+  @override
+  String connectMuseStepClientIdBody(String clientId) {
+    return 'Kui Muse küsib, sisestage $clientId ja jätke kliendi saladus tühjaks.';
+  }
+
+  @override
+  String get connectMuseStepApprove => 'Avage link ja logige Omi sisse';
+
+  @override
+  String get connectMuseStepApproveBody =>
+      'Muse saadab teile sisselogimislingi. Kinnitage Omi sama kontoga, mida siin kasutate, ja tulge seejärel tagasi.';
+
+  @override
+  String get connectMuseCopyClientId => 'Kopeeri kliendi ID';
+
+  @override
+  String get connectMuseClientIdWhat => 'Kliendi ID';
+
+  @override
+  String get homeAgentCardTitle => 'Ühendage Omiga AI-tööriistad, mida juba kasutate';
+
+  @override
+  String get homeAgentCardBody =>
+      'Ühendage ChatGPT, Claude või oma agent, et see saaks vastata teie vestluste ja mälestuste põhjal.';
+
+  @override
+  String get onboardingAiToolsTitle => 'Millist AI-d te kasutate?';
+
+  @override
+  String get onboardingAiToolsSubtitle => 'Omi saab neile edastada teie mälestused ja vestlused. Valige kõik sobivad.';
+
+  @override
+  String get onboardingAiToolsCoding => 'Koodiagendid';
+
+  @override
+  String get onboardingAiToolsPersonal => 'Isiklikud agendid';
+
+  @override
+  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
+
+  @override
+  String get onboardingAiToolsOther => 'Muu';
+
+  @override
+  String get onboardingAiToolsConnect => 'Ühenda kohe';
+
+  @override
+  String get onboardingAiToolsLater => 'Hiljem';
+
+  @override
+  String get connectAgentAgents => 'Agentid';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Ootab ühendust';
+
+  @override
+  String get connectAgentLinkOnce => 'Link töötab ühe korra ja aegub 1 tunni pärast.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Uus link';
+
+  @override
+  String get onboardingAiToolsNone => 'Ma ei kasuta AI tööriistu';
+
+  @override
+  String get onboardingAiToolsPick => 'Valige üks, et see Omiga ühendada.';
+
+  @override
+  String get deviceLinkNotConnected => 'Pole ühendatud';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Pole ühendatud alates $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device pole lähedal';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Too see lähemale või kontrolli, kas see on laetud';
 }

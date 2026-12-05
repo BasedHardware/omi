@@ -187,6 +187,7 @@ from utils.other.daily_recap import delivery_allowed as daily_summary_delivery_a
 from utils.memory.learned_today import memories_learned_payload, memory_review_card_block
 from utils.memory.recap_review import refresh_recap_learning_refs
 from utils.other import endpoints as auth
+from utils.other import recap_window
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.other.list_budget import finish_list_budget
 from utils.other.storage import (
@@ -2267,8 +2268,11 @@ def create_user_daily_summary(
         )
 
     start_date_utc, end_date_utc = local_day_bounds_utc(target_date, time_zone_name)
+    since_last = target_date == today and recap_window.since_last_enabled()  # like the scheduled recap
     try:
-        record, declined = generate_daily_summary_on_demand(uid, date_str, start_date_utc, end_date_utc)
+        record, declined = generate_daily_summary_on_demand(
+            uid, date_str, start_date_utc, end_date_utc, since_last=since_last
+        )
     except DailySummaryUnavailable:
         raise HTTPException(status_code=502, detail='Daily recap generation returned invalid data') from None
     if record:
@@ -2423,9 +2427,13 @@ def regenerate_daily_summary(
         start_date_utc = datetime.combine(target_date, time.min).replace(tzinfo=pytz.utc)
         end_date_utc = datetime.combine(target_date, time.max).replace(tzinfo=pytz.utc)
 
-    conversations_data = conversations_db.get_conversations(
-        uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
-    )
+    window_kept = recap_window.stored_window(summary)  # a since-last recap keeps its window
+    if window_kept:
+        start_date_utc, end_date_utc, conversations_data = recap_window.regenerate_inputs(uid, summary)
+    else:
+        conversations_data = conversations_db.get_conversations(
+            uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
+        )
     if conversations_data:
         conversations_data = [c for c in conversations_data if not c.get('is_locked', False)]
     if not conversations_data:
@@ -2451,6 +2459,8 @@ def regenerate_daily_summary(
     if 'created_at' in summary:
         summary_data['created_at'] = summary['created_at']
     summary_data['regenerated_at'] = datetime.utcnow().isoformat()
+    if window_kept:
+        summary_data.update(window_kept)
 
     try:
         validated = require_daily_summary({**summary_data, 'id': summary_id}, uid=uid, operation='regenerate_result')
@@ -2502,7 +2512,7 @@ def get_shared_daily_summary(summary_id: str):
     }
     try:
         return require_daily_summary(
-            {k: v for k, v in summary.items() if k in _PUBLIC_FIELDS}, uid=uid, operation='shared'
+            recap_window.public_projection(summary, _PUBLIC_FIELDS), uid=uid, operation='shared'
         )
     except DailySummaryUnavailable:
         raise HTTPException(status_code=404, detail='Daily summary not found') from None
@@ -2831,6 +2841,7 @@ _AI_PROFILE_REFRESH_STATUS = {
     'ai_profile_refresh_in_progress': 409,
     'ai_profile_insufficient_data': 422,
     'ai_profile_synthesis_failed': 502,
+    'ai_profile_synthesis_insufficient_credits': 503,
 }
 
 
@@ -2889,20 +2900,23 @@ async def synthesize_ai_profile(
 
     if generated_compute_configured():
         await run_blocking(db_executor, require_generated_compute, uid, 'memories')
-    synthesis = await run_blocking(
-        llm_executor,
-        lambda: ai_user_profile_llm.synthesize_ai_user_profile(
-            uid,
-            ai_user_profile_llm.ProfileSources(
-                memories=body.memories,
-                tasks=body.tasks,
-                goals=body.goals,
-                conversations=body.conversations,
-                messages=body.messages,
+    try:
+        synthesis = await run_blocking(
+            llm_executor,
+            lambda: ai_user_profile_llm.synthesize_ai_user_profile(
+                uid,
+                ai_user_profile_llm.ProfileSources(
+                    memories=body.memories,
+                    tasks=body.tasks,
+                    goals=body.goals,
+                    conversations=body.conversations,
+                    messages=body.messages,
+                ),
+                past_profiles=body.past_profiles,
             ),
-            past_profiles=body.past_profiles,
-        ),
-    )
+        )
+    except ai_user_profile_llm.ProfileSynthesisInsufficientCredits as error:
+        raise HTTPException(status_code=503, detail="ai_profile_synthesis_insufficient_credits") from error
     if synthesis is None:
         raise HTTPException(status_code=502, detail="ai_profile_synthesis_failed")
     return SynthesizeAIUserProfileResponse(

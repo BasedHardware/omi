@@ -377,7 +377,7 @@ class ScenarioOps(ProductV3Ops):
     def _stt(self, rec: Recording) -> dict[str, str]:
         return {'stt': self.stt_sources[rec.label]} if rec.label in self.stt_sources else {}
 
-    def _wake(self, uid: str, rec: Recording, **projection: Any) -> None:
+    def _wake_projection(self, uid: str, rec: Recording, **projection: Any) -> None:
         from utils.conversations.v3 import triggers
 
         triggers.committed_sync_assignment(uid, {'recording': True, 'id': rec.doc_id, **projection})
@@ -546,10 +546,10 @@ class ScenarioOps(ProductV3Ops):
         units = [(self.scenario.at(rec.audio[0]).timestamp(), duration, [reference])]
         self._transcribing = rec
         try:
-            await live._manual_finish_admitted(
+            await live._manual_finish_admitted(  # pyright: ignore[reportPrivateUsage]
                 LabBatchStore(self.firestore), uid, rec.doc_id, current, units, None, b'', privacy_generation=None
             )
-            pending = list(live._FAST_FINISH_TASKS)
+            pending = list(live._FAST_FINISH_TASKS)  # pyright: ignore[reportPrivateUsage]
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
         finally:
@@ -577,7 +577,16 @@ class ScenarioOps(ProductV3Ops):
         landed = {capture_end.UNITS_LANDED_FIELD: self.scenario.at(rec.sealed_at or rec.audio[1]).timestamp()}
         await asyncio.to_thread(
             self._ref(uid, rec).update,
-            {'record_projection_revision': PROJECTION_REVISION, 'has_content': True, **landed},
+            {
+                'record_projection_revision': PROJECTION_REVISION,
+                'has_content': True,
+                **landed,
+                **(
+                    {'sync_live_target': True, 'clock': 'device', 'record_audio_closed': True}
+                    if self.scenario.batch_lane
+                    else {}
+                ),
+            },
         )
         projection = {}
         if wrote is not False:
@@ -586,7 +595,7 @@ class ScenarioOps(ProductV3Ops):
                 'record_projection_revision': PROJECTION_REVISION,
                 SPEECH_LANDED_FIELD: row.get(SPEECH_LANDED_FIELD),
             }
-        await asyncio.to_thread(self._wake, uid, rec, **projection)
+        await asyncio.to_thread(self._wake_projection, uid, rec, **projection)
         return {'outcome': 'landed' if wrote is not False else 'refused', 'words': rec.words(), **self._stt(rec)}
 
     async def _on_sync(self, uid: str, rec: Recording) -> dict[str, Any]:
@@ -594,13 +603,23 @@ class ScenarioOps(ProductV3Ops):
         if rec.appends_to:
             return await self._on_sync_append(uid, rec)
         row = self._row(rec, created=rec.audio[1] if rec.arrives_at is None else rec.arrives_at, status='completed')
+        row['sync_content_revision'] = 1  # The real assignment stamps this before recorded-time classification.
+        if rec.receipt_file:
+            import hashlib
+
+            row.update(
+                capture_time_trust='untrusted',
+                clock='imported',
+                sync_clock_run=rec.doc_id,
+                v3_receipt_file=hashlib.sha256(f'{rec.origin}:{rec.receipt_file}'.encode()).hexdigest(),
+            )
         recording = await asyncio.to_thread(self._seed, uid, row)
         # Sync intake stamps the content revision on every recording it assigns (utils/sync/assignment.py).
         await asyncio.to_thread(
             self._ref(uid, rec).update,
             {'record_projection_revision': PROJECTION_REVISION, 'has_content': True, 'sync_content_revision': 1},
         )
-        await asyncio.to_thread(self._wake, uid, rec)
+        await asyncio.to_thread(self._wake_projection, uid, rec)
         return {'outcome': 'recording' if recording else 'legacy', 'words': rec.words(), **self._stt(rec)}
 
     async def _on_sync_append(self, uid: str, rec: Recording) -> dict[str, Any]:
@@ -619,7 +638,7 @@ class ScenarioOps(ProductV3Ops):
             self._ref(uid, rec).update,
             {'record_projection_revision': PROJECTION_REVISION, 'sync_content_revision': firestore.Increment(1)},
         )
-        await asyncio.to_thread(self._wake, uid, rec)
+        await asyncio.to_thread(self._wake_projection, uid, rec)
         return {'outcome': 'appended', 'words': rec.words(), **self._stt(rec)}
 
     async def _on_checkpoint(self, uid: str, event: ScenarioEvent) -> dict[str, Any]:

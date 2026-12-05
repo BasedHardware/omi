@@ -13,7 +13,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Maždaug kas 12 valandų siųskite „Omi“ pagalbos komandai tikslų segmentų įrašymo laiką, įkėlimo ir patvirtinimo būseną bei įrenginio būklę. Su jūsų paskyra susietos ataskaitos saugomos 30 dienų. Jose nėra garso ar pokalbių teksto. Ataskaita siunčiama ir atidarius šį ekraną, ne dažniau kaip kartą per minutę.';
+      'Siųskite įrašymo laiką, įkėlimo būseną ir įrenginio būklę „Omi“ pagalbai, kad ji galėtų ištirti dingusius įrašus. Ataskaitose nėra garso ar išklotinių.';
 
   @override
   String get sessionExpiredSignInAgain => 'Seanso laikas baigėsi — prisijunkite dar kartą.';
@@ -13615,7 +13615,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get connectAgentComputerAgentsSubtitle =>
-      'Nukopijuokite vieną užklausą. Omi sukuria raktą tik tam agentui ir saugiai jį išsiunčia.';
+      'Muse prisijungia. Kiti gauna vieną užklausą su jiems skirtu raktu, atsiųstą saugiai.';
 
   @override
   String get connectAgentOtherAgent => 'Kitas agentas';
@@ -16658,4 +16658,235 @@ class AppLocalizationsLt extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'Nėra netoliese ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'Įrašyta';
+
+  @override
+  String get recapRecordedExplainer => 'Šios santraukos pokalbiuose įrašyta kalba.';
+
+  @override
+  String get recapScreenTimeTitle => 'Ekrano laikas';
+
+  @override
+  String get recapScreenTimeExplainer => 'Iš „Omi for Mac“. Pertraukos, ilgesnės nei 5 minutės, neįskaičiuojamos.';
+
+  @override
+  String get recapNoMemories => 'Šioje santraukoje naujų prisiminimų nėra.';
+
+  @override
+  String get recapNoTasks => 'Šioje santraukoje naujų užduočių nėra.';
+
+  @override
+  String get newOwnerOfferTitle => 'Prieš išeidami';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Gaukite pirmuosius Omi Pro metus už vienkartinę kainą naujiems savininkams.';
+
+  @override
+  String get newOwnerOfferPeriod => 'už pirmuosius metus';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Vėliau $regular/metus. Atšaukite bet kada.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Pasiūlymas baigiasi $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Pasinaudoti pasiūlymu';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Šiandien nuskaičiuojama $price. Atnaujinama už $regular/metus, nebent atšauksite skiltyje „Nustatymai > Planas ir naudojimas“.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pirmieji Pro metai už $price iki $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Paskutinė naujo savininko kainos diena';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Pirmųjų Pro metų kaina $price galioja iki $date';
+  }
+
+  @override
+  String get connectAgentAdd => 'Pridėti agentą';
+
+  @override
+  String get connectAgentAddTitle => 'Pridėti agentą';
+
+  @override
+  String get connectAgentAddBody =>
+      'Įvardykite agentą, kurį norite susieti. Jis gaus savo raktą, todėl matysite, kada jis paskutinį kartą naudojo Omi, ir galėsite raktą atšaukti atskirai.';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, mano asistentas…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Įveskite agento pavadinimą.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Naudokite ne daugiau kaip $max ženklų.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Naudokite pavadinimą be „(Omi app)“.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'Agentas, vardu $name, jau susietas. Vietoj to atverkite jį iš sąrašo.';
+  }
+
+  @override
+  String get connectAgentCopyKeyInstead => 'Nepavyksta atverti nuorodų? Nukopijuokite raktą';
+
+  @override
+  String get connectAgentCopyKeyHint =>
+      'Agentams, kurie slaptą informaciją laiko tik jūsų pačių užpildomoje saugykloje.';
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Raktas nukopijuotas. Įklijuokite jį tik į agento slaptos informacijos saugyklą, tada išvalykite mainų sritį.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Kopijuoti patį raktą?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Šį raktą turintis bet kas gali skaityti jūsų Omi prisiminimus ir pokalbius, kol jį atšauksite. Įklijuokite jį tik į $name slaptos informacijos saugyklą, niekada – į pokalbį.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Kopijuoti raktą';
+
+  @override
+  String get connectAgentKeyWhat => 'Raktas';
+
+  @override
+  String get connectAgentReconnect => 'Prisijungti iš naujo su nauja nuoroda';
+
+  @override
+  String get connectAgentSignInSubtitle => 'Jungiasi per Omi prisijungimą';
+
+  @override
+  String connectAgentUsesConnection(String app) {
+    return 'Naudoja jūsų $app ryšį';
+  }
+
+  @override
+  String get connectAgentYourAgents => 'Kiti agentai';
+
+  @override
+  String get connectAgentYourAgentsSubtitle =>
+      'Programavimo agentai ir bet kuris agentas, palaikantis MCP. Pridėkite tiek, kiek norite.';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'Atjungti $name?';
+  }
+
+  @override
+  String get connectMuseSubtitle => 'Muse prisijungia prie Omi. Nėra rakto, kurį kopijuoti.';
+
+  @override
+  String get connectMuseStepPrompt => 'Įklijuokite užklausą į Muse';
+
+  @override
+  String get connectMuseStepPromptBody => 'Muse nustato Omi ryšį ir paprašo kliento ID.';
+
+  @override
+  String get connectMuseStepClientId => 'Įveskite Omi kliento ID';
+
+  @override
+  String connectMuseStepClientIdBody(String clientId) {
+    return 'Kai Muse paklaus, įrašykite $clientId, o kliento slaptąjį raktą palikite tuščią.';
+  }
+
+  @override
+  String get connectMuseStepApprove => 'Atverkite nuorodą ir prisijunkite prie Omi';
+
+  @override
+  String get connectMuseStepApproveBody =>
+      'Muse atsiųs prisijungimo nuorodą. Patvirtinkite Omi ta pačia paskyra, kurią naudojate čia, tada grįžkite.';
+
+  @override
+  String get connectMuseCopyClientId => 'Kopijuoti kliento ID';
+
+  @override
+  String get connectMuseClientIdWhat => 'Kliento ID';
+
+  @override
+  String get homeAgentCardTitle => 'Prijunkite prie Omi DI įrankius, kuriuos jau naudojate';
+
+  @override
+  String get homeAgentCardBody =>
+      'Susiekite ChatGPT, Claude arba savo agentą, kad jis galėtų atsakinėti remdamasis jūsų pokalbiais ir prisiminimais.';
+
+  @override
+  String get onboardingAiToolsTitle => 'Kurią DI naudojate?';
+
+  @override
+  String get onboardingAiToolsSubtitle =>
+      'Omi gali suteikti jiems jūsų prisiminimus ir pokalbius. Pasirinkite visas tinkamas.';
+
+  @override
+  String get onboardingAiToolsCoding => 'Programavimo agentai';
+
+  @override
+  String get onboardingAiToolsPersonal => 'Asmeniniai agentai';
+
+  @override
+  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
+
+  @override
+  String get onboardingAiToolsOther => 'Kita';
+
+  @override
+  String get onboardingAiToolsConnect => 'Susieti dabar';
+
+  @override
+  String get onboardingAiToolsLater => 'Vėliau';
+
+  @override
+  String get connectAgentAgents => 'Agentai';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Laukiama prisijungimo';
+
+  @override
+  String get connectAgentLinkOnce => 'Nuoroda veikia tik vieną kartą ir galioja 1 valandą.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Nauja nuoroda';
+
+  @override
+  String get onboardingAiToolsNone => 'Nenaudoju DI įrankių';
+
+  @override
+  String get onboardingAiToolsPick => 'Pasirinkite vieną, kad prijungtumėte jį prie Omi.';
+
+  @override
+  String get deviceLinkNotConnected => 'Neprisijungęs';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Neprisijungęs nuo $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device nėra netoliese';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Padėkite arčiau arba patikrinkite, ar jis įkrautas';
 }

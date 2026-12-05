@@ -1,7 +1,7 @@
 // Home's one prompt slot (SCA-5226): at most one card above the list, chosen by a pure order
 // (payment, then firmware, then voice profile, then free minutes running out, then Review), so
-// prompts never stack on Home. When none of those wants the slot, the quiet-payer row may take it;
-// it decides for itself. Pairing a device is offered by the header's Connect pill, not by a prompt
+// prompts never stack on Home. When none of those wants the slot, the Connect an Agent card may
+// take it, then the quiet-payer row; each decides for itself. Pairing a device is offered by the header's Connect pill, not by a prompt
 // here.
 
 import 'dart:async';
@@ -14,6 +14,8 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/pages/capture/widgets/widgets.dart';
 import 'package:omi/pages/home/widgets/free_minutes_row.dart';
+import 'package:omi/pages/home/widgets/home_agent_card.dart';
+import 'package:omi/pages/home/widgets/new_owner_offer_row.dart';
 import 'package:omi/pages/home/widgets/payment_issue_row.dart';
 import 'package:omi/pages/home/widgets/quiet_payer_row.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
@@ -25,7 +27,7 @@ import 'package:omi/providers/review_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 
 /// What can ask for the reader's attention above Home's list, most important first.
-enum HomePrompt { payment, firmware, voiceProfile, freeMinutes, review }
+enum HomePrompt { payment, firmware, voiceProfile, newOwnerOffer, freeMinutes, review }
 
 /// The one prompt Home shows, or null. Pure, so the order is tested without widgets.
 HomePrompt? homePrompt({
@@ -33,11 +35,14 @@ HomePrompt? homePrompt({
   required bool firmwareUpdate,
   required bool voiceProfileMissing,
   bool freeMinutesWarning = false,
+  bool newOwnerReminder = false,
   required bool reviewWaiting,
 }) {
   if (paymentIssue) return HomePrompt.payment;
   if (firmwareUpdate) return HomePrompt.firmware;
   if (voiceProfileMissing) return HomePrompt.voiceProfile;
+  // A dated, one-time price at the moment it matters (minutes used up, or its last day).
+  if (newOwnerReminder) return HomePrompt.newOwnerOffer;
   // Dated and answered with one tap, so it goes before Review's standing queue.
   if (freeMinutesWarning) return HomePrompt.freeMinutes;
   if (reviewWaiting) return HomePrompt.review;
@@ -45,7 +50,8 @@ HomePrompt? homePrompt({
 }
 
 /// One slot above Home's list holding at most one prompt, chosen by [homePrompt]. The others wait
-/// their turn instead of stacking. With none of them, the slot holds [QuietPayerRow], which shows
+/// their turn instead of stacking. With none of them, the slot holds [HomeAgentCard] (Connect an
+/// Agent, until the person connects or dismisses it) and, when that does not show, [QuietPayerRow], which shows
 /// only for a paying monthly reader whose Omi is offline and has recorded nothing for 5 days (it
 /// reads the plan asynchronously, so it cannot be one of the pure answers; firmware and voice
 /// profile need a connected Omi, so they never compete with it). Review questions are still fetched while another prompt shows,
@@ -77,6 +83,8 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
     PaywallPacing.shown.addListener(_onPaywallShown);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      // The new-owner price comes back on Home only while its window is open.
+      unawaited(context.read<UsageProvider?>()?.loadNewOwnerOffer());
       final review = context.read<ReviewProvider?>();
       review?.reportReleaseChannel();
       if (review != null && review.availability == ReviewAvailability.unknown) review.load();
@@ -88,6 +96,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
     if (state != AppLifecycleState.resumed || !mounted) return;
     // The month may have ended while the app was away (no timer runs then): look again.
     setState(() {});
+    unawaited(context.read<UsageProvider?>()?.loadNewOwnerOffer());
     if (DateTime.now().difference(_lastLoad) < _resumeRefreshInterval) return;
     final review = context.read<ReviewProvider?>();
     if (review == null || review.availability == ReviewAvailability.off) return;
@@ -147,6 +156,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
         deviceReady && context.select<HomeProvider?, bool>((h) => h != null && !h.isLoading && !h.hasSpeakerProfile);
     final review = context.select<ReviewProvider?, bool>((r) => r != null && r.isOn && r.items.isNotEmpty);
     final minutes = context.select<UsageProvider?, FreeMinutesWarning?>(FreeMinutesWarning.of);
+    final newOwner = context.select<UsageProvider?, NewOwnerReminder?>(newOwnerReminderOf);
     _watchMonthEnd(minutes?.expiresAt);
     // Coming back from another page rebuilds the slot, so a setting changed there (Custom STT, the
     // phone choice) is read again.
@@ -159,12 +169,19 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
       firmwareUpdate: firmware,
       voiceProfileMissing: voiceMissing,
       freeMinutesWarning: minutes != null && minutes.due(ownsOmi: ownsOmi),
+      newOwnerReminder: newOwner != null,
       reviewWaiting: review,
     );
     return switch (prompt) {
       HomePrompt.payment => const PaymentIssueRow(),
       HomePrompt.firmware => const UpdateFirmwareCardWidget(),
       HomePrompt.voiceProfile => const SpeechProfileCardWidget(),
+      HomePrompt.newOwnerOffer => NewOwnerOfferRow(
+          reminder: newOwner!,
+          offer: context.read<UsageProvider>().newOwnerOffer!,
+          freeMinutes: freeMinutesOf(context),
+          onAnswered: () => setState(() {}),
+        ),
       HomePrompt.freeMinutes => FreeMinutesRow(
           warning: minutes!,
           homeActive: homeActive,
@@ -172,7 +189,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
           openPlans: widget.openFreeMinutesPlans,
         ),
       HomePrompt.review => const ReviewEntryCard(),
-      null => const QuietPayerRow(),
+      null => const HomeAgentCard(fallback: QuietPayerRow()),
     };
   }
 }

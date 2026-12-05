@@ -55,6 +55,14 @@ class PendantAbsence {
     }
   }
 
+  /// When the app saw the remembered pendant's link drop (or first found it absent on a foreground),
+  /// or null while connected or unknown. A connection clears it.
+  DateTime? absenceStartedAt(String uid) {
+    if (uid.isEmpty) return null;
+    final ms = _prefs.getInt(_absenceStartKey(uid));
+    return ms == 0 ? null : DateTime.fromMillisecondsSinceEpoch(ms);
+  }
+
   int? eligibleDays(String uid, {required BtDevice paired, required bool connected}) {
     if (uid.isEmpty || connected || !isPendant(paired)) return null;
     final anchor = max(_prefs.getInt(_lastConnectionKey(uid)), _prefs.getInt(_absenceStartKey(uid)));

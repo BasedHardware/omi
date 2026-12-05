@@ -13,7 +13,7 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Kira-kira setiap 12 jam, kongsi waktu rakaman tepat bagi setiap segmen, status muat naik dan pengesahan serta keadaan peranti dengan sokongan Omi. Laporan dipautkan kepada akaun anda dan disimpan selama 30 hari, tanpa audio atau teks perbualan. Laporan juga dihantar apabila anda membuka skrin ini, paling kerap sekali seminit.';
+      'Hantar waktu rakaman, status muat naik dan keadaan peranti kepada sokongan Omi untuk membantu menyiasat rakaman yang hilang. Laporan tidak mengandungi audio atau transkrip.';
 
   @override
   String get sessionExpiredSignInAgain => 'Sesi tamat tempoh — log masuk semula.';
@@ -13621,7 +13621,7 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get connectAgentComputerAgentsSubtitle =>
-      'Salin satu gesaan. Omi membuat kunci khas untuk ejen itu dan menghantarnya dengan selamat.';
+      'Muse log masuk. Yang lain menerima satu gesaan dengan kunci khas untuknya, dihantar dengan selamat.';
 
   @override
   String get connectAgentOtherAgent => 'Ejen Lain';
@@ -16672,4 +16672,234 @@ class AppLocalizationsMs extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'Tidak berdekatan ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'Rakaman';
+
+  @override
+  String get recapRecordedExplainer => 'Pertuturan yang dirakam dalam perbualan ringkasan ini.';
+
+  @override
+  String get recapScreenTimeTitle => 'Masa skrin';
+
+  @override
+  String get recapScreenTimeExplainer => 'Daripada Omi untuk Mac. Rehat lebih 5 minit tidak dikira.';
+
+  @override
+  String get recapNoMemories => 'Tiada kenangan baharu dalam ringkasan ini.';
+
+  @override
+  String get recapNoTasks => 'Tiada tugas baharu dalam ringkasan ini.';
+
+  @override
+  String get newOwnerOfferTitle => 'Sebelum anda pergi';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Dapatkan tahun pertama Omi Pro pada harga sekali sahaja untuk pemilik baharu.';
+
+  @override
+  String get newOwnerOfferPeriod => 'untuk tahun pertama';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Kemudian $regular/tahun. Batalkan pada bila-bila masa.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Tawaran tamat $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Rebut tawaran';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return '$price dicaj hari ini. Diperbaharui pada $regular/tahun melainkan anda batalkan di Tetapan > Pelan & Penggunaan.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Tahun pertama Pro pada $price sehingga $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Hari terakhir harga pemilik baharu';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Harga $price untuk tahun pertama Pro tamat $date';
+  }
+
+  @override
+  String get connectAgentAdd => 'Tambah Ejen';
+
+  @override
+  String get connectAgentAddTitle => 'Tambah Ejen';
+
+  @override
+  String get connectAgentAddBody =>
+      'Namakan ejen yang anda mahu sambungkan. Ia mendapat kunci sendiri, jadi anda boleh lihat bila ia kali terakhir guna Omi dan batalkannya secara berasingan.';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, pembantu saya…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Masukkan nama untuk ejen.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Guna $max aksara atau kurang.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Guna nama tanpa “(Omi app)”.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'Anda telah menyambungkan ejen bernama $name. Buka ia dari senarai sebagai gantinya.';
+  }
+
+  @override
+  String get connectAgentCopyKeyInstead => 'Tidak dapat buka pautan? Salin kunci sebagai gantinya';
+
+  @override
+  String get connectAgentCopyKeyHint => 'Untuk ejen yang menyimpan rahsia hanya dalam vault yang anda isi sendiri.';
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Kunci disalin. Tampalkan hanya ke vault rahsia ejen anda, kemudian kosongkan papan klip.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Salin kunci itu sendiri?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Sesiapa dengan kunci ini boleh membaca kenangan dan perbualan Omi anda sehingga anda membatalkannya. Tampalkan hanya ke vault rahsia $name, jangan sesekali ke sembang.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Salin Kunci';
+
+  @override
+  String get connectAgentKeyWhat => 'Kunci';
+
+  @override
+  String get connectAgentReconnect => 'Sambung Semula dengan Pautan Baharu';
+
+  @override
+  String get connectAgentSignInSubtitle => 'Menyambung dengan log masuk Omi';
+
+  @override
+  String connectAgentUsesConnection(String app) {
+    return 'Menggunakan sambungan $app anda';
+  }
+
+  @override
+  String get connectAgentYourAgents => 'Ejen Lain';
+
+  @override
+  String get connectAgentYourAgentsSubtitle =>
+      'Ejen pengekodan dan apa-apa ejen yang menyokong MCP. Tambah sebanyak yang anda mahu.';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'Putuskan $name?';
+  }
+
+  @override
+  String get connectMuseSubtitle => 'Muse log masuk ke Omi. Tiada kunci untuk disalin.';
+
+  @override
+  String get connectMuseStepPrompt => 'Tampal gesaan ke dalam Muse';
+
+  @override
+  String get connectMuseStepPromptBody => 'Muse menyediakan sambungan Omi dan meminta ID klien daripada anda.';
+
+  @override
+  String get connectMuseStepClientId => 'Masukkan ID klien Omi';
+
+  @override
+  String connectMuseStepClientIdBody(String clientId) {
+    return 'Taip $clientId bila Muse minta, dan biarkan rahsia klien kosong.';
+  }
+
+  @override
+  String get connectMuseStepApprove => 'Buka pautan dan log masuk ke Omi';
+
+  @override
+  String get connectMuseStepApproveBody =>
+      'Muse akan hantar pautan log masuk kepada anda. Luluskan Omi dengan akaun yang sama anda guna di sini, kemudian kembali.';
+
+  @override
+  String get connectMuseCopyClientId => 'Salin ID Klien';
+
+  @override
+  String get connectMuseClientIdWhat => 'ID Klien';
+
+  @override
+  String get homeAgentCardTitle => 'Sambungkan alat AI yang anda sudah gunakan ke Omi';
+
+  @override
+  String get homeAgentCardBody =>
+      'Sambungkan ChatGPT, Claude, atau ejen sendiri supaya ia boleh menjawab daripada perbualan dan kenangan anda.';
+
+  @override
+  String get onboardingAiToolsTitle => 'AI mana yang anda guna?';
+
+  @override
+  String get onboardingAiToolsSubtitle =>
+      'Omi boleh berikan mereka kenangan dan perbualan anda. Pilih semua yang berkenaan.';
+
+  @override
+  String get onboardingAiToolsCoding => 'Ejen pengekodan';
+
+  @override
+  String get onboardingAiToolsPersonal => 'Ejen peribadi';
+
+  @override
+  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
+
+  @override
+  String get onboardingAiToolsOther => 'Lain-lain';
+
+  @override
+  String get onboardingAiToolsConnect => 'Sambung Sekarang';
+
+  @override
+  String get onboardingAiToolsLater => 'Kemudian';
+
+  @override
+  String get connectAgentAgents => 'Ejen';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Menunggu sambungan';
+
+  @override
+  String get connectAgentLinkOnce => 'Pautan ini berfungsi sekali sahaja dan tamat tempoh dalam 1 jam.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Pautan Baharu';
+
+  @override
+  String get onboardingAiToolsNone => 'Saya tidak menggunakan alat AI';
+
+  @override
+  String get onboardingAiToolsPick => 'Pilih satu untuk menyambungkannya ke Omi.';
+
+  @override
+  String get deviceLinkNotConnected => 'Tidak disambungkan';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Tidak disambungkan sejak $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device tidak berdekatan';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Bawa lebih dekat atau semak sama ada ia dicas';
 }

@@ -32,7 +32,7 @@ from config.batch_pipeline_vendor_overflow import (
     overflow_priorities,
 )
 from config.policy import BatchUnitPolicy, resolve_batch_policy
-from config.batch_pipeline_coverage_wait import decode_failure_memo_enabled
+from config.batch_pipeline_coverage_wait import decode_failure_memo_enabled, decode_failure_terminal_refusal_enabled
 from config.batch_pipeline_providers import provider_config
 from config.firestore_read_levers import lever_enabled
 from config.prerecorded_language import language_guard_enabled, language_class
@@ -58,13 +58,17 @@ from database.sync_ledger import (
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.audio import with_context
 from utils.batch_pipeline import frame_outcomes
-from utils.batch_pipeline.capture_decode import decode_units, is_deterministic_decode_failure
+from utils.batch_pipeline.capture_decode import (
+    AUDIO_DECODE_FAILED_DETAIL,
+    decode_units,
+    is_deterministic_decode_failure,
+)
 from utils.batch_pipeline.future_capture_decode import decode_future_units
 from utils.sync import future_capture_request
+from utils.sync.clock_run import ESTIMATED_POLICY
 from utils.sync.future_capture_request import Outcome as FutureCaptureOutcome
 from utils.sync.receipt_clock import (
     POLICY as FUTURE_CLOCK_POLICY,
-    ESTIMATED_POLICY,
     FutureCaptureRefused,
     FutureCaptureRetry,
 )
@@ -72,13 +76,14 @@ from utils.batch_pipeline.repair_lineage import language_proof, lineage_record
 from utils.batch_pipeline.packing_counterfactual import IntakePacking
 from utils.capture.batch_coverage import covered_response
 from utils.sync.source_reuse_decode import decode_for_intake
+from utils.sync.receipt_provenance import upload_run
 from config.refactor_modes import serving_for
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.owner_cancel import cancelled_status
 from database.outbox import OutboxKind, outbox_for
 from utils.batch_pipeline import fresh_class, gpu_overflow
-from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
+from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue, resolve_route
 from utils.batch_pipeline.route_selection import overflow_language as route_overflow_language, select_route
 from utils.sync import lanes, legacy_dark
 from utils.sync.legacy_dark import LegacySyncMode
@@ -208,8 +213,10 @@ def _terminally_held(job: dict) -> bool:
     Its encrypted artifacts stay server-side for a reviewed operator redrive, so
     a re-upload can neither change the outcome nor add a recovery path.
     """
-    return (job.get('state') == 'quarantined' and job.get('recovery_state') == 'failed_held') or (
-        job.get('state') == 'dead' and job.get('dead_letter_reason') == 'held_expired'
+    return (
+        job.get('state') == 'quarantine_parked'
+        or (job.get('state') == 'quarantined' and job.get('recovery_state') == 'failed_held')
+        or (job.get('state') == 'dead' and job.get('dead_letter_reason') == 'held_expired')
     )
 
 
@@ -553,11 +560,28 @@ def upload_capture_trust(context):
 
 
 def _sync_unavailable_response() -> JSONResponse:
-    """Today's single retryable intake answer; every failure path returns exactly this."""
+    """The single retryable intake answer for every failure except a proven decode refusal."""
     return JSONResponse(
         status_code=503,
         headers={'Retry-After': '30'},
         content={'code': 'sync_batch_unavailable', 'detail': 'Sync is temporarily unavailable; retain local audio'},
+    )
+
+
+def _decode_failure_response(terminal: bool) -> JSONResponse:
+    """The answer for bytes this server's decoder has proven it cannot read.
+
+    A retryable 503 here held every later recording on the phone behind one
+    undecodable file. Shipped clients treat a 400 as a definitive refusal of that
+    one recording: they isolate it from its batch, keep its audio on the phone
+    (``uploadRejected``) and continue the drain with the next recording.
+    ``terminal`` is the kill switch read once by the caller; off restores the 503.
+    """
+    if not terminal:
+        return _sync_unavailable_response()
+    return JSONResponse(
+        status_code=400,
+        content={'code': 'audio_decode_failed', 'detail': AUDIO_DECODE_FAILED_DETAIL},
     )
 
 
@@ -669,6 +693,7 @@ def _select_intake_route(
     store: FirestoreStore,
     priority: int,
     sync_predecessor: bool,
+    batch_owned: bool = False,
 ) -> tuple[SttRoute, bool, str | None]:
     """Restore immediate overflow at the backend-sync upload boundary only."""
     saturated = (
@@ -684,6 +709,10 @@ def _select_intake_route(
         vendor_eligible=vendor_table and mode is not LegacySyncMode.ON,
         immediate_gpu_overflow=saturated,
     )
+    if known_unsupported_batch_language(language):
+        route = decision.route if decision.route.stt_route == 'provider' else resolve_route(language, byok=byok)
+        if route.stt_route == 'provider' and (mode is not LegacySyncMode.ON or batch_owned):
+            return route, True, None
     provider = mode is not LegacySyncMode.ON and decision.route.stt_route == 'provider'
     deferred = (
         None
@@ -741,7 +770,12 @@ async def _upload_languages(
         # while legacy drains or is dark) is not capability proof without single-language mode.
         inherited = None
         language = input_language = 'multi'
-    if mode is LegacySyncMode.ON and language_guard_enabled() and language_class(input_language) == 'unsupported':
+    if (
+        mode is LegacySyncMode.ON
+        and target.get('record_lane_owner') != 'batch_sync_v1'
+        and language_guard_enabled()
+        and language_class(input_language) == 'unsupported'
+    ):
         # Main's prerecorded language guard; with legacy draining or dark the C8
         # provider-STT route below serves unsupported speech instead of legacy.
         record_route('intake', input_language, 'multilingual')
@@ -1014,6 +1048,7 @@ async def accept_upload(
             store=store,
             priority=int(seed.priority),
             sync_predecessor=sync_predecessor and lane == lanes.SyncLane.FRESH.value,
+            batch_owned=target.get('record_lane_owner') == 'batch_sync_v1',
         )
         route_guarded_units = not provider and guarded_unit_provider_enabled()
         # Contract (c): admission records the route it actually takes. A unit that
@@ -1029,6 +1064,7 @@ async def accept_upload(
         # 'multi' languages.
         if (
             mode is LegacySyncMode.ON
+            and not provider
             and policy.live_record_enabled
             and (route.stt_route == 'provider' or language in {'', 'multi'})
         ):
@@ -1100,7 +1136,7 @@ async def accept_upload(
         deterministic_key, memo_hit = await _cached_decode_refusal(uid, content_id, paths, decode)
         if memo_hit:
             future_capture_request.mark(FutureCaptureOutcome.DECODE_MEMO_HIT)
-            return _sync_unavailable_response()
+            return _decode_failure_response(decode_failure_terminal_refusal_enabled())
         # A sampled upload is held whole before staging, so no single unit may exceed the hold bound.
         max_unit_seconds = min(config.max_unit_seconds, SAMPLE_SCAN_SECONDS) if sampled else config.max_unit_seconds
         decode_paths = paths
@@ -1129,8 +1165,8 @@ async def accept_upload(
         items = []
         source_aliases = {}
 
-        # Experiment batch_frame_outcomes: the source frames each unit holds, kept for the status read.
         frame_runs: dict[str, tuple] = {}
+        receipt_group = upload_run(content_id, client_device_id, paths, intake_context)
 
         def unit_item(unit, index):
             item = unit_work_item(unit, index)
@@ -1150,14 +1186,13 @@ async def accept_upload(
                 or getattr(unit, 'recovery_id', None)
                 or chunk_identity(uid, source, client_device_id, should_lock, unit.capture_at),
                 privacy_generation=context.generation,
-                # The built-in decoder times WAL PCM from sync filenames.
-                # Alternate adapters (for example held WAV) have no such proof.
+                # Only built-in WAL decoding proves sync timing.
                 timing_store='sync' if decode is None else None,
                 source_reuse_key=getattr(unit, 'source_reuse_key', None),
                 capture_time_trust='untrusted' if getattr(unit, 'recovery_id', None) else None,
+                receipt_clock_group=receipt_group if getattr(unit, 'recovery_id', None) else None,
             )
 
-        # The conversation's sticky multilingual decision, read at most once for this upload.
         memo = ConversationLanguageMemo(store, uid, conversation_id, input_language)
 
         # A sampled upload is decided whole before anything is staged: every unit's strict-VAD
@@ -1423,7 +1458,7 @@ async def _upload_failure_response(
     deterministic = phase in ('decode', 'sample_decode') and uses_wal_decoder and is_deterministic_decode_failure(error)
     if deterministic and decode_failure_memo_enabled():
         # These bytes cannot decode however often they are retried. Remember
-        # the proven failure so the next retry answers the same 503 without
+        # the proven failure so the next retry gets the same answer without
         # decoding or staging again. The response never changes.
         try:
             key = deterministic_key or await run_blocking(sync_executor, _decode_failure_key, uid, content_id, paths)
@@ -1431,16 +1466,18 @@ async def _upload_failure_response(
                 await run_blocking(db_executor, remember_decode_failure, key)
                 logger.info('event=batch_intake_decode_memo outcome=stored')
         except Exception:
-            # A memo is an optimization: never let it replace the 503.
+            # A memo is an optimization: never let it replace the answer.
             logger.info('event=batch_intake_decode_memo outcome=degraded')
-    logger.error(
-        'event=batch_intake outcome=retry exception_type=%s phase=%s deterministic=%s elapsed_ms=%d',
+    refused = deterministic and decode_failure_terminal_refusal_enabled()
+    (logger.warning if refused else logger.error)(
+        'event=batch_intake outcome=%s exception_type=%s phase=%s deterministic=%s elapsed_ms=%d',
+        'refused' if refused else 'retry',
         type(error).__name__,
         phase,
         'yes' if deterministic else 'no',
         round((time.monotonic() - started) * 1000),
     )
-    return _sync_unavailable_response()
+    return _decode_failure_response(refused)
 
 
 async def _classify_unit(memo, store, item, input_language, wav, *, remember=True):
@@ -1794,7 +1831,7 @@ def _source_decode_context(context, device, source, locked, record_origin, conve
 async def _cached_decode_refusal(uid, content_id, paths, decode):
     if decode is not None or not decode_failure_memo_enabled():
         return None, False
-    # Identical bytes and decoder faults keep the existing retryable response.
+    # Identical bytes and decoder faults get the same answer as the first decode.
     key = await run_blocking(sync_executor, _decode_failure_key, uid, content_id, paths)
     if key and await run_blocking(db_executor, cached_decode_failure, key):
         OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL.labels(memo='decode_failure').inc()

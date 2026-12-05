@@ -94,6 +94,7 @@ class Conversation:
     finished_at: float
     recordings: tuple[str, ...]
     text_landed_at: float | None = None  # the row's own "speech last landed" stamp
+    document_created_at: float | None = None
 
 
 @dataclass(frozen=True)
@@ -274,6 +275,16 @@ def without_batch_audio(conversation: Conversation) -> Outcome:
     return Outcome(audio="no_batch_audio", bucket=bucket, side="unknown", server_cause="streamed_text_late")
 
 
+def speech_coverage(conversation: Conversation, pieces: Sequence[Piece]) -> tuple[dict[str, Span], list[Span], float]:
+    """Capture spans, target speech intervals and allowed uncovered seconds for a matched conversation."""
+    low, high = conversation.started_at - 2, conversation.finished_at + 2
+    spans = {piece.unit_id: (max(piece.captured_from, low), min(piece.captured_until, high)) for piece in pieces}
+    phone_files = [piece for piece in pieces if not piece.live_session]
+    target = _merge(spans[piece.unit_id] for piece in (phone_files or pieces))
+    tolerance = max(3.0, 0.02 * sum(end - start for start, end in target))
+    return spans, target, tolerance
+
+
 def classify(conversation: Conversation, account_pieces_by_admission: Sequence[Piece], *, read_at: float) -> Outcome:
     """Time bucket, audio age and cause for one conversation.
 
@@ -288,11 +299,7 @@ def classify(conversation: Conversation, account_pieces_by_admission: Sequence[P
     pieces = conversation_pieces(conversation, account_pieces_by_admission)
     if not pieces:
         return without_batch_audio(conversation)
-    low, high = conversation.started_at - 2, conversation.finished_at + 2
-    spans = {piece.unit_id: (max(piece.captured_from, low), min(piece.captured_until, high)) for piece in pieces}
-    phone_files = [piece for piece in pieces if not piece.live_session]
-    target = _merge(spans[piece.unit_id] for piece in (phone_files or pieces))
-    tolerance = max(3.0, 0.02 * sum(end - start for start, end in target))
+    spans, target, tolerance = speech_coverage(conversation, pieces)
 
     arrived_at, last_needed, contributors = first_cover(
         [(piece.admitted_at, piece) for piece in pieces], spans, target, tolerance

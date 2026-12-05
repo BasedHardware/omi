@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
-import hmac
 import json
 import logging
 import os
@@ -21,6 +20,8 @@ from pydantic import BaseModel, Field
 
 from database import chunk_diagnostics
 from models.chunk_diagnostics import ChunkReport, SupportLookup
+from utils import omi_flags
+from utils.admin_key import has_valid_admin_key
 from utils.executors import db_executor, run_blocking, storage_executor
 from utils.other import device_diagnostics_storage
 from utils.other import endpoints as auth
@@ -91,12 +92,15 @@ class DiagnosticsBundle(BaseModel):
     bundle: dict[str, Any]
 
 
+class ChunkDiagnosticsReceipt(BaseModel):
+    accepted: bool
+
+
 def _admin_key(
     x_admin_key: str = Header(..., alias='X-Admin-Key'),
     x_admin_user: str | None = Header(None, alias='X-Admin-User'),
 ) -> str:
-    expected = os.getenv('ADMIN_KEY', '')
-    if not expected or not hmac.compare_digest(x_admin_key, expected):
+    if not has_valid_admin_key(x_admin_key):
         raise HTTPException(status_code=403, detail='Invalid admin key')
     key_id = hashlib.sha256(x_admin_key.encode()).hexdigest()[:8]
     return f'admin:{key_id}/{x_admin_user[:64] if x_admin_user else "unattributed"}'
@@ -133,15 +137,22 @@ async def read_device_diagnostics(ticket: str, admin: str = Depends(_admin_key))
     return DiagnosticsBundle(bundle=bundle)
 
 
-@router.post('/v1/mobile/chunk-diagnostics', status_code=201)
-async def upload_chunk_diagnostics(report: ChunkReport, uid: str = Depends(chunk_upload_uid)):
+@router.post('/v1/mobile/chunk-diagnostics', status_code=201, response_model=ChunkDiagnosticsReceipt)
+async def upload_chunk_diagnostics(
+    report: ChunkReport, uid: str = Depends(chunk_upload_uid)
+) -> ChunkDiagnosticsReceipt:
     if os.getenv('MOBILE_CHUNK_DIAGNOSTICS_ENABLED') != 'true':
         raise HTTPException(status_code=503, detail='Technical reports are disabled')
+    if not await run_blocking(db_executor, omi_flags.admits_chunk_diagnostics, uid, report.platform):
+        raise HTTPException(status_code=403, detail='Account is not enrolled in recording diagnostics')
     now_ms = time.time() * 1000
     if not now_ms - 30 * 86400000 < report.observed_ms <= now_ms + 300000:
         raise HTTPException(status_code=422, detail='Invalid observation time')
-    await run_blocking(db_executor, chunk_diagnostics.save_page, uid, report.model_dump(exclude_none=True))
-    return {'accepted': True}
+    try:
+        await run_blocking(db_executor, chunk_diagnostics.save_page, uid, report.model_dump(exclude_none=True))
+    except chunk_diagnostics.RetentionUnavailable as error:
+        raise HTTPException(status_code=503, detail='Recording diagnostics retention is unavailable') from error
+    return ChunkDiagnosticsReceipt(accepted=True)
 
 
 @router.post('/v1/admin/chunk-diagnostics/lookup')

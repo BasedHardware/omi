@@ -528,6 +528,8 @@ SCHEMA_GROUPS = {
             'LearnedMemoryRef',
             'DailySummaryDayStats',
             'DailySummaryLocationPin',
+            'DailySummaryHourMinutes',
+            'DailySummaryConversationRef',
             'DailySummaryResponse',
             'DailySummariesResponse',
             'FairUseDailyGenerationsBudgetResponse',

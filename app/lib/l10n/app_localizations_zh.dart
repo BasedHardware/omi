@@ -12,8 +12,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chunkTimelineSharing => '分享录音可靠性报告';
 
   @override
-  String get chunkTimelineSharingDescription =>
-      '约每 12 小时向 Omi 支持团队发送各片段的准确录音时间、上传和确认状态以及设备运行状况。报告与你的账号关联，保留 30 天，不含音频或对话文本。打开此页面时也会发送报告，每分钟最多一次。';
+  String get chunkTimelineSharingDescription => '向 Omi 支持团队发送录音时间、上传状态和设备运行状况，帮助排查录音缺失问题。报告不包含音频或转录文本。';
 
   @override
   String get sessionExpiredSignInAgain => '会话已过期，请重新登录。';
@@ -13381,7 +13380,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connectAgentComputerAgents => '拥有自己电脑的智能体';
 
   @override
-  String get connectAgentComputerAgentsSubtitle => '复制一条提示词。Omi 会为该智能体单独生成密钥并安全发送。';
+  String get connectAgentComputerAgentsSubtitle => 'Muse 通过登录连接。其他智能体会收到一条专属的提示词和密钥，并以安全方式发送。';
 
   @override
   String get connectAgentOtherAgent => '其他智能体';
@@ -16348,4 +16347,228 @@ class AppLocalizationsZh extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return '不在附近（$count）';
   }
+
+  @override
+  String get recapRecordedTitle => '已录制';
+
+  @override
+  String get recapRecordedExplainer => '本总结的对话中录制的语音。';
+
+  @override
+  String get recapScreenTimeTitle => '屏幕使用时间';
+
+  @override
+  String get recapScreenTimeExplainer => '来自 Mac 版 Omi。超过 5 分钟的休息不计入。';
+
+  @override
+  String get recapNoMemories => '本总结中没有新的记忆。';
+
+  @override
+  String get recapNoTasks => '本总结中没有新的任务。';
+
+  @override
+  String get newOwnerOfferTitle => '先别走';
+
+  @override
+  String get newOwnerOfferSubtitle => '以新机主专享的一次性价格，开启 Omi Pro 首年。';
+
+  @override
+  String get newOwnerOfferPeriod => '首年';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return '之后 $regular/年。随时取消。';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return '优惠 $date 截止';
+  }
+
+  @override
+  String get newOwnerOfferCta => '领取优惠';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return '今天将扣费 $price。除非你在“设置 > 套餐与用量”中取消，否则将按 $regular/年 自动续订。';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro 首年仅需 $price，$date截止';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => '新机主价格最后一天';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Pro 首年 $price 优惠于 $date 截止';
+  }
+
+  @override
+  String get connectAgentAdd => '添加智能体';
+
+  @override
+  String get connectAgentAddTitle => '添加智能体';
+
+  @override
+  String get connectAgentAddBody => '为想连接的智能体命名。它会有自己的密钥，因此你可以查看它上次使用 Omi 的时间，并单独撤销。';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code、Codex、我的助手…';
+
+  @override
+  String get connectAgentAddNameEmpty => '请为智能体输入名称。';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return '请使用不超过 $max 个字符。';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => '请使用不含“(Omi app)”的名称。';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return '你已连接名为 $name 的智能体。请改为从列表中打开它。';
+  }
+
+  @override
+  String get connectAgentCopyKeyInstead => '无法打开链接？改为复制密钥';
+
+  @override
+  String get connectAgentCopyKeyHint => '适用于只把机密保存在你手动填写的保管库中的智能体。';
+
+  @override
+  String get connectAgentKeyCopiedNote => '密钥已复制。请仅将其粘贴到智能体的机密保管库中，然后清空剪贴板。';
+
+  @override
+  String get connectAgentCopyKeyQuestion => '要复制密钥本身吗？';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return '在你撤销之前，任何持有此密钥的人都能读取你的 Omi 记忆和对话。请仅将其粘贴到 $name 的机密保管库中，切勿粘贴到聊天中。';
+  }
+
+  @override
+  String get connectAgentCopyKey => '复制密钥';
+
+  @override
+  String get connectAgentKeyWhat => '密钥';
+
+  @override
+  String get connectAgentReconnect => '使用新链接重新连接';
+
+  @override
+  String get connectAgentSignInSubtitle => '通过 Omi 登录连接';
+
+  @override
+  String connectAgentUsesConnection(String app) {
+    return '使用你的 $app 连接';
+  }
+
+  @override
+  String get connectAgentYourAgents => '其他智能体';
+
+  @override
+  String get connectAgentYourAgentsSubtitle => '支持编程智能体以及任何支持 MCP 的智能体，想加多少就加多少。';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return '断开 $name 的连接？';
+  }
+
+  @override
+  String get connectMuseSubtitle => 'Muse 通过登录连接 Omi，无需复制密钥。';
+
+  @override
+  String get connectMuseStepPrompt => '将提示词粘贴到 Muse';
+
+  @override
+  String get connectMuseStepPromptBody => 'Muse 会设置 Omi 连接，并要求你提供客户端 ID。';
+
+  @override
+  String get connectMuseStepClientId => '输入 Omi 的客户端 ID';
+
+  @override
+  String connectMuseStepClientIdBody(String clientId) {
+    return '在 Muse 询问时输入 $clientId，并将客户端密钥留空。';
+  }
+
+  @override
+  String get connectMuseStepApprove => '打开链接并登录 Omi';
+
+  @override
+  String get connectMuseStepApproveBody => 'Muse 会向你发送登录链接。请使用你在此处使用的同一账号授权 Omi，然后返回。';
+
+  @override
+  String get connectMuseCopyClientId => '复制客户端 ID';
+
+  @override
+  String get connectMuseClientIdWhat => '客户端 ID';
+
+  @override
+  String get homeAgentCardTitle => '将您已在使用的 AI 工具连接到 Omi';
+
+  @override
+  String get homeAgentCardBody => '连接 ChatGPT、Claude 或你自己的智能体，让它能基于你的对话和记忆作答。';
+
+  @override
+  String get onboardingAiToolsTitle => '你在使用哪款 AI？';
+
+  @override
+  String get onboardingAiToolsSubtitle => 'Omi 可以将你的记忆和对话提供给它们。请选择所有适用项。';
+
+  @override
+  String get onboardingAiToolsCoding => '编程智能体';
+
+  @override
+  String get onboardingAiToolsPersonal => '个人智能体';
+
+  @override
+  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
+
+  @override
+  String get onboardingAiToolsOther => '其他';
+
+  @override
+  String get onboardingAiToolsConnect => '立即连接';
+
+  @override
+  String get onboardingAiToolsLater => '稍后';
+
+  @override
+  String get connectAgentAgents => '智能体';
+
+  @override
+  String get connectAgentWaitingToConnect => '等待连接';
+
+  @override
+  String get connectAgentLinkOnce => '该链接仅可使用一次，1 小时后过期。';
+
+  @override
+  String get connectAgentNewLinkShort => '新链接';
+
+  @override
+  String get onboardingAiToolsNone => '我不使用 AI 工具';
+
+  @override
+  String get onboardingAiToolsPick => '选择一个以将其连接到 Omi。';
+
+  @override
+  String get deviceLinkNotConnected => '未连接';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return '自 $time 起未连接';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device 不在附近';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => '请将设备靠近，或检查其是否已充电';
 }
