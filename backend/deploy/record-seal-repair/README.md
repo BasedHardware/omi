@@ -211,3 +211,13 @@ The November 15 stock drain adds independent hash partitions, continuous fresh
 priority and newest-first refills. Production placement/resources, the separate
 repair image pin, read/capacity estimates and exact target-only patch/rollback
 commands are in [the stock-drain change note](../../docs/listen_pusher_pipeline/changes/2026-11-15-sharded-seal-stock-drain.md).
+
+## Temporary playback projection repair
+
+The production batch worker chart schedules the projection consumer and its
+depth census separately from seal repair. Enable the one-off terminal-marker
+sweep with `recordProjectionRebuild.sweepEnabled` after the consumer is serving.
+It walks a fixed cohort by marker ID and ends when it reaches the end of the
+range. `PUSHER_PROJECTION_DEBT_DURABLE_ENABLED=false` stops projection job work.
+Set `recordProjectionRebuild.enabled=false` to remove the standalone jobs and
+their scrape target when the queue retires.

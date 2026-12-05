@@ -30,6 +30,7 @@ from database.conversations_v3_projection_budget import (
     log_largest_write,
     partition_rows,
 )
+from database import conversations_v3_outline_cache as outline_cache_storage
 from database._client import firestore_failure_reason, get_firestore_client
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database import transcript_multipart, transcript_part_retirement, transcript_pointer
@@ -351,6 +352,50 @@ def id_free(uid, cid, *, firestore_client=None) -> bool:
     return not tombstones.document(cid).get().exists
 
 
+# What ``overlapping`` reads of each conversation: its time, whether it is still open, and the End that closed it.
+OVERLAP_FIELDS = ('started_at', 'finished_at', 'status', 'v3_unlocked', 'deleted', 'v3_manual_cut_at')
+OVERLAP_LIMIT = 32
+
+
+def overlapping(uid, left, right, *, firestore_client=None) -> list[dict] | None:
+    """The stored conversations whose time meets ``[left, right]``, as ``OVERLAP_FIELDS`` plus ``id``.
+
+    One query of the shape ``load`` asks for a recording's neighbours, with no transcript read. None when
+    more than ``OVERLAP_LIMIT`` rows meet the range: the answer is then not known to be complete. For
+    utils/conversations/v3/end_record.py, which must judge an End against the store and not only against
+    the rows its pass happened to load.
+    """
+    client = firestore_client or get_firestore_client()
+    snapshots = list(
+        user_conversations(client, uid)
+        .where(filter=FieldFilter('v3_derived', '==', True))
+        .where(filter=FieldFilter('finished_at', '>=', left))
+        .where(filter=FieldFilter('started_at', '<=', right))
+        .select(OVERLAP_FIELDS)
+        .limit(OVERLAP_LIMIT + 1)
+        .stream()
+    )
+    if len(snapshots) > OVERLAP_LIMIT:
+        return None
+    return [{**(doc.to_dict() or {}), 'id': doc.id} for doc in snapshots]
+
+
+def has_stored_end(uid, at, *, firestore_client=None) -> bool:
+    """A prior conversation already owns this End, even if its last speech was outside the neighbour window.
+
+    A deleted owner also reserves its End, so a later pass cannot recreate it under the live-word id.
+    """
+    client = firestore_client or get_firestore_client()
+    matches = (
+        user_conversations(client, uid)
+        .where(filter=FieldFilter('v3_manual_cut_at', '==', at))
+        .select([])
+        .limit(1)
+        .stream()
+    )
+    return next(iter(matches), None) is not None
+
+
 def adoptable(uid, ids, *, batched=False, firestore_client=None):
     """Derived rows that already own a planned id but were outside the loaded closure.
 
@@ -397,7 +442,16 @@ def save_outline(uid, token, fingerprint, entries, *, key='builder', preview=Non
         cache = json.loads(decrypt(row['outline_cache'], uid)) if row.get('outline_cache') else []
         cache = [c for c in cache if c.get('fingerprint') != fingerprint]
         cache.append({'fingerprint': fingerprint, 'entries': entries, **(preview or {})})
-        tx.update(ref, {'outline_cache': encrypt(json.dumps(cache[-128:], default=str), uid)})
+        cache = cache[-128:]
+        encoded = encrypt(json.dumps(cache, default=str), uid)
+        tx.update(
+            ref,
+            {
+                'outline_cache': outline_cache_storage.fit(
+                    uid, cache, encoded, row, f'users/{uid}/conversation_v3_leases/{key}'
+                )
+            },
+        )
 
     run_preloaded_transaction_with_contention_retry(client, save)
 
@@ -1632,7 +1686,8 @@ def size_error(error):
 
 def fixed_write_bytes(recordings, rows, encrypted_cache):
     """Estimated bytes every batch writes besides its rows: each source's claim update and the lease."""
-    total = _encoded_bytes(encrypted_cache)
+    # The cached portion of the lease is bounded inside each transaction, after its other fields are known.
+    total = min(_encoded_bytes(encrypted_cache), outline_cache_storage.HARD_DOCUMENT_LIMIT)
     for rid, recording in recordings.items():
         spans = sum(
             len(row.get('_v3_claims', {}).get(rid) or [None]) for row in rows if rid in row.get('v3_recording_ids', [])
@@ -2277,6 +2332,13 @@ def commit_projection(
             write_equality.same_outline_cache, uid, lease.get('outline_cache'), encrypted_cache
         ):
             lease_update['outline_cache'] = lease['outline_cache']
+        lease_update['outline_cache'] = outline_cache_storage.fit(
+            uid,
+            cache,
+            lease_update['outline_cache'],
+            {**lease, **lease_update},
+            f'users/{uid}/conversation_v3_leases/{key}',
+        )
         staged['lease'] = (lease, lease_update)
         update_if_changed(held, lease, lease_update, count_row=False)
         return observed, batch_moved, batch_prepared, skipped_ids, written, skipped_ids | skipped_patches, deleting

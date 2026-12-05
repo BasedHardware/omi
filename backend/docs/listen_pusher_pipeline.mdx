@@ -62,6 +62,24 @@ Privacy/binding/erasure checks and retention remain the
 existing authority. See the [change note](listen_pusher_pipeline/changes/2026-11-17-tiered-upload-coalescing.md)
 and [rollout/capability schema](runbooks/batch-upload-coalescing.md).
 
+## Conversation ownership after End
+
+For accounts with `end_open_conversation`, a locked conversation carries its owner's End instant.
+Its stored transcript and recording claims retain priority. It can also take unclaimed speech from
+up to one silence gap before its start, bounded by the previous End and the end of an earlier
+conversation. Its reach stops at its End or the start of a later row that begins at or after
+its last stored line, whichever comes first. If historical End records overlap, the earliest
+eligible End owns unclaimed speech. Equal Ends use conversation start and then ID as tie-breaks.
+Before creating a conversation from live words, the builder checks nearby derived conversations,
+any existing owner of the exact End (including a deleted owner), the target ID and its tombstone.
+An incomplete ownership read defers creation.
+
+A newly created live-word record keeps the last live-word time and up to 600 expected speech
+timestamps, without word text. Its final summary becomes due once the stored transcript reaches
+the last live word and covers all expected timestamps within the two-second recogniser tolerance.
+Silence between expected words needs no transcript. The builder clears those timestamps and
+the completion marker together, so replaying a chunk cannot schedule another final summary.
+
 ## End checkpoint
 
 An opted-in Finish sends the same UUIDv4 on the audio lane and in the HTTP End headers.
@@ -6792,7 +6810,8 @@ continuation rollout off. An HTTP budget cut uses
 headers in every rollout mode. A replay of a completed row returns the existing
 conversation response, independent of enrichment capacity. An aged claim can be retaken
 only if the lease observed at intake still matches, using the stored transcript.
-See the [SCA-4146 change note](listen_pusher_pipeline/changes/2026-11-28-keyed-ios-from-segments-budget.md).
+See the [SCA-4146 change note](listen_pusher_pipeline/changes/2026-11-28-keyed-ios-from-segments-budget.md). The timing event marks the
+rollout cohort with `continued` ([SCA-3846 change note](listen_pusher_pipeline/changes/2026-12-04-from-segments-continued-cohort-field.md)).
 
 ### Mobile Standard batch admission (default off)
 

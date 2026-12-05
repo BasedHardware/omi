@@ -31,6 +31,16 @@
   },
   "budgets": [
     {
+      "collection": "record_projection_maintenance",
+      "owner": "Goal: Pipeline / SCA-6562",
+      "unit": "one enabled terminal-marker sweep invocation",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 720,
+      "basis": "planning-bound",
+      "source": "backend/utils/record_projection_rebuild.py and backend/charts/batch-pipeline-worker/templates/record-projection-rebuild.yaml: one cursor point read without SDK retries per two-minute invocation, including completed-cohort checks. Enabled passes scan at most 256 markers, with at most two single-attempt point reads for each marker in their respective collections. Up to nine checkpoint writes per pass. Disabled sweeps incur no cursor reads.",
+      "reviewed": "2026-12-03"
+    },
+    {
       "collection": "v3_transcript_retirement_checkpoints",
       "owner": "Goal: Pipeline / SCA-5779",
       "unit": "one enabled v3 transcript retirement sweep invocation",

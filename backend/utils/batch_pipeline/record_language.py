@@ -13,6 +13,7 @@ from config.batch_pipeline_language import (
     multilingual_profile_routing_enabled,
     pin_untrusted,
 )
+from config.record_wal_storage import canonical_regional_bucket
 from config.server_batch import AUTO_LANGUAGES, UNSUPPORTED
 from config.stt_provider_policy import normalized_stt_language
 from utils.batch_pipeline.audio import audio_unit
@@ -87,7 +88,7 @@ async def prove_manifest(store, artifacts, item, manifest):
     if normalized_stt_language(manifest['context'].get('stt_language')) not in AUTO_LANGUAGES:
         return manifest
     await run_blocking(db_executor, artifacts.authorize, item)
-    allowed = {private_cloud_sync_bucket, derived_audio_bucket()}
+    allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
     key = artifacts.key_for_owner(item.owner_id)
     wav = await run_blocking(
         storage_executor,
