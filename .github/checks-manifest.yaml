@@ -664,9 +664,9 @@ checks:
     reason: "run 47101296070 failed the Android Compile Smoke dev debug build at :app:minifyDevDebugWithR8 after exhausting the existing 5 GiB Gradle heap"
   - id: android-gradle-repository-retry-contract
     command: ["python3", ".github/scripts/test_android_gradle_repository_retry.py"]
-    triggers: ["app/android/gradle.properties", ".github/scripts/test_android_gradle_repository_retry.py", ".github/checks-manifest.yaml"]
+    triggers: ["app/android/gradle.properties", ".github/scripts/test_android_gradle_repository_retry.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "Mobile PR Checks run 47433285034 attempt 1 died resolving the Flutter tools plugin classpath from repo.maven.apache.org on repeated HTTP 429s after the old five-attempt/75 s Gradle retry budget, and attempt 2 of the same commit passed; the repository retry window must outlast a Maven Central throttle without exceeding the job timeout"
+    reason: "Mobile PR Checks run 47433285034 attempt 1 died resolving the Flutter tools plugin classpath from repo.maven.apache.org on repeated HTTP 429s after the old five-attempt/75 s Gradle retry budget, and attempt 2 of the same commit passed; the repository retry window must outlast a Maven Central throttle, and every Android Gradle job ceiling must hold the cold setup plus Flutter's second cold attempt"
   - id: android-emulator-acceptance-contract
     command: ["python3", "app/scripts/android_startup_smoke_test.py"]
     triggers: ["app/scripts/android_emulator.py", "app/scripts/android_startup_smoke.py", "app/scripts/android_startup_smoke_test.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]

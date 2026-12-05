@@ -3,10 +3,11 @@
   "id": "FC-maven-central-throttle-outsizes-gradle-retry-budget",
   "family": "retry-classification",
   "violated_contract": "A cold Android build in Mobile App Checks must resolve its Gradle plugin classpath even when Maven Central briefly throttles the shared runner egress; a transient HTTP 429 must stay retryable instead of becoming a terminal build failure. Mobile PR Checks run 47433285034 attempt 1 (job 145393685834) configured the Flutter tools included build and resolved org.jetbrains.kotlin artifacts from repo.maven.apache.org, which answered 429; Gradle's five attempts over 75 s were shorter than the throttle, Flutter's own retry waits only ~100 ms and failed the same way, and the job died before any test ran. Attempt 2 of the same commit passed once the throttle expired, so the failure was environmental, not a regression.",
-  "canonical_prevention": "Keep Gradle's per-repository exponential-backoff window longer than the observed Maven Central throttle: seven total attempts from a 10 s initial backoff (10/20/40/80/160/320 s, 630 s) in app/android/gradle.properties. The settings must use the systemProp.* form because JVM system properties are what reach the Flutter tools included build, whose plugin classpath was the failing resolution. A contract test pins the window between 10 and 20 minutes so it cannot silently shrink below the throttle or grow past the job's 35-minute ceiling.",
+  "canonical_prevention": "Keep Gradle's per-repository exponential-backoff window longer than the observed Maven Central throttle: seven total attempts from a 10 s initial backoff (10/20/40/80/160/320 s, 630 s) in app/android/gradle.properties. The settings must use the systemProp.* form because JVM system properties are what reach the Flutter tools included build, whose plugin classpath was the failing resolution. A contract test pins the window between 10 and 20 minutes and asserts that the shortest Android Gradle job ceiling holds the measured 11-minute cold setup plus two throttled attempts (Flutter's own retry), so the shared properties cannot turn a recoverable throttle into a job timeout.",
   "canonical_prevention_artifact": [
     "app/android/gradle.properties",
-    ".github/scripts/test_android_gradle_repository_retry.py"
+    ".github/scripts/test_android_gradle_repository_retry.py",
+    ".github/workflows/mobile-app-checks.yml"
   ],
   "evidence_prs": [],
   "scope_hints": [
