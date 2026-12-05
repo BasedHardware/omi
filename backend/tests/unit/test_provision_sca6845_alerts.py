@@ -79,15 +79,61 @@ def test_restore_after_partial_write_uses_only_changed_preimages(rules, monkeypa
 
     api.fail_after = 2
     with pytest.raises(ValueError, match='lost PUT response'):
-        recovery.change_rules(api, preimage, desired, restore=False)
+        recovery.change_rules(api, preimage, desired)
     assert api.puts == ['omi-cr-start-fail', 'omi-owner-identified-share-drop']
     api.puts.clear()
     api.fail_after = None
-    recovery.change_rules(api, preimage, desired, restore=True)
+    recovery.restore_rules(api, preimage)
     assert api.puts == ['omi-cr-start-fail', 'omi-owner-identified-share-drop']
     assert api.rules == previous
     api.puts.clear()
-    recovery.change_rules(api, preimage, desired, restore=True)
+    recovery.restore_rules(api, preimage)
+    assert api.puts == []
+
+
+def test_restore_does_not_load_current_source(rules, monkeypatch, tmp_path):
+    api = Grafana(rules)
+    path = tmp_path / 'preimage.json'
+    previous = recovery.read_targets(api)
+    recovery.backup(path, previous, '1', recovery.plan_digest(previous))
+
+    def invalid_source(_path):
+        pytest.fail('restore must not read alert definitions from current main')
+
+    monkeypatch.setattr(recovery, 'load_rules', invalid_source)
+    monkeypatch.setattr(recovery, 'Grafana', lambda *_args: api)
+    monkeypatch.setattr(recovery.sys, 'argv', ['tool', 'restore', '--run-id', '1', '--backup', str(path)])
+    monkeypatch.setenv('MONITOR_GRAFANA_TOKEN', 'fake')
+    assert recovery.main() == 0
+    assert api.puts == []
+
+
+def test_apply_aborts_before_writes_if_datasource_canary_is_unhealthy(rules, monkeypatch, tmp_path):
+    source = recovery.load_rules(recovery.RULES)
+    api = Grafana(rules)
+    request = api.request
+
+    def request_with_canaries(path, body=None, method='GET'):
+        if path == recovery.CONTACT_POINTS_PATH:
+            assert method == 'GET'
+            return [{'name': recovery.RECEIVER, 'type': 'telegram'}]
+        if path.rsplit('/', 1)[-1] in recovery.CANARY_UIDS:
+            assert method == 'GET'
+            return source[path.rsplit('/', 1)[-1]]
+        return request(path, body, method)
+
+    path = tmp_path / 'preimage.json'
+    previous = recovery.read_targets(api)
+    plan = recovery.plan_digest(previous)
+    recovery.backup(path, previous, '1', plan)
+    monkeypatch.setattr(api, 'request', request_with_canaries)
+    monkeypatch.setattr(recovery, 'probe_datasources', lambda *_args: ['omi-datasource-gmp: sentinel is unhealthy'])
+    monkeypatch.setattr(recovery, 'Grafana', lambda *_args: api)
+    monkeypatch.setattr(
+        recovery.sys, 'argv', ['tool', 'apply', '--run-id', '1', '--backup', str(path), '--approved-plan', plan]
+    )
+    monkeypatch.setenv('MONITOR_GRAFANA_TOKEN', 'fake')
+    assert recovery.main() == 1
     assert api.puts == []
 
 
