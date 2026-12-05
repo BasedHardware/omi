@@ -21897,6 +21897,18 @@
             "title": "App Key",
             "type": "string"
           },
+          "available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "False when this integration cannot be connected yet",
+            "title": "Available"
+          },
           "connected": {
             "description": "Whether the integration is connected",
             "title": "Connected",
