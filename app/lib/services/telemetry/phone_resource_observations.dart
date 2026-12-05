@@ -10,7 +10,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/services/connectivity_service.dart';
 import 'package:omi/services/experiments/chunk_diagnostics_gate.dart';
+import 'package:omi/services/experiments/resource_release_sample_gate.dart';
 import 'package:omi/services/experiments/sync_backlog_fleet_gate.dart';
+import 'package:omi/services/telemetry/resource_release_sample.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
 /// Process-local work counters. A sample takes their difference in one process;
@@ -71,6 +74,7 @@ class PhoneResourceObservations {
   final _clock = Stopwatch()..start();
   final _rows = <Map<String, Object>>[];
   PhoneResourcePoint? _previous;
+  ResourceReleaseSampler _releaseSampler = ResourceReleaseSampler();
   Object? _captureOwner;
   String _capture = 'idle';
   String? _presentation;
@@ -113,6 +117,7 @@ class PhoneResourceObservations {
 
   void _reset() {
     _generation++;
+    _releaseSampler = ResourceReleaseSampler();
     _previous = null;
     _presentation = null;
     _lastAttempt = -1;
@@ -283,6 +288,19 @@ class PhoneResourceObservations {
       final mode = precedingMode ?? _mode;
       final row = _previous?.intervalTo(next, mode);
       _previous = _mode == 'idle' ? null : next;
+      final admitted = ResourceReleaseSampleGate.cached;
+      final build = AnalyticsManager.appBuild;
+      const journalKey = 'wal_index_journal';
+      final journal = admitted && ReliabilityExperiments.registered.containsKey(journalKey)
+          ? (ReliabilityExperiments.enabled(journalKey) ? 'on' : 'off')
+          : 'unsupported';
+      final sample = _releaseSampler.observe(
+        interval: row,
+        tick: next.ticks,
+        admittedBuild: admitted && build != 'unknown' && build.isNotEmpty ? build : null,
+        journal: journal,
+      );
+      if (sample != null) AnalyticsManager().track(ResourceReleaseSampler.eventName, properties: sample);
       if (row != null && mode != 'idle') {
         if (_rows.isNotEmpty && (_rows.last['end_ms'] as int) > (row['start_ms'] as int)) _rows.clear();
         row['app_state'] = presentation == _presentation ? presentation : 'mixed';
