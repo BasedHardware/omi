@@ -95,6 +95,7 @@ void main() {
     (String home, String detail)? screenshots,
     bool startKnown = true,
     bool rolled = false,
+    bool silentAfterRoll = false,
   }) async {
     final originalNow = LiveRunningLength.now;
     LiveRunningLength.now = tester.binding.clock.now;
@@ -108,12 +109,13 @@ void main() {
       hasSegments: true,
       startKnown: startKnown,
     );
-    // A rolled capture streamed through an earlier conversation's close 30s ago: the recording is
-    // older, but the conversation in progress began at that close.
+    // A rolled capture streamed through an earlier conversation's close 5s ago: the recording is
+    // older, and the server's 12s start predates that close, so the conversation began at the close.
     final capture = _LocalCapture(
       now.subtract(Duration(minutes: rolled ? 112 : 2, seconds: 39)),
       local ? 'synthetic-recording' : 'other-recording',
-      windowStart: rolled ? now.subtract(const Duration(seconds: 30)) : null,
+      // A silent gap after the roll: the server's 12s start is later than the 10-minute-old close.
+      windowStart: rolled ? now.subtract(Duration(seconds: silentAfterRoll ? 600 : 5)) : null,
     );
     final v3 = ConversationsV3Provider(
       uid: () => 'fixture-only',
@@ -184,9 +186,9 @@ void main() {
         expect(tester.widget<ConversationDetailChip>(find.byKey(_liveChip)).label, 'Live · $value');
       }
 
-      expectBoth(rolled ? '30s' : (local || !startKnown ? '2m 39s' : '12s'));
+      expectBoth(silentAfterRoll ? '12s' : (rolled ? '5s' : (local || !startKnown ? '2m 39s' : '12s')));
       await tester.pump(const Duration(seconds: 1));
-      expectBoth(rolled ? '31s' : (local ? '2m 40s' : (startKnown ? '13s' : '2m 39s')));
+      expectBoth(silentAfterRoll ? '13s' : (rolled ? '6s' : (local ? '2m 40s' : (startKnown ? '13s' : '2m 39s'))));
       if (screenshots != null) {
         await show([row]);
         await writeSurfaceRender(tester, screenshots.$1);
@@ -218,6 +220,9 @@ void main() {
           live: true,
           rolled: true,
           screenshots: ('001-mobile-ios-home-live-after-close', '002-mobile-ios-detail-live-after-close')));
+
+  testWidgets('after a close and a silent gap the server\'s later start wins over the stale close',
+      (tester) => exercise(tester, local: true, live: true, rolled: true, silentAfterRoll: true));
 
   testWidgets('another device uses the same server start on both surfaces',
       (tester) => exercise(tester, local: false, live: true));

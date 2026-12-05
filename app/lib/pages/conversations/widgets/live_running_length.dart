@@ -45,7 +45,12 @@ class LiveRunningLength extends StatelessWidget {
       if (recording == null || capture.hasClosedServerRecording(recording) || !sources.contains(recording)) {
         return null;
       }
-      return start;
+      // After a close, the server may roll empty windows without telling the phone; the conversation
+      // in progress then starts at its own server start, never before the last close the phone saw.
+      // The first window keeps the recording's start, which the server's start can trail.
+      final serverStart = live.startedAt;
+      final rolled = start != capture.liveCaptureStartedAt;
+      return rolled && serverStart != null && serverStart.isAfter(start) ? serverStart : start;
     });
     return LiveRunningLength(startedAt: localStart ?? live.startedAt, builder: builder);
   }
