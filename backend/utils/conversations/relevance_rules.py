@@ -191,6 +191,11 @@ _CJK_CHAR_RE = re.compile(
 )
 
 
+def _has_digit(text: str) -> bool:
+    """``str.isdigit`` over the text, scanned with ``map`` so long transcripts stay at C speed."""
+    return any(map(str.isdigit, text))
+
+
 def normalize_relevance_text(text: str) -> str:
     text = unicodedata.normalize('NFKC', text)
     return text.replace('’', "'").replace('‘', "'").replace('`', "'")
@@ -304,7 +309,7 @@ def deterministic_relevance(texts: Sequence[str], speech_seconds: Optional[float
     #    The digit scan walks the whole transcript, so it only runs on the branch
     #    that uses it: every earlier rule already returned, including the
     #    substantial-length fast path that long transcripts hit.
-    has_digit = any(map(str.isdigit, joined))
+    has_digit = _has_digit(joined)
     if has_digit and not _is_mic_check(latin):
         return None, 'ambiguous'
     protected = _has_mid_sentence_capital(texts)
@@ -355,7 +360,7 @@ def deterministic_tiebreak(texts: Sequence[str]) -> Verdict:
         return verdict
     latin, foreign, cjk = _tokenise(texts)
     joined = ' '.join(normalize_relevance_text(t) for t in texts)
-    if (not latin) or foreign or cjk or any(ch.isdigit() for ch in joined) or _has_mid_sentence_capital(texts):
+    if (not latin) or foreign or cjk or _has_digit(joined) or _has_mid_sentence_capital(texts):
         return 'keep'
     filler_ratio = sum(_is_filler(t) for t in latin) / len(latin)
     content_density = sum(not _is_filler(t) and t not in FUNCTION_WORDS for t in latin) / len(latin)
