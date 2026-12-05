@@ -39,6 +39,15 @@ class SharedPreferencesUtil {
   static final SharedPreferencesUtil _instance = SharedPreferencesUtil._internal();
   static SharedPreferences? _preferences;
   static SharedPreferences? get rawPreferences => _preferences;
+
+  static Future<void> enqueueLegacyPauseUpdate(
+    Future<void> Function(SharedPreferences? prefs, bool muted) update,
+  ) {
+    final op = _capturePolicyQueue.then((_) => update(_preferences, _capturePolicyCache.muted));
+    _capturePolicyQueue = op.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return op;
+  }
+
   static FlutterSecureStorage? _secureStorage;
   final _deviceChanges = StreamController<void>.broadcast(sync: true);
   Stream<void> get deviceChanges => _deviceChanges.stream;
@@ -115,8 +124,8 @@ class SharedPreferencesUtil {
     await _migrateAppearanceDefault();
     _mirrorNativeAuthToken = mirrorNativeAuthToken ?? Platform.isAndroid;
     await _loadCapturePolicy();
-    if (_capturePolicyCache.muted) await LegacyPauseWindowStore.seedIfMutedOnStartup(_preferences);
     await _reconcileNativeCapturePolicy();
+    await LegacyPauseWindowStore.reconcileOnStartup(_preferences, muted: _capturePolicyCache.muted);
     if (secureStorage != null) {
       _secureStorage = secureStorage;
       _testSecureFallback = null;

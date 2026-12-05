@@ -1393,6 +1393,8 @@ class OmiDeviceConnection extends DeviceConnection {
     final features = ByteData.sublistView(Uint8List.fromList(bytes)).getUint32(0, Endian.little);
     if ((features & OmiFeatures.captureMute) == 0) return _onLegacyNoCaptureMute(muted);
     _supportsCaptureMuteCache = true;
+    unawaited(LegacyPauseWindowStore.recordKnownLegacyDevice(SharedPreferencesUtil.rawPreferences, device.id,
+        isLegacy: false));
     await transport.writeCharacteristic(settingsServiceUuid, settingsMuteCharacteristicUuid, [muted ? 1 : 0]);
     final confirmed = await transport.readCharacteristic(settingsServiceUuid, settingsMuteCharacteristicUuid);
     final observedMuted = confirmed.length != 1
@@ -1429,23 +1431,48 @@ class OmiDeviceConnection extends DeviceConnection {
 
   Future<void> _onLegacyNoCaptureMute(bool muted) async {
     _supportsCaptureMuteCache = false;
-    if (!muted) return;
-    await LegacyPauseWindowStore.recordPausedWriteSeqIfUnset(
-        SharedPreferencesUtil.rawPreferences, device.id, lastRingInfo?.writeSeq);
+    final writeSeq = lastRingInfo?.writeSeq;
+    await SharedPreferencesUtil.enqueueLegacyPauseUpdate((prefs, currentlyMuted) async {
+      await LegacyPauseWindowStore.recordKnownLegacyDevice(prefs, device.id, isLegacy: true);
+      if (muted) {
+        await LegacyPauseWindowStore.recordPausedStartSeq(prefs, device.id, writeSeq, currentlyMuted: currentlyMuted);
+      } else {
+        await LegacyPauseWindowStore.recordPausedEndSeq(prefs, device.id, writeSeq, currentlyMuted: currentlyMuted);
+      }
+    });
   }
 
   @override
   Future<bool> supportsCaptureMute() async {
     if (_supportsCaptureMuteCache case final cached?) return cached;
-    if (_featuresCharacteristicAbsent()) return _supportsCaptureMuteCache = false;
-    try {
-      final bytes = await transport.readCharacteristic(featuresServiceUuid, featuresCharacteristicUuid);
-      if (bytes.length < 4) return true;
-      final features = ByteData.sublistView(Uint8List.fromList(bytes)).getUint32(0, Endian.little);
-      return _supportsCaptureMuteCache = (features & OmiFeatures.captureMute) != 0;
-    } catch (_) {
-      return true;
+    if (_featuresCharacteristicAbsent()) {
+      await LegacyPauseWindowStore.recordKnownLegacyDevice(SharedPreferencesUtil.rawPreferences, device.id,
+          isLegacy: true);
+      return _supportsCaptureMuteCache = false;
     }
+    var bytes = <int>[];
+    try {
+      bytes = await transport.readCharacteristic(featuresServiceUuid, featuresCharacteristicUuid);
+    } catch (_) {}
+    if (bytes.length < 4) {
+      await Future<void>.delayed(captureMuteRetryDelay);
+      if (_featuresCharacteristicAbsent()) {
+        await LegacyPauseWindowStore.recordKnownLegacyDevice(SharedPreferencesUtil.rawPreferences, device.id,
+            isLegacy: true);
+        return _supportsCaptureMuteCache = false;
+      }
+      try {
+        bytes = await transport.readCharacteristic(featuresServiceUuid, featuresCharacteristicUuid);
+      } catch (_) {}
+    }
+    if (bytes.length < 4) {
+      return !LegacyPauseWindowStore.isKnownLegacyDevice(SharedPreferencesUtil.rawPreferences, device.id);
+    }
+    final features = ByteData.sublistView(Uint8List.fromList(bytes)).getUint32(0, Endian.little);
+    final supported = (features & OmiFeatures.captureMute) != 0;
+    await LegacyPauseWindowStore.recordKnownLegacyDevice(SharedPreferencesUtil.rawPreferences, device.id,
+        isLegacy: !supported);
+    return _supportsCaptureMuteCache = supported;
   }
 
   /// Read the pendant mute flag. Returns null when the characteristic is

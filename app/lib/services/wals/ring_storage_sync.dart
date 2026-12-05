@@ -1017,6 +1017,12 @@ class RingStorageSyncImpl implements RingStorageSync {
       if (!completer.isCompleted) completer.complete(false);
     };
     final reassembler = RingRecordReassembler();
+    if (pass.legacyNoCaptureMute) {
+      await SharedPreferencesUtil.enqueueLegacyPauseUpdate(
+        (prefs, _) =>
+            LegacyPauseWindowStore.sealClosedSeqEnds(prefs, custodyDeviceId, writeSeq: pass.ringInfo.writeSeq),
+      );
+    }
     final legacyPauseFilter = LegacyPauseRingFilter.forRead(
       legacyNoCaptureMute: pass.legacyNoCaptureMute,
       deviceId: custodyDeviceId,

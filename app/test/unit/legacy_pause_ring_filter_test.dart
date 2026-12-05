@@ -11,8 +11,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/services/devices/connectors/omi_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
+import 'package:omi/services/devices/transports/device_transport.dart';
 import 'package:omi/services/experiments/legacy_pause_ring_drop_gate.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
@@ -215,6 +218,58 @@ Future<List<Wal>> _runRingSync({
   return local.added;
 }
 
+class _FeaturesTransport extends DeviceTransport {
+  _FeaturesTransport({required this.deviceId, required this.failCount, required this.features});
+
+  @override
+  final String deviceId;
+  int failCount;
+  final int features;
+  int reads = 0;
+
+  @override
+  Future<void> connect() async {}
+
+  @override
+  Future<void> disconnect() async {}
+
+  @override
+  Future<bool> isConnected() async => true;
+
+  @override
+  Future<bool> ping() async => true;
+
+  @override
+  Stream<List<int>> getCharacteristicStream(String serviceUuid, String characteristicUuid) => const Stream.empty();
+
+  @override
+  Future<List<int>> readCharacteristic(String serviceUuid, String characteristicUuid) async {
+    if (characteristicUuid == OmiDeviceConnection.featuresCharacteristicUuid) {
+      reads++;
+      if (failCount > 0) {
+        failCount--;
+        throw StateError('transient BLE error');
+      }
+      return [
+        features & 0xff,
+        (features >> 8) & 0xff,
+        (features >> 16) & 0xff,
+        (features >> 24) & 0xff,
+      ];
+    }
+    return [];
+  }
+
+  @override
+  Future<void> writeCharacteristic(String serviceUuid, String characteristicUuid, List<int> data) async {}
+
+  @override
+  Stream<DeviceTransportState> get connectionStateStream => const Stream.empty();
+
+  @override
+  Future<void> dispose() async {}
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -231,10 +286,12 @@ void main() {
       (MethodCall call) async => call.method == 'getApplicationDocumentsDirectory' ? tempDir.path : null,
     );
     LegacyPauseRingDropGate.readFlag = (_) => false;
+    OmiDeviceConnection.captureMuteRetryDelay = Duration.zero;
   });
 
   tearDown(() {
     LegacyPauseRingDropGate.readFlag = null;
+    OmiDeviceConnection.captureMuteRetryDelay = const Duration(milliseconds: 500);
     LegacyPauseWindowStore.clock = DateTime.now;
     SharedPreferencesUtil.capturePolicyBridgeForTesting = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -310,7 +367,12 @@ void main() {
   test('falls back to pausedWriteSeq when rtcValid == 0 while currently muted', () async {
     LegacyPauseWindowStore.clock = () => DateTime.fromMillisecondsSinceEpoch((_baseTime + 100) * 1000);
     await SharedPreferencesUtil().setCaptureMuted(true);
-    await LegacyPauseWindowStore.recordPausedWriteSeqIfUnset(SharedPreferencesUtil.rawPreferences, 'cv1-legacy', 102);
+    await LegacyPauseWindowStore.recordPausedStartSeq(
+      SharedPreferencesUtil.rawPreferences,
+      'cv1-legacy',
+      102,
+      currentlyMuted: true,
+    );
 
     // seq 100, 101 kept; seq 102, 103 dropped.
     final records = [
@@ -319,6 +381,161 @@ void main() {
     final wals = await _runRingSync(records: records, startSeq: 100, rtcValid: 0, phoneNowSec: _baseTime + 300);
     expect(wals, hasLength(1));
     expect(wals.single.totalFrames, 2 * 5);
+  });
+
+  test('F1: startup reconciliation closes orphaned open window when capturePolicy is unmuted', () async {
+    SharedPreferences.setMockInitialValues({
+      'uid': 'owner',
+      SharedPreferencesUtil.capturePolicyKey: '{"version":1,"revision":4,"muted":false}',
+      LegacyPauseWindowStore.windowsPrefsKey: '[{"start":${_baseTime + 100}}]',
+    });
+    LegacyPauseWindowStore.clock = () => DateTime.fromMillisecondsSinceEpoch((_baseTime + 200) * 1000);
+    await SharedPreferencesUtil.init();
+
+    // Closed at t+200: t+150 inside orphaned pause is dropped; t+250 after startup is kept.
+    final records = [
+      _buildRecord(_baseTime + 150, tag: 1),
+      _buildRecord(_baseTime + 250, tag: 2),
+    ];
+    final wals = await _runRingSync(records: records, phoneNowSec: _baseTime + 300);
+    expect(wals, hasLength(1));
+    expect(wals.single.totalFrames, 5);
+  });
+
+  test('F1: forRead ignores an orphaned open window when currentlyMuted is false', () async {
+    await SharedPreferencesUtil.rawPreferences!.setString(
+      LegacyPauseWindowStore.windowsPrefsKey,
+      '[{"start":${_baseTime + 100}}]',
+    );
+    // capturePolicy is unmuted (muted == false) so an orphaned open window must not drop audio.
+    final records = [
+      _buildRecord(_baseTime + 250, tag: 1),
+    ];
+    final wals = await _runRingSync(records: records, phoneNowSec: _baseTime + 300);
+    expect(wals, hasLength(1));
+    expect(wals.single.totalFrames, 5);
+  });
+
+  test('F2: drops paused records after resume when rtcValid == 0 (connected resume seals endSeq)', () async {
+    LegacyPauseWindowStore.clock = () => DateTime.fromMillisecondsSinceEpoch((_baseTime + 100) * 1000);
+    await SharedPreferencesUtil().setCaptureMuted(true);
+    await LegacyPauseWindowStore.recordPausedStartSeq(
+      SharedPreferencesUtil.rawPreferences,
+      'cv1-legacy',
+      102,
+      currentlyMuted: true,
+    );
+    LegacyPauseWindowStore.clock = () => DateTime.fromMillisecondsSinceEpoch((_baseTime + 200) * 1000);
+    await LegacyPauseWindowStore.recordPausedEndSeq(
+      SharedPreferencesUtil.rawPreferences,
+      'cv1-legacy',
+      105,
+      currentlyMuted: true,
+    );
+    await SharedPreferencesUtil().setCaptureMuted(false);
+
+    // seq 100,101 kept (pre-pause); 102,103,104 dropped (paused); 105,106 kept (post-resume).
+    final records = [
+      for (var i = 0; i < 7; i++) _buildRecord(0, tag: i + 1),
+    ];
+    final wals = await _runRingSync(records: records, startSeq: 100, rtcValid: 0, phoneNowSec: _baseTime + 300);
+    expect(wals, hasLength(2));
+    expect(wals[0].totalFrames, 2 * 5);
+    expect(wals[1].totalFrames, 2 * 5);
+  });
+
+  test('F2: drops paused records after disconnected resume when rtcValid == 0 and seals at reconnect writeSeq',
+      () async {
+    LegacyPauseWindowStore.clock = () => DateTime.fromMillisecondsSinceEpoch((_baseTime + 100) * 1000);
+    await SharedPreferencesUtil().setCaptureMuted(true);
+    await LegacyPauseWindowStore.recordPausedStartSeq(
+      SharedPreferencesUtil.rawPreferences,
+      'cv1-legacy',
+      102,
+      currentlyMuted: true,
+    );
+    // User taps Resume while pendant is disconnected (no endSeq recorded yet).
+    LegacyPauseWindowStore.clock = () => DateTime.fromMillisecondsSinceEpoch((_baseTime + 200) * 1000);
+    await SharedPreferencesUtil().setCaptureMuted(false);
+
+    // Reconnects with writeSeq=105 (records 100..104) and rtcValid==0:
+    // 100,101 kept; 102,103,104 dropped and window sealed at endSeq=105.
+    final firstPass = [
+      for (var i = 0; i < 5; i++) _buildRecord(0, tag: i + 1),
+    ];
+    final wals1 = await _runRingSync(records: firstPass, startSeq: 100, rtcValid: 0, phoneNowSec: _baseTime + 300);
+    expect(wals1, hasLength(1));
+    expect(wals1.single.totalFrames, 2 * 5);
+
+    // Subsequent post-reconnect records at seq 105,106 with rtcValid==0 must be kept.
+    final secondPass = [
+      for (var i = 0; i < 2; i++) _buildRecord(0, tag: 10 + i),
+    ];
+    final wals2 = await _runRingSync(records: secondPass, startSeq: 105, rtcValid: 0, phoneNowSec: _baseTime + 400);
+    expect(wals2, hasLength(1));
+    expect(wals2.single.totalFrames, 2 * 5);
+  });
+
+  test('F4: new pause episode refreshes startSeq instead of reusing prior episode anchor', () async {
+    // Episode 1: paused at seq 100, resumed at seq 102.
+    LegacyPauseWindowStore.clock = () => DateTime.fromMillisecondsSinceEpoch((_baseTime + 100) * 1000);
+    await SharedPreferencesUtil().setCaptureMuted(true);
+    await LegacyPauseWindowStore.recordPausedStartSeq(
+      SharedPreferencesUtil.rawPreferences,
+      'cv1-legacy',
+      100,
+      currentlyMuted: true,
+    );
+    LegacyPauseWindowStore.clock = () => DateTime.fromMillisecondsSinceEpoch((_baseTime + 150) * 1000);
+    await LegacyPauseWindowStore.recordPausedEndSeq(
+      SharedPreferencesUtil.rawPreferences,
+      'cv1-legacy',
+      102,
+      currentlyMuted: true,
+    );
+    await SharedPreferencesUtil().setCaptureMuted(false);
+
+    // Episode 2: paused at seq 105 (device.setCaptureMuted runs right before prefs.setCaptureMuted).
+    LegacyPauseWindowStore.clock = () => DateTime.fromMillisecondsSinceEpoch((_baseTime + 200) * 1000);
+    await LegacyPauseWindowStore.recordPausedStartSeq(
+      SharedPreferencesUtil.rawPreferences,
+      'cv1-legacy',
+      105,
+      currentlyMuted: false,
+    );
+    await SharedPreferencesUtil().setCaptureMuted(true);
+
+    // seq 102,103,104 were recorded unmuted between episode 1 & 2 and must be kept;
+    // seq 105,106 were recorded during episode 2 and must be dropped.
+    final records = [
+      for (var i = 0; i < 5; i++) _buildRecord(0, tag: i + 1),
+    ];
+    final wals = await _runRingSync(records: records, startSeq: 102, rtcValid: 0, phoneNowSec: _baseTime + 300);
+    expect(wals, hasLength(1));
+    expect(wals.single.totalFrames, 3 * 5);
+  });
+
+  test('F3: supportsCaptureMute retries once and falls back to persisted known-legacy status on error', () async {
+    final device = BtDevice(id: 'cv1-f3', name: 'Omi', type: DeviceType.omi, rssi: -50);
+
+    // First connection: features read fails once then returns legacy features (no captureMute bit).
+    final t1 = _FeaturesTransport(deviceId: device.id, failCount: 1, features: 0);
+    final conn1 = OmiDeviceConnection(device, t1);
+    expect(await conn1.supportsCaptureMute(), isFalse);
+    expect(t1.reads, 2);
+    expect(LegacyPauseWindowStore.isKnownLegacyDevice(SharedPreferencesUtil.rawPreferences, device.id), isTrue);
+
+    // Reconnect: features read fails twice; falls back to persisted known-legacy=false instead of true.
+    final t2 = _FeaturesTransport(deviceId: device.id, failCount: 5, features: 0);
+    final conn2 = OmiDeviceConnection(device, t2);
+    expect(await conn2.supportsCaptureMute(), isFalse);
+    expect(t2.reads, 2);
+
+    // After firmware upgrade to 3.0.23+: features bit is present and clears known-legacy status.
+    final t3 = _FeaturesTransport(deviceId: device.id, failCount: 0, features: OmiFeatures.captureMute);
+    final conn3 = OmiDeviceConnection(device, t3);
+    expect(await conn3.supportsCaptureMute(), isTrue);
+    expect(LegacyPauseWindowStore.isKnownLegacyDevice(SharedPreferencesUtil.rawPreferences, device.id), isFalse);
   });
 
   test('does not touch modern firmware that supports hardware captureMute', () async {
