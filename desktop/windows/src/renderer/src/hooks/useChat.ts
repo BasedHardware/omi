@@ -4,6 +4,7 @@ import { invalidateConversationsCache } from '../lib/pageCache'
 import { gatherLocalContext } from '../lib/localAgent'
 import { readCurrentScreen } from '../lib/screenContext'
 import { looksLikeAction, looksLikeRawPlan, planActions } from '../lib/actionPlanner'
+import { isSelfHosted } from '../lib/selfHosted'
 import { callAgentLLM } from '../lib/agentLLM'
 import { detectAgentTask, resolveTaskCwd } from '../lib/agentTask'
 import { beginClaudeSignIn } from '../lib/claudeSignIn'
@@ -86,6 +87,7 @@ const OMI_BASE = import.meta.env.VITE_OMI_API_BASE as string
 // this long, abort the fetch, unlatch the engine, and surface a timeout so a
 // wedged stream can't strand the chat forever.
 export const CHAT_STREAM_TIMEOUT_MS = 180_000
+export const SELF_HOSTED_CHAT_FIRST_EVENT_TIMEOUT_MS = 60_000
 
 // User-facing copy shown when a turn exceeds CHAT_STREAM_TIMEOUT_MS. Shared by BOTH
 // watchdogs — the legacy /v2/messages catch path and the pi_mono per-turn watchdog —
@@ -747,6 +749,7 @@ export function useChat(): UseChat {
     )
 
     let lastPersist = Date.now()
+    let firstEventWatchdog: ReturnType<typeof setTimeout> | undefined
 
     // One send attempt: subscribe to the mainChat event stream for THIS requestId,
     // capture the run handle (so reset()/mainChatCancel targets the in-flight
@@ -763,6 +766,10 @@ export function useChat(): UseChat {
       toolActivity = null
       const unsubscribe = window.omi.onMainChatEvent((event: MainChatEvent) => {
         if (event.requestId !== reqId) return
+        if (firstEventWatchdog) {
+          clearTimeout(firstEventWatchdog)
+          firstEventWatchdog = undefined
+        }
         // A dismissed turn (reset bumped the generation) drops all further renders
         // and persists — events keep arriving until mainChatCancel lands.
         if (!isCurrent()) return
@@ -836,7 +843,7 @@ export function useChat(): UseChat {
     // timer is set BEFORE the try so it covers context-gathering + BOTH attempts +
     // the 600ms retry delay, and is cleared at the top of the finally so a normal
     // completion cancels it (the success path is otherwise byte-identical).
-    const watchdog = setTimeout(() => {
+    const recoverTimedOutTurn = (): void => {
       if (!isCurrent()) return
       // Recover the bubble FIRST (writeAssistant guards on the still-current gen) and
       // unlatch the spinner + attempt a best-effort server cancel…
@@ -863,7 +870,13 @@ export function useChat(): UseChat {
         ],
         () => genRef.current === invalidated
       )
-    }, CHAT_STREAM_TIMEOUT_MS)
+    }
+    const watchdog = setTimeout(recoverTimedOutTurn, CHAT_STREAM_TIMEOUT_MS)
+    // Self-hosted first turns get a shorter no-event deadline: a missing start
+    // event should not leave the bar on Thinking for the full three-minute ceiling.
+    if (isSelfHosted()) {
+      firstEventWatchdog = setTimeout(recoverTimedOutTurn, SELF_HOSTED_CHAT_FIRST_EVENT_TIMEOUT_MS)
+    }
 
     let errored = false
     let errorLine = ''
@@ -974,6 +987,7 @@ export function useChat(): UseChat {
       // below is skipped — the recovered timeout state stands and there is no double
       // terminal. clearTimeout on an already-fired timer is a harmless no-op.
       clearTimeout(watchdog)
+      if (firstEventWatchdog) clearTimeout(firstEventWatchdog)
       // Terminal handling runs exactly once, after the FINAL attempt (each attempt
       // already released its own run handle + listener in its own finally). State
       // writes only for the still-current generation (a dismissed turn was already
@@ -1123,7 +1137,12 @@ export function useChat(): UseChat {
       setBusy(false)
       return
     }
-    if (verdict.kind === 'error') {
+    // Self-hosted builds run the planner on small local models that fail to
+    // produce a valid plan far more often than Omi's cloud. There a planner
+    // failure must not dead-end the message: fall through to the normal chat
+    // branch below, exactly like a 'chat' verdict (no error bubble, nothing
+    // error-shaped persisted). Stock builds keep the dedicated error reply.
+    if (verdict.kind === 'error' && !isSelfHosted()) {
       const errMsg: ChatMsg = {
         id: crypto.randomUUID(),
         role: 'assistant',
@@ -1139,7 +1158,8 @@ export function useChat(): UseChat {
 
     // pi_mono engine (now the default): route plain chat through the kernel
     // instead of the legacy /v2/messages block below. A single early return —
-    // reached only for a {kind:'chat'} verdict, so a planned/errored automation
+    // reached only for a {kind:'chat'} verdict (plus, on self-hosted builds,
+    // an 'error' verdict that fell through above), so a planned automation
     // message never lands here. With the engine set to 'legacy_sse' this branch
     // is skipped and the legacy path runs byte-identically. Attachment sends fall
     // through to legacy: the kernel prompt has no PromptBlock/file_ids equivalent

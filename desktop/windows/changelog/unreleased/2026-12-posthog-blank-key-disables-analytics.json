@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "A blank VITE_POSTHOG_KEY now disables analytics instead of falling back to the Omi production project."
+  ]
+}

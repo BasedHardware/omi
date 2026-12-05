@@ -31,6 +31,8 @@ const enabledCalls = (): number =>
   getMock.mock.calls.filter((c) => c[0] === '/v1/apps/enabled').length
 
 beforeEach(() => {
+  // Marketplace path — see the note in Apps.cacheFirst.test.tsx.
+  vi.stubEnv('VITE_SELF_HOSTED', '')
   getMock.mockReset()
   localStorage.clear()
   // A seeded snapshot makes the page hydrate cache-first (loading starts false), so
@@ -46,6 +48,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.resetModules()
+  vi.unstubAllEnvs()
 })
 
 async function renderApps(): Promise<void> {

@@ -77,7 +77,10 @@
     "soak:verify": "node scripts/soak-verify.mjs",
     "test:e2e:meeting": "node scripts/run-meeting-e2e.mjs",
     "test:e2e:meeting-live": "node scripts/run-meeting-live.mjs",
-    "smoke:gmail-session": "node scripts/gmail-session-smoke.mjs"
+    "smoke:gmail-session": "node scripts/gmail-session-smoke.mjs",
+    "test:selfhost-contract": "node scripts/self-hosted-contract.mjs",
+    "test:selfhost-contract:check": "node scripts/self-hosted-contract.mjs --check",
+    "test:selfhost-ui": "node scripts/self-hosted-ui-sweep.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/claude-agent-acp": "^0.58.1",

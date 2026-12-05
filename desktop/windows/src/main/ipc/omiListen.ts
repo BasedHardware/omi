@@ -72,9 +72,12 @@ export function buildListenEndpoint(
   clientConversationId?: string
 ): string {
   const lang = encodeURIComponent(language || 'en')
+  // Private/self-hosted builds override the STT host at build time
+  // (VITE_OMI_LISTEN_WS_BASE, e.g. 'ws://stt.internal.example:8787'). Default: Omi.
+  const base = (import.meta.env.VITE_OMI_LISTEN_WS_BASE || 'wss://api.omi.me').replace(/\/+$/, '')
   if (mode === 'ptt' || mode === 'transcribe') {
     return (
-      'wss://api.omi.me/v2/voice-message/transcribe-stream' +
+      `${base}/v2/voice-message/transcribe-stream` +
       `?language=${lang}` +
       '&sample_rate=16000' +
       '&codec=linear16' +
@@ -82,7 +85,7 @@ export function buildListenEndpoint(
     )
   }
   return (
-    'wss://api.omi.me/v4/listen' +
+    `${base}/v4/listen` +
     `?language=${lang}` +
     '&sample_rate=16000' +
     '&codec=pcm16' +

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Download, Upload, Wrench, FolderSearch, Network, RotateCcw } from 'lucide-react'
 import { auth } from '../../../lib/firebase'
+import { isSelfHosted } from '../../../lib/selfHosted'
 import { toast } from '../../../lib/toast'
 import { type MemorySource } from '../../../lib/memoryExtract'
 import {
@@ -407,8 +408,9 @@ export function AdvancedTab(): React.JSX.Element {
       {/* AI profile — Mac renders this as the aiUserProfileSubsection in Advanced. */}
       <AiProfileCard />
 
-      {/* Developer API Keys (BYOK) — Mac renders this as an Advanced subsection. */}
-      <DeveloperKeysSection />
+      {/* Developer API Keys (BYOK) — enrollment goes through Omi's backend, so
+          it is hidden on self-hosted builds. */}
+      {!isSelfHosted() && <DeveloperKeysSection />}
 
       <SettingRow
         icon={FolderSearch}

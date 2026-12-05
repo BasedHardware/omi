@@ -21,6 +21,9 @@ import { getHubConnectContent } from '../hubConnectSlot'
 let openExternalUrl: ReturnType<typeof vi.fn>
 
 beforeEach(() => {
+  // This suite exercises the cloud-connector tray (Calendar/X/hosted-MCP tiles);
+  // a developer's private .env may set VITE_SELF_HOSTED=1, which hides them.
+  vi.stubEnv('VITE_SELF_HOSTED', '')
   omiGet.mockResolvedValue({ data: { memories: [], connected: false } })
   openExternalUrl = vi.fn()
   ;(window as unknown as { omi: Record<string, unknown> }).omi = {
@@ -34,7 +37,10 @@ beforeEach(() => {
   }
 })
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllEnvs()
+})
 
 function renderPanel(onDismiss = vi.fn()): { onDismiss: ReturnType<typeof vi.fn> } {
   render(
@@ -149,6 +155,44 @@ describe('ConnectionsPanel tray (top level)', () => {
     fireEvent.click(screen.getByTestId('connector-browse-the-app-marketplace'))
     expect(onDismiss).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(screen.getByText('APPS MARKETPLACE PAGE')).toBeTruthy())
+  })
+
+  it('hides the cloud-only connectors on a self-hosted build', () => {
+    vi.stubEnv('VITE_SELF_HOSTED', '1')
+    renderPanel()
+    // Calendar, X and the hosted-MCP destination tiles are gone…
+    for (const tile of [
+      'tray-tile-calendar',
+      'tray-tile-x-twitter',
+      'tray-tile-claude-claude-code',
+      'tray-tile-openclaw',
+      'tray-tile-hermes'
+    ]) {
+      expect(screen.queryByTestId(tile)).toBeNull()
+    }
+    expect(screen.queryByText('ChatGPT / Codex')).toBeNull()
+    // …while the local lanes (Sticky Notes, Ask Omi, both "+ More" lists) stay.
+    for (const tile of [
+      'tray-tile-sticky-notes',
+      'tray-tile-omi-device',
+      'tray-tile-more-imports',
+      'tray-tile-ask-omi',
+      'tray-tile-more-exports'
+    ]) {
+      expect(screen.getByTestId(tile)).toBeTruthy()
+    }
+  })
+
+  it('hides Calendar and X from the full Imports list on a self-hosted build', async () => {
+    vi.stubEnv('VITE_SELF_HOSTED', '1')
+    renderPanel()
+    fireEvent.click(screen.getByTestId('tray-tile-more-imports'))
+    await waitFor(() => expect(screen.getByText('Imports')).toBeTruthy())
+    expect(screen.getByText('Sticky Notes')).toBeTruthy()
+    expect(screen.getByText('ChatGPT')).toBeTruthy() // paste import stays
+    expect(screen.queryByText('X (Twitter)')).toBeNull()
+    // "Calendar" only appears as the CalendarConnector row title when present.
+    expect(screen.queryByText('Calendar', { exact: true })).toBeNull()
   })
 })
 

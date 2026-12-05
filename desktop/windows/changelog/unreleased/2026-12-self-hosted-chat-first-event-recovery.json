@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Self-hosted chat now recovers after 60 seconds without a response and offers a Retry button."
+  ]
+}

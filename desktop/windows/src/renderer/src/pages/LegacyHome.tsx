@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { ArrowDown, ArrowUp, AudioLines } from 'lucide-react'
 import type { User } from 'firebase/auth'
 import { auth, onAuthStateChanged } from '../lib/firebase'
+import { isSelfHosted } from '../lib/selfHosted'
 import { useAppState } from '../state/appState'
 import { QuickTaskWidget } from '../components/home/QuickTaskWidget'
 import { QuickGoalsWidget } from '../components/home/QuickGoalsWidget'
@@ -56,18 +57,22 @@ function ChatBar(props: {
         placeholder="Ask Omi…"
         className="flex-1 border-0 bg-transparent py-2 pr-2 text-[15px] text-white placeholder:text-white/35 focus:outline-none focus:ring-0"
       />
-      <button
-        onClick={props.onToggleVoice}
-        aria-label={props.voiceOpen ? 'Hide voice session' : 'Talk with Omi'}
-        className={cn(
-          'shrink-0 rounded-full p-2.5 transition-colors duration-150',
-          props.voiceOpen
-            ? 'bg-white/[0.14] text-white'
-            : 'text-white/60 hover:bg-white/[0.08] hover:text-white'
-        )}
-      >
-        <AudioLines className="h-4 w-4" />
-      </button>
+      {/* Realtime voice sessions are minted by Omi's cloud — hidden on
+          self-hosted builds. */}
+      {!isSelfHosted() && (
+        <button
+          onClick={props.onToggleVoice}
+          aria-label={props.voiceOpen ? 'Hide voice session' : 'Talk with Omi'}
+          className={cn(
+            'shrink-0 rounded-full p-2.5 transition-colors duration-150',
+            props.voiceOpen
+              ? 'bg-white/[0.14] text-white'
+              : 'text-white/60 hover:bg-white/[0.08] hover:text-white'
+          )}
+        >
+          <AudioLines className="h-4 w-4" />
+        </button>
+      )}
       {/* Send is THE primary action: white fill + dark glyph once there is
           something to send, quiet until then. */}
       <button

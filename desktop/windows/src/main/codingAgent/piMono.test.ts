@@ -838,6 +838,10 @@ describe('PiMonoAdapter spawn shape (behavioral, Windows)', () => {
       ])
     )
     expect(args).not.toContain('--no-extensions')
+    // Prompt trim: skills listings and cwd context files are coding-agent
+    // baggage the chat surface never needs (first-turn prefill cost).
+    expect(args).toContain('--no-skills')
+    expect(args).toContain('--no-context-files')
     expect(options.shell).toBe(false)
     expect(options.windowsHide).toBe(true)
 
