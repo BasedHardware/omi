@@ -98,6 +98,7 @@ from utils.batch_pipeline.recovery_disposition import (
     independent_silence_payload,
     log_result_held,
     speech_floor_payload,
+    SPEECH_FLOOR_PROVIDER,
 )
 
 from utils.observability.queue_flow import record_queue_rows
@@ -232,6 +233,31 @@ def speech_floor_close(job, owner_id, spans, measured, worker):
         and (worker is None or below_speech_floor(worker))
         and experiment_enabled(SPEECH_FIRST_LID_FLAG_KEY, owner_id)
     )
+
+
+def local_close_payload(job, owner_id, duration, spans, measured, worker):
+    """The result recovery may write without a vendor call, else None."""
+    if not spans and not language_guarded(job) and worker is None:
+        if not held_silence_allowed(job, measured):
+            raise RecoveryFailure('payload_validation', 'invalid_payload')
+        return silence_payload(duration)
+    if speech_floor_close(job, owner_id, spans, measured, worker):
+        return speech_floor_payload(duration, spans)
+    return None
+
+
+def local_close_intent(local_payload, measured) -> tuple[bool, float | None]:
+    """(local silence, speech-floor seconds): the start intent's no-vendor-call evidence for a local close."""
+    if local_payload is None:
+        return False, None
+    if local_payload['outcome'] == 'silence':
+        return True, None
+    return False, measured
+
+
+def vendor_answered(payload):
+    """A recognizer answered (metered and receipted); local silence and speech-floor closes did not."""
+    return payload.get('outcome') != 'silence' and payload.get('words_provider') != SPEECH_FLOOR_PROVIDER
 
 
 class QuarantineRecovery:
@@ -552,12 +578,7 @@ class QuarantineRecovery:
                     _, duration, spans = inspect_audio(item, audio)
                     inspected_spans = spans
                     measured_vad = sum(span['end'] - span['start'] for span in spans)
-                    if not spans and not language_guarded(job) and worker is None:
-                        if not held_silence_allowed(job, measured_vad):
-                            raise RecoveryFailure('payload_validation', 'invalid_payload')
-                        local_payload = silence_payload(duration)
-                    elif speech_floor_close(job, owner_id, spans, measured_vad, worker):
-                        local_payload = speech_floor_payload(duration, spans)
+                    local_payload = local_close_payload(job, owner_id, duration, spans, measured_vad, worker)
                 except RecoveryFailure as error:
                     inspection_failure = error
             if (
@@ -597,17 +618,14 @@ class QuarantineRecovery:
             previous = self._previous_result(job, item, token)
             if previous is not None:
                 return previous
+            local_silence, floor_seconds = local_close_intent(local_payload, measured_vad)
             if not self.protocol.start(
                 segment_id,
                 token,
                 self.clock(),
                 provider='modulate' if multilingual else 'legacy_sync',
-                local_silence=local_payload is not None and local_payload['outcome'] == 'silence',
-                speech_floor_seconds=(
-                    measured_vad
-                    if local_payload is not None and local_payload['outcome'] == 'no_recoverable_speech'
-                    else None
-                ),
+                local_silence=local_silence,
+                speech_floor_seconds=floor_seconds,
                 legacy_usage_period=waiver.period,
             ):
                 return 'held'
@@ -642,7 +660,7 @@ class QuarantineRecovery:
                     )
                 )
                 result_outcome(payload)
-                if local_payload is None and payload.get('outcome') != 'silence':
+                if vendor_answered(payload):
                     metered(record_accepted, owner_id, 'modulate' if multilingual else 'unknown', item.duration_seconds)
                     if language_guarded(job) or (multilingual and self.stt is transcribe):
                         raw_words = payload['words']

@@ -111,7 +111,7 @@ def speech_starts(starts, spans, step):
     kept = [start for start, seconds in measured.items() if seconds >= floor]
     if kept or sum(span['end'] - span['start'] for span in spans) < floor:
         return kept
-    return [max(measured, key=measured.get)]
+    return [max(measured, key=lambda start: measured[start])]
 
 
 async def prove_manifest(store, artifacts, item, manifest):
