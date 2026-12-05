@@ -346,7 +346,8 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('while the pendant reconnects the sheet drops Reconnect', (tester) async {
+    testWidgets('while the pendant reconnects the sheet drops Reconnect, and brings it back when that ends',
+        (tester) async {
       final capture = _FakeCapture();
       await pumpHeader(tester, capture, paired: omi);
       (tester.element(pill).read<DeviceProvider>() as _FakeDevice)
@@ -364,6 +365,17 @@ void main() {
       expect(record, findsOneWidget);
       expect(find.byKey(const Key('phone_mic_sheet_reconnect')), findsNothing);
       await shoot(tester, '006-mobile-ios-reconnecting-phone-mic-sheet');
+
+      // The reconnect ends while the sheet is open: the spinner goes and Reconnect comes back.
+      (tester.element(pill).read<DeviceProvider>() as _FakeDevice)
+        ..isConnecting = false
+        ..notifyListeners();
+      await tester.pumpAndSettle();
+      expect(
+          find.descendant(of: find.byKey(const Key('phone_mic_sheet_settings')), matching: find.text('Disconnected')),
+          findsOneWidget);
+      expect(find.descendant(of: sheet, matching: find.byType(OmiSpinner)), findsNothing);
+      expect(find.byKey(const Key('phone_mic_sheet_reconnect')), findsOneWidget);
       debugDefaultTargetPlatformOverride = null;
     });
 

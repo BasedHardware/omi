@@ -14,6 +14,7 @@ import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/pages/conversations/widgets/live_running_length.dart';
 import 'package:omi/pages/episodes/live_episode_clock.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/audio_sources/microphone_access.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -136,6 +137,9 @@ class _PhoneMicSheetState extends State<PhoneMicSheet> {
     // The capture layer may withdraw the phone while the sheet is open (the pendant came back, a
     // call started); the row then goes away rather than failing on tap.
     final canStart = context.select<CaptureProvider?, bool>((c) => c?.showPhoneMicStart ?? false);
+    // Live, not the value at open: a reconnect that ends while the sheet is open brings Reconnect back
+    // instead of leaving a spinner with no end (ux-contract §17.9).
+    final connecting = context.select<DeviceProvider?, bool?>((d) => d?.isConnecting) ?? widget.connecting;
     final deviceName = widget.deviceName;
     final paired = deviceName != null;
 
@@ -163,12 +167,12 @@ class _PhoneMicSheetState extends State<PhoneMicSheet> {
               ? Icon(Icons.bluetooth_disabled_rounded, color: OmiColors.textPrimary)
               : Image.asset(image, width: 28, height: 28, fit: BoxFit.contain),
           title: deviceName,
-          subtitle: widget.connecting ? l10n.deviceConnecting : l10n.disconnected,
-          trailing: widget.connecting ? const OmiSpinner(size: OmiSpinnerSize.small) : null,
+          subtitle: connecting ? l10n.deviceConnecting : l10n.disconnected,
+          trailing: connecting ? const OmiSpinner(size: OmiSpinnerSize.small) : null,
           showChevron: true,
           onTap: widget.onDeviceSettings,
         ),
-        if (!widget.connecting)
+        if (!connecting)
           OmiSettingsRow(
             key: const Key('phone_mic_sheet_reconnect'),
             leading: Icon(Icons.refresh_rounded, color: OmiColors.textPrimary),

@@ -2,30 +2,30 @@
   "version": 1,
   "images": [
     {
-      "file": "001-mobile-ios-light-disconnected-sheet.png",
+      "file": "001-mobile-ios-disconnected-pill-phone-mic-sheet.png",
       "platform": "mobile-ios",
-      "description": "Light mode, paired pendant disconnected: the pendant card (name, Disconnected, opens Device Settings) with Reconnect, then the Record with Phone Mic card. No 'Device Not Connected' title.",
+      "description": "Dark mode, paired pendant disconnected: the pendant card (name, Disconnected, opens Device Settings) with Reconnect, then the Record with Phone Mic card. No 'Device Not Connected' title.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "002-mobile-ios-dark-disconnected-sheet.png",
+      "file": "002-mobile-ios-no-device-pill-phone-mic-sheet.png",
       "platform": "mobile-ios",
-      "description": "Dark mode, the same disconnected state.",
+      "description": "Dark mode, no pendant paired: Record with Phone Mic first, Connect Device second.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "003-mobile-ios-reconnecting-sheet.png",
+      "file": "006-mobile-ios-reconnecting-phone-mic-sheet.png",
       "platform": "mobile-ios",
       "description": "Dark mode, a reconnect is running: the pendant row shows Connecting… with a spinner and Reconnect is gone.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "004-mobile-ios-no-pendant-sheet.png",
+      "file": "007-mobile-ios-light-disconnected-phone-mic-sheet.png",
       "platform": "mobile-ios",
-      "description": "Dark mode, no pendant paired: Record with Phone Mic first, Connect Device second.",
+      "description": "Light mode, the disconnected state.",
       "captured_by": "agent",
       "source": "visual-audit"
     }
