@@ -17254,18 +17254,18 @@ class AppLocalizationsFr extends AppLocalizations {
   String get phoneOnlyTooOld => 'Trop ancien pour être transcrit';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'Résume cette semaine';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'Résume ces journées';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '+$count autres',
+      one: '+1 autre',
     );
     return '$_temp0';
   }

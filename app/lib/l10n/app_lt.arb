@@ -5114,7 +5114,7 @@
     "phoneOnlySaveAll": "Išsaugoti viską",
     "phoneOnlySaveFailed": "Nepavyko išsaugoti garso.",
     "phoneOnlyTooOld": "Transkribavimui per senas",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "Apibendrink šią savaitę",
+    "yourDaysAskDaysDraft": "Apibendrink šias dienas",
+    "activityLogMoreChanges": "{count, plural, =1{dar +1} other{dar +{count}}}"
 }

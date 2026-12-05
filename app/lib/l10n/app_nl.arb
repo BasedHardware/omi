@@ -5114,7 +5114,7 @@
     "phoneOnlySaveAll": "Alles opslaan",
     "phoneOnlySaveFailed": "Kan de audio niet opslaan.",
     "phoneOnlyTooOld": "Te oud om te transcriberen",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "Vat deze week samen",
+    "yourDaysAskDaysDraft": "Vat deze dagen samen",
+    "activityLogMoreChanges": "{count, plural, =1{+1 meer} other{+{count} meer}}"
 }

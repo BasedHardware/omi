@@ -17099,18 +17099,18 @@ class AppLocalizationsEt extends AppLocalizations {
   String get phoneOnlyTooOld => 'Liiga vana transkribeerimiseks';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'Tee selle nädala kokkuvõte';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'Tee nende päevade kokkuvõte';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '+$count veel',
+      one: '+1 veel',
     );
     return '$_temp0';
   }

@@ -5114,7 +5114,7 @@
     "phoneOnlySaveAll": "Запази всички",
     "phoneOnlySaveFailed": "Неуспешно запазване на аудио.",
     "phoneOnlyTooOld": "Твърде старо за транскрибиране",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "Обобщи тази седмица",
+    "yourDaysAskDaysDraft": "Обобщи тези дни",
+    "activityLogMoreChanges": "{count, plural, =1{+още 1} other{+още {count}}}"
 }

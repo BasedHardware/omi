@@ -5114,7 +5114,7 @@
     "phoneOnlySaveAll": "บันทึกทั้งหมด",
     "phoneOnlySaveFailed": "บันทึกเสียงไม่สำเร็จ",
     "phoneOnlyTooOld": "เก่าเกินกว่าจะถอดเสียงได้",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "สรุปสัปดาห์นี้",
+    "yourDaysAskDaysDraft": "สรุปวันเหล่านี้",
+    "activityLogMoreChanges": "{count, plural, =1{+อีก 1} other{+อีก {count}}}"
 }

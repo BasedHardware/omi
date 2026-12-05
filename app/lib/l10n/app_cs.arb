@@ -5114,7 +5114,7 @@
     "phoneOnlySaveAll": "Uložit vše",
     "phoneOnlySaveFailed": "Uložení zvuku se nezdařilo.",
     "phoneOnlyTooOld": "Příliš staré pro přepis",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "Shrň tento týden",
+    "yourDaysAskDaysDraft": "Shrň tyto dny",
+    "activityLogMoreChanges": "{count, plural, =1{+1 další} other{+{count} dalších}}"
 }

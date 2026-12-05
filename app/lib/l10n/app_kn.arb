@@ -12620,7 +12620,7 @@
     "phoneOnlySaveAll": "ಎಲ್ಲವನ್ನೂ ಸಂರಕ್ಷಿಸಿ",
     "phoneOnlySaveFailed": "ಆಡಿಯೋ ಉಳಿಸಲು ವಿಫಲವಾಗಿದೆ.",
     "phoneOnlyTooOld": "ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡಲು ತುಂಬಾ ಹಳೆಯದು",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "ಈ ವಾರದ ಸಾರಾಂಶ ನೀಡಿ",
+    "yourDaysAskDaysDraft": "ಈ ದಿನಗಳ ಸಾರಾಂಶ ನೀಡಿ",
+    "activityLogMoreChanges": "{count, plural, =1{+1 ಇನ್ನಷ್ಟು} other{+{count} ಇನ್ನಷ್ಟು}}"
 }

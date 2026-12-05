@@ -5149,7 +5149,7 @@
     "phoneOnlySaveAll": "Salvar tudo",
     "phoneOnlySaveFailed": "Falha ao salvar o áudio.",
     "phoneOnlyTooOld": "Muito antiga para transcrever",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "Resuma esta semana",
+    "yourDaysAskDaysDraft": "Resuma estes dias",
+    "activityLogMoreChanges": "{count, plural, =1{+1 mais} other{+{count} mais}}"
 }

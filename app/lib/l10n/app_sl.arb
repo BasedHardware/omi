@@ -12620,7 +12620,7 @@
     "phoneOnlySaveAll": "Shrani vse",
     "phoneOnlySaveFailed": "Shranjevanje zvoka ni uspelo.",
     "phoneOnlyTooOld": "Prestar za prepis",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "Povzemi ta teden",
+    "yourDaysAskDaysDraft": "Povzemi te dneve",
+    "activityLogMoreChanges": "{count, plural, =1{še 1} other{še {count}}}"
 }

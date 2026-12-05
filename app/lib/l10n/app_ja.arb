@@ -5114,7 +5114,7 @@
     "phoneOnlySaveAll": "すべて保存",
     "phoneOnlySaveFailed": "音声を保存できませんでした。",
     "phoneOnlyTooOld": "文字起こしの期限を過ぎています",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "今週を要約して",
+    "yourDaysAskDaysDraft": "これらの日を要約して",
+    "activityLogMoreChanges": "{count, plural, =1{他1件} other{他{count}件}}"
 }

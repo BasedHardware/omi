@@ -5114,7 +5114,7 @@
     "phoneOnlySaveAll": "Simpan Semua",
     "phoneOnlySaveFailed": "Gagal menyimpan audio.",
     "phoneOnlyTooOld": "Terlalu lama untuk transkrip",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "Ringkaskan minggu ini",
+    "yourDaysAskDaysDraft": "Ringkaskan hari-hari ini",
+    "activityLogMoreChanges": "{count, plural, =1{+1 lagi} other{+{count} lagi}}"
 }

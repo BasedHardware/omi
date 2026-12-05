@@ -17097,18 +17097,18 @@ class AppLocalizationsBn extends AppLocalizations {
   String get phoneOnlyTooOld => 'ট্রান্সক্রাইব করার জন্য খুব পুরনো';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'এই সপ্তাহের সারসংক্ষেপ করুন';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'এই দিনগুলির সারসংক্ষেপ করুন';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '+আরও $countটি',
+      one: '+আরও ১টি',
     );
     return '$_temp0';
   }

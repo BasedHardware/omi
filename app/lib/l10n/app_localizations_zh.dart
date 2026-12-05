@@ -16817,18 +16817,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get phoneOnlyTooOld => '录音过旧，无法转写';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => '总结本周';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => '总结这几天';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '+$count 项',
+      one: '+1 项',
     );
     return '$_temp0';
   }

@@ -17173,18 +17173,18 @@ class AppLocalizationsTe extends AppLocalizations {
   String get phoneOnlyTooOld => 'ట్రాన్‌స్క్రిప్ట్ చేయడానికి చాలా పాతది';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'ఈ వారాన్ని సంగ్రహించండి';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'ఈ రోజులను సంగ్రహించండి';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '+ఇంకా $count',
+      one: '+ఇంకా 1',
     );
     return '$_temp0';
   }

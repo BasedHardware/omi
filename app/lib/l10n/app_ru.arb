@@ -5149,7 +5149,7 @@
     "phoneOnlySaveAll": "Сохранить все",
     "phoneOnlySaveFailed": "Не удалось сохранить аудио.",
     "phoneOnlyTooOld": "Слишком старая для расшифровки",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "Подведи итоги этой недели",
+    "yourDaysAskDaysDraft": "Подведи итоги этих дней",
+    "activityLogMoreChanges": "{count, plural, =1{ещё 1} other{ещё {count}}}"
 }

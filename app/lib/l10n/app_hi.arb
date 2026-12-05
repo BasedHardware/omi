@@ -5114,7 +5114,7 @@
     "phoneOnlySaveAll": "सभी सहेजें",
     "phoneOnlySaveFailed": "ऑडियो सहेजने में विफल।",
     "phoneOnlyTooOld": "ट्रांसक्राइब करने के लिए बहुत पुराना",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "इस हफ़्ते का सारांश बनाएं",
+    "yourDaysAskDaysDraft": "इन दिनों का सारांश बनाएं",
+    "activityLogMoreChanges": "{count, plural, =1{+1 और} other{+{count} और}}"
 }

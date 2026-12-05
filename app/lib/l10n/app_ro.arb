@@ -5114,7 +5114,7 @@
     "phoneOnlySaveAll": "Salvează tot",
     "phoneOnlySaveFailed": "Nu s-a putut salva audio-ul.",
     "phoneOnlyTooOld": "Prea veche pentru transcriere",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "Rezumă săptămâna aceasta",
+    "yourDaysAskDaysDraft": "Rezumă zilele acestea",
+    "activityLogMoreChanges": "{count, plural, =1{+1 în plus} other{+{count} în plus}}"
 }

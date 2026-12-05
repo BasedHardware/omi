@@ -17170,18 +17170,18 @@ class AppLocalizationsHu extends AppLocalizations {
   String get phoneOnlyTooOld => 'Túl régi az átíráshoz';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'Foglald össze ezt a hetet';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'Foglald össze ezeket a napokat';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '+$count további',
+      one: '+1 további',
     );
     return '$_temp0';
   }

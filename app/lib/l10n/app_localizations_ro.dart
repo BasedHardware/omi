@@ -17184,18 +17184,18 @@ class AppLocalizationsRo extends AppLocalizations {
   String get phoneOnlyTooOld => 'Prea veche pentru transcriere';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'Rezumă săptămâna aceasta';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'Rezumă zilele acestea';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '+$count în plus',
+      one: '+1 în plus',
     );
     return '$_temp0';
   }

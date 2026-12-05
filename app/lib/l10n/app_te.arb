@@ -12620,7 +12620,7 @@
     "phoneOnlySaveAll": "అన్నీ సేవ్ చేయండి",
     "phoneOnlySaveFailed": "ఆడియోను సేవ్ చేయడానికి విఫలమైంది.",
     "phoneOnlyTooOld": "ట్రాన్‌స్క్రిప్ట్ చేయడానికి చాలా పాతది",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "ఈ వారాన్ని సంగ్రహించండి",
+    "yourDaysAskDaysDraft": "ఈ రోజులను సంగ్రహించండి",
+    "activityLogMoreChanges": "{count, plural, =1{+ఇంకా 1} other{+ఇంకా {count}}}"
 }

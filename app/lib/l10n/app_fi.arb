@@ -5114,7 +5114,7 @@
     "phoneOnlySaveAll": "Tallenna kaikki",
     "phoneOnlySaveFailed": "Äänen tallentaminen epäonnistui.",
     "phoneOnlyTooOld": "Liian vanha litteroitavaksi",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "Tee yhteenveto tästä viikosta",
+    "yourDaysAskDaysDraft": "Tee yhteenveto näistä päivistä",
+    "activityLogMoreChanges": "{count, plural, =1{+1 lisää} other{+{count} lisää}}"
 }

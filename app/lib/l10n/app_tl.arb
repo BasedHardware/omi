@@ -12620,7 +12620,7 @@
     "phoneOnlySaveAll": "I-save ang Lahat",
     "phoneOnlySaveFailed": "Nabigo ang pagsave ng audio.",
     "phoneOnlyTooOld": "Masyadong luma upang i-transcribe",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "Buodin ang linggong ito",
+    "yourDaysAskDaysDraft": "Buodin ang mga araw na ito",
+    "activityLogMoreChanges": "{count, plural, =1{+1 pa} other{+{count} pa}}"
 }

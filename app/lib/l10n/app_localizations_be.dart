@@ -17149,18 +17149,18 @@ class AppLocalizationsBe extends AppLocalizations {
   String get phoneOnlyTooOld => 'Занадта стары для расшыфроўкі';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'Падсумуй гэты тыдзень';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'Падсумуй гэтыя дні';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '+яшчэ $count',
+      one: '+яшчэ 1',
     );
     return '$_temp0';
   }

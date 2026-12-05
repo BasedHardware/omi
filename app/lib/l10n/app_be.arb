@@ -12620,7 +12620,7 @@
     "phoneOnlySaveAll": "Захаваць усё",
     "phoneOnlySaveFailed": "Не ўдалося захаваць аўдыё.",
     "phoneOnlyTooOld": "Занадта стары для расшыфроўкі",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "Падсумуй гэты тыдзень",
+    "yourDaysAskDaysDraft": "Падсумуй гэтыя дні",
+    "activityLogMoreChanges": "{count, plural, =1{+яшчэ 1} other{+яшчэ {count}}}"
 }

@@ -5114,7 +5114,7 @@
     "phoneOnlySaveAll": "Spara alla",
     "phoneOnlySaveFailed": "Det gick inte att spara ljudet.",
     "phoneOnlyTooOld": "För gammal för att transkriberas",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "Sammanfatta den här veckan",
+    "yourDaysAskDaysDraft": "Sammanfatta de här dagarna",
+    "activityLogMoreChanges": "{count, plural, =1{+1 till} other{+{count} till}}"
 }

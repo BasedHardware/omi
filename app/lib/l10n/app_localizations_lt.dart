@@ -17135,18 +17135,18 @@ class AppLocalizationsLt extends AppLocalizations {
   String get phoneOnlyTooOld => 'Transkribavimui per senas';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'Apibendrink šią savaitę';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'Apibendrink šias dienas';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: 'dar +$count',
+      one: 'dar +1',
     );
     return '$_temp0';
   }

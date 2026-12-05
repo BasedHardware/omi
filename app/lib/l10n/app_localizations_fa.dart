@@ -17104,18 +17104,18 @@ class AppLocalizationsFa extends AppLocalizations {
   String get phoneOnlyTooOld => 'برای رونویس بسیار قدیمی است';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'این هفته را خلاصه کن';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'این روزها را خلاصه کن';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '+$count مورد دیگر',
+      one: '+۱ مورد دیگر',
     );
     return '$_temp0';
   }

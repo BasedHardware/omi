@@ -5210,7 +5210,7 @@
     "phoneOnlySaveAll": "Összes mentése",
     "phoneOnlySaveFailed": "A hang mentése sikertelen.",
     "phoneOnlyTooOld": "Túl régi az átíráshoz",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "Foglald össze ezt a hetet",
+    "yourDaysAskDaysDraft": "Foglald össze ezeket a napokat",
+    "activityLogMoreChanges": "{count, plural, =1{+1 további} other{+{count} további}}"
 }

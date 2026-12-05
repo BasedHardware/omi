@@ -17111,18 +17111,18 @@ class AppLocalizationsVi extends AppLocalizations {
   String get phoneOnlyTooOld => 'Quá cũ để phiên âm';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'Tóm tắt tuần này';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'Tóm tắt những ngày này';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '+$count nữa',
+      one: '+1 nữa',
     );
     return '$_temp0';
   }

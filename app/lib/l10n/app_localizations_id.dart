@@ -17126,18 +17126,18 @@ class AppLocalizationsId extends AppLocalizations {
   String get phoneOnlyTooOld => 'Terlalu lama untuk ditranskripsi';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'Ringkas minggu ini';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'Ringkas hari-hari ini';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '+$count lainnya',
+      one: '+1 lainnya',
     );
     return '$_temp0';
   }

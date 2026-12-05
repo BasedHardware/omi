@@ -5114,7 +5114,7 @@
     "phoneOnlySaveAll": "Desa-ho tot",
     "phoneOnlySaveFailed": "No s'ha pogut desar l'àudio.",
     "phoneOnlyTooOld": "Massa antic per transcriure",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "Resumeix aquesta setmana",
+    "yourDaysAskDaysDraft": "Resumeix aquests dies",
+    "activityLogMoreChanges": "{count, plural, =1{+1 més} other{+{count} més}}"
 }

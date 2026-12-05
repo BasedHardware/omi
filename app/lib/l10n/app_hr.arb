@@ -12620,7 +12620,7 @@
     "phoneOnlySaveAll": "Spremi sve",
     "phoneOnlySaveFailed": "Spremanje audija nije uspjelo.",
     "phoneOnlyTooOld": "Prestaro za transkribiranje",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "Sažmi ovaj tjedan",
+    "yourDaysAskDaysDraft": "Sažmi ove dane",
+    "activityLogMoreChanges": "{count, plural, =1{+1 više} other{+{count} više}}"
 }

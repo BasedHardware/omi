@@ -5114,7 +5114,7 @@
     "phoneOnlySaveAll": "保存全部",
     "phoneOnlySaveFailed": "无法保存音频。",
     "phoneOnlyTooOld": "录音过旧，无法转写",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "总结本周",
+    "yourDaysAskDaysDraft": "总结这几天",
+    "activityLogMoreChanges": "{count, plural, =1{+1 项} other{+{count} 项}}"
 }

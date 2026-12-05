@@ -17120,18 +17120,18 @@ class AppLocalizationsTr extends AppLocalizations {
   String get phoneOnlyTooOld => 'Transkripsiyon için çok eski';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'Bu haftayı özetle';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'Bu günleri özetle';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '+$count daha',
+      one: '+1 daha',
     );
     return '$_temp0';
   }

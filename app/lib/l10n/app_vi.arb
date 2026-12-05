@@ -5114,7 +5114,7 @@
     "phoneOnlySaveAll": "Lưu tất cả",
     "phoneOnlySaveFailed": "Không thể lưu âm thanh.",
     "phoneOnlyTooOld": "Quá cũ để phiên âm",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "Tóm tắt tuần này",
+    "yourDaysAskDaysDraft": "Tóm tắt những ngày này",
+    "activityLogMoreChanges": "{count, plural, =1{+1 nữa} other{+{count} nữa}}"
 }

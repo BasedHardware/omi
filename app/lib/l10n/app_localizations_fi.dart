@@ -17111,18 +17111,18 @@ class AppLocalizationsFi extends AppLocalizations {
   String get phoneOnlyTooOld => 'Liian vanha litteroitavaksi';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'Tee yhteenveto tästä viikosta';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'Tee yhteenveto näistä päivistä';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '+$count lisää',
+      one: '+1 lisää',
     );
     return '$_temp0';
   }

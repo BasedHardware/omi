@@ -5114,7 +5114,7 @@
     "phoneOnlySaveAll": "모두 저장",
     "phoneOnlySaveFailed": "오디오 저장에 실패했습니다.",
     "phoneOnlyTooOld": "전사하기에 너무 오래되었습니다",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "이번 주를 요약해 주세요",
+    "yourDaysAskDaysDraft": "이 날짜들을 요약해 주세요",
+    "activityLogMoreChanges": "{count, plural, =1{외 1건} other{외 {count}건}}"
 }

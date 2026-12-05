@@ -16974,18 +16974,18 @@ class AppLocalizationsHe extends AppLocalizations {
   String get phoneOnlyTooOld => 'ישן מדי לתמלול';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'סכם את השבוע הזה';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'סכם את הימים האלה';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '+עוד $count',
+      one: '+עוד 1',
     );
     return '$_temp0';
   }

@@ -17121,18 +17121,18 @@ class AppLocalizationsUr extends AppLocalizations {
   String get phoneOnlyTooOld => 'ٹرانسکرائب کرنے کے لیے بہت پرانا ہے';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'اس ہفتے کا خلاصہ کریں';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'ان دنوں کا خلاصہ کریں';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '+$count مزید',
+      one: '+1 مزید',
     );
     return '$_temp0';
   }

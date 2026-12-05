@@ -17163,18 +17163,18 @@ class AppLocalizationsRu extends AppLocalizations {
   String get phoneOnlyTooOld => 'Слишком старая для расшифровки';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'Подведи итоги этой недели';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'Подведи итоги этих дней';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: 'ещё $count',
+      one: 'ещё 1',
     );
     return '$_temp0';
   }

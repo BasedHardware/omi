@@ -17145,18 +17145,18 @@ class AppLocalizationsHr extends AppLocalizations {
   String get phoneOnlyTooOld => 'Prestaro za transkribiranje';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'Sažmi ovaj tjedan';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'Sažmi ove dane';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '+$count više',
+      one: '+1 više',
     );
     return '$_temp0';
   }

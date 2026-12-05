@@ -17227,18 +17227,18 @@ class AppLocalizationsEl extends AppLocalizations {
   String get phoneOnlyTooOld => 'Πολύ παλιό για απομαγνητοφώνηση';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'Σύνοψε αυτή την εβδομάδα';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'Σύνοψε αυτές τις ημέρες';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '+$count ακόμα',
+      one: '+1 ακόμα',
     );
     return '$_temp0';
   }

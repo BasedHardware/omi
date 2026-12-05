@@ -12620,7 +12620,7 @@
     "phoneOnlySaveAll": "Сачувај све",
     "phoneOnlySaveFailed": "Не могу да сачувам аудио.",
     "phoneOnlyTooOld": "Престар за транскрипцију",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "Резимирај ову недељу",
+    "yourDaysAskDaysDraft": "Резимирај ове дане",
+    "activityLogMoreChanges": "{count, plural, =1{још 1} other{још {count}}}"
 }

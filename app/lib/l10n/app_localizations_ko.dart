@@ -16854,18 +16854,18 @@ class AppLocalizationsKo extends AppLocalizations {
   String get phoneOnlyTooOld => '전사하기에 너무 오래되었습니다';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => '이번 주를 요약해 주세요';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => '이 날짜들을 요약해 주세요';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '외 $count건',
+      one: '외 1건',
     );
     return '$_temp0';
   }

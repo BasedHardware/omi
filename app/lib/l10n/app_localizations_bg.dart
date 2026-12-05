@@ -17165,18 +17165,18 @@ class AppLocalizationsBg extends AppLocalizations {
   String get phoneOnlyTooOld => 'Твърде старо за транскрибиране';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'Обобщи тази седмица';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'Обобщи тези дни';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '+още $count',
+      one: '+още 1',
     );
     return '$_temp0';
   }

@@ -12620,7 +12620,7 @@
     "phoneOnlySaveAll": "تمام محفوظ کریں",
     "phoneOnlySaveFailed": "آڈیو محفوظ نہیں ہو سکا۔",
     "phoneOnlyTooOld": "ٹرانسکرائب کرنے کے لیے بہت پرانا ہے",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "اس ہفتے کا خلاصہ کریں",
+    "yourDaysAskDaysDraft": "ان دنوں کا خلاصہ کریں",
+    "activityLogMoreChanges": "{count, plural, =1{+1 مزید} other{+{count} مزید}}"
 }

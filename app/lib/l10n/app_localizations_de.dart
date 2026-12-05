@@ -17238,18 +17238,18 @@ class AppLocalizationsDe extends AppLocalizations {
   String get phoneOnlyTooOld => 'Zu alt zum Transkribieren';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'Fasse diese Woche zusammen';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'Fasse diese Tage zusammen';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '+$count weitere',
+      one: '+1 weitere',
     );
     return '$_temp0';
   }

@@ -12620,7 +12620,7 @@
     "phoneOnlySaveAll": "ذخیره همه",
     "phoneOnlySaveFailed": "خطا در ذخیره صدا.",
     "phoneOnlyTooOld": "برای رونویس بسیار قدیمی است",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "این هفته را خلاصه کن",
+    "yourDaysAskDaysDraft": "این روزها را خلاصه کن",
+    "activityLogMoreChanges": "{count, plural, =1{+۱ مورد دیگر} other{+{count} مورد دیگر}}"
 }

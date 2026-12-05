@@ -17021,18 +17021,18 @@ class AppLocalizationsTh extends AppLocalizations {
   String get phoneOnlyTooOld => 'เก่าเกินกว่าจะถอดเสียงได้';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'สรุปสัปดาห์นี้';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'สรุปวันเหล่านี้';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '+อีก $count',
+      one: '+อีก 1',
     );
     return '$_temp0';
   }

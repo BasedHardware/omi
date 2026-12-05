@@ -17194,18 +17194,18 @@ class AppLocalizationsCa extends AppLocalizations {
   String get phoneOnlyTooOld => 'Massa antic per transcriure';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'Resumeix aquesta setmana';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'Resumeix aquests dies';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '+$count més',
+      one: '+1 més',
     );
     return '$_temp0';
   }

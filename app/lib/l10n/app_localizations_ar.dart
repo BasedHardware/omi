@@ -16999,18 +16999,18 @@ class AppLocalizationsAr extends AppLocalizations {
   String get phoneOnlyTooOld => 'قديم جدًا للنسخ';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'لخص هذا الأسبوع';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'لخص هذه الأيام';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '+$count أخرى',
+      one: '+1 آخر',
     );
     return '$_temp0';
   }

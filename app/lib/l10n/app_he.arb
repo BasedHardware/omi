@@ -12620,7 +12620,7 @@
     "phoneOnlySaveAll": "שמור הכל",
     "phoneOnlySaveFailed": "שמירת האודיו נכשלה.",
     "phoneOnlyTooOld": "ישן מדי לתמלול",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "סכם את השבוע הזה",
+    "yourDaysAskDaysDraft": "סכם את הימים האלה",
+    "activityLogMoreChanges": "{count, plural, =1{+עוד 1} other{+עוד {count}}}"
 }

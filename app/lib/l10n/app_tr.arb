@@ -5149,7 +5149,7 @@
     "phoneOnlySaveAll": "Tümünü Kaydet",
     "phoneOnlySaveFailed": "Ses kaydedilemedi.",
     "phoneOnlyTooOld": "Transkripsiyon için çok eski",
-    "yourDaysAskWeekDraft": "Summarize this week",
-    "yourDaysAskDaysDraft": "Summarize these days",
-    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
+    "yourDaysAskWeekDraft": "Bu haftayı özetle",
+    "yourDaysAskDaysDraft": "Bu günleri özetle",
+    "activityLogMoreChanges": "{count, plural, =1{+1 daha} other{+{count} daha}}"
 }

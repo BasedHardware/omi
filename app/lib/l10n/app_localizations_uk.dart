@@ -17142,18 +17142,18 @@ class AppLocalizationsUk extends AppLocalizations {
   String get phoneOnlyTooOld => 'Занадто старий для транскрипції';
 
   @override
-  String get yourDaysAskWeekDraft => 'Summarize this week';
+  String get yourDaysAskWeekDraft => 'Підсумуй цей тиждень';
 
   @override
-  String get yourDaysAskDaysDraft => 'Summarize these days';
+  String get yourDaysAskDaysDraft => 'Підсумуй ці дні';
 
   @override
   String activityLogMoreChanges(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count more',
-      one: '+1 more',
+      other: '+ще $count',
+      one: '+ще 1',
     );
     return '$_temp0';
   }
