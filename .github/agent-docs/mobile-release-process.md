@@ -13,23 +13,44 @@ backstop:
 1. **Internal builds** (`mobile_internal_build.yml`): batched on `main` when
    `app/**` changes -> TestFlight Internal (iOS) and Google Play `internal`
    (Android, self-healing `changesNotSentForReview`).
-2. **Daily public beta** (`mobile_daily_train.yml`, `0 14 * * *`,
-   `mode=promote-beta`): auto-promotes the exact newest processed iOS internal
-   build to the TestFlight external group `Discord Folks` and syncs PostHog
-   `canaryBuilds` so Beta/<100% builds receive 100% unsampled health telemetry
-   while 100% prod remains at 2%.
-3. **Twice-weekly production train** (`mobile_daily_train.yml`,
-   `30 14 * * 2,4`, `mode=train`): evaluates iOS and Android independently via
-   the unified deterministic health gate (`app/scripts/mobile_release_health.py`:
-   Android Play Vitals hourly + daily crash/ANR, ready-to-enable iOS
-   Crashlytics BigQuery hook, and reweighted PostHog capture health with
-   thin-sample admission for 1% rollout). Submits clean candidates to App Store
-   (`AFTER_APPROVAL` + phased release) and Play Production (`1%` staged).
-4. **4-hour rollout watch + auto-brake** (`mobile_rollout_watch.yml`): runs
-   independently of the Tue/Thu train (no 26h cross-platform ladder freeze).
-   Evaluates active rollouts on every tick; confirmed health breaches trigger
-   immediate **AUTO-HALT** (Play) or **AUTO-PAUSE** (App Store Connect) and fail
-   loudly, while transient API errors **HOLD** without false-halting.
+2. **Daily public beta** (`mobile_daily_train.yml`, 14:00 UTC). The worker
+   reads back the exact build's 100% exemption on all three PostHog sampling
+   functions before assigning it to TestFlight's external `Discord Folks` group
+   or retrying Beta App Review.
+3. **Twice-weekly production train** (`mobile_daily_train.yml`, Tue/Thu at
+   13:30 UTC). Android uses Play Vitals and PostHog before a staged 1% release.
+   iOS uses the Discord Folks soak and release-health checks before submission
+   with `AFTER_APPROVAL` and phased release.
+4. **4-hour rollout watch** (`mobile_rollout_watch.yml`). A confirmed health
+   breach triggers **AUTO-HALT** on Play or **AUTO-PAUSE** in App Store Connect.
+   On a health HOLD at or after 12 hours, the watch pauses the active iOS phase
+   to stop Apple's native progression. Only an operator resumes a paused phase.
+
+For iOS production admission, the exact App Store Connect build must currently
+belong to `Discord Folks` and be installable (`IN_BETA_TESTING`). All candidates,
+including pinned and approved builds, need 20 hours from the first durable UTC
+observation of both conditions. Known removal or ineligibility resets the
+record. Missing receipts, incomplete current readback, and unavailable
+storage hold production. Beta review submission and upload timestamps do not
+count toward the soak.
+
+Configure `TRAIN_IOS_BETA_SOAK_BUCKET` for Codemagic's `mobile-daily-train`
+workflow. Use a private Cloud Storage bucket with the worker's service account
+(`GCLOUD_SERVICE_ACCOUNT_CREDENTIALS` or `GOOGLE_APPLICATION_CREDENTIALS`)
+authorized to read, create, and replace objects under `ios-beta-soak/`.
+The worker stores only the first-observed UTC timestamp keyed by the App Store
+Connect app, group, and build IDs. It uses generation preconditions when writing
+and reading eligible receipts. The dry run reads evidence without recording it.
+
+The train reads back the exact build's PostHog exemption on all three functions
+before production admission. Missing credentials, a failed sync, or partial
+readback holds the release. Thin-sample admission requires verified sampling and
+the other admission gates to pass. Set `POSTHOG_PERSONAL_API_KEY` in the
+Codemagic environment for the train and watch and scope access to the release
+health queries and sampling functions.
+
+Retire the Hermes mobile release cron after live GitHub Actions, Codemagic, and
+`omi-control-01` coverage has been verified for the replacement release paths.
 
 ## Release identity
 
@@ -306,13 +327,10 @@ dispatched every 4 hours by `.github/workflows/mobile_rollout_watch.yml` via
 `TRAIN_ADVANCE_ROLLOUTS=true` / `--advance-rollouts`, which never submits or
 stages a candidate):
 
-- iOS: when the live version's phased rollout (read via
-  `GET appStoreVersionPhasedRelease`, whose `startDate` is the timing anchor)
-  has been `ACTIVE` for `IOS_PHASED_JUMP_HOURS` (12h), the train sets it to
-  `COMPLETE` (`PATCH appStoreVersionPhasedReleases/{id}`) — Apple's "release to
-  everyone" — taking exposure from ~1% to 100%, and reads the state back. Only
-  `ACTIVE` jumps: `PAUSED` is the operator brake, and any other state holds;
-  unreadable state fails closed (holds).
+- On iOS, when the phase is `ACTIVE`, health passes, and the `startDate` is at
+  least 12 hours old, the worker can set it to `COMPLETE` and read the state
+  back. A health HOLD at or after 12 hours triggers a pause. A confirmed
+  breach triggers a pause at any active phase age. Only operators resume.
 - Android: the staged rollout hops one ladder step
   (`STAGED_ROLLOUT_LADDER`: 1% -> 10% -> 50% -> 100%) per
   `ROLLOUT_HOP_MIN_HOURS` (4h) window. A `halted` rollout always waits for a
@@ -335,8 +353,8 @@ dispatcher passes an internal `skip` guard for an excluded platform. An
 older train rejects this pin before reaching store operations and may report
 a failed build. Leave `platform` empty for self-gated two-platform dispatch
 (runs the unified deterministic health gate in `app/scripts/mobile_release_health.py`
-directly; unpinned iOS candidates also require external beta approval and a
-minimum 20-hour beta soak). Explicit `pin_ios` / `pin_android` values remain
+directly; all iOS production candidates also require the exact-build
+20-hour Discord Folks soak). Explicit `pin_ios` / `pin_android` values remain
 supported for operator-pinned runs and fail closed on candidate drift.
 
 Gate receipts: see "Intraday exposure ladder" above. Automatic Android
@@ -356,13 +374,13 @@ each active rollout is evaluated directly through `app/scripts/mobile_release_he
   ceiling or awaiting its first observation stamp) or **AUTO-PAUSE** (App Store
   Connect `phasedReleaseState=PAUSED`), exiting non-zero so GitHub Actions and
   the `omi-control-01` backstop in `omi-workspace` escalate immediately.
-- **Transient read error or thin hop sample (`action="hold"`):** on Android,
-  holds the current staged fraction without expanding exposure; on iOS past the
-  12-hour observation window, pauses the phased release (`phasedReleaseState=PAUSED`)
-  so Apple's native day-2..day-7 ramp cannot expand exposure blindly while
-  telemetry is unreadable or insufficient.
-- **Healthy & observation window elapsed (`action="proceed"`):** advances one
-  step (Android `1% -> 10% -> 50% -> 100%` per 4h; iOS phased -> `100%` after 12h).
+- **Transient read error or thin hop sample (`action="hold"`):** the worker
+  holds the Android ladder step. At or after 12 hours it pauses an active
+  iOS phase and reports `AUTO_PAUSED` in Codemagic. Apple can continue native
+  progression while the phase is active. A later clean watch leaves a paused
+  phase untouched for the operator.
+- **Healthy & observation window elapsed (`action="proceed"`):** Android can
+  advance one ladder step and iOS can complete its active phase.
 - **Overrides:** `TRAIN_CAPTURE_HEALTH_OVERRIDE` bypasses only `capture_health`
   holds (never Play Vitals or Crashlytics crash/ANR halts); `TRAIN_HEALTH_OVERRIDE`
   is the explicit unified override.

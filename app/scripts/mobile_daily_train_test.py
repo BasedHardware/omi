@@ -41,8 +41,10 @@ def _green_health(platform: str, *, build: str | None, stage: str = "hop"):
 
 _CAPTURE_HEALTH_GREEN = patch.object(train, "capture_health_hold", return_value=None)
 _RELEASE_HEALTH_GREEN = patch.object(train, "evaluate_rollout_health", side_effect=_green_health)
+_BETA_SOAK_IMPLEMENTATION = train.ios_build_beta_soak_ready
 _BETA_SOAK_READY = patch.object(train, "ios_build_beta_soak_ready", return_value=(True, "soaked 24h"))
-_CANARY_SYNC_NOOP = patch.object(train, "_sync_canary_builds", return_value=None)
+_CANARY_SYNC_NOOP = patch.object(train, "_sync_canary_builds", return_value=True)
+_APPROVED_BUILD = patch.object(train, "ios_version_build", return_value={"id": "b1334", "attributes": {"version": "1334"}})
 _STORE_BUILD_LOOKUP = patch.object(train, "ios_version_build_number", return_value="1")
 _LEGACY_PLAY = patch.dict(train.os.environ, {"TRAIN_ANDROID_AUTO_SUBMIT": "false"})
 _TEST_CEILINGS = patch.dict(
@@ -212,6 +214,86 @@ class StateFetchTests(unittest.TestCase):
             train.fetch_ios_state(asc)
 
 
+class IOSBetaSoakTests(unittest.TestCase):
+    build_id = "build-1334"
+    group_id = "discord"
+    now = datetime(2026, 12, 5, 13, 30, tzinfo=timezone.utc)
+
+    def setUp(self):
+        self.receipt = {}
+        self.store = Mock(side_effect=self.storage)
+        self.readback = Mock(return_value=(200, {
+            "data": {
+                "id": self.build_id,
+                "attributes": {"processingState": "VALID", "expired": False, "uploadedDate": "2026-11-01T00:00:00Z"},
+                "relationships": {
+                    "betaGroups": {"data": [{"id": self.group_id}]},
+                    "buildBetaDetail": {"data": {"id": "exact-detail"}},
+                },
+            },
+            "included": [
+                {"type": "buildBetaDetails", "id": "other-detail", "attributes": {"externalBuildState": "IN_BETA_TESTING"}},
+                {"type": "buildBetaDetails", "id": "exact-detail", "attributes": {"externalBuildState": "IN_BETA_TESTING"}},
+            ],
+        }))
+        mocked_storage = patch.object(train, "ios_beta_soak_storage", return_value=self.store)
+        self.open_storage = mocked_storage.start()
+        self.addCleanup(mocked_storage.stop)
+
+    def storage(self, method, generation=None, observed_at=""):
+        if method == "HEAD":
+            return self.receipt.copy()
+        self.receipt = {"x-goog-generation": "1234", "x-goog-meta-first-observed-at": observed_at}
+
+    def observe(self, *, now=None, dry_run=False):
+        return train.observe_ios_beta(
+            self.build_id, self.group_id, dry_run=dry_run, rest_call=self.readback, now=now or self.now
+        )
+
+    def test_upload_age_cannot_substitute_for_the_first_durable_observation(self):
+        self.assertFalse(self.observe(dry_run=True)[1])
+        self.assertFalse(self.receipt)
+        self.assertFalse(self.observe()[1])
+        self.store.assert_called_with("PUT", "0", self.now.isoformat())
+        self.open_storage.assert_called_with(self.build_id, self.group_id)
+        self.assertFalse(self.observe(now=self.now + timedelta(hours=19, minutes=59))[1])
+        self.assertTrue(self.observe(now=self.now + timedelta(hours=20))[1])
+        self.store.assert_called_with("HEAD", "1234")
+
+    def test_removed_build_resets_an_aged_receipt_before_reassignment(self):
+        self.observe()
+        groups = self.readback.return_value[1]["data"]["relationships"]["betaGroups"]["data"]
+        groups.clear()
+        self.assertEqual(self.observe(now=self.now + timedelta(hours=23))[:2], (False, False))
+        self.store.assert_called_with("PUT", "1234", "")
+        groups.append({"id": self.group_id})
+        self.assertFalse(self.observe(now=self.now + timedelta(hours=24))[1])
+
+    def test_exact_beta_detail_must_be_installable_and_resets_an_aged_receipt(self):
+        self.observe()
+        self.readback.return_value[1]["included"][-1]["attributes"]["externalBuildState"] = "BETA_APPROVED"
+        self.assertFalse(self.observe(now=self.now + timedelta(hours=23))[1])
+        self.store.assert_called_with("PUT", "1234", "")
+
+    def test_unreadable_current_readback_holds_despite_old_receipt(self):
+        self.observe()
+        with patch.object(train, "ios_external_beta_group", return_value=self.group_id), patch.object(
+            train, "_asc_rest_json", return_value=(503, {})
+        ):
+            ready, reason = _BETA_SOAK_IMPLEMENTATION(self.build_id, dry_run=True)
+        self.assertFalse(ready)
+        self.assertIn("HTTP 503", reason)
+        self.assertTrue(self.receipt["x-goog-meta-first-observed-at"])
+
+    def test_naive_future_and_malformed_receipts_cannot_admit(self):
+        for timestamp in ("2026-12-01T00:00:00", "2027-01-01T00:00:00+00:00", "stale"):
+            with self.subTest(timestamp=timestamp):
+                self.receipt = {"x-goog-generation": "1234", "x-goog-meta-first-observed-at": timestamp}
+                self.assertFalse(self.observe()[1])
+                self.store.assert_called_with("PUT", "1234", self.now.isoformat())
+
+
+
 class RunIOSTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -226,6 +308,52 @@ class RunIOSTests(unittest.TestCase):
         self.notes_patch.stop()
         self.env.stop()
         self.tmp.cleanup()
+
+    def test_pinned_candidate_holds_without_current_soak_evidence(self):
+        with patch.dict(os.environ, {"TRAIN_PIN_IOS": "1.0.554/1334"}), patch.object(
+            train, "ios_phased_release_action", return_value=("none", "no phased release")
+        ), patch.object(train, "ios_phased_release_paused", return_value=False), patch.object(
+            train, "ios_build_beta_soak_ready", return_value=(False, "missing receipt")
+        ) as soak, patch.object(train, "_sampling_ready") as sampling, patch.object(promote, "submit_ios") as submit:
+            result = train.run_ios(dry_run=False, release_date="2026-10-06", asc=FakeASC(live_responses()))
+        self.assertIn("waiting-beta-soak", result)
+        soak.assert_called_once_with("b1334", dry_run=False)
+        sampling.assert_not_called()
+        submit.assert_not_called()
+
+    def test_unverified_sampling_holds_before_thin_sample_health_evaluation(self):
+        with patch.object(
+            train, "ios_phased_release_action", return_value=("none", "no phased release")
+        ), patch.object(train, "ios_phased_release_paused", return_value=False), patch.object(
+            train, "_sync_canary_builds", return_value=False
+        ) as sampling, patch.object(train, "evaluate_rollout_health") as health, patch.object(promote, "submit_ios") as submit:
+            result = train.run_ios(dry_run=False, release_date="2026-10-06", asc=FakeASC(live_responses()))
+        self.assertIn("unverified PostHog sampling", result)
+        sampling.assert_called_once_with(["1334"], platform="ios", dry_run=False, preserve_existing=True)
+        health.assert_not_called()
+        submit.assert_not_called()
+
+    def test_watch_pauses_on_ios_hold_and_a_later_clean_run_leaves_it_paused(self):
+        phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
+        verdict = train.release_health.HealthVerdict("ios", "1333", "hop", "hold", "thin sample", ())
+
+        def pause_phase(_):
+            phased["attributes"]["phasedReleaseState"] = "PAUSED"
+
+        with patch.object(train, "ios_phased_release", return_value=phased), patch.object(
+            train, "evaluate_rollout_health", return_value=verdict
+        ) as health, patch.object(train, "_pause_phased_release", side_effect=pause_phase) as pause, patch.object(
+            train, "_complete_phased_release"
+        ) as complete:
+            with self.assertRaisesRegex(train.TrainError, "AUTO_PAUSED:.*AUTO-PAUSE on health HOLD.*thin sample"):
+                train.run_ios(dry_run=False, release_date="2026-10-06", advance_only=True, asc=FakeASC(live_responses()))
+            health.reset_mock()
+            health.return_value = _green_health("ios", build="1333")
+            result = train.run_ios(dry_run=False, release_date="2026-10-06", advance_only=True, asc=FakeASC(live_responses()))
+        self.assertIn("PAUSED", result)
+        pause.assert_called_once_with("live")
+        complete.assert_not_called()
+        health.assert_not_called()
 
     def test_dry_run_reads_everything_and_mutates_nothing(self):
         asc = FakeASC(live_responses())
@@ -459,7 +587,7 @@ class RunIOSTests(unittest.TestCase):
                 extra={("builds", "app-store-version"): None},
             )
         )
-        with patch.object(promote.subprocess, "run") as run, patch.object(
+        with _APPROVED_BUILD, patch.object(promote.subprocess, "run") as run, patch.object(
             train, "ios_phased_release_action", return_value=("none", "no phased release")
         ), patch.object(train, "ios_phased_release_paused", return_value=False), patch.object(
             train, "_attach_phased_release"
@@ -485,7 +613,7 @@ class RunIOSTests(unittest.TestCase):
         # The train's own submit attaches the phased rollout, so Apple rejects
         # the re-attach as a duplicate; the read-back proves it is there.
         asc = self._pending_asc()
-        with patch.object(promote.subprocess, "run"), patch.object(
+        with _APPROVED_BUILD, patch.object(promote.subprocess, "run"), patch.object(
             train, "ios_phased_release_action", return_value=("none", "no phased release")
         ), patch.object(train, "ios_phased_release_paused", return_value=False), patch.object(
             train, "_attach_phased_release", side_effect=train.TrainError("HTTP 409 duplicate")
@@ -499,7 +627,7 @@ class RunIOSTests(unittest.TestCase):
 
     def test_a_failed_attach_without_a_phased_rollout_never_releases(self):
         asc = self._pending_asc()
-        with patch.object(promote.subprocess, "run"), patch.object(
+        with _APPROVED_BUILD, patch.object(promote.subprocess, "run"), patch.object(
             train, "ios_phased_release_action", return_value=("none", "no phased release")
         ), patch.object(train, "ios_phased_release_paused", return_value=False), patch.object(
             train, "_attach_phased_release", side_effect=train.TrainError("HTTP 500")
@@ -2121,56 +2249,17 @@ class CaptureHealthWiringTests(unittest.TestCase):
         self.assertEqual(action, "pause")
         self.assertIn("AUTO-PAUSE", reason)
 
-    def test_ios_phased_rollout_pauses_on_health_hold_past_12h_to_freeze_apple_ramp(self):
+    def test_ios_phased_rollout_starts_pausing_for_health_hold_at_12_hours(self):
         phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
         hold_verdict = train.release_health.HealthVerdict("ios", "1360", "hop", "hold", "PostHog HTTP 503", ())
         with patch.object(train, "ios_phased_release", return_value=phased), patch.object(
             train, "ios_version_build_number", return_value="1360"
         ), patch.object(train, "evaluate_rollout_health", return_value=hold_verdict):
-            action, reason = train.ios_phased_release_action(
-                "live-id", now=datetime(2026, 1, 1, 13, tzinfo=timezone.utc)
-            )
+            before, _ = train.ios_phased_release_action("live-id", now=datetime(2026, 1, 1, 11, 59, tzinfo=timezone.utc))
+            action, reason = train.ios_phased_release_action("live-id", now=datetime(2026, 1, 1, 12, tzinfo=timezone.utc))
+        self.assertEqual(before, "none")
         self.assertEqual(action, "pause")
-        self.assertIn("AUTO-PAUSE on health hold", reason)
-
-    def test_ios_beta_soak_requires_in_beta_testing_external_group_and_20h_since_submission(self):
-        _BETA_SOAK_READY.stop()
-        try:
-            now = datetime(2026, 12, 5, 13, 30, tzinfo=timezone.utc)
-
-            def rest_payload(state, groups, submitted):
-                return lambda _m, _p, _b=None: (
-                    200,
-                    {
-                        "data": {"id": "b1", "attributes": {"uploadedDate": "2026-12-03T10:00:00Z"}},
-                        "included": [
-                            {"type": "buildBetaDetails", "attributes": {"externalBuildState": state}},
-                            *groups,
-                            {"type": "betaAppReviewSubmissions", "attributes": {"submittedDate": submitted}},
-                        ],
-                    },
-                )
-
-            ext_group = [{"type": "betaGroups", "id": "g1", "attributes": {"name": "Discord Folks", "isInternalGroup": False}}]
-            ok, _ = train.ios_build_beta_soak_ready("b1", now=now, rest_call=rest_payload("BETA_APPROVED", ext_group, "2026-12-04T10:00:00Z"))
-            self.assertFalse(ok)
-            ok, _ = train.ios_build_beta_soak_ready("b1", now=now, rest_call=rest_payload("IN_BETA_TESTING", [], "2026-12-04T10:00:00Z"))
-            self.assertFalse(ok)
-            ok, _ = train.ios_build_beta_soak_ready("b1", now=now, rest_call=rest_payload("IN_BETA_TESTING", ext_group, "2026-12-05T10:00:00Z"))
-            self.assertFalse(ok)
-            ok, reason = train.ios_build_beta_soak_ready("b1", now=now, rest_call=rest_payload("IN_BETA_TESTING", ext_group, "2026-12-04T14:00:00Z"))
-            self.assertTrue(ok, reason)
-        finally:
-            _BETA_SOAK_READY.start()
-
-    def test_required_canary_sync_raises_even_when_posthog_key_missing(self):
-        _CANARY_SYNC_NOOP.stop()
-        try:
-            with patch.dict(os.environ, {}, clear=True):
-                with self.assertRaisesRegex(train.TrainError, "PostHog canaryBuilds sync failed"):
-                    train._sync_canary_builds(["1695"], platform="ios", dry_run=False, require_when_configured=True)
-        finally:
-            _CANARY_SYNC_NOOP.start()
+        self.assertIn("PostHog HTTP 503", reason)
 
     def test_promote_ios_beta_assigns_newest_build_and_is_idempotent(self):
         def fake_asc(*args):
@@ -2189,9 +2278,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
         def fake_rest(method, path, body=None):
             rest_calls.append((method, path, body))
             if method == "GET" and path.startswith("/v1/betaGroups?filter%5Bapp%5D="):
-                return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Discord Folks"}}]}
-            if method == "GET" and path.startswith("/v1/builds/build-1695?include=betaGroups"):
-                return 200, {"data": {"id": "build-1695", "relationships": {"betaGroups": {"data": []}}}}
+                return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Discord Folks", "isInternalGroup": False}}]}
             if method == "POST" and path == "/v1/betaBuildLocalizations":
                 return 201, {"data": {"id": "loc-1"}}
             if method == "POST" and path == "/v1/betaGroups/grp-discord/relationships/builds":
@@ -2200,23 +2287,39 @@ class CaptureHealthWiringTests(unittest.TestCase):
                 return 409, {"errors": [{"detail": "already submitted"}]}
             raise AssertionError(f"unexpected REST call {method} {path}")
 
-        with patch.dict(os.environ, CREDENTIALS):
+        with patch.dict(os.environ, CREDENTIALS), patch.object(train, "ios_review_sampling_builds", return_value=[]), patch.object(
+            train, "ios_phased_release", return_value=None
+        ), patch.object(
+            train, "observe_ios_beta", side_effect=[(False, False, "not assigned"), (True, False, "awaiting review")]
+        ):
             result = train.promote_ios_beta(dry_run=False, asc=asc, rest_call=fake_rest)
+        successful_rest_calls = rest_calls.copy()
+        rest_calls.clear()
+        with patch.dict(os.environ, CREDENTIALS), patch.object(
+            train, "observe_ios_beta", return_value=(False, False, "not assigned")
+        ), patch.object(train, "ios_review_sampling_builds", return_value=[]), patch.object(
+            train, "ios_phased_release", return_value=None
+        ), patch.object(train, "_sync_canary_builds", return_value=False):
+            held = train.promote_ios_beta(dry_run=False, asc=asc, rest_call=fake_rest)
+        self.assertIn("unverified PostHog sampling", held)
+        self.assertTrue(all(method == "GET" for method, _, _ in rest_calls))
         self.assertIn("ios-beta=promoted 1.0.605 (1695) -> Discord Folks", result)
         self.assertIn("already in/past Beta App Review", result)
-        self.assertTrue(any(p == "/v1/betaGroups/grp-discord/relationships/builds" for _, p, _ in rest_calls))
+        self.assertTrue(any(p == "/v1/betaGroups/grp-discord/relationships/builds" for _, p, _ in successful_rest_calls))
 
         # Second run sees the build already assigned -> retries Beta App Review (409 OK), does not re-add to group
         def fake_rest_already(method, path, body=None):
             if method == "GET" and path.startswith("/v1/betaGroups?filter%5Bapp%5D="):
-                return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Discord Folks"}}]}
-            if method == "GET" and path.startswith("/v1/builds/build-1695?include=betaGroups"):
-                return 200, {"data": {"id": "build-1695", "relationships": {"betaGroups": {"data": [{"id": "grp-discord"}]}}}}
+                return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Discord Folks", "isInternalGroup": False}}]}
             if method == "POST" and path == "/v1/betaAppReviewSubmissions":
                 return 409, {"errors": [{"detail": "already submitted"}]}
             raise AssertionError(f"should not re-add when already assigned: {method} {path}")
 
-        with patch.dict(os.environ, CREDENTIALS):
+        with patch.dict(os.environ, CREDENTIALS), patch.object(train, "ios_review_sampling_builds", return_value=[]), patch.object(
+            train, "ios_phased_release", return_value=None
+        ), patch.object(
+            train, "observe_ios_beta", return_value=(True, True, "soaked")
+        ):
             result2 = train.promote_ios_beta(dry_run=False, asc=asc, rest_call=fake_rest_already)
         self.assertEqual(result2, "ios-beta=already-assigned 1.0.605 (1695) -> Discord Folks")
 
@@ -2230,10 +2333,12 @@ class CaptureHealthWiringTests(unittest.TestCase):
 
         with patch.dict(os.environ, CREDENTIALS), patch.object(
             train, "ios_phased_release", return_value=None
-        ), patch.object(train, "_sync_canary_builds") as sync:
+        ), patch.object(train, "ios_review_sampling_builds", return_value=[]), patch.object(
+            train, "_sync_canary_builds", return_value=True
+        ) as sync:
             result = train.promote_ios_beta(dry_run=False, asc=Mock(side_effect=fake_asc))
         self.assertIn("ios-beta=nothing", result)
-        sync.assert_called_once_with([], platform="ios", dry_run=False, require_when_configured=True)
+        sync.assert_called_once_with([], platform="ios", dry_run=False)
 
     def test_ceiling_capped_android_rollout_still_auto_halts_on_health_breach(self):
         client = Mock()

@@ -1011,6 +1011,8 @@ def sync_posthog_canary_builds(
     active_builds: Iterable[str],
     *,
     platform: str | None = None,
+    preserve_existing: bool = False,
+    read_only: bool = False,
     env: Mapping[str, str] | None = None,
     http_request: Callable[..., dict[str, Any]] | None = None,
 ) -> tuple[bool, str]:
@@ -1047,44 +1049,52 @@ def sync_posthog_canary_builds(
             return json.loads(raw) if raw else {}
 
     def _merge_csv(current_csv: str) -> str:
-        if plat_norm not in ("ios", "android"):
-            return ",".join(cleaned)
-        prefix = f"{plat_norm}:"
+        prefix = f"{plat_norm}:" if plat_norm else ""
         preserved = [
             item.strip()
             for item in current_csv.split(",")
-            if item.strip() and not item.strip().lower().startswith(prefix)
+            if item.strip() and (preserve_existing or not item.strip().lower().startswith(prefix))
         ]
         replacement = [f"{prefix}{b}" for b in cleaned]
         return ",".join(sorted(set(preserved + replacement)))
 
     call = http_request or _default_req
     updated = 0
-    skipped = 0
-    last_desired = ",".join(f"{plat_norm}:{b}" for b in cleaned) if plat_norm in ("ios", "android") else ",".join(cleaned)
-    for fid in POSTHOG_CANARY_HOG_FUNCTIONS:
-        url = f"{host}/api/projects/{project}/hog_functions/{fid}/"
-        try:
-            fn = call("GET", url)
-            schema_keys = {item.get("key") for item in (fn.get("inputs_schema") or []) if isinstance(item, dict)}
-            if POSTHOG_CANARY_INPUT_KEY not in schema_keys:
-                skipped += 1
-                continue
-            live_inputs = fn.get("inputs") or {}
-            current_csv = str(((live_inputs.get(POSTHOG_CANARY_INPUT_KEY) or {}).get("value")) or "").strip()
-            desired_csv = _merge_csv(current_csv)
-            last_desired = desired_csv
-            if current_csv == desired_csv:
-                continue
-            new_inputs = {k: dict(v) for k, v in live_inputs.items() if isinstance(v, dict)}
-            prev = new_inputs.get(POSTHOG_CANARY_INPUT_KEY) or {}
-            kept = {k: v for k, v in prev.items() if k not in ("value", "bytecode", "bytecode_contract")}
-            new_inputs[POSTHOG_CANARY_INPUT_KEY] = dict(kept, value=desired_csv)
-            call("PATCH", url, {"inputs": new_inputs})
-            updated += 1
-        except Exception as exc:  # noqa: BLE001
-            return False, f"failed syncing {fid}: {exc}"
-    return True, f"synced canaryBuilds={last_desired!r} (updated={updated}, skipped_no_schema={skipped})"
+    required = {f"{plat_norm}:{b}" if plat_norm else b for b in cleaned}
+
+    def read_inputs(url: str) -> tuple[dict[str, Any], str]:
+        fn = call("GET", url)
+        schema_keys = {item.get("key") for item in (fn.get("inputs_schema") or []) if isinstance(item, dict)}
+        if POSTHOG_CANARY_INPUT_KEY not in schema_keys:
+            raise ReleaseHealthError("canaryBuilds input missing from schema")
+        live_inputs = fn.get("inputs") or {}
+        value = (live_inputs.get(POSTHOG_CANARY_INPUT_KEY) or {}).get("value")
+        if value is not None and not isinstance(value, str):
+            raise ReleaseHealthError("invalid canaryBuilds value")
+        return live_inputs, (value or "").strip()
+
+    urls = [f"{host}/api/projects/{project}/hog_functions/{fid}/" for fid in POSTHOG_CANARY_HOG_FUNCTIONS]
+    try:
+        if not read_only:
+            for url in urls:
+                live_inputs, current_csv = read_inputs(url)
+                desired_csv = _merge_csv(current_csv)
+                if current_csv == desired_csv:
+                    continue
+                new_inputs = {k: dict(v) for k, v in live_inputs.items() if isinstance(v, dict)}
+                prev = new_inputs.get(POSTHOG_CANARY_INPUT_KEY) or {}
+                kept = {k: v for k, v in prev.items() if k not in ("value", "bytecode", "bytecode_contract")}
+                new_inputs[POSTHOG_CANARY_INPUT_KEY] = dict(kept, value=desired_csv)
+                call("PATCH", url, {"inputs": new_inputs})
+                updated += 1
+        for url in urls:
+            _, current_csv = read_inputs(url)
+            entries = {item.strip() for item in current_csv.split(",") if item.strip()}
+            if not required <= entries or (not read_only and entries != set(filter(None, _merge_csv(current_csv).split(",")))):
+                raise ReleaseHealthError("canaryBuilds readback differs from the required configuration")
+    except Exception as exc:  # noqa: BLE001
+        return False, f"failed syncing/verifying {url}: {exc}"
+    return True, f"verified canaryBuilds on all {len(urls)} functions (updated={updated})"
 
 
 # ----------------------------------------------------------- Top-Level Gate

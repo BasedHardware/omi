@@ -379,60 +379,66 @@ class EvaluateAndOverrideTests(unittest.TestCase):
 
 
 class PostHogCanarySyncTests(unittest.TestCase):
-    def test_sync_patches_only_functions_with_canary_schema_and_changed_value(self):
-        calls: list[tuple[str, str, dict | None]] = []
+    def setUp(self):
+        self.inputs = {
+            fid: {
+                "keep": {"value": ["A"], "bytecode": ["x"]},
+                "canaryBuilds": {"value": "android:1696,ios:1690", "bytecode": ["y"]},
+            }
+            for fid in health.POSTHOG_CANARY_HOG_FUNCTIONS
+        }
+        self.patches = []
+        self.unwritable = None
+        self.missing_schema = None
 
-        def fake_http(method: str, url: str, body: dict | None = None) -> dict:
-            calls.append((method, url, body))
-            if method == "GET":
-                if health.POSTHOG_CANARY_HOG_FUNCTIONS[0] in url:
-                    return {
-                        "inputs_schema": [{"key": "keep"}, {"key": "canaryBuilds"}],
-                        "inputs": {
-                            "keep": {"value": ["A"], "bytecode": ["x"]},
-                            "canaryBuilds": {"value": "1690", "bytecode": ["y"]},
-                        },
-                    }
-                if health.POSTHOG_CANARY_HOG_FUNCTIONS[1] in url:
-                    return {
-                        "inputs_schema": [{"key": "canaryBuilds"}],
-                        "inputs": {"canaryBuilds": {"value": "1695,1696"}},
-                    }
-                return {"inputs_schema": [{"key": "percentage"}], "inputs": {"percentage": {"value": 2}}}
-            return {"ok": True}
+    def request(self, method, url, body=None):
+        fid = url.rstrip("/").split("/")[-1]
+        if method == "GET":
+            schema = [{"key": key} for key in self.inputs[fid] if key != "canaryBuilds" or fid != self.missing_schema]
+            return {"inputs_schema": schema, "inputs": self.inputs[fid]}
+        self.patches.append(body["inputs"])
+        if fid != self.unwritable:
+            self.inputs[fid] = body["inputs"]
+        return {"ok": True}
 
-        ok, msg = health.sync_posthog_canary_builds(["1696", "1695", "invalid", "1695"], http_request=fake_http)
+    def test_missing_credentials_holds(self):
+        ok, reason = health.sync_posthog_canary_builds(["1695"], platform="ios", env={})
+        self.assertFalse(ok)
+        self.assertIn("POSTHOG_PERSONAL_API_KEY", reason)
+
+    def test_missing_schema_holds_even_when_the_other_functions_write(self):
+        self.missing_schema = health.POSTHOG_CANARY_HOG_FUNCTIONS[-1]
+        ok, reason = health.sync_posthog_canary_builds(["1695"], platform="ios", http_request=self.request)
+        self.assertFalse(ok)
+        self.assertIn("missing from schema", reason)
+        self.assertEqual(len(self.patches), 2)
+
+    def test_patch_success_with_partial_readback_holds(self):
+        self.unwritable = health.POSTHOG_CANARY_HOG_FUNCTIONS[-1]
+        ok, reason = health.sync_posthog_canary_builds(["1695"], platform="ios", http_request=self.request)
+        self.assertFalse(ok)
+        self.assertIn("readback differs", reason)
+        self.assertEqual(len(self.patches), 3)
+
+    def test_verified_sync_preserves_other_platform_and_unrelated_inputs(self):
+        kwargs = {"platform": "ios", "http_request": self.request}
+        ok, _ = health.sync_posthog_canary_builds(["1695", "invalid", "1695"], **kwargs)
         self.assertTrue(ok)
-        self.assertIn("updated=1", msg)
-        self.assertIn("skipped_no_schema=1", msg)
-        patches = [c for c in calls if c[0] == "PATCH"]
-        self.assertEqual(len(patches), 1)
-        patched_inputs = patches[0][2]["inputs"]
-        self.assertEqual(patched_inputs["canaryBuilds"]["value"], "1695,1696")
-        self.assertNotIn("bytecode", patched_inputs["canaryBuilds"])
-        # Unchanged inputs are preserved intact
-        self.assertEqual(patched_inputs["keep"]["value"], ["A"])
-
-    def test_platform_scoped_sync_preserves_other_platform_entries(self):
-        patched = []
-
-        def fake_http(method: str, url: str, body: dict | None = None) -> dict:
-            if method == "GET":
-                return {
-                    "inputs_schema": [{"key": "canaryBuilds"}],
-                    "inputs": {"canaryBuilds": {"value": "android:1696,ios:1690"}},
-                }
-            patched.append(body["inputs"]["canaryBuilds"]["value"])
-            return {"ok": True}
-
-        ok, _ = health.sync_posthog_canary_builds(["1695"], platform="ios", http_request=fake_http)
+        for inputs in self.patches:
+            self.assertEqual(inputs["canaryBuilds"], {"value": "android:1696,ios:1695"})
+            self.assertEqual(inputs["keep"], {"value": ["A"], "bytecode": ["x"]})
+        self.assertEqual(len(self.patches), 3)
+        self.patches.clear()
+        ok, _ = health.sync_posthog_canary_builds(["1695"], **kwargs)
         self.assertTrue(ok)
-        self.assertEqual(patched[0], "android:1696,ios:1695")
-        # Clearing android removes android:* while keeping ios:1695
-        patched.clear()
-        ok, _ = health.sync_posthog_canary_builds([], platform="android", http_request=fake_http)
-        self.assertTrue(ok)
-        self.assertEqual(patched[0], "ios:1690")
+        self.assertEqual(self.patches, [])
+
+    def test_dry_run_needs_the_exact_platform_build_on_all_functions(self):
+        for inputs in self.inputs.values():
+            inputs["canaryBuilds"]["value"] = "android:1695,ios:16950"
+        ok, _ = health.sync_posthog_canary_builds(["1695"], platform="ios", read_only=True, http_request=self.request)
+        self.assertFalse(ok)
+        self.assertEqual(self.patches, [])
 
 
 if __name__ == "__main__":
