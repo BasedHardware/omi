@@ -4981,3 +4981,20 @@ _add(
 
 for _composer_default_context_entry in composer_default_context_entries():
     _add(_composer_default_context_entry)
+
+
+for _entry in (
+    DriverEntry(
+        'database.raw_live_routes.committed_receipts',
+        base={'uid': UID, 'cid': 'conv-1'},
+        neutrals={
+            'limit': (64, 'inventory cap with one overflow sentinel'),
+            'timeout': (10, 'RPC deadline only, orthogonal to the query shape'),
+        },
+    ),
+    DriverEntry(
+        'database.raw_live_route_writes.delete_conversation_routes',
+        base={'uid': UID, 'cid': 'conv-1'},
+    ),
+):
+    _add(_entry)
