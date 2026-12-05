@@ -10,6 +10,7 @@ import pytest
 
 FINOPS = pathlib.Path(__file__).resolve().parents[2] / 'scripts' / 'finops'
 FIXTURES = pathlib.Path(__file__).parent / 'fixtures' / 'finops'
+SYNTHETIC_CONFIG = FIXTURES / 'synthetic_config'
 
 
 def load(name):
@@ -22,6 +23,7 @@ def load(name):
 @pytest.fixture
 def mercury(monkeypatch):
     monkeypatch.syspath_prepend(str(FINOPS))
+    monkeypatch.setenv('FINOPS_CONFIG_DIR', str(SYNTHETIC_CONFIG))
     for name in (
         'FINOPS_AUTH',
         'FINOPS_MERCURY_ENABLED',
@@ -49,7 +51,7 @@ def test_pages_posted_utc_debits_deduplication_and_privacy(mercury, monkeypatch,
     config = mercury.load_map()
     rows = mercury.fetch_aggregates('2026-10-01', '2026-10-02', 'TEST_TOKEN_DO_NOT_PERSIST', config)
     by_key = {(r['date'], r['vendor']): r for r in rows}
-    assert by_key['2026-10-02', 'vercel']['amount_usd'] == '100.25'
+    assert by_key['2026-10-02', 'sample_saas_a']['amount_usd'] == '100.25'
     assert by_key['2026-10-02', 'soniox']['amount_usd'] == '143'
     assert by_key['2026-10-02', 'openai']['amount_usd'] == '200'  # USD, not JPY merchant minor units
     assert by_key['2026-10-02', 'gcp']['amount_usd'] == '400'
@@ -189,11 +191,11 @@ def test_exclusion_map_and_alias_boundaries(mercury):
     tx['counterpartyName'] = 'PRIVATE_PERSON'
     tx['mercuryCategory'] = 'Taxes'
     assert costs.classify(tx, config) == ('excluded', 'excluded')
-    tx['counterpartyName'] = 'JLCPCB'
+    tx['counterpartyName'] = 'Sample Excluded PCB'
     tx.pop('mercuryCategory')
     assert costs.classify(tx, config) == ('excluded', 'excluded')
-    tx['counterpartyName'] = 'Google Workspace'
-    assert costs.classify(tx, config) == ('google_workspace', 'saas')
+    tx['counterpartyName'] = 'Sample Saas E'
+    assert costs.classify(tx, config) == ('sample_saas_e', 'saas')
     tx['counterpartyName'] = 'Stripe Unknown Merchant'
     assert costs.classify(tx, config) == ('unmapped', 'unmapped')
     tx['counterpartyName'] = 'Stripe Inc'
@@ -205,33 +207,30 @@ def test_exclusion_map_and_alias_boundaries(mercury):
 
 
 def test_large_one_off_vendor_aliases_and_software_costs_rule(mercury):
-    """Aliases from the 2026-10-23 read-only 13-month check: the $12,000 Modal
-    Group compute wire lands in infra_non_gcp (compute, never SaaS), the
-    annual-scale WWW.DEEPGRAM.COM wire stays STT cash, and the once-a-year
-    Software posters (vanta, mintlify) get named SaaS entries so cadence
-    detection reads their own series. `Software Costs` joins `Software &
-    Subscriptions` as a saas category-data rule."""
+    """Named infra wires land in infra_non_gcp, STT wires stay stt_vendor, named
+    annual software posters get their own SaaS entries, and `Software Costs`
+    maps to saas via category_data_rules."""
     costs = load('mercury_costs')
     config = costs.load_map()
     wire = {
         'kind': 'outgoingPayment',
-        'counterpartyName': 'Modal Group, Inc.',
+        'counterpartyName': 'Example Compute, Inc.',
         'mercuryCategory': None,
         'categoryData': None,
     }
-    assert costs.classify(wire, config) == ('modal', 'infra_non_gcp')
+    assert costs.classify(wire, config) == ('example_compute', 'infra_non_gcp')
     wire['counterpartyName'] = 'WWW.DEEPGRAM.COM'
     wire['categoryData'] = {'name': 'Software Costs'}
     assert costs.classify(wire, config) == ('deepgram', 'stt_vendor')
     card = {
         'kind': 'debitCardTransaction',
-        'counterpartyName': 'Vanta',
+        'counterpartyName': 'Sample Annual A',
         'mercuryCategory': 'Software',
         'categoryData': None,
     }
-    assert costs.classify(card, config) == ('vanta', 'saas')
-    card['counterpartyName'] = 'Mintlify'
-    assert costs.classify(card, config) == ('mintlify', 'saas')
+    assert costs.classify(card, config) == ('sample_annual_a', 'saas')
+    card['counterpartyName'] = 'Sample Annual B'
+    assert costs.classify(card, config) == ('sample_annual_b', 'saas')
     card['counterpartyName'] = 'Unlisted Software Vendor'
     assert costs.classify(card, config) == ('mercury_category', 'saas')
     unlabelled = {
@@ -249,11 +248,11 @@ def test_category_rules_precedence_and_safe_aliases(mercury):
 
     tx = {
         'kind': 'outgoingPayment',
-        'counterpartyName': 'Shopify Payments',
+        'counterpartyName': 'Sample Saas D Payments',
         'mercuryCategory': 'Shipping',
         'categoryData': {'name': 'Software & Subscriptions'},
     }
-    assert costs.classify(tx, config) == ('shopify', 'saas')  # aliases take precedence over both rules
+    assert costs.classify(tx, config) == ('sample_saas_d', 'saas')  # aliases take precedence over both rules
 
     tx['counterpartyName'] = 'Google Ads'
     tx['mercuryCategory'] = 'Advertising'
@@ -265,16 +264,16 @@ def test_category_rules_precedence_and_safe_aliases(mercury):
     tx['counterpartyName'] = 'Google Payment Corp'
     assert costs.classify(tx, config) == ('gcp', 'gcp')  # avoid counting the GCP invoice as SaaS
 
-    tx['counterpartyName'] = 'Facebook Ads Card'
+    tx['counterpartyName'] = 'Sample Ads Card'
     tx['mercuryCategory'] = 'Software'
-    assert costs.classify(tx, config) == ('facebook', 'marketing')
-    tx['counterpartyName'] = 'X Ads'
-    assert costs.classify(tx, config) == ('x_ads', 'marketing')
-    tx['counterpartyName'] = 'Twitter'
+    assert costs.classify(tx, config) == ('sample_ads', 'marketing')
+    tx['counterpartyName'] = 'Sample Social Ads'
+    assert costs.classify(tx, config) == ('sample_social_ads', 'marketing')
+    tx['counterpartyName'] = 'Unlisted Social'
     tx['mercuryCategory'] = None
     tx['categoryData'] = None
     tx['kind'] = 'debitCardTransaction'
-    assert costs.classify(tx, config) == ('unmapped', 'unmapped')  # x ads does not claim another alias
+    assert costs.classify(tx, config) == ('unmapped', 'unmapped')  # ads alias does not claim another merchant
     tx['kind'] = 'outgoingPayment'
 
     tx['counterpartyName'] = 'Unlisted Manufacturer'
@@ -287,6 +286,21 @@ def test_category_rules_precedence_and_safe_aliases(mercury):
     tx['mercuryCategory'] = None
     tx['categoryData'] = {'name': 'Transfer'}
     assert costs.classify(tx, config) == ('excluded', 'excluded')
+
+    excluded_hw = {
+        'kind': 'debitCardTransaction',
+        'counterpartyName': 'Sample Excluded Hardware',
+        'mercuryCategory': None,
+        'categoryData': None,
+    }
+    assert costs.classify(excluded_hw, config) == ('excluded', 'excluded')
+    telecom = {
+        'kind': 'debitCardTransaction',
+        'counterpartyName': 'Sample Telecom Wireless',
+        'mercuryCategory': None,
+        'categoryData': None,
+    }
+    assert costs.classify(telecom, config) == ('sample_telecom', 'other_opex')
 
 
 def test_unlabelled_transfers_are_other_opex_but_unlabelled_cards_stay_uncategorized(mercury):
@@ -301,8 +315,8 @@ def test_unlabelled_transfers_are_other_opex_but_unlabelled_cards_stay_uncategor
     assert costs.classify(wire, config) == ('uncategorized_payment', 'other_opex')
     card = dict(wire, kind='debitCardTransaction')
     assert costs.classify(card, config) == ('unmapped', 'unmapped')
-    named = dict(wire, counterpartyName='Upstash')  # a SaaS paid by ACH is caught by its alias first
-    assert costs.classify(named, config) == ('upstash', 'saas')
+    named = dict(wire, counterpartyName='Sample ACH SaaS')  # a SaaS paid by ACH is caught by its alias first
+    assert costs.classify(named, config) == ('sample_ach_saas', 'saas')
     labelled = dict(wire, categoryData={'name': 'Software & Subscriptions'})
     assert costs.classify(labelled, config) == ('category_data', 'saas')
 
@@ -349,14 +363,14 @@ def coverage(costs, start, end):
 def test_saas_30_day_boundaries_annual_amortization_and_no_double_count(mercury):
     costs = load('mercury_costs')
     config = costs.load_map()
-    config['vendors']['github']['annual'] = True  # manual override forces the annual treatment
+    config['vendors']['sample_saas_b']['annual'] = True  # manual override forces the annual treatment
     rows = coverage(costs, '2025-10-18', '2026-10-17') + [
-        cash('2026-09-18', 'vercel', 304.375),
-        cash('2026-09-17', 'vercel', 999),
-        cash('2026-01-01', 'github', 3652.50),
+        cash('2026-09-18', 'sample_saas_a', 304.375),
+        cash('2026-09-17', 'sample_saas_a', 999),
+        cash('2026-01-01', 'sample_saas_b', 3652.50),
         cash('2026-10-17', 'soniox', 1000, 'stt_vendor'),
         cash('2026-10-17', 'gcp', 2000, 'gcp'),
-        cash('2026-10-18', 'vercel', 999),
+        cash('2026-10-18', 'sample_saas_a', 999),
     ]
     result = costs.saas_rows(rows, ['2026-10-17'], config)[0]
     assert Decimal(result['amount_usd']) == Decimal('20')  # 304.375/30.4375 + 3652.50/12/30.4375
@@ -374,21 +388,21 @@ def test_partial_history_and_uncategorized_threshold(mercury):
     rows = coverage(costs, '2026-07-20', '2026-10-17')
     assert costs.saas_rows(rows, ['2026-07-20'], config)[0]['inputs_complete'] is False
     assert costs.saas_rows(rows, ['2026-10-17'], config)[0]['inputs_complete'] is True
-    config['vendors']['github']['annual'] = True
+    config['vendors']['sample_saas_b']['annual'] = True
     assert costs.saas_rows(rows, ['2026-10-17'], config)[0]['annual_history_complete'] is False
     full_year = coverage(costs, '2025-10-18', '2026-10-17')
     full_year = [r for r in full_year if r['date'] != '2026-01-01'] + [
-        cash('2026-01-01', 'unmapped', 1200, 'unmapped', 1)
+        cash('2026-01-01', 'unmapped', 600, 'unmapped', 1)
     ]
     # Small unknown spend is tolerated; an annual unknown above the configured threshold blocks history.
     assert costs.saas_rows(full_year, ['2026-10-17'], config)[0]['annual_history_complete'] is True
     full_year = [r for r in full_year if r['date'] != '2026-01-01'] + [
-        cash('2026-01-01', 'unmapped', '2500.01', 'unmapped', 1)
+        cash('2026-01-01', 'unmapped', '1000.01', 'unmapped', 1)
     ]
     blocked = costs.saas_rows(full_year, ['2026-10-17'], config)[0]
     assert blocked['annual_history_complete'] is False
     assert blocked['annual_history_reason'] == 'uncategorized_above_threshold'
-    config['vendors']['github']['annual'] = False
+    config['vendors']['sample_saas_b']['annual'] = False
     rows = [r for r in rows if r['date'] != '2026-10-17'] + [cash('2026-10-17', 'unmapped', 2, 'unmapped', 1)]
     result = costs.saas_rows(rows, ['2026-10-17'], config)[0]
     assert result['unmapped_count'] == 1 and result['inputs_complete'] is True
@@ -401,9 +415,9 @@ def test_unmapped_spend_is_excluded_and_never_holds_the_day_incomplete(mercury):
     config = costs.load_map()
     base = coverage(costs, '2026-09-18', '2026-10-17')
     clean = costs.saas_rows(base, ['2026-10-17'], config)[0]
-    rows = base + [cash('2026-10-17', 'unmapped', '2500.01', 'unmapped', 1)]
+    rows = base + [cash('2026-10-17', 'unmapped', '1000.01', 'unmapped', 1)]
     above_limit = costs.saas_rows(rows, ['2026-10-17'], config)[0]
-    assert above_limit['unmapped_usd'] == '2500.01'
+    assert above_limit['unmapped_usd'] == '1000.01'
     assert above_limit['unmapped_count'] == 1
     assert above_limit['inputs_complete'] is True
     assert above_limit['amount_usd'] == clean['amount_usd']  # excluded, not counted
@@ -437,8 +451,8 @@ def test_reconciliation_categories_do_not_enter_the_saas_line(mercury):
 def test_annual_leap_day_expiry(mercury):
     costs = load('mercury_costs')
     config = costs.load_map()
-    config['vendors']['github']['annual'] = True
-    rows = [cash('2024-02-29', 'github', 1200)]
+    config['vendors']['sample_saas_b']['annual'] = True
+    rows = [cash('2024-02-29', 'sample_saas_b', 1200)]
     assert Decimal(costs.saas_rows(rows, ['2025-02-27'], config)[0]['annual_monthly_usd']) == 100
     assert Decimal(costs.saas_rows(rows, ['2025-02-28'], config)[0]['annual_monthly_usd']) == 0
 
@@ -446,37 +460,25 @@ def test_annual_leap_day_expiry(mercury):
 def test_committed_cadence_map_is_ledger_evidence_based(mercury):
     """Cadence is detected from ledger history; the map only corrects it.
 
-    No `annual: true` override is committed: forcing a vendor annual requires a
-    ~12-month repeat in the ledger or a billing confirmation. Ledger evidence
-    (omi_finops.mercury_vendor_spend_daily, 2026-07-04..2026-10-20, re-checked
-    read-only 2026-10-23): shopify bills monthly on the 3rd, posthog monthly on
-    the ~7th, nevercode monthly on the 1st-2nd, pinecone monthly on the 2nd. The
-    2026-10-22 wall audit suspected those four of being single annual payments;
-    they are monthly bills, and detection must classify that same-day-of-month
-    pattern as monthly cash, never an annual bill. The 2026-10-23 read-only
-    13-month check found the real once-a-year postings outside that window
-    (Modal Group $12,000 on 2026-01-08 and once-each software bills); those
-    drive the completeness gate, not a forced cadence.
-    Anthropic is SaaS: its Mercury cash is Claude team seats (David 2026-10-22).
+    Monthly same-day-of-month bills stay monthly cash; infra_non_gcp compute wires
+    never enter SaaS; Anthropic is SaaS; Modulate cash is stt_vendor.
     """
     costs = load('mercury_costs')
     config = costs.load_map()
     assert {vendor for vendor, entry in config['vendors'].items() if entry['annual']} == set()
     rows = coverage(costs, '2026-07-04', '2026-10-17') + [
-        cash('2026-08-03', 'shopify', 2969),
-        cash('2026-09-03', 'shopify', 3011),
-        cash('2026-10-03', 'shopify', 4013),
+        cash('2026-08-03', 'sample_saas_d', 300),
+        cash('2026-09-03', 'sample_saas_d', 310),
+        cash('2026-10-03', 'sample_saas_d', 400),
     ]
     result = costs.saas_rows(rows, ['2026-10-17'], config)[0]
     assert Decimal(result['annual_monthly_usd']) == 0
-    assert Decimal(result['amount_usd']) == (Decimal('4013') / costs.DAYS_PER_MONTH).quantize(Decimal('0.000000001'))
-    # Modal's once-a-year compute wire is infra_non_gcp cash: it never enters SaaS.
-    assert config['vendors']['modal']['category'] == 'infra_non_gcp'
-    modal_rows = rows + [cash('2026-01-08', 'modal', 12000, 'infra_non_gcp')]
-    assert costs.saas_rows(modal_rows, ['2026-10-17'], config)[0]['amount_usd'] == result['amount_usd']
+    assert Decimal(result['amount_usd']) == (Decimal('400') / costs.DAYS_PER_MONTH).quantize(Decimal('0.000000001'))
+    assert config['vendors']['example_compute']['category'] == 'infra_non_gcp'
+    compute_rows = rows + [cash('2026-01-08', 'example_compute', 1200, 'infra_non_gcp')]
+    assert costs.saas_rows(compute_rows, ['2026-10-17'], config)[0]['amount_usd'] == result['amount_usd']
     assert config['vendors']['anthropic']['category'] == 'saas'
     assert config['vendors']['anthropic']['annual'] is False
-    # Modulate cash is STT vendor spend, never SaaS, and never a GCP line.
     assert config['vendors']['modulate']['category'] == 'stt_vendor'
 
 
@@ -486,8 +488,8 @@ def test_cadence_detection_yearly_repeat_vendor(mercury):
     costs = load('mercury_costs')
     config = costs.load_map()
     rows = coverage(costs, '2025-10-18', '2026-10-17') + [
-        cash('2025-10-20', 'github', 1200),
-        cash('2026-10-15', 'github', 1260),  # 360 days after the previous bill
+        cash('2025-10-20', 'sample_saas_b', 1200),
+        cash('2026-10-15', 'sample_saas_b', 1260),  # 360 days after the previous bill
     ]
     result = costs.saas_rows(rows, ['2026-10-17'], config)[0]
     assert result['annual_monthly_usd'] == '205.000000000'  # 1200/12 + 1260/12
@@ -500,9 +502,9 @@ def test_cadence_detection_monthly_vendor_stays_cash(mercury):
     costs = load('mercury_costs')
     config = costs.load_map()
     rows = coverage(costs, '2026-08-18', '2026-10-17') + [
-        cash('2026-08-20', 'vercel', 100),
-        cash('2026-09-18', 'vercel', 100),
-        cash('2026-10-16', 'vercel', 100),
+        cash('2026-08-20', 'sample_saas_a', 100),
+        cash('2026-09-18', 'sample_saas_a', 100),
+        cash('2026-10-16', 'sample_saas_a', 100),
     ]
     result = costs.saas_rows(rows, ['2026-10-17'], config)[0]
     assert Decimal(result['annual_monthly_usd']) == 0
@@ -517,7 +519,7 @@ def test_cadence_detection_one_off_amortizes_and_labels_estimated(mercury):
     costs = load('mercury_costs')
     config = costs.load_map()
     rows = coverage(costs, '2026-01-15', '2026-10-17') + [
-        cash('2026-02-01', 'sentry', 1200),
+        cash('2026-02-01', 'sample_saas_c', 1200),
     ]
     result = costs.saas_rows(rows, ['2026-10-17'], config)[0]
     assert result['annual_monthly_usd'] == '100.000000000'
@@ -533,12 +535,12 @@ def test_cadence_detection_outlier_annual_next_to_monthly_bills(mercury):
     costs = load('mercury_costs')
     config = costs.load_map()
     rows = coverage(costs, '2026-05-18', '2026-10-17') + [
-        cash('2026-05-20', 'shopify', 100),
-        cash('2026-06-18', 'shopify', 100),
-        cash('2026-07-18', 'shopify', 100),
-        cash('2026-08-18', 'shopify', 100),
-        cash('2026-09-18', 'shopify', 1300),  # 13x the other-charge median
-        cash('2026-10-16', 'shopify', 100),
+        cash('2026-05-20', 'sample_saas_d', 100),
+        cash('2026-06-18', 'sample_saas_d', 100),
+        cash('2026-07-18', 'sample_saas_d', 100),
+        cash('2026-08-18', 'sample_saas_d', 100),
+        cash('2026-09-18', 'sample_saas_d', 1300),  # 13x the other-charge median
+        cash('2026-10-16', 'sample_saas_d', 100),
     ]
     result = costs.saas_rows(rows, ['2026-10-17'], config)[0]
     assert result['annual_monthly_usd'] == '108.333333333'  # 1300/12
@@ -596,8 +598,8 @@ def test_annual_history_gap_keeps_cash_window_complete_and_flags_seeding(mercury
     """
     costs = load('mercury_costs')
     config = costs.load_map()
-    config['vendors']['github']['annual'] = True
-    rows = coverage(costs, '2026-07-20', '2026-10-17') + [cash('2026-10-01', 'github', 1217.50)]
+    config['vendors']['sample_saas_b']['annual'] = True
+    rows = coverage(costs, '2026-07-20', '2026-10-17') + [cash('2026-10-01', 'sample_saas_b', 1217.50)]
     result = costs.saas_rows(rows, ['2026-10-17'], config)[0]
     assert result['inputs_complete'] is True
     assert result['annual_history_complete'] is False
@@ -611,13 +613,13 @@ def test_annual_history_gap_keeps_cash_window_complete_and_flags_seeding(mercury
 
 def test_infra_run_rate_amortizes_one_offs_and_keeps_monthly_cash(mercury):
     """The Infra (non-GCP) TV line gets the SaaS cadence treatment exactly:
-    Modal's once-a-year compute wire amortizes /12 (ambiguous one-off, reported
+    a synthetic once-a-year compute wire amortizes /12 (ambiguous one-off, reported
     as estimated), monthly cloud cash stays run-rate cash, and the amortization
     expires after its 12-month service year."""
     costs = load('mercury_costs')
     config = costs.load_map()
     rows = coverage(costs, '2026-01-01', '2026-10-17') + [
-        cash('2026-01-08', 'modal', 12000, 'infra_non_gcp'),  # the ledger's real once-a-year wire
+        cash('2026-01-08', 'example_compute', 6000, 'infra_non_gcp'),  # a synthetic once-a-year wire
         cash('2026-09-18', 'aws', 300, 'infra_non_gcp'),
         cash('2026-10-16', 'aws', 300, 'infra_non_gcp'),
         cash('2026-09-20', 'runpod', 60, 'infra_non_gcp'),
@@ -626,10 +628,10 @@ def test_infra_run_rate_amortizes_one_offs_and_keeps_monthly_cash(mercury):
     result = costs.infra_rows(rows, ['2026-10-17'], config)[0]
     assert result['category'] == 'infra_non_gcp'
     assert Decimal(result['amount_usd']) == (
-        (Decimal('300') + Decimal('300') + Decimal('60') + Decimal('60') + Decimal('12000') / 12) / costs.DAYS_PER_MONTH
+        (Decimal('300') + Decimal('300') + Decimal('60') + Decimal('60') + Decimal('6000') / 12) / costs.DAYS_PER_MONTH
     ).quantize(Decimal('0.000000001'))
-    assert result['annual_monthly_usd'] == '1000.000000000'
-    assert result['annual_estimated_usd'] == '1000.000000000'  # the one-off ambiguity is labelled estimated
+    assert result['annual_monthly_usd'] == '500.000000000'
+    assert result['annual_estimated_usd'] == '500.000000000'  # the one-off ambiguity is labelled estimated
     assert result['inputs_complete'] is True
     # The ledger history here starts 2026-01-01, short of the 365-day gate.
     assert result['annual_history_complete'] is False
@@ -662,7 +664,7 @@ def test_infra_line_never_double_counts_other_wall_lines(mercury):
         cash('2026-10-17', 'deepgram', 40758.67, 'stt_vendor'),
         cash('2026-10-17', 'openai', 200, 'llm_vendor'),
         cash('2026-10-17', 'gcp', 2000, 'gcp'),
-        cash('2026-10-17', 'vercel', 999, 'saas'),
+        cash('2026-10-17', 'sample_saas_a', 999, 'saas'),
     ]
     result = costs.infra_rows(rows, ['2026-10-17'], config)[0]
     # Only the two aws bills: the fee cash is excluded, every other category
@@ -718,7 +720,7 @@ def test_infra_seeding_gap_labels_partial_but_keeps_the_measured_run_rate(mercur
     costs = load('mercury_costs')
     config = costs.load_map()
     rows = coverage(costs, '2026-07-20', '2026-10-17') + [
-        cash('2026-10-01', 'modal', 12000, 'infra_non_gcp'),
+        cash('2026-10-01', 'example_compute', 6000, 'infra_non_gcp'),
         cash('2026-10-17', 'aws', 304.375, 'infra_non_gcp'),
     ]
     result = costs.infra_rows(rows, ['2026-10-17'], config)[0]
@@ -726,17 +728,17 @@ def test_infra_seeding_gap_labels_partial_but_keeps_the_measured_run_rate(mercur
     assert result['annual_history_complete'] is False
     assert result['annual_history_reason'] == 'history_under_12_months'
     # Both vendors are seen exactly once, so both amortize /12 as estimated.
-    assert Decimal(result['annual_monthly_usd']) == Decimal('1025.364583333')
-    assert Decimal(result['annual_estimated_usd']) == Decimal('1025.364583333')
+    assert Decimal(result['annual_monthly_usd']) == Decimal('525.364583333')
+    assert Decimal(result['annual_estimated_usd']) == Decimal('525.364583333')
 
 
 def test_loader_keeps_old_annuals_and_replaces_the_whole_refresh_window(mercury, tmp_path, monkeypatch):
     loader = load('load_mercury')
     costs = load('mercury_costs')
     config = costs.load_map()
-    config['vendors']['github']['annual'] = True
+    config['vendors']['sample_saas_b']['annual'] = True
     monkeypatch.setattr(loader, 'load_map', lambda: config)
-    rows = coverage(costs, '2026-07-20', '2026-10-17') + [cash('2026-10-01', 'vercel', 30)]
+    rows = coverage(costs, '2026-07-20', '2026-10-17') + [cash('2026-10-01', 'sample_saas_a', 30)]
     path = tmp_path / mercury.FILENAME
     path.write_text(json.dumps({'status': 'ready', 'start': '2026-07-20', 'end': '2026-10-17', 'rows': rows}))
     calls, ensured = [], []
@@ -744,7 +746,9 @@ def test_loader_keeps_old_annuals_and_replaces_the_whole_refresh_window(mercury,
     def bq(args, stdin):
         assert '--maximum_bytes_billed=104857600' in args
         assert "date < DATE('2026-07-20')" in stdin
-        return json.dumps(coverage(costs, '2025-10-18', '2026-07-19') + [cash('2026-01-01', 'github', '3652.50')])
+        return json.dumps(
+            coverage(costs, '2025-10-18', '2026-07-19') + [cash('2026-01-01', 'sample_saas_b', '3652.50')]
+        )
 
     def replace(name, rows, days):
         calls.append((name, rows, days))
@@ -767,7 +771,7 @@ def test_loader_keeps_old_annuals_and_replaces_the_whole_refresh_window(mercury,
     assert infra_tail['category'] == 'infra_non_gcp'
     assert Decimal(infra_tail['amount_usd']) == 0  # no infra cash in this fixture
     assert Decimal(infra_tail['stripe_fees_usd']) == 0  # and no excluded fee cash either
-    # github's year-old bill amortizes by override; vercel is seen exactly once,
+    # sample_saas_b's year-old bill amortizes by override; sample_saas_a is seen exactly once,
     # so its $30 is an ambiguous one-off: /12, labelled estimated (2026-10-23).
     assert Decimal(saas_tail['amount_usd']) == Decimal('10.082135524')
     assert saas_tail['annual_monthly_usd'] == '306.875000000'
@@ -794,7 +798,7 @@ def test_rule_classified_aggregates_survive_the_loader(mercury, tmp_path):
         dict(base, id='b', kind='outgoingPayment', amount='-900', categoryData={'name': 'Manufacturing'}),
         dict(base, id='c', kind='outgoingPayment', amount='-5000'),
         dict(base, id='d', kind='debitCardTransaction', amount='-7'),
-        dict(base, id='e', kind='debitCardTransaction', amount='-20', counterpartyName='Vercel'),
+        dict(base, id='e', kind='debitCardTransaction', amount='-20', counterpartyName='Sample Saas A'),
     ]
     totals = {}
     costs.aggregate_page(transactions, config, '2026-10-17', '2026-10-17', totals, set())
@@ -804,7 +808,7 @@ def test_rule_classified_aggregates_survive_the_loader(mercury, tmp_path):
         ('category_data', 'hardware_cogs'),
         ('uncategorized_payment', 'other_opex'),
         ('unmapped', 'unmapped'),
-        ('vercel', 'saas'),
+        ('sample_saas_a', 'saas'),
     }
     (tmp_path / mercury.FILENAME).write_text(
         json.dumps({'status': 'ready', 'start': '2026-10-17', 'end': '2026-10-17', 'rows': rows})
