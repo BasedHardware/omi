@@ -187,6 +187,9 @@ def conversations_db():
     exceptions_module = ModuleType("google.api_core.exceptions")
     exceptions_module.AlreadyExists = type("AlreadyExists", (Exception,), {})
     exceptions_module.Conflict = type("Conflict", (Exception,), {})
+    # database.conversations imports the bookmark count module, which catches the
+    # aggregation's deadline to fall back to the offset page.
+    exceptions_module.DeadlineExceeded = type("DeadlineExceeded", (Exception,), {})
     exceptions_module.FailedPrecondition = type("FailedPrecondition", (Exception,), {})
     exceptions_module.NotFound = type("NotFound", (Exception,), {})
 
