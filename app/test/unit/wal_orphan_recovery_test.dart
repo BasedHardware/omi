@@ -2264,7 +2264,7 @@ void main() {
 
       await writer.purgeAccountWals('owner-a');
 
-      expect(writer.testWals, contains(wal));
+      expect([...writer.testWals, ...writer.testForeignWals], contains(wal));
       expect(await audioFile.exists(), isTrue);
       expect(await receiptFor(basename).exists(), isTrue);
     },

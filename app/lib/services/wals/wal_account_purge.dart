@@ -85,7 +85,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
         LiveWalReceipt.isManagedBasename(path.basename(wal.filePath ?? '')) &&
         !_confirmedDurableWalKeys.contains(_durableKey(wal)));
     final LiveWalPurgeSnapshot? purgeSnapshot;
-    if (needsPurgeSnapshot) {
+    if (needsPurgeSnapshot && !referenceScanIncomplete) {
       purgeSnapshot = await WalFileManager.captureLiveWalPurgeSnapshot();
       if (purgeSnapshot == null) referenceScanIncomplete = true;
     } else {
