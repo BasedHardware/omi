@@ -5113,5 +5113,8 @@
     "phoneOnlySaveAudio": "Αποθήκευση ήχου",
     "phoneOnlySaveAll": "Αποθήκευση όλων",
     "phoneOnlySaveFailed": "Αποτυχία αποθήκευσης ήχου.",
-    "phoneOnlyTooOld": "Πολύ παλιό για απομαγνητοφώνηση"
+    "phoneOnlyTooOld": "Πολύ παλιό για απομαγνητοφώνηση",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

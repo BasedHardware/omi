@@ -12619,5 +12619,8 @@
     "phoneOnlySaveAudio": "ऑडिओ सेव्ह करा",
     "phoneOnlySaveAll": "सर्व सेव्ह करा",
     "phoneOnlySaveFailed": "ऑडिओ सेव्ह करण्यात अयशस्वी.",
-    "phoneOnlyTooOld": "ट्रांसक्राइब करण्यासाठी खूप जुने"
+    "phoneOnlyTooOld": "ट्रांसक्राइब करण्यासाठी खूप जुने",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

@@ -5148,5 +5148,8 @@
     "phoneOnlySaveAudio": "Sesi kaydet",
     "phoneOnlySaveAll": "Tümünü Kaydet",
     "phoneOnlySaveFailed": "Ses kaydedilemedi.",
-    "phoneOnlyTooOld": "Transkripsiyon için çok eski"
+    "phoneOnlyTooOld": "Transkripsiyon için çok eski",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

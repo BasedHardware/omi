@@ -5113,5 +5113,8 @@
     "phoneOnlySaveAudio": "Uložiť audio",
     "phoneOnlySaveAll": "Uložiť všetko",
     "phoneOnlySaveFailed": "Nepodarilo sa uložiť audio.",
-    "phoneOnlyTooOld": "Príliš stará na prepis"
+    "phoneOnlyTooOld": "Príliš stará na prepis",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

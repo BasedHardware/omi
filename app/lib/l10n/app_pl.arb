@@ -5148,5 +5148,8 @@
     "phoneOnlySaveAudio": "Zapisz audio",
     "phoneOnlySaveAll": "Zapisz wszystkie",
     "phoneOnlySaveFailed": "Nie udało się zapisać audio.",
-    "phoneOnlyTooOld": "Za stare do transkrypcji"
+    "phoneOnlyTooOld": "Za stare do transkrypcji",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

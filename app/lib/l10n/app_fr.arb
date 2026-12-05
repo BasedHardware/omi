@@ -5148,5 +5148,8 @@
     "phoneOnlySaveAudio": "Enregistrer l'audio",
     "phoneOnlySaveAll": "Tout enregistrer",
     "phoneOnlySaveFailed": "Échec de l'enregistrement de l'audio.",
-    "phoneOnlyTooOld": "Trop ancien pour être transcrit"
+    "phoneOnlyTooOld": "Trop ancien pour être transcrit",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

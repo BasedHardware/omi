@@ -21209,5 +21209,22 @@
     "phoneOnlyTooOld": "Too old to transcribe",
     "@phoneOnlyTooOld": {
         "description": "Status line of a recording kept only on this phone that is 60 or more days old: the server no longer transcribes it, so it can only be saved or deleted."
+    },
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "@yourDaysAskWeekDraft": {
+        "description": "Text already typed in the chat input when the user taps 'Ask About This Week' on Your days (the weekly calendar). The user can send it as is or edit it first. A request to the assistant, sentence case."
+    },
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "@yourDaysAskDaysDraft": {
+        "description": "Text already typed in the chat input when the user selects several days on the Your days month calendar and taps 'Ask About Them'. The user can send it as is or edit it first. A request to the assistant, sentence case."
+    },
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}",
+    "@activityLogMoreChanges": {
+        "description": "Short suffix on an Activity log row that previews the first of several automatic changes (for example 'Fraxel → Fraxtal +3 more'). {count} is how many other changes the row holds.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
     }
 }

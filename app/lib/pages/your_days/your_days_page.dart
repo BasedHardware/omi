@@ -2,8 +2,10 @@
 // range selection opens recaps, chat scoped to those dates, or the conversations list.
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import 'package:clock/clock.dart';
@@ -11,7 +13,6 @@ import 'package:clock/clock.dart';
 import 'package:omi/backend/http/api/messages.dart' show ChatPageContext;
 import 'package:omi/backend/http/api/users.dart' show DailySummarySettings, getDailySummarySettings;
 import 'package:omi/backend/http/api_result.dart';
-import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/pages/chat/chat_route.dart';
 import 'package:omi/pages/chat/page.dart';
 import 'package:omi/pages/conversations/day_conversations_page.dart';
@@ -57,52 +58,65 @@ class YourDaysPage extends StatefulWidget {
   State<YourDaysPage> createState() => _YourDaysPageState();
 }
 
+/// How the last read of a run of days went.
+class _ReadState {
+  const _ReadState({this.loading = false, this.ok = true, this.partial = false});
+
+  final bool loading;
+
+  /// The last read finished with every call answered.
+  final bool ok;
+
+  /// The last read came back cut short: counts or recaps may be missing.
+  final bool partial;
+}
+
 class _YourDaysPageState extends State<YourDaysPage> {
-  late final YourDaysSource _source = widget.source ?? YourDaysSource();
+  late final YourDaysSource _source = widget.source ?? YourDaysSource.forSignedInUser();
   late YourDaysView _view = widget.initialView;
   StreamSubscription<String>? _deletions;
+  bool _started = false;
+
+  /// Each run of days read at most once a visit unless pulled to refresh: going back to a week
+  /// already seen draws what was read, at once.
+  final Map<DayRange, _ReadState> _reads = {};
+  final Map<DayRange, Future<void>> _inFlight = {};
 
   // Week
   DateTime? _weekStart;
-  Map<DateTime, int> _weekCounts = const {};
-  Map<String, DailySummary> _recaps = const {};
-  bool _weekLoading = true;
-  bool _weekFailed = false;
-
-  /// One of the week's two reads failed, or a read came back cut short: the cards may be missing
-  /// conversations or recaps, and the page says so instead of presenting them as the whole week.
-  bool _weekReadFailed = false;
-  bool _weekTruncated = false;
-  int _weekGeneration = 0;
   final Set<String> _writing = {};
   DailySummarySettings? _recapSettings;
 
   // Month
   late DateTime _month = DateTime(clock.now().year, clock.now().month);
-  Map<DateTime, int> _monthCounts = const {};
-  bool _monthLoading = true;
-  bool _monthFailed = false;
-  bool _monthTruncated = false;
-  bool _monthLoaded = false;
-  int _monthGeneration = 0;
   DayRange? _selection;
 
   DateTime get _today => dayOnly(clock.now());
+
+  DayRange _weekOf(DateTime start) => DayRange(start, DateTime(start.year, start.month, start.day + 6));
+  DayRange _monthOf(DateTime month) => DayRange(month, DateTime(month.year, month.month + 1, 0));
 
   @override
   void initState() {
     super.initState();
     _deletions = recapDeletions.listen((id) {
       _source.forget(id);
-      if (mounted) setState(() => _recaps = Map.of(_recaps)..removeWhere((_, r) => r.id == id));
+      if (mounted) setState(() {});
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    // The week start is known before the first frame, so a cached week draws on it.
+    _weekStart = weekStartOf(_today, MaterialLocalizations.of(context).firstDayOfWeekIndex);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _weekStart = weekStartOf(_today, MaterialLocalizations.of(context).firstDayOfWeekIndex);
       _trackOpened();
-      unawaited(_loadWeek());
-      if (_view == YourDaysView.month) unawaited(_loadMonth());
       unawaited(_loadRecapSettings());
+      unawaited(_openView());
     });
   }
 
@@ -120,49 +134,54 @@ class _YourDaysPageState extends State<YourDaysPage> {
     if (mounted) setState(() => _recapSettings = settings);
   }
 
-  /// [fresh]: a pull to refresh, which reads the recaps again instead of reusing the pages read.
-  Future<void> _loadWeek({bool fresh = false}) async {
-    final start = _weekStart;
-    if (start == null) return;
-    final generation = ++_weekGeneration;
-    setState(() {
-      _weekLoading = true;
-      _weekFailed = false;
-    });
-    final range = DayRange(start, DateTime(start.year, start.month, start.day + 6));
-    final results =
-        await Future.wait<Object>([_source.countsIn(range), _source.recapsFrom(start, today: _today, fresh: fresh)]);
-    if (!mounted || generation != _weekGeneration) return;
-    final counts = results[0] as ({Map<DateTime, int> counts, bool ok, bool truncated});
-    final recaps = results[1] as ({Map<String, DailySummary> byDate, bool ok, bool complete});
-    setState(() {
-      _weekLoading = false;
-      _weekFailed = !counts.ok && !recaps.ok;
-      _weekReadFailed = !counts.ok || !recaps.ok;
-      _weekTruncated = counts.truncated || !recaps.complete;
-      // A failed read keeps the last good answer rather than showing empty days.
-      if (counts.ok) _weekCounts = counts.counts;
-      if (recaps.ok) _recaps = recaps.byDate;
+  /// The view's current range first, then the one before it (recent weeks before older ones).
+  Future<void> _openView() async {
+    if (_view == YourDaysView.week) {
+      final start = _weekStart;
+      if (start == null) return;
+      await _ensure(_weekOf(start));
+      _prefetch(_weekOf(DateTime(start.year, start.month, start.day - 7)));
+    } else {
+      await _ensure(_monthOf(_month));
+      _prefetch(_monthOf(DateTime(_month.year, _month.month - 1)));
+    }
+  }
+
+  /// Reads [range] unless this visit already did (or is doing) so.
+  Future<void> _ensure(DayRange range) {
+    final running = _inFlight[range];
+    if (running != null) return running;
+    if (_reads.containsKey(range)) return Future.value();
+    return _read(range);
+  }
+
+  /// A range next to the visible one, in the direction the reader is going: read after the visible
+  /// days' calls, and only if it holds a day that has started.
+  void _prefetch(DayRange range) {
+    if (range.start.isAfter(_today) || _reads.containsKey(range) || _inFlight.containsKey(range)) return;
+    unawaited(_read(range, prefetch: true));
+  }
+
+  /// [fresh]: a pull to refresh, which reads the recaps again instead of reusing the pages read and
+  /// lists every recap-less day again.
+  Future<void> _read(DayRange range, {bool fresh = false, bool prefetch = false}) {
+    final previous = _reads[range];
+    setState(
+        () => _reads[range] = _ReadState(loading: true, ok: previous?.ok ?? true, partial: previous?.partial ?? false));
+    final read = () async {
+      final result = await _source.refresh(range, today: _today, fresh: fresh, prefetch: prefetch);
+      if (!mounted) return;
+      setState(() => _reads[range] = _ReadState(ok: result.ok, partial: result.partial));
+    }();
+    _inFlight[range] = read;
+    return read.whenComplete(() {
+      if (identical(_inFlight[range], read)) _inFlight.remove(range);
     });
   }
 
-  Future<void> _loadMonth() async {
-    final month = _month;
-    final generation = ++_monthGeneration;
-    setState(() {
-      _monthLoading = true;
-      _monthFailed = false;
-    });
-    final range = DayRange(month, DateTime(month.year, month.month + 1, 0));
-    final result = await _source.countsIn(range);
-    if (!mounted || generation != _monthGeneration) return;
-    setState(() {
-      _monthLoading = false;
-      _monthLoaded = true;
-      _monthFailed = !result.ok;
-      _monthTruncated = result.truncated;
-      _monthCounts = result.counts;
-    });
+  Future<void> _refresh(DayRange range) {
+    // A pull to refresh waits for its own fresh read, not one already running.
+    return _read(range, fresh: true);
   }
 
   void _setView(YourDaysView view) {
@@ -170,30 +189,39 @@ class _YourDaysPageState extends State<YourDaysPage> {
     OmiHaptics.selection();
     setState(() => _view = view);
     _trackOpened();
-    if (view == YourDaysView.month && !_monthLoaded) unawaited(_loadMonth());
+    unawaited(_openView());
   }
 
   void _shiftWeek(int weeks) {
     final start = _weekStart;
     if (start == null) return;
+    final next = DateTime(start.year, start.month, start.day + 7 * weeks);
+    if (next.isAfter(_today)) return;
     OmiHaptics.selection();
-    setState(() => _weekStart = DateTime(start.year, start.month, start.day + 7 * weeks));
-    unawaited(_loadWeek());
+    setState(() => _weekStart = next);
+    unawaited(() async {
+      await _ensure(_weekOf(next));
+      if (mounted) _prefetch(_weekOf(DateTime(next.year, next.month, next.day + 7 * weeks.sign)));
+    }());
   }
 
   void _shiftMonth(int months) {
+    final next = DateTime(_month.year, _month.month + months);
+    if (next.isAfter(_today)) return;
     OmiHaptics.selection();
     setState(() {
-      _month = DateTime(_month.year, _month.month + months);
+      _month = next;
       _selection = null;
-      _monthCounts = const {};
     });
-    unawaited(_loadMonth());
+    unawaited(() async {
+      await _ensure(_monthOf(next));
+      if (mounted) _prefetch(_monthOf(DateTime(next.year, next.month + months.sign)));
+    }());
   }
 
-  Future<void> _openRecap(DailySummary recap) async {
+  Future<void> _openRecap(RecapPreview recap) async {
     PlatformManager.instance.analytics.yourDaysDayCardTapped(hasRecap: true);
-    await routeToPage(context, DailySummaryDetailPage(summaryId: recap.id, summary: recap));
+    await routeToPage(context, DailySummaryDetailPage(summaryId: recap.id, summary: _source.recapFor(recap.date)));
   }
 
   Future<void> _openDayConversations(DateTime day) async {
@@ -212,8 +240,7 @@ class _YourDaysPageState extends State<YourDaysPage> {
     switch (result) {
       case ApiSuccess(:final data):
         PlatformManager.instance.analytics.recapWrittenOnDemand(outcome: 'written');
-        _source.remember(data);
-        setState(() => _recaps = {..._recaps, data.date: data});
+        setState(() => _source.remember(data));
       case ApiFailure(:final problem):
         PlatformManager.instance.analytics.recapWrittenOnDemand(outcome: 'failed');
         OmiFeedback.error(context, daySummaryFailureMessage(context, problem));
@@ -239,10 +266,17 @@ class _YourDaysPageState extends State<YourDaysPage> {
     await _openChat(dayRangeChatContext(range, title: label), context.l10n.yourDaysSummarizePrompt(label));
   }
 
-  Future<void> _ask(DayRange range, {String source = 'ask'}) async {
+  /// Chat scoped to [range]. A run of days opens with a request already typed, ready to send or
+  /// edit: "Summarize this week" from the week, "Summarize these days" from a selection.
+  Future<void> _ask(DayRange range, {String source = 'ask', bool week = false}) async {
     PlatformManager.instance.analytics.yourDaysRangeAction(action: source, days: range.days);
     final label = OmiDateFormat.of(context).dayRange(range.start, range.end);
-    await _openChat(dayRangeChatContext(range, title: label), null);
+    final draft = week
+        ? context.l10n.yourDaysAskWeekDraft
+        : range.isSingleDay
+            ? null
+            : context.l10n.yourDaysAskDaysDraft;
+    await _openChat(dayRangeChatContext(range, title: label), draft);
   }
 
   Future<void> _seeConversations(DayRange range) async {
@@ -292,6 +326,8 @@ class _YourDaysPageState extends State<YourDaysPage> {
         child: Text(label, style: OmiType.subhead.copyWith(fontWeight: FontWeight.w600)),
       );
 
+  /// The range's label between the arrows. A small spinner beside it says a read is refreshing
+  /// what is already drawn; the space is kept so the label never moves.
   Widget _stepper({
     required String label,
     required String previousLabel,
@@ -299,22 +335,53 @@ class _YourDaysPageState extends State<YourDaysPage> {
     required VoidCallback onPrevious,
     required VoidCallback? onNext,
     required Key nextKey,
+    required bool refreshing,
   }) {
+    const slot = SizedBox.square(dimension: 16);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xs, vertical: OmiSpacing.xs),
       child: Row(
         children: [
           OmiIconButton(icon: const Icon(Icons.chevron_left_rounded), label: previousLabel, onPressed: onPrevious),
           Expanded(
-            child: Text(
-              label,
-              textAlign: TextAlign.center,
-              style: OmiType.body.copyWith(fontWeight: FontWeight.w600),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                slot,
+                const SizedBox(width: OmiSpacing.xs),
+                Flexible(
+                  child: Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    style: OmiType.body.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                const SizedBox(width: OmiSpacing.xs),
+                SizedBox.square(
+                  dimension: 16,
+                  child: refreshing
+                      ? const OmiSpinner(key: Key('your_days_refreshing'), size: OmiSpinnerSize.small)
+                      : null,
+                ),
+              ],
             ),
           ),
           OmiIconButton(
               key: nextKey, icon: const Icon(Icons.chevron_right_rounded), label: nextLabel, onPressed: onNext),
         ],
+      ),
+    );
+  }
+
+  /// The visible range's days, cross-fading when the range changes, and a horizontal swipe that
+  /// steps to the previous range (swipe right) or the next one (swipe left), as the arrows do.
+  Widget _swipeable({required Key key, required Widget child, required VoidCallback onPrevious, VoidCallback? onNext}) {
+    return _HorizontalSwipe(
+      onPrevious: onPrevious,
+      onNext: onNext,
+      child: AnimatedSwitcher(
+        duration: OmiMotion.of(context).standard,
+        child: KeyedSubtree(key: key, child: child),
       ),
     );
   }
@@ -327,30 +394,36 @@ class _YourDaysPageState extends State<YourDaysPage> {
     final start = _weekStart;
     if (start == null) return const SizedBox.shrink();
     final dates = OmiDateFormat.of(context);
-    final end = DateTime(start.year, start.month, start.day + 6);
+    final range = _weekOf(start);
+    final end = range.end;
     final isCurrentWeek = !end.isBefore(_today);
-    final days = weekDays(weekStart: start, today: _today, counts: _weekCounts, recaps: _recaps);
+    final held = _source.snapshot(range, today: _today);
+    final read = _reads[range];
+    final loading = read == null || read.loading;
+    final days = weekDays(weekStart: start, today: _today, counts: held.counts, recaps: held.recaps);
     final Widget list;
-    if (_weekLoading && _weekCounts.isEmpty && _recaps.isEmpty) {
+    if (!held.hasData && loading) {
       list = const OmiLoadingState();
-    } else if (_weekFailed) {
-      list = OmiErrorState(message: l10n.yourDaysLoadFailed, onRetry: _loadWeek);
+    } else if (!held.hasData && read?.ok == false) {
+      list = OmiErrorState(message: l10n.yourDaysLoadFailed, onRetry: () => _refresh(range));
     } else {
+      final failed = read?.ok == false;
+      final partial = !failed && read?.partial == true;
       list = RefreshIndicator(
-        onRefresh: () => _loadWeek(fresh: true),
+        onRefresh: () => _refresh(range),
         color: OmiColors.onAccent,
         backgroundColor: OmiColors.accent,
         child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
+          physics: const PullToRefreshOnlyWhenFitsPhysics(),
           padding: const EdgeInsets.fromLTRB(OmiSpacing.md, 0, OmiSpacing.md, OmiSpacing.md),
           children: [
-            if (_weekReadFailed || _weekTruncated)
+            if (!loading && (failed || partial))
               Padding(
                 padding: const EdgeInsets.only(bottom: OmiSpacing.xs),
                 child: OmiPartialNotice(
                   key: const Key('your_days_week_partial'),
-                  message: _weekReadFailed ? l10n.yourDaysLoadFailed : l10n.yourDaysCountsPartial,
-                  onRetry: _loadWeek,
+                  message: failed ? l10n.yourDaysLoadFailed : l10n.yourDaysCountsPartial,
+                  onRetry: () => _refresh(range),
                 ),
               ),
             for (final day in days)
@@ -381,8 +454,16 @@ class _YourDaysPageState extends State<YourDaysPage> {
           onPrevious: () => _shiftWeek(-1),
           onNext: isCurrentWeek ? null : () => _shiftWeek(1),
           nextKey: const Key('your_days_next_week'),
+          refreshing: loading && held.hasData,
         ),
-        Expanded(child: list),
+        Expanded(
+          child: _swipeable(
+            key: ValueKey('your_days_week_${recapDateKey(start)}'),
+            onPrevious: () => _shiftWeek(-1),
+            onNext: isCurrentWeek ? null : () => _shiftWeek(1),
+            child: list,
+          ),
+        ),
         SafeArea(
           top: false,
           minimum: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, OmiSpacing.md),
@@ -392,7 +473,7 @@ class _YourDaysPageState extends State<YourDaysPage> {
             icon: Icons.chat_bubble_outline_rounded,
             pill: true,
             expand: true,
-            onPressed: () => _ask(DayRange(start, end.isAfter(_today) ? _today : end), source: 'ask_week'),
+            onPressed: () => _ask(DayRange(start, end.isAfter(_today) ? _today : end), source: 'ask_week', week: true),
           ),
         ),
       ],
@@ -414,19 +495,28 @@ class _YourDaysPageState extends State<YourDaysPage> {
     final daysInMonth = DateTime(_month.year, _month.month + 1, 0).day;
     final cellCount = ((leading + daysInMonth + 6) ~/ 7) * 7;
     final selection = _selection;
+    final range = _monthOf(_month);
+    final held = _source.snapshot(range, today: _today);
+    final read = _reads[range];
+    final loading = read == null || read.loading;
+    final failed = read?.ok == false;
     final Widget grid;
-    if (_monthLoading && !_monthLoaded) {
+    if (!held.hasData && loading) {
       grid = const Padding(padding: EdgeInsets.all(OmiSpacing.xl), child: Center(child: OmiSpinner()));
-    } else if (_monthFailed) {
-      grid = OmiErrorState(message: l10n.yourDaysLoadFailed, onRetry: _loadMonth);
+    } else if (!held.hasData && failed) {
+      grid = OmiErrorState(message: l10n.yourDaysLoadFailed, onRetry: () => _refresh(range));
     } else {
       grid = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (_monthTruncated)
+          if (!loading && (failed || read.partial))
             Padding(
               padding: const EdgeInsets.only(bottom: OmiSpacing.xs),
-              child: OmiPartialNotice(message: l10n.yourDaysCountsPartial, onRetry: _loadMonth),
+              child: OmiPartialNotice(
+                key: const Key('your_days_month_partial'),
+                message: failed ? l10n.yourDaysLoadFailed : l10n.yourDaysCountsPartial,
+                onRetry: () => _refresh(range),
+              ),
             ),
           ExcludeSemantics(
             child: Row(
@@ -459,7 +549,7 @@ class _YourDaysPageState extends State<YourDaysPage> {
                           return _HeatCell(
                             key: ValueKey('your_days_cell_${recapDateKey(day)}'),
                             day: day,
-                            count: _monthCounts[day] ?? 0,
+                            count: held.counts[day] ?? 0,
                             future: day.isAfter(_today),
                             selected: selection?.contains(day) ?? false,
                             onTap: () => _select(day),
@@ -485,11 +575,23 @@ class _YourDaysPageState extends State<YourDaysPage> {
           onPrevious: () => _shiftMonth(-1),
           onNext: isCurrentMonth ? null : () => _shiftMonth(1),
           nextKey: const Key('your_days_next_month'),
+          refreshing: loading && held.hasData,
         ),
         Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(OmiSpacing.md, 0, OmiSpacing.md, OmiSpacing.md),
-            child: grid,
+          child: _swipeable(
+            key: ValueKey('your_days_month_${recapDateKey(_month)}'),
+            onPrevious: () => _shiftMonth(-1),
+            onNext: isCurrentMonth ? null : () => _shiftMonth(1),
+            child: RefreshIndicator(
+              onRefresh: () => _refresh(range),
+              color: OmiColors.onAccent,
+              backgroundColor: OmiColors.accent,
+              child: SingleChildScrollView(
+                physics: const PullToRefreshOnlyWhenFitsPhysics(),
+                padding: const EdgeInsets.fromLTRB(OmiSpacing.md, 0, OmiSpacing.md, OmiSpacing.md),
+                child: grid,
+              ),
+            ),
           ),
         ),
         if (selection != null)
@@ -497,7 +599,7 @@ class _YourDaysPageState extends State<YourDaysPage> {
             key: const Key('your_days_range_panel'),
             range: selection,
             conversations: [
-              for (final entry in _monthCounts.entries)
+              for (final entry in held.counts.entries)
                 if (selection.contains(entry.key)) entry.value,
             ].fold(0, (a, b) => a + b),
             onSummarize: () => _summarize(selection),
@@ -506,6 +608,86 @@ class _YourDaysPageState extends State<YourDaysPage> {
           ),
       ],
     );
+  }
+}
+
+/// Scrolls like the platform when the content is taller than the view. When it fits, the only
+/// movement is pulling down to refresh: no scrolling up and no bounce at the bottom.
+class PullToRefreshOnlyWhenFitsPhysics extends AlwaysScrollableScrollPhysics {
+  const PullToRefreshOnlyWhenFitsPhysics({super.parent});
+
+  @override
+  PullToRefreshOnlyWhenFitsPhysics applyTo(ScrollPhysics? ancestor) =>
+      PullToRefreshOnlyWhenFitsPhysics(parent: buildParent(ancestor));
+
+  static bool _fits(ScrollMetrics position) => position.maxScrollExtent <= position.minScrollExtent;
+
+  @override
+  double applyBoundaryConditions(ScrollMetrics position, double value) {
+    if (_fits(position) && value > position.minScrollExtent) {
+      // Back to the top at most; nothing past it.
+      return value - math.max(position.minScrollExtent, position.pixels);
+    }
+    return super.applyBoundaryConditions(position, value);
+  }
+
+  @override
+  Simulation? createBallisticSimulation(ScrollMetrics position, double velocity) {
+    if (_fits(position) && position.pixels >= position.minScrollExtent && velocity >= 0) return null;
+    return super.createBallisticSimulation(position, velocity);
+  }
+}
+
+/// A horizontal swipe over the days: right goes back a week or month, left goes forward. Touches
+/// that start at either screen edge are left to the system back swipe.
+class _HorizontalSwipe extends StatelessWidget {
+  const _HorizontalSwipe({required this.child, required this.onPrevious, this.onNext});
+
+  final Widget child;
+  final VoidCallback onPrevious;
+  final VoidCallback? onNext;
+
+  static const double _edge = 40;
+  static const double _minVelocity = 300;
+
+  @override
+  Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    return RawGestureDetector(
+      behavior: HitTestBehavior.translucent,
+      gestures: {
+        _AwayFromEdgesDragRecognizer: GestureRecognizerFactoryWithHandlers<_AwayFromEdgesDragRecognizer>(
+          () => _AwayFromEdgesDragRecognizer(edge: _edge, width: width),
+          (recognizer) {
+            recognizer
+              ..width = width
+              ..onEnd = (details) {
+                final velocity = details.primaryVelocity ?? 0;
+                if (velocity > _minVelocity) {
+                  onPrevious();
+                } else if (velocity < -_minVelocity) {
+                  onNext?.call();
+                }
+              };
+          },
+        ),
+      },
+      child: child,
+    );
+  }
+}
+
+class _AwayFromEdgesDragRecognizer extends HorizontalDragGestureRecognizer {
+  _AwayFromEdgesDragRecognizer({required this.edge, required this.width});
+
+  final double edge;
+  double width;
+
+  @override
+  bool isPointerAllowed(PointerEvent event) {
+    final x = event.position.dx;
+    if (x < edge || x > width - edge) return false;
+    return super.isPointerAllowed(event);
   }
 }
 
@@ -527,7 +709,7 @@ class _DayCard extends StatelessWidget {
   final bool isToday;
   final bool writing;
   final int? recapHour;
-  final ValueChanged<DailySummary> onOpenRecap;
+  final ValueChanged<RecapPreview> onOpenRecap;
   final ValueChanged<DateTime> onOpenConversations;
   final ValueChanged<DateTime> onWriteRecap;
 
@@ -569,11 +751,10 @@ class _DayCard extends StatelessWidget {
       );
       trailing = Text(l10n.yourDaysWriting, style: OmiType.caption.copyWith(color: OmiColors.textSecondary));
     } else if (recap != null) {
-      final stats = l10n.conversationCount(recap.stats.totalConversations);
-      final firstLine = recap.highlights.isNotEmpty ? recap.highlights.first.topic.trim() : '';
+      final stats = l10n.conversationCount(recap.conversations);
       body = _texts(
-        recap.headline.trim().isEmpty ? dates.dayHeader(day.day) : recap.headline.trim(),
-        firstLine.isEmpty ? stats : '$firstLine · $stats',
+        recap.headline.isEmpty ? dates.dayHeader(day.day) : recap.headline,
+        recap.topic.isEmpty ? stats : '${recap.topic} · $stats',
       );
       onTap = () => onOpenRecap(recap);
     } else if (isToday) {

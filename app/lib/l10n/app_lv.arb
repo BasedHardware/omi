@@ -5113,5 +5113,8 @@
     "phoneOnlySaveAudio": "Saglabāt audio",
     "phoneOnlySaveAll": "Saglabāt visu",
     "phoneOnlySaveFailed": "Neizdevās saglabāt audio.",
-    "phoneOnlyTooOld": "Pārāk vecs transkribēšanai"
+    "phoneOnlyTooOld": "Pārāk vecs transkribēšanai",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

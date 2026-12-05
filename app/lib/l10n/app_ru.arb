@@ -5148,5 +5148,8 @@
     "phoneOnlySaveAudio": "Сохранить аудио",
     "phoneOnlySaveAll": "Сохранить все",
     "phoneOnlySaveFailed": "Не удалось сохранить аудио.",
-    "phoneOnlyTooOld": "Слишком старая для расшифровки"
+    "phoneOnlyTooOld": "Слишком старая для расшифровки",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

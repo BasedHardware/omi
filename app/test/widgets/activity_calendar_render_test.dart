@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -29,6 +30,7 @@ import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/home/widgets/phone_only_alert.dart';
 import 'package:omi/pages/settings/daily_summary_detail_page.dart';
 import 'package:omi/pages/your_days/your_days_page.dart';
+import 'package:omi/pages/your_days/your_days_model.dart';
 import 'package:omi/pages/your_days/your_days_source.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
@@ -142,7 +144,8 @@ DailySummary _recap(String date, String headline, String highlight, int conversa
       decisionsMade: [DecisionMade(decision: 'The redesign moves to Q2')],
     );
 
-YourDaysSource _source() => YourDaysSource(
+YourDaysSource _source({YourDaysCacheStore? store, Future<void>? gate}) => YourDaysSource(
+      store: store,
       loadRecaps: ({int limit = 30, int offset = 0}) async => (
         items: offset == 0
             ? [
@@ -152,14 +155,17 @@ YourDaysSource _source() => YourDaysSource(
             : <DailySummary>[],
         ok: true,
       ),
-      loadConversations: (start, end) async => (
-        items: [
-          for (final c in _conversations)
-            if (!c.startedAt!.isBefore(start) && !c.startedAt!.isAfter(end)) c,
-        ],
-        ok: true,
-        truncated: false,
-      ),
+      loadConversations: (start, end) async {
+        if (gate != null) await gate;
+        return (
+          items: [
+            for (final c in _conversations)
+              if (!c.startedAt!.isBefore(start) && !c.startedAt!.isAfter(end)) c,
+          ],
+          ok: true,
+          truncated: false,
+        );
+      },
       writeRecap: (date) async => const ApiFailure(ApiProblem(ApiProblemKind.server)),
     );
 
@@ -274,6 +280,27 @@ void main() {
     });
   });
 
+  testWidgets('Your days: a later visit draws the cached week while it refreshes', (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      final store = MemoryYourDaysCacheStore();
+      final week = DayRange(DateTime(2026, 11, 29), DateTime(2026, 12, 5));
+      await _source(store: store).refresh(week);
+      final release = Completer<void>();
+      await pump(
+        tester,
+        YourDaysPage(
+          source: _source(store: store, gate: release.future),
+          loadRecapSettings: () async => DailySummarySettings(enabled: true, hour: 22),
+        ),
+      );
+      expect(find.byKey(const Key('your_days_refreshing')), findsOneWidget);
+      await shoot(tester, '007-mobile-ios-your-days-refreshing');
+      release.complete();
+      await tester.pump();
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
   testWidgets('Day page: the recap, then Dream\'s note and the day\'s conversations', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       final day = [
@@ -288,6 +315,26 @@ void main() {
           dayConversationsFetcher: ({required startDate, required endDate, limit = 50, offset = 0}) async =>
               (items: day, ok: true, truncated: false),
           loadChanges: ({cursor}) async => ApiSuccess(ReviewChangesPage(changes: [
+            for (final (i, (before, after))
+                in [('Kubernets', 'Kubernetes'), ('Postgress', 'Postgres'), ('Figmma', 'Figma')].indexed)
+              ReviewChange(
+                changeId: 's$i',
+                kind: ReviewChangeKind.rename,
+                editKind: 'spelling',
+                title: 'Spelling',
+                createdAt: DateTime(2026, 12, 4, 7, 40),
+                diff: ReviewChangeDiff(before: before, after: after),
+              ),
+            ReviewChange(
+              changeId: 'memory-1',
+              kind: ReviewChangeKind.mergeMemories,
+              editKind: 'memory',
+              title: 'Memory updated',
+              reason: 'A newer conversation said otherwise',
+              createdAt: DateTime(2026, 12, 3, 22, 15),
+              before: 'Runs on Tuesdays',
+              after: 'Runs on Tuesdays and Saturdays',
+            ),
             for (var i = 0; i < 24; i++)
               ReviewChange(
                 changeId: 'p$i',
@@ -384,6 +431,26 @@ void main() {
           pendingWork: store,
           probeDreamReport: () async => false,
           loadChanges: ({cursor}) async => ApiSuccess(ReviewChangesPage(changes: [
+            for (final (i, (before, after))
+                in [('Kubernets', 'Kubernetes'), ('Postgress', 'Postgres'), ('Figmma', 'Figma')].indexed)
+              ReviewChange(
+                changeId: 's$i',
+                kind: ReviewChangeKind.rename,
+                editKind: 'spelling',
+                title: 'Spelling',
+                createdAt: DateTime(2026, 12, 4, 7, 40),
+                diff: ReviewChangeDiff(before: before, after: after),
+              ),
+            ReviewChange(
+              changeId: 'memory-1',
+              kind: ReviewChangeKind.mergeMemories,
+              editKind: 'memory',
+              title: 'Memory updated',
+              reason: 'A newer conversation said otherwise',
+              createdAt: DateTime(2026, 12, 3, 22, 15),
+              before: 'Runs on Tuesdays',
+              after: 'Runs on Tuesdays and Saturdays',
+            ),
             for (var i = 0; i < 24; i++)
               ReviewChange(
                 changeId: 'p$i',
@@ -405,6 +472,7 @@ void main() {
         providers: [ChangeNotifierProvider<ConversationProvider>.value(value: conversations)],
       );
       expect(find.text('Tidied up 24 people'), findsOneWidget);
+      expect(find.text('+2 more'), findsOneWidget);
       await shoot(tester, '006-mobile-ios-activity-log');
       await tester.pumpWidget(const SizedBox());
     });

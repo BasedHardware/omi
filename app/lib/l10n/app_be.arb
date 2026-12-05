@@ -12619,5 +12619,8 @@
     "phoneOnlySaveAudio": "Захаваць аўдыё",
     "phoneOnlySaveAll": "Захаваць усё",
     "phoneOnlySaveFailed": "Не ўдалося захаваць аўдыё.",
-    "phoneOnlyTooOld": "Занадта стары для расшыфроўкі"
+    "phoneOnlyTooOld": "Занадта стары для расшыфроўкі",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

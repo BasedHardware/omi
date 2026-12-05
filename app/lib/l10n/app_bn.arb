@@ -12619,5 +12619,8 @@
     "phoneOnlySaveAudio": "অডিও সংরক্ষণ করুন",
     "phoneOnlySaveAll": "সব সংরক্ষণ করুন",
     "phoneOnlySaveFailed": "অডিও সংরক্ষণ করতে ব্যর্থ।",
-    "phoneOnlyTooOld": "ট্রান্সক্রাইব করার জন্য খুব পুরনো"
+    "phoneOnlyTooOld": "ট্রান্সক্রাইব করার জন্য খুব পুরনো",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

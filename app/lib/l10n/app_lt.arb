@@ -5113,5 +5113,8 @@
     "phoneOnlySaveAudio": "Išsaugoti garsą",
     "phoneOnlySaveAll": "Išsaugoti viską",
     "phoneOnlySaveFailed": "Nepavyko išsaugoti garso.",
-    "phoneOnlyTooOld": "Transkribavimui per senas"
+    "phoneOnlyTooOld": "Transkribavimui per senas",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

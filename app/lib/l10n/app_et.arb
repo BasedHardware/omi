@@ -5113,5 +5113,8 @@
     "phoneOnlySaveAudio": "Salvesta heli",
     "phoneOnlySaveAll": "Salvesta kõik",
     "phoneOnlySaveFailed": "Heli salvestamine ebaõnnestus.",
-    "phoneOnlyTooOld": "Liiga vana transkribeerimiseks"
+    "phoneOnlyTooOld": "Liiga vana transkribeerimiseks",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

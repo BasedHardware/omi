@@ -156,6 +156,69 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets('a row previews the change itself, old text struck through, with its kind beneath', (tester) async {
+      ReviewChange spelling(String id, String before, String after, DateTime at) => ReviewChange(
+            changeId: id,
+            kind: ReviewChangeKind.rename,
+            editKind: 'spelling',
+            title: 'Spelling',
+            createdAt: at,
+            diff: ReviewChangeDiff(before: before, after: after),
+          );
+      await tester.pumpWidget(_app(ActivityLogPage(
+        pendingWork: _noWork(),
+        probeDreamReport: () async => false,
+        loadChanges: ({cursor}) async => ApiSuccess(ReviewChangesPage(changes: [
+          spelling('s1', 'Zorbel', 'Zorbex', anHourAgo),
+          spelling('s2', 'Quandle', 'Quandel', anHourAgo),
+          spelling('s3', 'Mirrin', 'Mirren', anHourAgo),
+          ReviewChange(
+            changeId: 'm1',
+            kind: ReviewChangeKind.mergeMemories,
+            editKind: 'memory',
+            title: 'Memory updated',
+            createdAt: yesterday,
+            before: 'Prefers tea\nin the morning',
+            after: 'Prefers green tea',
+          ),
+        ])),
+      )));
+      await tester.pumpAndSettle();
+      final batch = find.byKey(ValueKey(
+          'activity_log_preview_terms:${DateTime(anHourAgo.year, anHourAgo.month, anHourAgo.day).toIso8601String()}'));
+      expect(batch, findsOneWidget);
+      Text part(Finder row, String key) =>
+          tester.widget<Text>(find.descendant(of: row, matching: find.byKey(ValueKey(key))));
+      expect(part(batch, 'activity_log_preview_before').data, 'Zorbel');
+      expect(part(batch, 'activity_log_preview_before').style?.decoration, TextDecoration.lineThrough);
+      expect(part(batch, 'activity_log_preview_before').maxLines, 1);
+      expect(part(batch, 'activity_log_preview_after').data, 'Zorbex');
+      expect(find.descendant(of: batch, matching: find.text('+2 more')), findsOneWidget);
+      expect(find.textContaining('Fixed 3 spellings'), findsOneWidget, reason: 'the kind moves to the second line');
+
+      final memory = find.byKey(ValueKey(
+          'activity_log_preview_memories:${DateTime(yesterday.year, yesterday.month, yesterday.day).toIso8601String()}'));
+      expect(part(memory, 'activity_log_preview_before').data, 'Prefers tea', reason: 'the first line only');
+      expect(part(memory, 'activity_log_preview_after').data, 'Prefers green tea');
+      expect(find.textContaining('Memory updated'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    test('changePreview flattens to one line and leaves out changes with no text', () {
+      expect(changePreview(change('x')), isNull);
+      final removed = changePreview(ReviewChange(
+        changeId: 'r',
+        kind: ReviewChangeKind.closeTask,
+        editKind: 'retire_task',
+        title: 'Task removed',
+        createdAt: anHourAgo,
+        before: '  Call   the vendor  ',
+        after: '',
+      ));
+      expect(removed?.before, 'Call the vendor');
+      expect(removed?.after, '');
+    });
+
     testWidgets('a pass larger than one page is read whole, so one Undo reverts all of it', (tester) async {
       final toggled = <String>[];
       final cursors = <String?>[];

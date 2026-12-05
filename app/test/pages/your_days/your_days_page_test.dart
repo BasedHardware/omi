@@ -13,7 +13,9 @@ import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/your_days/your_days_page.dart';
+import 'package:omi/pages/your_days/your_days_model.dart';
 import 'package:omi/pages/your_days/your_days_source.dart';
+import 'package:omi/ui/ui.dart';
 
 // Friday, Dec 4 2026, mid-afternoon. en_US weeks start on Sunday: this week is Nov 29 – Dec 5.
 final _now = DateTime(2026, 12, 4, 15);
@@ -40,17 +42,23 @@ DailySummary _recap(String date, String headline) => DailySummary(
       stats: DayStats(totalConversations: 2),
     );
 
-YourDaysSource _source({RecapWriter? write}) => YourDaysSource(
+YourDaysSource _source({RecapWriter? write, List<DateTime>? lists, YourDaysCacheStore? store, Future<void>? gate}) =>
+    YourDaysSource(
+      store: store,
       loadRecaps: ({int limit = 30, int offset = 0}) async =>
           (items: offset == 0 ? [_recap('2026-12-03', 'Locking the invented roadmap')] : <DailySummary>[], ok: true),
-      loadConversations: (start, end) async => (
-        items: [
-          for (final c in _conversations)
-            if (!c.startedAt!.isBefore(start) && !c.startedAt!.isAfter(end)) c,
-        ],
-        ok: true,
-        truncated: false,
-      ),
+      loadConversations: (start, end) async {
+        lists?.add(start);
+        if (gate != null) await gate;
+        return (
+          items: [
+            for (final c in _conversations)
+              if (!c.startedAt!.isBefore(start) && !c.startedAt!.isAfter(end)) c,
+          ],
+          ok: true,
+          truncated: false,
+        );
+      },
       writeRecap: write ?? (date) async => const ApiFailure(ApiProblem(ApiProblemKind.server)),
     );
 
@@ -166,10 +174,11 @@ void main() {
       expect(find.text('Light'), findsOneWidget);
       expect(find.text('Busy'), findsOneWidget);
 
-      // Back to November, where the busy days are.
-      await tester.tap(find.byTooltip('Previous month'));
+      // Back to November, where the busy days are: a swipe right, as the arrow does.
+      await tester.fling(find.byKey(const ValueKey('your_days_cell_2026-12-02')), const Offset(300, 0), 1500);
       await tester.pumpAndSettle();
       expect(find.text('November 2026'), findsOneWidget);
+      expect(find.byKey(const Key('your_days_range_panel')), findsNothing, reason: 'a swipe is not a tap');
 
       await tester.tap(find.byKey(const ValueKey('your_days_cell_2026-11-21')));
       await tester.pump();
@@ -205,7 +214,7 @@ void main() {
 
       await tester.tap(find.byKey(const Key('your_days_ask')));
       await tester.pump();
-      expect(chats.last.$2, isNull, reason: 'Ask opens chat scoped to the days, with nothing typed');
+      expect(chats.last.$2, 'Summarize these days', reason: 'Ask opens chat scoped to the days, a request typed');
       expect(chats.last.$1.startDate, chats.first.$1.startDate);
       await tester.pumpWidget(const SizedBox());
     });
@@ -240,6 +249,129 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(YourDaysPage), findsNothing);
       expect(shown, (DateTime(2026, 12, 1), DateTime(2026, 12, 3)));
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets('Ask About This Week opens chat scoped to the week with a request typed', (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      final chats = <(ChatPageContext, String?)>[];
+      await tester.pumpWidget(_app(YourDaysPage(
+        source: _source(),
+        loadRecapSettings: () async => null,
+        openChat: (context, scope, draft) async => chats.add((scope, draft)),
+      )));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('your_days_ask_week')));
+      await tester.pump();
+      expect(chats.single.$2, 'Summarize this week');
+      expect(chats.single.$1.startDate, startsWith('2026-11-29T00:00:00'));
+      expect(chats.single.$1.endDate, startsWith('2026-12-04T23:59:59'), reason: 'never past today');
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets('a swipe steps weeks like the arrows; a week seen before draws at once, without listing again',
+      (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      final lists = <DateTime>[];
+      await tester.pumpWidget(_app(YourDaysPage(source: _source(lists: lists), loadRecapSettings: () async => null)));
+      await tester.pumpAndSettle();
+      expect(find.text('Nov 29 – Dec 5'), findsOneWidget);
+      expect(lists, contains(DateTime(2026, 11, 28)), reason: 'the week before is read after this one');
+      expect(lists.indexOf(DateTime(2026, 12, 4)), lessThan(lists.indexOf(DateTime(2026, 11, 28))),
+          reason: 'this week first');
+
+      // Swipe right: back a week.
+      await tester.fling(find.byKey(const ValueKey('your_days_day_2026-12-04')), const Offset(300, 0), 1500);
+      await tester.pumpAndSettle();
+      expect(find.text('Nov 22 – Nov 28'), findsOneWidget);
+      expect(find.text('Nothing recorded'), findsWidgets, reason: 'Nov 22–28 is quiet');
+      expect(find.textContaining('conversation'), findsNothing);
+
+      // A drag from the screen's edge belongs to the system back swipe, not the week.
+      final y = tester.getCenter(find.byKey(const ValueKey('your_days_day_2026-11-28'))).dy;
+      await tester.flingFrom(Offset(8, y), const Offset(300, 0), 1500);
+      await tester.pumpAndSettle();
+      expect(find.text('Nov 22 – Nov 28'), findsOneWidget);
+
+      // Swipe left: forward again, to the week already read.
+      lists.clear();
+      await tester.fling(find.byKey(const ValueKey('your_days_day_2026-11-28')), const Offset(-300, 0), 1500);
+      await tester.pump();
+      expect(find.text('Nov 29 – Dec 5'), findsOneWidget);
+      expect(find.text('Locking the invented roadmap'), findsOneWidget, reason: 'drawn on the first frame');
+      await tester.pumpAndSettle();
+      expect(lists, isEmpty, reason: 'read once a visit unless pulled to refresh');
+
+      // Left again does nothing past this week.
+      await tester.fling(find.byKey(const ValueKey('your_days_day_2026-12-04')), const Offset(-300, 0), 1500);
+      await tester.pumpAndSettle();
+      expect(find.text('Nov 29 – Dec 5'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets('a later visit draws the cached week at once, quietly refreshing behind it', (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      final store = MemoryYourDaysCacheStore();
+      await _source(store: store).refresh(DayRange(DateTime(2026, 11, 29), DateTime(2026, 12, 5)));
+
+      final release = Completer<void>();
+      await tester.pumpWidget(_app(YourDaysPage(
+        source: _source(store: store, gate: release.future),
+        loadRecapSettings: () async => null,
+      )));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(OmiLoadingState), findsNothing, reason: 'never a blank list when the cache has the week');
+      expect(find.text('Locking the invented roadmap'), findsOneWidget);
+      expect(find.byKey(const ValueKey('your_days_write_2026-12-01')), findsOneWidget);
+      expect(find.byKey(const Key('your_days_refreshing')), findsOneWidget);
+
+      release.complete();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('your_days_refreshing')), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets('a week that fits does not scroll up or bounce; it only pulls down to refresh', (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      tester.view.physicalSize = const Size(1290, 2796);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      var recapReads = 0;
+      final base = _source();
+      final source = YourDaysSource(
+        loadRecaps: ({int limit = 30, int offset = 0}) async {
+          if (offset == 0) recapReads++;
+          return (
+            items: offset == 0 ? [_recap('2026-12-03', 'Locking the invented roadmap')] : <DailySummary>[],
+            ok: true
+          );
+        },
+        loadConversations: (start, end) async => (items: <ServerConversation>[], ok: true, truncated: false),
+        writeRecap: base.writeRecap,
+      );
+      await tester.pumpWidget(_app(YourDaysPage(source: source, loadRecapSettings: () async => null)));
+      await tester.pumpAndSettle();
+      final list = find.byType(ListView).first;
+      final position =
+          tester.state<ScrollableState>(find.descendant(of: list, matching: find.byType(Scrollable))).position;
+      expect(position.maxScrollExtent, 0, reason: 'the week fits this screen');
+
+      final gesture = await tester.startGesture(tester.getCenter(list));
+      await gesture.moveBy(const Offset(0, -200));
+      await tester.pump();
+      expect(position.pixels, 0, reason: 'nothing scrolls up');
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      final before = recapReads;
+      await tester.fling(list, const Offset(0, 400), 1000);
+      await tester.pumpAndSettle();
+      expect(recapReads, greaterThan(before), reason: 'pulling down still refreshes, reading the recaps again');
       await tester.pumpWidget(const SizedBox());
     });
   });

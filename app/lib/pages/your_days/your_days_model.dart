@@ -109,13 +109,72 @@ ChatPageContext dayRangeChatContext(DayRange range, {required String title}) => 
       endDate: isoWithOffset(DateTime(range.end.year, range.end.month, range.end.day, 23, 59, 59)),
     );
 
+/// What a day card shows of a recap, and all the on-device cache keeps of one: its id (to open it),
+/// headline, first topic and how many conversations it covered. Never the recap's body.
+class RecapPreview {
+  const RecapPreview({
+    required this.id,
+    required this.date,
+    required this.headline,
+    this.topic = '',
+    required this.conversations,
+  });
+
+  factory RecapPreview.of(DailySummary recap) => RecapPreview(
+        id: recap.id,
+        date: recap.date,
+        headline: recap.headline.trim(),
+        topic: recap.highlights.isEmpty ? '' : recap.highlights.first.topic.trim(),
+        conversations: recap.conversationCount,
+      );
+
+  final String id;
+
+  /// `YYYY-MM-DD`, as [DailySummary.date].
+  final String date;
+  final String headline;
+  final String topic;
+
+  /// The day's conversation count, as the recap counted it.
+  final int conversations;
+
+  Map<String, Object> toJson() => {'id': id, 'h': headline, if (topic.isNotEmpty) 't': topic, 'n': conversations};
+
+  /// Null for anything that is not a preview this app wrote.
+  static RecapPreview? fromJson(String date, Object? json) {
+    if (json is! Map) return null;
+    final id = json['id'];
+    final headline = json['h'];
+    final topic = json['t'] ?? '';
+    final count = json['n'];
+    if (id is! String || id.isEmpty || headline is! String || topic is! String || count is! int || count < 0) {
+      return null;
+    }
+    return RecapPreview(id: id, date: date, headline: headline, topic: topic, conversations: count);
+  }
+}
+
+/// The days of [range] up to [today], newest first.
+List<DateTime> daysUpTo(DayRange range, DateTime today) {
+  final last = dayOnly(today);
+  return [
+    for (var i = range.days - 1; i >= 0; i--)
+      if (!DateTime(range.start.year, range.start.month, range.start.day + i).isAfter(last))
+        DateTime(range.start.year, range.start.month, range.start.day + i),
+  ];
+}
+
+/// How many conversations a list read holds. Deleted and discarded ones do not count.
+int countConversations(Iterable<ServerConversation> conversations) =>
+    conversations.where((c) => !c.deleted && !c.discarded).length;
+
 /// One day in the week view, newest first.
 class YourDay {
   const YourDay({required this.day, required this.conversations, this.recap});
 
   final DateTime day;
   final int conversations;
-  final DailySummary? recap;
+  final RecapPreview? recap;
 }
 
 /// The week's days from [weekStart], newest first, leaving out days after [today].
@@ -123,15 +182,10 @@ List<YourDay> weekDays({
   required DateTime weekStart,
   required DateTime today,
   required Map<DateTime, int> counts,
-  required Map<String, DailySummary> recaps,
-}) {
-  final last = dayOnly(today);
-  return [
-    for (var i = 6; i >= 0; i--)
-      if (!DateTime(weekStart.year, weekStart.month, weekStart.day + i).isAfter(last))
-        () {
-          final day = DateTime(weekStart.year, weekStart.month, weekStart.day + i);
-          return YourDay(day: day, conversations: counts[day] ?? 0, recap: recaps[recapDateKey(day)]);
-        }(),
-  ];
-}
+  required Map<String, RecapPreview> recaps,
+}) =>
+    [
+      for (final day
+          in daysUpTo(DayRange(weekStart, DateTime(weekStart.year, weekStart.month, weekStart.day + 6)), today))
+        YourDay(day: day, conversations: counts[day] ?? 0, recap: recaps[recapDateKey(day)]),
+    ];

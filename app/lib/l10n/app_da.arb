@@ -5155,5 +5155,8 @@
     "phoneOnlySaveAudio": "Gem lyd",
     "phoneOnlySaveAll": "Gem alle",
     "phoneOnlySaveFailed": "Kunne ikke gemme lyden.",
-    "phoneOnlyTooOld": "For gammel til at transskribere"
+    "phoneOnlyTooOld": "For gammel til at transskribere",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

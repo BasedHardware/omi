@@ -5113,5 +5113,8 @@
     "phoneOnlySaveAudio": "保存音频",
     "phoneOnlySaveAll": "保存全部",
     "phoneOnlySaveFailed": "无法保存音频。",
-    "phoneOnlyTooOld": "录音过旧，无法转写"
+    "phoneOnlyTooOld": "录音过旧，无法转写",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

@@ -82,7 +82,12 @@ reader leaves, or that fails, closes the plans sheet back to Home
   turned that backlog into held recordings; `phoneOnlyAgingBacklogCutoff`) never bring back the
   old-audio row or count in it; they are listed and failed-send and storage rows apply as usual.
 - The calendar opens Your days (`YourDaysPage`): Week day cards and a Month heat map whose day or
-  range opens recaps, chat scoped to those dates, or Home filtered to them.
+  range opens recaps, chat scoped to those dates (a run of days opens with "Summarize this week" or
+  "Summarize these days" typed), or Home filtered to them. A finished day's count comes from its
+  recap; conversations are listed only for today and recap-less days, one bounded call per day
+  (`YourDaysSource`). The last answer (recap previews and counts, never transcripts) is kept per
+  account on the phone and drawn at once while it refreshes. Swipe or the arrows change the week
+  or month; a page that fits only pulls down to refresh.
 - A row that fails while Home is on screen leaves with one toast, "Couldn't finish …", whose
   View opens the Activity log.
 - Live, Finishing up…, saved recordings and locked rows show only in Home's own view: no

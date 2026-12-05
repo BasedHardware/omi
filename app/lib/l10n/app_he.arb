@@ -12619,5 +12619,8 @@
     "phoneOnlySaveAudio": "שמור אודיו",
     "phoneOnlySaveAll": "שמור הכל",
     "phoneOnlySaveFailed": "שמירת האודיו נכשלה.",
-    "phoneOnlyTooOld": "ישן מדי לתמלול"
+    "phoneOnlyTooOld": "ישן מדי לתמלול",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

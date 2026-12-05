@@ -12619,5 +12619,8 @@
     "phoneOnlySaveAudio": "ذخیره صدا",
     "phoneOnlySaveAll": "ذخیره همه",
     "phoneOnlySaveFailed": "خطا در ذخیره صدا.",
-    "phoneOnlyTooOld": "برای رونویس بسیار قدیمی است"
+    "phoneOnlyTooOld": "برای رونویس بسیار قدیمی است",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

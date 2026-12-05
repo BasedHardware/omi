@@ -12619,5 +12619,8 @@
     "phoneOnlySaveAudio": "Spremi audio",
     "phoneOnlySaveAll": "Spremi sve",
     "phoneOnlySaveFailed": "Spremanje audija nije uspjelo.",
-    "phoneOnlyTooOld": "Prestaro za transkribiranje"
+    "phoneOnlyTooOld": "Prestaro za transkribiranje",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

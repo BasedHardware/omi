@@ -12619,5 +12619,8 @@
     "phoneOnlySaveAudio": "ஆடியோவைச் சேமிக்கவும்",
     "phoneOnlySaveAll": "அனைத்தையும் சேமிக்கவும்",
     "phoneOnlySaveFailed": "ஆடியோவைச் சேமிக்க முடியவில்லை.",
-    "phoneOnlyTooOld": "எழுத்து மாற்றுவதற்கு மிகவும் பழையது"
+    "phoneOnlyTooOld": "எழுத்து மாற்றுவதற்கு மிகவும் பழையது",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

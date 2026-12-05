@@ -423,54 +423,158 @@ class _BatchRow extends StatelessWidget {
     final latest = batch.latest;
     final reason = batch.changes.length == 1 ? latest.reason?.trim() : null;
     final undone = batch.allUndone;
+    final preview = changePreview(latest);
+    // With a preview the change itself leads ("Fraxel → Fraxtal") and its kind moves to the second
+    // line; without one the row reads as before.
     final subtitle = [
+      if (preview != null) batch.title(l10n),
       OmiDateFormat.of(context).timestamp(latest.createdAt.toLocal()),
       if (undone) l10n.reviewChangeUndone,
       if (!undone && reason != null && reason.isNotEmpty) reason,
     ].join(' · ');
+    final titleStyle = OmiType.body.copyWith(
+      fontWeight: FontWeight.w600,
+      color: undone ? OmiColors.textSecondary : null,
+    );
+    // The first line (the change itself, or what the pass did) spans the row; when and why sit
+    // beneath it beside Review and Undo, so a preview is never squeezed by the buttons.
     return InkWell(
       onTap: onReview,
       child: Padding(
-        padding: const EdgeInsetsDirectional.fromSTEB(OmiSpacing.md, 12, OmiSpacing.xs, 12),
-        child: Row(
+        padding: const EdgeInsetsDirectional.fromSTEB(OmiSpacing.md, 12, OmiSpacing.xs, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    batch.title(l10n),
-                    style: OmiType.body.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: undone ? OmiColors.textSecondary : null,
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: OmiSpacing.sm),
+              child: preview != null
+                  ? _ChangePreviewLine(
+                      key: ValueKey('activity_log_preview_${batch.key}'),
+                      before: preview.before,
+                      after: preview.after,
+                      more: batch.changes.length - 1,
+                      style: titleStyle,
+                      dimmed: undone,
+                    )
+                  : Text(
+                      batch.title(l10n),
+                      style: titleStyle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
                     subtitle,
                     style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
-                ],
-              ),
+                ),
+                OmiButton.tertiary(
+                  key: ValueKey('activity_log_review_${batch.key}'),
+                  label: l10n.reviewAction,
+                  size: OmiButtonSize.compact,
+                  onPressed: onReview,
+                ),
+                if (!undone && !batch.partial)
+                  OmiButton.tertiary(
+                    key: ValueKey('activity_log_undo_${batch.key}'),
+                    label: l10n.undo,
+                    size: OmiButtonSize.compact,
+                    isLoading: busy,
+                    onPressed: busy ? null : onUndo,
+                  ),
+              ],
             ),
-            OmiButton.tertiary(
-              key: ValueKey('activity_log_review_${batch.key}'),
-              label: l10n.reviewAction,
-              size: OmiButtonSize.compact,
-              onPressed: onReview,
-            ),
-            if (!undone && !batch.partial)
-              OmiButton.tertiary(
-                key: ValueKey('activity_log_undo_${batch.key}'),
-                label: l10n.undo,
-                size: OmiButtonSize.compact,
-                isLoading: busy,
-                onPressed: busy ? null : onUndo,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One change on one line: the old text struck through and dimmed, an arrow, the new text, and
+/// "+N more" when the row holds a batch. The values give way to the count, never the reverse.
+class _ChangePreviewLine extends StatelessWidget {
+  const _ChangePreviewLine({
+    super.key,
+    required this.before,
+    required this.after,
+    required this.more,
+    required this.style,
+    required this.dimmed,
+  });
+
+  final String? before;
+
+  /// Empty means removed; null means the server did not say.
+  final String? after;
+  final int more;
+  final TextStyle style;
+  final bool dimmed;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final before = this.before;
+    final after = this.after;
+    final hasAfter = after != null && after.isNotEmpty;
+    final secondary = style.copyWith(color: OmiColors.textSecondary, fontWeight: FontWeight.w400);
+    final removed = before != null && after != null && after.isEmpty;
+    // The old and new text share the line and each gives way on its own, so a long old value never
+    // hides the new one.
+    return Semantics(
+      label: [
+        if (before != null) before,
+        if (hasAfter) '${l10n.reviewChangeAfter} $after',
+        if (removed) l10n.reviewChangeRemoved,
+        if (more > 0) l10n.activityLogMoreChanges(more),
+      ].join(', '),
+      excludeSemantics: true,
+      child: Opacity(
+        opacity: dimmed ? 0.6 : 1,
+        child: Row(
+          children: [
+            if (before != null)
+              Flexible(
+                // The new text gets the larger share of a line both overflow.
+                flex: 2,
+                child: Text(
+                  before,
+                  key: const Key('activity_log_preview_before'),
+                  style: secondary.copyWith(
+                      decoration: TextDecoration.lineThrough, decorationColor: OmiColors.textSecondary),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
+            if (before != null && (hasAfter || removed))
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xxs),
+                child: Text(removed ? '·' : '→', style: secondary),
+              ),
+            if (hasAfter)
+              Flexible(
+                flex: 3,
+                child: Text(
+                  after,
+                  key: const Key('activity_log_preview_after'),
+                  style: style,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              )
+            else if (removed)
+              Flexible(
+                child: Text(l10n.reviewChangeRemoved, style: secondary, maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
+            if (more > 0) ...[
+              const SizedBox(width: OmiSpacing.xs),
+              Text(l10n.activityLogMoreChanges(more), style: secondary, maxLines: 1),
+            ],
           ],
         ),
       ),

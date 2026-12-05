@@ -5113,5 +5113,8 @@
     "phoneOnlySaveAudio": "Запази аудио",
     "phoneOnlySaveAll": "Запази всички",
     "phoneOnlySaveFailed": "Неуспешно запазване на аудио.",
-    "phoneOnlyTooOld": "Твърде старо за транскрибиране"
+    "phoneOnlyTooOld": "Твърде старо за транскрибиране",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

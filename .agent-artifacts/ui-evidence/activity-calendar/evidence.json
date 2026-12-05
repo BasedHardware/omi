@@ -4,7 +4,7 @@
     {
       "file": "001-mobile-ios-your-days-week.png",
       "platform": "mobile-ios",
-      "description": "Your days, Week: today so far, two recapped days, Write Recap on a day without a recap, empty days, Ask About This Week",
+      "description": "Your days, Week: today so far, two recapped days (counts from their recaps), Write Recap on a day without a recap, empty days, Ask About This Week (opens chat with 'Summarize this week' typed)",
       "captured_by": "agent",
       "source": "visual-audit"
     },
@@ -39,7 +39,14 @@
     {
       "file": "006-mobile-ios-activity-log.png",
       "platform": "mobile-ios",
-      "description": "Settings > Activity log: Changes Omi made in batches with Review and Undo, then a quiet Processing history",
+      "description": "Settings > Activity log: each row leads with the change itself (old text struck through and dimmed, then the new text, one line; a batch adds +N more), its kind and time beneath beside Review and Undo; then a quiet Processing history",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-your-days-refreshing.png",
+      "platform": "mobile-ios",
+      "description": "Your days on a later visit: the cached week draws at once with a small spinner beside the dates while it refreshes in the background (never a blank list)",
       "captured_by": "agent",
       "source": "visual-audit"
     }

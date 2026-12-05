@@ -12619,5 +12619,8 @@
     "phoneOnlySaveAudio": "Sačuvaj audio",
     "phoneOnlySaveAll": "Sačuvaj sve",
     "phoneOnlySaveFailed": "Nije uspelo čuvanje audio zapisa.",
-    "phoneOnlyTooOld": "Suviše staro za transkribiranje"
+    "phoneOnlyTooOld": "Suviše staro za transkribiranje",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

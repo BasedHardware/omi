@@ -17157,4 +17157,21 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get phoneOnlyTooOld => 'Demasiado antiguo para transcribir';
+
+  @override
+  String get yourDaysAskWeekDraft => 'Summarize this week';
+
+  @override
+  String get yourDaysAskDaysDraft => 'Summarize these days';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+$count more',
+      one: '+1 more',
+    );
+    return '$_temp0';
+  }
 }

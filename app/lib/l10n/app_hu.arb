@@ -5209,5 +5209,8 @@
     "phoneOnlySaveAudio": "Hang mentése",
     "phoneOnlySaveAll": "Összes mentése",
     "phoneOnlySaveFailed": "A hang mentése sikertelen.",
-    "phoneOnlyTooOld": "Túl régi az átíráshoz"
+    "phoneOnlyTooOld": "Túl régi az átíráshoz",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

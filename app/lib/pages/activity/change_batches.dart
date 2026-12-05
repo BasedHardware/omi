@@ -41,6 +41,21 @@ class ChangeBatch {
   }
 }
 
+/// What a change did, in one line each: the text it replaced and the text it wrote (empty when it
+/// removed something). Null when the change carries neither, and the row keeps its title alone.
+({String? before, String? after})? changePreview(ReviewChange change) {
+  String? line(String? value) {
+    if (value == null) return null;
+    final first = value.split('\n').map((l) => l.trim()).firstWhere((l) => l.isNotEmpty, orElse: () => '');
+    return first.replaceAll(RegExp(r'\s+'), ' ');
+  }
+
+  final before = line(recentChangeBefore(change));
+  final after = line(recentChangeAfter(change));
+  if ((before == null || before.isEmpty) && (after == null || after.isEmpty)) return null;
+  return (before: before == null || before.isEmpty ? null : before, after: after);
+}
+
 /// Whether Omi made [change] itself. A transcript the user corrected is journaled as a change too
 /// (`edit_kind: transcript`, authority user, so it can be undone), but it is not Omi's.
 bool madeByOmi(ReviewChange change) => change.editKind != 'transcript';

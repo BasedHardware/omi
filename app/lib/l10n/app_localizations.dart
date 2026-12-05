@@ -29930,6 +29930,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Too old to transcribe'**
   String get phoneOnlyTooOld;
+
+  /// Text already typed in the chat input when the user taps 'Ask About This Week' on Your days (the weekly calendar). The user can send it as is or edit it first. A request to the assistant, sentence case.
+  ///
+  /// In en, this message translates to:
+  /// **'Summarize this week'**
+  String get yourDaysAskWeekDraft;
+
+  /// Text already typed in the chat input when the user selects several days on the Your days month calendar and taps 'Ask About Them'. The user can send it as is or edit it first. A request to the assistant, sentence case.
+  ///
+  /// In en, this message translates to:
+  /// **'Summarize these days'**
+  String get yourDaysAskDaysDraft;
+
+  /// Short suffix on an Activity log row that previews the first of several automatic changes (for example 'Fraxel → Fraxtal +3 more'). {count} is how many other changes the row holds.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{+1 more} other{+{count} more}}'**
+  String activityLogMoreChanges(int count);
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

@@ -5113,5 +5113,8 @@
     "phoneOnlySaveAudio": "Salva audio",
     "phoneOnlySaveAll": "Salva tutto",
     "phoneOnlySaveFailed": "Impossibile salvare l'audio.",
-    "phoneOnlyTooOld": "Troppo datato per la trascrizione"
+    "phoneOnlyTooOld": "Troppo datato per la trascrizione",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

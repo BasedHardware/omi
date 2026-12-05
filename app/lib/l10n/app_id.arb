@@ -5148,5 +5148,8 @@
     "phoneOnlySaveAudio": "Simpan audio",
     "phoneOnlySaveAll": "Simpan Semua",
     "phoneOnlySaveFailed": "Gagal menyimpan audio.",
-    "phoneOnlyTooOld": "Terlalu lama untuk ditranskripsi"
+    "phoneOnlyTooOld": "Terlalu lama untuk ditranskripsi",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

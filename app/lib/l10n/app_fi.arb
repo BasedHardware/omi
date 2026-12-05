@@ -5113,5 +5113,8 @@
     "phoneOnlySaveAudio": "Tallenna ääni",
     "phoneOnlySaveAll": "Tallenna kaikki",
     "phoneOnlySaveFailed": "Äänen tallentaminen epäonnistui.",
-    "phoneOnlyTooOld": "Liian vanha litteroitavaksi"
+    "phoneOnlyTooOld": "Liian vanha litteroitavaksi",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

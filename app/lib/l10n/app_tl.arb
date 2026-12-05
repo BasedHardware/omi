@@ -12619,5 +12619,8 @@
     "phoneOnlySaveAudio": "I-save ang audio",
     "phoneOnlySaveAll": "I-save ang Lahat",
     "phoneOnlySaveFailed": "Nabigo ang pagsave ng audio.",
-    "phoneOnlyTooOld": "Masyadong luma upang i-transcribe"
+    "phoneOnlyTooOld": "Masyadong luma upang i-transcribe",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }

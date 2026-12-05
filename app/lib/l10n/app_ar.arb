@@ -5113,5 +5113,8 @@
     "phoneOnlySaveAudio": "حفظ الصوت",
     "phoneOnlySaveAll": "حفظ الكل",
     "phoneOnlySaveFailed": "فشل حفظ الصوت.",
-    "phoneOnlyTooOld": "قديم جدًا للنسخ"
+    "phoneOnlyTooOld": "قديم جدًا للنسخ",
+    "yourDaysAskWeekDraft": "Summarize this week",
+    "yourDaysAskDaysDraft": "Summarize these days",
+    "activityLogMoreChanges": "{count, plural, =1{+1 more} other{+{count} more}}"
 }
