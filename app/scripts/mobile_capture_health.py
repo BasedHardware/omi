@@ -174,7 +174,7 @@ def previous_build(stats: Stats, os_name: str, build: str) -> tuple[str | None, 
     lower = [
         (key[1], row)
         for key, row in stats.items()
-        if key[0] == os_name and 0 <= _num(key[1]) < _num(build) and row.pendant_users >= MIN_PENDANT_USERS
+        if key[0] == os_name and 0 <= _num(key[1]) < _num(build) and row.raw_pendant_users >= MIN_PENDANT_USERS
     ]
     if not lower:
         return None, None
@@ -191,18 +191,20 @@ def judge(stats: Stats, os_name: str, build: str, hours: int = WINDOW_HOURS) -> 
         f"{os_name} {build} ({row.version}): {per_day:.0f} wedge users/day, "
         f"rate {100 * row.rate:.1f}% of {row.pendant_users} pendant users"
     ]
-    hold = per_day > USERS_PER_DAY_CAP
+    # Use raw observed user counts for sample-size floors so a single 2%-sampled
+    # user (weighted 50) never trips the floor or acts as a baseline.
+    hold = per_day > USERS_PER_DAY_CAP and row.raw_wedge_users >= int(MIN_RATIO_WEDGE_USERS)
     if hold:
         parts.append(f"over the {USERS_PER_DAY_CAP:.0f}/day cap")
     prev_build, prev = previous_build(stats, os_name, str(build))
-    if prev is not None and row.pendant_users >= MIN_PENDANT_USERS:
+    if prev is not None and row.raw_pendant_users >= MIN_PENDANT_USERS:
         prev_rate = prev.rate or 0.0
         parts.append(f"previous build {prev_build} rate {100 * prev_rate:.1f}%")
-        if row.rate > RATE_MULTIPLE * prev_rate and row.wedge_users >= MIN_RATIO_WEDGE_USERS:
+        if row.rate > RATE_MULTIPLE * prev_rate and row.raw_wedge_users >= MIN_RATIO_WEDGE_USERS:
             hold = True
             parts.append(f"more than {RATE_MULTIPLE:.0f}x the previous build")
-    elif row.pendant_users < MIN_PENDANT_USERS:
-        parts.append(f"thin sample (<{MIN_PENDANT_USERS} pendant users): rate not compared")
+    elif row.raw_pendant_users < MIN_PENDANT_USERS:
+        parts.append(f"thin sample (<{MIN_PENDANT_USERS} observed pendant users): rate not compared")
     return Verdict(hold, "; ".join(parts))
 
 

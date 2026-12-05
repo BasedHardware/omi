@@ -11,15 +11,26 @@ Three layers, evaluated deterministically with zero third-party dependencies:
    - Hard-breaches (`action="halt"`) when distinctUsers >= 20 and crash rate exceeds
      max(2x baseline, 2.5%) or ANR rate exceeds max(2x baseline, 1.5%), attaching
      top Play Vitals errorIssues signatures.
+   - Thin-sample admission (`stage="admit"`): allows 1% Production admission when
+     Play Vitals has <20 users yet (upstream CI smoke in `mobile-app-checks.yml`
+     gates the build before upload). On rollout hops (`stage="hop"`), holds until
+     Play Vitals has >=20 users.
 2. iOS Crashlytics BigQuery (ready-to-enable hook):
-   - Activates automatically when CRASHLYTICS_BQ_PROJECT is configured and the
-     `firebase_crashlytics` export exists; otherwise reports `not_enabled` without blocking.
+   - When `CRASHLYTICS_BQ_PROJECT` is unset, reports `not_enabled` without blocking.
+   - When `CRASHLYTICS_BQ_PROJECT` is set, queries the exported `firebase_crashlytics`
+     / `firebase_sessions` tables for per-build crash-free session rate (halting on
+     breach, holding if the dataset/metrics are unreadable or not yet populated).
 3. Capture & recording health (PostHog, shared with `mobile_capture_health.py`):
    - Reweights BOTH `Capture Wedge Detected` AND `Device Session Ended` by `100 / omi_sample_pct`
-     so 2%-sampled production builds compare accurately against 100%-unsampled Beta/Canary builds.
-   - Thin-sample rule (`stage="admit"`): when CI smoke + crash/ANR are clean, allows
-     admission to 1% Production even with <20 pendant users, enforcing full statistical
-     capture checks during staged rollout hops.
+     for rate comparisons while enforcing all sample-size floors on raw observed user counts.
+   - Thin-sample rule (`stage="admit"`): allows admission to 1% Production even with
+     <20 observed pendant users when no regression is present; enforces statistical
+     checks on rollout hops (`stage="hop"`).
+
+Overrides:
+- `TRAIN_CAPTURE_HEALTH_OVERRIDE`: bypasses ONLY `capture_health` holds/halts; never
+  bypasses Play Vitals or Crashlytics crash/ANR halts.
+- `TRAIN_HEALTH_OVERRIDE`: explicit unified override for any check.
 
 Verdict actions:
 - `proceed`: healthy (or admitted under the thin-sample rule).
@@ -73,8 +84,14 @@ CAPTURE_MIN_WEDGE_USERS = 3.0
 CAPTURE_RATE_MULTIPLE = 2.0
 CAPTURE_USERS_PER_DAY_CAP = 50.0
 
-# Override env vars (new unified name + legacy capture-health name)
-OVERRIDE_ENVS = ("TRAIN_HEALTH_OVERRIDE", capture_health.OVERRIDE_ENV)
+# Override env vars: TRAIN_HEALTH_OVERRIDE overrides all checks;
+# TRAIN_CAPTURE_HEALTH_OVERRIDE only overrides capture_health (never Play Vitals/Crashlytics).
+UNIFIED_OVERRIDE_ENV = "TRAIN_HEALTH_OVERRIDE"
+CAPTURE_OVERRIDE_ENV = capture_health.OVERRIDE_ENV
+VITALS_MAX_PAGES = 10
+CRASHLYTICS_MIN_SESSIONS = 20
+CRASHLYTICS_CRASH_RATE_FLOOR = 0.025  # 2.5%
+CRASHLYTICS_CRASH_RATE_MULTIPLE = 2.0
 
 # PostHog Hog functions that apply 2% sampling to mobile health events.
 POSTHOG_CANARY_HOG_FUNCTIONS = (
@@ -348,6 +365,20 @@ def _parse_vitals_rows(rows: Iterable[Mapping[str, Any]], rate_metric: str) -> d
     }
 
 
+def _query_all_vitals_rows(client: PlayVitalsClient, metric_set: str, body: dict[str, Any]) -> list[dict[str, Any]]:
+    """Query Play Vitals following nextPageToken up to VITALS_MAX_PAGES."""
+    rows: list[dict[str, Any]] = []
+    req_body = dict(body)
+    for _ in range(VITALS_MAX_PAGES):
+        resp = client.query_metric_set(metric_set, req_body)
+        rows.extend(r for r in (resp.get("rows") or []) if isinstance(r, dict))
+        token = resp.get("nextPageToken")
+        if not token:
+            break
+        req_body = {**body, "pageToken": token}
+    return rows
+
+
 def fetch_play_vitals_stats(client: PlayVitalsClient) -> tuple[dict[str, VitalsMetrics], dict[str, VitalsMetrics], date]:
     """Fetch DAILY (7d) and HOURLY (24h) Play Vitals per versionCode."""
     crash_meta = client.metric_set("crashRateMetricSet")
@@ -365,7 +396,8 @@ def fetch_play_vitals_stats(client: PlayVitalsClient) -> tuple[dict[str, VitalsM
         end_d = date(int(crash_daily_end["year"]), int(crash_daily_end["month"]), int(crash_daily_end["day"]))
         latest_day = end_d
         start_d = end_d - timedelta(days=7)
-        resp = client.query_metric_set(
+        rows = _query_all_vitals_rows(
+            client,
             "crashRateMetricSet",
             {
                 "timelineSpec": {
@@ -378,13 +410,14 @@ def fetch_play_vitals_stats(client: PlayVitalsClient) -> tuple[dict[str, VitalsM
                 "pageSize": 250,
             },
         )
-        crash_daily = _parse_vitals_rows(resp.get("rows") or [], "userPerceivedCrashRate")
+        crash_daily = _parse_vitals_rows(rows, "userPerceivedCrashRate")
 
     anr_daily_end = _freshness_end(anr_meta, "DAILY")
     if anr_daily_end:
         end_d = date(int(anr_daily_end["year"]), int(anr_daily_end["month"]), int(anr_daily_end["day"]))
         start_d = end_d - timedelta(days=7)
-        resp = client.query_metric_set(
+        rows = _query_all_vitals_rows(
+            client,
             "anrRateMetricSet",
             {
                 "timelineSpec": {
@@ -397,7 +430,7 @@ def fetch_play_vitals_stats(client: PlayVitalsClient) -> tuple[dict[str, VitalsM
                 "pageSize": 250,
             },
         )
-        anr_daily = _parse_vitals_rows(resp.get("rows") or [], "userPerceivedAnrRate")
+        anr_daily = _parse_vitals_rows(rows, "userPerceivedAnrRate")
 
     for vc in set(crash_daily) | set(anr_daily):
         c_rate, c_users = crash_daily.get(vc, (None, 0))
@@ -418,7 +451,8 @@ def fetch_play_vitals_stats(client: PlayVitalsClient) -> tuple[dict[str, VitalsM
             tzinfo=timezone.utc,
         )
         start_dt = end_dt - timedelta(hours=24)
-        resp = client.query_metric_set(
+        rows = _query_all_vitals_rows(
+            client,
             "crashRateMetricSet",
             {
                 "timelineSpec": {
@@ -443,7 +477,7 @@ def fetch_play_vitals_stats(client: PlayVitalsClient) -> tuple[dict[str, VitalsM
                 "pageSize": 250,
             },
         )
-        crash_hourly = _parse_vitals_rows(resp.get("rows") or [], "userPerceivedCrashRate")
+        crash_hourly = _parse_vitals_rows(rows, "userPerceivedCrashRate")
 
     anr_hourly_end = _freshness_end(anr_meta, "HOURLY")
     if anr_hourly_end:
@@ -456,7 +490,8 @@ def fetch_play_vitals_stats(client: PlayVitalsClient) -> tuple[dict[str, VitalsM
             tzinfo=timezone.utc,
         )
         start_dt = end_dt - timedelta(hours=24)
-        resp = client.query_metric_set(
+        rows = _query_all_vitals_rows(
+            client,
             "anrRateMetricSet",
             {
                 "timelineSpec": {
@@ -481,7 +516,7 @@ def fetch_play_vitals_stats(client: PlayVitalsClient) -> tuple[dict[str, VitalsM
                 "pageSize": 250,
             },
         )
-        anr_hourly = _parse_vitals_rows(resp.get("rows") or [], "userPerceivedAnrRate")
+        anr_hourly = _parse_vitals_rows(rows, "userPerceivedAnrRate")
 
     for vc in set(crash_hourly) | set(anr_hourly):
         c_rate, c_users = crash_hourly.get(vc, (None, 0))
@@ -527,14 +562,23 @@ def judge_play_vitals(
     base_vc, base_row = _pick_vitals_baseline(daily_stats, build, baseline_build)
     if chosen is None or chosen.distinct_users < VITALS_MIN_USERS:
         users = chosen.distinct_users if chosen else 0
+        obs_note = (
+            f" (observed crash={100 * chosen.crash_rate:.1f}%)"
+            if chosen is not None and chosen.crash_rate is not None
+            else ""
+        )
+        if stage == "admit":
+            return CheckResult(
+                name="play_vitals",
+                action="proceed",
+                reason=f"Android {build} Play Vitals thin sample ({users} users < {VITALS_MIN_USERS}){obs_note}; admitted for 1% rollout",
+                details={"build": build, "distinct_users": users, "baseline_build": base_vc, "stage": stage},
+            )
         return CheckResult(
             name="play_vitals",
-            action="proceed",
-            reason=(
-                f"Android {build} Play Vitals thin sample ({users} users < {VITALS_MIN_USERS}); "
-                f"{'admitted for 1% rollout' if stage == 'admit' else 'no crash/ANR breach observed yet'}"
-            ),
-            details={"build": build, "distinct_users": users, "baseline_build": base_vc},
+            action="hold",
+            reason=f"Android {build} Play Vitals thin sample ({users} users < {VITALS_MIN_USERS}){obs_note}; holding hop until Play Vitals has >= {VITALS_MIN_USERS} users",
+            details={"build": build, "distinct_users": users, "baseline_build": base_vc, "stage": stage},
         )
 
     crash_limit = max((base_row.crash_rate or 0.0) * CRASH_RATE_MULTIPLE, CRASH_RATE_FLOOR) if base_row else CRASH_RATE_FLOOR
@@ -635,12 +679,20 @@ def check_crashlytics_bq(
     platform: str,
     build: str,
     *,
+    stage: str = "hop",
+    baseline_build: str | None = None,
     env: Mapping[str, str] | None = None,
+    bq_query: Callable[[str, str], list[dict[str, Any]]] | None = None,
 ) -> CheckResult:
-    """Ready-to-enable iOS Crashlytics BigQuery reader.
+    """iOS Crashlytics BigQuery reader (ready-to-enable).
 
-    Stays non-blocking (`not_enabled`) until `CRASHLYTICS_BQ_PROJECT` is set
-    after Firebase Crashlytics -> BigQuery export (with sessions) is linked.
+    Stays non-blocking (`enabled=False`) while `CRASHLYTICS_BQ_PROJECT` is unset.
+    Once `CRASHLYTICS_BQ_PROJECT` is configured, queries exported Crashlytics
+    sessions & fatal crashes by build_number:
+    - halts on crash-rate breach (> max(2x baseline, 2.5%) with >= 20 sessions),
+    - holds if the dataset/table is missing, unreadable, or lacks usable metrics
+      on `stage="hop"`,
+    - never returns `proceed` from dataset existence alone.
     """
     env = os.environ if env is None else env
     project = (env.get("CRASHLYTICS_BQ_PROJECT") or "").strip()
@@ -651,46 +703,128 @@ def check_crashlytics_bq(
             reason=f"{platform} {build} Crashlytics BigQuery export not configured yet (set CRASHLYTICS_BQ_PROJECT once linked)",
             details={"enabled": False},
         )
-    # When enabled, verify dataset presence before querying so a fresh link never false-halts.
-    try:
-        sa = load_gcp_service_account(env)
-        if sa is None:
-            return CheckResult(
-                name="crashlytics_bq",
-                action="hold",
-                reason="Crashlytics BigQuery configured but no GCP service account credentials found",
-                details={"enabled": True, "project": project},
-            )
-        token = mint_gcp_access_token(sa, [BQ_READONLY_SCOPE])
-        req = urllib.request.Request(
-            f"https://bigquery.googleapis.com/bigquery/v2/projects/{urllib.parse.quote(project)}/datasets/firebase_crashlytics",
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=15):
-                pass
-        except urllib.error.HTTPError as exc:
-            if exc.code == 404:
-                return CheckResult(
-                    name="crashlytics_bq",
-                    action="proceed",
-                    reason=f"Crashlytics BigQuery dataset firebase_crashlytics not populated yet in {project}",
-                    details={"enabled": True, "dataset_ready": False},
-                )
-            raise
+    table = (env.get("CRASHLYTICS_BQ_TABLE") or "firebase_crashlytics.com_friend_app_with_wearable_ios12_IOS").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_]+\.[A-Za-z0-9_]+", table):
         return CheckResult(
             name="crashlytics_bq",
-            action="proceed",
-            reason=f"Crashlytics BigQuery dataset present in {project} (build {build})",
-            details={"enabled": True, "dataset_ready": True, "project": project},
+            action="hold",
+            reason=f"Crashlytics BigQuery invalid table identifier {table!r}; holding",
+            details={"enabled": True, "project": project},
         )
+
+    def _default_bq_query(proj: str, sql: str) -> list[dict[str, Any]]:
+        sa = load_gcp_service_account(env)
+        if sa is None:
+            raise ReleaseHealthError("no GCP service account credentials found for Crashlytics BigQuery")
+        token = mint_gcp_access_token(sa, [BQ_READONLY_SCOPE])
+        url = f"https://bigquery.googleapis.com/bigquery/v2/projects/{urllib.parse.quote(proj)}/queries"
+        req = urllib.request.Request(
+            url,
+            data=json.dumps({"query": sql, "useLegacySql": False, "timeoutMs": 20000}).encode(),
+            method="POST",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                payload = json.loads(resp.read().decode())
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")[:250]
+            raise ReleaseHealthError(f"BigQuery HTTP {exc.code}: {detail}") from exc
+        if not payload.get("jobComplete"):
+            raise ReleaseHealthError("BigQuery Crashlytics query did not finish within timeout")
+        fields = [f["name"] for f in ((payload.get("schema") or {}).get("fields") or [])]
+        out: list[dict[str, Any]] = []
+        for row in payload.get("rows") or []:
+            vals = [cell.get("v") for cell in (row.get("f") or [])]
+            out.append(dict(zip(fields, vals)))
+        return out
+
+    sql = (
+        f"SELECT application.build_version AS build_version, "
+        f"COUNT(DISTINCT installation_uuid) AS total_installs, "
+        f"COUNT(DISTINCT IF(is_fatal, installation_uuid, NULL)) AS crashed_installs "
+        f"FROM `{project}.{table}` "
+        f"WHERE event_timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 7 DAY) "
+        f"GROUP BY build_version"
+    )
+    try:
+        rows = (bq_query or _default_bq_query)(project, sql)
     except Exception as exc:  # noqa: BLE001
         return CheckResult(
             name="crashlytics_bq",
             action="hold",
-            reason=f"Crashlytics BigQuery check failed ({exc}); holding",
+            reason=f"Crashlytics BigQuery metrics unavailable ({exc}); holding",
             details={"enabled": True, "project": project},
         )
+
+    by_build: dict[str, tuple[int, int]] = {}
+    for row in rows:
+        bv = str(row.get("build_version") or "").strip()
+        if not bv:
+            continue
+        total = int(row.get("total_installs") or 0)
+        crashed = int(row.get("crashed_installs") or 0)
+        by_build[bv] = (crashed, total)
+
+    cand = by_build.get(str(build))
+    if cand is None or cand[1] < CRASHLYTICS_MIN_SESSIONS:
+        seen = cand[1] if cand else 0
+        if stage == "admit":
+            return CheckResult(
+                name="crashlytics_bq",
+                action="proceed",
+                reason=f"iOS {build} Crashlytics BQ thin sample ({seen} installs < {CRASHLYTICS_MIN_SESSIONS}); admitted for 1% rollout",
+                details={"enabled": True, "project": project, "total_installs": seen},
+            )
+        return CheckResult(
+            name="crashlytics_bq",
+            action="hold",
+            reason=f"iOS {build} Crashlytics BQ thin sample ({seen} installs < {CRASHLYTICS_MIN_SESSIONS}); holding hop until metrics populate",
+            details={"enabled": True, "project": project, "total_installs": seen},
+        )
+
+    cand_crashed, cand_total = cand
+    cand_rate = cand_crashed / cand_total
+    base_b: str | None = None
+    base_rate: float | None = None
+    if baseline_build and str(baseline_build) in by_build and by_build[str(baseline_build)][1] >= CRASHLYTICS_MIN_SESSIONS:
+        base_b = str(baseline_build)
+        bc, bt = by_build[base_b]
+        base_rate = bc / bt
+    else:
+        older = [
+            (bv, c / t, t)
+            for bv, (c, t) in by_build.items()
+            if bv.isdigit() and int(bv) < int(build) and t >= CRASHLYTICS_MIN_SESSIONS
+        ]
+        if older:
+            base_b, base_rate, _ = max(older, key=lambda item: (item[2], int(item[0])))
+
+    limit = max((base_rate or 0.0) * CRASHLYTICS_CRASH_RATE_MULTIPLE, CRASHLYTICS_CRASH_RATE_FLOOR)
+    details = {
+        "enabled": True,
+        "project": project,
+        "build": str(build),
+        "crashed_installs": cand_crashed,
+        "total_installs": cand_total,
+        "crash_rate": cand_rate,
+        "baseline_build": base_b,
+        "baseline_crash_rate": base_rate,
+        "limit": limit,
+    }
+    if cand_rate > limit:
+        return CheckResult(
+            name="crashlytics_bq",
+            action="halt",
+            reason=f"iOS {build} Crashlytics BQ BREACH: crash={100 * cand_rate:.2f}% ({cand_crashed}/{cand_total}) > limit {100 * limit:.2f}% (baseline {base_b})",
+            details=details,
+        )
+    return CheckResult(
+        name="crashlytics_bq",
+        action="proceed",
+        reason=f"iOS {build} Crashlytics BQ OK: crash={100 * cand_rate:.2f}% ({cand_crashed}/{cand_total}) <= limit {100 * limit:.2f}%",
+        details=details,
+    )
 
 
 # ----------------------------------------------------------- Capture Health
@@ -751,7 +885,7 @@ def judge_capture_health(
     enough_for_ratio = (
         prev is not None
         and prev_rate is not None
-        and (observed >= CAPTURE_MIN_PENDANT_USERS or weighted_pendant >= CAPTURE_MIN_PENDANT_USERS)
+        and observed >= CAPTURE_MIN_PENDANT_USERS
         and observed_wedge >= int(CAPTURE_MIN_WEDGE_USERS)
     )
     if enough_for_ratio and prev_rate is not None and rate > CAPTURE_RATE_MULTIPLE * prev_rate:
@@ -904,14 +1038,6 @@ def sync_posthog_canary_builds(
 # ----------------------------------------------------------- Top-Level Gate
 
 
-def _override_reason(env: Mapping[str, str]) -> str:
-    for name in OVERRIDE_ENVS:
-        val = (env.get(name) or "").strip()
-        if val:
-            return f"{name}={val!r}"
-    return ""
-
-
 def evaluate_build(
     platform: str,
     build: str | None,
@@ -921,6 +1047,7 @@ def evaluate_build(
     env: Mapping[str, str] | None = None,
     vitals_client: PlayVitalsClient | None = None,
     posthog_runner: capture_health.QueryRunner | None = None,
+    bq_query: Callable[[str, str], list[dict[str, Any]]] | None = None,
 ) -> HealthVerdict:
     """Evaluate a single mobile build and return a deterministic HealthVerdict."""
     env = os.environ if env is None else env
@@ -937,25 +1064,37 @@ def evaluate_build(
     if platform_norm == "android":
         checks.append(check_play_vitals(build_str, stage=stage, baseline_build=baseline_build, env=env, client=vitals_client))
     else:
-        checks.append(check_crashlytics_bq(platform_norm, build_str, env=env))
+        checks.append(
+            check_crashlytics_bq(platform_norm, build_str, stage=stage, baseline_build=baseline_build, env=env, bq_query=bq_query)
+        )
 
-    # Capture health runs on both platforms (skip only when POSTHOG_PERSONAL_API_KEY is unset AND stage==admit on Android where Play Vitals passed)
     cap_result = check_capture_health(platform_norm, build_str, stage=stage, env=env, runner=posthog_runner)
+    capture_override = (env.get(CAPTURE_OVERRIDE_ENV) or "").strip()
+    capture_overridden = False
+    if cap_result.action != "proceed" and capture_override:
+        capture_overridden = True
+        cap_result = CheckResult(
+            name=cap_result.name,
+            action="proceed",
+            reason=f"OVERRIDDEN ({CAPTURE_OVERRIDE_ENV}={capture_override!r}): {cap_result.reason}",
+            details={**cap_result.details, "overridden": True},
+        )
     checks.append(cap_result)
 
     worst = max((c.action for c in checks), key=lambda a: ACTION_ORDER[a])
     summary = " | ".join(f"[{c.name}:{c.action}] {c.reason}" for c in checks)
-    override = _override_reason(env)
-    if worst != "proceed" and override:
+    unified_override = (env.get(UNIFIED_OVERRIDE_ENV) or "").strip()
+    if worst != "proceed" and unified_override:
+        override_tag = f"{UNIFIED_OVERRIDE_ENV}={unified_override!r}"
         return HealthVerdict(
             platform=platform_norm,
             build=build_str,
             stage=stage,
             action="proceed",
-            summary=f"OVERRIDDEN ({override}): {summary}",
+            summary=f"OVERRIDDEN ({override_tag}): {summary}",
             checks=tuple(checks),
             overridden=True,
-            override_reason=override,
+            override_reason=override_tag,
         )
     return HealthVerdict(
         platform=platform_norm,
@@ -964,6 +1103,8 @@ def evaluate_build(
         action=worst,
         summary=summary,
         checks=tuple(checks),
+        overridden=capture_overridden,
+        override_reason=f"{CAPTURE_OVERRIDE_ENV}={capture_override!r}" if capture_overridden else "",
     )
 
 

@@ -17,8 +17,6 @@ health = importlib.util.module_from_spec(_SPEC)
 sys.modules[_SPEC.name] = health
 _SPEC.loader.exec_module(health)
 
-import mobile_capture_health as cap  # noqa: E402
-
 
 class FakePlayVitalsClient:
     def __init__(
@@ -141,13 +139,37 @@ class PlayVitalsTests(unittest.TestCase):
         self.assertEqual(res.action, "proceed")
         self.assertIn("OK", res.reason)
 
-    def test_thin_vitals_sample_admits_without_false_block(self):
+    def test_thin_vitals_sample_admits_on_admit_but_holds_on_hop(self):
         client = FakePlayVitalsClient(
             daily_crash_rows=[_vitals_row("1500", "userPerceivedCrashRate", 0.012, 500)],
+            hourly_crash_rows=[_vitals_row("1696", "userPerceivedCrashRate", 0.79, 19)],
         )
-        res = health.check_play_vitals("1696", stage="admit", client=client)
-        self.assertEqual(res.action, "proceed")
-        self.assertIn("thin sample", res.reason)
+        admit_res = health.check_play_vitals("1696", stage="admit", client=client)
+        self.assertEqual(admit_res.action, "proceed")
+        self.assertIn("admitted for 1% rollout", admit_res.reason)
+        # On stage="hop", <20 users MUST hold rather than wave a crashing build through!
+        hop_res = health.check_play_vitals("1696", stage="hop", client=client)
+        self.assertEqual(hop_res.action, "hold")
+        self.assertIn("holding hop", hop_res.reason)
+        self.assertIn("79.0%", hop_res.reason)
+
+    def test_parse_vitals_rows_weights_multi_day_and_paginates(self):
+        pages = [
+            {"rows": [_vitals_row("1500", "userPerceivedCrashRate", 0.01, 100)], "nextPageToken": "p2"},
+            {"rows": [_vitals_row("1500", "userPerceivedCrashRate", 0.03, 300)]},
+        ]
+
+        class PaginatedClient(FakePlayVitalsClient):
+            def query_metric_set(self, name: str, body: dict) -> dict:
+                if name == "crashRateMetricSet" and body["timelineSpec"]["aggregationPeriod"] == "DAILY":
+                    return pages[1] if body.get("pageToken") == "p2" else pages[0]
+                return {"rows": []}
+
+        daily, _, latest = health.fetch_play_vitals_stats(PaginatedClient())
+        self.assertEqual(latest, date(2026, 12, 4))
+        # User-weighted mean: (0.01*100 + 0.03*300) / 400 = 0.025
+        self.assertAlmostEqual(daily["1500"].crash_rate, 0.025, places=6)
+        self.assertEqual(daily["1500"].distinct_users, 300)
 
     def test_vitals_api_error_holds_without_halting(self):
         client = FakePlayVitalsClient(error=health.ReleaseHealthError("Play Vitals HTTP 403"))
@@ -207,11 +229,11 @@ class CaptureHealthThinSampleTests(unittest.TestCase):
         runner = FakePostHog(
             pendant=[
                 ["Android", "1682", "1.0.603", 600.0, 12],
-                ["Android", "1500", "1.0.573", 900.0, 18],
+                ["Android", "1500", "1.0.573", 1250.0, 25],
             ],
             wedges=[
                 ["Android", "1682", 150.0, 3],  # 25% rate, 75/day
-                ["Android", "1500", 450.0, 9],  # 50% baseline rate
+                ["Android", "1500", 625.0, 12],  # 50% baseline rate
             ],
         )
         res = health.check_capture_health("android", "1682", stage="hop", runner=runner)
@@ -219,7 +241,7 @@ class CaptureHealthThinSampleTests(unittest.TestCase):
 
 
 class EvaluateAndOverrideTests(unittest.TestCase):
-    def test_override_converts_halt_to_proceed(self):
+    def test_override_converts_halt_to_proceed_while_capture_override_never_bypasses_vitals(self):
         client = FakePlayVitalsClient(
             daily_crash_rows=[
                 _vitals_row("1500", "userPerceivedCrashRate", 0.01, 500),
@@ -227,6 +249,17 @@ class EvaluateAndOverrideTests(unittest.TestCase):
             ]
         )
         runner = FakePostHog(pendant=[], wedges=[])
+        # Capture-only override must NOT bypass a Play Vitals crash halt!
+        still_halt = health.evaluate_build(
+            "android",
+            "1682",
+            stage="hop",
+            env={"TRAIN_CAPTURE_HEALTH_OVERRIDE": "posthog down"},
+            vitals_client=client,
+            posthog_runner=runner,
+        )
+        self.assertEqual(still_halt.action, "halt")
+        # Unified TRAIN_HEALTH_OVERRIDE explicitly overrides all checks.
         verdict = health.evaluate_build(
             "android",
             "1682",
@@ -238,6 +271,70 @@ class EvaluateAndOverrideTests(unittest.TestCase):
         self.assertEqual(verdict.action, "proceed")
         self.assertTrue(verdict.overridden)
         self.assertIn("TRAIN_HEALTH_OVERRIDE", verdict.summary)
+
+    def test_crashlytics_bq_evaluates_real_metrics_and_holds_when_unavailable(self):
+        # Unset -> non-blocking disabled
+        off = health.check_crashlytics_bq("ios", "1695", env={})
+        self.assertEqual(off.action, "proceed")
+        self.assertFalse(off.details["enabled"])
+        # Enabled + query error -> hold (never false proceed)
+        err = health.check_crashlytics_bq(
+            "ios",
+            "1695",
+            env={"CRASHLYTICS_BQ_PROJECT": "based-hardware-prod"},
+            bq_query=lambda _p, _s: (_ for _ in ()).throw(health.ReleaseHealthError("BigQuery HTTP 404")),
+        )
+        self.assertEqual(err.action, "hold")
+        # Enabled + crash regression -> halt
+        bad = health.check_crashlytics_bq(
+            "ios",
+            "1695",
+            stage="hop",
+            env={"CRASHLYTICS_BQ_PROJECT": "based-hardware-prod"},
+            bq_query=lambda _p, _s: [
+                {"build_version": "1690", "total_installs": 200, "crashed_installs": 2},
+                {"build_version": "1695", "total_installs": 100, "crashed_installs": 10},
+            ],
+        )
+        self.assertEqual(bad.action, "halt")
+        self.assertIn("BREACH", bad.reason)
+        # Enabled + healthy -> proceed
+        good = health.check_crashlytics_bq(
+            "ios",
+            "1695",
+            stage="hop",
+            env={"CRASHLYTICS_BQ_PROJECT": "based-hardware-prod"},
+            bq_query=lambda _p, _s: [
+                {"build_version": "1690", "total_installs": 200, "crashed_installs": 2},
+                {"build_version": "1695", "total_installs": 100, "crashed_installs": 1},
+            ],
+        )
+        self.assertEqual(good.action, "proceed")
+        self.assertIn("OK", good.reason)
+
+    def test_weighted_pendant_count_alone_never_satisfies_raw_sample_floor(self):
+        # 10 raw observed pendant users at 2% = 500 weighted, which must NOT trigger ratio comparison!
+        runner = FakePostHog(
+            pendant=[
+                ["iOS", "1700", "1.0.606", 500.0, 10],
+                ["iOS", "1695", "1.0.605", 1000.0, 20],
+            ],
+            wedges=[
+                ["iOS", "1700", 150.0, 3],
+                ["iOS", "1695", 0.0, 0],
+            ],
+        )
+        res = health.check_capture_health("ios", "1700", stage="hop", runner=runner)
+        # Rate comparison skipped because observed=10 < 20; still checks absolute cap (75/day > 50 with prev_rate=0)
+        self.assertNotIn("more than 2x baseline", res.reason)
+
+    def test_sync_posthog_canary_builds_returns_false_on_http_error(self):
+        def boom(method, url, body=None):
+            raise RuntimeError("HTTP 500")
+
+        ok, msg = health.sync_posthog_canary_builds(["1695"], platform="ios", http_request=boom)
+        self.assertFalse(ok)
+        self.assertIn("failed syncing", msg)
 
     def test_ios_admit_passes_when_crashlytics_not_enabled_and_beta_thin(self):
         runner = FakePostHog(pendant=[], wedges=[])
