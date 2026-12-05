@@ -63,9 +63,8 @@ class _PreferencesCacheStore implements YourDaysCacheStore {
 
   @override
   void write(String value) {
-    try {
-      unawaited(SharedPreferencesUtil().setYourDaysCache(ownerUid, value).catchError((Object _) => false));
-    } catch (_) {}
+    // A cache that fails to save only means the next visit waits for the network.
+    unawaited(SharedPreferencesUtil().setYourDaysCache(ownerUid, value).catchError((Object _) => false));
   }
 }
 
