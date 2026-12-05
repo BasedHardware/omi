@@ -28,7 +28,16 @@ from enum import Enum
 from typing import Any, Callable, List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Depends, Query, Request, Response
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError, field_validator, model_serializer
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 from starlette.concurrency import run_in_threadpool
 
 import database.folders as folders_db
@@ -2833,6 +2842,20 @@ class CreateGoalRequest(BaseModel):
     min_value: Optional[float] = Field(default=None, description="Optional minimum scale value")
     max_value: Optional[float] = Field(default=None, description="Optional maximum scale value")
     unit: Optional[str] = Field(default=None, description="Unit label (e.g., 'users', 'points')")
+
+    @model_validator(mode='after')
+    def metric_bounds_must_be_ordered(self):
+        # The store builds the metric with _metric_from_storage, which degrades an inconsistent
+        # metric to "absent" so legacy rows stay readable. On create that silently dropped the
+        # caller's metric and still answered 200. Reject inverted ranges here, as POST /v1/goals does.
+        if (
+            (self.target_value is not None or self.goal_type is not None)
+            and self.min_value is not None
+            and self.max_value is not None
+            and self.min_value > self.max_value
+        ):
+            raise ValueError('metric min must not exceed max')
+        return self
 
 
 class UpdateGoalRequest(BaseModel):
