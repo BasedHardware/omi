@@ -225,7 +225,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get tapSyncToStart => 'ಪ್ರಾರಂಭ ಮಾಡಲು ಸಿಂಕ್ ಟ್ಯಾಪ್ ಮಾಡಿ';
 
   @override
-  String get pendantStopQuestionTitle => 'ನೀವು ನಿಮ್ಮ ಪೆಂಡೆಂಟ್ ಧರಿಸುವುದನ್ನು ಏಕೆ ನಿಲ್ಲಿಸಿದ್ದೀರಿ؟';
+  String get pendantStopQuestionTitle => 'ನೀವು ನಿಮ್ಮ ಪೆಂಡೆಂಟ್ ಧರಿಸುವುದನ್ನು ಏಕೆ ನಿಲ್ಲಿಸಿದ್ದೀರಿ?';
 
   @override
   String get pendantStopReasonUncomfortable => 'ಧರಿಸಲು ಅಸ್ವಸ್ಥವಾಗಿತ್ತು';

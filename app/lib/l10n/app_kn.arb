@@ -12513,7 +12513,7 @@
     "deviceLinkNotConnectedSince": "{time} ರಿಂದ ಸಂಪರ್ಕ ಆಗಿಲ್ಲ",
     "deviceLinkNotNearby": "{device} ಹತ್ತಿರ ಇಲ್ಲ",
     "deviceLinkNotNearbyHint": "ಅದನ್ನು ಹತ್ತಿರ ತನ್ನಿ ಅಥವಾ ಚಾರ್ಜ್ ಆಗಿದೆಯೇ ಎಂದು ಪರಿಶೀಲಿಸಿ",
-    "pendantStopQuestionTitle": "ನೀವು ನಿಮ್ಮ ಪೆಂಡೆಂಟ್ ಧರಿಸುವುದನ್ನು ಏಕೆ ನಿಲ್ಲಿಸಿದ್ದೀರಿ؟",
+    "pendantStopQuestionTitle": "ನೀವು ನಿಮ್ಮ ಪೆಂಡೆಂಟ್ ಧರಿಸುವುದನ್ನು ಏಕೆ ನಿಲ್ಲಿಸಿದ್ದೀರಿ?",
     "pendantStopReasonUncomfortable": "ಧರಿಸಲು ಅಸ್ವಸ್ಥವಾಗಿತ್ತು",
     "pendantStopReasonHabit": "ಮರೆತುಬಿಟ್ಟಿದ್ದೆ ಅಥವಾ ಅಭ್ಯಾಸವೇ ಆಗಲಿಲ್ಲ",
     "pendantStopReasonCharging": "ಚಾರ್ಜ್ ಮಾಡುವುದು ತೊಂದರೆಯಾಗಿತ್ತು",
