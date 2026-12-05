@@ -8,6 +8,13 @@
       "why": "AI profile refresh (2026-11-16), at most MAX_CONCURRENT_AUTOMATIC per process: a daily, idempotent rewrite of a derived summary; losing it at SIGKILL only leaves the profile stale until the next trigger once its hourly cooldown expires"
     },
     {
+      "path": "utils/conversations/v3/end_priority.py",
+      "function": "_withdraw_unawaited",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "End lock priority (2026-12-03): removes the two-second Redis key that says an End is waiting for an account's builder lock, right after the wait took that lock. Not awaited on purpose: nothing may suspend or fail between the claim and the pass's release guard, or the lock would stay held for its 240 s life. Losing it at SIGKILL is safe: the key expires by itself within two seconds, and a leftover marker can consume the remaining yield allowance (up to four passes in the fixed 60-second window opened by the first yield)."
+    },
+    {
       "path": "utils/sync/worker_runtime.py",
       "function": "Runtime.execute",
       "kind": "start_background_task",
