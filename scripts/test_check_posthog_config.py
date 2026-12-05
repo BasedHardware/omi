@@ -69,6 +69,8 @@ class CheckPostHogConfig(unittest.TestCase):
 
     def test_repository_config_passes_under_davids_waiver(self):
         # David, 2026-11-23: $660 until Android 1.0.573 flag traffic falls, then $500.
+        # 2026-12-04: $675 to keep MCP Active in full; the waiver's reason records that David's own
+        # confirmation of that raise is pending.
         doc = json.loads((check.ROOT / check.SOURCE).read_text())
         self.assertEqual(doc['budget']['monthly_usd'], 500)
         self.assertEqual(doc['budget']['waiver']['by'], 'David Zhang')
