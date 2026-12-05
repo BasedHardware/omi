@@ -154,6 +154,34 @@ def test_consumer_never_deletes_concurrently_replaced_debt(monkeypatch):
     ref.update.assert_called_once()
 
 
+@pytest.mark.parametrize('has_audio', [True, False])
+def test_invalid_raw_is_a_disposition_not_a_pass_error(monkeypatch, has_audio, v3_wakes):
+    # Prod 2026-12-05: packs whose capture frames overlap by 10-29 s fail strict validation on
+    # every attempt; counting them as errors failed every scheduled pass.
+    client = consumer_client(monkeypatch)
+    ref = MagicMock()
+    doc = SimpleNamespace(
+        id=jobs.marker_id('u', 'c'),
+        reference=ref,
+        update_time='observed',
+        to_dict=lambda: {'kind': jobs.KIND, 'owner_id': 'u', 'conversation_id': 'c'},
+    )
+    client.collection.return_value.order_by.return_value.limit.return_value.stream.return_value = [doc]
+    monkeypatch.setattr(consumer, 'rebuild', MagicMock(side_effect=ValueError('capture frames overlap')))
+    monkeypatch.setattr(consumer, '_has_audio_files', MagicMock(return_value=has_audio))
+    report = consumer.run(budget=SweepBudget(60), firestore_client=client)
+    assert report['outcome'] == 'ok'
+    ref.update.assert_called_once()
+    assert v3_wakes == []
+    if has_audio:
+        assert report['dispositions'] == {'raw_invalid_retired': 1}
+        ref.delete.assert_called_once()
+        assert client.write_option.call_args.kwargs == {'last_update_time': ref.update.return_value.update_time}
+    else:
+        assert report['dispositions'] == {'raw_invalid': 1}
+        ref.delete.assert_not_called()
+
+
 @pytest.mark.parametrize('mode', ['off', 'plan'])
 def test_kill_switch_and_preview_never_rebuild_or_write(monkeypatch, mode):
     client = consumer_client(monkeypatch)
