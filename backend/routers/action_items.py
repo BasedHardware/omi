@@ -482,7 +482,7 @@ def _upsert_unkeyed_action_item_vector_before_create(uid: str, action_item_id: s
 
 
 def _discard_uncommitted_action_item_vector(uid: str, action_item_id: str) -> None:
-    """Best-effort cleanup when validation fails after the pre-commit vector write."""
+    """Clean up a vector when the corresponding Firestore create did not commit."""
     try:
         with external_write_fence(uid):
             delete_action_item_vector(uid, action_item_id)
@@ -499,6 +499,21 @@ def _discard_uncommitted_action_item_vector(uid: str, action_item_id: str) -> No
             outcome='degraded',
             log=logger,
         )
+        try:
+            enqueue_action_item_vector_retry(uid, action_item_id, operation='delete')
+        except Exception as enqueue_error:  # noqa: BLE001 - surface an unresolved orphan
+            logger.error(
+                'event=action_item_vector outcome=orphan_cleanup_schedule_failed exception_type=%s',
+                type(enqueue_error).__name__,
+            )
+            record_fallback(
+                component='other',
+                from_mode='action_item_vector_precommit',
+                to_mode='orphaned_vector',
+                reason='cleanup_schedule_failed',
+                outcome='degraded',
+                log=logger,
+            )
 
 
 @router.post("/v1/action-items", response_model=ActionItemResponse, tags=['action-items'])
@@ -550,6 +565,8 @@ def create_action_item(
                 _discard_uncommitted_action_item_vector(uid, action_item_id)
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except FirestoreContentionExhausted as exc:
+            if vector_written:
+                _discard_uncommitted_action_item_vector(uid, action_item_id)
             raise HTTPException(status_code=503, detail="Service temporarily unavailable") from exc
         except action_items_db.TaskRelationshipConflictError as exc:
             if vector_written:
