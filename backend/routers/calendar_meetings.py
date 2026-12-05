@@ -91,7 +91,12 @@ def get_calendar_meeting(
     uid: str = Depends(auth.get_current_user_uid),
 ):
     """Get a calendar meeting by its Firestore document ID"""
-    meeting = calendar_db.get_meeting(uid, meeting_id)
+    try:
+        meeting = calendar_db.get_meeting(uid, meeting_id)
+    except ValueError:
+        # A malformed id (empty, '/', NUL, overlong) is rejected by clean_id;
+        # that is a bad lookup, not a server error.
+        raise HTTPException(status_code=404, detail="Meeting not found")
 
     if not meeting:
         raise HTTPException(status_code=404, detail="Meeting not found")

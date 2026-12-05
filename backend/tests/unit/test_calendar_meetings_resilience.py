@@ -34,6 +34,15 @@ def test_update_meeting_preserves_exceptions():
     mock_doc.update.side_effect = RuntimeError("Firestore unavailable")
     mock_client.collection.return_value.document.return_value.collection.return_value.document.return_value = mock_doc
 
-    with patch("database.calendar_meetings._client", return_value=mock_client):
+    with patch("database.calendar_meetings.db", mock_client):
         with pytest.raises(RuntimeError, match="Firestore unavailable"):
             update_meeting("user_123", "meeting_123", {"title": "Team Sync"})
+
+
+def test_create_meeting_rejects_non_string_calendar_source():
+    with pytest.raises(ValueError, match="calendar_source must be a string"):
+        create_meeting("user_123", {"calendar_source": None, "calendar_event_id": "evt123"})
+    with pytest.raises(ValueError, match="calendar_source must be a string"):
+        create_meeting("user_123", {"calendar_source": 123, "calendar_event_id": "evt123"})
+    with pytest.raises(ValueError, match="calendar_event_id must be a string"):
+        create_meeting("user_123", {"calendar_source": "google", "calendar_event_id": None})

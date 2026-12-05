@@ -224,3 +224,26 @@ def test_create_request_strips_provenance_from_both_meeting_inputs(nested):
     )
     request = CreateConversation(started_at=at, finished_at=at, transcript_segments=[], **fields)
     assert 'Forged Person' not in str(request.model_dump())
+
+
+def test_get_calendar_meeting_malformed_id_returns_404_not_500(monkeypatch):
+    def boom(uid, meeting_id):
+        raise ValueError("meeting_id contains prohibited path-traversal or control characters")
+
+    monkeypatch.setattr(calendar_db, 'get_meeting', boom)
+    with pytest.raises(HTTPException) as excinfo:
+        calendar_router.get_calendar_meeting('%2E%2E', uid='owner')
+    assert excinfo.value.status_code == 404
+
+
+def test_get_calendar_meeting_dotdot_id_returns_404_not_500(monkeypatch):
+    # '%2E%2E' arrives decoded as '..'; with the '..' check removed from
+    # clean_id this is a valid lookup that simply finds no meeting.
+    mock_doc = MagicMock()
+    mock_doc.exists = False
+    mock_client = MagicMock()
+    mock_client.collection.return_value.document.return_value.collection.return_value.document.return_value.get.return_value = mock_doc
+    monkeypatch.setattr(calendar_db, 'db', mock_client)
+    with pytest.raises(HTTPException) as excinfo:
+        calendar_router.get_calendar_meeting('..', uid='owner')
+    assert excinfo.value.status_code == 404
