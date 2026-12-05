@@ -29,6 +29,18 @@ on:
         required: false
         default: true
         type: boolean
+      scope:
+        description: 'Deploy all monitoring releases or only the production sync exporter'
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - sync-exporter
+      source_sha:
+        description: 'Exact merged main SHA required for a sync-exporter dispatch'
+        required: false
+        type: string
       pager_only:
         description: 'Read the nine production batch pager rules. Select prod. Skips Helm deploy and Grafana import.'
         required: false
@@ -51,10 +63,32 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: "60"
 
 jobs:
+  validate-scope:
+    if: inputs.scope == 'sync-exporter'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate scoped production dispatch
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          TARGET_ENVIRONMENT: ${{ inputs.environment }}
+          PAGER_ONLY: ${{ inputs.pager_only }}
+          IMPORT_GRAFANA: ${{ inputs.import_grafana }}
+        run: |
+          set -euo pipefail
+          if [[ "$TARGET_ENVIRONMENT" != prod || "$IMPORT_GRAFANA" != false || "$PAGER_ONLY" != false || "$GITHUB_REF" != refs/heads/main || "$SOURCE_SHA" != "$GITHUB_SHA" ]]; then
+            echo "Sync-exporter scope requires prod, import_grafana=false, pager_only=false, and source_sha matching the dispatched main SHA." >&2
+            exit 1
+          fi
+          printf 'scope=sync-exporter environment=prod import_grafana=false pager_only=false source_sha=%s\n' "$SOURCE_SHA"
+
   deploy:
+    needs: validate-scope
     # workflow_dispatch can be started from any ref in the UI. Only reviewed
     # main configuration may receive deployment credentials.
-    if: github.ref == 'refs/heads/main' && inputs.pager_only != true
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && inputs.pager_only != true
+      && (inputs.scope != 'sync-exporter' || needs.validate-scope.result == 'success')
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     permissions:
       contents: read
@@ -69,7 +103,7 @@ jobs:
 
       # Required repo or prod Environment variable; fail before credentials/Helm.
       - name: Validate prod dead-man notification channels
-        if: github.event.inputs.environment == 'prod'
+        if: github.event.inputs.environment == 'prod' && inputs.scope != 'sync-exporter'
         env:
           ALERT_CHANNELS: ${{ vars.MONITORING_DEADMAN_NOTIFICATION_CHANNELS }}
         run: |
@@ -82,8 +116,21 @@ jobs:
       - name: Resolve environment-specific release contract
         env:
           ENV_SLUG: ${{ vars.ENV }}
+          DEPLOY_SCOPE: ${{ inputs.scope }}
         run: |
           set -euo pipefail
+          if [[ "$DEPLOY_SCOPE" == sync-exporter ]]; then
+            if [[ "$ENV_SLUG" != prod ]]; then
+              echo "Sync-exporter scope requires the prod environment slug." >&2
+              exit 1
+            fi
+            {
+              echo "MONITORING_NAMESPACE=prod-omi-monitoring"
+              echo "SYNC_EXPORTER_RELEASE=prod-omi-cloud-run-sync-metrics-exporter"
+              echo "SYNC_EXPORTER_VALUES=backend/charts/monitoring/prometheus-stackdriver-exporter/prod_sync_omi_cloud_run_metrics_exporter.yaml"
+            } >> "$GITHUB_ENV"
+            exit 0
+          fi
           stats_proxy_sha256=
           case "$ENV_SLUG" in
             dev)
@@ -154,17 +201,212 @@ jobs:
           helm repo add prometheus-community https://prometheus-community.github.io/helm-charts --force-update
           helm repo update prometheus-community
 
-      - name: Render Cloud Run metrics egress releases
+      # The scoped deploy starts from the effective live Helm release, not main's
+      # full values overlay. This keeps unrelated values drift out of production.
+      - name: Prepare census-only sync exporter forward and inverse
+        if: inputs.scope == 'sync-exporter'
+        env:
+          CENSUS_PREFIX: prometheus.googleapis.com/omi_batch_pipeline_census_
+        run: |
+          set -euo pipefail
+          umask 077
+          helm get metadata "$SYNC_EXPORTER_RELEASE" \
+            --namespace "$MONITORING_NAMESPACE" -o json > "$RUNNER_TEMP/sync-live-metadata.json"
+          helm get values "$SYNC_EXPORTER_RELEASE" --all \
+            --namespace "$MONITORING_NAMESPACE" -o yaml > "$RUNNER_TEMP/sync-live-values.yaml"
+          helm get manifest "$SYNC_EXPORTER_RELEASE" \
+            --namespace "$MONITORING_NAMESPACE" > "$RUNNER_TEMP/sync-live-manifest.yaml"
+          kubectl get deployment "$SYNC_EXPORTER_RELEASE" \
+            --namespace "$MONITORING_NAMESPACE" -o json > "$RUNNER_TEMP/sync-live-deployment.json"
+
+          python3 -m venv "$RUNNER_TEMP/monitoring-tools"
+          "$RUNNER_TEMP/monitoring-tools/bin/pip" install --timeout 15 --retries 2 PyYAML==6.0.2
+          cat > "$RUNNER_TEMP/sync-exporter-preflight.py" <<'PY'
+          import copy
+          import json
+          import os
+          from pathlib import Path
+          import sys
+
+          import yaml
+
+          PREFIX_ARG = "--monitoring.metrics-prefixes="
+          EXPECTED_CHART = "prometheus-stackdriver-exporter-4.8.3"
+
+
+          def fail(message):
+              raise SystemExit(f"SYNC-EXPORTER PREFLIGHT FAILED: {message}")
+
+
+          def documents(path):
+              text = Path(path).read_text(encoding="utf-8")
+              if path.endswith(".json"):
+                  loaded = json.loads(text)
+                  return loaded if isinstance(loaded, list) else [loaded]
+              return [doc for doc in yaml.safe_load_all(text) if doc is not None]
+
+
+          def target_container(docs):
+              target_name = os.environ["SYNC_EXPORTER_RELEASE"]
+              matches = [
+                  doc for doc in docs
+                  if doc.get("kind") == "Deployment" and doc.get("metadata", {}).get("name") == target_name
+              ]
+              if len(matches) != 1:
+                  fail(f"expected one Deployment/{target_name}, found {len(matches)}")
+              containers = matches[0].get("spec", {}).get("template", {}).get("spec", {}).get("containers", [])
+              exporters = [
+                  container for container in containers
+                  if any(arg.startswith(PREFIX_ARG) for arg in container.get("args", []))
+              ]
+              if len(exporters) != 1:
+                  fail(f"expected one exporter container with {PREFIX_ARG}, found {len(exporters)}")
+              return exporters[0]
+
+
+          def args_for(docs):
+              return list(target_container(docs).get("args", []))
+
+
+          def prefixes_for(docs):
+              return [arg[len(PREFIX_ARG):] for arg in args_for(docs) if arg.startswith(PREFIX_ARG)]
+
+
+          def without_prefix_args(docs):
+              normalized = copy.deepcopy(docs)
+              container = target_container(normalized)
+              container["args"] = [arg for arg in container.get("args", []) if not arg.startswith(PREFIX_ARG)]
+              return normalized
+
+
+          def census_prefixes(values, source):
+              try:
+                  prefixes = values["stackdriver"]["metrics"]["prefixes"]
+              except (KeyError, TypeError):
+                  fail(f"{source} has no stackdriver.metrics.prefixes list")
+              if not isinstance(prefixes, list) or not all(isinstance(prefix, str) for prefix in prefixes):
+                  fail(f"{source} stackdriver.metrics.prefixes must be a string list")
+              return prefixes
+
+
+          def prepare_values():
+              census = os.environ["CENSUS_PREFIX"]
+              live_path = os.environ["RUNNER_TEMP"] + "/sync-live-values.yaml"
+              live = yaml.safe_load(Path(live_path).read_text(encoding="utf-8"))
+              live_prefixes = census_prefixes(live, "live Helm values")
+              if len(live_prefixes) != len(set(live_prefixes)):
+                  fail("live Helm values contain duplicate metric prefixes")
+              if census in live_prefixes:
+                  fail("census prefix is already live; refusing a no-op forward")
+
+              declared = yaml.safe_load(Path(os.environ["SYNC_EXPORTER_VALUES"]).read_text(encoding="utf-8"))
+              if census_prefixes(declared, "reviewed values").count(census) != 1:
+                  fail("reviewed values must declare the census prefix exactly once")
+
+              forward = copy.deepcopy(live)
+              census_prefixes(forward, "forward values").append(census)
+              inverse = copy.deepcopy(forward)
+              inverse_prefixes = census_prefixes(inverse, "inverse values")
+              inverse_prefixes[:] = [prefix for prefix in inverse_prefixes if prefix != census]
+              if census_prefixes(forward, "forward values") != live_prefixes + [census]:
+                  fail("forward values do more than append the census prefix")
+              if inverse != live:
+                  fail("inverse values do not restore the live baseline exactly")
+
+              yaml.safe_dump(forward, Path(os.environ["RUNNER_TEMP"] + "/sync-forward-values.yaml").open("w"), sort_keys=False)
+              yaml.safe_dump(inverse, Path(os.environ["RUNNER_TEMP"] + "/sync-inverse-values.yaml").open("w"), sort_keys=False)
+
+
+          def compare_manifests():
+              temp = os.environ["RUNNER_TEMP"]
+              census = os.environ["CENSUS_PREFIX"]
+              live = documents(temp + "/sync-live-manifest.yaml")
+              forward = documents(temp + "/sync-forward-manifest.yaml")
+              inverse = documents(temp + "/sync-inverse-manifest.yaml")
+              live_prefixes = prefixes_for(live)
+              if prefixes_for(forward) != live_prefixes + [census]:
+                  fail("rendered forward must add exactly the census prefix argument")
+              if prefixes_for(inverse) != live_prefixes:
+                  fail("rendered inverse must preserve exactly the live prefix list")
+              if without_prefix_args(live) != without_prefix_args(forward):
+                  fail("rendered forward changes a resource or argument outside the census prefix")
+              if inverse != live:
+                  fail("rendered inverse differs from the effective live Helm manifest")
+              if args_for(documents(temp + "/sync-live-deployment.json")) != args_for(live):
+                  fail("live Deployment arguments drifted from the healthy Helm release")
+
+
+          def verify_deployed_args():
+              temp = os.environ["RUNNER_TEMP"]
+              expected = args_for(documents(temp + "/sync-forward-manifest.yaml"))
+              actual = args_for(documents(temp + "/sync-live-deployment.json"))
+              if actual != expected:
+                  fail("deployed arguments do not match the reviewed forward")
+              print("SERVING: scoped sync exporter arguments match the census-only rendered forward")
+
+
+          command = sys.argv[1] if len(sys.argv) > 1 else ""
+          if command == "prepare-values":
+              prepare_values()
+          elif command == "compare-manifests":
+              compare_manifests()
+          elif command == "verify-deployed-args":
+              verify_deployed_args()
+          elif command == "check-metadata":
+              metadata = json.loads(Path(os.environ["RUNNER_TEMP"] + "/sync-live-metadata.json").read_text())
+              if metadata.get("chart") != EXPECTED_CHART or metadata.get("status") != "deployed":
+                  fail(f"expected a deployed {EXPECTED_CHART} release, got {metadata!r}")
+              print(metadata["revision"])
+          else:
+              fail(f"unknown command {command!r}")
+          PY
+
+          tools="$RUNNER_TEMP/monitoring-tools/bin/python"
+          revision="$($tools "$RUNNER_TEMP/sync-exporter-preflight.py" check-metadata)"
+          case "$revision" in (*[!0-9]*|'') echo "Invalid live Helm revision: $revision" >&2; exit 1 ;; esac
+          echo "LIVE_HELM_REVISION=$revision" >> "$GITHUB_ENV"
+          "$tools" "$RUNNER_TEMP/sync-exporter-preflight.py" prepare-values
+          helm template "$SYNC_EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter \
+            --version 4.8.3 --namespace "$MONITORING_NAMESPACE" \
+            --values "$RUNNER_TEMP/sync-forward-values.yaml" > "$RUNNER_TEMP/sync-forward-manifest.yaml"
+          helm template "$SYNC_EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter \
+            --version 4.8.3 --namespace "$MONITORING_NAMESPACE" \
+            --values "$RUNNER_TEMP/sync-inverse-values.yaml" > "$RUNNER_TEMP/sync-inverse-manifest.yaml"
+          "$tools" "$RUNNER_TEMP/sync-exporter-preflight.py" compare-manifests
+
+          cat > "$RUNNER_TEMP/sync-exporter-inverse.sh" <<'ROLLBACK'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          helm upgrade --install "$SYNC_EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter \
+            --version 4.8.3 --namespace "$MONITORING_NAMESPACE" \
+            --values "$RUNNER_TEMP/sync-inverse-values.yaml" \
+            --atomic --wait --timeout 10m
+          ROLLBACK
+          chmod 700 "$RUNNER_TEMP/sync-exporter-inverse.sh"
+          bash -n "$RUNNER_TEMP/sync-exporter-inverse.sh"
+          printf 'PREFLIGHT: live_helm_revision=%s forward=+omi_batch_pipeline_census_ inverse=-omi_batch_pipeline_census_ other_drift=0\n' "$revision"
+          printf 'INVERSE: %s\n' "$RUNNER_TEMP/sync-exporter-inverse.sh"
+
+      - name: Render sync metrics exporter
+        run: |
+          set -euo pipefail
+          sync_values="$SYNC_EXPORTER_VALUES"
+          if [[ "${{ inputs.scope }}" == sync-exporter ]]; then
+            sync_values="$RUNNER_TEMP/sync-forward-values.yaml"
+          fi
+          helm template "$SYNC_EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter \
+            --version 4.8.3 \
+            --namespace "$MONITORING_NAMESPACE" \
+            --values "$sync_values" >/dev/null
+
+      - name: Render remaining Cloud Run metrics egress releases
+        if: inputs.scope != 'sync-exporter'
         run: |
           set -euo pipefail
           helm template "$EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter \
             --version 4.8.3 \
             --namespace "$MONITORING_NAMESPACE" \
             --values "$EXPORTER_VALUES" >/dev/null
-          helm template "$SYNC_EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter \
-            --version 4.8.3 \
-            --namespace "$MONITORING_NAMESPACE" \
-            --values "$SYNC_EXPORTER_VALUES" >/dev/null
           stack_values=(--values "$STACK_VALUES")
           stack_flags=()
           if [[ -n "$STATS_PROXY_SHA256" ]]; then
@@ -194,15 +436,20 @@ jobs:
       - name: Deploy isolated Cloud Run sync metrics exporter
         run: |
           set -euo pipefail
+          sync_values="$SYNC_EXPORTER_VALUES"
+          if [[ "${{ inputs.scope }}" == sync-exporter ]]; then
+            sync_values="$RUNNER_TEMP/sync-forward-values.yaml"
+          fi
           helm upgrade --install "$SYNC_EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter \
             --version 4.8.3 \
             --namespace "$MONITORING_NAMESPACE" \
-            --values "$SYNC_EXPORTER_VALUES" \
+            --values "$sync_values" \
             --atomic \
             --wait \
             --timeout 10m
 
       - name: Deploy isolated Cloud Run metrics exporter
+        if: inputs.scope != 'sync-exporter'
         run: |
           set -euo pipefail
           helm upgrade --install "$EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter \
@@ -214,6 +461,7 @@ jobs:
             --timeout 10m
 
       - name: Deploy Prometheus scrape configuration
+        if: inputs.scope != 'sync-exporter'
         run: |
           set -euo pipefail
           stack_values=(--values "$STACK_VALUES")
@@ -241,7 +489,7 @@ jobs:
             --timeout 15m
 
       - name: Verify operator-created production Prometheus replicas
-        if: github.event.inputs.environment == 'prod'
+        if: github.event.inputs.environment == 'prod' && inputs.scope != 'sync-exporter'
         run: |
           set -euo pipefail
           PROD_CONTEXT=gke_based-hardware_us-central1_prod-omi-gke
@@ -265,7 +513,21 @@ jobs:
             --pods-json "$RUNNER_TEMP/prometheus-pods.json" \
             --pvcs-json "$RUNNER_TEMP/prometheus-pvcs.json"
 
+      - name: Verify deployed sync exporter
+        if: inputs.scope == 'sync-exporter'
+        run: |
+          set -euo pipefail
+          helm status "$SYNC_EXPORTER_RELEASE" --namespace "$MONITORING_NAMESPACE"
+          kubectl rollout status "deployment/$SYNC_EXPORTER_RELEASE" \
+            --namespace "$MONITORING_NAMESPACE" --timeout=5m
+          kubectl get service "$SYNC_EXPORTER_RELEASE" --namespace "$MONITORING_NAMESPACE"
+          umask 077
+          kubectl get deployment "$SYNC_EXPORTER_RELEASE" \
+            --namespace "$MONITORING_NAMESPACE" -o json > "$RUNNER_TEMP/sync-live-deployment.json"
+          "$RUNNER_TEMP/monitoring-tools/bin/python" "$RUNNER_TEMP/sync-exporter-preflight.py" verify-deployed-args
+
       - name: Verify deployed egress resources
+        if: inputs.scope != 'sync-exporter'
         run: |
           set -euo pipefail
           helm status "$EXPORTER_RELEASE" --namespace "$MONITORING_NAMESPACE"
@@ -280,7 +542,7 @@ jobs:
           done
 
       - name: Verify production GMP query path
-        if: github.event.inputs.environment == 'prod'
+        if: github.event.inputs.environment == 'prod' && inputs.scope != 'sync-exporter'
         env:
           MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
         run: |
@@ -299,7 +561,7 @@ jobs:
       # Runs after Helm so a Monitoring permission gap cannot block the Grafana/Prometheus
       # rollout; it still fails the job (fail closed) when the dead-man cannot be reconciled.
       - name: Ensure external prod Grafana dead-man
-        if: github.event.inputs.environment == 'prod'
+        if: github.event.inputs.environment == 'prod' && inputs.scope != 'sync-exporter'
         env:
           ALERT_CHANNELS: ${{ vars.MONITORING_DEADMAN_NOTIFICATION_CHANNELS }}
         run: |
@@ -312,7 +574,7 @@ jobs:
     # Grafana alert provisioning is independent of Helm deploy health: a
     # Helm failure must not suppress live-STT alert updates.
     # Skip imports for pager-only dispatches or explicit import_grafana=false.
-    if: github.ref == 'refs/heads/main' && inputs.pager_only != true && github.event.inputs.import_grafana != 'false'
+    if: github.ref == 'refs/heads/main' && inputs.pager_only != true && inputs.scope != 'sync-exporter' && github.event.inputs.import_grafana != 'false'
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     concurrency:
       group: grafana-alert-provisioning-${{ github.event.inputs.environment == 'prod' && 'prod' || 'dev' }}
@@ -372,7 +634,7 @@ jobs:
             --fail-on gated
 
   batch-pager-receipt:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only && inputs.environment == 'prod'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only && inputs.scope != 'sync-exporter' && inputs.environment == 'prod'
     environment: prod
     permissions:
       contents: read

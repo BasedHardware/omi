@@ -31,6 +31,12 @@ def _run_scripts(workflow: dict) -> str:
 
 
 MAIN_DEPLOY_CONDITION = "github.ref == 'refs/heads/main' && inputs.pager_only != true"
+FULL_SCOPE_CONDITION = "inputs.scope != 'sync-exporter'"
+SCOPED_DEPLOY_CONDITION = (
+    f"!cancelled() && {MAIN_DEPLOY_CONDITION} "
+    f"&& ({FULL_SCOPE_CONDITION} || needs.validate-scope.result == 'success')"
+)
+PROD_FULL_SCOPE_CONDITION = f"github.event.inputs.environment == 'prod' && {FULL_SCOPE_CONDITION}"
 
 
 def test_workflow_owns_dev_auto_deploy_and_manual_production() -> None:
@@ -57,7 +63,7 @@ def test_workflow_owns_dev_auto_deploy_and_manual_production() -> None:
         'cancel-in-progress': 'false',
     }
     assert workflow['jobs']['deploy']['steps'][0]['with']['ref'] == '${{ github.sha }}'
-    assert workflow['jobs']['deploy']['if'] == MAIN_DEPLOY_CONDITION
+    assert workflow['jobs']['deploy']['if'] == SCOPED_DEPLOY_CONDITION
     assert workflow['jobs']['deploy']['environment'] == (
         "${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}"
     )
@@ -70,9 +76,11 @@ def test_workflow_installs_both_pinned_releases_with_retention_safe_prod_rollbac
     assert 'stack_release=prod-omi-kube-prometheus-stack' in scripts
     assert 'EXPORTER_RELEASE=${ENV_SLUG}-omi-cloud-run-metrics-exporter' in scripts
     assert 'SYNC_EXPORTER_RELEASE=${ENV_SLUG}-omi-cloud-run-sync-metrics-exporter' in scripts
-    assert scripts.count('helm upgrade --install') == 3
-    assert scripts.count('--atomic') == 3
-    assert scripts.count('prometheus-stackdriver-exporter \\\n  --version 4.8.3') == 4
+    # Three deploy paths plus the checked scoped inverse.
+    assert scripts.count('helm upgrade --install') == 4
+    assert scripts.count('--atomic') == 4
+    # Original renders/deploys plus forward, inverse and the inverse executable.
+    assert scripts.count('prometheus-stackdriver-exporter \\\n  --version 4.8.3') == 7
     assert 'kube-prometheus-stack \\\n  --version 75.15.1' in scripts
     assert 'for release in "$EXPORTER_RELEASE" "$SYNC_EXPORTER_RELEASE"; do' in scripts
     assert 'kubectl rollout status "deployment/$release"' in scripts
@@ -112,7 +120,7 @@ def test_stack_upgrade_keeps_the_parent_applied_stats_proxy_annotation() -> None
     dev_branch = resolve[resolve.index('dev)') : resolve.index(';;', resolve.index('dev)'))]
     assert 'sha256sum' not in dev_branch
 
-    for name in ('Render Cloud Run metrics egress releases', 'Deploy Prometheus scrape configuration'):
+    for name in ('Render remaining Cloud Run metrics egress releases', 'Deploy Prometheus scrape configuration'):
         run = by_name[name]['run']
         stack_command = run[run.index('"$STACK_RELEASE" prometheus-community/kube-prometheus-stack') :]
         assert STATS_PROXY_FLAG in run, name
@@ -161,7 +169,7 @@ def test_grafana_writers_share_environment_lock_and_prod_checks_query_path():
     step = next(
         step for step in workflow['jobs']['deploy']['steps'] if step['name'] == 'Verify production GMP query path'
     )
-    assert step['if'] == "github.event.inputs.environment == 'prod'"
+    assert step['if'] == PROD_FULL_SCOPE_CONDITION
     assert 'provision_monitoring_alerts.py --probe-datasources' in step['run']
     assert '--context gke_based-hardware_us-central1_prod-omi-gke' in step['run']
     assert step['env']['MONITOR_GRAFANA_TOKEN'] == '${{ secrets.MONITOR_GRAFANA_TOKEN }}'
@@ -194,7 +202,7 @@ def test_workflow_provisions_live_stt_alerts_independently_of_helm() -> None:
     assert 'Import allowlisted live-STT Grafana alerts' not in deploy_names
     assert 'Verify imported live-STT Grafana alert coverage' not in deploy_names
 
-    assert provision['if'] == f"{MAIN_DEPLOY_CONDITION} && github.event.inputs.import_grafana != 'false'"
+    assert provision['if'] == f"{MAIN_DEPLOY_CONDITION} && {FULL_SCOPE_CONDITION} && github.event.inputs.import_grafana != 'false'"
     assert provision['environment'] == deploy['environment']
     assert provision['permissions'] == {'contents': 'read'}
     assert 'needs' not in provision
@@ -241,15 +249,15 @@ def test_pager_dispatch_can_only_run_the_protected_read_job() -> None:
     assert pager_input['default'] == 'false'
 
     jobs = workflow['jobs']
-    assert set(jobs) == {'deploy', 'provision-live-alerts', 'batch-pager-receipt'}
-    assert jobs['deploy']['if'] == MAIN_DEPLOY_CONDITION
+    assert set(jobs) == {'validate-scope', 'deploy', 'provision-live-alerts', 'batch-pager-receipt'}
+    assert jobs['deploy']['if'] == SCOPED_DEPLOY_CONDITION
     assert jobs['provision-live-alerts']['if'] == (
-        f"{MAIN_DEPLOY_CONDITION} && github.event.inputs.import_grafana != 'false'"
+        f"{MAIN_DEPLOY_CONDITION} && {FULL_SCOPE_CONDITION} && github.event.inputs.import_grafana != 'false'"
     )
     pager = jobs['batch-pager-receipt']
     assert pager['if'] == (
         "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
-        " && inputs.pager_only && inputs.environment == 'prod'"
+        f" && inputs.pager_only && {FULL_SCOPE_CONDITION} && inputs.environment == 'prod'"
     )
     assert pager['environment'] == 'prod'
     assert pager['permissions'] == {'contents': 'read'}
@@ -273,6 +281,165 @@ def test_pager_dispatch_can_only_run_the_protected_read_job() -> None:
     assert '--batch-pager-receipt' in script
 
 
+
+def test_sync_exporter_scope_gates_only_the_reviewed_production_release() -> None:
+    workflow = _workflow()
+    inputs = workflow['on']['workflow_dispatch']['inputs']
+    assert inputs['scope']['default'] == 'all'
+    assert inputs['scope']['options'] == ['all', 'sync-exporter']
+    validate = workflow['jobs']['validate-scope']
+    assert validate['if'] == "inputs.scope == 'sync-exporter'"
+    assert 'environment' not in validate
+    assert validate['steps'][0]['env']['SOURCE_SHA'] == '${{ inputs.source_sha }}'
+
+    deploy = workflow['jobs']['deploy']
+    assert deploy['needs'] == 'validate-scope'
+    steps = {step['name']: step for step in deploy['steps']}
+    for name in (
+        'Render remaining Cloud Run metrics egress releases',
+        'Deploy isolated Cloud Run metrics exporter',
+        'Deploy Prometheus scrape configuration',
+        'Verify deployed egress resources',
+    ):
+        assert steps[name]['if'] == FULL_SCOPE_CONDITION
+    sync = steps['Deploy isolated Cloud Run sync metrics exporter']
+    assert 'if' not in sync
+    assert 'helm upgrade --install "$SYNC_EXPORTER_RELEASE"' in sync['run']
+    assert steps['Verify deployed sync exporter']['if'] == "inputs.scope == 'sync-exporter'"
+
+
+CENSUS_PREFIX = 'prometheus.googleapis.com/omi_batch_pipeline_census_'
+ALLOWANCE_PREFIX = 'prometheus.googleapis.com/omi_batch_allowance_held_units/'
+SYNC_RELEASE = 'prod-omi-cloud-run-sync-metrics-exporter'
+
+
+def _extract_scoped_preflight(tmp_path) -> tuple[Path, dict[str, str]]:
+    steps = _workflow()['jobs']['deploy']['steps']
+    step = next(s for s in steps if s['name'] == 'Prepare census-only sync exporter forward and inverse')
+    source = step['run'].split("<<'PY'\n", 1)[1].split('\nPY\n', 1)[0]
+    script = tmp_path / 'preflight.py'
+    script.write_text(source)
+    values = tmp_path / 'reviewed-values.yaml'
+    values.write_text(yaml.safe_dump({
+        'stackdriver': {'metrics': {'prefixes': [
+            'prometheus.googleapis.com/omi_existing_',
+            ALLOWANCE_PREFIX,
+            CENSUS_PREFIX,
+        ]}},
+    }))
+    env = {
+        **os.environ,
+        'RUNNER_TEMP': str(tmp_path),
+        'SYNC_EXPORTER_RELEASE': SYNC_RELEASE,
+        'SYNC_EXPORTER_VALUES': str(values),
+        'CENSUS_PREFIX': CENSUS_PREFIX,
+    }
+    return script, env
+
+
+def _sync_manifest(prefixes: list[str], *, memory: str = '2Gi') -> list[dict]:
+    args = [
+        '--google.project-ids=based-hardware',
+        *[f'--monitoring.metrics-prefixes={prefix}' for prefix in prefixes],
+        '--monitoring.metrics-interval=10m',
+        '--monitoring.descriptor-cache-ttl=1h',
+    ]
+    return [
+        {'apiVersion': 'v1', 'kind': 'Service', 'metadata': {'name': SYNC_RELEASE}},
+        {
+            'apiVersion': 'apps/v1',
+            'kind': 'Deployment',
+            'metadata': {'name': SYNC_RELEASE},
+            'spec': {'template': {'spec': {'containers': [{
+                'name': 'prometheus-stackdriver-exporter',
+                'image': 'prometheuscommunity/stackdriver-exporter:v0.18.0',
+                'args': args,
+                'resources': {'limits': {'memory': memory}},
+            }]}}},
+        },
+    ]
+
+
+def _run_scoped_preflight(script: Path, env: dict[str, str], command: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [os.environ.get('PYTHON', 'python3'), str(script), command],
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_sync_exporter_preflight_builds_an_executable_census_only_inverse(tmp_path) -> None:
+    script, env = _extract_scoped_preflight(tmp_path)
+    live_prefixes = ['prometheus.googleapis.com/omi_existing_', 'prometheus.googleapis.com/omi_other_']
+    live_values = {
+        'stackdriver': {'metrics': {'prefixes': live_prefixes, 'interval': '10m'}},
+        'resources': {'limits': {'memory': '2Gi'}},
+    }
+    (tmp_path / 'sync-live-values.yaml').write_text(yaml.safe_dump(live_values, sort_keys=False))
+
+    prepared = _run_scoped_preflight(script, env, 'prepare-values')
+    assert prepared.returncode == 0, prepared.stderr
+    forward_values = yaml.safe_load((tmp_path / 'sync-forward-values.yaml').read_text())
+    inverse_values = yaml.safe_load((tmp_path / 'sync-inverse-values.yaml').read_text())
+    assert forward_values['stackdriver']['metrics']['prefixes'] == [*live_prefixes, CENSUS_PREFIX]
+    assert ALLOWANCE_PREFIX not in forward_values['stackdriver']['metrics']['prefixes']
+    assert forward_values['resources'] == live_values['resources']
+    assert inverse_values == live_values
+
+    live = _sync_manifest(live_prefixes)
+    forward = _sync_manifest([*live_prefixes, CENSUS_PREFIX])
+    inverse = _sync_manifest(live_prefixes)
+    (tmp_path / 'sync-live-manifest.yaml').write_text(yaml.safe_dump_all(live, sort_keys=False))
+    (tmp_path / 'sync-forward-manifest.yaml').write_text(yaml.safe_dump_all(forward, sort_keys=False))
+    (tmp_path / 'sync-inverse-manifest.yaml').write_text(yaml.safe_dump_all(inverse, sort_keys=False))
+    (tmp_path / 'sync-live-deployment.json').write_text(json.dumps(live[1]))
+
+    compared = _run_scoped_preflight(script, env, 'compare-manifests')
+    assert compared.returncode == 0, compared.stderr
+    verified = _run_scoped_preflight(script, env, 'verify-deployed-args')
+    assert verified.returncode != 0  # The pre-upgrade Deployment does not have the census prefix yet.
+    (tmp_path / 'sync-live-deployment.json').write_text(json.dumps(forward[1]))
+    verified = _run_scoped_preflight(script, env, 'verify-deployed-args')
+    assert verified.returncode == 0, verified.stderr
+    assert 'SERVING:' in verified.stdout
+
+    workflow_steps = _workflow()['jobs']['deploy']['steps']
+    prepare = next(s for s in workflow_steps if s['name'] == 'Prepare census-only sync exporter forward and inverse')
+    assert 'helm get values "$SYNC_EXPORTER_RELEASE" --all' in prepare['run']
+    assert 'sync-exporter-inverse.sh' in prepare['run']
+    assert 'bash -n "$RUNNER_TEMP/sync-exporter-inverse.sh"' in prepare['run']
+    for name in ('Render sync metrics exporter', 'Deploy isolated Cloud Run sync metrics exporter'):
+        step = next(s for s in workflow_steps if s['name'] == name)
+        assert 'sync_values="$RUNNER_TEMP/sync-forward-values.yaml"' in step['run']
+        assert '--values "$sync_values"' in step['run']
+
+
+@pytest.mark.parametrize('drift', ['allowance-prefix', 'non-prefix-setting', 'inverse-drift'])
+def test_sync_exporter_preflight_fails_closed_on_any_other_drift(tmp_path, drift) -> None:
+    script, env = _extract_scoped_preflight(tmp_path)
+    live_prefixes = ['prometheus.googleapis.com/omi_existing_']
+    live = _sync_manifest(live_prefixes)
+    forward_prefixes = [*live_prefixes, CENSUS_PREFIX]
+    if drift == 'allowance-prefix':
+        forward_prefixes.insert(1, ALLOWANCE_PREFIX)
+    forward = _sync_manifest(forward_prefixes)
+    inverse = _sync_manifest(live_prefixes)
+    if drift == 'non-prefix-setting':
+        forward[1]['spec']['template']['spec']['containers'][0]['resources']['limits']['memory'] = '4Gi'
+    if drift == 'inverse-drift':
+        inverse[1]['spec']['template']['spec']['containers'][0]['resources']['limits']['memory'] = '4Gi'
+    (tmp_path / 'sync-live-manifest.yaml').write_text(yaml.safe_dump_all(live, sort_keys=False))
+    (tmp_path / 'sync-forward-manifest.yaml').write_text(yaml.safe_dump_all(forward, sort_keys=False))
+    (tmp_path / 'sync-inverse-manifest.yaml').write_text(yaml.safe_dump_all(inverse, sort_keys=False))
+    (tmp_path / 'sync-live-deployment.json').write_text(json.dumps(live[1]))
+
+    compared = _run_scoped_preflight(script, env, 'compare-manifests')
+    assert compared.returncode != 0
+    assert 'SYNC-EXPORTER PREFLIGHT FAILED:' in compared.stderr
+
+
 def test_workflow_values_exist_for_every_environment() -> None:
     for environment in ('dev', 'prod'):
         assert (EXPORTER_VALUES / f'{environment}_omi_cloud_run_metrics_exporter.yaml').is_file()
@@ -286,7 +453,7 @@ def test_deadman_is_prod_only_and_cannot_block_the_helm_rollout() -> None:
     validate = steps[names.index('Validate prod dead-man notification channels')]
     ensure = steps[names.index('Ensure external prod Grafana dead-man')]
     for step in (validate, ensure):
-        assert step['if'] == "github.event.inputs.environment == 'prod'"
+        assert step['if'] == PROD_FULL_SCOPE_CONDITION
         assert step['env']['ALERT_CHANNELS'] == '${{ vars.MONITORING_DEADMAN_NOTIFICATION_CHANNELS }}'
     assert 'exit 1' in validate['run']
     assert 'must be created' in validate['run']
@@ -309,7 +476,7 @@ def test_production_verifies_operator_created_replicas_before_egress_success() -
         < names.index('Verify deployed egress resources')
     )
     step = steps[names.index(name)]
-    assert step['if'] == "github.event.inputs.environment == 'prod'"
+    assert step['if'] == PROD_FULL_SCOPE_CONDITION
     script = step['run']
     assert script.index("wait --for=jsonpath='{.spec.replicas}'=2") < script.index('rollout status')
     assert 'gke_based-hardware_us-central1_prod-omi-gke' in script
