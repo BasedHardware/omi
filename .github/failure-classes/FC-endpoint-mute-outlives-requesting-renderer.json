@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-endpoint-mute-outlives-requesting-renderer",
+  "family": "resource-lifecycle",
+  "violated_contract": "Persistent OS state taken on behalf of a renderer, the output-endpoint mute behind push-to-talk, must be released by a process that outlives that renderer. A renderer lost mid-hold (crash, window closed, reload), a session that locks or suspends before the key-up, or a hold that runs away must not leave the state held. The user's speakers staying muted for as long as the app runs is the failure.",
+  "canonical_prevention": "Give the main process ownership of the state, not only the requester. Bind the hold to the requesting WebContents and restore on destroyed, render-process-gone and a real (non-in-place) navigation; restore on lock-screen and suspend; bound the hold with a runaway timer far past any legitimate one; log the engage and the restore so a field report can be answered. The bridge's contract test covers owner loss, the runaway bound and one owner per hold; the IPC test covers sender-as-owner and the interrupt restores.",
+  "canonical_prevention_artifact": [
+    "desktop/windows/src/main/audio/systemAudioMute.test.ts",
+    "desktop/windows/src/main/ipc/audioMute.test.ts"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "desktop/windows/src/main/audio/",
+    "desktop/windows/src/main/ipc/audioMute.ts"
+  ],
+  "status": "open"
+}
