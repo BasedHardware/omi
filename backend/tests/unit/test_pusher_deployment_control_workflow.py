@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import runpy
 import shlex
@@ -562,3 +563,77 @@ def test_prod_canary_reuses_the_workload_identity_bound_shared_ksa() -> None:
     # that same shared KSA instead of creating a release-named one.
     assert 'backend/scripts/pusher_canary_from_live.py workload' in install
     assert '--live-deployment prod-omi-pusher' in install
+
+
+def test_verify_only_selects_read_only_job_and_shares_dispatch_config():
+    jobs = yaml.safe_load(MANUAL)['jobs']
+    verify = jobs['pusher-verify-only']
+    assert verify['if'] == "inputs.pusher_verify_helm_revision != ''"
+    assert all(
+        jobs[job]['if'].startswith("inputs.pusher_verify_helm_revision == '' &&")
+        for job in ('deploy', 'pusher-image-only')
+    )
+    assert all(jobs['deploy']['permissions'][name] == access for name, access in verify['permissions'].items())
+    assert verify['environment'] == 'prod'
+    deploy_steps = {step.get('name'): step for step in jobs['deploy']['steps']}
+    verify_steps = {step['name']: step for step in verify['steps']}
+    assert (
+        verify_steps['Compare stored Helm and dispatch ConfigMap to live Pusher']['env']
+        == deploy_steps['Apply non-secret pusher runtime config']['env']
+    )
+    assert (
+        verify_steps['Resolve production pusher runtime targets']['run']
+        == deploy_steps['Resolve production pusher runtime targets']['run']
+    )
+    assert verify_steps['Google Auth (prod WIF)']['with'] == deploy_steps['Google Auth (prod WIF)']['with']
+
+
+def test_verify_only_reports_hashes_and_keys_without_values(monkeypatch, capsys):
+    monkeypatch.syspath_prepend(str(ROOT / 'backend/scripts'))
+    import verify_pusher_helm_baseline as verifier
+
+    def template(value):
+        env = [{'name': 'MEMORY_ENABLED', 'value': 'on'}, {'name': 'FLAG', 'value': value}]
+        return {'spec': {'containers': [{'name': 'pusher', 'env': env}]}}
+
+    stored = [
+        {'kind': 'Deployment', 'metadata': {'name': verifier.RELEASE}, 'spec': {'template': template('stored-value')}},
+        *(
+            {'kind': 'PodMonitoring', 'metadata': {'name': monitor}, 'spec': {'private': 'monitor-value'}}
+            for monitor in verifier.MONITORS
+        ),
+    ]
+    config = {'metadata': {'name': verifier.CONFIG, 'resourceVersion': '123'}, 'data': {'KEY': 'config-value'}}
+    commands = {
+        (
+            'helm',
+            '-n',
+            verifier.NAMESPACE,
+            'get',
+            'manifest',
+            verifier.RELEASE,
+            '--revision',
+            '207',
+        ): yaml.safe_dump_all(stored),
+        ('backend/scripts/deploy-backend-config.sh', '--render-only'): json.dumps(config),
+    }
+    live = {
+        ('deployment', verifier.RELEASE): {
+            'metadata': {'generation': 3400, 'annotations': {'deployment.kubernetes.io/revision': '270'}},
+            'spec': {'template': template('live-value')},
+        },
+        ('configmap', verifier.CONFIG): config,
+        **{('podmonitoring', monitor): {'spec': {'private': 'monitor-value'}} for monitor in verifier.MONITORS},
+    }
+    monkeypatch.setattr(verifier, 'read', lambda _label, *command: commands[command])
+    monkeypatch.setattr(verifier, 'live_json', lambda kind, name: live[kind, name])
+    monkeypatch.setenv('ENVIRONMENT', 'prod')
+    monkeypatch.setenv('HELM_REVISION', '207')
+    assert verifier.main() == 0
+    output = capsys.readouterr().out
+    report = json.loads(output)
+    assert report['helm_revision'] == 207
+    assert report['deployment_revision'] == '270'
+    assert report['pod_template']['env']['changed'] == ['FLAG']
+    assert report['config_map']['dispatch_sha256'] == report['config_map']['live_sha256']
+    assert all(value not in output for value in ('stored-value', 'live-value', 'monitor-value', 'config-value'))
