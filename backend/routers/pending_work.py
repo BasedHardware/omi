@@ -40,7 +40,7 @@ def pending_work(
     channel: Optional[str] = Header(None, alias=APP_CHANNEL_HEADER),
     home_ownership: Optional[str] = Header(None, alias=OWNERSHIP_HEADER),
 ):
-    attention = store.list_items(uid, limit=store.LIMIT)
+    attention = store.list_items(uid, limit=store.LIMIT, hide_aged=True)
     conversations = store.pending_conversations(uid)
     if ownership_enabled(uid):
         represented = {cid for item in conversations for cid in item['conversation_ids']}
@@ -57,7 +57,7 @@ def pending_work(
 
 @router.get('/v1/attention-items', response_model=AttentionItemsPage)
 def attention_items(uid: str = Depends(auth.get_current_user_uid)):
-    items = store.list_items(uid)
+    items = store.list_items(uid, hide_aged=True)
     return {'enabled': True, 'items': items, 'unseen_count': sum(not item['seen'] for item in items)}
 
 

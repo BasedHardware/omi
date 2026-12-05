@@ -22,6 +22,9 @@ HOME_EMPTY_OUTPUT_NOISE_ENV = 'HOME_EMPTY_OUTPUT_NOISE'
 HOME_PROCESSING_MAX_AGE_SECONDS_ENV = 'HOME_PROCESSING_MAX_AGE_SECONDS'
 HOME_SETTLED_EMPTY_WIRE_ENABLED_ENV = 'HOME_SETTLED_EMPTY_WIRE_ENABLED'
 DEFAULT_HOME_PROCESSING_MAX_AGE_SECONDS = 21600
+HOME_FAILURE_AGE_CUTOFF_ENABLED_ENV = 'HOME_FAILURE_AGE_CUTOFF_ENABLED'
+HOME_FAILURE_AGE_CUTOFF_SECONDS_ENV = 'HOME_FAILURE_AGE_CUTOFF_SECONDS'
+DEFAULT_HOME_FAILURE_AGE_CUTOFF_SECONDS = 7 * 86400
 
 
 def legacy_empty_wire_enabled() -> bool:
@@ -55,6 +58,20 @@ def home_processing_max_age_seconds() -> int | None:
     except ValueError:
         return None
     return seconds if seconds > 0 else None
+
+
+def home_failure_age_cutoff_enabled() -> bool:
+    """Default-on: failures older than the cutoff stop presenting as failures on list reads."""
+    return modes_default_on(HOME_FAILURE_AGE_CUTOFF_ENABLED_ENV)
+
+
+def home_failure_age_cutoff_seconds() -> int:
+    """7 days by default; invalid or nonpositive values keep the default (use the switch to disable)."""
+    try:
+        seconds = int(os.getenv(HOME_FAILURE_AGE_CUTOFF_SECONDS_ENV, str(DEFAULT_HOME_FAILURE_AGE_CUTOFF_SECONDS)))
+    except ValueError:
+        return DEFAULT_HOME_FAILURE_AGE_CUTOFF_SECONDS
+    return seconds if seconds > 0 else DEFAULT_HOME_FAILURE_AGE_CUTOFF_SECONDS
 
 
 def home_transcription_presentation_gate_enabled() -> bool:

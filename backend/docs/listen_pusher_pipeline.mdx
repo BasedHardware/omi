@@ -3778,6 +3778,23 @@ Home projection or transcription presentation is on, so expiry needs no write.
 The [change note](listen_pusher_pipeline/changes/2026-11-07-home-processing-age.md)
 records the reader audit and unmeasured acceptance.
 
+### Home failure age cutoff
+
+`HOME_FAILURE_AGE_CUTOFF_ENABLED` (default on) and `HOME_FAILURE_AGE_CUTOFF_SECONDS`
+(default 604800, 7 days; invalid or nonpositive values keep the default) bound how
+long a failure presents as one. On `GET /v1/conversations`, a row that presents a
+failure (`home_step=failed`, stored `status=failed` or v3 `tile_state=failed`) whose
+`finished_at`, else `created_at`, is past the cutoff projects `home_step=ready` when it
+has a real title, overview or transcript, and `home_step=noise` otherwise. The wire copy
+also reads `status=completed` and `tile_state=done`; an empty v3 row adds `home_hidden=true`.
+`GET /v1/pending-work` drops aged `failed` conversation items, and `GET /v1/attention-items`
+plus the pending-work unseen count leave out items whose latest failure or retry
+(`created_at`, retry claim `completed_at`/`created_at`) is past the cutoff; a running retry
+never ages out. Nothing is stored or deactivated. Retry-all, seen-all, reprocess, detail
+and search reads are unchanged. `omi_home_processing_age_total{reason="aged_out"}` counts
+aged presentations. The [change note](listen_pusher_pipeline/changes/2026-12-05-home-failure-age-cutoff.md)
+records the client mapping.
+
 ### Failure terminal summary recovery
 
 Processing-attention class 11 `recovery_structure_unavailable` items expire on
