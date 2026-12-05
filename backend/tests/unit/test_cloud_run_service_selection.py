@@ -26,6 +26,7 @@ def render(script):
     values = {
         'inputs.project_id': 'based-hardware',
         'steps.selected-sync-workers.outputs.count': '',
+        'steps.selected-sync-workers.outputs.revision_max': '60',
         'inputs.admitted_sha': 'a' * 40,
         'inputs.region': 'us-central1',
         'inputs.runtime_env': 'prod',
@@ -117,15 +118,18 @@ def test_selected_sync_reads_the_exact_revisions_ingress_worker_count(setting, e
     assert result.stdout.strip() == (expected or '')
 
 
-@pytest.mark.parametrize(('candidate_count', 'allowed'), [('1', True), ('2', False)])
-def test_named_sync_refuses_candidate_with_another_worker_count(tmp_path, candidate_count, allowed):
+@pytest.mark.parametrize(
+    ('candidate_count', 'cap', 'allowed'), [('1', '60', True), ('2', '60', False), ('1', '80', False)]
+)
+def test_named_sync_refuses_another_worker_count_or_cap(tmp_path, candidate_count, cap, allowed):
     verify = step('Verify ${{ inputs.service }} release provenance')['run']
     script = render(verify.replace('${{ steps.selected-sync-workers.outputs.count }}', '1'))
     fake = tmp_path / 'gcloud'
     fake.write_text('''#!/usr/bin/env python3
 import json, os, sys
 print(json.dumps({
-    'metadata': {'name': sys.argv[4], 'labels': {'serving.knative.dev/service': 'backend-sync'}},
+    'metadata': {'name': sys.argv[4], 'labels': {'serving.knative.dev/service': 'backend-sync'},
+                 'annotations': {'autoscaling.knative.dev/maxScale': os.environ['CANDIDATE_CAP']}},
     'spec': {'containers': [{'env': [
         {'name': 'OMI_BACKEND_RELEASE_SHA', 'value': 'a' * 40},
         {'name': 'OMI_BACKEND_SYNC_WORKERS', 'value': os.environ['CANDIDATE_COUNT']},
@@ -139,11 +143,32 @@ print(json.dumps({
         DEPLOY_CONTROL_SCRIPTS=str(ROOT / 'backend/scripts'),
         SELECTED_CLOUD_RUN_SERVICES='backend-sync',
         CANDIDATE_COUNT=candidate_count,
+        CANDIDATE_CAP=cap,
     )
     result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True)
     assert (result.returncode == 0) == allowed, result.stderr
     if not allowed:
-        assert 'Sync worker count mismatch' in result.stderr
+        assert ('Sync worker count mismatch' if cap == '60' else 'Sync revision maxScale mismatch') in result.stderr
+
+
+@pytest.mark.parametrize(('donor', 'live', 'expected'), [('60', 80, 60), ('80', 60, 60), (None, 80, 80)])
+def test_named_sync_binds_effective_capacity(donor, live, expected):
+    name = 'backend-sync-donor'
+    doc = {
+        'metadata': {
+            'name': name,
+            'labels': {'serving.knative.dev/service': 'backend-sync'},
+            'annotations': {} if donor is None else {'autoscaling.knative.dev/maxScale': donor},
+        },
+        'spec': {'containers': [{}]},
+    }
+    cmd = ['python3', '-I', ROOT / 'backend/scripts/selected_sync_workers.py', name, '--deployment-max', str(live)]
+    result = subprocess.run(cmd, input=json.dumps(doc), capture_output=True, text=True, check=True)
+    assert result.stdout.splitlines() == [
+        'assignment=OMI_BACKEND_SYNC_WORKERS=1',
+        'count=1',
+        f'revision_max={expected}',
+    ]
 
 
 def test_every_role_explicitly_stamps_the_admitted_source():
