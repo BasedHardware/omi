@@ -13597,7 +13597,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get connectAgentComputerAgentsSubtitle =>
-      'Kopiera en prompt. Omi skapar en nyckel bara för den agenten och skickar den säkert.';
+      'Muse loggar in. De andra får en prompt med en nyckel bara för dem, skickad på ett säkert sätt.';
 
   @override
   String get connectAgentOtherAgent => 'Annan agent';
@@ -16697,6 +16697,161 @@ class AppLocalizationsSv extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Erbjudandet på $price för första året med Pro slutar $date';
   }
+
+  @override
+  String get connectAgentAdd => 'Lägg till en agent';
+
+  @override
+  String get connectAgentAddTitle => 'Lägg till en agent';
+
+  @override
+  String get connectAgentAddBody =>
+      'Ge agenten du vill ansluta ett namn. Den får en egen nyckel, så att du kan se när den senast använde Omi och återkalla nyckeln separat.';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, min assistent…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Ange ett namn för agenten.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Använd högst $max tecken.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Använd ett namn utan ”(Omi app)”.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'Du har redan anslutit en agent som heter $name. Öppna den från listan i stället.';
+  }
+
+  @override
+  String get connectAgentCopyKeyInstead => 'Kan du inte öppna länkar? Kopiera nyckeln i stället';
+
+  @override
+  String get connectAgentCopyKeyHint => 'För agenter som bara förvarar hemligheter i ett valv som du fyller i själv.';
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Nyckel kopierad. Klistra in den bara i agentens hemliga valv och rensa sedan urklipp.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Kopiera själva nyckeln?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Alla som har den här nyckeln kan läsa dina Omi-minnen och konversationer tills du återkallar den. Klistra in den bara i ${name}s hemliga valv, aldrig i en chatt.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Kopiera nyckel';
+
+  @override
+  String get connectAgentKeyWhat => 'Nyckel';
+
+  @override
+  String get connectAgentReconnect => 'Anslut igen med en ny länk';
+
+  @override
+  String get connectAgentSignInSubtitle => 'Ansluter med Omi-inloggning';
+
+  @override
+  String connectAgentUsesConnection(String app) {
+    return 'Använder din $app-anslutning';
+  }
+
+  @override
+  String get connectAgentYourAgents => 'Andra agenter';
+
+  @override
+  String get connectAgentYourAgentsSubtitle =>
+      'Kodagenter och alla agenter som stöder MCP. Lägg till så många du vill.';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'Koppla bort $name?';
+  }
+
+  @override
+  String get connectMuseSubtitle => 'Muse loggar in i Omi. Ingen nyckel att kopiera.';
+
+  @override
+  String get connectMuseStepPrompt => 'Klistra in prompten i Muse';
+
+  @override
+  String get connectMuseStepPromptBody => 'Muse konfigurerar Omi-anslutningen och ber om ett klient-ID.';
+
+  @override
+  String get connectMuseStepClientId => 'Ange Omis klient-ID';
+
+  @override
+  String connectMuseStepClientIdBody(String clientId) {
+    return 'Skriv $clientId när Muse frågar och låt klienthemligheten vara tom.';
+  }
+
+  @override
+  String get connectMuseStepApprove => 'Öppna länken och logga in i Omi';
+
+  @override
+  String get connectMuseStepApproveBody =>
+      'Muse skickar en inloggningslänk till dig. Godkänn Omi med samma konto som du använder här och kom tillbaka efteråt.';
+
+  @override
+  String get connectMuseCopyClientId => 'Kopiera klient-ID';
+
+  @override
+  String get connectMuseClientIdWhat => 'Klient-ID';
+
+  @override
+  String get homeAgentCardTitle => 'Anslut de AI-verktyg du redan använder till Omi';
+
+  @override
+  String get homeAgentCardBody =>
+      'Anslut ChatGPT, Claude eller din egen agent så att den kan svara utifrån dina konversationer och minnen.';
+
+  @override
+  String get onboardingAiToolsTitle => 'Vilken AI använder du?';
+
+  @override
+  String get onboardingAiToolsSubtitle => 'Omi kan ge dem dina minnen och konversationer. Välj alla som passar.';
+
+  @override
+  String get onboardingAiToolsCoding => 'Kodagenter';
+
+  @override
+  String get onboardingAiToolsPersonal => 'Personliga agenter';
+
+  @override
+  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
+
+  @override
+  String get onboardingAiToolsOther => 'Annat';
+
+  @override
+  String get onboardingAiToolsConnect => 'Anslut nu';
+
+  @override
+  String get onboardingAiToolsLater => 'Senare';
+
+  @override
+  String get connectAgentAgents => 'Agenter';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Väntar på anslutning';
+
+  @override
+  String get connectAgentLinkOnce => 'Länken fungerar en gång och utgår om 1 timme.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Ny länk';
+
+  @override
+  String get onboardingAiToolsNone => 'Jag använder inte AI-verktyg';
+
+  @override
+  String get onboardingAiToolsPick => 'Välj en för att ansluta den till Omi.';
 
   @override
   String get deviceLinkNotConnected => 'Ej ansluten';

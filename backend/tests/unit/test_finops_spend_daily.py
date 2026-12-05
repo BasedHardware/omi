@@ -11,7 +11,8 @@ from types import SimpleNamespace
 import pytest
 
 FINOPS = pathlib.Path(__file__).resolve().parents[2] / 'scripts' / 'finops'
-FIXTURE = pathlib.Path(__file__).parent / 'fixtures' / 'finops' / 'spend_2026_11_04'
+FIXTURE = pathlib.Path(__file__).parent / 'fixtures' / 'finops' / 'spend_sample'
+SYNTHETIC_CONFIG = pathlib.Path(__file__).parent / 'fixtures' / 'finops' / 'synthetic_config'
 DAY = '2026-11-04'
 
 
@@ -26,6 +27,7 @@ def load(name):
 def modules(monkeypatch):
     monkeypatch.syspath_prepend(str(FINOPS))
     monkeypatch.delenv('FINOPS_AUTH', raising=False)
+    monkeypatch.setenv('FINOPS_CONFIG_DIR', str(SYNTHETIC_CONFIG))
     return SimpleNamespace(assemble=load('assemble_spend_daily'), loader=load('load_bigquery'))
 
 
@@ -38,7 +40,7 @@ def write(path, value):
 
 
 def test_projection_flags_cover_entire_taxonomy_and_match_embedded_classes(modules):
-    basis = json.loads(modules.assemble.BASIS.read_text())
+    basis = json.loads(modules.assemble.basis_path().read_text())
     generator = load('sync_spend_basis')
     assert basis['version']
     assert set(basis['lines']) == set(generator.TAXONOMY)
@@ -64,8 +66,16 @@ def test_projection_flags_cover_entire_taxonomy_and_match_embedded_classes(modul
     assert basis['version'] == modules.loader.MARGIN_BASIS_VERSION
 
 
+def test_pull_gcp_margin_class_sql_includes_variable_cloud_run_services():
+    pull_gcp = load('pull_gcp')
+    assert (
+        "IFNULL(resource.name, '') IN ('backend', 'backend-integration', 'backend-sync', "
+        "'desktop-backend', 'backend-projection-pump')"
+    ) in pull_gcp.MARGIN_CLASS_SQL
+
+
 def test_memo_lines_are_exactly_the_ruled_ones(modules):
-    lines = json.loads(modules.assemble.BASIS.read_text())['lines']
+    lines = json.loads(modules.assemble.basis_path().read_text())['lines']
     assert {line for line, rule in lines.items() if rule['basis_class'] == 'crosscheck'} == {'stt_modulate_modelled'}
     memo = {line for line, rule in lines.items() if not rule['in_all_in']}
     assert memo == {
@@ -91,35 +101,35 @@ def test_fixture_replays_the_2026_11_28_basis(modules, tmp_path):
     variable = {line: r['usd'] for line, r in rows.items() if r['in_margin_basis']}
     assert variable == pytest.approx(
         {
-            'gcp:firestore:usage': 478.10,
-            'gcp_vertex_ai': 22.65,
-            'gcp_gemini_api': 6.45,
-            'llm_openai': 295.68,
+            'gcp:firestore:usage': 120.0,
+            'gcp_vertex_ai': 15.0,
+            'gcp_gemini_api': 5.0,
+            'llm_openai': 80.0,
             'llm_anthropic_api': 0,
             'openrouter_run_rate': 0,
-            'stt_soniox': 8.2477,
-            'stt_modulate_run_rate': 200 / 30,
-            'stripe_fees_subscription': 200.0,
+            'stt_soniox': 12.50,
+            'stt_modulate_run_rate': 300 / 30,
+            'stripe_fees_subscription': 30.0,
         }
     )
-    basis = json.loads(modules.assemble.BASIS.read_text())
-    saas = modules.assemble.saas_split(basis['adjustments']['saas_classes'], DAY, 750.50, 0.0)
-    assert sum(saas.values()) == pytest.approx(750.50)  # the split preserves the SaaS run rate
+    basis = json.loads(modules.assemble.basis_path().read_text())
+    saas = modules.assemble.saas_split(basis['adjustments']['saas_classes'], DAY, 200.0, 0.0)
+    assert sum(saas.values()) == pytest.approx(200.0)  # the split preserves the SaaS run rate
     fixed = {line: r['usd'] for line, r in rows.items() if r['in_all_in'] and not r['in_margin_basis']}
     assert fixed == pytest.approx(
         {
             'gcp:app_engine': 0,
-            'gcp:compute_engine': 1202.75,
-            'infra_non_gcp': 3.41,
+            'gcp:compute_engine': 300.0,
+            'infra_non_gcp': 10.0,
             **{k: v for k, v in saas.items() if k not in ('saas_company_overhead', 'saas_one_time')},
         }
     )
     memo = {line: r['usd'] for line, r in rows.items() if not r['in_all_in']}
     assert memo == pytest.approx(
         {
-            'gcp_vertex_provisioned_throughput': 299.58,
-            'gcp_dev': 0.31,
-            'stripe_fees_other': 81.84,
+            'gcp_vertex_provisioned_throughput': 50.0,
+            'gcp_dev': 1.0,
+            'stripe_fees_other': 10.0,
             'saas_anthropic_seats': 0,
             'saas_coding_plans': 0,
             'xai': 0,
@@ -128,12 +138,12 @@ def test_fixture_replays_the_2026_11_28_basis(modules, tmp_path):
             'saas_one_time': saas['saas_one_time'],
         }
     )
-    assert saas['saas_company_overhead'] == pytest.approx((750.50 - saas['saas_one_time']) * 0.4853)
+    assert saas['saas_company_overhead'] == pytest.approx((200.0 - saas['saas_one_time']) * 0.40)
     assert all(r['basis_class'] == 'memo' for r in rows.values() if not r['in_all_in'])
     assert 'pinecone' not in rows  # no Pinecone invoice in the window: unavailable, never a rate card
     assert rows['llm_anthropic_api']['status'] == 'measured'
     detail = json.loads((tmp_path / 'spend_daily_gcp_sku.json').read_text())
-    assert sum(r['usd_net'] for r in detail) == pytest.approx(2009.84)
+    assert sum(r['usd_net'] for r in detail) == pytest.approx(491.0)
     assert all(r['basis_version'] == '2026-11-28.1' and r['inputs_settled'] for r in artifact['rows'])
     assert set(artifact['scopes']) >= {'rate_card', 'stripe_api', 'prometheus', 'mercury', 'billing_export'}
 
@@ -219,10 +229,10 @@ def test_modelled_modulate_is_memo_and_no_tooling_cap(modules, tmp_path):
     assert rows['stt_modulate_modelled']['usd'] == pytest.approx(0.6)
     assert rows['stt_modulate_modelled']['in_all_in'] is False
     assert rows['stt_modulate_modelled']['basis_class'] == 'crosscheck'
-    assert rows['stt_modulate_run_rate']['usd'] == pytest.approx(200 / 30)  # unchanged by the model
+    assert rows['stt_modulate_run_rate']['usd'] == pytest.approx(300 / 30)  # unchanged by the model
     assert rows['saas_anthropic_seats']['usd'] == 7000 and rows['saas_anthropic_seats']['in_all_in'] is False
     assert 'agent_tooling_claude_code' not in rows and 'stt_modulate_cash' not in rows
-    assert rows['llm_openai']['usd'] == 295.68  # OpenAI end minus one day
+    assert rows['llm_openai']['usd'] == 80.0  # OpenAI end minus one day
     assert rows['llm_anthropic_api']['date'] == DAY  # Anthropic start
 
 
@@ -275,13 +285,13 @@ def test_split_cash_never_enters_saas_or_all_in_with_retained_history(modules, t
         derived=out,
     )
     rates = json.loads((out / 'mercury_run_rates.json').read_text())
-    assert next(r['amount_usd'] for r in rates['saas'] if r['date'] == DAY) == '750.500000000'
+    assert next(r['amount_usd'] for r in rates['saas'] if r['date'] == DAY) == '200.000000000'
     modules.loader.load_spend_daily(raw, out, 'run', 't', lambda _: None, lambda *a, **kw: 0)
     assert totals(json.loads((out / 'spend_daily.json').read_text())) == pytest.approx(
         (totals(baseline)[0], totals(baseline)[1] + shift)
     )
     if vendor in {'anthropic', 'replicate', 'pinecone'}:
-        assert float(next(r['amount_usd'] for r in loaded['mercury_saas_daily'] if r['date'] == DAY)) > 750.5
+        assert float(next(r['amount_usd'] for r in loaded['mercury_saas_daily'] if r['date'] == DAY)) > 200.0
 
 
 @pytest.mark.parametrize('kind,line', [('saas', 'saas_product_runtime'), ('infra', 'infra_non_gcp')])
@@ -800,7 +810,7 @@ def test_posthog_is_added_once_and_never_shifts_other_vendors(modules, tmp_path)
 
 
 def test_saas_split_is_unavailable_when_the_one_time_list_exceeds_the_run_rate(modules):
-    basis = json.loads(modules.assemble.BASIS.read_text())
+    basis = json.loads(modules.assemble.basis_path().read_text())
     assert modules.assemble.saas_split(basis['adjustments']['saas_classes'], DAY, 0.0, 5.0) is None
 
 
@@ -957,4 +967,4 @@ def test_subscription_fee_line_takes_the_recognized_figure_when_present(modules,
     rows = {r['line']: r for r in artifact['rows'] if r['date'] == DAY}
     assert rows['stripe_fees_subscription']['usd'] == pytest.approx(61.25)
     assert 'billing period' in rows['stripe_fees_subscription']['note']
-    assert rows['stripe_fees_other']['usd'] == pytest.approx(81.84)
+    assert rows['stripe_fees_other']['usd'] == pytest.approx(10.0)

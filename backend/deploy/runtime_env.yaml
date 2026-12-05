@@ -4498,6 +4498,7 @@ environments:
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
+            MOBILE_CHUNK_DIAGNOSTICS_ENABLED: {value: 'true', category: rollout}
             BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             FROM_SEGMENTS_CONTINUED_PROCESSING_MODE: {value: shadow, category: rollout}
             FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT: {value: '1', category: rollout}
