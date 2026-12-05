@@ -10,9 +10,9 @@ import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
-import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/pages/conversations/widgets/live_running_length.dart';
 import 'package:omi/pages/episodes/live_episode_clock.dart';
+import 'package:omi/pages/home/widgets/device_glyph.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/audio_sources/microphone_access.dart';
@@ -24,36 +24,36 @@ import 'package:omi/utils/l10n_extensions.dart';
 /// owner), so the pill then behaves exactly as it did before the phone mic returned.
 bool phoneMicSheetAvailable(BuildContext context) => context.read<CaptureProvider?>()?.showPhoneMicStart ?? false;
 
-/// Opens the sheet. [deviceName] is the paired pendant, or null when none is paired; [deviceImage]
-/// is its product glyph (an asset path), shown beside its status.
+/// Opens the sheet. [deviceName] is the paired device, or null when none is paired; [deviceImage]
+/// is its product image (an asset path) and [disconnectedSince] when the app saw its link drop.
 ///
-/// The sheet has no title: it is not an error. Its rows say where the pendant is and offer the
-/// phone, so a reader who records with the phone on purpose is not told something is wrong. It sits
-/// on [OmiColors.surface0] so its grouped cards read as cards, as Settings does.
+/// A paired device gets the device card: its image (greyed while away), name, one status line, one
+/// full-width Connect, and Record with Phone Mic as a plain line under it. Connect keeps the sheet
+/// open: it waits on itself, the image fills with colour and the sheet closes when the device is
+/// back, and an attempt that ends without it says the device is not nearby with Try Again.
+/// [onReconnect] completes when its attempt has ended, connected or not.
 Future<void> showPhoneMicSheet(
   BuildContext context, {
   required String? deviceName,
   String? deviceImage,
+  DateTime? disconnectedSince,
   required bool connecting,
-  required VoidCallback onReconnect,
+  required Future<void> Function() onReconnect,
   required VoidCallback onDeviceSettings,
   required VoidCallback onConnectDevice,
 }) {
   // Errors are shown on the page under the sheet, which stays mounted after the sheet closes.
   final page = context;
-  return showOmiSurfaceSheet<void>(
+  return showOmiSheet<void>(
     context: context,
-    surface: () => OmiColors.surface0,
-    builder: (sheet) => OmiSheetScaffold(
-        child: PhoneMicSheet(
+    builder: (sheet) => PhoneMicSheet(
       deviceName: deviceName,
       deviceImage: deviceImage,
+      disconnectedSince: disconnectedSince,
       connecting: connecting,
       onStart: () => startPhoneMicFrom(page, close: () => Navigator.of(sheet).pop()),
-      onReconnect: () {
-        Navigator.of(sheet).pop();
-        onReconnect();
-      },
+      onReconnect: onReconnect,
+      onBack: () => Navigator.of(sheet).maybePop(),
       onDeviceSettings: () {
         Navigator.of(sheet).pop();
         onDeviceSettings();
@@ -62,7 +62,7 @@ Future<void> showPhoneMicSheet(
         Navigator.of(sheet).pop();
         onConnectDevice();
       },
-    )),
+    ),
   );
 }
 
@@ -90,125 +90,223 @@ Future<void> startPhoneMicFrom(BuildContext page, {VoidCallback? close}) async {
   }
 }
 
-/// Two grouped cards. A paired pendant: its glyph, name and status (opens Device Settings) and
-/// Reconnect while no reconnect runs. No pendant: Connect Device. And the phone: Record with Phone
-/// Mic, first when there is no pendant to talk about.
+/// Where a Connect stands. The live provider state wins: a connected device is always [back], and a
+/// reconnect the app runs on its own shows as [connecting] too.
+enum _Link { away, connecting, back, notNearby }
+
+/// The phone mic sheet. A paired device: the device card. No device: Record with Phone Mic, then
+/// Connect Device.
 class PhoneMicSheet extends StatefulWidget {
   const PhoneMicSheet({
     super.key,
     required this.deviceName,
     this.deviceImage,
+    this.disconnectedSince,
     required this.connecting,
     required this.onStart,
     required this.onReconnect,
+    required this.onBack,
     required this.onDeviceSettings,
     required this.onConnectDevice,
   });
 
   final String? deviceName;
   final String? deviceImage;
+  final DateTime? disconnectedSince;
   final bool connecting;
   final Future<void> Function() onStart;
-  final VoidCallback onReconnect;
+  final Future<void> Function() onReconnect;
+
+  /// Closes the sheet once the device is back.
+  final VoidCallback onBack;
   final VoidCallback onDeviceSettings;
   final VoidCallback onConnectDevice;
+
+  /// A Connect that ends sooner (another attempt already running, a block) still shows its wait
+  /// this long before it says not nearby, so the card does not flash.
+  static const Duration minimumWait = Duration(seconds: 6);
+
+  /// No attempt waits longer than this before it says not nearby (ux-contract §17.9).
+  static const Duration attemptTimeout = Duration(seconds: 30);
+
+  /// How long the connected card stays before the sheet closes itself.
+  static const Duration backHold = Duration(milliseconds: 900);
 
   @override
   State<PhoneMicSheet> createState() => _PhoneMicSheetState();
 }
 
 class _PhoneMicSheetState extends State<PhoneMicSheet> {
-  // The phone row shows its wait on itself and ignores a second tap (ux-contract §17.9).
-  bool _starting = false;
+  bool _attempting = false;
+  bool _notNearby = false;
+  bool _closing = false;
 
-  Future<void> _start() async {
-    if (_starting) return;
-    setState(() => _starting = true);
-    try {
-      await widget.onStart();
-    } finally {
-      if (mounted) setState(() => _starting = false);
-    }
+  Future<void> _connect() async {
+    // One attempt at a time: ours, or one the app is already running on its own.
+    if (_attempting || (context.read<DeviceProvider?>()?.isConnecting ?? false)) return;
+    OmiHaptics.medium();
+    setState(() {
+      _attempting = true;
+      _notNearby = false;
+    });
+    final started = DateTime.now();
+    // Success is read from the device, not from the attempt: a failed or timed-out attempt simply
+    // ends, and the card below says not nearby. The reconnect owner logs the cause.
+    await Future.sync(widget.onReconnect)
+        .timeout(PhoneMicSheet.attemptTimeout)
+        .then<void>((_) {}, onError: (Object _) {});
+    final waited = DateTime.now().difference(started);
+    if (waited < PhoneMicSheet.minimumWait) await Future<void>.delayed(PhoneMicSheet.minimumWait - waited);
+    if (!mounted) return;
+    final connected = context.read<DeviceProvider?>()?.connectedDevice != null;
+    setState(() {
+      _attempting = false;
+      _notNearby = !connected;
+    });
+    if (!connected) OmiHaptics.error();
+  }
+
+  void _closeWhenBack() {
+    if (_closing) return;
+    _closing = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      OmiHaptics.success();
+      await Future<void>.delayed(PhoneMicSheet.backHold);
+      if (mounted) widget.onBack();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     // The capture layer may withdraw the phone while the sheet is open (the pendant came back, a
-    // call started); the row then goes away rather than failing on tap.
+    // call started); its line then goes away rather than failing on tap.
     final canStart = context.select<CaptureProvider?, bool>((c) => c?.showPhoneMicStart ?? false);
-    // Live, not the value at open: a reconnect that ends while the sheet is open brings Reconnect back
-    // instead of leaving a spinner with no end (ux-contract §17.9).
-    final connecting = context.select<DeviceProvider?, bool?>((d) => d?.isConnecting) ?? widget.connecting;
     final deviceName = widget.deviceName;
-    final paired = deviceName != null;
-
     final phone = canStart
-        ? OmiSettingsGroup(children: [
-            OmiSettingsRow(
-              key: const Key('phone_mic_sheet_start'),
-              leading: Icon(Icons.mic_rounded, color: OmiColors.textPrimary),
-              title: l10n.recordWithPhoneMic,
-              subtitle: l10n.recordWithPhoneMicSubtitle,
-              trailing: _starting ? const OmiSpinner(size: OmiSpinnerSize.small) : null,
-              showChevron: !_starting,
-              onTap: _starting ? null : () => unawaited(_start()),
-            ),
-          ])
+        // A plain line under Connect, lighter than it, the way a pairing card puts its second choice.
+        ? OmiButton(
+            key: const Key('phone_mic_sheet_start'),
+            variant: OmiButtonVariant.tertiary,
+            label: l10n.recordWithPhoneMic,
+            icon: Icons.mic_rounded,
+            expand: true,
+            labelStyle: OmiType.subhead.copyWith(fontWeight: FontWeight.w500),
+            onPressed: widget.onStart,
+          )
         : null;
 
-    final Widget device;
-    if (paired) {
-      final image = widget.deviceImage;
-      device = OmiSettingsGroup(children: [
-        OmiSettingsRow(
-          key: const Key('phone_mic_sheet_settings'),
-          leading: image == null
-              ? Icon(Icons.bluetooth_disabled_rounded, color: OmiColors.textPrimary)
-              : Image.asset(image, width: 28, height: 28, fit: BoxFit.contain),
-          title: deviceName,
-          subtitle: connecting ? l10n.deviceConnecting : l10n.disconnected,
-          trailing: connecting ? const OmiSpinner(size: OmiSpinnerSize.small) : null,
-          showChevron: true,
-          onTap: widget.onDeviceSettings,
-        ),
-        if (!connecting)
-          OmiSettingsRow(
-            key: const Key('phone_mic_sheet_reconnect'),
-            leading: Icon(Icons.refresh_rounded, color: OmiColors.textPrimary),
-            title: l10n.reconnect,
-            showChevron: false,
-            onTap: widget.onReconnect,
+    if (deviceName == null) {
+      return Column(
+        key: const Key('phone_mic_sheet'),
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (canStart)
+            OmiButton(
+              key: const Key('phone_mic_sheet_start'),
+              label: l10n.recordWithPhoneMic,
+              icon: Icons.mic_rounded,
+              expand: true,
+              onPressed: widget.onStart,
+            ),
+          const SizedBox(height: OmiSpacing.xs),
+          OmiButton.tertiary(
+            key: const Key('phone_mic_sheet_connect'),
+            label: l10n.connectDevice,
+            expand: true,
+            onPressed: widget.onConnectDevice,
           ),
-      ]);
-    } else {
-      device = OmiSettingsGroup(children: [
-        OmiSettingsRow(
-          key: const Key('phone_mic_sheet_connect'),
-          // The asset is white; tint it so it shows on the light sheet too.
-          leading: Image.asset(Assets.images.logoTransparent.path, width: 20, height: 20, color: OmiColors.textPrimary),
-          title: l10n.connectDevice,
-          onTap: widget.onConnectDevice,
-        ),
-      ]);
+          const SizedBox(height: OmiSpacing.sm),
+        ],
+      );
     }
 
-    // A paired pendant leads with where it is; with none, the phone is the way to record now.
-    final groups = <Widget>[
-      if (paired) device,
-      if (phone != null) phone,
-      if (!paired) device,
-    ];
+    // Live, not the values at open: an automatic reconnect counts, and a device that comes back
+    // while the sheet is open closes it.
+    final connected = context.select<DeviceProvider?, bool>((d) => d?.connectedDevice != null);
+    final providerConnecting = context.select<DeviceProvider?, bool?>((d) => d?.isConnecting) ?? widget.connecting;
+    final battery = context.select<DeviceProvider?, int>((d) => d?.displayBatteryLevel ?? -1);
+    final link = connected
+        ? _Link.back
+        : (_attempting || providerConnecting)
+            ? _Link.connecting
+            : _notNearby
+                ? _Link.notNearby
+                : _Link.away;
+    if (link == _Link.back) _closeWhenBack();
+
+    final since = widget.disconnectedSince;
+    final title = link == _Link.notNearby ? l10n.deviceLinkNotNearby(deviceName) : deviceName;
+    final status = switch (link) {
+      _Link.away => since != null
+          ? l10n.deviceLinkNotConnectedSince(OmiDateFormat.of(context).timestamp(since))
+          : l10n.deviceLinkNotConnected,
+      _Link.connecting => l10n.deviceConnecting,
+      _Link.back => battery > 0 ? '${l10n.connected} · $battery%' : l10n.connected,
+      _Link.notNearby => l10n.deviceLinkNotNearbyHint,
+    };
+    final image = widget.deviceImage;
+
     return Column(
       key: const Key('phone_mic_sheet'),
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (var i = 0; i < groups.length; i++) ...[
-          if (i > 0) const SizedBox(height: OmiSpacing.md),
-          groups[i],
+        // The device itself opens its settings, as a product image does in a device list.
+        Semantics(
+          button: true,
+          label: '$deviceName, ${l10n.deviceSettings}',
+          excludeSemantics: true,
+          onTap: widget.onDeviceSettings,
+          child: GestureDetector(
+            key: const Key('phone_mic_sheet_settings'),
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onDeviceSettings,
+            child: Column(
+              children: [
+                if (image != null) DeviceGlyph(image: image, size: 96, away: link != _Link.back),
+                const SizedBox(height: OmiSpacing.sm),
+                Text(title,
+                    key: const Key('phone_mic_sheet_title'),
+                    style: OmiType.title3,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis),
+                const SizedBox(height: OmiSpacing.xxs),
+                Text(status,
+                    key: const Key('phone_mic_sheet_status'),
+                    style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+                    textAlign: TextAlign.center),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: OmiSpacing.lg),
+        // The connected card keeps the button's space so nothing jumps before the sheet closes.
+        Visibility(
+          visible: link != _Link.back,
+          maintainSize: true,
+          maintainAnimation: true,
+          maintainState: true,
+          child: OmiButton(
+            key: const Key('phone_mic_sheet_reconnect'),
+            label: link == _Link.notNearby ? l10n.tryAgain : l10n.connect,
+            expand: true,
+            isLoading: link == _Link.connecting,
+            onPressed: link == _Link.back ? null : _connect,
+          ),
+        ),
+        if (phone != null) ...[
+          const SizedBox(height: OmiSpacing.xs),
+          Visibility(
+              visible: link != _Link.back,
+              maintainSize: true,
+              maintainAnimation: true,
+              maintainState: true,
+              child: phone),
         ],
-        const SizedBox(height: OmiSpacing.md),
+        const SizedBox(height: OmiSpacing.sm),
       ],
     );
   }
@@ -234,7 +332,7 @@ class PhoneMicRecordingPillContent extends StatelessWidget {
       children: [
         Icon(Icons.circle, size: 8, color: paused ? OmiColors.textTertiary : OmiColors.danger),
         const SizedBox(width: 6),
-        Text(context.l10n.phone, style: style),
+        Text(context.l10n.phone, style: style, maxLines: 1, softWrap: false),
         // A clock (0:42, 12:05) rather than the list's 42s / 3m 12s, so the header does not jump.
         if (startedAt != null)
           LiveEpisodeClock(
@@ -245,6 +343,8 @@ class PhoneMicRecordingPillContent extends StatelessWidget {
               return Padding(
                 padding: const EdgeInsets.only(left: 6),
                 child: Text(OmiDuration.offset(seconds),
+                    maxLines: 1,
+                    softWrap: false,
                     style: style.copyWith(
                         fontWeight: FontWeight.w500,
                         color: OmiColors.textSecondary,

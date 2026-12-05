@@ -24,6 +24,7 @@ import 'package:omi/pages/conversations/home/home_live_rows.dart';
 import 'package:omi/pages/conversations/home/home_model.dart';
 import 'package:omi/pages/conversations/widgets/live_running_length.dart';
 import 'package:omi/pages/home/widgets/battery_info_widget.dart';
+import 'package:omi/pages/home/widgets/device_glyph.dart';
 import 'package:omi/pages/home/widgets/phone_mic_sheet.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
@@ -32,6 +33,7 @@ import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/audio_sources/microphone_access.dart';
 import 'package:omi/services/capture/finish_outcome.dart';
+import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/sockets/local_stt_failure.dart';
 import 'package:omi/ui/ui.dart';
@@ -44,18 +46,32 @@ import '../../helpers/sfpro_font_fixtures.dart';
 /// pill that stands for it while it records, and the shared Finish, the one operation that stops it. With `--dart-define=PHONE_MIC_RENDER_OUTPUT=<dir>` it also writes
 /// the PNGs used as PR evidence.
 
-/// The header pill's device states: [paired] null for no pendant at all; never connected here.
+/// The header pill's device states: [paired] null for no pendant at all; [connectedDevice] set when
+/// a test brings the pendant back.
 class _FakeDevice extends ChangeNotifier implements DeviceProvider {
   _FakeDevice({this.paired});
   final BtDevice? paired;
   @override
-  BtDevice? get connectedDevice => null;
+  BtDevice? connectedDevice;
   @override
   BtDevice? get pairedDevice => paired;
   @override
   bool isConnecting = false;
   @override
-  int get displayBatteryLevel => -1;
+  int displayBatteryLevel = -1;
+
+  /// The sheet's Connect: shows as connecting until its (fake, two-second) attempt ends.
+  int userReconnects = 0;
+  @override
+  Future<void> reconnectSavedDeviceFromUser(String trigger) async {
+    userReconnects++;
+    isConnecting = true;
+    notifyListeners();
+    await Future<void>.delayed(const Duration(seconds: 2));
+    isConnecting = false;
+    notifyListeners();
+  }
+
   @override
   bool get isCharging => false;
   @override
@@ -302,8 +318,10 @@ void main() {
     await tester.pump();
     // Asset images decode off the fake clock: load the pendant glyph before any screenshot.
     {
-      final glyph = AssetImage(
-          paired != null ? DeviceUtils.getDeviceImageFromBtDevice(paired) : Assets.images.logoTransparent.path);
+      final glyph = AssetImage(paired != null
+          ? DeviceUtils.getDeviceImagePath(
+              deviceType: paired.type, modelNumber: paired.modelNumber, deviceName: paired.name)
+          : Assets.images.logoTransparent.path);
       await tester.runAsync(() => precacheImage(glyph, tester.element(find.byType(BatteryInfoWidget))));
       await tester.pump();
     }
@@ -319,87 +337,207 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  _FakeDevice device(WidgetTester tester) => tester.element(pill).read<DeviceProvider>() as _FakeDevice;
+  final connect = find.byKey(const Key('phone_mic_sheet_reconnect'));
+  final title = find.byKey(const Key('phone_mic_sheet_title'));
+  final status = find.byKey(const Key('phone_mic_sheet_status'));
+  String textOf(WidgetTester tester, Finder f) => tester.widget<Text>(f).data!;
+  bool glyphAway(WidgetTester tester, Finder within) =>
+      tester.widget<DeviceGlyph>(find.descendant(of: within, matching: find.byType(DeviceGlyph))).away;
+
+  /// The sheet's spinners never settle: tap, then wait out the sheet's arrival.
+  Future<void> openBusySheet(WidgetTester tester) async {
+    await tester.tap(pill);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+  }
+
+  group('The header pill', () {
+    testWidgets('away: the greyed pendant and "Not connected", no slash and no ring', (tester) async {
+      await pumpHeader(tester, _FakeCapture(), paired: omi);
+      expect(find.descendant(of: pill, matching: find.text('Not connected')), findsOneWidget);
+      expect(find.text('Disconnected'), findsNothing);
+      expect(glyphAway(tester, pill), isTrue);
+      expect(find.descendant(of: pill, matching: find.byType(OmiActivityRing)), findsNothing);
+      expect(find.descendant(of: pill, matching: find.byType(CustomPaint)), findsNothing);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('connected: full colour and the battery, no ring around the pendant', (tester) async {
+      await pumpHeader(tester, _FakeCapture(), paired: omi);
+      device(tester)
+        ..connectedDevice = omi
+        ..displayBatteryLevel = 82
+        ..notifyListeners();
+      await tester.pump();
+      expect(find.descendant(of: pill, matching: find.text('82%')), findsOneWidget);
+      expect(glyphAway(tester, pill), isFalse);
+      expect(find.descendant(of: pill, matching: find.byType(OmiActivityRing)), findsNothing);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('every pill state stays one line at the largest text size', (tester) async {
+      final capture = _FakeCapture();
+      await pumpHeader(tester, capture, paired: omi);
+      tester.platformDispatcher.textScaleFactorTestValue = 3.0;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      void oneLine(String state) {
+        expect(tester.takeException(), isNull, reason: state);
+        final texts = tester.widgetList<Text>(find.descendant(of: pill, matching: find.byType(Text)));
+        expect(texts, isNotEmpty, reason: state);
+        for (final text in texts) {
+          expect(text.maxLines, 1, reason: '$state: "${text.data}"');
+          expect(text.softWrap, isFalse, reason: '$state: "${text.data}"');
+        }
+        // 36pt pill inside a 44pt target: never taller, so never two rows.
+        expect(tester.getSize(pill).height, lessThanOrEqualTo(44), reason: state);
+      }
+
+      await tester.pump();
+      oneLine('away');
+      device(tester)
+        ..isConnecting = true
+        ..notifyListeners();
+      await tester.pump();
+      oneLine('connecting');
+      device(tester)
+        ..isConnecting = false
+        ..connectedDevice = omi
+        ..displayBatteryLevel = 82
+        ..notifyListeners();
+      await tester.pump();
+      oneLine('connected');
+      device(tester)
+        ..connectedDevice = null
+        ..notifyListeners();
+      capture
+        ..liveCaptureSource = 'phone'
+        ..recordingState = RecordingState.record
+        ..liveCaptureStartedAt = DateTime.now().subtract(const Duration(minutes: 12))
+        ..notifyListeners();
+      await tester.pump();
+      oneLine('phone recording');
+      debugDefaultTargetPlatformOverride = null;
+    });
+  });
+
   group('Start: the device pill\'s sheet', () {
     tearDown(() => LiveRunningLength.now = () => DateTime.now());
 
-    testWidgets('a disconnected pendant\'s pill opens a sheet: the pendant and Reconnect, then the phone',
+    testWidgets('a disconnected pendant opens the device card: image, name, one status, Connect, then the phone',
         (tester) async {
       final capture = _FakeCapture();
-      await pumpHeader(tester, capture, paired: omi);
-      expect(find.text('Disconnected'), findsOneWidget);
+      await pumpHeader(tester, capture, paired: omi, height: 620);
       // Home itself offers nothing: the pill is the one way in.
       expect(find.text('Record with Phone Mic'), findsNothing);
       await openSheet(tester);
       expect(sheet, findsOneWidget);
-      // Not an error dialog: no alarm title, and "Disconnected" once in the sheet, on the pendant's row.
       expect(find.text('Device Not Connected'), findsNothing);
-      final settingsRow = find.byKey(const Key('phone_mic_sheet_settings'));
-      expect(find.descendant(of: settingsRow, matching: find.text('Omi')), findsOneWidget);
-      expect(find.descendant(of: sheet, matching: find.text('Disconnected')), findsOneWidget);
-      expect(record, findsOneWidget);
-      // The pendant leads; the phone follows.
-      expect(tester.getTopLeft(settingsRow).dy, lessThan(tester.getTopLeft(record).dy));
-      expect(find.byKey(const Key('phone_mic_sheet_reconnect')), findsOneWidget);
-      expect(find.byKey(const Key('phone_mic_sheet_settings')), findsOneWidget);
-      expect(find.byKey(const Key('phone_mic_sheet_connect')), findsNothing);
+      expect(textOf(tester, title), 'Omi');
+      expect(textOf(tester, status), 'Not connected');
+      expect(glyphAway(tester, sheet), isTrue);
+      expect(find.descendant(of: connect, matching: find.text('Connect')), findsOneWidget);
+      expect(find.descendant(of: record, matching: find.text('Record with Phone Mic')), findsOneWidget);
+      // The phone is the quiet line under Connect, and nothing spins around the pendant.
+      expect(tester.getTopLeft(connect).dy, lessThan(tester.getTopLeft(record).dy));
+      expect(find.descendant(of: sheet, matching: find.byType(OmiActivityRing)), findsNothing);
       await shoot(tester, '001-mobile-ios-disconnected-pill-phone-mic-sheet');
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('while the pendant reconnects the sheet drops Reconnect, and brings it back when that ends',
+    testWidgets('the status says since when, from the moment the app saw the link drop', (tester) async {
+      await pumpHeader(tester, _FakeCapture(), paired: omi, height: 620);
+      await SharedPreferencesUtil().saveString('uid', 'u1');
+      PendantAbsence.instance.observeAbsence('u1');
+      await openSheet(tester);
+      expect(textOf(tester, status), startsWith('Not connected since '));
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('Connect waits on itself, then the image fills and the sheet closes when the pendant is back',
         (tester) async {
-      final capture = _FakeCapture();
-      await pumpHeader(tester, capture, paired: omi);
-      (tester.element(pill).read<DeviceProvider>() as _FakeDevice)
+      await pumpHeader(tester, _FakeCapture(), paired: omi, height: 620);
+      await openSheet(tester);
+      await tester.tap(connect);
+      await tester.pump();
+      expect(textOf(tester, status), 'Connecting…');
+      expect(find.descendant(of: connect, matching: find.byType(OmiSpinner)), findsOneWidget);
+      expect(sheet, findsOneWidget);
+      // The pill under the sheet says the same thing.
+      expect(device(tester).userReconnects, 1);
+      expect(find.descendant(of: pill, matching: find.text('Connecting…')), findsOneWidget);
+      // Let the spinner draw its arc before the evidence frame.
+      await tester.pump(const Duration(milliseconds: 350));
+      await shoot(tester, '006-mobile-ios-reconnecting-phone-mic-sheet');
+
+      device(tester)
+        ..connectedDevice = omi
+        ..displayBatteryLevel = 82
+        ..notifyListeners();
+      await tester.pump();
+      expect(textOf(tester, status), 'Connected · 82%');
+      expect(glyphAway(tester, sheet), isFalse);
+      await tester.pump(const Duration(milliseconds: 300));
+      await shoot(tester, '008-mobile-ios-back-phone-mic-sheet');
+      await tester.pump(PhoneMicSheet.backHold);
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+      await tester.pump(PhoneMicSheet.minimumWait);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('an attempt that ends without the pendant says it is not nearby, with Try Again', (tester) async {
+      await pumpHeader(tester, _FakeCapture(), paired: omi, height: 620);
+      await openSheet(tester);
+      await tester.tap(connect);
+      await tester.pump();
+      await tester.pump(PhoneMicSheet.minimumWait);
+      await tester.pumpAndSettle();
+      expect(textOf(tester, title), "Omi isn't nearby");
+      expect(textOf(tester, status), "Bring it close, or check that it's charged");
+      expect(find.descendant(of: connect, matching: find.text('Try Again')), findsOneWidget);
+      expect(record, findsOneWidget);
+      await shoot(tester, '009-mobile-ios-not-nearby-phone-mic-sheet');
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('a reconnect the app runs on its own shows as Connecting, and Connect returns when it ends',
+        (tester) async {
+      await pumpHeader(tester, _FakeCapture(), paired: omi, height: 620);
+      device(tester)
         ..isConnecting = true
         ..notifyListeners();
       await tester.pump();
-      // The reconnect spinner never settles: wait out the sheet's arrival instead.
-      await tester.tap(pill);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 600));
-      expect(find.descendant(of: find.byKey(const Key('phone_mic_sheet_settings')), matching: find.text('Connecting…')),
-          findsOneWidget);
-      expect(find.descendant(of: find.byKey(const Key('phone_mic_sheet_settings')), matching: find.byType(OmiSpinner)),
-          findsOneWidget);
-      expect(record, findsOneWidget);
-      expect(find.byKey(const Key('phone_mic_sheet_reconnect')), findsNothing);
-      await shoot(tester, '006-mobile-ios-reconnecting-phone-mic-sheet');
-
-      // The reconnect ends while the sheet is open: the spinner goes and Reconnect comes back.
-      (tester.element(pill).read<DeviceProvider>() as _FakeDevice)
+      expect(find.descendant(of: pill, matching: find.text('Connecting…')), findsOneWidget);
+      await openBusySheet(tester);
+      expect(textOf(tester, status), 'Connecting…');
+      expect(find.descendant(of: connect, matching: find.byType(OmiSpinner)), findsOneWidget);
+      device(tester)
         ..isConnecting = false
         ..notifyListeners();
       await tester.pumpAndSettle();
-      expect(
-          find.descendant(of: find.byKey(const Key('phone_mic_sheet_settings')), matching: find.text('Disconnected')),
-          findsOneWidget);
-      expect(find.descendant(of: sheet, matching: find.byType(OmiSpinner)), findsNothing);
-      expect(find.byKey(const Key('phone_mic_sheet_reconnect')), findsOneWidget);
+      expect(textOf(tester, status), 'Not connected');
+      expect(find.descendant(of: connect, matching: find.text('Connect')), findsOneWidget);
       debugDefaultTargetPlatformOverride = null;
     });
 
     testWidgets('the sheet reads the same in light mode', (tester) async {
-      final capture = _FakeCapture();
-      await pumpHeader(tester, capture, paired: omi, brightness: Brightness.light);
+      await pumpHeader(tester, _FakeCapture(), paired: omi, height: 620, brightness: Brightness.light);
       await openSheet(tester);
       expect(sheet, findsOneWidget);
-      expect(record, findsOneWidget);
       await shoot(tester, '007-mobile-ios-light-disconnected-phone-mic-sheet');
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('with no pendant at all, Connect opens the same sheet with Connect Device', (tester) async {
+    testWidgets('with no pendant at all, Connect opens Record with Phone Mic, then Connect Device', (tester) async {
       final capture = _FakeCapture();
       await pumpHeader(tester, capture);
       expect(find.text('Connect'), findsOneWidget);
       await openSheet(tester);
       expect(record, findsOneWidget);
-      expect(find.text("Record and transcribe with this phone's microphone"), findsOneWidget);
       expect(find.byKey(const Key('phone_mic_sheet_connect')), findsOneWidget);
-      expect(find.byKey(const Key('phone_mic_sheet_reconnect')), findsNothing);
+      expect(connect, findsNothing);
       expect(find.byKey(const Key('phone_mic_sheet_settings')), findsNothing);
-      // With no pendant the phone comes first.
       expect(tester.getTopLeft(record).dy,
           lessThan(tester.getTopLeft(find.byKey(const Key('phone_mic_sheet_connect'))).dy));
       await shoot(tester, '002-mobile-ios-no-device-pill-phone-mic-sheet');
@@ -429,11 +567,11 @@ void main() {
       final capture = _FakeCapture()
         ..startGate = Completer<void>()
         ..liveCaptureStartedAt = start;
-      await pumpHeader(tester, capture, paired: omi);
+      await pumpHeader(tester, capture, paired: omi, height: 620);
       await openSheet(tester);
       await tester.tap(record);
       await tester.pump();
-      // A second tap while starting does nothing; the row shows its wait.
+      // A second tap while starting does nothing; the button shows its wait.
       expect(find.descendant(of: record, matching: find.byType(OmiSpinner)), findsOneWidget);
       await tester.tap(record, warnIfMissed: false);
       await tester.pump();
@@ -446,7 +584,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 600));
       expect(sheet, findsNothing);
       expect(find.byKey(const Key('phone_mic_recording_pill')), findsOneWidget);
-      expect(find.text('Disconnected'), findsNothing);
+      expect(find.text('Not connected'), findsNothing);
       expect(find.text('Phone'), findsWidgets);
       expect(find.text('0:42'), findsOneWidget);
       expect(find.semantics.byLabel('Listening, Phone'), findsOneWidget);
@@ -469,7 +607,7 @@ void main() {
 
     testWidgets('the sheet withdraws Record when the capture layer withdraws the phone', (tester) async {
       final capture = _FakeCapture();
-      await pumpHeader(tester, capture, paired: omi);
+      await pumpHeader(tester, capture, paired: omi, height: 620);
       await openSheet(tester);
       expect(record, findsOneWidget);
       capture
@@ -477,13 +615,13 @@ void main() {
         ..notifyListeners();
       await tester.pump();
       expect(record, findsNothing);
-      expect(find.byKey(const Key('phone_mic_sheet_reconnect')), findsOneWidget);
+      expect(connect, findsOneWidget);
       debugDefaultTargetPlatformOverride = null;
     });
 
     testWidgets('a Start that fails closes the sheet and says so with Try Again, which starts again', (tester) async {
       final capture = _FakeCapture()..startError = StateError('mic failed');
-      await pumpHeader(tester, capture, paired: omi);
+      await pumpHeader(tester, capture, paired: omi, height: 620);
       await openSheet(tester);
       await tester.tap(record);
       await tester.pumpAndSettle();
@@ -504,7 +642,7 @@ void main() {
 
     testWidgets('a denied microphone says so with Open Settings, not Try Again', (tester) async {
       final capture = _FakeCapture()..startError = const MicrophonePermissionDenied();
-      await pumpHeader(tester, capture, paired: omi);
+      await pumpHeader(tester, capture, paired: omi, height: 620);
       await openSheet(tester);
       await tester.tap(record);
       await tester.pumpAndSettle();
