@@ -43,6 +43,15 @@ export 'package:omi/models/local_recording.dart' show phoneOnlyMaxAgeDays, phone
 /// From this age on, a recording kept on the phone is worth an alert.
 const int phoneOnlyWarnAgeDays = 45;
 
+/// Recordings made before this moment never bring back the old-audio row. On this date the unified
+/// WAL custody migration (846967bfc48, "unify native phone recordings under WAL custody") turned
+/// every older unsent native recording into a held one, so a backlog the person never chose to keep
+/// would otherwise all age into the row at once. A fixed historical date, not a rolling window, so it
+/// needs no flag. Only the aging trigger and the row's count and "Send before" date ignore these
+/// recordings: a failed send or a full phone still shows, and the sheet and the Activity log list
+/// them as usual (Transcribe under 60 days, Too old to transcribe after).
+final DateTime phoneOnlyAgingBacklogCutoff = DateTime.utc(2026, 10, 22);
+
 /// How long a swipe and Remind Me in 3 Days hide the card.
 const Duration phoneOnlySnoozeLength = Duration(days: 3);
 
@@ -99,10 +108,17 @@ class PhoneOnlyAlertState {
   /// oldest first.
   final List<LocalRecording> recordings;
 
-  /// When the oldest recording that can still be sent reaches the server's age limit.
+  /// The recordings the row counts: [recordings] without the pre-migration backlog
+  /// ([phoneOnlyAgingBacklogCutoff]).
+  List<LocalRecording> get counted => [
+        for (final r in recordings)
+          if (!_inBacklog(r)) r,
+      ];
+
+  /// When the oldest counted recording that can still be sent reaches the server's age limit.
   DateTime? get sendBefore {
     for (final r in recordings) {
-      if (_canSend(r)) return r.startedAt.add(const Duration(days: phoneOnlyMaxAgeDays));
+      if (_canSend(r) && !_inBacklog(r)) return r.startedAt.add(const Duration(days: phoneOnlyMaxAgeDays));
     }
     return null;
   }
@@ -111,6 +127,8 @@ class PhoneOnlyAlertState {
   /// is a problem: the row stays until it is fixed.
   bool get dismissible => keys.every((k) => k.startsWith('aging:'));
 }
+
+bool _inBacklog(LocalRecording r) => r.startedAt.isBefore(phoneOnlyAgingBacklogCutoff);
 
 /// Waiting to be sent, or failed where sending again can help.
 bool _canSend(LocalRecording r) =>
@@ -164,7 +182,9 @@ PhoneOnlyAlertState? phoneOnlyAlert({
   // is still paused, which errs on the side of not losing audio.
   if (storage != null) add(PhoneOnlyTrigger.storage, 'storage:${storage.engagedAt.millisecondsSinceEpoch}');
   for (final r in kept) {
-    if (_canSend(r) && phoneOnlyAgeDays(r, now) >= phoneOnlyWarnAgeDays) add(PhoneOnlyTrigger.aging, 'aging:${r.id}');
+    if (_canSend(r) && !_inBacklog(r) && phoneOnlyAgeDays(r, now) >= phoneOnlyWarnAgeDays) {
+      add(PhoneOnlyTrigger.aging, 'aging:${r.id}');
+    }
     if (r.state == LocalRecordingState.failed && r.retryCanHelp) add(PhoneOnlyTrigger.failed, 'failed:${r.id}');
   }
   final shown = trigger;
@@ -295,7 +315,7 @@ class _PhoneOnlyAlertCardState extends State<PhoneOnlyAlertCard> {
         ),
       PhoneOnlyTrigger.aging => (
           Icons.smartphone_rounded,
-          l10n.phoneOnlyCardTitle(alert.recordings.length),
+          l10n.phoneOnlyCardTitle(alert.counted.length),
           l10n.phoneOnlySendBefore(dates.monthDay(alert.sendBefore!)),
         ),
       PhoneOnlyTrigger.failed => (

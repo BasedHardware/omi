@@ -318,17 +318,19 @@ void main() {
   });
 
   testWidgets('Home: the phone-only card and its sheet', (tester) async {
-    await withClock(Clock.fixed(_now), () async {
+    // A clock after the October backlog cutoff (phoneOnlyAgingBacklogCutoff), where old audio ages into the row.
+    final now = DateTime(2027, 1, 8, 15);
+    await withClock(Clock.fixed(now), () async {
       final recordings = _Recordings([
         // Past the 60-day limit: listed in the sheet as too old to transcribe, never counted.
-        _rec('ancient', DateTime(2026, 9, 28, 8, 5), 1500),
-        _rec('old', DateTime(2026, 10, 19, 18, 40), 2280),
-        _rec('new', DateTime(2026, 11, 30, 11, 15), 720),
+        _rec('ancient', DateTime(2026, 11, 1, 8, 5), 1500),
+        _rec('old', DateTime(2026, 11, 22, 18, 40), 2280),
+        _rec('new', DateTime(2027, 1, 3, 11, 15), 720),
       ]);
       final alert = phoneOnlyAlert(
         recordings: recordings.recordings,
         onDeviceActive: false,
-        now: _now,
+        now: now,
       )!;
       await pump(
         tester,
@@ -340,7 +342,7 @@ void main() {
                 alert: PhoneOnlyAlertState(trigger: PhoneOnlyTrigger.failed, keys: const {
                   'failed:x'
                 }, recordings: [
-                  _rec('x', DateTime(2026, 12, 3, 9), 300),
+                  _rec('x', DateTime(2027, 1, 6, 9), 300),
                 ]),
               ),
               const PhoneOnlyAlertCard(

@@ -16,7 +16,8 @@ import 'package:omi/models/local_recording.dart';
 import 'package:omi/pages/home/widgets/phone_only_alert.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
 
-final _now = DateTime(2026, 12, 5, 12);
+// After the October backlog cutoff (phoneOnlyAgingBacklogCutoff), so 45-60 day old fixtures age normally.
+final _now = DateTime(2027, 1, 20, 12);
 
 class _Recordings extends ChangeNotifier implements LocalRecordingsProvider {
   _Recordings(this._recordings);
@@ -106,7 +107,7 @@ void main() {
       await tester.pumpWidget(_app(recordings, alert));
       await tester.pump();
       expect(find.text('2 recordings only on this phone'), findsOneWidget);
-      expect(find.text('Send before Dec 18'), findsOneWidget);
+      expect(find.text('Send before Feb 2'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('phone_only_alert_card')));
       await tester.pumpAndSettle();

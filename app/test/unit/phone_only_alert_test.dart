@@ -5,10 +5,11 @@ import 'package:omi/models/local_recording.dart';
 import 'package:omi/pages/home/widgets/phone_only_alert.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart' show CaptureStorageAtRisk;
 
-final _now = DateTime(2026, 12, 5, 12);
+// After the October backlog cutoff (phoneOnlyAgingBacklogCutoff), so 45-60 day old fixtures age normally.
+final _now = DateTime(2027, 1, 20, 12);
 
 final _full = CaptureStorageAtRisk(
-  engagedAt: DateTime(2026, 12, 5, 9),
+  engagedAt: DateTime(2027, 1, 20, 9),
   blockedCount: 2,
   retainedCount: 4,
   reason: 'disk_reserve',
@@ -87,6 +88,36 @@ void main() {
     expect(alert.recordings.map((r) => r.id), ['old', 'new']);
     expect(alert.keys, {'aging:old'});
     expect(alert.sendBefore, alert.recordings.first.startedAt.add(const Duration(days: 60)));
+  });
+
+  test('the October backlog never brings the old-audio row back, and is not counted', () {
+    LocalRecording at(String id, DateTime when, {LocalRecordingState state = LocalRecordingState.pending}) =>
+        LocalRecording(
+          fileName: id,
+          filePath: '/tmp/$id',
+          timerStart: when.millisecondsSinceEpoch ~/ 1000,
+          codec: BleAudioCodec.opus,
+          frameSize: 160,
+          sizeBytes: 1000,
+          seconds: 600,
+          state: state,
+        );
+    final oct20 = at('oct20', DateTime.utc(2026, 10, 20, 12));
+    final oct23 = at('oct23', DateTime.utc(2026, 10, 23, 12));
+    expect(_alert([oct20], now: DateTime.utc(2026, 12, 9, 12)), isNull, reason: '50 days old, before the migration');
+    final shown = _alert([oct23], now: DateTime.utc(2026, 12, 7, 12))!;
+    expect(shown.trigger, PhoneOnlyTrigger.aging, reason: '45 days old, after the migration');
+
+    final both = _alert([oct20, oct23], now: DateTime.utc(2026, 12, 7, 12))!;
+    expect(both.keys, {'aging:oct23'});
+    expect(both.counted.map((r) => r.id), ['oct23']);
+    expect(both.recordings.map((r) => r.id), ['oct20', 'oct23'], reason: 'the sheet still lists it');
+    expect(both.sendBefore, oct23.startedAt.add(const Duration(days: 60)));
+
+    final failed = at('oct20-failed', DateTime.utc(2026, 10, 20, 12), state: LocalRecordingState.failed);
+    expect(_alert([failed], now: DateTime.utc(2026, 12, 9, 12))!.trigger, PhoneOnlyTrigger.failed,
+        reason: 'a failed send is unchanged');
+    expect(_alert([oct20], storage: _full, now: DateTime.utc(2026, 12, 9, 12))!.trigger, PhoneOnlyTrigger.storage);
   });
 
   test('only old audio that can still be sent ages into an alert', () {
