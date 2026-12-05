@@ -333,19 +333,27 @@ class EvaluateAndOverrideTests(unittest.TestCase):
         )
         self.assertEqual(bad.action, "halt")
         self.assertIn("BREACH", bad.reason)
-        # Enabled + healthy -> proceed
+        # Enabled + healthy -> proceed (and verify documented firebase_sessions schema columns)
+        seen_sql: list[str] = []
+
+        def good_bq(_p, sql):
+            seen_sql.append(sql)
+            return [
+                {"build_version": "1690", "total_installs": 200, "crashed_installs": 2},
+                {"build_version": "1695", "total_installs": 100, "crashed_installs": 1},
+            ]
+
         good = health.check_crashlytics_bq(
             "ios",
             "1695",
             stage="hop",
             env={"CRASHLYTICS_BQ_PROJECT": "based-hardware-prod"},
-            bq_query=lambda _p, _s: [
-                {"build_version": "1690", "total_installs": 200, "crashed_installs": 2},
-                {"build_version": "1695", "total_installs": 100, "crashed_installs": 1},
-            ],
+            bq_query=good_bq,
         )
         self.assertEqual(good.action, "proceed")
         self.assertIn("OK", good.reason)
+        self.assertIn("application.build_version", seen_sql[0])
+        self.assertIn("instance_id", seen_sql[0])
 
     def test_weighted_pendant_count_alone_never_satisfies_raw_sample_floor(self):
         # 10 raw observed pendant users at 2% = 500 weighted, which must NOT trigger ratio comparison!

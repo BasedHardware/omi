@@ -773,11 +773,12 @@ def check_crashlytics_bq(
             out.append(dict(zip(fields, vals)))
         return out
 
-    # Join firebase_sessions (all active installations denominator) LEFT JOIN
-    # firebase_crashlytics (fatal crashes) so crash-free builds report 0% crashes.
+    # Join firebase_sessions (all active installations denominator, documented schema:
+    # application.build_version + instance_id) LEFT JOIN firebase_crashlytics
+    # (fatal crashes: application.build_version + installation_uuid).
     sql = (
         f"WITH sessions AS ("
-        f"  SELECT app_version_code AS build_version, COUNT(DISTINCT installation_uuid) AS total_installs "
+        f"  SELECT application.build_version AS build_version, COUNT(DISTINCT instance_id) AS total_installs "
         f"  FROM `{project}.{sessions_table}` "
         f"  WHERE event_timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 7 DAY) "
         f"  GROUP BY build_version"
