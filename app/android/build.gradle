@@ -19,12 +19,6 @@ allprojects {
 allprojects {
     repositories {
         google()
-        // Same throttling exposure as pluginManagement in settings.gradle:
-        // resolve Maven Central artifacts through Google's mirror first and
-        // keep the canonical repositories as fallbacks.
-        maven {
-            url 'https://maven-central.storage-download.googleapis.com/maven2/'
-        }
         mavenCentral()
     }
     subprojects {

@@ -750,10 +750,6 @@ jobs:
         working-directory: app
         run: dart run build_runner build --delete-conflicting-outputs
 
-      # gradlew, gradle-wrapper.jar, and local.properties are gitignored.
-      # On main they were created by the APK compile in the same job before
-      # this Gradle task ran. The parallel job never compiles an APK, so
-      # generate those files only (`--config-only`).
       - name: Route Maven Central through its mirror
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         # Flutter's included Gradle plugin build has no pluginManagement
@@ -765,6 +761,10 @@ jobs:
           mkdir -p "$gradle_home/init.d"
           cp .github/scripts/maven-central-mirror.init.gradle "$gradle_home/init.d/00-maven-central-mirror.init.gradle"
 
+      # gradlew, gradle-wrapper.jar, and local.properties are gitignored.
+      # On main they were created by the APK compile in the same job before
+      # this Gradle task ran. The parallel job never compiles an APK, so
+      # generate those files only (`--config-only`).
       - name: Generate Android Gradle wrapper
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
