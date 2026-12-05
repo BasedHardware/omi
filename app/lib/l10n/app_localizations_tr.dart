@@ -16704,6 +16704,22 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String get deviceLinkNotConnected => 'Bağlı değil';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return '$time itibarıyla bağlı değil';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device yakında değil';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Yakınına getirin veya şarjlı olduğunu kontrol edin';
+
+  @override
   String get yourDaysTitle => 'Günleriniz';
 
   @override

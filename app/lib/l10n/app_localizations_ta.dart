@@ -16821,6 +16821,23 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
+  String get deviceLinkNotConnected => 'இணைக்கப்படவில்லை';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return '$time முதல் இணைக்கப்படவில்லை';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device அருகில் இல்லை';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint =>
+      'அதை அருகில் கொண்டுவாருங்கள் அல்லது அது சார்ஜ் செய்யப்பட்டுள்ளதா எனச் சரிபார்க்கவும்';
+
+  @override
   String get yourDaysTitle => 'உங்கள் நாட்கள்';
 
   @override

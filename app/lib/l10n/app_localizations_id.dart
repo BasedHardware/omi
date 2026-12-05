@@ -16710,6 +16710,22 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String get deviceLinkNotConnected => 'Tidak terhubung';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Tidak terhubung sejak $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device tidak berada di dekat Anda';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Dekatkan perangkat, atau pastikan baterainya terisi';
+
+  @override
   String get yourDaysTitle => 'Hari-harimu';
 
   @override

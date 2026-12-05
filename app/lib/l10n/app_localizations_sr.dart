@@ -16700,6 +16700,22 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
+  String get deviceLinkNotConnected => 'Није повезан';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Није повезан од $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device није у близини';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Приблизите га или проверите да ли је напуњен';
+
+  @override
   String get yourDaysTitle => 'Ваши дани';
 
   @override

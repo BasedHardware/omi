@@ -16695,6 +16695,22 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
+  String get deviceLinkNotConnected => 'Ikke tilkoblet';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Ikke tilkoblet siden $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device er ikke i nærheten';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Hold den nær deg, eller sjekk at den er ladet';
+
+  @override
   String get yourDaysTitle => 'Dine dager';
 
   @override

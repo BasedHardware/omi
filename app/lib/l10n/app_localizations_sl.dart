@@ -16719,6 +16719,22 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
+  String get deviceLinkNotConnected => 'Ni priključen';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Ni priključen od $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device ni v bližini';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Približajte ga ali preverite, ali je napolnjen';
+
+  @override
   String get yourDaysTitle => 'Vaši dnevi';
 
   @override

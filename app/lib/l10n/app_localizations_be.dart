@@ -16732,6 +16732,22 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
+  String get deviceLinkNotConnected => 'Не падключана';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Не падключана з $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return 'Поблизу няма $device';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Паднясіце прыладу бліжэй або праверце, ці яна зараджана';
+
+  @override
   String get yourDaysTitle => 'Вашы дні';
 
   @override

@@ -16674,6 +16674,22 @@ class AppLocalizationsHi extends AppLocalizations {
   }
 
   @override
+  String get deviceLinkNotConnected => 'कनेक्ट नहीं है';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return '$time से कनेक्ट नहीं है';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device आस-पास नहीं है';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'इसे पास लाएँ या जांचें कि यह चार्ज है';
+
+  @override
   String get yourDaysTitle => 'आपके दिन';
 
   @override

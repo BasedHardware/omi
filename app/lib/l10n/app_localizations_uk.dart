@@ -16726,6 +16726,22 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
+  String get deviceLinkNotConnected => 'Не підключено';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Не підключено з $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return 'Поруч немає $device';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Піднесіть ближче або перевірте, чи він заряджений';
+
+  @override
   String get yourDaysTitle => 'Ваші дні';
 
   @override

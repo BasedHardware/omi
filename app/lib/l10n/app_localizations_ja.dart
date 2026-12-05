@@ -16434,6 +16434,22 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get deviceLinkNotConnected => '未接続';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return '$time以降未接続';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$deviceが近くにありません';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => '近くに置くか、充電を確認してください';
+
+  @override
   String get yourDaysTitle => 'あなたの日々';
 
   @override

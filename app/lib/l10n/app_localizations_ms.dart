@@ -16732,6 +16732,22 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
+  String get deviceLinkNotConnected => 'Tidak disambungkan';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Tidak disambungkan sejak $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device tidak berdekatan';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Bawa lebih dekat atau semak sama ada ia dicas';
+
+  @override
   String get yourDaysTitle => 'Hari anda';
 
   @override

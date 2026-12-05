@@ -16687,6 +16687,22 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
+  String get deviceLinkNotConnected => 'متصل نیست';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'از $time متصل نیست';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device نزدیک نیست';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'آن را نزدیک بیاورید یا بررسی کنید که شارژ شده باشد';
+
+  @override
   String get yourDaysTitle => 'روزهای شما';
 
   @override

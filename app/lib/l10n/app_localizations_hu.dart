@@ -16753,6 +16753,22 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String get deviceLinkNotConnected => 'Nincs csatlakoztatva';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return '$time óta nincs csatlakoztatva';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device nincs a közelben';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Hozd közelebb, vagy ellenőrizd, hogy fel van-e töltve';
+
+  @override
   String get yourDaysTitle => 'Napjaid';
 
   @override

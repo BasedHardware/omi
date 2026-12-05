@@ -16695,6 +16695,22 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String get deviceLinkNotConnected => 'Chưa kết nối';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Mất kết nối từ $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device không ở gần đây';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Đưa thiết bị lại gần hoặc kiểm tra xem đã sạc chưa';
+
+  @override
   String get yourDaysTitle => 'Các ngày của bạn';
 
   @override

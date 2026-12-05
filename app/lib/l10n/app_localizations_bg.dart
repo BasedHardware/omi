@@ -16750,6 +16750,22 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
+  String get deviceLinkNotConnected => 'Няма връзка';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Няма връзка от $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device не е наблизо';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Доближете устройството или проверете дали е заредено';
+
+  @override
   String get yourDaysTitle => 'Вашите дни';
 
   @override

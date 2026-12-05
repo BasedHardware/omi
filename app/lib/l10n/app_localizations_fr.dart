@@ -16837,6 +16837,22 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String get deviceLinkNotConnected => 'Non connecté';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Non connecté depuis $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device n\'est pas à proximité';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Rapprochez-le ou vérifiez qu\'il est chargé';
+
+  @override
   String get yourDaysTitle => 'Vos jours';
 
   @override

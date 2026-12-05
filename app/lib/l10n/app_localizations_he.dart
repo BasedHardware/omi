@@ -16562,6 +16562,22 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String get deviceLinkNotConnected => 'לא מחובר';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'לא מחובר מאז $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device לא נמצא בקרבת מקום';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'קרב אותו או בדוק שהוא טעון';
+
+  @override
   String get yourDaysTitle => 'הימים שלך';
 
   @override

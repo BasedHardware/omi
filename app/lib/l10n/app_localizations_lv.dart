@@ -16728,6 +16728,22 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String get deviceLinkNotConnected => 'Nav savienots';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Nav savienots kopš $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device nav tuvumā';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Paturiet to tuvāk vai pārbaudiet, vai tas ir uzlādēts';
+
+  @override
   String get yourDaysTitle => 'Jūsu dienas';
 
   @override
