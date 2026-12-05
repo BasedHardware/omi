@@ -382,7 +382,7 @@ def get_daily_recaps_tool(
 
     # A pending/failed/not_generated state row is not a recap (same rule as daily_recap.delivery_allowed);
     # leaving it out reports the day as missing so the model falls back to conversations.
-    generated = [row for row in rows if isinstance(row, dict) and row.get('status') in (None, 'generated')]
+    generated = [row for row in rows if row.get('status') in (None, 'generated')]
     try:
         recaps = validate_daily_summaries(generated, uid=str(uid), operation='chat_recap_tool')
     except DailySummaryUnavailable:
