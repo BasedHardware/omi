@@ -8,13 +8,11 @@ class AssistantSettings {
   /// The one user-owned policy for ambient audio recording.
   /// Runtime permission/provider failures may prevent the selected policy from running, but no
   /// second preference is allowed to override it.
-  enum AudioRecordingMode: String, CaseIterable {
-    case off
-    case always
-    case onlyMeetings
-  }
+  typealias AudioRecordingMode = AudioRecordingModePreference.Mode
 
-  nonisolated static let audioRecordingModeDefaultsKey = "audioRecordingMode"
+  nonisolated static let audioRecordingModeDefaultsKey = AudioRecordingModePreference.modeKey
+  nonisolated static let lastEnabledAudioRecordingModeDefaultsKey = AudioRecordingModePreference.lastEnabledModeKey
+  private let audioRecordingPreference = AudioRecordingModePreference(defaults: .standard)
 
   // MARK: - UserDefaults Keys
 
@@ -168,15 +166,20 @@ class AssistantSettings {
 
   /// The single persisted source of truth for whether and when ambient audio is recorded.
   var audioRecordingMode: AudioRecordingMode {
-    get {
-      let raw = UserDefaults.standard.string(forKey: Self.audioRecordingModeDefaultsKey)
-      return AudioRecordingMode(rawValue: raw ?? "") ?? defaultAudioRecordingMode
-    }
+    get { audioRecordingPreference.mode }
     set {
-      UserDefaults.standard.set(newValue.rawValue, forKey: Self.audioRecordingModeDefaultsKey)
+      audioRecordingPreference.mode = newValue
       NotificationCenter.default.post(name: .audioRecordingModeDidChange, object: nil)
     }
   }
+
+  /// Turning recording off pauses the selected policy; enabling resumes it, even after relaunch.
+  func setAudioRecordingEnabled(_ enabled: Bool) {
+    audioRecordingPreference.setEnabled(enabled)
+    NotificationCenter.default.post(name: .audioRecordingModeDidChange, object: nil)
+  }
+
+  var resumedAudioRecordingMode: AudioRecordingMode { audioRecordingPreference.resumedMode }
 
   var wakeWordEnabled: Bool {
     get { UserDefaults.standard.bool(forKey: wakeWordEnabledKey) }
