@@ -83,6 +83,7 @@ class _Transaction:
         self.strict = self.database.transaction()
         self.updates: list[tuple[_Ref, dict]] = []
         self.sets = []
+        self.merges = []
 
     def document(self, ref):
         path = tuple(ref.path.split('/'))
@@ -100,9 +101,9 @@ class _Transaction:
         self.strict.update(self.document(ref), data)
         self.updates.append((ref, data))
 
-    def set(self, ref, data):
-        self.strict.set(ref, data)
-        self.sets.append((ref, data))
+    def set(self, ref, data, merge=False):
+        self.strict.set(ref, data, merge=merge)
+        (self.merges if merge else self.sets).append((ref, data))
 
 
 def _job() -> _Ref:
@@ -171,6 +172,9 @@ def _dead_letter(conversation: _Ref, failure_code: str = 'final_attempt_failed',
     )
     assert item['conversation_id'] == conversation.id
     assert item['retryable'] == bool(patch.get('summary_retryable'))
+    # A retryable dead letter arms its one automatic summary retry in the same transaction (SCA-6950).
+    armed = [ref.path for ref, _data in transaction.merges if ref.path[2] == 'summary_auto_retry']
+    assert armed == ([('users', _UID, 'summary_auto_retry', conversation.id)] if item['retryable'] else [])
     patch['_zone_calls'] = zone_calls
     return patch
 

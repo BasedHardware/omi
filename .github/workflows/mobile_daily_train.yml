@@ -3,7 +3,7 @@ run-name: "Mobile train mode=${{ github.event.schedule == '0 14 * * *' && 'promo
 
 # Linear mobile release conveyor (SCA-6956):
 # - Daily (14:00 UTC): `promote-beta` auto-promotes the exact newest processed
-#   iOS internal build to the public TestFlight group (`Discord Folks`) and
+#   iOS internal build to the public TestFlight group (`Everyone`) and
 #   syncs PostHog `canaryBuilds` for 100% canary telemetry.
 # - Twice weekly (Tue/Thu 13:30 UTC): `train` independently evaluates iOS and
 #   Android candidates through the unified deterministic health gate
@@ -20,7 +20,7 @@ on:
     # Twice-weekly production release train (Tue & Thu 13:30 UTC, BEFORE daily
     # 14:00 beta promotion so candidates have soaked >=20h from prior day's beta)
     - cron: "30 13 * * 2,4"
-    # Daily public beta promotion (iOS TestFlight Discord Folks)
+    # Daily public beta promotion (iOS TestFlight Everyone)
     - cron: "0 14 * * *"
   workflow_dispatch:
     inputs:

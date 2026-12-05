@@ -40,7 +40,7 @@ from database.transcript_pointer import (
     TranscriptShredded,
     run_preloaded_transaction_with_contention_retry,
 )
-from database import conversations as conversations, conversations_v3_leases as leases
+from database import conversations as conversations, conversations_v3_leases as leases, summary_auto_retry_arm
 from database.conversations_v3_row_codec import (
     CHECKED_ENCODING,
     DEFERRED_PARTS as _DEFERRED_PARTS,
@@ -2445,6 +2445,7 @@ def commit_projection(
         for row, _encoded in batch:
             if failure_transitions[row['id']]:
                 metrics.safe_metric(lambda row=row: metrics.terminal_failure(row.get('v3_process_failure_reason')))
+                summary_auto_retry_arm.arm_after_commit(uid, row, firestore_client=client)
         if index != len(batches) - 1:
             # Read back only after our commit; any external race is checked
             # again by the next transaction's revision fence. Pending stays

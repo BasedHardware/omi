@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Preview, apply, or restore the three Grafana rule updates from #27298."""
+"""Restore the three SCA-6845 Grafana rule definitions from their apply backup."""
 
 from __future__ import annotations
 
 import argparse
-import difflib
 import hashlib
 import json
 import os
@@ -17,16 +16,10 @@ if __package__ in (None, ''):
 
 from scripts.provision_monitoring_alerts import (  # noqa: E402
     API,
-    CANARY_UIDS,
-    CONTACT_POINTS_PATH,
-    RECEIVER,
-    RULES,
     Grafana,
     _rule_matches,
     comparable,
     definition,
-    load_rules,
-    probe_datasources,
 )
 
 SOURCE = 'bd4c8160141e8c32fab841fc6f0a70a7e86b47c8'
@@ -52,15 +45,6 @@ def digest(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
-def desired_rules(rules: dict[str, dict]) -> dict[str, dict]:
-    desired = {}
-    for uid, (_, reviewed_after) in REVIEWED.items():
-        if uid not in rules or digest(comparable(rules[uid])) != reviewed_after:
-            raise ValueError(f'{uid}: source definition differs from reviewed {SOURCE}')
-        desired[uid] = definition(rules[uid])
-    return desired
-
-
 def read_targets(api: Grafana) -> dict[str, dict]:
     if api.request('/api/org').get('id') != 1:
         raise ValueError('expected production Grafana org 1')
@@ -71,28 +55,6 @@ def read_targets(api: Grafana) -> dict[str, dict]:
             raise ValueError(f'{uid}: live rule differs from both reviewed definitions or API provenance')
         targets[uid] = definition(rule)
     return targets
-
-
-def plan_digest(previous: dict[str, dict]) -> str:
-    return digest({uid: [digest(comparable(previous[uid])), reviewed[1]] for uid, reviewed in REVIEWED.items()})
-
-
-def print_plan(previous: dict[str, dict], desired: dict[str, dict]) -> None:
-    for uid in REVIEWED:
-        before = json.dumps(comparable(previous[uid]), sort_keys=True, indent=2).splitlines()
-        after = json.dumps(comparable(desired[uid]), sort_keys=True, indent=2).splitlines()
-        for line in difflib.unified_diff(before, after, f'live/{uid}', f'{SOURCE[:7]}/{uid}', lineterm=''):
-            print(line)
-    print(f'Plan SHA-256: {plan_digest(previous)}')
-
-
-def backup(path: Path, previous: dict[str, dict], run_id: str, approved_plan: str | None) -> None:
-    if plan_digest(previous) != approved_plan:
-        raise ValueError('live plan differs from the reviewed dry run')
-    snapshot = {'source': SOURCE, 'run_id': run_id, 'previous': previous}
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, 'w') as handle:
-        json.dump(snapshot, handle, indent=2)
 
 
 def load_backup(path: Path, run_id: str) -> dict[str, dict]:
@@ -109,33 +71,6 @@ def load_backup(path: Path, run_id: str) -> dict[str, dict]:
         if rule != definition(rule) or digest(comparable(rule)) not in reviewed:
             raise ValueError(f'{uid}: backup does not contain a reviewed write definition')
     return previous
-
-
-def check_apply_prerequisites(api: Grafana, source: dict[str, dict]) -> None:
-    """KeepLast can only rely on installed, working datasource canaries."""
-    canaries = {}
-    for uid in CANARY_UIDS:
-        canary = source.get(uid)
-        if (
-            not canary
-            or canary.get('isPaused') is not False
-            or canary.get('execErrState') != 'Alerting'
-            or canary.get('noDataState') != 'Alerting'
-            or comparable(api.request(f'{API}/{uid}')) != comparable(canary)
-        ):
-            raise ValueError(f'{uid}: expected an active, source-matching datasource canary')
-        canaries[uid] = canary
-    contacts = api.request(CONTACT_POINTS_PATH)
-    if not isinstance(contacts, list) or not any(
-        point.get('name') == RECEIVER
-        and point.get('type') == 'telegram'
-        and point.get('disableResolveMessage') is not True
-        for point in contacts
-        if isinstance(point, dict)
-    ):
-        raise ValueError('Telegram receiver is missing or resolve notifications disabled')
-    if failures := probe_datasources(api, canaries):
-        raise ValueError('\n'.join(failures))
 
 
 def change_rules(api: Grafana, expected: dict[str, dict], target: dict[str, dict]) -> None:
@@ -165,37 +100,17 @@ def restore_rules(api: Grafana, previous: dict[str, dict]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation', choices=('plan', 'prepare', 'apply', 'restore'))
-    parser.add_argument('--backup', type=Path)
-    parser.add_argument('--run-id')
-    parser.add_argument('--approved-plan')
+    parser.add_argument('--backup', type=Path, required=True)
+    parser.add_argument('--run-id', required=True)
     args = parser.parse_args()
     try:
+        if not re.fullmatch(r'[1-9][0-9]*', args.run_id):
+            raise ValueError('restore requires a positive apply run ID')
+        previous = load_backup(args.backup, args.run_id)
         api = Grafana('https://monitor.omi.me', os.environ['MONITOR_GRAFANA_TOKEN'])
-        if args.operation == 'plan':
-            print_plan(read_targets(api), desired_rules(load_rules(RULES)))
-            return 0
-        if not args.backup or not args.run_id or not re.fullmatch(r'[1-9][0-9]*', args.run_id):
-            raise ValueError('write and backup operations require a backup path and workflow run ID')
-        if args.operation == 'restore':
-            restore_rules(api, load_backup(args.backup, args.run_id))
-            return 0
-        if not args.approved_plan:
-            raise ValueError('apply requires the reviewed plan SHA-256')
-        source = load_rules(RULES)
-        desired = desired_rules(source)
-        if args.operation == 'prepare':
-            check_apply_prerequisites(api, source)
-            backup(args.backup, read_targets(api), args.run_id, args.approved_plan)
-        else:
-            previous = load_backup(args.backup, args.run_id)
-            if plan_digest(previous) != args.approved_plan:
-                raise ValueError('backup differs from the reviewed dry run')
-            check_apply_prerequisites(api, source)
-            change_rules(api, previous, desired)
-            print('Verified all three #27298 rule definitions')
+        restore_rules(api, previous)
     except (KeyError, OSError, TypeError, ValueError) as exc:
-        print(f'SCA-6845 {args.operation} stopped: {exc}', file=sys.stderr)
+        print(f'SCA-6845 restore stopped: {exc}', file=sys.stderr)
         return 1
     return 0
 

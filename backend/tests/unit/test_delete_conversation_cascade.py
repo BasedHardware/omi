@@ -216,6 +216,7 @@ def test_delete_conversation_without_children_still_deletes_the_document(store):
     assert store.deleted == [
         'users/uid-1/conversations/conv-1',
         'users/uid-1/transcript_corrections/conv-1',
+        'users/uid-1/summary_auto_retry/conv-1',
         'users/uid-1/pipeline_ledger/conv-1',
     ]
 
