@@ -161,6 +161,9 @@ void main() {
   }
 
   testWidgets('a past_due renewal shows one row that opens Update', (tester) async {
+    tester.view.physicalSize = const Size(402, 300);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await _pump(tester, _response(issue: _pastDue));
 
     expect(find.byKey(const ValueKey('payment_issue_row')), findsOneWidget);
@@ -169,6 +172,7 @@ void main() {
     // A row like every Home row: the whole card is the action, no button on it.
     expect(find.byType(OmiButton), findsNothing);
     expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget);
+    await writeSurfaceRender(tester, 'home-row-payment');
   });
 
   testWidgets('largest text keeps the copy readable and the row reachable on iPhone', (tester) async {
@@ -365,6 +369,9 @@ void main() {
 
   group('declined yearly renewal', () {
     testWidgets('offers the plan monthly price; the row asks Update or Switch to Monthly', (tester) async {
+      tester.view.physicalSize = const Size(402, 300);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       await _pump(tester, _response(issue: _yearlyPastDue));
 
       expect(find.text('Your card was declined'), findsOneWidget);
@@ -372,6 +379,7 @@ void main() {
       expect(find.byKey(const ValueKey('payment_issue_monthly')), findsNothing);
       expect(await events(tester), ['Subscription Payment Issue Shown', 'Subscription Payment Issue Monthly Shown']);
 
+      await writeSurfaceRender(tester, 'home-row-payment-monthly');
       await openActions(tester);
       expect(find.byKey(const ValueKey('payment_issue_update')), findsOneWidget);
       expect(find.byKey(const ValueKey('payment_issue_monthly')), findsOneWidget);

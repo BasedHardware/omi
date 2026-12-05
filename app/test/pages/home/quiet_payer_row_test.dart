@@ -26,6 +26,7 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import '../../support/surface_render.dart';
 
 import '../../spine/c7_registry_test.dart' show RecordingAdapter;
 
@@ -193,6 +194,7 @@ Future<void> _rebuild(WidgetTester tester, void Function() change) async {
 final _row = find.byKey(const ValueKey('quiet_payer_row'));
 
 void main() {
+  setUpAll(loadSurfaceRenderFonts);
   late RecordingAdapter analytics;
   setUp(() async {
     QuietPayerRow.resetSession();
@@ -219,6 +221,9 @@ void main() {
   }
 
   testWidgets('a silent monthly payer with a disconnected Omi sees one quiet row', (tester) async {
+    tester.view.physicalSize = const Size(402, 300);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await _pump(tester);
 
     expect(_row, findsOneWidget);
@@ -227,6 +232,7 @@ void main() {
     // A row like every Home row: the whole card opens the device page, no button.
     expect(find.byType(OmiButton), findsNothing);
     expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget);
+    await writeSurfaceRender(tester, 'home-row-quiet-payer');
   });
 
   testWidgets('Shown is sent once per app session, not per rebuild or remount', (tester) async {

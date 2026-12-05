@@ -25,6 +25,7 @@ class HomeRowShell extends StatelessWidget {
     this.subtitleMaxLines = 1,
     this.onDismiss,
     this.dismissLabel,
+    this.inverted = false,
   });
 
   /// Home's gap above a row and its sides.
@@ -70,6 +71,11 @@ class HomeRowShell extends StatelessWidget {
   /// The screen-reader name of the dismiss action; defaults to the platform's "Dismiss".
   final String? dismissLabel;
 
+  /// The same row with its colors turned over (accent card, onAccent text), for the one prompt that
+  /// is an offer. Its tile should be a [HomeRowTile] with `inverted: true` and its chevron
+  /// [chevron] with `inverted: true`.
+  final bool inverted;
+
   /// The subtitle style of every Home row, the conversation meta line included.
   static TextStyle get subtitleStyle => OmiType.subhead.copyWith(color: OmiColors.textTertiary);
 
@@ -78,8 +84,11 @@ class HomeRowShell extends StatelessWidget {
   /// The least height of a row's content: one tap target, the height of its tallest action.
   static const double contentExtent = kOmiMinTapTarget;
 
-  /// The chevron a prompt card (not a Home row) ends with.
-  static Widget chevron() => Icon(Icons.chevron_right_rounded, color: OmiColors.textDisabled);
+  /// The chevron a prompt row ends with.
+  static Widget chevron({bool inverted = false}) => Icon(
+        Icons.chevron_right_rounded,
+        color: inverted ? OmiColors.onAccent.withValues(alpha: 0.5) : OmiColors.textDisabled,
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -88,7 +97,9 @@ class HomeRowShell extends StatelessWidget {
             ? null
             : Text(
                 subtitle!,
-                style: subtitleColor == null ? subtitleStyle : subtitleStyle.copyWith(color: subtitleColor),
+                style: subtitleStyle.copyWith(
+                  color: subtitleColor ?? (inverted ? OmiColors.onAccent.withValues(alpha: 0.65) : null),
+                ),
                 maxLines: subtitleMaxLines,
                 overflow: TextOverflow.ellipsis,
               ));
@@ -103,7 +114,7 @@ class HomeRowShell extends StatelessWidget {
         excludeSemantics: !actionTrailing,
         onTap: actionTrailing ? null : onTap,
         child: Material(
-          color: OmiColors.surface1,
+          color: inverted ? OmiColors.accent : OmiColors.surface1,
           shape: RoundedRectangleBorder(borderRadius: OmiRadius.xlAll, side: border ?? BorderSide.none),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
@@ -124,7 +135,9 @@ class HomeRowShell extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(title,
-                              style: Theme.of(context).textTheme.titleMedium,
+                              style: inverted
+                                  ? Theme.of(context).textTheme.titleMedium?.copyWith(color: OmiColors.onAccent)
+                                  : Theme.of(context).textTheme.titleMedium,
                               maxLines: titleMaxLines,
                               overflow: TextOverflow.ellipsis),
                           if (line != null) ...[const SizedBox(height: 3), line],
@@ -144,13 +157,50 @@ class HomeRowShell extends StatelessWidget {
       padding: margin,
       child: onDismiss == null
           ? card
-          : Dismissible(
-              key: ValueKey('home_row_dismiss_$title'),
-              direction: DismissDirection.endToStart,
-              onDismissed: (_) => onDismiss(),
+          : _SwipeToDismiss(
+              dismissKey: ValueKey('home_row_dismiss_$title'),
+              onDismiss: onDismiss,
               background: _DismissBackground(label: dismissName),
               child: card,
             ),
+    );
+  }
+}
+
+/// A [Dismissible] that hides itself as soon as it is swiped away. The owner may take a frame (or
+/// an async save) to drop the row, and a dismissed [Dismissible] must not stay in the tree.
+class _SwipeToDismiss extends StatefulWidget {
+  const _SwipeToDismiss({
+    required this.dismissKey,
+    required this.onDismiss,
+    required this.background,
+    required this.child,
+  });
+
+  final Key dismissKey;
+  final VoidCallback onDismiss;
+  final Widget background;
+  final Widget child;
+
+  @override
+  State<_SwipeToDismiss> createState() => _SwipeToDismissState();
+}
+
+class _SwipeToDismissState extends State<_SwipeToDismiss> {
+  bool _gone = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (_gone) return const SizedBox.shrink();
+    return Dismissible(
+      key: widget.dismissKey,
+      direction: DismissDirection.endToStart,
+      onDismissed: (_) {
+        setState(() => _gone = true);
+        widget.onDismiss();
+      },
+      background: widget.background,
+      child: widget.child,
     );
   }
 }
@@ -172,10 +222,13 @@ class _DismissBackground extends StatelessWidget {
 
 /// The 36pt rounded tile at a row's start, holding an emoji, an icon, a dot or a ring.
 class HomeRowTile extends StatelessWidget {
-  const HomeRowTile({super.key, required this.child, this.outline});
+  const HomeRowTile({super.key, required this.child, this.outline, this.inverted = false});
 
   final Widget child;
   final Color? outline;
+
+  /// On an inverted row: a faint onAccent wash instead of `surface2`.
+  final bool inverted;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -183,7 +236,7 @@ class HomeRowTile extends StatelessWidget {
         height: HomeRowShell.tileExtent,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: OmiColors.surface2,
+          color: inverted ? OmiColors.onAccent.withValues(alpha: 0.08) : OmiColors.surface2,
           borderRadius: OmiRadius.mdAll,
           border: outline == null ? null : Border.all(color: outline!, width: 1.5),
         ),
