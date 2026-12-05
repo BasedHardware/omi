@@ -29,6 +29,7 @@ from config.batch_pipeline import (
     projection_followup_claimed_sibling_skip_enabled,
     projection_followup_early_coalesce_enabled,
     projection_followup_page_enabled,
+    projection_followup_sibling_precheck_enabled,
     projection_followup_slots,
     projection_pagination_enabled,
 )
@@ -38,6 +39,7 @@ from database.batch_pipeline_projection import ProjectionBlocked, ProjectionRepl
 from database.batch_pipeline_projection_protocol import binding_from_hint
 from database.batch_pipeline_store import FirestoreStore, PROJECTION_FINISH_STATES
 from database.batch_pipeline_projection_claim import projection_claim
+from database.batch_pipeline_projection_hold import discovered_attempt_verdict
 from database.batch_pipeline_projection_session import (
     ProjectionSession,
     FollowupPrivacyProof,
@@ -215,6 +217,8 @@ class ProjectionFollowups:
         self.pages: dict[str, int] = {}
         self.hints: dict[str, DiscoveryHint] = {}
         self.completion_attempts: set[tuple[int, ProjectionBinding]] = set()
+        # (page, binding) -> True when its completion attempt cannot progress or write (#27410).
+        self.sibling_prechecks: dict[tuple[int, ProjectionBinding], bool] = {}
         # (page, binding) -> ready siblings that skipped behind the first claimant (SCA-3508).
         self.sibling_claims: dict[tuple[int, ProjectionBinding], SiblingClaim] = {}
         # Skipped siblings still finishing when their claimant gave up: re-queue on finish.
@@ -550,6 +554,7 @@ class ProjectionFollowups:
         self.pages.clear()
         self.hints.clear()
         self.completion_attempts.clear()
+        self.sibling_prechecks.clear()
         self.completed_probes.clear()
         self.sibling_claims.clear()
         self.sibling_requeue.clear()
@@ -612,6 +617,7 @@ class ProjectionFollowups:
         page = self.pages.pop(segment, None)
         if page is not None and page not in self.pages.values():
             self.completion_attempts = {key for key in self.completion_attempts if key[0] != page}
+            self.sibling_prechecks = {key: v for key, v in self.sibling_prechecks.items() if key[0] != page}
             self.completed_probes.pop(page, None)
 
     def finished(self, segment, task, *, targeted=False):
@@ -735,6 +741,38 @@ class ProjectionFollowups:
                 return PersistedFollowup(session.job, session.entry, binding, proof, policy=policy)
         raise ProjectionBlocked('complete ordered assignment required before follow-up')
 
+    async def sibling_precheck(self, segment, page, hint) -> bool:
+        """True when this discovered attempt would end incomplete without a write (hints only, #27410).
+
+        Only a ready async row (its ``finish_part`` steps are no-ops) qualifies. Same-page siblings
+        share one verdict per binding; any doubt takes the full, transactional path.
+        """
+        receipts = [hint.entry.get('projection') or {}, *(hint.entry.get('projection_parts') or {}).values()]
+        if (
+            not (projection_followup_page_enabled() and projection_followup_sibling_precheck_enabled())
+            or hint.policy is None
+            or not hint.policy.async_projection
+            or any(receipt.get('state') != 'ready' for receipt in receipts)
+        ):
+            return False
+        page_rows = {
+            sid: (sibling.job, sibling.entry) for sid, sibling in self.hints.items() if self.pages.get(sid) == page
+        }
+        cached = {key[1]: verdict for key, verdict in self.sibling_prechecks.items() if key[0] == page}
+        binding, verdict = await run_blocking(
+            db_executor,
+            discovered_attempt_verdict,
+            self.projector.store,
+            segment,
+            (hint.job, hint.entry),
+            page_rows,
+            cached,
+            float(self.projector.clock()),
+        )
+        if binding is not None and self.pages.get(segment) == page and not self.closed:
+            self.sibling_prechecks[(page, binding)] = verdict  # A page that ended shares nothing.
+        return verdict
+
     @with_batch_privacy_attempt
     async def run(self, segment, *, track_backoff=True, source=None):
         slots = getattr(self.projector, 'outbox_followup_slots', None)
@@ -823,6 +861,9 @@ class ProjectionFollowups:
                 return 'claim_busy'
             page = self.pages.get(segment)
             discovery_hint = self.hints.get(segment) if page is not None else None
+            if discovery_hint is not None and await self.sibling_precheck(segment, page, discovery_hint):
+                OUTCOMES.labels('sibling_precheck_incomplete').inc()
+                return 'incomplete'
             early = (
                 page is not None and projection_followup_page_enabled() and projection_followup_early_coalesce_enabled()
             )
