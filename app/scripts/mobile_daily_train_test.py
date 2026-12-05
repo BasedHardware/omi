@@ -2491,6 +2491,37 @@ class CaptureHealthWiringTests(unittest.TestCase):
         self.assertIn("incomplete", held)
         sync.assert_not_called()
 
+    def test_held_changes_auto_halt_is_reported_as_queued_and_missing_notes_do_not_block_it(self):
+        client = Mock()
+        staged_name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_ROLLOUT
+        staged = {"name": staged_name, "versionCodes": ["1698"], "status": "inProgress", "userFraction": 0.05}
+        tracks = {
+            "internal": {"track": "internal", "releases": []},
+            "alpha": {"track": "alpha", "releases": []},
+            "production": {
+                "track": "production",
+                "releases": [{"name": "1.0.603", "versionCodes": ["1682"], "status": "completed"}, staged],
+            },
+        }
+        halt_verdict = train.release_health.HealthVerdict(
+            "android", "1698", "hop", "halt", "Play Vitals crash 14.71% > 2.50%", ()
+        )
+        with patch.dict(train.os.environ, {"TRAIN_ANDROID_AUTO_SUBMIT": "false"}), patch.object(
+            promote, "play_edit", return_value=(client, "edit")
+        ), patch.object(
+            promote, "play_track", side_effect=lambda c, e, name: tracks[name]
+        ), patch.object(
+            promote, "play_release_lifecycle", return_value=train.PLAY_PUBLISHED
+        ), patch.object(train, "evaluate_rollout_health", return_value=halt_verdict), patch.object(
+            train, "_staged_release_notes", return_value=None
+        ), patch.object(
+            train, "ensure_release_notes", side_effect=train.TrainError("no changelog for 1.0.604")
+        ), patch.object(promote, "submit_android", return_value=True) as submit:
+            with self.assertRaisesRegex(train.TrainError, "AUTO_HALT_QUEUED.*Send for review"):
+                train.run_android(dry_run=False, release_date="2026-12-05", advance_only=True)
+        self.assertEqual(submit.call_args.kwargs["status"], "halted")
+        self.assertEqual(submit.call_args.args[4], "Bug fixes and improvements.")
+
     def test_ceiling_capped_android_rollout_still_auto_halts_on_health_breach(self):
         client = Mock()
         staged_name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_ROLLOUT

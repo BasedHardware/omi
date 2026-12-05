@@ -1902,7 +1902,8 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                 notes = _staged_release_notes(staged) or promote.require_notes(
                     ensure_release_notes(staged_version, release_date, write=False), staged_version, "android"
                 )
-            except promote.PromotionError:
+            except (promote.PromotionError, TrainError):
+                # Missing notes must never stop the emergency brake.
                 notes = "Bug fixes and improvements."
             if dry_run:
                 promote.discard_play_edit(client, edit_id)
@@ -1911,7 +1912,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                     f"({hop_verdict.summary})"
                 )
             try:
-                promote.submit_android(
+                halt_held = promote.submit_android(
                     client,
                     edit_id,
                     staged_version,
@@ -1929,10 +1930,19 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                 # A rejected automatic brake is an unresolved health breach,
                 # not the benign held-changes parking shape handled below.
                 raise TrainError(f"AUTO_HALT failed for android {staged_version} {codes[0]}: {exc}") from None
-            msg = (
-                f"AUTO_HALTED: android {staged_version} {codes[0]} @{current:.0%} halted on health breach "
-                f"({hop_verdict.summary})"
-            )
+            if halt_held:
+                # Held-changes mode only queues the halt in Play's Publishing
+                # overview; the rollout stays live until an operator sends it.
+                msg = (
+                    f"AUTO_HALT_QUEUED: android {staged_version} {codes[0]} @{current:.0%} halt committed as a "
+                    f"held change on health breach ({hop_verdict.summary}); the rollout is still live until "
+                    "an operator presses Send for review in Play Console"
+                )
+            else:
+                msg = (
+                    f"AUTO_HALTED: android {staged_version} {codes[0]} @{current:.0%} halted on health breach "
+                    f"({hop_verdict.summary})"
+                )
             log(msg)
             raise TrainError(msg)
         # A publication stamp also writes the staged release. Hold before that
