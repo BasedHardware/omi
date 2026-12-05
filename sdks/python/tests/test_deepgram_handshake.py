@@ -18,6 +18,10 @@ def test_deepgram_authorization_is_a_handshake_header(monkeypatch):
         pcm = b"\x00\x00" * 80
 
         class Connection:
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, exc_type, exc, tb):
+                await self.close()
             async def handshake(self, additional_headers, user_agent_header):
                 headers.append(dict(additional_headers))
 
