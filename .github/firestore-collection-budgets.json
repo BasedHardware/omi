@@ -239,6 +239,26 @@
       "basis": "planning-bound",
       "source": "backend/database/batch_privacy_cert.py global_epoch: one nontransactional get of the single epoch document per process and Firestore database, cached 60 s; an unreadable document is retried after 5 s, so at most 12 reads per process-minute during an outage. 288000/day bounds 200 concurrent serving processes. Written only by the operator script backend/scripts/bpp_cert_epoch.py (provision once, freeze, restore), never by serving code. Off mode reads nothing.",
       "reviewed": "2026-12-03"
+    },
+    {
+      "collection": "summary_auto_retry",
+      "owner": "Goal: Pipeline / SCA-6950",
+      "unit": "one enabled automatic summary retry sweep pass",
+      "reads_per_unit_budget": 125,
+      "reads_per_day_budget": 12000,
+      "basis": "planning-bound",
+      "source": "backend/database/summary_auto_retry.py and backend/utils/conversations/summary_auto_retry.py: one due-clock collection-group page of at most 25 armed rows (one-read minimum when empty), then per candidate one queue read and one owner-budget read inside the claim transaction; 96 passes per day. Failure writers blind-merge the arm (no read). Disabled passes read nothing. Conversation, attention and claim reads are charged to their own collections.",
+      "reviewed": "2026-12-05"
+    },
+    {
+      "collection": "summary_auto_retry_budget",
+      "owner": "Goal: Pipeline / SCA-6950",
+      "unit": "one automatic summary retry claim transaction",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 2400,
+      "basis": "planning-bound",
+      "source": "backend/database/summary_auto_retry.py: one global UTC-day counter document read per candidate claim transaction (at most 25 per pass, 96 passes per day), one write per owned claim, capped at 500 claims per day.",
+      "reviewed": "2026-12-05"
     }
   ],
   "dynamic": [
