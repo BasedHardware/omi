@@ -178,6 +178,8 @@ class _PreferencesCaptureStallLedger implements CaptureStallLedger {
   Future<void> _write(SharedPreferences prefs, String key, Map<String, Object?> value, int epoch) async {
     final encoded = jsonEncode({...value, 'identity_epoch': epoch});
     if (_written[key] == encoded) return;
+    // Product-analytics opt-out stops local device-health rows too, as for the outage writers.
+    if (!AnalyticsManager.deviceHealthRecordingEnabled) return;
     // A retirement between the read and this write must not leave the old identity's row behind.
     if (epoch != AnalyticsManager.identityEpoch) return;
     // Remembered only once stored, so a failed write is tried again by the next evaluation.

@@ -472,6 +472,41 @@ void main() {
       expect((await ledger.dayRecord(DateTime(2026, 12, 4)))?.variant, CaptureStallDayVariant.unresolved);
     });
 
+    test('the policy refreshes the flag store at most once an hour', () async {
+      var refreshes = 0;
+      String? stored;
+      final policy = CaptureStallNudgePolicy(
+        readVariant: (_) async => stored,
+        refresh: () async {
+          refreshes++;
+          stored = 'off';
+          return true;
+        },
+        now: () => now,
+      );
+      expect(await policy.mode(), CaptureStallNudgeMode.off, reason: 'an empty store is filled before the read');
+      expect(refreshes, 1);
+      now = now.add(const Duration(minutes: 59));
+      await policy.mode();
+      expect(refreshes, 1);
+      now = now.add(const Duration(minutes: 1));
+      await policy.mode();
+      expect(refreshes, 2);
+      policy.reset();
+      await policy.mode();
+      expect(refreshes, 3, reason: 'a new account refreshes at once');
+    });
+
+    test('a failed refresh still reads the store', () async {
+      final policy = CaptureStallNudgePolicy(
+        readVariant: (_) async => 'shadow',
+        refresh: () async => throw StateError('offline'),
+        now: () => now,
+      );
+      expect(await policy.mode(), CaptureStallNudgeMode.shadow);
+      expect(policy.resolved, isTrue);
+    });
+
     test('a monitor composed without a policy is off', () async {
       final monitor = makeMonitor(withPolicy: false);
       await monitor.observeCaptureStall(phoneStuck());
