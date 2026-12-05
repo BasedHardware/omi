@@ -89,10 +89,10 @@ Properties: `source` (`live` | `sync` | `desktop`, the conversation that claimed
 the day), `capture_day`, `schema_version`. Kill switch:
 `CAPTURE_DAY_MARK_ENABLED` (on unless `0`/`false`/`off`/`no`).
 
-Ingestion: `contracts/analytics/posthog.json` has the event's row but not yet a
-keep-list entry, so PostHog keeps it for 2% of accounts. Listing it there (a
-cost-owner decision, see the row's `sampled` note) is what makes the per-account
-readers complete; no backend change is needed for that step.
+Ingestion: `contracts/analytics/posthog.json` lists the event in the keep-list
+and marks it `preserve_coverage`, so PostHog keeps every row once the
+checked-in file is applied (`scripts/posthog/apply.py`). Until that apply it
+takes the 2% default.
 
 ## Hosted MCP success
 
