@@ -1,6 +1,7 @@
 """Local worker fixture for duplicate audio across the two admission owners."""
 
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 import random
 import struct
 
@@ -12,8 +13,9 @@ from diarizer.batch_pipeline_models import StagedAudio
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from utils.batch_pipeline import live_receipt_overlap as overlap
 from utils.batch_pipeline.audio import RATE, audio_unit
-from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
+from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem, WorkResult
 from utils.batch_pipeline.recovery_disposition import inspect_audio
+from utils.batch_pipeline.scheduler import owner_key
 
 SWITCH = 'BATCH_IOS_LIVE_RECEIPT_OVERLAP_ENABLED'
 NOW = 1750000200
@@ -38,11 +40,13 @@ def worker(monkeypatch):
             self.store = MemoryStore()
             self.originals = {}
 
-        def input(self, kind, data, *, receipt_offset=31, device='ios-device'):
+        def input(self, kind, data, *, receipt_offset=31, device='ios-device', segment_id=None):
             live = kind == 'live'
-            uid, cid = 'owner', 'live-capture' if live else 'wal-capture'
+            uid = 'owner'
+            segment_id = segment_id or kind
+            cid = f'{kind}-capture-{segment_id}'
+            content = f'{kind}-content-{segment_id}'
             if live:
-                content = 'record-content'
                 self.store.rows['conversations', f'{uid}/{cid}'] = {
                     'status': 'completed',
                     'record_lane_owner': 'batch_live_v1',
@@ -51,24 +55,22 @@ def worker(monkeypatch):
                     'client_device_id': device,
                     'client_platform': 'ios',
                 }
-                self.store.rows['jobs', kind] = {
+                self.store.rows['jobs', segment_id] = {
                     'state': 'record_pending',
                     'owner_id': uid,
                     'conversation_id': cid,
                     'record_content_id': content,
                     'privacy_generation': 0,
                 }
-            else:
-                content = 'wal-content'
             # The receipt clock is an estimate. It differs from the native
             # clock by much more than sample/filename timestamp precision.
             start = LIVE_START if live else LIVE_START + receipt_offset
             original = audio_unit(start, data)
             item = WorkItem(
-                kind,
+                segment_id,
                 uid,
                 start,
-                f'gs://test/{kind}#1',
+                f'gs://test/{kind}/{segment_id}#1',
                 original.duration_seconds,
                 Priority.FRESH,
                 conversation_id=cid,
@@ -80,7 +82,7 @@ def worker(monkeypatch):
                 uid,
                 f'bp_{content}',
                 content,
-                (kind,),
+                (segment_id,),
                 client_device_id=device,
                 client_platform='ios',
                 target_conversation_id=cid if live else None,
@@ -101,8 +103,15 @@ def worker(monkeypatch):
             items, binding, proof = candidate
             return admit(self.store, items, binding, NOW, namespace='test_overlap', live_receipt_proof=proof)
 
-        def input_to_stt(self, kind):
-            item = WorkItem.from_dict(self.store.rows['jobs', kind])
+        def finish(self, segment_id):
+            job = self.store.rows['jobs', segment_id]
+            job.update(
+                state='result_ready',
+                result=WorkResult(segment_id, f'gs://test/results/{segment_id}').to_dict(),
+            )
+
+        def input_to_stt(self, segment_id):
+            item = WorkItem.from_dict(self.store.rows['jobs', segment_id])
             original = self.fetch_audio(item)
             gpu = (StagedAudio(self.fetch_audio).decode(item) * 32768).astype('<i2').tobytes()
             provider, _, spans = inspect_audio(
@@ -144,6 +153,8 @@ def test_cross_path_worker_input(worker, monkeypatch, first, case):
         receipt = worker.admit(proposed)
         assert receipt['outcome'] == 'batch'
         assert worker.admit(worker.prepare(kind, inputs[kind])) == receipt  # Lost ACK.
+        if kind == first:
+            worker.finish(kind)
 
     assert worker.originals == raw_before
     assert worker.input_to_stt(first) == source[first]
@@ -164,20 +175,179 @@ def test_cross_path_worker_input(worker, monkeypatch, first, case):
 
 
 @pytest.mark.parametrize('first', ['live', 'receipt'])
-def test_concurrent_plans_retry_against_winning_admission(worker, first):
+def test_second_admission_masks_only_a_completed_transcription(worker, first):
     shared = pcm(44, RATE * 2)
     inputs = {kind: worker.input(kind, shared) for kind in ('live', 'receipt')}
-    a, b = worker.prepare('live', inputs['live']), worker.prepare('receipt', inputs['receipt'])
-    winner, stale = (a, b) if first == 'live' else (b, a)
     second = 'receipt' if first == 'live' else 'live'
-    worker.admit(winner)
-    with pytest.raises(overlap.OverlapChanged):
-        worker.admit(stale)
-    worker.admit(worker.prepare(second, inputs[second]))
+    worker.admit(worker.prepare(first, inputs[first]))
+    worker.finish(first)
+    prepared = worker.prepare(second, inputs[second])
+    assert prepared[0][0].live_receipt_overlap_samples == (0, RATE * 2)
+    worker.admit(prepared)
     assert worker.input_to_stt(first) == shared
     assert worker.input_to_stt(second) == bytes(len(shared))
+
+
+@pytest.mark.parametrize(
+    'state', ['ready', 'retry', 'leased', 'provider_pending', 'provider_running', 'allowance_held']
+)
+def test_incomplete_opposite_job_is_not_a_mask_owner(worker, state):
+    shared = pcm(45, RATE * 2)
+    live = worker.input('live', shared)
+    receipt = worker.input('receipt', shared)
+    worker.admit(worker.prepare('live', live))
+    job = worker.store.rows['jobs', 'live']
+    job.update(state=state)
+
+    proposed = worker.prepare('receipt', receipt)
+    assert proposed[0][0].live_receipt_overlap_samples == ()
+    worker.admit(proposed)
+    assert worker.input_to_stt('receipt') == shared
+
+
+def test_candidate_state_change_before_admission_drops_the_prepared_mask(worker):
+    shared = pcm(46, RATE * 2)
+    live = worker.input('live', shared)
+    receipt = worker.input('receipt', shared)
+    worker.admit(worker.prepare('live', live))
+    worker.finish('live')
+
+    prepared = worker.prepare('receipt', receipt)
+    assert prepared[0][0].live_receipt_overlap_samples == (0, RATE * 2)
+    worker.store.rows['jobs', 'live']['state'] = 'allowance_held'
+    with pytest.raises(overlap.OverlapChanged):
+        worker.admit(prepared)
+
+    fresh = worker.prepare('receipt', receipt)
+    assert fresh[0][0].live_receipt_overlap_samples == ()
+    worker.admit(fresh)
+    assert worker.input_to_stt('receipt') == shared
+
+
+def test_masked_candidate_can_prove_its_unmasked_tail(worker):
+    shared = pcm(47, RATE * 2)
+    tail = pcm(48, RATE * 2)
+    receipt_a = worker.input('receipt', shared, segment_id='receipt-a')
+    worker.admit(worker.prepare('receipt', receipt_a))
+    worker.finish('receipt-a')
+
+    live = worker.input('live', shared + tail, segment_id='live-tail')
+    live_plan = worker.prepare('live', live)
+    assert live_plan[0][0].live_receipt_overlap_samples == (0, RATE * 2)
+    worker.admit(live_plan)
+    worker.finish('live-tail')
+
+    receipt_b = worker.input('receipt', tail, receipt_offset=33, segment_id='receipt-b')
+    receipt_plan = worker.prepare('receipt', receipt_b)
+    assert receipt_plan[0][0].live_receipt_overlap_samples == (0, RATE * 2)
+    worker.admit(receipt_plan)
+
+    assert worker.input_to_stt('live-tail') == bytes(len(shared)) + tail
+    assert worker.input_to_stt('receipt-b') == bytes(len(tail))
+
+
+def test_bucket_index_preserves_all_candidates_without_slot_collisions(worker):
+    sources = {}
+    for index in range(5):
+        segment_id = f'receipt-{index}'
+        sources[segment_id] = pcm(50 + index, RATE * 2)
+        receipt = worker.input('receipt', sources[segment_id], segment_id=segment_id)
+        worker.admit(worker.prepare('receipt', receipt))
+        worker.finish(segment_id)
+
+    first = worker.input('live', sources['receipt-0'], segment_id='live-index-match')
+    indexed = {
+        entry['segment_id']
+        for (table, key), row in worker.store.rows.items()
+        if table == 'projections' and key.startswith('ios-overlap-index-v2-')
+        for entry in row.get('entries', [])
+    }
+    assert indexed == set(sources)
+
+    prepared = worker.prepare('live', first)
+    assert prepared[0][0].live_receipt_overlap_samples == (0, RATE * 2)
+    worker.admit(prepared)
+    assert worker.input_to_stt('live-index-match') == bytes(len(sources['receipt-0']))
+
+
+def test_full_bucket_index_keeps_existing_hints_and_skips_new_hint(worker):
+    receipt = worker.input('receipt', pcm(60, RATE * 2), segment_id='receipt-over-cap')
+    item, binding = receipt
+    partition = [
+        binding.owner_id,
+        binding.client_device_id,
+        binding.source,
+        binding.is_locked,
+        binding.privacy_generation,
+    ]
+    scope = overlap.hashlib.sha256(overlap.json.dumps(partition, separators=(',', ':')).encode()).hexdigest()
+    bucket = int((item.capture_at + item.duration_seconds) // overlap.BUCKET_SECONDS)
+    key = overlap._hint_key(scope, bucket, 'receipt')
+    expires_at = datetime.fromtimestamp(NOW, timezone.utc) + timedelta(hours=1)
+    existing = [
+        {'segment_id': f'old-{index}', 'conversation_id': 'older-capture', 'expires_at': expires_at}
+        for index in range(overlap.MAX_HINTS_PER_BUCKET)
+    ]
+    worker.store.rows['projections', key] = {
+        'owner_id': binding.owner_id,
+        'owner_key': owner_key(binding.owner_id),
+        'entries': existing,
+    }
+
+    worker.admit(worker.prepare('receipt', receipt))
+
+    stored = worker.store.rows['projections', key]['entries']
+    assert len(stored) == overlap.MAX_HINTS_PER_BUCKET
+    assert {entry['segment_id'] for entry in stored} == {entry['segment_id'] for entry in existing}
+
+
+def test_reader_accepts_legacy_slot_hints_during_rollout(worker):
+    shared = pcm(61, RATE * 2)
+    receipt = worker.input('receipt', shared, segment_id='legacy-receipt')
+    worker.admit(worker.prepare('receipt', receipt))
+    worker.finish('legacy-receipt')
+
+    item, binding = receipt
+    partition = [
+        binding.owner_id,
+        binding.client_device_id,
+        binding.source,
+        binding.is_locked,
+        binding.privacy_generation,
+    ]
+    scope = overlap.hashlib.sha256(overlap.json.dumps(partition, separators=(',', ':')).encode()).hexdigest()
+    bucket = int(item.capture_at // overlap.BUCKET_SECONDS)
+    index_key = overlap._hint_key(scope, bucket, 'receipt')
+    del worker.store.rows['projections', index_key]
+    worker.store.rows['projections', f'ios-overlap-{scope}-{bucket}-receipt-3'] = {
+        'owner_id': binding.owner_id,
+        'owner_key': owner_key(binding.owner_id),
+        'segment_id': item.segment_id,
+        'conversation_id': item.conversation_id,
+        'expires_at': datetime.fromtimestamp(NOW, timezone.utc) + timedelta(days=1),
+    }
+
+    live = worker.input('live', shared)
+    prepared = worker.prepare('live', live)
+    assert prepared[0][0].live_receipt_overlap_samples == (0, RATE * 2)
+    worker.admit(prepared)
 
 
 def test_repeated_anchor_is_ambiguous():
     audio = pcm(1, RATE * 2)
     assert overlap.shared_ranges(audio, audio + pcm(5, RATE) + audio) == ()
+
+
+def test_bucket_index_rows_remain_visible_to_conversation_purge():
+    from database.batch_pipeline_purge import row_belongs
+
+    index = {
+        'owner_id': 'owner',
+        'entries': [
+            {'segment_id': 'one', 'conversation_id': 'deleted'},
+            {'segment_id': 'two', 'conversation_id': 'retained'},
+        ],
+    }
+    assert row_belongs(index, 'deleted')
+    assert row_belongs(index, 'retained')
+    assert not row_belongs(index, 'unrelated')

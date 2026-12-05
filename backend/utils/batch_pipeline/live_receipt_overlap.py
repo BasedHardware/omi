@@ -16,7 +16,7 @@ from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_reads import read_snapshot
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
 from utils.batch_pipeline.audio import RATE
-from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
+from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem, WorkResult
 from utils.batch_pipeline.input_retention import artifact_missing
 from utils.batch_pipeline.scheduler import owner_key
 from utils.observability.fallback import record_fallback
@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 TABLE = 'projections'  # Existing job-dependent conversation and owner purge.
 BUCKET_SECONDS = 900
 SLOTS = 4
+MAX_HINTS_PER_BUCKET = 128
 CANDIDATE_SLACK_SECONDS = 60
 MAX_UNITS = 4
 MAX_COMPARISONS = 8
@@ -32,9 +33,7 @@ MAX_UNIT_SECONDS = 3600
 ANCHOR_BYTES = 2 * RATE  # One second of non-repeating canonical mono PCM.
 MAX_ANCHORS = 24
 MAX_RANGES = 24
-ACTIVE_OWNER_STATES = frozenset(
-    {'ready', 'retry', 'leased', 'provider_pending', 'provider_running', 'result_ready', 'committed'}
-)
+TRANSCRIBED_OWNER_STATES = frozenset({'result_ready', 'committed'})
 
 
 class OverlapChanged(RuntimeError):
@@ -86,8 +85,8 @@ def _equal_extent(left, right, left_at, right_at, limit, *, backwards=False):
     return 2 * low
 
 
-def shared_ranges(incoming, prior):
-    """Return exact incoming frame ranges. Clocks never determine alignment."""
+def shared_range_pairs(incoming, prior):
+    """Return exact aligned incoming/prior frame ranges; clocks never determine alignment."""
     short, long = (incoming, prior) if len(incoming) <= len(prior) else (prior, incoming)
     last = (len(short) - ANCHOR_BYTES) // 2
     if last < 0:
@@ -112,9 +111,15 @@ def shared_ranges(incoming, prior):
         prefix = _equal_extent(short, long, at, other, min(at, other) // 2, backwards=True)
         tail = _equal_extent(short, long, at, other, min(len(short) - at, len(long) - other) // 2)
         end = at + tail
-        origin = at if short is incoming else other
-        ranges.add(((origin - prefix) // 2, (origin + tail) // 2))
+        short_range = ((at - prefix) // 2, (at + tail) // 2)
+        long_range = ((other - prefix) // 2, (other + tail) // 2)
+        ranges.add((short_range, long_range) if short is incoming else (long_range, short_range))
     return tuple(sorted(ranges))
+
+
+def shared_ranges(incoming, prior):
+    """Return exact incoming frame ranges for callers that do not need the prior offsets."""
+    return tuple(sorted({incoming_range for incoming_range, _ in shared_range_pairs(incoming, prior)}))
 
 
 def _union(ranges):
@@ -127,10 +132,87 @@ def _union(ranges):
     return tuple(merged) if len(merged) <= 2 * MAX_RANGES else ()
 
 
+def _valid_mask(ranges, frames):
+    if not ranges:
+        return ()
+    if not isinstance(ranges, (list, tuple)) or len(ranges) % 2 or len(ranges) > 2 * MAX_RANGES:
+        return None
+    out, previous_end = [], 0
+    for index in range(0, len(ranges), 2):
+        start, end = ranges[index : index + 2]
+        if (
+            type(start) is not int
+            or type(end) is not int
+            or start < previous_end
+            or start < 0
+            or end <= start
+            or end > frames
+        ):
+            return None
+        out.append((start, end))
+        previous_end = end
+    return tuple(out)
+
+
+def _unmasked_incoming_ranges(pairs, prior_mask):
+    incoming_ranges = []
+    for incoming, prior in pairs:
+        offset = incoming[0] - prior[0]
+        remaining = [prior]
+        for masked_start, masked_end in prior_mask:
+            next_ranges = []
+            for start, end in remaining:
+                if masked_end <= start or masked_start >= end:
+                    next_ranges.append((start, end))
+                    continue
+                if start < masked_start:
+                    next_ranges.append((start, masked_start))
+                if masked_end < end:
+                    next_ranges.append((masked_end, end))
+            remaining = next_ranges
+            if not remaining:
+                break
+        incoming_ranges.extend((start + offset, end + offset) for start, end in remaining)
+    return tuple(incoming_ranges)
+
+
 def _buckets(item, slack=0):
     first = int((item.capture_at - slack) // BUCKET_SECONDS)
     last = int((item.capture_at + item.duration_seconds + slack) // BUCKET_SECONDS)
     return range(first, last + 1)
+
+
+def _transcription_result(job):
+    result = job.get('result')
+    if (
+        not isinstance(result, dict)
+        or not isinstance(result.get('segment_id'), str)
+        or not isinstance(result.get('result_uri'), str)
+    ):
+        return False
+    try:
+        parsed = WorkResult(
+            result.get('segment_id'),
+            result.get('result_uri'),
+            result.get('outcome', 'success'),
+            result.get('language_receipt'),
+            result.get('worker_image_digest'),
+        )
+    except (TypeError, ValueError):
+        return False
+    return parsed.segment_id == job.get('segment_id')
+
+
+def _hint_key(scope, bucket, kind):
+    return f'ios-overlap-index-v2-{scope}-{bucket}-{kind}'
+
+
+def _hint_entries(row):
+    entries = row.get('entries')
+    if isinstance(entries, list):
+        return tuple(entry for entry in entries if isinstance(entry, dict))
+    # Reader compatibility with v1 single-entry slot rows during reader-first rollout.
+    return (row,) if row.get('segment_id') else ()
 
 
 def _candidate(job, binding, kind):
@@ -138,9 +220,9 @@ def _candidate(job, binding, kind):
     return (
         job.get('owner_id') == binding.owner_id
         and job.get('privacy_generation') == binding.privacy_generation
-        and job.get('state') in ACTIVE_OWNER_STATES
+        and job.get('state') in TRANSCRIBED_OWNER_STATES
+        and _transcription_result(job)
         and not artifact_missing(job)
-        and not job.get('live_receipt_overlap_samples')
         and job.get('audio_uri', '').startswith('gs://')
         and prior.get('client_platform') == 'ios'
         and prior.get('client_device_id') == binding.client_device_id
@@ -162,6 +244,7 @@ class Proof:
     observed: dict
     pending: dict
     dependencies: dict
+    clock: datetime
 
     def commit(self, tx, *, record_row):
         if self.binding.native_record and not live_candidate(record_row, self.binding):
@@ -170,13 +253,44 @@ class Proof:
             if tx.get(TABLE, key) != row:
                 raise OverlapChanged()
         ids = {job.conversation_id for job in self.dependencies.values()}
-        ids.update(row['conversation_id'] for row in self.pending.values())
+        ids.update(entry['conversation_id'] for row in self.pending.values() for entry in row['entries'])
         tx.check_privacy(self.binding.owner_id, ids - {None}, expected_generation=self.binding.privacy_generation)
         for segment_id, item in self.dependencies.items():
             job = tx.get('jobs', segment_id)
             if not _candidate(job, self.binding, self.opposite) or item.audio_uri != job.get('audio_uri'):
                 raise OverlapChanged()
+        current = {key: tx.get(TABLE, key) for key in self.pending}
+        writes = {}
         for key, row in self.pending.items():
+            prior = current[key]
+            if prior and (
+                prior.get('owner_id') != self.binding.owner_id
+                or prior.get('owner_key') != owner_key(self.binding.owner_id)
+            ):
+                raise OverlapChanged()
+            old_entries = prior.get('entries', []) if prior else []
+            if not isinstance(old_entries, list):
+                raise OverlapChanged()
+            entries = {
+                entry['segment_id']: entry
+                for entry in old_entries
+                if isinstance(entry, dict)
+                and isinstance(entry.get('segment_id'), str)
+                and isinstance(entry.get('expires_at'), datetime)
+                and entry.get('expires_at') > self.clock
+            }
+            for entry in row['entries']:
+                segment_id = entry['segment_id']
+                if segment_id in entries:
+                    entries[segment_id] = entry
+                elif len(entries) < MAX_HINTS_PER_BUCKET:
+                    entries[segment_id] = entry
+            writes[key] = {
+                'owner_id': self.binding.owner_id,
+                'owner_key': owner_key(self.binding.owner_id),
+                'entries': sorted(entries.values(), key=lambda entry: entry['segment_id']),
+            }
+        for key, row in writes.items():
             tx.put(TABLE, key, row)
 
 
@@ -205,20 +319,24 @@ def prepare(store, artifacts, items, binding, now, *, kind):
     clock = datetime.fromtimestamp(now, timezone.utc)
     candidates_by_item, pending = {}, {}
     for item in watch:
-        candidates_by_item[item.segment_id] = [
-            f'ios-overlap-{scope}-{bucket}-{opposite}-{slot}'
-            for bucket in _buckets(item, CANDIDATE_SLACK_SECONDS)
-            for slot in range(SLOTS)
-        ]
-        slot = int(hashlib.sha256(item.segment_id.encode()).hexdigest()[:8], 16) % SLOTS
+        candidate_keys = []
+        for bucket in _buckets(item, CANDIDATE_SLACK_SECONDS):
+            candidate_keys.append(_hint_key(scope, bucket, opposite))
+            candidate_keys.extend(f'ios-overlap-{scope}-{bucket}-{opposite}-{slot}' for slot in range(SLOTS))
+        candidates_by_item[item.segment_id] = candidate_keys
         for bucket in _buckets(item):
-            pending[f'ios-overlap-{scope}-{bucket}-{kind}-{slot}'] = {
-                'owner_id': item.owner_id,
-                'owner_key': owner_key(item.owner_id),
-                'segment_id': item.segment_id,
-                'conversation_id': item.conversation_id,
-                'expires_at': clock + timedelta(days=2),
-            }
+            key = _hint_key(scope, bucket, kind)
+            row = pending.setdefault(
+                key,
+                {'entries': []},
+            )
+            row['entries'].append(
+                {
+                    'segment_id': item.segment_id,
+                    'conversation_id': item.conversation_id,
+                    'expires_at': clock + timedelta(days=2),
+                }
+            )
     keys = dict.fromkeys(key for group in candidates_by_item.values() for key in group)
     budget = ArtifactReadBudget(time.monotonic() + 5, 160 * 1024 * 1024, 128)
     try:
@@ -226,7 +344,7 @@ def prepare(store, artifacts, items, binding, now, *, kind):
     except (ArtifactReadLimit, GoogleAPICallError) as error:
         record_skipped(error)
         return items, None
-    proof = Proof(binding, opposite, observed, pending, {})
+    proof = Proof(binding, opposite, observed, pending, {}, clock)
     updates = {}
     comparisons = 0
     for item in watch:
@@ -234,46 +352,57 @@ def prepare(store, artifacts, items, binding, now, *, kind):
         match = None
         data = None
         for key in candidates_by_item[item.segment_id]:
-            row = observed[key]
-            if not row or row['expires_at'] <= clock or row['segment_id'] in seen:
-                continue
-            segment = row['segment_id']
-            seen.add(segment)
-            if comparisons >= MAX_COMPARISONS:
-                match = None
-                break
-            comparisons += 1
-            try:
-                job = _snapshot(store, lambda tx: tx.get('jobs', segment), budget)
-                if not _candidate(job, binding, opposite):
-                    continue
-                other = WorkItem.from_dict(job)
+            for row in _hint_entries(observed[key]):
+                expires_at = row.get('expires_at')
+                segment = row.get('segment_id')
                 if (
-                    not 0 < other.duration_seconds <= MAX_UNIT_SECONDS
-                    or other.capture_at > item.capture_at + item.duration_seconds + CANDIDATE_SLACK_SECONDS
-                    or item.capture_at > other.capture_at + other.duration_seconds + CANDIDATE_SLACK_SECONDS
+                    not isinstance(expires_at, datetime)
+                    or expires_at <= clock
+                    or not isinstance(segment, str)
+                    or segment in seen
                 ):
                     continue
-                if data is None:
-                    data = _pcm(artifacts.fetch_audio(item, read_budget=budget), item.duration_seconds)
-                prior = _pcm(artifacts.fetch_audio(other, read_budget=budget), other.duration_seconds)
-                shared = shared_ranges(data, prior)
-            except (
-                ArtifactReadLimit,
-                GoogleAPICallError,
-                BatchPrivacyBlocked,
-                ValueError,
-                wave.Error,
-                EOFError,
-            ) as error:
-                record_skipped(error)
-                continue
-            if shared:
-                if match is not None:
-                    # Two copies could represent different instances of identical audio.
+                seen.add(segment)
+                if comparisons >= MAX_COMPARISONS:
                     match = None
                     break
-                match = other, shared
+                comparisons += 1
+                try:
+                    job = _snapshot(store, lambda tx: tx.get('jobs', segment), budget)
+                    if not _candidate(job, binding, opposite):
+                        continue
+                    other = WorkItem.from_dict(job)
+                    if (
+                        not 0 < other.duration_seconds <= MAX_UNIT_SECONDS
+                        or other.capture_at > item.capture_at + item.duration_seconds + CANDIDATE_SLACK_SECONDS
+                        or item.capture_at > other.capture_at + other.duration_seconds + CANDIDATE_SLACK_SECONDS
+                    ):
+                        continue
+                    if data is None:
+                        data = _pcm(artifacts.fetch_audio(item, read_budget=budget), item.duration_seconds)
+                    prior_pcm = _pcm(artifacts.fetch_audio(other, read_budget=budget), other.duration_seconds)
+                    prior_mask = _valid_mask(other.live_receipt_overlap_samples, len(prior_pcm) // 2)
+                    if prior_mask is None:
+                        continue
+                    shared = _unmasked_incoming_ranges(shared_range_pairs(data, prior_pcm), prior_mask)
+                except (
+                    ArtifactReadLimit,
+                    GoogleAPICallError,
+                    BatchPrivacyBlocked,
+                    ValueError,
+                    wave.Error,
+                    EOFError,
+                ) as error:
+                    record_skipped(error)
+                    continue
+                if shared:
+                    if match is not None:
+                        # Two copies could represent different instances of identical audio.
+                        match = None
+                        break
+                    match = other, shared
+            if comparisons >= MAX_COMPARISONS:
+                break
         if match is not None:
             other, ranges = match
             mask = _union(ranges)
