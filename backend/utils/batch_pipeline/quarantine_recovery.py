@@ -98,6 +98,7 @@ from utils.batch_pipeline.recovery_disposition import (
     independent_silence_payload,
     log_result_held,
     speech_floor_payload,
+    speech_floor_seconds,
     SPEECH_FLOOR_PROVIDER,
 )
 
@@ -221,13 +222,15 @@ def second_provider_eligible(job, empty):
 
 
 def speech_floor_close(job, owner_id, spans, measured, worker):
-    """True when a unit with some strict-VAD speech, all of it below the floor, closes without a vendor call.
+    """True when a unit with some measured speech, all of it below the floor, closes without a vendor call.
 
-    Both the strict CPU VAD and the worker's bound GPU VAD receipt (when present) must be below the floor, and
-    so must the job's cumulative census. Behind ``speech_first_lid``; a cold flag read keeps today's route.
+    Some VAD heard something (strict CPU spans, or a bound worker GPU VAD receipt when the CPU VAD heard
+    nothing), and the strict CPU VAD, the worker receipt and the job's cumulative census are all below the floor.
+    A unit no VAD heard keeps the existing silence rules. Behind ``speech_first_lid``; a cold flag read keeps
+    today's route.
     """
     return (
-        bool(spans)
+        (bool(spans) or worker is not None)
         and below_speech_floor(measured)
         and below_speech_floor(held_vad_census(job, measured))
         and (worker is None or below_speech_floor(worker))
@@ -242,17 +245,17 @@ def local_close_payload(job, owner_id, duration, spans, measured, worker):
             raise RecoveryFailure('payload_validation', 'invalid_payload')
         return silence_payload(duration)
     if speech_floor_close(job, owner_id, spans, measured, worker):
-        return speech_floor_payload(duration, spans)
+        return speech_floor_payload(duration, spans, worker)
     return None
 
 
-def local_close_intent(local_payload, measured) -> tuple[bool, float | None]:
+def local_close_intent(local_payload) -> tuple[bool, float | None]:
     """(local silence, speech-floor seconds): the start intent's no-vendor-call evidence for a local close."""
     if local_payload is None:
         return False, None
     if local_payload['outcome'] == 'silence':
         return True, None
-    return False, measured
+    return False, speech_floor_seconds(local_payload)
 
 
 def vendor_answered(payload):
@@ -618,7 +621,7 @@ class QuarantineRecovery:
             previous = self._previous_result(job, item, token)
             if previous is not None:
                 return previous
-            local_silence, floor_seconds = local_close_intent(local_payload, measured_vad)
+            local_silence, floor_seconds = local_close_intent(local_payload)
             if not self.protocol.start(
                 segment_id,
                 token,

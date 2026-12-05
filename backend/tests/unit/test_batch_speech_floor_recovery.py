@@ -15,7 +15,6 @@ from tests.unit.test_batch_pipeline_quarantine_recovery import setup, legacy_dep
 from utils.batch_pipeline.contracts import held_result_allowed
 from utils.batch_pipeline.quarantine_recovery import speech_floor_close
 from utils.batch_pipeline.recovery_disposition import (
-    SPEECH_FLOOR_EVIDENCE,
     SPEECH_FLOOR_PROVIDER,
     RecoveryFailure,
     result_outcome,
@@ -41,7 +40,7 @@ def test_floor_payload_names_the_floor_and_validates_only_below_it():
     payload = speech_floor_payload(30.0, [{'start': 3.0, 'end': 3.6}])
     assert result_outcome(payload) == 'no_recoverable_speech'
     assert payload['words_provider'] == SPEECH_FLOOR_PROVIDER
-    assert payload['recognition_evidence'] == SPEECH_FLOOR_EVIDENCE
+    assert payload['recognition_evidence'] == {'strict_vad_speech': 'below_floor', 'floor_seconds': 1.0}
     assert payload['words'] == [] and payload['speech_seconds'] == pytest.approx(0.6)
     with pytest.raises(RecoveryFailure):
         speech_floor_payload(30.0, [{'start': 3.0, 'end': 4.2}])
@@ -66,7 +65,9 @@ def test_close_needs_every_vad_below_the_floor_and_the_rule(monkeypatch):
     assert speech_floor_close(GUARDED, 'uid', spans, 0.6, 0.8)
     assert not speech_floor_close(GUARDED, 'uid', spans, 0.6, 2.5)  # the worker heard more speech
     assert not speech_floor_close(GUARDED, 'uid', [{'start': 0, 'end': 1.4}], 1.4, None)
-    assert not speech_floor_close(GUARDED, 'uid', [], 0.0, None)  # zero speech keeps the existing silence rules
+    assert not speech_floor_close(GUARDED, 'uid', [], 0.0, None)  # no VAD heard anything: existing silence rules
+    assert speech_floor_close(GUARDED, 'uid', [], 0.0, 0.4)  # only the worker heard sub-floor speech
+    assert not speech_floor_close(GUARDED, 'uid', [], 0.0, 2.0)
     assert not speech_floor_close({**GUARDED, 'measured_held_vad_speech_seconds': 3.0}, 'uid', spans, 0.6, None)
 
 
@@ -123,3 +124,51 @@ def test_start_refuses_a_floor_close_above_the_floor(setup, monkeypatch, legacy_
     assert recovery.recover('bad', binding.owner_id) == 'recovered'
     assert seen['token'] and row(client)['recovery']['no_vendor_call']['reason'] == 'speech_floor'
     modulate.assert_not_called()
+
+
+def test_closed_payload_keeps_validating_after_the_floor_is_tuned(monkeypatch):
+    import config.batch_language_recovery as recovery_config
+
+    payload = speech_floor_payload(30.0, [{'start': 3.0, 'end': 3.8}])
+    monkeypatch.setattr(recovery_config, 'SPEECH_FLOOR_SECONDS', 0.5)
+    assert result_outcome(payload) == 'no_recoverable_speech'  # judged against the floor it was closed under
+    with pytest.raises(RecoveryFailure):
+        result_outcome({**payload, 'recognition_evidence': {'strict_vad_speech': 'below_floor', 'floor_seconds': 0.5}})
+    with pytest.raises(RecoveryFailure):
+        result_outcome({**payload, 'worker_vad_speech_seconds': 1.2})
+
+
+def test_worker_heard_sub_floor_speech_the_cpu_vad_missed(setup, monkeypatch, legacy_dependencies):
+    """Panel F1: empty strict spans plus a bound 0.4 s worker receipt must not reach Velma."""
+    from tests.unit.test_batch_language_recovery import worker_receipt
+
+    client, _, binding, artifacts, modulate, soniox, recovery, _ = guarded(
+        setup, monkeypatch, legacy_dependencies, speech=0
+    )
+    worker_receipt(client, 0.4)
+    floor_on(monkeypatch)
+    assert recovery.recover('bad', binding.owner_id) == 'recovered'
+    payload = artifacts.persist_recovery_result.call_args.args[1]
+    assert payload['words_provider'] == SPEECH_FLOOR_PROVIDER
+    assert payload['speech_seconds'] == 0 and payload['worker_vad_speech_seconds'] == pytest.approx(0.4)
+    assert row(client)['recovery']['no_vendor_call']['vad_speech_seconds'] == pytest.approx(0.4)
+    modulate.assert_not_called()
+    soniox.assert_not_called()
+
+
+def test_worker_heard_real_speech_keeps_the_recognizer(setup, monkeypatch, legacy_dependencies):
+    from tests.unit.test_batch_language_recovery import worker_receipt
+
+    client, _, binding, _, modulate, _, recovery, _ = guarded(setup, monkeypatch, legacy_dependencies, speech=0)
+    worker_receipt(client, 2)
+    floor_on(monkeypatch)
+    recovery.recover('bad', binding.owner_id)
+    modulate.assert_called_once()
+
+
+def test_floor_close_without_strict_spans_needs_the_worker_measure():
+    assert result_outcome(speech_floor_payload(30.0, [], 0.4)) == 'no_recoverable_speech'
+    with pytest.raises(RecoveryFailure):
+        speech_floor_payload(30.0, [])  # no VAD heard anything: not a floor close
+    with pytest.raises(RecoveryFailure):
+        speech_floor_payload(30.0, [], 0.0)

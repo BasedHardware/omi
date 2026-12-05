@@ -1,5 +1,6 @@
 """Content-free recovery failures and strict, in-memory silence evidence."""
 
+import math
 import io
 import logging
 import wave
@@ -139,13 +140,8 @@ def result_outcome(payload):
     elif outcome == 'no_recoverable_speech':
         from utils.batch_pipeline.contracts import projection_speech_spans
 
-        from config.batch_language_recovery import below_speech_floor
-
         floor = payload.get('words_provider') == SPEECH_FLOOR_PROVIDER
-        if floor and (
-            payload.get('recognition_evidence') != SPEECH_FLOOR_EVIDENCE
-            or not below_speech_floor(payload.get('speech_seconds'))
-        ):
+        if floor and not valid_speech_floor(payload):
             raise RecoveryFailure('payload_validation', 'invalid_payload')
         if payload.get('words') != [] or (
             not floor
@@ -174,9 +170,13 @@ def result_outcome(payload):
             )
         ):
             raise RecoveryFailure('payload_validation', 'invalid_payload')
-        at_stage(
-            'payload_validation', 'invalid_payload', lambda: projection_speech_spans(payload, payload['audio_seconds'])
-        )
+        # A floor close only the worker's GPU VAD heard has no strict spans (valid_speech_floor checks its measure).
+        if not (floor and payload.get('speech_spans') == []):
+            at_stage(
+                'payload_validation',
+                'invalid_payload',
+                lambda: projection_speech_spans(payload, payload['audio_seconds']),
+            )
     elif outcome != 'success':
         raise RecoveryFailure('payload_validation', 'invalid_payload')
     return outcome
@@ -210,13 +210,20 @@ def result_vad_evidence(payload):
 
 
 SPEECH_FLOOR_PROVIDER = 'strict_vad_speech_floor'
-SPEECH_FLOOR_EVIDENCE = {'strict_vad_speech': 'below_floor'}
 
 
-def speech_floor_payload(duration, spans):
-    """A unit with less strict-VAD speech than the floor closes without a vendor call (speech_first_lid).
+def speech_floor_evidence():
+    """The floor the close was made under is stored with it, so tuning the floor later never invalidates a closed unit."""
+    from config.batch_language_recovery import SPEECH_FLOOR_SECONDS
 
-    It projects as silence does; the evidence and provider name the floor, not a recognizer."""
+    return {'strict_vad_speech': 'below_floor', 'floor_seconds': SPEECH_FLOOR_SECONDS}
+
+
+def speech_floor_payload(duration, spans, worker_seconds=None):
+    """A unit with less speech than the floor closes without a vendor call (speech_first_lid).
+
+    ``spans`` are the strict CPU VAD spans (possibly none); ``worker_seconds`` is the bound GPU VAD receipt's
+    measure when there is one. It projects as silence does; the evidence and provider name the floor."""
     payload = {
         'audio_seconds': duration,
         'speech_seconds': sum(s['end'] - s['start'] for s in spans),
@@ -226,10 +233,34 @@ def speech_floor_payload(duration, spans):
         'words_provider': SPEECH_FLOOR_PROVIDER,
         'recovery_version': 1,
         'outcome': 'no_recoverable_speech',
-        'recognition_evidence': dict(SPEECH_FLOOR_EVIDENCE),
+        'recognition_evidence': speech_floor_evidence(),
+        **({'worker_vad_speech_seconds': worker_seconds} if worker_seconds is not None else {}),
     }
     result_outcome(payload)
     return payload
+
+
+def speech_floor_seconds(payload):
+    """The most speech any VAD measured for a floor close (strict CPU spans or the worker receipt)."""
+    return max(payload['speech_seconds'], payload.get('worker_vad_speech_seconds') or 0.0)
+
+
+def valid_speech_floor(payload):
+    evidence = payload.get('recognition_evidence')
+    if not isinstance(evidence, dict) or set(evidence) != {'strict_vad_speech', 'floor_seconds'}:
+        return False
+    floor, worker = evidence['floor_seconds'], payload.get('worker_vad_speech_seconds')
+    measures = [payload.get('speech_seconds')] + ([worker] if 'worker_vad_speech_seconds' in payload else [])
+    if payload.get('speech_spans') == [] and not (
+        payload.get('speech_seconds') == 0 and type(worker) in (int, float) and worker > 0
+    ):
+        return False  # no strict spans: only a positive worker measure may stand for the speech
+    return (
+        evidence['strict_vad_speech'] == 'below_floor'
+        and type(floor) in (int, float)
+        and 0 < floor <= 10
+        and all(type(value) in (int, float) and math.isfinite(value) and 0 <= value < floor for value in measures)
+    )
 
 
 def independent_silence_payload(duration, spans):
