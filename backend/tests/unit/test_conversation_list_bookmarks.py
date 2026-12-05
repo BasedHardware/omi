@@ -1,13 +1,14 @@
 """SCA-6364 list bookmark helper: scope, page map, fallbacks and budget isolation (hermetic)."""
 
 import json
+import logging
 import time
 import zlib
 from datetime import datetime, timezone
 
 import pytest
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds
-from google.api_core.exceptions import ServiceUnavailable
+from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 from prometheus_client import REGISTRY
 
 from database import conversation_list_bookmarks as list_bookmarks
@@ -362,13 +363,19 @@ class _Row:
 class _ServedQuery:
     """The conversations query: the served bookmark window streams ``bookmark`` and fails after it."""
 
-    def __init__(self, log, *, bookmark, offset_rows, count, kind='ref'):
-        self.log, self.bookmark, self.offset_rows, self.count_value, self.kind = log, bookmark, offset_rows, count, kind
+    def __init__(self, log, *, bookmark, offset_rows, count, kind='ref', count_error=None):
+        self.log, self.bookmark, self.offset_rows, self.count_value = log, bookmark, offset_rows, count
+        self.kind, self.count_error = kind, count_error
         self._client = _SHARED_CLIENT[0]
 
     def _as(self, kind):
         return _ServedQuery(
-            self.log, bookmark=self.bookmark, offset_rows=self.offset_rows, count=self.count_value, kind=kind
+            self.log,
+            bookmark=self.bookmark,
+            offset_rows=self.offset_rows,
+            count=self.count_value,
+            kind=kind,
+            count_error=self.count_error,
         )
 
     def limit(self, n):
@@ -390,6 +397,8 @@ class _ServedQuery:
         return self
 
     def get(self, **kwargs):
+        if self.count_error is not None:
+            raise self.count_error
         return [[type('Aggregate', (), {'value': self.count_value})()]]
 
     def stream(self, **kwargs):
@@ -407,7 +416,7 @@ class _ServedQuery:
 _SHARED_CLIENT = [None]
 
 
-def _served_fill(monkeypatch, *, bookmark, offset_rows):
+def _served_fill(monkeypatch, *, bookmark, offset_rows, count_error=None):
     """Serve 100 with a proven anchor (count == offset), a real ``_PageFill``, and a recording on_prepared."""
     plan = _plan(monkeypatch, serve=100, shadow=0)
     monkeypatch.setattr(
@@ -415,7 +424,7 @@ def _served_fill(monkeypatch, *, bookmark, offset_rows):
     )
     _SHARED_CLIENT[0] = _Client()
     log, published = [], []
-    ref = _ServedQuery(log, bookmark=bookmark, offset_rows=offset_rows, count=10)
+    ref = _ServedQuery(log, bookmark=bookmark, offset_rows=offset_rows, count=10, count_error=count_error)
     budget = ListReadBudget(deadline_monotonic=time.monotonic() + 30)
 
     def page_fill():
@@ -433,7 +442,7 @@ def _served_fill(monkeypatch, *, bookmark, offset_rows):
             ref, page_fill, plan, offset=10, limit=5, sort_field='created_at', budget=budget
         )
 
-    return run, log, published
+    return run, log, published, plan
 
 
 def test_served_stream_error_after_a_published_row_fails_like_the_offset_path(monkeypatch):
@@ -442,7 +451,7 @@ def test_served_stream_error_after_a_published_row_fails_like_the_offset_path(mo
     The route may already return those rows at its deadline, so a re-read would publish them twice.
     The error stands, as the same error on the offset query does, and nothing is read again.
     """
-    run, log, published = _served_fill(
+    run, log, published, _ = _served_fill(
         monkeypatch, bookmark=[_Row('c10'), _Row('c11')], offset_rows=[_Row(f'c{i}') for i in range(10, 15)]
     )
     with pytest.raises(ServiceUnavailable):
@@ -457,7 +466,7 @@ def test_served_stream_error_before_any_published_row_reads_the_offset_page_once
     before = _sample(
         'omi_conversation_list_bookmark_reads_spent_total', route='conversations', mode='served', kind='fallback'
     )
-    run, log, published = _served_fill(
+    run, log, published, _ = _served_fill(
         monkeypatch,
         bookmark=[_Row('c10', hidden=True), _Row('c11', hidden=True)],
         offset_rows=[_Row(f'c{i}') for i in range(10, 15)],
@@ -471,3 +480,107 @@ def test_served_stream_error_before_any_published_row_reads_the_offset_page_once
         'omi_conversation_list_bookmark_reads_spent_total', route='conversations', mode='served', kind='fallback'
     )
     assert after - before == 2
+
+
+def _no_error_traceback(caplog):
+    return [record for record in caplog.records if record.exc_info is not None or record.levelno >= logging.WARNING]
+
+
+def test_count_deadline_serves_the_offset_window_in_the_same_snapshot(monkeypatch, caplog):
+    """SCA-6888: the count aggregation hitting its 504 must not propagate, re-read, or log a traceback."""
+    caplog.set_level(logging.INFO, logger='database.conversation_list_bookmarks')
+    outcome_before = _sample(
+        'omi_conversation_list_bookmark_serve_total', route='conversations', outcome='count_deadline'
+    )
+    spent_before = _sample(
+        'omi_conversation_list_bookmark_reads_spent_total', route='conversations', mode='served', kind='count'
+    )
+    run, log, published, _ = _served_fill(
+        monkeypatch,
+        bookmark=[_Row('c10'), _Row('c11')],
+        offset_rows=[_Row(f'c{i}') for i in range(10, 15)],
+        count_error=DeadlineExceeded('504 Deadline Exceeded'),
+    )
+    fill = run()
+    assert [row['id'] for row in fill.rows] == ['c10', 'c11', 'c12', 'c13', 'c14']
+    assert published == ['c10', 'c11', 'c12', 'c13', 'c14']
+    assert fill.has_more and fill.consumed == 5
+    # The offset window is read once, inside the snapshot that was already open: no second read.
+    assert log == [('offset', True)]
+    assert [name for name, _ in _SHARED_CLIENT[0]._firestore_api.calls] == ['begin', 'rollback']
+    assert (
+        _sample('omi_conversation_list_bookmark_serve_total', route='conversations', outcome='count_deadline')
+        == outcome_before + 1
+    )
+    assert (
+        _sample('omi_conversation_list_bookmark_reads_spent_total', route='conversations', mode='served', kind='count')
+        == spent_before + 1
+    )
+    # Cloud Error Reporting groups traceback lines as outages: an expected deadline must log no traceback.
+    assert _no_error_traceback(caplog) == []
+    assert any('count hit the page budget' in record.getMessage() for record in caplog.records)
+
+
+def test_count_budget_timeout_takes_the_same_degraded_path(monkeypatch, caplog):
+    """``rpc_timeout`` raises builtin ``TimeoutError`` when no budget is left; it is the same degradation."""
+    caplog.set_level(logging.INFO, logger='database.conversation_list_bookmarks')
+    outcome_before = _sample(
+        'omi_conversation_list_bookmark_serve_total', route='conversations', outcome='count_deadline'
+    )
+    run, log, published, _ = _served_fill(
+        monkeypatch, bookmark=[_Row('c10')], offset_rows=[_Row(f'c{i}') for i in range(10, 15)]
+    )
+    monkeypatch.setattr(
+        list_bookmarks, 'count_through', lambda *args, **kwargs: (_ for _ in ()).throw(TimeoutError('no time left'))
+    )
+    fill = run()
+    assert [row['id'] for row in fill.rows] == ['c10', 'c11', 'c12', 'c13', 'c14']
+    assert published == ['c10', 'c11', 'c12', 'c13', 'c14']
+    assert log == [('offset', True)]
+    assert (
+        _sample('omi_conversation_list_bookmark_serve_total', route='conversations', outcome='count_deadline')
+        == outcome_before + 1
+    )
+    assert _no_error_traceback(caplog) == []
+
+
+def test_unexpected_count_failure_still_logs_and_falls_back_outside_the_snapshot(monkeypatch, caplog):
+    """Only a deadline is silent: any other proof failure keeps the loud WARNING and the outside re-read."""
+    caplog.set_level(logging.INFO, logger='database.conversation_list_bookmarks')
+    run, log, published, _ = _served_fill(
+        monkeypatch,
+        bookmark=[_Row('c10')],
+        offset_rows=[_Row(f'c{i}') for i in range(10, 15)],
+        count_error=ServiceUnavailable('UNAVAILABLE'),
+    )
+    fill = run()
+    assert [row['id'] for row in fill.rows] == ['c10', 'c11', 'c12', 'c13', 'c14']
+    assert published == ['c10', 'c11', 'c12', 'c13', 'c14']
+    assert log == [('offset', False)]  # no snapshot read survived the failure: the offset page is read live
+    assert [record for record in caplog.records if record.exc_info is not None]
+    assert any(record.levelno == logging.WARNING for record in caplog.records)
+
+
+def test_deadline_that_reaches_the_page_handler_is_not_logged_as_an_error(monkeypatch, caplog):
+    """Defence in depth: even a deadline raised outside the count is a degradation, never a grouped error."""
+    caplog.set_level(logging.INFO, logger='database.conversation_list_bookmarks')
+    outcome_before = _sample(
+        'omi_conversation_list_bookmark_serve_total', route='conversations', outcome='deadline_fallback'
+    )
+    run, log, published, _ = _served_fill(
+        monkeypatch, bookmark=[_Row('c10')], offset_rows=[_Row(f'c{i}') for i in range(10, 15)]
+    )
+
+    def deadline(*args, **kwargs):
+        raise DeadlineExceeded('504 Deadline Exceeded')
+
+    monkeypatch.setattr(list_bookmarks, '_fill_in_snapshot', deadline)
+    fill = run()
+    assert [row['id'] for row in fill.rows] == ['c10', 'c11', 'c12', 'c13', 'c14']
+    assert published == ['c10', 'c11', 'c12', 'c13', 'c14']
+    assert log == [('offset', False)]
+    assert (
+        _sample('omi_conversation_list_bookmark_serve_total', route='conversations', outcome='deadline_fallback')
+        == outcome_before + 1
+    )
+    assert _no_error_traceback(caplog) == []

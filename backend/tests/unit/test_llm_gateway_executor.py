@@ -363,6 +363,7 @@ async def test_executor_attempt_trace_retains_each_retry_and_fallback() -> None:
         (FailureClass.INVALID_CONFIG, GatewayInvalidRouteConfigError),
         (FailureClass.CAPABILITY_MISMATCH, GatewayCapabilityMismatchError),
         (FailureClass.PROVIDER_INVALID_REQUEST, GatewayProviderRequestRejectedError),
+        (FailureClass.PROVIDER_402_OMI_PAID, GatewayProviderFailureError),
         (FailureClass.BYOK_AUTH, GatewayCredentialFailureError),
         (FailureClass.BYOK_QUOTA, GatewayCredentialFailureError),
         (FailureClass.BYOK_RATE_LIMIT, GatewayCredentialFailureError),

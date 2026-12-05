@@ -100,7 +100,7 @@ def run(root: Path, run_id: str, engine: str) -> dict[str, Any]:
             embedder: Any = FakeEmbedder(int(os.environ.get('OMI_PIPELINE_LAB_EMBED_DIMENSION') or 3072))
         else:
             embedder = CachedEmbedder(ProductEmbedder(), store.root / 'cache' / 'embeddings')
-        index = NumericVectorIndex.open(run_dir / 'vector_index.json', dimension=embedder.dimension)
+        index = NumericVectorIndex(dimension=embedder.dimension)  # in memory per run, like chain/entry.py
         start_state = load_start_state(store, day.day_id)
         excluded = ((overlay.model_config or {}).get('v3') or {}).get('exclude_start_ids')
         if dropped := drop_start_conversations(start_state, excluded):
