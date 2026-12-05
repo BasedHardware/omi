@@ -3470,7 +3470,7 @@
       "runs_on": null
     },
     "mobile_daily_train.yml/dispatch": {
-      "budget_p50_minutes": 4,
+      "budget_p50_minutes": 3,
       "display_name": "dispatch",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 2,
@@ -3479,7 +3479,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Register the daily mobile train workflow that landed on main without an inventory row. 2026-10-14: optional pin_ios/pin_android dispatch inputs carry the gate's audited candidate identifiers; dispatch-only, no extra runs. 2026-10-20: optional capture_health_override input lets one run's rollout hops past a capture-health HOLD; allow one extra manual dispatch a day. 2026-12-03: optional platform scope uses the same single gated dispatch. The latest five successful dispatch jobs on main took 32\u201337s, so tighten the p50 job budget to four minutes.",
+      "rationale": "Register the daily mobile train workflow that landed on main without an inventory row. 2026-10-14: optional pin_ios/pin_android dispatch inputs carry the gate's audited candidate identifiers; dispatch-only, no extra runs. 2026-10-20: optional capture_health_override input lets one run's rollout hops past a capture-health HOLD; allow one extra manual dispatch a day. 2026-12-03: optional platform scope uses the same single gated dispatch. The latest five successful dispatch jobs on main took 32\u201337s, so tighten the p50 job budget to four minutes. 2026-12-04: the optional iOS replacement reason uses the existing dispatch allowance. Five recent dispatch jobs took 30 to 36 seconds, so budget three minutes.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -7220,7 +7220,7 @@
     "mobile_daily_train.yml": {
       "name": "Mobile daily train",
       "owner": "CI maintainers",
-      "rationale": "Daily mobile train dispatch is owned by the operator-side release gate (audits candidates against the live baseline, dispatches only on a green verdict; see .github/agent-docs/mobile-release-process.md). The fixed 14:00 UTC schedule was removed 2026-10-14 so an ungated train can no longer fire on a bad candidate; manual workflow_dispatch (dry_run) remains. 2026-10-14: optional pin_ios/pin_android dispatch inputs carry the gate's audited candidate identifiers; they add no runs (same single gated dispatch per day). 2026-10-20: optional capture_health_override input lets one run's rollout hops past a capture-health HOLD (rare manual dispatch). 2026-12-03: optional platform scope carries independent admission to the existing dispatch. No frequency change.",
+      "rationale": "Daily mobile train dispatch is owned by the operator-side release gate (audits candidates against the live baseline, dispatches only on a green verdict; see .github/agent-docs/mobile-release-process.md). The fixed 14:00 UTC schedule was removed 2026-10-14 so an ungated train can no longer fire on a bad candidate; manual workflow_dispatch (dry_run) remains. 2026-10-14: optional pin_ios/pin_android dispatch inputs carry the gate's audited candidate identifiers; they add no runs (same single gated dispatch per day). 2026-10-20: optional capture_health_override input lets one run's rollout hops past a capture-health HOLD (rare manual dispatch). 2026-12-03: optional platform scope carries independent admission to the existing dispatch. 2026-12-04: the optional iOS replacement reason records why the existing operator dispatch is replacing a pinned build. No frequency change.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -7233,6 +7233,11 @@
               "default": "false",
               "description": "Read store state and print the plan without submitting or drafting",
               "type": "boolean"
+            },
+            "ios_replacement_reason": {
+              "default": "",
+              "description": "Release-blocking regression or fix reference required to replace an already attached iOS build",
+              "type": "string"
             },
             "pin_android": {
               "default": "",
