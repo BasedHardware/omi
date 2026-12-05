@@ -37,6 +37,24 @@ SOURCE_MAX_BYTES = 1_000_000
 CLAIM_BYTES = 120
 
 
+def normalize_live_scope(scope):
+    """The optional document allowlist carried by one live re-derive run; absent means unscoped."""
+    if scope is None:
+        return None
+    required = {'recording_ids', 'conversation_ids'}
+    if not isinstance(scope, dict) or set(scope) != required:
+        raise Conflict('rederive_live_scope')
+    normalized = {}
+    for kind in sorted(required):
+        ids = scope[kind]
+        if not isinstance(ids, (list, tuple)) or any(not isinstance(cid, str) or not cid for cid in ids):
+            raise Conflict('rederive_live_scope')
+        normalized[kind] = sorted(set(ids))
+    if len(set(normalized['recording_ids']) | set(normalized['conversation_ids'])) > REDERIVE_LIVE_LIMIT:
+        raise Conflict('rederive_live_scope')
+    return normalized
+
+
 def stored_bytes(value):
     """The projection's JSON size estimate (database.conversations_v3 size log) for a stored value."""
     return len(json.dumps(value, default=str).encode())
@@ -153,24 +171,58 @@ def _rederive_live_prior(row, raw):
     }
 
 
-def load_live_rederive(uid, *, since, until, run_id, firestore_client=None):
+def load_live_rederive(uid, *, since, until, run_id, firestore_client=None, live_scope=None):
     """One live re-derive partition: sealed sources, their rows and every row their claims name.
 
     Returns (recordings, existing, cache, counts). ``existing`` holds eligible rows as open priors
     and protected rows (``_v3_protected``: reason) as finished published rows; ``counts`` is the
-    ledger's skipped/blocked tally. Overflow blocks the partition, never a partial replan.
+    ledger's skipped/blocked tally. Overflow blocks the partition, never a partial replan. A scoped
+    run reads only its approved IDs (plus new rows recorded by an interrupted attempt of the same run).
     """
+    live_scope = normalize_live_scope(live_scope)
     client = firestore_client or store.get_firestore_client()
     if store.account_deletion_blocks_user_work(uid, firestore_client=client):
         raise Conflict('account_deletion')
     coll = store.user_conversations(client, uid)
-    snapshots = list(
-        coll.where(filter=FieldFilter('started_at', '>=', since))
-        .where(filter=FieldFilter('started_at', '<', until))
-        .order_by('started_at')
-        .limit(REDERIVE_LIVE_LIMIT + 1)
-        .stream()
-    )
+
+    def read(ids):
+        ordered = sorted(ids)
+        found = {}
+        for start in range(0, len(ordered), store.CLAIM_READ_CHUNK):
+            for snapshot in client.get_all(
+                [coll.document(cid) for cid in ordered[start : start + store.CLAIM_READ_CHUNK]]
+            ):
+                if snapshot.exists:
+                    found[snapshot.id] = snapshot
+        return found
+
+    recovered = set()
+    if live_scope is None:
+        snapshots = list(
+            coll.where(filter=FieldFilter('started_at', '>=', since))
+            .where(filter=FieldFilter('started_at', '<', until))
+            .order_by('started_at')
+            .limit(REDERIVE_LIVE_LIMIT + 1)
+            .stream()
+        )
+        allowed_sources = allowed_rows = None
+    else:
+        allowed_sources = set(live_scope['recording_ids'])
+        allowed_rows = set(live_scope['conversation_ids'])
+        # A resumed attempt must reload new rows saved in its undo ledger before a partial commit.
+        if run_id not in (None, 'dry-run'):
+            recovered = {
+                entry['id'] for entry in runs.list_priors(uid, run_id, firestore_client=client) if entry.get('created')
+            }
+        snapshots = []
+        for cid, snapshot in read(allowed_sources | allowed_rows | recovered).items():
+            raw = snapshot.to_dict() or {}
+            started = raw.get('started_at')
+            approved = cid in allowed_sources or cid in allowed_rows
+            ours = cid in recovered and raw.get('v3_rederive_live_run') == run_id
+            if started is not None and since <= started < until and (approved or ours):
+                snapshots.append(snapshot)
+        snapshots.sort(key=lambda snapshot: (snapshot.to_dict() or {})['started_at'])
     if len(snapshots) > REDERIVE_LIVE_LIMIT:
         raise Conflict('rederive_live_range_overflow')
     counts = {'rows_eligible': 0, 'visible_before': 0}
@@ -187,17 +239,6 @@ def load_live_rederive(uid, *, since, until, run_id, firestore_client=None):
         elif raw.get('recording') and not raw.get('v3_derived'):
             sources[snapshot.id] = snapshot
 
-    def read(ids):
-        ordered = sorted(ids)
-        found = {}
-        for start in range(0, len(ordered), store.CLAIM_READ_CHUNK):
-            for snapshot in client.get_all(
-                [coll.document(cid) for cid in ordered[start : start + store.CLAIM_READ_CHUNK]]
-            ):
-                if snapshot.exists:
-                    found[snapshot.id] = snapshot
-        return found
-
     # Sources every in-window row names, then every row any loaded source's claims name.
     def named_sources(raw):
         ids = set(raw.get('v3_recording_ids') or [])
@@ -205,6 +246,8 @@ def load_live_rederive(uid, *, since, until, run_id, firestore_client=None):
         return ids
 
     wanted = set().union(*(named_sources(raws[cid]) for cid in rows)) - sources.keys() if rows else set()
+    if allowed_sources is not None and not wanted <= allowed_sources:
+        raise Conflict('rederive_live_scope')
     if len(sources) + len(wanted) > store.SOURCE_LIMIT:
         raise Conflict('v3_source_closure_budget')
     for cid, snapshot in read(wanted).items():
@@ -217,6 +260,9 @@ def load_live_rederive(uid, *, since, until, run_id, firestore_client=None):
         for c in raws[rid].get('claims') or []
         if isinstance(c, dict) and isinstance(c.get('conversation_id'), str)
     } - rows.keys()
+    if allowed_rows is not None and not claimed <= allowed_rows:
+        # Leaving an unapproved claimant in place while rebuilding its source would duplicate its speech.
+        raise Conflict('rederive_live_scope')
     if len(rows) + len(claimed) > store.DERIVED_LIMIT:
         raise Conflict('v3_derived_budget')
     for cid, snapshot in read(claimed).items():
