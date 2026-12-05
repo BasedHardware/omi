@@ -1,4 +1,4 @@
 {
-  "change": "Fixes crashes during recording and on-device speech recognition on affected Android phones.",
+  "change": "Fixes Android recording and speech recognition crashes. On phones with an incompatible speech engine, recording continues and offline audio stays queued for transcription.",
   "platforms": ["android"]
 }
