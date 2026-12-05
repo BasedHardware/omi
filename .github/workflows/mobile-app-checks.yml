@@ -511,6 +511,14 @@ jobs:
         uses: ./.github/actions/detect-changes
         with:
           selector: android
+      - name: Route Kotlin plugin downloads through the Maven Central mirror
+        # The included Flutter tools build resolves its own buildscript
+        # classpath, so app/android cannot route it; Maven Central answers that
+        # resolution with HTTP 429 and the retry budget (75 s) is shorter than
+        # the throttle window (run 47433285034). The init script declares
+        # Google's mirror first for org.jetbrains.kotlin*; its header carries
+        # the evidence and the fallback.
+        run: install -D -m 0644 .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/maven-central-mirror.init.gradle"
       - name: Inventory all nightly paths
         if: ${{ (inputs.nightly_main_sha != '') && (github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false') }}
         shell: bash
@@ -683,6 +691,14 @@ jobs:
         uses: ./.github/actions/detect-changes
         with:
           selector: android
+      - name: Route Kotlin plugin downloads through the Maven Central mirror
+        # The included Flutter tools build resolves its own buildscript
+        # classpath, so app/android cannot route it; Maven Central answers that
+        # resolution with HTTP 429 and the retry budget (75 s) is shorter than
+        # the throttle window (run 47433285034). The init script declares
+        # Google's mirror first for org.jetbrains.kotlin*; its header carries
+        # the evidence and the fallback.
+        run: install -D -m 0644 .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/maven-central-mirror.init.gradle"
       - name: Inventory all nightly paths
         if: ${{ (inputs.nightly_main_sha != '') && (github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false') }}
         shell: bash
@@ -814,6 +830,14 @@ jobs:
         uses: ./.github/actions/detect-changes
         with:
           selector: android
+      - name: Route Kotlin plugin downloads through the Maven Central mirror
+        # The included Flutter tools build resolves its own buildscript
+        # classpath, so app/android cannot route it; Maven Central answers that
+        # resolution with HTTP 429 and the retry budget (75 s) is shorter than
+        # the throttle window (run 47433285034). The init script declares
+        # Google's mirror first for org.jetbrains.kotlin*; its header carries
+        # the evidence and the fallback.
+        run: install -D -m 0644 .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/maven-central-mirror.init.gradle"
       - name: Inventory all nightly paths
         if: ${{ (inputs.nightly_main_sha != '') && (github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false') }}
         shell: bash

@@ -37,6 +37,17 @@ Infrastructure failures on mobile-app-checks.yml:
   :posthog_flutter:compileDebugKotlin failed on main (run 44867593537).
   The root build must force a 3.x release on every project, because the
   plugin resolves its own compile classpath.
+* Kotlin plugin classpath throttling. Flutter's `flutter-plugin-loader`
+  configures an included build ($FLUTTER_ROOT/packages/flutter_tools/gradle)
+  that owns its own buildscript repositories, so no app/android repository
+  declaration reaches it. Maven Central answers that resolution with HTTP 429
+  and the 75 s retry budget in app/android/gradle.properties is shorter than
+  the throttle window: run 47433285034 attempt 1 could not resolve
+  kotlin-stdlib 2.0.21 / kotlin-gradle-plugin 2.2.20 at 22:09 and 22:15 and
+  failed before any test ran; the rerun of the same commit passed. Every
+  Gradle job must install .github/gradle/maven-central-mirror.init.gradle into
+  the Gradle user home before it builds, so plugin resolution asks Google's
+  Maven Central mirror first and mavenCentral() stays the fallback.
 """
 
 import os
@@ -72,6 +83,18 @@ ANALYZE_AND_TEST_TIMEOUT_MINUTES = 50
 BUILD_GRADLE_NDK_PIN_RE = re.compile(
     r'ndkVersion\s+System\.getenv\(\)\["NDK_VERSION"\]\s*\?:\s*"([0-9][0-9.]*)"'
 )
+
+# Google's mirror of Maven Central; it does not throttle per runner egress IP.
+GRADLE_CENTRAL_MIRROR = "https://maven-central.storage-download.googleapis.com/maven2/"
+GRADLE_CENTRAL_MIRROR_INIT = REPO_ROOT / ".github" / "gradle" / "maven-central-mirror.init.gradle"
+GRADLE_CENTRAL_MIRROR_FILTER = r"includeGroupByRegex 'org\\.jetbrains\\.kotlin.*'"
+GRADLE_CENTRAL_MIRROR_INSTALL = (
+    'install -D -m 0644 .github/gradle/maven-central-mirror.init.gradle '
+    '"$HOME/.gradle/init.d/maven-central-mirror.init.gradle"'
+)
+# Every job that configures Gradle, plus the merge-group variant that reuses
+# the same step anchor.
+GRADLE_MIRROR_JOBS = NDK_JOBS + tuple(f"{job_id}-merge-group" for job_id in NDK_JOBS)
 
 
 def load_workflow() -> dict:
@@ -403,6 +426,75 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                 f"{path.relative_to(REPO_ROOT)}: the closed range "
                 f"{POSTHOG_ANDROID_CLOSED_RANGE} includes 4.0.0; use an exact 3.x pin",
             )
+
+    def test_kotlin_plugin_classpath_uses_the_unthrottled_central_mirror(self) -> None:
+        code = "\n".join(
+            line
+            for line in GRADLE_CENTRAL_MIRROR_INIT.read_text(encoding="utf-8").splitlines()
+            if not line.lstrip().startswith("//")
+        )
+        self.assertIn(
+            GRADLE_CENTRAL_MIRROR,
+            code,
+            "maven-central-mirror.init.gradle: the Kotlin plugin classpath must resolve from "
+            "Google's Maven Central mirror; Maven Central throttles shared GitHub runner egress "
+            "with HTTP 429 (run 47433285034)",
+        )
+        self.assertIn(
+            GRADLE_CENTRAL_MIRROR_FILTER,
+            code,
+            "maven-central-mirror.init.gradle: the mirror must stay content-filtered to "
+            "org.jetbrains.kotlin*, or every dependency would also change origin",
+        )
+        self.assertIn(
+            "beforeSettings",
+            code,
+            "maven-central-mirror.init.gradle: plugin markers resolve through "
+            "pluginManagement, which only beforeSettings reaches for included builds",
+        )
+        self.assertIn(
+            "buildscript.repositories",
+            code,
+            "maven-central-mirror.init.gradle: the included Flutter tools build resolves its own "
+            "buildscript classpath, so every project's buildscript repositories must carry the "
+            "mirror",
+        )
+        self.assertNotIn(
+            "mavenCentral()",
+            code,
+            "maven-central-mirror.init.gradle: mavenCentral() stays as the fallback for an "
+            "artifact the mirror lacks; prepend, never replace",
+        )
+
+    def test_every_gradle_job_installs_the_mirror_before_it_runs_gradle(self) -> None:
+        for job_id in GRADLE_MIRROR_JOBS:
+            with self.subTest(job=job_id):
+                steps = self.jobs[job_id]["steps"]
+                install_indexes = [
+                    index
+                    for index, step in enumerate(steps)
+                    if GRADLE_CENTRAL_MIRROR_INSTALL in str(step.get("run", ""))
+                ]
+                self.assertEqual(
+                    1,
+                    len(install_indexes),
+                    f"{job_id}: must install {GRADLE_CENTRAL_MIRROR_INIT.name} into "
+                    "$HOME/.gradle/init.d before Gradle runs, or plugin resolution still asks "
+                    "the throttled CDN first",
+                )
+                gradle_indexes = [
+                    index
+                    for index, step in enumerate(steps)
+                    if "flutter build" in str(step.get("run", ""))
+                    or "gradlew" in str(step.get("run", ""))
+                ]
+                self.assertTrue(gradle_indexes, f"{job_id}: expected a step that runs Gradle")
+                self.assertLess(
+                    install_indexes[0],
+                    min(gradle_indexes),
+                    f"{job_id}: the mirror init script must be installed before the first Gradle "
+                    "invocation; a later install leaves the plugin classpath on the throttled CDN",
+                )
 
 
 if __name__ == "__main__":

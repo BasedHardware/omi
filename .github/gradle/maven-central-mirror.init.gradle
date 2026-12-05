@@ -1,0 +1,43 @@
+// Route the Kotlin plugin/buildscript classpath through Google's Maven Central
+// mirror, because Maven Central answers the shared GitHub runner egress with
+// HTTP 429.
+//
+// Why an init script and not app/android/build.gradle: the failing resolution
+// happens while Flutter's `flutter-plugin-loader` configures its included build
+// ($FLUTTER_ROOT/packages/flutter_tools/gradle), which owns its own
+// `buildscript` repositories. Nothing a repository build script declares can
+// reach it, and app/android/gradle.properties retries 429 only for 75 s — far
+// shorter than the throttle window. Observed on run 47433285034 (PR 27400): the
+// included build's classpath could not resolve kotlin-stdlib 2.0.21 and
+// kotlin-gradle-plugin 2.2.20 at 22:09 and again at 22:15, both answered 429 by
+// repo.maven.apache.org, so the APK build died before any test ran and the
+// rerun of the same commit passed.
+//
+// An init script is evaluated for every build in the invocation, including
+// included builds, and repositories registered here are declared before the
+// build's own (beforeSettings runs ahead of settings evaluation; allprojects
+// runs as each project is created), so the mirror is tried first while
+// mavenCentral() stays as the fallback for anything the mirror lacks. The
+// content filter keeps every other dependency on its original origin.
+def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2/'
+def kotlinCoordinatesOnly = { repository ->
+    repository.content { content ->
+        content.includeGroupByRegex 'org\\.jetbrains\\.kotlin.*'
+    }
+}
+
+beforeSettings { settings ->
+    settings.pluginManagement.repositories.maven { repository ->
+        repository.name = 'mavenCentralMirror'
+        repository.url = mirrorUrl
+        kotlinCoordinatesOnly(repository)
+    }
+}
+
+allprojects { project ->
+    project.buildscript.repositories.maven { repository ->
+        repository.name = 'mavenCentralMirror'
+        repository.url = mirrorUrl
+        kotlinCoordinatesOnly(repository)
+    }
+}
