@@ -38,7 +38,7 @@ def _finite(value: Any) -> bool:
 
 def _finite_speech(result: dict) -> bool:
     value = (result.get('projection') or {}).get('speech_seconds')
-    return _finite(value) and value >= 0
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
 
 
 def _same(previous: Any, value: Any) -> bool:
