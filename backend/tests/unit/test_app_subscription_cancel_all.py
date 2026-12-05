@@ -72,6 +72,16 @@ def stripe_mock(monkeypatch):
     return state
 
 
+def test_subscription_read_reports_cancellable_duplicate_when_latest_is_terminal(stripe_mock):
+    stripe_mock.primary = {'id': 'sub_latest', 'status': 'canceled'}
+    stripe_mock.search = [_Sub(id='sub_duplicate', status='active')]
+
+    result = payment.get_app_subscription('app-1', uid='user-1')
+
+    assert result['subscription']['status'] == 'canceled'
+    assert result['has_cancellable_subscription'] is True
+
+
 def test_every_live_subscription_for_the_app_is_cancelled(stripe_mock):
     stripe_mock.primary = {'id': 'sub_1', 'status': 'active'}
     stripe_mock.search = [

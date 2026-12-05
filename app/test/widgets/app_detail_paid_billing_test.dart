@@ -185,6 +185,46 @@ void main() {
     }
   }
 
+  testWidgets('latest terminal subscription keeps cancellation action for a duplicate purchase', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const pathProvider = MethodChannel('plugins.flutter.io/path_provider');
+    messenger.setMockMethodCallHandler(pathProvider, (_) async => Directory.systemTemp.path);
+    addTearDown(() => messenger.setMockMethodCallHandler(pathProvider, null));
+    const sqlite = MethodChannel('com.tekartik.sqflite');
+    databaseFactory = databaseFactorySqflitePlugin;
+    messenger.setMockMethodCallHandler(sqlite, (call) async {
+      return switch (call.method) {
+        'getDatabasesPath' => Directory.systemTemp.path,
+        'openDatabase' => {'id': 1},
+        'query' => <Map<String, Object?>>[],
+        _ => null,
+      };
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(sqlite, null);
+      databaseFactory = null;
+    });
+
+    final gate = await pumpPaidApp(
+      tester,
+      userPaid: true,
+      loadSubscription: (_) async => {
+        'has_cancellable_subscription': true,
+        'subscription': {'status': 'canceled', 'cancel_at_period_end': false},
+      },
+    );
+    gate.complete(_response());
+    await settle(tester);
+    final page = tester.element(find.byType(AppDetailPage));
+    expect(find.text(AppLocalizations.of(page).cancelSubscriptionButton), findsOneWidget);
+    await writeSurfaceRender(tester, '003-mobile-ios-app-detail-duplicate-cancellation');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
   for (final scheduled in [true, false]) {
     testWidgets('confirmed app cancellation shows its outcome despite a stale read (scheduled: $scheduled)',
         (tester) async {
