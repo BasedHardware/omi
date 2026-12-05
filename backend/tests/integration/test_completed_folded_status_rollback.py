@@ -137,7 +137,9 @@ def test_status_route_resolves_unreadable_terminal_custody_without_live_binding(
         assert http.get(path).status_code == 404
         row.update({'finalization_job_id': firestore.DELETE_FIELD, 'go_finalization_custody.status': 'queued'})
         assert http.get(path).status_code == 404
-        row.update({'go_finalization_custody.status': 'dead_letter', 'go_finalization_custody.finalization_owner_epoch': 1})
+        row.update(
+            {'go_finalization_custody.status': 'dead_letter', 'go_finalization_custody.finalization_owner_epoch': 1}
+        )
         assert http.get(path).status_code == 404
         read.assert_not_called()
     finally:
