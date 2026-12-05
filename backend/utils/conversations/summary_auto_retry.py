@@ -179,7 +179,7 @@ async def run_pass(runner: Runner, *, now: datetime | None = None) -> dict[str, 
         max_concurrency=CONCURRENCY,
     )
     for result in results:
-        if not result.ok:
+        if not result.ok or result.value is None:
             tally['failed'] += 1
             continue
         outcome, tasks, meter = result.value
