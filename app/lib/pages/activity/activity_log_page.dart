@@ -454,7 +454,6 @@ class _BatchRow extends StatelessWidget {
                       after: preview.after,
                       more: batch.changes.length - 1,
                       style: titleStyle,
-                      dimmed: undone,
                     )
                   : Text(
                       batch.title(l10n),
@@ -505,7 +504,6 @@ class _ChangePreviewLine extends StatelessWidget {
     required this.after,
     required this.more,
     required this.style,
-    required this.dimmed,
   });
 
   final String? before;
@@ -514,7 +512,6 @@ class _ChangePreviewLine extends StatelessWidget {
   final String? after;
   final int more;
   final TextStyle style;
-  final bool dimmed;
 
   @override
   Widget build(BuildContext context) {
@@ -534,49 +531,47 @@ class _ChangePreviewLine extends StatelessWidget {
         if (more > 0) l10n.activityLogMoreChanges(more),
       ].join(', '),
       excludeSemantics: true,
-      child: Opacity(
-        opacity: dimmed ? 0.6 : 1,
-        child: Row(
-          children: [
-            if (before != null)
-              Flexible(
-                // The new text gets the larger share of a line both overflow.
-                flex: 2,
-                child: Text(
-                  before,
-                  key: const Key('activity_log_preview_before'),
-                  style: secondary.copyWith(
-                      decoration: TextDecoration.lineThrough, decorationColor: OmiColors.textSecondary),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+      // An undone change is already dimmed by [style]'s colour; no layer per row.
+      child: Row(
+        children: [
+          if (before != null)
+            Flexible(
+              // The new text gets the larger share of a line both overflow.
+              flex: 2,
+              child: Text(
+                before,
+                key: const Key('activity_log_preview_before'),
+                style: secondary.copyWith(
+                    decoration: TextDecoration.lineThrough, decorationColor: OmiColors.textSecondary),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-            if (before != null && (hasAfter || removed))
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xxs),
-                child: Text(removed ? '·' : '→', style: secondary),
+            ),
+          if (before != null && (hasAfter || removed))
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xxs),
+              child: Text(removed ? '·' : '→', style: secondary),
+            ),
+          if (hasAfter)
+            Flexible(
+              flex: 3,
+              child: Text(
+                after,
+                key: const Key('activity_log_preview_after'),
+                style: style,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-            if (hasAfter)
-              Flexible(
-                flex: 3,
-                child: Text(
-                  after,
-                  key: const Key('activity_log_preview_after'),
-                  style: style,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              )
-            else if (removed)
-              Flexible(
-                child: Text(l10n.reviewChangeRemoved, style: secondary, maxLines: 1, overflow: TextOverflow.ellipsis),
-              ),
-            if (more > 0) ...[
-              const SizedBox(width: OmiSpacing.xs),
-              Text(l10n.activityLogMoreChanges(more), style: secondary, maxLines: 1),
-            ],
+            )
+          else if (removed)
+            Flexible(
+              child: Text(l10n.reviewChangeRemoved, style: secondary, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+          if (more > 0) ...[
+            const SizedBox(width: OmiSpacing.xs),
+            Text(l10n.activityLogMoreChanges(more), style: secondary, maxLines: 1),
           ],
-        ),
+        ],
       ),
     );
   }
