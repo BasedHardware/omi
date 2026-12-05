@@ -3417,6 +3417,10 @@ environments:
             value: omi-flags
             category: service_discovery
           OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
+          BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
+          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
           PARAKEET_WINDOW_REPLICA_RECOVERY_ENABLED:
             value: 'false'
             category: ops_kill
@@ -3737,6 +3741,10 @@ environments:
             value: omi-flags
             category: service_discovery
           OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
+          BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
+          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
           HOSTED_DIARIZATION_API_URL:
             value: http://172.16.160.20/diarizer-batch
             category: service_discovery
@@ -4609,6 +4617,10 @@ environments:
               category: service_discovery
             OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
             MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD: {value: '1683', category: rollout}
+            BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
+            AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
             HOSTED_DIARIZATION_API_URL:
               value: http://172.16.160.20/diarizer-batch
               category: service_discovery
@@ -5263,6 +5275,10 @@ environments:
               category: service_discovery
             OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
             SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
+            BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
+            AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
             HOSTED_DIARIZATION_API_URL:
               value: http://172.16.160.20/diarizer-batch
               category: service_discovery
@@ -5896,6 +5912,10 @@ environments:
             ENRICHMENT_TASKS_OIDC_AUDIENCE:
               value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run
               category: service_auth
+            BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
+            AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
             HOSTED_DIARIZATION_API_URL:
               value: http://172.16.160.20/diarizer-batch
               category: service_discovery
@@ -6526,6 +6546,10 @@ environments:
             BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED:
               value: 'true'
               category: ops_kill
+            BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
+            AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
             DREAM_AGENT_ENABLED: {value: 'true', category: rollout}
             DREAM_AGENT_CONCURRENCY:
@@ -7084,6 +7108,10 @@ environments:
             BATCH_PIPELINE_SERVING_METRICS_MIN_REFRESH_SECONDS:
               value: '60'
               category: reliability
+            BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
+            AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
             DREAM_AGENT_ENABLED: {value: 'true', category: rollout}
             DREAM_AGENT_CONCURRENCY:
