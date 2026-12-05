@@ -901,6 +901,16 @@ def ios_beta_group_sampling_builds(rest_call, group_id: str) -> list[str]:
     )
 
 
+def _another_beta_build_in_review(status: int, payload: object) -> bool:
+    """Apple allows one Beta App Review at a time per app; this is a wait, not a fault."""
+    if status != 422 or not isinstance(payload, dict):
+        return False
+    return any(
+        isinstance(err, dict) and err.get("code") == "ENTITY_UNPROCESSABLE.ANOTHER_BUILD_IN_REVIEW"
+        for err in payload.get("errors") or []
+    )
+
+
 def promote_ios_beta(
     *,
     dry_run: bool,
@@ -970,6 +980,12 @@ def promote_ios_beta(
                     }
                 },
             )
+            if _another_beta_build_in_review(rev_status, rev_payload):
+                log(f"iOS beta {candidate.build_number}: another build is in Beta App Review; retrying next run")
+                return (
+                    f"ios-beta=waiting-review {candidate.version} ({candidate.build_number}) -> {target_group} "
+                    "(another build is in Beta App Review)"
+                )
             if rev_status not in (200, 201, 409):
                 raise TrainError(
                     f"App Store Connect betaAppReviewSubmissions failed for already-assigned build "
@@ -1018,6 +1034,15 @@ def promote_ios_beta(
             }
         },
     )
+    if _another_beta_build_in_review(rev_status, rev_payload):
+        # The build is assigned; the next run's already-assigned path retries
+        # the submission once Apple finishes the other review.
+        log(f"assigned iOS {candidate.version} ({candidate.build_number}) to {target_group!r}; "
+            "another build is in Beta App Review, submission retries next run")
+        return (
+            f"ios-beta=waiting-review {candidate.version} ({candidate.build_number}) -> {target_group} "
+            "(assigned; another build is in Beta App Review)"
+        )
     if rev_status not in (200, 201, 409):
         raise TrainError(
             f"App Store Connect betaAppReviewSubmissions failed for build {candidate.build_number}: HTTP {rev_status} {rev_payload}"
