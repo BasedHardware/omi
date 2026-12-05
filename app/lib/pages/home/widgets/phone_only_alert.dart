@@ -199,12 +199,14 @@ PhoneOnlyAlertState? currentPhoneOnlyAlert(BuildContext context) {
   );
 }
 
-/// Everything besides the recordings list that can change the card.
-final Listenable phoneOnlyAlertListenable = Listenable.merge([
-  CaptureWedgeMonitor.instance,
-  OnDeviceTranscriptionController.instance,
-  PhoneOnlySnoozeStore.instance,
-]);
+/// Everything besides the recordings list that can change the card. Built from the current
+/// instances on each read: the monitor and controller singletons can be replaced (and the old ones
+/// disposed), so a merge captured once would keep listening to a disposed notifier.
+Listenable get phoneOnlyAlertListenable => Listenable.merge([
+      CaptureWedgeMonitor.instance,
+      OnDeviceTranscriptionController.instance,
+      PhoneOnlySnoozeStore.instance,
+    ]);
 
 /// The card: one title, one short line, ×. A tap opens the sheet (or, for a full phone with nothing
 /// kept on it, Offline Sync's phone storage).
