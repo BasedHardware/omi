@@ -12,6 +12,7 @@ import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/on_device/free_cap_sheet.dart';
 import 'package:omi/pages/on_device/on_device_at_cap_sheet.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
@@ -47,6 +48,7 @@ class FreemiumSwitchHandler {
   final FreemiumTranscriptionService _freemiumService = FreemiumTranscriptionService();
   final PromptQueue _queue;
   bool _wasEligible = false;
+  int? _lastPlusMeterPeriodEnd;
 
   FreemiumTranscriptionService get service => _freemiumService;
 
@@ -55,12 +57,15 @@ class FreemiumSwitchHandler {
     if (!context.mounted) return false;
     final usage = context.read<UsageProvider>();
     if (!usage.showSubscriptionUI) return false;
-    if (OnDeviceTranscriptionController.instance.storefrontActive && usage.isOutOfCredits) return true;
+    final plan = usage.subscription?.subscription.plan;
+    if (plan == PlanType.basic && OnDeviceTranscriptionController.instance.storefrontActive && usage.isOutOfCredits) {
+      return true;
+    }
     if (freeCapEligible(usage)) return true;
     return FreemiumThresholdTracker.shouldShowPlusMeterPaywall(
       reached: captureProvider.freemiumThresholdReached,
       requiresUserAction: captureProvider.freemiumRequiresUserAction,
-      plan: usage.subscription?.subscription.plan,
+      plan: plan,
     );
   }
 
@@ -70,12 +75,28 @@ class FreemiumSwitchHandler {
   /// queued.
   bool checkAndShowPaywall(BuildContext context, CaptureProvider captureProvider) {
     final eligible = _eligible(context, captureProvider);
-    final crossed = eligible && !_wasEligible;
+    final usage = context.read<UsageProvider>();
+    final subscription = usage.subscription?.subscription;
+    final isPlusMeterWarning = FreemiumThresholdTracker.shouldShowPlusMeterPaywall(
+      reached: captureProvider.freemiumThresholdReached,
+      requiresUserAction: captureProvider.freemiumRequiresUserAction,
+      plan: subscription?.plan,
+    );
+    final periodEnd = isPlusMeterWarning ? subscription?.currentPeriodEnd : null;
+    final periodChanged = periodEnd != null && periodEnd != _lastPlusMeterPeriodEnd;
+    final crossed = eligible && (!_wasEligible || periodChanged);
     _wasEligible = eligible;
+    if (isPlusMeterWarning) _lastPlusMeterPeriodEnd = periodEnd;
     if (!crossed || _freemiumService.dialogShownThisSession) return false;
 
+    // Plus' explicit meter warning is a paid-plan prompt and must survive capture-session resets
+    // and page rebuilds. Scope the latch to the billing period reported by the subscription.
+    final prefs = SharedPreferencesUtil();
+    final periodKey = periodEnd != null && prefs.uid.isNotEmpty ? 'plusMeterPromptPeriodEnd:${prefs.uid}' : null;
+    if (periodKey != null && prefs.getString(periodKey) == periodEnd.toString()) return false;
+
     _freemiumService.markDialogShown();
-    return _queue.enqueue(
+    final queued = _queue.enqueue(
       kFreemiumPlansPromptId,
       PromptPriority.low,
       // Still relevant when it is finally shown (the plan may have changed meanwhile).
@@ -90,6 +111,8 @@ class FreemiumSwitchHandler {
         return showPlansSheetPrompt(promptContext, source: 'freemium_switch');
       },
     );
+    if (queued && periodKey != null) unawaited(prefs.saveString(periodKey, periodEnd.toString()));
+    return queued;
   }
 
   /// A free plan at this month's cloud cap that hasn't chosen the phone yet gets [showFreeCapSheet].
