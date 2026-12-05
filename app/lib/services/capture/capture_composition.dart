@@ -281,6 +281,7 @@ CaptureWedgeMonitor composeCaptureWedgeMonitor() {
     platform: () => AnalyticsManager.mobilePlatform,
     stallNudgePolicy: CaptureStallNudgePolicy(),
     stallLedger: CaptureStallLedger.preferences(),
+    onCaptureStallTransition: (transition) => const TypedEvents().emit(transition.toEvent()),
   );
   return monitor;
 }

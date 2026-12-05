@@ -1,8 +1,9 @@
 // SCA-6567: the zero-progress capture-stall conditions (DESIGN 2026-12-03, approved 17:48Z).
 //
 // Pure state machine: it never reads anything itself. The sync inventory refresh hands it a
-// [CaptureStallSnapshot] built from WALs already in memory; the monitor records the day. Nothing is
-// shown (SCA-6567 ruling 15, 2026-12-04).
+// [CaptureStallSnapshot] built from WALs already in memory; the monitor records the day and sends
+// the episode's entry and clear (capture_stall_episode.dart). Nothing is shown (SCA-6567 ruling
+// 15, 2026-12-04).
 // No timer, no BLE read, no request: a stall is only ever judged at an existing event.
 
 import 'package:flutter/foundation.dart';
@@ -56,6 +57,8 @@ class CaptureStallClocks {
     this.deviceId,
     this.phoneFiredAt,
     this.deviceFiredAt,
+    this.phoneEpisodeEntrySent = false,
+    this.deviceEpisodeEntrySent = false,
     this.observedAt,
     this.phoneUploadedAt,
   });
@@ -69,6 +72,12 @@ class CaptureStallClocks {
   /// 24 h outcome is settled.
   final DateTime? phoneFiredAt;
   final DateTime? deviceFiredAt;
+
+  /// Whether the current episode's entry was sent (`Capture Stall Episode`). A clear is sent only
+  /// for an episode whose entry was, so one opened while the flag was unresolved, or past the day's
+  /// cap, never ends in a clear row without an entry row (capture_stall_episode.dart).
+  final bool phoneEpisodeEntrySent;
+  final bool deviceEpisodeEntrySent;
 
   /// The last successful phone upload: the only thing that clears a condition A episode.
   final DateTime? phoneUploadedAt;
@@ -84,6 +93,8 @@ class CaptureStallClocks {
         'device_id': deviceId,
         'phone_fired_at': phoneFiredAt?.millisecondsSinceEpoch,
         'device_fired_at': deviceFiredAt?.millisecondsSinceEpoch,
+        'phone_episode_entry_sent': phoneEpisodeEntrySent,
+        'device_episode_entry_sent': deviceEpisodeEntrySent,
         'observed_at': observedAt?.millisecondsSinceEpoch,
         'phone_uploaded_at': phoneUploadedAt?.millisecondsSinceEpoch,
       };
@@ -100,6 +111,9 @@ class CaptureStallClocks {
       deviceId: deviceId is String ? deviceId : null,
       phoneFiredAt: at(json['phone_fired_at']),
       deviceFiredAt: at(json['device_fired_at']),
+      // Absent in a row written before the mark existed: nothing had been sent for it either.
+      phoneEpisodeEntrySent: json['phone_episode_entry_sent'] == true,
+      deviceEpisodeEntrySent: json['device_episode_entry_sent'] == true,
       observedAt: at(json['observed_at']),
       phoneUploadedAt: at(json['phone_uploaded_at']),
     );
@@ -113,19 +127,29 @@ class CaptureStallClocks {
       other.deviceId == deviceId &&
       other.phoneFiredAt == phoneFiredAt &&
       other.deviceFiredAt == deviceFiredAt &&
+      other.phoneEpisodeEntrySent == phoneEpisodeEntrySent &&
+      other.deviceEpisodeEntrySent == deviceEpisodeEntrySent &&
       other.observedAt == observedAt &&
       other.phoneUploadedAt == phoneUploadedAt;
 
   @override
-  int get hashCode => Object.hash(
-      phoneProgressAt, deviceProgressAt, deviceId, phoneFiredAt, deviceFiredAt, observedAt, phoneUploadedAt);
+  int get hashCode => Object.hash(phoneProgressAt, deviceProgressAt, deviceId, phoneFiredAt, deviceFiredAt,
+      phoneEpisodeEntrySent, deviceEpisodeEntrySent, observedAt, phoneUploadedAt);
 
-  CaptureStallClocks copyWith({DateTime? phoneProgressAt, DateTime? phoneUploadedAt}) => CaptureStallClocks(
+  CaptureStallClocks copyWith({
+    DateTime? phoneProgressAt,
+    DateTime? phoneUploadedAt,
+    bool? phoneEpisodeEntrySent,
+    bool? deviceEpisodeEntrySent,
+  }) =>
+      CaptureStallClocks(
         phoneProgressAt: phoneProgressAt ?? this.phoneProgressAt,
         deviceProgressAt: deviceProgressAt,
         deviceId: deviceId,
         phoneFiredAt: phoneFiredAt,
         deviceFiredAt: deviceFiredAt,
+        phoneEpisodeEntrySent: phoneEpisodeEntrySent ?? this.phoneEpisodeEntrySent,
+        deviceEpisodeEntrySent: deviceEpisodeEntrySent ?? this.deviceEpisodeEntrySent,
         observedAt: observedAt,
         phoneUploadedAt: phoneUploadedAt ?? this.phoneUploadedAt,
       );
@@ -216,6 +240,18 @@ class CaptureStallDetector {
     _clocks = clocks.copyWith(phoneProgressAt: now);
   }
 
+  /// The entry of the current episode was sent, for each condition given true. Nothing else moves.
+  /// The monitor calls it once the entry went out, so a clear is sent for none but an episode whose
+  /// entry did (capture_stall_episode.dart).
+  void markEpisodeEntrySent({bool phone = false, bool device = false}) {
+    final clocks = _clocks;
+    if (clocks == null) return;
+    _clocks = clocks.copyWith(
+      phoneEpisodeEntrySent: phone || clocks.phoneEpisodeEntrySent,
+      deviceEpisodeEntrySent: device || clocks.deviceEpisodeEntrySent,
+    );
+  }
+
   void reset() {
     _clocks = null;
     _previousPhone = null;
@@ -243,6 +279,8 @@ class CaptureStallDetector {
         deviceId: prior.deviceId,
         phoneFiredAt: prior.phoneFiredAt,
         deviceFiredAt: prior.deviceFiredAt,
+        phoneEpisodeEntrySent: prior.phoneEpisodeEntrySent,
+        deviceEpisodeEntrySent: prior.deviceEpisodeEntrySent,
         phoneUploadedAt: prior.phoneUploadedAt,
       );
     }
@@ -314,20 +352,27 @@ class CaptureStallDetector {
     final phoneCleared = priorPhoneFiredAt != null && uploadedAt != null && uploadedAt.isAfter(priorPhoneFiredAt);
     final priorDeviceFiredAt = prior.deviceFiredAt;
     final deviceCleared = priorDeviceFiredAt != null && deviceDrained;
-    DateTime? episode(bool fired, bool cleared, DateTime? start) {
-      if (fired) return cleared ? now : (start ?? now);
-      if (cleared || start == null || now.difference(start) > clearanceWindow) return null;
-      return start;
+    // Each episode carries whether its entry was sent: only a clear reads it, and none is sent for
+    // an episode whose entry was not. A new episode starts unsent; one that keeps its start,
+    // firing or lapsed, keeps what it had.
+    ({DateTime? firedAt, bool entrySent}) episode(bool fired, bool cleared, DateTime? start, bool entrySent) {
+      if (fired) {
+        return cleared || start == null ? (firedAt: now, entrySent: false) : (firedAt: start, entrySent: entrySent);
+      }
+      if (cleared || start == null || now.difference(start) > clearanceWindow) return (firedAt: null, entrySent: false);
+      return (firedAt: start, entrySent: entrySent);
     }
 
-    final phoneFiredAt = episode(phoneFired, phoneCleared, priorPhoneFiredAt);
-    final deviceFiredAt = episode(deviceFired, deviceCleared, priorDeviceFiredAt);
+    final phone = episode(phoneFired, phoneCleared, priorPhoneFiredAt, prior.phoneEpisodeEntrySent);
+    final device = episode(deviceFired, deviceCleared, priorDeviceFiredAt, prior.deviceEpisodeEntrySent);
     _clocks = CaptureStallClocks(
       phoneProgressAt: phoneProgressAt,
       deviceProgressAt: deviceProgressAt,
       deviceId: deviceId,
-      phoneFiredAt: phoneFiredAt,
-      deviceFiredAt: deviceFiredAt,
+      phoneFiredAt: phone.firedAt,
+      deviceFiredAt: device.firedAt,
+      phoneEpisodeEntrySent: phone.entrySent,
+      deviceEpisodeEntrySent: device.entrySent,
       observedAt: now,
       phoneUploadedAt: uploadedAt,
     );
