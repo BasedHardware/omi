@@ -9,6 +9,13 @@ class AppLocalizationsHe extends AppLocalizations {
   AppLocalizationsHe([String locale = 'he']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'שיתוף דוחות על אמינות ההקלטה';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'שלחו לתמיכה של Omi את זמני ההקלטה, מצב ההעלאה ומצב המכשיר כדי לעזור בבדיקת הקלטות חסרות. הדוחות אינם כוללים שמע או תמלילים.';
+
+  @override
   String get sessionExpiredSignInAgain => 'ההפעלה פגה — יש להתחבר שוב.';
 
   @override
@@ -9110,7 +9117,10 @@ class AppLocalizationsHe extends AppLocalizations {
   String get syncCardThrottlePaused => 'הסנכרון הושהה לזמן קצר — הוא יתחדש אוטומטית';
 
   @override
-  String get syncCardBackendBusy => 'השרתים של Omi עמוסים — ההקלטות שלך יסונכרנו ברגע שתתפנה תפוסה';
+  String get syncCardBackendBusy => 'ההעלאות מושהות כרגע';
+
+  @override
+  String get syncCardPausedOnPhone => 'האודיו שלך שמור בטלפון הזה.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'לא ניתן לקבוע את גרסת הקושחה הנוכחית';
@@ -13285,7 +13295,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get syncDetailsAudioFiles => 'קובצי אודיו';
 
   @override
-  String get syncDetailsServerJobs => 'משימות שרת (הושלמו / סך הכול)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'קבצים שהועלו וממתינים לתוצאות';
 
   @override
   String get syncDetailsCopy => 'העתקת פרטים לתמיכה';
@@ -16478,4 +16488,76 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'כדי לעדכן, מקם את Omi על המטען שלו. ייתכן שקריאת הסוללה אינה עדכנית.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'עדיין מתחבר · השאר אותו ליד הטלפון שלך';
+
+  @override
+  String get pairingDeviceTapToRetry => 'הקש כדי לנסות שוב';
+
+  @override
+  String get pairingStopConnecting => 'עצור חיבור';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'לא בסביבה ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'הוקלט';
+
+  @override
+  String get recapRecordedExplainer => 'דיבור שהוקלט בשיחות של הסיכום הזה.';
+
+  @override
+  String get recapScreenTimeTitle => 'זמן מסך';
+
+  @override
+  String get recapScreenTimeExplainer => 'מ-Omi ל-Mac. הפסקות של יותר מ-5 דקות לא נספרות.';
+
+  @override
+  String get recapNoMemories => 'אין זיכרונות חדשים בסיכום הזה.';
+
+  @override
+  String get recapNoTasks => 'אין משימות חדשות בסיכום הזה.';
+
+  @override
+  String get newOwnerOfferTitle => 'רגע לפני שהולכים';
+
+  @override
+  String get newOwnerOfferSubtitle => 'קבלו את השנה הראשונה של Omi Pro במחיר חד־פעמי לבעלים חדשים.';
+
+  @override
+  String get newOwnerOfferPeriod => 'לשנה הראשונה';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'לאחר מכן $regular/שנה. ניתן לבטל בכל עת.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'המבצע מסתיים ב־$date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'למימוש המבצע';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'היום יחויבו $price. המינוי מתחדש ב־$regular/שנה, אלא אם תבטלו דרך הגדרות, ואז תוכנית ושימוש.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'השנה הראשונה של Pro ב־$price עד $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'יום אחרון למחיר לבעלים חדשים';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'המחיר $price לשנה הראשונה של Pro בתוקף עד $date';
+  }
 }

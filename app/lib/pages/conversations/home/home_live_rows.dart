@@ -45,6 +45,7 @@ class HomeLiveRowView extends StatelessWidget {
           key: ValueKey(row.conversation!.id),
           conversation: row.conversation!,
           conversationIdx: 0,
+          fromHomeLiveSlot: true,
           date: homeDay(row.conversation!.startedAt ?? row.conversation!.createdAt),
         ),
       // A capture the server shows no conversation for yet.

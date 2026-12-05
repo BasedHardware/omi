@@ -154,3 +154,22 @@ def test_conversation_orphan_failure_does_not_ack_erasure(monkeypatch):
 def test_orphan_sweep_rejects_unbounded_scope(uid, cid):
     with pytest.raises(ValueError):
         record_wal_erasure.purge_record_wal_owner(uid, cid)
+
+
+def test_regional_erasure_includes_both_buckets_with_one_combined_page_limit(monkeypatch, tmp_path):
+    client = LocalStorageClient(tmp_path)
+    monkeypatch.setenv('BUCKET_PRIVATE_CLOUD_SYNC', 'private')
+    monkeypatch.setenv('BUCKET_AUDIO_CANONICAL_REGIONAL', 'regional')
+    monkeypatch.setenv('AUDIO_CANONICAL_REGIONAL_WAL_PERCENT', '0')
+    monkeypatch.setattr(record_wal_erasure, 'create_storage_client', lambda: client)
+
+    path = 'record-wal/synthetic/record/object'
+    for name in ('private', 'regional'):
+        client.bucket(name).blob(path).upload_from_string(b'orphan')
+    assert len(record_wal_erasure.conversation_objects('synthetic', 'record', limit=1)) == 1
+    assert {uri.split('/')[2] for uri in record_wal_erasure.conversation_objects('synthetic', 'record', limit=2)} == {
+        'private',
+        'regional',
+    }
+    record_wal_erasure.purge_record_wal_owner('synthetic', 'record')
+    assert record_wal_erasure.conversation_objects('synthetic', 'record') == []

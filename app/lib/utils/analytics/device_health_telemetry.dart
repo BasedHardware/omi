@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
+import 'package:omi/services/capture/capture_stall_ledger.dart';
 import 'package:omi/services/experiments/device_dropoff_telemetry.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/device_dropoff_signals.dart';
@@ -80,7 +81,11 @@ class DeviceHealthTelemetry {
       if (retire) {
         for (final key in prefs
             .getKeys()
-            .where((key) => key.startsWith('device_health_outage_') || key.startsWith('device_health_day_'))) {
+            .where((key) =>
+                key.startsWith('device_health_outage_') ||
+                key.startsWith('device_health_day_') ||
+                key.startsWith(CaptureStallLedger.keyPrefix))
+            .toList()) {
           await prefs.remove(key);
         }
       }
@@ -691,6 +696,9 @@ class DeviceHealthTelemetry {
           'os_version': null,
           'phone_model': phone,
           'device_model': device.modelNumber,
+          // SCA-6567: the capture-stall day record (fired A/B, cleared within 24 h, variant).
+          // Absent when the detector never ran that day: unobserved, never reported as false.
+          ...?CaptureStallLedger.readDay(prefs, day, identityEpoch)?.toDailyProperties(),
         };
         if (emit != null) {
           emit(eventName, properties);

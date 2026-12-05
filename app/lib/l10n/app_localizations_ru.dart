@@ -9,6 +9,13 @@ class AppLocalizationsRu extends AppLocalizations {
   AppLocalizationsRu([String locale = 'ru']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Отправлять отчёты о надёжности записи';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Отправляйте время записи, статус загрузки и состояние устройства в поддержку Omi, чтобы разобраться с пропавшими записями. Отчёты не содержат аудио и расшифровок.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Сеанс истёк — войдите снова.';
 
   @override
@@ -9212,8 +9219,10 @@ class AppLocalizationsRu extends AppLocalizations {
   String get syncCardThrottlePaused => 'Синхронизация ненадолго приостановлена — она возобновится автоматически';
 
   @override
-  String get syncCardBackendBusy =>
-      'Серверы Omi загружены — ваши записи синхронизируются, как только освободятся мощности';
+  String get syncCardBackendBusy => 'Загрузка пока приостановлена';
+
+  @override
+  String get syncCardPausedOnPhone => 'Ваши записи сохранены на этом телефоне.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Не удаётся определить текущую версию прошивки';
@@ -13426,7 +13435,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Аудиофайлы';
 
   @override
-  String get syncDetailsServerJobs => 'Задачи сервера (выполнено / всего)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Загруженные файлы, для которых ещё нет результатов';
 
   @override
   String get syncDetailsCopy => 'Скопировать данные для поддержки';
@@ -16663,4 +16672,76 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Положите Omi на зарядное устройство для обновления. Показание батареи может быть устаревшим.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Всё ещё подключаемся · держите устройство рядом с телефоном';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Коснитесь, чтобы попробовать снова';
+
+  @override
+  String get pairingStopConnecting => 'Остановить подключение';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Не поблизости ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Время записи';
+
+  @override
+  String get recapRecordedExplainer => 'Речь, записанная в разговорах этого дайджеста.';
+
+  @override
+  String get recapScreenTimeTitle => 'Экранное время';
+
+  @override
+  String get recapScreenTimeExplainer => 'Из Omi для Mac. Перерывы дольше 5 минут не учитываются.';
+
+  @override
+  String get recapNoMemories => 'В этом дайджесте нет новых воспоминаний.';
+
+  @override
+  String get recapNoTasks => 'В этом дайджесте нет новых задач.';
+
+  @override
+  String get newOwnerOfferTitle => 'Прежде чем уйти';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Получите первый год Omi Pro по разовой цене для новых владельцев.';
+
+  @override
+  String get newOwnerOfferPeriod => 'за первый год';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Затем $regular/год. Отмена в любой момент.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Предложение заканчивается $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Получить предложение';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Сегодня списывается $price. Подписка продлевается по цене $regular/год, если вы не отмените её в «Настройки > Тариф и использование».';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Первый год Pro за $price до $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Последний день цены для новых владельцев';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Предложение $price за первый год Pro заканчивается $date';
+  }
 }

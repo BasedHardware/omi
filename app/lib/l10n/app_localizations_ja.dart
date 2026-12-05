@@ -9,6 +9,13 @@ class AppLocalizationsJa extends AppLocalizations {
   AppLocalizationsJa([String locale = 'ja']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => '録音の信頼性レポートを共有';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      '録音が見つからない原因を調べるため、録音時刻、アップロード状況、端末の状態をOmiサポートに送信します。レポートに音声や文字起こしは含まれません。';
+
+  @override
   String get sessionExpiredSignInAgain => 'セッションの有効期限が切れました。もう一度サインインしてください。';
 
   @override
@@ -9046,7 +9053,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get syncCardThrottlePaused => '同期を一時停止しています — 自動的に再開します';
 
   @override
-  String get syncCardBackendBusy => 'Omi のサーバーが混雑しています — 空き容量が戻り次第、録音が同期されます';
+  String get syncCardBackendBusy => 'アップロードは一時停止中です';
+
+  @override
+  String get syncCardPausedOnPhone => '音声はこのスマートフォンに保存されています。';
 
   @override
   String get unableToDetermineFirmwareVersion => '現在のファームウェアバージョンを特定できません';
@@ -13194,7 +13204,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get syncDetailsAudioFiles => '音声ファイル';
 
   @override
-  String get syncDetailsServerJobs => 'サーバージョブ (完了 / 合計)';
+  String get syncDetailsUploadedFilesAwaitingResults => '結果待ちのアップロード済みファイル';
 
   @override
   String get syncDetailsCopy => 'サポート用に詳細をコピー';
@@ -16350,4 +16360,76 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => '更新するには、Omiを充電器に置いてください。バッテリー残量の表示が最新でない可能性があります。';
+
+  @override
+  String get pairingDeviceStillConnecting => '接続中です · スマホの近くに置いてください';
+
+  @override
+  String get pairingDeviceTapToRetry => 'タップして再試行';
+
+  @override
+  String get pairingStopConnecting => '接続を停止';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return '近くにない（$count）';
+  }
+
+  @override
+  String get recapRecordedTitle => '録音時間';
+
+  @override
+  String get recapRecordedExplainer => 'このまとめの会話で録音された音声。';
+
+  @override
+  String get recapScreenTimeTitle => 'スクリーンタイム';
+
+  @override
+  String get recapScreenTimeExplainer => 'Mac版Omiから。5分を超える休憩はカウントされません。';
+
+  @override
+  String get recapNoMemories => 'このまとめに新しい記憶はありません。';
+
+  @override
+  String get recapNoTasks => 'このまとめに新しいタスクはありません。';
+
+  @override
+  String get newOwnerOfferTitle => 'お見逃しなく';
+
+  @override
+  String get newOwnerOfferSubtitle => '新規オーナー限定・1回限りの価格で、Omi Proの初年度を始めましょう。';
+
+  @override
+  String get newOwnerOfferPeriod => '初年度';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'その後は$regular/年。いつでもキャンセルできます。';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'オファーは$dateまで';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'オファーを受け取る';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return '本日$priceが請求されます。「設定 > プランと使用状況」でキャンセルしない限り、$regular/年で自動更新されます。';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Proの初年度が$price（$dateまで）';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => '新規オーナー価格の最終日';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Proの初年度$priceの特典は$dateで終了';
+  }
 }

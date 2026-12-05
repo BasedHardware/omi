@@ -9,6 +9,13 @@ class AppLocalizationsVi extends AppLocalizations {
   AppLocalizationsVi([String locale = 'vi']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Chia sẻ báo cáo độ tin cậy của bản ghi âm';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Gửi thời gian ghi âm, trạng thái tải lên và tình trạng thiết bị cho bộ phận hỗ trợ Omi để tìm hiểu nguyên nhân mất bản ghi. Báo cáo không chứa âm thanh hay bản chép lời.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Phiên đã hết hạn — hãy đăng nhập lại.';
 
   @override
@@ -9179,8 +9186,10 @@ class AppLocalizationsVi extends AppLocalizations {
   String get syncCardThrottlePaused => 'Đồng bộ hóa tạm dừng trong giây lát — sẽ tự động tiếp tục';
 
   @override
-  String get syncCardBackendBusy =>
-      'Máy chủ Omi đang quá tải — bản ghi của bạn sẽ được đồng bộ khi dung lượng được khôi phục';
+  String get syncCardBackendBusy => 'Tải lên đang tạm dừng';
+
+  @override
+  String get syncCardPausedOnPhone => 'Âm thanh của bạn được lưu trên điện thoại này.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Không thể xác định phiên bản firmware hiện tại';
@@ -13379,7 +13388,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Tệp âm thanh';
 
   @override
-  String get syncDetailsServerJobs => 'Tác vụ máy chủ (xong / tổng)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Tệp đã tải lên đang chờ kết quả';
 
   @override
   String get syncDetailsCopy => 'Sao chép chi tiết cho bộ phận hỗ trợ';
@@ -16611,4 +16620,77 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'Đặt Omi lên bộ sạc để cập nhật. Mức pin hiển thị có thể đã cũ.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Vẫn đang kết nối · hãy giữ thiết bị cạnh điện thoại của bạn';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Nhấn để thử lại';
+
+  @override
+  String get pairingStopConnecting => 'Dừng kết nối';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Không ở gần ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Đã ghi âm';
+
+  @override
+  String get recapRecordedExplainer => 'Giọng nói được ghi âm trong các cuộc trò chuyện của bản tóm tắt này.';
+
+  @override
+  String get recapScreenTimeTitle => 'Thời gian sử dụng màn hình';
+
+  @override
+  String get recapScreenTimeExplainer => 'Từ Omi cho Mac. Các khoảng nghỉ trên 5 phút không được tính.';
+
+  @override
+  String get recapNoMemories => 'Không có kỷ niệm mới trong bản tóm tắt này.';
+
+  @override
+  String get recapNoTasks => 'Không có nhiệm vụ mới trong bản tóm tắt này.';
+
+  @override
+  String get newOwnerOfferTitle => 'Trước khi bạn đi';
+
+  @override
+  String get newOwnerOfferSubtitle =>
+      'Nhận năm đầu tiên của Omi Pro với giá dành riêng cho chủ sở hữu mới, chỉ một lần.';
+
+  @override
+  String get newOwnerOfferPeriod => 'cho năm đầu tiên';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Sau đó $regular/năm. Hủy bất cứ lúc nào.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Ưu đãi kết thúc vào $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Nhận ưu đãi';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Hôm nay thanh toán $price. Gia hạn với giá $regular/năm trừ khi bạn hủy trong Cài đặt > Gói & Mức sử dụng.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Năm đầu tiên của Pro giá $price đến $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Ngày cuối cùng của giá dành cho chủ sở hữu mới';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Giá $price cho năm đầu tiên của Pro kết thúc vào $date';
+  }
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 import 'dart:convert';
 import 'dart:io';
@@ -11,6 +12,8 @@ import 'package:intl/intl.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:posthog_flutter/posthog_flutter.dart';
+import 'package:omi/services/telemetry/chunk_diagnostics.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'package:omi/gen/pigeon_communicator.g.dart';
@@ -58,6 +61,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
     PlatformManager.instance.analytics.track('Diagnostics Opened');
     _loadAll();
     _startRssiStreaming();
+    ChunkDiagnostics.instance.screenOpened();
   }
 
   @override
@@ -286,7 +290,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
             children: [
               Text(context.l10n.deviceDiagnosticsUploadDescription),
               const SizedBox(height: 12),
-              Expanded(child: SingleChildScrollView(child: SelectableText(json))),
+              Expanded(child: SingleChildScrollView(child: PostHogMaskWidget(child: SelectableText(json)))),
             ],
           ),
         ),
@@ -341,7 +345,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
       context: context,
       builder: (context) => OmiAlertDialog(
         title: context.l10n.deviceDiagnosticsTicket,
-        content: SelectableText(ticket),
+        content: PostHogMaskWidget(child: SelectableText(ticket)),
         actions: [OmiDialogAction(label: context.l10n.ok, isDefault: true, onPressed: () => Navigator.pop(context))],
       ),
     );
@@ -377,7 +381,8 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PostHogMaskWidget(
+        child: Scaffold(
       appBar: AppBar(
         leading: const OmiBackButton(),
         title: Text(context.l10n.deviceDiagnostics),
@@ -415,7 +420,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
                 ],
               ),
             ),
-    );
+    ));
   }
 
   Widget _buildRightNow() {

@@ -9,6 +9,13 @@ class AppLocalizationsTr extends AppLocalizations {
   AppLocalizationsTr([String locale = 'tr']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Kayıt güvenilirliği raporlarını paylaşın';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Eksik kayıtları araştırmak için kayıt zamanlarını, yükleme durumunu ve cihaz durumunu Omi desteğine gönderin. Raporlar ses veya konuşma dökümü içermez.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Oturumun süresi doldu — tekrar giriş yapın.';
 
   @override
@@ -9189,7 +9196,10 @@ class AppLocalizationsTr extends AppLocalizations {
   String get syncCardThrottlePaused => 'Senkronizasyon kısa süreliğine duraklatıldı — otomatik olarak devam edecek';
 
   @override
-  String get syncCardBackendBusy => 'Omi sunucuları yoğun — kapasite boşaldığında kayıtlarınız eşitlenecek';
+  String get syncCardBackendBusy => 'Yüklemeler şimdilik duraklatıldı';
+
+  @override
+  String get syncCardPausedOnPhone => 'Sesiniz bu telefonda kayıtlı.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Mevcut donanım yazılımı sürümü belirlenemiyor';
@@ -13394,7 +13404,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Ses dosyaları';
 
   @override
-  String get syncDetailsServerJobs => 'Sunucu işleri (biten / toplam)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Yüklenmiş ve sonuç bekleyen dosyalar';
 
   @override
   String get syncDetailsCopy => 'Destek için ayrıntıları kopyala';
@@ -16620,4 +16630,76 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Güncellemek için Omi\'yi şarj cihazına takın. Pil göstergesi güncel olmayabilir.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Hâlâ bağlanıyor · telefonunuzun yanına koyun';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Tekrar denemek için dokunun';
+
+  @override
+  String get pairingStopConnecting => 'Bağlanmayı durdurun';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Yakında değil ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Kaydedildi';
+
+  @override
+  String get recapRecordedExplainer => 'Bu özetin görüşmelerinde kaydedilen konuşma.';
+
+  @override
+  String get recapScreenTimeTitle => 'Ekran süresi';
+
+  @override
+  String get recapScreenTimeExplainer => 'Mac için Omi\'den. 5 dakikadan uzun molalar sayılmaz.';
+
+  @override
+  String get recapNoMemories => 'Bu özette yeni anı yok.';
+
+  @override
+  String get recapNoTasks => 'Bu özette yeni görev yok.';
+
+  @override
+  String get newOwnerOfferTitle => 'Gitmeden önce';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Omi Pro\'nun ilk yılını yeni sahiplere özel, tek seferlik fiyatla al.';
+
+  @override
+  String get newOwnerOfferPeriod => 'ilk yıl için';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Sonrasında $regular/yıl. İstediğin zaman iptal et.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Teklif $date tarihinde bitiyor';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Teklifi al';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Bugün $price tahsil edilir. Ayarlar > Plan ve Kullanım bölümünden iptal etmezsen $regular/yıl fiyatla yenilenir.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro\'nun ilk yılı $price, $date tarihine kadar';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Yeni sahip fiyatının son günü';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Pro\'nun ilk yılı için $price fiyatı $date tarihinde bitiyor';
+  }
 }

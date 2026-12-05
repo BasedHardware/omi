@@ -9,6 +9,13 @@ class AppLocalizationsSv extends AppLocalizations {
   AppLocalizationsSv([String locale = 'sv']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Dela rapporter om inspelningarnas tillförlitlighet';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Skicka inspelningstider, uppladdningsstatus och enhetens skick till Omi-supporten för att undersöka saknade inspelningar. Rapporterna innehåller varken ljud eller transkriptioner.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Sessionen har gått ut — logga in igen.';
 
   @override
@@ -9182,8 +9189,10 @@ class AppLocalizationsSv extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synkroniseringen har pausats kort — den återupptas automatiskt';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omis servrar är hårt belastade — dina inspelningar synkroniseras så snart kapacitet frigörs';
+  String get syncCardBackendBusy => 'Uppladdningar pausade tills vidare';
+
+  @override
+  String get syncCardPausedOnPhone => 'Ditt ljud är sparat på den här telefonen.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Det gick inte att fastställa aktuell firmwareversion';
@@ -13388,7 +13397,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Ljudfiler';
 
   @override
-  String get syncDetailsServerJobs => 'Serverjobb (klara / totalt)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Uppladdade filer som väntar på resultat';
 
   @override
   String get syncDetailsCopy => 'Kopiera information för support';
@@ -16616,4 +16625,76 @@ class AppLocalizationsSv extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Lägg Omi på laddaren för att uppdatera. Batteriavläsningen kan vara inaktuell.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Ansluter fortfarande · håll den nära din telefon';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Tryck för att försöka igen';
+
+  @override
+  String get pairingStopConnecting => 'Avbryt anslutningen';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Inte i närheten ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Inspelningstid';
+
+  @override
+  String get recapRecordedExplainer => 'Inspelat tal i den här sammanfattningens konversationer.';
+
+  @override
+  String get recapScreenTimeTitle => 'Skärmtid';
+
+  @override
+  String get recapScreenTimeExplainer => 'Från Omi för Mac. Pausar över 5 minuter räknas inte.';
+
+  @override
+  String get recapNoMemories => 'Inga nya minnen i den här sammanfattningen.';
+
+  @override
+  String get recapNoTasks => 'Inga nya uppgifter i den här sammanfattningen.';
+
+  @override
+  String get newOwnerOfferTitle => 'Innan du går';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Få ditt första år med Omi Pro till ett engångspris för nya ägare.';
+
+  @override
+  String get newOwnerOfferPeriod => 'första året';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Sedan $regular/år. Avsluta när som helst.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Erbjudandet slutar $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Ta erbjudandet';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return '$price dras i dag. Förnyas till $regular/år om du inte avslutar under Inställningar > Plan och användning.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Första året med Pro för $price fram till $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Sista dagen för ditt pris för nya ägare';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Erbjudandet på $price för första året med Pro slutar $date';
+  }
 }

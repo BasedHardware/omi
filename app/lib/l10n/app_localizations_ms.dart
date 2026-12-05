@@ -9,6 +9,13 @@ class AppLocalizationsMs extends AppLocalizations {
   AppLocalizationsMs([String locale = 'ms']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Kongsi laporan kebolehpercayaan rakaman';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Hantar waktu rakaman, status muat naik dan keadaan peranti kepada sokongan Omi untuk membantu menyiasat rakaman yang hilang. Laporan tidak mengandungi audio atau transkrip.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Sesi tamat tempoh — log masuk semula.';
 
   @override
@@ -9197,8 +9204,10 @@ class AppLocalizationsMs extends AppLocalizations {
   String get syncCardThrottlePaused => 'Penyegerakan dijeda sebentar — ia akan disambung semula secara automatik';
 
   @override
-  String get syncCardBackendBusy =>
-      'Pelayan Omi sedang sibuk — rakaman anda akan disegerakkan apabila kapasiti tersedia semula';
+  String get syncCardBackendBusy => 'Muat naik dijeda buat masa ini';
+
+  @override
+  String get syncCardPausedOnPhone => 'Audio anda disimpan pada telefon ini.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Tidak dapat menentukan versi perisian tegar semasa';
@@ -13412,7 +13421,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Fail audio';
 
   @override
-  String get syncDetailsServerJobs => 'Tugas pelayan (selesai / jumlah)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Fail yang dimuat naik dan menunggu hasil';
 
   @override
   String get syncDetailsCopy => 'Salin butiran untuk sokongan';
@@ -16649,4 +16658,76 @@ class AppLocalizationsMs extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Letakkan Omi pada pengecasnya untuk mengemas kini. Bacaan bateri mungkin tidak terkini.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Masih menyambung · letakkan ia di sebelah telefon anda';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Ketik untuk cuba lagi';
+
+  @override
+  String get pairingStopConnecting => 'Hentikan penyambungan';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Tidak berdekatan ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Rakaman';
+
+  @override
+  String get recapRecordedExplainer => 'Pertuturan yang dirakam dalam perbualan ringkasan ini.';
+
+  @override
+  String get recapScreenTimeTitle => 'Masa skrin';
+
+  @override
+  String get recapScreenTimeExplainer => 'Daripada Omi untuk Mac. Rehat lebih 5 minit tidak dikira.';
+
+  @override
+  String get recapNoMemories => 'Tiada kenangan baharu dalam ringkasan ini.';
+
+  @override
+  String get recapNoTasks => 'Tiada tugas baharu dalam ringkasan ini.';
+
+  @override
+  String get newOwnerOfferTitle => 'Sebelum anda pergi';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Dapatkan tahun pertama Omi Pro pada harga sekali sahaja untuk pemilik baharu.';
+
+  @override
+  String get newOwnerOfferPeriod => 'untuk tahun pertama';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Kemudian $regular/tahun. Batalkan pada bila-bila masa.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Tawaran tamat $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Rebut tawaran';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return '$price dicaj hari ini. Diperbaharui pada $regular/tahun melainkan anda batalkan di Tetapan > Pelan & Penggunaan.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Tahun pertama Pro pada $price sehingga $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Hari terakhir harga pemilik baharu';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Harga $price untuk tahun pertama Pro tamat $date';
+  }
 }

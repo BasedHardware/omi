@@ -114,6 +114,13 @@
     },
     {
       "path": "utils/batch_pipeline/projection_followup.py",
+      "function": "ProjectionFollowups.launch_recent",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "Follow-up attempt for a row the maintenance leader's read of recently committed rows offered (rule batch_followup_recent_read, 2026-12-04). It is the same attempt ProjectionFollowups.launch starts, from a queue of its own, and holds no obligation: the row is still persisted or ready in the result log, so an attempt lost at SIGKILL is found by the next leader's first lap over the window or by the old-row discovery cursor, which was the only path before this change. Only the serving process's periodic pass makes the read that fills this queue (ProjectionFollowups.schedule recent=True, passed by Serving.reconcile_async on periodic passes only), so POST /reconcile and every other request path offer nothing; a row already queued is started by whichever scheduler call finds a free slot, as with ProjectionFollowups.launch. test_batch_pipeline_followup_recent.py covers the periodic-only read, the queue order, the bounds and close."
+    },
+    {
+      "path": "utils/batch_pipeline/projection_followup.py",
       "function": "ProjectionFollowups.start_retry_timer",
       "kind": "start_background_task",
       "count": 1,

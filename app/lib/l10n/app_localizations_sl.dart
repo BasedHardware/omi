@@ -9,6 +9,13 @@ class AppLocalizationsSl extends AppLocalizations {
   AppLocalizationsSl([String locale = 'sl']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Deli poročila o zanesljivosti snemanja';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Podpori Omi pošljite čase snemanja, stanje nalaganja in stanje naprave, da lahko razišče manjkajoče posnetke. Poročila ne vsebujejo zvoka ali prepisov.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Seja je potekla — znova se prijavite.';
 
   @override
@@ -9201,8 +9208,10 @@ class AppLocalizationsSl extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinhronizacija je za kratek čas ustavljena — samodejno se bo nadaljevala';
 
   @override
-  String get syncCardBackendBusy =>
-      'Strežniki Omi so obremenjeni — vaši posnetki se bodo sinhronizirali, ko se sprosti zmogljivost';
+  String get syncCardBackendBusy => 'Nalaganje je za zdaj zaustavljeno';
+
+  @override
+  String get syncCardPausedOnPhone => 'Vaš zvok je shranjen v tem telefonu.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Trenutne različice vdelane programske opreme ni mogoče določiti';
@@ -13409,7 +13418,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Zvočne datoteke';
 
   @override
-  String get syncDetailsServerJobs => 'Opravila strežnika (končana / skupaj)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Naložene datoteke, ki čakajo na rezultate';
 
   @override
   String get syncDetailsCopy => 'Kopiraj podrobnosti za podporo';
@@ -16636,4 +16645,76 @@ class AppLocalizationsSl extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Za posodobitev postavite Omi na polnilnik. Podatek o bateriji je morda zastarel.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Povezovanje še poteka · držite napravo poleg telefona';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Tapnite za ponovni poskus';
+
+  @override
+  String get pairingStopConnecting => 'Ustavite povezovanje';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Ni v bližini ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Čas snemanja';
+
+  @override
+  String get recapRecordedExplainer => 'Govor, posnet v pogovorih tega povzetka.';
+
+  @override
+  String get recapScreenTimeTitle => 'Čas pred zaslonom';
+
+  @override
+  String get recapScreenTimeExplainer => 'Iz Omi za Mac. Premori, daljši od 5 minut, niso upoštevani.';
+
+  @override
+  String get recapNoMemories => 'V tem povzetku ni novih spominov.';
+
+  @override
+  String get recapNoTasks => 'V tem povzetku ni novih nalog.';
+
+  @override
+  String get newOwnerOfferTitle => 'Preden odideš';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Pridobi prvo leto Omi Pro po enkratni ceni za nove lastnike.';
+
+  @override
+  String get newOwnerOfferPeriod => 'za prvo leto';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Nato $regular/leto. Prekliči kadar koli.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Ponudba se konča $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Izkoristi ponudbo';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Danes bo bremenjeno $price. Naročnina se podaljša po $regular/leto, razen če prekličeš v »Nastavitve > Načrt in uporaba«.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Prvo leto Pro za $price do $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Zadnji dan cene za nove lastnike';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Cena $price za prvo leto Pro se konča $date';
+  }
 }

@@ -46,7 +46,7 @@ def recurring_sweep_active() -> bool:
 
 
 from database.batch_pipeline_projection_claim import projection_claim_held
-from utils.batch_pipeline import push_pace
+from utils.batch_pipeline import followup_push, push_pace
 from utils.batch_pipeline.metrics import (
     PROJECTION_DRAIN_CLAIM_HELD,
     PROJECTION_DRAIN_CLAIM_BUSY_BACKOFFS,
@@ -419,6 +419,8 @@ class OwnerDrains:
                 if walk.followups:
                     # Owed rows join behind the next follow-up discovery page.
                     self.projector.owe_followups(walk.followups)
+                # Rule batch_followup_push: the source rows this step found a duplicate waiting on.
+                await followup_push.flush(self.projector)
                 if walk.eager_followups and record_followup_wake_enabled():
                     # The persisted receipt is the outbox. A recent sealed
                     # single-unit record need not await another discovery page;

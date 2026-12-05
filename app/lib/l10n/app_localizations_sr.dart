@@ -9,6 +9,13 @@ class AppLocalizationsSr extends AppLocalizations {
   AppLocalizationsSr([String locale = 'sr']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Делите извештаје о поузданости снимања';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Шаљите време снимања, статус отпремања и стање уређаја подршци за Omi ради провере снимака који недостају. Извештаји не садрже звук ни транскрипте.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Сесија је истекла — пријавите се поново.';
 
   @override
@@ -9184,8 +9191,10 @@ class AppLocalizationsSr extends AppLocalizations {
   String get syncCardThrottlePaused => 'Синхронизација је накратко паузирана — наставиће се аутоматски';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omi сервери су заузети — ваши снимци ће се синхронизовати чим се ослободи капацитет';
+  String get syncCardBackendBusy => 'Отпремање је засад паузирано';
+
+  @override
+  String get syncCardPausedOnPhone => 'Ваш звук је сачуван на овом телефону.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Није могуће одредити тренутну верзију фирмвера';
@@ -13389,7 +13398,7 @@ class AppLocalizationsSr extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Аудио датотеке';
 
   @override
-  String get syncDetailsServerJobs => 'Послови на серверу (готово / укупно)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Отпремљене датотеке које чекају резултате';
 
   @override
   String get syncDetailsCopy => 'Копирај детаље за подршку';
@@ -16617,4 +16626,76 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'Ставите Omi на пуњач за ажурирање. Очитавање батерије можда је застарело.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Још увек се повезује · држите га уз телефон';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Додирните да покушате поново';
+
+  @override
+  String get pairingStopConnecting => 'Зауставите повезивање';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Нису у близини ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Време снимања';
+
+  @override
+  String get recapRecordedExplainer => 'Снимљени говор у разговорима овог прегледа.';
+
+  @override
+  String get recapScreenTimeTitle => 'Време пред екраном';
+
+  @override
+  String get recapScreenTimeExplainer => 'Из Omi за Mac. Паузе дуже од 5 минута се не рачунају.';
+
+  @override
+  String get recapNoMemories => 'Нема нових успомена у овом прегледу.';
+
+  @override
+  String get recapNoTasks => 'Нема нових задатака у овом прегледу.';
+
+  @override
+  String get newOwnerOfferTitle => 'Пре него што одете';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Узмите прву годину Omi Pro по једнократној цени за нове власнике.';
+
+  @override
+  String get newOwnerOfferPeriod => 'за прву годину';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Затим $regular/година. Откажите било када.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Понуда истиче $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Искористите понуду';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Данас се наплаћује $price. Обнавља се по цени од $regular/година, осим ако не откажете у „Подешавања > План и употреба“.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Прва година Pro за $price до $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Последњи дан цене за нове власнике';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Цена од $price за прву годину Pro истиче $date';
+  }
 }

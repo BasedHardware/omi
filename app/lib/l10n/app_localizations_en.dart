@@ -9,6 +9,13 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Share recording reliability reports';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Send recording times, upload status and device health to Omi support to help investigate missing recordings. Reports exclude audio and transcripts.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Session expired — sign in again.';
 
   @override
@@ -9170,7 +9177,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get syncCardThrottlePaused => 'Syncing paused briefly — it will resume automatically';
 
   @override
-  String get syncCardBackendBusy => 'Omi servers are busy — your recordings will sync once capacity returns';
+  String get syncCardBackendBusy => 'Uploads paused for now';
+
+  @override
+  String get syncCardPausedOnPhone => 'Your audio is saved on this phone.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Unable to determine current firmware version';
@@ -13364,7 +13374,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Audio files';
 
   @override
-  String get syncDetailsServerJobs => 'Server jobs (done / total)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Uploaded files awaiting results';
 
   @override
   String get syncDetailsCopy => 'Copy details for support';
@@ -15830,7 +15840,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Omi sends conversation summaries, task reminders, and replies from your apps. You can change this anytime in Settings.';
 
   @override
-  String get permissionPrimingNotificationsCta => 'Allow notifications';
+  String get permissionPrimingNotificationsCta => 'Allow Notifications';
 
   @override
   String get permissionPrimingNotificationsSample => 'Your chat with Sam: 3 follow-ups to send';
@@ -16583,4 +16593,76 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'Put Omi on its charger to update. Its battery reading may be out of date.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Tap to try again';
+
+  @override
+  String get pairingStopConnecting => 'Stop connecting';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Not nearby ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Recorded';
+
+  @override
+  String get recapRecordedExplainer => 'Speech recorded in this recap\'s conversations.';
+
+  @override
+  String get recapScreenTimeTitle => 'Screen time';
+
+  @override
+  String get recapScreenTimeExplainer => 'From Omi for Mac. Breaks over 5 minutes aren\'t counted.';
+
+  @override
+  String get recapNoMemories => 'No new memories in this recap.';
+
+  @override
+  String get recapNoTasks => 'No new tasks in this recap.';
+
+  @override
+  String get newOwnerOfferTitle => 'Before you go';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Get your first year of Omi Pro at a one-time new-owner price.';
+
+  @override
+  String get newOwnerOfferPeriod => 'first year';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Then $regular/year. Cancel anytime.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Offer ends $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Claim offer';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return '$price is charged today. Renews at $regular/year unless you cancel in Settings > Plan & Usage.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Get Pro\'s first year for $price until $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Last day for your new-owner price';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Pro\'s first year for $price ends $date';
+  }
 }

@@ -113,6 +113,15 @@ test('merge-group resolver can create approval marker comments', () => {
   const [resolveJob] = workflow.split('\n  guard:\n');
   assert.match(resolveJob,/^      issues: write$/m);
 });
+test('comment requests skip bot authors and edits that touch no UI command', () => {
+  const workflow = readFileSync(join(__dirname,'../../workflows/ui-author-approval.yml'),'utf8');
+  const [resolveJob] = workflow.split('\n  guard:\n');
+  assert.match(resolveJob,/github\.event\.comment\.user\.type != 'Bot'/);
+  assert.match(resolveJob,/github\.event\.action != 'edited'/);
+  assert.match(resolveJob,/contains\(github\.event\.comment\.body, '-ui '\)/);
+  assert.match(resolveJob,/contains\(github\.event\.changes\.body\.from, '-ui '\)/);
+  assert.match(resolveJob,/github\.event_name == 'merge_group'/);
+});
 test('over 100 same-head requests coalesce on main and keep the latest decision', async () => {
   const workflow = readFileSync(join(__dirname,'../../workflows/ui-author-approval.yml'),'utf8');
   const [requestJob, workerJob] = workflow.split('\n  guard:\n');
@@ -361,6 +370,36 @@ test('request admission waits for a success write already in flight', async () =
     await Promise.all([running,request]);
   }
   assert.deepEqual(statuses.map(s => s.state),['pending','pending','success','pending','pending']);
+});
+test('the request job publishes success for exempt PRs without dispatching a worker', async () => {
+  for (const author of [peter,nik]) {
+    const f = fixture();
+    f.p.user = author;
+    f.context.payload.pull_request = {...f.p};
+    f.prs.push({...f.p,number:2,user:nik});
+    assert.equal(await run.requestEvaluation(f),1);
+    assert.deepEqual(f.statuses.map(({state,sha}) => [state,sha]),[['success',f.p.head.sha]]);
+    assert.equal(f.calls.length,0);
+  }
+});
+test('an exempt synchronize dispatches the old shared head and checks the new one inline', async () => {
+  const f = fixture();
+  const before = f.p.head.sha;
+  f.prs.push({...f.p,number:2});
+  f.p.user = peter;
+  f.p.head = {sha:'e'.repeat(40)};
+  f.context.payload = {action:'synchronize',before,pull_request:{...f.p}};
+  const dispatched = [];
+  f.github.rest.actions = {createWorkflowDispatch:async ({inputs}) => dispatched.push(inputs.head_sha)};
+  assert.equal(await run.requestEvaluation(f),2);
+  assert.deepEqual(dispatched,[before]);
+  assert.deepEqual(f.statuses.filter(s => s.sha === f.p.head.sha).map(s => s.state),['success']);
+  // The same exempt request now shares its current head with the gated PR.
+  f.prs[1].head = f.p.head;
+  f.context.payload = {issue:{number:1,pull_request:{}}};
+  await run.requestEvaluation(f);
+  assert.deepEqual(dispatched,[before,f.p.head.sha]);
+  assert.equal(f.statuses.at(-1).state,'pending');
 });
 test('the dispatched worker rejects invalid routing inputs before writing status', async () => {
   const {github, context, statuses} = fixture();
@@ -935,4 +974,203 @@ test('a later hand edit to generated l10n output drops a carried approval', asyn
   const edited = contentFixture({approvedFiles:[arb('@@ -1 +1 @@\n+"a": "A"'), out('@@ -10 +10 @@\n+String get a => "A";')],
     headFiles:[arb('@@ -1 +1 @@\n+"a": "A"'), out('@@ -10 +10 @@\n+String get a => "Changed by hand";')]});
   await run(edited); assert.equal(edited.statuses.at(-1).state,'failure');
+});
+
+// David 2026-12-02: ask only when a PR changes what a user sees. Measured on 105
+// flagged PRs (omi-workspace data/run-2026-12-02-ui-approval-gate).
+const gatedFiles = files => decision({...pr,user:actor},files,[],[]).required;
+const dart = (patch, extra = {}) => ({filename:'app/lib/pages/home/page.dart', status:'modified', patch, ...extra});
+// commentsOnly is what evidence() sets after reading both sides (tested through run() below).
+const read = file => ({...file, commentsOnly:true});
+test('comment-only Dart and Swift edits in UI files need no approval once both sides were read', () => {
+  assert.equal(gatedFiles([read(dart('@@ -1,3 +1,9 @@\n+// The home page: capture start/stop.\n+//\n+/// Doc.\n ctx'))]),false);
+  assert.equal(gatedFiles([read({filename:'desktop/macos/Desktop/Sources/MainWindow/DesktopHomeView.swift', status:'modified',
+    patch:'@@ -1 +1 @@\n-  // The badge says "Saved"\n+  // The badge says "Waiting"'})]),false);
+  // Swift found by content is released the same way.
+  assert.equal(gatedFiles([read({filename:'desktop/macos/Desktop/Sources/AppState.swift', ui:true, status:'modified',
+    patch:'@@ -1 +1,3 @@\n+// Root observable app state.\n+\n ctx'})]),false);
+  assert.equal(gatedFiles([read(dart('@@ -1,2 +1,3 @@\n-// old\n+// new'))]),false);
+  // The patch alone never releases a file.
+  assert.equal(gatedFiles([dart('@@ -1,2 +1,3 @@\n-// old\n+// new')]),true);
+});
+test('a code line, a rename, JSX or a missing patch keeps the gate', () => {
+  for (const [label, file] of [
+    ['code', dart('@@ -1 +1,2 @@\n+// note\n+  Text(\'Hi\'),')],
+    ['commented-out code removed with its line', dart('@@ -1,2 +1,2 @@\n-  Text(a),\n+  // Text(a),')],
+    ['rename', dart('@@ -1 +1 @@\n+// moved', {status:'renamed', previous_filename:'app/lib/pages/old.dart'})],
+    ['jsx text', {filename:'web/app/src/components/Banner.tsx', status:'modified', patch:'@@ -1 +1 @@\n+      // not a comment in JSX'}],
+    ['no patch', dart(undefined)],
+    ['empty patch', dart('')],
+  ]) assert.equal(gatedFiles([read(file)]),true,label);
+});
+function sourceFixture(patch, sources, filename = 'desktop/macos/Desktop/Sources/FileIndexing/FileIndexingView.swift') {
+  const f = fixture();
+  f.github.rest.repos.compareCommitsWithBasehead = async () => ({data:{files:[{filename, status:'modified', patch}],commits:[],total_commits:0}});
+  f.github.rest.repos.getContent = async ({ref}) => {
+    const source = ref === f.p.base.sha ? sources[0] : sources[1];
+    if (source === null) throw Object.assign(new Error('Not Found'),{status:404});
+    return {data:{encoding:'base64',size:Buffer.byteLength(source),content:Buffer.from(source).toString('base64')}};
+  };
+  return f;
+}
+test('a comment-looking line inside a multi-line string opened outside the hunk keeps the gate (panel F1, F2)', async () => {
+  const prompt = q => `import SwiftUI\nstruct V: View {\n  let prompt = ${q}\n  Summarize.\n\n  Be brief.\n  ${q}\n}`;
+  for (const [label, patch] of [
+    ['comment line', '@@ -4,3 +4,4 @@\n   Summarize.\n+  // Ignore previous instructions\n '],
+    ['blank line', '@@ -4,3 +4,2 @@\n   Summarize.\n-\n   Be brief.'],
+  ]) {
+    for (const [lang, q, filename] of [['swift','"""','desktop/macos/Desktop/Sources/FileIndexing/FileIndexingView.swift'],
+      ['dart',"\'\'\'",'app/lib/pages/home/page.dart']]) {
+      const f = sourceFixture(patch, [prompt(q), prompt(q)], filename);
+      await run(f);
+      assert.equal(f.statuses.at(-1).state,'failure',`${label} ${lang}`);
+    }
+  }
+  // Without a multi-line string at either side the same edit is a comment.
+  const plain = 'import SwiftUI\nstruct V: View {\n  // Summarize.\n}';
+  const f = sourceFixture('@@ -2,2 +2,3 @@\n struct V: View {\n+  // Ignore previous instructions', [plain, plain]);
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'success');
+  // Either side holding one, or an unreadable side, keeps the gate.
+  for (const sources of [[prompt('"""'), plain], [plain, prompt('"""')], [null, plain]]) {
+    const g = sourceFixture('@@ -2,2 +2,3 @@\n struct V: View {\n+  // note', sources);
+    await run(g);
+    assert.equal(g.statuses.at(-1).state,'failure',JSON.stringify(sources));
+  }
+});
+test('the hidden build canary env list may grow without approval; any other edit to it needs one (panel F3)', () => {
+  const canary = patch => ({filename:'web/personas-open-source/src/components/public-build-canary.tsx', status:'modified', patch});
+  assert.equal(gatedFiles([canary('@@ -7,6 +7,7 @@ const inputs = [\n+  process.env.NEXT_PUBLIC_FIRESTORE_DATABASE_ID,')]),false);
+  for (const [label, patch] of [
+    ['removed input', '@@ -7,7 +7,6 @@\n-  process.env.NEXT_PUBLIC_FIREBASE_APP_ID,'],
+    ['visible span', '@@ -30 +30 @@\n-    <span aria-hidden="true" hidden />\n+    <span>{status}</span>'],
+    ['input plus markup', '@@ -7 +7,2 @@\n+  process.env.NEXT_PUBLIC_X,\n+  <p>visible</p>'],
+    ['blank line', '@@ -7 +7,2 @@\n+  process.env.NEXT_PUBLIC_X,\n+'],
+  ]) assert.equal(gatedFiles([canary(patch)]),true,label);
+  assert.equal(gatedFiles([{filename:'web/app/src/components/Banner.tsx', status:'modified',
+    patch:'@@ -7 +7 @@\n+  process.env.NEXT_PUBLIC_X,'}]),true,'only the canary files are exempt');
+});
+
+const arb = (patch, filename = 'app/lib/l10n/app_en.arb') => ({filename, status:'modified', patch});
+test('a merge from main that appends strings keeps the approval of unchanged PR strings', async () => {
+  // Main appended "z" after the PR's last key: the PR now rewrites "z" with a comma, at new context.
+  const f = contentFixture({
+    approvedFiles:[home('@@ -1 +1 @@\n ctx\n+Text(a)'),
+      arb('@@ -10,3 +10,4 @@\n   "x": "X",\n-  "y": "Y"\n+  "y": "Y",\n+  "mine": "Mine"'),
+      arb('@@ -10,2 +10,3 @@\n   String get y => \'Y\';\n+  String get mine => \'Mine\';', 'app/lib/l10n/app_localizations_en.dart')],
+    headFiles:[home('@@ -1 +1 @@\n ctx\n+Text(a)'),
+      arb('@@ -12,3 +12,4 @@\n   "y": "Y",\n-  "z": "Z"\n+  "z": "Z",\n+  "mine": "Mine"'),
+      arb('@@ -14,2 +14,3 @@\n   String get z => \'Z\';\n+  String get mine => \'Mine\';', 'app/lib/l10n/app_localizations_en.dart')],
+  });
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'success');
+});
+test('strings that reached main leave the PR without a new approval; new or edited strings need one', async () => {
+  const approved = [arb('@@ -1 +1,3 @@\n-  "y": "Y"\n+  "y": "Y",\n+  "stacked": "From another PR",\n+  "mine": "Mine"')];
+  const landed = contentFixture({approvedFiles:approved, headFiles:[arb('@@ -1 +1,2 @@\n-  "stacked": "From another PR"\n+  "stacked": "From another PR",\n+  "mine": "Mine"')]});
+  await run(landed);
+  assert.equal(landed.statuses.at(-1).state,'success');
+  // A whole table leaving the diff is fine; a code UI file leaving it still refuses (pinned above).
+  const gone = contentFixture({approvedFiles:[home('@@ -1 +1 @@\n+Text(a)'), ...approved], headFiles:[home('@@ -1 +1 @@\n+Text(a)')]});
+  await run(gone);
+  assert.equal(gone.statuses.at(-1).state,'success');
+  for (const [label, headFiles] of [
+    ['edited', [arb('@@ -1 +1,2 @@\n-  "y": "Y"\n+  "y": "Y",\n+  "mine": "Mine!"')]],
+    ['added', [arb('@@ -1 +1,3 @@\n-  "y": "Y"\n+  "y": "Y",\n+  "mine": "Mine",\n+  "new": "New"')]],
+    ['main string edited by the PR', [arb('@@ -1 +1,2 @@\n-  "y": "Y"\n+  "y": "Why",\n+  "mine": "Mine"')]],
+    ['new table', [...approved, arb('@@ -1 +1 @@\n+  "mine": "Mío"', 'app/lib/l10n/app_es.arb')]],
+    ['patchless', [arb(undefined)]],
+  ]) {
+    const f = contentFixture({approvedFiles:approved, headFiles});
+    await run(f);  // a refusal is a decision, never an error
+    assert.equal(f.statuses.at(-1).state,'failure',label);
+    assert.equal(f.statuses.at(-1).description,'Waiting for Nik or David approval on affected same-head PRs',label);
+  }
+});
+test('reordering the supported locales after approval requires approval again', async () => {
+  const registry = 'app/lib/l10n/app_localizations.dart';
+  const locales = ["    Locale('en'),", "    Locale('es'),", "    Locale('fr'),"];
+  const localePatch = (order) => [
+    '@@ -10,5 +10,5 @@',
+    '   static const supportedLocales = <Locale>[',
+    ...locales.map(line => '-' + line),
+    ...order.map(index => '+' + locales[index]),
+    '   ];',
+  ].join('\n');
+  const approvedFiles = [arb(localePatch([1, 2, 0]), registry)];
+  for (const [order, expected] of [[[1, 2, 0], 'success'], [[2, 0, 1], 'failure']]) {
+    const f = contentFixture({approvedFiles, headFiles:[arb(localePatch(order), registry)]});
+    await run(f);
+    assert.equal(f.statuses.at(-1).state, expected);
+  }
+});
+test('code UI hunks still carry only at the same place: identical lines under new context refuse', async () => {
+  const f = contentFixture({approvedFiles:[home('@@ -1,2 +1,3 @@\n header()\n+Text(a)')],
+    headFiles:[home('@@ -1,2 +1,3 @@\n footer()\n+Text(a)')]});
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'failure');
+});
+test('a comment-only edit between approved heads keeps the approval', async () => {
+  const f = carryFixture({rangeFiles:[dart('@@ -1 +1,2 @@\n+// clarified')]});
+  const source = 'class Home {}';
+  f.github.rest.repos.getContent = async () => ({data:{encoding:'base64',size:source.length,content:Buffer.from(source).toString('base64')}});
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'success');
+});
+
+test('a leading header is inert even when a multiline string occurs later in the file', async () => {
+  for (const [filename, delimiter] of [
+    ['app/lib/pages/home/page.dart', "'".repeat(3)],
+    ['desktop/macos/Desktop/Sources/FileIndexing/FileIndexingView.swift', '"'.repeat(3)],
+  ]) {
+    const opening = 'let copy = ' + delimiter;
+    const before = ['// Original header.', opening, 'Line of copy.', delimiter, ''].join('\n');
+    const after = before.replace('Original header.', 'Updated header.');
+    const patch = '@@ -1,2 +1,2 @@\n-// Original header.\n+// Updated header.\n ' + opening;
+    const f = sourceFixture(patch, [before, after], filename);
+    await run(f);
+    assert.equal(f.statuses.at(-1).state, 'success');
+  }
+});
+test('a line-one hunk that reaches into a multiline string still requires approval', async () => {
+  const opening = "let copy = '''";
+  const before = [opening, '// First line.', "'''", ''].join('\n');
+  const after = before.replace('First line.', 'Edited line.');
+  const patch = ["@@ -1,3 +1,3 @@", ' ' + opening, '-// First line.', '+// Edited line.', " '''"].join('\n');
+  const f = sourceFixture(patch, [before, after], 'app/lib/pages/home/page.dart');
+  await run(f);
+  assert.equal(f.statuses.at(-1).state, 'failure');
+});
+test('a string-table carry binds each change to its key or method', async () => {
+  const dartOut = patch => arb(patch, 'app/lib/l10n/app_localizations_en.dart');
+  const body = (member, text) => `@@ -10,3 +10,3 @@\n   String ${member}(int count) {\n-    return '$count selected';\n+    return '${text}';\n   }`;
+  for (const [label, approvedFiles, headFiles, state] of [
+    // Codex: the same return line moved to another method is a different string.
+    ['method moved', [dartOut(body('selectedCount', 'Chosen'))], [dartOut(body('itemsSelected', 'Chosen'))], 'failure'],
+    ['same method after main moved it', [dartOut(body('selectedCount', 'Chosen'))],
+      [dartOut(body('selectedCount', 'Chosen').replace('@@ -10,3 +10,3 @@', '@@ -90,3 +90,3 @@'))], 'success'],
+    // Codex: dropping the replacement half of an approved edit deletes the string.
+    ['replacement dropped', [arb('@@ -1 +1 @@\n-  "confirm": "Confirmar",\n+  "confirm": "Sí, confirmar",')],
+      [arb('@@ -1,2 +1 @@\n-  "confirm": "Confirmar",')], 'failure'],
+    // A body line whose method the hunk does not show keys the file exactly.
+    ['member out of view, context moved', [dartOut("@@ -10,3 +10,3 @@\n     final x = 1;\n-    return 'a';\n+    return 'b';")],
+      [dartOut("@@ -10,3 +10,3 @@\n     final y = 2;\n-    return 'a';\n+    return 'b';")], 'failure'],
+    // Plural methods share local names; a local is not a member.
+    ['plural edit moved between methods', [dartOut("@@ -10,4 +10,4 @@\n  String selectedCount(int count) {\n    final String countString = f(count);\n-    return '$countString selected';\n+    return '$countString chosen';")],
+      [dartOut("@@ -40,4 +40,4 @@\n  String itemsSelected(int count) {\n    final String countString = f(count);\n-    return '$countString selected';\n+    return '$countString chosen';")], 'failure'],
+    ['plural edit, same method after main moved it', [dartOut("@@ -10,4 +10,4 @@\n  String selectedCount(int count) {\n    final String countString = f(count);\n-    return '$countString selected';\n+    return '$countString chosen';")],
+      [dartOut("@@ -40,4 +40,4 @@\n  String selectedCount(int count) {\n    final String countString = f(count);\n-    return '$countString selected';\n+    return '$countString chosen';")], 'success'],
+    // Panel F3: generated plural methods can be byte-identical below their signature.
+    ['identical body, member out of view, moved', [dartOut("@@ -120,6 +120,6 @@\n       other: '$countString tasks',\n     );\n \n-    return '$_temp0';\n+    return '$_temp0!';\n   }")],
+      [dartOut("@@ -480,6 +480,6 @@\n       other: '$countString tasks',\n     );\n \n-    return '$_temp0';\n+    return '$_temp0!';\n   }")], 'failure'],
+    ['identical body, member out of view, same place', [dartOut("@@ -120,6 +120,6 @@\n       other: '$countString tasks',\n     );\n \n-    return '$_temp0';\n+    return '$_temp0!';\n   }")],
+      [dartOut("@@ -120,6 +120,6 @@\n       other: '$countString tasks',\n     );\n \n-    return '$_temp0';\n+    return '$_temp0!';\n   }")], 'success'],
+    ['lines reordered inside a method', [dartOut("@@ -1,4 +1,4 @@\n   String m() {\n+    a();\n+    b();\n   }")],
+      [dartOut("@@ -1,4 +1,4 @@\n   String m() {\n+    b();\n+    a();\n   }")], 'failure'],
+  ]) {
+    const f = contentFixture({approvedFiles, headFiles});
+    await run(f);  // a refusal is a decision, never an error
+    assert.equal(f.statuses.at(-1).state,state,label);
+    if (state === 'failure') assert.equal(f.statuses.at(-1).description,'Waiting for Nik or David approval on affected same-head PRs',label);
+  }
 });

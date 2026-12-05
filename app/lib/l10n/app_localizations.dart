@@ -189,6 +189,18 @@ abstract class AppLocalizations {
     Locale('zh')
   ];
 
+  /// No description provided for @chunkTimelineSharing.
+  ///
+  /// In en, this message translates to:
+  /// **'Share recording reliability reports'**
+  String get chunkTimelineSharing;
+
+  /// No description provided for @chunkTimelineSharingDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Send recording times, upload status and device health to Omi support to help investigate missing recordings. Reports exclude audio and transcripts.'**
+  String get chunkTimelineSharingDescription;
+
   /// Message shown after an expired authenticated session returns the user to sign-in
   ///
   /// In en, this message translates to:
@@ -17067,11 +17079,17 @@ abstract class AppLocalizations {
   /// **'Syncing paused briefly — it will resume automatically'**
   String get syncCardThrottlePaused;
 
-  /// Status card line when the backend stale-guard has flagged queued jobs (i.e. workers are saturated, not the user being rate-limited). Distinct from the 429 fair-use case.
+  /// Offline Sync card title, On the Way and Device Settings status while the server paces this account's uploads (backend busy cooldown). Account-wide and location-neutral: it says nothing about where audio is. Must not read as an outage.
   ///
   /// In en, this message translates to:
-  /// **'Omi servers are busy — your recordings will sync once capacity returns'**
+  /// **'Uploads paused for now'**
   String get syncCardBackendBusy;
+
+  /// Offline Sync card subtitle under 'Uploads paused for now', shown only when every recording still waiting to upload has its audio file on this phone. Count-free on purpose: it must read correctly for one recording or many. No promise about when or how upload resumes.
+  ///
+  /// In en, this message translates to:
+  /// **'Your audio is saved on this phone.'**
+  String get syncCardPausedOnPhone;
 
   /// Shown when the device firmware revision cannot be read over BLE, so an OTA update offer would be unreliable.
   ///
@@ -23931,11 +23949,11 @@ abstract class AppLocalizations {
   /// **'Audio files'**
   String get syncDetailsAudioFiles;
 
-  /// Sync details row label: server processing jobs, shown as done / total.
+  /// Copied Sync Details diagnostics label. Counts uploaded audio files in the current phone inventory that still await a server result. Multiple files can share one server job.
   ///
   /// In en, this message translates to:
-  /// **'Server jobs (done / total)'**
-  String get syncDetailsServerJobs;
+  /// **'Uploaded files awaiting results'**
+  String get syncDetailsUploadedFilesAwaitingResults;
 
   /// Sync details button that copies the diagnostics text to the clipboard.
   ///
@@ -27930,7 +27948,7 @@ abstract class AppLocalizations {
   /// Button on the first-run notifications screen that opens the system permission prompt.
   ///
   /// In en, this message translates to:
-  /// **'Allow notifications'**
+  /// **'Allow Notifications'**
   String get permissionPrimingNotificationsCta;
 
   /// Example notification text shown in an illustration of a phone notification. Sam is a sample first name.
@@ -29198,6 +29216,126 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Put Omi on its charger to update. Its battery reading may be out of date.'**
   String get firmwareBatteryNeedsCharger;
+
+  /// Subtitle on a device row in the 'Your devices' list when connecting to that pendant has taken more than 20 seconds. Short; shown under the device name.
+  ///
+  /// In en, this message translates to:
+  /// **'Still connecting · keep it next to your phone'**
+  String get pairingDeviceStillConnecting;
+
+  /// Second part of a device row's subtitle after 'Couldn't connect', joined with ' · '. Tapping the row retries the connection.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap to try again'**
+  String get pairingDeviceTapToRetry;
+
+  /// Button shown while a slow connection to a device from the 'Your devices' list is running; stops the attempt and returns to the list.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop connecting'**
+  String get pairingStopConnecting;
+
+  /// Row in the 'Your devices' list that expands to show the set-up devices that are not near the phone. {count} is how many there are.
+  ///
+  /// In en, this message translates to:
+  /// **'Not nearby ({count})'**
+  String pairingNotNearbyCount(int count);
+
+  /// Title of a daily recap page that lists how long each summarized conversation was recorded.
+  ///
+  /// In en, this message translates to:
+  /// **'Recorded'**
+  String get recapRecordedTitle;
+
+  /// One short line under the total on the daily recap's Recorded page.
+  ///
+  /// In en, this message translates to:
+  /// **'Speech recorded in this recap\'s conversations.'**
+  String get recapRecordedExplainer;
+
+  /// Title of a daily recap page showing how long the Mac screen was in use, from Omi for Mac.
+  ///
+  /// In en, this message translates to:
+  /// **'Screen time'**
+  String get recapScreenTimeTitle;
+
+  /// One short line under the total on the daily recap's Screen time page.
+  ///
+  /// In en, this message translates to:
+  /// **'From Omi for Mac. Breaks over 5 minutes aren\'t counted.'**
+  String get recapScreenTimeExplainer;
+
+  /// Empty state on the daily recap's Memories page.
+  ///
+  /// In en, this message translates to:
+  /// **'No new memories in this recap.'**
+  String get recapNoMemories;
+
+  /// Empty state on the daily recap's Tasks page.
+  ///
+  /// In en, this message translates to:
+  /// **'No new tasks in this recap.'**
+  String get recapNoTasks;
+
+  /// Title of the one-time new-owner offer sheet, shown once after a free reader closes the trial paywall.
+  ///
+  /// In en, this message translates to:
+  /// **'Before you go'**
+  String get newOwnerOfferTitle;
+
+  /// Line under the title of the new-owner offer sheet.
+  ///
+  /// In en, this message translates to:
+  /// **'Get your first year of Omi Pro at a one-time new-owner price.'**
+  String get newOwnerOfferSubtitle;
+
+  /// Shown after the big offer price, e.g. US$199 first year.
+  ///
+  /// In en, this message translates to:
+  /// **'first year'**
+  String get newOwnerOfferPeriod;
+
+  /// Under the offer price. regular is the normal yearly price with currency.
+  ///
+  /// In en, this message translates to:
+  /// **'Then {regular}/year. Cancel anytime.'**
+  String newOwnerOfferThen(String regular);
+
+  /// When the new-owner price ends. date is a short month and day, e.g. Dec 9.
+  ///
+  /// In en, this message translates to:
+  /// **'Offer ends {date}'**
+  String newOwnerOfferEnds(String date);
+
+  /// Button on the new-owner offer sheet: opens checkout for the first year at the offer price.
+  ///
+  /// In en, this message translates to:
+  /// **'Claim offer'**
+  String get newOwnerOfferCta;
+
+  /// Charge and renewal terms under the new-owner offer button.
+  ///
+  /// In en, this message translates to:
+  /// **'{price} is charged today. Renews at {regular}/year unless you cancel in Settings > Plan & Usage.'**
+  String newOwnerOfferFinePrint(String price, String regular);
+
+  /// Second line of the Home card when free minutes run out while the new-owner price is open.
+  ///
+  /// In en, this message translates to:
+  /// **'Get Pro\'s first year for {price} until {date}'**
+  String newOwnerOfferRowMinutesMeta(String price, String date);
+
+  /// Home card on the last day of the new-owner price.
+  ///
+  /// In en, this message translates to:
+  /// **'Last day for your new-owner price'**
+  String get newOwnerOfferLastDayTitle;
+
+  /// Second line of the last-day Home card.
+  ///
+  /// In en, this message translates to:
+  /// **'Pro\'s first year for {price} ends {date}'**
+  String newOwnerOfferLastDayMeta(String price, String date);
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

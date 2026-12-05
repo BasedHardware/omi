@@ -9,6 +9,13 @@ class AppLocalizationsKo extends AppLocalizations {
   AppLocalizationsKo([String locale = 'ko']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => '녹음 신뢰성 보고서 공유';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      '누락된 녹음을 조사할 수 있도록 녹음 시각, 업로드 상태 및 기기 상태를 Omi 지원팀에 보냅니다. 보고서에는 오디오나 녹취록이 포함되지 않습니다.';
+
+  @override
   String get sessionExpiredSignInAgain => '세션이 만료되었습니다. 다시 로그인하세요.';
 
   @override
@@ -9047,7 +9054,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get syncCardThrottlePaused => '동기화가 잠시 일시 중지되었습니다 — 자동으로 다시 시작됩니다';
 
   @override
-  String get syncCardBackendBusy => 'Omi 서버가 혼잡합니다 — 용량이 확보되는 대로 녹음이 동기화됩니다';
+  String get syncCardBackendBusy => '지금은 업로드가 일시중지됨';
+
+  @override
+  String get syncCardPausedOnPhone => '오디오가 이 휴대폰에 저장되어 있습니다.';
 
   @override
   String get unableToDetermineFirmwareVersion => '현재 펌웨어 버전을 확인할 수 없습니다';
@@ -13198,7 +13208,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get syncDetailsAudioFiles => '오디오 파일';
 
   @override
-  String get syncDetailsServerJobs => '서버 작업 (완료 / 전체)';
+  String get syncDetailsUploadedFilesAwaitingResults => '업로드 후 결과를 기다리는 파일';
 
   @override
   String get syncDetailsCopy => '지원팀용 상세 정보 복사';
@@ -16359,4 +16369,76 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => '업데이트하려면 Omi를 충전기에 올려 두세요. 배터리 잔량 표시가 최신이 아닐 수 있습니다.';
+
+  @override
+  String get pairingDeviceStillConnecting => '연결 중입니다 · 휴대폰 가까이에 두세요';
+
+  @override
+  String get pairingDeviceTapToRetry => '탭하여 다시 시도';
+
+  @override
+  String get pairingStopConnecting => '연결 중지';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return '근처에 없음($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => '녹음 시간';
+
+  @override
+  String get recapRecordedExplainer => '이 리캡의 대화에서 녹음된 음성입니다.';
+
+  @override
+  String get recapScreenTimeTitle => '스크린 타임';
+
+  @override
+  String get recapScreenTimeExplainer => 'Mac용 Omi에서 제공. 5분 이상의 휴식은 포함되지 않습니다.';
+
+  @override
+  String get recapNoMemories => '이 리캡에 새로운 기억이 없습니다.';
+
+  @override
+  String get recapNoTasks => '이 리캡에 새로운 작업이 없습니다.';
+
+  @override
+  String get newOwnerOfferTitle => '잠깐만요';
+
+  @override
+  String get newOwnerOfferSubtitle => '신규 오너 전용 1회 한정 가격으로 Omi Pro 첫해를 시작하세요.';
+
+  @override
+  String get newOwnerOfferPeriod => '첫해';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return '이후 $regular/년. 언제든 해지할 수 있어요.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return '$date에 혜택 종료';
+  }
+
+  @override
+  String get newOwnerOfferCta => '혜택 받기';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return '오늘 결제 금액: $price. 설정 > 플랜 및 사용량에서 해지하지 않으면 $regular/년으로 자동 갱신돼요.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro 첫해 $price, $date까지';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => '신규 오너 가격 마지막 날';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Pro 첫해 $price 혜택이 $date에 종료돼요';
+  }
 }

@@ -1,26 +1,170 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math';
 
-import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/custody_index.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
+import 'wal_index_journal.dart';
 import 'wal_index_row.dart';
+import 'wal_index_rebase.dart';
+import 'wal_index_lock.dart';
+import 'wal_index_save_meter.dart';
+import 'wal_index_snapshot_rows.dart';
 
 typedef WorkerIndexCommit = ({CustodyIndex? custody, RetirementBindings main, RetirementBindings? backup});
+
+/// What one index write did. [kind]: `snapshot` (the whole file, as always before the journal), `append` (one
+/// journal record), `adopt` (a journal started for the snapshot on disk, with its first record) or `checkpoint`
+/// (snapshot written and a new journal started). No names or row content.
+typedef WalIndexWrite = ({String kind, int micros, int bytes, int rows, int total});
+
+typedef _WorkerArgs = ({
+  String path,
+  int? lockFd,
+  bool recover,
+  String? seedPath,
+  String? seedStamp,
+  String? seedVersion,
+  SendPort events,
+  SendPort? beforeWrite,
+  bool publish,
+  int journalMaxRecords,
+  int journalMaxBytes,
+  String? fault,
+});
 typedef _Projection = ({CustodyIndexRow? custody, RetirementCandidate? receipt});
 
-const _encodedRowCacheBudget = 4 * 1024 * 1024;
+typedef _Written = ({int length, int hash});
 
-// Allow two bytes per UTF-16 code unit plus a per-entry charge, including
-// small rows whose strings would otherwise barely count against the budget.
-int _encodedRowCacheCost(String encoded) => 2 * encoded.length + 64;
+/// A large historical row is rarely read after startup. Keep its canonical UTF-8
+/// once instead of retaining another full object graph beside the foreground
+/// ledger. Snapshot folds can copy those bytes directly, including after restart.
+class _WorkerRows extends MapBase<int, Map<String, dynamic>> {
+  final _values = <int, Object>{};
+  bool compact = false;
+  @override
+  Iterable<int> get keys => _values.keys;
+  @override
+  int get length => _values.length;
+  @override
+  bool containsKey(Object? key) => _values.containsKey(key);
+  @override
+  Map<String, dynamic>? operator [](Object? key) => _decode(_values[key]);
+  Map<String, dynamic>? _decode(Object? value) =>
+      value is Uint8List ? jsonDecode(utf8.decode(value)) as Map<String, dynamic> : value as Map<String, dynamic>?;
+  @override
+  void operator []=(int key, Map<String, dynamic> value) {
+    _values[key] = compact ? utf8.encode(jsonEncode(value)) : value;
+  }
 
-_Projection _projectEncodedRow(String encoded) {
-  final row = jsonDecode(encoded);
+  void putPacked(int key, Uint8List encoded) => _values[key] = encoded;
+
+  Uint8List bytes(int key) {
+    final value = _values[key]!;
+    return value is Uint8List ? value : utf8.encode(jsonEncode(value));
+  }
+
+  @override
+  Map<String, dynamic>? remove(Object? key) => _decode(_values.remove(key));
+  @override
+  void clear() => _values.clear();
+}
+
+// Batch native file I/O on large snapshots while keeping the existing 256 KiB
+// fingerprint boundaries and the small-index allocation unchanged.
+const _largeSnapshotIoBytes = 2 * 1024 * 1024;
+
+/// Validate cold snapshots in bounded chunks before rotating the backup. The
+/// temp is not exposed until its bytes have matched the validated main.
+Future<bool> _matchesSnapshot(File file, _Written expected) async {
+  if (await file.length() != expected.length) return false;
+  final input = await file.open();
+  try {
+    var hash = 0, count = 0;
+    final buffer = Uint8List(min(expected.length, _largeSnapshotIoBytes));
+    while (count < expected.length) {
+      final size = min(buffer.length, expected.length - count);
+      var offset = 0;
+      while (offset < size) {
+        final n = await input.readInto(buffer, offset, size);
+        if (n == 0) return false;
+        offset += n;
+      }
+      hash = walSnapshotFingerprint(Uint8List.sublistView(buffer, 0, size), hash);
+      count += size;
+    }
+    return hash == expected.hash;
+  } finally {
+    await input.close();
+  }
+}
+
+/// Writes the exact legacy JSON envelope with one bounded output buffer. A
+/// checkpoint or rollback must not allocate another full-index string and byte
+/// array while the phone already holds the decoded history.
+Future<({_Written written, Map<int, (int, int)> spans})> _writeSnapshot(
+    File tmp, int timestamp, List<int> order, _WorkerRows rows,
+    {Uint8List? source, Map<int, (int, int)>? previousSpans}) async {
+  final output = await tmp.open(mode: FileMode.write);
+  final buffer = Uint8List(rows.compact ? _largeSnapshotIoBytes : walSnapshotChunkBytes);
+  final spans = <int, (int, int)>{};
+  var filled = 0, length = 0, hash = 0;
+  Future<void> flush() async {
+    final chunk = Uint8List.sublistView(buffer, 0, filled);
+    hash = walSnapshotFingerprint(chunk, hash);
+    await output.writeFrom(chunk);
+    filled = 0;
+  }
+
+  Future<void> overflow(Uint8List bytes) async {
+    var offset = 0;
+    while (offset < bytes.length) {
+      final take = min(buffer.length - filled, bytes.length - offset);
+      buffer.setRange(filled, filled + take, bytes, offset);
+      filled += take;
+      offset += take;
+      if (filled == buffer.length) await flush();
+    }
+  }
+
+  try {
+    final header = utf8.encode('{"version":1,"timestamp":$timestamp,"wals":[');
+    buffer.setAll(0, header);
+    length = filled = header.length;
+    for (final (index, token) in order.indexed) {
+      if (index > 0) {
+        if (filled == buffer.length) await flush();
+        buffer[filled++] = 0x2c;
+        length++;
+      }
+      final span = previousSpans?[token];
+      final bytes =
+          source == null || span == null ? rows.bytes(token) : Uint8List.sublistView(source, span.$1, span.$2);
+      if (!rows.compact) spans[token] = (length, length + bytes.length);
+      length += bytes.length;
+      if (filled + bytes.length <= buffer.length) {
+        buffer.setAll(filled, bytes);
+        filled += bytes.length;
+      } else {
+        await overflow(bytes);
+      }
+    }
+    await overflow(Uint8List.fromList([0x5d, 0x7d]));
+    if (filled > 0) await flush();
+    await output.flush();
+    return (written: (length: length + 2, hash: hash), spans: spans);
+  } finally {
+    await output.close();
+  }
+}
+
+_Projection _projectRow(Map<String, dynamic> row) {
   CustodyIndexRow? custody;
   try {
     custody = CustodyIndexRow.project(decodeWalIndexRow(row));
@@ -35,16 +179,28 @@ _Projection _projectEncodedRow(String encoded) {
 class WalIndexWorker {
   WalIndexWorker._(this._serialize) {
     _events.listen((message) {
-      if (message is SendPort) {
-        if (!_ready.isCompleted) _ready.complete(message);
-      } else if (message is (int, String?, WorkerIndexCommit?)) {
-        final (id, error, commit) = message;
+      if (message is (SendPort, bool)) {
+        needsRecoverySnapshot = message.$2;
+        if (!_ready.isCompleted) _ready.complete(message.$1);
+      } else if (message is (int, String?, WorkerIndexCommit?, WalIndexWrite?)) {
+        final (id, error, commit, write) = message;
         final pending = _pending.remove(id);
+        final waited = _sentAt.remove(id);
+        if (write != null) {
+          lastSaveJournaled = write.kind != 'snapshot';
+          WalIndexSaveMeter.record(write, waitMicros: waited?.elapsedMicroseconds);
+        }
         if (error == null) {
           pending?.complete(commit);
         } else {
+          WalIndexSaveMeter.failed('save', error, waitMicros: waited?.elapsedMicroseconds);
           pending?.completeError(FileSystemException('WAL index worker: $error'));
         }
+      } else if (message is (String,)) {
+        lastWriteVersion = message.$1;
+      } else if (message is WalIndexWrite) {
+        // A checkpoint the worker ran between commits; no caller waited for it.
+        WalIndexSaveMeter.record(message);
       } else {
         // onExit sends null; onError sends [error, stack]. Both are installed
         // by spawn, before the worker can run (including during startup).
@@ -57,6 +213,7 @@ class WalIndexWorker {
   final _events = ReceivePort();
   final _ready = Completer<SendPort>();
   final _pending = <int, Completer<WorkerIndexCommit?>>{};
+  final _sentAt = <int, Stopwatch>{};
   late final Isolate _isolate;
   late final SendPort _port;
   FileSystemException? _failure;
@@ -64,31 +221,62 @@ class WalIndexWorker {
 
   bool get isDead => _failure != null;
 
+  /// Whether the last acknowledged save went to the journal; only then can [project] answer.
+  bool lastSaveJournaled = false;
+  String? lastWriteVersion;
+  bool needsRecoverySnapshot = false;
+
+  /// A journal past either cap is folded into a new snapshot after the commit that crossed it.
+  static const defaultJournalMaxRecords = 2000;
+  static const defaultJournalMaxBytes = 4 * 1024 * 1024;
+
   static Future<WalIndexWorker> start(
     String path, {
     bool seedFromDisk = false,
+    bool recover = false,
     bool publishProjections = false,
     String? seedPath,
+    String? seedStamp,
+    String? seedVersion,
     Future<void> Function(Future<WorkerIndexCommit?> Function())? serialize,
     SendPort? beforeWriteForTesting,
+    int journalMaxRecords = defaultJournalMaxRecords,
+    int journalMaxBytes = defaultJournalMaxBytes,
+    String? faultForTesting,
   }) async {
+    final handle = WalIndexLockHandle.open('$path.writer.lock');
     final worker = WalIndexWorker._(serialize);
+    final exit = ReceivePort();
+    exit.listen((_) {
+      handle?.close();
+      exit.close();
+      worker._events.sendPort.send(null);
+    });
     try {
       worker._isolate = await Isolate.spawn(
         _runIndexWorker,
         (
-          path,
-          seedPath ?? (seedFromDisk ? path : null),
-          worker._events.sendPort,
-          beforeWriteForTesting,
-          publishProjections
+          path: path,
+          lockFd: handle?.fd,
+          recover: recover,
+          seedPath: seedPath ?? (seedFromDisk ? path : null),
+          seedStamp: seedStamp,
+          seedVersion: seedVersion,
+          events: worker._events.sendPort,
+          beforeWrite: beforeWriteForTesting,
+          publish: publishProjections,
+          journalMaxRecords: journalMaxRecords,
+          journalMaxBytes: journalMaxBytes,
+          fault: faultForTesting,
         ),
-        onExit: worker._events.sendPort,
+        onExit: exit.sendPort,
         onError: worker._events.sendPort,
         errorsAreFatal: true,
         debugName: 'wal_index_owner',
       );
     } catch (_) {
+      exit.close();
+      handle?.close();
       worker._events.close();
       rethrow;
     }
@@ -101,32 +289,58 @@ class WalIndexWorker {
     }
   }
 
+  /// Test-only: called once when a worker isolate ends, so a test that stands for a killed process can stop
+  /// every later write before the next line of the app runs.
+  @visibleForTesting
+  static void Function(WalIndexWorker worker)? deathHookForTesting;
+
   void _fail(FileSystemException error) {
     if (_failure != null) return;
     _failure = error;
+    WalIndexSaveMeter.failed('worker_ended', error.message);
+    deathHookForTesting?.call(this);
     if (!_ready.isCompleted) _ready.completeError(error);
     for (final reply in _pending.values) {
       reply.completeError(error);
     }
     _pending.clear();
+    _sentAt.clear();
     _events.close();
   }
 
-  Future<void> apply(Map<int, Map<String, dynamic>> changed, List<int> removed) async {
+  /// [journal] false writes the whole snapshot, as every build before the journal did, and removes a journal
+  /// left by an earlier save. True appends one record to the journal and replies once it is flushed.
+  Future<void> apply(Map<int, Map<String, dynamic>> changed, List<int> removed,
+      {bool journal = false, Map<int, Map<String, dynamic>?>? original, WalIndexRows? recovery}) async {
     final serialize = _serialize;
     if (serialize == null) {
-      await _apply(changed, removed);
+      await _apply(changed, removed, journal, original, recovery);
     } else {
-      await serialize(() => _apply(changed, removed));
+      await serialize(() => _apply(changed, removed, journal, original, recovery));
     }
   }
 
-  Future<WorkerIndexCommit?> _apply(Map<int, Map<String, dynamic>> changed, List<int> removed) async {
+  Future<WorkerIndexCommit?> _apply(Map<int, Map<String, dynamic>> changed, List<int> removed, bool journal,
+      Map<int, Map<String, dynamic>?>? original, WalIndexRows? recovery) async {
     if (_failure != null) throw _failure!;
     final id = _nextRequest++;
     final reply = Completer<WorkerIndexCommit?>();
     _pending[id] = reply;
-    _port.send((id, changed, removed));
+    _sentAt[id] = Stopwatch()..start();
+    _port.send((id, changed, removed, journal, original, recovery));
+    return reply.future;
+  }
+
+  /// What the index holds after the last journal save, built from the rows the worker keeps in memory: the
+  /// custody view of every committed row and the receipt bindings of the two snapshot files. A journal save
+  /// does not send these with its reply, so a save costs the same whatever the index size; the few readers
+  /// ask here instead of decoding the whole index from disk. Null when the worker cannot vouch for the disk.
+  Future<WorkerIndexCommit?> project({bool callerHoldsLock = false}) {
+    if (_failure != null) throw _failure!;
+    final id = _nextRequest++;
+    final reply = Completer<WorkerIndexCommit?>();
+    _pending[id] = reply;
+    _port.send((id, callerHoldsLock));
     return reply.future;
   }
 
@@ -134,124 +348,590 @@ class WalIndexWorker {
   void close() => _isolate.kill(priority: Isolate.immediate);
 }
 
-void _runIndexWorker((String, String?, SendPort, SendPort?, bool) args) async {
-  final (path, seedPath, events, beforeWrite, publish) = args;
+void _runIndexWorker(_WorkerArgs args) async {
+  final (
+    :path,
+    :lockFd,
+    :recover,
+    :seedPath,
+    :seedStamp,
+    :seedVersion,
+    :events,
+    :beforeWrite,
+    :publish,
+    :journalMaxRecords,
+    :journalMaxBytes,
+    fault: faultSpec
+  ) = args;
   final projected = <int, _Projection>{};
   RetirementBindings? previousMain;
   final requests = ReceivePort();
-  final rows = <int, Map<String, dynamic>>{};
-  // Each save rewrites the whole index. Reuse encoded rows within a fixed
-  // budget and encode uncached rows only for the current save.
-  final encodedRows = <int, String>{};
-  var encodedRowCacheCost = 0;
-  void removeEncodedRow(int token) {
-    final encoded = encodedRows.remove(token);
-    if (encoded != null) encodedRowCacheCost -= _encodedRowCacheCost(encoded);
-  }
+  final rows = _WorkerRows();
+  // Each save rewrites the whole index. The backup step already reads the
+  // previous main; when it still holds this worker's bytes, unchanged rows are
+  // copied from it by offset and only changed rows are encoded. No row cache.
+  var spans = <int, (int, int)>{};
 
-  // Digest of the exact bytes this worker last wrote as the main index (jsonEncode
-  // output, so valid JSON). A main still holding them needs no re-decode before
-  // backup. A digest, not a copy: the index can be tens of megabytes.
-  Digest? written;
+  // Length and hash of the exact bytes this worker last wrote as the main index
+  // (jsonEncode output, so valid JSON). A main still holding them needs no
+  // re-decode before backup, and its row spans are valid for reuse.
+  _Written? written;
   final file = File(path);
   final backup = File('${file.parent.path}/wals_backup.json');
-  if (seedPath != null) {
+  final journalFile = File(walIndexJournalPath(path));
+
+  // Journal state. While [snapshotId] is set, the snapshot at [path] is the one it names, its rows carry
+  // [snapshotTokens] (null: their positions), and that snapshot plus the attached journal's records differ
+  // from [rows] only in the tokens of [carry]: rows admitted by a commit whose write failed.
+  String? snapshotId;
+  List<int>? snapshotTokens;
+  var snapshotBytes = 0;
+  final carry = <int>{};
+  RandomAccessFile? journal;
+  var journalLength = 0;
+  var journalRecords = 0;
+  var journalOnDisk = false;
+  var checkpointDue = false;
+  var checkpointNotBefore = 0;
+  var lastTimestamp = 0;
+  // What the two snapshot files hold, for receipt retirement. They change only when a snapshot is written.
+  RetirementBindings? snapshotBindings, backupBindings;
+
+  // Test-only: `crash:<point>` ends the isolate there, as a killed process would; `fail:<point>` throws a
+  // disk-full error there. `#n` picks the n-th time the point is reached.
+  final faultMatch = faultSpec == null ? null : RegExp(r'^(crash|fail):([a-z_]+)(?:#(\d+))?$').firstMatch(faultSpec);
+  var faultCountdown = int.parse(faultMatch?.group(3) ?? '1');
+  bool faultAt(String point, String action) {
+    if (faultMatch == null || faultMatch.group(1) != action || faultMatch.group(2) != point) return false;
+    return --faultCountdown == 0;
+  }
+
+  void fault(String point) {
+    if (faultMatch == null) return;
+    if (faultAt(point, 'crash')) Isolate.exit();
+    if (faultAt(point, 'fail')) throw const FileSystemException('injected', '', OSError('No space left on device', 28));
+  }
+
+  Future<void> closeJournal() async {
+    final handle = journal;
+    journal = null;
+    journalLength = 0;
+    journalRecords = 0;
     try {
-      final source = File(seedPath);
-      final decoded = jsonDecode(await source.readAsString()) as Map<String, dynamic>;
-      final entries = decoded['wals'] as List;
-      for (var i = 0; i < entries.length; i++) {
-        rows[i] = Wal.fromJson(Map<String, dynamic>.from(entries[i] as Map)).toJson();
+      await handle?.close();
+    } on FileSystemException catch (_) {}
+  }
+
+  final lock = WalIndexLock('$path.writer.lock', lockFd);
+  String? seenOwner;
+  var rebase = recover;
+  WalIndexRebaser? resolver;
+  var emptyRecovery = false;
+
+  Future<void> resetState() async {
+    await closeJournal();
+    snapshotId = null;
+    snapshotTokens = null;
+    snapshotBindings = backupBindings = previousMain = null;
+    written = null;
+    spans.clear();
+    projected.clear();
+    rows.clear();
+    resolver = null;
+    carry.clear();
+    checkpointDue = false;
+    checkpointNotBefore = 0;
+  }
+
+  Future<void> load(String sourcePath) async {
+    final source = File(sourcePath);
+    // Journal first, snapshot second, as every reader. The loader assigned row tokens from this same pair.
+    final seedJournal = readWalJournalSync(journalFile.path);
+    final bytes = await source.readAsBytes();
+    final byteLength = bytes.length, hash = walSnapshotFingerprint(bytes);
+    final decoded =
+        decodeWalWorkerSnapshot(bytes, sliceRows: byteLength > WalIndexWorker.defaultJournalMaxBytes, pack: (row) {
+      try {
+        return utf8.encode(jsonEncode(Wal.fromJson(row).toJson()));
+      } catch (_) {
+        // A journal record may have replaced a semantically unreadable row.
+        // The effective row still goes through the ordinary decoder below.
+        return row;
       }
-    } catch (error) {
-      events.send('startup: $error');
-      requests.close();
-      return;
+    });
+    final image = overlayWalJournal(decoded, byteLength, seedJournal, fingerprint: hash);
+    await resetState();
+    // With a journal on either side, the loader's tokens are only right for the exact state it read.
+    final stamp = walIndexImageStamp(image, hash);
+    if (seedStamp != null && (stamp != seedStamp || seenOwner != seedVersion)) rebase = true;
+    final timestamp = decoded['timestamp'];
+    if (timestamp is int && timestamp > lastTimestamp) lastTimestamp = timestamp;
+    final tokens = image.tokens;
+    // Release each decoded source row as it is normalized. In particular, the
+    // envelope and the overlay can otherwise retain two entire histories.
+    decoded.remove('wals');
+    rows.compact = byteLength > WalIndexWorker.defaultJournalMaxBytes;
+    for (var i = 0; i < image.entries.length; i++) {
+      final raw = image.entries[i];
+      image.entries[i] = null;
+      final token = tokens == null ? i : tokens[i];
+      if (raw is Uint8List) {
+        rows.putPacked(token, raw);
+      } else {
+        rows[token] = Wal.fromJson(raw as Map<String, dynamic>).toJson();
+      }
+    }
+    final scan = image.journal;
+    journalOnDisk = journalOnDisk || scan != null;
+    if (sourcePath == path) {
+      written = (length: byteLength, hash: hash);
+      snapshotId = image.snapshotId;
+      snapshotBytes = byteLength;
+      if (image.journalApplies) {
+        snapshotTokens = scan!.tokens;
+        try {
+          final handle = await journalFile.open(mode: FileMode.append);
+          journal = handle;
+          if (scan.torn) {
+            await handle.truncate(scan.validLength);
+            await handle.flush();
+          }
+          // dart:io append mode only seeks to the end once, at open. Every write below positions itself.
+          journalLength = scan.validLength;
+          journalRecords = scan.records.length;
+          checkpointDue = journalRecords > 0 && snapshotBytes <= WalIndexWorker.defaultJournalMaxBytes;
+        } on FileSystemException catch (_) {
+          // Rows already include the journal; the next save writes the whole snapshot.
+          await closeJournal();
+          snapshotId = null;
+        }
+      }
     }
   }
-  events.send(requests.sendPort);
-  await for (final message in requests) {
-    final (id, changed, removed) = message as (int, Map<int, Map<String, dynamic>>, List<int>);
-    // Keep admitted state on write failure: a later retry overwrites these same
-    // tokens. No failed delta may silently vanish from a subsequent save.
-    rows.addAll(changed);
-    changed.keys.forEach(removeEncodedRow);
-    changed.keys.forEach(projected.remove);
-    for (final token in removed) {
-      rows.remove(token);
-      removeEncodedRow(token);
-      projected.remove(token);
-    }
+
+  Future<void> loadPrimaryOrBackup() async {
     try {
-      if (beforeWrite != null) {
-        final resume = ReceivePort();
-        beforeWrite.send(resume.sendPort);
-        await resume.first;
-        resume.close();
-      }
-      // Best effort backup of the previous *durable* snapshot. Validation and
-      // copying also stay on this isolate, including first save after restart.
-      RetirementBindings? copiedBindings;
-      var backupIoFailed = false;
-      try {
+      await load(path);
+    } on FormatException {
+      if (!await backup.exists()) rethrow;
+      await load(backup.path);
+    } on TypeError {
+      if (!await backup.exists()) rethrow;
+      await load(backup.path);
+    }
+  }
+
+  try {
+    await lock.acquire();
+    try {
+      seenOwner = await readWalWriterVersion(path);
+      journalOnDisk = await journalFile.exists();
+      if (recover) {
         if (await file.exists()) {
-          // Validate the very bytes that become the backup. Never expose a
-          // foreign or unreadable source through the census-visible tmp path.
-          final current = await file.readAsBytes();
-          final ours = written != null && sha256.convert(current) == written;
-          if (!ours) jsonDecode(utf8.decode(current));
-          final tmp = File('${backup.path}.tmp');
-          await tmp.writeAsBytes(current);
-          await tmp.rename(backup.path);
-          if (ours) copiedBindings = previousMain;
+          await loadPrimaryOrBackup();
+        } else if (await backup.exists()) {
+          await load(backup.path);
+        } else {
+          emptyRecovery = seenOwner == null;
+          rebase = !emptyRecovery;
         }
-      } on FileSystemException catch (_) {
-        // Write main as before; re-establish both projections from disk.
-        backupIoFailed = true;
-      } on FormatException catch (_) {
-        // Never replace a good backup with an unreadable main index.
-      }
-      // A live memory row can become durable after a later admitted disk row.
-      // Tokens retain admission order; map insertion order would reorder ties
-      // after restart and change the upload queue's stable tie-breaker.
-      final orderedTokens = rows.keys.toList()..sort();
-      // Byte-identical to jsonEncode({'version': 1, 'timestamp': ..., 'wals': [...]}).
-      final wals = <String>[];
-      for (final token in orderedTokens) {
-        final cached = encodedRows[token];
-        final encoded = cached ?? jsonEncode(rows[token]);
-        if (cached == null) {
-          final cost = _encodedRowCacheCost(encoded);
-          if (encodedRowCacheCost + cost <= _encodedRowCacheBudget) {
-            encodedRows[token] = encoded;
-            encodedRowCacheCost += cost;
-          }
+      } else if (seedPath != null) {
+        if (seedPath == backup.path && await file.exists()) {
+          // A peer may have restored the primary since the ledger used the backup.
+          await loadPrimaryOrBackup();
+        } else {
+          await load(seedPath);
         }
-        wals.add(encoded);
+      } else if (await file.exists()) {
+        // Even a ledger that originally loaded no rows can now have a peer.
+        await load(path);
+        rebase = rows.isNotEmpty;
       }
-      final content = '{"version":1,"timestamp":${DateTime.now().millisecondsSinceEpoch},"wals":[${wals.join(',')}]}';
-      final tmp = File('$path.tmp');
-      written = null;
-      final bytes = utf8.encode(content);
-      await tmp.writeAsBytes(bytes, flush: true);
+    } finally {
+      await lock.release();
+    }
+  } catch (error) {
+    events.send('startup: $error');
+    requests.close();
+    return;
+  }
+
+  Future<void> startJournal(String id, List<int>? tokens, {String? firstRecord}) async {
+    await closeJournal();
+    final tmp = File('${journalFile.path}.tmp');
+    final handle = await tmp.open(mode: FileMode.write);
+    var length = 0;
+    try {
+      final header = walJournalFrame(walJournalHeaderBody(id, tokens, fingerprint: written!.hash));
+      await handle.writeFrom(header);
+      length = header.length;
+      if (firstRecord != null) {
+        final frame = walJournalFrame(firstRecord);
+        await handle.writeFrom(frame);
+        length += frame.length;
+      }
+      fault('journal_write');
+      await handle.flush();
+    } finally {
+      await handle.close();
+    }
+    fault('journal_tmp');
+    journalOnDisk = true;
+    await tmp.rename(journalFile.path);
+    fault('journal_renamed');
+    journal = await journalFile.open(mode: FileMode.append);
+    journalLength = length;
+    journalRecords = firstRecord == null ? 0 : 1;
+  }
+
+  String recordBody(Iterable<int> tokens) {
+    final changed = <int, String>{};
+    final removed = <int>[];
+    for (final token in tokens) {
+      if (rows.containsKey(token)) {
+        changed[token] = jsonEncode(rows[token]);
+      } else {
+        removed.add(token);
+      }
+    }
+    return walJournalRecordBody(journalRecords + 1, changed, removed);
+  }
+
+  WorkerIndexCommit? journalCommit() {
+    final main = snapshotBindings;
+    if (!publish || main == null) return null;
+    final orderedTokens = rows.keys.toList()..sort();
+    final ordered = [for (final token in orderedTokens) projected[token] ??= _projectRow(rows[token]!)];
+    final custody =
+        ordered.any((row) => row.custody == null) ? null : CustodyIndex.fromRows(ordered.map((row) => row.custody!));
+    return (custody: custody, main: main, backup: backupBindings);
+  }
+
+  // Publish backup, primary and matching journal in that order. The old
+  // primary/journal pair is authoritative until the new backup is durable.
+  Future<int> checkpoint() async {
+    final orderedTokens = rows.keys.toList()..sort();
+    var timestamp = DateTime.now().millisecondsSinceEpoch;
+    if (timestamp <= lastTimestamp) timestamp = lastTimestamp + 1;
+    lastTimestamp = timestamp;
+    final tmp = File('$path.tmp');
+    fault('checkpoint_write');
+    final snapshot = await _writeSnapshot(tmp, timestamp, orderedTokens, rows);
+    fault('checkpoint_tmp');
+    // Make the replacement backup durable before replacing either live file.
+    // If this fails, the old primary and its journal still contain every ack.
+    final backupTmp = File('${backup.path}.tmp');
+    fault('backup_write');
+    await tmp.copy(backupTmp.path);
+    final copy = await backupTmp.open(mode: FileMode.append);
+    try {
+      await copy.flush();
+    } finally {
+      await copy.close();
+    }
+    fault('backup_tmp');
+    await backupTmp.rename(backup.path);
+    written = null;
+    previousMain = null;
+    try {
       await tmp.rename(path);
-      written = sha256.convert(bytes);
-      WorkerIndexCommit? commit;
-      previousMain = null;
-      if (publish && !backupIoFailed) {
-        final ordered = [
-          for (final (index, token) in orderedTokens.indexed) projected[token] ??= _projectEncodedRow(wals[index])
-        ];
-        final main = LiveWalReceipt.retirementBindings(ordered.map((row) => row.receipt));
-        final custody = ordered.any((row) => row.custody == null)
-            ? null
-            : CustodyIndex.fromRows(ordered.map((row) => row.custody!));
-        commit = (custody: custody, main: main, backup: copiedBindings);
-        previousMain = main;
+    } catch (_) {
+      snapshotId = null;
+      await closeJournal();
+      rethrow;
+    }
+    snapshotId = '$timestamp:${snapshot.written.length}:${orderedTokens.length}';
+    snapshotBytes = snapshot.written.length;
+    written = snapshot.written;
+    spans = snapshot.spans;
+    snapshotTokens = orderedTokens.isEmpty || orderedTokens.last == orderedTokens.length - 1 ? null : orderedTokens;
+    carry.clear();
+    checkpointDue = false;
+    checkpointNotBefore = 0;
+    snapshotBindings = null;
+    await closeJournal();
+    fault('checkpoint_renamed');
+    try {
+      await startJournal(snapshotId!, snapshotTokens);
+    } on FileSystemException catch (_) {
+      // The snapshot holds every row. The next commit starts the journal.
+      await closeJournal();
+    }
+    fault('checkpoint_journal');
+    if (publish) {
+      final ordered = [for (final token in orderedTokens) projected[token] ??= _projectRow(rows[token]!)];
+      snapshotBindings = LiveWalReceipt.retirementBindings(ordered.map((row) => row.receipt));
+      backupBindings = snapshotBindings;
+    }
+    return snapshot.written.length;
+  }
+
+  events.send((requests.sendPort, emptyRecovery));
+  await for (final message in requests) {
+    if (message is (int, bool)) {
+      final (requestId, callerHoldsLock) = message;
+      WorkerIndexCommit? projection;
+      try {
+        if (!callerHoldsLock) await lock.acquire();
+        try {
+          if (journal != null && carry.isEmpty && await readWalWriterVersion(path) == seenOwner) {
+            projection = journalCommit();
+          }
+        } finally {
+          if (!callerHoldsLock) await lock.release();
+        }
+      } catch (_) {
+        // The caller reads the index from disk instead.
       }
-      events.send((id, null, commit));
-    } catch (error) {
-      events.send((id, error.toString(), null));
+      events.send((requestId, null, projection, null));
+      continue;
+    }
+    final (id, incoming, deletions, journalMode, original, recovery) =
+        message as (int, WalIndexRows, List<int>, bool, Map<int, Map<String, dynamic>?>?, WalIndexRows?);
+    final watch = Stopwatch()..start();
+    var changed = incoming;
+    var removed = deletions;
+    var admitted = false;
+    var locked = false;
+    try {
+      try {
+        fault('request');
+        if (beforeWrite != null) {
+          final resume = ReceivePort();
+          beforeWrite.send(resume.sendPort);
+          await resume.first;
+          resume.close();
+        }
+        await lock.acquire();
+        locked = true;
+        final other = await readWalWriterVersion(path);
+        final foreign = other != seenOwner ||
+            (journalMode &&
+                snapshotId != null &&
+                (!await file.exists() ||
+                    await file.length() != snapshotBytes ||
+                    (journal != null && (!await journalFile.exists() || await journalFile.length() != journalLength))));
+        final before = original ??
+            (foreign || rebase
+                ? {
+                    for (final token in [...incoming.keys, ...deletions]) token: rows[token]
+                  }
+                : const <int, Map<String, dynamic>?>{});
+        if (foreign) emptyRecovery = false;
+        if (foreign || (rebase && original != null && carry.isNotEmpty && await file.exists())) {
+          if (await file.exists()) {
+            await loadPrimaryOrBackup();
+          } else if (await backup.exists()) {
+            await load(backup.path);
+          } else {
+            await resetState();
+          }
+          rebase = true;
+        }
+        seenOwner = await advanceWalWriterVersion(path);
+        events.send((seenOwner,));
+        if (emptyRecovery && !foreign && !rebase && recovery != null) changed = recovery;
+        if (rebase) {
+          final delta = (resolver ??= WalIndexRebaser(rows)).rebase(rows, incoming, deletions, before);
+          changed = delta.changed;
+          removed = delta.removed;
+        }
+        admitted = true;
+        rows.addAll(changed);
+        changed.keys.forEach(spans.remove);
+        changed.keys.forEach(projected.remove);
+        for (final token in removed) {
+          rows.remove(token);
+          spans.remove(token);
+          projected.remove(token);
+        }
+        if (journalMode) {
+          final touched = {...changed.keys, ...removed, ...carry};
+          var kind = 'append';
+          var bytes = 0;
+          final attached = journal;
+          if (attached != null) {
+            if (touched.isNotEmpty) {
+              final frame = walJournalFrame(recordBody(touched));
+              try {
+                await attached.setPosition(journalLength);
+                if (faultAt('append', 'crash') || faultAt('append', 'fail')) {
+                  await attached.writeFrom(frame, 0, frame.length ~/ 2);
+                  await attached.flush();
+                  if (faultMatch!.group(1) == 'crash') Isolate.exit();
+                  throw const FileSystemException('injected', '', OSError('No space left on device', 28));
+                }
+                await attached.writeFrom(frame);
+                fault('append_written');
+                await attached.flush();
+              } catch (_) {
+                // Cut a partial record: a later record after a torn one would never be replayed.
+                try {
+                  await attached.truncate(journalLength);
+                  await attached.flush();
+                } on FileSystemException catch (_) {
+                  await closeJournal();
+                  snapshotId = null;
+                }
+                rethrow;
+              }
+              fault('append_done');
+              journalLength += frame.length;
+              journalRecords++;
+              bytes = frame.length;
+            }
+          } else if (snapshotId != null) {
+            // Adopt the snapshot on disk as it is: no rewrite, the journal starts with this commit.
+            kind = 'adopt';
+            await closeJournal();
+            await startJournal(snapshotId!, snapshotTokens, firstRecord: touched.isEmpty ? null : recordBody(touched));
+            bytes = journalLength;
+          } else {
+            // Nothing on disk is known to match (first save of an empty index, a rebuilt worker, a failed
+            // snapshot write): this commit is a checkpoint.
+            kind = 'checkpoint';
+            bytes = await checkpoint();
+          }
+          carry.clear();
+          // Prime bindings cheaply on small snapshots. Large histories compact only at the normal caps.
+          // Until then a projection reader falls back to the durable files.
+          if (journal != null &&
+              publish &&
+              snapshotBindings == null &&
+              snapshotBytes <= WalIndexWorker.defaultJournalMaxBytes) {
+            checkpointDue = true;
+          }
+          // No projection rides on the reply: readers ask [WalIndexWorker.project] when they need one.
+          events.send((
+            id,
+            null,
+            null,
+            (kind: kind, micros: watch.elapsedMicroseconds, bytes: bytes, rows: touched.length, total: rows.length)
+          ));
+        } else {
+          // Best effort backup of the previous *durable* snapshot. Validation and
+          // copying also stay on this isolate, including first save after restart.
+          RetirementBindings? copiedBindings;
+          var backupIoFailed = false;
+          Uint8List? reusable;
+          try {
+            if (await file.exists()) {
+              // Validate the very bytes that become the backup. Never expose a
+              // foreign or unreadable source through the census-visible tmp path.
+              final last = written;
+              final tmp = File('${backup.path}.tmp');
+              bool ours;
+              if (rows.compact && last != null && await _matchesSnapshot(file, last)) {
+                // The writer lock keeps the validated source stable through the copy.
+                ours = true;
+                await file.copy(tmp.path);
+              } else {
+                final current = await file.readAsBytes();
+                ours = last != null && current.length == last.length && walSnapshotFingerprint(current) == last.hash;
+                if (!ours) jsonDecode(utf8.decode(current));
+                if (ours && spans.isNotEmpty) reusable = current;
+                await tmp.writeAsBytes(current);
+              }
+              await tmp.rename(backup.path);
+              if (ours) copiedBindings = previousMain;
+            }
+          } on FileSystemException catch (_) {
+            // Write main as before; re-establish both projections from disk.
+            backupIoFailed = true;
+          } on FormatException catch (_) {
+            // Never replace a good backup with an unreadable main index.
+          }
+          // A live memory row can become durable after a later admitted disk row.
+          // Tokens retain admission order; map insertion order would reorder ties
+          // after restart and change the upload queue's stable tie-breaker.
+          final orderedTokens = rows.keys.toList()..sort();
+          // Byte-identical to utf8(jsonEncode({'version': 1, 'timestamp': ..., 'wals': [...]})):
+          // UTF-8 of a concatenation is the concatenation of each part's UTF-8.
+          final timestamp = max(lastTimestamp + 1, DateTime.now().millisecondsSinceEpoch);
+          final tmp = File('$path.tmp');
+          snapshotId = null;
+          fault('snapshot_write');
+          final snapshot =
+              await _writeSnapshot(tmp, timestamp, orderedTokens, rows, source: reusable, previousSpans: spans);
+          await tmp.rename(path);
+          written = snapshot.written;
+          spans = snapshot.spans;
+          snapshotBytes = snapshot.written.length;
+          snapshotId = '$timestamp:$snapshotBytes:${orderedTokens.length}';
+          snapshotTokens =
+              orderedTokens.isEmpty || orderedTokens.last == orderedTokens.length - 1 ? null : orderedTokens;
+          if (timestamp > lastTimestamp) lastTimestamp = timestamp;
+          carry.clear();
+          // The snapshot now holds every row, so a journal left by an earlier save is spent. A build
+          // without the journal must never find a newer journal beside an older snapshot.
+          fault('snapshot_renamed');
+          await closeJournal();
+          if (journalOnDisk) {
+            try {
+              if (await journalFile.exists()) await journalFile.delete();
+              journalOnDisk = false;
+            } on FileSystemException catch (_) {
+              // It names the previous snapshot, so every reader ignores it; the next save retries.
+            }
+          }
+          checkpointDue = false;
+          WorkerIndexCommit? commit;
+          previousMain = null;
+          snapshotBindings = null;
+          backupBindings = null;
+          if (publish && !backupIoFailed) {
+            final ordered = [
+              for (final token in orderedTokens) projected[token] ??= _projectRow(rows[token]!),
+            ];
+            final main = LiveWalReceipt.retirementBindings(ordered.map((row) => row.receipt));
+            final custody = ordered.any((row) => row.custody == null)
+                ? null
+                : CustodyIndex.fromRows(ordered.map((row) => row.custody!));
+            commit = (custody: custody, main: main, backup: copiedBindings);
+            previousMain = main;
+            snapshotBindings = main;
+            backupBindings = copiedBindings;
+          }
+          events.send((
+            id,
+            null,
+            commit,
+            (
+              kind: 'snapshot',
+              micros: watch.elapsedMicroseconds,
+              bytes: snapshotBytes,
+              rows: changed.length + removed.length,
+              total: rows.length
+            )
+          ));
+        }
+      } catch (error) {
+        if (admitted) {
+          carry
+            ..addAll(changed.keys)
+            ..addAll(removed);
+        }
+        if (!journalMode) await closeJournal();
+        events.send((id, error.toString(), null, null));
+        continue;
+      }
+      // Never inside a commit: the reply above has left. A request that arrives meanwhile waits its turn.
+      if (journal != null &&
+          journalRecords >= checkpointNotBefore &&
+          (checkpointDue || journalRecords >= journalMaxRecords || journalLength >= journalMaxBytes)) {
+        final watch = Stopwatch()..start();
+        try {
+          final bytes = await checkpoint();
+          final WalIndexWrite write =
+              (kind: 'checkpoint', micros: watch.elapsedMicroseconds, bytes: bytes, rows: 0, total: rows.length);
+          events.send(write);
+        } catch (_) {
+          // The journal still holds every commit. Try again after more commits, not on each one.
+          checkpointNotBefore = journalRecords + 64;
+        }
+      }
+    } finally {
+      if (locked) await lock.release();
     }
   }
 }

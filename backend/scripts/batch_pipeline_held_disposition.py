@@ -106,7 +106,7 @@ def readonly_run(store, operation):
 
 
 def checked_job(store, sid, uid, key):
-    from database.batch_pipeline_quarantine_recovery import RecoveryStore
+    from database.batch_pipeline_quarantine_recovery import RecoveryStore, silence_disposition_eligible
     from database.sync_ledger import batch_ledger_owes_held_units
 
     def check(tx):
@@ -118,10 +118,8 @@ def checked_job(store, sid, uid, key):
             require(job.get('result', {}).get('outcome') == 'silence', 'invalid_completed_disposition')
             return job
         require(
-            job.get('state') == 'quarantined'
-            and job.get('quarantine_reason') == 'worker_failed'
-            and job.get('recovery_state') == 'failed_held',
-            'not_failed_held',
+            job.get('quarantine_reason') == 'worker_failed' and silence_disposition_eligible(job),
+            'not_eligible_for_silence',
         )
         require(
             not job.get('token')
@@ -131,7 +129,6 @@ def checked_job(store, sid, uid, key):
             and not result,
             'active_or_receipted',
         )
-        require(bool(job.get('recovery', {}).get('settled_at')), 'missing_terminal_intent')
         ledger = tx.get('content', f'{uid}/{binding.content_id}')
         require(batch_ledger_owes_held_units(ledger), 'completed_ledger')
         return job
@@ -140,13 +137,15 @@ def checked_job(store, sid, uid, key):
 
 
 def inspect_unit(store, artifacts, sid, uid, key):
-    from utils.batch_pipeline.contracts import held_silence_allowed
+    from utils.batch_pipeline.contracts import held_silence_allowed, worker_vad_speech
     from utils.batch_pipeline.contracts import WorkItem
     from utils.batch_pipeline.recovery_disposition import inspect_audio
 
     job = checked_job(store, sid, uid, key)
     if (job.get('silence_disposition') or {}).get('state') == 'completed':
         return 'silent'
+    if worker_vad_speech(job) is not None or (job.get('measured_held_vad_speech_seconds') or 0) > 0:
+        return 'speech'
     item = WorkItem(**{f.name: job[f.name] for f in fields(WorkItem) if f.name in job})
     audio = artifacts.fetch_audio(item)
     _, _, spans = inspect_audio(item, audio)
@@ -202,6 +201,7 @@ def main():
     parser.add_argument('--owner-env', default='DAVID_UID')
     parser.add_argument('--quarantined-before', required=True, help='UTC ISO-8601 cutoff')
     parser.add_argument('--expect-count', type=int, required=True)
+    parser.add_argument('--segment-id', action='append', default=[], help='Limit the plan to explicit unit IDs')
     parser.add_argument('--max-units', type=int, default=200)
     parser.add_argument('--apply', action='store_true')
     parser.add_argument('--approve-plan-sha256')
@@ -236,6 +236,7 @@ def main():
     configure_rollout_runtime()
     from google.cloud import firestore, storage
     from google.cloud.firestore_v1.base_query import FieldFilter
+    from database.batch_pipeline_quarantine_recovery import silence_disposition_eligible
     from database.batch_pipeline_store import FirestoreStore
     from utils.batch_pipeline.artifact_policy import create_artifact_store
     from config.batch_pipeline import empty_asr_disposition_enabled
@@ -271,20 +272,24 @@ def main():
         return readonly_run(store, check)
 
     artifacts.authorize = authorize
-    docs = list(
-        client.collection(f'{store.namespace}_jobs')
-        .where(filter=FieldFilter('owner_id', '==', uid))
-        .limit(1001)
-        .stream()
-    )
-    require(len(docs) <= 1000, 'owner_read_budget')
+    jobs = client.collection(f'{store.namespace}_jobs')
+    if args.segment_id:
+        require(
+            len(set(args.segment_id)) == len(args.segment_id) == args.expect_count
+            and all('/' not in sid and bool(sid) for sid in args.segment_id),
+            'invalid_segment_ids',
+        )
+        docs = client.get_all([jobs.document(sid) for sid in args.segment_id])
+    else:
+        docs = list(jobs.where(filter=FieldFilter('owner_id', '==', uid)).limit(1001).stream())
+        require(len(docs) <= 1000, 'owner_read_budget')
     selected = []
     for doc in docs:
         job = doc.to_dict() or {}
-        if 0 < job.get('quarantined_at', 0) <= cutoff and (
-            job.get('state') == 'quarantined'
-            and job.get('recovery_state') == 'failed_held'
-            or job.get('silence_disposition')
+        if job.get('owner_id') != uid or not 0 < job.get('quarantined_at', 0) <= cutoff:
+            continue
+        if job.get('silence_disposition') or silence_disposition_eligible(
+            job, include_unattempted=bool(args.segment_id)
         ):
             selected.append((doc.id, fingerprint(job)))
     require(len(selected) == args.expect_count, 'cohort_count_changed')

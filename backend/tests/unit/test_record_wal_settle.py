@@ -4,6 +4,7 @@ import io
 import json
 import math
 import wave
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -24,6 +25,7 @@ from utils.other import storage
 from tests.unit.test_record_wal_handoff import NS, ROW_PATH, UID, world  # noqa: F401
 
 RATE = 16000
+PUBLIC = Path(__file__).resolve().parents[2] / 'testing/pipeline_lab/speakers/fixtures/public-libri'
 
 
 def wav(samples):
@@ -45,12 +47,38 @@ def silence(seconds):
     return np.zeros(int(seconds * RATE))
 
 
+def voice(seconds, seed, amplitude=8000.0):
+    """Speech-like test audio: 150-3500 Hz noise under a syllable-rate envelope; seeds differ like talkers."""
+    rng = np.random.default_rng(seed)
+    count = int(seconds * RATE)
+    spectrum = np.fft.rfft(rng.standard_normal(count))
+    freqs = np.fft.rfftfreq(count, 1 / RATE)
+    spectrum[(freqs < 150) | (freqs > 3500)] = 0
+    carrier = np.fft.irfft(spectrum, count)
+    t = np.arange(count) / RATE
+    envelope = sum(np.sin(2 * math.pi * rng.uniform(2.5, 6.0) * t + rng.uniform(0, 6.28)) for _ in range(4))
+    envelope = np.maximum(envelope, 0)
+    return amplitude * carrier / np.abs(carrier).max() * envelope / (envelope.max() + 1e-9)
+
+
+def level_matched(audio, reference):
+    return audio * np.sqrt(np.mean(reference**2) / max(1e-6, np.mean(audio**2)))
+
+
+def public_clip(name, seconds):
+    path = PUBLIC / name
+    with wave.open(str(path), 'rb') as stream:
+        samples = np.frombuffer(stream.readframes(stream.getnframes()), dtype='<i2').astype(np.float64)
+    return samples[: int(seconds * RATE)]
+
+
 class Artifacts:
     def __init__(self, audio):
-        self.audio, self.fetches = audio, []
+        self.audio, self.fetches, self.budgets = audio, [], []
 
-    def fetch_audio(self, item):
+    def fetch_audio(self, item, read_budget=None):
         self.fetches.append(item.segment_id)
+        self.budgets.append(read_budget)
         return self.audio[item.segment_id]
 
 
@@ -69,29 +97,30 @@ def unit(samples, capture_at):
     return SimpleNamespace(wav=wav(samples), capture_at=capture_at, duration_seconds=len(samples) / RATE)
 
 
-def test_same_speech_decoded_differently_and_slightly_offset_is_covered():
-    # The record heard the same tone at a different gain and phase, 120 ms late:
-    # a byte comparison fails, the envelope check does not.
-    phone = np.concatenate([silence(0.5), tone(2.0), silence(0.5)])
-    record = np.concatenate([silence(0.62), tone(2.0, amplitude=5000.0, phase=1.0), silence(0.38)])
+def check(phone, record, record_at=1000.0):
     artifacts = Artifacts({'r1': wav(record)})
-    outcome, speech = settle.envelope_coverage([unit(phone, 1000.0)], [job('r1', 1000.0, 3.0)], artifacts)
-    assert outcome == settle.COVERED
-    assert speech == pytest.approx(2.0, abs=0.2)
+    return settle.envelope_coverage([unit(phone, 1000.0)], [job('r1', record_at, len(record) / RATE)], artifacts)
+
+
+def test_same_speech_decoded_differently_and_slightly_offset_is_covered():
+    # The record heard the same speech at another gain, coarser quantization and
+    # 120 ms late: a byte comparison fails, the v2 proof does not.
+    speech = voice(3.0, seed=1)
+    record = np.concatenate([silence(0.12), np.round(0.6 * speech / 64) * 64])
+    verdict = check(speech, record)
+    assert verdict.outcome == verdict.level_outcome == settle.COVERED
+    assert 0.5 < verdict.speech_seconds <= 3.0
 
 
 def test_speech_where_the_record_has_no_unit_stays_held():
-    phone = np.concatenate([tone(1.0), silence(1.0), tone(1.0)])
-    artifacts = Artifacts({'r1': wav(tone(1.0))})
-    outcome, _ = settle.envelope_coverage([unit(phone, 1000.0)], [job('r1', 1000.0, 1.0)], artifacts)
-    assert outcome == settle.OUTSIDE
+    phone = np.concatenate([voice(1.0, seed=1), silence(1.0), voice(1.0, seed=2)])
+    assert check(phone, voice(1.0, seed=1)).outcome == settle.OUTSIDE
 
 
 def test_speech_the_record_only_heard_as_silence_stays_held():
-    phone = tone(2.0)
-    artifacts = Artifacts({'r1': wav(np.concatenate([tone(1.0), silence(1.0)]))})
-    outcome, _ = settle.envelope_coverage([unit(phone, 1000.0)], [job('r1', 1000.0, 2.0)], artifacts)
-    assert outcome == settle.QUIET
+    speech = voice(2.0, seed=1)
+    record = np.concatenate([speech[:RATE], silence(1.0)])
+    assert check(speech, record).outcome == settle.QUIET
 
 
 def test_isolated_record_clicks_near_each_speech_window_do_not_cover_it():
@@ -100,30 +129,96 @@ def test_isolated_record_clicks_near_each_speech_window_do_not_cover_it():
     record = silence(2.0)
     for start in range(0, len(record), 1600):
         record[start : start + 160] = 20000.0
-    artifacts = Artifacts({'r1': wav(record)})
-    outcome, _ = settle.envelope_coverage([unit(phone, 1000.0)], [job('r1', 1000.0, 2.0)], artifacts)
-    assert outcome == settle.QUIET
+    assert check(phone, record).outcome == settle.QUIET
 
 
 def test_quiet_phone_audio_needs_no_record_audio():
     artifacts = Artifacts({})
-    outcome, speech = settle.envelope_coverage([unit(silence(3.0) + 3.0, 1000.0)], [job('r1', 0.0, 1.0)], artifacts)
-    assert (outcome, speech) == (settle.COVERED, 0.0)
+    verdict = settle.envelope_coverage([unit(silence(3.0) + 3.0, 1000.0)], [job('r1', 0.0, 1.0)], artifacts)
+    assert (verdict.outcome, verdict.speech_seconds) == (settle.COVERED, 0.0)
     assert artifacts.fetches == []  # nothing loud to check, nothing fetched
 
 
 def test_no_record_units_never_settle_speech():
-    outcome, _ = settle.envelope_coverage([unit(tone(1.0), 1000.0)], [], Artifacts({}))
-    assert outcome == settle.NO_RECORD
+    verdict = settle.envelope_coverage([unit(tone(1.0), 1000.0)], [], Artifacts({}))
+    assert verdict.outcome == settle.NO_RECORD
 
 
 def test_each_record_unit_is_fetched_once_across_windows_and_units():
-    record = {'r1': wav(tone(2.0)), 'r2': wav(tone(2.0))}
-    artifacts = Artifacts(record)
-    units = [unit(tone(2.0), 1000.0), unit(tone(2.0), 1002.0)]
-    outcome, _ = settle.envelope_coverage(units, [job('r1', 1000.0, 2.0), job('r2', 1002.0, 2.0)], artifacts)
-    assert outcome == settle.COVERED
+    first, second = voice(2.0, seed=1), voice(2.0, seed=2)
+    artifacts = Artifacts({'r1': wav(first), 'r2': wav(second)})
+    units = [unit(first, 1000.0), unit(second, 1002.0)]
+    verdict = settle.envelope_coverage(units, [job('r1', 1000.0, 2.0), job('r2', 1002.0, 2.0)], artifacts)
+    assert verdict.outcome == settle.COVERED
     assert sorted(artifacts.fetches) == ['r1', 'r2']
+
+
+# --- held-out cases for the v2 shape rule (SCA-3748 custody review, SCA-5807 design review) ---
+
+
+def test_sustained_unrelated_audio_at_the_same_moment_does_not_cover_speech():
+    # Custody review: loud audio that is not the copy passes the level rule (v1)
+    # in every window; the shape rule refuses it.
+    speech = voice(3.0, seed=1)
+    noise = level_matched(np.random.default_rng(5).standard_normal(len(speech)), speech)
+    verdict = check(speech, noise)
+    assert verdict.outcome == settle.DIFFERS
+    assert verdict.level_outcome == settle.COVERED  # what v1 would have settled
+
+
+def test_sustained_overlapping_speech_never_covers_by_level_alone():
+    speech = voice(3.0, seed=1)
+    for record in (speech + voice(3.0, seed=2), level_matched(voice(3.0, seed=3) + voice(3.0, seed=4), speech)):
+        assert check(speech, record).outcome != settle.COVERED
+
+
+def test_a_similar_speaker_on_the_record_clock_does_not_cover_the_copy():
+    # Public LibriSpeech fixture with a same-gender stranger: another talker's
+    # speech at the same moment, level-matched.
+    conversation = public_clip('conversations/owner_and_stranger_same_gender/audio.wav', 30.0)
+    phone = conversation[: 6 * RATE]
+    other = level_matched(conversation[12 * RATE : 18 * RATE], phone)
+    assert check(phone, other).outcome != settle.COVERED
+    assert check(phone, 0.7 * phone).outcome == settle.COVERED
+
+
+def test_a_replaced_stretch_of_the_record_does_not_cover_the_copy():
+    speech = voice(4.0, seed=1)
+    record = speech.copy()
+    record[RATE : 2 * RATE] = level_matched(voice(1.0, seed=7), speech[RATE : 2 * RATE])
+    assert check(speech, record).outcome != settle.COVERED
+
+
+def test_a_loud_tail_shorter_than_one_window_is_checked():
+    # Custody review: the final partial 100 ms window used to be dropped.
+    body = voice(2.0, seed=1)
+    phone = np.concatenate([body, voice(0.06, seed=2, amplitude=20000.0)])
+    assert check(phone, body).outcome == settle.OUTSIDE  # the record ends before the tail
+    assert check(phone, phone).outcome == settle.COVERED
+
+
+def test_a_unit_that_is_only_a_short_loud_tail_is_held():
+    burst = tone(0.08, amplitude=20000.0)
+    verdict = check(burst, np.concatenate([silence(0.5), burst, silence(0.5)]), record_at=999.5)
+    assert verdict.outcome == settle.TOO_SHORT
+    assert settle.TOO_SHORT in settle.UNCOVERED
+
+
+def test_record_reads_share_one_budget_and_running_out_fails_the_check():
+    from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
+
+    speech = voice(2.0, seed=1)
+    budget = settle.read_budget()
+    artifacts = Artifacts({'r1': wav(speech)})
+    settle.envelope_coverage([unit(speech, 1000.0)], [job('r1', 1000.0, 2.0)], artifacts, budget)
+    assert artifacts.budgets == [budget]
+
+    class Exhausted(Artifacts):
+        def fetch_audio(self, item, read_budget=None):
+            raise ArtifactReadLimit('artifact byte limit')
+
+    with pytest.raises(ArtifactReadLimit):
+        settle.envelope_coverage([unit(speech, 1000.0)], [job('r1', 1000.0, 2.0)], Exhausted({}), budget)
 
 
 def test_settlement_is_on_by_default_and_has_a_kill_switch(monkeypatch):
@@ -263,10 +358,10 @@ async def test_record_with_a_prior_handoff_and_an_uncommitted_unit_answers_retry
 
 def test_a_partially_covered_bundle_is_not_covered():
     # Design review: one heard unit cannot release a bundle whose other unit the record missed.
-    artifacts = Artifacts({'r1': wav(tone(2.0))})
-    units = [unit(tone(2.0), 1000.0), unit(tone(2.0), 1010.0)]
-    outcome, _ = settle.envelope_coverage(units, [job('r1', 1000.0, 2.0)], artifacts)
-    assert outcome == settle.OUTSIDE
+    first = voice(2.0, seed=1)
+    artifacts = Artifacts({'r1': wav(first)})
+    units = [unit(first, 1000.0), unit(voice(2.0, seed=2), 1010.0)]
+    assert settle.envelope_coverage(units, [job('r1', 1000.0, 2.0)], artifacts).outcome == settle.OUTSIDE
 
 
 def test_envelope_never_stands_in_for_a_source_position_proof():
@@ -343,3 +438,185 @@ async def test_settle_refuses_another_owner_and_unaccepted_bundles(covered):
         database.settle(covered.client, NS, 'someone-else', bundle['job_id'], 'x')
     with pytest.raises(database.HandoffConflict):
         database.settle(covered.client, NS, UID, database.JOB_PREFIX + 'missing', 'x')
+
+
+# --- contract B29: commit the exact originals before any decode --------------------------
+
+
+async def test_originals_are_committed_before_the_settle_proof_decodes(covered):
+    seen = {}
+
+    def observe(*args):
+        seen['originals'] = len(covered.bucket.rows)
+        seen['pending'] = sorted(row['state'] for row in covered.rows('wal_obligations').values())
+        return (settle.COVERED, 4.0)
+
+    covered.check.side_effect = observe
+    assert (await covered.upload()).status_code == 200
+    assert seen == {'originals': 2, 'pending': ['pending', 'pending']}
+
+
+async def test_a_decode_failure_after_commit_keeps_the_original_and_obligation_then_a_retry_settles(covered):
+    covered.check.side_effect = RuntimeError('synthetic decode failure')
+    response = await covered.upload()
+    assert response.status_code == 202 and json.loads(response.body)['status'] == 'processing'
+    assert len(covered.bucket.rows) == 2
+    assert all(row['state'] == 'pending' for row in covered.rows('wal_obligations').values())
+    assert capacity.sample(covered.client)['files'] == 2
+    covered.check.side_effect = lambda *args: (settle.COVERED, 4.0)
+    assert (await covered.upload()).status_code == 200
+    assert len(covered.bucket.rows) == 2  # retained; nothing written twice
+    assert capacity.sample(covered.client) == {'bytes': 0, 'files': 0}
+
+
+# --- read-only shadow (RECORD_WAL_SETTLE_SHADOW_PERCENT) --------------------------------
+
+
+def _shadow_row():
+    return {'record_audio_closed': True}
+
+
+def _shadow_jobs():
+    return [{**job('r1', 1000.0, 2.0), 'state': 'committed'}]
+
+
+@pytest.fixture
+def shadow(monkeypatch):
+    from utils.batch_pipeline import record_wal_settle_shadow as module
+
+    calls = []
+
+    def check(paths, jobs, store, budget):
+        calls.append(budget)
+        return settle.Verdict(settle.DIFFERS, settle.COVERED, 0.0)
+
+    monkeypatch.setattr(module, '_check', check)
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
+    module.calls = calls
+    return module
+
+
+def _shadow_count(v1, v2):
+    from utils.batch_pipeline import record_wal_metrics
+
+    return record_wal_metrics.settle_shadow.labels(v1, v2)._value.get()
+
+
+async def test_shadow_percent_zero_never_fetches(shadow, monkeypatch):
+    monkeypatch.delenv('RECORD_WAL_SETTLE_SHADOW_PERCENT', raising=False)
+    assert await shadow.observe(uid=UID, row=_shadow_row(), paths=[], jobs=_shadow_jobs(), store=None) is None
+    for value in ('0', '5', 'x', '-1'):
+        monkeypatch.setenv('RECORD_WAL_SETTLE_SHADOW_PERCENT', value)
+        assert await shadow.observe(uid=UID, row=_shadow_row(), paths=[], jobs=_shadow_jobs(), store=None) is None
+    monkeypatch.setenv('RECORD_WAL_SETTLE_SHADOW_PERCENT', '100')
+    monkeypatch.setenv('K_SERVICE', 'backend-sync-status')
+    assert await shadow.observe(uid=UID, row=_shadow_row(), paths=[], jobs=_shadow_jobs(), store=None) is None
+    assert shadow.calls == []
+
+
+async def test_shadow_counts_v1_and_v2_with_one_bounded_budget(shadow, monkeypatch):
+    monkeypatch.setenv('RECORD_WAL_SETTLE_SHADOW_PERCENT', '100')
+    before = _shadow_count(settle.COVERED, settle.DIFFERS)
+    outcome = await shadow.observe(uid=UID, row=_shadow_row(), paths=[], jobs=_shadow_jobs(), store=None)
+    assert outcome == settle.DIFFERS
+    assert _shadow_count(settle.COVERED, settle.DIFFERS) == before + 1
+    (budget,) = shadow.calls
+    assert (budget.max_bytes, budget.max_objects) == (settle.READ_MAX_BYTES, settle.READ_MAX_OBJECTS)
+
+
+async def test_shadow_skips_unready_records_a_busy_slot_and_counts_failures(shadow, monkeypatch):
+    monkeypatch.setenv('RECORD_WAL_SETTLE_SHADOW_PERCENT', '100')
+    open_row = {'record_audio_closed': False}
+    pending = [{**job('r1', 1000.0, 2.0), 'state': 'queued'}]
+    assert await shadow.observe(uid=UID, row=open_row, paths=[], jobs=_shadow_jobs(), store=None) is None
+    assert await shadow.observe(uid=UID, row=_shadow_row(), paths=[], jobs=pending, store=None) is None
+    assert shadow.calls == []
+    from utils.batch_pipeline import record_wal_metrics
+
+    busy = record_wal_metrics.settle_shadow_skipped._value.get()
+    assert shadow._slot.acquire(blocking=False)
+    try:
+        assert await shadow.observe(uid=UID, row=_shadow_row(), paths=[], jobs=_shadow_jobs(), store=None) is None
+    finally:
+        shadow._slot.release()
+    assert record_wal_metrics.settle_shadow_skipped._value.get() == busy + 1
+
+    def exhausted(*args):
+        from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
+
+        raise ArtifactReadLimit('artifact byte limit')
+
+    monkeypatch.setattr(shadow, '_check', exhausted)
+    failed = _shadow_count('check_failed', 'check_failed')
+    assert await shadow.observe(uid=UID, row=_shadow_row(), paths=[], jobs=_shadow_jobs(), store=None) == 'check_failed'
+    assert _shadow_count('check_failed', 'check_failed') == failed + 1
+
+
+async def test_shadow_runs_only_on_the_strict_503_path(covered, monkeypatch):
+    from utils.batch_pipeline import live_upload, record_lease_append, record_wal_settle_shadow
+
+    observe = AsyncMock(return_value=None)
+    monkeypatch.setattr(record_wal_settle_shadow, 'observe', observe)
+    covered.outcome['value'] = (settle.OUTSIDE, 0.0)
+    assert (await covered.upload()).status_code == 202  # held: phase 2 answers, no shadow
+    observe.assert_not_awaited()
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+    covered.client.rows[ROW_PATH] = {**covered.client.rows[ROW_PATH], 'record_wal_handoff_present': False}
+    monkeypatch.setattr(live_upload, '_covered', lambda *args: False)
+    monkeypatch.setattr(live_upload, 'artifacts_for', lambda _: object())
+    monkeypatch.setattr(record_lease_append, 'retain_upload', AsyncMock())
+    monkeypatch.setattr(record_lease_append, 'rearm_partial', AsyncMock())
+    from tests.unit.test_record_wal_handoff import make_wal
+
+    fresh = [make_wal(covered.paths[0].parent, ordinal) for ordinal in (7, 8)]
+    response = await covered.upload(fresh)
+    assert response.status_code == 503
+    observe.assert_awaited_once()
+
+
+def test_speech_too_sparse_for_any_shape_block_is_held():
+    # Review F2/F5: one loud hop per 500 ms passes the level rule against any
+    # loud record audio, and gives the shape rule nothing to correlate.
+    phone = silence(1.0)
+    for start in range(0, len(phone), 8000):
+        phone[start : start + 160] = 20000.0
+    noise = 20000.0 * np.random.default_rng(3).standard_normal(len(phone)) / 3
+    verdict = check(phone, noise)
+    assert verdict.outcome == settle.TOO_SHORT and verdict.level_outcome == settle.COVERED
+
+
+def test_one_record_gap_hop_does_not_fail_a_window_that_meets_the_heard_share():
+    # Review F4: the documented rule is a share of loud hops, not every hop.
+    speech = tone(2.0)
+    record = speech.copy()
+    gap_at = 1000.0 + 0.95
+    first = Artifacts({'r1': wav(record[: int(0.95 * RATE)]), 'r2': wav(record[int(0.96 * RATE) :])})
+    jobs = [job('r1', 1000.0, 0.95), job('r2', gap_at + 0.01, 1.04)]
+    verdict = settle.envelope_coverage([unit(speech, 1000.0)], jobs, first)
+    assert verdict.level_outcome == settle.COVERED
+
+
+def test_the_read_budget_deadline_bounds_decode_and_feature_work():
+    from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
+
+    expired = ArtifactReadBudget(0.0, settle.READ_MAX_BYTES, settle.READ_MAX_OBJECTS)
+    with pytest.raises(ArtifactReadLimit):
+        settle.envelope_coverage([unit(voice(1.0, seed=1), 1000.0)], [job('r1', 1000.0, 1.0)], Artifacts({}), expired)
+
+
+async def test_handoff_drains_each_reserved_file_once_from_its_own_clock(covered, monkeypatch):
+    from utils.observability import queue_flow_transaction
+
+    covered.outcome['value'] = (settle.OUTSIDE, 0.0)
+    assert (await covered.upload()).status_code == 202
+    bundle = next(iter(covered.rows('wal_handoffs').values()))
+    for index, file_id in enumerate(covered.rows('wal_files')):
+        covered.client.rows[(NS + '_intakes', file_id)]['wal_pending_since'] = 100 + index
+    ages = []
+    monkeypatch.setattr(queue_flow_transaction, 'observe_drain_age', lambda *args: ages.append(args))
+    with pytest.raises(database.HandoffConflict):
+        database.settle(covered.client, NS, 'other-owner', bundle['job_id'], 'coverage')
+    assert ages == []
+    database.settle(covered.client, NS, UID, bundle['job_id'], 'coverage')
+    database.settle(covered.client, NS, UID, bundle['job_id'], 'coverage')
+    assert sorted(ages) == [('record_wal_handoff', 100, 'done'), ('record_wal_handoff', 101, 'done')]

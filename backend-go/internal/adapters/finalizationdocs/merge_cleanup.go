@@ -150,6 +150,7 @@ func (s Store) CompleteMergeCleanup(ctx context.Context, a queue.Admitting, clai
 			}
 		}
 		row["status"], row["updated_at"], row["completed_at"] = completed, now, now
+		row["expires_at"] = now.Add(terminalRetention)
 		delete(row, "reconcile_after_at")
 		return tx.Set(path, row)
 	})

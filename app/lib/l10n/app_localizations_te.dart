@@ -9,6 +9,13 @@ class AppLocalizationsTe extends AppLocalizations {
   AppLocalizationsTe([String locale = 'te']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'రికార్డింగ్ విశ్వసనీయత నివేదికలను పంచుకోండి';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'కనిపించని రికార్డింగ్‌లను పరిశీలించేందుకు రికార్డింగ్ సమయాలు, అప్‌లోడ్ స్థితి, పరికరం స్థితిని Omi సహాయ బృందానికి పంపండి. నివేదికల్లో ఆడియో లేదా లిప్యంతరీకరణలు ఉండవు.';
+
+  @override
   String get sessionExpiredSignInAgain => 'సెషన్ గడువు ముగిసింది — మళ్లీ సైన్ ఇన్ చేయండి.';
 
   @override
@@ -9227,8 +9234,10 @@ class AppLocalizationsTe extends AppLocalizations {
   String get syncCardThrottlePaused => 'సింక్ కొద్దిసేపు నిలిపివేయబడింది — ఇది స్వయంచాలకంగా తిరిగి ప్రారంభమవుతుంది';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omi సర్వర్‌లు బిజీగా ఉన్నాయి — సామర్థ్యం అందుబాటులోకి వచ్చిన వెంటనే మీ రికార్డింగ్‌లు సింక్ అవుతాయి';
+  String get syncCardBackendBusy => 'అప్‌లోడ్‌లు ప్రస్తుతానికి నిలిచిపోయాయి';
+
+  @override
+  String get syncCardPausedOnPhone => 'మీ ఆడియో ఈ ఫోన్‌లో సేవ్ అయి ఉంది.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'ప్రస్తుత ఫర్మ్‌వేర్ సంస్కరణను నిర్ధారించలేకపోయాము';
@@ -13434,7 +13443,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get syncDetailsAudioFiles => 'ఆడియో ఫైళ్లు';
 
   @override
-  String get syncDetailsServerJobs => 'సర్వర్ జాబ్‌లు (పూర్తైనవి / మొత్తం)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'ఫలితాల కోసం వేచి ఉన్న అప్‌లోడ్ చేసిన ఫైళ్లు';
 
   @override
   String get syncDetailsCopy => 'సపోర్ట్ కోసం వివరాలను కాపీ చేయండి';
@@ -16673,4 +16682,76 @@ class AppLocalizationsTe extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'నవీకరించడం కోసం Omi ను దాని ఛార్జర్‌లో ఉంచండి. దాని బ్యాటరీ రీడింగ్ తాజాగా లేకపోవచ్చు.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'ఇంకా కనెక్ట్ అవుతోంది · దీన్ని మీ ఫోన్ పక్కనే ఉంచండి';
+
+  @override
+  String get pairingDeviceTapToRetry => 'మళ్లీ ప్రయత్నించడానికి ట్యాప్ చేయండి';
+
+  @override
+  String get pairingStopConnecting => 'కనెక్ట్ చేయడం ఆపండి';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'సమీపంలో లేదు ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'రికార్డ్ చేసినది';
+
+  @override
+  String get recapRecordedExplainer => 'ఈ సారాంశంలోని సంభాషణల్లో రికార్డ్ చేసిన ప్రసంగం.';
+
+  @override
+  String get recapScreenTimeTitle => 'స్క్రీన్ టైమ్';
+
+  @override
+  String get recapScreenTimeExplainer => 'Mac కోసం Omi నుండి. 5 నిమిషాల కంటే ఎక్కువ విరామాలు లెక్కించబడవు.';
+
+  @override
+  String get recapNoMemories => 'ఈ సారాంశంలో కొత్త జ్ఞాపకాలు లేవు.';
+
+  @override
+  String get recapNoTasks => 'ఈ సారాంశంలో కొత్త పనులు లేవు.';
+
+  @override
+  String get newOwnerOfferTitle => 'వెళ్లే ముందు';
+
+  @override
+  String get newOwnerOfferSubtitle => 'కొత్త యజమానుల కోసం ఒక్కసారి మాత్రమే లభించే ధరకు Omi Pro మొదటి సంవత్సరం పొందండి.';
+
+  @override
+  String get newOwnerOfferPeriod => 'మొదటి సంవత్సరానికి';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'ఆ తర్వాత $regular/సంవత్సరం. ఎప్పుడైనా రద్దు చేసుకోవచ్చు.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'ఆఫర్ $dateన ముగుస్తుంది';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'ఆఫర్ పొందండి';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'ఈరోజు $price ఛార్జ్ చేయబడుతుంది. సెట్టింగ్‌లు > ప్లాన్ & ఉపయోగం లో రద్దు చేయకపోతే $regular/సంవత్సరం ధరకు పునరుద్ధరించబడుతుంది.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro మొదటి సంవత్సరం $priceకి, $date వరకు';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'కొత్త యజమాని ధరకు చివరి రోజు';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return '$priceకి Pro మొదటి సంవత్సరం ఆఫర్ $dateన ముగుస్తుంది';
+  }
 }

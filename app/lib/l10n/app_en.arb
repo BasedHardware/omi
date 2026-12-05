@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Share recording reliability reports",
+    "chunkTimelineSharingDescription": "Send recording times, upload status and device health to Omi support to help investigate missing recordings. Reports exclude audio and transcripts.",
     "@@locale": "en",
     "sessionExpiredSignInAgain": "Session expired — sign in again.",
     "@sessionExpiredSignInAgain": {
@@ -10949,9 +10951,13 @@
     "@syncCardThrottlePaused": {
         "description": "Offline Sync cooldown after a temporary request throttle; syncing resumes automatically, recording is unaffected."
     },
-    "syncCardBackendBusy": "Omi servers are busy — your recordings will sync once capacity returns",
+    "syncCardBackendBusy": "Uploads paused for now",
     "@syncCardBackendBusy": {
-        "description": "Status card line when the backend stale-guard has flagged queued jobs (i.e. workers are saturated, not the user being rate-limited). Distinct from the 429 fair-use case."
+        "description": "Offline Sync card title, On the Way and Device Settings status while the server paces this account's uploads (backend busy cooldown). Account-wide and location-neutral: it says nothing about where audio is. Must not read as an outage."
+    },
+    "syncCardPausedOnPhone": "Your audio is saved on this phone.",
+    "@syncCardPausedOnPhone": {
+        "description": "Offline Sync card subtitle under 'Uploads paused for now', shown only when every recording still waiting to upload has its audio file on this phone. Count-free on purpose: it must read correctly for one recording or many. No promise about when or how upload resumes."
     },
     "unableToDetermineFirmwareVersion": "Unable to determine current firmware version",
     "@unableToDetermineFirmwareVersion": {
@@ -16223,9 +16229,9 @@
     "@syncDetailsAudioFiles": {
         "description": "Sync details row label: number of raw audio files the app holds."
     },
-    "syncDetailsServerJobs": "Server jobs (done / total)",
-    "@syncDetailsServerJobs": {
-        "description": "Sync details row label: server processing jobs, shown as done / total."
+    "syncDetailsUploadedFilesAwaitingResults": "Uploaded files awaiting results",
+    "@syncDetailsUploadedFilesAwaitingResults": {
+        "description": "Copied Sync Details diagnostics label. Counts uploaded audio files in the current phone inventory that still await a server result. Multiple files can share one server job."
     },
     "syncDetailsCopy": "Copy details for support",
     "@syncDetailsCopy": {
@@ -19495,7 +19501,7 @@
     "@permissionPrimingNotificationsBody": {
         "description": "Body of the first-run notifications permission screen: what notifications Omi sends."
     },
-    "permissionPrimingNotificationsCta": "Allow notifications",
+    "permissionPrimingNotificationsCta": "Allow Notifications",
     "@permissionPrimingNotificationsCta": {
         "description": "Button on the first-run notifications screen that opens the system permission prompt."
     },
@@ -20573,5 +20579,124 @@
     "firmwareBatteryNeedsCharger": "Put Omi on its charger to update. Its battery reading may be out of date.",
     "@firmwareBatteryNeedsCharger": {
         "description": "Firmware update blocked: the pendant's low battery reading is not believable (stuck or unconfirmed), so the app asks the user to charge it instead of quoting the number."
+    },
+    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
+    "@pairingDeviceStillConnecting": {
+        "description": "Subtitle on a device row in the 'Your devices' list when connecting to that pendant has taken more than 20 seconds. Short; shown under the device name."
+    },
+    "pairingDeviceTapToRetry": "Tap to try again",
+    "@pairingDeviceTapToRetry": {
+        "description": "Second part of a device row's subtitle after 'Couldn't connect', joined with ' · '. Tapping the row retries the connection."
+    },
+    "pairingStopConnecting": "Stop connecting",
+    "@pairingStopConnecting": {
+        "description": "Button shown while a slow connection to a device from the 'Your devices' list is running; stops the attempt and returns to the list."
+    },
+    "pairingNotNearbyCount": "Not nearby ({count})",
+    "@pairingNotNearbyCount": {
+        "description": "Row in the 'Your devices' list that expands to show the set-up devices that are not near the phone. {count} is how many there are.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "recapRecordedTitle": "Recorded",
+    "@recapRecordedTitle": {
+        "description": "Title of a daily recap page that lists how long each summarized conversation was recorded."
+    },
+    "recapRecordedExplainer": "Speech recorded in this recap's conversations.",
+    "@recapRecordedExplainer": {
+        "description": "One short line under the total on the daily recap's Recorded page."
+    },
+    "recapScreenTimeTitle": "Screen time",
+    "@recapScreenTimeTitle": {
+        "description": "Title of a daily recap page showing how long the Mac screen was in use, from Omi for Mac."
+    },
+    "recapScreenTimeExplainer": "From Omi for Mac. Breaks over 5 minutes aren't counted.",
+    "@recapScreenTimeExplainer": {
+        "description": "One short line under the total on the daily recap's Screen time page."
+    },
+    "recapNoMemories": "No new memories in this recap.",
+    "@recapNoMemories": {
+        "description": "Empty state on the daily recap's Memories page."
+    },
+    "recapNoTasks": "No new tasks in this recap.",
+    "@recapNoTasks": {
+        "description": "Empty state on the daily recap's Tasks page."
+    },
+    "newOwnerOfferTitle": "Before you go",
+    "@newOwnerOfferTitle": {
+        "description": "Title of the one-time new-owner offer sheet, shown once after a free reader closes the trial paywall."
+    },
+    "newOwnerOfferSubtitle": "Get your first year of Omi Pro at a one-time new-owner price.",
+    "@newOwnerOfferSubtitle": {
+        "description": "Line under the title of the new-owner offer sheet."
+    },
+    "newOwnerOfferPeriod": "first year",
+    "@newOwnerOfferPeriod": {
+        "description": "Shown after the big offer price, e.g. US$199 first year."
+    },
+    "newOwnerOfferThen": "Then {regular}/year. Cancel anytime.",
+    "@newOwnerOfferThen": {
+        "description": "Under the offer price. regular is the normal yearly price with currency.",
+        "placeholders": {
+            "regular": {
+                "type": "String"
+            }
+        }
+    },
+    "newOwnerOfferEnds": "Offer ends {date}",
+    "@newOwnerOfferEnds": {
+        "description": "When the new-owner price ends. date is a short month and day, e.g. Dec 9.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "newOwnerOfferCta": "Claim offer",
+    "@newOwnerOfferCta": {
+        "description": "Button on the new-owner offer sheet: opens checkout for the first year at the offer price."
+    },
+    "newOwnerOfferFinePrint": "{price} is charged today. Renews at {regular}/year unless you cancel in Settings > Plan & Usage.",
+    "@newOwnerOfferFinePrint": {
+        "description": "Charge and renewal terms under the new-owner offer button.",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            },
+            "regular": {
+                "type": "String"
+            }
+        }
+    },
+    "newOwnerOfferRowMinutesMeta": "Get Pro's first year for {price} until {date}",
+    "@newOwnerOfferRowMinutesMeta": {
+        "description": "Second line of the Home card when free minutes run out while the new-owner price is open.",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "newOwnerOfferLastDayTitle": "Last day for your new-owner price",
+    "@newOwnerOfferLastDayTitle": {
+        "description": "Home card on the last day of the new-owner price."
+    },
+    "newOwnerOfferLastDayMeta": "Pro's first year for {price} ends {date}",
+    "@newOwnerOfferLastDayMeta": {
+        "description": "Second line of the last-day Home card.",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            }
+        }
     }
 }

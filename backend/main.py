@@ -44,6 +44,7 @@ install_firebase_auth_mutation_guard()
 
 from utils.observability.sync_upload import SyncUploadMetricsMiddleware
 from utils.observability.external_lists import ExternalListMetricsMiddleware
+from utils.observability import listen_rollout
 
 # app_roles imports every router (the route table) in the original order.
 from app_roles import AppRole, mount_routers, role_from_env
@@ -212,6 +213,8 @@ from database.firestore_tier_context import FirestoreTierMiddleware
 app.add_middleware(FirestoreTierMiddleware)
 app.add_middleware(SyncUploadMetricsMiddleware)
 app.add_middleware(ExternalListMetricsMiddleware)
+if listen_rollout.ENABLED:
+    app.add_middleware(listen_rollout.ListenRolloutMiddleware)
 
 # Compress buffered JSON responses for clients that send Accept-Encoding: gzip
 # (browsers, web admin, OkHttp); streaming endpoints are exempt so token/audio
@@ -286,6 +289,8 @@ async def startup_event():
         app.state.sync_worker_metrics = await start_worker_metrics(directory)
     else:
         start_metrics_sidecar_server()
+    if listen_rollout.ENABLED:
+        start_background_task(listen_rollout.refresh_forever(), name='listen_rollout_accounting')
     start_background_task(refresh_stt_cap_cohort_forever(), name='stt_cap_cohort_refresh')
     if full:
         start_background_task(live_stt_health.refresh_forever(), name='live_stt_fleet_health')

@@ -103,6 +103,7 @@ class WorkItem:
     source_reuse_key: str | None = None
     source_alias_of: str | None = None
     source_conversation_ids: tuple[str, ...] = ()
+    receipt_clock_group: str | None = None  # Relative Home placement within a single estimated-time upload.
 
     @classmethod
     def from_dict(cls, value: dict) -> 'WorkItem':
@@ -120,6 +121,8 @@ class WorkItem:
             value.pop('capture_time_trust')
         if self.capture_source_conversation_id is None:
             value.pop('capture_source_conversation_id')
+        if self.receipt_clock_group is None:
+            value.pop('receipt_clock_group')
         if self.source_reuse_key is None:
             value.pop('source_reuse_key')
         if self.source_alias_of is None:
@@ -177,6 +180,13 @@ class WorkItem:
             raise ValueError('shadow must be boolean')
         if self.language_receipt_enabled is not None and self.language_receipt_enabled is not True:
             raise ValueError('language_receipt_enabled must be true or absent')
+        if self.receipt_clock_group is not None and (
+            self.capture_time_trust != 'untrusted'
+            or type(self.receipt_clock_group) is not str
+            or len(self.receipt_clock_group) != 64
+            or any(c not in '0123456789abcdef' for c in self.receipt_clock_group)
+        ):
+            raise ValueError('receipt clock group requires an untrusted span and a bounded digest')
         if self.capture_time_trust not in (None, 'untrusted'):
             raise ValueError('capture_time_trust must be untrusted or absent')
         Priority(self.priority)
