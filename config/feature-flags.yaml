@@ -981,6 +981,8 @@ ignore:
 
 
 retired:
+  - {"key":"OMI_LIST_PROJECTION_WRITER_ENABLED","aliases":[],"kind":"env","retired":"2026-11-22","reason":"SCA-3695 removed the disabled list projection writer in #26022."}
+  - {"key":"OMI_LIST_VERSION_EPOCH","aliases":[],"kind":"env","retired":"2026-11-22","reason":"SCA-3695 removed the unused list version epoch in #26022."}
   - {"key":"ACTION_ITEMS_V2_MODE","aliases":[],"kind":"env","retired":"2026-12-01","reason":"David ruled retire on 2026-11-17 and 2026-11-28 (card prod-shadows-settled-retire-the-dead). Default off since 2026-11-28; no production runtime ever set the mode or a serve cohort key, so every account got the legacy extractor. Code path deleted."}
   - {"key":"ACTION_ITEMS_V2_MODE_SERVE_PERCENT","aliases":[],"kind":"env","retired":"2026-12-01","reason":"David ruled retire on 2026-11-17 and 2026-11-28 (card prod-shadows-settled-retire-the-dead). Default off since 2026-11-28; no production runtime ever set the mode or a serve cohort key, so every account got the legacy extractor. Code path deleted."}
   - {"key":"ACTION_ITEMS_V2_MODE_SERVE_UID_SHA256S","aliases":[],"kind":"env","retired":"2026-12-01","reason":"David ruled retire on 2026-11-17 and 2026-11-28 (card prod-shadows-settled-retire-the-dead). Default off since 2026-11-28; no production runtime ever set the mode or a serve cohort key, so every account got the legacy extractor. Code path deleted."}
