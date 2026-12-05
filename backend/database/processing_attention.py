@@ -16,6 +16,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from utils.conversations import phase_shadow
 
 from database._client import db, get_firestore_client, run_transactional
+from database import summary_auto_retry_arm
 
 LIMIT = 100
 # Expiry cleanup runs inside the read path, so each query is bounded to
@@ -120,6 +121,16 @@ def create_in_transaction(
     snapshot = ref.get(transaction=transaction)
     if snapshot.exists:
         return
+    retryable = bool(updates.get('summary_retryable'))
+    if retryable and failure_code not in PERMANENTLY_NON_RETRYABLE_FAILURE_CODES:
+        summary_auto_retry_arm.arm_in_transaction(
+            transaction,
+            conversation_ref.parent.parent,
+            conversation_ref.id,
+            source=summary_auto_retry_arm.SOURCE_DEAD_LETTER,
+            now=now,
+            attention_item_id=ref.id,
+        )
     transaction.set(
         ref,
         {
@@ -130,7 +141,7 @@ def create_in_transaction(
             'title': None,
             **timing(row),
             'failure_code': failure_code,
-            'retryable': bool(updates.get('summary_retryable')),
+            'retryable': retryable,
             'created_at': now,
             'seen': False,
             'active': True,
