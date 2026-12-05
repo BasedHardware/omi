@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 from google.api_core.exceptions import NotFound
 from google.cloud import firestore
+from google.cloud.firestore_v1.field_path import FieldPath
 import pytest
 
 os.environ.setdefault(
@@ -89,7 +90,9 @@ class _DocumentReference:
             raise NotFound("update requires an existing document")
         target = record["data"]
         for path, value in data.items():
-            parts = path.split(".")
+            # Same parser the SDK applies to update keys, so unquoted ids with
+            # hyphens are rejected here as they are by Firestore.
+            parts = FieldPath.from_string(path).parts
             parent = target
             for part in parts[:-1]:
                 parent = parent.setdefault(part, {})
