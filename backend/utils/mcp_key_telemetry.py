@@ -33,9 +33,11 @@ def emit_mcp_key_created(*, uid: str, key_name: object) -> None:
     )
 
 
-def mcp_key_first_used_properties(auth_data: Mapping[str, Any], *, now: Optional[datetime] = None) -> Optional[dict]:
+def mcp_key_first_used_properties(
+    auth_data: Optional[Mapping[str, Any]], *, now: Optional[datetime] = None
+) -> Optional[dict[str, Any]]:
     """Properties for ``MCP Key First Used``, or None when this was not a first use."""
-    if not isinstance(auth_data, Mapping) or auth_data.get("first_use") is not True:
+    if not auth_data or auth_data.get("first_use") is not True:
         return None
     created_at = auth_data.get("key_created_at")
     hours: Optional[int] = None
