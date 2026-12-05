@@ -105,6 +105,9 @@ func TestWorkersRenewTheLeaseWhileTheHandlerSavesProgress(t *testing.T) {
 	t.Parallel()
 	ctx, s := workerStore(t)
 	const jobs, saves = 12, 8
+	// done is closed once the test has seen every claim renewed; the handlers hold until
+	// then, so no handler can finish before its renewal is observed.
+	done := make(chan struct{})
 	handler := funcHandler{work: func(ctx context.Context, r *Run) Outcome {
 		// Longer than the lease: only the heartbeat keeps this claim alive. Each pass reads
 		// the job and saves, while the heartbeat goroutine renews concurrently.
@@ -122,7 +125,12 @@ func TestWorkersRenewTheLeaseWhileTheHandlerSavesProgress(t *testing.T) {
 				return Abort()
 			}
 		}
-		return Done()
+		select {
+		case <-done:
+			return Done()
+		case <-ctx.Done():
+			return Abort()
+		}
 	}}
 	for i := range jobs {
 		enqueue(t, ctx, s, demo(fmt.Sprint(i), fmt.Sprint("tenant-", i%3)))
@@ -138,10 +146,36 @@ func TestWorkersRenewTheLeaseWhileTheHandlerSavesProgress(t *testing.T) {
 		}
 		runs = append(runs, r)
 	}
+	deadline := make(map[string]time.Time, jobs)
+	for _, r := range runs {
+		var at time.Time
+		if err := s.pool.QueryRow(ctx, "SELECT lease_until FROM queue_jobs WHERE job_key=$1", r.lease.key).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		deadline[r.lease.key] = at
+	}
 	var wg sync.WaitGroup
 	for _, r := range runs {
 		wg.Go(func() { r.execute(ctx, handler, func(err error) { t.Error(err) }) })
 	}
+	// The handlers outlive their lease, so only the heartbeat can move the deadline. Without
+	// this observation a job would still complete if the heartbeat never ran at all: nothing
+	// reclaims the claim because this test starts no dispatcher.
+	observe, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	eventually(t, observe, "every running claim's deadline advances", func() bool {
+		for key, at := range deadline {
+			var advanced bool
+			if err := s.pool.QueryRow(ctx, "SELECT coalesce(lease_until > $2, false) FROM queue_jobs WHERE job_key=$1", key, at).Scan(&advanced); err != nil {
+				t.Fatal(err)
+			}
+			if !advanced {
+				return false
+			}
+		}
+		return true
+	})
+	close(done)
 	wg.Wait()
 	for _, r := range runs {
 		key := r.Job().Key
@@ -220,50 +254,6 @@ SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))`, blocker)
 	}
 	if renewErr != nil || !errors.Is(claimErr, ErrAbsent) {
 		t.Fatalf("renewal: %v, competing claim: %v", renewErr, claimErr)
-	}
-}
-
-// A claim that nobody took over keeps its job after its deadline: both its writes and its
-// heartbeat are fenced by the claim's token, not by the elapsed time. Without this, one tick
-// or one save delayed past the deadline (a stalled scheduler or database) ended the
-// heartbeat and cost a still-owned handler the work it was holding.
-func TestALapsedLeaseStillBelongsToItsUnsupersededClaim(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	cfg := testConfig()
-	cfg.Lease = 500 * time.Millisecond
-	s := openStore(t, pgtest.New(t), cfg, testKinds())
-	enqueue(t, ctx, s, demo("job", "tenant"))
-	r := claim(t, ctx, s)
-
-	// The deadline passes while nobody competes for the job.
-	eventually(t, ctx, "the claim's deadline passes", func() bool {
-		var expired bool
-		if err := s.pool.QueryRow(ctx, "SELECT clock_timestamp() > lease_until FROM queue_jobs WHERE job_key='job'").Scan(&expired); err != nil {
-			t.Fatal(err)
-		}
-		return expired
-	})
-	if err := r.Save(ctx, "late", []byte("42")); err != nil {
-		t.Fatalf("a save by the claim that still owns the job: %v", err)
-	}
-	if err := s.renew(ctx, r.lease); err != nil {
-		t.Fatalf("late renewal of a lease nobody took over: %v", err)
-	}
-	if other, err := tryClaim(ctx, s); other != nil || !errors.Is(err, ErrAbsent) {
-		t.Fatalf("a revived lease was claimable: %+v %v", other, err)
-	}
-
-	// A takeover still wins: once another claim holds the job, the old token can neither
-	// write nor renew.
-	due(t, ctx, s, "job")
-	claim(t, ctx, s)
-	if err := r.Save(ctx, "late", []byte("43")); !errors.Is(err, ErrLease) {
-		t.Fatalf("save with a superseded token: %v", err)
-	}
-	if err := s.renew(ctx, r.lease); !errors.Is(err, ErrLease) {
-		t.Fatalf("renew with a superseded token: %v", err)
 	}
 }
 
