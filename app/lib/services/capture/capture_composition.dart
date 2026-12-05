@@ -24,7 +24,9 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/services/capture/capture_seams.dart';
+import 'package:omi/services/capture/capture_stall_ledger.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
+import 'package:omi/services/experiments/capture_stall_nudge.dart';
 import 'package:omi/services/capture/capture_continuity_monitor.dart';
 import 'package:omi/env/env.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
@@ -189,6 +191,7 @@ CaptureProvider composeProductionCaptureProvider({
         await ForegroundUtil.initializeForegroundService();
         await ForegroundUtil.startForegroundTask();
       },
+      startMicrophoneForeground: ForegroundUtil.startMicrophoneTask,
       stopForeground: ForegroundUtil.stopForegroundTask,
     ),
     localSegmentStore: localSegmentStore ?? LocalSegmentStore.appSupport(),
@@ -245,8 +248,8 @@ LiveWordsCoordinator _composeLiveWords(CaptureProvider provider, LivePreviewCont
     onAudioSent: livePreview.noteAudioSent,
     log: (event, fields) => LiveWordsLog.event('vendor_$event', fields),
   );
-  void onPendant(List<int> packet) => vendor.onPendantPacket(packet, provider.pendantTapCodec);
-  provider.addDeviceAudioListener(onPendant);
+  void onFrame(List<int> payload) => vendor.onCaptureFrame(payload, provider.pendantTapCodec);
+  provider.addCaptureFrameListener(onFrame);
   final coordinator = LiveWordsCoordinator(capture: provider, preview: livePreview, vendor: vendor)..start();
   // Reliability experiment live_words_cascade: an End cuts the live words and takes them for its request.
   provider.liveWordsOnEnd = coordinator.onEnd;
@@ -254,7 +257,7 @@ LiveWordsCoordinator _composeLiveWords(CaptureProvider provider, LivePreviewCont
   provider.lifetime.own(() {
     provider.liveWordsOnEnd = null;
     provider.liveWordsOnEndAccepted = null;
-    provider.removeDeviceAudioListener(onPendant);
+    provider.removeCaptureFrameListener(onFrame);
     coordinator.dispose();
   });
   return coordinator;
@@ -276,6 +279,9 @@ CaptureWedgeMonitor composeCaptureWedgeMonitor() {
     transferRetry: () => RecordingTransferCoordinator.instance.wake(WakeTrigger.dataStalled),
     appBuild: () => AnalyticsManager.appBuild,
     platform: () => AnalyticsManager.mobilePlatform,
+    stallNudgePolicy: CaptureStallNudgePolicy(),
+    stallLedger: CaptureStallLedger.preferences(),
+    onCaptureStallTransition: (transition) => const TypedEvents().emit(transition.toEvent()),
   );
   return monitor;
 }

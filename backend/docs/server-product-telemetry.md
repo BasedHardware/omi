@@ -17,6 +17,14 @@ Billing uses only `POSTHOG_BILLING_API_KEY`; MCP uses only
 cross-family fallback: Cloud Run's `project=disabled` plus a valid billing token
 never enables product/integration/extraction or MCP events.
 
+The capture day mark (below) is one product event with its own admission key,
+`POSTHOG_CAPTURE_MARK_TOKEN`, read ahead of the product keys. It exists because
+the prod Cloud Run `backend` service stores most first completions and has the
+product family off. The token admits `Capture Day Marked` and nothing else; a
+present invalid value such as `disabled` keeps the mark off even where a product
+key exists. GKE listen and pusher need no new setting: they admit the mark
+through their product token.
+
 Each SDK retains its own construction-time key; no capture mutates credentials
 or holds a process-wide lock over network I/O. Key rotation requires a process
 restart. Flag SDKs stay read-only with their separate admission contracts.
@@ -52,6 +60,39 @@ hashed billing `$insert_id` is retained for idempotency. Existing code-owned
 experiment names remain closed enum dimensions under `experiment_id`; raw
 person/device/conversation IDs are never exempted. Identity goes only in
 `distinct_id`. Do not add free text, tool arguments, results, or raw IDs.
+
+## Capture day mark
+
+`Capture Day Marked` (schema 1) is at most one row per account per captured UTC
+day. `utils/capture_day_mark.py` sends it from
+`observe_completed_conversation_shape` the first time a kept `live`, `sync` or
+`desktop` conversation from that day is stored. Imports, integration rows and
+discarded conversations do not count. The day and the event timestamp are the
+conversation's start time (finish time, then now, when it is missing or more
+than a day ahead), so audio a phone held for days marks the day it was captured.
+
+Phone capture events take the 2% ingestion default
+(`web/admin/docs/posthog-events.md`), which samples whole accounts. Per-account
+questions such as "captured on 3 of the first 7 days" need every account, and
+this event answers them for one row per account-day instead of one per capture.
+
+The only state is a Redis key `users:{uid}:capture_day:{YYYY-MM-DD}`
+(set-if-absent, 8 days). Nothing is accumulated and no job runs at day end. The
+send is synchronous (2 s timeout, no retries) and happens after the conversation
+is stored: when PostHog does not accept it the key is deleted, so the account's
+next conversation from that day sends it again. A Redis error sends the mark
+unclaimed and records `omi_fallback_total` with `component="capture_day_mark"`;
+readers count distinct account-days, so a repeat changes cost, not the metric.
+A service with no admission key does nothing, without a Redis call.
+
+Properties: `source` (`live` | `sync` | `desktop`, the conversation that claimed
+the day), `capture_day`, `schema_version`. Kill switch:
+`CAPTURE_DAY_MARK_ENABLED` (on unless `0`/`false`/`off`/`no`).
+
+Ingestion: `contracts/analytics/posthog.json` lists the event in the keep-list
+and marks it `preserve_coverage`, so PostHog keeps every row once the
+checked-in file is applied (`scripts/posthog/apply.py`). Until that apply it
+takes the 2% default.
 
 ## Hosted MCP success
 

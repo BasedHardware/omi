@@ -147,7 +147,7 @@ def test_rendered_dev_gateway_uses_customer_firestore(gateway, monkeypatch, rend
     )
     construct = Mock(return_value=SimpleNamespace(project=customer))
     monkeypatch.setattr(firestore_clients.firestore, 'Client', construct)
-    assert idempotency_store._customer_firestore_client().project == customer
+    assert idempotency_store.idempotency_firestore_client().project == customer
     construct.assert_called_once_with(project=customer)
 
     # A resolved compute client, or an absent pin, must fail before any collection access.

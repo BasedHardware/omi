@@ -1251,21 +1251,42 @@ def _reprocess_conversation_after_update(
     # Visible rows must not accept again. A prior discard is not a visible
     # finalization, so discarded -> visible still accepts once.
     already_visible_finalized = already_sync_processed and not was_discarded
+    # SCA-3508 (c'): privacy pre-call check right before the summary LLM work
+    # (BPP_CERT_MODE off: no read, unchanged). A refusal sends nothing to the model.
+    from database import batch_privacy_cert
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+
+    try:
+        # The client factory is called only when BPP_CERT_MODE is not off.
+        permit = batch_privacy_cert.authorize_precall(get_firestore_client, uid, (conversation_id,), 'summary_precall')
+    except BatchPrivacyBlocked as error:
+        if context is not None:
+            context['defer_reason'] = 'privacy_blocked'
+        logger.info('event=sync_reprocess_callback outcome=privacy_blocked reason=%s', error.reason.value)
+        return sync_result('deferred')
     started = time.monotonic()
     try:
-        processed_conversation = process_conversation(
-            uid=uid,
-            language_code=language or 'en',
-            conversation=conversation,
-            trigger=reprocess_trigger(user_selected=user_selected, first_week_forced=first_week_forced),
-            defer_derived_effects=silent_redrive or first_week_forced,
-            first_party_only=first_week_forced,
-            user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,
-            persistence_observer=_require_current_conversation_persistence,
-            # Deserialize drops relevance_decision. The raw row still has it:
-            # sync_update means a previous enrichment, sync_intake or absence does not.
-            prior_relevance_decision=prior_decision if isinstance(prior_decision, dict) else None,
-        )
+        # Each model request rechecks once the permit is 5 s old; the drain count covers the calls and writes.
+        with permit:
+            processed_conversation = process_conversation(
+                uid=uid,
+                language_code=language or 'en',
+                conversation=conversation,
+                trigger=reprocess_trigger(user_selected=user_selected, first_week_forced=first_week_forced),
+                defer_derived_effects=silent_redrive or first_week_forced,
+                first_party_only=first_week_forced,
+                user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,
+                persistence_observer=_require_current_conversation_persistence,
+                # Deserialize drops relevance_decision. The raw row still has it:
+                # sync_update means a previous enrichment, sync_intake or absence does not.
+                prior_relevance_decision=prior_decision if isinstance(prior_decision, dict) else None,
+            )
+    except BatchPrivacyBlocked as error:
+        if error is not permit.denied:
+            raise
+        if context is not None:  # refused at a model request: that request was never sent
+            context['defer_reason'] = 'privacy_blocked'
+        return sync_result('deferred')
     except FinalizationOwnedElsewhere as error:
         raise processing_hold.finalization_owner_deferral() from error
     except ConversationAbsorbed as absorbed:

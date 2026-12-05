@@ -13,7 +13,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Cada 12 horas aproximadamente, envía al soporte de Omi las horas exactas de grabación de cada fragmento, el estado de carga y confirmación, y el estado del dispositivo. Los informes se vinculan a tu cuenta, se conservan durante 30 días y no incluyen audio ni texto de las conversaciones. También se envía un informe al abrir esta pantalla, como máximo una vez por minuto.';
+      'Envía los horarios de grabación, el estado de las subidas y del dispositivo al soporte de Omi para investigar grabaciones que faltan. Los informes no incluyen audio ni transcripciones.';
 
   @override
   String get sessionExpiredSignInAgain => 'La sesión ha caducado — vuelve a iniciar sesión.';
@@ -16682,4 +16682,79 @@ class AppLocalizationsEs extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'No están cerca ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'Grabado';
+
+  @override
+  String get recapRecordedExplainer => 'Voz grabada en las conversaciones de este resumen.';
+
+  @override
+  String get recapScreenTimeTitle => 'Tiempo de pantalla';
+
+  @override
+  String get recapScreenTimeExplainer => 'De Omi para Mac. Las pausas de más de 5 minutos no se cuentan.';
+
+  @override
+  String get recapNoMemories => 'No hay recuerdos nuevos en este resumen.';
+
+  @override
+  String get recapNoTasks => 'No hay tareas nuevas en este resumen.';
+
+  @override
+  String get newOwnerOfferTitle => 'Antes de que te vayas';
+
+  @override
+  String get newOwnerOfferSubtitle =>
+      'Consigue tu primer año de Omi Pro a un precio exclusivo para nuevos propietarios, solo esta vez.';
+
+  @override
+  String get newOwnerOfferPeriod => 'el primer año';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Después, $regular/año. Cancela cuando quieras.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'La oferta termina el $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Aprovechar oferta';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Hoy se cobra $price. Se renueva a $regular/año salvo que canceles en Configuración > Plan y Uso.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Primer año de Pro por $price hasta el $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Último día de tu precio de nuevo propietario';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'La oferta de $price por tu primer año de Pro termina el $date';
+  }
+
+  @override
+  String get deviceLinkNotConnected => 'No conectado';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'No conectado desde $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device no está cerca';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Acércalo o revisa que esté cargado';
 }

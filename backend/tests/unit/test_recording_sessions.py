@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from database import conversations as conversations_db
-from database import recording_sessions
+from database import record_projection_rebuild, recording_sessions
 from routers.listen.conversations import LiveConversationController
 from routers.listen.receiver import ListenReceiver
 from utils.conversations import lifecycle as lifecycle_service
@@ -37,6 +37,7 @@ def _stored_conversation(segments: list[dict[str, Any]], *, level: str = 'standa
 @dataclass
 class _Snapshot:
     data: dict[str, Any] | None
+    update_time: object = None
 
     @property
     def exists(self) -> bool:
@@ -53,7 +54,8 @@ class _DocumentRef:
 
     def get(self, transaction: object = None) -> _Snapshot:
         del transaction
-        return _Snapshot(self.firestore.documents.get(self.path))
+        data = self.firestore.documents.get(self.path)
+        return _Snapshot(data, (data or {}).get('requested_at'))
 
     def collection(self, name: str) -> '_CollectionRef':
         return _CollectionRef(self.firestore, self.path + (name,))
@@ -342,6 +344,24 @@ def test_empty_cleanup_atomically_tombstones_its_session(recording_store, level)
     assert conversation_path not in recording_store.documents
     assert binding is not None
     assert binding['lifecycle_phase'] == 'discarded'
+
+
+@pytest.mark.parametrize('restamp', [False, True])
+def test_empty_cleanup_preserves_projection_marker_restamped_after_observation(recording_store, restamp):
+    conversation = ('users', 'uid', 'conversations', 'conversation')
+    marker = (record_projection_rebuild.COLLECTION, record_projection_rebuild.marker_id('uid', 'conversation'))
+    recording_store.documents[conversation] = _stored_conversation([])
+    recording_store.documents[marker] = {'requested_at': 'observed'}
+
+    def guard(_transaction, _row):
+        if restamp:
+            recording_store.documents[marker] = {'requested_at': 'newer'}
+
+    assert recording_sessions.tombstone_and_delete_empty_conversation(
+        'uid', 'conversation', None, firestore_client=recording_store, transaction_guard=guard
+    )
+    assert conversation not in recording_store.documents
+    assert recording_store.documents.get(marker) == ({'requested_at': 'newer'} if restamp else None)
 
 
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])

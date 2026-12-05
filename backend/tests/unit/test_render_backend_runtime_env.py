@@ -218,7 +218,7 @@ def test_selected_job_renders_only_shared_network_and_named_job_outputs(monkeypa
     assert 'notifications_job_env_vars<<' not in output
 
 
-def test_prod_notifications_job_renders_redis_bindings(monkeypatch):
+def test_prod_notifications_job_renders_recap_bindings(monkeypatch):
     monkeypatch.setenv('CLOUD_RUN_VPC_NETWORK', 'omi-prod-vpc')
     monkeypatch.setenv('CLOUD_RUN_VPC_SUBNET', 'omi-prod-subnet')
     monkeypatch.setenv('OMI_LLM_GATEWAY_URL', 'http://gateway.example')
@@ -228,9 +228,20 @@ def test_prod_notifications_job_renders_redis_bindings(monkeypatch):
 
     output = _read_workflow_outputs()
     env_lines = _job_env_block(output, 'notifications_job').splitlines()
-    assert 'REDIS_DB_PASSWORD=REDIS_DB_PASSWORD:latest' in _job_secret_lines(output, 'notifications_job')
-    assert 'REDIS_DB_HOST=redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com' in env_lines
-    assert 'REDIS_DB_PORT=13151' in env_lines
+    secrets = {
+        'GOOGLE_MAPS_API_KEY',
+        'LANGCHAIN_API_KEY',
+        'REDIS_DB_PASSWORD',
+    }
+    assert {f'{name}={name}:latest' for name in secrets} <= set(_job_secret_lines(output, 'notifications_job'))
+    assert secrets.isdisjoint(line.partition('=')[0] for line in env_lines)
+    assert {
+        'REDIS_DB_HOST=redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com',
+        'REDIS_DB_PORT=13151',
+        'LANGCHAIN_ENDPOINT=https://api.smith.langchain.com',
+        'LANGCHAIN_PROJECT=production',
+        'LANGCHAIN_TRACING_V2=true',
+    } <= set(env_lines)
 
 
 def test_selected_job_rejects_unknown_name_without_emitting_partial_output(monkeypatch):
@@ -726,6 +737,10 @@ def test_desktop_manifest_env_matches_what_the_workflow_deploys(env_name):
         assert env_config['desktop_backend']['env'].get(key) == env_config['cloud_run']['services']['backend'][
             'env'
         ].get(key)
+    # SCA-6184: the database setting reaches desktop-backend only through the manifest pass-through.
+    assert deploy_env.splitlines().count('${{ steps.desktop-expected-env.outputs.firestore_database_env_vars }}') == 1
+    for key in _MODULE['DESKTOP_FIRESTORE_DATABASE_ENV_NAMES']:
+        assert f'{key}=' not in workflow
 
     literal_project = {'dev': 'based-hardware-dev', 'prod': 'based-hardware'}[env_name]
     for entry in state['services']['desktop-backend']['env']:
@@ -737,7 +752,7 @@ def test_desktop_manifest_env_matches_what_the_workflow_deploys(env_name):
         if name in _MODULE['FIRESTORE_READ_RUNTIME_ENV_NAMES']:
             assert '${{ steps.desktop-expected-env.outputs.firestore_read_env_vars }}' in workflow
             continue
-        if name in _MODULE['DESKTOP_CONVERSATIONS_V3_ENV_NAMES']:
+        if name in _MODULE['DESKTOP_CONVERSATIONS_V3_ENV_NAMES'] + _MODULE['DESKTOP_FIRESTORE_DATABASE_ENV_NAMES']:
             continue
         if value == literal_project:
             # Supplied to the workflow as ${{ vars.GCP_PROJECT_ID }}.
@@ -762,6 +777,31 @@ def test_desktop_lever_output_tracks_manifest_value_and_escapes_deploy_delimiter
     assert '\n__BACKEND_RUNTIME_ENV_firestore_read_env_vars__\n' in output
     assert 'CONVERSATIONS_V3_STAGE=beta\n' in output
     assert 'CONVERSATIONS_V3_FIRST_APP_BUILD=123\n' in output
+
+
+@pytest.mark.parametrize(
+    'env_name,name', (('prod', 'FIRESTORE_DATABASE_ID'), ('dev', 'OMI_FIRESTORE_DATA_PLANE_DATABASE_ID'))
+)
+def test_desktop_firestore_database_output_passes_the_manifest_value_through(monkeypatch, tmp_path, env_name, name):
+    """SCA-6184: desktop-backend gets its Firestore database from the manifest; unset deploys nothing new."""
+    state = tmp_path / 'state.json'
+    monkeypatch.setattr('sys.argv', [str(_SCRIPT), '--env', env_name, '--desktop-state-output', str(state)])
+    assert _MODULE['main']() == 0
+    empty = '__BACKEND_RUNTIME_ENV_firestore_database_env_vars__'
+    assert f'firestore_database_env_vars<<{empty}\n\n{empty}\n' in _read_workflow_outputs()
+    for key in _MODULE['DESKTOP_FIRESTORE_DATABASE_ENV_NAMES']:
+        assert key not in _MANIFEST['environments'][env_name]['desktop_backend']['env']
+
+    env_config = deepcopy(_MANIFEST['environments'][env_name])
+    env_config['desktop_backend']['env'][name] = {'value': 'omi-uc1', 'category': 'service_discovery'}
+    monkeypatch.setitem(
+        _MODULE['main'].__globals__, '_load_yaml', lambda _path: {'environments': {env_name: env_config}}
+    )
+    Path(os.environ['GITHUB_OUTPUT']).write_text('', encoding='utf-8')
+    assert _MODULE['main']() == 0
+    assert f'firestore_database_env_vars<<{empty}\n{name}=omi-uc1\n{empty}\n' in _read_workflow_outputs()
+    entries = json.loads(state.read_text())['services']['desktop-backend']['env']
+    assert {'name': name, 'value': 'omi-uc1'} in entries
 
 
 def test_staged_desktop_production_controls_render_without_runtime_checkout(tmp_path):
@@ -953,6 +993,8 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             'OMI_LLM_GATEWAY_SERVICE_TOKEN',
             'OPENAI_API_KEY',
             'ENCRYPTION_SECRET',
+            'GOOGLE_MAPS_API_KEY',
+            'LANGCHAIN_API_KEY',
             'PINECONE_API_KEY',
             'REDIS_DB_PASSWORD',
         },
@@ -1583,6 +1625,9 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
                     lifecycle_record_pending_head=100,
                     batch_timeliness_leader=100,
                 )
+            if name in {'cloud_run/backend', 'cloud_run/backend-integration', 'cloud_run/backend-projection-pump'}:
+                # SCA-6364: count-verified list bookmarks serve on the list-serving API roles; shadow off.
+                wanted.update(conversation_list_bookmark=100, conversation_list_bookmark_shadow=0)
         assert json.loads(literal['value']) == wanted, name
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', literal['value'])
         # SCA-1750: prod listen/pusher read the same monthly doc as the Cloud Run billing

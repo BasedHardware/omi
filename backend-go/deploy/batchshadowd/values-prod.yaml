@@ -1,0 +1,5 @@
+environment: prod
+firestoreServiceAccount: omi-batch-shadow@based-hardware.iam.gserviceaccount.com
+resources:
+  requests: {cpu: 250m, memory: 128Mi}
+  limits: {memory: 512Mi}

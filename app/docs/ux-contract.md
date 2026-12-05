@@ -98,7 +98,8 @@ There are exactly two ways out, and they mean different things.
 | A removable **date** filter | `OmiDateFilterChip(start:, end:, onClear:)` — calendar glyph, localized date or `start – end`, ×; remove semantics `removeFilter` + the date | a raw `InputChip`, a filter with no way off |
 | A level (how sure Omi is, how close a voice is) | `OmiLevelMeter(level: 0–3, semanticsLabel:)` — three neutral steps; a newly filled step animates in (`OmiMotion.standard`) | a percentage, a coloured or traffic-light bar |
 | Loading indicator | `OmiSpinner` (small / regular / large) | `CircularProgressIndicator(` with a local colour and stroke (`raw-spinner`) |
-| Something happening live (Omi listening, a device syncing quietly) | `OmiLiveDot(live:)` — a small success-green dot that pulses while live and holds still otherwise (reduced motion: still); `OmiActivityRing(active:, child:)` — a thin spinning ring around a glyph, no text, hidden when idle | a local `AnimationController` pulse per page, a "Syncing…" label in a header |
+| Something happening live (Omi listening, work running quietly) | `OmiLiveDot(live:)` — a small success-green dot that pulses while live and holds still otherwise (reduced motion: still); `OmiActivityRing(active:, child:)` — a thin spinning ring around a glyph, no text, hidden when idle, and never around the pendant or another device's image | a local `AnimationController` pulse per page, a "Syncing…" label in a header |
+| A paired device's link state (Home header pill, phone mic sheet) | `DeviceGlyph(image:, size:, away:)` (`lib/pages/home/widgets/device_glyph.dart`) — the product image itself: full colour while connected, greyed and faded while away. Header pill labels are one line (`maxLines: 1`, `softWrap: false`) | a ring, a red slash or a badge on the device image (David, 2026-12-05) |
 | Locked card preview | `OmiLockedPreview(child:, label:, onPressed:)` — clips a child-only blur and a translucent surface beneath an `OmiButton.tertiary`; excludes the obscured content from touch and semantics | a dark strip with readable content overlapping its upgrade label |
 
 - Every tappable control is at least **44×44 pt** (48 dp on Android is fine), including the label
@@ -374,7 +375,13 @@ primary action (Finish: `test/widgets/finish_outcome_test.dart`).
    persistent status where the thing lives (the row, the header) and no toast. The app interrupts
    only when the reader has to do something or data is at risk.
 7. **One job, one path.** Two controls that do the same thing call the same function and give the
-   same feedback (Finish and Wrap Up; Share and the visibility menu).
+   same feedback (Finish and Wrap Up; Share and the visibility menu). The phone mic has one Start
+   (Record with Phone Mic in the sheet behind a disconnected or unpaired device pill, offered while
+   the capture layer says it may start; while it records the pill reads Phone and its running length)
+   and no Stop of its own: Finish on its Listening page, or End on its conversation, is one Finish request that
+   stops the phone, seals its audio and processes it, sent even when nothing was heard
+   (`finishLiveCapture`, `finishPhoneCapture`). A failed Finish reports failed; it never offers to
+   record again. A denied microphone says `micBlockedCannotRecord` with Open Settings.
 8. **The message names the cause.** `somethingWentWrong` is the last resort for a cause the app
    does not know, and then it carries Try Again (`generic-error`). A known cause has its own
    sentence and its own next step: offline, mic blocked (Open Settings), locked, timed out, and a

@@ -66,10 +66,10 @@
   },
   "planned": [],
   "waiver": {
-   "monthly_usd": 660,
+   "monthly_usd": 675,
    "by": "David Zhang",
    "date": "2026-11-23",
-   "reason": "PostHog /flags requests from Android 1.0.573 (about 2,245 users) and other old builds cannot be cut without user-visible flag fallbacks; return to 500 when they upgrade (SCA-3665)",
+   "reason": "PostHog /flags requests from Android 1.0.573 (about 2,245 users) and other old builds cannot be cut without user-visible flag fallbacks; return to 500 when they upgrade (SCA-3665). Raised from 660 to 675 on 2026-12-04 to keep MCP Active in full for the new-account retention indicators; the raise was made on the instruction of the retention goal owner, who is informing David, and David's own confirmation is pending",
    "expires": "2027-01-31"
   }
  },
@@ -291,7 +291,10 @@
     "Battery Reading Hidden",
     "Pendant Stop Question Shown",
     "Pendant Stop Question Answered",
-    "Pendant Stop Question Dismissed"
+    "Pendant Stop Question Dismissed",
+    "Capture Day Marked",
+    "Add MCP Server Opened",
+    "MCP Active"
    ],
    "note": "Listed events skip the default sample; later sample stages still apply to them. $-events (except $rageclick) and names containing the hog-source markers also pass; that rule lives in the function source, not in inputs."
   },
@@ -523,8 +526,11 @@
     "EQSs6AZn",
     "klKcLINq",
     "iooG6yDn",
-    "kJwJcJBo"
-   ]
+    "kJwJcJBo",
+    "yvbGT9lZ",
+    "clUvNw5z"
+   ],
+   "preserve_coverage": true
   },
   "Action Item Completed": {
    "est_events_per_day": 268,
@@ -573,7 +579,13 @@
   },
   "Add MCP Server Opened": {
    "est_events_per_day": 48,
-   "identified": true
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "QVNiUoLM"
+   ],
+   "note": "Mobile set-up screen for MCP. Kept in full as the first step of the new-account MCP set-up funnel.",
+   "preserve_coverage": true
   },
   "Announcement Dismissed": {
    "est_events_per_day": 128,
@@ -985,8 +997,10 @@
     "ym8miKtQ",
     "xkycBQGR",
     "nX4yHJZR",
-    "Ljh22BGA"
-   ]
+    "Ljh22BGA",
+    "clUvNw5z"
+   ],
+   "preserve_coverage": true
   },
   "Chat Message Shared": {
    "est_events_per_day": 5,
@@ -1064,8 +1078,11 @@
     "xkycBQGR",
     "nX4yHJZR",
     "Ljh22BGA",
-    "S9ejqxZf"
-   ]
+    "S9ejqxZf",
+    "yvbGT9lZ",
+    "clUvNw5z"
+   ],
+   "preserve_coverage": true
   },
   "Conversation Detail Search Query Entered": {
    "est_events_per_day": 10,
@@ -1095,8 +1112,11 @@
     "XZ1qwpqK",
     "p5559RUx",
     "xkycBQGR",
-    "nX4yHJZR"
-   ]
+    "nX4yHJZR",
+    "yvbGT9lZ",
+    "clUvNw5z"
+   ],
+   "preserve_coverage": true
   },
   "Conversation Memories Extracted": {
    "est_events_per_day": 71,
@@ -1204,8 +1224,10 @@
     "p5559RUx",
     "qUHlVokl",
     "xkycBQGR",
-    "nX4yHJZR"
-   ]
+    "nX4yHJZR",
+    "clUvNw5z"
+   ],
+   "preserve_coverage": true
   },
   "Daily Summary Notification Opened": {
    "est_events_per_day": 78,
@@ -1213,8 +1235,10 @@
    "purpose": "product",
    "reader": [
     "XmB2HA7t",
-    "qUHlVokl"
-   ]
+    "qUHlVokl",
+    "clUvNw5z"
+   ],
+   "preserve_coverage": true
   },
   "Daily Summary Settings Opened": {
    "est_events_per_day": 61,
@@ -1483,8 +1507,19 @@
    "sampled": "2% by the keep-list default since 2026-11-23 (David). Readers weight by omi_sample_pct."
   },
   "Diagnostics Opened": {
-   "est_events_per_day": 147,
-   "identified": true
+   "est_events_per_day": 176,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "dBArvDmg",
+    "8DN8vh4m",
+    "qE64hrrm",
+    "jJIyLEHM",
+    "IpHHQUJQ",
+    "Mvg5MnDK"
+   ],
+   "preserve_coverage": true,
+   "note": "The six daily, weekly and monthly charts on dashboard 2448778 currently see opens from a 2% sample of distinct IDs. Full capture recorded 4,215 opens over 24 UTC days (2026-11-04 through 2026-11-27). At 176/day and the modeled tiers in December 2026, moving to 100% would add about 5,174 identified events and $0.54 per 30 days. Restore full capture for absolute counts when the project budget allows."
   },
   "Diagnostics Send Failed": {
    "est_events_per_day": 7,
@@ -1745,8 +1780,10 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "p5559RUx"
-   ]
+    "p5559RUx",
+    "clUvNw5z"
+   ],
+   "preserve_coverage": true
   },
   "Integration Disconnected": {
    "est_events_per_day": 7,
@@ -1855,8 +1892,14 @@
    "purpose": "product"
   },
   "MCP Active": {
-   "est_events_per_day": 4471,
-   "identified": true
+   "est_events_per_day": 4664,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "QVNiUoLM"
+   ],
+   "note": "Server marker (backend/utils/mcp_analytics.py): at most one row per uid and client per UTC day, when an MCP client makes any authenticated request; it never qualifies as activity by itself. Kept in full for the new-account MCP set-up funnel (opened set-up, connected, retrieved). Estimate: 7 days to 2026-12-05T00:00Z, stored rows reweighted by omi_sample_pct (2%), so it rests on a small sample of accounts; replace it with a 7-day count once kept in full.",
+   "preserve_coverage": true
   },
   "MCP Docs Opened": {
    "est_events_per_day": 7,
@@ -1873,7 +1916,7 @@
    "reader": [
     "web/admin/lib/wall-mcp.ts"
    ],
-   "note": "Off in the desired state (David, 2026-11-23). Live keeps it until the MCP Daily Activity rollup's first full UTC day matches the raw-row reader in wall-mcp; the release owner applies only then, and apply.py drift reports this one difference until that apply."
+   "note": "Off in the desired state (David, 2026-11-23). Live keeps it until the release owner applies the checked-in file (step B in web/admin/docs/posthog-events.md); apply.py drift reports this one difference until then. The condition for that apply is met: on each full UTC day 2026-11-30..12-04 the MCP Daily Activity rollup's accounts and raw call totals equalled the raw rows."
   },
   "Memories Cache Reconcile": {
    "est_events_per_day": 460,
@@ -2237,6 +2280,11 @@
    "purpose": "debug"
   },
   "Orphan Audio Recovery": {
+   "est_events_per_day": 2050,
+   "identified": true,
+   "purpose": "debug"
+  },
+  "Orphan Audio Receiptless Custody": {
    "est_events_per_day": 2050,
    "identified": true,
    "purpose": "debug"
@@ -3219,6 +3267,11 @@
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
    ]
   },
+  "WAL Receipt Recovery": {
+   "est_events_per_day": 1000,
+   "identified": true,
+   "purpose": "debug"
+  },
   "WAL Reconcile Poll Summary": {
    "est_events_per_day": 177871,
    "identified": true,
@@ -3487,13 +3540,16 @@
    ]
   },
   "MCP Daily Activity": {
-   "est_events_per_day": 7700,
+   "est_events_per_day": 5300,
    "identified": true,
    "purpose": "product",
    "reader": [
-    "web/admin/lib/wall-mcp.ts"
+    "web/admin/lib/wall-mcp.ts",
+    "clUvNw5z",
+    "QVNiUoLM"
    ],
-   "note": "Server rollup (backend/utils/mcp_daily_rollup.py): cumulative snapshot per uid/client/UTC day at most once per 30 min, plus one after the day ends. Estimate is an upper bound from 7 days to 2026-11-23: 44,553 active 30-minute windows (6,365/day) plus 1,310 actor-client-days of final snapshots. Sent with $process_person_profile false, but uids with a person bill as identified."
+   "note": "Server rollup (backend/utils/mcp_daily_rollup.py): cumulative snapshot per uid/client/UTC day at most once per 30 min, plus one after the day ends. Estimate: mean stored rows over the six full UTC days 2026-11-29..12-04 (4,679 to 5,797 a day), rounded up; it replaces the pre-launch upper bound of 7,700. On each of 2026-11-30..12-04 the rollup's accounts and raw call totals equalled the raw MCP Tool Use Succeeded rows. Sent with $process_person_profile false, but uids with a person bill as identified.",
+   "preserve_coverage": true
   },
   "Battery Reading Hidden": {
    "est_events_per_day": 300,
@@ -3527,6 +3583,25 @@
    "reader": [
     "contracts/analytics/consumers/pendant-stop-question.sql"
    ]
+  },
+  "Capture Day Marked": {
+   "est_events_per_day": 2250,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "2oBtdgQk"
+   ],
+   "note": "Server mark (backend/utils/capture_day_mark.py): at most one row per account per captured UTC day, sent when the account's first kept live, sync or desktop conversation from that day is stored. Kept in full because its reader counts captured days per account. The estimate predates first data and is the midpoint of two measured bounds over 2026-11-21..27, the last full week before the keep-list default sampled the phone events at 2%: the mean daily number of accounts whose app reported a saved, kept conversation (Memory Created) or a desktop recording (about 1,900, low because the app does not see conversations created while it is closed), and the mean daily number of accounts with any phone or desktop capture event (about 2,610, high because a session with no kept conversation sends no mark). Replace it with a 7-day count once live.",
+   "preserve_coverage": true
+  },
+  "Capture Stall Episode": {
+   "est_events_per_day": 3900,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/capture-stall-prevalence.hogql"
+   ],
+   "note": "Pre-release sizing assumption (SCA-6567): one entry and at most one clear per condition per pendant user-day, while capture-stall-nudge-v1 resolves to shadow. Sized from the looser wedge signals measured in PostHog over 30 days to 2026-12-05 (upload_silence about 1,212 users/day, Local WAL Stuck about 738 users/day), assuming each stalled user-day also shows the matching signal that day: 2 x (1,212 + 738) = 3,900. Sampled at the 2% keep-list default, about 78 stored rows a day. Replace it with a 7-day count reweighted by omi_sample_pct once live."
   }
  }
 }

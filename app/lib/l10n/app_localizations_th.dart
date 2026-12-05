@@ -13,7 +13,7 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'แชร์เวลาบันทึกที่แน่นอนของแต่ละช่วง สถานะการอัปโหลดและการยืนยัน รวมถึงสถานะอุปกรณ์กับฝ่ายสนับสนุน Omi ทุกประมาณ 12 ชั่วโมง รายงานจะเชื่อมโยงกับบัญชีของคุณและเก็บไว้ 30 วัน โดยไม่มีเสียงหรือข้อความสนทนา เมื่อเปิดหน้าจอนี้ ระบบจะส่งรายงานด้วย โดยส่งไม่เกินหนึ่งครั้งต่อนาที';
+      'ส่งเวลาบันทึก สถานะการอัปโหลด และสถานะอุปกรณ์ให้ฝ่ายสนับสนุน Omi เพื่อช่วยตรวจสอบรายการบันทึกที่หายไป รายงานไม่มีเสียงหรือข้อความถอดเสียง';
 
   @override
   String get sessionExpiredSignInAgain => 'เซสชันหมดอายุ — ลงชื่อเข้าใช้อีกครั้ง';
@@ -16547,4 +16547,78 @@ class AppLocalizationsTh extends AppLocalizations {
   String pairingNotNearbyCount(int count) {
     return 'ไม่อยู่ใกล้ ($count)';
   }
+
+  @override
+  String get recapRecordedTitle => 'บันทึกแล้ว';
+
+  @override
+  String get recapRecordedExplainer => 'เสียงพูดที่บันทึกไว้ในการสนทนาของสรุปนี้';
+
+  @override
+  String get recapScreenTimeTitle => 'เวลาหน้าจอ';
+
+  @override
+  String get recapScreenTimeExplainer => 'จาก Omi สำหรับ Mac ช่วงพักที่ยาวเกิน 5 นาทีจะไม่นับ';
+
+  @override
+  String get recapNoMemories => 'ไม่มีความทรงจำใหม่ในสรุปนี้';
+
+  @override
+  String get recapNoTasks => 'ไม่มีงานใหม่ในสรุปนี้';
+
+  @override
+  String get newOwnerOfferTitle => 'ก่อนจะไป';
+
+  @override
+  String get newOwnerOfferSubtitle => 'รับ Omi Pro ปีแรกในราคาพิเศษสำหรับเจ้าของใหม่ ครั้งเดียวเท่านั้น';
+
+  @override
+  String get newOwnerOfferPeriod => 'สำหรับปีแรก';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'จากนั้น $regular/ปี ยกเลิกได้ทุกเมื่อ';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'ข้อเสนอสิ้นสุด $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'รับข้อเสนอ';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'เรียกเก็บ $price วันนี้ ต่ออายุที่ $regular/ปี เว้นแต่คุณยกเลิกที่ การตั้งค่า > แผนและการใช้งาน';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro ปีแรกในราคา $price ถึง $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'วันสุดท้ายของราคาเจ้าของใหม่';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'ราคา $price สำหรับ Pro ปีแรกสิ้นสุด $date';
+  }
+
+  @override
+  String get deviceLinkNotConnected => 'ไม่ได้เชื่อมต่อ';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'ไม่ได้เชื่อมต่อตั้งแต่ $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device ไม่อยู่ในบริเวณใกล้เคียง';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'นำอุปกรณ์มาใกล้ตัว หรือตรวจสอบว่าชาร์จแบตเตอรี่ไว้แล้ว';
 }

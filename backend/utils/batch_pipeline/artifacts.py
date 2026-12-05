@@ -24,6 +24,7 @@ from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline import leaf_timings
 from utils.batch_pipeline import voice_centroids
 from utils.batch_pipeline.source_audio import MAGIC as RECORD_MAGIC, materialize, read_reference
+from config.record_wal_storage import canonical_regional_bucket
 from config.refactor_modes import default_on
 from utils.other.gcs_read_reuse import ReadMemo, REPLACEMENT_CALLS, avoided
 from utils.batch_pipeline.upload_policy import (
@@ -370,6 +371,7 @@ class ArtifactStore:
             allowed = {
                 os.getenv('BUCKET_PRIVATE_CLOUD_SYNC', 'omi-private-cloud-sync'),
                 os.getenv('BUCKET_AUDIO_DERIVED', '').strip(),
+                canonical_regional_bucket(),
             }
 
             memo = ReadMemo()

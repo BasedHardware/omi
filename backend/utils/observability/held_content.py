@@ -1,7 +1,7 @@
 """Held-content ramp signals. Labels are closed sets and never identify a person.
 
 Counters are armed at import so a quiet process still exports zero. Fleet gauges
-stay absent until the redrive scheduler publishes one snapshot. Read each gauge
+are NaN until the redrive scheduler publishes one snapshot. Read each gauge
 from the replica whose snapshot timestamp is newest. Do not sum() them, and do
 not max() the gauge itself: a previous replica can still export an older value.
 
@@ -12,6 +12,7 @@ is an empty population, or a dated hold listed at the snapshot clock.
 
 import logging
 import time
+from typing import TypeGuard
 
 from prometheus_client import Counter, Gauge, Histogram
 
@@ -87,11 +88,6 @@ PENDING_COUNT = Gauge(
     'Pending held items in the redrive fleet snapshot. Read the replica whose '
     'omi_held_content_fleet_snapshot_timestamp_seconds is newest; do not sum() or max() this gauge',
 )
-PENDING_SECONDS = Gauge(
-    'omi_held_content_pending_seconds',
-    'Pending held seconds in the redrive fleet snapshot. Read the replica whose '
-    'omi_held_content_fleet_snapshot_timestamp_seconds is newest; do not sum() or max() this gauge',
-)
 UNDATED_PENDING = Gauge(
     'omi_held_content_undated_pending_count',
     'Pending holds with no positive listed_at in the redrive fleet snapshot. '
@@ -148,6 +144,11 @@ FLEET_SNAPSHOT_TIMESTAMP = Gauge(
     'Unix time of the latest held-content fleet snapshot on this process. '
     'Select sibling gauges from the replica where this equals the max',
 )
+# A replica without a successful sweep has no measurement. PromQL consumers
+# select values using the successful-snapshot timestamp.
+for _fleet_gauge in (PENDING_COUNT, OLDEST_AGE, UNDATED_PENDING, BACKLOG):
+    _fleet_gauge.set(float('nan'))
+
 ERASURE = Counter('omi_held_content_erasure', 'Held erasure failures and post-delete publication', ['outcome'])
 PUBLICATION_RETRY = Counter(
     'omi_held_content_publication_retry',
@@ -297,10 +298,8 @@ def record_deferred_seconds(seconds: float) -> None:
         logger.warning('event=held_content_metric outcome=dropped')
 
 
-def _gauge_number(value, *, whole: bool) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
-        return 0
-    return int(value) if whole else float(value)
+def _is_count(value: object) -> TypeGuard[int]:
+    return type(value) is int and value >= 0
 
 
 def publish_fleet(snapshot: dict, *, now: float | None = None) -> None:
@@ -313,10 +312,12 @@ def publish_fleet(snapshot: dict, *, now: float | None = None) -> None:
     """
     moment = time.time() if now is None else now
     body = snapshot or {}
-    pending_count = _gauge_number(body.get('pending_count'), whole=True)
-    pending_seconds = _gauge_number(body.get('pending_seconds'), whole=False)
-    backlog = _gauge_number(body.get('backlog_items'), whole=True)
-    undated = _gauge_number(body.get('undated_pending'), whole=True)
+    pending_count = body.get('pending_count')
+    backlog = body.get('backlog_items')
+    undated = body.get('undated_pending')
+    if not (_is_count(pending_count) and _is_count(backlog) and _is_count(undated)):
+        logger.warning('event=held_content_metric outcome=invalid_snapshot')
+        return
     listed = body.get('oldest_listed_at')
     if isinstance(listed, bool) or not isinstance(listed, (int, float)) or listed <= 0:
         age = UNDATED_OLDEST_AGE_SENTINEL if pending_count > 0 else 0.0
@@ -325,7 +326,6 @@ def publish_fleet(snapshot: dict, *, now: float | None = None) -> None:
     try:
         OLDEST_AGE.set(age)
         PENDING_COUNT.set(pending_count)
-        PENDING_SECONDS.set(pending_seconds)
         UNDATED_PENDING.set(undated)
         BACKLOG.set(backlog)
         FLEET_SNAPSHOT_TIMESTAMP.set(moment)

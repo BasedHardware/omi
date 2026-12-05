@@ -213,9 +213,12 @@ def test_batch_store_retries_with_fresh_single_attempt_transactions(monkeypatch)
     client.transaction.side_effect = new_transaction
     store = batch_pipeline_store.FirestoreStore('batch_pipeline_dev', firestore_client=client)
     body_calls = []
+    committed_views = []
+    monkeypatch.setattr(batch_pipeline_store.batch_pipeline_queue_flow, 'observe_commit', committed_views.append)
 
     assert store.run(lambda tx: body_calls.append(tx) or True) is True
     assert len(body_calls) == 2
+    assert committed_views == [body_calls[-1]]
     assert [tx._max_attempts for tx in transactions] == [1, 1]
     assert [tx.commits for tx in transactions] == [1, 1]
 
@@ -226,6 +229,8 @@ def test_batch_store_kill_switch_restores_single_legacy_attempt(monkeypatch):
     client = Mock()
     transaction = AlwaysAbortedTransaction()
     client.transaction.return_value = transaction
+    observe = Mock()
+    monkeypatch.setattr(batch_pipeline_store.batch_pipeline_queue_flow, 'observe_commit', observe)
     store = batch_pipeline_store.FirestoreStore('batch_pipeline_dev', firestore_client=client)
 
     with pytest.raises(ValueError) as caught:
@@ -234,6 +239,7 @@ def test_batch_store_kill_switch_restores_single_legacy_attempt(monkeypatch):
     assert isinstance(caught.value.__cause__, Aborted)
     client.transaction.assert_called_once_with()
     assert transaction.commits == 5
+    observe.assert_not_called()
 
 
 def test_exhausted_batch_store_contention_names_the_tables_never_the_keys(monkeypatch, caplog):

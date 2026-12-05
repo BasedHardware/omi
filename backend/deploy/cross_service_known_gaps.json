@@ -138,6 +138,10 @@
       "why": "2026-12-01: only the recovery window pass reads it (QuarantineRecovery.plan_windows, started by Serving.dispatch_fresh_recovery on the integration maintenance leader); the worker imports config transitively and never runs that pass."
     },
     {
+      "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS",
+      "why": "SCA-6641: only the backend-integration recovery leader runs the catch-up or parking scans; the GPU worker does not run serving recovery loops and keeps the setting off."
+    },
+    {
       "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS",
       "why": "Margin-40 PR25539 panel F4 requires integration-only cadence, 2026-11-17: this cadence belongs only to the integration projection sweep/supervisor. The worker entrypoint runs Pump/Scheduler, not Projection.sweep or Serving.supervise; the import-closure inventory over-approximates execution. Retain the excluded worker defaults. The deploy-contract test pins this exact integration/worker distinction; no general reader-split exemption."
     },
