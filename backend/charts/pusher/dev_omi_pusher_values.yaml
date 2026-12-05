@@ -670,3 +670,10 @@ affinity:
               operator: In
               values:
                 - dev
+
+# The development rehearsal uses the existing protected workflow after the
+# gateway, slot images and synthetic traffic driver have been qualified.
+weightedRehearsal:
+  enabled: false
+  attemptsFloor: 20
+  readyFloor: 1

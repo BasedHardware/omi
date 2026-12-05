@@ -113,6 +113,12 @@ ARG OMI_RELEASE_SHA=unknown
 ENV OMI_RELEASE_SHA=${OMI_RELEASE_SHA}
 LABEL org.opencontainers.image.revision=${OMI_RELEASE_SHA}
 
+FROM app AS pusher-weighted-gateway
+CMD ["python", "-m", "pusher.weighted_gateway"]
+ARG OMI_RELEASE_SHA=unknown
+ENV OMI_RELEASE_SHA=${OMI_RELEASE_SHA}
+LABEL org.opencontainers.image.revision=${OMI_RELEASE_SHA}
+
 # Realtime pusher: the pusher lock and the whitelisted source surface of
 # backend/pusher/Dockerfile, on the shared OS layer.
 FROM os-base AS pusher

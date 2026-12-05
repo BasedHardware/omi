@@ -291,6 +291,10 @@ def render_gke_report(
             deployment_name = f'{release_prefix}-backend-listen'
         if deployment_name not in deployment_names:
             deployment_names.append(deployment_name)
+        if deployment_name == f'{release_prefix}-pusher':
+            slot_b = f'{deployment_name}-slot-b'
+            if slot_b in deployments and slot_b not in deployment_names:
+                deployment_names.append(slot_b)
         original = deployments.get(deployment_name, {})
         companion = (original.get('metadata', {}).get('annotations') or {}).get('omi.ai/required-companion-deployment')
         if companion:

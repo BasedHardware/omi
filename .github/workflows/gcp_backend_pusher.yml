@@ -85,6 +85,17 @@ on:
         default: false
         type: boolean
 
+      pusher_weighted_rehearsal:
+        description: 'Protected development Pusher weighted rehearsal operation'
+        required: false
+        default: disabled
+        type: choice
+        options:
+          - disabled
+          - permissions
+          - run
+          - trip
+
 # The LLM Gateway path reapplies shared backend-secrets; standalone pusher only
 # mutates its own GKE release and therefore keeps a separate environment lock.
 # B5 (named by David, 2026-10-19 fourth round #9): every prod deploy writer shares the
@@ -113,8 +124,149 @@ env:
   REGION: us-central1
 
 jobs:
+  pusher-weighted-rehearsal:
+    if: inputs.pusher_weighted_rehearsal != '' && inputs.pusher_weighted_rehearsal != 'disabled'
+    environment: development
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    # 180 minutes fixed (including minimum bakes and restore reserve), plus
+    # 150 minutes of shared additional wait, within the 360-minute job ceiling.
+    timeout-minutes: 360
+    steps:
+      - name: Validate development-only rehearsal dispatch
+        env:
+          WEIGHTED_MODE: ${{ inputs.pusher_weighted_rehearsal }}
+          TARGET_ENV: ${{ inputs.environment }}
+          TARGET_SERVICE: ${{ env.SERVICE }}
+          SOURCE: ${{ inputs.branch }}
+          IMAGE_ONLY: ${{ inputs.pusher_image_only }}
+          CANARY_ONLY: ${{ inputs.pusher_canary_only }}
+          QUALIFIED_DIGEST: ${{ inputs.pusher_image_digest }}
+          QUALIFICATION_RUN: ${{ inputs.pusher_dev_qualification_run_id }}
+          ROLE_DIGEST: ${{ inputs.pusher_role_image_digest }}
+          IMAGE_ONLY_EVIDENCE: ${{ inputs.pusher_image_only_evidence }}
+          SKIP_CAPACITY: ${{ inputs.skip_live_capacity_gate }}
+          SKIP_LOCK: ${{ inputs.break_glass_lock }}
+          BREAK_GLASS_CONFIRM: ${{ inputs.break_glass_confirm }}
+          BREAK_GLASS_REASON: ${{ inputs.break_glass_reason }}
+        run: |
+          set -euo pipefail
+          case "$WEIGHTED_MODE" in permissions|run|trip) ;; *) exit 1 ;; esac
+          if [[ "$GITHUB_REPOSITORY" != BasedHardware/omi || "$GITHUB_REF" != refs/heads/main ||
+                "$GITHUB_SHA" != "$GITHUB_WORKFLOW_SHA" || "$GITHUB_RUN_ATTEMPT" != 1 ||
+                "$TARGET_ENV" != development || "$TARGET_SERVICE" != pusher || "$SOURCE" != main ||
+                ( -n "$IMAGE_ONLY" && "$IMAGE_ONLY" != disabled ) || "$CANARY_ONLY" == true ||
+                "$SKIP_CAPACITY" == true || "$SKIP_LOCK" == true ||
+                -n "$QUALIFIED_DIGEST" || -n "$QUALIFICATION_RUN" || -n "$ROLE_DIGEST" ||
+                -n "$IMAGE_ONLY_EVIDENCE" || -n "$BREAK_GLASS_CONFIRM" || -n "$BREAK_GLASS_REASON" ]]; then
+            echo "Weighted rehearsal admission requires a separate first-attempt main dispatch to development Pusher." >&2
+            exit 1
+          fi
+
+          echo "PUSHER_WEIGHTED_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Check out immutable rehearsal controls
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Google Auth (development WIF)
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github
+          service_account: omi-ci-deployer-dev@based-hardware-dev.iam.gserviceaccount.com
+
+      - name: Set up gcloud and the GKE auth plugin
+        uses: google-github-actions/setup-gcloud@v3
+        with:
+          install_components: gke-gcloud-auth-plugin
+
+      - name: Get refreshable development GKE credentials
+        env:
+          GKE_CLUSTER: ${{ vars.GKE_CLUSTER }}
+          CLOUDSDK_CONTAINER_USE_APPLICATION_DEFAULT_CREDENTIALS: 'true'
+        run: |
+          set -euo pipefail
+          export KUBECONFIG="$RUNNER_TEMP/pusher-weighted-kubeconfig"
+          gcloud container clusters get-credentials "$GKE_CLUSTER" --region "$REGION" --project based-hardware-dev
+          echo "KUBECONFIG=$KUBECONFIG" >> "$GITHUB_ENV"
+
+      - name: Read development rehearsal permissions
+        run: |
+          set -euo pipefail
+          namespace=dev-omi-backend
+          fail=0
+          while read -r verb resource subresource; do
+            flags=()
+            if [[ -n "$subresource" ]]; then flags+=("$subresource"); fi
+            if result=$(kubectl auth can-i "$verb" "$resource" -n "$namespace" "${flags[@]}"); then
+              printf 'ALLOW %s %s %s in %s\n' "$verb" "$resource" "$subresource" "$namespace"
+            elif [[ "$result" == no ]]; then
+              printf 'DENY %s %s %s in %s\n' "$verb" "$resource" "$subresource" "$namespace" >&2
+              fail=1
+            else
+              printf 'UNVERIFIED %s %s %s in %s\n' "$verb" "$resource" "$subresource" "$namespace" >&2
+              fail=1
+            fi
+          done <<'PERMISSIONS'
+          get configmaps
+          create configmaps
+          patch configmaps
+          get deployments.apps
+          list deployments.apps
+          create deployments.apps
+          list replicasets.apps
+          list pods
+          get pods --subresource=proxy
+          create pods --subresource=portforward
+          list endpointslices.discovery.k8s.io
+          create jobs.batch
+          get jobs.batch
+          create services
+          PERMISSIONS
+          if ! kubectl auth can-i get services/dev-kube-prometheus-stack-prometheus --subresource=proxy -n dev-omi-monitoring; then
+            echo 'DENY or UNVERIFIED get services/proxy in dev-omi-monitoring' >&2
+            fail=1
+          fi
+          exit "$fail"
+
+      - name: Install rehearsal verifier dependencies
+        if: inputs.pusher_weighted_rehearsal != 'permissions'
+        run: python3 -m pip install -q pyyaml
+
+      - name: Run weighted development rehearsal
+        if: inputs.pusher_weighted_rehearsal != 'permissions'
+        working-directory: backend
+        env:
+          WEIGHTED_MODE: ${{ inputs.pusher_weighted_rehearsal }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -m scripts.pusher_canary_rehearsal "$WEIGHTED_MODE" --output-dir "$RUNNER_TEMP/pusher-weighted"
+
+      - name: Restore recorded route after failure or cancellation
+        if: always() && (failure() || cancelled()) && inputs.pusher_weighted_rehearsal != 'permissions'
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          if [[ -f "$RUNNER_TEMP/pusher-weighted/journal.json" ]]; then
+            python3 -m scripts.pusher_canary_rehearsal restore --output-dir "$RUNNER_TEMP/pusher-weighted"
+          fi
+
+      - name: Upload the weighted development receipt
+        if: always() && inputs.pusher_weighted_rehearsal != 'permissions'
+        uses: actions/upload-artifact@v7
+        with:
+          name: pusher-weighted-development-receipt
+          path: ${{ runner.temp }}/pusher-weighted
+          if-no-files-found: ignore
+          retention-days: 90
+
   deploy:
-    if: inputs.pusher_image_only == '' || inputs.pusher_image_only == 'disabled'
+    if: (inputs.pusher_weighted_rehearsal == '' || inputs.pusher_weighted_rehearsal == 'disabled') && (inputs.pusher_image_only == '' || inputs.pusher_image_only == 'disabled')
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     env:
       # A canary_only run stops after the isolated canary and its inverse receipt.
@@ -1293,7 +1445,7 @@ jobs:
           telegram_chat_id: ${{ secrets.TELEGRAM_CHAT_ID }}
 
   pusher-image-only:
-    if: inputs.pusher_image_only != '' && inputs.pusher_image_only != 'disabled'
+    if: (inputs.pusher_weighted_rehearsal == '' || inputs.pusher_weighted_rehearsal == 'disabled') && inputs.pusher_image_only != '' && inputs.pusher_image_only != 'disabled'
     environment: prod
     permissions:
       actions: read
