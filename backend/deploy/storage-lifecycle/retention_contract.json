@@ -104,6 +104,15 @@
                   "max_age_days": {"merged/": 3, "playback/": 30}, "noncurrent_cleanup": true,
                   "ruling": "pending", "source": ["erasure_immediate", "declared_caches", "user_controlled_voice"]}
     },
+    "omi-audio-canonical-uc1": {
+      "env": "BUCKET_AUDIO_CANONICAL_REGIONAL",
+      "project": "based-hardware",
+      "protected_prefixes": ["record-wal/", "raw-live/", "audio-outbox/"],
+      "holds": ["source_audio"],
+      "ceiling": {"soft_delete_seconds_max": 0, "versioning": true,
+                  "retain_until_user_deletes": ["record-wal/", "raw-live/", "audio-outbox/"],
+                  "source": ["erasure_immediate", "user_controlled_voice"]}
+    },
     "speech-profiles": {
       "env": "BUCKET_SPEECH_PROFILES",
       "project": "based-hardware",

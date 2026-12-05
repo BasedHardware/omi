@@ -63,6 +63,14 @@ class Harness:
         class Redis:
             pubsub = Subscription
 
+            async def mget(self, keys):
+                completed = {
+                    sync_jobs.receipt_note_key(OWNER, job_id)
+                    for job_id, job in harness.jobs.items()
+                    if job.get('status') == 'completed'
+                }
+                return ['1' if key in completed else None for key in keys]
+
         async def get_redis():
             return Redis()
 
@@ -96,6 +104,8 @@ class Harness:
 
     def start(self, *job_ids):
         class Request:
+            headers = {'x-app-version': '1.0.601'}
+
             async def is_disconnected(self):
                 return False
 
