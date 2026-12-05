@@ -615,7 +615,6 @@ class WalFileManager {
             });
             _scheduleLiveWalReceiptRetirement();
           });
-          _scheduleLiveWalReceiptRetirement();
         },
       );
 

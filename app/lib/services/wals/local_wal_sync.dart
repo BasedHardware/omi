@@ -3998,12 +3998,16 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           batchWals,
           generation,
           batchNowSeconds,
-        )) return resp;
+        )) {
+          return resp;
+        }
         if (!await reserveClockRecoveryBudget(
           batchWals,
           generation,
           batchNowSeconds,
-        )) return resp;
+        )) {
+          return resp;
+        }
         if (!_isCurrent(generation) || passCancelled()) {
           for (final wal in batchWals) {
             wal.isSyncing = false;

@@ -762,10 +762,11 @@ void main() {
         'injected receipt publication failure',
       );
       LiveWalReceipt.syncDirectoryForTesting = (directory) async {
-        if (directory.path == staging.path)
+        if (directory.path == staging.path) {
           throw const FileSystemException(
             'injected staging cleanup sync failure',
           );
+        }
       };
       LiveWalReceipt.writeReceiptForTesting = (file, body) async {
         await file.writeAsString(body.substring(0, 12), flush: true);
@@ -809,10 +810,11 @@ void main() {
         '${LiveWalReceipt.directory(dir).path}/staging',
       );
       LiveWalReceipt.syncDirectoryForTesting = (directory) async {
-        if (directory.path == staging.path)
+        if (directory.path == staging.path) {
           throw const FileSystemException(
             'injected staging cleanup sync failure',
           );
+        }
       };
       LiveWalReceipt.writeReceiptForTesting = (file, body) async {
         await file.writeAsString(body.substring(0, 12), flush: true);
@@ -1117,10 +1119,11 @@ void main() {
       LiveWalReceipt.syncDirectoryForTesting = (directory) async {
         if (directory.path != dir.path) return;
         syncCalls++;
-        if (!allowSync)
+        if (!allowSync) {
           throw const FileSystemException(
             'injected persistent directory sync failure',
           );
+        }
       };
       LiveWalReceipt.directorySyncElapsedForTesting = () => syncElapsed;
       final events = <WalWriteReceipt>[];
@@ -2431,10 +2434,11 @@ void main() {
       'receipt custody distinguishes publication and index failures ($indexFails)',
       () async {
         final directory = LiveWalReceipt.directory(dir);
-        if (!indexFails)
+        if (!indexFails) {
           await File(
             directory.path,
           ).writeAsString('cannot create receipt directory');
+        }
         var failWrite = false;
         var persistCalls = 0;
         final writer = await ledger(
@@ -2571,10 +2575,11 @@ void main() {
       LiveWalReceipt.syncDirectoryForTesting = (directory) async {
         expect(directory.path, dir.path);
         directorySyncCalls++;
-        if (!allowDirectorySync)
+        if (!allowDirectorySync) {
           throw const FileSystemException(
             'injected index directory sync failure',
           );
+        }
       };
 
       await WalFileManager.retireCommittedLiveWalReceipts(

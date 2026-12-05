@@ -800,7 +800,9 @@ class LiveWalReceipt {
                 record.length,
                 record.binding.digest,
               ) ||
-              !mayDelete(name)) continue;
+              !mayDelete(name)) {
+            continue;
+          }
           await audio.delete();
           removed++;
           await retireAfterFileDeletion(audio, record.wal);
