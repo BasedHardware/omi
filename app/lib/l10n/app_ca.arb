@@ -5060,5 +5060,9 @@
     "connectAgentLinkOnce": "L'enllaç funciona només un cop i caduca al cap d'1 hora.",
     "connectAgentNewLinkShort": "Nou enllaç",
     "onboardingAiToolsNone": "No utilitzo eines d'IA",
-    "onboardingAiToolsPick": "Trieu-ne una per connectar-la a Omi."
+    "onboardingAiToolsPick": "Trieu-ne una per connectar-la a Omi.",
+    "deviceLinkNotConnected": "No connectat",
+    "deviceLinkNotConnectedSince": "No connectat des de {time}",
+    "deviceLinkNotNearby": "{device} no és a prop",
+    "deviceLinkNotNearbyHint": "Apropeu-lo o comproveu que està carregat"
 }

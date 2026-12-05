@@ -5060,5 +5060,9 @@
     "connectAgentLinkOnce": "Odkaz funguje pouze jednou a jeho platnost vyprší po 1 hodině.",
     "connectAgentNewLinkShort": "Nový odkaz",
     "onboardingAiToolsNone": "Nepoužívám AI nástroje",
-    "onboardingAiToolsPick": "Vyberte jeden a připojte jej k Omi."
+    "onboardingAiToolsPick": "Vyberte jeden a připojte jej k Omi.",
+    "deviceLinkNotConnected": "Nepřipojeno",
+    "deviceLinkNotConnectedSince": "Nepřipojeno od {time}",
+    "deviceLinkNotNearby": "{device} není poblíž",
+    "deviceLinkNotNearbyHint": "Přibližte jej nebo zkontrolujte, zda je nabitý"
 }

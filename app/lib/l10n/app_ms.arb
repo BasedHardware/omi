@@ -5060,5 +5060,9 @@
     "connectAgentLinkOnce": "Pautan ini berfungsi sekali sahaja dan tamat tempoh dalam 1 jam.",
     "connectAgentNewLinkShort": "Pautan Baharu",
     "onboardingAiToolsNone": "Saya tidak menggunakan alat AI",
-    "onboardingAiToolsPick": "Pilih satu untuk menyambungkannya ke Omi."
+    "onboardingAiToolsPick": "Pilih satu untuk menyambungkannya ke Omi.",
+    "deviceLinkNotConnected": "Tidak disambungkan",
+    "deviceLinkNotConnectedSince": "Tidak disambungkan sejak {time}",
+    "deviceLinkNotNearby": "{device} tidak berdekatan",
+    "deviceLinkNotNearbyHint": "Bawa lebih dekat atau semak sama ada ia dicas"
 }

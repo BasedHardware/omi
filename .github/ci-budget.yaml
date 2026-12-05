@@ -1865,13 +1865,31 @@
       "budget_p50_minutes": 25,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 3,
-      "if": null,
+      "expected_runs_per_day": 2,
+      "if": "inputs.mode != 'worker-env-only'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Manual prod/dev deploy, about one dispatch a day; B5 (2026-10-19) adds only the break_glass_lock dispatch input, no new trigger. 2026-10-24 adds the diarizer-batch service option (W1: a CI path for the prod-omi-diarizer-batch Helm release, still manual-only dispatch); the one-minute bump records the trigger change; SCA-2149: opt-in preserve-live dispatch inputs add bounded inventory/dry-run/CAS/spec verification calls; reserve one minute p50 headroom, no new automatic runs or jobs; SCA-2160 review repair: isolate the helper in a single-file immutable checkout and route rollback through the same writer; reserve one further minute for the additional checkout, with no new job or automatic trigger; SCA-2944 (David 2026-11-19): the worker_dry_run input adds a no-write dry-run step (server dry-runs only, no build or push) on manual dispatch; one minute p50 headroom records the trigger change, with no new job or automatic trigger; SCA-3276 forecasts up to two additional manual dispatches on a rollout day (one API-server plan and one apply) alongside the existing daily dispatch budget. The p50 estimate and PR minute caps are unchanged. SCA-2225 reserves one minute of p50 planning headroom for the dispatch inventory change at the existing manual run forecast.",
+      "rationale": "Manual prod/dev deploy, about one dispatch a day; B5 (2026-10-19) adds only the break_glass_lock dispatch input, no new trigger. 2026-10-24 adds the diarizer-batch service option (W1: a CI path for the prod-omi-diarizer-batch Helm release, still manual-only dispatch); the one-minute bump records the trigger change; SCA-2149: opt-in preserve-live dispatch inputs add bounded inventory/dry-run/CAS/spec verification calls; reserve one minute p50 headroom, no new automatic runs or jobs; SCA-2160 review repair: isolate the helper in a single-file immutable checkout and route rollback through the same writer; reserve one further minute for the additional checkout, with no new job or automatic trigger; SCA-2944 (David 2026-11-19): the worker_dry_run input adds a no-write dry-run step (server dry-runs only, no build or push) on manual dispatch; one minute p50 headroom records the trigger change, with no new job or automatic trigger; SCA-3276 forecasts up to two additional manual dispatches on a rollout day (one API-server plan and one apply) alongside the existing daily dispatch budget. The p50 estimate and PR minute caps are unchanged. SCA-2225 reserves one minute of p50 planning headroom for the dispatch inventory change at the existing manual run forecast. SCA-6559 assigns one of the three manual dispatches on a rehearsal day to the mutually exclusive env rehearsal job.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "gcp_diarizer.yml/worker-env-rehearsal": {
+      "budget_p50_minutes": 5,
+      "display_name": "worker-env-rehearsal",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 1,
+      "if": "inputs.mode == 'worker-env-only'",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "SCA-6559 forecasts one manual rehearsal on a rehearsal day. Five minutes covers protected-identity setup and ten bounded API dry-runs. This job has no PR trigger.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2398,6 +2416,24 @@
       "needs": [],
       "owner": "CI maintainers",
       "rationale": "Existing workflow validates dashboard and alert sources on data pushes and workflow dispatch; code-only changes are checked in PR CI and do not trigger a dashboard deploy. Added the explicit Soniox-only prod scope and source-bound restore input. Expected runs per day 2 conservatively covers data pushes plus manual scoped operations; 6-minute p50 is retained for validation and dashboard data checks. #SCA-2119 adds the optional `scope` dispatch input and the provisioning-scopes.json trigger path; the extra 0.5 run/day covers one scoped census dispatch, whose lint now also resolves every monitoring scope offline. SCA-2116 adds validation for the five-rule dispatch, with 0.1 additional runs/day for the rollout.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "grafana_sca6845_alert_recovery.yml/recover": {
+      "budget_p50_minutes": 5,
+      "display_name": "recover",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 0,
+      "if": "github.repository == 'BasedHardware/omi' && github.ref == 'refs/heads/main'",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "One standard Linux runner per operator dispatch. The five-minute estimate covers checkout, a handful of Grafana requests, and a small rollback artifact; there is no scheduled or PR load.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3470,16 +3506,16 @@
       "runs_on": null
     },
     "mobile_daily_train.yml/dispatch": {
-      "budget_p50_minutes": 4,
+      "budget_p50_minutes": 3,
       "display_name": "dispatch",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 2,
+      "expected_runs_per_day": 3,
       "if": null,
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Register the daily mobile train workflow that landed on main without an inventory row. 2026-10-14: optional pin_ios/pin_android dispatch inputs carry the gate's audited candidate identifiers; dispatch-only, no extra runs. 2026-10-20: optional capture_health_override input lets one run's rollout hops past a capture-health HOLD; allow one extra manual dispatch a day. 2026-12-03: optional platform scope uses the same single gated dispatch. The latest five successful dispatch jobs on main took 32\u201337s, so tighten the p50 job budget to four minutes.",
+      "rationale": "2026-12-05 (SCA-6956 + SCA-6858): self-driving linear mobile conveyor \u2014 daily 14:00 UTC promote-beta (iOS TestFlight Discord Folks) + Tue/Thu 14:30 UTC self-gated prod train (Play Vitals + capture health) + occasional manual dispatch / iOS replacement (<=3/day, ~35s dispatch-only linux job).",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3509,13 +3545,13 @@
       "budget_p50_minutes": 5,
       "display_name": "dispatch",
       "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 8,
+      "expected_runs_per_day": 7,
       "if": null,
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "4-hourly intraday rollout advance (cron 0 1,5,9,13,17,21 UTC = 6 dispatches/day, seconds each): python POST to the Codemagic builds API for the mobile-rollout-advance workflow. Advances only already-released rollouts; never builds or submits. 2026-10-20: a manual workflow_dispatch with capture_health_override (one-shot reason to advance past a capture-health HOLD) adds at most about one run a day. 2026-11-15: a frozen ladder fails this run instead of passing silently, and gate_freeze_override adds one more budgeted manual run a day for operator recovery while the dispatcher is paused.",
+      "rationale": "2026-12-05 (SCA-6956): 4-hourly intraday rollout advance + auto-brake (6 scheduled dispatches/day + at most 1 manual dispatch with platform/dry_run/capture_health_override). Removes the 26h ladder freeze and gate_freeze_override since each run directly evaluates Play Vitals + capture health.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -6262,7 +6298,7 @@
     "gcp_diarizer.yml": {
       "name": "Deploy Diarizer to GKE",
       "owner": "CI maintainers",
-      "rationale": "B5 prod-train lock and worker digest promotion (2026-10-19): break_glass_lock and image_digest dispatch inputs added. 2026-10-24: diarizer-batch service option added so the prod-omi-diarizer-batch Helm release has a CI deploy path (W1); triggers otherwise unchanged; SCA-2149 adds opt-in preserve_live_worker and admitted worker_live_baseline dispatch inputs; manual-only trigger and runner unchanged; SCA-2160 adds the guarded worker_rollback_receipt dispatch input; rollback reuses the existing prod environment and shared writer; SCA-2944 (David 2026-11-19) adds the worker_dry_run input: a server-dry-run-only preserve-live run under the same prod-train lock that never writes, builds or pushes; SCA-3276 adds a production-only depth mode with separate manual plan and apply dispatches under the existing prod-train lock. Both use the same deploy job and runner. There are no new automatic triggers. SCA-2225 adds the publish-only choice to the existing manual worker dispatch.",
+      "rationale": "B5 prod-train lock and worker digest promotion (2026-10-19): break_glass_lock and image_digest dispatch inputs added. 2026-10-24: diarizer-batch service option added so the prod-omi-diarizer-batch Helm release has a CI deploy path (W1); triggers otherwise unchanged; SCA-2149 adds opt-in preserve_live_worker and admitted worker_live_baseline dispatch inputs; manual-only trigger and runner unchanged; SCA-2160 adds the guarded worker_rollback_receipt dispatch input; rollback reuses the existing prod environment and shared writer; SCA-2944 (David 2026-11-19) adds the worker_dry_run input: a server-dry-run-only preserve-live run under the same prod-train lock that never writes, builds or pushes; SCA-3276 adds a production-only depth mode with separate manual plan and apply dispatches under the existing prod-train lock. Both use the same deploy job and runner. There are no new automatic triggers. SCA-2225 adds the publish-only choice to the existing manual worker dispatch. SCA-6559 adds a manual rehearsal choice under the existing production batch lock.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -6319,10 +6355,11 @@
             },
             "mode": {
               "default": "standard",
-              "description": "Production batch worker: publish an image without deploying, or run a depth CAS",
+              "description": "Production batch worker: publish an image, run a depth CAS, or rehearse the canonical env",
               "options": [
                 "standard",
                 "worker-depth-only",
+                "worker-env-only",
                 "publish-only"
               ],
               "type": "choice"
@@ -6358,6 +6395,10 @@
               "description": "Preserve-live only, under the shared lock; never writes, builds or pushes. Without a rollback receipt: forward admission plus a no-op prior-image admission (inverse not verified). With worker_rollback_receipt: server dry-run of the real inverse CAS",
               "required": "false",
               "type": "boolean"
+            },
+            "worker_env_baseline": {
+              "description": "Worker env mode only: JSON from worker_env_only.py inventory",
+              "type": "string"
             },
             "worker_live_baseline": {
               "default": "",
@@ -7118,6 +7159,36 @@
         }
       }
     },
+    "grafana_sca6845_alert_recovery.yml": {
+      "name": "Recover Grafana alerts from PR 27298",
+      "owner": "CI maintainers",
+      "rationale": "SCA-6845 recovery for the three alert definitions changed by #27298. Manual main-only dispatch with the existing prod environment and Grafana alert lock; merging does not run the workflow.",
+      "triggers": {
+        "workflow_dispatch": {
+          "inputs": {
+            "approved_plan": {
+              "description": "SHA-256 printed by the reviewed dry run (apply only)",
+              "type": "string"
+            },
+            "backup_run": {
+              "description": "Production apply run ID holding the preimage (restore only)",
+              "type": "string"
+            },
+            "operation": {
+              "default": "plan",
+              "description": "Preview, apply the reviewed plan, or restore an apply backup",
+              "options": [
+                "plan",
+                "apply",
+                "restore"
+              ],
+              "required": "true",
+              "type": "choice"
+            }
+          }
+        }
+      }
+    },
     "main.yml": {
       "name": "GitHub Issue Sync",
       "owner": "CI maintainers",
@@ -7221,13 +7292,21 @@
     "mobile_daily_train.yml": {
       "name": "Mobile daily train",
       "owner": "CI maintainers",
-      "rationale": "Daily mobile train dispatch is owned by the operator-side release gate (audits candidates against the live baseline, dispatches only on a green verdict; see .github/agent-docs/mobile-release-process.md). The fixed 14:00 UTC schedule was removed 2026-10-14 so an ungated train can no longer fire on a bad candidate; manual workflow_dispatch (dry_run) remains. 2026-10-14: optional pin_ios/pin_android dispatch inputs carry the gate's audited candidate identifiers; they add no runs (same single gated dispatch per day). 2026-10-20: optional capture_health_override input lets one run's rollout hops past a capture-health HOLD (rare manual dispatch). 2026-12-03: optional platform scope carries independent admission to the existing dispatch. No frequency change.",
+      "rationale": "2026-12-05 (SCA-6956 + SCA-6858): linear mobile release conveyor. Tue/Thu 13:30 UTC schedule runs the self-gated production train BEFORE daily 14:00 UTC promote-beta (TestFlight Discord Folks + PostHog canaryBuilds sync) so unpinned iOS candidates soak >=20h in external beta before prod submission. Manual workflow_dispatch supports mode, platform, dry_run, optional pins, ios_replacement_reason, and capture_health_override.",
       "triggers": {
+        "schedule": [
+          {
+            "cron": "30 13 * * 2,4"
+          },
+          {
+            "cron": "0 14 * * *"
+          }
+        ],
         "workflow_dispatch": {
           "inputs": {
             "capture_health_override": {
               "default": "",
-              "description": "Reason to let THIS run's rollout hops past a capture-health HOLD (mobile_capture_health.py); empty = no override",
+              "description": "Reason to let THIS run past a health HOLD; empty = no override",
               "type": "string"
             },
             "dry_run": {
@@ -7235,19 +7314,33 @@
               "description": "Read store state and print the plan without submitting or drafting",
               "type": "boolean"
             },
+            "ios_replacement_reason": {
+              "default": "",
+              "description": "Release-blocking regression or fix reference required to replace an already attached iOS build",
+              "type": "string"
+            },
+            "mode": {
+              "default": "train",
+              "description": "train (prod release) or promote-beta (daily iOS TestFlight Discord Folks)",
+              "options": [
+                "train",
+                "promote-beta"
+              ],
+              "type": "choice"
+            },
             "pin_android": {
               "default": "",
-              "description": "Audited Android candidate (X.Y.Z/build, or none = audited no-candidate) from the operator release gate; empty = no pin",
+              "description": "Optional audited Android candidate (X.Y.Z/build, or none); empty = self-gated",
               "type": "string"
             },
             "pin_ios": {
               "default": "",
-              "description": "Audited iOS candidate (X.Y.Z/build, or none = audited no-candidate) from the operator release gate; empty = no pin",
+              "description": "Optional audited iOS candidate (X.Y.Z/build, or none); empty = self-gated",
               "type": "string"
             },
             "platform": {
               "default": "",
-              "description": "Admitted platform (ios, android, or both). Scoped live runs require an exact pin for each selected platform.",
+              "description": "Optional platform scope (ios, android, or both; empty = self-gated both)",
               "type": "string"
             }
           }
@@ -7278,7 +7371,7 @@
     "mobile_rollout_watch.yml": {
       "name": "Mobile rollout watch",
       "owner": "CI maintainers",
-      "rationale": "Intraday half of the self-driving mobile release lane (see .github/agent-docs/mobile-release-process.md): every 4h dispatches the Codemagic mobile-rollout-advance workflow, which moves only ALREADY-RELEASED rollouts along the agreed 12h exposure profile (iOS phased jump to 100% after its 12h observation window, Android staged ladder hop 1->10->50->100% per 4h window). Dispatch-only ubuntu runner (~seconds), no build; 2026-10-17, operator-approved posture. 2026-10-20: manual workflow_dispatch with a capture_health_override input for a one-shot advance past a capture-health HOLD. 2026-11-15: a frozen ladder now fails the scheduled run instead of reporting a green no-op, and a gate_freeze_override input is the documented recovery path when the dispatcher is paused on purpose.",
+      "rationale": "2026-12-05 (SCA-6956): 4-hourly intraday rollout advance + auto-brake. Evaluates Play Vitals + capture health directly on active iOS/Android rollouts (auto-halting/auto-pausing on confirmed regression; holding on API error; advancing clean rollouts). Removes the 26h ladder freeze and gate_freeze_override; adds platform and dry_run manual inputs.",
       "triggers": {
         "schedule": [
           {
@@ -7289,13 +7382,23 @@
           "inputs": {
             "capture_health_override": {
               "default": "",
-              "description": "Reason to advance past a capture-health HOLD for this run only; empty = no override",
+              "description": "Reason to advance past a health HOLD for this run only; empty = no override",
               "type": "string"
             },
-            "gate_freeze_override": {
-              "default": "",
-              "description": "Reason to advance although no daily train succeeded in the last 26h; empty = stay frozen",
-              "type": "string"
+            "dry_run": {
+              "default": "false",
+              "description": "Read store state and print the plan without mutating rollouts",
+              "type": "boolean"
+            },
+            "platform": {
+              "default": "both",
+              "description": "Platform to advance (both, ios, or android)",
+              "options": [
+                "both",
+                "ios",
+                "android"
+              ],
+              "type": "choice"
             }
           }
         }

@@ -5060,5 +5060,9 @@
     "connectAgentLinkOnce": "Посилання працює лише один раз і діє 1 годину.",
     "connectAgentNewLinkShort": "Нове посилання",
     "onboardingAiToolsNone": "Я не використовую AI-інструменти",
-    "onboardingAiToolsPick": "Виберіть один, щоб підключити його до Omi."
+    "onboardingAiToolsPick": "Виберіть один, щоб підключити його до Omi.",
+    "deviceLinkNotConnected": "Не підключено",
+    "deviceLinkNotConnectedSince": "Не підключено з {time}",
+    "deviceLinkNotNearby": "Поруч немає {device}",
+    "deviceLinkNotNearbyHint": "Піднесіть ближче або перевірте, чи він заряджений"
 }

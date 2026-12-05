@@ -12566,5 +12566,9 @@
     "connectAgentLinkOnce": "Povezava deluje samo enkrat in poteče čez 1 uro.",
     "connectAgentNewLinkShort": "Nova povezava",
     "onboardingAiToolsNone": "Ne uporabljam orodij AI",
-    "onboardingAiToolsPick": "Izberite eno, da ga povežete z Omi."
+    "onboardingAiToolsPick": "Izberite eno, da ga povežete z Omi.",
+    "deviceLinkNotConnected": "Ni priključen",
+    "deviceLinkNotConnectedSince": "Ni priključen od {time}",
+    "deviceLinkNotNearby": "{device} ni v bližini",
+    "deviceLinkNotNearbyHint": "Približajte ga ali preverite, ali je napolnjen"
 }

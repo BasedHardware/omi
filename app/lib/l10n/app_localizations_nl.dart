@@ -16892,4 +16892,20 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get onboardingAiToolsPick => 'Kies er één om deze te verbinden met Omi.';
+
+  @override
+  String get deviceLinkNotConnected => 'Niet verbonden';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Niet verbonden sinds $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device is niet in de buurt';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Breng het dichtbij of controleer of het is opgeladen';
 }

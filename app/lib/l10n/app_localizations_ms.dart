@@ -16886,4 +16886,20 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get onboardingAiToolsPick => 'Pilih satu untuk menyambungkannya ke Omi.';
+
+  @override
+  String get deviceLinkNotConnected => 'Tidak disambungkan';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Tidak disambungkan sejak $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device tidak berdekatan';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Bawa lebih dekat atau semak sama ada ia dicas';
 }

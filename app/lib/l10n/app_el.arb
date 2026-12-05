@@ -5060,5 +5060,9 @@
     "connectAgentLinkOnce": "Ο σύνδεσμος λειτουργεί μία φορά και λήγει μετά από 1 ώρα.",
     "connectAgentNewLinkShort": "Νέος σύνδεσμος",
     "onboardingAiToolsNone": "Δεν χρησιμοποιώ εργαλεία AI",
-    "onboardingAiToolsPick": "Επιλέξτε ένα για να το συνδέσετε με το Omi."
+    "onboardingAiToolsPick": "Επιλέξτε ένα για να το συνδέσετε με το Omi.",
+    "deviceLinkNotConnected": "Δεν είναι συνδεδεμένο",
+    "deviceLinkNotConnectedSince": "Δεν είναι συνδεδεμένο από {time}",
+    "deviceLinkNotNearby": "{device} δεν βρίσκεται κοντά",
+    "deviceLinkNotNearbyHint": "Φέρτε το κοντά ή ελέγξτε αν είναι φορτισμένο"
 }

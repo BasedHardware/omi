@@ -5060,5 +5060,9 @@
     "connectAgentLinkOnce": "该链接仅可使用一次，1 小时后过期。",
     "connectAgentNewLinkShort": "新链接",
     "onboardingAiToolsNone": "我不使用 AI 工具",
-    "onboardingAiToolsPick": "选择一个以将其连接到 Omi。"
+    "onboardingAiToolsPick": "选择一个以将其连接到 Omi。",
+    "deviceLinkNotConnected": "未连接",
+    "deviceLinkNotConnectedSince": "自 {time} 起未连接",
+    "deviceLinkNotNearby": "{device} 不在附近",
+    "deviceLinkNotNearbyHint": "请将设备靠近，或检查其是否已充电"
 }

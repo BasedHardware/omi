@@ -12566,5 +12566,9 @@
     "connectAgentLinkOnce": "இணைப்பு ஒரு முறை மட்டுமே வேலை செய்யும், 1 மணி நேரத்தில் காலாவதியாகும்.",
     "connectAgentNewLinkShort": "புதிய இணைப்பு",
     "onboardingAiToolsNone": "நான் AI கருவிகளைப் பயன்படுத்துவதில்லை",
-    "onboardingAiToolsPick": "ஒன்றைத் தேர்ந்தெடுத்து Omi உடன் இணைக்கவும்."
+    "onboardingAiToolsPick": "ஒன்றைத் தேர்ந்தெடுத்து Omi உடன் இணைக்கவும்.",
+    "deviceLinkNotConnected": "இணைக்கப்படவில்லை",
+    "deviceLinkNotConnectedSince": "{time} முதல் இணைக்கப்படவில்லை",
+    "deviceLinkNotNearby": "{device} அருகில் இல்லை",
+    "deviceLinkNotNearbyHint": "அதை அருகில் கொண்டுவாருங்கள் அல்லது அது சார்ஜ் செய்யப்பட்டுள்ளதா எனச் சரிபார்க்கவும்"
 }

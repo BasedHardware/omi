@@ -5060,5 +5060,9 @@
     "connectAgentLinkOnce": "यह लिंक केवल एक बार काम करता है और 1 घंटे में एक्सपायर हो जाता है।",
     "connectAgentNewLinkShort": "नया लिंक",
     "onboardingAiToolsNone": "मैं AI टूल्स का उपयोग नहीं करता",
-    "onboardingAiToolsPick": "उसे Omi से कनेक्ट करने के लिए एक चुनें।"
+    "onboardingAiToolsPick": "उसे Omi से कनेक्ट करने के लिए एक चुनें।",
+    "deviceLinkNotConnected": "कनेक्ट नहीं है",
+    "deviceLinkNotConnectedSince": "{time} से कनेक्ट नहीं है",
+    "deviceLinkNotNearby": "{device} आस-पास नहीं है",
+    "deviceLinkNotNearbyHint": "इसे पास लाएँ या जांचें कि यह चार्ज है"
 }

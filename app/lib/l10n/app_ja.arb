@@ -5060,5 +5060,9 @@
     "connectAgentLinkOnce": "このリンクは1回のみ使用でき、1時間で期限切れになります。",
     "connectAgentNewLinkShort": "新しいリンク",
     "onboardingAiToolsNone": "AIツールを使用しない",
-    "onboardingAiToolsPick": "ひとつ選択してOmiに接続してください。"
+    "onboardingAiToolsPick": "ひとつ選択してOmiに接続してください。",
+    "deviceLinkNotConnected": "未接続",
+    "deviceLinkNotConnectedSince": "{time}以降未接続",
+    "deviceLinkNotNearby": "{device}が近くにありません",
+    "deviceLinkNotNearbyHint": "近くに置くか、充電を確認してください"
 }

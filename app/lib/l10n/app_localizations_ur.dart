@@ -16859,4 +16859,20 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get onboardingAiToolsPick => 'Omi سے جوڑنے کے لیے ایک کو منتخب کریں۔';
+
+  @override
+  String get deviceLinkNotConnected => 'متصل نہیں';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return '$time سے متصل نہیں';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device قریب نہیں ہے';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'اسے قریب لائیں، یا چیک کریں کہ یہ چارج ہے';
 }

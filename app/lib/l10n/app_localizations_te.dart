@@ -16911,4 +16911,20 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get onboardingAiToolsPick => 'Omiకు కనెక్ట్ చేయడానికి ఒకదానిని ఎంచుకోండి.';
+
+  @override
+  String get deviceLinkNotConnected => 'కనెక్ట్ చేయబడలేదు';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return '$time నుండి కనెక్ట్ చేయబడలేదు';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device సమీపంలో లేదు';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'దీన్ని సమీపంలోకి తీసుకురండి లేదా ఛార్జ్ అయి ఉందో తనిఖీ చేయండి';
 }

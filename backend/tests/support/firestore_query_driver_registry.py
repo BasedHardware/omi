@@ -164,8 +164,8 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
-    'database.conversation_list_bookmarks._fill_in_snapshot': '2ce5b2dd12637a72dff4b80dee2e7b7b4e2b41f9f40bc6374b1e2f8ba2ced49e',
-    'database.conversation_list_bookmarks.fill_offset_page': '5d4565519006b6778a13da3378e5ab85d4452025349e9c88232c1eab70e9006a',
+    'database.conversation_list_bookmarks._fill_in_snapshot': '50c842c5c69dc854070988d475e5af4cb7d6100829734092abbe80c760bba507',
+    'database.conversation_list_bookmarks.fill_offset_page': '418ffd0e97c467e4616d125c99c6831b5d95364a5ec9c500a30a5f048bcb3a7f',
     'database.conversation_list_bookmarks._shadow': '3edea4cca2261ba22b920920281c3b29b0944c46e2a1d29a2ab76786b5a331ae',
     'database.conversation_list_bookmarks.count_through': '9667645dbf5a01419eed9784db7d0a22e69667a6b039510d7ea8368d2de66f0b',
     'database.conversation_list_bookmarks.ids_through': 'f23e99920370f1283dce079c0f50cc04e2f1dea3913e3cc0eac9efc40d4c9d08',
@@ -178,7 +178,7 @@ BODY_DIGEST = {
     'utils.support.retention._select_conversations': 'f36920350f4e3a557e0e474e8801ae414c21ce67203e0627f7a39ba820243d16',
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
-    'database.conversations_v3.commit_projection': '6e91d5a3629ebb1897b4580d7b4e5e5f12ac7d591a2fcf99c9b3fc6f256af1b8',
+    'database.conversations_v3.commit_projection': '93e15eb547db536bd7e04134ea04494bd19b930727753e721b4e94e35a2da259',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -680,6 +680,7 @@ _add(
         'database.processing_attention.list_items',
         base={'uid': UID},
         domains={'limit': [None, 100], 'start_after': [None, 'doc-1']},
+        neutrals={'hide_aged': (True, 'in-memory age filter after the same bounded active-item scan')},
     )
 )
 _add(
@@ -3880,7 +3881,9 @@ for entry in (
         'snapshot already read under the revision fence, in a row the batch writes anyway; no new query. '
         'SCA-6675 compares the planned landing and content revision with the same loaded source snapshot '
         'before the first automatic lock. A mismatch takes the existing source_changed retry. No new query. '
-        'Re-reviewed 2026-12-03: card receipts use the existing batch plan, retry counter and committed write set.',
+        'Re-reviewed 2026-12-03: card receipts use the existing batch plan, retry counter and committed write set. '
+        'SCA-6675 short neighbours come from the loaded derived rows. The final transaction checks their existing '
+        'revision, custody and tombstone by ID, then patches visibility by ID. Overflow reuses source pending wakes.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),

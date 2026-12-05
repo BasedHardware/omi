@@ -16932,4 +16932,20 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get onboardingAiToolsPick => 'Trieu-ne una per connectar-la a Omi.';
+
+  @override
+  String get deviceLinkNotConnected => 'No connectat';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'No connectat des de $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device no és a prop';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Apropeu-lo o comproveu que està carregat';
 }

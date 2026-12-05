@@ -68,8 +68,8 @@
   "waiver": {
    "monthly_usd": 675,
    "by": "David Zhang",
-   "date": "2026-11-23",
-   "reason": "PostHog /flags requests from Android 1.0.573 (about 2,245 users) and other old builds cannot be cut without user-visible flag fallbacks; return to 500 when they upgrade (SCA-3665). Raised from 660 to 675 on 2026-12-04 to keep MCP Active in full for the new-account retention indicators; the raise was made on the instruction of the retention goal owner, who is informing David, and David's own confirmation is pending",
+   "date": "2026-12-05",
+   "reason": "PostHog /flags requests from Android 1.0.573 (about 2,245 users) and other old builds cannot be cut without user-visible flag fallbacks; return to 500 when they upgrade (SCA-3665). Raised from 660 to 675 on 2026-12-04 to keep MCP Active in full for new-account retention indicators; confirmed by David Zhang on 2026-12-05 (ANX event:ev-46539da01ce0c492a125).",
    "expires": "2027-01-31"
   }
  },
@@ -295,7 +295,6 @@
     "Capture Day Marked",
     "Add MCP Server Opened",
     "MCP Active",
-    "Agent Key Created",
     "MCP Key Created",
     "MCP Key First Used"
    ],
@@ -381,19 +380,19 @@
   },
   {
    "id": "01a14997-d076-0000-366b-5533e678e2c9",
-   "name": "Sample Recording Upload Failed at 2% (SCA-3665, David 2026-11-23)",
+   "name": "Sample WAL Custody Audit at 0.1% (SCA-3665, David 2026-12-05)",
    "execution_order": 8,
    "enabled": true,
    "kind": "sample",
    "randomSampling": false,
-   "pct": 2,
+   "pct": 0.1,
    "events": [
-    "Recording Upload Failed"
+    "WAL Custody Audit"
    ]
   },
   {
    "id": "01a1727c-015e-0000-4cf8-a02a1c045fba",
-   "name": "Sample Capture Wedge Detected, Local WAL Stuck, Recording Start Failed at 2% (SCA-3665, David 2026-11-23)",
+   "name": "Sample Capture Wedge Detected, Local WAL Stuck, Recording Start/Upload Failed at 2% (SCA-3665)",
    "execution_order": 9,
    "enabled": true,
    "kind": "sample",
@@ -402,7 +401,8 @@
    "events": [
     "Capture Wedge Detected",
     "Local WAL Stuck",
-    "Recording Start Failed"
+    "Recording Start Failed",
+    "Recording Upload Failed"
    ]
   }
  ],
@@ -2287,6 +2287,11 @@
    "identified": true,
    "purpose": "debug"
   },
+  "Orphan Audio Receiptless Custody": {
+   "est_events_per_day": 2050,
+   "identified": true,
+   "purpose": "debug"
+  },
   "Payments Page Opened": {
    "est_events_per_day": 16,
    "identified": true,
@@ -2510,13 +2515,14 @@
    "purpose": "debug"
   },
   "Recording Upload Failed": {
-   "est_events_per_day": 422575,
+   "est_events_per_day": 242400,
    "identified": true,
    "purpose": "debug",
    "reader": [
     "grafana:device-signals",
     "aU3qFtY1"
-   ]
+   ],
+   "note": "Refreshed from 2026-12-05 posthog-spend/current.md: 4,848 stored/day at 2.0% = 242,400 raw/day."
   },
   "Recording Upload Started": {
    "est_events_per_day": 3646571,
@@ -3265,6 +3271,15 @@
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
    ]
   },
+  "WAL Custody Audit": {
+   "est_events_per_day": 3720700,
+   "identified": true,
+   "purpose": "debug",
+   "reader": [
+    "wal-custody-audit"
+   ],
+   "note": "Measured 74,414 stored/day at 2.0% on 2026-12-05 (posthog-spend/current.md) = ~3.72M raw/day. Cut to 0.1% (~3.7k/day kept for aggregate wal-custody-audit ratios; David 2026-12-05 ANX event:ev-80e45142428051256367)."
+  },
   "WAL Receipt Recovery": {
    "est_events_per_day": 1000,
    "identified": true,
@@ -3592,6 +3607,15 @@
    "note": "Server mark (backend/utils/capture_day_mark.py): at most one row per account per captured UTC day, sent when the account's first kept live, sync or desktop conversation from that day is stored. Kept in full because its reader counts captured days per account. The estimate predates first data and is the midpoint of two measured bounds over 2026-11-21..27, the last full week before the keep-list default sampled the phone events at 2%: the mean daily number of accounts whose app reported a saved, kept conversation (Memory Created) or a desktop recording (about 1,900, low because the app does not see conversations created while it is closed), and the mean daily number of accounts with any phone or desktop capture event (about 2,610, high because a session with no kept conversation sends no mark). Replace it with a 7-day count once live.",
    "preserve_coverage": true
   },
+  "Capture Stall Episode": {
+   "est_events_per_day": 3900,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/capture-stall-prevalence.hogql"
+   ],
+   "note": "Pre-release sizing assumption (SCA-6567): one entry and at most one clear per condition per pendant user-day, while capture-stall-nudge-v1 resolves to shadow. Sized from the looser wedge signals measured in PostHog over 30 days to 2026-12-05 (upload_silence about 1,212 users/day, Local WAL Stuck about 738 users/day), assuming each stalled user-day also shows the matching signal that day: 2 x (1,212 + 738) = 3,900. Sampled at the 2% keep-list default, about 78 stored rows a day. Replace it with a 7-day count reweighted by omi_sample_pct once live."
+  },
   "Agent Connect Option Tapped": {
    "est_events_per_day": 300,
    "identified": true,
@@ -3608,7 +3632,7 @@
    "reader": [
     "contracts/analytics/consumers/agent-connect.sql"
    ],
-   "note": "Mobile: an agent key made from Connect an Agent, by agent label and method (prompt or copied key). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+   "note": "Mobile: an agent key made from Connect an Agent, by agent label and method (prompt or copied key). On the 2% default sample: the server's MCP Key Created counts every key in full, so this event only adds the prompt-or-key split, which a sample answers. Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
   },
   "Onboarding AI Tools Answered": {
    "est_events_per_day": 155,

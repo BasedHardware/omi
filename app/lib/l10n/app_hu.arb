@@ -5156,5 +5156,9 @@
     "connectAgentLinkOnce": "A link csak egyszer működik, és 1 óra múlva lejár.",
     "connectAgentNewLinkShort": "Új link",
     "onboardingAiToolsNone": "Nem használok AI-eszközöket",
-    "onboardingAiToolsPick": "Válassz egyet, hogy csatlakoztasd az Omihoz."
+    "onboardingAiToolsPick": "Válassz egyet, hogy csatlakoztasd az Omihoz.",
+    "deviceLinkNotConnected": "Nincs csatlakoztatva",
+    "deviceLinkNotConnectedSince": "{time} óta nincs csatlakoztatva",
+    "deviceLinkNotNearby": "{device} nincs a közelben",
+    "deviceLinkNotNearbyHint": "Hozd közelebb, vagy ellenőrizd, hogy fel van-e töltve"
 }

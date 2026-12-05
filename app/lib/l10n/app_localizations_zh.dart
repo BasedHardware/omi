@@ -16555,4 +16555,20 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get onboardingAiToolsPick => '选择一个以将其连接到 Omi。';
+
+  @override
+  String get deviceLinkNotConnected => '未连接';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return '自 $time 起未连接';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device 不在附近';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => '请将设备靠近，或检查其是否已充电';
 }

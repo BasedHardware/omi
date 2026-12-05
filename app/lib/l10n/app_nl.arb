@@ -5060,5 +5060,9 @@
     "connectAgentLinkOnce": "De link werkt één keer en verloopt na 1 uur.",
     "connectAgentNewLinkShort": "Nieuwe link",
     "onboardingAiToolsNone": "Ik gebruik geen AI-tools",
-    "onboardingAiToolsPick": "Kies er één om deze te verbinden met Omi."
+    "onboardingAiToolsPick": "Kies er één om deze te verbinden met Omi.",
+    "deviceLinkNotConnected": "Niet verbonden",
+    "deviceLinkNotConnectedSince": "Niet verbonden sinds {time}",
+    "deviceLinkNotNearby": "{device} is niet in de buurt",
+    "deviceLinkNotNearbyHint": "Breng het dichtbij of controleer of het is opgeladen"
 }

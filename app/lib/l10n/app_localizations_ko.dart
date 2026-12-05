@@ -16592,4 +16592,20 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get onboardingAiToolsPick => 'Omi에 연결하려면 하나를 선택하세요.';
+
+  @override
+  String get deviceLinkNotConnected => '연결 안 됨';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return '$time부터 연결 안 됨';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device이(가) 근처에 없습니다';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => '가까이 가져오거나 충전 상태를 확인해 주세요';
 }

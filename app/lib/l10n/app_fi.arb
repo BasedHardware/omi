@@ -5060,5 +5060,9 @@
     "connectAgentLinkOnce": "Linkki toimii vain kerran ja vanhenee 1 tunnin kuluttua.",
     "connectAgentNewLinkShort": "Uusi linkki",
     "onboardingAiToolsNone": "En käytä tekoälytyökaluja",
-    "onboardingAiToolsPick": "Valitse yksi yhdistääksesi sen Omiin."
+    "onboardingAiToolsPick": "Valitse yksi yhdistääksesi sen Omiin.",
+    "deviceLinkNotConnected": "Ei yhteyttä",
+    "deviceLinkNotConnectedSince": "Ei yhteyttä {time} lähtien",
+    "deviceLinkNotNearby": "{device} ei ole lähellä",
+    "deviceLinkNotNearbyHint": "Tu se lähemmäs tai tarkista, että se on ladattu"
 }

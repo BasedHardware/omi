@@ -12566,5 +12566,9 @@
     "connectAgentLinkOnce": "ఈ లింక్ ఒకసారి మాత్రమే పనిచేస్తుంది మరియు 1 గంటలో గడువు ముగుస్తుంది.",
     "connectAgentNewLinkShort": "కొత్త లింక్",
     "onboardingAiToolsNone": "నేను AI టూల్స్ ఉపయోగించను",
-    "onboardingAiToolsPick": "Omiకు కనెక్ట్ చేయడానికి ఒకదానిని ఎంచుకోండి."
+    "onboardingAiToolsPick": "Omiకు కనెక్ట్ చేయడానికి ఒకదానిని ఎంచుకోండి.",
+    "deviceLinkNotConnected": "కనెక్ట్ చేయబడలేదు",
+    "deviceLinkNotConnectedSince": "{time} నుండి కనెక్ట్ చేయబడలేదు",
+    "deviceLinkNotNearby": "{device} సమీపంలో లేదు",
+    "deviceLinkNotNearbyHint": "దీన్ని సమీపంలోకి తీసుకురండి లేదా ఛార్జ్ అయి ఉందో తనిఖీ చేయండి"
 }

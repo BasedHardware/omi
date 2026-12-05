@@ -16849,4 +16849,20 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get onboardingAiToolsPick => 'Valitse yksi yhdistääksesi sen Omiin.';
+
+  @override
+  String get deviceLinkNotConnected => 'Ei yhteyttä';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Ei yhteyttä $time lähtien';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device ei ole lähellä';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Tu se lähemmäs tai tarkista, että se on ladattu';
 }

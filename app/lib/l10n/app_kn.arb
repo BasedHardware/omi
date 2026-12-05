@@ -12566,5 +12566,9 @@
     "connectAgentLinkOnce": "ಈ ಲಿಂಕ್ ಒಂದು ಬಾರಿ ಮಾತ್ರ ಕೆಲಸ ಮಾಡುತ್ತದೆ ಮತ್ತು 1 ಗಂಟೆಯಲ್ಲಿ ಅವಧಿ ಮುಗಿಯುತ್ತದೆ.",
     "connectAgentNewLinkShort": "ಹೊಸ ಲಿಂಕ್",
     "onboardingAiToolsNone": "ನಾನು AI ಟೂಲ್‌ಗಳನ್ನು ಬಳಸುವುದಿಲ್ಲ",
-    "onboardingAiToolsPick": "ಓಮಿಗೆ ಸಂಪರ್ಕಿಸಲು ಒಂದನ್ನು ಆಯ್ಕೆ ಮಾಡಿ."
+    "onboardingAiToolsPick": "ಓಮಿಗೆ ಸಂಪರ್ಕಿಸಲು ಒಂದನ್ನು ಆಯ್ಕೆ ಮಾಡಿ.",
+    "deviceLinkNotConnected": "ಸಂಪರ್ಕ ಆಗಿಲ್ಲ",
+    "deviceLinkNotConnectedSince": "{time} ರಿಂದ ಸಂಪರ್ಕ ಆಗಿಲ್ಲ",
+    "deviceLinkNotNearby": "{device} ಹತ್ತಿರ ಇಲ್ಲ",
+    "deviceLinkNotNearbyHint": "ಅದನ್ನು ಹತ್ತಿರ ತನ್ನಿ ಅಥವಾ ಚಾರ್ಜ್ ಆಗಿದೆಯೇ ಎಂದು ಪರಿಶೀಲಿಸಿ"
 }

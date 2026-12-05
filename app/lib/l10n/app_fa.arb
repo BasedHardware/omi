@@ -12566,5 +12566,9 @@
     "connectAgentLinkOnce": "این پیوند فقط یک بار کار می‌کند و پس از ۱ ساعت منقضی می‌شود.",
     "connectAgentNewLinkShort": "پیوند جدید",
     "onboardingAiToolsNone": "از ابزارهای هوش مصنوعی استفاده نمی‌کنم",
-    "onboardingAiToolsPick": "یکی را انتخاب کنید تا به Omi وصل شود."
+    "onboardingAiToolsPick": "یکی را انتخاب کنید تا به Omi وصل شود.",
+    "deviceLinkNotConnected": "متصل نیست",
+    "deviceLinkNotConnectedSince": "از {time} متصل نیست",
+    "deviceLinkNotNearby": "{device} نزدیک نیست",
+    "deviceLinkNotNearbyHint": "آن را نزدیک بیاورید یا بررسی کنید که شارژ شده باشد"
 }

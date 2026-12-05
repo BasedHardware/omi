@@ -5095,5 +5095,9 @@
     "connectAgentLinkOnce": "Bağlantı yalnızca bir kez çalışır ve 1 saat sonra sona erer.",
     "connectAgentNewLinkShort": "Yeni Bağlantı",
     "onboardingAiToolsNone": "Yapay zeka araçları kullanmıyorum",
-    "onboardingAiToolsPick": "Omi'ye bağlamak için birini seçin."
+    "onboardingAiToolsPick": "Omi'ye bağlamak için birini seçin.",
+    "deviceLinkNotConnected": "Bağlı değil",
+    "deviceLinkNotConnectedSince": "{time} itibarıyla bağlı değil",
+    "deviceLinkNotNearby": "{device} yakında değil",
+    "deviceLinkNotNearbyHint": "Yakınına getirin veya şarjlı olduğunu kontrol edin"
 }

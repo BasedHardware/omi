@@ -22,6 +22,11 @@ concurrency:
   # pending SHA runs next — main always gets a complete run.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Checks only read the repository; declare that instead of inheriting the
+# repository default token scope.
+permissions:
+  contents: read
+
 env:
   # Abort a stalled git HTTP transfer instead of hanging. Hosted-runner fetches
   # from github.com intermittently stop receiving data for 7-10 minutes before

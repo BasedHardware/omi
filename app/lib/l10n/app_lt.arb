@@ -5060,5 +5060,9 @@
     "connectAgentLinkOnce": "Nuoroda veikia tik vieną kartą ir galioja 1 valandą.",
     "connectAgentNewLinkShort": "Nauja nuoroda",
     "onboardingAiToolsNone": "Nenaudoju DI įrankių",
-    "onboardingAiToolsPick": "Pasirinkite vieną, kad prijungtumėte jį prie Omi."
+    "onboardingAiToolsPick": "Pasirinkite vieną, kad prijungtumėte jį prie Omi.",
+    "deviceLinkNotConnected": "Neprisijungęs",
+    "deviceLinkNotConnectedSince": "Neprisijungęs nuo {time}",
+    "deviceLinkNotNearby": "{device} nėra netoliese",
+    "deviceLinkNotNearbyHint": "Padėkite arčiau arba patikrinkite, ar jis įkrautas"
 }

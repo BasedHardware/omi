@@ -5060,5 +5060,9 @@
     "connectAgentLinkOnce": "Saite darbojas tikai vienu reizi un beidzas pēc 1 stundas.",
     "connectAgentNewLinkShort": "Jauna saite",
     "onboardingAiToolsNone": "Neizmantoju AI rīkus",
-    "onboardingAiToolsPick": "Izvēlieties vienu, lai to savienotu ar Omi."
+    "onboardingAiToolsPick": "Izvēlieties vienu, lai to savienotu ar Omi.",
+    "deviceLinkNotConnected": "Nav savienots",
+    "deviceLinkNotConnectedSince": "Nav savienots kopš {time}",
+    "deviceLinkNotNearby": "{device} nav tuvumā",
+    "deviceLinkNotNearbyHint": "Paturiet to tuvāk vai pārbaudiet, vai tas ir uzlādēts"
 }

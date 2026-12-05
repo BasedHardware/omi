@@ -16922,4 +16922,20 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get onboardingAiToolsPick => 'Alege unul pentru a-l conecta la Omi.';
+
+  @override
+  String get deviceLinkNotConnected => 'Neconectat';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Neconectat de la $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device nu este în apropiere';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Adu-l mai aproape sau verifică dacă este încărcat';
 }

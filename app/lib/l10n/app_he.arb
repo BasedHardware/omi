@@ -12566,5 +12566,9 @@
     "connectAgentLinkOnce": "הקישור עובד פעם אחת ותוקפו פג בעוד שעה.",
     "connectAgentNewLinkShort": "קישור חדש",
     "onboardingAiToolsNone": "אני לא משתמש בכלי AI",
-    "onboardingAiToolsPick": "בחר אחד כדי לחבר אותו ל-Omi."
+    "onboardingAiToolsPick": "בחר אחד כדי לחבר אותו ל-Omi.",
+    "deviceLinkNotConnected": "לא מחובר",
+    "deviceLinkNotConnectedSince": "לא מחובר מאז {time}",
+    "deviceLinkNotNearby": "{device} לא נמצא בקרבת מקום",
+    "deviceLinkNotNearbyHint": "קרב אותו או בדוק שהוא טעון"
 }

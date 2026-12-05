@@ -5102,5 +5102,9 @@
     "connectAgentLinkOnce": "Linket fungerer én gang og udløber efter 1 time.",
     "connectAgentNewLinkShort": "Nyt link",
     "onboardingAiToolsNone": "Jeg bruger ikke AI-værktøjer",
-    "onboardingAiToolsPick": "Vælg ét for at forbinde det til Omi."
+    "onboardingAiToolsPick": "Vælg ét for at forbinde det til Omi.",
+    "deviceLinkNotConnected": "Ikke tilsluttet",
+    "deviceLinkNotConnectedSince": "Ikke tilsluttet siden {time}",
+    "deviceLinkNotNearby": "{device} er ikke i nærheden",
+    "deviceLinkNotNearbyHint": "Bring den tæt på, eller tjek at den er opladet"
 }

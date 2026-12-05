@@ -1,30 +1,38 @@
 name: Mobile daily train
-run-name: "Mobile daily train scope=${{ inputs.platform || 'legacy' }} dry-run=${{ inputs.dry_run && 'true' || 'false' }}"
+run-name: "Mobile train mode=${{ github.event.schedule == '0 14 * * *' && 'promote-beta' || (inputs.mode || 'train') }} scope=${{ inputs.platform || 'both' }} dry-run=${{ inputs.dry_run && 'true' || 'false' }}${{ inputs.pin_ios && format(' ios-pin={0}', inputs.pin_ios) || '' }}"
 
-# Codemagic schedules live only in its UI, so the daily store train is dispatched
-# from here: one Codemagic `mobile-daily-train` run per day on main. The train
-# self-drives the release once the stores approve: iOS submissions use
-# AFTER_APPROVAL with the automatic phased rollout (pausable in App Store
-# Connect), Android starts a staged production rollout at 1% (haltable in Play
-# Console) and promotes it one ladder hop per 4-hour observation window via
-# mobile_rollout_watch.yml. Store review and the console brakes still gate
-# everything; it never bypasses them.
-# See .github/agent-docs/mobile-release-process.md.
-#
-# Dispatch is owned by the operator-side release gate (Hermes cron
-# `Omi mobile daily release gate`, collector
-# ~/.hermes/scripts/omi-mobile-daily-release-check.py): the gate audits the
-# candidate against the live store baseline (PostHog guardrail rates, jank and
-# relaunch proxies, health endpoints, release-notes preflight) and scopes one
-# dispatch to the platforms that clear. The fixed 14:00 UTC schedule was removed
-# 2026-10-14 so an ungated train can no longer fire on a bad candidate.
-# Manual dispatch (workflow_dispatch, with optional dry_run) remains available.
+# Linear mobile release conveyor (SCA-6956):
+# - Daily (14:00 UTC): `promote-beta` auto-promotes the exact newest processed
+#   iOS internal build to the public TestFlight group (`Discord Folks`) and
+#   syncs PostHog `canaryBuilds` for 100% canary telemetry.
+# - Twice weekly (Tue/Thu 13:30 UTC): `train` independently evaluates iOS and
+#   Android candidates through the unified deterministic health gate
+#   (Play Vitals crash/ANR + Crashlytics BQ hook + reweighted capture health
+#   with thin-sample admission) and submits clean candidates to App Store
+#   (`AFTER_APPROVAL` + phased release) and Play Production (1% staged rollout).
+# - Every 4 hours: `mobile_rollout_watch.yml` evaluates live rollouts directly,
+#   auto-halting/auto-pausing on confirmed regression or advancing the ladder.
+# Manual dispatch (`workflow_dispatch`, with optional `dry_run` / `mode`)
+# remains available for both modes.
 
 on:
+  schedule:
+    # Twice-weekly production release train (Tue & Thu 13:30 UTC, BEFORE daily
+    # 14:00 beta promotion so candidates have soaked >=20h from prior day's beta)
+    - cron: "30 13 * * 2,4"
+    # Daily public beta promotion (iOS TestFlight Discord Folks)
+    - cron: "0 14 * * *"
   workflow_dispatch:
     inputs:
+      mode:
+        description: "train (prod release) or promote-beta (daily iOS TestFlight Discord Folks)"
+        type: choice
+        options:
+          - train
+          - promote-beta
+        default: train
       platform:
-        description: "Admitted platform (ios, android, or both). Scoped live runs require an exact pin for each selected platform."
+        description: "Optional platform scope (ios, android, or both; empty = self-gated both)"
         type: string
         default: ""
       dry_run:
@@ -32,15 +40,19 @@ on:
         type: boolean
         default: false
       pin_ios:
-        description: "Audited iOS candidate (X.Y.Z/build, or none = audited no-candidate) from the operator release gate; empty = no pin"
+        description: "Optional audited iOS candidate (X.Y.Z/build, or none); empty = self-gated"
         type: string
         default: ""
       pin_android:
-        description: "Audited Android candidate (X.Y.Z/build, or none = audited no-candidate) from the operator release gate; empty = no pin"
+        description: "Optional audited Android candidate (X.Y.Z/build, or none); empty = self-gated"
+        type: string
+        default: ""
+      ios_replacement_reason:
+        description: "Release-blocking regression or fix reference required to replace an already attached iOS build"
         type: string
         default: ""
       capture_health_override:
-        description: "Reason to let THIS run's rollout hops past a capture-health HOLD (mobile_capture_health.py); empty = no override"
+        description: "Reason to let THIS run past a health HOLD; empty = no override"
         type: string
         default: ""
 
@@ -72,22 +84,26 @@ jobs:
         env:
           CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
           CODEMAGIC_APP_ID: ${{ vars.CODEMAGIC_APP_ID || '66c95e6ec76853c447b8bcbb' }}
+          TRAIN_MODE: ${{ github.event.schedule == '0 14 * * *' && 'promote-beta' || (inputs.mode || 'train') }}
           TRAIN_DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
           TRAIN_PLATFORM: ${{ inputs.platform }}
           TRAIN_PIN_IOS: ${{ inputs.pin_ios }}
           TRAIN_PIN_ANDROID: ${{ inputs.pin_android }}
+          TRAIN_IOS_REPLACEMENT_REASON: ${{ inputs.ios_replacement_reason }}
           TRAIN_CAPTURE_HEALTH_OVERRIDE: ${{ inputs.capture_health_override }}
         run: |
           set -euo pipefail
           python3 .github/scripts/dispatch_mobile_daily_train.py \
             --app-id "$CODEMAGIC_APP_ID" \
+            --mode "$TRAIN_MODE" \
             --dry-run "$TRAIN_DRY_RUN" \
             --platform "$TRAIN_PLATFORM" \
             --pin-ios "$TRAIN_PIN_IOS" \
             --pin-android "$TRAIN_PIN_ANDROID" \
+            --ios-replacement-reason "$TRAIN_IOS_REPLACEMENT_REASON" \
             --capture-health-override "$TRAIN_CAPTURE_HEALTH_OVERRIDE" | tee "$RUNNER_TEMP/dispatch.txt"
           {
-            echo "### Mobile daily train"
+            echo "### Mobile train ($TRAIN_MODE)"
             echo
             echo '```'
             cat "$RUNNER_TEMP/dispatch.txt"

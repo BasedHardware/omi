@@ -5060,5 +5060,9 @@
     "connectAgentLinkOnce": "الرابط يعمل لمرة واحدة وينتهي بعد ساعة واحدة.",
     "connectAgentNewLinkShort": "رابط جديد",
     "onboardingAiToolsNone": "لا أستخدم أدوات الذكاء الاصطناعي",
-    "onboardingAiToolsPick": "اختر واحداً لربطه بـ Omi."
+    "onboardingAiToolsPick": "اختر واحداً لربطه بـ Omi.",
+    "deviceLinkNotConnected": "غير متصل",
+    "deviceLinkNotConnectedSince": "غير متصل منذ {time}",
+    "deviceLinkNotNearby": "{device} ليس قريبًا",
+    "deviceLinkNotNearbyHint": "قرّبه من الهاتف، أو تحقق من شحنه"
 }

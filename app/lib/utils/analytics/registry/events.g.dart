@@ -34,7 +34,8 @@ enum WalWriteReceiptResult {
   budgetExhausted("budget_exhausted"),
   scanUnavailable("scan_unavailable"),
   indexUnavailable("index_unavailable"),
-  publishFailed("publish_failed");
+  publishFailed("publish_failed"),
+  directorySyncFailed("directory_sync_failed");
   const WalWriteReceiptResult(this.wireName);
   final String wireName;
 }
@@ -4021,6 +4022,27 @@ final class OrphanAudioReclaim extends RegisteredEvent {
   Map<String, Object> get properties => {"deleted_files": deletedFiles, "deleted_bytes": deletedBytes, "working": working, "unknown_capture_time": unknownCaptureTime, "capture_too_young": captureTooYoung, "mtime_too_young": mtimeTooYoung, "outside_documents": outsideDocuments, "pass_cap": passCap, "sources_changed": sourcesChanged, "referenced": referenced, "file_changed": fileChanged, "sidecar_type": sidecarType, "duration_ms": durationMs, "result": result.wireName, "census_complete": censusComplete};
 }
 
+enum OrphanAudioReceiptlessPhase {
+  recovery("recovery"),
+  reclaim("reclaim");
+  const OrphanAudioReceiptlessPhase(this.wireName);
+  final String wireName;
+}
+
+final class OrphanAudioReceiptless extends RegisteredEvent {
+  const OrphanAudioReceiptless({required this.phase, required this.receiptlessManagedCount, required this.receiptlessManagedBytes, required this.managedReceiptMissingSkipCount, required this.receiptScanTruncated, required this.censusComplete});
+  final OrphanAudioReceiptlessPhase phase;
+  final int receiptlessManagedCount;
+  final int receiptlessManagedBytes;
+  final int managedReceiptMissingSkipCount;
+  final bool receiptScanTruncated;
+  final bool censusComplete;
+  @override
+  String get wireName => "Orphan Audio Receiptless Custody";
+  @override
+  Map<String, Object> get properties => {"phase": phase.wireName, "receiptless_managed_count": receiptlessManagedCount, "receiptless_managed_bytes": receiptlessManagedBytes, "managed_receipt_missing_skip_count": managedReceiptMissingSkipCount, "receipt_scan_truncated": receiptScanTruncated, "census_complete": censusComplete};
+}
+
 final class OrphanReclaimDryRun extends RegisteredEvent {
   const OrphanReclaimDryRun({required this.audioFiles, required this.logicalBytes, required this.allocatedBytes, required this.unknownAllocationFiles, required this.candidateFiles, required this.candidateLogicalBytes, required this.candidateAllocatedBytes, required this.wallMs, required this.cpuMs, required this.freeBytes, required this.priorIncompletePasses, required this.reclaimOff, required this.completed, required this.priorInterrupted, required this.serverProofKnown, required this.predicateReferencedFiles, required this.predicateReferencedLogicalBytes, required this.predicateReferencedAllocatedBytes, required this.predicateCandidateFiles, required this.predicateCandidateLogicalBytes, required this.predicateCandidateAllocatedBytes, required this.predicateManagedReceiptFiles, required this.predicateManagedReceiptLogicalBytes, required this.predicateManagedReceiptAllocatedBytes, required this.predicateOutsideDocumentsFiles, required this.predicateOutsideDocumentsLogicalBytes, required this.predicateOutsideDocumentsAllocatedBytes, required this.predicateWorkingFiles, required this.predicateWorkingLogicalBytes, required this.predicateWorkingAllocatedBytes, required this.predicateUnknownCaptureTimeFiles, required this.predicateUnknownCaptureTimeLogicalBytes, required this.predicateUnknownCaptureTimeAllocatedBytes, required this.predicateCaptureTooYoungFiles, required this.predicateCaptureTooYoungLogicalBytes, required this.predicateCaptureTooYoungAllocatedBytes, required this.predicateMtimeTooYoungFiles, required this.predicateMtimeTooYoungLogicalBytes, required this.predicateMtimeTooYoungAllocatedBytes, required this.predicatePassCapFiles, required this.predicatePassCapLogicalBytes, required this.predicatePassCapAllocatedBytes, required this.predicateFileChangedFiles, required this.predicateFileChangedLogicalBytes, required this.predicateFileChangedAllocatedBytes, required this.predicateSidecarTypeFiles, required this.predicateSidecarTypeLogicalBytes, required this.predicateSidecarTypeAllocatedBytes, required this.sourceLiveReceiptFiles, required this.sourceLiveReceiptLogicalBytes, required this.sourceLiveReceiptAllocatedBytes, required this.sourceLimitlessFiles, required this.sourceLimitlessLogicalBytes, required this.sourceLimitlessAllocatedBytes, required this.sourceMobileBatchFiles, required this.sourceMobileBatchLogicalBytes, required this.sourceMobileBatchAllocatedBytes, required this.sourceNativeBatchFiles, required this.sourceNativeBatchLogicalBytes, required this.sourceNativeBatchAllocatedBytes, required this.sourceFramedRecordingFiles, required this.sourceFramedRecordingLogicalBytes, required this.sourceFramedRecordingAllocatedBytes, required this.sourceOtherAudioFiles, required this.sourceOtherAudioLogicalBytes, required this.sourceOtherAudioAllocatedBytes, required this.age07Files, required this.age07LogicalBytes, required this.age07AllocatedBytes, required this.age828Files, required this.age828LogicalBytes, required this.age828AllocatedBytes, required this.age2967Files, required this.age2967LogicalBytes, required this.age2967AllocatedBytes, required this.ageOver67Files, required this.ageOver67LogicalBytes, required this.ageOver67AllocatedBytes, required this.ageUnknownFiles, required this.ageUnknownLogicalBytes, required this.ageUnknownAllocatedBytes, required this.proofOutsideOrphanScopeFiles, required this.proofOutsideOrphanScopeLogicalBytes, required this.proofOutsideOrphanScopeAllocatedBytes, required this.proofServerConfirmationUnknownFiles, required this.proofServerConfirmationUnknownLogicalBytes, required this.proofServerConfirmationUnknownAllocatedBytes, required this.gateReclaimOffFiles, required this.gateReclaimOffLogicalBytes, required this.gateReclaimOffAllocatedBytes, required this.gateJournalUnavailableFiles, required this.gateJournalUnavailableLogicalBytes, required this.gateJournalUnavailableAllocatedBytes, required this.gateSourcesChangedFiles, required this.gateSourcesChangedLogicalBytes, required this.gateSourcesChangedAllocatedBytes, required this.gateMemoryUnavailableFiles, required this.gateMemoryUnavailableLogicalBytes, required this.gateMemoryUnavailableAllocatedBytes, required this.evidenceUnreadableMetadata, required this.priorUnreadableMetadata, required this.evidenceChangedMetadata, required this.priorChangedMetadata, required this.evidenceInvalidRows, required this.priorInvalidRows, required this.evidenceMissingReferenceIdentity, required this.priorMissingReferenceIdentity, required this.evidenceMissingFileReferences, required this.priorMissingFileReferences, required this.evidenceStatErrors, required this.priorStatErrors, required this.evidenceLinksSkipped, required this.priorLinksSkipped, required this.evidenceUnreadableDirectories, required this.priorUnreadableDirectories, required this.evidenceIncompletePreferences, required this.priorIncompletePreferences, required this.snapshotGateOpen, required this.journalReadable, required this.sourcesStable});
   final int audioFiles;
@@ -4490,6 +4512,46 @@ final class PendantStopQuestionDismissed extends RegisteredEvent {
   String get wireName => "Pendant Stop Question Dismissed";
   @override
   Map<String, Object> get properties => {};
+}
+
+enum CaptureStallEpisodeTransition {
+  entered("entered"),
+  cleared("cleared");
+  const CaptureStallEpisodeTransition(this.wireName);
+  final String wireName;
+}
+
+enum CaptureStallEpisodeCondition {
+  phoneQueue("phone_queue"),
+  deviceAudio("device_audio");
+  const CaptureStallEpisodeCondition(this.wireName);
+  final String wireName;
+}
+
+enum CaptureStallEpisodePendingSecondsBucket {
+  to15Min("to_15_min"),
+  to30Min("to_30_min"),
+  to60Min("to_60_min"),
+  to120Min("to_120_min"),
+  to240Min("to_240_min"),
+  to480Min("to_480_min"),
+  over480Min("over_480_min");
+  const CaptureStallEpisodePendingSecondsBucket(this.wireName);
+  final String wireName;
+}
+
+final class CaptureStallEpisode extends RegisteredEvent {
+  const CaptureStallEpisode({required this.transition, required this.condition, required this.pendingSecondsBucket, required this.stalledHours, required this.networkUp, required this.deviceConnected});
+  final CaptureStallEpisodeTransition transition;
+  final CaptureStallEpisodeCondition condition;
+  final CaptureStallEpisodePendingSecondsBucket pendingSecondsBucket;
+  final int stalledHours;
+  final bool networkUp;
+  final bool deviceConnected;
+  @override
+  String get wireName => "Capture Stall Episode";
+  @override
+  Map<String, Object> get properties => {"transition": transition.wireName, "condition": condition.wireName, "pending_seconds_bucket": pendingSecondsBucket.wireName, "stalled_hours": stalledHours, "network_up": networkUp, "device_connected": deviceConnected};
 }
 
 enum AgentConnectOptionTappedSurface {

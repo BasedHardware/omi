@@ -5095,5 +5095,9 @@
     "connectAgentLinkOnce": "Link działa tylko raz i wygasa po 1 godzinie.",
     "connectAgentNewLinkShort": "Nowy link",
     "onboardingAiToolsNone": "Nie korzystam z narzędzi AI",
-    "onboardingAiToolsPick": "Wybierz jedno, aby połączyć je z Omi."
+    "onboardingAiToolsPick": "Wybierz jedno, aby połączyć je z Omi.",
+    "deviceLinkNotConnected": "Brak połączenia",
+    "deviceLinkNotConnectedSince": "Brak połączenia od {time}",
+    "deviceLinkNotNearby": "{device} jest poza zasięgiem",
+    "deviceLinkNotNearbyHint": "Przybliż go lub sprawdź, czy jest naładowany"
 }

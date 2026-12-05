@@ -12566,5 +12566,9 @@
     "connectAgentLinkOnce": "یہ لنک صرف ایک بار کام کرتا ہے اور 1 گھنٹے بعد میعاد ختم ہو جاتی ہے۔",
     "connectAgentNewLinkShort": "نیا لنک",
     "onboardingAiToolsNone": "میں AI ٹولز استعمال نہیں کرتا",
-    "onboardingAiToolsPick": "Omi سے جوڑنے کے لیے ایک کو منتخب کریں۔"
+    "onboardingAiToolsPick": "Omi سے جوڑنے کے لیے ایک کو منتخب کریں۔",
+    "deviceLinkNotConnected": "متصل نہیں",
+    "deviceLinkNotConnectedSince": "{time} سے متصل نہیں",
+    "deviceLinkNotNearby": "{device} قریب نہیں ہے",
+    "deviceLinkNotNearbyHint": "اسے قریب لائیں، یا چیک کریں کہ یہ چارج ہے"
 }

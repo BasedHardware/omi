@@ -16880,4 +16880,20 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get onboardingAiToolsPick => 'Виберіть один, щоб підключити його до Omi.';
+
+  @override
+  String get deviceLinkNotConnected => 'Не підключено';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Не підключено з $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return 'Поруч немає $device';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Піднесіть ближче або перевірте, чи він заряджений';
 }

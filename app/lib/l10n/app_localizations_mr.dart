@@ -16850,4 +16850,20 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get onboardingAiToolsPick => 'Omi शी कनेक्ट करण्यासाठी एक निवडा.';
+
+  @override
+  String get deviceLinkNotConnected => 'कनेक्ट नाही';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return '$time पासून कनेक्ट नाही';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device जवळ नाही';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'ते जवळ आणा किंवा चार्ज आहे का ते तपासा';
 }

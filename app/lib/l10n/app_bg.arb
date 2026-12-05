@@ -5060,5 +5060,9 @@
     "connectAgentLinkOnce": "Линкът работи само веднъж и изтича след 1 час.",
     "connectAgentNewLinkShort": "Нов линк",
     "onboardingAiToolsNone": "Не използвам AI инструменти",
-    "onboardingAiToolsPick": "Изберете един, за да го свържете с Omi."
+    "onboardingAiToolsPick": "Изберете един, за да го свържете с Omi.",
+    "deviceLinkNotConnected": "Няма връзка",
+    "deviceLinkNotConnectedSince": "Няма връзка от {time}",
+    "deviceLinkNotNearby": "{device} не е наблизо",
+    "deviceLinkNotNearbyHint": "Доближете устройството или проверете дали е заредено"
 }

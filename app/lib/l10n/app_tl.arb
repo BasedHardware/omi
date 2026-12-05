@@ -12566,5 +12566,9 @@
     "connectAgentLinkOnce": "Ang link ay gagana nang isang beses lamang at mag-e-expire sa loob ng 1 oras.",
     "connectAgentNewLinkShort": "Bagong Link",
     "onboardingAiToolsNone": "Hindi ako gumagamit ng mga AI tool",
-    "onboardingAiToolsPick": "Pumili ng isa para ikonekta ito sa Omi."
+    "onboardingAiToolsPick": "Pumili ng isa para ikonekta ito sa Omi.",
+    "deviceLinkNotConnected": "Hindi konektado",
+    "deviceLinkNotConnectedSince": "Hindi konektado mula noong {time}",
+    "deviceLinkNotNearby": "Wala sa malapitan ang {device}",
+    "deviceLinkNotNearbyHint": "Ilapit ito, o tingnan kung nakacharge ito"
 }

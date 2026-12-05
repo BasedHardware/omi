@@ -5060,5 +5060,9 @@
     "connectAgentLinkOnce": "Linkul funcționează o singură dată și expiră în 1 oră.",
     "connectAgentNewLinkShort": "Link nou",
     "onboardingAiToolsNone": "Nu folosesc instrumente AI",
-    "onboardingAiToolsPick": "Alege unul pentru a-l conecta la Omi."
+    "onboardingAiToolsPick": "Alege unul pentru a-l conecta la Omi.",
+    "deviceLinkNotConnected": "Neconectat",
+    "deviceLinkNotConnectedSince": "Neconectat de la {time}",
+    "deviceLinkNotNearby": "{device} nu este în apropiere",
+    "deviceLinkNotNearbyHint": "Adu-l mai aproape sau verifică dacă este încărcat"
 }

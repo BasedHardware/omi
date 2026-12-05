@@ -5060,5 +5060,9 @@
     "connectAgentLinkOnce": "Link töötab ühe korra ja aegub 1 tunni pärast.",
     "connectAgentNewLinkShort": "Uus link",
     "onboardingAiToolsNone": "Ma ei kasuta AI tööriistu",
-    "onboardingAiToolsPick": "Valige üks, et see Omiga ühendada."
+    "onboardingAiToolsPick": "Valige üks, et see Omiga ühendada.",
+    "deviceLinkNotConnected": "Pole ühendatud",
+    "deviceLinkNotConnectedSince": "Pole ühendatud alates {time}",
+    "deviceLinkNotNearby": "{device} pole lähedal",
+    "deviceLinkNotNearbyHint": "Too see lähemale või kontrolli, kas see on laetud"
 }

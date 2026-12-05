@@ -5060,5 +5060,9 @@
     "connectAgentLinkOnce": "Liên kết chỉ dùng một lần và hết hạn sau 1 giờ.",
     "connectAgentNewLinkShort": "Liên kết mới",
     "onboardingAiToolsNone": "Tôi không sử dụng công cụ AI",
-    "onboardingAiToolsPick": "Chọn một mục để kết nối với Omi."
+    "onboardingAiToolsPick": "Chọn một mục để kết nối với Omi.",
+    "deviceLinkNotConnected": "Chưa kết nối",
+    "deviceLinkNotConnectedSince": "Mất kết nối từ {time}",
+    "deviceLinkNotNearby": "{device} không ở gần đây",
+    "deviceLinkNotNearbyHint": "Đưa thiết bị lại gần hoặc kiểm tra xem đã sạc chưa"
 }

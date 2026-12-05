@@ -752,6 +752,11 @@ def projection_followup_early_coalesce_enabled() -> bool:
     return kill_switch('BATCH_PIPELINE_FOLLOWUP_EARLY_COALESCE_ENABLED', log=False)
 
 
+def projection_followup_sibling_precheck_enabled() -> bool:
+    """Kill switch: a ready discovered follow-up skips work that cannot progress or write (#27410)."""
+    return kill_switch('BATCH_PIPELINE_FOLLOWUP_SIBLING_PRECHECK_ENABLED', log=False)
+
+
 def projection_followup_claimed_sibling_skip_enabled() -> bool:
     """Kill switch: a ready sibling skips its read-only check once a same-page sibling claims completion."""
     return kill_switch('BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED', log=False)

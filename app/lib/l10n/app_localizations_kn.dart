@@ -16897,4 +16897,20 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get onboardingAiToolsPick => 'ಓಮಿಗೆ ಸಂಪರ್ಕಿಸಲು ಒಂದನ್ನು ಆಯ್ಕೆ ಮಾಡಿ.';
+
+  @override
+  String get deviceLinkNotConnected => 'ಸಂಪರ್ಕ ಆಗಿಲ್ಲ';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return '$time ರಿಂದ ಸಂಪರ್ಕ ಆಗಿಲ್ಲ';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device ಹತ್ತಿರ ಇಲ್ಲ';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'ಅದನ್ನು ಹತ್ತಿರ ತನ್ನಿ ಅಥವಾ ಚಾರ್ಜ್ ಆಗಿದೆಯೇ ಎಂದು ಪರಿಶೀಲಿಸಿ';
 }

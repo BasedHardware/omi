@@ -5060,5 +5060,9 @@
     "connectAgentLinkOnce": "El enlace funciona una sola vez y caduca en 1 hora.",
     "connectAgentNewLinkShort": "Nuevo enlace",
     "onboardingAiToolsNone": "No uso herramientas de IA",
-    "onboardingAiToolsPick": "Elige una para conectarla a Omi."
+    "onboardingAiToolsPick": "Elige una para conectarla a Omi.",
+    "deviceLinkNotConnected": "No conectado",
+    "deviceLinkNotConnectedSince": "No conectado desde {time}",
+    "deviceLinkNotNearby": "{device} no está cerca",
+    "deviceLinkNotNearbyHint": "Acércalo o revisa que esté cargado"
 }
