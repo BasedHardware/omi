@@ -19,7 +19,7 @@ ServerConversation row(String id) => ServerConversation(
 void main() {
   setUp(() async {
     Env.overrideApiBaseUrl('http://127.0.0.1:1/');
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'uid': 'fixture-owner'});
     await SharedPreferencesUtil.init();
   });
   tearDown(Env.clearApiBaseUrlOverrideForTesting);
