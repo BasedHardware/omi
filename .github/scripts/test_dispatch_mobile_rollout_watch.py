@@ -145,6 +145,25 @@ class GateFreshnessTests(unittest.TestCase):
                 )
             return code, stdout.getvalue(), stderr.getvalue(), summary.read_text(encoding="utf-8"), github, post
 
+    def test_scheduled_retry_gets_exact_ios_pin_from_gate_receipt(self):
+        code, _, _, _, _, post = self.run_main(
+            timedelta(hours=1), title="Mobile daily train scope=both dry-run=false ios-pin=1.0.554/1334",
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(post.call_args.args[2]["environment"]["variables"]["TRAIN_IOS_CANARY_PIN"], "1.0.554/1334")
+
+    def test_late_approval_retries_only_the_beta_when_exposure_ladder_is_frozen(self):
+        code, stdout, _, _, _, post = self.run_main(
+            timedelta(hours=30), title="Mobile daily train scope=both dry-run=false ios-pin=1.0.554/1334",
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("LADDER FROZEN", stdout)
+        variables = post.call_args.args[2]["environment"]["variables"]
+        self.assertEqual(variables["TRAIN_PLATFORM"], "ios")
+        self.assertEqual(variables["TRAIN_IOS_CANARY_PIN"], "1.0.554/1334")
+        self.assertEqual(variables["TRAIN_IOS_CANARY_ONLY"], "true")
+        self.assertEqual(variables["TRAIN_PIN_IOS"], "skip")
+
     def test_fresh_receipt_including_exactly_26_hours_dispatches(self):
         for age in (timedelta(hours=1), timedelta(hours=26)):
             with self.subTest(age=age):

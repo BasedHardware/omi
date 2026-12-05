@@ -1,5 +1,5 @@
 name: Mobile daily train
-run-name: "Mobile daily train scope=${{ inputs.platform || 'legacy' }} dry-run=${{ inputs.dry_run && 'true' || 'false' }}"
+run-name: "Mobile daily train scope=${{ inputs.platform || 'legacy' }} dry-run=${{ inputs.dry_run && 'true' || 'false' }}${{ inputs.pin_ios && format(' ios-pin={0}', inputs.pin_ios) || '' }}"
 
 # Codemagic schedules live only in its UI, so the daily store train is dispatched
 # from here: one Codemagic `mobile-daily-train` run per day on main. The train
@@ -39,6 +39,10 @@ on:
         description: "Audited Android candidate (X.Y.Z/build, or none = audited no-candidate) from the operator release gate; empty = no pin"
         type: string
         default: ""
+      ios_replacement_reason:
+        description: "Release-blocking regression or fix reference required to replace an already attached iOS build"
+        type: string
+        default: ""
       capture_health_override:
         description: "Reason to let THIS run's rollout hops past a capture-health HOLD (mobile_capture_health.py); empty = no override"
         type: string
@@ -76,6 +80,7 @@ jobs:
           TRAIN_PLATFORM: ${{ inputs.platform }}
           TRAIN_PIN_IOS: ${{ inputs.pin_ios }}
           TRAIN_PIN_ANDROID: ${{ inputs.pin_android }}
+          TRAIN_IOS_REPLACEMENT_REASON: ${{ inputs.ios_replacement_reason }}
           TRAIN_CAPTURE_HEALTH_OVERRIDE: ${{ inputs.capture_health_override }}
         run: |
           set -euo pipefail
@@ -85,6 +90,7 @@ jobs:
             --platform "$TRAIN_PLATFORM" \
             --pin-ios "$TRAIN_PIN_IOS" \
             --pin-android "$TRAIN_PIN_ANDROID" \
+            --ios-replacement-reason "$TRAIN_IOS_REPLACEMENT_REASON" \
             --capture-health-override "$TRAIN_CAPTURE_HEALTH_OVERRIDE" | tee "$RUNNER_TEMP/dispatch.txt"
           {
             echo "### Mobile daily train"

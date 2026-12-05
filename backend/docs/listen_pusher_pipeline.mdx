@@ -119,19 +119,28 @@ admits and records a `feature_flags`/`v3_holdout` fallback.
 
 Finished background with uncertain wearer recognition needs 150 words in its own card.
 Set `CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS=0` to disable this floor.
-With `CONVERSATIONS_V3_HOME_LIST_SHORT=on` (default `off`, `on` in prod) a finished automatic conversation
-under a word minimum stays on Home with the title and notes it has; its notes are the ones it got while
-hidden, and it owes no conversation-created delivery. Media and recognized background stay hidden.
-Such a short conversation stays hidden when a listed full conversation starts or ends within 5 minutes of it
-(`visibility.hide_short_beside`): it is a fragment of
-the talk Home already shows. One with no full conversation beside it stays listed. Late speech joins the
-published card after it (`CONVERSATIONS_V3_ABSORB_LATE_SPEECH`) only across pauses of at most 5 minutes
-(`planner.ABSORB_REACH`). When either side has an untrusted capture time, a late join needs a shared
-original WAL or an explicit estimated clock run in the same device upload. The last published card in
-the planned window can also take a trailing part with that evidence. Trusted device-sync speech that
-landed at least five minutes late can extend it across a file boundary when the two speech edges on the
-same device clock are at most two seconds apart. Manual Ends, other published intervals, the two-hour
-cap and the existing late notes rewrite limit bound the extension.
+With `CONVERSATIONS_V3_HOME_LIST_SHORT=on`, an isolated finished short conversation keeps its title,
+notes and Home listing. An automatic uncertain-background fragment below 20 of its own word units stays
+hidden while the uncertain-background floor is active. A validated manual End keeps its existing visibility.
+A short card beside a listed full conversation within five minutes stays hidden. If the full card arrives
+later, the builder also updates eligible short cards already loaded in that pass. The full card must
+be complete and have at least 150 of its own word units for that update. A short card keeps its
+classification reason and owes no conversation-created delivery. Media and recognized background stay hidden.
+Set `CONVERSATIONS_V3_HOME_FRAGMENT_FILTER=off` to restore the previous short-card rules on subsequent passes.
+
+Late speech can join a published card under `CONVERSATIONS_V3_ABSORB_LATE_SPEECH`. Estimated times need a
+shared original WAL or an explicit relative clock run, except for a corroborated safety copy wholly inside
+one eligible live card. With `CONVERSATIONS_V3_SYNC_REPEAT_DEDUPE` enabled, the builder compares receipt words
+with same-device live speech in the planned window. It hides only words supported by unique, time-consistent
+exact matches. Unmatched receipt words, including a single word in a live gap, remain on the transcript.
+
+Trusted device-sync speech at least five minutes late can extend a card across a touching file edge (two
+seconds). Distinct recordings may also join across a recorded pause under two minutes if both transcripts
+landed at least five minutes late and their landing times are less than two minutes apart, in order.
+They must share a device clock, source and lock setting. Closed batch-live captures also require the same
+explicit producer origin. A manual End, another published interval or the two-hour cap bounds the extension.
+A qualifying burst can finish appending speech after the card's single late notes rewrite has been used.
+See the [change note](listen_pusher_pipeline/changes/2026-12-04-home-receipts-and-late-bursts.md).
 With the flag-store rule `pending_audio_card` on for an account, the first default Home page of the phone
 app carries one unstored `processing` row (`tile_state: transcribing`) for audio that is on the server
 and not transcribed yet: batch units without a result, captured in the last 2 hours, at least 60 s of audio
@@ -3777,6 +3786,24 @@ Home projection or transcription presentation is on, so expiry needs no write.
 `expired`, `missing_timestamp`, and `invalid_config` use a closed reason enum.
 The [change note](listen_pusher_pipeline/changes/2026-11-07-home-processing-age.md)
 records the reader audit and unmeasured acceptance.
+
+### Home failure age cutoff
+
+`HOME_FAILURE_AGE_CUTOFF_ENABLED` (default on) and `HOME_FAILURE_AGE_CUTOFF_SECONDS`
+(default 604800, 7 days; invalid or nonpositive values keep the default) bound how
+long a failure presents as one. On `GET /v1/conversations`, a row that presents a
+failure (`home_step=failed`, stored `status=failed` or v3 `tile_state=failed`) whose
+`finished_at`, else `created_at`, is past the cutoff projects `home_step=ready` when it
+has a real title, overview or transcript, and `home_step=noise` otherwise. The wire copy
+also reads `status=completed` (from `failed`, `processing` or `merging`), `summary_retryable=false`
+and `tile_state=done`; an empty v3 row adds `home_hidden=true`.
+`GET /v1/pending-work` drops aged `failed` conversation items. `GET /v1/attention-items`,
+the pending-work unseen count and retry-all leave out items whose latest failure or retry
+(`created_at`, retry claim `completed_at`/`created_at`) is past the cutoff; a retry with a
+live lease never ages out. Hidden items count toward a bounded read's `limit`. Nothing is
+stored or deactivated. Seen-all, reprocess, detail and search reads are unchanged. `omi_home_processing_age_total{reason="aged_out"}` counts
+aged presentations. The [change note](listen_pusher_pipeline/changes/2026-12-05-home-failure-age-cutoff.md)
+records the client mapping.
 
 ### Failure terminal summary recovery
 
@@ -8673,6 +8700,21 @@ It verifies their full binding, owner and segment identity before any write;
 persisted side effects and receipt payloads are untouched. This prevents ready
 siblings leaving discovery one per later pass. The same kill switch restores
 single-row hold hints as well as independent completion probes.
+With the default-on `BATCH_PIPELINE_PROJECTION_HOLD_UNCHANGED_SKIP_ENABLED`,
+the hold leaves an already-ready row with a finite follow-up due stamp
+unwritten unless its state, finish clock or backoff step would change, and a
+repair of those keeps the stamp: a stamp at or before now is already due and a
+later one is a deferral. A sibling hint without a job bound to the upload
+makes the precheck take the full path. `false`
+restores the unconditional update. With the default-on
+`BATCH_PIPELINE_FOLLOWUP_SIBLING_PRECHECK_ENABLED`, a periodically discovered
+attempt on a ready async row returns `incomplete` before its session check when
+sibling hints show that accounting would stop and the hold would write
+nothing. Same-page siblings share one verdict per binding, wakes and owed or
+outbox attempts never use it, and the exit seeds no durable due-clock
+preimage. While the durable follow-up due clock is active the precheck stands
+down, so the full path defers the row from its validated snapshot. `false`
+restores the full attempt (#27410).
 
 The execution read origin `task:batch_projection_followup` covers these row
 fences and sibling completion scans; candidate discovery runs in its caller's

@@ -54,6 +54,7 @@ from database.batch_pipeline_projection_finish import (
 )
 from database.batch_pipeline_privacy import assert_batch_write_allowed, BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_projection_privacy import HOLD_REASONS
+from database.batch_pipeline_projection_hold import hold_fields
 from database.batch_pipeline_artifact_missing import artifact_missing, REASON_CODE as ARTIFACT_MISSING_REASON
 from database.sync_ledger_ownership import batch_projection_ledger_owner_matches
 from database.sync_ledger import (
@@ -687,11 +688,9 @@ class ProjectionStore:
                 field_diffs: dict[str, int] = {}
                 rows = ready if group_ready else [(session.result_ref, policy, session.entry)]
                 for ref, ready_policy, before in rows:
-                    fields = {
-                        'projection_state': 'ready',
-                        **projection_finish_state_fields('ready', now, async_projection=ready_policy.async_projection),
-                    }
-                    transaction.update(ref, fields)
+                    fields = hold_fields(before, now, async_projection=ready_policy.async_projection)
+                    if fields:  # An unchanged ready row keeps its due clock (#27410).
+                        transaction.update(ref, fields)
                     count_hold_field_changes(field_diffs, before, fields)
                 return held, field_diffs
             return held, {}

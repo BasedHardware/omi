@@ -10,6 +10,7 @@ serviceAccountName: batch-pipeline-worker
 gcpServiceAccount: batch-pipeline-worker@based-hardware.iam.gserviceaccount.com
 bucket: based-hardware-batch-pipeline-staging
 audioDerivedBucket: null
+audioCanonicalRegionalBucket: omi-audio-canonical-uc1
 dataPlaneProject: based-hardware
 # Empty = (default) nam5; set to omi-uc1 at the SCA-6184 cutover.
 firestoreDatabaseId: ""
