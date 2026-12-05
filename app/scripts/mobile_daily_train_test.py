@@ -21,6 +21,7 @@ import unittest
 import unittest.mock
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
@@ -37,15 +38,21 @@ promote = train.promote
 _CAPTURE_HEALTH_GREEN = patch.object(train, "capture_health_hold", return_value=None)
 _STORE_BUILD_LOOKUP = patch.object(train, "ios_version_build_number", return_value="1")
 _LEGACY_PLAY = patch.dict(train.os.environ, {"TRAIN_ANDROID_AUTO_SUBMIT": "false"})
+_TEST_CEILINGS = patch.dict(
+    train.ANDROID_ROLLOUT_CEILINGS,
+    dict.fromkeys((1340, 1522, 1527, 1530, 1605), Decimal("1")),
+)
 
 
 def setUpModule():
     _CAPTURE_HEALTH_GREEN.start()
     _STORE_BUILD_LOOKUP.start()
     _LEGACY_PLAY.start()
+    _TEST_CEILINGS.start()
 
 
 def tearDownModule():
+    _TEST_CEILINGS.stop()
     _LEGACY_PLAY.stop()
     _STORE_BUILD_LOOKUP.stop()
     _CAPTURE_HEALTH_GREEN.stop()
@@ -1547,7 +1554,7 @@ class AndroidTests(unittest.TestCase):
         self.assertEqual(summary, "android=dry-run:staged-stamp 1.0.554 1340 @10% (no gate receipt; would stamp and hold)")
         client.edits().tracks().update.assert_not_called()
 
-    def test_ladder_hop_retains_every_apk_code(self):
+    def test_ladder_parks_a_rollout_with_multiple_apk_codes(self):
         client = Mock()
         staged = {
             "name": STALE_RECEIPT_NAME,
@@ -1561,10 +1568,9 @@ class AndroidTests(unittest.TestCase):
             promote, "play_track", side_effect=lambda c, e, name: tracks[name]
         ), patch.object(train, "ensure_release_notes") as ensure_notes:
             summary = train.run_android(dry_run=False, release_date="2026-10-06")
-        self.assertEqual(summary, "android=staged 1.0.554 1340 @10%")
-        body = client.edits().tracks().update.call_args.kwargs["body"]
-        self.assertEqual(body["releases"][0]["versionCodes"], ["1340", "1339"])
-        self.assertEqual(body["releases"][0]["userFraction"], 0.10)
+        self.assertIn("codes ['1340', '1339'] at 5.00%; ambiguous version codes", summary)
+        client.edits().tracks().update.assert_not_called()
+        client.edits().commit.assert_not_called()
         ensure_notes.assert_not_called()
 
     def test_ladder_dry_run_validates_the_notes_fallback(self):
@@ -2208,7 +2214,8 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         }
 
     def test_default_submits_a_pinned_build_with_guard_and_preserves_public_base(self):
-        self.assertIn("automatic review commit accepted", self.run_train())
+        with patch.dict(train.ANDROID_ROLLOUT_CEILINGS, {1698: Decimal("0.01")}, clear=True):
+            self.assertIn("automatic review commit accepted", self.run_train())
         self.client.edits().commit.assert_called_once_with(
             packageName=promote.PACKAGE_NAME, editId="edit", changesInReviewBehavior="ERROR_IF_IN_REVIEW",
         )
@@ -2249,6 +2256,71 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.assertIn("unverified review state", self.run_train())
         self.client.edits().tracks().update.assert_not_called()
 
+    def test_ceiling_blocks_eligible_hop_and_pending_stamp_on_both_entry_points(self):
+        for advance_only in (False, True):
+            for marker in (train.ANDROID_AUTO_ROLLOUT, train.ANDROID_AUTO_REVIEW):
+                name = STALE_RECEIPT_NAME.replace("1.0.554", "1.0.553") + marker
+                with self.subTest(advance_only=advance_only, marker=marker), redirect_stdout(io.StringIO()) as output:
+                    self.production["releases"] = self.production["releases"][:1]
+                    self.staged(name)
+                    self.production["releases"][-1]["versionCodes"] = ["1698"]
+                    self.lifecycle(name, train.PLAY_PUBLISHED, code=1698)
+                    self.assertIn(
+                        "1698 @1% held (next fraction 10% exceeds ceiling 1%)",
+                        train.run_android(
+                            dry_run=False, release_date="2026-10-06",
+                            advance_only=advance_only, scoped_daily=not advance_only,
+                        ),
+                    )
+                    self.assertIn("Android rollout hold: code 1698 at 1.00%", output.getvalue())
+        self.client.edits().tracks().update.assert_not_called()
+        self.client.edits().commit.assert_not_called()
+
+    def test_newer_code_missing_or_invalid_ceiling_holds_on_both_entry_points(self):
+        name = STALE_RECEIPT_NAME.replace("1.0.554", "1.0.553") + train.ANDROID_AUTO_REVIEW
+        self.staged(name)
+        self.production["releases"][-1]["versionCodes"] = ["1699"]
+        self.lifecycle(name, train.PLAY_PUBLISHED, code=1699)
+        for patch_values, reason in (
+            ({}, "missing ceiling"),
+            ({1699: "bad"}, "invalid ceiling"),
+            ({1699: Decimal("NaN")}, "invalid ceiling"),
+            ({1699: Decimal("1.01")}, "invalid ceiling"),
+        ):
+            for advance_only in (False, True):
+                with self.subTest(patch_values=patch_values, advance_only=advance_only), patch.dict(
+                    train.ANDROID_ROLLOUT_CEILINGS, patch_values
+                ):
+                    self.assertIn(
+                        f"1699 @1% held ({reason})",
+                        train.run_android(
+                            dry_run=False, release_date="2026-10-06",
+                            advance_only=advance_only, scoped_daily=not advance_only,
+                        ),
+                    )
+        self.client.edits().tracks().update.assert_not_called()
+        self.client.edits().commit.assert_not_called()
+
+    def test_shared_watcher_still_advances_ios_while_android_is_held(self):
+        self.staged(STALE_RECEIPT_NAME + train.ANDROID_AUTO_REVIEW)
+        self.production["releases"][-1]["versionCodes"] = ["1698"]
+        run_ios = train.run_ios
+        with (
+            patch.dict(train.os.environ, CREDENTIALS | {
+                "TRAIN_PLATFORM": "both", "TRAIN_ADVANCE_ROLLOUTS": "true",
+            }),
+            patch.object(train, "run_ios", side_effect=lambda **kwargs: run_ios(asc=FakeASC(live_responses()), **kwargs)),
+            patch.object(train, "ios_phased_release_should_complete", return_value=(True, "window closed")),
+            patch.object(train, "_complete_phased_release") as complete,
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            self.assertEqual(train.main([]), 0)
+        complete.assert_called_once_with("live")
+        self.assertIn("ios=advance (released to everyone (jump to 100%))", output.getvalue())
+        self.assertIn("1698 @1% held (next fraction 10% exceeds ceiling 1%)", output.getvalue())
+        self.client.edits().tracks().update.assert_not_called()
+        self.client.edits().commit.assert_not_called()
+
     def test_first_published_observation_starts_the_window_without_a_hop(self):
         name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_REVIEW
         self.staged(name)
@@ -2263,7 +2335,8 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_ROLLOUT
         self.staged(name)
         self.lifecycle(name, train.PLAY_PUBLISHED)
-        self.assertIn("@10%", self.run_train())
+        with patch.dict(train.ANDROID_ROLLOUT_CEILINGS, {1340: Decimal("0.10")}):
+            self.assertIn("@10%", self.run_train())
         release, base = self.client.edits().tracks().update.call_args.kwargs["body"]["releases"]
         self.assertEqual(release["userFraction"], 0.10)
         self.assertTrue(release["name"].endswith(train.ANDROID_AUTO_REVIEW))
