@@ -199,7 +199,6 @@ from utils.other.storage import (
 from utils.people_stats import apply_people_stats, collect_people_stats
 from utils.webhooks import button_event_webhook, webhook_first_time_setup
 from utils.byok import (
-    get_byok_key,
     has_byok_keys,
     invalidate_byok_state_cache,
     peppered_fingerprint,
@@ -1404,30 +1403,14 @@ def get_user_subscription_endpoint(
         response = _user_subscription_response(
             uid, x_app_platform, x_app_version, already_read, request.headers.get('X-Omi-Plan-Identity')
         )
+    allowance_inputs = {key: value for key, value in already_read.items() if key in {'subscription', 'usage'}}
     if funded_processing_enabled(uid):
         from utils import funded_processing
 
-        funded = funded_processing.allowance(
-            uid, **{key: value for key, value in already_read.items() if key in {'subscription', 'usage'}}
-        )
-        allowance = (
-            resolve_transcription_allowance(
-                uid,
-                source=x_app_platform,
-                **{
-                    key: value for key, value in already_read.items() if key in {'subscription', 'usage', 'byok_active'}
-                },
-            )
-            if already_read.get('byok_active')
-            else funded
-        )
+        allowance = funded_processing.allowance(uid, **allowance_inputs)
     else:
-        allowance = resolve_transcription_allowance(
-            uid,
-            source=x_app_platform,
-            **{key: value for key, value in already_read.items() if key in {'subscription', 'usage', 'byok_active'}},
-        )
-        funded = allowance
+        allowance = resolve_transcription_allowance(uid, source=x_app_platform, **allowance_inputs)
+    funded = allowance
     response.transcription_allowance = TranscriptionAllowanceSnapshot(**allowance.as_dict())
     _apply_local_currency_offer(response, uid, x_app_platform, request.headers.get(local_currency.REGION_HEADER))
     # Resolve from the real subscription, never the synthetic BYOK response plan.
@@ -1536,22 +1519,8 @@ def _user_subscription_response(
     unlimited_phone_quota = PhoneCallQuota(has_access=True, is_paid=True)
 
     byok_active = users_db.is_byok_active(uid)
-    already_read['byok_active'] = byok_active
     if byok_active and request_has_llm_byok_key():
         # Preserve synthetic Neo feature access; the outer resolver supplies the STT budget.
-        if get_byok_key('deepgram'):
-            return UserSubscriptionResponse(
-                subscription=_byok_unlimited_subscription(),
-                transcription_seconds_used=0,
-                transcription_seconds_limit=0,
-                words_transcribed_used=0,
-                words_transcribed_limit=0,
-                insights_gained_used=0,
-                insights_gained_limit=0,
-                available_plans=[],
-                show_subscription_ui=False,
-                phone_call_quota=unlimited_phone_quota,
-            )
         usage = _read_usage_with_period(uid, already_read)
         basic_limits = get_basic_plan_limits()
         return UserSubscriptionResponse(

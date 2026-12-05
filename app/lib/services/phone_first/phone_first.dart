@@ -60,14 +60,39 @@ abstract final class PhoneFirst {
     _capable = active && capable;
   }
 
-  @visibleForTesting
-  static void debugReset() {
+  static int _sessionGeneration = 0;
+  static const _outOfMinutesAtPref = 'phoneFirstFreeOutOfMinutes';
+  static const _legacyOutOfMinutesAtPref = 'phoneFirstFreeOutOfMinutesAtMs';
+
+  static void _resetCapability() {
     _evaluated = false;
     _active = false;
     _capable = false;
   }
 
-  static const _outOfMinutesAtPref = 'phoneFirstFreeOutOfMinutesAtMs';
+  @visibleForTesting
+  static void debugReset() => _resetCapability();
+
+  /// Invalidate capabilities and in-flight allowance reads at the auth generation boundary.
+  static Future<void> resetSession({required bool clearAllowance}) async {
+    _sessionGeneration++;
+    _resetCapability();
+    if (!clearAllowance) return;
+    try {
+      final preferences = SharedPreferencesUtil();
+      await Future.wait([
+        preferences.remove(_outOfMinutesAtPref),
+        preferences.remove(_legacyOutOfMinutesAtPref),
+      ]);
+    } catch (_) {
+      // The saved account is still checked before using any cached allowance.
+    }
+  }
+
+  static ({String uid, int generation})? captureAllowanceOwner() {
+    final uid = SharedPreferencesUtil().uid;
+    return uid.isEmpty ? null : (uid: uid, generation: _sessionGeneration);
+  }
 
   /// How long a subscription read stays trusted for skipping uploads. Past this, or with no read
   /// at all, the app uploads and lets the server decide (it answers `kept_on_device` if needed).
@@ -75,9 +100,19 @@ abstract final class PhoneFirst {
 
   /// Records what a successful subscription read said: a free plan with 0 cloud seconds left this
   /// month ([freeOutOfMinutes]) at [at]. Anything else clears it.
-  static Future<void> recordAllowance({required bool freeOutOfMinutes, required DateTime at}) async {
+  static Future<void> recordAllowance({
+    required ({String uid, int generation}) owner,
+    required bool freeOutOfMinutes,
+    required DateTime at,
+  }) async {
+    if (owner != captureAllowanceOwner()) return;
     try {
-      await SharedPreferencesUtil().saveInt(_outOfMinutesAtPref, freeOutOfMinutes ? at.millisecondsSinceEpoch : 0);
+      final preferences = SharedPreferencesUtil();
+      if (freeOutOfMinutes) {
+        await preferences.saveString(_outOfMinutesAtPref, '${at.millisecondsSinceEpoch}:${owner.uid}');
+      } else {
+        await preferences.remove(_outOfMinutesAtPref);
+      }
     } catch (_) {
       // Unknown means upload; the server still answers kept_on_device.
     }
@@ -88,9 +123,14 @@ abstract final class PhoneFirst {
   /// and the recording goes straight to on-device transcription (David 2026-12-01).
   static bool knownOutOfMinutes(DateTime now) {
     if (!capable) return false;
+    final owner = captureAllowanceOwner();
+    if (owner == null) return false;
     int ms;
     try {
-      ms = SharedPreferencesUtil().getInt(_outOfMinutesAtPref);
+      final stored = SharedPreferencesUtil().getString(_outOfMinutesAtPref);
+      final separator = stored.indexOf(':');
+      if (separator < 0 || stored.substring(separator + 1) != owner.uid) return false;
+      ms = int.tryParse(stored.substring(0, separator)) ?? 0;
     } catch (_) {
       return false;
     }

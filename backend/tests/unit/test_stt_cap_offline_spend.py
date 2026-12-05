@@ -68,9 +68,7 @@ def test_each_spend_boundary_uses_current_allowance_and_bounded_metrics(monkeypa
     metric = DISPATCH_DECISIONS.labels(path.value, 'allowed' if managed else 'held', metric_reason.value)
     before = metric._value.get()
     assert dispatch.sync_allowed('synthetic', 1, 'modulate', lane=lane, path=path) is managed
-    resolver.assert_called_once_with(
-        'synthetic', source=None, byok_active=False, omi_funded=True, provision_subscription=False
-    )
+    resolver.assert_called_once_with('synthetic', source=None, provision_subscription=False)
     assert metric._value.get() == before + 1
 
 

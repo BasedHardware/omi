@@ -131,7 +131,7 @@ def test_success_charges_media_duration_even_without_transcript(monkeypatch, met
         transcription_seconds=10,
         usage_metadata={'funding': 'omi', 'provider': 'parakeet', 'source': 'parakeet_proxy'},
     )
-    assert allowance.call_args_list == [call(_UID, source=None, byok_active=False)] * 2
+    assert allowance.call_args_list == [call(_UID, source=None)] * 2
 
 
 def test_provider_failure_does_not_record_success_usage(monkeypatch, metering):
@@ -586,7 +586,7 @@ def test_platform_forwarding_and_admission_before_slot(monkeypatch, metering):
     )
     assert response.status_code == 200
     assert states == [False, True]
-    assert allowance.call_args_list == [call(_UID, source='ios', byok_active=False)] * 2
+    assert allowance.call_args_list == [call(_UID, source='ios')] * 2
 
 
 def test_credit_rechecked_after_queueing(monkeypatch, metering):

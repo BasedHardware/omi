@@ -131,9 +131,9 @@ MATRIX = [
     (
         'BYOK enrolled with deepgram header',
         dict(plan=None, byok_enrolled=True, byok_header=True),
-        'managed',
-        None,
-        'byok',
+        'on_device',
+        0,
+        'subscription_inactive',
     ),
     (
         'BYOK enrolled, no header (rides Omi key)',
@@ -150,13 +150,6 @@ MATRIX = [
         'plan_allowance_exhausted',
     ),
     ('desktop free, no account-age block', dict(plan=PlanType.basic), 'managed', BASIC_CAP, 'plan_within_allowance'),
-    (
-        'desktop Deepgram BYOK pays Deepgram',
-        dict(plan=None, byok_enrolled=True, byok_header=True),
-        'managed',
-        None,
-        'byok',
-    ),
     (
         'marketplace reviewer',
         dict(plan=PlanType.basic, used_seconds=BASIC_CAP + 1, reviewer=True),
@@ -303,14 +296,10 @@ def test_a_caller_may_pass_the_subscription_and_usage_it_already_read(monkeypatc
         'uid',
         subscription=SimpleNamespace(plan=PlanType.plus),
         usage={'transcription_seconds': PLUS_CAP - 7},
-        byok_active=False,
     )
     assert (allowance.mode, allowance.remaining_seconds) == ('managed', 7)
     # An explicitly passed None is a real answer (no valid subscription), not "unknown".
-    assert (
-        sub.resolve_transcription_allowance('uid', subscription=None, byok_active=False).reason
-        == 'subscription_inactive'
-    )
+    assert sub.resolve_transcription_allowance('uid', subscription=None).reason == 'subscription_inactive'
 
 
 def test_the_allowance_comes_from_the_catalog_not_the_environment(monkeypatch, sub) -> None:
@@ -371,10 +360,9 @@ def test_explicit_future_launch_is_intentionally_unlaunched(sub, monkeypatch):
     assert sub.get_monthly_usage_for_subscription('synthetic') == {}
 
 
-def test_funded_request_cannot_use_deepgram_key_for_another_provider(sub, monkeypatch):
+def test_plan_allowance_applies_to_enrolled_accounts(sub, monkeypatch):
     _situate(monkeypatch, sub, plan=PlanType.plus, used_seconds=PLUS_CAP, byok_enrolled=True, byok_header=True)
-    assert sub.resolve_transcription_allowance('uid').reason == 'byok'
-    assert sub.resolve_transcription_allowance('uid', omi_funded=True).reason == 'plan_allowance_exhausted'
+    assert sub.resolve_transcription_allowance('uid').reason == 'plan_allowance_exhausted'
 
 
 def test_noncohort_owner_keeps_legacy_launch_parity(sub, monkeypatch):
