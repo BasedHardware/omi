@@ -23,10 +23,9 @@ Each line carries `attempts=`, `age_seconds=` and `overdue=`; page on `overdue=T
 
 ## 2. Wipe fails on Play (billing step or Play-records step)
 
-The wipe stops at its billing step if Google cannot confirm the cancel, at `play_billing_records` if a purchase is
-chargeable again or cannot be read, or at `billing_recovery_records` if an owned recovery record cannot be erased.
-Auth and derived data are already gone at these stages, while Firestore user data is not. It retries with backoff,
-capped at 1 hour.
+The wipe stops either at its billing step (Google cannot confirm the cancel: billing may continue) or at
+`play_billing_records` (a purchase is chargeable again, was not confirmed in this run, or Google cannot be read:
+Auth and derived data are already gone, Firestore user data is not). It retries with backoff, capped at 1 hour.
 
 ```
 severity>=ERROR AND (textPayload:"delete_account background wipe failed for" OR jsonPayload.message:"delete_account background wipe failed for") AND (textPayload:"Google Play cancel not confirmed" OR textPayload:"has no confirmed deletion cancel" OR jsonPayload.message:"Google Play cancel not confirmed" OR jsonPayload.message:"has no confirmed deletion cancel")
@@ -34,8 +33,8 @@ severity>=ERROR AND (textPayload:"delete_account background wipe failed for" OR 
 
 The error names the HTTP status and a masked prefix of the purchase's Firestore key (`a1b***5f6`: the key is the
 SHA-256 of the token, never the token); match it against `play_subscription_purchases` document ids for the uid.
-PostHog: `Account Deletion Wipe Failed` with `failed_operations` containing `billing_subscription`,
-`play_billing_records` or `billing_recovery_records`.
+PostHog: `Account Deletion Wipe Failed` with `failed_operations` containing `billing_subscription` or
+`play_billing_records`.
 
 ## What to do
 

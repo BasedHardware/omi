@@ -10,7 +10,6 @@ backend/docs/checkout-admission.md).
 
 from config.plan_catalog import configured_ladder_prices, validate_ladder_price
 from database.fsr_read_cache import fresh_reader, fresh_reads
-from database import billing_recovery_owners
 import database.play_subscriptions as play_subscriptions_db
 from utils import new_owner_offer, play_stripe_guard
 from config import prepaid_code_redeem as prepaid_code_config
@@ -21,8 +20,8 @@ from datetime import datetime, timezone
 from fastapi import BackgroundTasks, Request, Header, HTTPException, APIRouter, Depends, Query
 from google.api_core.exceptions import NotFound as FirestoreNotFound
 import stripe
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
-from typing import List, Literal, Mapping, Optional
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from typing import List, Mapping, Optional
 import uuid
 import time
 from urllib.parse import urljoin
@@ -64,7 +63,6 @@ from utils.notification_dispatch import (
     dispatch_notification_async,
 )
 from utils import billing_recovery
-from utils import paid_plan_recovery
 from utils import local_currency
 from utils import trial_reminder
 from models.users import PlanType, Subscription, SubscriptionStatus, PlanLimits
@@ -1012,13 +1010,6 @@ def create_checkout_session_endpoint(
         raise HTTPException(status_code=400, detail=detail)
     if not session:
         raise HTTPException(status_code=500, detail="Could not create checkout session.")
-    keys = billing_recovery_owners.configured_keys()
-    if keys is not None:
-        try:
-            billing_recovery_owners.record_checkout(keys, session.id, uid)
-        except Exception:
-            logger.warning('Could not bind checkout for billing recovery')
-            raise HTTPException(503, 'Could not prepare checkout. Please try again.') from None
     return {"url": session.url, "session_id": session.id}
 
 
@@ -1380,161 +1371,6 @@ class CancelSubscriptionRequest(BaseModel):
     reason_details: Optional[str] = None
 
 
-class PaidPlanRecoveryStatus(BaseModel):
-    status: Literal['unavailable', 'none', 'available', 'enrollment_available', 'challenge_sent', 'verified', 'linked']
-    message: str | None = None
-    offer_key: str | None = None
-
-
-class PaidPlanEmailProof(BaseModel):
-    challenge: str = Field(min_length=43, max_length=43)
-
-
-class PaidPlanLinkRequest(BaseModel):
-    source_token: SecretStr
-    consent: Literal[True]
-    offer_key: str = Field(max_length=80)
-
-
-def _recovery_identity(authorization: str, uid: str, *, fresh: bool = False) -> str:
-    scheme, _, token = authorization.partition(' ')
-    if scheme.lower() != 'bearer' or not token:
-        raise billing_recovery_owners.RecoveryRefused
-    _, email = paid_plan_recovery.verified_identity(token, uid, independent_proof=fresh)
-    return email
-
-
-@router.get('/v1/payments/recovery', response_model=PaidPlanRecoveryStatus)
-def discover_paid_plan(
-    authorization: str = Header(''),
-    uid: str = Depends(
-        auth.with_rate_limit(auth.get_current_user_uid_readonly, 'payments:recovery_discover', fail_closed=True)
-    ),
-):
-    keys = billing_recovery_owners.configured_keys()
-    if keys is None or not billing_recovery_owners.accepting_links():
-        return PaidPlanRecoveryStatus(status='unavailable')
-    try:
-        email = _recovery_identity(authorization, uid)
-        current = users_db.get_existing_user_subscription(uid)
-        if current and is_paid_plan(current.plan) and (current.stripe_subscription_id or '').startswith('sub_'):
-            return PaidPlanRecoveryStatus(status='enrollment_available', message='Verify your email for plan recovery.')
-        play = paid_plan_recovery.recoverable_play(keys, uid)
-        owner = play[0] if play else paid_plan_recovery.recoverable_owner(keys, uid, email)
-    except billing_recovery_owners.RecoveryRefused:
-        owner = None
-    except Exception:
-        logger.warning('Paid plan recovery discovery unavailable')
-        return PaidPlanRecoveryStatus(status='unavailable')
-    if owner:
-        logger.info('Paid plan recovery available')
-        return PaidPlanRecoveryStatus(
-            status='available',
-            message='We found a paid plan. Verify both sign-ins to link it to this account. Only billing moves.',
-            offer_key=paid_plan_recovery.link_offer_key(keys, owner, uid),
-        )
-    return PaidPlanRecoveryStatus(status='none')
-
-
-@router.post('/v1/payments/recovery/email', response_model=PaidPlanRecoveryStatus)
-def begin_paid_plan_email_proof(
-    authorization: str = Header(''),
-    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, 'payments:recovery_enroll', fail_closed=True)),
-):
-    try:
-        keys = billing_recovery_owners.configured_keys()
-        if keys is None or not billing_recovery_owners.accepting_links():
-            return PaidPlanRecoveryStatus(status='unavailable')
-        email = _recovery_identity(authorization, uid, fresh=True)
-        paid_plan_recovery.begin_enrollment(keys, uid, email)
-    except billing_recovery_owners.RecoveryRefused:
-        raise HTTPException(403, 'Sign in to the original paid account to verify plan recovery.') from None
-    except Exception:
-        logger.warning('Paid plan recovery email challenge unavailable')
-        raise HTTPException(503, 'Plan recovery is temporarily unavailable.') from None
-    return PaidPlanRecoveryStatus(
-        status='challenge_sent', message='Enter the plan recovery code we sent to your email.'
-    )
-
-
-@router.post('/v1/payments/recovery/email/confirm', response_model=PaidPlanRecoveryStatus)
-def confirm_paid_plan_email_proof(
-    proof: PaidPlanEmailProof,
-    authorization: str = Header(''),
-    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, 'payments:recovery_enroll', fail_closed=True)),
-):
-    try:
-        keys = billing_recovery_owners.configured_keys()
-        if keys is None or not billing_recovery_owners.accepting_links():
-            return PaidPlanRecoveryStatus(status='unavailable')
-        email = _recovery_identity(authorization, uid, fresh=True)
-        billing_recovery_owners.finish_email_proof(keys, proof.challenge, uid, keys.email_digest(email))
-    except billing_recovery_owners.RecoveryRefused:
-        raise HTTPException(403, 'The plan recovery code could not be verified.') from None
-    except Exception:
-        logger.warning('Paid plan recovery email proof unavailable')
-        raise HTTPException(503, 'Plan recovery is temporarily unavailable.') from None
-    return PaidPlanRecoveryStatus(status='verified')
-
-
-@router.post('/v1/payments/recovery/link', response_model=PaidPlanRecoveryStatus)
-@fresh_reader
-def link_paid_plan(
-    request: PaidPlanLinkRequest,
-    authorization: str = Header(''),
-    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, 'payments:recovery_enroll', fail_closed=True)),
-):
-    try:
-        keys = billing_recovery_owners.configured_keys()
-        if keys is None or not billing_recovery_owners.accepting_links():
-            return PaidPlanRecoveryStatus(status='unavailable')
-        email = _recovery_identity(authorization, uid, fresh=True)
-        play = paid_plan_recovery.recoverable_play(keys, uid)
-        email_digest = None
-        if play:
-            owner, subscription = play
-            paid_plan_recovery.verified_identity(
-                request.source_token.get_secret_value(), owner['uid'], independent_proof=True
-            )
-        else:
-            owner = paid_plan_recovery.recoverable_owner(keys, uid, email)
-            if owner is None:
-                raise billing_recovery_owners.RecoveryRefused
-            _, source_email = paid_plan_recovery.verified_identity(
-                request.source_token.get_secret_value(), owner['uid'], independent_proof=True
-            )
-            email_digest = keys.email_digest(email)
-            if keys.email_digest(source_email) != email_digest:
-                raise billing_recovery_owners.RecoveryRefused
-            live = paid_plan_recovery.live_subscription(owner['subscription_id'])
-            subscription = _build_subscription_from_stripe_object(live.to_dict())
-        if (
-            not paid_plan_recovery.valid_offer_key(keys, owner, uid, request.offer_key)
-            or subscription is None
-            or not is_paid_plan(subscription.plan)
-        ):
-            raise billing_recovery_owners.RecoveryRefused
-        paid = subscription.model_dump(exclude={'limits', 'features'})
-        basic = subscription_utils.get_default_basic_subscription().model_dump(exclude={'limits', 'features'})
-        billing_recovery_owners.transfer(keys, owner, uid, email_digest, paid, basic)
-    except billing_recovery_owners.RecoveryRefused:
-        raise HTTPException(403, 'The plan could not be linked to this account.') from None
-    except Exception:
-        logger.warning('Paid plan link unavailable')
-        raise HTTPException(503, 'Plan recovery is temporarily unavailable.') from None
-
-    # The account projections are already committed. Cache signals and paid
-    # content reconciliation should be independently retryable.
-    try:
-        for account_uid in (owner['uid'], uid):
-            set_credits_invalidation_signal(account_uid)
-        _unlock_paid_content(uid)
-    except Exception:
-        logger.warning('Paid plan link committed; follow-up processing needs reconciliation')
-    logger.info('Paid plan recovery linked')
-    return PaidPlanRecoveryStatus(status='linked')
-
-
 @router.delete('/v1/payments/subscription', response_model=PaymentStatusMessageResponse)
 @fresh_reader
 def cancel_subscription_endpoint(
@@ -1767,14 +1603,6 @@ async def stripe_webhook(
 PLAY_CHECKOUT_REFUSED = 'Checkout refused: Google Play already bills this user.'
 
 
-async def _stripe_authority_uid(subscription_id: str | None, fallback_uid: str | None) -> str | None:
-    keys = await run_blocking(db_executor, billing_recovery_owners.configured_keys)
-    if keys is None or not subscription_id:
-        return fallback_uid
-    owner = await run_blocking(db_executor, billing_recovery_owners.stripe_owner, keys, subscription_id)
-    return owner.get('uid') or fallback_uid
-
-
 async def _restore_paid_cancel_grace(invoice: dict, subscription_obj: dict) -> None:
     """Grant the paid-through grace once a canceled subscription's latest invoice is paid late.
 
@@ -1792,7 +1620,7 @@ async def _restore_paid_cancel_grace(invoice: dict, subscription_obj: dict) -> N
         or _latest_invoice_id(subscription_obj) != invoice_id
     ):
         return
-    uid = await _stripe_authority_uid(subscription_obj.get('id'), (subscription_obj.get('metadata') or {}).get('uid'))
+    uid = (subscription_obj.get('metadata') or {}).get('uid')
     if not uid:
         customer_id = subscription_obj.get('customer')
         user = (
@@ -1853,7 +1681,7 @@ async def _end_unpaid_cancel_grace(event: dict) -> dict:
     metadata = subscription_obj.get('metadata') or {}
     if metadata.get('app_id'):
         return {"status": "success"}
-    uid = await _stripe_authority_uid(subscription_id, metadata.get('uid'))
+    uid = metadata.get('uid')
     if not uid:
         customer_id = subscription_obj.get('customer')
         user = (
@@ -1947,31 +1775,6 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                 # It should not happen, ref id might be missing but never the metadata
                 logger.error(f"[WEBHOOK ERROR] No uid found in checkout session {session.get('id')}")
                 return {"status": "error", "message": "No user identifier found"}
-
-            keys = await run_blocking(db_executor, billing_recovery_owners.configured_keys)
-            if keys is not None and session.get('id') and session.get('subscription'):
-                if await _stripe_authority_uid(session['subscription'], uid) != uid:
-                    # A legacy or current Checkout replay cannot act on the initial owner.
-                    return {"status": "success"}
-                bound_uid = await run_blocking(db_executor, billing_recovery_owners.checkout_owner, keys, session['id'])
-                if bound_uid:
-                    live = await run_blocking(stripe_executor, stripe.Subscription.retrieve, session['subscription'])
-                    metadata = live.get('metadata') or {}
-                    if (
-                        bound_uid != client_reference_id
-                        or session_metadata.get('uid') != bound_uid
-                        or metadata.get('uid') != bound_uid
-                        or metadata.get('app_id')
-                        or session.get('customer') != live.get('customer')
-                    ):
-                        logger.warning('Billing recovery checkout owner could not be confirmed')
-                    elif not await _deletion_webhook_blocks_entitlement(uid, session['subscription']):
-                        binding = await run_blocking(
-                            db_executor, billing_recovery_owners.record_stripe_owner, keys, session['subscription'], uid
-                        )
-                        if binding.get('uid') != uid:
-                            # A checkout replay must not recreate the source projection after a move.
-                            return {"status": "success"}
 
             if await _deletion_webhook_blocks_entitlement(uid, session.get('subscription')):
                 return {"status": "success", "message": "Account deletion is in progress."}
@@ -2091,9 +1894,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
             subscription_obj=subscription_obj,
             previous_attributes=(event.get('data') or {}).get('previous_attributes'),
         )
-        uid = await _stripe_authority_uid(
-            subscription_obj.get('id'), (subscription_obj.get('metadata') or {}).get('uid')
-        )
+        uid = (subscription_obj.get('metadata') or {}).get('uid')
 
         if not uid:
             customer_id = subscription_obj.get('customer')
@@ -2326,9 +2127,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
         'subscription_schedule.canceled',
     ]:
         schedule_obj = event['data']['object']
-        uid = await _stripe_authority_uid(
-            schedule_obj.get('subscription'), (schedule_obj.get('metadata') or {}).get('uid')
-        )
+        uid = (schedule_obj.get('metadata') or {}).get('uid')
 
         if uid:
             if await _deletion_webhook_blocks_entitlement(uid, schedule_obj.get('subscription')):
@@ -2697,12 +2496,6 @@ def create_customer_portal_endpoint(uid: str = Depends(auth.get_current_user_uid
     if current.prepaid:
         raise HTTPException(status_code=409, detail=PREPAID_PLAN_DETAIL)
 
-    if billing_recovery_owners.configured_keys() is not None:
-        _, fields = users_db.get_existing_user_subscription_and_fields(
-            uid, ('billing_transfer_in', 'billing_transfer_out')
-        )
-        if fields.get('billing_transfer_in') or fields.get('billing_transfer_out'):
-            raise HTTPException(409, 'Use subscription settings to manage your linked plan.')
     customer_id = users_db.get_stripe_customer_id(uid)
 
     # If no customer ID stored, try to get it from subscription

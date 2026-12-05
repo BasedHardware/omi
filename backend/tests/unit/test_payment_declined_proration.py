@@ -56,7 +56,6 @@ def _install_stub_modules() -> None:
 
     for mod_name in [
         "database._client",
-        "database.billing_recovery_owners",
         "database.fsr_read_cache",
         "database.redis_db",
         "database.locked_content",
@@ -66,7 +65,6 @@ def _install_stub_modules() -> None:
         "database.action_items",
         "database",
         "utils.fair_use",
-        "utils.paid_plan_recovery",
         "utils.notifications",
         "utils.subscription",
         "utils.stripe",
@@ -163,9 +161,7 @@ def _install_stub_modules() -> None:
 
     endpoints_mod = sys.modules["utils.other.endpoints"]
     endpoints_mod.get_current_user_uid = lambda: "test-uid"
-    endpoints_mod.with_rate_limit = lambda *args, **kwargs: endpoints_mod.get_current_user_uid
     endpoints_mod.get_current_user_uid_no_byok_validation = lambda: "test-uid"
-    endpoints_mod.get_current_user_uid_readonly = endpoints_mod.get_current_user_uid
 
     overage_mod = sys.modules["utils.overage"]
     overage_mod.OVERAGE_EXPLAINER_TITLE = ""
@@ -211,15 +207,13 @@ def payment_router():
     # window and restore them at teardown (Luna round 1, PR #23537).
     utils_module = modules.get("utils")
     utils_attrs = {
-        attr: getattr(utils_module, attr, _MISSING) if utils_module else _MISSING
-        for attr in ("stripe", "subscription", "paid_plan_recovery")
+        attr: getattr(utils_module, attr, _MISSING) if utils_module else _MISSING for attr in ("stripe", "subscription")
     }
     try:
         _install_stub_modules()
         if utils_module is not None:
             utils_module.stripe = sys.modules["utils.stripe"]
             utils_module.subscription = sys.modules["utils.subscription"]
-            utils_module.paid_plan_recovery = sys.modules["utils.paid_plan_recovery"]
         if "routers.payment" in sys.modules:
             del sys.modules["routers.payment"]
         live_routers_module = sys.modules.get("routers")

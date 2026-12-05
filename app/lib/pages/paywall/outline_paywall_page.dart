@@ -6,7 +6,6 @@ import 'package:omi/pages/settings/widgets/plans/play_plans_content.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/settings/widgets/plans_sheet.dart';
 import 'package:omi/providers/usage_provider.dart';
-import 'package:omi/pages/settings/widgets/plans/paid_plan_recovery.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -63,8 +62,6 @@ class _OutlinePaywallPageState extends State<OutlinePaywallPage> with TickerProv
     if (!mounted) return;
     final l10n = context.l10n;
     switch (outcome) {
-      case RestoreOutcome.recovery:
-        await showMatchedPlanRecovery(context);
       case RestoreOutcome.paid:
         OmiFeedback.confirm(context, l10n.unlimitedPlan);
         _dismissed = true;

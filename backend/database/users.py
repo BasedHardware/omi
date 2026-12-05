@@ -1,5 +1,4 @@
 from database.people_generation import bump_people_generation, write_person
-from database import billing_recovery_owners
 from database.person_speech_samples import add_sample_transaction
 from database.people_projection import project_people
 from config.refactor_modes import serving_for
@@ -2040,9 +2039,7 @@ def update_user_subscription(uid: str, subscription_data: dict):
     trial_conversion = subscription_data_to_store.pop('_first_week_trial_conversion', None)
     paid_since_at = subscription_data_to_store.pop('_first_week_paid_since', None)
     subscription_data_to_store.pop('_first_week_trialing', None)
-    play_purchase = subscription_data_to_store.pop('_owned_play_purchase', None)
     feature_enabled = first_week_enabled()
-    enforce_billing_owner = billing_recovery_owners.configured_keys() is not None
     paid_since_input = {
         **subscription_data_to_store,
         **({'_first_week_payment_status': payment_status} if isinstance(payment_status, str) else {}),
@@ -2063,18 +2060,12 @@ def update_user_subscription(uid: str, subscription_data: dict):
                 subscription_data_to_store,
                 client=db,
                 paid_since_context=paid_since_input,
-                enforce_billing_owner=enforce_billing_owner,
-                play_purchase=play_purchase,
             )
         else:
             if feature_enabled:
 
                 @transactional
                 def apply_paid_subscription(transaction):
-                    if enforce_billing_owner:
-                        billing_recovery_owners.require_purchase_owner(
-                            db, transaction, uid, subscription_data_to_store, play_purchase
-                        )
                     snapshot = user_ref.get(
                         field_paths=[
                             'subscription',
@@ -2105,16 +2096,6 @@ def update_user_subscription(uid: str, subscription_data: dict):
                     )
 
                 run_transactional(db, apply_paid_subscription, transient=True)
-            elif enforce_billing_owner:
-
-                @transactional
-                def apply_owned_subscription(transaction):
-                    billing_recovery_owners.require_purchase_owner(
-                        db, transaction, uid, subscription_data_to_store, play_purchase
-                    )
-                    transaction.update(user_ref, {'subscription': subscription_data_to_store})
-
-                run_transactional(db, apply_owned_subscription, transient=True)
             else:
                 user_ref.update({'subscription': subscription_data_to_store})
     finally:

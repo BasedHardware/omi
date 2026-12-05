@@ -368,15 +368,7 @@ def claim_months(uid: str, *, client=None, policy=None, now=None) -> tuple[dict,
 
 
 def write_commercial_subscription(
-    uid: str,
-    subscription: dict,
-    *,
-    client=None,
-    policy=None,
-    now=None,
-    paid_since_context: dict | None = None,
-    enforce_billing_owner: bool = False,
-    play_purchase: str | None = None,
+    uid: str, subscription: dict, *, client=None, policy=None, now=None, paid_since_context: dict | None = None
 ):
     """Serialize billing installation with claims and preserve paid-overlap promo time."""
     client = _client(client)
@@ -388,10 +380,6 @@ def write_commercial_subscription(
 
     @firestore.transactional
     def apply(transaction):
-        if enforce_billing_owner:
-            from database.billing_recovery_owners import require_purchase_owner
-
-            require_purchase_owner(client, transaction, uid, subscription, play_purchase)
         user = _data(user_ref, transaction)
         state = _data(state_ref, transaction)
         grant = user.get(GRANT_FIELD)

@@ -34,8 +34,6 @@ STAGING_DIFF_ALLOWLIST: tuple[str, ...] = (
     'BUCKET_*',
     'REDIS_*',
     'FIRESTORE_DATABASE_ID',
-    # Isolate recovery ownership digests between environments.
-    'BILLING_RECOVERY_NAMESPACE',
     'FIREBASE_AUTH_PROJECT_ID',
     'FIREBASE_SIGNER_SERVICE_ACCOUNT',
     '*_SERVICE_ACCOUNT',

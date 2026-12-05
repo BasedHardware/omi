@@ -51,7 +51,7 @@ bool freeOutOfCloudMinutes(UserSubscriptionResponse subscription) {
 }
 
 /// What Restore Purchases found: a paid plan, the free plan, or no answer.
-enum RestoreOutcome { paid, recovery, free, failed }
+enum RestoreOutcome { paid, free, failed }
 
 class UsageProvider with ChangeNotifier {
   UsageProvider({
@@ -738,19 +738,6 @@ class UsageProvider with ChangeNotifier {
   String? get lastPlayRestoreRefusal => _lastPlayRestoreRefusal;
   String? _lastPlayRestoreRefusal;
 
-  PlanRecoveryResponse? _planRecoveryOffer;
-  int? _planRecoverySession;
-  PlanRecoveryResponse? get planRecoveryOffer => _planRecoverySession == _sessionGeneration ? _planRecoveryOffer : null;
-
-  Future<void> checkPlanRecovery() async {
-    final generation = _sessionGeneration;
-    final offer = await requestPlanRecovery(canSend: () => generation == _sessionGeneration);
-    if (generation != _sessionGeneration) return;
-    _planRecoveryOffer = offer;
-    _planRecoverySession = generation;
-    notifyListeners();
-  }
-
   Future<RestoreOutcome> restorePurchases() async {
     final config = playBilling;
     _lastPlayRestoreRefusal = null;
@@ -761,10 +748,7 @@ class UsageProvider with ChangeNotifier {
     await fetchSubscription(fresh: true);
     final plan = _subscription?.subscription.plan;
     if (_error != null || plan == null) return RestoreOutcome.failed;
-    if (plan.isPaid) return RestoreOutcome.paid;
-    await checkPlanRecovery();
-    if (planRecoveryOffer?.status == 'available') return RestoreOutcome.recovery;
-    return RestoreOutcome.free;
+    return plan.isPaid ? RestoreOutcome.paid : RestoreOutcome.free;
   }
 
   Future<void> _fetchSubscription() async {

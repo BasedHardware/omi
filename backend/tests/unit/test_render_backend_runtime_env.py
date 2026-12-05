@@ -952,7 +952,6 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             'KEIKI_WHATSAPP_SIGNING_SECRET',
             # Google Play Billing account-id HMAC key (purchase binding; backend serves the Play routes).
             'PLAY_ACCOUNT_ID_HMAC_KEY',
-            'BILLING_RECOVERY_KEY',
         },
         'backend-sync': common
         | {'GOOGLE_MAPS_API_KEY', 'DREAM_AGENT_FEEDBACK_SALT', 'TYPESENSE_HOST', 'TYPESENSE_API_KEY'},

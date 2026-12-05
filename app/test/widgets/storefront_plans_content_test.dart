@@ -11,7 +11,6 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/plan_storefront.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/settings/widgets/plans/contextual_plans.dart';
-import 'package:omi/pages/settings/widgets/plans/paid_plan_recovery.dart';
 import 'package:omi/pages/settings/widgets/plans/storefront_plans_content.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -151,20 +150,6 @@ Future<void> pumpSheet(
 }
 
 void main() {
-  testWidgets('a found paid plan offers account recovery without an upgrade action', (tester) async {
-    const message = 'We found a paid plan. Verify both sign-ins to link it to this account. Only billing moves.';
-    var continued = false;
-    await pumpSheet(
-      tester,
-      content: PaidPlanRecoveryOffer(message: message, onContinue: () => continued = true),
-    );
-    expect(find.text(message), findsOneWidget);
-    expect(find.text('Free plan'), findsNothing);
-    await capture(tester, '001-mobile-ios-paid-plan-recovery.png');
-    await tester.tap(find.text('Continue'));
-    expect(continued, isTrue);
-  });
-
   test('budget dismissal persists for the server period and only the current account', () async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();

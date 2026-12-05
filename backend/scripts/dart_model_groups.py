@@ -614,7 +614,6 @@ SCHEMA_GROUPS = {
             'AppSubscriptionDetails',
             'AppSubscriptionResponse',
             'AppSubscriptionCancelResponse',
-            'PaidPlanRecoveryStatus',
         ),
     },
     'memories': {

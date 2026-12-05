@@ -18,7 +18,6 @@ from typing import Any, Literal, Mapping, Optional
 import stripe
 
 import database.play_subscriptions as play_db
-from database import billing_recovery_owners
 import database.users as users_db
 from config import play_billing as config
 from config import prepaid_code_redeem as prepaid_code_config
@@ -239,17 +238,12 @@ def play_subscription(state: PlayState, now: Optional[int] = None) -> Subscripti
 def _grant(uid: str, state: PlayState, token_hash: str) -> Subscription:
     # Same write + side effects as the Stripe upgrade paths (routers/monthly_switch._store).
     subscription = play_subscription(state)
-    fields = {play_db.USER_POINTER_FIELD: token_hash, play_db.PENDING_FIELD: None, play_db.CUSTOMER_FIELD: True}
-    recovery_enabled = billing_recovery_owners.configured_keys() is not None
-    if recovery_enabled:
-        if not play_db.set_current_purchase_for_owner(uid, token_hash):
-            raise PlayBillingError(503, 'play_unavailable', 'Google Play is unavailable. Try again.')
-    else:
-        play_db.set_user_fields(uid, fields)
+    play_db.set_user_fields(
+        uid,
+        {play_db.USER_POINTER_FIELD: token_hash, play_db.PENDING_FIELD: None, play_db.CUSTOMER_FIELD: True},
+    )
     subscription_data = subscription.model_dump()
     subscription_data.update(_first_week_payment_context(state))
-    if recovery_enabled:
-        subscription_data['_owned_play_purchase'] = token_hash
     users_db.update_user_subscription(uid, subscription_data)
     redis_db.set_credits_invalidation_signal(uid)
     conversations_db.unlock_all_conversations(uid)
@@ -262,11 +256,6 @@ def _grant(uid: str, state: PlayState, token_hash: str) -> Subscription:
 def _revoke(uid: str, token_hash: str) -> bool:
     """Drop Play access only when this token still owns the user's row. Returns True if written."""
     if play_db.get_user_pointer(uid) != token_hash:
-        if (
-            billing_recovery_owners.configured_keys() is not None
-            and (play_db.get_purchase(token_hash) or {}).get('uid') != uid
-        ):
-            raise PlayBillingError(503, 'play_unavailable', 'Google Play is unavailable. Try again.')
         return False
     current = users_db.get_user_subscription(uid)
     if getattr(current, 'provider', None) != 'play':
@@ -276,7 +265,6 @@ def _revoke(uid: str, token_hash: str) -> bool:
         {
             **Subscription(plan=PlanType.basic, status=SubscriptionStatus.active).model_dump(),
             '_first_week_payment_status': 'expired',
-            **({'_owned_play_purchase': token_hash} if billing_recovery_owners.configured_keys() is not None else {}),
         },
     )
     redis_db.set_credits_invalidation_signal(uid)
@@ -327,9 +315,7 @@ def _live_stripe_evidence(uid: str) -> tuple[bool, tuple[str, ...]]:
         # Every page and every state Stripe can still bill or recover (unpaid, incomplete, paused too).
         for sub in stripe.Subscription.list(customer=customer_id, status='all', limit=100).auto_paging_iter():
             data = sub.to_dict()
-            if (data.get('metadata') or {}).get('app_id') or not billing_recovery_owners.stripe_owner_matches(
-                uid, data.get('id')
-            ):
+            if (data.get('metadata') or {}).get('app_id'):
                 continue
             if data.get('status') not in TERMINAL_SUBSCRIPTION_STATUSES:
                 live = True
@@ -423,8 +409,6 @@ def _paid_stripe_subscription_ids(uid: str) -> tuple[list[str], list[str], bool]
             data = sub.to_dict()
             metadata = data.get('metadata') or {}
             if metadata.get('app_id') or metadata.get('uid') not in (None, uid):
-                continue
-            if not billing_recovery_owners.stripe_owner_matches(uid, data.get('id')):
                 continue
             if str(data.get('id') or '').startswith('sub_') and data.get('status') in ('active', 'trialing'):
                 ids.append(data['id'])
@@ -551,32 +535,8 @@ def verify_and_bind(uid: str, purchase_token: str, product_id: str, publisher: O
     now = int(time.time())
     state = _fetch(publisher, purchase_token)
     _check_product(state)
-    keys = billing_recovery_owners.configured_keys()
-    token_hash = play_db.token_key(purchase_token)
-    existing = (play_db.get_purchase(token_hash) or {}) if keys is not None else {}
-    linked = (
-        (play_db.get_purchase(play_db.token_key(state.linked_token)) or {})
-        if keys is not None and state.linked_token
-        else {}
-    )
-    original_account = existing.get('original_account') if existing.get('uid') == uid else None
-    if not original_account and linked.get('uid') == uid:
-        original_account = linked.get('original_account')
-    if keys is not None and existing.get('uid') and existing['uid'] != uid:
-        owner_uid = existing['uid']
-        if (
-            billing_recovery_owners.accepting_links()
-            and state.state in PAID_STATES
-            and state.acknowledged
-            and state.has_access(now)
-            and refunded_through(existing) is None
-            and play_db.get_user_pointer(owner_uid) == token_hash
-            and not account_deletion_blocks_user_work(owner_uid, fresh=True)
-        ):
-            billing_recovery_owners.offer_play_restore(keys, uid, token_hash, owner_uid)
-        raise PlayBillingError(*_OWNED_ELSEWHERE)
     try:
-        expected_account = original_account or obfuscated_account_id(uid)
+        expected_account = obfuscated_account_id(uid)
     except config.AccountIdKeyMissing:
         logger.error('play_billing verify refused: %s is not configured', config.ACCOUNT_ID_KEY_ENV)
         raise PlayBillingError(503, 'play_not_configured', 'Google Play purchases are unavailable. Try again later.')
@@ -587,13 +547,12 @@ def verify_and_bind(uid: str, purchase_token: str, product_id: str, publisher: O
     if account_deletion_blocks_user_work(uid):
         raise PlayBillingError(409, 'account_deletion_pending', 'This account is being deleted.')
 
-    if keys is None:
-        existing = play_db.get_purchase(token_hash) or {}
+    token_hash = play_db.token_key(purchase_token)
+    existing = play_db.get_purchase(token_hash) or {}
     if existing.get('uid') and existing['uid'] != uid:
         raise PlayBillingError(*_OWNED_ELSEWHERE)
     if state.linked_token:
-        if keys is None:
-            linked = play_db.get_purchase(play_db.token_key(state.linked_token))
+        linked = play_db.get_purchase(play_db.token_key(state.linked_token))
         if linked and linked.get('uid') and linked['uid'] != uid:
             raise PlayBillingError(*_OWNED_ELSEWHERE)
     through = refunded_through(existing)
@@ -603,14 +562,10 @@ def verify_and_bind(uid: str, purchase_token: str, product_id: str, publisher: O
     fresh = existing.get('uid') != uid
     if fresh and state.has_access(now) and _live_stripe_subscription(uid):
         raise PlayBillingError(*_STRIPE_ACTIVE)
-    if not original_account:
-        play_db.remember_account(expected_account, uid)
+    play_db.remember_account(expected_account, uid)
     # History marker first: checkout must never see a bound purchase without it (a marker alone is harmless).
     play_db.mark_play_history(uid)
-    record = _record(state, purchase_token, now, revoked_through=through)
-    if original_account:
-        record['original_account'] = original_account
-    owner = play_db.bind_purchase(token_hash, uid, record)
+    owner = play_db.bind_purchase(token_hash, uid, _record(state, purchase_token, now, revoked_through=through))
     if owner != uid:
         raise PlayBillingError(*_OWNED_ELSEWHERE)
     outcome = _settle(uid, token_hash, state, purchase_token, publisher, fresh=fresh)
@@ -621,25 +576,11 @@ def verify_and_bind(uid: str, purchase_token: str, product_id: str, publisher: O
     return VerifyResult('inactive', None)
 
 
-def read_restorable_paid_purchase(purchase_token: str) -> Subscription | None:
-    """Recheck that Google still recognizes an acknowledged paid purchase."""
-    try:
-        state = _fetch(get_publisher(), purchase_token)
-        _check_product(state)
-    except PlayBillingError:
-        return None
-    if state.has_access(int(time.time())) and state.state in PAID_STATES and state.acknowledged:
-        return play_subscription(state)
-    return None
-
-
 def _resolve_unbound_owner(state: PlayState) -> Optional[str]:
     """uid for a token no client delivered: through the previous token, else the obfuscated account id."""
     linked_owner = None
-    linked = {}
     if state.linked_token:
-        linked = play_db.get_purchase(play_db.token_key(state.linked_token)) or {}
-        linked_owner = linked.get('uid')
+        linked_owner = (play_db.get_purchase(play_db.token_key(state.linked_token)) or {}).get('uid')
     account_owner = play_db.account_uid(state.obfuscated_account_id) if state.obfuscated_account_id else None
     if account_owner and not hmac.compare_digest(
         obfuscated_account_id(account_owner).encode(), (state.obfuscated_account_id or '').encode()
@@ -647,12 +588,7 @@ def _resolve_unbound_owner(state: PlayState) -> Optional[str]:
         # The map only ever holds ids the server issued; anything else is refused.
         logger.warning('play_billing account map entry does not match its uid; not bound')
         account_owner = None
-    if (
-        linked_owner
-        and account_owner
-        and linked_owner != account_owner
-        and linked.get('original_account') != state.obfuscated_account_id
-    ):
+    if linked_owner and account_owner and linked_owner != account_owner:
         logger.warning('play_billing unbound token: linked and account owners disagree; not bound')
         return None
     return linked_owner or account_owner
@@ -717,10 +653,6 @@ def apply_token(
             play_db.record_unbound(token_hash, record)
             logger.warning('play_billing notification for a token with no known owner; recorded, not granted')
             return 'unbound'
-        if billing_recovery_owners.configured_keys() is not None and state.linked_token:
-            linked = play_db.get_purchase(play_db.token_key(state.linked_token)) or {}
-            if linked.get('uid') == uid and linked.get('original_account'):
-                record['original_account'] = linked['original_account']
         play_db.mark_play_history(uid)  # before the bind: see verify_and_bind
         if play_db.bind_purchase(token_hash, uid, record) != uid:
             return 'unbound'

@@ -20,7 +20,7 @@
 #     GCS                based-hardware-dev-staging-{sync,batch,mirror} (uniform access,
 #                        public-access prevention; mirror has a 14-day delete lifecycle)
 #     Artifact Registry  docker repo `staging` (us-central1)
-#     Secret Manager     staging-* secrets: fresh random keys (encryption, admin, signing salts, billing recovery),
+#     Secret Manager     staging-* secrets: fresh random keys (encryption, admin, signing salts),
 #                        and copies of dev's vendor test keys (payloads piped, never printed)
 #     GKE dev-omi-gke    namespace `staging` + RoleBinding (ClusterRole edit, that namespace only)
 #                        for agent-dev-operator
@@ -84,7 +84,6 @@ DENY_POLICY_ID=staging-deny-all
 RANDOM_SECRETS=(
   ENCRYPTION_SECRET ADMIN_KEY METRICS_SECRET LIFECYCLE_EMAIL_SIGNING_SECRET
   MEMORY_V3_CURSOR_SECRET SCREEN_FRAME_SIGNING_SECRET DREAM_AGENT_FEEDBACK_SALT
-  BILLING_RECOVERY_KEY
   OMI_LLM_GATEWAY_SERVICE_TOKEN TELEGRAM_WEBHOOK_SECRET LINQ_WEBHOOK_SECRET
   REDIS_PASSWORD
 )

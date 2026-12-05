@@ -33,7 +33,6 @@ from database import account_deletion_policy
 from database.account_deletion_operational_holds import OperationalStorageHoldBlocked
 from database import go_queue_erase as go_erase_db
 from database import users as users_db
-from database import billing_recovery_owners as billing_recovery_records
 from database import processing_backlog as processing_backlog_db
 from database.action_items import get_action_item_ids
 from database.conversations import get_conversation_ids, get_conversation_photos
@@ -538,9 +537,6 @@ def background_wipe_user_data(
         current_operation = 'play_billing_records'
         heartbeat()
         play_publisher.purge_account_records(uid, play_cancel_confirmed_since)
-        current_operation = 'billing_recovery_records'
-        heartbeat()
-        billing_recovery_records.purge_account_records(uid)
         current_operation = 'firestore_user_data'
         heartbeat()
         wipe_result = users_db.delete_user_data(uid)

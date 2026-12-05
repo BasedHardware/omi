@@ -648,11 +648,6 @@ overlay:
           PLAY_ACCOUNT_ID_HMAC_KEY:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
-          # Durable 32+ character HMAC key for billing recovery ownership records. Create it and grant
-          # backend-runtime@ secretAccessor before first deploy; preserve it across deploys.
-          BILLING_RECOVERY_KEY:
-            secret: BILLING_RECOVERY_KEY
-            version: latest
         env:
           # SCA-3846 1% step (David 2026-12-04, anx ev-3a751acf; 1->10->100 pre-authorized). Rollback: MODE off.
           # omi-deployer latches it off on an sca3846-trip/v1 TRIP (infra/rollout/from_segments_guard).

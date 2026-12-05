@@ -519,8 +519,6 @@ def with_backend_storage_env(payload: str) -> str:
     return re.sub(
         r'("backend":\s*\{.*?"env":\s*\[\s*\{"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"\},)',
         r'\1\n        {"name": "BUCKET_TEMPORAL_SYNC_LOCAL", "value": "syncing-local-development"},'
-        r'\n        {"name": "BILLING_RECOVERY_NAMESPACE", "value": "dev-omi-billing-recovery"},'
-        r'\n        {"name": "BILLING_RECOVERY_ACCEPT_LINKS", "value": "false"},'
         r'\n        {"name": "BUCKET_SCREEN_FRAMES", "value": "based-hardware-prod-screen-frames"},'
         r'\n        {"name": "SCREEN_FRAME_SIGNING_SECRET", "valueFrom": {"secretKeyRef": {"name": "SCREEN_FRAME_SIGNING_SECRET", "key": "latest"}}},',
         payload,
@@ -2335,8 +2333,6 @@ def test_cloud_run_workflow_validation_uses_custom_manifest_for_runtime_env_outp
                                     'HOSTED_PARAKEET_API_URL': {'value': 'http://parakeet.omiapi.com'},
                                     'STT_PRERECORDED_MODEL': {'value': 'parakeet,modulate-velma-2'},
                                     'CUSTOM_MANIFEST_ONLY_MARKER': {'value': 'present'},
-                                    'BILLING_RECOVERY_NAMESPACE': {'value': 'dev-omi-billing-recovery'},
-                                    'BILLING_RECOVERY_ACCEPT_LINKS': {'value': 'false'},
                                     'PROMETHEUS_SIDECAR_PORT': {'value': '9090'},
                                     'CONVERSATION_RELEVANCE_JEV_PERCENT': {'value': '0'},
                                 },

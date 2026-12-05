@@ -4232,22 +4232,6 @@ export interface PageContext {
   type: "conversation" | "task" | "memory" | "recap";
 }
 
-export interface PaidPlanEmailProof {
-  challenge: string;
-}
-
-export interface PaidPlanLinkRequest {
-  consent: true;
-  offer_key: string;
-  source_token: string;
-}
-
-export interface PaidPlanRecoveryStatus {
-  message?: string | null;
-  offer_key?: string | null;
-  status: "unavailable" | "none" | "available" | "enrollment_available" | "challenge_sent" | "verified" | "linked";
-}
-
 export interface Participant {
   alias?: string | null;
   email?: string | null;
@@ -7537,9 +7521,6 @@ export interface OmiApiSchemas {
   "OutcomeRecord": OutcomeRecord;
   "OverageInfoResponse": OverageInfoResponse;
   "PageContext": PageContext;
-  "PaidPlanEmailProof": PaidPlanEmailProof;
-  "PaidPlanLinkRequest": PaidPlanLinkRequest;
-  "PaidPlanRecoveryStatus": PaidPlanRecoveryStatus;
   "Participant": Participant;
   "PayPalPaymentDetailsResponse": PayPalPaymentDetailsResponse;
   "PaymentCheckoutSessionResponse": PaymentCheckoutSessionResponse;
@@ -11248,46 +11229,6 @@ export interface OmiApiPaths {
       operationId: "redeem_prepaid_code_endpoint_v1_payments_prepaid_code_redeem_post";
       responses: {
         "200": RedeemPrepaidCodeResponse;
-        "401": void;
-        "422": HTTPValidationError;
-      };
-    };
-  };
-  "/v1/payments/recovery": {
-    get: {
-      operationId: "discover_paid_plan_v1_payments_recovery_get";
-      responses: {
-        "200": PaidPlanRecoveryStatus;
-        "401": void;
-        "422": HTTPValidationError;
-      };
-    };
-  };
-  "/v1/payments/recovery/email": {
-    post: {
-      operationId: "begin_paid_plan_email_proof_v1_payments_recovery_email_post";
-      responses: {
-        "200": PaidPlanRecoveryStatus;
-        "401": void;
-        "422": HTTPValidationError;
-      };
-    };
-  };
-  "/v1/payments/recovery/email/confirm": {
-    post: {
-      operationId: "confirm_paid_plan_email_proof_v1_payments_recovery_email_confirm_post";
-      responses: {
-        "200": PaidPlanRecoveryStatus;
-        "401": void;
-        "422": HTTPValidationError;
-      };
-    };
-  };
-  "/v1/payments/recovery/link": {
-    post: {
-      operationId: "link_paid_plan_v1_payments_recovery_link_post";
-      responses: {
-        "200": PaidPlanRecoveryStatus;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -20099,83 +20040,6 @@ export async function redeem_prepaid_code_endpoint_v1_payments_prepaid_code_rede
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function discover_paid_plan_v1_payments_recovery_get(header: { authorization?: string }, init?: OmiApiClientInit): Promise<PaidPlanRecoveryStatus> {
-  const _base = init?.baseURL ?? "";
-  const _path = `/v1/payments/recovery`;
-  const _search = "";
-  const _res = await fetch(`${_base}${_path}${_search}`, {
-    method: "GET",
-    headers: {
-      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
-      ...init?.headers,
-      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
-    },
-  });
-  if (!_res.ok) throw new OmiApiError(_res.status, _res);
-  return _res.status === 204 ? (undefined as any) : await _res.json();
-}
-
-export async function begin_paid_plan_email_proof_v1_payments_recovery_email_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<PaidPlanRecoveryStatus> {
-  const _base = init?.baseURL ?? "";
-  const _path = `/v1/payments/recovery/email`;
-  const _search = "";
-  const _res = await fetch(`${_base}${_path}${_search}`, {
-    method: "POST",
-    headers: {
-      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
-      ...init?.headers,
-      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
-      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
-      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
-      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
-    },
-  });
-  if (!_res.ok) throw new OmiApiError(_res.status, _res);
-  return _res.status === 204 ? (undefined as any) : await _res.json();
-}
-
-export async function confirm_paid_plan_email_proof_v1_payments_recovery_email_confirm_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: PaidPlanEmailProof, init?: OmiApiClientInit): Promise<PaidPlanRecoveryStatus> {
-  const _base = init?.baseURL ?? "";
-  const _path = `/v1/payments/recovery/email/confirm`;
-  const _search = "";
-  const _res = await fetch(`${_base}${_path}${_search}`, {
-    method: "POST",
-    headers: {
-      ...(body ? { 'Content-Type': 'application/json' } : {}),
-      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
-      ...init?.headers,
-      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
-      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
-      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
-      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  if (!_res.ok) throw new OmiApiError(_res.status, _res);
-  return _res.status === 204 ? (undefined as any) : await _res.json();
-}
-
-export async function link_paid_plan_v1_payments_recovery_link_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: PaidPlanLinkRequest, init?: OmiApiClientInit): Promise<PaidPlanRecoveryStatus> {
-  const _base = init?.baseURL ?? "";
-  const _path = `/v1/payments/recovery/link`;
-  const _search = "";
-  const _res = await fetch(`${_base}${_path}${_search}`, {
-    method: "POST",
-    headers: {
-      ...(body ? { 'Content-Type': 'application/json' } : {}),
-      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
-      ...init?.headers,
-      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
-      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
-      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
-      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  if (!_res.ok) throw new OmiApiError(_res.status, _res);
-  return _res.status === 204 ? (undefined as any) : await _res.json();
-}
-
 export async function redeem_code_endpoint_v1_payments_redeem_code_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: RedeemCodeRequest, init?: OmiApiClientInit): Promise<RedeemCodeResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/payments/redeem-code`;
@@ -25021,4 +24885,4 @@ export async function get_speech_profile_v4_speech_profile_get(header: { authori
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-// Total: 569 client methods generated.
+// Total: 565 client methods generated.

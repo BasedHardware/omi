@@ -112,11 +112,10 @@ def test_customer_subscription_handler_still_guards_none():
     source = _read_source()
     # Find the customer.subscription handler section
     handler_start = source.index("'customer.subscription.updated'")
-    build_start = source.index('_build_subscription_from_stripe_object(', handler_start)
-    update_start = source.index('users_db.update_user_subscription', build_start)
+    handler_section = source[handler_start : handler_start + 1500]
 
-    # Only a successfully built subscription reaches the persistence call.
-    assert 'if new_subscription:' in source[build_start:update_start]
+    # Must still have the None guard from _build_subscription_from_stripe_object
+    assert 'if new_subscription:' in handler_section
 
 
 def test_webhook_returns_success():

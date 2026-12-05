@@ -2501,23 +2501,14 @@ def test_worker_heartbeats_at_major_operation_boundaries(monkeypatch):
     ):
         monkeypatch.setattr(account_deletion, name, lambda uid, operation=operation: calls.append(operation) or {})
     monkeypatch.setattr(account_deletion.auth, 'delete_account', lambda uid: calls.append('auth'))
-    recovery_purge = MagicMock(side_effect=lambda uid: calls.append('recovery'))
-    monkeypatch.setattr(account_deletion.billing_recovery_records, 'purge_account_records', recovery_purge)
     monkeypatch.setattr(
         account_deletion.users_db, 'delete_user_data', lambda uid: calls.append('firestore') or {'status': 'ok'}
     )
     assert account_deletion.background_wipe_user_data('uid1') is True
     for operation in ('billing', 'agent_vm', 'credentials', 'auth', 'derived', 'firestore'):
         assert calls[calls.index(operation) - 1] == 'heartbeat'
-    # Lake, Play billing records, recovery records and Firestore each have a heartbeat boundary.
-    assert calls[calls.index('derived') + 1 : calls.index('firestore')] == [
-        'heartbeat',
-        'heartbeat',
-        'heartbeat',
-        'recovery',
-        'heartbeat',
-    ]
-    recovery_purge.assert_called_once_with('uid1')
+    # Lake purge, Play billing records and Firestore each heartbeat.
+    assert calls[calls.index('derived') + 1 : calls.index('firestore')] == ['heartbeat'] * 3
     account_deletion.users_db.mark_user_deletion_auth_deleted.assert_called_once_with('uid1')
 
 
@@ -2632,8 +2623,8 @@ def test_off_wipe_never_enters_cell_step(monkeypatch):
     monkeypatch.setattr(account_deletion, 'purge_owner_planes', purge)
     assert account_deletion.background_wipe_user_data('uid1') is True
     purge.assert_not_called()
-    # Lake, Play billing records, recovery records and Firestore each heartbeat; the cell is skipped.
-    assert events[events.index('derived') + 1 : events.index('firestore')] == ['heartbeat'] * 4
+    # Lake purge, Play billing records and Firestore each heartbeat; the unconfigured cell is skipped.
+    assert events[events.index('derived') + 1 : events.index('firestore')] == ['heartbeat'] * 3
 
 
 @pytest.mark.parametrize('routing_mode', ['off', 'new_owners'])
@@ -2852,41 +2843,6 @@ def test_delayed_inline_wipe_stops_when_existing_heartbeat_finds_an_armed_marker
     account_deletion.users_db.delete_user_data.assert_not_called()
     account_deletion.users_db.mark_user_deletion_wipe_failed.assert_not_called()
     account_deletion.finish_destructive_operation.assert_not_called()
-
-
-def test_a_wipe_failing_at_recovery_records_step_names_it_and_preserves_firestore(monkeypatch):
-    _stub_wipe_steps_after_billing(monkeypatch)
-    emit = MagicMock()
-    monkeypatch.setattr(account_deletion, 'emit_posthog_event', emit)
-    monkeypatch.setattr(account_deletion.users_db, 'get_existing_user_subscription', MagicMock(return_value=None))
-    monkeypatch.setattr(account_deletion.auth, 'delete_account', MagicMock())
-    monkeypatch.setattr(account_deletion, 'delete_user_caller_ids', MagicMock())
-    monkeypatch.setattr(
-        account_deletion,
-        'purge_derived_user_data',
-        MagicMock(
-            return_value={
-                'required_failures': [],
-                'best_effort_failures': [{'operation': 'speech_profile_audio', 'error': 'x'}],
-            }
-        ),
-    )
-    monkeypatch.setattr(account_deletion.play_publisher, 'purge_account_records', MagicMock())
-    monkeypatch.setattr(
-        account_deletion.billing_recovery_records,
-        'purge_account_records',
-        MagicMock(side_effect=RuntimeError('recovery cleanup unavailable')),
-    )
-
-    assert account_deletion.background_wipe_user_data('uid1') is False
-
-    account_deletion.billing_recovery_records.purge_account_records.assert_called_once_with('uid1')
-    account_deletion.users_db.delete_user_data.assert_not_called()
-    account_deletion.users_db.mark_user_deletion_wipe_failed.assert_called_once_with('uid1')
-    distinct_id, event, props = emit.call_args.args
-    assert event == 'Account Deletion Wipe Failed'
-    assert props['failed_operations'] == ['speech_profile_audio', 'billing_recovery_records']
-    assert 'uid1' not in str(props)
 
 
 def test_a_wipe_failing_at_the_play_records_step_names_it_in_failure_telemetry(monkeypatch):
