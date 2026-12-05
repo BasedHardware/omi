@@ -202,6 +202,18 @@ void main() {
       expect(stall(restarted)?.stalledFor, const Duration(hours: 6, minutes: 30));
     });
 
+    test('an upload right after a restart, before any refresh, is still progress', () async {
+      final first = makeMonitor();
+      await first.observeCaptureStall(phoneStuck());
+      await keepObserving(first, const Duration(hours: 5, minutes: 50), phoneStuck());
+      now = now.add(const Duration(minutes: 10));
+      final restarted = makeMonitor();
+      restarted.onUploadCompleted();
+      await restarted.observeCaptureStall(phoneStuck());
+      expect(stall(restarted), isNull, reason: 'the upload restarted the window before the first evaluation');
+      expect((await ledger.loadClocks())?.phoneUploadedAt, now);
+    });
+
     test('a restart after a long unobserved gap starts the window again', () async {
       await makeMonitor().observeCaptureStall(phoneStuck());
       // Killed for 6.5 h: the phone may have been offline all that time, unseen.
@@ -295,7 +307,7 @@ void main() {
       expect(stall(monitor)?.onDevice, isTrue, reason: 'a fraction that stops rising is a stall again');
     });
 
-    test('a ring re-listed with a new WAL id keeps its slot key, so a stuck ring still fires', () {
+    test('a ring re-listed with a new WAL id keeps its storage slot key', () {
       Wal ring(int timerStart) => Wal(
             timerStart: timerStart,
             codec: BleAudioCodec.opus,
@@ -437,6 +449,16 @@ void main() {
       expect(policy.resolved, isTrue);
       expect(await CaptureStallNudgePolicy(readVariant: (_) async => throw StateError('x')).mode(),
           CaptureStallNudgeMode.shadow);
+    });
+
+    test('off also stops the connectivity and upload hooks from writing', () async {
+      variant = 'off';
+      final monitor = makeMonitor();
+      await monitor.observeCaptureStall(phoneStuck());
+      monitor.noteConnectivityRestored();
+      monitor.onUploadCompleted();
+      await monitor.observeCaptureStall(phoneStuck());
+      expect(await ledger.loadClocks(), isNull);
     });
 
     test('an account change forgets the resolved variant', () async {

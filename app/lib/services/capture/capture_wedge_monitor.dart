@@ -108,22 +108,28 @@ class CaptureWedgeMonitor extends ChangeNotifier {
   /// SCA-6567 F2: the phone's network came back. The phone stall window restarts even when no
   /// inventory refresh saw it offline, so offline time is never counted as a stall. SyncProvider
   /// calls this from the transfer coordinator's existing connectivity-restored hook.
-  void noteConnectivityRestored() {
+  void noteConnectivityRestored() => _updateStallClocks(_stallDetector.markNetworkChange);
+
+  /// Applies a progress event to the stall clocks in evaluation order: after any restore from the
+  /// ledger (so an event right after a restart is not lost), then saved (so a kill before the next
+  /// refresh does not lose it). Nothing runs with no policy or once the flag resolved `off`.
+  void _updateStallClocks(void Function(DateTime at) apply) {
+    if (_stallNudgePolicy == null || _lastStallMode == CaptureStallNudgeMode.off) return;
     final generation = _stallGeneration;
     final at = _now();
     _stallEvaluation = _stallEvaluation.then((_) async {
-      if (generation != _stallGeneration) return;
+      if (generation != _stallGeneration || _lastStallMode == CaptureStallNudgeMode.off) return;
       if (!_stallClocksRestored) {
         final stored = await _stallLedger.loadClocks();
         if (generation != _stallGeneration) return;
         _stallDetector.restore(stored);
         _stallClocksRestored = true;
       }
-      _stallDetector.markNetworkChange(at);
+      apply(at);
       final clocks = _stallDetector.clocks;
       if (clocks != null) await _stallLedger.saveClocks(clocks);
     }).catchError((Object e) {
-      Logger.debug('CaptureWedgeMonitor: capture stall connectivity update failed: $e');
+      Logger.debug('CaptureWedgeMonitor: capture stall clock update failed: $e');
     });
   }
 
@@ -175,6 +181,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
   final CaptureStallDetector _stallDetector = CaptureStallDetector();
   Future<void> _stallEvaluation = Future.value();
   bool _stallClocksRestored = false;
+  CaptureStallNudgeMode? _lastStallMode;
   int _stallGeneration = 0;
 
   final Map<String, _DeviceWedgeState> _devices = {};
@@ -219,6 +226,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     final policy = _stallNudgePolicy;
     final mode = policy == null ? CaptureStallNudgeMode.off : await policy.mode();
     if (generation != _stallGeneration) return;
+    _lastStallMode = mode;
     if (mode == CaptureStallNudgeMode.off) {
       _lastCaptureStallVerdict = null;
       return;
@@ -792,7 +800,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
 
   void onUploadCompleted() {
     _lastUploadAt = _now();
-    _stallDetector.markPhoneProgress(_lastUploadAt!);
+    _updateStallClocks(_stallDetector.markPhoneProgress);
     final state = _devices[localWalDeviceId];
     if (state != null) _resolveIfActive(localWalDeviceId, state);
   }
@@ -918,6 +926,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     _stallDetector.reset();
     // The next account resolves its own variant; it never inherits this one's (Codex P2).
     _stallNudgePolicy?.reset();
+    _lastStallMode = null;
     _stallClocksRestored = false;
     _lastCaptureStallVerdict = null;
     // Queued behind any evaluation already writing, so no earlier verdict lands after the clear.

@@ -180,8 +180,8 @@ class _PreferencesCaptureStallLedger implements CaptureStallLedger {
     if (_written[key] == encoded) return;
     // A retirement between the read and this write must not leave the old identity's row behind.
     if (epoch != AnalyticsManager.identityEpoch) return;
-    await prefs.setString(key, encoded);
-    _written[key] = encoded;
+    // Remembered only once stored, so a failed write is tried again by the next evaluation.
+    if (await prefs.setString(key, encoded)) _written[key] = encoded;
   }
 
   @override
@@ -215,7 +215,7 @@ class _PreferencesCaptureStallLedger implements CaptureStallLedger {
     final key = CaptureStallLedger.dayKey(day);
     final existing = CaptureStallLedger.readDay(prefs, day, epoch);
     final merged = existing == null ? mark : existing.merge(mark);
-    if (existing == null) _prune(prefs, day);
+    if (existing == null) await _prune(prefs, day);
     await _write(prefs, key, merged.toJson(), epoch);
   }
 
@@ -227,13 +227,13 @@ class _PreferencesCaptureStallLedger implements CaptureStallLedger {
   }
 
   /// Keeps [CaptureStallLedger.keptDays] local days, the daily event's catch-up window plus one.
-  void _prune(SharedPreferences prefs, DateTime today) {
+  Future<void> _prune(SharedPreferences prefs, DateTime today) async {
     final oldest =
         CaptureStallLedger.dayKey(DateTime(today.year, today.month, today.day - CaptureStallLedger.keptDays));
     for (final key in prefs.getKeys().where((k) => k.startsWith(CaptureStallLedger.dayKeyPrefix)).toList()) {
       if (key.compareTo(oldest) <= 0) {
-        prefs.remove(key);
         _written.remove(key);
+        await prefs.remove(key);
       }
     }
   }
