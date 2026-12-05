@@ -17,7 +17,7 @@ from database.batch_pipeline_policy import (
     record_policy_observations,
 )
 from database.batch_pipeline_projection_protocol import ProjectionBlocked, normalized_binding
-from config.batch_language_recovery import MAX_AUDIO_SECONDS, language_guarded
+from config.batch_language_recovery import MAX_AUDIO_SECONDS, SPEECH_FLOOR_SECONDS, below_speech_floor, language_guarded
 from config.batch_paid_attempt import attempted, renewed, retryable
 from utils.batch_pipeline.correctness_metrics import record as record_correctness, record_recovery_settlement
 from utils.batch_pipeline.contracts import (
@@ -60,6 +60,35 @@ def has_words_receipt(marker):
         for provider, receipt in receipts.items()
         if provider in {'modulate', 'soniox'}
     )
+
+
+def has_speech_floor_intent(marker):
+    """A token-bound no-vendor floor close, kept separate from paid words receipts."""
+    intent = marker.get('no_vendor_call') if isinstance(marker, dict) else None
+    if not isinstance(intent, dict) or set(intent) != {'version', 'reason', 'vad_speech_seconds', 'floor_seconds'}:
+        return False
+    measured, floor = intent['vad_speech_seconds'], intent['floor_seconds']
+    return (
+        type(intent['version']) is int
+        and intent['version'] == 1
+        and intent['reason'] == 'speech_floor'
+        and type(measured) in {int, float}
+        and math.isfinite(measured)
+        and type(floor) in {int, float}
+        and math.isfinite(floor)
+        and 0 < floor <= 10
+        and 0 <= measured < floor
+        and not marker.get('recognizers')
+        and not marker.get('paid_attempt')
+        and not marker.get('paid_state')
+    )
+
+
+def speech_floor_intent_matches(marker, floor_limit_seconds, measured_seconds):
+    if not has_speech_floor_intent(marker):
+        return False
+    intent = marker['no_vendor_call']
+    return intent['floor_seconds'] == floor_limit_seconds and intent['vad_speech_seconds'] == measured_seconds
 
 
 def _entitled_for_allowance_release(owner_id: str) -> bool:
@@ -394,6 +423,8 @@ class RecoveryStore(RecoveryFence):
         provider="legacy_sync",
         operator_paid_attempt=False,
         local_silence=False,
+        speech_floor_seconds=None,
+        speech_floor_limit_seconds=None,
         legacy_usage_period=None,
     ):
         """``legacy_usage_period`` records a legacy funding decision (SCA-6157) with the intent."""
@@ -425,6 +456,39 @@ class RecoveryStore(RecoveryFence):
                     'reason': 'strict_vad_silence',
                     'vad_speech_seconds': 0,
                 }
+            if speech_floor_seconds is not None:
+                if (
+                    not isinstance(speech_floor_seconds, (int, float))
+                    or isinstance(speech_floor_seconds, bool)
+                    or not isinstance(speech_floor_limit_seconds, (int, float))
+                    or isinstance(speech_floor_limit_seconds, bool)
+                ):
+                    raise ValueError('speech-floor limit requires its measured VAD evidence')
+                floor_measure = float(speech_floor_seconds)
+                floor_limit = float(speech_floor_limit_seconds)
+                census = held_vad_census(job, floor_measure)
+                if (
+                    not math.isfinite(floor_limit)
+                    or floor_limit != SPEECH_FLOOR_SECONDS
+                    or local_silence
+                    or not below_speech_floor(floor_measure)
+                    or floor_measure >= floor_limit
+                    or census is None
+                    or not below_speech_floor(census)
+                    or census >= floor_limit
+                    or job['recovery'].get('recognizers')
+                    or operator_paid_attempt
+                ):
+                    raise ValueError('unattempted unit below the speech floor required')
+                # Below the floor there is no language to recognize: no vendor call, guarded or not.
+                job['recovery']['no_vendor_call'] = {
+                    'version': 1,
+                    'reason': 'speech_floor',
+                    'vad_speech_seconds': floor_measure,
+                    'floor_seconds': floor_limit,
+                }
+            elif speech_floor_limit_seconds is not None:
+                raise ValueError('speech-floor limit requires its measured VAD evidence')
             job['recovery']['provider'] = provider
             job['recovery']['started_at'] = now
             if operator_paid_attempt:
@@ -456,7 +520,7 @@ class RecoveryStore(RecoveryFence):
         return self.store.run(commit)
 
     def retry_missing_result(self, segment_id, token, now):
-        """Requeue a words-without-object intent once; fence every old writer.
+        """Requeue a paid words or no-vendor floor intent once; fence every old writer.
 
         Called only after an authorized artifact lookup found no result. This
         transaction rechecks custody, privacy, ownership, dwell and the receipt.
@@ -474,7 +538,7 @@ class RecoveryStore(RecoveryFence):
                 or job.get('recovery_state') != 'running'
                 or marker.get('token') != token
                 or now - marker.get('started_at', now) <= MISSING_RESULT_DWELL_SECONDS
-                or not has_words_receipt(marker)
+                or not (has_words_receipt(marker) or has_speech_floor_intent(marker))
                 or job.get('result')
                 or existing
                 or job.get('token')
@@ -496,7 +560,7 @@ class RecoveryStore(RecoveryFence):
                 tx.put('jobs', segment_id, job)
                 return 'exhausted'
             marker['missing_result_history'] = [
-                {key: marker[key] for key in ('token', 'started_at', 'recognizers') if key in marker}
+                {key: marker[key] for key in ('token', 'started_at', 'recognizers', 'no_vendor_call') if key in marker}
             ]
             marker.update(token=next_token, prepared_at=now, missing_result_retries=retries + 1)
             for key in ('started_at', 'settled_at', 'failure', 'recognizers', 'provider', 'no_vendor_call'):
@@ -703,24 +767,41 @@ class RecoveryStore(RecoveryFence):
         failure=None,
         measured_held_vad_speech_seconds=None,
         independent_silence=False,
+        speech_floor_limit_seconds=None,
         previous_token=None,
     ):
         def commit(tx):
             job, _ = self.checked(tx, segment_id)
             existing = tx.get('results', segment_id)
             marker = job.get('recovery') or {}
+            previous_entry = next(
+                (
+                    entry
+                    for entry in marker.get('missing_result_history', [])
+                    if previous_token is not None and entry.get('token') == previous_token
+                ),
+                None,
+            )
+            intent_marker = previous_entry if previous_token is not None else marker
+            floor_intent = has_speech_floor_intent(intent_marker)
+            floor_result_matches = speech_floor_intent_matches(
+                intent_marker, speech_floor_limit_seconds, measured_held_vad_speech_seconds
+            )
+            previous_evidence = (
+                floor_result_matches
+                if speech_floor_limit_seconds is not None
+                else bool(previous_entry) and has_words_receipt(previous_entry) and not floor_intent
+            )
             # A replacement may adopt its predecessor's late encrypted result
-            # without starting another paid intent. CAS against prepared keeps
+            # without starting another paid intent. Paid words and a no-vendor
+            # floor close use distinct receipts. CAS against prepared keeps
             # adoption and the replacement's start mutually exclusive.
             previous_result = (
                 previous_token is not None
                 and job.get('recovery_state') == 'prepared'
                 and result_uri is not None
                 and failure is None
-                and any(
-                    entry.get('token') == previous_token and has_words_receipt(entry)
-                    for entry in marker.get('missing_result_history', [])
-                )
+                and previous_evidence
             )
             if (
                 job.get('state') != 'quarantined'
@@ -736,8 +817,25 @@ class RecoveryStore(RecoveryFence):
             if failure == {'stage': 'provider', 'reason': 'abandoned_running'} and has_words_receipt(job['recovery']):
                 return False, 0
             census = held_vad_census(job, measured_held_vad_speech_seconds)
-            if result_uri and not held_result_allowed(
-                job, outcome, measured_held_vad_speech_seconds, independent=independent_silence
+            floor_intent_matches = (
+                floor_result_matches
+                if previous_token is not None
+                else speech_floor_intent_matches(marker, speech_floor_limit_seconds, measured_held_vad_speech_seconds)
+            )
+            floor_context_valid = (
+                floor_intent_matches and outcome == 'no_recoverable_speech'
+                if speech_floor_limit_seconds is not None
+                else not has_speech_floor_intent(intent_marker)
+            )
+            if result_uri and (
+                not floor_context_valid
+                or not held_result_allowed(
+                    job,
+                    outcome,
+                    measured_held_vad_speech_seconds,
+                    independent=independent_silence,
+                    floor_limit_seconds=speech_floor_limit_seconds,
+                )
             ):
                 if job.get('measured_held_vad_speech_seconds') != census:
                     job['measured_held_vad_speech_seconds'] = census

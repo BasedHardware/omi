@@ -50,9 +50,10 @@ MAX_BYTES = 2147483648  # 2 GiB ceiling per query
 MAX_BYTES_PER_DAY = 64 * 1024 * 1024
 
 
-# The margin usage classifier (SCA-5490). A row is variable only when it is a usage SKU of a
-# demand-driven service: Firestore read/write/delete ops, GCS Class A/B ops, the three
-# request-serving Cloud Run services, and CPU/RAM of the audio GKE node pools.
+# The margin usage classifier (SCA-5490 / SCA-6832). A row is variable only when it is a
+# usage SKU of a demand-driven service: Firestore read/write/delete ops, GCS Class A/B ops,
+# the five request-serving Cloud Run services (backend, backend-integration, backend-sync,
+# desktop-backend, backend-projection-pump), and CPU/RAM of the audio GKE node pools.
 MARGIN_CLASS_SQL = """
 SELECT DATE(usage_start_time) AS usage_day,
        IF(project.id = 'based-hardware', 'prod', 'dev') AS project_class,
