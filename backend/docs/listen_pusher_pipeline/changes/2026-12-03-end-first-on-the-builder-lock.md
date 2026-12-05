@@ -97,10 +97,10 @@ the lock.
   one second a call), and an End pressed during the second call, delivered on the user lane with the
   queue's own backoff.
   - Three paired trials on the standalone branch gave a median 6.01 s from End to lease acquisition
-    in the control and 1.51 s with priority (74.9% shorter). The median time to the committed
-    conversation went from 7.08 s to 4.62 s (34.7% shorter). The background pass yielded after its
+    in the control and 2.01 s with priority (66.6% shorter). The median time to the committed
+    conversation went from 7.15 s to 5.14 s (28.1% shorter). The background pass yielded after its
     second call. The End took one delivery with priority and three in the control.
-  - All three pairs recorded 139 control and 147 priority Firestore reads through the next wake,
+  - All three pairs recorded 139 control and 146 priority Firestore reads through the next wake,
     45 writes and zero deletes per arm. Both arms paid for five outline calls.
   - Every stretch was put to the model exactly once in every account, and the account's next wake asked
     for nothing.

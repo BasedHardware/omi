@@ -193,7 +193,7 @@ async def test_slow_claims_use_up_the_same_eight_seconds(redis, steps, monkeypat
 
     slow_claim.made = 0
     await end_priority.wait_for_lock(UID, slow_claim, None, ended=end_priority.claim_ended)
-    assert slow_claim.made == 4 and now[0] - 100.0 == pytest.approx(9.5)
+    assert slow_claim.made == 3 and now[0] - 100.0 == pytest.approx(8.0)
 
 
 @pytest.mark.asyncio

@@ -235,7 +235,7 @@ async def wait_for_lock(uid, attempt, held, *, ended):
                 return held
             pass_budget.checkpoint()
             await _pause(min(STEP_SECONDS, remaining))
-            if _now() - began > WAIT_SECONDS:
+            if remaining < STEP_SECONDS or _now() - began > WAIT_SECONDS:
                 break
             answer = await attempt()
             how = ended(answer)
