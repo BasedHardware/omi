@@ -139,6 +139,21 @@ void main() {
   });
 
   group('VoiceSetupCard', () {
+    testWidgets('retires cloud audio confirmation when its account is cleared', (tester) async {
+      final settings = _Settings(cloudAudio: false);
+      await _pump(tester, settings, VoiceSetupCard(people: [_person('Peter')]));
+
+      await tester.tap(find.byKey(const Key('voice_setup_fix_cloudAudio')));
+      await tester.pumpAndSettle();
+      expect(find.text('Enable'), findsOneWidget);
+
+      settings.user.clearUserData();
+      await tester.tap(find.text('Enable'));
+      await tester.pumpAndSettle();
+
+      expect(settings.cloudWrites, 0);
+    });
+
     testWidgets('lists the open step with its button and turns cloud audio on after asking', (tester) async {
       final settings = _Settings(cloudAudio: false);
       await _pump(tester, settings, VoiceSetupCard(people: [_person('Peter')]));
