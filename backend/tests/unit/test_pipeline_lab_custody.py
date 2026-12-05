@@ -1,10 +1,10 @@
 """Batch-custody lab lane: invented-text metric, vendor cassette keying, LID replay and the custody driver.
 
-The two ``expected red`` tests are the reproduction of the owner's invented-text cards (SCA-6889): a near-silent
+The near-silent arms reproduce of the owner's invented-text cards (SCA-6889): a near-silent
 unit leaves the worker (``unsupported_language`` after a ``ja`` LID verdict, or ``empty_asr`` for a declared
 English speaker), quarantine recovery sends it to Velma ``multi``, and Velma's subtitle credit and kana land on
-the conversation labelled ``words_provider='legacy_sync'``. They are strict xfails: when the fix lands they pass,
-strict mode fails the run, and the marker comes off.
+the conversation labelled ``words_provider='legacy_sync'``. With ``speech_first_lid`` on the same units close
+below the speech floor with no vendor call.
 """
 
 from __future__ import annotations
@@ -145,15 +145,26 @@ def test_lid_replay_answers_the_product_probe_from_the_committed_fixture(tmp_pat
 
 # ----------------------------------------------------------------------------- driver
 @functools.lru_cache(maxsize=None)
-def _run(name: str):
+def _run(name: str, arm=()):
+    overrides = dict(arm) or None
     root = Path('/nonexistent-pipeline-lab-root')  # replay only: committed fixtures, never a private root
     lid, vendor = LidCache(root, record=False), VendorCassette(None)
     if name == 'red_unsupported_language':
         return replay_custody(
-            [CustodyUnit(synthetic.near_silent_unit())], lid=lid, vendor=vendor, stage_overrides=GUARDED_ROUTE_OFF
+            [CustodyUnit(synthetic.near_silent_unit())],
+            lid=lid,
+            vendor=vendor,
+            stage_overrides=GUARDED_ROUTE_OFF,
+            overrides=overrides,
         )
     if name == 'red_empty_asr':
-        return replay_custody([CustodyUnit(synthetic.near_silent_unit())], lid=lid, vendor=vendor, input_language='en')
+        return replay_custody(
+            [CustodyUnit(synthetic.near_silent_unit())],
+            lid=lid,
+            vendor=vendor,
+            input_language='en',
+            overrides=overrides,
+        )
     if name == 'red_record_proof':
         return replay_custody(
             [CustodyUnit(synthetic.near_silent_unit())],
@@ -161,6 +172,7 @@ def _run(name: str):
             vendor=vendor,
             language_source='record',
             self_lid=SelfLidCache(root, record=False),
+            overrides=overrides,
         )
     if name == 'prod_intake_ja':
         return replay_custody([CustodyUnit(synthetic.near_silent_unit())], lid=lid, vendor=vendor)
@@ -225,16 +237,21 @@ def test_prod_intake_routes_a_ja_unit_to_the_provider_stage():
     assert 'recovery' not in unit and result.segments == []
 
 
-@pytest.mark.xfail(strict=True, reason='expected red on main: recovery sends near-silent audio to Velma (SCA-6889)')
-def test_near_silent_unsupported_language_unit_invents_no_text():
-    assert invented_report(_run('red_unsupported_language').segments)['invented_segments'] == 0
+SPEECH_FIRST = (('OMI_RELIABILITY_EXPERIMENTS', 'speech_first_lid'),)  # hashable: _run is cached
+RED = ['red_unsupported_language', 'red_record_proof', 'red_empty_asr']
 
 
-@pytest.mark.xfail(strict=True, reason='expected red on main: recovery sends near-silent audio to Velma (SCA-6889)')
-def test_near_silent_native_record_unit_invents_no_text():
-    assert invented_report(_run('red_record_proof').segments)['invented_segments'] == 0
+@pytest.mark.parametrize('name', RED)
+def test_near_silent_unit_invents_text_with_the_rule_off(name):
+    """The reproduction: refused, record-proof and empty-ASR near-silent units reach Velma, which invents text."""
+    report = invented_report(_run(name).segments)
+    assert report['invented_segments'] > 0
+    assert report['invented_segments.provider.legacy_sync'] == report['invented_segments']
 
 
-@pytest.mark.xfail(strict=True, reason='expected red on main: recovery sends near-silent audio to Velma (SCA-6889)')
-def test_near_silent_empty_asr_unit_invents_no_text():
-    assert invented_report(_run('red_empty_asr').segments)['invented_segments'] == 0
+@pytest.mark.parametrize('name', RED)
+def test_near_silent_unit_invents_no_text_with_speech_first_lid(name):
+    """The fix (SCA-6889): below the 1 s strict-VAD floor recovery closes the unit with no vendor call."""
+    result = _run(name, SPEECH_FIRST)
+    assert invented_report(result.segments)['invented_segments'] == 0
+    assert not [segment for segment in result.segments if segment.get('words_provider') == 'legacy_sync']
