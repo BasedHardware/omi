@@ -384,6 +384,23 @@ def _resolve_step_output_reference(raw_value: object, rendered_outputs: StringMa
     resolved = raw_value
     for output_name, output_value in rendered_outputs.items():
         resolved = resolved.replace(f'{prefix}{output_name}{suffix}', output_value)
+    # The projection pump composite routes its deploy inputs through a prepare
+    # step so the cache-only path (SCA-6964) can override the full-render
+    # payload. Static validation describes the default manifest branch, so the
+    # prepare step's outputs resolve to the same rendered manifest values.
+    for output_name, rendered_name in (
+        ('env_vars', 'backend_projection_pump_env_vars'),
+        ('secrets', 'backend_projection_pump_secrets'),
+        ('identity_flags', 'backend_projection_pump_identity_flags'),
+    ):
+        resolved = resolved.replace(
+            f'${{{{ steps.pump-env.outputs.{output_name} }}}}',
+            rendered_outputs.get(rendered_name, ''),
+        )
+    resolved = resolved.replace(
+        '${{ steps.pump-env.outputs.remove_env_flags }}',
+        '--remove-env-vars=' + rendered_outputs.get('backend_projection_pump_forbidden_env_names', ''),
+    )
     # The backfill worker clones backend-sync's live runtime contract and then
     # overlays the manifest-rendered lane settings. Static validation checks
     # that guaranteed overlay; the deploy step separately tests the live clone.

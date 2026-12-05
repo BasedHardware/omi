@@ -15,7 +15,7 @@ inputs:
     description: 'Full SHA approved by independent review for the deploy controls'
     required: true
   release_disposition:
-    description: 'Release comment UUID and expected revision, source SHA and pinned image for an existing pump'
+    description: 'Release comment UUID, expected revision, source SHA and pinned image for an existing pump. Append "cache-only <true|false> <guard-id> <revision-pattern> <admitted-sha> <image@sha256:digest>" for the SCA-6964 env-preserving activation.'
     required: false
     default: ''
   environment:
@@ -377,6 +377,94 @@ runs:
           --manifest "$GITHUB_WORKSPACE/backend/deploy/runtime_env.yaml" \
           --state-output "$RUNNER_TEMP/backend-runtime-env-state.json" >> "$GITHUB_OUTPUT"
 
+    - name: Prepare projection pump env inputs
+      id: pump-env
+      shell: bash
+      env:
+        RELEASE_DISPOSITION: ${{ inputs.release_disposition }}
+        ADMITTED_SOURCE: ${{ inputs.admitted_sha }}
+        WORKFLOW_CONTROL_SHA: ${{ github.workflow_sha }}
+        IMAGE_REF: ${{ steps.published-image.outputs.ref }}
+        PUMP_EXISTS: ${{ steps.pump-service.outputs.exists }}
+        MANIFEST_ENV_VARS: ${{ steps.runtime-env.outputs.backend_projection_pump_env_vars }}
+        MANIFEST_SECRETS: ${{ steps.runtime-env.outputs.backend_projection_pump_secrets }}
+        MANIFEST_REMOVE_EXTRA: ${{ steps.runtime-env.outputs.backend_projection_pump_remove_env_extra }}
+        MANIFEST_IDENTITY_FLAGS: ${{ steps.runtime-env.outputs.backend_projection_pump_identity_flags }}
+        RETIRED_ENV_NAMES: >-
+          HOSTED_PUSHER_API_URL,MEMORY_ENABLED_USERS,MEMORY_CANONICAL_PROMOTION_CRON_ENABLED,MEMORY_CANONICAL_PROMOTION_CRON_INTERVAL_HOURS,MEMORY_CANONICAL_PROMOTION_FAST_TRACK_ENABLED,BASIC_TIER_MINUTES_LIMIT_PER_MONTH,BASIC_TIER_WORDS_TRANSCRIBED_LIMIT_PER_MONTH,BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH,BASIC_TIER_MEMORIES_CREATED_LIMIT_PER_MONTH,CONVERSATION_RELEVANCE_JEV_UID_ALLOWLIST,CONVERSATION_RELEVANCE_JEV_ENABLED,CONVERSATION_RELEVANCE_JEV_SHADOW_PERCENT,CONVERSATION_RELEVANCE_JEV_SHADOW_DAILY_CAP,CONVERSATION_RELEVANCE_KEEP_ALL_PERCENT,CONVERSATION_RELEVANCE_JEV_RESCUE,MEMORY_OWNER_JEV_FLIP_ENABLED,MEMORY_OWNER_JEV_FLIP_PERCENT,MEMORY_OWNER_JEV_SHADOW_PERCENT,MEMORY_OWNER_JEV_SHADOW_DAILY_CAP,CONVERSATION_SMART_MERGE_UID_ALLOWLIST,CONVERSATION_SMART_MERGE_WALLCLOCK_GAP_MODE,DESKTOP_PENDANT_CALL_LINK_MODE,DESKTOP_PENDANT_CALL_LINK_PERCENT,MEETING_NOTES_EPISODE_SELECTION,MEETING_NOTES_EPISODE_JEV_THRESHOLD,MEETING_NOTES_EPISODE_SELECTION_EFFORT,MEETING_NOTES_EPISODE_SELECTION_TIMEOUT_SECONDS,CONVERSATION_CALENDAR_CONTEXT_READ_ENABLED,CONVERSATION_OCR_CONTEXT_ENABLED,MEETING_NOTES_SCREEN_FRAMES_CONTEXT_ENABLED,SCREEN_FRAME_EGRESS_ENABLED,MEMORY_BELIEF_MODEL_ENABLED,FREE_TIER_MEMORY_SUPPRESSION,FREE_TIER_MEMORY_SUPPRESSION_COHORT,KNOWLEDGE_LEDGER_DRAIN_ENABLED,KNOWLEDGE_LEDGER_DRAIN_UID_ALLOWLIST,MEMORY_DAILY_MEMORY_SWEEP_ENABLED,MEMORY_DAILY_MEMORY_SWEEP_KILL_SWITCH,MEMORY_DAILY_MEMORY_SWEEP_MODEL_ENABLED,MEMORY_DAILY_MEMORY_SWEEP_MODEL_NAME,MEMORY_DAILY_MEMORY_SWEEP_MAX_MODEL_CANDIDATES,MEMORY_DAILY_MEMORY_SWEEP_MAX_MODEL_COST_USD,MEMORY_DAILY_MEMORY_SWEEP_COHORT_ENABLED,MEMORY_DAILY_MEMORY_SWEEP_COHORT_FLAG,MEMORY_DAILY_MEMORY_SWEEP_COHORT_NAME,MEMORY_DAILY_MEMORY_SWEEP_COHORT_TIMEOUT_SECONDS,MEMORY_DAILY_MEMORY_SWEEP_TIMEZONE_RECONCILIATION_ENABLED,MEMORY_DAILY_MEMORY_SWEEP_STAGGER_SECONDS,DEEPGRAM_SELF_HOSTED_ENABLED,DEEPGRAM_SELF_HOSTED_URL
+      run: |
+        set -euo pipefail
+        mkdir -p artifacts
+        # SCA-6964: the disposition input carries the activation binding. Four
+        # fields (or none, for a first create) are the full-render manifest path;
+        # ten fields append the cache-only scope, enable value and SCA-3318 guard
+        # predicate. The workflow boundary validates the same shape before the
+        # prod approval, so this is the second, independent read.
+        read -r -a disposition_fields <<< "$RELEASE_DISPOSITION"
+        case ${#disposition_fields[@]} in
+          0|4) ENV_SCOPE=manifest ;;
+          10)
+            ENV_SCOPE=cache-only
+            if [[ "${disposition_fields[4]}" != cache-only ]]; then
+              echo 'Extended pump dispositions must name the cache-only scope.' >&2
+              exit 1
+            fi
+            PUMP_ENABLED="${disposition_fields[5]}"
+            GUARD_BINDING="${disposition_fields[6]} ${disposition_fields[7]} ${disposition_fields[8]} ${disposition_fields[9]}"
+            ;;
+          *)
+            echo 'release_disposition has an unsupported field count.' >&2
+            exit 1
+            ;;
+        esac
+        echo "env_scope=$ENV_SCOPE" >> "$GITHUB_OUTPUT"
+        if [[ "$ENV_SCOPE" == manifest ]]; then
+          {
+            echo 'env_vars<<PUMP_MANIFEST_ENV'
+            printf '%s\n' "$MANIFEST_ENV_VARS"
+            printf 'OMI_BACKEND_RELEASE_SHA=%s\n' "$ADMITTED_SOURCE"
+            echo 'PUMP_MANIFEST_ENV'
+            echo 'secrets<<PUMP_MANIFEST_SECRETS'
+            printf '%s\n' "$MANIFEST_SECRETS"
+            echo 'PUMP_MANIFEST_SECRETS'
+            echo "prepared_env_state=$RUNNER_TEMP/backend-runtime-env-state.json"
+            echo "remove_env_flags=--remove-env-vars=${RETIRED_ENV_NAMES}${MANIFEST_REMOVE_EXTRA}"
+            echo "identity_flags=$MANIFEST_IDENTITY_FLAGS"
+          } >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        # Activation starts from the serving dark successor. A first create, a
+        # missing inverse receipt or a service template that drifted from the
+        # serving revision would make the merge base wrong, so each fails closed.
+        if [[ "$PUMP_EXISTS" != true ]]; then
+          echo 'cache-only activation requires the existing serving pump.' >&2
+          exit 1
+        fi
+        base_revision="${disposition_fields[1]}"
+        if [[ ! "$base_revision" =~ ^backend-projection-pump-[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]]; then
+          echo 'cache-only activation requires the admitted serving pump revision.' >&2
+          exit 1
+        fi
+        gcloud run services describe backend-projection-pump \
+          --project='${{ inputs.project_id }}' --region='${{ inputs.region }}' --format=json \
+          > "$RUNNER_TEMP/pump-live-service.json"
+        gcloud run revisions describe "$base_revision" \
+          --project='${{ inputs.project_id }}' --region='${{ inputs.region }}' --format=json \
+          > "$RUNNER_TEMP/pump-live-revision.json"
+        python3 "$DEPLOY_CONTROL_SCRIPTS/verify_projection_pump_env_patch.py" prepare \
+          --live-service "$RUNNER_TEMP/pump-live-service.json" \
+          --live-revision "$RUNNER_TEMP/pump-live-revision.json" \
+          --expected-revision "$base_revision" \
+          --manifest-state "$RUNNER_TEMP/backend-runtime-env-state.json" \
+          --admitted-sha "$ADMITTED_SOURCE" \
+          --control-sha "$WORKFLOW_CONTROL_SHA" \
+          --image "$IMAGE_REF" \
+          --pump-enabled "$PUMP_ENABLED" \
+          --guard-binding "$GUARD_BINDING" \
+          --prepared-state "$RUNNER_TEMP/backend-runtime-env-state-prepared.json" \
+          --receipt artifacts/projection-pump-env-patch-receipt.json \
+          --github-output "$GITHUB_OUTPUT"
+
     - name: Validate backend runtime env before deploy
       shell: bash
       env:
@@ -419,9 +507,9 @@ runs:
         no_traffic: ${{ steps.pump-service.outputs.exists == 'true' }}
         flags: >-
           --revision-suffix=${{ steps.image-tag.outputs.revision_suffix }}-base
-          --remove-env-vars=HOSTED_PUSHER_API_URL,MEMORY_ENABLED_USERS,MEMORY_CANONICAL_PROMOTION_CRON_ENABLED,MEMORY_CANONICAL_PROMOTION_CRON_INTERVAL_HOURS,MEMORY_CANONICAL_PROMOTION_FAST_TRACK_ENABLED,BASIC_TIER_MINUTES_LIMIT_PER_MONTH,BASIC_TIER_WORDS_TRANSCRIBED_LIMIT_PER_MONTH,BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH,BASIC_TIER_MEMORIES_CREATED_LIMIT_PER_MONTH,CONVERSATION_RELEVANCE_JEV_UID_ALLOWLIST,CONVERSATION_RELEVANCE_JEV_ENABLED,CONVERSATION_RELEVANCE_JEV_SHADOW_PERCENT,CONVERSATION_RELEVANCE_JEV_SHADOW_DAILY_CAP,CONVERSATION_RELEVANCE_KEEP_ALL_PERCENT,CONVERSATION_RELEVANCE_JEV_RESCUE,MEMORY_OWNER_JEV_FLIP_ENABLED,MEMORY_OWNER_JEV_FLIP_PERCENT,MEMORY_OWNER_JEV_SHADOW_PERCENT,MEMORY_OWNER_JEV_SHADOW_DAILY_CAP,CONVERSATION_SMART_MERGE_UID_ALLOWLIST,CONVERSATION_SMART_MERGE_WALLCLOCK_GAP_MODE,DESKTOP_PENDANT_CALL_LINK_MODE,DESKTOP_PENDANT_CALL_LINK_PERCENT,MEETING_NOTES_EPISODE_SELECTION,MEETING_NOTES_EPISODE_JEV_THRESHOLD,MEETING_NOTES_EPISODE_SELECTION_EFFORT,MEETING_NOTES_EPISODE_SELECTION_TIMEOUT_SECONDS,CONVERSATION_CALENDAR_CONTEXT_READ_ENABLED,CONVERSATION_OCR_CONTEXT_ENABLED,MEETING_NOTES_SCREEN_FRAMES_CONTEXT_ENABLED,SCREEN_FRAME_EGRESS_ENABLED,MEMORY_BELIEF_MODEL_ENABLED,FREE_TIER_MEMORY_SUPPRESSION,FREE_TIER_MEMORY_SUPPRESSION_COHORT,KNOWLEDGE_LEDGER_DRAIN_ENABLED,KNOWLEDGE_LEDGER_DRAIN_UID_ALLOWLIST,MEMORY_DAILY_MEMORY_SWEEP_ENABLED,MEMORY_DAILY_MEMORY_SWEEP_KILL_SWITCH,MEMORY_DAILY_MEMORY_SWEEP_MODEL_ENABLED,MEMORY_DAILY_MEMORY_SWEEP_MODEL_NAME,MEMORY_DAILY_MEMORY_SWEEP_MAX_MODEL_CANDIDATES,MEMORY_DAILY_MEMORY_SWEEP_MAX_MODEL_COST_USD,MEMORY_DAILY_MEMORY_SWEEP_COHORT_ENABLED,MEMORY_DAILY_MEMORY_SWEEP_COHORT_FLAG,MEMORY_DAILY_MEMORY_SWEEP_COHORT_NAME,MEMORY_DAILY_MEMORY_SWEEP_COHORT_TIMEOUT_SECONDS,MEMORY_DAILY_MEMORY_SWEEP_TIMEZONE_RECONCILIATION_ENABLED,MEMORY_DAILY_MEMORY_SWEEP_STAGGER_SECONDS,DEEPGRAM_SELF_HOSTED_ENABLED,DEEPGRAM_SELF_HOSTED_URL${{ steps.runtime-env.outputs.backend_projection_pump_remove_env_extra }}
+          ${{ steps.pump-env.outputs.remove_env_flags }}
           ${{ steps.runtime-env.outputs.cloud_run_flags }}
-          ${{ steps.runtime-env.outputs.backend_projection_pump_identity_flags }}
+          ${{ steps.pump-env.outputs.identity_flags }}
           ${{ steps.runtime-env.outputs.backend_projection_pump_flags }}
           --cpu=2
           --memory=4Gi
@@ -432,9 +520,11 @@ runs:
           --ingress=internal
           --no-allow-unauthenticated
         env_vars: |-
-          ${{ steps.runtime-env.outputs.backend_projection_pump_env_vars }}
-          OMI_BACKEND_RELEASE_SHA=${{ inputs.admitted_sha }}
-        secrets: ${{ steps.runtime-env.outputs.backend_projection_pump_secrets }}
+          ${{ steps.pump-env.outputs.env_vars }}
+        secrets: ${{ steps.pump-env.outputs.secrets }}
+        # The manifest path already relies on merge; cache-only makes it explicit
+        # so the serving env is never replaced.
+        env_vars_update_strategy: merge
 
     # A first create serves LATEST. Inspect the new base before pinning traffic,
     # then prove the named route before attaching the zero-traffic sidecar.
@@ -482,7 +572,7 @@ runs:
           --ingress-container=backend-projection-pump \
           --config="$DEPLOY_CONTROL_SCRIPTS/../deploy/cloud_run_gmp_projection_pump.yaml" \
           --config-env \
-          --expected-env-state="$RUNNER_TEMP/backend-runtime-env-state.json"
+          --expected-env-state="${{ steps.pump-env.outputs.prepared_env_state }}"
 
     - name: Capture projection pump revision
       id: capture-backend-projection-pump-revision
@@ -514,6 +604,29 @@ runs:
               | unique | if length == 1 then .[0] else error("source stamp missing or ambiguous") end')"
         [[ "$actual" == "$expected" ]] || { echo 'Candidate source stamp mismatch: backend-projection-pump' >&2; exit 1; }
 
+    # SCA-6964: cache-only starts from the serving dark successor and must change
+    # only the named payload plus the source stamp. Compare the deployed candidate
+    # to the prepared state key by key, including secret refs by name and version,
+    # and require the candidate name to satisfy the guard binding's predicate.
+    - name: Verify projection pump env patch
+      if: ${{ steps.pump-env.outputs.env_scope == 'cache-only' }}
+      shell: bash
+      env:
+        REVISION: ${{ steps.capture-backend-projection-pump-revision.outputs.revision }}
+      run: |
+        set -euo pipefail
+        gcloud run revisions describe "$REVISION" \
+          --project='${{ inputs.project_id }}' --region='${{ inputs.region }}' --format=json \
+          > "$RUNNER_TEMP/pump-candidate-revision.json"
+        python3 "$DEPLOY_CONTROL_SCRIPTS/verify_projection_pump_env_patch.py" verify \
+          --candidate-revision "$RUNNER_TEMP/pump-candidate-revision.json" \
+          --prepared-state "${{ steps.pump-env.outputs.prepared_env_state }}" \
+          --receipt artifacts/projection-pump-env-patch-receipt.json \
+          --admitted-sha '${{ inputs.admitted_sha }}' \
+          --control-sha '${{ github.workflow_sha }}' \
+          --image '${{ steps.published-image.outputs.ref }}' \
+          | tee artifacts/projection-pump-env-patch-readback.txt
+
     # Read back the access and shape this service must never lose: internal ingress, no
     # allUsers/allAuthenticatedUsers binding, fixed 4/4, CPU always allocated,
     # OMI_PROCESS_ROLE=projection_pump and BATCH_PIPELINE_SERVING_ENABLED=false (both refused
@@ -533,9 +646,13 @@ runs:
           --service "$RUNNER_TEMP/pump-service.json" \
           --iam-policy "$RUNNER_TEMP/pump-iam.json" \
           --revision "$REVISION" \
-          --expected-env-state "$RUNNER_TEMP/backend-runtime-env-state.json"
+          --expected-env-state "${{ steps.pump-env.outputs.prepared_env_state }}"
 
+    # The manifest-vs-live validator is the full-render contract. The cache-only
+    # path deliberately keeps the serving env, so its equivalent gate is the
+    # patch verifier above; the drift report below stays as the visible divergence.
     - name: Validate backend runtime env after deploy
+      if: ${{ steps.pump-env.outputs.env_scope == 'manifest' }}
       shell: bash
       env:
         SYNC_LEDGER_FENCE_MODE: ${{ env.SYNC_LEDGER_FENCE_MODE }}
@@ -604,9 +721,23 @@ runs:
     - name: Shift projection pump traffic to the validated revision
       id: shift-projection-pump-traffic
       shell: bash
+      env:
+        ENV_SCOPE: ${{ steps.pump-env.outputs.env_scope }}
+        REVISION: ${{ steps.capture-backend-projection-pump-revision.outputs.revision }}
       run: |
         set -euo pipefail
-        gcloud run services update-traffic backend-projection-pump --project=${{ inputs.project_id }} --region=${{ inputs.region }} --to-revisions=${{ steps.capture-backend-projection-pump-revision.outputs.revision }}=100 --quiet
+        # A guard record the dispatch path never consults is documentation: the
+        # traffic shift refuses without a receipt that binds this source, image
+        # and the revision predicate the SCA-3318 guard armed before dispatch.
+        if [[ "$ENV_SCOPE" == cache-only ]]; then
+          receipt=artifacts/projection-pump-env-patch-receipt.json
+          test -s "$receipt"
+          jq -e --arg revision "$REVISION" --arg admitted '${{ inputs.admitted_sha }}' '
+            .schema == 1 and .scope == "cache-only" and .admitted_sha == $admitted and
+            (.guard.revision_pattern as $pattern | $revision | test($pattern))
+          ' "$receipt" >/dev/null
+        fi
+        gcloud run services update-traffic backend-projection-pump --project=${{ inputs.project_id }} --region=${{ inputs.region }} --to-revisions=$REVISION=100 --quiet
 
     - name: Verify serving projection pump release vector
       id: verify-serving-projection-pump
@@ -705,6 +836,8 @@ runs:
           artifacts/projection-pump-existing-latest-readback.txt
           artifacts/projection-pump-first-dark-readback.txt
           artifacts/projection-pump-inverse-readback.txt
+          artifacts/projection-pump-env-patch-receipt.json
+          artifacts/projection-pump-env-patch-readback.txt
           artifacts/projection-pump-candidate-release-vector.json
           artifacts/projection-pump-pre-promotion-traffic-snapshot.json
           artifacts/projection-pump-serving-release-vector.json
