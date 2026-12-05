@@ -572,7 +572,6 @@ class Projector:
             )
         if not discover and include_walk:
             priority, tail = (*priority, *tail), ()
-        # ``recent`` is passed only when set, so every other caller's call is the one it was.
         await self.followups.schedule(priority, tail=tail, discover=discover, **({'recent': True} if recent else {}))
 
     def project(self, segment_id: str) -> dict | None:
