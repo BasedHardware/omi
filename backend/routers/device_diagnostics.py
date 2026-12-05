@@ -148,7 +148,10 @@ async def upload_chunk_diagnostics(
     now_ms = time.time() * 1000
     if not now_ms - 30 * 86400000 < report.observed_ms <= now_ms + 300000:
         raise HTTPException(status_code=422, detail='Invalid observation time')
-    await run_blocking(db_executor, chunk_diagnostics.save_page, uid, report.model_dump(exclude_none=True))
+    try:
+        await run_blocking(db_executor, chunk_diagnostics.save_page, uid, report.model_dump(exclude_none=True))
+    except chunk_diagnostics.RetentionUnavailable as error:
+        raise HTTPException(status_code=503, detail='Recording diagnostics retention is unavailable') from error
     return ChunkDiagnosticsReceipt(accepted=True)
 
 
