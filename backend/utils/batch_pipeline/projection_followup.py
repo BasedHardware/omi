@@ -752,6 +752,9 @@ class ProjectionFollowups:
         receipts = [hint.entry.get('projection') or {}, *(hint.entry.get('projection_parts') or {}).values()]
         if (
             not (projection_followup_page_enabled() and projection_followup_sibling_precheck_enabled())
+            # An active durable due clock defers this row from the validated snapshot instead: a
+            # hint verdict must neither seed that clock nor leave the row due on every pass.
+            or self.due_clock.active
             or hint.policy is None
             or not hint.policy.async_projection
             or any(receipt.get('state') != 'ready' for receipt in receipts)

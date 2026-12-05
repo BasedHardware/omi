@@ -274,12 +274,26 @@ def test_precheck_follows_the_hold_rollback(monkeypatch):
 async def test_early_exit_seeds_no_durable_due_clock_preimage(ready_followup, monkeypatch):
     f, _ = ready_followup
     unready_later(f)
-    f.runner.due_clock.active = True
     observe = Mock()
     monkeypatch.setattr(f.runner.due_clock, 'observe', observe)
     assert await discovered(f) == 'incomplete'
     observe.assert_not_called()
     assert 'head' not in f.runner.due_clock.entries
+
+
+@pytest.mark.asyncio
+async def test_active_due_clock_takes_the_full_path_and_seeds_from_the_validated_snapshot(ready_followup, monkeypatch):
+    f, _ = ready_followup
+    unready_later(f)
+    f.runner.due_clock.active = True
+    observe = Mock()
+    monkeypatch.setattr(f.runner.due_clock, 'observe', observe)
+    probe = Mock(wraps=hold.completion_cannot_progress)
+    monkeypatch.setattr(hold, 'completion_cannot_progress', probe)
+    assert await discovered(f) == 'completed'
+    probe.assert_not_called()
+    observe.assert_called_once()
+    f.projector.complete_content.assert_called_once()
 
 
 @pytest.mark.asyncio

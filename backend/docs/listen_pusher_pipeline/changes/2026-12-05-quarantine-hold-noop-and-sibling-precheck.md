@@ -28,7 +28,9 @@ snapshots, plain reads for the rest, and one conversation read in the held recor
 completion attempt would end incomplete and the hold would write nothing, the attempt returns
 `incomplete` before the session check. Same-page siblings share one verdict per binding, cleared with the
 page. Any binding mismatch, unready own receipt or other doubt takes the full path, which still verifies
-every sibling transactionally. Targeted, owed and outbox attempts never use the precheck.
+every sibling transactionally. Only attempts started by periodic discovery use the precheck; targeted, requeued,
+retried, owed and outbox attempts never do. The exit seeds no durable due-clock preimage, and while that clock is
+active the precheck stands down so the full path defers the row from its validated transaction snapshot.
 
 ## Known window
 
