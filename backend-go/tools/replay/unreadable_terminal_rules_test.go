@@ -2,6 +2,56 @@ package main
 
 import "testing"
 
+func TestUnreadableFoldedStatusRequiresExactTerminalCustody(t *testing.T) {
+	tests := []struct {
+		name        string
+		field       string
+		value       any
+		wantInvalid bool
+	}{
+		{name: "valid"},
+		{name: "active custody", field: "status", value: "queued", wantInvalid: true},
+		{name: "different cause", field: "last_failure_code", value: "provider_failed", wantInvalid: true},
+		{name: "stale custody", field: "finalization_owner_epoch", value: int64(1), wantInvalid: true},
+		{name: "foreign conversation", field: "conversation_id", value: "other", wantInvalid: true},
+		{name: "wrong job", field: "job_id", value: "other", wantInvalid: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			run := ruleRun()
+			run.OwnerID, run.ConversationID = "owner", "capture"
+			run.Status = "failure"
+			run.GoEvidence = map[string]any{"job": map[string]any{
+				"state": "dead_letter", "outcome": "failure", "cause": "conversation_unreadable",
+			}}
+			const id = "admitted-job"
+			run.Admitted = &admission{Job: id, Engine: "go", Revision: 1, OwnerEpoch: 2}
+			custody := map[string]any{
+				"generation": "conversation_v1", "job_id": id, "uid": run.OwnerID, "conversation_id": run.ConversationID,
+				"processing_trigger": "sync_update", "finalization_engine": "go",
+				"finalization_revision": int64(1), "finalization_owner_epoch": int64(2),
+				"status": "dead_letter", "terminal_outcome": "failure", "last_failure_code": "conversation_unreadable",
+			}
+			run.Document = map[string]any{
+				"status": "completed", "finalization_status": "dead_letter", "finalization_engine": "go",
+				"finalization_revision": int64(1), "finalization_owner_epoch": int64(2), "go_finalization_custody": custody,
+			}
+			if tt.field != "" {
+				custody[tt.field] = tt.value
+			}
+			var diffs []difference
+			validateAdmissionBinding(&diffs, "/go", run, true)
+			path := "/go/conversation/finalization_job_id"
+			if got := hasKindPath(diffs, "invalid_binding", path); got != tt.wantInvalid {
+				t.Fatalf("invalid binding for %s: got %t, want %t (%+v)", path, got, tt.wantInvalid, diffs)
+			}
+			if got := hasKindPath(diffs, "invalid_binding", "/go/conversation/finalization_engine"); got != tt.wantInvalid {
+				t.Fatalf("invalid owner fence: got %t, want %t (%+v)", got, tt.wantInvalid, diffs)
+			}
+		})
+	}
+}
+
 func TestUnreadableTerminalConsequencesSurviveValueFreeReport(t *testing.T) {
 	python, goRun := ruleRun(), ruleRun()
 	python.Status, goRun.Status = "parked", "failure"

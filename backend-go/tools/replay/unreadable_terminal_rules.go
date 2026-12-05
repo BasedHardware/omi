@@ -1,10 +1,30 @@
 package main
 
-import (
-	"strings"
-)
+import "strings"
 
 const unreadableReplayCase = "unreadable-ciphertext-dead-letters"
+
+// Validate the nested terminal binding against both the admission and the
+// managed queue outcome. A present top-level binding must still match.
+func unreadableFoldedStatusBinds(run *observation) bool {
+	admitted := run.Admitted
+	if admitted == nil || admitted.Engine != "go" || run.Status != "failure" ||
+		hasDocumentField(run.Document, "finalization_job_id") ||
+		documentField(run, "status") != "completed" || documentField(run, "finalization_status") != "dead_letter" ||
+		documentField(run, "is_deleted") == true {
+		return false
+	}
+	custody := documentField(run, "go_finalization_custody")
+	queueJob := run.GoEvidence["job"]
+	epoch, _ := integerValue(documentField(run, "finalization_owner_epoch"))
+	revision, _ := integerValue(documentField(run, "finalization_revision"))
+	const cause = "conversation_unreadable"
+	return admitted.OwnerEpoch == epoch && admitted.Revision == revision &&
+		foldedStatusBinds(run, admitted.Job, "dead_letter") &&
+		objectField(custody, "terminal_outcome") == "failure" && objectField(custody, "last_failure_code") == cause &&
+		objectField(queueJob, "state") == "dead_letter" && objectField(queueJob, "outcome") == "failure" &&
+		objectField(queueJob, "cause") == cause
+}
 
 func markUnreadableTerminalConsequences(entry *caseReport, python, goRun *observation) {
 	if entry.Name != unreadableReplayCase || python.Status != "parked" || goRun.Status != "failure" ||

@@ -246,7 +246,7 @@ func validateAdmissionBinding(diffs *[]difference, side string, run *observation
 	if ids.Job == "" || ids.Fanout == "" || run.QueueFanout != ids.Fanout {
 		addDifference(diffs, side+"/admitted", "invalid_binding")
 	}
-	if run.Document != nil && documentField(run, "finalization_job_id") != ids.Job {
+	if run.Document != nil && documentField(run, "finalization_job_id") != ids.Job && (!goSide || !unreadableFoldedStatusBinds(run)) {
 		addDifference(diffs, side+"/conversation/finalization_job_id", "invalid_binding")
 	}
 	if actual := documentField(run, "fanout_key"); (actual != nil || goSide && len(run.Webhooks) > 0) && actual != ids.Fanout {

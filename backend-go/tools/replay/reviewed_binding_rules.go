@@ -81,7 +81,8 @@ func goFenceBinds(run *observation) bool {
 	epoch, epochOK := integerValue(documentField(run, "finalization_owner_epoch"))
 	revision, revisionOK := integerValue(documentField(run, "finalization_revision"))
 	return documentField(run, "finalization_engine") == "go" && epochOK && epoch > 0 && epoch == run.Admitted.OwnerEpoch &&
-		revisionOK && revision > 0 && revision == run.Admitted.Revision && documentField(run, "finalization_job_id") == run.Admitted.Job
+		revisionOK && revision > 0 && revision == run.Admitted.Revision &&
+		(documentField(run, "finalization_job_id") == run.Admitted.Job || unreadableFoldedStatusBinds(run))
 }
 
 func validateGoMinimumBinding(diffs *[]difference, side string, run *observation) {
@@ -157,7 +158,11 @@ func admissionBinds(run *observation) bool {
 // status reader. Observation disposition alone does not prove a folded binding.
 func completedFoldedStatusBinds(run *observation) bool {
 	job, ok := documentField(run, "finalization_job_id").(string)
-	if !ok || job == "" || run.OwnerID == "" || run.ConversationID == "" ||
+	return ok && foldedStatusBinds(run, job, "completed")
+}
+
+func foldedStatusBinds(run *observation, job, status string) bool {
+	if job == "" || run.OwnerID == "" || run.ConversationID == "" ||
 		documentField(run, "finalization_engine") != "go" ||
 		documentField(run, "deleted") == true || documentField(run, "is_locked") == true {
 		return false
@@ -166,7 +171,7 @@ func completedFoldedStatusBinds(run *observation) bool {
 	if !ok || custody["generation"] != "conversation_v1" || custody["job_id"] != job ||
 		custody["uid"] != run.OwnerID || custody["conversation_id"] != run.ConversationID ||
 		custody["processing_trigger"] != "sync_update" || custody["finalization_engine"] != "go" ||
-		custody["status"] != "completed" {
+		custody["status"] != status {
 		return false
 	}
 	epoch, epochOK := integerValue(documentField(run, "finalization_owner_epoch"))
