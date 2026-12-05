@@ -184,19 +184,28 @@ def _buckets(item, slack=0):
 
 def _transcription_result(job):
     result = job.get('result')
+    if not isinstance(result, dict):
+        return False
+    segment_id = result.get('segment_id')
+    result_uri = result.get('result_uri')
+    outcome = result.get('outcome', 'success')
+    language_receipt = result.get('language_receipt')
+    worker_image_digest = result.get('worker_image_digest')
     if (
-        not isinstance(result, dict)
-        or not isinstance(result.get('segment_id'), str)
-        or not isinstance(result.get('result_uri'), str)
+        not isinstance(segment_id, str)
+        or not isinstance(result_uri, str)
+        or not isinstance(outcome, str)
+        or (language_receipt is not None and not isinstance(language_receipt, dict))
+        or (worker_image_digest is not None and not isinstance(worker_image_digest, str))
     ):
         return False
     try:
         parsed = WorkResult(
-            result.get('segment_id'),
-            result.get('result_uri'),
-            result.get('outcome', 'success'),
-            result.get('language_receipt'),
-            result.get('worker_image_digest'),
+            segment_id,
+            result_uri,
+            outcome,
+            language_receipt,
+            worker_image_digest,
         )
     except (TypeError, ValueError):
         return False
@@ -271,14 +280,14 @@ class Proof:
             old_entries = prior.get('entries', []) if prior else []
             if not isinstance(old_entries, list):
                 raise OverlapChanged()
-            entries = {
-                entry['segment_id']: entry
-                for entry in old_entries
-                if isinstance(entry, dict)
-                and isinstance(entry.get('segment_id'), str)
-                and isinstance(entry.get('expires_at'), datetime)
-                and entry.get('expires_at') > self.clock
-            }
+            entries = {}
+            for entry in old_entries:
+                if not isinstance(entry, dict):
+                    continue
+                segment_id = entry.get('segment_id')
+                expires_at = entry.get('expires_at')
+                if isinstance(segment_id, str) and isinstance(expires_at, datetime) and expires_at > self.clock:
+                    entries[segment_id] = entry
             for entry in row['entries']:
                 segment_id = entry['segment_id']
                 if segment_id in entries:
