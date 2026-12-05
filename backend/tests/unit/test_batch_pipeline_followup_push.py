@@ -194,6 +194,28 @@ async def test_a_slow_flag_store_reads_as_off(admitted, clock, monkeypatch):
     target.start_followups.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+async def test_one_flush_checks_the_rule_once_per_owner_whatever_the_rows(admitted, clock, monkeypatch):
+    admitted.add('on')
+    checks = []
+
+    async def warm(owner, key):
+        checks.append(owner)
+
+    monkeypatch.setattr(reliability_experiments, 'warm', warm)
+    target = projector()
+    off = counted(SOURCE_PUSH, 'rule_off')
+    for row in ('a', 'b', 'c'):
+        source_reuse.note_wait('on', row)
+    for row in ('d', 'e'):
+        source_reuse.note_wait('off', row)
+    await push.flush(target)
+    # A slow flag store costs a flush one bounded wait per owner, not one per row.
+    assert sorted(checks) == ['off', 'on']
+    target.start_followups.assert_awaited_once_with(['a', 'b', 'c'], discover=False)
+    assert counted(SOURCE_PUSH, 'rule_off') == off + 2
+
+
 # --- push 2: the owner walk ---------------------------------------------------------------------
 
 

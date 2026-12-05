@@ -2,8 +2,9 @@
 
 Rule ``batch_followup_recent_read`` is one switch for every account. Off, the scheduler makes no
 extra read and awaits nothing new. On, only a process whose last periodic pass really held the
-maintenance lease reads the rows committed 90 s to 15 minutes ago, offers each once, and starts them
-behind every other queue it has.
+maintenance lease, and still holds it, reads the rows committed 90 s to 15 minutes ago on its periodic
+pass, offers each once, and starts them ahead of the rows the old-row cursor found, unless a row a
+wake, a walk or a retry named is queued.
 """
 
 import asyncio
@@ -61,8 +62,12 @@ class Rig:
         read = self.followups.recent
         read.lead, read._monotonic = self.lead, lambda: self.mono[0]
         self.job_reads = []
+        self.row_reads = []
 
         def ref(table, row):
+            if table == 'results':
+                self.row_reads.append(row)
+                return SimpleNamespace(get=lambda: SimpleNamespace(to_dict=lambda: dict(self.rows[row])))
             self.job_reads.append(row)
             policy = ProjectionPolicy(async_projection=row not in sync_owned).to_dict()
             return SimpleNamespace(
@@ -90,6 +95,8 @@ class Rig:
         self.lead.note(self.lead._leads)
 
     async def pass_(self, *args, **kwargs):
+        """A periodic serving pass unless the test says otherwise (``recent=False``: any other caller)."""
+        kwargs.setdefault('recent', True)
         await self.followups.schedule(*args, **kwargs)
         for _ in range(5):  # started attempts run up to their gate
             await asyncio.sleep(0)
@@ -306,30 +313,157 @@ async def test_a_process_that_loses_and_regains_the_lease_reads_the_window_again
 
 
 @pytest.mark.asyncio
-async def test_recent_rows_start_behind_wakes_and_owed_rows_and_ahead_of_discovered_ones(monkeypatch):
+async def test_recent_rows_start_ahead_of_discovered_rows_and_behind_a_wake(monkeypatch):
     rule(monkeypatch)
     rig = Rig(monkeypatch, rows_aged(500, 400, 300))
     await rig.pass_()  # three recent rows take three of the four slots
     assert rig.recent_started() == ['age00500', 'age00400', 'age00300']
     rig.rows.update(rows_aged(250, 240, 230, 220))
     rig.tick()
-    # The old-row cursor's page of this pass, the rows a walk owes, and a new page of recent rows.
-    rig.followups.candidates = lambda hints=None: ['old1', 'old2']
-    await rig.pass_(tail=['owed1', 'owed2'])
+    # The old-row cursor's page of this pass and a new page of recent rows.
+    rig.followups.candidates = lambda hints=None: ['old1', 'old2', 'old3']
+    await rig.pass_()
     rig.followups.candidates = lambda hints=None: []
     started = [row for row, _ in rig.started]
-    assert len(started) == 4 and 'age00250' not in started  # one slot was free
-    await rig.pass_(['wake'], discover=False)
+    assert len(started) == 4 and 'age00250' not in started  # one slot was free: old1 took it
+    await rig.pass_(['wake'], discover=False, recent=False)
     await rig.drain()
     order = [row for row, _ in rig.started]
     sources = dict(rig.started)
-    assert sources['wake'] == 'targeted' and sources['age00250'] == RECENT and sources['owed1'] == 'owed'
+    assert sources['wake'] == 'targeted' and sources['age00250'] == RECENT
     recent_rows = [order.index(row) for row in ('age00250', 'age00240', 'age00230', 'age00220')]
-    # The wake first. Discovered rows wait for every recent row. Owed rows sit behind the discovered
-    # page in the ordinary queue, as they always have.
+    # The wake first, then every recent row, then what is left of the cursor's page.
     assert order.index('wake') < min(recent_rows)
-    assert max(recent_rows) < order.index('old2') < order.index('owed1')
-    assert order.count('old1') == 1 and order.count('owed2') == 1
+    assert max(recent_rows) < order.index('old2') < order.index('old3')
+    assert order.count('old1') == 1
+
+
+@pytest.mark.asyncio
+async def test_a_named_row_anywhere_in_the_queue_is_never_made_to_wait_for_a_recent_row(monkeypatch):
+    rule(monkeypatch)
+    rig = Rig(monkeypatch, rows_aged(500, 400, 300))
+    await rig.pass_()
+    rig.rows.update(rows_aged(250, 240))
+    rig.tick()
+    # Owed rows join behind the cursor's page, as they always have. While they are queued the
+    # queue runs in its own order, so the recent rows follow the owed ones and not only the head.
+    rig.followups.candidates = lambda hints=None: ['old1', 'old2']
+    await rig.pass_(tail=['owed1', 'owed2'])
+    rig.followups.candidates = lambda hints=None: []
+    assert list(rig.followups.recent_pending) == ['age00250', 'age00240']
+    await rig.drain()
+    order = [row for row, _ in rig.started]
+    sources = dict(rig.started)
+    assert sources['owed1'] == 'owed' and sources['age00250'] == RECENT
+    assert order.index('old2') < order.index('owed1') < order.index('owed2') < order.index('age00250')
+    assert order.index('age00250') < order.index('age00240')
+
+
+@pytest.mark.asyncio
+async def test_a_retried_row_behind_discovered_rows_keeps_the_recent_rows_waiting(monkeypatch):
+    rule(monkeypatch)
+    rig = Rig(monkeypatch, rows_aged(*range(100, 105)))
+    await rig.pass_()  # four recent rows hold the slots, one waits
+    followups = rig.followups
+    assert list(followups.recent_pending) == ['age00100']
+    followups.pending.extend(['old1', 'old2'])
+    assert followups.recent_goes_first() is True  # only the cursor's rows are queued
+    assert followups.relaunch('again') is True  # joins behind everything queued
+    assert list(followups.pending) == ['old1', 'old2', 'again']
+    assert followups.recent_goes_first() is False
+    followups.pending.remove('again')
+    followups.pending_sources.pop('again')
+    assert followups.recent_goes_first() is True
+
+
+@pytest.mark.asyncio
+async def test_a_row_a_wake_or_a_walk_names_leaves_the_recent_queue(monkeypatch):
+    rule(monkeypatch)
+    rig = Rig(monkeypatch, rows_aged(*range(100, 108)))
+    await rig.pass_()  # four start, four wait in the recent queue
+    waiting = list(rig.followups.recent_pending)
+    assert len(waiting) == 4
+    queued = counted(recent.ROWS, 'queued')
+    await rig.pass_([waiting[0]], discover=False, recent=False)  # a targeted wake names one of them
+    await rig.pass_(tail=[waiting[1]], discover=False, recent=False)  # a walk owes another
+    assert rig.followups.relaunch(waiting[2]) is True  # a retry names a third
+    assert list(rig.followups.recent_pending) == waiting[3:]
+    assert counted(recent.ROWS, 'queued') == queued + 3
+    await rig.drain()
+    await rig.pass_(recent=False)  # the owed row joins the queue on the next pass, as owed rows do
+    await rig.drain()
+    # One attempt each, from the queue that named it.
+    for row in waiting:
+        assert [name for name, _ in rig.started].count(row) == 1
+    sources = dict(rig.started)
+    assert sources[waiting[0]] == 'targeted' and sources[waiting[3]] == RECENT
+    assert sources[waiting[1]] == 'owed'
+    assert sources[waiting[2]] == projection_followup.RETRIED
+
+
+@pytest.mark.asyncio
+async def test_recent_rows_start_when_targeted_attempts_that_held_every_slot_end(monkeypatch):
+    rule(monkeypatch)
+    monkeypatch.setattr(projection_followup.push_pace, 'followup_interval_seconds', lambda: 300.0)
+    rig = Rig(monkeypatch, {})
+    await rig.pass_(['w1', 'w2', 'w3', 'w4'], discover=False, recent=False)  # wakes take all four slots
+    assert [source for _, source in rig.started] == ['targeted'] * 4
+    rig.rows.update(rows_aged(500, 400))
+    await rig.pass_()  # the read offers two rows; no slot is free
+    assert list(rig.followups.recent_pending) == ['age00500', 'age00400']
+    await rig.drain()  # a targeted attempt's end refills only the targeted queue, and now this one
+    assert rig.recent_started() == ['age00500', 'age00400']
+
+
+@pytest.mark.asyncio
+async def test_a_pass_that_queues_nothing_else_still_starts_waiting_recent_rows(monkeypatch):
+    rule(monkeypatch)
+    monkeypatch.setattr(projection_followup.push_pace, 'followup_interval_seconds', lambda: 300.0)
+    rig = Rig(monkeypatch, rows_aged(500))
+    await rig.pass_()  # the first pass makes the old-row read; the recent row starts
+    await rig.drain()
+    rig.followups.recent_pending.append('age00400')  # a row left waiting with every slot now free
+    rig.tick()
+    await rig.pass_(recent=False)  # a paced pass with nothing owed: it used to start nothing
+    assert ('age00400', RECENT) in rig.started
+
+
+@pytest.mark.asyncio
+async def test_only_a_periodic_pass_makes_the_read(monkeypatch):
+    rule(monkeypatch)
+    rig = Rig(monkeypatch, rows_aged(600, 300))
+    await rig.pass_(recent=False)  # POST /reconcile, a walk, the pump: any caller that is not the periodic pass
+    await rig.pass_(['wake'], recent=False)
+    assert rig.pages_read() == [] and rig.recent_started() == [] and not rig.followups.recent_pending
+    rig.tick()
+    await rig.pass_()
+    assert rig.recent_started() == ['age00600', 'age00300']
+
+
+@pytest.mark.asyncio
+async def test_a_store_whose_page_carries_no_snapshots_is_asked_for_each_rows_commit_time(monkeypatch):
+    rule(monkeypatch)
+    rig = Rig(monkeypatch, rows_aged(600, 300, 60))
+    store = rig.followups.recent.pages.store
+    page = store.projection_page.side_effect
+    # The Postgres job store returns ids and a cursor and never fills ``snapshots``.
+    store.projection_page.side_effect = lambda **kw: page(**{k: v for k, v in kw.items() if k != 'snapshots'})
+    unstamped = counted(recent.ROWS, 'unstamped')
+    await rig.pass_()
+    await rig.drain()
+    # A short page has no cursor to bound it: each row's own commit time decides, young edge included.
+    assert rig.recent_started() == ['age00600', 'age00300']
+    assert rig.row_reads == ['age00600', 'age00300', 'age00060']
+    assert counted(recent.ROWS, 'unstamped') == unstamped
+
+
+@pytest.mark.asyncio
+async def test_a_page_with_snapshots_costs_no_row_read_and_an_unreadable_row_is_unstamped(monkeypatch):
+    rule(monkeypatch)
+    rig = Rig(monkeypatch, rows_aged(600, 300))
+    await rig.pass_()
+    assert rig.row_reads == []
+    assert rig.followups.recent.stored_stamp('missing') is None  # the row read fails: no guess is made
 
 
 @pytest.mark.asyncio
@@ -429,6 +563,23 @@ def test_only_a_really_held_lease_counts_as_leading(monkeypatch):
     assert recent.elected(lease(True)) is False  # leases off: is_current_holder answers True for everyone
 
 
+def test_a_lead_ends_the_moment_its_lease_is_no_longer_held(monkeypatch):
+    monkeypatch.delenv('BATCH_PIPELINE_LEADER_LEASE_ENABLED', raising=False)
+    held = [True]
+    lease_ = SimpleNamespace(is_current_holder=lambda: held[0])
+    lead = RecentLead(monotonic=lambda: 0.0)
+    lead.note(True, lease_)
+    assert lead.current() is True
+    held[0] = False  # the lease ran out after the pass; another process may hold it now
+    assert lead.current() is False
+    held[0] = True  # regained without a pass saying so: nothing reads until a pass leads again
+    assert lead.current() is False
+    lead.note(True, lease_)
+    assert lead.current() is True
+    lead.note(False, lease_)
+    assert lead.current() is False
+
+
 def test_a_lead_goes_stale_without_a_new_pass():
     clock = [0.0]
     lead = RecentLead(monotonic=lambda: clock[0])
@@ -474,3 +625,22 @@ async def test_the_leader_runs_the_scheduler_even_when_the_sweep_saw_no_async_ro
     service = Serving(MemoryStore(), projector=projector, leader=held, legacy_metrics_leader=held)
     await service.reconcile_async(periodic=True, run_held_expiry=False)
     assert projector.start_followups.await_count == expected
+    if expected:
+        assert projector.start_followups.await_args.kwargs == {'recent': True}
+
+
+@pytest.mark.asyncio
+async def test_a_request_pass_on_the_leader_never_asks_for_the_read(monkeypatch):
+    rule(monkeypatch)
+    monkeypatch.delenv('BATCH_PIPELINE_LEADER_LEASE_ENABLED', raising=False)
+    projector = Mock()
+    projector.has_async_followups = True
+    projector.owes_followups = projector.owes_drains = projector.owes_index = False
+    projector.start_followups = AsyncMock()
+    held = lease(True)
+    service = Serving(MemoryStore(), projector=projector, leader=held, legacy_metrics_leader=held)
+    await service.reconcile_async(periodic=True, run_held_expiry=False)  # this process leads
+    assert projector.start_followups.await_args.kwargs == {'recent': True}
+    await service.reconcile_async(run_held_expiry=False)  # POST /reconcile: the scheduler runs, the read does not
+    assert projector.start_followups.await_count == 2
+    assert projector.start_followups.await_args.kwargs == {}

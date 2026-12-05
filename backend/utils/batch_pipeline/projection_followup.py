@@ -242,7 +242,8 @@ class ProjectionFollowups:
         self.owner_hints = hints if isinstance(hints, OwnerHints) else OwnerHints()
         self.retries = ClosingRetries(self.relaunch, lambda: self.closed, self.close, self.start_retry_timer)
         # Rule batch_followup_recent_read: rows the maintenance leader's read of recent commits
-        # offered. A queue of its own, launched only when every other queue of this process is empty.
+        # offered. A queue of its own, started ahead of the cursor's rows and only while no row a
+        # wake, a walk or a retry named is queued (``recent_goes_first``).
         lead = getattr(projector, 'followup_recent_lead', None)
         self.recent = RecentRead(
             projector,
@@ -422,7 +423,10 @@ class ProjectionFollowups:
                     hints[sid] = DiscoveryHint(job, snapshots[sid].to_dict() or {})
         return candidates
 
-    async def schedule(self, priority=(), *, tail=(), discover=True):
+    async def schedule(self, priority=(), *, tail=(), discover=True, recent=False):
+        # ``recent``: this is the serving process's periodic pass, the only caller that may make the
+        # read of recently committed rows (rule batch_followup_recent_read). Request paths and walks
+        # reach the scheduler too; none of them starts that read.
         # Rows a sweep's chain walk persisted, possibly behind the discovery
         # cursor. They wait for the next discovery pass and join behind its page,
         # so they never jump discovered work and never keep discovery from running.
@@ -438,6 +442,8 @@ class ProjectionFollowups:
                 # Over the bound: restart discovery at the head once so the next
                 # page rediscovers the durable rows we could not hold.
                 self.discovery.after = None
+        if self.recent_pending:
+            self.leave_recent([*priority, *(segment for segment in tail if segment in self.owed)])
         if not discover:
             first = [segment for segment in dict.fromkeys(priority) if segment not in self.tasks]
             if first:
@@ -473,7 +479,7 @@ class ProjectionFollowups:
         elif self.pending:
             self.launch()
             if (self.pending or not self.owed) and not self.only_owed_queued_and_discovery_due():
-                await self.offer_recent()
+                await self.offer_recent(recent)
                 return
         if not discover:
             return
@@ -485,7 +491,7 @@ class ProjectionFollowups:
         if interval > 0 and self.last_discovery is not None and now - self.last_discovery < interval:
             OUTCOMES.labels('discovery_paced').inc()
             self.launch_owed()
-            await self.offer_recent()
+            await self.offer_recent(recent)
             return
         self.last_discovery = now
         # No await of slow follow-ups. Durable rows are rediscovered after restart.
@@ -519,15 +525,22 @@ class ProjectionFollowups:
         self.pending_sources.update(dict.fromkeys(owed, 'owed'))
         self.pending = deque(queued + discovered + owed)
         self.launch()
-        await self.offer_recent()
+        await self.offer_recent(recent)
 
-    async def offer_recent(self):
+    async def offer_recent(self, periodic=False):
         """Rule batch_followup_recent_read: the maintenance leader reads the recently committed rows.
 
-        Off, or on a process that does not hold the lease, this returns without reading or
-        awaiting anything. The rows it offers wait in ``recent_pending``; the read is not made
-        again until that queue has emptied, so a slow page is never overrun by the next one."""
-        if self.closed or self.recent_pending or not self.recent.due():
+        Only the serving process's periodic pass makes the read (``periodic``). Off, or on a
+        process that does not hold the lease, this returns without reading or awaiting anything.
+        The rows it offers wait in ``recent_pending``; the read is not made again until that queue
+        has emptied, so a slow page is never overrun by the next one."""
+        if self.recent_pending:
+            # Rows of an earlier read still wait. A pass that queued nothing else has not called
+            # ``launch``, and the tasks that held the slots may all have been targeted ones, whose
+            # completion refills only the targeted queue: start what a free slot allows.
+            self.launch()
+            return
+        if self.closed or not periodic or not self.recent.due():
             return
         try:
             rows = await self.recent.read(lambda step, *args: run_blocking(db_executor, step, *args))
@@ -553,12 +566,27 @@ class ProjectionFollowups:
         self.launch()
 
     def recent_goes_first(self) -> bool:
-        """A recently committed row waits, and the ordinary queue is empty or headed by a discovered row.
+        """A recently committed row waits, and the ordinary queue holds nothing but discovered rows.
 
-        Rows a wake or a walk of this process named (targeted, owed, retried) stay ahead of it."""
+        Rows a wake, a walk or a retry of this process named (targeted, owed, retried) are never
+        made to wait for a recent row, wherever they stand in the queue: while one is queued, the
+        queue runs in its own order and the recent rows follow."""
         if not self.recent_pending:
             return False
-        return not self.pending or self.pending_sources.get(self.pending[0], 'discovered') == 'discovered'
+        return all(self.pending_sources.get(segment, 'discovered') == 'discovered' for segment in self.pending)
+
+    def leave_recent(self, segments):
+        """Rows a wake, a walk or a retry named leave the recent queue: the named attempt is the row's attempt.
+
+        Without this a row could be attempted twice, once from each queue. The read keeps the
+        row as offered, exactly as for a row another queue already held when it was read."""
+        if not self.recent_pending:
+            return
+        named = set(segments)
+        kept = [segment for segment in self.recent_pending if segment not in named]
+        if len(kept) != len(self.recent_pending):
+            count_rows('queued', len(self.recent_pending) - len(kept))
+            self.recent_pending = deque(kept)
 
     def launch_recent(self):
         """Start the next recently committed row, if one is not already running."""
@@ -596,6 +624,7 @@ class ProjectionFollowups:
         when a copy of the row is already queued or running: that copy owns the segment."""
         if self.closed or segment in self.tasks or segment in self.pending or segment in self.targeted_pending:
             return False
+        self.leave_recent((segment,))
         self.forget_page(segment)  # A retry always probes completion, like the owed row it repeats.
         self.pending.append(segment)
         self.pending_sources[segment] = RETRIED
@@ -697,6 +726,10 @@ class ProjectionFollowups:
             self.close()
         if targeted:
             self.launch_targeted()
+            if self.recent_pending:
+                # Recent rows start only through ``launch``. If targeted tasks held every slot, no
+                # other completion would call it, and the rows would wait for a later pass.
+                self.launch()
         else:
             self.launch()  # Refill immediately, without another 20s serving sleep.
 

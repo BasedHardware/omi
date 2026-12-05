@@ -14,9 +14,10 @@ for other units of its upload or lost, and one attempt tells which.
 
 One process runs it: the serving maintenance leader, on its periodic pass. Every process running it
 would put about as many visits on the recent rows as today's scan puts on the whole stock, so the
-read is gated on a lease this process really holds (elected, unexpired). Where leases are switched
-off or the lease store is failing, nobody runs it and the old-row cursor is the only finder, exactly
-as before. A new leader starts from the beginning of the window with an empty memory: a row offered
+read is gated on a lease this process really holds (elected, unexpired), checked again right before
+each read: a process whose lease has run out stops reading at once and does not wait for its next
+pass to learn it. Where leases are switched off or the lease store is failing, nobody runs it and
+the old-row cursor is the only finder, exactly as before. A new leader starts from the beginning of the window with an empty memory: a row offered
 twice costs one attempt, a window never read would cost hours.
 
 The read is a lap over the window, in commit order, ``RECENT_PAGES_PER_PASS`` pages per pass, and it
@@ -33,9 +34,9 @@ either at work, and the row leaves the log, or was killed with the claim, which 
 up to the claim's lease. Such a row is offered again half a lease later, so the last of
 ``RECENT_OFFERS_PER_ROW`` offers falls after the claim of a dead process has expired.
 
-Offered rows start ahead of the rows the old-row cursor found and behind every row a wake or a walk
-of this process named: a page of old rows mostly answers ``incomplete``, and a lost follow-up is
-among the recent ones.
+Offered rows start ahead of the rows the old-row cursor found, and only while no row a wake, a walk
+or a retry of this process named is queued: a page of old rows mostly answers ``incomplete``, a lost
+follow-up is among the recent ones, and a named row is never made to wait for either.
 
 Nothing is durable and nothing new is queried: the page is ``projection_page`` as the cursor calls it
 (same states, same order, same index), started at a commit time, with the young edge applied to the
@@ -138,21 +139,35 @@ def elected(lease) -> bool:
 class RecentLead:
     """Whether this process's last periodic serving pass ran as the elected maintenance leader.
 
-    Written by the pass on a worker thread, read by the follow-up scheduler on the event loop."""
+    Written by the pass on a worker thread, read by the follow-up scheduler on the event loop. The
+    pass also hands over the lease it held, and ``current`` asks that lease again: the check is the
+    lease's own local one (token and expiry, no store call), so a read never starts on a lease that
+    ran out after the pass, when another process may already hold it."""
 
     def __init__(self, monotonic: Callable[[], float] = time.monotonic):
         self._monotonic = monotonic
         self._lock = threading.Lock()
         self._leads = False
         self._at: float | None = None
+        self._lease: Any = None
 
-    def note(self, leads: bool) -> None:
+    def note(self, leads: bool, lease: Any = None) -> None:
         with self._lock:
             self._leads, self._at = bool(leads), self._monotonic()
+            self._lease = lease if leads else None
 
     def current(self) -> bool:
         with self._lock:
-            return self._leads and self._at is not None and self._monotonic() - self._at < LEAD_FRESH_SECONDS
+            fresh = self._leads and self._at is not None and self._monotonic() - self._at < LEAD_FRESH_SECONDS
+            lease = self._lease
+        if not fresh:
+            return False
+        if lease is None or elected(lease):
+            return True
+        with self._lock:
+            if self._lease is lease:
+                self._leads = False  # Lost between passes: nothing reads until a pass leads again.
+        return False
 
 
 def commit_stamp(snapshot: Any) -> float | None:
@@ -220,14 +235,29 @@ class RecentRead:
         self.broken.clear()
 
     def fetch(self, after: tuple[float, str]):
-        """Worker thread: one page from ``after`` and the commit time of each row the store returned."""
+        """Worker thread: one page from ``after`` and the commit time of each of its rows.
+
+        The stamp comes from the snapshot the page query returned. A store whose page carries no
+        snapshots (the Postgres job store) is asked for the row itself, one read per row, so the
+        read works the same on every store and never has to guess a row's age."""
         scope: dict[str, Any] = {'states': PROJECTION_FINISH_STATES}
         coverage = self.pages.outbox_coverage
         if coverage is not None and coverage() is True:
             scope['include_outbox'] = True
         snapshots: dict[str, Any] = {}
         page, cursor, _ = self.pages.read_page(limit=RECENT_PAGE_ROWS, after=after, snapshots=snapshots, **scope)
-        return page, cursor, {row: commit_stamp(snapshots[row]) for row in page if row in snapshots}
+        stamps = {row: commit_stamp(snapshots[row]) for row in page if row in snapshots}
+        for row in page:
+            if row not in stamps:
+                stamps[row] = self.stored_stamp(row)
+        return page, cursor, stamps
+
+    def stored_stamp(self, row: str) -> float | None:
+        """Worker thread: a row's commit time from the row itself; None (``unstamped``) if it cannot be read."""
+        try:
+            return commit_stamp(self.projector.store.ref('results', row).get())
+        except Exception:
+            return None
 
     def async_rows(self, rows: list[str]) -> set[str]:
         """Worker thread: the rows whose pinned policy leaves the follow-up to this scheduler.
@@ -265,7 +295,7 @@ class RecentRead:
             for row in page:
                 stamp = stamps.get(row)
                 if stamp is None and page_bound is not None and page_bound <= ceiling:
-                    stamp = page_bound  # No snapshot from this store: the page as a whole is old enough.
+                    stamp = page_bound  # Its row could not be read: the page as a whole is old enough.
                 if stamp is None:
                     count_rows('unstamped')
                     continue

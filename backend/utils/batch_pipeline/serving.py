@@ -232,12 +232,14 @@ class Serving:
         owes = getattr(self.projector, 'owes_followups', False) is True
         if self.projector:
             # The recent-commits read needs the scheduler's pass even when the sweep saw no async row.
-            recent = not owner_only and self.recent_lead.current() and projection_followup_recent.rule_on()
+            # Only a periodic pass makes it: a request (POST /reconcile) never starts the read.
+            recent = periodic and not owner_only and self.recent_lead.current() and projection_followup_recent.rule_on()
             if owner_only:
                 if priority:
                     await self.projector.start_followups(priority, discover=False)
             elif priority or self.projector.has_async_followups or owes or recent:
-                await self.projector.start_followups(priority or ())
+                # The keyword is passed only when set, so a pass with the rule off calls as before.
+                await self.projector.start_followups(priority or (), **({'recent': True} if recent else {}))
             await followup_push.flush(self.projector)
         # A recovery wake may leave a durable owner continuation, but it must
         # not consume the process-wide queue of owners discovered by a sweep.
@@ -329,7 +331,7 @@ class Serving:
         maintenance_leader = self._maintenance_leader(run_held_expiry=run_held_expiry)
         leads = self._leads(periodic, leader=maintenance_leader)
         if periodic:
-            self.recent_lead.note(leads and projection_followup_recent.elected(maintenance_leader))
+            self.recent_lead.note(leads and projection_followup_recent.elected(maintenance_leader), maintenance_leader)
         if leads:
             maintenance_options = {}
             if maintenance_leader is not self.leader:

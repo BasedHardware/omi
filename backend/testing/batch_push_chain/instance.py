@@ -143,12 +143,12 @@ def _fail_first_close(config: dict, projector) -> dict:
         finally:
             attempt_source.reset(token)
 
-    async def omit_one_hint(self, priority=(), *, tail=(), discover=True):
+    async def omit_one_hint(self, priority=(), *, tail=(), discover=True, **options):
         # Losing these in-process hints leaves the real discovery read to find
         # the persisted receipt. The real retry timer is untouched.
         priority = tuple(segment for segment in priority if segment != discovery_unit)
         tail = tuple(segment for segment in tail if segment != discovery_unit)
-        return await schedule(self, priority, tail=tail, discover=discover)
+        return await schedule(self, priority, tail=tail, discover=discover, **options)
 
     ProjectionFollowups.run_attempt = record_attempt
     ProjectionFollowups.schedule = omit_one_hint

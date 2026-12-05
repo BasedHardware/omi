@@ -153,9 +153,9 @@ def own_artifacts(client: firestore.Client, units: list[dict]) -> None:
     artifacts = client.collection(f'{NAMESPACE}_artifacts')
     for unit in units:
         sid = unit['sid']
-        for uri in (f'gs://synthetic/{sid}#1', f'gs://synthetic/results/{sid}#1'):
+        for kind, uri in (('audio', f'gs://synthetic/{sid}#1'), ('results', f'gs://synthetic/results/{sid}#1')):
             artifacts.document(artifact_id(sid, uri)).set(
-                {'owner_id': unit['owner'], 'privacy_generation': 0, 'segment_id': sid, 'uri': uri}
+                {'owner_id': unit['owner'], 'privacy_generation': 0, 'segment_id': sid, 'kind': kind, 'uri': uri}
             )
 
 

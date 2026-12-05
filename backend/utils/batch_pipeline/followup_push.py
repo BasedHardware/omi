@@ -151,6 +151,9 @@ async def flush(projector) -> None:
 
 async def _flush(projector) -> None:
     rows: list[str] = []
+    # One admission check per owner per flush, however many of its rows the walk named: the check
+    # may wait on the flag store (``ADMIT_TIMEOUT_SECONDS``), and that wait must not multiply by rows.
+    decided: dict[str, bool] = {}
     for row, owner in source_reuse.take_waits().items():
         now = _monotonic()
         state = _remember(row, owner, now)
@@ -167,7 +170,9 @@ async def _flush(projector) -> None:
             continue
         state.requests.append(now)
         state.walk_owed, state.close_owed = True, False
-        state.admitted = await admitted(owner)
+        if owner not in decided:
+            decided[owner] = await admitted(owner)
+        state.admitted = decided[owner]
         if not state.admitted:
             count(SOURCE, 'rule_off')
             continue

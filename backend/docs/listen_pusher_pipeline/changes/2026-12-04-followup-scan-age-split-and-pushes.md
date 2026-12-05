@@ -25,7 +25,9 @@ in the last quarter hour, which is where a lost follow-up is.
   `serving-maintenance` lease. Every other process counts `follower` and reads nothing. The lease fails
   open for maintenance (a lease error lets every process run it); this read fails closed: with leases
   switched off, erroring or not held it does not run, and the paced cursor is then the only backstop, as
-  today.
+  today. Only the periodic pass makes the read (a `POST /reconcile` request reaches the scheduler and
+  reads nothing), and the lease is asked again right before each read (its local token and expiry, no
+  store call), so a process whose lease ran out after its pass stops reading at once.
 - Laps over the window, oldest first, at most two pages of 100 rows a pass and at least 10 s apart. A lap
   ends at the 90 s edge or on a short page, and the next starts again from 15 min ago, so a row whose text
   was written late in the window is still met. A row is offered once. A row whose attempt ended in `retry`
@@ -33,14 +35,18 @@ in the last quarter hour, which is where a lost follow-up is.
   (`claim_busy`) is offered again half a claim lease later (150 s), three offers in all: the third comes a
   whole lease after the first, when the claim of a process that died holding it has expired. `incomplete`,
   `completed` and every other answer end the row for this read.
-- Offered rows wait in a queue of their own and start through the same four slots and the same attempt
-  path (`run_attempt`), labelled `source="recent"`: behind every row a wake or a walk of this process named
-  (targeted, owed, retried), ahead of the rows the paced cursor discovered.
+- Offered rows wait in a queue of their own and start through the same configured slot limit
+  (`BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS`, four by default) and the same attempt path (`run_attempt`),
+  labelled `source="recent"`. They start ahead of the rows the paced cursor discovered, and only while no
+  row a wake, a walk or a retry of this process named (targeted, owed, retried) is queued: a named row
+  never waits for a recent one, wherever it stands in the queue. A row such a wake, walk or retry names
+  leaves the recent queue, so it is attempted once.
 - A new leader starts from now minus the window and remembers nothing, so it offers the window once more.
   A row offered twice costs one attempt; a window that nobody read would be a lost follow-up.
 - The query is `projection_page` unchanged (`projection_state in (...)`, ordered by `committed_at`,
   `__name__`, started at a commit stamp): the shape and index the cursor already uses. The upper edge is
-  applied to the page in memory.
+  applied to the page in memory. A row's commit time comes from the snapshot the page returned; a store
+  whose page carries no snapshots (the Postgres job store) is asked for the row, one read each.
 - The durable due clock (`projection_followup_due_at`, `FollowupClock`) is not used.
 
 Capacity assumption: one process attempts every row that is still unfinished 90 s after its commit. In
@@ -61,22 +67,28 @@ admits production accounts.
 - **Owner walk.** When a follow-up attempt brings such an awaited row to `ready` or closes its upload, the
   process asks for one walk of that owner (`request_drain`), so the duplicate and every unit behind it are
   written without waiting for a sweep pass. A `claim_busy` answer asks for the walk 3 s later; an upload
-  that closes while units of the owner still wait gets one more walk, three in all per row.
+  that closes while units of the owner still wait gets one more walk, three in all per row. The rule is
+  checked once per owner per flush, so a slow flag store costs a walk one bounded wait (2 s), not one per
+  row.
 - No ping-pong: a walk can ask for a follow-up only of a row it stopped on, and a follow-up asks for a walk
   only once per awaited row. With the rule off for the account both are counted `rule_off` and nothing is
   requested.
 
 ## Metrics
 
-Collected for every account whether a rule is on or off:
+All are process-wide series with no account label.
 
-- `omi_batch_pipeline_projection_followup_outcomes_by_source_total` and
-  `omi_batch_pipeline_text_to_closed_seconds` gain `source="recent"`.
-- `omi_batch_pipeline_followup_recent_reads_total{outcome}` (`read`, `lap`, `follower`, `error`),
-  `omi_batch_pipeline_followup_recent_rows_total{outcome}` (`offered`, `reoffered`, `known`, `young`,
-  `unstamped`, `sync_owned`, `queued`), `omi_batch_pipeline_followup_recent_offer_age_seconds`.
-- `omi_batch_pipeline_followup_push_total{push, outcome}`: `push` is `source_followup` or `owner_walk`;
-  `outcome` is `requested`, `delayed`, `coalesced`, `capped`, `rule_off`, `unavailable`, `error`.
+- Collected whether a rule is on or off, with one definition for both:
+  `omi_batch_pipeline_projection_followup_outcomes_by_source_total` and
+  `omi_batch_pipeline_text_to_closed_seconds`, which gain `source="recent"`, and
+  `omi_batch_pipeline_followup_push_total{push, outcome}`: `push` is `source_followup` or `owner_walk`;
+  `outcome` is `requested`, `delayed`, `coalesced`, `capped`, `rule_off`, `unavailable`, `error`. For an
+  account the push rule does not admit, the event is counted `rule_off` and nothing is requested.
+- Counted only while `batch_followup_recent_read` is on, because with it off no process makes the read
+  and there is nothing to count: `omi_batch_pipeline_followup_recent_reads_total{outcome}` (`read`, `lap`,
+  `follower`, `error`), `omi_batch_pipeline_followup_recent_rows_total{outcome}` (`offered`, `reoffered`,
+  `known`, `young`, `unstamped`, `sync_owned`, `queued`),
+  `omi_batch_pipeline_followup_recent_offer_age_seconds`. The series exist at zero from process start.
 
 ## Rollout and rollback
 
@@ -105,3 +117,9 @@ every pass), B the 300 s pace alone, C the 300 s pace with both rules on. Run of
 
 Not covered by the whole chain: a process killed inside an attempt, while it holds the row's claim. The
 re-offer half a claim lease later is covered by a unit test only.
+
+The study ran before the review changes of this PR (the read only on the periodic pass, the lease asked
+again before each read, a named row never waiting for a recent one and leaving the recent queue, recent
+rows started when targeted attempts end, one rule check per owner per flush, commit times on stores
+without snapshots). Those are covered by the unit tests above and by a short run of arm C of the same
+study afterwards (`--mode smoke`), not by a second full run.

@@ -398,6 +398,10 @@ def run_arm(arm: str, shape: Shape, root: Path, seed_only: bool = False) -> dict
         plan = study_plan(stack.run, shape)
         settings = {**timing.settings(), INTERVAL_SETTING: str(shape.interval if spec['paced'] else 0)}
         rules = RULES + (PUSH_RULES if spec['push'] else ())
+        # ``pace=False`` in every arm on purpose: that argument is rule ``batch_scan_pace``, which also
+        # paces the projection sweep. A paced arm is paced through INTERVAL_SETTING above, the setting
+        # ``push_pace.followup_interval_seconds`` reads with the rule off, so only the follow-up step
+        # differs between arms.
         world = stack.world(
             f'arm-{arm.lower()}', rules=rules, pace=False, recent=spec['recent'], settings=settings, tick=timing.tick
         )
@@ -603,6 +607,10 @@ def run_all(shape: Shape, out: Path, arms: list[str], seed_only: bool = False) -
         with ThreadPoolExecutor(max_workers=len(arms)) as pool:
             codes = dict(zip(arms, pool.map(one, arms)))
         print(json.dumps({'out': str(out), 'exit_codes': codes}), flush=True)
+        failed = sorted(arm for arm, code in codes.items() if code != 0)
+        if failed:
+            # An arm that died leaves no ``arm.json``: the run must not read as a finished study.
+            raise SystemExit(f'arms failed: {", ".join(failed)} (see <out>/<arm>/arm.log)')
     finally:
         for process in emulators:
             process.terminate()
