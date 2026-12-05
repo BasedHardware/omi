@@ -1,6 +1,8 @@
-"""Keep the approved day-1 import routing explicit without weakening debt thresholds."""
+"""Pin the five import-paused alarms to active source rules with a daily repeat."""
 
 import json
+import re
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -8,7 +10,8 @@ import pytest
 MON = Path(__file__).resolve().parents[2] / 'charts/monitoring'
 SPLIT = {r['uid']: r for p in (MON / 'alerts').glob('*.json') for r in json.loads(p.read_text())}
 COMBINED = {r['uid']: r for r in json.loads((MON / 'alert-rules.json').read_text())}
-PAUSED = {
+# SCA-2116 enables the five import-paused rules in source at their existing thresholds.
+ACTIVE = {
     'omi-pipeline-held-row-age': ('$A > 21600', '10m', '21600s'),
     'omi-batch-unit-unpublished-2h': ('($A > 7200 && $B < 1200) || ($C > 7200 && $F < 120)', '5m', '7200s'),
     'omi-record-pending-dwell': (7200, '10m', '7200s'),
@@ -17,25 +20,35 @@ PAUSED = {
 }
 
 
-@pytest.mark.parametrize('uid', PAUSED)
-def test_known_backlog_pages_are_paused_with_unchanged_thresholds_and_recovery_criteria(uid):
+@pytest.mark.parametrize('uid', ACTIVE)
+def test_known_backlog_pages_are_active_with_unchanged_thresholds_and_owned_disposition(uid):
     rule = SPLIT[uid]
     assert COMBINED[uid] == rule
-    assert rule['isPaused'] is True
+    assert rule['isPaused'] is False
     assert rule['labels']['tier'] == 'page' and rule['labels']['audience'] == 'human'
-    threshold, pending, recovery = PAUSED[uid]
+    assert rule['labels']['owner']
+    threshold, pending, recovery = ACTIVE[uid]
     if isinstance(threshold, str):
         actual = next(n['model']['expression'] for n in rule['data'] if n['refId'] == 'D')
     else:
         actual = rule['data'][2]['model']['conditions'][0]['evaluator']['params'][0]
     assert actual == threshold
     assert rule['for'] == pending
-    criteria = rule['annotations']['unpause_criteria']
-    for text in ('24h', 'production', 'fresh', 'approve a separate unpause', recovery):
-        assert text.lower() in criteria.lower()
+    assert rule['notification_settings']['repeat_interval'] == '24h'
+    disposition = rule['annotations']['page_disposition']
+    assert 'SCA-2116' in disposition and '2026-12-01T12:55Z' in disposition
+    review = rule['annotations']['page_review_by']
+    assert re.fullmatch(r'\d{4}-\d{2}-\d{2}', review)
+    assert date.fromisoformat(review) > date(2026, 12, 1)
     runbook = (MON / 'batch-projection/pipeline-alerts.md').read_text()
-    assert uid in runbook and criteria in runbook
-    assert 'unpause_criteria' in rule['annotations']['safe_next_action']
+    assert disposition in runbook.split(f'### `{uid}`', 1)[1].split('### ', 1)[0]
+
+
+def test_no_target_page_tier_rule_lands_paused():
+    """SCA-2116 owns these five dispositions; other rules retain their own contracts."""
+    for name, rules in (('split', SPLIT), ('combined', COMBINED)):
+        paused = sorted(uid for uid in ACTIVE if rules[uid].get('isPaused'))
+        assert paused == [], f'{name} export pauses target page-tier rules: {paused}'
 
 
 def test_queue_blind_budget_covers_worker_cadence_without_changing_other_arms():

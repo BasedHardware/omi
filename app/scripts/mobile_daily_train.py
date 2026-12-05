@@ -18,8 +18,8 @@ observation window and 100% after it, matching the operator gate's ~4-hour audit
 
 Android: the newest build on the Play internal/alpha tracks that is newer than the live
 production release is written to production as a staged rollout at 1% (haltable in Play
-Console) and promoted one ladder hop per advancing run (1% -> 10% -> 50% -> full, one run
-every ~4 hours — a full ramp in about 12 hours). Every advancing action stamps a
+Console). Advancement requires an explicit ceiling for the staged version code and moves
+at most one ladder hop per run (1% -> 10% -> 50% -> full). Every advancing action stamps a
 minute-precision gate receipt into the release name so a retry inside the observation
 window cannot hop twice. Automatic Android review requires a matching TRAIN_PIN_ANDROID
 and checks Play publication before starting each observation window. If Play requires a held
@@ -50,6 +50,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
@@ -58,6 +59,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import mobile_capture_health as capture_health  # noqa: E402
 import mobile_store_promote as promote  # noqa: E402
+import mobile_testflight_canary as testflight  # noqa: E402
 
 APP_ID = promote.APP_ID
 PACKAGE_NAME = promote.PACKAGE_NAME
@@ -93,6 +95,9 @@ STAGED_ROLLOUT_FRACTION = 0.01
 # None disables the ladder too (queue-for-human rollback parks any rollout
 # that is already in flight).
 STAGED_ROLLOUT_LADDER = (0.01, 0.10, 0.50, 1.0)
+# Add a code or raise its cap only in a reviewed PR citing David's explicit
+# Multica authorization for that exact code and fraction.
+ANDROID_ROLLOUT_CEILINGS = {1698: Decimal("0.01")}
 # Apple's phased release starts at 1% and reaches 100% only on day 7, and its
 # schedule is not customizable. The train therefore releases to everyone once
 # the live rollout has been observable for this many hours: PATCH
@@ -144,14 +149,19 @@ class TrainError(Exception):
     pass
 
 
-def capture_health_hold(platform: str, *, build: str | None) -> str | None:
+def capture_health_hold(platform: str, *, build: str | None, allow_override: bool = True) -> str | None:
     """Why a rollout hop must hold on capture health, or None to proceed.
 
     Read-only PostHog check (mobile_capture_health.py), mirroring the operator
     gate's judge per (platform, build): the Android version code, or the iOS
     build attached to the live App Store version. No build holds. Fails closed; TRAIN_CAPTURE_HEALTH_OVERRIDE=<reason> lets a hop through.
     """
-    verdict = capture_health.check_rollout(platform, build=build)
+    if allow_override:
+        verdict = capture_health.check_rollout(platform, build=build)
+    else:
+        env = dict(os.environ)
+        env.pop(capture_health.OVERRIDE_ENV, None)
+        verdict = capture_health.check_rollout(platform, build=build, env=env)
     log(f"{platform} capture health: {verdict.reason}")
     return verdict.reason if verdict.hold else None
 
@@ -381,7 +391,8 @@ def ios_valid_builds(asc: Callable[..., object], version: str) -> list[tuple[int
         number = attrs.get("version")
         if not isinstance(number, str) or not promote.BUILD_RE.fullmatch(number):
             raise TrainError(f"TestFlight build for {version} has an invalid build number")
-        if attrs.get("processingState") != "VALID" or attrs.get("expired", False):
+        if (attrs.get("processingState") != "VALID" or attrs.get("expired", False)
+                or attrs.get("buildAudienceType") == "INTERNAL_ONLY"):
             continue
         builds.append((int(number), _resource_id(resource)))
     return builds
@@ -851,6 +862,86 @@ def _live_version_id(asc: Callable[..., object], state: IOSState) -> str:
     return next(v.id for v in ios_versions_in_state(asc, LIVE_STATE) if v.version == state.live_version)
 
 
+def check_ios_replacement(candidate: IOSCandidate) -> None:
+    """Preserve the attached binary unless Release records the blocking fix."""
+    try:
+        token = _asc_rest_token()
+        matches = list(testflight.versions(lambda path: testflight.asc_request(token, path), APP_ID, versionString=candidate.version))
+        if len(matches) > 1:
+            raise TrainError(f"multiple iOS App Store versions match {candidate.version}")
+        prior = matches[0][1] if matches else None
+        if prior is None or _resource_id(prior) == candidate.build_id:
+            return
+        old_number = _attributes(prior)["version"]
+    except (testflight.CanaryError, KeyError, TypeError, AttributeError) as exc:
+        raise TrainError(f"cannot verify the current App Store build for {candidate.version}: {exc}") from exc
+    reason = os.environ.get("TRAIN_IOS_REPLACEMENT_REASON", "").strip()
+    if not reason:
+        raise TrainError(
+            f"iOS {candidate.version}/{old_number} is already attached. "
+            "A release-blocking fix and its reason are required to replace it."
+        )
+    log("IOS_REPLACEMENT " + json.dumps({
+        "previous": f"{candidate.version}/{old_number}",
+        "replacement": f"{candidate.version}/{candidate.build_number}",
+        "reason": reason,
+    }))
+
+
+def run_ios_canary(pin: StorePin, *, retry: bool = False) -> None:
+    """A canary result is operator evidence and never grants App Store admission."""
+    receipt = {
+        "pin": f"{pin.version}/{pin.build}",
+        "group": testflight.EVERYONE,
+        "explicit_email_sent": False,
+        "member": None,
+        "external_state": None,
+    }
+    try:
+        token = _asc_rest_token()
+
+        def request(path, *args):
+            return testflight.asc_request(token, path, *args)
+
+        if retry:
+            # The initial operator audit already checked the exact candidate.
+            # Scheduled retries refresh the existing per-build regression check.
+            hold = capture_health_hold("ios", build=pin.build, allow_override=False)
+            if hold:
+                receipt.update(outcome="hold", reason=hold)
+                return
+
+        def current_build():
+            # Read the current submitted or public version and its exact build
+            # as a single App Store Connect snapshot. An upload alone can
+            # neither become a canary nor displace the pinned App Store build.
+            states = (*IN_FLIGHT_STATES, PENDING_STATE, LIVE_STATE)
+            rows = list(testflight.versions(request, APP_ID, appStoreState=",".join(states)))
+            if not rows:
+                return None
+            version, build = max(rows, key=lambda row: promote.version_parts(_attributes(row[0])["versionString"]))
+            if build is None or not pin.matches(_attributes(version)["versionString"], _attributes(build)["version"]):
+                return None
+            attrs = _attributes(build)
+            if attrs.get("processingState") != "VALID" or attrs.get("expired") is not False:
+                return None
+            if PHASED_RELEASE:
+                live = [row for row, _ in rows if _attributes(row)["appStoreState"] == LIVE_STATE]
+                if live:
+                    live_version = max(live, key=lambda row: promote.version_parts(_attributes(row)["versionString"]))
+                    if ios_phased_release_paused(_resource_id(live_version)):
+                        return None
+            receipt.update(app_store_version_id=_resource_id(version), build_id=_resource_id(build))
+            return build
+
+        outcome, member, external_state = testflight.reconcile(request, current_build)
+        receipt.update(outcome=outcome, member=member, external_state=external_state)
+    except (TrainError, testflight.CanaryError, KeyError, TypeError, AttributeError, ValueError) as exc:
+        receipt.update(outcome="error", reason=str(exc))
+    finally:
+        log("IOS_TESTFLIGHT_CANARY " + json.dumps(receipt, sort_keys=True))
+
+
 def run_ios(
     *,
     dry_run: bool,
@@ -941,6 +1032,8 @@ def run_ios(
     release_path = ensure_release_notes(candidate.version, release_date, write=not dry_run)
     notes = promote.require_notes(release_path, candidate.version, "ios") if release_path.is_file() else "<collected at run time>"
     locales = ios_live_locales(asc, live_id)
+    if scoped_pin is not None:
+        check_ios_replacement(candidate)
     if dry_run:
         log(f"DRY RUN: would submit build {candidate.build_number} ({candidate.version}) with notes for {len(locales)} locales")
         return f"ios=dry-run:{plan.action} {candidate.version} ({candidate.build_number})"
@@ -966,6 +1059,8 @@ def run_ios(
                 raise TrainError(f"phased rollout is not attached to {candidate.version}: {exc}") from exc
             log("phased rollout already attached; the create was rejected as a duplicate")
         phased_note = " (phased rollout attached; day 1 = 1%)"
+    if scoped_pin is not None:
+        run_ios_canary(scoped_pin)
     posture = RELEASE_TYPE + ("/phased" if PHASED_RELEASE else "")
     log(f"submitted {candidate.version} ({candidate.build_number}) for review; release type {posture}")
     return f"ios={plan.action} {candidate.version} ({candidate.build_number}) WAITING_FOR_REVIEW ({posture}){phased_note}"
@@ -1042,6 +1137,19 @@ def existing_production_staged(production: object) -> dict[str, object] | None:
         if release.get("status") in ("inProgress", "halted")
     ]
     return staged[0] if staged else None
+
+
+def _android_ceiling_hold(code: str, fraction: float, next_fraction: float) -> str | None:
+    if int(code) not in ANDROID_ROLLOUT_CEILINGS:
+        return "missing ceiling"
+    ceiling = ANDROID_ROLLOUT_CEILINGS[int(code)]
+    if not isinstance(ceiling, Decimal) or not ceiling.is_finite() or not 0 < ceiling <= 1:
+        return "invalid ceiling"
+    if Decimal(str(fraction)) > ceiling:
+        return f"current fraction exceeds ceiling {ceiling.normalize():%}"
+    if Decimal(str(next_fraction)) > ceiling:
+        return f"next fraction {Decimal(str(next_fraction)).normalize():%} exceeds ceiling {ceiling.normalize():%}"
+    return None
 
 
 @dataclass(frozen=True)
@@ -1252,10 +1360,19 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             if isinstance(staged_name, str)
             else None
         )
-        codes = [str(code) for code in staged.get("versionCodes", [])]
+        raw_codes = staged.get("versionCodes")
         current = staged.get("userFraction")
         current = float(current) if isinstance(current, (int, float)) else None
-        if staged_version is None or not codes:
+        try:
+            codes = promote.release_codes(staged)
+        except promote.PromotionError:
+            codes = []
+        if len(codes) != 1:
+            fraction_text = f"{current:.2%}" if current is not None else "unknown"
+            reason = f"codes {raw_codes!r} at {fraction_text}; ambiguous version codes"
+            log(f"Android rollout hold: {reason}")
+            return f"android=parked ({reason})"
+        if staged_version is None:
             raise TrainError(f"production staged release has no readable identity: {staged}")
         if STAGED_ROLLOUT_FRACTION is None:
             # Staged rollouts are disabled (the queue-for-human rollback).
@@ -1269,7 +1386,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             )
             at = f"@{current:.0%} " if current is not None else ""
             return f"android=staged {staged_version} {codes[0]} {at}parked (staged disabled)"
-        if staged.get("status") == "halted" or current is None:
+        if staged.get("status") == "halted" or current is None or not 0 < current <= 1:
             # An operator halted the rollout (Google returns status "halted"
             # with the fraction retained) or its fraction is unreadable: the
             # brake stays on until a human resumes or halts it in Play Console.
@@ -1278,6 +1395,13 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                 f"a human decides halt or resume in Play Console"
             )
             return f"android=staged-halted {staged_version} {codes[0]}"
+        # A publication stamp also writes the staged release. Hold before that
+        # write when the next ladder step has no authorization.
+        hop = next((step for step in STAGED_ROLLOUT_LADDER if step > current + 1e-9), None)
+        ceiling_hold = _android_ceiling_hold(codes[0], current, hop if hop is not None else current)
+        if ceiling_hold:
+            log(f"Android rollout hold: code {codes[0]} at {current:.2%}; {ceiling_hold}")
+            return f"android=staged {staged_version} {codes[0]} @{current:.0%} held ({ceiling_hold})"
         if automatic_review:
             if not staged_name.endswith((ANDROID_AUTO_REVIEW, ANDROID_AUTO_ROLLOUT)):
                 promote.discard_play_edit(client, edit_id)
@@ -1314,6 +1438,11 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             if plan.action == "refuse":
                 raise TrainError(plan.reason)
             if plan.action == "supersede":
+                ceiling_hold = _android_ceiling_hold(candidate.version_code, current, current)
+                if ceiling_hold:
+                    reason = f"replacement code {candidate.version_code} at {current:.2%}; {ceiling_hold}"
+                    log(f"Android rollout hold: {reason}")
+                    return f"android=staged {staged_version} {codes[0]} @{current:.0%} held ({reason})"
                 log(
                     f"Android production staged {staged_version} {codes[0]} @{current:.0%} is a held train commit; "
                     f"{plan.reason}; writing the replacement at the same {current:.0%} fraction (exposure never rises)"
@@ -1459,11 +1588,9 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
         hold = capture_health_hold("android", build=codes[0])
         if hold:
             return f"android=staged {staged_version} {codes[0]} @{current:.0%} held on capture health ({hold})"
-        next_hops = [hop for hop in STAGED_ROLLOUT_LADDER if hop > current + 1e-9]
-        if not next_hops:
+        if hop is None:
             log(f"Android production staged {staged_version} at {current:.0%} is at or past the ladder top; nothing to do")
             return f"android=staged {staged_version} {codes[0]} @{current:.0%} (ladder done)"
-        hop = next_hops[0]
         log(f"Android live {live}; promoting staged {staged_version} {codes[0]} from {current:.0%} to {hop:.0%}")
         # The staged rollout shipped its What's-New text when it started. Re-use the
         # exact text Play already holds, falling back to the durable release
@@ -1660,6 +1787,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--platform conflicts with the admitted TRAIN_PLATFORM scope")
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.date):
         parser.error("--date must be YYYY-MM-DD")
+    canary_pin = None
+    if advance_only and selected_platform in ("ios", "both"):
+        try:
+            canary_pin = store_pin("TRAIN_IOS_CANARY_PIN")
+            if canary_pin is not None and canary_pin.is_none:
+                raise TrainError("TRAIN_IOS_CANARY_PIN must identify an exact candidate")
+        except TrainError as exc:
+            parser.error(str(exc))
+    if canary_pin is not None and not args.dry_run:
+        run_ios_canary(canary_pin, retry=True)
+    if advance_only and os.environ.get("TRAIN_IOS_CANARY_ONLY") == "true":
+        if canary_pin is None or selected_platform != "ios":
+            parser.error("canary-only mode needs iOS scope and an exact canary pin")
+        return 0
     summaries = []
     failures = []
     for platform, runner in (("ios", run_ios), ("android", run_android)):

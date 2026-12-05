@@ -210,8 +210,8 @@ def _register_batch_artifact(
 
         disposition_write = (
             empty_asr_disposition_enabled()
-            and job.get('state') == 'quarantined'
-            and job.get('recovery_state') == 'failed_held'
+            and job.get('state') in {'quarantined', 'quarantine_parked'}
+            and job.get('recovery_state') in {'held', 'failed_held', 'parked'}
             and disposition.get('state') == 'prepared'
             and disposition.get('privacy_generation') == expected_generation
             and bool(disposition.get('token'))

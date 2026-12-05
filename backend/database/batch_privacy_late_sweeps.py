@@ -5,6 +5,7 @@ import hashlib
 import logging
 import os
 import re
+import time
 from typing import Any, TypeGuard
 
 from google.api_core.exceptions import FailedPrecondition, GoogleAPICallError, InvalidArgument, NotFound
@@ -27,11 +28,19 @@ from database.batch_pipeline_privacy import privacy_owner_key
 from database.batch_pipeline_privacy_queries import owner_documents
 from database.batch_pipeline_purge import NAMESPACES, retire_recording_audio_job
 from database.batch_pipeline_shadow_hook import purge_owner
-from database.batch_privacy_late_intents import COLLECTION, DELAY, PROTECTION_FIELDS
+from database.batch_privacy_late_intents import COLLECTION, DELAY, PROTECTION_FIELDS, SCOPE_HISTORY_REQUIRED
 from database.privacy_check_metrics import (
+    POST_WINDOW_ACCOUNT_DELETED_OLDEST_AGE,
+    POST_WINDOW_CENSUS_OBSERVED_AT,
     POST_WINDOW_DEAD_LETTERS,
+    POST_WINDOW_EXECUTION_DUE,
+    POST_WINDOW_EXECUTION_OLDEST_AGE,
     POST_WINDOW_OPERATIONS,
+    POST_WINDOW_OUTCOMES,
+    POST_WINDOW_PROOF_DUE,
+    POST_WINDOW_PROOF_OLDEST_AGE,
     POST_WINDOW_SWEEPS,
+    POST_WINDOW_UNRESOLVED_PROOFS,
     observe_post_window_pending,
 )
 from utils.batch_pipeline.retention import BATCH_OBJECT_BUCKET_ENV, batch_object_address, delete_batch_object
@@ -48,10 +57,29 @@ SCOPE_FIELDS = ('record_lane_owner', 'private_cloud_sync_enabled', 'uses_custom_
 MIGRATION_EPOCH_ENV = 'FIRESTORE_MIGRATION_EPOCH'
 MIGRATION_EPOCH_CAUSE = 'migration_epoch'
 # Firestore serves any microsecond read time inside its one-hour version window.
-# Beyond it, point-in-time recovery serves whole-minute read times only. Keep a
-# small clock margin below the hour.
+# Beyond it, point-in-time recovery serves whole-minute read times only and
+# refuses any other with FailedPrecondition ("not a whole minute"). Keep a small
+# clock margin below the hour.
 EXACT_HISTORY = timedelta(minutes=57)
+LEGACY_HISTORY_RETENTION = timedelta(days=7)
+DEFAULT_PROOF_LIMIT = 200
+DEFAULT_PROOF_BUDGET_SECONDS = 20
+# Execution has its own budget so a certified intent finishes within the hour
+# (SCA-6348 ruling): an intent keeps stepping inside one tick while it makes
+# progress instead of taking one page per minute.
+# Steps bound reads (each step budgets one 100-row artifact page plus 150
+# supporting reads); seconds bound the tick.
+DEFAULT_EXECUTE_LIMIT = 20
+DEFAULT_EXECUTE_STEPS = 20
+DEFAULT_EXECUTE_BUDGET_SECONDS = 25
+# Restricting reasons scans this many due rows to find the allowed ones.
+RESTRICTED_EXECUTE_SCAN = 500
+ACCOUNT_DELETED_SCAN = 500
+# Proof that history cannot settle parks the intent (no schedule, row kept)
+# instead of dead-lettering it; resolve_unresolved_proofs re-drives it.
+UNRESOLVED_CAUSES = frozenset({'scope_history_ambiguous', 'scope_history_unavailable'})
 _EARLIEST = datetime.min.replace(tzinfo=timezone.utc)
+_clock = time.monotonic
 
 
 class PermanentSweepError(ValueError):
@@ -156,6 +184,13 @@ def _attempt_limit() -> int:
         return max(1, min(20, int(configured)))
     except ValueError:
         return DEFAULT_PERMANENT_ATTEMPTS
+
+
+def _env_int(name: str, default: int, low: int, high: int) -> int:
+    try:
+        return max(low, min(high, int(os.getenv(name, str(default)))))
+    except ValueError:
+        return default
 
 
 def _attempts(previous: Any) -> int:
@@ -387,21 +422,33 @@ def _historical_scope(client, reference, fields, read_time):
     return snapshots[0]
 
 
-def _scope_at_commit(client, reference, fields, commit):
-    """The scope document as committed with the intent, or a refusal that keeps it unresolved."""
-    if datetime.now(timezone.utc) - commit < EXACT_HISTORY:
-        return _historical_scope(client, reference, fields, commit)
+def _scope_at_commit(client, uid, reference, fields, commit_time, conversation):
+    """Return the scope document as committed with the intent, or refuse."""
+    if datetime.now(timezone.utc) - commit_time < EXACT_HISTORY:
+        return _historical_scope(client, reference, fields, commit_time)
     # Past the version window only whole minutes are readable. The first whole
-    # minute at or after the Commit shows the Commit's own state when nothing
-    # wrote the document in between. A later write or a missing document cannot
-    # be told apart from a change at the Commit, so neither is proof.
-    minute = commit.replace(second=0, microsecond=0)
-    if minute < commit:
+    # minute after the Commit is the Commit's own state when nothing wrote the
+    # document in between (a no-op Commit leaves an older update time).
+    minute = commit_time.replace(second=0, microsecond=0)
+    if minute < commit_time:
         minute += timedelta(minutes=1)
     snapshot = _historical_scope(client, reference, fields, minute)
-    if not snapshot.exists or snapshot.update_time > commit:
+    if not snapshot.exists:
         raise PermanentSweepError('scope_history_ambiguous')
-    return snapshot
+    if snapshot.update_time <= commit_time:
+        return snapshot
+    data = snapshot.to_dict() or {}
+    if conversation and snapshot.create_time <= commit_time and data.get('record_lane_owner') != 'batch_live_v1':
+        # A record lane owner is immutable once claimed (batch intake refuses
+        # to change it and conversation writes carry it forward), so a document
+        # without batch_live_v1 a minute later had no batch_live_v1 lane at the
+        # Commit and cannot owe recording erasure. The one writer that drops a
+        # lane is a write under a denying data protection level; keep refusing
+        # there.
+        user = _historical_scope(client, client.collection('users').document(uid), PROTECTION_FIELDS, minute)
+        if user.exists and not data_protection_denies(user.to_dict() or {}):
+            return snapshot
+    raise PermanentSweepError('scope_history_ambiguous')
 
 
 def scope_denies(client, uid, reason, source, commit) -> bool:
@@ -422,7 +469,7 @@ def scope_denies(client, uid, reason, source, commit) -> bool:
     # genuine obligation. Recover the exact state committed with the intent.
     if snapshot is None or not snapshot.exists or snapshot.update_time > commit:
         try:
-            snapshot = _scope_at_commit(client, reference, fields, commit)
+            snapshot = _scope_at_commit(client, uid, reference, fields, commit, bool(source))
         except PermanentSweepError:
             raise
         except (GoogleAPICallError, TimeoutError, RuntimeError, ValueError) as error:
@@ -506,6 +553,17 @@ def _receipt_failure(client, event, authority, uid, reason, now, artifact, error
     return 'retry'
 
 
+def _legacy_history_expiry(event, data, commit=None) -> datetime | None:
+    if data.get(SCOPE_HISTORY_REQUIRED) is True or data.get('scope_verified') is True:
+        return None
+    # Receipt retries preserve the original policy timestamp in changed_at. A
+    # migration re-drive passes the source Commit: a copy resets create times.
+    committed = data.get('changed_at') if 'artifact_id' in data else event.create_time if commit is None else commit
+    if not isinstance(committed, datetime) or committed.utcoffset() is None:
+        return None
+    return committed + LEGACY_HISTORY_RETENTION
+
+
 def _run(client, event, now, origin=None):
     data = event.to_dict() or {}
     uid, reason, changed_at = data.get('uid'), data.get('reason'), data.get('changed_at')
@@ -540,6 +598,22 @@ def _run(client, event, now, origin=None):
         # change and escape erasure. Receipt retries carry this exact bound.
         changed_at = commit
     if reason != 'account_deleted' and data.get('scope_verified') is not True:
+        history_expiry = _legacy_history_expiry(event, data, commit)
+        if history_expiry is not None and history_expiry <= now:
+            # David's SCA-6348 ruling accepts the legacy intent's denial after
+            # nam5 history expires. The execution pass still applies its fences.
+            changes = {
+                'scope_verified': True,
+                'scope_proof': 'legacy_history_expired',
+                'due_at': firestore.DELETE_FIELD,
+                'execute_at': max(now, changed_at + DELAY),
+                'proof_unresolved_at': firestore.DELETE_FIELD,
+                'proof_unresolved_cause': firestore.DELETE_FIELD,
+                'permanent_attempts': firestore.DELETE_FIELD,
+            }
+            # A re-driven pre-epoch intent stays parked; only the re-drive runs it.
+            changes = changes if origin is None else origin.park(changes)
+            return 'scope_verified' if _reschedule(event, changes) else 'changed'
         if artifact_id and reason == 'recording_policy' and not source:
             # A legacy receipt retry's create time identifies the retry, not the policy Commit.
             raise PermanentSweepError('scope_history_unavailable')
@@ -674,11 +748,33 @@ def _reschedule(event, changes) -> bool:
     return True
 
 
+def _park(event, now, cause) -> str:
+    # Keep unresolved legacy proof off the due queue until history expires.
+    expiry = _legacy_history_expiry(event, event.to_dict() or {})
+    if not _reschedule(
+        event,
+        {
+            'proof_unresolved_at': now,
+            'proof_unresolved_cause': cause,
+            'due_at': expiry if expiry is not None and expiry > now else firestore.DELETE_FIELD,
+            'execute_at': firestore.DELETE_FIELD,
+        },
+    ):
+        return 'changed'
+    logger.warning('batch privacy late sweep proof unresolved cause=%s', cause)
+    return 'proof_unresolved'
+
+
 def _intent_failure(event, now, error, field):
+    if str(error) == 'scope_history_ambiguous':
+        # Deterministic: the same whole-minute history gives the same answer.
+        return _park(event, now, str(error))
     attempts = _attempts((event.to_dict() or {}).get('permanent_attempts'))
     # Retrying cannot recover pre-epoch metadata; only the re-drive can.
     if attempts < _attempt_limit() and not isinstance(error, MigrationEpochError):
         return 'retry' if _reschedule(event, {'permanent_attempts': attempts, field: now + RETRY}) else 'changed'
+    if str(error) in UNRESOLVED_CAUSES:
+        return _park(event, now, str(error))
     if not _reschedule(
         event,
         {
@@ -696,35 +792,203 @@ def _intent_failure(event, now, error, field):
     return 'dead_lettered'
 
 
-def reconcile_batch_privacy_late_sweeps(limit: int = 4, *, firestore_client: Any = None) -> dict[str, int]:
+def _step(client, event, now, counts) -> str:
+    field = 'execute_at' if 'execute_at' in (event.to_dict() or {}) else 'due_at'
+    try:
+        outcome = _run(client, event, now)
+    except legal_holds.LegalHoldActive:
+        outcome = 'held' if _reschedule(event, {field: now + HOLD_RETRY}) else 'changed'
+    except PermanentSweepError as error:
+        outcome = _intent_failure(event, now, error, field)
+    except Exception as error:
+        logger.warning('batch privacy late sweep retry error_type=%s', type(error).__name__)
+        try:
+            _reschedule(event, {field: now + RETRY})
+        except Exception:
+            pass  # Another runner may already have moved or completed the row.
+        outcome = 'retry'
+    if outcome in ('retry', 'held', 'paused', 'early', 'waiting_for_upload', 'changed'):
+        record_queue_rows('privacy_late_erasure', 'noop')
+    counts[outcome] = counts.get(outcome, 0) + 1
+    POST_WINDOW_OUTCOMES.labels('execution' if field == 'execute_at' else 'proof', outcome).inc()
+    return outcome
+
+
+def _execute_reasons() -> frozenset[str] | None:
+    """Release can restrict the first execution pass, e.g. to account_deleted."""
+    configured = {
+        item.strip() for item in os.getenv('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS', '').split(',') if item.strip()
+    }
+    return frozenset(configured & REASONS) if configured else None
+
+
+def _execute(client, event, stop_at, steps, counts) -> None:
+    steps[0] -= 1
+    outcome = _step(client, event, _now(), counts)
+    while outcome == 'progress' and steps[0] > 0 and _clock() < stop_at:
+        # The intent re-schedules itself a few seconds out after each page;
+        # continue it now, from its fresh snapshot, while the budget lasts.
+        event = event.reference.get()
+        if not event.exists or 'execute_at' not in (event.to_dict() or {}):
+            return
+        steps[0] -= 1
+        outcome = _step(client, event, _now(), counts)
+
+
+def _count(query) -> int:
+    return query.count().get(timeout=5, retry=None)[0][0].value
+
+
+def _age(now, value) -> float:
+    return max(0.0, (now - value).total_seconds()) if isinstance(value, datetime) else 0.0
+
+
+def late_sweep_backlog(*, now: datetime, firestore_client: Any = None) -> dict[str, float]:
+    """Exact due counts and oldest ages for the SCA-6348 done check and alerts."""
+    client = firestore_client if firestore_client is not None else get_data_plane_firestore_client()
+    queue = client.collection(COLLECTION)
+    census: dict[str, float] = {}
+    for stage, field in (('proof', 'due_at'), ('execution', 'execute_at')):
+        due = queue.where(filter=firestore.FieldFilter(field, '<=', now))
+        census[f'{stage}_due'] = _count(due)
+        oldest = list(due.order_by(field).limit(1).stream(timeout=5, retry=None))
+        census[f'{stage}_oldest_due_age_seconds'] = _age(now, (oldest[0].to_dict() or {}).get(field)) if oldest else 0.0
+    census['unresolved_proofs'] = _count(
+        queue.where(filter=firestore.FieldFilter('proof_unresolved_at', '>=', _EARLIEST))
+    )
+    # Deleted accounts are few; a bounded equality scan keeps this index-free.
+    oldest_deleted = 0.0
+    for row in (
+        queue.where(filter=firestore.FieldFilter('reason', '==', 'account_deleted'))
+        .limit(ACCOUNT_DELETED_SCAN)
+        .stream(timeout=5, retry=None)
+    ):
+        data = row.to_dict() or {}
+        if 'execute_at' in data or 'due_at' in data:
+            # Receipt retries carry the policy Commit in changed_at; their own
+            # create time is the retry's.
+            committed = data.get('changed_at')
+            if not isinstance(committed, datetime):
+                committed = row.create_time
+            oldest_deleted = max(oldest_deleted, _age(now, committed))
+    census['account_deleted_oldest_age_seconds'] = oldest_deleted
+    return census
+
+
+def _publish_backlog(client, now) -> dict[str, float] | None:
+    try:
+        census = late_sweep_backlog(now=now, firestore_client=client)
+    except (GoogleAPICallError, TimeoutError, IndexError, TypeError, ValueError, AttributeError) as error:
+        logger.warning('batch privacy late sweep census unavailable error_type=%s', type(error).__name__)
+        return None
+    POST_WINDOW_PROOF_DUE.set(census['proof_due'])
+    POST_WINDOW_EXECUTION_DUE.set(census['execution_due'])
+    POST_WINDOW_PROOF_OLDEST_AGE.set(census['proof_oldest_due_age_seconds'])
+    POST_WINDOW_EXECUTION_OLDEST_AGE.set(census['execution_oldest_due_age_seconds'])
+    POST_WINDOW_ACCOUNT_DELETED_OLDEST_AGE.set(census['account_deleted_oldest_age_seconds'])
+    POST_WINDOW_UNRESOLVED_PROOFS.set(census['unresolved_proofs'])
+    POST_WINDOW_CENSUS_OBSERVED_AT.set(time.time())
+    return census
+
+
+def reconcile_batch_privacy_late_sweeps(
+    limit: int | None = None,
+    *,
+    firestore_client: Any = None,
+    proof_limit: int | None = None,
+    budget_seconds: float | None = None,
+    execute_budget_seconds: float | None = None,
+) -> dict[str, int]:
     client = firestore_client if firestore_client is not None else get_data_plane_firestore_client()
     client = rpc_deadline.bind_firestore_client(client)
     now = _now()
     counts: dict[str, int] = {}
-    cap = max(1, min(limit, 4))
-    events = due_jobs(now=now, limit=cap, firestore_client=client)
-    if (len(events) < cap or cap > 1) and lever_enabled('bpp_late_erasure_execute'):
-        ready = due_jobs(now=now, limit=max(1, cap - len(events)), execution=True, firestore_client=client)
-        events = events[: cap - len(ready)] + ready
-    for event in events:
-        field = 'execute_at' if 'execute_at' in (event.to_dict() or {}) else 'due_at'
-        try:
-            outcome = _run(client, event, now)
-        except legal_holds.LegalHoldActive:
-            outcome = 'held' if _reschedule(event, {field: now + HOLD_RETRY}) else 'changed'
-        except PermanentSweepError as error:
-            outcome = _intent_failure(event, now, error, field)
-        except Exception as error:
-            logger.warning('batch privacy late sweep retry error_type=%s', type(error).__name__)
-            try:
-                _reschedule(event, {field: now + RETRY})
-            except Exception:
-                pass  # Another runner may already have moved or completed the row.
-            outcome = 'retry'
-        if outcome in ('retry', 'held', 'paused', 'early', 'waiting_for_upload', 'changed'):
-            record_queue_rows('privacy_late_erasure', 'noop')
-        counts[outcome] = counts.get(outcome, 0) + 1
+    if limit is None:
+        limit = _env_int('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_LIMIT', DEFAULT_EXECUTE_LIMIT, 1, 200)
+    cap = max(1, min(limit, 200))
+    if proof_limit is None:
+        proof_limit = _env_int('BATCH_PRIVACY_LATE_SWEEP_PROOF_LIMIT', DEFAULT_PROOF_LIMIT, 1, 1000)
+    if budget_seconds is None:
+        budget_seconds = _env_int('BATCH_PRIVACY_LATE_SWEEP_PROOF_BUDGET_SECONDS', DEFAULT_PROOF_BUDGET_SECONDS, 1, 25)
+    steps = [_env_int('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_STEPS', DEFAULT_EXECUTE_STEPS, 1, 100)]
+    if execute_budget_seconds is None:
+        execute_budget_seconds = _env_int(
+            'BATCH_PRIVACY_LATE_SWEEP_EXECUTE_BUDGET_SECONDS', DEFAULT_EXECUTE_BUDGET_SECONDS, 1, 25
+        )
+    # Execution erases. It runs first, on its own intent cap and time budget,
+    # so a proof backlog cannot starve it and certified work finishes within
+    # the hour; the legal-hold fence still gates every destructive unit.
+    if lever_enabled('bpp_late_erasure_execute'):
+        reasons = _execute_reasons()
+        stop_at = _clock() + execute_budget_seconds
+        taken = 0
+        scan = cap if reasons is None else max(cap, RESTRICTED_EXECUTE_SCAN)
+        for event in due_jobs(now=now, limit=scan, execution=True, firestore_client=client):
+            if taken >= cap or steps[0] <= 0 or _clock() >= stop_at:
+                break
+            if reasons is not None and (event.to_dict() or {}).get('reason') not in reasons:
+                continue
+            taken += 1
+            _execute(client, event, stop_at, steps, counts)
+    # Proof is a few reads and one guarded write and erases nothing, so it
+    # drains in volume: arrivals outpace a destructive-sized cap (SCA-6348).
+    stop_at = _clock() + budget_seconds
+    for event in due_jobs(now=now, limit=max(1, proof_limit), firestore_client=client):
+        if _clock() >= stop_at:
+            break
+        if 'execute_at' in (event.to_dict() or {}):
+            continue  # Execution work belongs to the pass above.
+        _step(client, event, now, counts)
+    census = _publish_backlog(client, now)
+    if counts or (census and (census['proof_due'] or census['execution_due'])):
+        logger.info('batch privacy late sweep tick counts=%s census=%s', counts, census)
     queue = client.collection(COLLECTION)
     observe_post_window_pending(queue, 'due_at', 'artifact_proof')
     observe_post_window_pending(queue, 'execute_at', 'artifact_execution')
     return counts
+
+
+def resolve_unresolved_proofs(
+    *,
+    cause: str,
+    decision: str,
+    limit: int = 500,
+    include_dead_letters: bool = False,
+    dry_run: bool = True,
+    firestore_client: Any = None,
+) -> int:
+    """Operator re-drive for intents whose commit-time scope history cannot settle.
+
+    ``retry`` re-queues proof (useful after a transient history outage).
+    ``erase`` certifies the obligation: execution then erases only receipts that
+    were in flight at the change, under the legal-hold fence. With
+    ``include_dead_letters`` it also re-drives rows dead-lettered with ``cause``
+    before parking existed. Returns the number of rows (to be) re-driven.
+    """
+    if cause not in UNRESOLVED_CAUSES or decision not in ('retry', 'erase'):
+        raise ValueError('unsupported re-drive')
+    client = firestore_client if firestore_client is not None else get_data_plane_firestore_client()
+    queue = client.collection(COLLECTION)
+    rows = list(queue.where(filter=firestore.FieldFilter('proof_unresolved_cause', '==', cause)).limit(limit).stream())
+    if include_dead_letters:
+        rows += list(queue.where(filter=firestore.FieldFilter('dead_letter_error', '==', cause)).limit(limit).stream())
+    if dry_run:
+        return len(rows)
+    now = _now()
+    cleared = {
+        'proof_unresolved_at': firestore.DELETE_FIELD,
+        'proof_unresolved_cause': firestore.DELETE_FIELD,
+        'dead_lettered_at': firestore.DELETE_FIELD,
+        'dead_letter_error': firestore.DELETE_FIELD,
+        'permanent_attempts': firestore.DELETE_FIELD,
+    }
+    moved = 0
+    for row in rows:
+        if decision == 'erase':
+            changes = {**cleared, 'scope_verified': True, 'scope_proof': 'operator', 'execute_at': now}
+        elif (row.to_dict() or {}).get('scope_verified') is True:
+            changes = {**cleared, 'execute_at': now}
+        else:
+            changes = {**cleared, 'due_at': now}
+        moved += _reschedule(row, changes)
+    return moved

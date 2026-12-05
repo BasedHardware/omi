@@ -39,6 +39,7 @@ def build_payload(
     pin_ios: str = "",
     pin_android: str = "",
     capture_health_override: str = "",
+    ios_replacement_reason: str = "",
 ) -> dict[str, Any]:
     """Codemagic drops the whole variables object on an empty string, so every value is non-empty."""
     if not app_id:
@@ -61,6 +62,10 @@ def build_payload(
             raise DispatchError(f"scoped dispatch requires an exact {name} pin (X.Y.Z/build)")
         if pin:
             variables[key] = _validate_pin(f"pin_{name}", pin)
+    if ios_replacement_reason.strip():
+        if platform not in ("ios", "both") or not PIN_RE.fullmatch(pin_ios):
+            raise DispatchError("an iOS replacement requires a scoped exact iOS pin")
+        variables["TRAIN_IOS_REPLACEMENT_REASON"] = ios_replacement_reason.strip()
     if capture_health_override.strip():
         # One-shot: lets this run's rollout hops past a capture-health HOLD.
         variables["TRAIN_CAPTURE_HEALTH_OVERRIDE"] = capture_health_override.strip()
@@ -81,6 +86,7 @@ def dispatch(
     pin_ios: str = "",
     pin_android: str = "",
     capture_health_override: str = "",
+    ios_replacement_reason: str = "",
 ) -> str:
     payload = build_payload(
         app_id,
@@ -89,6 +95,7 @@ def dispatch(
         pin_ios=pin_ios,
         pin_android=pin_android,
         capture_health_override=capture_health_override,
+        ios_replacement_reason=ios_replacement_reason,
     )
     response = _api_post(BUILDS_API, token, payload)
     build_id = response.get("buildId")
@@ -117,6 +124,7 @@ def main(argv: list[str] | None = None) -> int:
         default="",
         help="reason to advance rollouts past a capture-health HOLD for this run only (empty = no override)",
     )
+    parser.add_argument("--ios-replacement-reason", default="")
     args = parser.parse_args(argv)
     token = os.environ.get("CODEMAGIC_API_TOKEN", "")
     if not token:
@@ -131,6 +139,7 @@ def main(argv: list[str] | None = None) -> int:
             pin_ios=args.pin_ios,
             pin_android=args.pin_android,
             capture_health_override=args.capture_health_override,
+            ios_replacement_reason=args.ios_replacement_reason,
         )
     except DispatchError as error:
         print(f"dispatch failed: {error}", file=sys.stderr)

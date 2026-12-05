@@ -23,7 +23,7 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from dispatch_mobile_daily_train import BUILDS_API, PLATFORMS, SKIP_PIN, DispatchError, _api_post
+from dispatch_mobile_daily_train import BUILDS_API, PIN_RE, PLATFORMS, SKIP_PIN, DispatchError, _api_post
 
 WORKFLOW_ID = "mobile-rollout-advance"
 # Clock-driven advancement must stop when the daily health gate goes RED or dies;
@@ -31,13 +31,14 @@ WORKFLOW_ID = "mobile-rollout-advance"
 GATE_RECEIPT_MAX_AGE = timedelta(hours=26)
 # The daily workflow's run-name records its inputs in the Actions runs API.
 LEGACY_RUN_TITLE = "Mobile daily train"
-GATE_RUN_TITLE = re.compile(r"Mobile daily train scope=(legacy|both|ios|android) dry-run=(true|false)")
+GATE_RUN_TITLE = re.compile(r"Mobile daily train scope=(legacy|both|ios|android) dry-run=(true|false)(?: ios-pin=(.+))?")
 
 
 @dataclass(frozen=True)
 class GateReceipt:
     created_at: datetime
     platform: str
+    ios_pin: str = ""
 
 
 def _gate_runs(query: list[str]) -> list[dict]:
@@ -80,7 +81,8 @@ def latest_gate_receipt() -> GateReceipt | None:
         scope = GATE_RUN_TITLE.fullmatch(title) if isinstance(title, str) else None
         if scope is None:
             raise DispatchError("GitHub daily gate receipt scope is malformed")
-        platform, dry_run = scope.groups()
+        platform, dry_run, raw_pin = scope.groups()
+        pin = PIN_RE.fullmatch(raw_pin) if raw_pin and platform in ("ios", "both") else None
         if dry_run == "true":
             continue
         if platform == "legacy":
@@ -91,7 +93,7 @@ def latest_gate_receipt() -> GateReceipt | None:
             raise DispatchError("GitHub daily gate receipt created_at is malformed") from error
         if created_at.tzinfo is None:
             raise DispatchError("GitHub daily gate receipt created_at has no timezone")
-        return GateReceipt(created_at, platform)
+        return GateReceipt(created_at, platform, "/".join(pin.groups()) if pin else "")
     return None
 
 
@@ -123,7 +125,8 @@ def latest_gate_run() -> str:
 
 
 def build_payload(
-    app_id: str, *, dry_run: bool, branch: str = "main", platform: str = "both", capture_health_override: str = ""
+    app_id: str, *, dry_run: bool, branch: str = "main", platform: str = "both", capture_health_override: str = "",
+    ios_pin: str = "", canary_only: bool = False,
 ) -> dict:
     """Codemagic drops the whole variables object on an empty string, so every value is non-empty."""
     if not app_id:
@@ -136,6 +139,17 @@ def build_payload(
         for excluded in PLATFORMS:
             if excluded != platform:
                 variables[f"TRAIN_PIN_{excluded.upper()}"] = SKIP_PIN
+    if ios_pin:
+        if platform not in ("ios", "both") or not PIN_RE.fullmatch(ios_pin):
+            raise DispatchError("TestFlight retry requires an exact iOS gate pin")
+        variables["TRAIN_IOS_CANARY_PIN"] = ios_pin
+    if canary_only:
+        if platform != "ios" or not ios_pin:
+            raise DispatchError("a canary-only run requires an exact iOS gate pin and iOS scope")
+        variables["TRAIN_IOS_CANARY_ONLY"] = "true"
+        # A Codemagic checkout predating canary-only mode must exit before
+        # touching the rollout ladder.
+        variables["TRAIN_PIN_IOS"] = SKIP_PIN
     if capture_health_override.strip():
         # One-shot: lets this run's hops past a capture-health HOLD, with the reason in the log.
         variables["TRAIN_CAPTURE_HEALTH_OVERRIDE"] = capture_health_override.strip()
@@ -147,11 +161,17 @@ def build_payload(
     }
 
 
-def dispatch(app_id: str, token: str, *, dry_run: bool, platform: str = "both", capture_health_override: str = "") -> str:
+def dispatch(
+    app_id: str, token: str, *, dry_run: bool, platform: str = "both", capture_health_override: str = "",
+    ios_pin: str = "", canary_only: bool = False,
+) -> str:
     response = _api_post(
         BUILDS_API,
         token,
-        build_payload(app_id, dry_run=dry_run, platform=platform, capture_health_override=capture_health_override),
+        build_payload(
+            app_id, dry_run=dry_run, platform=platform, capture_health_override=capture_health_override,
+            ios_pin=ios_pin, canary_only=canary_only,
+        ),
     )
     build_id = response.get("buildId")
     if not isinstance(build_id, str) or not build_id:
@@ -186,6 +206,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         receipt = latest_gate_receipt()
+        ios_pin = receipt.ios_pin if receipt and receipt.created_at <= datetime.now(timezone.utc) else ""
+        canary_only = False
         frozen = receipt is None or not timedelta(0) <= datetime.now(timezone.utc) - receipt.created_at <= GATE_RECEIPT_MAX_AGE
         if frozen:
             last = receipt.created_at.isoformat() if receipt is not None else "never"
@@ -201,28 +223,38 @@ def main(argv: list[str] | None = None) -> int:
                 # A frozen ladder means the release pipeline is not advancing. Failing
                 # the scheduled run is what makes that visible; a green run that did
                 # nothing is how 1.0.587 sat at 10% for two days unnoticed.
-                return 1
-            notice = f"LADDER FROZEN OVERRIDDEN: {override} ({last})"
-            print(notice)
-            print(f"::warning::{notice}", file=sys.stderr)
+                if not ios_pin:
+                    return 1
+                # A late Apple beta approval can be reconciled while the
+                # exposure ladder stays frozen. The receiver rechecks the
+                # pin against the current App Store attachment and brakes.
+                canary_only = True
+            else:
+                notice = f"LADDER FROZEN OVERRIDDEN: {override} ({last})"
+                print(notice)
+                print(f"::warning::{notice}", file=sys.stderr)
         token = os.environ.get("CODEMAGIC_API_TOKEN", "")
         if not token:
             print("CODEMAGIC_API_TOKEN is required", file=sys.stderr)
             return 1
-        platform = receipt.platform if receipt is not None else "both"
+        platform = "ios" if canary_only else receipt.platform if receipt is not None else "both"
         build_id = dispatch(
             args.app_id,
             token,
             dry_run=args.dry_run == "true",
             platform=platform,
             capture_health_override=args.capture_health_override,
+            ios_pin=ios_pin,
+            canary_only=canary_only,
         )
     except DispatchError as error:
         print(f"dispatch failed: {error}", file=sys.stderr)
         return 1
+    if canary_only:
+        print(f"TestFlight retry only for {ios_pin}; rollout ladder remains frozen")
     print(f"mobile-rollout-advance platform={platform} dry_run={args.dry_run} build={build_id}")
     print(f"https://codemagic.io/app/{args.app_id}/build/{build_id}")
-    return 0
+    return 1 if canary_only else 0
 
 
 if __name__ == "__main__":
