@@ -21,6 +21,7 @@ from config import reliability_experiments
 from database import redis_db, sync_jobs
 from models.sync_job_status import SyncReceiptsWaitRequest
 from routers import sync
+from utils.stt import pod_drain
 from utils.sync import completed_status
 
 OWNER = 'owner'
@@ -62,6 +63,14 @@ class Harness:
         class Redis:
             pubsub = Subscription
 
+            async def mget(self, keys):
+                completed = {
+                    sync_jobs.receipt_note_key(OWNER, job_id)
+                    for job_id, job in harness.jobs.items()
+                    if job.get('status') == 'completed'
+                }
+                return ['1' if key in completed else None for key in keys]
+
         async def get_redis():
             return Redis()
 
@@ -95,6 +104,8 @@ class Harness:
 
     def start(self, *job_ids):
         class Request:
+            headers = {'x-app-version': '1.0.601'}
+
             async def is_disconnected(self):
                 return False
 
@@ -233,4 +244,15 @@ async def test_an_empty_answer_reads_no_marker(monkeypatch):
     monkeypatch.setattr(sync, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
     answer = await asyncio.wait_for(harness.start('job-a'), 2)
     assert answer == {'receipts': [], 'fallback': []}
+    assert harness.marker_reads == []
+
+
+@pytest.mark.asyncio
+async def test_sigterm_releases_an_already_waiting_request_without_returning_job_ids(monkeypatch):
+    monkeypatch.setattr(pod_drain, '_draining', False)
+    harness = Harness(monkeypatch, jobs={'job-a': legacy_job('processing')})
+    waiter = harness.start('job-a')
+    await asyncio.wait_for(harness.listening.wait(), 2)
+    pod_drain.mark_draining()
+    assert await asyncio.wait_for(waiter, 2) == {'receipts': [], 'fallback': []}
     assert harness.marker_reads == []

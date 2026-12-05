@@ -852,7 +852,7 @@ async def _plan_projection(
     immutable = {cid: row for cid, row in existing.items() if cid not in revoked_native_ids and cid not in settled_ids}
     # One ownership index per plan (adoption can add rows before a replan), shared by the
     # two-hour cap and both projections below.
-    ownership = planner.Ownership(immutable, recordings)
+    ownership = planner.Ownership(immutable, recordings, cuts=owner_cuts, silence_gap=silence_gap)
     multipart = (
         not derive
         and multipart_transcript_write_enabled(uid)
@@ -1103,6 +1103,12 @@ async def _plan_projection(
             if tail_only:
                 unseen_words = new_words
                 row[policy.END_RECORD] = False
+            # Once stored speech covers the expected live words, schedule the final pass and clear its
+            # timing evidence. The last time chunk can land before the middle of the conversation.
+            complete = bool(prior and not prior.get('deleted') and end_record.caught_up(prior, row))
+            if complete:
+                row[policy.END_WORDS_UNTIL] = None
+                row[policy.END_WORD_TIMES] = None
             if prior and prior.get(live_tail.CREDIT_FIELD) and tail_credit != prior[live_tail.CREDIT_FIELD]:
                 row[live_tail.CREDIT_FIELD] = tail_credit
                 # A summary pass still running read these words as tail: mark the landing, so its
@@ -1177,6 +1183,7 @@ async def _plan_projection(
                 and was_ended
                 and (
                     tail_only
+                    or complete
                     or not custom_timing
                     and planner.late_rewrite(
                         previous_words=before,
@@ -1245,7 +1252,8 @@ async def _plan_projection(
                         )
                 else:
                     row.pop('v3_process_retry_after', None)
-                row['v3_rewrites'] = int((prior or {}).get('v3_rewrites') or 0) + int(rewrite and not tail_only)
+                uncounted = tail_only or complete
+                row['v3_rewrites'] = int((prior or {}).get('v3_rewrites') or 0) + int(rewrite and not uncounted)
             if (
                 (recovered_native_notes or (prior and prior.get('home_hidden')))
                 and not row.get('v3_process_pending')
@@ -1650,11 +1658,13 @@ async def reconcile(
             # Experiment end_open_conversation: an End with live words and no stored speech gets its
             # conversation written by this pass (end_record). Off, nothing is read and nothing is added.
             ends = await run_blocking(db_executor, end_record.load, uid, now)
-            for record in end_record.rows(uid, ends, rows, existing, silence_gap=silence_gap) if ends else ():
-                # The id may be held outside what this pass loaded, by a row the user has since deleted
-                # included: writing over it would park the owner (target_exists, target_deleted).
-                if await run_blocking(db_executor, store.id_free, uid, record['id']):
-                    rows.append(record)
+            if ends:
+                seen = {*existing, *(row['id'] for row in rows)}
+                for record in end_record.rows(uid, ends, rows, existing, silence_gap=silence_gap):
+                    # This pass loaded only what its own work is near. The End's conversation, or the id, may
+                    # be held outside that: the store decides (end_record.free), and unknown is not free.
+                    if await run_blocking(db_executor, end_record.free, uid, record, seen, silence_gap=silence_gap):
+                        rows.append(record)
         planned = {row['id'] for row in rows}
         unclaimed = _exclude_unclaimed_backfill_donors(recordings, rows, rederive=rederive) if derive else []
         # The commit removes unplanned prior copies only if they have no task or memory links.
