@@ -69,7 +69,7 @@ void main() {
       const MethodChannel('com.omi/live_wal_receipt_durability'),
       null,
     );
-    await directory.delete(recursive: true);
+    // DebugLogManager caches its first file path until the suite finishes.
   });
 
   tearDownAll(() => root.delete(recursive: true));
