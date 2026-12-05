@@ -679,6 +679,7 @@ const omi: OmiBridgeApi = {
   setSummonHotkey: (accelerator: string) => ipcRenderer.invoke('shortcuts:set-summon', accelerator),
   getAppVersion: () => ipcRenderer.invoke('app:get-version'),
   checkForUpdates: () => ipcRenderer.invoke('update:check'),
+  updatesEnabled: () => ipcRenderer.invoke('update:enabled'),
   getBetaUpdatesOptIn: () => ipcRenderer.invoke('update:get-beta-optin'),
   setBetaUpdatesOptIn: (enabled: boolean) => ipcRenderer.invoke('update:set-beta-optin', enabled),
   getPendingUpdate: () => ipcRenderer.invoke('update:get-pending'),

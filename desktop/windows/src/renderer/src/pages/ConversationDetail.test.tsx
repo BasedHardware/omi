@@ -55,9 +55,14 @@ beforeEach(() => {
   patchMock.mockClear()
   getMock.mockReset()
   getMock.mockResolvedValue({ data: CONVERSATION })
+  // A private-build .env sets VITE_SELF_HOSTED=1; pin the stock build unless a test says otherwise.
+  vi.stubEnv('VITE_SELF_HOSTED', '')
 })
 
-afterEach(() => cleanup())
+afterEach(() => {
+  cleanup()
+  vi.unstubAllEnvs()
+})
 
 describe('ConversationDetail — action item toggle (C3)', () => {
   it('sends parallel items_idx/values arrays, not action_item_idx/completed', async () => {
@@ -200,5 +205,28 @@ describe('ConversationDetail — note citation contract', () => {
     expect(queryByText(/s01234|Speaker_00/)).toBeNull()
     fireEvent.click(getByTitle('Edit title'))
     expect(getByDisplayValue('Planning sync [s01234]')).toBeTruthy()
+  })
+})
+
+describe('ConversationDetail — self-hosted build', () => {
+  it('hides "Try with Apps": the marketplace is not served, so its link only leads to a dead end', async () => {
+    vi.stubEnv('VITE_SELF_HOSTED', '1')
+    const { findByText, queryByText } = render(
+      <MemoryRouter>
+        <ConversationDetail conversationId="conv1" />
+      </MemoryRouter>
+    )
+    await findByText('Planning sync')
+    expect(queryByText('Try with Apps')).toBeNull()
+    expect(queryByText('Browse apps')).toBeNull()
+  })
+
+  it('keeps "Try with Apps" on the stock build', async () => {
+    const { findByText } = render(
+      <MemoryRouter>
+        <ConversationDetail conversationId="conv1" />
+      </MemoryRouter>
+    )
+    await findByText('Try with Apps')
   })
 })

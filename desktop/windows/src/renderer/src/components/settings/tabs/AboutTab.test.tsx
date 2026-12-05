@@ -13,6 +13,7 @@ const setBetaUpdatesOptIn = vi.fn()
 const whatsNewOpenNotes = vi.fn()
 const quitApp = vi.fn()
 const installUpdateNow = vi.fn()
+const updatesEnabled = vi.fn()
 
 const renderTab = (): void => {
   render(
@@ -32,7 +33,9 @@ beforeEach(() => {
   whatsNewOpenNotes.mockReset()
   quitApp.mockReset()
   installUpdateNow.mockReset().mockResolvedValue(true)
+  updatesEnabled.mockReset().mockResolvedValue(true)
   ;(globalThis as unknown as { window: { omi: unknown } }).window.omi = {
+    updatesEnabled,
     getAppVersion,
     getPendingUpdate,
     onUpdateReady,
@@ -118,5 +121,13 @@ describe('AboutTab', () => {
     await waitFor(() => expect(screen.getByText(/no longer staged/)).toBeTruthy())
     expect(quitApp).not.toHaveBeenCalled()
     expect(screen.queryByText('Restart to update')).toBeNull()
+  })
+  it('hides the software-update controls when the build opted out of the auto-updater', async () => {
+    updatesEnabled.mockResolvedValue(false)
+    renderTab()
+    await waitFor(() => expect(screen.getByText('Version 1.2.3')).toBeTruthy())
+    await waitFor(() => expect(screen.queryByText('Software updates')).toBeNull())
+    expect(screen.queryByText('Receive beta updates')).toBeNull()
+    expect(screen.queryByText('Check for updates')).toBeNull()
   })
 })

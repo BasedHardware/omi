@@ -1212,6 +1212,8 @@ export type OmiBridgeApi = {
   /** Manually trigger an update check (Settings → About "Check for updates").
    *  Inert in unpackaged dev (returns `unsupported`). */
   checkForUpdates: () => Promise<UpdateCheckResult>
+  /** False on a build that opted out of the auto-updater. About hides its update controls then. */
+  updatesEnabled: () => Promise<boolean>
   /** Whether "Receive beta updates" (the pre-release/beta channel) is on. */
   getBetaUpdatesOptIn: () => Promise<boolean>
   /** Opt in/out of beta (pre-release) updates. Persisted; the updater flips its

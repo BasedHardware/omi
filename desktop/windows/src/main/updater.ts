@@ -139,6 +139,11 @@ export function installUpdateNow(): boolean {
   })
   return true
 }
+/** False on a build that opted out of the auto-updater (MAIN_VITE_OMI_UPDATER_DISABLED=1).
+ *  About reads it to hide the update controls instead of promising an update that cannot come. */
+export function updatesEnabled(): boolean {
+  return import.meta.env.MAIN_VITE_OMI_UPDATER_DISABLED !== '1'
+}
 
 export function initAutoUpdater(
   getMainWindow: () => BrowserWindow | null,

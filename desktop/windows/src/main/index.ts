@@ -158,7 +158,13 @@ import {
   destroyTray,
   isTrayCreated
 } from './tray'
-import { initAutoUpdater, getPendingUpdate, checkForUpdatesNow, installUpdateNow } from './updater'
+import {
+  initAutoUpdater,
+  getPendingUpdate,
+  checkForUpdatesNow,
+  installUpdateNow,
+  updatesEnabled
+} from './updater'
 import {
   registerRecordShortcut,
   setRecordAcceleratorForced,
@@ -1400,6 +1406,8 @@ app.whenReady().then(async () => {
   ipcMain.handle('app:get-version', () => ({ name: app.getName(), version: app.getVersion() }))
   // Manual update check (About). Inert in unpackaged dev (returns `unsupported`).
   ipcMain.handle('update:check', () => checkForUpdatesNow())
+  // About hides its update controls on a build that opted out of the updater.
+  ipcMain.handle('update:enabled', () => updatesEnabled())
   // "Receive beta updates" opt-in (Mac's beta update channel). Persisted; the
   // updater subscribes to app-settings writes and flips allowPrerelease + re-checks
   // live (see updater.ts). Returns the written value so the UI reflects the truth.
