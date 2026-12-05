@@ -5014,5 +5014,9 @@
     "newOwnerOfferFinePrint": "Dnes sa strhne {price}. Predplatné sa obnoví za {regular}/rok, ak ho nezrušíte v „Nastavenia > Plán a využitie“.",
     "newOwnerOfferRowMinutesMeta": "Prvý rok Pro za {price} do {date}",
     "newOwnerOfferLastDayTitle": "Posledný deň ceny pre nových majiteľov",
-    "newOwnerOfferLastDayMeta": "Cena {price} za prvý rok Pro končí {date}"
+    "newOwnerOfferLastDayMeta": "Cena {price} za prvý rok Pro končí {date}",
+    "deviceLinkNotConnected": "Nepripojené",
+    "deviceLinkNotConnectedSince": "Nepripojené od {time}",
+    "deviceLinkNotNearby": "{device} nie je v blízkosti",
+    "deviceLinkNotNearbyHint": "Priblížte ho alebo skontrolujte, či je nabitý"
 }

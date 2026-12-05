@@ -5014,5 +5014,9 @@
     "newOwnerOfferFinePrint": "Heute werden {price} abgebucht. Verlängert sich zu {regular}/Jahr, außer du kündigst unter Einstellungen > Abonnement & Nutzung.",
     "newOwnerOfferRowMinutesMeta": "Erstes Jahr Pro für {price} bis zum {date}",
     "newOwnerOfferLastDayTitle": "Letzter Tag für deinen Neukundenpreis",
-    "newOwnerOfferLastDayMeta": "Erstes Jahr Pro für {price} nur bis zum {date}"
+    "newOwnerOfferLastDayMeta": "Erstes Jahr Pro für {price} nur bis zum {date}",
+    "deviceLinkNotConnected": "Nicht verbunden",
+    "deviceLinkNotConnectedSince": "Nicht verbunden seit {time}",
+    "deviceLinkNotNearby": "{device} ist nicht in der Nähe",
+    "deviceLinkNotNearbyHint": "Bringen Sie es in die Nähe oder prüfen Sie, ob es geladen ist"
 }

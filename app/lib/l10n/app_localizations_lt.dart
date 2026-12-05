@@ -16716,4 +16716,20 @@ class AppLocalizationsLt extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Pirmųjų Pro metų kaina $price galioja iki $date';
   }
+
+  @override
+  String get deviceLinkNotConnected => 'Neprisijungęs';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Neprisijungęs nuo $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device nėra netoliese';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Padėkite arčiau arba patikrinkite, ar jis įkrautas';
 }

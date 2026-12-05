@@ -5014,5 +5014,9 @@
     "newOwnerOfferFinePrint": "{price} belastes i dag. Fornyes til {regular}/år med mindre du avbryter under Innstillinger > Abonnement og forbruk.",
     "newOwnerOfferRowMinutesMeta": "Første år med Pro for {price} frem til {date}",
     "newOwnerOfferLastDayTitle": "Siste dag med prisen for nye eiere",
-    "newOwnerOfferLastDayMeta": "Tilbudet på {price} for første år med Pro avsluttes {date}"
+    "newOwnerOfferLastDayMeta": "Tilbudet på {price} for første år med Pro avsluttes {date}",
+    "deviceLinkNotConnected": "Ikke tilkoblet",
+    "deviceLinkNotConnectedSince": "Ikke tilkoblet siden {time}",
+    "deviceLinkNotNearby": "{device} er ikke i nærheten",
+    "deviceLinkNotNearbyHint": "Hold den nær deg, eller sjekk at den er ladet"
 }

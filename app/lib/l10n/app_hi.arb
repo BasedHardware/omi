@@ -5014,5 +5014,9 @@
     "newOwnerOfferFinePrint": "आज {price} चार्ज होगा। जब तक आप सेटिंग्स > योजना और उपयोग में रद्द न करें, प्लान {regular}/वर्ष पर रिन्यू होगा।",
     "newOwnerOfferRowMinutesMeta": "Pro का पहला साल {price} में, {date} तक",
     "newOwnerOfferLastDayTitle": "नए मालिक वाली कीमत का आखिरी दिन",
-    "newOwnerOfferLastDayMeta": "Pro के पहले साल की {price} वाली कीमत {date} को खत्म होगी"
+    "newOwnerOfferLastDayMeta": "Pro के पहले साल की {price} वाली कीमत {date} को खत्म होगी",
+    "deviceLinkNotConnected": "कनेक्ट नहीं है",
+    "deviceLinkNotConnectedSince": "{time} से कनेक्ट नहीं है",
+    "deviceLinkNotNearby": "{device} आस-पास नहीं है",
+    "deviceLinkNotNearbyHint": "इसे पास लाएँ या जांचें कि यह चार्ज है"
 }

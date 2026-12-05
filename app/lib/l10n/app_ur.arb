@@ -12520,5 +12520,9 @@
     "newOwnerOfferFinePrint": "آج {price} وصول کیے جائیں گے۔ اگر آپ ترتیبات میں، پھر منصوبہ اور استعمال میں منسوخ نہ کریں تو {regular}/سال پر تجدید ہو جائے گی۔",
     "newOwnerOfferRowMinutesMeta": "Pro کا پہلا سال {price} میں، {date} تک",
     "newOwnerOfferLastDayTitle": "نئے مالک کی قیمت کا آخری دن",
-    "newOwnerOfferLastDayMeta": "{price} میں Pro کے پہلے سال کی پیشکش {date} کو ختم ہوگی"
+    "newOwnerOfferLastDayMeta": "{price} میں Pro کے پہلے سال کی پیشکش {date} کو ختم ہوگی",
+    "deviceLinkNotConnected": "متصل نہیں",
+    "deviceLinkNotConnectedSince": "{time} سے متصل نہیں",
+    "deviceLinkNotNearby": "{device} قریب نہیں ہے",
+    "deviceLinkNotNearbyHint": "اسے قریب لائیں، یا چیک کریں کہ یہ چارج ہے"
 }

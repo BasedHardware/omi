@@ -5014,5 +5014,9 @@
     "newOwnerOfferFinePrint": "เรียกเก็บ {price} วันนี้ ต่ออายุที่ {regular}/ปี เว้นแต่คุณยกเลิกที่ การตั้งค่า > แผนและการใช้งาน",
     "newOwnerOfferRowMinutesMeta": "Pro ปีแรกในราคา {price} ถึง {date}",
     "newOwnerOfferLastDayTitle": "วันสุดท้ายของราคาเจ้าของใหม่",
-    "newOwnerOfferLastDayMeta": "ราคา {price} สำหรับ Pro ปีแรกสิ้นสุด {date}"
+    "newOwnerOfferLastDayMeta": "ราคา {price} สำหรับ Pro ปีแรกสิ้นสุด {date}",
+    "deviceLinkNotConnected": "ไม่ได้เชื่อมต่อ",
+    "deviceLinkNotConnectedSince": "ไม่ได้เชื่อมต่อตั้งแต่ {time}",
+    "deviceLinkNotNearby": "{device} ไม่อยู่ในบริเวณใกล้เคียง",
+    "deviceLinkNotNearbyHint": "นำอุปกรณ์มาใกล้ตัว หรือตรวจสอบว่าชาร์จแบตเตอรี่ไว้แล้ว"
 }

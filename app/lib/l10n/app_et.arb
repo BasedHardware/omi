@@ -5014,5 +5014,9 @@
     "newOwnerOfferFinePrint": "Täna võetakse tasu {price}. Uueneb hinnaga {regular}/aasta, kui sa ei tühista: Seaded > Plaan ja kasutus.",
     "newOwnerOfferRowMinutesMeta": "Pro esimene aasta {price} eest kuni {date}",
     "newOwnerOfferLastDayTitle": "Uue omaniku hinna viimane päev",
-    "newOwnerOfferLastDayMeta": "Pro esimese aasta hind {price} kehtib kuni {date}"
+    "newOwnerOfferLastDayMeta": "Pro esimese aasta hind {price} kehtib kuni {date}",
+    "deviceLinkNotConnected": "Pole ühendatud",
+    "deviceLinkNotConnectedSince": "Pole ühendatud alates {time}",
+    "deviceLinkNotNearby": "{device} pole lähedal",
+    "deviceLinkNotNearbyHint": "Too see lähemale või kontrolli, kas see on laetud"
 }

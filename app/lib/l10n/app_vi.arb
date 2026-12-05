@@ -5014,5 +5014,9 @@
     "newOwnerOfferFinePrint": "Hôm nay thanh toán {price}. Gia hạn với giá {regular}/năm trừ khi bạn hủy trong Cài đặt > Gói & Mức sử dụng.",
     "newOwnerOfferRowMinutesMeta": "Năm đầu tiên của Pro giá {price} đến {date}",
     "newOwnerOfferLastDayTitle": "Ngày cuối cùng của giá dành cho chủ sở hữu mới",
-    "newOwnerOfferLastDayMeta": "Giá {price} cho năm đầu tiên của Pro kết thúc vào {date}"
+    "newOwnerOfferLastDayMeta": "Giá {price} cho năm đầu tiên của Pro kết thúc vào {date}",
+    "deviceLinkNotConnected": "Chưa kết nối",
+    "deviceLinkNotConnectedSince": "Mất kết nối từ {time}",
+    "deviceLinkNotNearby": "{device} không ở gần đây",
+    "deviceLinkNotNearbyHint": "Đưa thiết bị lại gần hoặc kiểm tra xem đã sạc chưa"
 }

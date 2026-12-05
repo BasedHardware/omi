@@ -12520,5 +12520,9 @@
     "newOwnerOfferFinePrint": "இன்று {price} வசூலிக்கப்படும். அமைப்புகள் > திட்டம் & பயன்பாடு பகுதியில் ரத்து செய்யாவிட்டால் {regular}/ஆண்டு விலையில் புதுப்பிக்கப்படும்.",
     "newOwnerOfferRowMinutesMeta": "Pro-வின் முதல் ஆண்டு {price}-க்கு, {date} வரை",
     "newOwnerOfferLastDayTitle": "புதிய உரிமையாளர் விலையின் கடைசி நாள்",
-    "newOwnerOfferLastDayMeta": "{price}-க்கு Pro-வின் முதல் ஆண்டு சலுகை {date} அன்று முடிகிறது"
+    "newOwnerOfferLastDayMeta": "{price}-க்கு Pro-வின் முதல் ஆண்டு சலுகை {date} அன்று முடிகிறது",
+    "deviceLinkNotConnected": "இணைக்கப்படவில்லை",
+    "deviceLinkNotConnectedSince": "{time} முதல் இணைக்கப்படவில்லை",
+    "deviceLinkNotNearby": "{device} அருகில் இல்லை",
+    "deviceLinkNotNearbyHint": "அதை அருகில் கொண்டுவாருங்கள் அல்லது அது சார்ஜ் செய்யப்பட்டுள்ளதா எனச் சரிபார்க்கவும்"
 }

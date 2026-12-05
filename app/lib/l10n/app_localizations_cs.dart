@@ -16686,4 +16686,20 @@ class AppLocalizationsCs extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Cena $price za první rok Pro končí $date';
   }
+
+  @override
+  String get deviceLinkNotConnected => 'Nepřipojeno';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Nepřipojeno od $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device není poblíž';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Přibližte jej nebo zkontrolujte, zda je nabitý';
 }

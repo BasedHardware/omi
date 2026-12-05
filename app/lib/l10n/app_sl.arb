@@ -12520,5 +12520,9 @@
     "newOwnerOfferFinePrint": "Danes bo bremenjeno {price}. Naročnina se podaljša po {regular}/leto, razen če prekličeš v »Nastavitve > Načrt in uporaba«.",
     "newOwnerOfferRowMinutesMeta": "Prvo leto Pro za {price} do {date}",
     "newOwnerOfferLastDayTitle": "Zadnji dan cene za nove lastnike",
-    "newOwnerOfferLastDayMeta": "Cena {price} za prvo leto Pro se konča {date}"
+    "newOwnerOfferLastDayMeta": "Cena {price} za prvo leto Pro se konča {date}",
+    "deviceLinkNotConnected": "Ni priključen",
+    "deviceLinkNotConnectedSince": "Ni priključen od {time}",
+    "deviceLinkNotNearby": "{device} ni v bližini",
+    "deviceLinkNotNearbyHint": "Približajte ga ali preverite, ali je napolnjen"
 }

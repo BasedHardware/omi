@@ -5014,5 +5014,9 @@
     "newOwnerOfferFinePrint": "本日{price}が請求されます。「設定 > プランと使用状況」でキャンセルしない限り、{regular}/年で自動更新されます。",
     "newOwnerOfferRowMinutesMeta": "Proの初年度が{price}（{date}まで）",
     "newOwnerOfferLastDayTitle": "新規オーナー価格の最終日",
-    "newOwnerOfferLastDayMeta": "Proの初年度{price}の特典は{date}で終了"
+    "newOwnerOfferLastDayMeta": "Proの初年度{price}の特典は{date}で終了",
+    "deviceLinkNotConnected": "未接続",
+    "deviceLinkNotConnectedSince": "{time}以降未接続",
+    "deviceLinkNotNearby": "{device}が近くにありません",
+    "deviceLinkNotNearbyHint": "近くに置くか、充電を確認してください"
 }

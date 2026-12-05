@@ -5014,5 +5014,9 @@
     "newOwnerOfferFinePrint": "Σήμερα χρεώνεται {price}. Ανανεώνεται στα {regular}/έτος, εκτός αν ακυρώσεις από Ρυθμίσεις > Πρόγραμμα & Χρήση.",
     "newOwnerOfferRowMinutesMeta": "Πρώτος χρόνος Pro με {price} έως {date}",
     "newOwnerOfferLastDayTitle": "Τελευταία μέρα για την τιμή νέου κατόχου",
-    "newOwnerOfferLastDayMeta": "Η προσφορά {price} για τον πρώτο χρόνο Pro λήγει στις {date}"
+    "newOwnerOfferLastDayMeta": "Η προσφορά {price} για τον πρώτο χρόνο Pro λήγει στις {date}",
+    "deviceLinkNotConnected": "Δεν είναι συνδεδεμένο",
+    "deviceLinkNotConnectedSince": "Δεν είναι συνδεδεμένο από {time}",
+    "deviceLinkNotNearby": "{device} δεν βρίσκεται κοντά",
+    "deviceLinkNotNearbyHint": "Φέρτε το κοντά ή ελέγξτε αν είναι φορτισμένο"
 }

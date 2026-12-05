@@ -16741,4 +16741,20 @@ class AppLocalizationsEs extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'La oferta de $price por tu primer año de Pro termina el $date';
   }
+
+  @override
+  String get deviceLinkNotConnected => 'No conectado';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'No conectado desde $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device no está cerca';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Acércalo o revisa que esté cargado';
 }

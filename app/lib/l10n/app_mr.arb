@@ -12520,5 +12520,9 @@
     "newOwnerOfferFinePrint": "आज {price} आकारले जातील. सेटिंग्ज > योजना आणि वापर मध्ये रद्द न केल्यास {regular}/वर्ष दराने नूतनीकरण होईल.",
     "newOwnerOfferRowMinutesMeta": "Pro चे पहिले वर्ष {price} मध्ये, {date} पर्यंत",
     "newOwnerOfferLastDayTitle": "नवीन मालक किमतीचा शेवटचा दिवस",
-    "newOwnerOfferLastDayMeta": "{price} मध्ये Pro चे पहिले वर्ष ही ऑफर {date} रोजी संपेल"
+    "newOwnerOfferLastDayMeta": "{price} मध्ये Pro चे पहिले वर्ष ही ऑफर {date} रोजी संपेल",
+    "deviceLinkNotConnected": "कनेक्ट नाही",
+    "deviceLinkNotConnectedSince": "{time} पासून कनेक्ट नाही",
+    "deviceLinkNotNearby": "{device} जवळ नाही",
+    "deviceLinkNotNearbyHint": "ते जवळ आणा किंवा चार्ज आहे का ते तपासा"
 }

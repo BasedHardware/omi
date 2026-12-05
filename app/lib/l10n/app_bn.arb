@@ -12520,5 +12520,9 @@
     "newOwnerOfferFinePrint": "আজ {price} চার্জ করা হবে। সেটিংস > পরিকল্পনা এবং ব্যবহার থেকে বাতিল না করলে {regular}/বছর দামে নবায়ন হবে।",
     "newOwnerOfferRowMinutesMeta": "Pro-র প্রথম বছর {price}-এ, {date} পর্যন্ত",
     "newOwnerOfferLastDayTitle": "নতুন মালিকের দামের শেষ দিন",
-    "newOwnerOfferLastDayMeta": "{price}-এ Pro-র প্রথম বছরের অফার শেষ হবে {date}"
+    "newOwnerOfferLastDayMeta": "{price}-এ Pro-র প্রথম বছরের অফার শেষ হবে {date}",
+    "deviceLinkNotConnected": "সংযুক্ত নয়",
+    "deviceLinkNotConnectedSince": "{time} থেকে সংযুক্ত নয়",
+    "deviceLinkNotNearby": "{device} কাছাকাছি নেই",
+    "deviceLinkNotNearbyHint": "এটি কাছে আনুন অথবা চার্জ আছে কিনা পরীক্ষা করুন"
 }
