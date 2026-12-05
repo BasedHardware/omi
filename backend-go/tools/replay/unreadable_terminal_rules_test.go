@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"testing"
+)
 
 func TestUnreadableFoldedStatusRequiresExactTerminalCustody(t *testing.T) {
 	tests := []struct {
@@ -92,5 +96,75 @@ func TestUnreadableTerminalConsequencesSurviveValueFreeReport(t *testing.T) {
 	markUnreadableTerminalConsequences(&entry, python, goRun)
 	if entry.Differences[0].UnreadableTerminalConsequence {
 		t.Fatal("different ciphertext invalidates the terminal exception")
+	}
+}
+
+func TestUnreadableParkedSummaryMarker(t *testing.T) {
+	raw, err := os.ReadFile("../../../backend/tests/fixtures/dormant_outbox_rollback.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var capture struct {
+		Cases json.RawMessage `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &capture); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name   string
+		mutate func(*observation, *observation, map[string]any, map[string]any)
+	}{
+		{name: "captured terminal rows"},
+		{name: "Go marker is non-null", mutate: func(_, _ *observation, _, goRow map[string]any) {
+			goRow["summary_seen_by"] = "active-claim"
+		}},
+		{name: "Go outbox lease is live", mutate: func(_, _ *observation, _, goRow map[string]any) {
+			goRow["lease_until"] = int64(10)
+		}},
+		{name: "Python row belongs to a different conversation", mutate: func(_, _ *observation, pyRow, _ map[string]any) {
+			pyRow["conversation_id"] = "other"
+		}},
+		{name: "Go recorded fanout", mutate: func(_, goRun *observation, _, _ map[string]any) {
+			goRun.QueueFanout = "fanout"
+		}},
+		{name: "Go called a provider", mutate: func(_, goRun *observation, _, _ map[string]any) {
+			goRun.ProviderCalls = []string{"notes"}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cases, err := decodeCases(capture.Cases)
+			if err != nil || len(cases) != 1 {
+				t.Fatalf("expected one rollback witness, got %d: %v", len(cases), err)
+			}
+			c := cases[0]
+			c.Python.Status, c.Go.Status = "parked", "failure"
+			c.Go.GoEvidence = map[string]any{"job": map[string]any{"state": "dead_letter", "cause": "conversation_unreadable"}}
+			for key, value := range c.Python.Derived {
+				pyRow, pyOK := value.(map[string]any)
+				goRow, goOK := c.Go.Derived[key].(map[string]any)
+				pyOwner, pyOwnerOK := pyRow["uid"].(string)
+				goOwner, goOwnerOK := goRow["uid"].(string)
+				if !pyOK || !goOK || !pyOwnerOK || !goOwnerOK {
+					t.Fatal("missing bound rollback rows")
+				}
+				c.Python.OwnerID, c.Go.OwnerID = pyOwner, goOwner
+				if tt.mutate != nil {
+					tt.mutate(c.Python, c.Go, pyRow, goRow)
+				}
+				diffs := compareObservations(c.Python, c.Go)
+				entry := caseReport{replayCase: c, Differences: diffs}
+				markUnreadableTerminalConsequences(&entry, c.Python, c.Go)
+				for _, diff := range diffs {
+					if diff.Path == "/derived_documents/"+escapePointer(key)+"/summary_seen_by" && diff.Kind == "missing_in_python" {
+						if (diff.Reason != "") != (tt.mutate == nil) {
+							t.Fatalf("unexpected marker disposition: %+v", diff)
+						}
+						return
+					}
+				}
+			}
+			t.Fatal("missing captured summary marker difference")
+		})
 	}
 }

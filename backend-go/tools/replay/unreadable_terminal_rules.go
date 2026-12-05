@@ -80,6 +80,37 @@ func markUnreadableTerminalConsequences(entry *caseReport, python, goRun *observ
 	}
 	for i := range entry.Differences {
 		diff := &entry.Differences[i]
+		if diff.Kind == "missing_in_python" && diff.Reason == "" && unreadableParkedSummaryMarker(diff.Path, python, goRun) {
+			diff.Reason = "01a23a40-d890-769d-a794-08cb8d511a84: unreadable terminal parking clears the inactive summary lease marker"
+		}
 		diff.UnreadableTerminalConsequence = terminalPaths[diff.Path] == diff.Kind
 	}
+}
+
+func unreadableParkedSummaryMarker(path string, python, goRun *observation) bool {
+	id, ok := strings.CutPrefix(path, settledOutboxPathPrefix)
+	if !ok {
+		return false
+	}
+	id, ok = strings.CutSuffix(id, "/summary_seen_by")
+	if !ok || id == "" || python.QueueFanout != "" || goRun.QueueFanout != "" {
+		return false
+	}
+	key := "sync_reprocess_outbox/" + id
+	pyRow, pyOK := python.Derived[key].(map[string]any)
+	goRow, goOK := goRun.Derived[key].(map[string]any)
+	if !pyOK || !goOK || !boundParkedOutboxRow(pyRow, python) || !boundParkedOutboxRow(goRow, goRun) {
+		return false
+	}
+	_, pyMarker := pyRow["summary_seen_by"]
+	goValue, goMarker := goRow["summary_seen_by"]
+	return pyRow["age_gate_parked"] == true && goRow["finalization_owner_parked"] == true &&
+		!pyMarker && goMarker && goValue == nil
+}
+
+func boundParkedOutboxRow(row map[string]any, run *observation) bool {
+	owner, ownerPresent := row["owner"]
+	return run.OwnerID != "" && run.ConversationID != "" &&
+		row["uid"] == run.OwnerID && row["conversation_id"] == run.ConversationID &&
+		row["dormant"] == true && ownerPresent && owner == nil && inactiveOutboxLease(row["lease_until"])
 }
