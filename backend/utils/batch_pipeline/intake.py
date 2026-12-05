@@ -1470,10 +1470,8 @@ async def _classify_unit(memo, store, item, input_language, wav, *, remember=Tru
     """One unit's LID decision and its probe guard: the conversation's sticky multilingual decision, else a probe.
 
     A reused decision is never Parakeet-safe and costs no probe, guard or vendor call. A fresh one is
-    recorded for the conversation when it routes multilingual (``remember``). With ``speech_first_lid`` on for
-    the owner, the probe hears the unit's strict-VAD speech, and a unit with less than a second of it is decided
-    silent without a probe (``_speech_first_probe``). ``strict_speech`` is the caller's own VAD verdict: True
-    when ``wav`` is already packed speech, False when the unit is known silent, None to scan here.
+    recorded for the conversation when it routes multilingual (``remember``). Speech first: see
+    ``batch_language.speech_first_input`` (``strict_speech`` is the caller's own VAD verdict).
     """
     from utils.stt.batch_language import resolve_language, speech_first_input
     from utils.batch_pipeline.language_probe_authorization import ServingLanguageProbeGuard
@@ -1541,8 +1539,8 @@ async def _sample_language_units(
             strict_speech=speech is not None,
         )
         decisions[index] = decision
-        if speech is None:
-            continue
+        if speech is None or decision.evidence == 'no_speech':
+            continue  # under a second of speech: silent, decided without a probe (speech_first_lid)
         # Only vendor audio LID admits: worker self-LID evidence is bound to the unit's first 30 s.
         if not decision.parakeet_safe or decision.evidence != 'audio_lid':
             return _sampled_refusal(target, user, evidence)
@@ -1554,8 +1552,9 @@ async def _sample_language_units(
             if capability != 'supported':
                 return _sampled_refusal(target, user, evidence)
         first = first or decision
-    if first is not None:  # always set here: at least one speech unit passed above
-        record_route('intake', first.language, 'parakeet')
+    if first is None:  # every unit had under a second of speech (speech_first_lid): keeps legacy
+        return _sampled_refusal(target, user, evidence)
+    record_route('intake', first.language, 'parakeet')
     return queue, decisions
 
 

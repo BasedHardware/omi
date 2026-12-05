@@ -165,6 +165,38 @@ async def test_sampled_silent_unit_is_decided_without_a_probe_and_speech_is_not_
     assert not vad.called and probe.call_count == 1 and probe.call_args.args[1] == SPEECH and db.writes == []
 
 
+@pytest.mark.asyncio
+async def test_sampled_unit_with_under_a_second_of_speech_is_silent_not_probed(monkeypatch):
+    speech_first(monkeypatch)
+    speaking(monkeypatch, pcm_wav(0.5), SPEECH)
+    before = probes('silent', 'sampled')
+    response, staged, probe = await upload(
+        monkeypatch, user_language='en', conversation_language='und', mode='on', unit_count=2, decision=EN
+    )
+    # Only the unit with real speech is probed; the sub-second fragment is never sent to language ID.
+    assert response.status_code == 503 and len(staged) == 1
+    assert probe.call_count == 1 and probe.call_args.args[1] == SPEECH
+    assert probes('silent', 'sampled') == before + 1
+
+
+@pytest.mark.asyncio
+async def test_sampled_upload_with_only_sub_second_speech_keeps_legacy(monkeypatch):
+    speech_first(monkeypatch)
+    speaking(monkeypatch, pcm_wav(0.4))
+    response, staged, probe = await upload(monkeypatch, user_language='en', conversation_language='und', mode='on')
+    assert response is None and staged == [] and not probe.called
+
+
+@pytest.mark.asyncio
+async def test_a_declared_language_that_is_never_probed_pays_no_scan(monkeypatch):
+    speech_first(monkeypatch)
+    vad = scan(monkeypatch)
+    response, staged, probe = await upload(
+        monkeypatch, user_language='en', single=True, conversation_language='en', mode='dark'
+    )
+    assert not vad.called
+
+
 # Legacy sync file route
 
 
@@ -309,6 +341,24 @@ def test_a_credit_alone_is_dropped(text):
 )
 def test_real_speech_in_any_script_is_kept(text):
     assert phantom_phrases.strip_credit_phrases(text) == text
+
+
+@pytest.mark.parametrize(
+    'text',
+    [
+        'I want to thank you for watching my kids last night.',
+        'Thanks for watching the shop while I was away',
+        '字幕制作会社に連絡した',
+        'Please subscribe to the channel I told you about and then call me',
+    ],
+)
+def test_a_credit_phrase_inside_a_sentence_is_speech(text):
+    assert phantom_phrases.strip_credit_phrases(text) == text
+
+
+@pytest.mark.parametrize('text', ['字幕由阿木提供', '字幕制作：张三'])
+def test_chinese_subtitle_credits_are_dropped(text):
+    assert phantom_phrases.strip_credit_phrases(text) == ''
 
 
 def test_a_credit_inside_speech_removes_only_the_credit():

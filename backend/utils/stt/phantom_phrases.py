@@ -27,9 +27,9 @@ PHANTOM_PHRASES_DROPPED = Counter(
     ['provider', 'outcome'],
 )
 
-# Each alternative is one whole credit phrase. A trailing name is bounded to four tokens and stops at
-# sentence punctuation (a dot only inside a token, as in "Amara.org"), so a credit never swallows the
-# speech that follows it.
+# Each alternative is one whole credit phrase, and it must be a whole sentence: a credit is removed only when
+# it is everything between sentence punctuation, so "thank you for watching my kids" is never touched. A
+# trailing name is bounded to four tokens (a dot only inside a token, as in "Amara.org").
 _TOKEN = r"[^\s.!?。！？]+(?:\.[^\s.!?。！？]+)*"
 _NAME = r"(?:\s+" + _TOKEN + r"){1,4}"
 _PATTERNS = (
@@ -51,12 +51,13 @@ _PATTERNS = (
     r"legendas\s+(?:pela|por)" + _NAME,
     r"ご視聴ありがとうございました",
     r"チャンネル登録(?:よろしくお願いします|お願いします)?",
-    r"字幕(?:由|製作|制作)[^\s。！？]{0,16}",
+    r"字幕(?:由\S{1,12}?(?:提供|制作|製作)|(?:製作|制作)\s*[:：]\s*\S{1,12})",
     r"시청해\s*주셔서\s*감사합니다",
     r"mbc\s*뉴스\s*[^\s.]{0,8}입니다",
 )
-_CREDIT = re.compile(r"(?:" + "|".join(_PATTERNS) + r")[\s.!?,。！？、]*", re.IGNORECASE)
-_LEFTOVER = re.compile(r"^[\s.!?,。！？、…-]*$")
+_CREDIT = re.compile(r"(?:" + "|".join(_PATTERNS) + r")[\s.!?,。！？、…]*", re.IGNORECASE)
+# Sentence ends: Latin punctuation followed by a space (not "Amara.org"), or CJK punctuation.
+_SENTENCES = re.compile(r"(?<=[.!?…])\s+|(?<=[。！？])\s*")
 
 
 def filter_enabled() -> bool:
@@ -64,14 +65,12 @@ def filter_enabled() -> bool:
 
 
 def strip_credit_phrases(text: str) -> str:
-    """``text`` without subtitle-credit phrases; '' when nothing but credits and punctuation remain."""
+    """``text`` without its subtitle-credit sentences; '' when nothing but credits remain."""
     if not text or not filter_enabled():
         return text
-    kept = _CREDIT.sub(' ', text)
-    if kept == text:
-        return text
-    kept = re.sub(r"\s+", ' ', kept).strip()
-    return '' if _LEFTOVER.match(kept) else kept
+    sentences = [part for part in _SENTENCES.split(text.strip()) if part]
+    kept = [sentence for sentence in sentences if not _CREDIT.fullmatch(sentence)]
+    return text if len(kept) == len(sentences) else ' '.join(kept)
 
 
 def note_dropped(provider: str, *, whole: bool) -> None:

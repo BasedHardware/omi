@@ -475,20 +475,26 @@ def silent_decision(declared, seconds) -> 'LanguageDecision':
 async def speech_first_input(owner, declared, wav, strict_speech=None):
     """(probe audio, silent decision or None) for one batch unit under ``speech_first_lid``.
 
-    ``strict_speech`` is the caller's own VAD verdict: True when ``wav`` is already packed speech, False when the
-    unit has none, None to scan here. Off for the owner, or a scan that cannot decide: the audio unchanged and no
-    decision. A VAD failure is not silence: it keeps today's raw probe.
+    ``strict_speech`` is the caller's own VAD verdict: True when ``wav`` is already packed speech (sampled path),
+    False when the unit has none, None to scan here. A unit with under SPEECH_FLOOR_SECONDS of speech is decided
+    silent without a probe. A declared language that is never probed, the rule off for the owner, or a scan that
+    cannot decide: the audio unchanged and no decision. A VAD failure is not silence: it keeps today's raw probe.
     """
     from config import reliability_experiments
     from utils.executors import run_blocking, sync_executor
 
-    if strict_speech is True:
+    if not would_probe(declared):
         return wav, None
     await reliability_experiments.warm(owner, reliability_experiments.SPEECH_FIRST_LID_FLAG_KEY)
     if not speech_first_enabled(owner):
         return wav, None
-    if strict_speech is False:
-        return wav, silent_decision(declared, 0.0)
+    if strict_speech is not None:
+        seconds = packed_seconds(wav) if strict_speech else 0.0
+        if seconds is None or seconds >= SPEECH_FLOOR_SECONDS:
+            SPEECH_PROBES.labels('sampled', 'speech').inc()
+            return wav, None
+        SPEECH_PROBES.labels('sampled', 'silent').inc()
+        return wav, silent_decision(declared, seconds)
     try:
         speech, seconds = await run_blocking(sync_executor, speech_probe, wav, surface='batch')
     except Exception:
@@ -496,6 +502,15 @@ async def speech_first_input(owner, declared, wav, strict_speech=None):
     if speech is None and seconds is not None:
         return wav, silent_decision(declared, seconds)
     return (wav if speech is None else speech), None
+
+
+def packed_seconds(wav: bytes) -> float | None:
+    """Length of an already packed speech WAV (its first window holds up to 30 s of speech); None if unreadable."""
+    try:
+        with wave.open(BytesIO(wav), 'rb') as source:
+            return source.getnframes() / source.getframerate()
+    except Exception:
+        return None
 
 
 def resolve_file(language, path, *, selector, before_probe=None, uid=None):
