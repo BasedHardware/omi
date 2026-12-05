@@ -437,6 +437,78 @@ def test_durable_sweep_recovers_lost_after_merge_callback(lane):
     assert lane.projector.sweep() == {'completed': 0, 'waiting': 0, 'blocked': 0, 'error': 0}
 
 
+@pytest.mark.asyncio
+async def test_cold_outbox_recovers_a_new_commit_after_its_receiver_disappears(lane, monkeypatch):
+    from database import batch_pipeline_projection_outbox as outbox
+    from utils.batch_pipeline.projection_outbox import ProjectionOutbox
+    from utils.batch_pipeline.scheduler import WorkResult
+
+    monkeypatch.setenv('BATCH_PROJECTION_OUTBOX', 'true')
+    batch = lane.seed()
+    sid = batch.ids[0]
+    assert lane.queue.complete(
+        WorkResult(sid, f'gs://synthetic/results/{sid}#1', 'success'), batch.leases[sid].token, 1
+    )
+    entry = lane.merge.commit_next(lane.uid, lane.clock())
+    key = outbox.Obligation(sid, entry['log_sequence'])
+    # Stale terminal markers from older writers share the index with newly committed recordings.
+    old = {'projection_state': 'completed', 'log_sequence': 1}
+    for i in range(20):
+        lane.projector.store.ref('results', f'old-{i:02}').set({**old, **outbox.arm(old, 1.0)})
+
+    # A new reader has no in-memory hint. Exercise discovery, token-fenced delivery and duplicate delivery.
+    replacement = ProjectionOutbox(lane.store, lane.projector, clock=lane.clock)
+    for _ in range(4):
+        page = replacement.scan(4)
+        for due in page:
+            await replacement.deliver(due.key)
+        if key in [due.key for due in page]:
+            break
+
+    assert batch.ledger.get().to_dict()['status'] == 'completed'
+    await replacement.deliver(key)
+    assert len(active_rows(lane)) == 1
+    assert active_rows(lane)[0]['sync_content_revision'] == 1
+    assert len(lane.tasks) == 1
+    assert replacement.has_coverage() is False
+
+
+def test_oldest_discovery_resumes_after_reseed_and_cursor_doc_deletion(lane, monkeypatch):
+    from utils.batch_pipeline import projection_discovery
+
+    batch = lane.seed(('quiet',))
+    lane.finish(batch)
+    target = batch.ids[0]
+    target_ref = lane.projector.store.ref('results', target)
+    row = target_ref.get().to_dict()
+    assert row['projection_state'] == 'pending'
+    blockers = [f'older{i}' for i in range(4)]
+    samples = [f'sample{i}' for i in range(4)]
+    for ids, committed_at in ((blockers, row['committed_at']), (samples, 9500.0)):
+        for sid in ids:
+            lane.projector.store.ref('results', sid).set({'projection_state': 'pending', 'committed_at': committed_at})
+
+    clock = [10_000.0]
+    monkeypatch.setattr(projection_discovery, 'time', SimpleNamespace(time=lambda: clock[0]))
+    monkeypatch.setattr(projection_discovery, 'projection_discovery_stripe', lambda: 0)
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_RECENT_DISCOVERY_SECONDS', '120')
+    scan = projection_discovery.ProjectionDiscovery(lane.store, states=('pending',), recent=True)
+    scan.random = lambda: 0.5
+    assert scan.next(4) == blockers
+    clock[0] += projection_discovery.MAIN_PASS_SECONDS + 1
+    assert scan.next(4) == samples
+    lane.projector.store.ref('results', blockers[-1]).delete()
+    clock[0] += projection_discovery.MAIN_PASS_SECONDS + 1
+    scan.random = lambda: 0.0
+    assert scan.next(4)[0] == target
+
+    lane.projector.project(target)
+    assert target_ref.get().to_dict()['projection_state'] == 'completed'
+    assert batch.ledger.get().to_dict()['status'] == 'completed'
+
+
 def test_private_audio_reuses_legacy_persistence_then_replay_skips_upload(lane, monkeypatch):
     from dataclasses import asdict
     from utils.sync import merge_audio
@@ -545,6 +617,39 @@ def test_receipt_ttl_and_body_cleanup_are_armed_only_after_completion(lane):
     row = ref.get().to_dict()
     assert row['projection_state'] == 'completed'
     assert row['expires_at'].timestamp() == lane.clock() + 45 * 86400
+
+
+@pytest.mark.parametrize('mode', ['legacy', 'unclaimed', 'claimed'])
+def test_fast_completion_retires_only_unclaimed_durable_delivery(lane, monkeypatch, mode):
+    from database import batch_pipeline_projection_outbox as outbox
+
+    monkeypatch.setenv('BATCH_PROJECTION_OUTBOX', 'false' if mode == 'legacy' else 'true')
+    batch = lane.seed()
+    entry = lane.finish(batch)
+    sid = batch.ids[0]
+    key = outbox.Obligation(sid, entry['log_sequence'])
+    token = outbox.claim(lane.store, key, lane.clock) if mode == 'claimed' else None
+    if mode == 'claimed':
+        assert token is not None
+    if mode == 'unclaimed':
+        assert [item.key for item in lane.store.projection_outbox_page(lane.clock(), 10)] == [key]
+
+    lane.projector.project(sid)
+    ref = lane.projector.store.ref('results', sid)
+    row = ref.get().to_dict()
+    assert row['projection_state'] == 'completed'
+    assert batch.ledger.get().to_dict()['status'] == 'completed'
+    if mode == 'legacy':
+        assert outbox.KIND_FIELD not in row and outbox.REASON_FIELD not in row
+    elif mode == 'claimed':
+        assert outbox.holds_claim(row, key, token, lane.clock())
+        assert outbox.settle(lane.store, key, token, lane.clock, 'stale') == 'completed'
+    else:
+        assert row[outbox.REASON_FIELD] == 'completed'
+        assert not lane.store.projection_outbox_page(lane.clock(), 10)
+        version = ref.get().update_time
+        assert outbox.claim(lane.store, key, lane.clock) is None
+        assert ref.get().update_time == version  # A stale hint cannot cause an extra cleanup write.
 
 
 def test_hourly_usage_and_fair_use_are_once_only_with_completion_replay(lane):
@@ -1444,11 +1549,14 @@ def test_three_instance_sweeps_coalesce_owner_and_complete_once(lane, monkeypatc
     assert len(active_rows(lane)) == 1 and active_rows(lane)[0]['sync_content_revision'] == 1
 
 
-def test_concurrent_empty_receipt_replay_resumes_durable_completion(lane, monkeypatch):
+@pytest.mark.parametrize('skip_silence_reads', ['false', 'true'])
+def test_concurrent_empty_receipt_replay_resumes_durable_completion(lane, monkeypatch, skip_silence_reads):
     from database import batch_pipeline_projection_claim as claims
+    from database.batch_pipeline_projection_session import ProjectionSession
     from unittest.mock import Mock
 
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_CONTENTION_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED', skip_silence_reads)
     # Advisory coalescing can be unavailable/expired. Durable replay must remain
     # safe without it; all Firestore transaction races below are real.
     redis = Mock()
@@ -1457,19 +1565,19 @@ def test_concurrent_empty_receipt_replay_resumes_durable_completion(lane, monkey
     batch = lane.seed()
     lane.finish(batch, outcome='silence')
     barrier = threading.Barrier(3)
-    check = lane.projector.store.check
+    prepare = ProjectionSession.prepare
     seen = set()
     lock = threading.Lock()
 
-    def synchronized_check(session):
-        check(session)
+    def synchronized_prepare(session, transaction, **kwargs):
+        prepare(session, transaction, **kwargs)
         with lock:
             first_check = threading.get_ident() not in seen
             seen.add(threading.get_ident())
         if first_check:
             barrier.wait(timeout=20)
 
-    monkeypatch.setattr(lane.projector.store, 'check', synchronized_check)
+    monkeypatch.setattr(ProjectionSession, 'prepare', synchronized_prepare)
     with ThreadPoolExecutor(max_workers=3) as pool:
         results = list(pool.map(lane.projector.project, [batch.ids[0]] * 3))
     assert all(result['outcome'] == 'expected_silence' for result in results)
@@ -1730,7 +1838,7 @@ def test_superseded_settlement_rechecks_fences_after_failed_assignment(lane, mon
                 )
             elif kind == 'generation':
                 lane.client.collection('batch_pipeline_privacy').document(privacy_owner_key(lane.uid)).set(
-                    {'generation': 1}
+                    {'generation': 1, 'blocked': False, 'purging': False}
                 )
             else:
                 batch.ledger.update({'job_id': 'other-job'})
@@ -1835,6 +1943,11 @@ def test_recovery_batch_dispatch_duplicate_start_and_ordered_merge(lane, monkeyp
     from fastapi.testclient import TestClient
     import routers.sync as route
 
+    # bpp_status_skip ships at 100 (3cc25fc5788, 11-24), and its content-free poll
+    # shortcut skips the privacy check (utils/batch_pipeline/intake.py) whose 409
+    # this test asserts. Pin the non-shortcut branch so the fence stays covered; the
+    # shortcut itself is covered by its own unit tests.
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_status_skip":0}')
     monkeypatch.setattr(intake, 'FirestoreStore', lambda *args, **kwargs: lane.store)
     monkeypatch.setattr(route, 'admit_sync_job_poll', lambda uid: True)
     app = FastAPI()
@@ -1991,3 +2104,61 @@ def test_local_repair_cli_refuses_invalid_namespace_non_loopback_and_prod_overri
     refusals(['--stage', 'local'], dict(base, FIRESTORE_EMULATOR_HOST='10.9.8.7:8080'), 'loopback emulator')
     refusals(['--stage', 'local'], base, 'loopback emulator')
     refusals(['--stage', 'prod'], base, 'wrong identity')
+
+
+@pytest.mark.parametrize('enabled', [True, False])
+def test_assignment_hold_stamps_deadline_on_result_and_receipt(lane, monkeypatch, enabled):
+    from config.batch_pipeline import HELD_DEAD_LETTER_SECONDS
+
+    monkeypatch.setenv('BATCH_HELD_DEAD_LETTER_ENABLED', str(enabled).lower())
+    batch = multipart(lane, 3)
+    ambiguous_manifest(lane, batch, monkeypatch, ambiguous_index=0)
+    # A pre-change release preserves additive markers; a fresh hold must renew them.
+    lane.projector.store.ref('results', batch.ids[0]).update(
+        {'held_expired_at': 1, 'held_expired_reason': 'held_expired'}
+    )
+    lane.projector.project(batch.ids[0])
+    row = lane.projector.store.ref('results', batch.ids[0]).get().to_dict()
+    assert row['projection_state'] == 'quarantine_held'
+    if enabled:
+        assert row['held_expired_at'] is None and row['held_expired_reason'] is None
+        assert row['held_deadline_at'] == lane.clock() + HELD_DEAD_LETTER_SECONDS
+        assert row['projection_parts']['0']['held_deadline_at'] == row['held_deadline_at']
+    else:
+        assert row['held_expired_at'] == 1 and row['held_expired_reason'] == 'held_expired'
+        assert 'held_deadline_at' not in row
+        assert 'held_deadline_at' not in row['projection_parts']['0']
+
+
+@pytest.mark.parametrize('enabled', ['false', 'true'])
+def test_silence_read_skip_keeps_retention_and_recovers_lost_publication(lane, monkeypatch, enabled):
+    from datetime import datetime, timezone
+    from utils.batch_pipeline.retention import ARTIFACT_RETENTION
+
+    monkeypatch.setenv('BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED', enabled)
+    batch = lane.seed(('silent-a', 'silent-b'))
+    for i, sid in enumerate(batch.ids):
+        artifact = lane.client.collection(f'{lane.store.namespace}_artifacts').document(sid)
+        artifact.set({'segment_id': sid, 'owner_id': lane.uid, 'kind': 'audio', 'uri': batch.items[i].audio_uri})
+        lane.finish(batch, i, outcome='silence')
+    assert lane.projector.project(batch.ids[0]) is None
+    monkeypatch.setattr(lane.projector, 'publish', lambda *_: (_ for _ in ()).throw(ConnectionError('reply lost')))
+    with pytest.raises(ConnectionError, match='reply lost'):
+        lane.projector.project(batch.ids[1])
+    assert batch.ledger.get().to_dict()['status'] == 'completed'
+    for sid in batch.ids:
+        artifact = lane.client.collection(f'{lane.store.namespace}_artifacts').document(sid).get().to_dict()
+        assert 'cleanup_after' not in artifact
+    monkeypatch.setattr(lane.projector, 'publish', lambda b, r: lane.published.append(r))
+    result = lane.projector.project(batch.ids[1])
+    assert result['outcome'] == 'expected_silence'
+    assert batch.ledger.get().to_dict()['processed_segment_ids'] == list(batch.ids)
+    assert batch.ledger.get().to_dict()['usage_committed_seconds'] == 0
+    for i, sid in enumerate(batch.ids):
+        job = lane.projector.store.ref('jobs', sid).get().to_dict()
+        entry = lane.projector.store.ref('results', sid).get().to_dict()
+        artifact = lane.client.collection(f'{lane.store.namespace}_artifacts').document(sid).get().to_dict()
+        assert artifact['uri'] == job['audio_uri'] == batch.items[i].audio_uri
+        assert artifact['cleanup_after'] == datetime.fromtimestamp(lane.clock(), timezone.utc) + ARTIFACT_RETENTION
+        assert entry['projection_state'] == 'completed'
+    assert not lane.loads and not lane.tasks and not active_rows(lane)

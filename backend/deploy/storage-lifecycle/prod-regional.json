@@ -1,0 +1,50 @@
+{
+  "bucket": "omi-audio-derived-uc1",
+  "project": "based-hardware",
+  "lifecycle": {
+    "rule": [
+      {
+        "action": {
+          "type": "Delete"
+        },
+        "condition": {
+          "age": 3,
+          "matchesPrefix": [
+            "merged/"
+          ]
+        }
+      },
+      {
+        "action": {
+          "type": "Delete"
+        },
+        "condition": {
+          "age": 30,
+          "matchesPrefix": [
+            "playback/"
+          ]
+        }
+      },
+      {
+        "action": {
+          "type": "SetStorageClass",
+          "storageClass": "COLDLINE"
+        },
+        "condition": {
+          "age": 30,
+          "matchesPrefix": [
+            "chunks/"
+          ],
+          "matchesStorageClass": [
+            "STANDARD"
+          ],
+          "matchesSuffix": [
+            ".batch.enc",
+            ".batch.bin"
+          ],
+          "sizeAboveBytes": 131072
+        }
+      }
+    ]
+  }
+}

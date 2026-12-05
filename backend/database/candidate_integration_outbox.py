@@ -1,5 +1,6 @@
 """Candidate integration outbox: claim, complete, list, redrive, and malformed dead-letter."""
 
+from database.action_item_fence import ActionItemCommitFence
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, cast
 from uuid import uuid4
@@ -16,6 +17,7 @@ from database.candidates import (
     TASK_INTELLIGENCE_CONTROL_DOCUMENT,
 )
 from database.durable_queue import ProcessOutcome, QueuePolicy, decide_attempt, redrive_patch
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from database.read_boundary import parse_snapshot_strict
 from models.task_intelligence import TaskWorkflowControl
 
@@ -163,6 +165,27 @@ def _in_doubt_dead_letter_patch(now: datetime) -> dict[str, Any]:
     }
 
 
+def _update_outbox(tx, ref, previous, patch):
+    tx.update(ref, patch)
+    state = patch.get('status')
+    old = previous.get('status')
+    if old in ('completed', 'suppressed', 'dead_letter'):
+        if old == 'dead_letter' and state == 'pending':
+            stage_queue_rows(tx, 'candidate_integration_outbox', 'released')
+    elif state == 'dead_letter':
+        stage_queue_rows(tx, 'candidate_integration_outbox', 'parked')
+    elif state in ('completed', 'suppressed'):
+        stage_queue_rows(
+            tx,
+            'candidate_integration_outbox',
+            'done',
+            accepted_at=previous.get('redriven_at') or previous.get('created_at'),
+            disposition='retired' if state == 'suppressed' else 'done',
+        )
+    elif state == 'failed':
+        stage_queue_rows(tx, 'candidate_integration_outbox', 'noop')
+
+
 def claim_candidate_integration_dispatch(
     uid: str,
     candidate_id: str,
@@ -188,8 +211,9 @@ def claim_candidate_integration_dispatch(
     outbox_ref = _outbox_ref(uid, candidate_id, firestore_client=client)
     control_ref = _control_ref(uid, firestore_client=client)
     transaction = client.transaction()
+    fence = ActionItemCommitFence(uid)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def apply(write_transaction) -> _ClaimApply:
         snapshot = outbox_ref.get(transaction=write_transaction)
         if not snapshot.exists:
@@ -224,8 +248,10 @@ def claim_candidate_integration_dispatch(
             action_ref = client.collection('users').document(uid).collection(_ACTION_ITEMS_COLLECTION).document(task_id)
             action_snapshot = action_ref.get(transaction=write_transaction)
         if generation_mismatch:
-            write_transaction.update(
+            _update_outbox(
+                write_transaction,
                 outbox_ref,
+                payload,
                 {
                     'status': 'suppressed',
                     'resolution_reason': 'account_generation_mismatch',
@@ -234,6 +260,8 @@ def claim_candidate_integration_dispatch(
             )
             return _ClaimApply()
         if terminal or live_lease:
+            if live_lease:
+                stage_queue_rows(write_transaction, 'candidate_integration_outbox', 'noop')
             return _ClaimApply()
         if (
             payload.get('policy_revision') == POLICY_REVISION
@@ -241,8 +269,10 @@ def claim_candidate_integration_dispatch(
             and external_id is None
             and payload.get('provider_attempt_outcome', 'not_sent') == 'not_sent'
         ):
-            write_transaction.update(
+            _update_outbox(
+                write_transaction,
                 outbox_ref,
+                payload,
                 {'status': 'suppressed', 'resolution_reason': 'reminder_policy_disabled', 'updated_at': claim_time},
             )
             return _ClaimApply()
@@ -255,8 +285,10 @@ def claim_candidate_integration_dispatch(
                 )
                 marker['updated_at'] = claim_time
                 write_transaction.update(action_ref, marker)
-                write_transaction.update(
+                _update_outbox(
+                    write_transaction,
                     outbox_ref,
+                    payload,
                     {
                         'status': 'completed',
                         'completed_at': claim_time,
@@ -268,8 +300,11 @@ def claim_candidate_integration_dispatch(
                         'external_task_id': external_id,
                     },
                 )
+                # The task and outbox writes are now staged; acquire only for
+                # this committing branch. Keep the ticket across SDK retries.
+                fence.before_commit()
                 return _ClaimApply(exported_task_id=task_id if isinstance(task_id, str) else None)
-            write_transaction.update(outbox_ref, _in_doubt_dead_letter_patch(claim_time))
+            _update_outbox(write_transaction, outbox_ref, payload, _in_doubt_dead_letter_patch(claim_time))
             return _ClaimApply()
         # Every dispatch path (accept, drain, sweep) claims here, so retry policy lives here.
         # Only a pristine row or a recorded pre-accept failure may reach the provider again;
@@ -277,7 +312,7 @@ def claim_candidate_integration_dispatch(
         attempts = int(payload.get('attempt_count', 0) or 0)
         pristine = attempts == 0 and payload.get('status') == 'pending'
         if not pristine and payload.get('provider_attempt_outcome') not in PROVIDER_ATTEMPT_RETRY_SAFE:
-            write_transaction.update(outbox_ref, _in_doubt_dead_letter_patch(claim_time))
+            _update_outbox(write_transaction, outbox_ref, payload, _in_doubt_dead_letter_patch(claim_time))
             return _ClaimApply()
         if attempts >= CANDIDATE_INTEGRATION_POLICY.max_attempts:
             patch = _in_doubt_dead_letter_patch(claim_time)
@@ -287,11 +322,13 @@ def claim_candidate_integration_dispatch(
                     'provider_attempt_outcome': payload.get('provider_attempt_outcome'),
                 }
             )
-            write_transaction.update(outbox_ref, patch)
+            _update_outbox(write_transaction, outbox_ref, payload, patch)
             return _ClaimApply()
         lease_token = uuid4().hex
-        write_transaction.update(
+        _update_outbox(
+            write_transaction,
             outbox_ref,
+            payload,
             {
                 'status': 'processing',
                 'attempt_count': int(payload.get('attempt_count', 0)) + 1,
@@ -304,7 +341,12 @@ def claim_candidate_integration_dispatch(
         )
         return _ClaimApply(lease_token=lease_token)
 
-    applied = apply(transaction)
+    committed = False
+    try:
+        applied = apply(transaction)
+        committed = True
+    finally:
+        fence.after_commit(committed)
     if applied.exported_task_id is not None:
         bump_action_items_list_version(uid)
         dream_dirty.notify(uid, [('action_items', applied.exported_task_id)])
@@ -430,7 +472,7 @@ def complete_candidate_integration_dispatch(
     control_ref = _control_ref(uid, firestore_client=client)
     transaction = client.transaction()
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def apply(write_transaction):
         snapshot = outbox_ref.get(transaction=write_transaction)
         if not snapshot.exists:
@@ -441,8 +483,10 @@ def complete_candidate_integration_dispatch(
         if control_snapshot.exists:
             control = parse_snapshot_strict(TaskWorkflowControl, control_snapshot)
         if payload.get('account_generation') != account_generation or control.account_generation != account_generation:
-            write_transaction.update(
+            _update_outbox(
+                write_transaction,
                 outbox_ref,
+                payload,
                 {
                     'status': 'suppressed',
                     'resolution_reason': 'account_generation_mismatch',
@@ -461,8 +505,10 @@ def complete_candidate_integration_dispatch(
             return patch
 
         if succeeded:
-            write_transaction.update(
+            _update_outbox(
+                write_transaction,
                 outbox_ref,
+                payload,
                 _stamp_attempt(
                     {
                         'status': 'completed',
@@ -491,7 +537,7 @@ def complete_candidate_integration_dispatch(
         }
         if decision.available_at is not None:
             patch['available_at'] = decision.available_at
-        write_transaction.update(outbox_ref, _stamp_attempt(patch))
+        _update_outbox(write_transaction, outbox_ref, payload, _stamp_attempt(patch))
         return True
 
     return apply(transaction)
@@ -509,7 +555,7 @@ def redrive_candidate_integration_dead_letter(
     outbox_ref = _integration_outbox_ref(uid, candidate_id)
     transaction = db.transaction()
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def apply(write_transaction):
         snapshot = outbox_ref.get(transaction=write_transaction)
         if not snapshot.exists:
@@ -519,7 +565,7 @@ def redrive_candidate_integration_dead_letter(
             return False
         if payload.get('status') != 'dead_letter':
             return False
-        write_transaction.update(outbox_ref, redrive_patch(now=completion_time))
+        _update_outbox(write_transaction, outbox_ref, payload, redrive_patch(now=completion_time))
         return True
 
     return apply(transaction)
@@ -538,7 +584,7 @@ def dead_letter_malformed_candidate_integration(
     outbox_ref = _integration_outbox_ref(uid, candidate_id)
     transaction = db.transaction()
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def apply(write_transaction):
         snapshot = outbox_ref.get(transaction=write_transaction)
         if not snapshot.exists:
@@ -548,8 +594,10 @@ def dead_letter_malformed_candidate_integration(
             return False
         if payload.get('status') in {'completed', 'suppressed', 'dead_letter'}:
             return False
-        write_transaction.update(
+        _update_outbox(
+            write_transaction,
             outbox_ref,
+            payload,
             {
                 'status': 'dead_letter',
                 'lease_token': None,
@@ -682,7 +730,7 @@ def abandon_candidate_integration_dispatch(
     outbox_ref = _outbox_ref(uid, candidate_id, firestore_client=client)
     transaction = client.transaction()
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def apply(write_transaction):
         snapshot = outbox_ref.get(transaction=write_transaction)
         if not snapshot.exists:
@@ -702,7 +750,7 @@ def abandon_candidate_integration_dispatch(
         # Keep an unclassified failure from looking like a fresh pending attempt after redrive.
         if reason == 'in_doubt':
             patch['provider_attempt_outcome'] = PROVIDER_ATTEMPT_IN_DOUBT
-        write_transaction.update(outbox_ref, patch)
+        _update_outbox(write_transaction, outbox_ref, payload, patch)
         return True
 
     return apply(transaction)
@@ -726,7 +774,7 @@ def dead_letter_candidate_integration_generation_mismatch(
     control_ref = _control_ref(uid, firestore_client=client)
     transaction = client.transaction()
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def apply(write_transaction):
         snapshot = outbox_ref.get(transaction=write_transaction)
         if not snapshot.exists:
@@ -742,8 +790,10 @@ def dead_letter_candidate_integration_generation_mismatch(
             control = parse_snapshot_strict(TaskWorkflowControl, control_snapshot)
         if payload.get('account_generation') == control.account_generation:
             return 'current'
-        write_transaction.update(
+        _update_outbox(
+            write_transaction,
             outbox_ref,
+            payload,
             {
                 'status': 'dead_letter',
                 'lease_token': None,
@@ -771,7 +821,7 @@ def complete_candidate_integration_recorded_export(
     outbox_ref = _outbox_ref(uid, candidate_id, firestore_client=client)
     transaction = client.transaction()
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def apply(write_transaction):
         snapshot = outbox_ref.get(transaction=write_transaction)
         if not snapshot.exists:
@@ -783,8 +833,10 @@ def complete_candidate_integration_recorded_export(
             return False
         if _processing_lease_is_current(payload, completion_time):
             return False
-        write_transaction.update(
+        _update_outbox(
+            write_transaction,
             outbox_ref,
+            payload,
             {
                 'status': 'completed',
                 'completed_at': completion_time,

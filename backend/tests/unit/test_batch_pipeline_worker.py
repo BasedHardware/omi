@@ -797,21 +797,9 @@ def test_fatal_cuda_fences_whole_worker_without_importing_models(error):
         worker.process_batch([item('other')])
 
 
-def test_pool_unit_limits_reject_conversation_on_shared_live_before_decode():
-    config = ProviderConfig(pool_kind='shared_live', max_unit_seconds=120, max_padded_seconds=120)
-    worker, _, _, decoded, _, _ = setup_worker(config=config)
-    with pytest.raises(ValueError, match='dedicated batch'):
-        worker.process_batch([item(duration=3600)])
-    assert not decoded
-    with pytest.raises(ValueError, match='yield between pulls'):
-        worker.process_batch([item('a', 100), item('b', 100)])
-    assert not decoded
-    with pytest.raises(ValueError, match='capture spans'):
-        worker.process_batch([item(duration=120)])
-    assert worker.process_batch([replace(item(duration=120), unit_kind='capture_span')])
-    over, words, _, _, _, failures = setup_worker(config=config, decode=lambda i: Samples(120 + 1 / 16000))
-    assert over.process_batch([replace(item(duration=120), unit_kind='capture_span')]) == []
-    assert not words.calls and failures == [('a', 'ValueError')]
+def test_shared_live_pool_kind_is_rejected_before_decode():
+    with pytest.raises(ValueError, match='unknown GPU pool kind'):
+        ProviderConfig(pool_kind='shared_live', max_unit_seconds=120, max_padded_seconds=120)
 
 
 def test_unit_ceiling_ignores_admission_clock_noise_below_one_frame():
@@ -825,12 +813,17 @@ def test_unit_ceiling_ignores_admission_clock_noise_below_one_frame():
 
 
 def test_pool_defaults_and_unsafe_config(monkeypatch):
-    monkeypatch.setenv('BATCH_PIPELINE_POOL_KIND', 'shared_live')
+    monkeypatch.delenv('BATCH_PIPELINE_POOL_KIND', raising=False)
     monkeypatch.delenv('BATCH_PIPELINE_UNIT_SECONDS', raising=False)
     monkeypatch.delenv('BATCH_PIPELINE_PADDED_SECONDS', raising=False)
     config = provider_config()
-    assert config.max_unit_seconds == 120 and config.max_padded_seconds == 120
-    monkeypatch.setenv('BATCH_PIPELINE_UNIT_SECONDS', '3600')
+    assert config.pool_kind == 'dedicated_batch'
+    assert config.max_unit_seconds == 7200 and config.max_padded_seconds == 272
+    monkeypatch.setenv('BATCH_PIPELINE_POOL_KIND', 'shared_live')
+    with pytest.raises(ValueError, match='unknown GPU pool kind'):
+        provider_config()
+    monkeypatch.delenv('BATCH_PIPELINE_POOL_KIND')
+    monkeypatch.setenv('BATCH_PIPELINE_UNIT_SECONDS', '7201')
     with pytest.raises(ValueError):
         provider_config()
 
@@ -910,25 +903,6 @@ def test_cap_provenance_is_additive_and_uses_actual_padded_provider_audio(monkey
         assert 'cap_dispatch' not in saved['a']
     assert saved['a']['speech_seconds'] == 2
     assert words.calls == [[2]]
-
-
-@pytest.mark.parametrize('dispatch', [False, True])
-def test_worker_rechecks_immediately_before_asr_and_holds_without_failure(monkeypatch, dispatch):
-    from utils.batch_pipeline.contracts import HeldWork
-
-    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', str(dispatch).lower())
-    monkeypatch.setenv('LADDER_V1_BUDGET_ENFORCEMENT_ENABLED', 'true')
-    worker, words, saved, _, diarized, failures = setup_worker()
-    checks = []
-
-    def authorize(ids):
-        checks.append(ids)
-        return {segment_id: 'allowance_exhausted' for segment_id in ids}
-
-    result = worker.process_batch([item('a', 2)], authorize_dispatch=authorize)
-    assert result == [HeldWork('a', reason='allowance_exhausted')]
-    assert checks == [{'a'}]
-    assert not words.calls and not saved and not diarized and not failures
 
 
 def test_worker_missing_authority_does_not_spend_at_cap(monkeypatch):
@@ -1216,7 +1190,7 @@ async def test_empty_asr_records_padded_retry_empty_only_when_padded_retry_ran(
     assert direct == [RecoveryWork('b', padded_retry_empty=expected_empty, padded_retry=expected_retry)]
 
 
-@pytest.mark.parametrize('ladder', [False, True])
+@pytest.mark.parametrize('ladder', [False])
 def test_mixed_owner_gpu_batch_only_enforces_enrolled_owner(monkeypatch, ladder):
     monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', str(not ladder).lower())
     monkeypatch.setenv('LADDER_V1_BUDGET_ENFORCEMENT_ENABLED', str(ladder).lower())

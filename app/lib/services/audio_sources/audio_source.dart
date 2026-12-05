@@ -16,6 +16,9 @@ class WalFrame {
   final int? liveFragmentIndex;
   final int? liveOrdinal;
   final int? liveRingId;
+  final Map<String, dynamic>? ringMark;
+  final int? micSampleStart;
+  final String? micEpoch;
 
   WalFrame({
     required this.payload,
@@ -28,6 +31,9 @@ class WalFrame {
     this.liveFragmentIndex,
     this.liveOrdinal,
     this.liveRingId,
+    this.ringMark,
+    this.micSampleStart,
+    this.micEpoch,
   });
 }
 

@@ -17,6 +17,7 @@ from config.stt_provider_policy import (
     deepgram_provider_for_runtime,
     model_is_enabled,
     modulate_supports_language,
+    parakeet_model_for_surface,
     parakeet_supports_language,
     provider_for_model_token,
     provider_is_enabled,
@@ -95,13 +96,50 @@ def test_retired_deepgram_tokens_are_never_admissible():
     assert not model_is_enabled('nova-3', STTServingSurface.STREAMING)
 
 
-def test_parakeet_capability_tracks_the_model_selected_for_each_surface():
+def test_parakeet_capability_tracks_the_model_selected_for_each_surface(monkeypatch):
+    monkeypatch.delenv('LOCAL_PARAKEET_STREAMING_MODEL', raising=False)
     assert parakeet_supports_language(STTServingSurface.STREAMING, 'en')
     assert not parakeet_supports_language(STTServingSurface.STREAMING, 'es')
     assert parakeet_supports_language(STTServingSurface.PTT, 'en')
     assert not parakeet_supports_language(STTServingSurface.PTT, 'multi')
     assert parakeet_supports_language(STTServingSurface.PRERECORDED, 'es')
     assert parakeet_supports_language(STTServingSurface.PRERECORDED, 'multi')
+
+
+@pytest.mark.parametrize('stage', ['prod', 'dev', '', 'unknown'])
+def test_local_streaming_model_declaration_is_ignored_outside_local_stages(monkeypatch, stage):
+    monkeypatch.setenv('OMI_ENV_STAGE', stage)
+    monkeypatch.setenv('LOCAL_PARAKEET_STREAMING_MODEL', 'nvidia/parakeet-tdt-0.6b-v3')
+    assert parakeet_model_for_surface(STTServingSurface.STREAMING) == 'nvidia/parakeet-rnnt-1.1b'
+    assert not parakeet_supports_language(STTServingSurface.STREAMING, 'multi')
+    assert not parakeet_supports_language(STTServingSurface.STREAMING, 'es')
+
+
+@pytest.mark.parametrize('stage', ['local', 'offline', ' Offline '])
+def test_local_stack_declares_the_model_its_streaming_route_serves(monkeypatch, stage):
+    """The dev harness's keyless STT serves streaming with the batch checkpoint (dev_harness/local_stt.py)."""
+    monkeypatch.setenv('OMI_ENV_STAGE', stage)
+    monkeypatch.setenv('LOCAL_PARAKEET_STREAMING_MODEL', 'nvidia/parakeet-tdt-0.6b-v3')
+    assert parakeet_model_for_surface(STTServingSurface.STREAMING) == 'nvidia/parakeet-tdt-0.6b-v3'
+    assert parakeet_supports_language(STTServingSurface.STREAMING, 'multi')
+    assert parakeet_supports_language(STTServingSurface.STREAMING, 'es')
+    # Only the streaming surface moves; PTT keeps the deployed RNNT capability.
+    assert parakeet_model_for_surface(STTServingSurface.PTT) == 'nvidia/parakeet-rnnt-1.1b'
+    assert not parakeet_supports_language(STTServingSurface.PTT, 'multi')
+
+
+def test_local_streaming_model_declaration_must_name_a_known_model(monkeypatch):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    monkeypatch.setenv('LOCAL_PARAKEET_STREAMING_MODEL', 'nvidia/parakeet-unknown')
+    assert (
+        parakeet_model_for_surface(STTServingSurface.STREAMING)
+        == PARAKEET_MODEL_BY_SURFACE[STTServingSurface.STREAMING]
+    )
+    monkeypatch.delenv('LOCAL_PARAKEET_STREAMING_MODEL')
+    assert (
+        parakeet_model_for_surface(STTServingSurface.STREAMING)
+        == PARAKEET_MODEL_BY_SURFACE[STTServingSurface.STREAMING]
+    )
 
 
 @pytest.mark.parametrize('values_path', PARAKEET_VALUES_FILES)

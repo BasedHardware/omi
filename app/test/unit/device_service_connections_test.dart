@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -10,6 +12,9 @@ import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
+
+/// Transport connects for these device ids wait here until the test completes them.
+final _holds = <String, Completer<void>>{};
 
 class _FakeTransport implements DeviceTransport {
   _FakeTransport(this.deviceId);
@@ -25,6 +30,8 @@ class _FakeTransport implements DeviceTransport {
   @override
   Future<void> connect() async {
     connects++;
+    final hold = _holds[deviceId];
+    if (hold != null) await hold.future;
     if (failNextConnect != null) {
       final error = failNextConnect;
       failNextConnect = null;
@@ -167,6 +174,32 @@ void main() {
     expect(service.connections.length, 2);
   });
 
+  test('a connect that hangs on one device does not hold up another', () async {
+    final hold = _holds[audioId] = Completer<void>();
+    addTearDown(_holds.clear);
+    final stuck = service.ensureConnection(audioId, force: true);
+    await Future<void>.delayed(Duration.zero);
+
+    final other = await service.ensureConnection(glassId, force: true).timeout(const Duration(seconds: 2));
+    expect(other?.status, DeviceConnectionState.connected);
+
+    hold.complete();
+    expect((await stuck)?.status, DeviceConnectionState.connected);
+  });
+
+  test('a cancelled connect that waited for the device lock connects nothing', () async {
+    final hold = _holds[audioId] = Completer<void>();
+    addTearDown(_holds.clear);
+    final first = service.ensureConnection(audioId, force: true);
+    await Future<void>.delayed(Duration.zero);
+    var cancelled = false;
+    final second = service.ensureConnection(audioId, force: true, cancelled: () => cancelled);
+    cancelled = true;
+    hold.complete();
+    await first;
+    expect(await second, isNull);
+  });
+
   test('an already connected device is reused rather than reconnected', () async {
     final first = await service.ensureConnection(audioId, force: true);
     final second = await service.ensureConnection(audioId, force: true);
@@ -245,6 +278,38 @@ void main() {
     expect(built[audioId]!.transport.disposed, isTrue);
     expect(service.connectionFor(glassId)?.status, DeviceConnectionState.connected);
     expect(built[glassId]!.transport.disposed, isFalse);
+  });
+
+  test('a device the accessory picker authorized connects without a scan or a saved entry', () async {
+    const pickedId = 'A1B2C3D4-0000-4000-8000-0000000000AA';
+    expect(await service.ensureConnection(pickedId, force: true), isNull, reason: 'unknown ids still do nothing');
+
+    service.addAuthorizedDevice(_device(pickedId, type: DeviceType.limitless));
+    final connection = await service.ensureConnection(pickedId, force: true);
+
+    expect(connection?.status, DeviceConnectionState.connected);
+    expect(built[pickedId]!.device.type, DeviceType.limitless);
+  });
+
+  test('forgetting a device also gives it back to the accessory setup', () async {
+    final removed = <String>[];
+    final accessoryService = DeviceService(
+      connectionBuilder: (device) => built[device.id] = _FakeConnection(device),
+      removeAccessory: (id) async {
+        removed.add(id);
+        return true;
+      },
+    );
+    await accessoryService.ensureConnection(audioId, force: true);
+    await accessoryService.forgetDevice(audioId);
+    expect(removed, [audioId]);
+
+    mockBleHostApi('unmanageDevice');
+    final failing = DeviceService(
+      connectionBuilder: (device) => _FakeConnection(device),
+      removeAccessory: (_) async => throw StateError('session gone'),
+    );
+    await failing.forgetDevice(glassId); // a failed removal never strands the forget
   });
 
   test('stopping the service tears down every connection', () async {

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/http/api/mcp_api.dart';
 import 'package:omi/backend/schema/mcp_api_key.dart';
+import 'package:omi/backend/schema/connector_access.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/services/agent_connect/agent_prompts.dart';
 import 'package:omi/services/agent_connect/zkr_share.dart';
@@ -19,19 +20,46 @@ final chatGptDirectoryUrl =
 Uri chatGptPromptUrl(String prompt) => Uri.https('chatgpt.com', '/', {'q': prompt});
 
 /// OAuth client ids that mean "ChatGPT holds a grant". The directory listing always grants under
-/// the prod id, even on a dev backend; mirrors backend `PUBLIC_CHATGPT_CLIENT_IDS`.
+/// the prod id, even on a dev backend. Fallback when served metadata is absent.
 const chatGptClientIds = {'omi-chatgpt-prod', 'omi-chatgpt-dev'};
 
-/// What the ChatGPT screens ask ChatGPT to read (backend `config/mcp_scopes.py`). The backend
+/// Fallback when the backend does not serve ChatGPT required scopes. The backend
 /// enforces each scope separately, so a grant missing one gets refused for that kind of question.
 const chatGptRequiredScopes = {'memories.read', 'conversations.read', 'action_items.read', 'goals.read'};
 
+/// Product name; never translated.
+const claudeBrandName = 'Claude';
+
+/// Claude's "Add custom connector" form. Claude has no one-tap listing for Omi yet, so the person
+/// pastes the server URL there and approves Omi's sign-in; that sign-in is the OAuth grant.
+final claudeConnectorUrl = Uri.parse('https://claude.ai/customize/connectors?modal=add-custom-connector');
+
+/// OAuth client ids that mean "Claude holds a grant", when the backend does not serve them.
+const claudeClientIds = {'omi-claude-prod', 'omi-claude-dev'};
+
+/// Hosts whose Client ID Metadata Document URLs identify Claude. Claude registers through a URL-form
+/// client id (CIMD) unless the person typed the advanced OAuth Client ID.
+const _claudeClientHosts = {'claude.ai', 'claude.com', 'anthropic.com'};
+
+/// Whether [clientId] is Claude: a registered id in [ids], or a metadata URL on a Claude host.
+bool isClaudeClientId(String clientId, {Set<String> ids = claudeClientIds}) {
+  if (ids.contains(clientId)) return true;
+  final uri = Uri.tryParse(clientId);
+  if (uri == null || uri.scheme != 'https') return false;
+  return _claudeClientHosts.any((host) => uri.host == host || uri.host.endsWith('.$host'));
+}
+
 /// Agents that run on their own computer. They cannot approve Omi in the phone's browser, so each
 /// gets its own MCP key, handed over through a one-time zkr link inside a copy-paste prompt.
+///
+/// Order is the order on screen: personal agents with their own computer, then the catch-all,
+/// which covers coding agents (Claude Code, Codex, Cursor) through the same generic prompt.
 enum ComputerAgent {
   grokBot('Grok Bot'),
   muse('Muse'),
   instinct('Instinct'),
+  hermes('Hermes'),
+  openClaw('OpenClaw'),
   other(null);
 
   const ComputerAgent(this.brandName);
@@ -61,9 +89,13 @@ class AgentConnections {
     required this.chatGptGrantIds,
     required this.agentKeys,
     this.chatGptMissingScopes = const {},
+    this.claudeGrantIds = const [],
   });
 
   final List<String> chatGptGrantIds;
+
+  /// Live grants Claude holds (a custom connector the person approved).
+  final List<String> claudeGrantIds;
   final Map<ComputerAgent, McpApiKey> agentKeys;
 
   /// Required scopes no live ChatGPT grant carries. Empty when the grants do not list scopes, so
@@ -72,6 +104,8 @@ class AgentConnections {
 
   bool get chatGptConnected => chatGptGrantIds.isNotEmpty;
 
+  bool get claudeConnected => claudeGrantIds.isNotEmpty;
+
   /// ChatGPT is connected but was approved without access the screens rely on; connecting again
   /// asks for it.
   bool get chatGptNeedsReconnect => chatGptConnected && chatGptMissingScopes.isNotEmpty;
@@ -79,20 +113,44 @@ class AgentConnections {
   /// ChatGPT can look up a conversation for "Ask About This Conversation".
   bool get chatGptCanReadConversations => chatGptConnected && !chatGptMissingScopes.contains('conversations.read');
 
-  AgentConnections withoutChatGpt() => AgentConnections(chatGptGrantIds: const [], agentKeys: agentKeys);
+  AgentConnections withoutChatGpt() =>
+      AgentConnections(chatGptGrantIds: const [], agentKeys: agentKeys, claudeGrantIds: claudeGrantIds);
+
+  AgentConnections withoutClaude() => AgentConnections(
+        chatGptGrantIds: chatGptGrantIds,
+        agentKeys: agentKeys,
+        chatGptMissingScopes: chatGptMissingScopes,
+      );
 
   AgentConnections withoutAgentKey(ComputerAgent agent) => AgentConnections(
         chatGptGrantIds: chatGptGrantIds,
         agentKeys: {...agentKeys}..remove(agent),
         chatGptMissingScopes: chatGptMissingScopes,
+        claudeGrantIds: claudeGrantIds,
       );
 
-  static AgentConnections from({required List<Map<String, dynamic>> grants, required List<McpApiKey> keys}) {
+  static AgentConnections from({
+    required List<Map<String, dynamic>> grants,
+    required List<McpApiKey> keys,
+    ConnectorAccess? chatGptAccess,
+    ConnectorAccess? claudeAccess,
+  }) {
+    final clientIds = chatGptAccess?.clientIds ?? chatGptClientIds;
+    final claudeIds = claudeAccess?.clientIds ?? claudeClientIds;
+    final requiredScopes = chatGptAccess?.requiredScopes ?? chatGptRequiredScopes;
     final live = [
       for (final grant in grants)
-        if (chatGptClientIds.contains(grant['client_id']) && isLiveGrant(grant) && grant['id'] is String) grant,
+        if (clientIds.contains(grant['client_id']) && isLiveGrant(grant) && grant['id'] is String) grant,
     ];
     final chatGpt = [for (final grant in live) grant['id'] as String];
+    final claude = [
+      for (final grant in grants)
+        if (grant['client_id'] is String &&
+            isClaudeClientId(grant['client_id'] as String, ids: claudeIds) &&
+            isLiveGrant(grant) &&
+            grant['id'] is String)
+          grant['id'] as String,
+    ];
     final scopes = <String>{
       for (final grant in live)
         if (grant['scopes'] is List) ...(grant['scopes'] as List).whereType<String>(),
@@ -105,7 +163,8 @@ class AgentConnections {
     return AgentConnections(
       chatGptGrantIds: chatGpt,
       agentKeys: agentKeys,
-      chatGptMissingScopes: scopes.isEmpty ? const {} : chatGptRequiredScopes.difference(scopes),
+      chatGptMissingScopes: scopes.isEmpty ? const {} : requiredScopes.difference(scopes),
+      claudeGrantIds: claude,
     );
   }
 }
@@ -113,7 +172,7 @@ class AgentConnections {
 /// The calls the Connect an Agent screens make. Fields are seams for tests.
 class AgentConnectService {
   AgentConnectService({
-    Future<List<Map<String, dynamic>>> Function()? loadGrants,
+    Future<McpOauthGrants> Function()? loadGrants,
     Future<void> Function(String grantId)? revokeGrant,
     Future<List<McpApiKey>> Function()? loadKeys,
     Future<McpApiKeyCreated> Function(String name)? createKey,
@@ -128,7 +187,7 @@ class AgentConnectService {
         _share = share ?? ((secret) => createZkrShare(secret, name: 'omi-mcp-key.txt')),
         _apiBase = apiBase;
 
-  final Future<List<Map<String, dynamic>>> Function() _loadGrants;
+  final Future<McpOauthGrants> Function() _loadGrants;
   final Future<void> Function(String grantId) _revokeGrant;
   final Future<List<McpApiKey>> Function() _loadKeys;
   final Future<McpApiKeyCreated> Function(String name) _createKey;
@@ -139,17 +198,41 @@ class AgentConnectService {
   Future<AgentConnections> load() async {
     final results = await Future.wait([_loadGrants(), _loadKeys()]);
     return AgentConnections.from(
-      grants: results[0] as List<Map<String, dynamic>>,
+      grants: (results[0] as McpOauthGrants).grants,
+      chatGptAccess: (results[0] as McpOauthGrants).chatGptAccess,
+      claudeAccess: (results[0] as McpOauthGrants).claudeAccess,
       keys: results[1] as List<McpApiKey>,
     );
   }
 
+  /// Whether anything at all reaches Omi over MCP: a live OAuth grant from any app, or any MCP key
+  /// (including keys made on the web or desktop). Throws when either list cannot load, so a caller
+  /// never mistakes "offline" for "nothing connected".
+  Future<bool> hasAnyConnection() async {
+    final results = await Future.wait([_loadGrants(), _loadKeys()]);
+    final grants = (results[0] as McpOauthGrants).grants;
+    final keys = results[1] as List<McpApiKey>;
+    return keys.isNotEmpty || grants.any(isLiveGrant);
+  }
+
   /// Whether ChatGPT can look up a conversation; grants only, for surfaces that do not show keys.
-  Future<bool> chatGptCanReadConversations() async =>
-      AgentConnections.from(grants: await _loadGrants(), keys: const []).chatGptCanReadConversations;
+  Future<bool> chatGptCanReadConversations() async {
+    final response = await _loadGrants();
+    return AgentConnections.from(
+      grants: response.grants,
+      keys: const [],
+      chatGptAccess: response.chatGptAccess,
+    ).chatGptCanReadConversations;
+  }
 
   Future<void> disconnectChatGpt(AgentConnections connections) =>
       Future.wait(connections.chatGptGrantIds.map(_revokeGrant));
+
+  Future<void> disconnectClaude(AgentConnections connections) =>
+      Future.wait(connections.claudeGrantIds.map(_revokeGrant));
+
+  /// The hosted MCP server URL a custom connector (Claude) is pointed at.
+  String get mcpServerUrl => hostedMcpUrl(_base);
 
   /// The prompt [agent] receives, with a placeholder where the one-time link goes. Shown before
   /// any key exists, so opening the sheet never creates one.

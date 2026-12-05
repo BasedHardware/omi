@@ -43,6 +43,41 @@ else:
 
 TABLE = "based-hardware.gcp_billing_export.gcp_billing_export_resource_v1_01B287_9348DC_02D256"
 MAX_BYTES = 2147483648  # 2 GiB ceiling per query
+# A long backfill window scans proportionally more partitions; the guard scales with the
+# window (still a hard ceiling, about $0.02 per extra GiB) instead of failing the backfill.
+MAX_BYTES_PER_DAY = 64 * 1024 * 1024
+
+
+# The margin usage classifier (SCA-5490). A row is variable only when it is a usage SKU of a
+# demand-driven service: Firestore read/write/delete ops, GCS Class A/B ops, the three
+# request-serving Cloud Run services, and CPU/RAM of the audio GKE node pools.
+MARGIN_CLASS_SQL = """
+SELECT DATE(usage_start_time) AS usage_day,
+       IF(project.id = 'based-hardware', 'prod', 'dev') AS project_class,
+       service.description AS service,
+       CASE WHEN service.description IN ('App Engine', 'Cloud Firestore') THEN 'firestore'
+            WHEN service.description = 'Cloud Storage' THEN 'gcs'
+            WHEN service.description = 'Cloud Run' THEN 'cloud_run'
+            WHEN service.description IN ('Compute Engine', 'Kubernetes Engine') THEN 'compute'
+            ELSE 'other' END AS margin_group,
+       CASE WHEN service.description IN ('App Engine', 'Cloud Firestore')
+              THEN REGEXP_CONTAINS(sku.description, r'Read Ops|Entity Writes|Entity Deletes')
+            WHEN service.description = 'Cloud Storage'
+              THEN REGEXP_CONTAINS(sku.description, r'Class A Operations|Class B Operations')
+            WHEN service.description = 'Cloud Run'
+              THEN IFNULL(resource.name, '') IN ('backend', 'backend-integration', 'backend-sync')
+            WHEN service.description IN ('Compute Engine', 'Kubernetes Engine')
+              THEN REGEXP_CONTAINS(IFNULL((SELECT l.value FROM UNNEST(labels) l
+                                           WHERE l.key = 'goog-k8s-node-pool-name' LIMIT 1), ''),
+                                   r'^(batch-pipeline|parakeet|nllb|engine-|diarizer|vad-|backend-listen|pusher)')
+                   AND REGEXP_CONTAINS(sku.description, r'(?i)core|ram')
+                   AND NOT REGEXP_CONTAINS(sku.description, r'(?i)nvidia|gpu')
+            ELSE FALSE END AS usage_variable,
+       ROUND(SUM({net}), 6) AS net
+FROM `{table}`
+{where}
+GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2, 3, 4, 5
+"""
 
 
 def one_time_case(events_path: pathlib.Path) -> str:
@@ -71,7 +106,20 @@ def classifier(events_path: pathlib.Path) -> str:
     return case_sql[: -len(" AS component,")]  # bare CASE ... END
 
 
+WINDOW_DAYS = 1
+SPEND_ONLY = False
+# Artefacts only the unit-cost allocation reads; a spend-only backfill never scans for them.
+ALLOCATION_ONLY = {"components", "resource_top", "recon"}
+
+
+def max_bytes() -> int:
+    return max(MAX_BYTES, (WINDOW_DAYS + 5) * MAX_BYTES_PER_DAY)
+
+
 def bq(sql: str, out: pathlib.Path, label: str, max_rows: int = 100000) -> dict:
+    if SPEND_ONLY and label in ALLOCATION_ONLY:
+        sys.stderr.write("  %-22s skipped (spend-only)\n" % label)
+        return {"skipped": True}
     job_id = "finops_%s_%d" % (label, int(dt.datetime.now().timestamp()))
     if AUTH_MODE == "cloudrun":
         stub = HERE / "bq_stub.py"
@@ -81,7 +129,7 @@ def bq(sql: str, out: pathlib.Path, label: str, max_rows: int = 100000) -> dict:
             "query",
             "--project_id=%s" % PROJECT,
             "--job_id=%s" % job_id,
-            "--maximum_bytes_billed=%d" % MAX_BYTES,
+            "--maximum_bytes_billed=%d" % max_bytes(),
             "--use_legacy_sql=false",
             "--format=json",
             "--max_rows=%d" % max_rows,
@@ -97,7 +145,7 @@ def bq(sql: str, out: pathlib.Path, label: str, max_rows: int = 100000) -> dict:
     cmd = (
         'source "%s" >/dev/null 2>&1; '
         "bq query --project_id=%s --job_id=%s --maximum_bytes_billed=%d "
-        "--use_legacy_sql=false --format=json --max_rows=%d" % (READONLY_ENV, PROJECT, job_id, MAX_BYTES, max_rows)
+        "--use_legacy_sql=false --format=json --max_rows=%d" % (READONLY_ENV, PROJECT, job_id, max_bytes(), max_rows)
     )
     p = subprocess.run(["bash", "-lc", cmd], input=sql, capture_output=True, text=True, timeout=1800)
     if p.returncode != 0:
@@ -129,7 +177,15 @@ def main() -> None:
     ap.add_argument("--start", required=True, help="first usage day, inclusive (YYYY-MM-DD)")
     ap.add_argument("--end", required=True, help="last usage day, inclusive (YYYY-MM-DD)")
     ap.add_argument("--raw", required=True)
+    ap.add_argument(
+        "--spend-only",
+        action="store_true",
+        help="only the artefacts the spend ledger reads (service/SKU and the margin usage split)",
+    )
     a = ap.parse_args()
+    global WINDOW_DAYS, SPEND_ONLY
+    SPEND_ONLY = a.spend_only
+    WINDOW_DAYS = (dt.date.fromisoformat(a.end) - dt.date.fromisoformat(a.start)).days + 1
 
     assert_readonly_identity()
     raw = pathlib.Path(a.raw)
@@ -209,6 +265,15 @@ GROUP BY 1,2,3,4 ORDER BY usage_day, net DESC
 """,
         raw / "gcp_day_service_sku.json",
         "service_sku",
+    )
+
+    # Margin usage split (SCA-5490, basis 2026-11-28.1): the usage SKUs of the services that
+    # carry both fixed and variable cost. Same rule as the margin producer's GCP_VAR_SQL;
+    # GPU SKUs stay fixed (the busy share is not in billing).
+    stats["margin_class"] = bq(
+        MARGIN_CLASS_SQL.format(table=TABLE, where=where, net=net),
+        raw / "gcp_day_margin_class.json",
+        "margin_class",
     )
 
     stats["recon"] = bq(

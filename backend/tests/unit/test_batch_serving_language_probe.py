@@ -34,17 +34,20 @@ def world(monkeypatch, tmp_path):
             raise RuntimeError('synthetic privacy read unavailable')
         if state.revoked:
             raise BatchPrivacyBlocked('privacy_generation_changed')
-        snapshots['user'] = {'language': state.language, 'transcription_preferences': {}}
-        snapshots['conversations'] = {
-            'synthetic-conversation': {'language': state.language, 'record_lane_owner': 'batch_sync_v1'}
-        }
+        # The probe guard asks for a decision only (snapshots=None); intake asks
+        # for the row export it consumes.
+        if snapshots is not None:
+            snapshots['user'] = {'language': state.language, 'transcription_preferences': {}}
+            snapshots['conversations'] = {
+                'synthetic-conversation': {'language': state.language, 'record_lane_owner': 'batch_sync_v1'}
+            }
         return ProtectionContext('standard', 0)
 
     def units(*args, **kwargs):
         for n in range(state.units):
             yield audio_unit(100 + n, b'\x01\x00' * 16000)
 
-    def stage(item, body):
+    def stage(item, body, *, record_origin):
         state.staged.append(item)
         state.staged_contexts.append(read_context(body))
         if getattr(state, 'after_stage', None):
@@ -80,7 +83,6 @@ def world(monkeypatch, tmp_path):
     state.funding = Mock(return_value=True)
     monkeypatch.setattr(funded_processing, 'consent_allows', state.consent)
     monkeypatch.setattr(stt_cap_dispatch, 'sync_allowed', state.funding)
-    monkeypatch.setattr(batch_language.language_gate, 'enforced_for', lambda *_: False)
     monkeypatch.setattr(batch_language, 'language_gate_shadow_enabled', lambda: False)
     state.model = Mock(return_value=None)
     monkeypatch.setattr(batch_language.language_gate, 'self_detect', state.model)

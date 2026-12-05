@@ -10,20 +10,20 @@ import sys
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 from google.api_core.exceptions import PreconditionFailed
 from google.cloud.exceptions import NotFound
 
-from config import audio_archive
+from config import audio_archive, rollout_cohorts
 from utils.other import storage
 from utils.other.audio_singleflight import coalesce_rebuild
 from utils.other.live_audio_archive import LiveAudioArchive
 from utils.other.raw_audio import CapturePack, WAL_FORMAT, decode_capture, provenance, wal_packets
-from utils.other.raw_audio_read import list_packs, read_pack, verified_pcm_paths
+from utils.other.raw_audio_read import list_packs, read_pack
 from utils.other.audio_opus import _get_opuslib
 from utils.other import audio_opus
-from utils import cloud_tasks
 from utils.other import audio_singleflight
 from utils.other import live_audio_archive
 
@@ -97,6 +97,8 @@ class Bucket:
 def buckets(monkeypatch):
     result = {'canonical': Bucket('canonical'), 'regional': Bucket('regional'), 'staging': Bucket('staging')}
     monkeypatch.setattr(storage, '_get_storage_client', lambda: SimpleNamespace(bucket=lambda name: result[name]))
+    # Live commits persist projection debt before acknowledging durable custody.
+    monkeypatch.setattr(live_audio_archive.record_projection_rebuild, 'mark_due', MagicMock())
     monkeypatch.setattr(storage, 'private_cloud_sync_bucket', 'canonical')
     monkeypatch.setattr(storage, 'syncing_local_bucket', 'staging')
     monkeypatch.setattr(storage.users_db, 'get_data_protection_level', lambda uid: 'standard')
@@ -107,7 +109,10 @@ def buckets(monkeypatch):
 
 def enable(monkeypatch, phase):
     monkeypatch.setenv(f'AUDIO_ARCHIVE_{phase}_ENABLED', 'true')
-    monkeypatch.setenv('AUDIO_ARCHIVE_UID_ALLOWLIST', 'owner')
+    monkeypatch.setenv('AUDIO_ARCHIVE_PERCENT', '0')
+    monkeypatch.setattr(
+        rollout_cohorts, '_membership_resolver', lambda uid, name, **kwargs: uid == 'owner' and name == 'audio-archive'
+    )
 
 
 @pytest.fixture
@@ -128,12 +133,9 @@ def native_opus(monkeypatch):
 
 @pytest.mark.parametrize('percent', ['nan', 'inf', '-1', '101', 'garbage'])
 def test_invalid_cohort_fails_closed(monkeypatch, percent):
-    enable(monkeypatch, 'SYNC')
-    monkeypatch.setenv('AUDIO_ARCHIVE_PERCENT', percent)
-    assert not audio_archive.admitted('owner', 'SYNC')
-    enable(monkeypatch, 'STOP_PCM')
-    monkeypatch.setenv('AUDIO_ARCHIVE_STOP_PCM_PERCENT', percent)
-    assert not audio_archive.admitted('owner', 'STOP_PCM')
+    enable(monkeypatch, 'REGIONAL_CACHE')
+    monkeypatch.setenv('AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT', percent)
+    assert not audio_archive.admitted('owner', 'REGIONAL_CACHE')
 
 
 def test_fleet_phases_ignore_the_shared_cohort_percent(monkeypatch):
@@ -147,19 +149,19 @@ def test_fleet_phases_ignore_the_shared_cohort_percent(monkeypatch):
 
 
 def test_flags_default_on_for_fleet_phases_and_off_for_staged(monkeypatch):
-    for var in ('AUDIO_ARCHIVE_LIVE_ENABLED', 'AUDIO_ARCHIVE_READ_ENABLED', 'AUDIO_ARCHIVE_STOP_PCM_ENABLED'):
+    for var in ('AUDIO_ARCHIVE_LIVE_ENABLED', 'AUDIO_ARCHIVE_READ_ENABLED'):
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.delenv('AUDIO_ARCHIVE_UID_ALLOWLIST', raising=False)
+    monkeypatch.setattr(rollout_cohorts, '_membership_resolver', lambda *args, **kwargs: False)
     monkeypatch.delenv('AUDIO_ARCHIVE_PERCENT', raising=False)
-    monkeypatch.delenv('AUDIO_ARCHIVE_STOP_PCM_PERCENT', raising=False)
     # P71 2026-10-22 ruling: the raw Opus dual-write and read preference are
     # default-on for everyone, without a percent cohort.
     assert audio_archive.admitted('owner', 'LIVE')
     assert audio_archive.admitted('other', 'READ')
+    # COALESCE graduated on 2026-11-09 and is admitted unconditionally.
+    assert audio_archive.admitted('owner', 'COALESCE')
     # Staged phases stay default-off.
-    for phase in ('STOP_PCM', 'SYNC', 'REGIONAL_CACHE', 'COALESCE'):
-        monkeypatch.delenv(f'AUDIO_ARCHIVE_{phase}_ENABLED', raising=False)
-        assert not audio_archive.admitted('owner', phase)
+    monkeypatch.delenv('AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED', raising=False)
+    assert not audio_archive.admitted('owner', 'REGIONAL_CACHE')
     # Kill switches.
     monkeypatch.setenv('AUDIO_ARCHIVE_LIVE_ENABLED', 'false')
     monkeypatch.setenv('AUDIO_ARCHIVE_READ_ENABLED', 'false')
@@ -167,30 +169,12 @@ def test_flags_default_on_for_fleet_phases_and_off_for_staged(monkeypatch):
     assert not audio_archive.admitted('owner', 'READ')
 
 
-def test_stop_pcm_ramps_on_its_own_percent_not_the_shared_one(monkeypatch):
-    enable(monkeypatch, 'STOP_PCM')
-    monkeypatch.delenv('AUDIO_ARCHIVE_UID_ALLOWLIST', raising=False)
-    # The shared percent is pinned at 100 fleet-wide for COALESCE; that must
-    # never expose STOP_PCM while its own ramp percent is 0.
-    monkeypatch.setenv('AUDIO_ARCHIVE_PERCENT', '100')
-    monkeypatch.setenv('AUDIO_ARCHIVE_STOP_PCM_PERCENT', '0')
-    assert not audio_archive.admitted('owner', 'STOP_PCM')
-    assert not audio_archive.admitted('other', 'STOP_PCM')
-    monkeypatch.setenv('AUDIO_ARCHIVE_STOP_PCM_PERCENT', '100')
-    assert audio_archive.admitted('owner', 'STOP_PCM')
-    assert audio_archive.admitted('other', 'STOP_PCM')
-    # Cohort stability: the same uid keeps its admission across calls.
-    monkeypatch.setenv('AUDIO_ARCHIVE_STOP_PCM_PERCENT', '50')
-    first = audio_archive.admitted('owner', 'STOP_PCM')
-    assert audio_archive.admitted('owner', 'STOP_PCM') == first
-
-
 def test_regional_cache_ramps_on_its_own_percent_not_the_shared_one(monkeypatch):
     enable(monkeypatch, 'REGIONAL_CACHE')
-    monkeypatch.delenv('AUDIO_ARCHIVE_UID_ALLOWLIST', raising=False)
+    monkeypatch.setattr(rollout_cohorts, '_membership_resolver', lambda *args, **kwargs: False)
     # The shared percent is pinned at 100 fleet-wide for COALESCE; that must
-    # never make REGIONAL_CACHE an instant 100% cutover when its enable flips,
-    # and its own ramp percent gates the flip exactly like STOP_PCM's.
+    # never make REGIONAL_CACHE an instant 100% cutover when its enable flips;
+    # its own ramp percent gates the flip.
     monkeypatch.setenv('AUDIO_ARCHIVE_PERCENT', '100')
     monkeypatch.setenv('AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT', '0')
     assert not audio_archive.admitted('owner', 'REGIONAL_CACHE')
@@ -259,22 +243,21 @@ def test_shared_writer_byte_exact_and_immutable(monkeypatch, buckets, encrypted)
     assert not buckets['regional'].blobs
 
 
-def test_offline_original_archived_before_decode(monkeypatch, buckets, tmp_path):
-    enable(monkeypatch, 'SYNC')
-    audio = tmp_path / 'audio_omi_opus_16000_1_fs160_1000.bin'
+def test_mobile_original_archived_before_decode(monkeypatch, buckets, tmp_path):
+    audio = tmp_path / 'audio_omimobilebatch001_opus_16000_1_fs160_1000.bin'
     # Even undecodable intake is preserved; archival never decodes or drops silence.
     audio.write_bytes(b'original-invalid-encoded-file')
     storage.archive_mobile_batch_raw_files('owner', [str(audio)])
     blob = next(iter(buckets['canonical'].blobs.values()))
     assert blob.data == audio.read_bytes()
-    assert blob.name.startswith('raw-sync/owner/')
+    assert blob.name.startswith('raw-mobile-batch/owner/')
     assert blob.metadata['frame_size'] == '160'
 
 
-def test_sync_off_does_not_gain_persistent_archive(monkeypatch, buckets, tmp_path):
-    enable(monkeypatch, 'SYNC')
-    monkeypatch.setattr(storage.users_db, 'get_user_private_cloud_sync_enabled', lambda uid: False)
-    storage.archive_mobile_batch_raw_files('owner', [str(tmp_path / 'audio_omi_opus_16000_1_fs160_1000.bin')])
+def test_device_sync_original_is_not_archived(buckets, tmp_path):
+    audio = tmp_path / 'audio_omi_opus_16000_1_fs160_1000.bin'
+    audio.write_bytes(b'original')
+    assert storage.archive_mobile_batch_raw_files('owner', [str(audio)]) == []
     assert not buckets['canonical'].blobs
 
 
@@ -286,8 +269,7 @@ def test_mobile_filename_cannot_claim_storage_consent(monkeypatch, buckets, tmp_
 
 
 def test_completed_job_links_archived_original_without_rewrite(monkeypatch, buckets, tmp_path):
-    enable(monkeypatch, 'SYNC')
-    audio = tmp_path / 'audio_omi_opus_16000_1_fs160_1000.bin'
+    audio = tmp_path / 'audio_omimobilebatch001_opus_16000_1_fs160_1000.bin'
     audio.write_bytes(b'original')
     paths = storage.archive_mobile_batch_raw_files('owner', [str(audio)])
     blob = buckets['canonical'].blob(paths[0])
@@ -349,27 +331,9 @@ def test_opus_replay_is_packet_exact_and_sample_exact(buckets, native_opus):
     assert read_pack(buckets['canonical'], path, 'owner') == b''.join(decoded)
 
 
-def test_stateful_opus_boundary_retirement_uses_capture_identity(buckets, native_opus):
-    opus = native_opus
-    encoder = opus.Encoder(16000, 1, opus.APPLICATION_VOIP)
-    decoder = opus.Decoder(16000, 1)
-    first = encoder.encode(struct.pack('<h', 1234) * 160, 160)
-    decoder.decode(first, 1920)
-    second = encoder.encode(struct.pack('<h', 4321) * 160, 160)
-    pcm = decoder.decode(second, 1920)
-    pack = CapturePack('opus', 16000)
-    pack.append(second, 'conversation', 1000, 160, decoded=pcm)
-    raw, metadata = pack.encoded()
-    path = storage.archive_capture_bytes('owner', raw, 'raw-live', 'conversation/0/0/1000', metadata)
-    chunk = {'timestamp': 1000, 'data': pcm, 'span': {'sample_rate': 16000, 'samples': 160}}
-    assert verified_pcm_paths(buckets['canonical'], 'owner', 'conversation', [chunk], 16000) == [path]
-    wrong = {**chunk, 'data': b'\x00\x00' * 160}
-    assert verified_pcm_paths(buckets['canonical'], 'owner', 'conversation', [wrong], 16000) is None
-
-
 @pytest.mark.asyncio
 async def test_retirement_parts_commit_before_minute_pcm_flush(monkeypatch, buckets):
-    for phase in ('LIVE', 'READ', 'STOP_PCM'):
+    for phase in ('LIVE', 'READ'):
         enable(monkeypatch, phase)
     host = SimpleNamespace(
         private_cloud_sync_enabled=True,
@@ -428,25 +392,6 @@ async def test_live_admission_is_session_stable_across_cohort_cache_expiry(monke
     # Exactly one LIVE evaluation per connection, taken while warm.
     assert calls['LIVE'] == 1
     assert not archive.packs
-
-
-def test_merge_worker_cohort_and_rollback_keep_pending_audience(monkeypatch):
-    enable(monkeypatch, 'SEPARATE_MERGE')
-    monkeypatch.setenv('AUDIO_MERGE_HANDLER_URL', 'https://sync.example/v2/audio-merge-jobs/run')
-    monkeypatch.setenv('AUDIO_MERGE_WORKER_URL', 'https://merge.example/v2/audio-merge-jobs/run')
-    assert cloud_tasks._audio_merge_handler_url('owner').startswith('https://merge.example')
-    assert cloud_tasks._audio_merge_handler_url('other').startswith('https://sync.example')
-    monkeypatch.setenv('AUDIO_ARCHIVE_SEPARATE_MERGE_ENABLED', 'false')
-    assert cloud_tasks._audio_merge_handler_url('owner').startswith('https://sync.example')
-    observed = []
-    monkeypatch.setattr(
-        cloud_tasks, 'verify_configured_cloud_tasks_oidc', lambda request, **kwargs: observed.append(kwargs) or 0
-    )
-    cloud_tasks.verify_audio_merge_cloud_tasks_oidc(SimpleNamespace())
-    assert observed[0]['audience'] == [
-        'https://sync.example/v2/audio-merge-jobs/run',
-        'https://merge.example/v2/audio-merge-jobs/run',
-    ]
 
 
 @pytest.mark.asyncio
@@ -535,7 +480,7 @@ def test_enhanced_capture_read_verifies_plaintext(monkeypatch, buckets):
 
 @pytest.mark.asyncio
 async def test_archive_failure_retains_pcm_path(monkeypatch, buckets):
-    for phase in ('LIVE', 'READ', 'STOP_PCM'):
+    for phase in ('LIVE', 'READ'):
         enable(monkeypatch, phase)
     host = SimpleNamespace(
         private_cloud_sync_enabled=True,
@@ -565,47 +510,39 @@ async def test_archive_failure_retains_pcm_path(monkeypatch, buckets):
     assert buckets['canonical'].blob(paths[0]).data == chunk['data']
 
 
-def test_pcm_retirement_requires_whole_byte_identical_coverage(monkeypatch, buckets):
+def test_raw_coverage_reads_back_and_never_replaces_the_pcm_write(monkeypatch, buckets):
     pcm = b'\x00\x01' * 160
     pack = CapturePack('pcm16', 16000)
     pack.append(pcm, 'conversation', 1000, 160)
     raw, metadata = pack.encoded()
     path = storage.archive_capture_bytes('owner', raw, 'raw-live', 'conversation/0/0', metadata)
-    chunk = {'timestamp': 1000, 'data': pcm, 'span': {'sample_rate': 16000, 'samples': 160}}
-    assert verified_pcm_paths(buckets['canonical'], 'owner', 'conversation', [chunk], 16000) == [path]
-    assert (
-        verified_pcm_paths(buckets['canonical'], 'owner', 'conversation', [{**chunk, 'data': b'\x01\x01' * 160}], 16000)
-        is None
-    )
-    assert (
-        verified_pcm_paths(buckets['canonical'], 'owner', 'conversation', [{**chunk, 'timestamp': 999}], 16000) is None
-    )
-    assert verified_pcm_paths(buckets['canonical'], 'owner', 'conversation', [chunk], 8000) is None
-    enable(monkeypatch, 'STOP_PCM')
     enable(monkeypatch, 'READ')
-    assert storage.upload_audio_chunks_batch([chunk], 'owner', 'conversation', sample_rate=16000) == [path]
-    assert not any(name.startswith('chunks/') for name in buckets['canonical'].blobs)
-    # Rolling writes back preserves committed raw reads; READ stays on after phase C.
-    monkeypatch.setenv('AUDIO_ARCHIVE_STOP_PCM_ENABLED', 'false')
+    # Committed raw coverage alone is readable as the conversation's audio.
     chunks = storage.list_audio_chunks('owner', 'conversation')
     assert len(chunks) == 1
     assert storage.download_audio_chunks_and_merge('owner', 'conversation', [1000]) == pcm
+    # Full byte-identical raw coverage never skips the decoded PCM16 chunk write.
+    chunk = {'timestamp': 1000, 'data': pcm, 'span': {'sample_rate': 16000, 'samples': 160}}
+    paths = storage.upload_audio_chunks_batch([chunk], 'owner', 'conversation', sample_rate=16000)
+    assert paths and all(name.startswith('chunks/owner/conversation/') for name in paths)
+    assert buckets['canonical'].blob(paths[0]).data == pcm
     blob = buckets['canonical'].blob(path)
     blob.data = b'corrupt'
     with pytest.raises(ValueError, match='checksum'):
         read_pack(buckets['canonical'], path, 'owner')
 
 
-def test_sync_rendition_uses_regional_and_remains_readable_after_rollback(monkeypatch, buckets):
-    enable(monkeypatch, 'SYNC')
-    enable(monkeypatch, 'REGIONAL_CACHE')
+def test_sync_rendition_in_the_regional_bucket_remains_readable(monkeypatch, buckets):
     monkeypatch.setenv('BUCKET_AUDIO_DERIVED', 'regional')
     monkeypatch.setattr(storage, 'encode_pcm_to_opus', lambda data: b'derived-opus')
     monkeypatch.setattr(storage, 'decode_opus_to_pcm', lambda data, **kwargs: b'\x01\x00' * 160)
     path = storage.upload_audio_chunk(b'\x01\x00' * 160, 'owner', 'conversation', 1000, 'standard')
-    assert not buckets['canonical'].blobs
-    assert buckets['regional'].blob(path).metadata['canonical'] == 'false'
-    monkeypatch.setenv('AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED', 'false')
+    assert buckets['canonical'].blob(path).metadata['canonical'] == 'false'
+    # A rendition the retired regional sync routing may have left in the
+    # derived bucket stays listed and readable from there.
+    blob = buckets['canonical'].blobs.pop(path)
+    blob.bucket = buckets['regional']
+    buckets['regional'].blobs[path] = blob
     chunks = storage.list_audio_chunks('owner', 'conversation')
     assert chunks[0]['bucket'] == 'regional'
     assert storage.download_audio_chunks_and_merge('owner', 'conversation', [1000]) == b'\x01\x00' * 160
@@ -720,13 +657,6 @@ def test_raw_playback_requires_read_phase(monkeypatch, buckets):
     assert storage.download_and_decode_chunk_blob(buckets['canonical'], 'raw-live/owner/c/a', 'owner', 16000) is None
 
 
-def test_missing_merge_worker_retains_current_handler(monkeypatch):
-    enable(monkeypatch, 'SEPARATE_MERGE')
-    monkeypatch.delenv('AUDIO_MERGE_WORKER_URL', raising=False)
-    monkeypatch.setenv('AUDIO_MERGE_HANDLER_URL', 'https://legacy/run')
-    assert cloud_tasks._audio_merge_handler_url('owner') == 'https://legacy/run'
-
-
 def test_conversation_purge_covers_raw_links_and_regional_objects(monkeypatch, buckets):
     monkeypatch.setenv('BUCKET_AUDIO_DERIVED', 'regional')
     for name in ('canonical', 'regional'):
@@ -773,23 +703,3 @@ def test_merged_into_links_owner_packs_before_raw_and_derived_cleanup(monkeypatc
     else:
         storage.delete_conversation_audio_files('owner', 'source', merged_into='target')
         assert not buckets['canonical'].blobs and not buckets['regional'].blobs
-
-
-def test_retired_pcm_still_reaches_optional_owner_pack_archive(monkeypatch, buckets):
-    pcm = b'\x01\x00' * 160
-    pack = CapturePack('pcm16', 16000)
-    pack.append(pcm, 'conversation', 1000, 160)
-    raw, metadata = pack.encoded()
-    path = storage.archive_capture_bytes('owner', raw, 'raw-live', 'conversation/0/a', metadata)
-    enable(monkeypatch, 'READ')
-    enable(monkeypatch, 'STOP_PCM')
-    monkeypatch.setenv('AUDIO_CANONICAL_PACKING_ENABLED', 'true')
-    monkeypatch.setattr(storage.conversation_tombstones, 'is_deleted', lambda *args: False)
-    forward = object()
-    monkeypatch.setattr(storage, 'get_canonical_audio_bucket', lambda: forward)
-    seen = []
-    monkeypatch.setattr(storage.audio_packs, 'archive_capture', lambda *args, **kwargs: seen.append(args))
-    chunk = {'timestamp': 1000, 'data': pcm, 'span': {'sample_rate': 16000, 'samples': 160}}
-    assert storage.upload_audio_chunks_batch([chunk], 'owner', 'conversation', sample_rate=16000) == [path]
-    assert seen == [(forward, 'owner', pcm)]
-    assert not any(name.startswith('chunks/') for name in buckets['canonical'].blobs)

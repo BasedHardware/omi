@@ -58,6 +58,7 @@ def _rate_limit_stubs():
 
     redis_pkg = ModuleType("redis")
     redis_pkg.Redis = MagicMock
+    redis_pkg.RedisError = _RedisError
     redis_exceptions = ModuleType("redis.exceptions")
     redis_exceptions.RedisError = _RedisError
     redis_pkg.exceptions = redis_exceptions
@@ -110,6 +111,10 @@ def _rate_limit_stubs():
 
 class TestRatePolicies(unittest.TestCase):
     """Validate rate limit policy definitions."""
+
+    def test_snapshot_start_and_page_budgets_are_independent(self):
+        self.assertEqual(RATE_POLICIES['spaces:snapshot'], (30, 3600))
+        self.assertEqual(RATE_POLICIES['spaces:snapshot_page'], (600, 60))
 
     def test_all_policies_have_valid_structure(self):
         for name, (max_req, window) in RATE_POLICIES.items():
@@ -265,6 +270,10 @@ class TestBoostExemption(unittest.TestCase):
 def test_transcript_upload_budget_ignores_boost():
     assert 'import:upload' in BOOST_EXEMPT_POLICIES
     assert get_effective_limit('import:upload', boost=100) == (30, 3600)
+
+
+def test_task_presence_keeps_its_read_budget_under_production_boost():
+    assert get_effective_limit('conversations:task-presence', boost=100) == (120, 3600)
 
 
 class TestShadowMode(unittest.TestCase):
@@ -716,8 +725,16 @@ class TestRouterWiring(unittest.TestCase):
 
     def test_conversations_router_has_rate_limits(self):
         matches = self._grep_file("routers/conversations.py", r"with_rate_limit.*conversations:")
-        # create, reprocess, topic, search, merge, and events = 6 endpoints
-        self.assertEqual(len(matches), 6, f"conversations.py expected 6 rate limits, got {len(matches)}")
+        self.assertEqual(len(matches), 5, f"conversations.py expected 5 standard rate limits, got {len(matches)}")
+        self.assertEqual(len(self._grep_file("routers/conversations.py", r"Depends\(_reserve_reprocess_slot\)")), 1)
+        self.assertEqual(
+            len(
+                self._grep_file(
+                    "routers/conversations.py", r"auth\.reserve_rate_limit_inline\(uid, _REPROCESS_RATE_POLICY\)"
+                )
+            ),
+            1,
+        )
 
     def test_chat_router_has_rate_limits(self):
         matches = self._grep_file("routers/chat.py", r"with_rate_limit.*(?:chat:|voice:|file:)")

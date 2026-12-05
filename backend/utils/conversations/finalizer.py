@@ -15,13 +15,17 @@ from enum import Enum
 from fastapi import HTTPException
 from config.batch_pipeline import RecordOwnerContention
 from config.merge_before_processing import enabled as merge_before_processing_enabled
+from utils.llm.background_flex import background_flex
 from utils.enrichment.admission import ConversationAbsorbed
 from config.server_batch import owned as server_batch_owned
 from config.server_batch import has_audio as server_batch_has_audio
-from config.episodes import episodes_enabled_for
-from config.episode_attach import noop_schedule_enabled
+from config.server_batch import live_audio_uncommitted as server_batch_live_audio_uncommitted
+from config.server_batch import proven_empty as server_batch_proven_empty
 from config.rollout_cohorts import warm_rollout_cohorts
 
+from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
+from models.finalization_owner import CUSTODY_FIELD, FinalizationOwnedElsewhere, python_owns_finalization
+from utils.sync.processing_hold import ProcessingDeferred
 from database import conversations as conversations_db
 from database import conversation_finalization_jobs as finalization_jobs_db
 from database.firestore_read_metrics import FirestoreReadSite
@@ -33,9 +37,9 @@ from utils.conversations.factory import deserialize_conversation
 from utils.conversations.call_metadata import apply_call_metadata
 from utils.conversations.duplicate_capture import link_duplicate_captures
 from utils.conversations.location import async_resolve_geolocation
-from utils.conversations.episode_runtime import process_with_episode_budget
 from utils.conversations.processing_trigger import is_recovery_trigger
 from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.conversations.recovery import recovery_minimum_terminal_enabled
 from utils.conversations.smart_merge import (
     _INCOMPLETE_CODES,  # pyright: ignore[reportPrivateUsage] — the closed incomplete-code set this boundary must reuse, never re-declare
     SmartMergeIncomplete,
@@ -56,13 +60,18 @@ from utils.conversations.process_conversation import (
 )
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.lifecycle_clocks import overlap_snapshot
-from utils.episodes.client_gate import client_seen as episode_client_seen
-from utils.episodes.finalize import close_now as close_episode_now
-from utils.episodes.finalize import skip_unchanged_schedule
 from utils.conversations.summary_delivery import finalization_pending
+from utils.llm.finalization_notes_operation import (
+    INTERRUPTED_APPLIED_REVISION_FIELD,
+    interrupted_notes_active,
+    recover_interrupted_notes,
+)
 from utils.executors import db_executor, lifecycle_executor, run_blocking
 from utils.metrics import OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL
-from utils.llm.gateway_error_contract import GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL
+from utils.llm.gateway_error_contract import (
+    GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL,
+    is_retryable_processing_http_exception,
+)
 from utils.observability.finalization import (
     RECORD_REGISTER_REFUSED,
     classify_finalization_failure,
@@ -127,99 +136,16 @@ def _save_summary_vector_fail_soft(uid: str, conversation) -> None:
         )
 
 
-EPISODE_FINALIZE_TIMEOUT_SECONDS = 30.0
-EPISODE_CLOSE_TIMEOUT_SECONDS = 5.0
-
-
-def record_episode_finalized(uid: str, conversation_id: str, row: Any, **kwargs: Any) -> str:
-    """Deferred import: the episodes overlay (and its Firestore transaction helpers) loads only
-    when a conversation actually finalizes, never at finalizer import."""
-    from utils.episodes.service import on_conversation_finalized
-
-    return on_conversation_finalized(uid, conversation_id, row, **kwargs)
-
-
-async def _episode_after_finalization(
-    uid: str,
-    conversation_id: str,
-    row: Any,
-    trigger: ProcessingTrigger,
-    *,
-    absorbed_from: str | None = None,
-) -> None:
-    """Live episode bookkeeping after the job completed; never affects finalization.
-
-    Runs after ``complete_finalization_fanout``, so a slow or failing episode
-    update can neither delay nor fail the conversation (``utils/episodes``).
-    """
-    if not row:
-        return
-    try:
-        if trigger == ProcessingTrigger.SYNC_UPDATE and episodes_enabled_for(uid) and noop_schedule_enabled():
-            try:
-                unchanged = await asyncio.wait_for(
-                    run_blocking(
-                        db_executor,
-                        skip_unchanged_schedule,
-                        uid,
-                        conversation_id,
-                        row,
-                        finalized=True,
-                        absorbed_from=absorbed_from,
-                    ),
-                    timeout=EPISODE_CLOSE_TIMEOUT_SECONDS,
-                )
-            except Exception:
-                unchanged = False  # A slow/unavailable memo must retain the full hook.
-            if unchanged:
-                return
-        await asyncio.wait_for(
-            run_blocking(
-                lifecycle_executor(uid, episode=True),
-                record_episode_finalized,
-                uid,
-                conversation_id,
-                row,
-                trigger=trigger.value,
-                absorbed_from=absorbed_from,
-            ),
-            timeout=EPISODE_FINALIZE_TIMEOUT_SECONDS,
-        )
-    except Exception as error:
-        logger.warning('event=episode_finalize outcome=error exception_type=%s', type(error).__name__)
-
-
-async def _episode_at_finalization_start(uid: str, conversation_id: str, row: Any, trigger: ProcessingTrigger) -> None:
-    """Close the live episode when the finalize starts; bounded, and never affects finalization."""
-    if not row or not episodes_enabled_for(uid):
-        return
-    try:
-        await asyncio.wait_for(
-            run_blocking(db_executor, close_episode_now, uid, conversation_id, trigger, row.get('source')),
-            timeout=EPISODE_CLOSE_TIMEOUT_SECONDS,
-        )
-    except Exception as error:
-        logger.warning('event=episode_finalize_close outcome=error exception_type=%s', type(error).__name__)
-
-
-async def _episode_after_absorb(uid: str, donor_id: str, trigger: ProcessingTrigger) -> None:
-    if not episodes_enabled_for(uid):
-        return
-    try:
-        # No capable client, no episode to repoint: skip the donor read (utils/episodes/client_gate.py).
-        if not await run_blocking(db_executor, episode_client_seen, uid):
-            return
-        donor = await run_blocking(db_executor, conversations_db.get_conversation, uid, donor_id)
-        survivor_id = ((donor or {}).get('smart_merge') or {}).get('survivor_id')
-        if not survivor_id:
-            return
-        await _episode_after_finalization(uid, str(survivor_id), donor, trigger, absorbed_from=donor_id)
-    except Exception as error:
-        logger.warning('event=episode_finalize outcome=error exception_type=%s', type(error).__name__)
+class ServerBatchArchiveNotClosed(RuntimeError):
+    """The batch producer has not published the archive-close barrier."""
 
 
 class ConversationFinalizationError(RuntimeError):
-    """A retryable persisted-conversation finalization failure."""
+    """A persisted-conversation failure classified by its owning entrypoint.
+
+    Generic processing_failed wrappers retain their exception chain; absent
+    evidence of a transient cause, entrypoints apply the deterministic cap.
+    """
 
     def __init__(self, code: str):
         self.code = code
@@ -230,18 +156,43 @@ class ConversationFinalizationDisposition(str, Enum):
     completed = 'completed'
     fenced = 'fenced'
     deferred = 'deferred'
+    discarded = 'discarded'
 
 
 def _record_registration_required(row: dict[str, Any]) -> bool:
-    """Retain native audio obligations unless a closed archive proves no input."""
-    return row.get('record_lane_owner') == 'batch_live_v1' and not (
-        server_batch_owned(row)
-        and row.get('server_batch_audio_closed') is True
-        and row.get('server_batch_audio_received') is False
-        and not row.get('record_upload_failed')
-        and not row.get('record_upload_sessions')
-        and not server_batch_has_audio(row)
+    """Retain required audio obligations; discarded and proven-empty rows have none."""
+    return (
+        row.get('record_lane_owner') == 'batch_live_v1'
+        and not row.get('discarded')
+        and not server_batch_proven_empty(row)
     )
+
+
+# The listen session commits the audio it holds with the next frame after its rollover, or at teardown.
+LIVE_ARCHIVE_COMMIT_WAIT_SECONDS = 3.0
+LIVE_ARCHIVE_COMMIT_POLL_SECONDS = 0.5
+
+
+async def _await_live_archive_commit(uid: str, conversation_id: str, conversation_data: dict) -> dict:
+    """Wait for the live session to commit the audio of a recording finished inside its first archive window.
+
+    Returns the newest row. A row deleted mid-wait returns the last one seen; the deferred replay's
+    admission read then applies the missing-row handling.
+    """
+    deadline = asyncio.get_running_loop().time() + LIVE_ARCHIVE_COMMIT_WAIT_SECONDS
+    while server_batch_live_audio_uncommitted(conversation_data) and asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(LIVE_ARCHIVE_COMMIT_POLL_SECONDS)
+        latest = await run_blocking(
+            db_executor,
+            conversations_db.get_conversation,
+            uid,
+            conversation_id,
+            read_site=FirestoreReadSite.FINALIZER_JOB_REPLAY,
+        )
+        if not latest:
+            break
+        conversation_data = latest
+    return conversation_data
 
 
 async def finalize_persisted_conversation(
@@ -254,6 +205,7 @@ async def finalize_persisted_conversation(
     lease_epoch: int,
     trigger: ProcessingTrigger = ProcessingTrigger.CAPTURE_END,
     final_attempt: bool = False,
+    background_flex_eligible: bool = False,
 ) -> ConversationFinalizationDisposition:
     """Finalize persisted data once the caller has acquired the job lease.
 
@@ -275,9 +227,50 @@ async def finalize_persisted_conversation(
         and not conversation.transcript_segments
         and not getattr(conversation, 'photos', None)
     ):
+        wait_for_archive = (
+            trigger is ProcessingTrigger.CLIENT_FINALIZE
+            and not conversation_data.get('discarded')
+            and server_batch_live_audio_uncommitted(conversation_data)
+        )
+        if wait_for_archive:
+            conversation_data = await _await_live_archive_commit(uid, conversation_id, conversation_data)
+        if conversation_data.get('discarded'):
+            if not await run_blocking(
+                db_executor,
+                lifecycle_service.complete_discarded_server_batch_fanout,
+                uid,
+                conversation_id,
+                finalization_job_id,
+                dispatch_generation,
+                lease_epoch,
+            ):
+                raise ConversationFinalizationError('fanout_completion_conflict')
+            logger.info('event=server_batch_finalization outcome=discarded')
+            return ConversationFinalizationDisposition.discarded
+        if wait_for_archive and server_batch_live_audio_uncommitted(conversation_data):
+            # Yield the lease without spending an attempt; the job and the held audio stay untouched.
+            try:
+                yielded = await run_blocking(
+                    db_executor,
+                    finalization_jobs_db.mark_finalization_retryable,
+                    finalization_job_id,
+                    dispatch_generation,
+                    lease_epoch,
+                    finalization_jobs_db.LIVE_ARCHIVE_UNCOMMITTED,
+                    count_attempt=False,
+                )
+            except finalization_jobs_db.LiveArchiveWaitExpired:
+                # Bounded: fall through to the counted not-closed retry below.
+                logger.warning('event=live_archive_wait outcome=expired')
+            else:
+                return (
+                    ConversationFinalizationDisposition.deferred
+                    if yielded
+                    else ConversationFinalizationDisposition.fenced
+                )
         if not server_batch_has_audio(conversation_data):
             if not conversation_data.get('server_batch_audio_closed'):
-                raise RuntimeError('server batch archive is not closed')
+                raise ServerBatchArchiveNotClosed('server batch archive is not closed')
             if not await run_blocking(
                 db_executor,
                 lifecycle_service.delete_empty_recording_conversation,
@@ -307,8 +300,6 @@ async def finalize_persisted_conversation(
         if completion != 'completed':
             raise RuntimeError('desktop batch completion fenced')
         return ConversationFinalizationDisposition.completed
-    await _episode_at_finalization_start(uid, conversation_id, conversation_data, trigger)
-
     silent_backfill = trigger is ProcessingTrigger.SILENT_BACKFILL
 
     if not silent_backfill and conversation.status != ConversationStatus.completed:
@@ -367,7 +358,6 @@ async def finalize_persisted_conversation(
                     lease_epoch,
                 ):
                     raise ConversationFinalizationError('fanout_completion_conflict')
-                await _episode_after_absorb(uid, conversation_id, trigger)
                 return ConversationFinalizationDisposition.completed
             if fanout['status'] in {'completed', 'fenced'}:
                 return ConversationFinalizationDisposition(fanout['status'])
@@ -411,26 +401,37 @@ async def finalize_persisted_conversation(
         persistence: dict[str, bool] = {'owned': True}
         derived_effects: list = []
         derived_disposition: list[DerivedEffectsDisposition] = [DerivedEffectsDisposition.RUN]
-        if conversation.status != ConversationStatus.completed or finalization_pending(
-            conversation_data, uid, finalization_job_id
+        source_revision = conversation_data.get('sync_content_revision')
+        handback_pending = interrupted_notes_active() and (
+            (conversation_data.get(CUSTODY_FIELD) or {}).get(INTERRUPTED_APPLIED_REVISION_FIELD) != source_revision
+        )
+        if (
+            handback_pending
+            or conversation.status != ConversationStatus.completed
+            or finalization_pending(conversation_data, uid, finalization_job_id)
         ):
-            conversation = await run_blocking(
-                lifecycle_executor(uid),
-                process_with_episode_budget,
-                process_conversation,
-                uid,
-                resolved_language,
-                conversation,
-                trigger=trigger,
-                user_kept=bool(conversation_data.get('sync_relevance_user_kept')),
-                recovery_transcript_decoded=conversation_data.get('_recovery_transcript_decoded') is True,
-                defer_derived_effects=True,
-                finalization_fence=(finalization_job_id, dispatch_generation, lease_epoch),
-                persistence_observer=lambda owned: persistence.__setitem__('owned', owned),
-                derived_effects_observer=derived_effects.append,
-                derived_effects_disposition_observer=lambda d: derived_disposition.__setitem__(0, d),
-            )
-        elif conversation_data.get(TERMINAL_NO_DERIVED_EFFECTS_FIELD):
+            async with recover_interrupted_notes(uid, source_revision):
+                with background_flex(
+                    conversation.finished_at if background_flex_eligible else None,
+                    features=frozenset({'conv_structure'}),
+                ):
+                    conversation = await run_blocking(
+                        lifecycle_executor(uid),
+                        process_conversation,
+                        uid,
+                        resolved_language,
+                        conversation,
+                        trigger=trigger,
+                        user_kept=bool(conversation_data.get('sync_relevance_user_kept')),
+                        recovery_transcript_decoded=conversation_data.get('_recovery_transcript_decoded') is True,
+                        defer_derived_effects=True,
+                        finalization_fence=(finalization_job_id, dispatch_generation, lease_epoch),
+                        recovery_final_attempt=final_attempt or recovery_minimum_terminal_enabled(),
+                        persistence_observer=lambda owned: persistence.__setitem__('owned', owned),
+                        derived_effects_observer=derived_effects.append,
+                        derived_effects_disposition_observer=lambda d: derived_disposition.__setitem__(0, d),
+                    )
+        elif conversation_data.get(TERMINAL_NO_DERIVED_EFFECTS_FIELD) or conversation_data.get('recording'):
             # The coordinator persisted a no-effects result (including budget waiting).
             # That write is durable; this request-scoped default is not. A
             # completed replay skips process_conversation, so restore the
@@ -462,7 +463,10 @@ async def finalize_persisted_conversation(
 
         # Producer rollback never abandons an already reserved retained recording.
         # Persist its obligation before the finalization job can complete.
-        if _record_registration_required(conversation_data):
+        # Processing may have persisted a discard or revival after the initial read.
+        # Preserve that result while retaining the raw archive/producer metadata.
+        conversation_discarded = bool(getattr(conversation, 'discarded', False))
+        if _record_registration_required({**conversation_data, 'discarded': conversation_discarded}):
             stage = 'record_registration'
             if not await run_blocking(
                 db_executor, register_recording, uid, {**conversation_data, **conversation.model_dump()}
@@ -479,12 +483,14 @@ async def finalize_persisted_conversation(
         # action/goal, audio, webhook, memory) so a losing finalizer produces
         # zero canonical side effects (#10468 r5).
         stage = 'fanout_claim'
+        claim_kwargs = {'expected_discarded': True} if conversation_discarded else {}
         fanout = await run_blocking(
             db_executor,
             lifecycle_service.claim_finalization_fanout,
             finalization_job_id,
             dispatch_generation,
             lease_epoch,
+            **claim_kwargs,
         )
         if silent_backfill:
             if fanout['status'] == 'completed':
@@ -518,7 +524,6 @@ async def finalize_persisted_conversation(
                     lease_epoch,
                 ):
                     raise ConversationFinalizationError('fanout_completion_conflict')
-                await _episode_after_absorb(uid, conversation_id, trigger)
                 return ConversationFinalizationDisposition.completed
         stage = 'duplicate_capture'
         if fanout['status'] in {'claimed', 'completed'}:
@@ -537,7 +542,6 @@ async def finalize_persisted_conversation(
             # summary-vector emission below the claim branch is unreachable on
             # this path, so run the same fail-soft freshness guard here; a
             # summary-vector failure never fails finalization (#21111 gap).
-            latest_data = None
             try:
                 latest_data = await run_blocking(db_executor, conversations_db.get_conversation, uid, conversation_id)
                 latest = deserialize_conversation(latest_data) if latest_data else None
@@ -546,6 +550,7 @@ async def finalize_persisted_conversation(
                     and latest_data is not None
                     and not latest_data.get('deleted', False)
                     and not getattr(latest, 'discarded', False)
+                    and getattr(latest, 'recording', False) is not True
                     and getattr(latest, 'structured', None)
                     and latest.structured == getattr(conversation, 'structured', None)
                 ):
@@ -555,7 +560,6 @@ async def finalize_persisted_conversation(
             except Exception as error:
                 OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome='error').inc()
                 logger.warning('summary_vector outcome=error exception_type=%s', type(error).__name__)
-            await _episode_after_finalization(uid, conversation_id, latest_data, trigger)
             return ConversationFinalizationDisposition.completed
         if fanout['status'] == 'fenced':
             logger.info(
@@ -573,7 +577,10 @@ async def finalize_persisted_conversation(
         # the empty-bundle memory fallback, and third-party app webhooks. Capture
         # receipt, keyframes, and arrival intent are not derived intelligence
         # (§1.7) and must still run so a free-tier desktop meeting wakes Chat.
-        skip_derived_effects = derived_disposition[0] == DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS
+        skip_derived_effects = (
+            bool(conversation_data.get('recording'))
+            or derived_disposition[0] == DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS
+        )
         stage = 'derived_effects'
         from utils.conversations.demand_processing import lazy_enrichment_enabled
 
@@ -589,16 +596,15 @@ async def finalize_persisted_conversation(
             await run_blocking(db_executor, mark_effects, uid, conversation_id, resolved_language)
         # Index enriched notes behind the winning claim, independently of apps.
         # Await fail-soft so worker exit cannot strand an embedding request.
-        episode_row = None
         try:
             latest_data = await run_blocking(db_executor, conversations_db.get_conversation, uid, conversation_id)
-            episode_row = latest_data
             latest = deserialize_conversation(latest_data) if latest_data else None
             if (
                 latest
                 and latest_data is not None
                 and not latest_data.get('deleted')
                 and not getattr(latest, 'discarded', False)
+                and getattr(latest, 'recording', False) is not True
                 and getattr(latest, 'structured', None)
             ):
                 # The claim does not return its document. Re-read after claim/merge;
@@ -628,13 +634,19 @@ async def finalize_persisted_conversation(
                 conversation_id,
             )
         elif derived_effects:
-            await run_blocking(lifecycle_executor(uid), derived_effects[0])
+            with background_flex(
+                conversation.finished_at if background_flex_eligible else None, features=frozenset({'memory_l1'})
+            ):
+                await run_blocking(lifecycle_executor(uid), derived_effects[0])
         elif not lazy_effects and not getattr(conversation, 'discarded', False):
             # A finalization job owns a durable lease. Keep canonical memory
             # extraction inside that lease so a temporary fail-closed gate
             # leaves the job retryable instead of dropping the source.
             stage = 'memory_extraction'
-            await run_blocking(lifecycle_executor(uid), extract_memories, uid, conversation)
+            with background_flex(
+                conversation.finished_at if background_flex_eligible else None, features=frozenset({'memory_l1'})
+            ):
+                await run_blocking(lifecycle_executor(uid), extract_memories, uid, conversation)
         stage = 'integrations'
         if not skip_derived_effects:
             await trigger_external_integrations(
@@ -686,7 +698,6 @@ async def finalize_persisted_conversation(
         if not fanout_completed:
             raise ConversationFinalizationError('fanout_completion_conflict')
         schedule_person_voice_learning_retry(uid, conversation_id)
-        await _episode_after_finalization(uid, conversation_id, episode_row, trigger)
         return ConversationFinalizationDisposition.completed
     except ConversationAbsorbed:
         # The absorb transaction fenced the job lease and replaced the donor
@@ -700,20 +711,40 @@ async def finalize_persisted_conversation(
         )
         if fanout['status'] not in {'fenced', 'completed'}:
             raise ConversationFinalizationError('absorbed_fanout_conflict')
-        await _episode_after_absorb(uid, conversation_id, trigger)
         return ConversationFinalizationDisposition(fanout['status'])
     except Exception as error:
+        if isinstance(error, FinalizationOwnedElsewhere):
+            return ConversationFinalizationDisposition.fenced
+        if isinstance(error, ProcessingDeferred) and error.reason == FINALIZATION_OWNER_REFUSAL:
+            yielded = await run_blocking(
+                db_executor,
+                finalization_jobs_db.mark_finalization_retryable,
+                finalization_job_id,
+                dispatch_generation,
+                lease_epoch,
+                error.reason,
+                count_attempt=False,
+                **({'ownership_target_id': error.ownership_target_id} if error.ownership_target_id else {}),
+            )
+            return (
+                ConversationFinalizationDisposition.deferred if yielded else ConversationFinalizationDisposition.fenced
+            )
         # Provider and validation exceptions can contain transcript excerpts.
         # Collapse them onto a closed operational vocabulary before emitting a
         # metric or log; never include the exception message or user identity.
         # _get_structured wraps provider/parser errors in a safe HTTPException.
         # Its cause retains the original class, but neither message nor
         # traceback is safe to emit because either can contain transcript text.
+        # A transient provider fault is answered as the typed retryable 503
+        # (SCA-2521); unwrap it the same way so the durable lane keeps
+        # classifying it as a provider failure, not a processing bug.
         source_error = (
             error.__cause__
             if isinstance(error, HTTPException)
-            and error.status_code == 500
-            and error.detail == GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL
+            and (
+                (error.status_code == 500 and error.detail == GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL)
+                or is_retryable_processing_http_exception(error)
+            )
             and isinstance(error.__cause__, Exception)
             else error
         )
@@ -795,6 +826,9 @@ async def _load_admitted_conversation(
         )
         return ConversationFinalizationDisposition.fenced, None, None
 
+    if not python_owns_finalization(conversation_data):
+        return ConversationFinalizationDisposition.fenced, None, None
+
     if trigger is ProcessingTrigger.SILENT_BACKFILL and conversation_data.get('record_lane_owner'):
         # Historical enrichment must not process a batch-owned row. Preserve
         # that fence, but first retain its deterministic batch obligation.
@@ -804,6 +838,14 @@ async def _load_admitted_conversation(
             raise ConversationFinalizationError('record_registration_refused')
         return ConversationFinalizationDisposition.fenced, None, None
     for _ in range(3):
+        # A retry can arrive after the lazy transcript commit and before the old
+        # job is acknowledged. Completed intake still owes only first-open work.
+        if (
+            conversation_data.get('deferred') is True
+            and not conversation_data.get('record_lane_owner')
+            and conversation_data.get('status') == ConversationStatus.completed
+        ):
+            return ConversationFinalizationDisposition.fenced, None, None
         try:
             owner = (
                 None
@@ -822,7 +864,7 @@ async def _load_admitted_conversation(
                 read_site=FirestoreReadSite.FINALIZER_JOB_REPLAY,
                 include_transcript_decode_status=is_recovery_trigger(trigger),
             )
-            if not conversation_data:
+            if not conversation_data or not python_owns_finalization(conversation_data):
                 return ConversationFinalizationDisposition.fenced, None, None
     else:
         deferred = await run_blocking(

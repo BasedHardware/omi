@@ -1,6 +1,19 @@
 # Gateway model and reasoning policy. The profile supplies the managed default;
 # these overrides pin gateway dispatch while request-scoped BYOK remains separate.
 generated_route_overrides:
+  - feature: conversation_v3_live_title
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
+    request_timeout_ms: 12000
+  - feature: conversation_v3_outline
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
+  - feature: conversation_v3_summary
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: low}
+  - feature: conversation_v3_summary_open
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: low}
   - feature: app_generator
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: medium}
@@ -28,14 +41,14 @@ generated_route_overrides:
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
   - feature: conv_app_select
-    primary: {provider: openai, model: gpt-5-nano}
+    primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
   - feature: conv_discard
-    primary: {provider: openai, model: gpt-5-nano}
-    provider_options: {reasoning_effort: minimal}
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
   - feature: conv_folder
-    primary: {provider: openai, model: gpt-5-nano}
-    provider_options: {reasoning_effort: minimal}
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
   - feature: conv_structure
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
@@ -43,14 +56,14 @@ generated_route_overrides:
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
   - feature: daily_summary_simple
-    primary: {provider: openai, model: gpt-5-nano}
-    provider_options: {reasoning_effort: minimal}
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
   - feature: episode_composer
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
   - feature: episode_incremental
-    primary: {provider: openai, model: gpt-5-nano}
-    provider_options: {reasoning_effort: minimal}
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
   - feature: external_structure
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
@@ -87,8 +100,8 @@ generated_route_overrides:
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
   - feature: memory_category
-    primary: {provider: openai, model: gpt-5-nano}
-    provider_options: {reasoning_effort: minimal}
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
   - feature: memory_l2_flex
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: medium}
@@ -110,8 +123,8 @@ generated_route_overrides:
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
   - feature: open_loop_card
-    primary: {provider: openai, model: gpt-5-nano}
-    provider_options: {reasoning_effort: minimal}
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
   - feature: open_loop_daily
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
@@ -119,7 +132,7 @@ generated_route_overrides:
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
   - feature: persona_chat
-    primary: {provider: openai, model: gpt-5-nano}
+    primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
   - feature: persona_chat_premium
     primary: {provider: openai, model: gpt-6-luna}
@@ -137,11 +150,11 @@ generated_route_overrides:
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: none}
   - feature: smart_glasses
-    primary: {provider: openai, model: gpt-5-nano}
-    provider_options: {reasoning_effort: minimal}
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
   - feature: sync_redrive_title
-    primary: {provider: openai, model: gpt-5-nano}
-    provider_options: {reasoning_effort: minimal}
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
   - feature: trends
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: none}

@@ -5,6 +5,7 @@ Provides shared executors with strict separation (bulkhead pattern):
   small session/code cache reads. Must never starve — gates every request.
 - quiet_replay_executor: bounded quiet-check replay leaves, separate from the DB coordinator.
 - db_executor: Firestore CRUD and Redis data mutations. High volume, moderate latency.
+- conversation_list_executor: deadline-bounded conversation list scans and row preparation.
 - record_barrier_executor: pusher recording custody transactions, isolated from
   integrations and webhook DB work even during Firestore retries.
 - context_executor: optional context reads and fresh mount fences, four workers,
@@ -19,6 +20,8 @@ Provides shared executors with strict separation (bulkhead pattern):
 - cleanup_executor: long-running account-deletion wipes (vectors, recordings,
   Firestore subcollections). Bulkheaded so bursts of account deletions cannot
   starve normal post-processing.
+- erasure_executor: conversation batch purges and accepted-delete erasures
+  (conversation-erasure queue), apart from account-deletion wipes.
 - storage_executor: audio file precaching, GCS operations.
 - pinecone_shutdown: lazy single-worker mutation settlement, isolated from
   provider calls and the event loop's default executor during termination.
@@ -49,6 +52,7 @@ from contextlib import contextmanager
 from typing import Any, Callable, Coroutine, Dict, List, ParamSpec, TypeVar, cast
 
 from prometheus_client import REGISTRY, Gauge
+from config.backend_sync_workers import worker_budget, worker_directory
 from config.occasion_conversations import LIFECYCLE_V2_MODE_ENV
 from config.refactor_modes import serving_for
 
@@ -68,10 +72,6 @@ T = TypeVar("T")
 # Static task vocabulary: never derive metric labels from arguments or task IDs.
 _TASKS = frozenset(
     {
-        'record_episode_finalized',
-        'record_moment',
-        'attach_conversation',
-        'process_with_episode_budget',
         'process_conversation',
         'extract_memories',
         '_save_summary_vector_fail_soft',
@@ -117,6 +117,10 @@ class MonitoredThreadPoolExecutor(ThreadPoolExecutor):
     def __init__(
         self, name: str, *, max_queue_size: int | None = None, wait_on_saturation: bool = False, **kwargs: Any
     ):
+        if kwargs.get('max_workers') is not None:
+            kwargs['max_workers'] = worker_budget(kwargs['max_workers'])
+        if max_queue_size is not None and worker_directory():
+            max_queue_size //= 2
         super().__init__(**kwargs)
         self.name = name
         EXECUTOR_MAX_WORKERS.labels(executor=name).set(self._max_workers)
@@ -282,6 +286,26 @@ critical_executor = MonitoredThreadPoolExecutor(
 db_executor = MonitoredThreadPoolExecutor(
     name="db", max_workers=int(os.getenv('PUSHER_DB_EXECUTOR_WORKERS', '32')), thread_name_prefix="db"
 )
+# List row decoding can outlive the HTTP request and cannot be cancelled once
+# it enters a synchronous Firestore or correction-overlay call. Keep those
+# abandoned reads away from the DB pool used to finalize their successful prefix.
+conversation_list_executor = MonitoredThreadPoolExecutor(
+    name="conversation_list",
+    max_workers=int(os.getenv('CONVERSATION_LIST_EXECUTOR_WORKERS', '32')),
+    thread_name_prefix='conversation-list',
+)
+# Optional read-cache checks cannot queue behind, or consume, serving DB workers.
+# Shadow allowance IO cannot occupy the serving DB pool or grow an unbounded queue.
+free_allowance_executor = MonitoredThreadPoolExecutor(
+    name="free_allowance", max_workers=2, max_queue_size=4, thread_name_prefix="free-allowance"
+)
+read_cache_shadow_executor = MonitoredThreadPoolExecutor(
+    name="read_cache_shadow",
+    max_workers=2,
+    max_queue_size=0,
+    wait_on_saturation=True,  # submit still raises immediately; suppress expected rejection warnings.
+    thread_name_prefix="read-cache-shadow",
+)
 record_barrier_executor = MonitoredThreadPoolExecutor(
     name="record_barrier",
     max_workers=int(os.getenv('PUSHER_RECORD_BARRIER_EXECUTOR_WORKERS', '16')),
@@ -289,11 +313,54 @@ record_barrier_executor = MonitoredThreadPoolExecutor(
     wait_on_saturation=True,
     thread_name_prefix="record-barrier",
 )
+gateway_idempotency_executor = MonitoredThreadPoolExecutor(
+    name="gateway_idempotency", max_workers=8, max_queue_size=8, thread_name_prefix="gateway-idempotency"
+)
+GATEWAY_SETTLEMENT_WORKERS = 8
+gateway_settlement_executor = MonitoredThreadPoolExecutor(
+    name="gateway_settlement",
+    max_workers=GATEWAY_SETTLEMENT_WORKERS,
+    max_queue_size=0,
+    thread_name_prefix="gateway-settlement",
+)
 llm_executor = MonitoredThreadPoolExecutor(name="llm", max_workers=6, thread_name_prefix="llm")
 # Batch policy HTTP leaves only; coordinators stay in async Pump code.
 admission_executor = MonitoredThreadPoolExecutor(name="admission", max_workers=4, thread_name_prefix="admission")
 stripe_executor = MonitoredThreadPoolExecutor(name="stripe", max_workers=4, thread_name_prefix="stripe")
 sync_executor = MonitoredThreadPoolExecutor(name="sync", max_workers=16, thread_name_prefix="sync")
+# The from-segments route bounds its auth dependency by the request deadline. A
+# stalled identity/Firestore call cannot be interrupted, so the wait is
+# abandoned at the deadline; this pool holds those abandoned calls apart from
+# the critical pool that gates every other request.
+auth_deadline_executor = MonitoredThreadPoolExecutor(
+    name="auth_deadline", max_workers=16, max_queue_size=64, thread_name_prefix="auth-deadline"
+)
+# The HTTP waiter can leave while an admitted segment upload finishes. Keep
+# those workers bounded and isolated from completed retries on the DB pool.
+from_segments_executor = MonitoredThreadPoolExecutor(
+    name="from_segments",
+    max_workers=8,
+    max_queue_size=4,
+    wait_on_saturation=True,
+    thread_name_prefix="from-segments",
+)
+# Isolate read-only enrichment calls which can outlive their stage waiter.
+from_segments_enrichment_executor = MonitoredThreadPoolExecutor(
+    name="from_segments_enrichment",
+    max_workers=8,
+    max_queue_size=4,
+    wait_on_saturation=True,
+    thread_name_prefix="from-segments-enrichment",
+)
+# Keyed iOS work can outlive the HTTP wait. Keep its longer provider calls
+# from filling the pool used by the other from-segments clients.
+ios_from_segments_executor = MonitoredThreadPoolExecutor(
+    name="ios_from_segments",
+    max_workers=4,
+    max_queue_size=4,
+    wait_on_saturation=True,
+    thread_name_prefix="ios-from-segments",
+)
 # Optional per-window LID must not hold the shared sync coordination pool.
 # Bound outstanding calls; run_blocking awaits capacity without blocking a loop.
 record_language_executor = MonitoredThreadPoolExecutor(
@@ -310,7 +377,27 @@ postprocess_executor = MonitoredThreadPoolExecutor(
     thread_name_prefix="postproc",
 )
 cleanup_executor = MonitoredThreadPoolExecutor(name="cleanup", max_workers=4, thread_name_prefix="cleanup")
+# Sized to the conversation-erasure queue's maxConcurrentDispatches: a delivered task
+# never waits here against its dispatch deadline, and a cleanup burst never waits in
+# front of account wipes on cleanup's four workers.
+erasure_executor = MonitoredThreadPoolExecutor(name="erasure", max_workers=20, thread_name_prefix="erasure")
 storage_executor = MonitoredThreadPoolExecutor(name="storage", max_workers=128, thread_name_prefix="storage")
+# Optional playback discovery cannot consume mandatory custody/readback workers.
+# Its process coordinator admits at most two calls; this pool has no queue.
+playback_metadata_executor = MonitoredThreadPoolExecutor(
+    name="playback_metadata",
+    max_workers=2,
+    max_queue_size=0,
+    wait_on_saturation=True,
+    thread_name_prefix="playback-metadata",
+)
+playback_debt_executor = MonitoredThreadPoolExecutor(
+    name="playback_debt",
+    max_workers=2,
+    max_queue_size=32,
+    wait_on_saturation=True,
+    thread_name_prefix="playback-debt",
+)
 # Prompt-list verification may outlive its caller while a provider finishes.
 # Keep both the clip cut and inline STT away from shared feature pools.
 speaker_tag_verify_executor = MonitoredThreadPoolExecutor(
@@ -339,15 +426,27 @@ _ALL_EXECUTORS = [
     quiet_replay_executor,
     critical_executor,
     db_executor,
+    conversation_list_executor,
+    free_allowance_executor,
+    read_cache_shadow_executor,
     record_barrier_executor,
+    gateway_idempotency_executor,
+    gateway_settlement_executor,
     llm_executor,
     stripe_executor,
     admission_executor,
     sync_executor,
+    auth_deadline_executor,
+    from_segments_executor,
+    from_segments_enrichment_executor,
+    ios_from_segments_executor,
     record_language_executor,
     postprocess_executor,
     cleanup_executor,
+    erasure_executor,
     storage_executor,
+    playback_metadata_executor,
+    playback_debt_executor,
     speaker_tag_verify_executor,
     cimd_executor,
     open_loops_executor,
@@ -358,21 +457,21 @@ _lifecycle_pools: dict[str, MonitoredThreadPoolExecutor] = {}
 _lifecycle_pools_lock = threading.Lock()
 
 
-def lifecycle_executor(uid: str, *, episode: bool = False) -> MonitoredThreadPoolExecutor:
-    """Isolate episode bookkeeping first; backpressure admitted postprocessing.
+def lifecycle_executor(uid: str) -> MonitoredThreadPoolExecutor:
+    """Backpressure admitted postprocessing.
 
     The legacy pool remains unchanged for shadow and off users. Async callers
     await capacity on these pools; sync submission fails explicitly on saturation.
     """
     if not serving_for(LIFECYCLE_V2_MODE_ENV, uid):
         return postprocess_executor
-    name = 'episode' if episode else 'postprocess_v2'
+    name = 'postprocess_v2'
     with _lifecycle_pools_lock:
         if name not in _lifecycle_pools:
             pool = MonitoredThreadPoolExecutor(
                 name,
-                max_workers=2 if episode else 24,
-                max_queue_size=8 if episode else 96,
+                max_workers=24,
+                max_queue_size=96,
                 wait_on_saturation=True,
                 thread_name_prefix=name,
             )
@@ -411,6 +510,54 @@ def get_context_executor() -> MonitoredThreadPoolExecutor:
             )
             _ALL_EXECUTORS.append(_context_executor)
         return _context_executor
+
+
+FAST_FINISH_CHUNK_WORKERS = 16
+_fast_finish_chunk_executor: MonitoredThreadPoolExecutor | None = None
+_fast_finish_chunk_executor_lock = threading.Lock()
+
+
+def get_fast_finish_chunk_executor() -> MonitoredThreadPoolExecutor:
+    """Leaf provider requests for v3 fast-finish chunks: sixteen at once per process.
+
+    The pass that submits them coordinates from ``storage_executor``, never from this pool. The queue
+    is bounded by its callers, not here: two short-pass slots of four chunks plus one long-pass slot
+    of twelve is twenty submissions at most, and a submission-slot bound would race the done callback
+    that frees it. A long pass's twelve leave four workers for short Finishes.
+    """
+    global _fast_finish_chunk_executor
+    with _fast_finish_chunk_executor_lock:
+        if _fast_finish_chunk_executor is None:
+            _fast_finish_chunk_executor = MonitoredThreadPoolExecutor(
+                name='fast_finish_chunk', max_workers=FAST_FINISH_CHUNK_WORKERS, thread_name_prefix='ff-chunk'
+            )
+            _ALL_EXECUTORS.append(_fast_finish_chunk_executor)
+        return _fast_finish_chunk_executor
+
+
+_fast_finish_io_executor: MonitoredThreadPoolExecutor | None = None
+_fast_finish_io_executor_lock = threading.Lock()
+
+
+def get_fast_finish_io_executor() -> MonitoredThreadPoolExecutor:
+    """Bounded leaf work of a v3 fast-finish pass, so the pass can stop waiting at its deadline.
+
+    Runs the pass's Firestore calls (row refresh, funding, privacy, the transcript write and the cut),
+    its language resolution (the vendor probe and the self-hosted gate, with the privacy checks before
+    them) and, fire-and-forget, the long-budget Redis settle after the slot is released. The Firestore
+    client cannot bound a transaction commit and probe timeouts add up per phase, so the pass waits for
+    each call only until its bound and then abandons it: a queued call is cancelled, a running one ends
+    on its own timeouts. A pass has one call outstanding at a time and at most three passes run, so
+    eight workers leave room for abandoned calls and settles still running.
+    """
+    global _fast_finish_io_executor
+    with _fast_finish_io_executor_lock:
+        if _fast_finish_io_executor is None:
+            _fast_finish_io_executor = MonitoredThreadPoolExecutor(
+                name='fast_finish_io', max_workers=8, thread_name_prefix='ff-io'
+            )
+            _ALL_EXECUTORS.append(_fast_finish_io_executor)
+        return _fast_finish_io_executor
 
 
 _rollout_executor: MonitoredThreadPoolExecutor | None = None
@@ -543,6 +690,22 @@ def _byok_detail_code(error: BaseException) -> str | None:
                 return code
         current = current.__cause__ or current.__context__
     return None
+
+
+def _transient_provider_failure_class(error: BaseException) -> str | None:
+    """Return the bounded provider/transport class for a background-task failure.
+
+    Lazy import: executors sits below the provider SDKs in the import graph, and
+    the GPU worker runtime image must not pull them in at module load. A
+    transient provider fault is a retryable dependency failure, not an Omi-side
+    crash, so the done callback logs its class at WARNING instead of the
+    provider message at ERROR (which Cloud Error Reporting would group).
+    """
+    try:
+        from utils.conversations.processing_retry import retryable_provider_failure_class
+    except Exception:
+        return None
+    return retryable_provider_failure_class(error)
 
 
 def _log_background_failure(name: str, future: "Future[Any]") -> None:
@@ -681,12 +844,20 @@ async def log_executor_health(
 _background_tasks: set[asyncio.Task[Any]] = set()
 
 
-def start_background_task(coro: Coroutine[Any, Any, Any], *, name: str) -> asyncio.Task[Any]:
+def start_background_task(
+    coro: Coroutine[Any, Any, Any], *, name: str, bounded_provider_failure: bool = False
+) -> asyncio.Task[Any]:
     """Schedule *coro* as a tracked background task with exception logging.
 
     Use this instead of bare ``asyncio.create_task()`` for production
     fire-and-forget work.  Bare ``create_task`` silently drops exceptions
     and can be garbage-collected if the caller doesn't keep a reference.
+
+    ``bounded_provider_failure`` opts this task into the retryable-provider
+    contract: a transient provider/transport fault is logged as one bounded
+    WARNING with its class instead of the provider body at ERROR. Only tasks
+    whose caller owns a queue retry or replay may opt in; every other task
+    keeps the loud ERROR so Error Reporting still sees it.
     """
     from database.firestore_read_origin import background_task_read_origin
 
@@ -702,6 +873,20 @@ def start_background_task(coro: Coroutine[Any, Any, Any], *, name: str) -> async
             return
         exc = t.exception()
         if exc:
+            if bounded_provider_failure:
+                # A transient provider/transport fault on a task whose caller
+                # owns a queue retry is a retryable dependency failure, not an
+                # Omi-side crash: log its bounded class at WARNING so Error
+                # Reporting does not group it and the provider body never
+                # reaches logs. The caller still receives the exception.
+                failure_class = _transient_provider_failure_class(exc)
+                if failure_class is not None:
+                    logger.warning(
+                        'background_task transient provider failure: %s failure_class=%s',
+                        t.get_name(),
+                        failure_class,
+                    )
+                    return
             logger.error('background_task failed: %s — %s: %s', t.get_name(), type(exc).__name__, exc)
 
     task.add_done_callback(_done)

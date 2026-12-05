@@ -1,17 +1,25 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:intl/intl.dart';
 import 'package:just_audio/just_audio.dart';
 
 import 'package:omi/backend/http/api/audio.dart';
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/conversation_v3.dart';
+import 'package:omi/utils/reliability_experiments.dart';
+import 'package:omi/pages/conversations/widgets/live_conversation_end_button.dart';
+import 'package:omi/providers/conversations_v3_provider.dart';
+import 'package:provider/provider.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -19,8 +27,18 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/audio/audio_timeline_mapper.dart';
 import 'package:omi/utils/audio/conversation_playback_controller.dart';
 import 'package:omi/utils/audio/partial_audio_coverage.dart';
+import 'package:omi/utils/audio/playback_transport.dart';
+import 'package:omi/utils/audio/playback_readiness.dart';
+import 'package:omi/services/playback/local_conversation_audio.dart';
+import 'package:omi/services/playback/local_playback.dart';
+import 'package:omi/services/playback/local_wal_audio_source.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart'
+    show ConversationAudioReadyLocalCoverage, ConversationAudioReadySource;
 import 'package:omi/utils/logger.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/pages/conversations/widgets/live_conversation_pause_button.dart';
+import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/widgets/footer_glass.dart';
 import 'package:omi/widgets/home_bottom_bar.dart' show kAskOmiGlyph;
 
 enum ConversationBottomBarMode {
@@ -33,6 +51,27 @@ enum ConversationTab { transcript, summary }
 
 /// Bars in the detail player's waveform.
 const int _waveformBars = 36;
+
+/// How much taller the detail player grows while audio plays: a second row (back 15 s, pause,
+/// forward 15 s, speed) under the waveform. The transcript's foot and the page's fade grow by the
+/// same amount while it is expanded, so the last line stays clear of the bar.
+const double kDetailPlayerExpandedExtra = 44;
+
+/// The detail player's corner radius at [height]: a capsule as the one-row bar (56 pt, radius 28),
+/// easing to a card's [OmiRadius.xl] as it grows to two rows. A capsule two rows tall would turn
+/// its ends into deep semicircles that squeeze the waveform row.
+double detailPlayerCornerRadius(double height) {
+  const collapsed = 56.0;
+  final t = ((height - collapsed) / kDetailPlayerExpandedExtra).clamp(0.0, 1.0);
+  return collapsed / 2 + (OmiRadius.xl - collapsed / 2) * t;
+}
+
+/// [speed] as the player shows it: "1×", "1.5×", "2×", in the reader's number format (English digits
+/// for a locale intl has no number data for).
+String formatPlaybackSpeed(double speed, String locale) {
+  final known = Intl.verifiedLocale(locale, NumberFormat.localeExists, onFailure: (_) => 'en');
+  return '${NumberFormat('0.##', known).format(speed)}\u00d7';
+}
 
 /// How much of each of [count] equal slices of the conversation someone was speaking, from 0 to 1,
 /// read from the transcript's segment times. The detail player draws its waveform from these, so
@@ -63,6 +102,11 @@ class ConversationBottomBar extends StatefulWidget {
   final ConversationTab selectedTab;
   final Function(ConversationTab) onTabSelected;
   final VoidCallback onStopPressed;
+  final ValueChanged<bool>? onLiveEndSuppressionChanged;
+
+  /// Reliability experiment fast_end_feedback: End was pressed on this page, which stays as the ended
+  /// conversation's page; the bar no longer offers Pause for it.
+  final bool liveEndKept;
   final bool hasSegments;
   final ServerConversation? conversation;
   final Function(Future<void> Function(double start, double end))? onSeekFunctionReady;
@@ -71,6 +115,11 @@ class ConversationBottomBar extends StatefulWidget {
   /// Opens Ask Omi about this conversation; the detail bar's Ask button and Ask Omi bar.
   final VoidCallback? onAskOmi;
 
+  /// Experimental design: Ask Omi drawn as shown-but-not-usable-yet (the Listening layout's look).
+  /// The page that replaced the Listening layout starts with it and drops it, so the button fades
+  /// to usable in place.
+  final bool askDimmed;
+
   /// Reads the conversation's playback URLs; [getConversationAudioSignedUrls] unless a test fakes it.
   final Future<ApiResult<AudioUrlsResponse>> Function(String conversationId)? fetchAudioUrls;
 
@@ -78,19 +127,30 @@ class ConversationBottomBar extends StatefulWidget {
   /// and records the reader's pending wall position across bar remounts.
   final ConversationPlaybackController? playbackController;
 
+  /// Finds the phone's own recordings of the conversation; [LocalPlayback.find] unless a test fakes it.
+  final Future<LocalConversationAudio> Function(ServerConversation conversation)? findLocalAudio;
+
+  /// Decodes one local recording for playback; [decodeWalToWav] unless a test fakes it.
+  final WalWavDecoder? decodeLocalWal;
+
   const ConversationBottomBar({
     super.key,
     required this.mode,
     required this.selectedTab,
     required this.onTabSelected,
     required this.onStopPressed,
+    this.onLiveEndSuppressionChanged,
+    this.liveEndKept = false,
     this.hasSegments = true,
     this.conversation,
     this.onSeekFunctionReady,
     this.onAudioInteraction,
     this.onAskOmi,
+    this.askDimmed = false,
     this.fetchAudioUrls,
     this.playbackController,
+    this.findLocalAudio,
+    this.decodeLocalWal,
   });
 
   @override
@@ -99,7 +159,17 @@ class ConversationBottomBar extends StatefulWidget {
 
 /// Why the detail player cannot play, shown as a persistent inline label with
 /// a Try Again pill. Bounded reasons for analytics — never raw URLs or errors.
-enum _AudioFailure { transport, unavailable, loadFailed, unmappable }
+enum _AudioFailure {
+  transport('transport'),
+  unavailable('unavailable'),
+  loadFailed('load_failed'),
+  unmappable('unmappable');
+
+  const _AudioFailure(this.wireName);
+
+  /// The `Audio Playback Failed` reason (AnalyticsManager.audioPlaybackFailureReasons).
+  final String wireName;
+}
 
 /// A failed /urls request carrying the classified [ApiProblem] so the bar can
 /// tell "no audio" apart from "the request never returned".
@@ -164,9 +234,65 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   /// budget against a player that is already gone.
   Completer<void>? _loadCancel;
 
+  /// Runs from the first play/seek intent of a load until it is playable; null once reported.
+  Stopwatch? _loadClock;
+
+  /// `/urls` answers that were still pending during this load.
+  int _pendingPolls = 0;
+
+  /// The phone's own recordings of this conversation, probed when it opens. A conversation with no
+  /// server audio (on-device transcription) still gets a player when the phone holds it all.
+  LocalConversationAudio? _localAudio;
+  int _localProbeGeneration = 0;
+
+  /// The open-time probe in flight: a play or seek that lands first waits for it.
+  Future<void>? _localProbe;
+
+  /// The decoded WAVs of the local player; deleted with the player.
+  LocalWalWavCache? _localCache;
+
+  /// The files the local player holds a retention lease on; released with the player.
+  List<String> _leasedWalIds = const [];
+
+  bool get _hasPlayableAudio =>
+      (widget.conversation?.hasAudio() ?? false) || _localAudio?.coverage == LocalAudioCoverage.full;
+
+  /// Audio only this phone held, now partly gone (a file deleted or cleared): the player stays, in
+  /// its "Audio unavailable" state, rather than silently disappearing.
+  bool get _localAudioMissing =>
+      !(widget.conversation?.hasAudio() ?? false) && _localAudio?.coverage == LocalAudioCoverage.partial;
+
+  Future<LocalConversationAudio> _findLocal(ServerConversation conversation) =>
+      (widget.findLocalAudio ?? LocalPlayback.find)(conversation);
+
+  void _probeLocalAudio() {
+    final conversation = widget.conversation;
+    final generation = ++_localProbeGeneration;
+    _localAudio = null;
+    _localProbe = null;
+    if (conversation == null) return;
+    _localProbe = _findLocal(conversation).then((audio) {
+      if (!mounted || generation != _localProbeGeneration) return;
+      final before = (_hasPlayableAudio, _localAudioMissing);
+      _localAudio = audio;
+      if (_localAudioMissing && !before.$2) {
+        _setFailure(_AudioFailure.unavailable, analyticsReason: 'local_audio_missing');
+      }
+      if (before != (_hasPlayableAudio, _localAudioMissing)) {
+        setState(() {
+          if (!_isAudioInitialized) _calculateTotalDuration();
+        });
+      }
+    }, onError: (Object _) {});
+  }
+
   /// Stable tear-off for attach/detach — a fresh `_seekWall` tear-off is equal
   /// but not guaranteed identical, which detach keys on.
   late final ConversationPlaybackSeekHandler _seekWallHandler = _seekWall;
+  late final ConversationPlaybackPauseHandler _pauseHandler = _pausePlayback;
+
+  /// Playback speed, kept across conversations ([SharedPreferencesUtil.playbackSpeed]).
+  double _speed = normalizePlaybackSpeed(SharedPreferencesUtil().playbackSpeed);
 
   List<AudioFile> _getSortedAudioFiles() {
     if (widget.conversation == null) return [];
@@ -178,7 +304,9 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     super.initState();
     _audioSourceSnapshot = _audioSourceFingerprint();
     _calculateTotalDuration();
-    widget.playbackController?.attachSeekHandler(_seekWallHandler);
+    _probeLocalAudio();
+    widget.playbackController?.attachSeekHandler(_seekWallHandler, playableAt: _clipPlayableAt);
+    widget.playbackController?.attachPauseHandler(_pauseHandler);
     // Provide the seek function to parent widget
     widget.onSeekFunctionReady?.call(seekToTranscriptSegment);
   }
@@ -188,12 +316,15 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     super.didUpdateWidget(oldWidget);
     if (widget.playbackController != oldWidget.playbackController) {
       oldWidget.playbackController?.detachSeekHandler(_seekWallHandler);
-      widget.playbackController?.attachSeekHandler(_seekWallHandler);
+      oldWidget.playbackController?.detachPauseHandler(_pauseHandler);
+      widget.playbackController?.attachSeekHandler(_seekWallHandler, playableAt: _clipPlayableAt);
+      widget.playbackController?.attachPauseHandler(_pauseHandler);
     }
     if (widget.conversation?.id != oldWidget.conversation?.id) {
       _audioSourceSnapshot = _audioSourceFingerprint();
       _teardownPlayer(newConversation: true);
       _calculateTotalDuration();
+      _probeLocalAudio();
       return;
     }
     final snapshot = _audioSourceFingerprint();
@@ -240,14 +371,24 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     });
   }
 
+  /// The waveform's window once the audio is loaded: the mapped wall end (or the playable parts'
+  /// own length when nothing can be mapped), widened only by the conversation's own transcript, so
+  /// a short saved recording still shows the lines it did not catch (#19243). The audio files'
+  /// metadata never widens it: a conversation sliced from a longer recording lists that recording's
+  /// parts, which run far past the conversation and would leave the audio in a corner of the bar.
+  double _loadedWallEnd(ServerConversation? conversation) {
+    final resolved = _timelineMapper?.wallDuration ?? _totalDuration.inMilliseconds / 1000;
+    final segments = conversation?.transcriptSegments ?? const <TranscriptSegment>[];
+    final spoken = segments.isEmpty ? 0.0 : segments.map((segment) => segment.end).reduce(math.max);
+    return math.max(resolved, spoken);
+  }
+
   void _refreshWaveformMetadata() {
     if (!_isAudioInitialized) {
       _calculateTotalDuration();
       return;
     }
-    final metadata = _conversationMetadata(widget.conversation);
-    final resolvedWallEnd = _timelineMapper?.wallDuration ?? _totalDuration.inMilliseconds / 1000;
-    final wallEnd = math.max(metadata.wallEnd, resolvedWallEnd);
+    final wallEnd = _loadedWallEnd(widget.conversation);
     if (wallEnd == _wallEndSeconds) return;
     _wallEndSeconds = wallEnd;
     final urls = _resolvedUrls;
@@ -258,6 +399,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   @override
   void dispose() {
     widget.playbackController?.detachSeekHandler(_seekWallHandler);
+    widget.playbackController?.detachPauseHandler(_pauseHandler);
     _teardownPlayer(report: false);
     widget.playbackController?.playerDetached(notify: false);
     _artifactPosition.dispose();
@@ -292,6 +434,13 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     _playerStateSubscription = null;
     _audioPlayer?.dispose();
     _audioPlayer = null;
+    final localCache = _localCache;
+    _localCache = null;
+    if (localCache != null) unawaited(localCache.dispose());
+    if (_leasedWalIds.isNotEmpty) {
+      LocalPlayback.release(_leasedWalIds);
+      _leasedWalIds = const [];
+    }
     _isAudioInitialized = false;
     _isAudioLoading = false;
     _showPreparingLabel = false;
@@ -300,6 +449,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     _artifactPosition.value = 0;
     _resolvedUrls = null;
     if (newConversation) {
+      if (_failure != null) _reportFailureCleared();
       _failure = null;
       _missingRanges = [];
       _hasUnplaceableMissing = false;
@@ -318,42 +468,60 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     _trackStartOffsets = metadata.offsets;
     _totalDuration = metadata.total;
     _wallEndSeconds = metadata.wallEnd;
+    _metadataMapper = _expectedMapper(widget.conversation);
+    // Audio only the phone holds (an on-device conversation) has no server files to measure.
+    final local = _localAudio;
+    if (_totalDuration == Duration.zero && local != null && local.coverage == LocalAudioCoverage.full) {
+      _totalDuration = Duration(milliseconds: (local.seconds * 1000).round());
+    }
+  }
+
+  /// Before the audio loads: the wall↔audio map the player will most likely use, read from the
+  /// conversation alone — the dense artifact's spans, else the parts placed by their start times.
+  /// Null when the parts cannot be placed, as [ConversationPlaybackPlan.resolve] would find.
+  AudioTimelineMapper? _metadataMapper;
+
+  static AudioTimelineMapper? _expectedMapper(ServerConversation? conversation) {
+    if (conversation == null || !conversation.hasAudio()) return null;
+    final stamp = conversation.conversationAudio;
+    if (stamp != null && stamp.spans.isNotEmpty) return AudioTimelineMapper(stamp.spans);
+    final start = conversation.startedAt ?? conversation.createdAt;
+    final spans = <ConversationAudioSpan>[];
+    var offset = 0.0;
+    for (final file in ConversationPlaybackPlan.sortedFiles(conversation.audioFiles)) {
+      final startedAt = file.startedAt;
+      if (startedAt == null || file.duration <= 0) return null;
+      spans.add(ConversationAudioSpan(
+        fileId: file.id,
+        wallOffset: startedAt.difference(start).inMilliseconds / 1000,
+        artifactOffset: offset,
+        len: file.duration,
+      ));
+      offset += file.duration;
+    }
+    return spans.isEmpty ? null : AudioTimelineMapper(spans);
+  }
+
+  /// Whether a clip starting at [wallSeconds] can play: it maps strictly into captured audio, on
+  /// the loaded player's map, or on the expected one before loading. A loaded player with no map
+  /// plays no clips.
+  bool _clipPlayableAt(double wallSeconds) {
+    final mapper = _isAudioInitialized ? _timelineMapper : _metadataMapper;
+    return mapper != null && mapper.wallToArtifactStrict(wallSeconds) != null;
   }
 
   ({double wallEnd, Duration total, List<Duration> offsets}) _conversationMetadata(ServerConversation? conversation) {
     final offsets = <Duration>[];
     if (conversation == null) return (wallEnd: 0, total: Duration.zero, offsets: offsets);
-    final segments = conversation.transcriptSegments;
-    var wallEnd = segments.isEmpty ? 0.0 : segments.map((segment) => segment.end).reduce(math.max);
-    final conversationStart = conversation.startedAt ?? conversation.createdAt;
-    final sortedFiles = ConversationPlaybackPlan.sortedFiles(conversation.audioFiles);
-    for (final file in sortedFiles) {
-      final startedAt = file.startedAt;
-      if (startedAt != null) {
-        final fileWallEnd = startedAt.difference(conversationStart).inMilliseconds / 1000 + file.duration;
-        if (fileWallEnd > wallEnd) wallEnd = fileWallEnd;
-      }
+    final estimate = estimateConversationAudio(conversation);
+    for (final offset in estimate.partOffsets) {
+      offsets.add(Duration(milliseconds: (offset * 1000).toInt()));
     }
-    final stamp = conversation.conversationAudio;
-    if (stamp != null && stamp.spans.isNotEmpty) {
-      // Dense-artifact timeline: the total is the actual captured audio length
-      // (the MP3 has inter-part gaps and lead-in silence collapsed out), so the
-      // scrubber matches what the user can hear. Transcript-segment taps still
-      // map their wall timestamp to the MP3 position via the spans manifest.
-      final mappedEnd = AudioTimelineMapper(stamp.spans).wallDuration;
-      if (mappedEnd > wallEnd) wallEnd = mappedEnd;
-      return (
-        wallEnd: wallEnd,
-        total: Duration(milliseconds: (stamp.capturedDuration * 1000).toInt()),
-        offsets: offsets,
-      );
-    }
-    double totalSeconds = 0;
-    for (final audioFile in sortedFiles) {
-      offsets.add(Duration(milliseconds: (totalSeconds * 1000).toInt()));
-      totalSeconds += audioFile.duration;
-    }
-    return (wallEnd: wallEnd, total: Duration(milliseconds: (totalSeconds * 1000).toInt()), offsets: offsets);
+    return (
+      wallEnd: estimate.wallEnd,
+      total: Duration(milliseconds: (estimate.audioSeconds * 1000).toInt()),
+      offsets: offsets,
+    );
   }
 
   Duration _getCombinedPosition(int? currentIndex, Duration trackPosition) {
@@ -387,16 +555,23 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     final intent = controller?.intentGeneration;
 
     final mapper = _timelineMapper;
-    if (mapper == null) {
-      _setFailure(_AudioFailure.unmappable);
-      return;
-    }
-    final artifact = strict ? mapper.wallToArtifactStrict(wallSeconds) : mapper.wallToArtifact(wallSeconds);
+    final artifact = mapper == null
+        ? null
+        : (strict ? mapper.wallToArtifactStrict(wallSeconds) : mapper.wallToArtifact(wallSeconds));
     if (artifact == null) {
-      _setFailure(_AudioFailure.unmappable);
+      // A speaker clip that cannot start ends on its own; it never puts the whole player into
+      // Audio Unavailable (clips are offered only where they map, so this is a race with loading).
+      if (controller?.activeClip.value != null) {
+        controller!.reportClipUnplayable();
+      } else {
+        _setFailure(_AudioFailure.unmappable);
+      }
       return;
     }
-    if (_failure == _AudioFailure.unmappable) setState(() => _failure = null);
+    if (_failure == _AudioFailure.unmappable) {
+      setState(() => _failure = null);
+      controller?.reportFailure(false);
+    }
 
     if (play && _audioPlayer!.processingState == ProcessingState.completed) {
       await _audioPlayer!.pause();
@@ -452,7 +627,15 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   /// any failure says so inline, leaves no player behind and lets the next tap try again.
   Future<bool> _initAudioIfNeeded() async {
     if (_isAudioInitialized) return true;
-    if (!mounted || widget.conversation == null || !widget.conversation!.hasAudio()) return false;
+    if (!mounted || widget.conversation == null) return false;
+    // A tap before the open-time probe answered waits for it instead of doing nothing.
+    if (!_hasPlayableAudio && _localProbe != null) await _localProbe;
+    if (!mounted || widget.conversation == null) return false;
+    // Partial phone-only coverage can become complete after the ledger recovers.
+    // Let the normal load re-read it when the reader retries.
+    if (!_hasPlayableAudio && !_localAudioMissing) return false;
+    // No player on screen means nothing may start playing: a seek from the page loads no audio.
+    if (_noPlayerWhileLive(context.read<ConversationsV3Provider?>()?.v3 ?? false)) return false;
 
     // If a concurrent init is already in flight, wait for it instead of starting
     // a second one — otherwise both calls would create/init an AudioPlayer
@@ -469,6 +652,8 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       if (mounted && _isAudioLoading) setState(() => _showPreparingLabel = true);
     });
     setState(() => _isAudioLoading = true);
+    _loadClock = Stopwatch()..start();
+    _pendingPolls = 0;
 
     var ready = false;
     try {
@@ -495,9 +680,74 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     Logger.debug('Audio playback failed for ${widget.conversation?.id}: ${failure.name}');
     AnalyticsManager().audioPlaybackFailed(
       conversationId: widget.conversation?.id ?? '',
-      reason: analyticsReason ?? failure.name,
+      reason: analyticsReason ?? failure.wireName,
     );
     if (mounted) setState(() => _failure = failure);
+    widget.playbackController?.reportFailure(true);
+  }
+
+  /// Tells the controller the failure is gone. Teardown runs inside build and dispose, where
+  /// listeners must not be notified, so the report waits for the frame.
+  void _reportFailureCleared() {
+    final controller = widget.playbackController;
+    if (controller == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_failure == null) controller.reportFailure(false);
+    });
+  }
+
+  /// Pauses playback for the controller: a speaker clip reached its end.
+  Future<void> _pausePlayback() async {
+    final player = _audioPlayer;
+    if (player == null || !_effectivePlaying) return;
+    await player.pause();
+  }
+
+  /// Applies a playback speed and remembers it once the player has taken it. If the player refuses,
+  /// the label goes back to the speed that is actually playing and nothing is stored. The playhead
+  /// and transcript follow read positions, not elapsed time, so they stay right at any speed.
+  Future<void> _setSpeed(double speed) async {
+    final next = normalizePlaybackSpeed(speed);
+    if (next == _speed) return;
+    final previous = _speed;
+    setState(() => _speed = next);
+    final player = _audioPlayer;
+    if (player != null && !await _applySpeed(player, next)) {
+      if (mounted && _speed == next) setState(() => _speed = previous);
+      return;
+    }
+    SharedPreferencesUtil().playbackSpeed = next;
+  }
+
+  /// True when the player took [speed].
+  Future<bool> _applySpeed(AudioPlayer player, double speed) async {
+    try {
+      await player.setSpeed(speed);
+      return true;
+    } catch (e) {
+      Logger.debug('Audio speed change failed for ${widget.conversation?.id}: $e');
+      return false;
+    }
+  }
+
+  /// A freshly loaded player starts at the remembered speed; if it refuses, the label says 1×.
+  Future<void> _applyRememberedSpeed(AudioPlayer player) async {
+    final speed = _speed;
+    if (await _applySpeed(player, speed)) return;
+    if (mounted && identical(player, _audioPlayer) && _speed == speed) setState(() => _speed = 1.0);
+  }
+
+  /// Skips [deltaSeconds] of heard audio from the playhead, through the controller's seek so the
+  /// transcript follows and a newer gesture still wins.
+  void _skip(double deltaSeconds) {
+    widget.onAudioInteraction?.call();
+    final controller = widget.playbackController;
+    final mapper = _timelineMapper;
+    if (controller == null || mapper == null) return;
+    OmiHaptics.light();
+    controller.seek(
+      skipWallTarget(currentWall: controller.wallPosition.value, deltaSeconds: deltaSeconds, mapper: mapper),
+    );
   }
 
   /// Polls for playable URLs inside the shared 90 s budget; each fetch and
@@ -544,9 +794,10 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     }
 
     var urls = await request();
-    while (urls != null && urls.files.isNotEmpty && !urls.playbackReady) {
+    while (urls != null && !urls.playbackReady) {
       if (!mounted || superseded()) return null;
-      _updateMissingRanges(urls, conversation);
+      _pendingPolls++;
+      if (urls.files.isNotEmpty) _updateMissingRanges(urls, conversation);
       final remaining = deadline.difference(DateTime.now());
       if (remaining.isNegative) break;
       final cancel = _loadCancel!.future;
@@ -570,8 +821,31 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   }
 
   Future<bool> _loadPlayback(ServerConversation conversation, int generation) async {
-    // The backend builds playback artifacts asynchronously; poll while any
-    // file is pending. A failed request is final for this attempt — the
+    // The phone's own recordings first: when they hold the whole conversation, play them with no
+    // server round trip. Partial coverage, or a local load that fails, plays from the server.
+    final local = await _findLocal(conversation).catchError((Object _) => LocalConversationAudio.none);
+    if (!mounted || generation != _loadGeneration || widget.conversation?.id != conversation.id) return false;
+    // Once this phone showed a recording, losing its last row still warrants a retry surface.
+    if (!_localAudioMissing || local.coverage != LocalAudioCoverage.none) _localAudio = local;
+    final coverage = switch (local.coverage) {
+      LocalAudioCoverage.full => ConversationAudioReadyLocalCoverage.full,
+      LocalAudioCoverage.partial => ConversationAudioReadyLocalCoverage.partial,
+      LocalAudioCoverage.none => ConversationAudioReadyLocalCoverage.none,
+    };
+    var afterLocalFailure = false;
+    if (local.coverage == LocalAudioCoverage.full) {
+      if (await _loadLocalPlayback(conversation, local, generation)) return true;
+      if (!mounted || generation != _loadGeneration) return false;
+      afterLocalFailure = true;
+    }
+    if (!conversation.hasAudio()) {
+      _setFailure(_AudioFailure.unavailable,
+          analyticsReason: _localAudioMissing ? 'local_audio_missing' : ConversationPlaybackPlan.noAudioFiles);
+      return false;
+    }
+
+    // The backend builds playback artifacts asynchronously; poll while
+    // audio is being prepared. A failed request is final for this attempt — the
     // inline error tells the reader which kind, and Try Again re-runs it.
     AudioUrlsResponse urls;
     try {
@@ -634,20 +908,24 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     }
 
     _audioPlayer = player;
+    if (_speed != 1.0) unawaited(_applyRememberedSpeed(player));
     _singleArtifact = plan.singleUrl != null;
     _timelineMapper = plan.mapper;
     _trackStartOffsets = plan.partOffsets;
     _totalDuration = plan.duration;
-    // The waveform spans the resolved wall timeline: the mapped wall end, or
-    // the playable parts' own length when nothing can be mapped — either can
-    // run past the cached metadata's estimate.
-    final resolvedWallEnd = plan.mapper?.wallDuration ?? plan.duration.inMilliseconds / 1000;
-    if (resolvedWallEnd > _wallEndSeconds) _wallEndSeconds = resolvedWallEnd;
+    // The waveform now spans the resolved audio, not the before-load estimate (which may have been
+    // wider or narrower): see _loadedWallEnd.
+    _wallEndSeconds = _loadedWallEnd(conversation);
     _isAudioInitialized = true;
     _resolvedUrls = urls;
     // Only now, with the mapper adopted, do collapsed gaps have a wall range.
     _updateMissingRanges(urls, conversation);
     _attachPlayerListeners(player);
+    _reportAudioReady(
+      conversation,
+      PlaybackReadiness.serverSource(singleArtifact: _singleArtifact, afterLocalFailure: afterLocalFailure),
+      coverage,
+    );
     widget.playbackController?.reportPlayback(
       wallSeconds: widget.playbackController!.wallPosition.value,
       playing: false,
@@ -655,6 +933,89 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       mapped: _timelineMapper != null,
     );
     return true;
+  }
+
+  /// Plays the phone's own recordings: one lazily decoded WAV per file, placed on the wall clock by
+  /// the same span shape the server artifact uses, so tap-to-seek and follow are unchanged.
+  Future<bool> _loadLocalPlayback(ServerConversation conversation, LocalConversationAudio local, int generation) async {
+    final cache = LocalWalWavCache(decoder: widget.decodeLocalWal);
+    final parts = local.parts;
+    final player = AudioPlayer();
+    try {
+      await player.setAudioSource(
+        ConcatenatingAudioSource(
+          useLazyPreparation: true,
+          children: [
+            for (var i = 0; i < parts.length; i++)
+              LocalWalAudioSource(
+                parts[i].wal,
+                cache,
+                next: i + 1 < parts.length ? parts[i + 1].wal : null,
+                skipSeconds: parts[i].skipSeconds,
+                seconds: parts[i].seconds,
+              ),
+          ],
+        ),
+        preload: true,
+      );
+    } catch (e) {
+      Logger.debug('Local audio load failed for ${conversation.id}: $e');
+      unawaited(player.dispose());
+      unawaited(cache.dispose());
+      return false;
+    }
+    if (!mounted || generation != _loadGeneration || widget.conversation?.id != conversation.id) {
+      unawaited(player.dispose());
+      unawaited(cache.dispose());
+      return false;
+    }
+    final mapper = AudioTimelineMapper(local.spans);
+    _audioPlayer = player;
+    if (_speed != 1.0) unawaited(_applyRememberedSpeed(player));
+    _localCache = cache;
+    _leasedWalIds = [for (final part in parts) part.wal.id];
+    LocalPlayback.lease(_leasedWalIds);
+    _singleArtifact = false;
+    _timelineMapper = mapper;
+    _trackStartOffsets = [
+      for (final span in mapper.spans) Duration(milliseconds: (span.artifactOffset * 1000).round())
+    ];
+    _totalDuration = Duration(milliseconds: (local.seconds * 1000).round());
+    if (mapper.wallDuration > _wallEndSeconds) _wallEndSeconds = mapper.wallDuration;
+    _isAudioInitialized = true;
+    _resolvedUrls = null;
+    final wallEnd = _wallEndSeconds > 0 ? _wallEndSeconds : 1.0;
+    _missingRanges = [
+      for (final (from, to) in mapper.gapRangesWall) ((from / wallEnd).clamp(0.0, 1.0), (to / wallEnd).clamp(0.0, 1.0)),
+    ];
+    _hasUnplaceableMissing = false;
+    _attachPlayerListeners(player);
+    _reportAudioReady(conversation, ConversationAudioReadySource.local, ConversationAudioReadyLocalCoverage.full);
+    widget.playbackController?.reportPlayback(
+      wallSeconds: widget.playbackController!.wallPosition.value,
+      playing: false,
+      loaded: true,
+      mapped: true,
+    );
+    return true;
+  }
+
+  /// The time-to-playable sample for this load: from the first play or seek intent to a loaded player.
+  void _reportAudioReady(
+    ServerConversation conversation,
+    ConversationAudioReadySource source,
+    ConversationAudioReadyLocalCoverage coverage,
+  ) {
+    final clock = _loadClock;
+    if (clock == null) return;
+    _loadClock = null;
+    AnalyticsManager().conversationAudioReady(
+      source: source,
+      localCoverage: coverage,
+      loadMs: clock.elapsedMilliseconds,
+      pollCount: _pendingPolls,
+      conversationAgeHours: PlaybackReadiness.conversationAgeHours(conversation, DateTime.now()),
+    );
   }
 
   /// One central subscription set feeding the waveform, remaining time and
@@ -742,6 +1103,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   Future<void> _retryAudio() async {
     widget.onAudioInteraction?.call();
     setState(() => _failure = null);
+    widget.playbackController?.reportFailure(false);
     _teardownPlayer();
     await _initAudioIfNeeded();
   }
@@ -914,14 +1276,58 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
 
   /// The detail page's one bar (v3): on Transcript the recording's waveform player with a round Ask
   /// button beside it; on Summary, or a conversation without audio, the Ask Omi bar alone. The
-  /// summarizing app is picked from the ⋯ menu.
+  /// summarizing app is picked from the ⋯ menu. A conversation still in progress that this phone is
+  /// capturing has End Conversation beside Ask Omi, the pendant double-tap's action.
+  /// Reliability experiment no_live_player: a conversation still in progress has no audio player.
+  /// Its audio is still arriving, and the bar's room goes to Ask Omi and End Conversation. Off, the
+  /// player shows over the audio saved so far.
+  bool _noPlayerWhileLive(bool v3) =>
+      v3 &&
+      widget.conversation?.v3?.tileState == ConversationTileState.live &&
+      ReliabilityExperiments.enabled('no_live_player');
+
   Widget _buildDetailBar(BuildContext context) {
-    final hasAudio = widget.conversation?.hasAudio() ?? false;
-    final showPlayer = widget.selectedTab == ConversationTab.transcript && hasAudio;
+    final hasAudio = _hasPlayableAudio || _localAudioMissing;
+    // Gated on the account's v3 answer like every other tile-state reader, so a stale live document
+    // after a rollback does not grow an End button.
+    final v3 = context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false);
+    final live = v3 && widget.conversation?.v3?.tileState == ConversationTileState.live;
+    final showPlayer = widget.selectedTab == ConversationTab.transcript && hasAudio && !_noPlayerWhileLive(v3);
+    if (live) {
+      final exp = ExperimentalDesign.of(context);
+      final currentLiveId = context.select<ConversationsV3Provider?, String?>((v3) => v3?.live?.id);
+      final liveDevice = context.select<ConversationsV3Provider?, String?>((v3) => v3?.live?.v3?.captureDeviceId);
+      // Experimental design: when this phone captures the conversation, the bar is Pause, Ask Omi
+      // and End. Pause and Ask Omi are frosted white buttons; End is a flat red pill.
+      final mine = exp &&
+          context.select<CaptureProvider?, bool>((capture) =>
+              capture != null &&
+              LiveConversationEndButton.phoneCaptures(widget.conversation!, capture,
+                  currentLiveId: currentLiveId, liveCaptureDeviceId: liveDevice));
+      // End is on both tabs: beside Ask Omi, or beside the player's round Ask button.
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          if (exp && !widget.liveEndKept) LiveConversationPauseButton(conversation: widget.conversation!),
+          if (showPlayer) ...[
+            Expanded(child: KeyedSubtree(key: const ValueKey('detail_audio_player'), child: _buildPlayer())),
+            const SizedBox(width: 10),
+            _buildAskButton(context),
+          ] else
+            Expanded(child: _buildAskBar(context)),
+          LiveConversationEndButton(
+              conversation: widget.conversation!,
+              flatRed: mine,
+              onEndSuppressionChanged: widget.onLiveEndSuppressionChanged),
+        ]),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
       child: showPlayer
           ? Row(
+              // The Ask button stays level with the bar's bottom row when the player expands.
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Expanded(
                   child: KeyedSubtree(key: const ValueKey('detail_audio_player'), child: _buildPlayer()),
@@ -955,15 +1361,37 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       child: Material(
         key: const ValueKey('detail_ask_omi'),
         color: Colors.transparent,
-        child: Ink(
-          height: 56,
-          decoration: _barDecoration,
-          child: InkWell(
-            borderRadius: OmiRadius.pillAll,
-            onTap: _askOmi,
-            child: Center(child: Text(label, style: OmiType.headline)),
-          ),
-        ),
+        child: ExperimentalDesign.of(context)
+            ? InkWell(
+                borderRadius: OmiRadius.pillAll,
+                onTap: _askOmi,
+                child: FooterGlassSurface(
+                  height: 56,
+                  raised: true,
+                  swell: !widget.askDimmed,
+                  dimmed: widget.askDimmed,
+                  onTap: _askOmi,
+                  child: AnimatedDefaultTextStyle(
+                    duration: GlassStyle.dimFade,
+                    // Over the inherited style, as a plain Text would be: the app's font stays.
+                    style: DefaultTextStyle.of(context).style.merge(
+                          widget.askDimmed
+                              ? OmiType.headline.copyWith(color: OmiColors.textTertiary)
+                              : OmiType.headline,
+                        ),
+                    child: Text(label, maxLines: 1),
+                  ),
+                ),
+              )
+            : Ink(
+                height: 56,
+                decoration: _barDecoration,
+                child: InkWell(
+                  borderRadius: OmiRadius.pillAll,
+                  onTap: _askOmi,
+                  child: Center(child: Text(label, style: OmiType.headline)),
+                ),
+              ),
       ),
     );
   }
@@ -980,37 +1408,97 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
         excludeSemantics: true,
         child: Material(
           key: const ValueKey('detail_ask_omi_round'),
-          color: OmiColors.accent,
+          color: ExperimentalDesign.of(context) ? Colors.transparent : OmiColors.accent,
           shape: const CircleBorder(),
-          clipBehavior: Clip.antiAlias,
+          clipBehavior: ExperimentalDesign.of(context) ? Clip.none : Clip.antiAlias,
           child: InkWell(
+            customBorder: const CircleBorder(),
             onTap: _askOmi,
-            child: SizedBox.square(
-              dimension: 56,
-              child: Center(child: FaIcon(kAskOmiGlyph, size: 20, color: OmiColors.onAccent)),
-            ),
+            child: ExperimentalDesign.of(context)
+                ? FooterGlassSurface(
+                    height: 56,
+                    circle: true,
+                    raised: true,
+                    onTap: _askOmi,
+                    child: FaIcon(kAskOmiGlyph, size: 20, color: OmiColors.textPrimary),
+                  )
+                : SizedBox.square(
+                    dimension: 56,
+                    child: Center(child: FaIcon(kAskOmiGlyph, size: 20, color: OmiColors.onAccent)),
+                  ),
           ),
         ),
       ),
     );
   }
 
-  /// Play/pause, the recording's waveform (tap or drag to seek) and the time left.
-  /// Pills float above the bar: Back to Current while the reader owns the
-  /// scroll, Try Again after an inline failure.
+  /// While audio plays the player shows its transport; paused or idle it is one row.
+  bool get _expanded => _isAudioInitialized && _effectivePlaying;
+
+  /// The detail player. Paused or idle it is one row: play, the recording's waveform (tap or drag
+  /// to seek) and the time left. While audio plays the same bar grows into two rows: the waveform
+  /// and time on top, and back 15 s, pause, forward 15 s and the speed below; pausing folds it
+  /// back. Pills float above the bar in both states: Back to Current while audio plays and the
+  /// reader owns the scroll (its arrow points at the playing line), Try Again after a failure.
   Widget _buildPlayer() {
     final controller = widget.playbackController;
-    final player = Container(
-      height: 56,
-      padding: const EdgeInsetsDirectional.only(start: 4, end: OmiSpacing.md),
-      decoration: _barDecoration,
-      child: Row(
-        children: [
-          _buildPlayPauseButton(),
-          const SizedBox(width: 8),
-          Expanded(child: _buildWaveform()),
-        ],
-      ),
+    final expanded = _expanded;
+    const collapsedHeight = 56.0;
+    final height = expanded ? collapsedHeight + kDetailPlayerExpandedExtra : collapsedHeight;
+    final Widget controls = expanded
+        ? Padding(
+            key: const ValueKey('detail_audio_expanded'),
+            padding: const EdgeInsetsDirectional.symmetric(horizontal: OmiSpacing.xs),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(start: OmiSpacing.xs, end: OmiSpacing.xs),
+                  child: _buildWaveform(),
+                ),
+                _buildTransportRow(),
+              ],
+            ),
+          )
+        : Padding(
+            key: const ValueKey('detail_audio_collapsed'),
+            padding: const EdgeInsetsDirectional.only(start: 4, end: OmiSpacing.md),
+            child: Row(
+              children: [
+                _buildPlayPauseButton(),
+                const SizedBox(width: 8),
+                Expanded(child: _buildWaveform()),
+              ],
+            ),
+          );
+    // The bar grows upward from its resting edge. Its content sits on the bottom edge, so the
+    // transport row stays put while the waveform row is revealed above it.
+    final motion = OmiMotion.of(context);
+    final Widget player = TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: height),
+      duration: motion.standard,
+      curve: OmiMotion.standardCurve,
+      builder: (context, animatedHeight, child) {
+        final radius = detailPlayerCornerRadius(animatedHeight);
+        final clipped = ClipRRect(
+          borderRadius: BorderRadius.circular(radius),
+          child: OverflowBox(
+            alignment: Alignment.bottomCenter,
+            minHeight: 0,
+            maxHeight: double.infinity,
+            child: child,
+          ),
+        );
+        return ExperimentalDesign.of(context)
+            ? FooterGlassSurface(height: animatedHeight, radius: radius, raised: true, swell: false, child: clipped)
+            : Container(
+                key: const Key('detail_audio_surface'),
+                height: animatedHeight,
+                decoration: _barDecoration.copyWith(borderRadius: BorderRadius.circular(radius)),
+                child: clipped,
+              );
+      },
+      child: SizedBox(height: height, child: Center(child: controls)),
     );
     if (controller == null && _failure == null) return player;
     return Column(
@@ -1019,10 +1507,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
         ListenableBuilder(
           listenable: controller ?? _artifactPosition,
           builder: (context, _) {
-            final showBackToCurrent = controller != null &&
-                !controller.isFollowing &&
-                controller.followTargetSegmentId != null &&
-                _isAudioInitialized;
+            final showBackToCurrent = controller != null && controller.showBackToCurrent && _isAudioInitialized;
             final showRetry = _failure != null && _failure != _AudioFailure.unmappable;
             if (!showBackToCurrent && !showRetry) return const SizedBox.shrink();
             return Padding(
@@ -1031,16 +1516,20 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (showBackToCurrent)
-                    OmiButton.tertiary(
+                    // Filled: it floats over transcript text.
+                    OmiButton.secondary(
                       key: const Key('detail_audio_back_to_current'),
                       size: OmiButtonSize.compact,
+                      pill: true,
+                      icon: controller.playingLineAbove ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
                       label: context.l10n.playbackBackToCurrent,
                       onPressed: controller.backToCurrent,
                     ),
                   if (showBackToCurrent && showRetry) const SizedBox(width: 8),
                   if (showRetry)
-                    OmiButton.tertiary(
+                    OmiButton.secondary(
                       key: const Key('detail_audio_retry'),
+                      pill: true,
                       size: OmiButtonSize.compact,
                       label: context.l10n.tryAgain,
                       onPressed: _retryAudio,
@@ -1053,6 +1542,75 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
         player,
       ],
     );
+  }
+
+  /// The expanded player's lower row: back 15 s, pause and forward 15 s in the middle (pause alone
+  /// when the audio has no wall map to skip on), the speed
+  /// at the trailing edge. The two sides share what is left equally, so the three stay centred on
+  /// any width; on a narrow phone the speed scales down rather than overflowing.
+  Widget _buildTransportRow() {
+    final l10n = context.l10n;
+    final canSkip = _timelineMapper != null;
+    final locale = Localizations.localeOf(context).toString();
+    final speedText = formatPlaybackSpeed(_speed, locale);
+    final next = nextPlaybackSpeed(_speed);
+    return Row(
+      key: const Key('detail_audio_transport'),
+      children: [
+        const Spacer(),
+        // Skips need the wall↔audio map; audio that cannot be placed in time plays without them.
+        if (canSkip) ...[
+          OmiIconButton(
+            key: const Key('detail_audio_skip_back'),
+            icon: const _SkipGlyph(forward: false),
+            label: l10n.playbackSkipBack('${kPlaybackSkipSeconds.toInt()}'),
+            onPressed: () => _skip(-kPlaybackSkipSeconds),
+          ),
+          const SizedBox(width: OmiSpacing.xxs),
+        ],
+        _buildPlayPauseButton(),
+        if (canSkip) ...[
+          const SizedBox(width: OmiSpacing.xxs),
+          OmiIconButton(
+            key: const Key('detail_audio_skip_forward'),
+            icon: const _SkipGlyph(forward: true),
+            label: l10n.playbackSkipForward('${kPlaybackSkipSeconds.toInt()}'),
+            onPressed: () => _skip(kPlaybackSkipSeconds),
+          ),
+        ],
+        Expanded(
+          child: Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Semantics(
+                button: true,
+                label: l10n.playbackSpeedChange(formatPlaybackSpeed(next, locale)),
+                value: speedText,
+                excludeSemantics: true,
+                onTap: _cycleSpeed,
+                child: OmiButton(
+                  key: const Key('detail_audio_speed'),
+                  variant: OmiButtonVariant.tertiary,
+                  size: OmiButtonSize.compact,
+                  // A fixed width keeps the row still as the label changes between 1×, 1.5× and 2×.
+                  width: 52,
+                  label: speedText,
+                  onPressed: _cycleSpeed,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// One tap moves to the next speed: 1× → 1.5× → 2× → 1×.
+  void _cycleSpeed() {
+    widget.onAudioInteraction?.call();
+    OmiHaptics.selection();
+    unawaited(_setSpeed(nextPlaybackSpeed(_speed)));
   }
 
   /// Play/pause: a 40 pt circle in the primary ink, labelled for screen readers.
@@ -1324,6 +1882,106 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       onPressed: widget.onStopPressed,
     );
   }
+}
+
+/// A circular arrow with the skip length inside it: counter-clockwise for back, clockwise for
+/// forward. Material has 10 and 30 second glyphs but no 15.
+class _SkipGlyph extends StatelessWidget {
+  const _SkipGlyph({required this.forward});
+
+  final bool forward;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = IconTheme.of(context).color;
+    return SizedBox.square(
+      dimension: 26,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Transform.flip(flipX: forward, child: Icon(Icons.replay_rounded, size: 26, color: color)),
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: SizedBox(
+              width: 11,
+              height: 8,
+              child: FittedBox(
+                child: Text(
+                  '${kPlaybackSkipSeconds.toInt()}',
+                  style: OmiType.caption.copyWith(color: color, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The detail player's before-load estimate of a conversation's audio, from the conversation
+/// alone: [wallEnd] is the waveform window's end on the transcript clock, [audioSeconds] the length
+/// the time-left label starts from, [partOffsets] where each part would start in a part playlist.
+///
+/// A conversation's audio files can be whole recording parts that started before it and ran on
+/// after it (a conversation sliced from a longer recording). Each part counts only where it overlaps
+/// the conversation's own time on the transcript clock: from its first line to the later of its
+/// last line and its finish; with no transcript, from the clock's origin to the finish
+/// (`started_at` can be the session origin, see [ServerConversation.getDurationInSeconds]). With
+/// neither, the parts count whole. The dense
+/// artifact's spans, when the conversation already carries them, are the audio itself and win.
+({double wallEnd, double audioSeconds, List<double> partOffsets}) estimateConversationAudio(
+  ServerConversation conversation,
+) {
+  final segments = conversation.transcriptSegments;
+  final start = conversation.startedAt ?? conversation.createdAt;
+  final spokenFrom = segments.isEmpty ? 0.0 : segments.map((segment) => segment.start).reduce(math.min);
+  final spokenTo = segments.isEmpty ? 0.0 : segments.map((segment) => segment.end).reduce(math.max);
+  final finished = conversation.finishedAt;
+  final finishedAt = finished == null ? null : finished.difference(start).inMilliseconds / 1000;
+  // Where the conversation starts and ends on the transcript clock: its first line (else the clock's
+  // origin) to the later of its last line and its finish.
+  final double? rangeFrom = segments.isNotEmpty ? math.max(0, spokenFrom) : (finishedAt != null ? 0.0 : null);
+  final double? rangeTo = segments.isNotEmpty ? math.max(spokenTo, finishedAt ?? 0) : finishedAt;
+  final bounded = rangeFrom != null && rangeTo != null && rangeTo > rangeFrom;
+
+  final stamp = conversation.conversationAudio;
+  if (stamp != null && stamp.spans.isNotEmpty) {
+    // Dense artifact: inter-part gaps and lead-in silence are collapsed out, so the time left runs
+    // on the captured length and the window on the mapped wall end.
+    return (
+      wallEnd: math.max(spokenTo, AudioTimelineMapper(stamp.spans).wallDuration),
+      audioSeconds: stamp.capturedDuration,
+      partOffsets: const [],
+    );
+  }
+
+  var wallEnd = spokenTo;
+  var audioSeconds = 0.0;
+  var playlistSeconds = 0.0;
+  final partOffsets = <double>[];
+  for (final file in ConversationPlaybackPlan.sortedFiles(conversation.audioFiles)) {
+    partOffsets.add(playlistSeconds);
+    playlistSeconds += file.duration;
+    final startedAt = file.startedAt;
+    if (startedAt == null) {
+      audioSeconds += file.duration;
+      continue;
+    }
+    final from = startedAt.difference(start).inMilliseconds / 1000;
+    final to = from + file.duration;
+    if (bounded) {
+      final overlap = math.min(to, rangeTo) - math.max(from, rangeFrom);
+      if (overlap > 0) {
+        audioSeconds += overlap;
+        wallEnd = math.max(wallEnd, math.min(to, rangeTo));
+      }
+    } else {
+      audioSeconds += file.duration;
+      wallEnd = math.max(wallEnd, to);
+    }
+  }
+  return (wallEnd: wallEnd, audioSeconds: audioSeconds, partOffsets: partOffsets);
 }
 
 /// How the detail player plays a conversation, decided from the playback URLs: the dense

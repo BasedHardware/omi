@@ -10,6 +10,8 @@ Compact batch timing provenance is deduplicated by unit and bounded per conversa
 import json
 import logging
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from models.transcript_segment import GROUPING_INTERNAL_FIELDS, strip_grouping_internal_fields
@@ -28,7 +30,50 @@ MAX_TIMING_TOTAL_ENCODED_BYTES = 384 * 1024
 PREDICTION_TTL_SECONDS = 30 * 24 * 60 * 60
 
 
+class Quiet:
+    """What a quiet encode or read saw: codec failures (encryption, authentication, readback, as opposed to an
+    intentional capacity drop) and the fallback outcomes it did not report."""
+
+    def __init__(self):
+        self.failures: list[str] = []
+        self.suppressed: list[str] = []
+
+
+_QUIET: ContextVar[Quiet | None] = ContextVar('speaker_grouping_quiet', default=None)
+
+
+@contextmanager
+def quiet():
+    """The writer's behaviour without its fallback telemetry: a probe of a copy that may never be stored.
+
+    Yields a ``Quiet``; the writer behaves exactly as outside. ``report`` replays the suppressed outcomes once,
+    after the payload is written.
+    """
+    seen = Quiet()
+    token = _QUIET.set(seen)
+    try:
+        yield seen
+    finally:
+        _QUIET.reset(token)
+
+
+def report(outcomes: list[str]) -> None:
+    """Report, once and unmuted, the fallback outcomes a quiet encode suppressed: its payload was written."""
+    for outcome in outcomes:
+        _unavailable(outcome)
+
+
+def _codec_failed(kind: str) -> None:
+    seen = _QUIET.get()
+    if seen is not None:
+        seen.failures.append(kind)
+
+
 def _unavailable(outcome: str) -> None:
+    seen = _QUIET.get()
+    if seen is not None:
+        seen.suppressed.append(outcome)
+        return
     try:
         record_fallback(
             component='other',
@@ -124,6 +169,7 @@ def _protect_timing_markers(pending, uid: str) -> None:
             marker['segments'][segment['id']] = {'id': provider['id'], 'provider': provider['provider']}
             budget += size
         except Exception:
+            _codec_failed('timing')
             continue  # Transcript survives; unauthenticated provenance cannot choose a store.
     total = 0
     decoded_bytes = 0
@@ -136,6 +182,8 @@ def _protect_timing_markers(pending, uid: str) -> None:
             if size > MAX_BYTES or decoded_bytes + size > MAX_TIMING_TOTAL_BYTES:
                 continue
             encrypted: Any = encryption.encrypt(payload, uid)
+            if not isinstance(encrypted, str) or encrypted == payload:
+                _codec_failed('timing')
             if (
                 isinstance(encrypted, str)
                 and encrypted != payload
@@ -146,6 +194,7 @@ def _protect_timing_markers(pending, uid: str) -> None:
                 total += len(encrypted)
                 decoded_bytes += size
         except Exception:
+            _codec_failed('timing')
             continue
 
 
@@ -201,21 +250,45 @@ def protect_segments(segments: list[Any], uid: str) -> None:
             (segment, encryption.encrypt(payload, uid) if payload else existing)
             for segment, payload, existing in serialized
         ]
-        if (
-            any(not isinstance(value, str) for _, value in encrypted)
-            or sum(len(value) for _, value in encrypted) > MAX_ENCODED_BYTES
-        ):
+        if any(not isinstance(value, str) for _, value in encrypted):
+            _codec_failed('sidecar')
+            raise ValueError('capacity')
+        if sum(len(value) for _, value in encrypted) > MAX_ENCODED_BYTES:
             raise ValueError('capacity')
         if any(value == payload for (_, payload, _), (_, value) in zip(serialized, encrypted) if payload):
             raise ValueError('encryption')
         for segment, value in encrypted:
             segment[FIELD] = value
-    except Exception:
+    except Exception as error:
+        if not (isinstance(error, ValueError) and str(error) == 'capacity'):
+            _codec_failed('sidecar')
         _unavailable('evidence_dropped')
         _protect_timing_markers(pending, uid)
 
 
-def reveal_segments(segments: list[Any], uid: str) -> None:
+class MultipartSegments(list):
+    """Encrypted sidecars must be revealed independently within each encoded part."""
+
+    def __init__(self, parts):
+        super().__init__()
+        ends = []
+        for part in parts:
+            self.extend(part)
+            ends.append(len(self))
+        self.part_ends = tuple(ends)
+
+
+def reveal_segments(segments: list[Any], uid: str, *, report_rejection: bool = True) -> bool:
+    """Reveal accepted sidecars and report whether every stored sidecar passed validation."""
+    if isinstance(segments, MultipartSegments):
+        accepted = True
+        start = 0
+        for end in segments.part_ends:
+            # A slice preserves segment objects while applying per-part evidence limits.
+            accepted = reveal_segments(segments[start:end], uid, report_rejection=report_rejection) and accepted
+            start = end
+        return accepted
+    accepted = True
     now = time.time()
     total = 0
     decoded_bytes = 0
@@ -269,7 +342,9 @@ def reveal_segments(segments: list[Any], uid: str) -> None:
                 {key: value for key, value in values.items() if key in GROUPING_INTERNAL_FIELDS and key != FIELD}
             )
         except Exception:
-            _unavailable('evidence_unavailable')
+            accepted = False
+            if report_rejection:
+                _unavailable('evidence_unavailable')
     members = {
         sid: {**label, 'scope': marker['scope'], 'timing_store': marker['timing_store']}
         for marker in timing_units.values()
@@ -278,3 +353,4 @@ def reveal_segments(segments: list[Any], uid: str) -> None:
     for segment in segments:
         if isinstance(segment, dict) and isinstance(segment.get('id'), str) and segment['id'] in members:
             segment['provider_speaker'] = dict(members[segment['id']])
+    return accepted

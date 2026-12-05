@@ -251,8 +251,9 @@ def run_rate_rows(rows: list[dict], dates: list[str], config: dict, category: st
     the following 12 calendar months (manual override, ~yearly repeat,
     monthly-median outlier, or an ambiguous one-off reported as estimated in
     `annual_estimated_usd`). Older annual aggregates survive refresh.
-    `inputs_complete` covers the 30-posted-day cash window: all 30 days fetched
-    and uncategorized spend at or below the map's threshold.
+    `inputs_complete` covers the 30-posted-day cash window: all 30 days fetched.
+    Uncategorized spend is excluded and reported in `unmapped_usd`; it no longer
+    gates completeness (David 2026-12-04).
     `annual_history_complete` requires a full preceding 365 covered days and
     tolerates no above-threshold uncategorized year-window spend, regardless of
     configured annual vendors: an empty override map no longer implies
@@ -317,7 +318,10 @@ def run_rate_rows(rows: list[dict], dates: list[str], config: dict, category: st
                 'coverage_days': covered,
                 'annual_history_complete': annual_complete,
                 'annual_history_reason': annual_reason,
-                'inputs_complete': covered == 30 and uncategorized <= max_uncategorized,
+                # David 2026-12-04: unmapped payments are excluded from the run rate
+                # (never in `amount_usd`) and no longer hold the day incomplete; the
+                # undercount is accepted and stays visible in `unmapped_usd`.
+                'inputs_complete': covered == 30,
             }
         )
     return output
@@ -327,6 +331,30 @@ def saas_rows(rows: list[dict], dates: list[str], config: dict) -> list[dict]:
     """The SaaS run rate (`mercury_saas_daily`): the shared cadence treatment
     over the `saas` category only — stt/llm/infra cash never enters SaaS."""
     return run_rate_rows(rows, dates, config, SAAS_RUN_RATE_CATEGORIES[0])
+
+
+def spend_saas_rows(rows: list[dict], dates: list[str], config: dict) -> list[dict]:
+    """Ledger SaaS excludes vendors represented by separate cash rows.
+
+    Filter before cadence detection, including retained annual history. Keep
+    coverage/unmapped markers so classification completeness still gates rates.
+    The legacy mercury_saas_daily calculation retains its existing contract.
+    """
+    # Pinecone is its own variable usage line (invoice ÷ days, ruling (i) 2026-11-28).
+    # PostHog is its own line at its bank run rate (the class split adds it once).
+    split_vendors = {'anthropic', 'replicate', 'xai', 'openrouter', 'pinecone', 'posthog'}
+    return saas_rows([row for row in rows if row['vendor'] not in split_vendors], dates, config)
+
+
+CODING_PLAN_VENDORS = frozenset(
+    {"cursor", "windsurf", "cognition", "replit", "cline", "conductor", "opencode", "codex"}
+)
+
+
+def coding_plan_rows(rows: list[dict], dates: list[str], config: dict) -> list[dict]:
+    """Named coding plans use the same vendor cadence and coverage as the SaaS total."""
+    members = CODING_PLAN_VENDORS | {"unmapped"}
+    return saas_rows([row for row in rows if row["vendor"] in members], dates, config)
 
 
 def infra_rows(rows: list[dict], dates: list[str], config: dict) -> list[dict]:

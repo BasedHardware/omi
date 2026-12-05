@@ -9,6 +9,7 @@ traffic contract, and regression coverage are ready.
 
 from __future__ import annotations
 
+import os
 from enum import Enum
 from typing import Final, Mapping
 
@@ -124,10 +125,11 @@ PROVIDER_SERVING_SURFACES: Final[Mapping[str, frozenset[STTServingSurface]]] = {
         }
     ),
     # Async is admitted for fenced held recovery and, on the prerecorded surface,
-    # only as batch provider-STT failover capacity: no prerecorded model token maps
-    # to Soniox (config.prerecorded_stt.provider_for_model_token) and it is absent
-    # from DEFAULT_MODELS_BY_SURFACE, so general prerecorded/PTT selection keeps
-    # its existing providers; the batch route table marks it failover_only.
+    # only through the batch route table: no prerecorded model token maps to Soniox
+    # (config.prerecorded_stt.provider_for_model_token) and it is absent from
+    # DEFAULT_MODELS_BY_SURFACE, so general prerecorded/PTT selection keeps its
+    # existing providers. The table may start a unit on Soniox (a primary) or keep it
+    # failover-only, per table; the paid-once bound caps every unit's billable attempts.
     SONIOX_PROVIDER: frozenset(
         {STTServingSurface.STREAMING, STTServingSurface.HELD_RECOVERY, STTServingSurface.PRERECORDED}
     ),
@@ -201,9 +203,27 @@ PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL: Final[Mapping[str, frozenset[str]]] = {
 }
 
 
+# A local or offline dev stack has no RNNT streaming deployment. Its keyless live
+# STT service (scripts/dev-harness/dev_harness/local_stt_service.py) serves the
+# streaming route with the batch checkpoint and declares that here, so capability
+# checks describe the model that actually answers. Every other stage ignores the
+# declaration: production's capabilities stay the pinned ones above.
+LOCAL_PARAKEET_STREAMING_MODEL_ENV: Final = 'LOCAL_PARAKEET_STREAMING_MODEL'
+_LOCAL_DEV_STAGES: Final = frozenset({'local', 'offline'})
+
+
+def parakeet_model_for_surface(surface: STTServingSurface) -> str:
+    """Return the Parakeet model that serves a surface on this deployment."""
+    if surface == STTServingSurface.STREAMING and os.getenv('OMI_ENV_STAGE', '').strip().lower() in _LOCAL_DEV_STAGES:
+        declared = os.getenv(LOCAL_PARAKEET_STREAMING_MODEL_ENV, '').strip()
+        if declared in PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL:
+            return declared
+    return PARAKEET_MODEL_BY_SURFACE[surface]
+
+
 def parakeet_supports_language(surface: STTServingSurface, language: str) -> bool:
     """Return whether the deployed Parakeet model supports a normalized language."""
-    model = PARAKEET_MODEL_BY_SURFACE[surface]
+    model = parakeet_model_for_surface(surface)
     return language.strip().lower() in PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL[model]
 
 

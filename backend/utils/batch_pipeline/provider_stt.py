@@ -26,6 +26,8 @@ from dataclasses import dataclass, fields
 import asyncio
 import io
 import logging
+import math
+import random
 import re
 import time
 from typing import Any, Awaitable, Callable, ClassVar, Literal
@@ -34,9 +36,18 @@ import wave
 
 from config.batch_conversation_speakers import vendor_turns_enabled
 from config.batch_language_recovery import enabled as independent_recovery_enabled, language_guarded
-from config.batch_pipeline_vendor_failover import failover_enabled, held_redrive_enabled, held_redrive_seconds
+from config.batch_pipeline import provider_merge_membership_enabled
+from config.batch_pipeline_retention import LIFECYCLE_SECONDS
+from config.batch_pipeline_vendor_failover import (
+    failover_enabled,
+    held_redrive_enabled,
+    held_redrive_seconds,
+    min_speech_seconds,
+)
+from database import batch_privacy_cert
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
+from database.firestore_transaction_retry import is_transaction_retry_failure
 from database.outbox import Claim, OutboxKind, Outcome
 from database.batch_pipeline_quarantine_recovery import RecoveryStore
 from utils.batch_pipeline import vendor_route_contracts as contracts
@@ -59,7 +70,17 @@ from utils.batch_pipeline.recovery_disposition import (
     log_result_held,
 )
 from utils.batch_pipeline.scheduler import owner_key
-from utils.batch_pipeline.provider_stt_admission import PENDING, SttRoute
+from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
+from utils.batch_pipeline.input_retention import TERMINAL_SECONDS, staged_enqueue
+from utils.batch_pipeline.provider_stt_admission import (
+    ELIGIBILITY_SOURCE_FIELD,
+    ELIGIBILITY_SOURCE_OBSERVED,
+    ELIGIBILITY_SOURCE_DEFERRED,
+    ELIGIBILITY_SOURCE_REDRIVE,
+    ELIGIBLE_AT_FIELD,
+    PENDING,
+    SttRoute,
+)
 from utils.batch_pipeline.vendor_route_contracts import (
     ATTEMPTS_FIELD,
     HOLD_FIELD,
@@ -105,9 +126,12 @@ _TRANSIENT_FENCES = frozenset(
 ABANDON_SECONDS = 900.0
 # Same wait as batch compute admission's cap deferral (admission.authorize).
 FUNDING_RETRY_SECONDS = 60.0
+# A unit whose vendors are all at their in-flight bound looks again after 5-10 s (jittered): about
+# one vendor call's wall time, so it takes the next free slot without polling hot.
+SLOT_RETRY_SECONDS = 5.0
 
-# Services this stage can actually call: Velma batch and Soniox async (failover capacity only;
-# the route table marks it failover_only). Deepgram is retired.
+# Services this stage can actually call: Velma batch and Soniox async (the route table decides which
+# starts a unit and which is failover). Deepgram is retired.
 _CALLABLE_SERVICES = frozenset(contracts.VENDOR_SERVICES)
 
 
@@ -178,6 +202,8 @@ def _settled(attempt: VendorAttempt, outcome: VendorAttemptOutcome, now: float, 
         privacy_generation=attempt.privacy_generation,
         started_at=attempt.started_at,
         table_version=attempt.table_version,
+        eligible_at=attempt.eligible_at,
+        eligibility_source=attempt.eligibility_source,
         outcome=outcome,
         settled_at=now,
         audio_seconds=audio_seconds if outcome not in contracts.UNBILLED_OUTCOMES else 0.0,
@@ -256,9 +282,14 @@ class ProviderSttStore:
         table_version: str = 'builtin',
         measured_vad_speech_seconds: float | None = None,
         vendor_skipped: bool = False,
+        legacy_usage_period: str | None = None,
     ):
         """CAS pending -> running, minting attempt N. Returns the job if running (ours or a prior
-        intent), else None. Raises ``AttemptRefused`` when the paid-once bounds forbid the mint."""
+        intent), else None. Raises ``AttemptRefused`` when the paid-once bounds forbid the mint.
+
+        ``legacy_usage_period`` records a legacy funding decision (SCA-6157) with the intent, so
+        projection bills the unit to that month. A recorded decision is never cleared: a later
+        mint without one (a failover after the switch went off) keeps the earlier stamp."""
         if service not in _CALLABLE_SERVICES:
             raise ValueError('callable provider service required')
 
@@ -272,7 +303,35 @@ class ProviderSttStore:
                 return None
             attempts = bounding_attempts(attempts_of(job))
             number = check_new_attempt(attempts, service)
-            attempt = VendorAttempt(number, service, token, binding.privacy_generation, now, table_version)
+            eligible_at = job.get(ELIGIBLE_AT_FIELD)
+            eligibility_source = job.get(ELIGIBILITY_SOURCE_FIELD)
+            if (
+                isinstance(eligible_at, bool)
+                or not isinstance(eligible_at, (int, float))
+                or not math.isfinite(eligible_at)
+                or eligible_at > now
+                or eligibility_source == ELIGIBILITY_SOURCE_OBSERVED
+            ):
+                # A start-time observation is not an eligibility boundary. Keep legacy and
+                # otherwise unstamped attempts missing instead of manufacturing a zero wait.
+                job.pop(ELIGIBLE_AT_FIELD, None)
+                job.pop(ELIGIBILITY_SOURCE_FIELD, None)
+                eligible_at = None
+                eligibility_source = None
+            elif not isinstance(eligibility_source, str) or not eligibility_source:
+                eligibility_source = 'unknown'
+            if eligible_at is not None:
+                eligible_at = float(eligible_at)
+            attempt = VendorAttempt(
+                number,
+                service,
+                token,
+                binding.privacy_generation,
+                now,
+                table_version,
+                eligible_at=eligible_at,
+                eligibility_source=eligibility_source,
+            )
             # A failover still owns the same immutable audio. Keep earlier
             # evidence if its next inspection is unavailable or lower.
             prior = (job.get('provider_intent') or {}).get('measured_vad_speech_seconds')
@@ -290,12 +349,17 @@ class ProviderSttStore:
                 'privacy_generation': binding.privacy_generation,
                 'started_at': now,
             }
+            if eligible_at is not None:
+                job['provider_intent']['eligible_at'] = eligible_at
+                job['provider_intent']['eligibility_source'] = eligibility_source
             if measurements:
                 job['provider_intent']['measured_vad_speech_seconds'] = max(measurements)
             if vendor_skipped:
                 # Strict VAD found no speech spans: the stage answers silence locally and never
                 # calls the vendor. Reconciliation settles an abandoned intent as that silence.
                 job['provider_intent']['vendor_skipped'] = True
+            if legacy_usage_period is not None:
+                job[LEGACY_PERIOD_FIELD] = legacy_usage_period
             tx.put('jobs', segment_id, job)
             return job
 
@@ -379,6 +443,10 @@ class ProviderSttStore:
                 _record_held_vad(job, measured_held_vad_speech_seconds)
             else:
                 job.update(state='result_ready', result=WorkResult(segment_id, result_uri or '', outcome).to_dict())
+                if provider_merge_membership_enabled():
+                    # As Scheduler.complete stamps it: the merge's head wait orders by ready_at, and
+                    # a row without one can never commit past an unready head.
+                    job['ready_at'] = now
             owner['revision'] = owner.get('revision', 0) + 1
             tx.put('owners', owner_key(job['owner_id']), owner)
             tx.put('jobs', segment_id, job)
@@ -422,13 +490,15 @@ class ProviderSttStore:
             if job.get('state') != PENDING or job.get('result') or tx.get('results', segment_id):
                 return False
             job['state'] = VENDOR_HELD
+            job.pop(ELIGIBLE_AT_FIELD, None)
+            job.pop(ELIGIBILITY_SOURCE_FIELD, None)
             job[HOLD_FIELD] = hold.to_dict()
             tx.put('jobs', segment_id, job)
             return True
 
         return self.store.run(commit)
 
-    def redrive(self, segment_id: str) -> dict | None:
+    def redrive(self, segment_id: str, now: float) -> dict | None:
         """CAS vendor_held -> pending (attempts preserved, the hold kept as history). Returns the job."""
 
         def commit(tx):
@@ -439,8 +509,30 @@ class ProviderSttStore:
             hold['redrives'] = int(hold.get('redrives', 0)) + 1
             job[HOLD_FIELD] = hold
             job['state'] = PENDING
+            job[ELIGIBLE_AT_FIELD] = now
+            job[ELIGIBILITY_SOURCE_FIELD] = ELIGIBILITY_SOURCE_REDRIVE
             tx.put('jobs', segment_id, job)
             return job
+
+        return self.store.run(commit)
+
+    def invalidate_eligibility(self, segment_id: str, *, eligible_at: float | None = None) -> bool:
+        """Clear a parked period, or persist the next period's scheduled eligibility boundary."""
+
+        def commit(tx):
+            job, _ = self.fence.checked(tx, segment_id)
+            if job.get('state') != PENDING or job.get('result') or tx.get('results', segment_id):
+                return False
+            if eligible_at is None:
+                if ELIGIBLE_AT_FIELD not in job and ELIGIBILITY_SOURCE_FIELD not in job:
+                    return True
+                job.pop(ELIGIBLE_AT_FIELD, None)
+                job.pop(ELIGIBILITY_SOURCE_FIELD, None)
+            else:
+                job[ELIGIBLE_AT_FIELD] = eligible_at
+                job[ELIGIBILITY_SOURCE_FIELD] = ELIGIBILITY_SOURCE_DEFERRED
+            tx.put('jobs', segment_id, job)
+            return True
 
         return self.store.run(commit)
 
@@ -509,6 +601,24 @@ def _speech_seconds(inspected: tuple | None) -> float | None:
         return float(sum(span['end'] - span['start'] for span in inspected[2]))
     except (KeyError, TypeError, ValueError, IndexError):
         return None
+
+
+def _skips_vendor(inspected: tuple | None) -> bool:
+    """True when this inspected unit is answered as local silence without a vendor call.
+
+    Strict VAD found no speech spans, or found less speech than ``min_speech_seconds()``
+    (``BATCH_VENDOR_MIN_SPEECH_SECONDS``, default 2 s; 0 restores the no-spans-only rule). A unit is
+    billed for its whole ~31 s span, so a sub-2 s fragment costs as much as a full one for a word
+    or two. The intent records ``vendor_skipped`` with the measured speech, so a short-speech skip
+    stays distinguishable from true silence (speech > 0).
+    """
+    if not inspected:
+        return False
+    if not inspected[2]:
+        return True
+    threshold = min_speech_seconds()
+    speech = _speech_seconds(inspected)
+    return threshold > 0 and speech is not None and speech < threshold
 
 
 def _wav(pcm: bytes) -> bytes:
@@ -591,12 +701,18 @@ async def transcribe_async(item: WorkItem, language: str | None, inspected: tupl
     """One vendor call, awaited on the event loop: Velma batch has no submit/poll mode, so the
     open request holds a socket, never an executor thread. No client retry (one paid POST)."""
     from utils.batch_pipeline.word_validation import validate_words
+    from utils.stt.allowance_session import Operation, current, track
 
     pcm, duration, spans = inspected
     if service not in _CALLABLE_SERVICES:
         raise VendorCallFailure('provider', 'provider_failed', VendorAttemptOutcome.LOCAL_FAILURE)
+    scope = current.get()
+    if scope is None or scope.uid != item.owner_id or scope.operation != f'batch-unit:{item.segment_id}':
+        scope = Operation(item.owner_id, 'batch_provider', operation=f'batch-unit:{item.segment_id}', seconds=duration)
     try:
-        response = await _vendor_words(service, _wav(pcm), duration, language)
+        async with track(scope):
+            await scope.reserve_async(service)
+            response = await _vendor_words(service, _wav(pcm), duration, language)
     except (RecoveryFailure, BatchPrivacyBlocked):
         raise
     except Exception:
@@ -650,6 +766,7 @@ class UnitOutcome:
     reason: str  # ConsumerReason value, or a RetryReason value for 'retry'
     available_at: float | None = None
     provider_reason: str = 'none'  # ProviderSttReason value, for metrics only
+    defer_cause: str | None = None
 
 
 @dataclass(frozen=True)
@@ -664,12 +781,67 @@ class _Call:
     inspected: tuple | None
     failure: dict | None  # inspection failed: no vendor call, settle terminal
     failover_to: tuple[str, ...]
+    slot_lease: float | None
+    allowance_period: str | None = None
+    # Decided once in ``_prepare`` and recorded on the intent as ``vendor_skipped``.
+    skip_vendor: bool = False
 
 
-def _default_allowed(owner_id: str, seconds: float, service: str) -> bool:
-    from utils.stt_cap_dispatch import sync_allowed
+async def _drain_slot_task(task: asyncio.Future) -> Any:
+    """Observe executor completion even if the caller is cancelled again during cleanup."""
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            continue
+    return task.result()
 
-    return sync_allowed(owner_id, seconds, service, lane='batch', path=DispatchPath.BATCH_PROVIDER)
+
+def _default_allowed(owner_id: str, seconds: float, service: str) -> tuple[bool, str]:
+    from utils.stt_cap_dispatch import sync_admission
+
+    return sync_admission(owner_id, seconds, service, lane='batch', path=DispatchPath.BATCH_PROVIDER)
+
+
+# An exhausted allowance or usage budget lasts until the plan changes, so a refused unit
+# parks for the same hold window GPU compute admission uses (admission.authorize).
+# Re-checking every FUNDING_RETRY_SECONDS made each refused unit a new Cloud Task per minute;
+# on 2026-11-12 those loops took most of the provider-stt queue's 10/s and starved
+# entitled owners' units for a week. Transient denials keep the short retry.
+_DURABLE_DENIALS = frozenset({DispatchReason.ALLOWANCE_EXHAUSTED.value, DispatchReason.BUDGET_EXHAUSTED.value})
+
+
+# The retention contract defines the staged-audio lifecycle; the pipeline treats one day
+# before deletion as the end (input_retention.TERMINAL_SECONDS). Inside the unit's last day before that,
+# the hold re-checks at this interval whatever the configured window, and a longer window is cut
+# so the next re-check lands no later than the start of that day. A renewal in the last day is
+# then seen as soon as it was when the window was 2 h.
+NEAR_EXPIRY_WINDOW_SECONDS = 86400.0
+NEAR_EXPIRY_RECHECK_SECONDS = 7200.0
+
+
+def _hold_before_expiry(wait: float, job: dict | None, now: float | None) -> float:
+    if job is None or now is None or wait <= NEAR_EXPIRY_RECHECK_SECONDS:
+        return wait
+    staged = staged_enqueue(job)
+    if staged is None:
+        return wait
+    until_last_day = staged + TERMINAL_SECONDS - NEAR_EXPIRY_WINDOW_SECONDS - now
+    return min(wait, max(NEAR_EXPIRY_RECHECK_SECONDS, until_last_day))
+
+
+def funding_retry_seconds(
+    decision: bool | tuple[bool, str], *, job: dict | None = None, now: float | None = None
+) -> float | None:
+    """None when funded; otherwise how long the refused unit waits before re-checking."""
+    permitted, reason = decision if isinstance(decision, tuple) else (bool(decision), None)
+    if permitted:
+        return None
+    if reason in _DURABLE_DENIALS:
+        from config.batch_pipeline import allowance_hold_retry_seconds
+
+        return _hold_before_expiry(float(allowance_hold_retry_seconds()), job, now)
+    return FUNDING_RETRY_SECONDS
 
 
 def _default_health() -> VendorHealth:
@@ -718,7 +890,7 @@ class ProviderSttStage:
         *,
         stt: Callable[..., dict] = transcribe,
         stt_async: Callable[..., Awaitable[dict]] | None = None,
-        allowed: Callable[[str, float, str], bool] = _default_allowed,
+        allowed: Callable[[str, float, str], bool | tuple[bool, str]] = _default_allowed,
         inspect: Callable[[WorkItem, bytes], tuple] = inspect_audio,
         clock: Callable[[], float] = time.time,
         health: VendorHealth | None = None,
@@ -741,18 +913,47 @@ class ProviderSttStage:
         if isinstance(plan, UnitOutcome):
             return plan
         started = time.monotonic()
-        response = self._call_sync(plan)
-        return self._guarded(segment_id, self._finish, plan, response, time.monotonic() - started)
+        try:
+            response = self._call_sync(plan)
+            latency = time.monotonic() - started
+        finally:
+            self._release_call_slot(plan)
+        return self._guarded(segment_id, self._finish, plan, response, latency)
 
     async def run_async(self, segment_id: str, run_sync: Callable[..., Awaitable[Any]]) -> UnitOutcome:
         """One delivery: Firestore/GCS/VAD work through ``run_sync`` (an executor), the vendor call
         awaited on the event loop, so a long vendor answer never holds an executor thread."""
-        plan = await run_sync(self._guarded, segment_id, self._prepare, segment_id)
+        preparation = asyncio.ensure_future(run_sync(self._guarded, segment_id, self._prepare, segment_id))
+        try:
+            plan = await asyncio.shield(preparation)
+        except asyncio.CancelledError:
+            # The executor can still return a plan after the waiter is cancelled. It never reaches the vendor.
+            plan = await _drain_slot_task(preparation)
+            if isinstance(plan, _Call) and plan.slot_lease is not None:
+                release = asyncio.ensure_future(run_sync(self._release_call_slot, plan))
+                try:
+                    await asyncio.shield(release)
+                except asyncio.CancelledError:
+                    await _drain_slot_task(release)
+            raise
         if isinstance(plan, UnitOutcome):
             return plan
+        invocation = asyncio.create_task(self._invoke_async(plan, run_sync))
+        try:
+            response, latency = await asyncio.shield(invocation)
+        except asyncio.CancelledError:
+            # A paid invocation can still be processing after the request waiter is cancelled.
+            await _drain_slot_task(invocation)
+            raise
+        return await run_sync(self._guarded, segment_id, self._finish, plan, response, latency)
+
+    async def _invoke_async(self, plan: _Call, run_sync: Callable[..., Awaitable[Any]]) -> tuple:
         started = time.monotonic()
-        response = await self._call_async(plan)
-        return await run_sync(self._guarded, segment_id, self._finish, plan, response, time.monotonic() - started)
+        try:
+            return await self._call_async(plan), time.monotonic() - started
+        finally:
+            if plan.slot_lease is not None:
+                await run_sync(self._release_call_slot, plan)
 
     def _guarded(self, segment_id: str, fn: Callable[..., Any], *args) -> Any:
         try:
@@ -777,37 +978,101 @@ class ProviderSttStage:
                 return UnitOutcome('retry', 'dependency_warming')
             self._log('superseded', 'projection_blocked')
             return UnitOutcome('discarded', 'superseded')
+        except Exception as error:
+            if not is_transaction_retry_failure(error):
+                raise
+            # The provider intent and any result artifact stay durable. Release only
+            # the outbox lease so redelivery can resume the same provider attempt.
+            return UnitOutcome('retry', 'dependency_warming')
 
     def _call_sync(self, plan: _Call) -> dict | RecoveryFailure:
         if plan.failure is not None or plan.inspected is None:
             failure = plan.failure or {'stage': 'provider', 'reason': 'operation_failed'}
             return RecoveryFailure(failure['stage'], failure['reason'])
-        if not plan.inspected[2]:
+        if plan.skip_vendor or not plan.inspected[2]:
             return silence_payload(plan.inspected[1])
+        # SCA-3508 (c'): privacy check before the vendor call; a refusal raises BatchPrivacyBlocked. Inside the
+        # scope each vendor request rechecks once the permit is 5 s old; the drain count holds until it ends.
+        permit = batch_privacy_cert.precall_for_item(self.protocol.store, plan.item)
+        from utils.stt.allowance_session import Operation, current
+
+        scope = Operation(
+            plan.item.owner_id,
+            'batch_provider',
+            operation=f'batch-unit:{plan.segment_id}',
+            seconds=plan.item.duration_seconds,
+            billing_period=plan.allowance_period,
+        )
+        scope_token = current.set(scope)
         try:
-            return self.stt(plan.item, plan.route.language, plan.inspected, service=plan.service)
+            with permit:
+                return self.stt(plan.item, plan.route.language, plan.inspected, service=plan.service)
         except BatchPrivacyBlocked:
             raise
         except RecoveryFailure as error:
             return error
-        except Exception:
+        except Exception as error:
+            if error is permit.denied:
+                raise  # authority could not be verified at dispatch: as at the pre-call
             return RecoveryFailure('provider', 'operation_failed')
+        finally:
+            scope.closed = True
+            current.reset(scope_token)
 
     async def _call_async(self, plan: _Call) -> dict | RecoveryFailure:
-        if self.stt_async is None or plan.failure is not None or not plan.inspected or not plan.inspected[2]:
+        if (
+            self.stt_async is None
+            or plan.failure is not None
+            or not plan.inspected
+            or plan.skip_vendor
+            or not plan.inspected[2]
+        ):
             return self._call_sync(plan)
+        from utils.executors import db_executor, run_blocking
+
+        # Off the event loop; each vendor request rechecks once the permit is 5 s old.
+        permit = await run_blocking(db_executor, batch_privacy_cert.precall_for_item, self.protocol.store, plan.item)
+        from utils.stt.allowance_session import Operation, current
+
+        scope = Operation(
+            plan.item.owner_id,
+            'batch_provider',
+            operation=f'batch-unit:{plan.segment_id}',
+            seconds=plan.item.duration_seconds,
+            billing_period=plan.allowance_period,
+        )
+        scope_token = current.set(scope)
         try:
-            return await self.stt_async(plan.item, plan.route.language, plan.inspected, service=plan.service)
+            # The vendor call runs on this event loop (no executor thread), so the
+            # permit's drain count ends only when the call itself has ended.
+            with permit:
+                return await self.stt_async(plan.item, plan.route.language, plan.inspected, service=plan.service)
         except BatchPrivacyBlocked:
             raise
         except RecoveryFailure as error:
             return error
-        except Exception:
+        except Exception as error:
+            if error is permit.denied:
+                raise  # authority could not be verified at dispatch: as at the pre-call
             return RecoveryFailure('provider', 'operation_failed')
+        finally:
+            scope.closed = True
+            current.reset(scope_token)
 
     # -- phases -----------------------------------------------------------------------------------
 
     def _prepare(self, segment_id: str) -> UnitOutcome | _Call:
+        slots: dict[str, float] = {}
+        try:
+            plan = self._prepare_call(segment_id, slots)
+            if isinstance(plan, _Call):
+                slots.pop(plan.service, None)  # the driver now owns this generation
+            return plan
+        finally:
+            for service, lease in slots.items():
+                self._release_slot(segment_id, service, lease)
+
+    def _prepare_call(self, segment_id: str, slots: dict[str, float]) -> UnitOutcome | _Call:
         job = self.protocol.read(segment_id)
         if job.get('state') not in STAGE_STATES:
             return UnitOutcome('done', 'superseded')
@@ -823,11 +1088,39 @@ class ProviderSttStage:
             job = self.protocol.read(segment_id)
             if job.get('state') != PENDING:
                 return UnitOutcome('done', 'superseded')
+        # Pre-rollover stock bills its capture month, never this month's allowance (SCA-6157).
+        legacy = legacy_period(job)
         # A BYOK unit was funded at admission; the keyless re-check would hold it forever.
         if route.provider_reason == 'byok':
             record_decision(DispatchPath.BATCH_PROVIDER, True, DispatchReason.BYOK)
-        elif not self.allowed(item.owner_id, item.duration_seconds, route.provider_service):
-            return UnitOutcome('deferred', 'not_due', self.clock() + FUNDING_RETRY_SECONDS)
+        elif legacy is not None:
+            record_decision(DispatchPath.BATCH_PROVIDER, True, DispatchReason.LEGACY_PERIOD)
+        else:
+            funding_now = self.clock()
+            decision = self.allowed(item.owner_id, item.duration_seconds, route.provider_service)
+            wait = funding_retry_seconds(decision, job=job, now=funding_now)
+            if wait is not None:
+                retry_at = funding_now + wait
+                self.protocol.invalidate_eligibility(segment_id, eligible_at=retry_at)
+                durable_hold = isinstance(decision, tuple) and decision[1] in _DURABLE_DENIALS
+                return UnitOutcome(
+                    'deferred', 'not_due', retry_at, defer_cause='funding_hold' if durable_hold else None
+                )
+        attempts = attempts_of(job)
+        candidates = self._candidates(route)
+        open_services = [service for service in candidates if _can_attempt(attempts, service)]
+        if open_services and not any(
+            self._take_slot(
+                service,
+                segment_id,
+                slots,
+                adopt=bool(job.get('vendor_overflow')) and service == route.provider_service and not attempts,
+            )
+            for service in open_services
+        ):
+            # Every vendor this unit may use is full: wait for a slot before reading its audio, so
+            # a slot wait costs no download, decode or inspection.
+            return self._slot_wait(open_services[0])
         audio = self.artifacts.fetch_audio(item)
         inspected, failure = None, None
         try:
@@ -836,13 +1129,17 @@ class ProviderSttStage:
             failure = {'stage': error.stage, 'reason': error.reason}
         # Download/inspection can queue behind other work. Recheck before the
         # one durable provider intent; denial must leave it unspent.
-        if route.provider_reason != 'byok' and not self.allowed(
-            item.owner_id, item.duration_seconds, route.provider_service
-        ):
-            return UnitOutcome('deferred', 'not_due', self.clock() + FUNDING_RETRY_SECONDS)
-        attempts = attempts_of(job)
-        candidates = self._candidates(route)
-        open_services = [service for service in candidates if _can_attempt(attempts, service)]
+        if route.provider_reason != 'byok' and legacy is None:
+            funding_now = self.clock()
+            decision = self.allowed(item.owner_id, item.duration_seconds, route.provider_service)
+            wait = funding_retry_seconds(decision, job=job, now=funding_now)
+            if wait is not None:
+                retry_at = funding_now + wait
+                self.protocol.invalidate_eligibility(segment_id, eligible_at=retry_at)
+                durable_hold = isinstance(decision, tuple) and decision[1] in _DURABLE_DENIALS
+                return UnitOutcome(
+                    'deferred', 'not_due', retry_at, defer_cause='funding_hold' if durable_hold else None
+                )
         if not open_services:
             # Only after a failover back to pending: every permitted vendor is spent or forbidden.
             reason = (job.get('provider_intent') or {}).get('failure') or {
@@ -853,16 +1150,19 @@ class ProviderSttStage:
             if self.protocol.terminal(segment_id, self.clock(), reason, measured_held_vad_speech_seconds=speech):
                 self._log('failed_held', reason['reason'])
             return UnitOutcome('done', 'processed', provider_reason='provider_failed')
-        if failure is not None or inspected is None or not inspected[2] or not self._armed():
+        skip_vendor = failure is None and _skips_vendor(inspected)
+        if failure is not None or inspected is None or skip_vendor or not self._armed():
             # No vendor call (invalid audio, or strict-VAD silence), or routing not armed: the
-            # admitted vendor, no health gate, no hold (pre-D semantics).
+            # admitted vendor, no health gate, no hold (pre-D semantics). It still needs its slot.
             service = open_services[0]
+            if not self._take_slot(service, segment_id, slots):
+                return self._slot_wait(service)
         else:
             # A vendor that just refused unbilled (429, credits, client breaker) is not re-called on
             # the immediate failover delivery: another vendor, or vendor_held until the redrive.
             last = attempts[-1] if attempts else None
             refused = last if last and last.outcome in contracts.UNBILLED_OUTCOMES and not redriven else None
-            service = self._healthy(segment_id, job, open_services, refused)
+            service = self._healthy(segment_id, job, open_services, slots, refused)
             if isinstance(service, UnitOutcome):
                 return service
         token = uuid4().hex
@@ -874,7 +1174,8 @@ class ProviderSttStage:
                 service,
                 measured_vad_speech_seconds=_speech_seconds(inspected) if failure is None else None,
                 # Same condition _call_sync uses to answer silence without a vendor call.
-                vendor_skipped=failure is None and inspected is not None and not inspected[2],
+                vendor_skipped=skip_vendor,
+                legacy_usage_period=legacy,
             )
         except AttemptRefused:
             # Read-to-mint race on the attempt list; never mint past the bounds. Re-evaluate later.
@@ -886,7 +1187,25 @@ class ProviderSttStage:
             return self._reconcile(segment_id, started, item, route)
         if service != route.provider_service:
             vendor_metrics.failover(route.provider_service, service)
-        return _Call(segment_id, item, route, token, service, inspected, failure, tuple(candidates))
+
+        def read_intake(tx):
+            binding = started.get('projection_binding') or {}
+            return tx.get('intakes', binding.get('job_id', 'missing')) or {}
+
+        intake = self.protocol.store.run(read_intake)
+        return _Call(
+            segment_id,
+            item,
+            route,
+            token,
+            service,
+            inspected,
+            failure,
+            tuple(candidates),
+            slots.get(service),
+            allowance_period=legacy or stamped_period(started) or intake.get('usage_period'),
+            skip_vendor=skip_vendor,
+        )
 
     def _finish(self, plan: _Call, response: dict | RecoveryFailure, latency: float | None = None) -> UnitOutcome:
         segment_id, item, route, token = plan.segment_id, plan.item, plan.route, plan.token
@@ -920,7 +1239,7 @@ class ProviderSttStage:
                 route, plan.service, 0.0 if outcome in contracts.UNBILLED_OUTCOMES else audio
             )
             if plan.failure is None:
-                self._record_attempt(plan.service, outcome, latency)
+                self._record_attempt(plan.service, outcome, latency, duration)
             if settled == 'failover':
                 self._log('failover', failure['reason'])
                 # Immediate redelivery picks the next healthy unpaid vendor, or parks in vendor_held.
@@ -952,8 +1271,10 @@ class ProviderSttStage:
         if settled:
             vendor_metrics.attempt(plan.service, outcome, 0.0 if silence else duration)
             vendor_metrics.overflow_attempt(route, plan.service, 0.0 if silence else duration)
+            if silence and plan.skip_vendor and plan.inspected and plan.inspected[2]:
+                vendor_metrics.short_speech_skip(plan.service, duration)
             if not silence:
-                self._record_attempt(plan.service, outcome, latency)
+                self._record_attempt(plan.service, outcome, latency, duration)
         else:
             log_result_held('provider', 'settle', reason='refused')
             # The attempt was settled elsewhere (abandoned, then failed over): never overwrite.
@@ -976,28 +1297,44 @@ class ProviderSttStage:
         return candidates
 
     def _healthy(
-        self, segment_id: str, job: dict, services: list[str], just_refused: VendorAttempt | None = None
+        self,
+        segment_id: str,
+        job: dict,
+        services: list[str],
+        slots: dict[str, float],
+        just_refused: VendorAttempt | None = None,
     ) -> str | UnitOutcome:
-        """The first healthy service, or park the unit in vendor_held waiting for the refused ones."""
+        """The first healthy service with a free in-flight slot; else wait for a slot, or park the
+        unit in vendor_held waiting for the refused ones."""
         refused: list[tuple[str, VendorHealthReason]] = []
+        full: list[str] = []
         for service in services:
             if just_refused is not None and service == just_refused.service:
                 allowed, reason = False, _REFUSAL_HEALTH[just_refused.outcome]
             else:
                 try:
+                    # The slot first: a full vendor is not unhealthy (try the next one, else wait for
+                    # a slot), and the half-open probe ``allows`` may hand out must lead to a call.
+                    if not self._take_slot(service, segment_id, slots):
+                        full.append(service)
+                        continue
                     allowed, reason = self.health.allows(service)
                     reserve = getattr(self.health, 'reserve', None)
                     if allowed and reserve is not None:
                         # Slice C: count the unit against the vendor's daily cap and month budget
                         # before the mint (never inside a retried transaction body). A cap is
-                        # unhealthy, not an error: try the next vendor, else hold.
+                        # unhealthy, not an error: try the next vendor, else hold. The slot is
+                        # taken first, so a unit waiting for a slot never spends the cap.
                         allowed, reason = reserve(service, float(job.get('duration_seconds') or 0.0))
                 except Exception:
                     allowed, reason = False, VendorHealthReason.STATE_UNAVAILABLE
             if allowed:
                 return service
+            self._release_slot(segment_id, service, slots.pop(service, None))
             refused.append((service, reason))
         now = self.clock()
+        if full:
+            return self._slot_wait(full[0])
         previous = job.get(HOLD_FIELD) or {}
         hold = VendorHold(
             reason=_HOLD_REASONS.get(refused[0][1], VendorHoldReason.NO_HEALTHY_VENDOR),
@@ -1010,7 +1347,7 @@ class ProviderSttStage:
             return UnitOutcome('done', 'superseded')
         vendor_metrics.hold_transition(VendorHoldOutcome.HELD)
         self._log('vendor_held', hold.reason.value)
-        return UnitOutcome('deferred', 'not_due', hold.redrive_at)
+        return UnitOutcome('deferred', 'not_due', hold.redrive_at, defer_cause='vendor_hold')
 
     def _held(self, segment_id: str, job: dict) -> UnitOutcome | None:
         """A held unit's delivery: redrive when due (or early when a waited-for vendor is back);
@@ -1024,21 +1361,45 @@ class ProviderSttStage:
             if not held_redrive_enabled():
                 # Parked: no redrive and no new redrive_at, so the hold goes stale after the grace
                 # and guards measure it as a wedge instead of excluding it.
-                return UnitOutcome('deferred', 'not_due', max(hold.redrive_at, now) + held_redrive_seconds())
+                return UnitOutcome(
+                    'deferred', 'not_due', max(hold.redrive_at, now) + held_redrive_seconds(), defer_cause='vendor_hold'
+                )
             early = any(self._allows_quietly(service) for service in hold.waiting_for)
             if now < hold.redrive_at and not early:
-                return UnitOutcome('deferred', 'not_due', hold.redrive_at)
-        if self.protocol.redrive(segment_id) is None:
+                return UnitOutcome('deferred', 'not_due', hold.redrive_at, defer_cause='vendor_hold')
+        if self.protocol.redrive(segment_id, now) is None:
             return UnitOutcome('done', 'superseded')
         vendor_metrics.hold_transition(VendorHoldOutcome.REDRIVEN)
         self._log('redriven', hold.reason.value if hold else 'malformed_hold')
         return None
+
+    def _slot_wait(self, service: str) -> UnitOutcome:
+        """Every vendor with capacity for this unit is busy: keep it pending (not held, not failed)
+        and look again shortly; the overflow pump only moves units into free slots."""
+        vendor_metrics.slot_wait(service)
+        return UnitOutcome('deferred', 'not_due', self.clock() + SLOT_RETRY_SECONDS * (1 + random.random()))
 
     def _armed(self) -> bool:
         try:
             return bool(self.armed())
         except Exception:
             return False
+
+    def _take_slot(self, service: str, segment_id: str, slots: dict[str, float], *, adopt: bool = False) -> bool:
+        acquire = getattr(self.health, 'acquire_slot', None)
+        if acquire is None:
+            return True
+        lease = acquire(service, segment_id, adopt=adopt, expected_lease=slots.get(service))
+        if lease:
+            slots[service] = lease
+        return lease is not None
+
+    def _release_slot(self, segment_id: str, service: str, lease: float | None) -> None:
+        if lease is not None:
+            getattr(self.health, 'release_reservation')(service, segment_id, lease)
+
+    def _release_call_slot(self, plan: _Call) -> None:
+        self._release_slot(plan.segment_id, plan.service, plan.slot_lease)
 
     def _allows_quietly(self, service: str) -> bool:
         # Never the half-open probe (slice C ``peek``): it belongs to the mint in ``_healthy``; one
@@ -1048,13 +1409,15 @@ class ProviderSttStage:
         except Exception:
             return False
 
-    def _record_attempt(self, service: str, outcome: VendorAttemptOutcome, latency: float | None) -> None:
+    def _record_attempt(
+        self, service: str, outcome: VendorAttemptOutcome, latency: float | None, audio: float | None = None
+    ) -> None:
         """Feed a settled vendor attempt to slice C's breaker windows, when the health has them."""
         record = getattr(self.health, 'record_attempt', None) if self._armed() else None
         if record is None:
             return
         try:
-            record(service, outcome, latency_seconds=latency)
+            record(service, outcome, latency_seconds=latency, audio_seconds=audio)
         except Exception:
             pass
 
@@ -1077,6 +1440,10 @@ class ProviderSttStage:
                 vendor_metrics.late_result(intent['service'], 'reconciled')
                 # A billed result saved before a failed settle is still overflow spend.
                 vendor_metrics.overflow_attempt(route, intent['service'], 0.0 if silence else item.duration_seconds)
+                if intent.get('vendor_skipped') and (intent.get('measured_vad_speech_seconds') or 0) > 0:
+                    # A short-speech skip whose silence result was saved before its settle failed:
+                    # count the unbilled audio once, as the direct and abandoned-intent paths do.
+                    vendor_metrics.short_speech_skip(intent['service'], item.duration_seconds)
             return UnitOutcome('done', 'processed' if settled else 'superseded')
         if self.clock() - intent['started_at'] > ABANDON_SECONDS and _vendor_skipped(intent):
             return self._settle_skipped_silence(segment_id, intent, item, route)
@@ -1085,14 +1452,19 @@ class ProviderSttStage:
             # No strict-VAD speech means _call_sync answered silence locally: no vendor call, so
             # nothing was sent or billed (attempt audio, vendor audio metrics and overflow spend).
             sent = 0.0 if intent.get('measured_vad_speech_seconds') == 0 else item.duration_seconds
+            now = self.clock()
+            staged_at = staged_enqueue(job) or job.get('enqueued_at', now)
+            # Job-side repair can reach attempts after the audio lifecycle. Settle them
+            # without scheduling a paid failover that would need the original input.
+            can_fail_over = now - staged_at < LIFECYCLE_SECONDS and failover_enabled() and self._armed()
             settled = self.protocol.settle(
                 segment_id,
                 intent['token'],
-                self.clock(),
+                now,
                 failure=failure,
                 attempt_outcome=VendorAttemptOutcome.ABANDONED,
                 audio_seconds=sent,
-                failover_to=tuple(self._candidates(route)) if failover_enabled() and self._armed() else (),
+                failover_to=tuple(self._candidates(route)) if can_fail_over else (),
             )
             if not settled:
                 return UnitOutcome('done', 'superseded')
@@ -1135,6 +1507,9 @@ class ProviderSttStage:
             return UnitOutcome('retry', 'dependency_warming', provider_reason=route.provider_reason)
         if settled:
             vendor_metrics.attempt(intent['service'], VendorAttemptOutcome.SILENCE, 0.0)
+            if (intent.get('measured_vad_speech_seconds') or 0) > 0:
+                # A short-speech skip (spans under the threshold), not true silence.
+                vendor_metrics.short_speech_skip(intent['service'], item.duration_seconds)
         self._log('settled' if settled else 'superseded', 'skipped_silence')
         return UnitOutcome('done', 'processed' if settled else 'superseded', provider_reason=route.provider_reason)
 
@@ -1173,8 +1548,32 @@ class ProviderSttConsumer:
     lease_seconds: ClassVar[float] = 1800.0
     heartbeat_seconds: ClassVar[float] = 0.0
 
-    def __init__(self, stage_factory: Callable[[], ProviderSttStage] = _service_stage, clock=time.time):
+    def __init__(
+        self,
+        stage_factory: Callable[[], ProviderSttStage] = _service_stage,
+        clock=time.time,
+        *,
+        settled: Callable[[str], None] | None = None,
+        pump: Callable[[ProviderSttStage], Any] | None = None,
+    ):
         self.stage_factory, self.clock = stage_factory, clock
+        # Called with the owner id after a delivery that changed the owner's merge order (a result,
+        # or a terminal unit leaving it), so the host can wake that owner's ordered merge. Only the
+        # serving route passes one; a hint, never a dependency of the delivery.
+        self.settled = settled
+        # Called with the stage after every delivery (one may have freed a vendor slot): the
+        # serving route passes the GPU-overflow pump, which paces itself fleet-wide. A hint too.
+        self.pump = pump
+
+    def _wake_merge(self, owner_id: str, unit: UnitOutcome) -> None:
+        if self.settled is None or (unit.outcome, unit.reason) != ('done', 'processed'):
+            return
+        try:
+            self.settled(owner_id)
+        except Exception as error:
+            logger.warning(
+                'event=batch_provider_stt action=merge_wake outcome=failed exception_type=%s', type(error).__name__
+            )
 
     def _segment(self, claim: Claim) -> str | None:
         segment_id = claim.payload.get('segment_id')
@@ -1186,7 +1585,7 @@ class ProviderSttConsumer:
         if unit.outcome == 'retry':
             return Result(Outcome.RETRY, RetryReason(unit.reason), self.clock() + RETRY_SECONDS)
         outcome = {'done': Outcome.DONE, 'deferred': Outcome.DEFERRED, 'discarded': Outcome.DISCARDED}[unit.outcome]
-        return Result(outcome, ConsumerReason(unit.reason), unit.available_at)
+        return Result(outcome, ConsumerReason(unit.reason), unit.available_at, defer_cause=unit.defer_cause)
 
     def process(self, claim: Claim, heartbeat: Callable[[], bool]) -> Result:
         segment_id = self._segment(claim)
@@ -1202,4 +1601,14 @@ class ProviderSttConsumer:
         if segment_id is None:
             return Result(Outcome.DISCARDED, ConsumerReason.UNKNOWN)
         stage = await run_sync(self.stage_factory)
-        return self._result(await stage.run_async(segment_id, run_sync))
+        unit = await stage.run_async(segment_id, run_sync)
+        self._wake_merge(claim.owner_id, unit)
+        if self.pump is not None:
+            try:
+                await run_sync(self.pump, stage)
+            except Exception as error:
+                logger.warning(
+                    'event=batch_provider_stt action=overflow_pump outcome=failed exception_type=%s',
+                    type(error).__name__,
+                )
+        return self._result(unit)

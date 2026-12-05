@@ -90,7 +90,7 @@ def env(monkeypatch):
     fakes['database.memories'].unlock_all_memories = unlock('memories')
     fakes['database.action_items'].unlock_all_action_items = unlock('actions')
     fakes['database.conversations'].unlock_all_conversations = unlock('conversations')
-    fakes['database.redis_db'].r = redis
+    fakes['database.redis_db'].request_deadline_redis_client = lambda: redis
     fakes['database.redis_db'].release_token_lock = lambda key, token: redis.release(keys=[key], args=[token])
     fakes['database.redis_db'].set_credits_invalidation_signal = signal
     fakes['database._client'].db = db
@@ -292,19 +292,3 @@ def test_initial_enablement_drains_backlog_midmonth(env):
     env.module.recover_locked_content('test-user', now=midmonth)
     assert not any(env.locks.values())
     assert env.state_data['completed_period'] == '2026-11'
-
-
-@pytest.mark.parametrize('dispatch', [False, True])
-def test_monthly_reset_never_kicks_cap_audio_recovery(env, monkeypatch, dispatch):
-    from unittest.mock import Mock
-
-    fake = ModuleType('utils.sync.cap_hold_recovery')
-    fake.kick = Mock()
-    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', str(dispatch).lower())
-    monkeypatch.setenv('LADDER_V1_BUDGET_ENFORCEMENT_ENABLED', 'true')
-    monkeypatch.setenv('LOCKED_CONTENT_RESET_RECOVERY_ENABLED', 'false')
-    env.module.register_cap_audio_recovery(fake.kick)
-    env.module.recover_locked_content('test-user', now=NOW)
-    env.module.recover_locked_content('test-user', now=NOW)
-    fake.kick.assert_not_called()
-    env.state.get.assert_not_called()

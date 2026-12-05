@@ -13,7 +13,6 @@ from config import server_batch
 from utils.audio_timeline import CaptureTimeline
 from config.batch_live_preview import capture_snapshot
 from database import server_batch_audio
-from routers.listen import receiver as receiver_module
 from routers.listen import preview_custody
 from routers.listen.receiver import ListenReceiver
 from routers.listen.conversations import LiveConversationController
@@ -297,7 +296,7 @@ def test_ambiguous_claim_commit_rereads_without_resetting_received(monkeypatch, 
     assert len(db.transactions[0].updates) == 1 and not db.transactions[1].updates
 
 
-def receiving(packet, monkeypatch):
+def receiving(packet):
     r = receiver()
     h = r.host
     h.request.websocket.receive = AsyncMock(
@@ -321,7 +320,6 @@ def receiving(packet, monkeypatch):
     r._note_accepted_frame = Mock()
     r._write_ring_buffer_frame = Mock()
     r._teardown_body = AsyncMock()
-    monkeypatch.setattr(receiver_module.edge_shadow, 'session_mirror', lambda receiver: None)
     return r
 
 
@@ -333,7 +331,7 @@ async def test_receive_claims_before_first_pack_commit_and_never_dials(remote, m
         fn = getattr(server_batch_audio, name)
         monkeypatch.setattr(live_audio_archive, name, lambda *a, _fn=fn: _fn(*a, firestore_client=db))
     packet = b'\x01\x00' * (60 * 16000)
-    r = receiving(packet, monkeypatch)
+    r = receiving(packet)
     h = r.host
     append = r.raw_archive.append
 
@@ -381,7 +379,7 @@ async def test_cancelled_claim_finishes_first_frame_custody_before_teardown(remo
 
     monkeypatch.setattr(preview_custody, 'claim_server_batch_lane', claim)
     packet = b'\x01\x00' * 160
-    r = receiving(packet, monkeypatch)
+    r = receiving(packet)
 
     async def teardown(buffer, decoded_bytes):
         assert decoded_bytes == len(packet) and bytes(buffer) == packet
@@ -406,3 +404,48 @@ async def test_cancelled_claim_finishes_first_frame_custody_before_teardown(remo
     assert register_recording('owner', row, store=MemoryStore())
     r.initialize_stt.assert_not_awaited()
     r._teardown_body.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'failure,expected_reason',
+    [
+        ('refused', 'claim'),
+        ('exception', 'claim'),
+        ('archive_disabled', 'archive'),
+        ('unsupported_language', 'policy'),
+        ('consent_revoked', 'policy'),
+    ],
+)
+async def test_live_fallback_names_its_reason_and_carries_it_to_the_transport(monkeypatch, failure, expected_reason):
+    from prometheus_client import REGISTRY
+
+    from utils.observability import demand_cohort
+
+    r = receiver()
+    telemetry = demand_cohort.attach_demand_telemetry(r.host, 'ineligible')
+    claim = Mock(return_value=None, side_effect=RuntimeError('unavailable') if failure == 'exception' else None)
+    monkeypatch.setattr(preview_custody, 'claim_server_batch_lane', claim)
+    monkeypatch.setattr(preview_custody, 'record_fallback', Mock())
+    if failure == 'unsupported_language':
+        r.host.request.websocket.query_params['language'] = 'zh'
+        r.host.request.language = r.host.language = 'zh'
+    elif failure == 'consent_revoked':
+        r.host.private_cloud_sync_enabled = False
+    elif failure == 'archive_disabled':
+        r.raw_archive.durable = False
+
+    def count(reason):
+        return (
+            REGISTRY.get_sample_value(
+                'omi_listen_preview_batch_custody_total', {'outcome': 'live_fallback', 'reason': reason}
+            )
+            or 0.0
+        )
+
+    before = {reason: count(reason) for reason in demand_cohort.FALLBACK_REASONS}
+    await r._flush_stt_buffer(bytearray(b'\x00\x00' * 160))
+    after = {reason: count(reason) for reason in demand_cohort.FALLBACK_REASONS}
+    assert after[expected_reason] - before[expected_reason] == 1
+    assert sum(after.values()) - sum(before.values()) == 1
+    assert telemetry.fallback_reason == expected_reason

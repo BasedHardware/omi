@@ -70,3 +70,32 @@ Note: Open "firmware" folder in your code editor. Don't open the root omi folder
     - [x] Percentage feedbacks via BLE
     - [ ] Fix in-accurated battery level, especially on charging
   - [x] Charger
+
+### Persistent device name
+
+The settings characteristic `19B10014-E8F2-537E-4F6C-D104768A1214` reads/writes
+up to 25 name bytes; an empty write resets the advertised name to the firmware
+default. Untouched and reset CV1 pendants advertise `Omi XXXX`, where `XXXX`
+is the last four uppercase hex digits of the factory nRF5340 FICR device ID.
+The ID survives firmware updates, settings erases and BLE address changes.
+Derive the same four digits from the full factory `UNIT_ID` UART line or from
+the connected Device Information Service Serial Number characteristic (0x2A25).
+Factory labels can use that suffix. The full serial remains available for
+unique identification because four-digit suffixes can collide. An unreadable
+hardware ID falls back to `Omi`. Recovery mode uses the same hardware-derived
+default without loading saved names.
+
+The default scan response uses 14 of the available 31 bytes: four for the DIS
+UUID field and ten for the complete eight-byte name field. A saved name
+continues to use its original bytes, up to the 25-byte limit. Feature bit 9
+advertises support. Writes acknowledge only a successful
+NVS save. Invalid or incomplete NVS records leave the current name unchanged.
+Advertising uses a worker-local snapshot, so BLE writes cannot modify in-flight
+HCI arguments. With one connection, rename takes effect after disconnect and
+advertising resume. The complete name moves from the advertising packet to the
+scan response, alongside the DIS UUID. An update rejected while advertising is
+off remains pending; disconnect schedules another attempt outside Bluetooth RX.
+Each write/disconnect allows at most five delayed retries, 100 ms apart, before
+logging a warning and retaining the saved name for the next boot.
+Run `python3 tests/test_device_name.py` from this directory for
+host NVS fault and advertising scheduling regressions.

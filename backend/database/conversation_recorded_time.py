@@ -1,10 +1,12 @@
-"""Recording read projection and the attach-before-create membership handshake."""
+"""Recording read projection and the conversation create-if-absent transaction."""
 
 from datetime import datetime, timezone
 
+from utils.observability.queue_flow_transaction import track_queue_transaction
 from google.cloud import firestore
 
 from config.recording_speakers import with_creation_scope_index
+from database import home_visibility_index
 from database._client import run_transactional
 from utils.conversations.recorded_time import SPAN_FIELDS, span_fields, write_span
 
@@ -14,27 +16,17 @@ def hydrate(data):
     return {**data, **span_fields(data)}
 
 
-def adopt_membership(transaction, user_ref, payload):
-    member = user_ref.collection('episode_links').document(payload['id']).get(transaction=transaction).to_dict() or {}
-    if member.get('episode_id'):
-        payload['episode_id'] = member['episode_id']
-
-
 def create_if_absent(uid, payload, *, firestore_client, stage_identity=None):
     from database import processing_backlog
 
     root = firestore_client.collection('users').document(uid)
     ref = root.collection('conversations').document(payload['id'])
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def create(transaction):
         if ref.get(transaction=transaction).exists:
             return False, False
         data = with_creation_scope_index(payload)
-        # Adopt first: it only reads, and the identity staging below writes, so
-        # keeping every read ahead of the first write keeps the transaction
-        # order-valid.
-        adopt_membership(transaction, root, data)
         if stage_identity is not None:
             # Screen/calendar evidence may name people before the conversation
             # row exists; stage those provisional identifiers in the same
@@ -46,14 +38,14 @@ def create_if_absent(uid, payload, *, firestore_client, stage_identity=None):
             changed = processing_backlog.stage_transition(
                 transaction, uid, data['id'], {}, data, firestore_client=firestore_client
             )
-        transaction.create(ref, data)
+        transaction.create(ref, home_visibility_index.stamp(data))
         return True, changed
 
     return run_transactional(firestore_client, create)
 
 
 def stamp_for_write(data):
-    # Membership has one transactional writer; processing snapshots cannot replay it.
+    # episode_id is a retired Episodes field (SCA-5535); writes never set it.
     data.pop('episode_id', None)
     # Full creates/processing writes recompute from their complete recording.
     # Partial writes carry the span computed by their transaction snapshot.

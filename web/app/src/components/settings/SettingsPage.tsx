@@ -1,5 +1,7 @@
 'use client';
 
+import { CHECKOUT_POPUP_BLOCKED, openCheckoutWindow } from '@/lib/checkoutWindow';
+
 import { useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from '@tschk/moonshine-next/navigation';
 import Image from '@tschk/moonshine-next/image';
@@ -82,6 +84,7 @@ import type {
 } from '@/types/user';
 import {
   trackPaywallOpened,
+  trackCheckoutOpened,
   trackUpgradePlanSelected,
   trackUpgradeSucceeded,
 } from '@/lib/analytics/subscriptionFunnel';
@@ -993,7 +996,11 @@ export function UsageSectionContent({
         purchaseRoute = 'checkout';
         const result = await createCheckoutSession(selectedPriceId);
         if (result?.url) {
-          window.open(result.url, '_blank');
+          if (!openCheckoutWindow(result.url)) {
+            setError(CHECKOUT_POPUP_BLOCKED);
+            return;
+          }
+          trackCheckoutOpened(tier, interval, 'usage_page');
           const handleFocus = () => {
             onSubscriptionUpdate();
             window.removeEventListener('focus', handleFocus);
@@ -1048,7 +1055,8 @@ export function UsageSectionContent({
     setIsCanceling(true);
     try {
       const result = await cancelSubscription();
-      if (result?.status === 'success' || result?.cancel_at_period_end) {
+      // The endpoint answers a recorded cancellation with status "ok".
+      if (result?.status === 'ok') {
         onSubscriptionUpdate();
         setShowCancelConfirm(false);
       } else {

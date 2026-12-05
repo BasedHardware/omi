@@ -1,0 +1,20 @@
+{
+  "id": "plan-minutes-warning",
+  "kind": "question",
+  "owner": "Subscription",
+  "question": "How many free Omi owners see the Home row that says how many of this month's free minutes are used, and how many tap Upgrade or dismiss it, per threshold (50 or 70), namespace and build? The outcomes query groups by threshold and event; the presence query counts each event. Shown emits once per app session per account, usage month and threshold, and only when the row is in front of the reader (Home's tab, app in the foreground, no page over Home). Tapped emits at the Upgrade tap; the paywall that opens is counted by Paywall Opened. Dismissed emits once the row has left after the X. None of them proves a purchase: read Paywall Opened, Upgrade Plan Selected and the checkout events with source free_minutes_warning, and Stripe, for that. Names contain Plan to match the ingestion keep rule.",
+  "query": "contracts/analytics/consumers/plan-minutes-warning-presence.sql",
+  "events": [
+    "planMinutesWarningShown",
+    "planMinutesWarningTapped",
+    "planMinutesWarningDismissed"
+  ],
+  "namespace_property": "$app_namespace",
+  "dimensions": [
+    "git_sha",
+    "build_number",
+    "threshold"
+  ],
+  "zero_policy": "Zero is expected before this build, and when no never-subscribed free Omi owner has used half of this month's free minutes.",
+  "outcomes_query": "contracts/analytics/consumers/plan-minutes-warning.sql"
+}

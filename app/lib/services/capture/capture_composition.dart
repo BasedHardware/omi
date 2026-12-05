@@ -1,11 +1,17 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ffi' as ffi;
 import 'package:path_provider/path_provider.dart';
 import 'package:disk_space_2/disk_space_2.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
+import 'package:omi/services/wals/mobile_batch_upload_hold.dart';
 import 'package:omi/services/wals/mobile_batch_vad.dart';
 import 'package:omi/services/wals/mobile_standard_batch.dart';
 import 'package:omi/services/live_preview/live_preview_composition.dart';
+import 'package:omi/services/live_preview/live_preview_controller.dart';
+import 'package:omi/services/live_preview/live_words_coordinator.dart';
+import 'package:omi/services/live_preview/live_words_log.dart';
+import 'package:omi/services/live_preview/vendor_live_words.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:flutter/widgets.dart';
 
@@ -18,7 +24,9 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/services/capture/capture_seams.dart';
+import 'package:omi/services/capture/capture_stall_ledger.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
+import 'package:omi/services/experiments/capture_stall_nudge.dart';
 import 'package:omi/services/capture/capture_continuity_monitor.dart';
 import 'package:omi/env/env.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
@@ -34,17 +42,31 @@ import 'package:omi/services/telemetry/client_telemetry_flags.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
-import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart' show AnalyticsManager;
+import 'package:omi/utils/analytics/app_foreground_time.dart';
 import 'package:omi/utils/audio/foreground.dart';
+import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/experiments/capture_end_marker.dart';
+import 'package:omi/services/experiments/mobile_batch_file_cap_gate.dart';
+import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
+import 'package:omi/services/capture/capture_end.dart';
+import 'package:omi/services/capture/home_row_telemetry.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart' show HomeRowClockStartedSurface;
+import 'package:omi/utils/analytics/registry/typed_events.dart';
+import 'package:omi/backend/http/api/capture_end.dart';
 
-/// Aggregate of existing CaptureSeams types plus missing I/O boundaries.
-/// All fields required; supplying some fakes can never select production defaults.
+/// I/O dependencies for device capture. The protected C1 fixtures can still
+/// supply the legacy recorder arguments while their stacked base migrates.
 class CaptureDependencies {
   const CaptureDependencies({
     required this.wal,
-    required this.phoneMic,
-    required this.batchSupported,
+    // These inputs let the protected C1 fixtures run on both sides of the
+    // phone recorder removal. Device capture does not use them.
+    IMicRecorderService? phoneMic,
+    bool? batchSupported,
+    Future<bool> Function()? microphonePermission,
     required this.auth,
     required this.connectivity,
     required this.now,
@@ -57,7 +79,6 @@ class CaptureDependencies {
     required this.location,
     required this.localSegments,
     required this.codec,
-    required this.microphonePermission,
     required this.refreshConversation,
     required this.telemetry,
     required this.ensureDeviceConnection,
@@ -65,13 +86,20 @@ class CaptureDependencies {
     this.pendantReconnectBlocked,
     this.excludeSpeaker,
   });
+  @Deprecated('Conversation capture uses wearable audio.')
+  IMicRecorderService get phoneMic => throw UnsupportedError('Phone conversation capture was removed');
+
+  @Deprecated('Query the wearable capture capability instead.')
+  bool get batchSupported => throw UnsupportedError('Phone batch capture was removed');
+
+  @Deprecated('Conversation capture uses wearable audio.')
+  Future<bool> Function() get microphonePermission => throw UnsupportedError('Phone conversation capture was removed');
+
   final Future<DeviceConnection?> Function(String) ensureDeviceConnection;
   final Future<void> Function(String deviceId)? pendantReconnect;
   final bool Function(String deviceId)? pendantReconnectBlocked;
   final RecordingLifecycleTelemetry telemetry;
   final IWalService wal;
-  final IMicRecorderService phoneMic;
-  final bool batchSupported;
   final CaptureAuthBoundary auth;
   final CaptureConnectivityBoundary connectivity;
   final DateTime Function() now;
@@ -84,7 +112,6 @@ class CaptureDependencies {
   final ConversationLocationCapture location;
   final LocalSegmentStore localSegments;
   final Future<BleAudioCodec> Function(String) codec;
-  final Future<bool> Function() microphonePermission;
   final Future<void> Function() refreshConversation;
   final Future<bool> Function(String conversationId, List<String> segmentIds)? excludeSpeaker;
 }
@@ -95,8 +122,6 @@ class CaptureDependencies {
 /// constructs capture only through [composeProductionCaptureProvider].
 CaptureProvider composeCaptureProvider(CaptureDependencies dependencies) => CaptureProvider(
       walService: dependencies.wal,
-      phoneMicRecorder: dependencies.phoneMic,
-      phoneMicBatchSupported: dependencies.batchSupported,
       authBoundary: dependencies.auth,
       connectivity: dependencies.connectivity,
       now: dependencies.now,
@@ -127,7 +152,6 @@ CaptureProvider composeCaptureProvider(CaptureDependencies dependencies) => Capt
       conversationLocationCapture: dependencies.location,
       inProgressConversationLoader: dependencies.refreshConversation,
       audioCodecLoader: dependencies.codec,
-      microphonePermissionRequester: dependencies.microphonePermission,
       recordingTelemetry: dependencies.telemetry,
       localSegmentStore: dependencies.localSegments,
       deviceConnectionLoader: dependencies.ensureDeviceConnection,
@@ -167,6 +191,7 @@ CaptureProvider composeProductionCaptureProvider({
         await ForegroundUtil.initializeForegroundService();
         await ForegroundUtil.startForegroundTask();
       },
+      startMicrophoneForeground: ForegroundUtil.startMicrophoneTask,
       stopForeground: ForegroundUtil.stopForegroundTask,
     ),
     localSegmentStore: localSegmentStore ?? LocalSegmentStore.appSupport(),
@@ -177,9 +202,20 @@ CaptureProvider composeProductionCaptureProvider({
   unawaited(_installMobileStandardBatch(provider));
   final livePreview = composeLivePreview();
   if (livePreview != null) provider.installLivePreview(livePreview);
-  final lifecycle = AppLifecycleListener(onStateChange: provider.onAppLifecycleChanged);
+  final liveWords = livePreview == null ? null : _composeLiveWords(provider, livePreview);
+  // Time with the app in front, and how much of it with capture active (App Foreground Ended).
+  final foregroundTime = AppForegroundTime(capturing: () => _captureActive(provider));
+  // omi-perf-allow: unselected-provider-listener -- the callback reads one bool and returns when capture is unchanged or the app is not in front
+  provider.addListener(foregroundTime.onCaptureChanged);
+  provider.lifetime.own(() => provider.removeListener(foregroundTime.onCaptureChanged));
+  final lifecycle = AppLifecycleListener(onStateChange: (state) {
+    provider.onAppLifecycleChanged(state);
+    liveWords?.onLifecycle(state);
+    foregroundTime.onLifecycle(state);
+  });
   provider.lifetime.own(lifecycle.dispose);
   final initialLifecycle = WidgetsBinding.instance.lifecycleState;
+  foregroundTime.start(initialLifecycle);
   if (initialLifecycle != null && initialLifecycle != AppLifecycleState.resumed) {
     provider.onAppLifecycleChanged(initialLifecycle);
   }
@@ -188,6 +224,43 @@ CaptureProvider composeProductionCaptureProvider({
     unawaited(CaptureSystemSurface(provider, LiveActivityBridge()).start());
   }
   return provider;
+}
+
+/// A pendant is streaming or the phone is recording, and capture is not paused.
+bool _captureActive(CaptureProvider provider) {
+  if (provider.isPaused) return false;
+  return switch (provider.recordingState) {
+    RecordingState.deviceRecord ||
+    RecordingState.record ||
+    RecordingState.interrupted ||
+    RecordingState.systemAudioRecord =>
+      true,
+    _ => false,
+  };
+}
+
+/// Reliability experiment `vendor_recognizer_on_opened_app`: the vendor stream on the capture audio
+/// taps and the coordinator that decides when it and the phone's recogniser run. Off, the taps only
+/// reach an early return and nothing connects.
+LiveWordsCoordinator _composeLiveWords(CaptureProvider provider, LivePreviewController livePreview) {
+  final vendor = VendorLiveWords(
+    onLines: livePreview.onVendorLines,
+    onAudioSent: livePreview.noteAudioSent,
+    log: (event, fields) => LiveWordsLog.event('vendor_$event', fields),
+  );
+  void onFrame(List<int> payload) => vendor.onCaptureFrame(payload, provider.pendantTapCodec);
+  provider.addCaptureFrameListener(onFrame);
+  final coordinator = LiveWordsCoordinator(capture: provider, preview: livePreview, vendor: vendor)..start();
+  // Reliability experiment live_words_cascade: an End cuts the live words and takes them for its request.
+  provider.liveWordsOnEnd = coordinator.onEnd;
+  provider.liveWordsOnEndAccepted = coordinator.onEndAccepted;
+  provider.lifetime.own(() {
+    provider.liveWordsOnEnd = null;
+    provider.liveWordsOnEndAccepted = null;
+    provider.removeCaptureFrameListener(onFrame);
+    coordinator.dispose();
+  });
+  return coordinator;
 }
 
 CaptureWedgeMonitor composeCaptureWedgeMonitor() {
@@ -206,6 +279,8 @@ CaptureWedgeMonitor composeCaptureWedgeMonitor() {
     transferRetry: () => RecordingTransferCoordinator.instance.wake(WakeTrigger.dataStalled),
     appBuild: () => AnalyticsManager.appBuild,
     platform: () => AnalyticsManager.mobilePlatform,
+    stallNudgePolicy: CaptureStallNudgePolicy(),
+    stallLedger: CaptureStallLedger.preferences(),
   );
   return monitor;
 }
@@ -230,19 +305,37 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
     final directory = await getApplicationDocumentsDirectory();
     final phone = ServiceManager.instance().wal.getSyncs().phone;
     await phone.walReady;
+    if (provider.lifetime.isClosed) return;
+    final coordinator = RecordingTransferCoordinator.instance;
+    // One wake for a phone file that is ready, held or not. In the background the coordinator drops a
+    // periodic wake that arrives while a pass runs; the last file of a recording then waited for the watchdog.
+    void wakeReady() => unawaited(coordinator.wake(WakeTrigger.mobileBatchReady));
+    final hold = MobileBatchUploadHold(
+      enabled: MobileBatchUploadHoldGate.enabled,
+      foreground: coordinator.foregroundState.value,
+      wake: wakeReady,
+      refreshFlags: MobileBatchUploadHoldGate.refresh,
+    );
+    final buffer = MobileBatchBuffer(
+        directory: directory,
+        onSealed: hold.sealed,
+        onPublishFailed: hold.forget,
+        publish: (wal) async {
+          if (wal.ownerUid != SharedPreferencesUtil().uid) throw StateError('Batch owner retired');
+          await phone.addExternalWal(wal, admittedGeneration: phone.sessionGeneration);
+          if (wal.ownerUid != SharedPreferencesUtil().uid ||
+              !await phone.hasDurableWal(wal, admittedGeneration: phone.sessionGeneration)) {
+            throw StateError('Batch WAL index was not committed');
+          }
+          if (!hold.published(wal)) wakeReady();
+        });
+    // Never delays the lane: capture starts on the default cap and the gate's
+    // answer applies from the next frame after it arrives.
+    unawaited(MobileBatchFileCapGate.maxFileSeconds().then((seconds) => buffer.maxFileSeconds = seconds));
     final lane = MobileStandardBatch(
-      buffer: MobileBatchBuffer(
-          directory: directory,
-          publish: (wal) async {
-            if (wal.ownerUid != SharedPreferencesUtil().uid) throw StateError('Batch owner retired');
-            await phone.addExternalWal(wal, admittedGeneration: phone.sessionGeneration);
-            if (wal.ownerUid != SharedPreferencesUtil().uid ||
-                !await phone.hasDurableWal(wal, admittedGeneration: phone.sessionGeneration)) {
-              throw StateError('Batch WAL index was not committed');
-            }
-            unawaited(RecordingTransferCoordinator.instance.wake(WakeTrigger.periodic));
-          }),
+      buffer: buffer,
       loadVad: SileroMobileBatchVad.load,
+      hasCommittedIndexedEndPrefix: phone is LocalWalSyncImpl ? phone.hasCommittedIndexedEndPrefix : (_) => false,
       freeDiskBytes: () async {
         final mb = await DiskSpace.getFreeDiskSpaceForPath(directory.path);
         return mb == null ? null : (mb * 1024 * 1024).round();
@@ -251,7 +344,83 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
       ownerUid: () => SharedPreferencesUtil().uid,
       now: DateTime.now,
     );
+    final reporter = CaptureEndReporter(
+      post: (signal, {required pendingWals, required sentAt}) async => switch (await postSyncCaptureEnd(
+        recordingSessionId: signal.recordingSessionId,
+        endType: signal.type.wire,
+        lastSpeechAt: signal.lastSpeechAt,
+        endDecidedAt: signal.decidedAt,
+        sentAt: sentAt,
+        pendingWals: pendingWals,
+      )) {
+        ApiSuccess(:final data) => data,
+        // Kept by the reporter and retried on the next accepted file.
+        ApiFailure() => false,
+      },
+      // Observation only: the reporter never seals, flushes or publishes.
+      // Audio up to the end that is still being written or published counts
+      // as pending until the capture lifecycle seals it and it is accepted.
+      // Later chunks of trailing silence are not part of the ended recording.
+      pendingWals: (signal) async {
+        if (phone is! LocalWalSyncImpl) throw StateError('Capture-end WAL inventory unavailable');
+        final unregistered = await lane.buffer.pendingJournalCount(signal.recordingSessionId,
+            ownerUid: SharedPreferencesUtil().uid,
+            through: signal.decidedAt,
+            acceptedFileBytes: phone.captureEndAcceptedFileBytes(signal.recordingSessionId));
+        final registered = phone.pendingWalsForRecording(signal.recordingSessionId, through: signal.decidedAt);
+        return unregistered + registered;
+      },
+      disabled: () async => SharedPreferencesUtil().uid.isEmpty || await CaptureEndMarkerPolicy.disabled(),
+      scope: () => (SharedPreferencesUtil().uid, phone.sessionGeneration),
+      observationVersion: () => MobileBatchBuffer.journalRevision,
+    );
+    provider.captureEndReporter = reporter;
+    provider.onMobileBatchCaptureEnded = (recordingSessionId) {
+      if (hold.enabled()) buffer.seal();
+      hold.captureEnded(recordingSessionId);
+    };
+    provider.lifetime
+        .listenTo(coordinator.foregroundState, () => hold.setForeground(coordinator.foregroundState.value));
+    final preview = provider.livePreview;
+    if (preview != null) {
+      void updatePreview() => hold.setPreview(preview.phase == LivePreviewPhase.streaming);
+      provider.lifetime.listenTo(preview, updatePreview);
+      updatePreview();
+    }
+    if (phone is LocalWalSyncImpl) {
+      phone.mobileBatchUploadHold = hold;
+      phone.onRecordingUploadAccepted = reporter.uploadAccepted;
+    }
+    provider.lifetime.own(() {
+      hold.dispose();
+      if (phone is LocalWalSyncImpl && identical(phone.mobileBatchUploadHold, hold)) {
+        phone.mobileBatchUploadHold = null;
+        phone.onRecordingUploadAccepted = null;
+      }
+    });
     provider.installMobileStandardBatch(lane);
+    if (Platform.isIOS) {
+      final clock =
+          ffi.DynamicLibrary.process().lookupFunction<ffi.Uint64 Function(ffi.UnsignedInt), int Function(int)>(
+        'clock_gettime_nsec_np',
+        isLeaf: true,
+      );
+      // Darwin CLOCK_MONOTONIC_RAW includes time spent in device sleep.
+      const monotonicRaw = 4;
+      provider.homeRowTelemetry = HomeRowTelemetry(
+        elapsedMs: () => clock(monotonicRaw) ~/ 1000000,
+        appState: () => switch (WidgetsBinding.instance.lifecycleState) {
+          AppLifecycleState.resumed || AppLifecycleState.inactive => preview?.phase == LivePreviewPhase.streaming
+              ? HomeRowClockStartedSurface.foregroundPreviewOn
+              : HomeRowClockStartedSurface.foregroundPreviewOff,
+          _ => HomeRowClockStartedSurface.background,
+        },
+        holdEnabled: hold.enabled,
+        identityEpoch: () => AnalyticsManager.identityEpoch,
+        emit: const TypedEvents().emit,
+      );
+      provider.lifetime.own(() => provider.homeRowTelemetry = null);
+    }
   } catch (_) {
     // Directory/plugin availability cannot interrupt the existing live path.
   }

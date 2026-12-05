@@ -13,6 +13,9 @@ STAGES = frozenset(
         'maintenance',
         'pull',
         'admission',
+        'dispatch_admission',
+        'dispatch_vad',
+        'dispatch_refresh',
         'worker_flight',
         'worker_flight_deep',
         'publication',
@@ -31,6 +34,14 @@ STAGES = frozenset(
         'persist_settle',
         'strict_vad_shadow',
         'cuda_sync',
+        # Contiguous phases of one GPU chain group (``diarizer.batch_pipeline._process``).
+        # Each contains its leaf stages; phase minus leaves is the untimed host work
+        # that still holds the GPU lock.
+        'prefetch_wait',
+        'chain_vad_phase',
+        'chain_asr_phase',
+        'chain_assemble_phase',
+        'chain_diarize_phase',
     }
 )
 
@@ -78,6 +89,21 @@ class StageTimings:
             else None
         )
 
+    def phases(self):
+        """Return a contiguous phase clock: each ``mark`` observes time since the previous mark."""
+        return _PhaseClock(self)
+
+    def observe(self, stage: str, seconds: float) -> None:
+        if stage not in STAGES:
+            raise ValueError('worker timing stage must be static')
+        histogram = self.duration
+        if histogram is None:
+            return
+        try:
+            histogram.labels(stage).observe(max(0.0, seconds))
+        except Exception:
+            pass  # Telemetry cannot invalidate compute or a durable transition.
+
     def call(self, stage, function, *args, **kwargs):
         with self.measure(stage):
             return function(*args, **kwargs)
@@ -102,3 +128,28 @@ class StageTimings:
                 histogram.labels(stage).observe(max(0.0, time.perf_counter() - started))
             except Exception:
                 pass  # Telemetry cannot invalidate compute or a durable transition.
+
+
+class _PhaseClock:
+    """Back-to-back phase timer; disabled profiling never reads the clock."""
+
+    def __init__(self, timings: StageTimings):
+        self._timings = timings
+        self._last = self._now() if timings.duration is not None else None
+
+    @staticmethod
+    def _now():
+        try:
+            return time.perf_counter()
+        except Exception:
+            return None
+
+    def mark(self, stage: str) -> None:
+        if stage not in STAGES:
+            raise ValueError('worker timing stage must be static')
+        if self._timings.duration is None:
+            return
+        now = self._now()
+        if now is not None and self._last is not None:
+            self._timings.observe(stage, now - self._last)
+        self._last = now

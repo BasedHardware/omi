@@ -1,6 +1,6 @@
 // Settings subpages reached from the settings group pages: developer, plan and usage, account
 // deletion, transcription, language, notifications, integrations, phone calls, people, payments
-// and the guided voice profile.
+// and the voice profile page.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,8 +13,7 @@ import 'package:omi/backend/http/api/goals.dart';
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/pages/goals/goals_page.dart';
 import 'package:omi/providers/goals_provider.dart';
-import 'package:omi/pages/onboarding/guided_voice_controller.dart';
-import 'package:omi/pages/onboarding/speech_profile_widget.dart';
+import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/pages/payments/payments_page.dart';
 import 'package:omi/pages/payments/stripe_connect_setup.dart';
 import 'package:omi/pages/settings/delete_account.dart';
@@ -29,6 +28,7 @@ import 'package:omi/pages/settings/transcription_settings_page.dart';
 import 'package:omi/pages/settings/usage_page.dart';
 import 'package:omi/pages/settings/widgets/leave_flow_widgets.dart';
 import 'package:omi/pages/settings/widgets/plans_sheet.dart';
+import 'package:omi/pages/voice_profile/voice_profile_page.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
@@ -200,10 +200,8 @@ final settingsPagesScenarios = <AuditScenario>[
       expect(find.byKey(const Key('people_clean_up_banner')), findsOneWidget);
       await a.shot('Open People');
       await a.tap(find.byKey(const Key('people_select')));
-      await a.shot('Tap Select: plain selection or Clean Up', step: 'select-menu');
-      await a.tap(find.text('Select People'));
       await a.tap(find.byKey(const Key('people_select_all')));
-      await a.shot('Select People, then Select All (pinned people are skipped)', step: 'select');
+      await a.shot('Select, then Select All (pinned people are skipped)', step: 'select');
     },
   ),
   AuditScenario(
@@ -257,6 +255,74 @@ final settingsPagesScenarios = <AuditScenario>[
     },
   ),
   AuditScenario(
+    id: 'settings-people-voice-setup',
+    title: 'People: voice setup card with one open step, turned on in place',
+    page: 'lib/pages/settings/widgets/voice_setup_card.dart (VoiceSetupCard)',
+    state: 'Same eleven people; the owner voice and Remember voices are on, cloud audio is off',
+    run: (a) async {
+      await a.pump(const UserPeoplePage(), providers: [
+        ChangeNotifierProvider<PeopleProvider>.value(value: _auditPeople()),
+        ...auditVoiceSettings(cloudAudio: false),
+      ]);
+      expect(find.byKey(const Key('voice_setup_card')), findsOneWidget);
+      await a.shot('Open People with cloud audio off: the card says what is missing and how to turn it on');
+      await a.tap(find.byKey(const Key('voice_setup_fix_cloudAudio')));
+      await a.shot('Tap Turn On: cloud storage asks first, as its own page does', step: 'confirm');
+      await a.tap(find.text('Enable'));
+      expect(find.byKey(const Key('voice_setup_ready')), findsOneWidget);
+      await a.shot('Enable: the card folds to one line counting the voices Omi knows', step: 'ready');
+    },
+  ),
+  AuditScenario(
+    id: 'settings-people-voice-new-account',
+    title: 'People: voice setup on an account with nothing set up',
+    page: 'lib/pages/settings/widgets/voice_setup_card.dart (VoiceSetupCard)',
+    state: 'No people yet; no owner voice, cloud audio off, Remember voices off',
+    run: (a) async {
+      await a.pump(const UserPeoplePage(), providers: [
+        ChangeNotifierProvider<PeopleProvider>.value(
+          value: PeopleProvider(loadPeople: () async => const PeopleListResponse(people: [])),
+        ),
+        ...auditVoiceSettings(ownVoice: false, cloudAudio: false, rememberVoices: false),
+      ]);
+      expect(find.text('0/3 done'), findsOneWidget);
+      await a.shot('Open People on a new account: three steps, the first one filled');
+    },
+  ),
+  AuditScenario(
+    id: 'settings-person-voice-blocked',
+    title: 'One person: why Omi does not know their voice, with the fix',
+    page: 'lib/pages/settings/widgets/person_voice_status.dart (PersonVoiceStatus)',
+    state: 'Theo was labeled while cloud audio was off; the server reports voice learning disabled',
+    run: (a) async {
+      a.server.conversations.add(auditConversation('pv-1', title: 'Deploy check-in').toJson());
+      final people = PeopleProvider(
+        loadPeople: () async => PeopleListResponse(people: [
+          Person(
+            id: 'p-theo',
+            name: 'Theo Park',
+            createdAt: DateTime.utc(2026, 11, 1),
+            updatedAt: DateTime.utc(2026, 11, 1),
+            conversationCount: 1,
+            lastHeardAt: DateTime.now(),
+            talkSeconds: 380,
+            confidence: 'likely',
+            confidenceReasons: const [GeneratedPersonConfidenceReason(code: 'manual_labels', count: 1)],
+            voiceReadiness: 'not_learned',
+            voiceLearningState: 'disabled',
+          ),
+        ]),
+      );
+      await people.refresh();
+      await a.pump(const PersonDetailPage(personId: 'p-theo'), providers: [
+        ChangeNotifierProvider<PeopleProvider>.value(value: people),
+        ...auditVoiceSettings(cloudAudio: false),
+      ]);
+      expect(find.byKey(const Key('voice_blocker_cloudAudioOff')), findsOneWidget);
+      await a.shot('Open Theo: the Voice section names cloud audio as the reason and turns it on');
+    },
+  ),
+  AuditScenario(
     id: 'settings-payments',
     title: 'Payments with no connected payout method',
     page: 'lib/pages/payments/payments_page.dart (PaymentsPage)',
@@ -280,39 +346,82 @@ final settingsPagesScenarios = <AuditScenario>[
   ),
   AuditScenario(
     id: 'settings-voice-profile',
-    title: 'Voice profile guided introduction, first prompt',
-    page: 'lib/pages/onboarding/speech_profile_widget.dart (SpeechProfileWidget)',
-    state: 'Guided voice controller opened from Settings with a no-op microphone and network',
+    title: 'Teach Omi your voice, from Settings (phone microphone)',
+    page: 'lib/pages/voice_profile/voice_profile_page.dart (VoiceProfilePage)',
+    state: 'No Omi connected; listening through the phone, nothing heard yet, then a few sentences '
+        'heard and the voice sample 60% in',
     run: (a) async {
+      final capture = AuditVoiceCapture(device: false);
       await a.pump(
-        _voiceProfile(GuidedVoiceController(_SilentGuidedVoiceIO(), flowSource: 'settings')),
+        VoiceProfilePage(entry: VoiceProfileEntry.settings, deviceConnected: false, capture: capture),
         scaffold: false,
       );
-      await a.shot('Open Voice Profile from Settings: first prompt, progress and Start');
+      await a.shot('Open Voice Profile from Settings: listening, Continue waits for words', step: 'empty');
+      capture.say(
+        'Hey Omi, this week I am mostly fixing our onboarding flow, and on the weekend I am going '
+        'climbing with my sister and cooking a big dinner for friends.',
+        voice: 0.6,
+      );
+      await a.settle();
+      await a.shot('Live words, voice sample filling, Continue enabled', step: 'talking');
     },
   ),
   AuditScenario(
-    id: 'settings-voice-profile-review',
-    title: 'Voice profile guided introduction, review step',
-    page: 'lib/pages/onboarding/speech_profile_widget.dart (SpeechProfileWidget)',
-    state: 'Guided voice controller past the last prompt holding one answer and one goal',
+    id: 'settings-voice-profile-device',
+    title: 'Teach Omi your voice, from the Home card (through the Omi)',
+    page: 'lib/pages/voice_profile/voice_profile_page.dart (VoiceProfilePage)',
+    state: 'An Omi streaming; a few sentences heard and the voice sample full',
     run: (a) async {
-      final flow = GuidedVoiceController(_SilentGuidedVoiceIO(), flowSource: 'settings')
-        ..promptIndex = GuidedVoiceController.promptCount
-        ..answers.addAll([
-          IntroductionAnswer('I live in Austin and work on developer tools.', Uint8List(0), 'answer-1'),
-          IntroductionAnswer('Launch my own studio next year.', Uint8List(0), 'answer-2', isGoal: true),
-        ]);
-      await a.pump(_voiceProfile(flow), scaffold: false);
-      await a.shot('Every prompt answered: the review lists each answer, editable, with Save & Finish');
+      final capture = AuditVoiceCapture(device: true);
+      await a.pump(
+        VoiceProfilePage(entry: VoiceProfileEntry.home, deviceConnected: true, capture: capture),
+        scaffold: false,
+      );
+      capture.say(
+        'So this week I am mostly fixing our onboarding flow, starting with pairing, and on the '
+        'weekend I play a lot of board games with friends.',
+        voice: 1,
+      );
+      await a.settle();
+      await a.shot('Listening through the Omi, "Omi knows your voice"');
+    },
+  ),
+  AuditScenario(
+    id: 'settings-voice-profile-recording',
+    title: 'Teach Omi your voice, another recording already running',
+    page: 'lib/pages/voice_profile/voice_profile_page.dart (VoiceProfilePage)',
+    state: 'Opened from the Home card while an Omi conversation (for example a meeting) is running; the '
+        'page does not start until the reader ends it',
+    run: (a) async {
+      await a.pump(
+        VoiceProfilePage(
+          entry: VoiceProfileEntry.home,
+          deviceConnected: true,
+          capture: AuditVoiceCapture(device: true, startResult: ActivationStart.busy),
+        ),
+        scaffold: false,
+      );
+      await a.shot('Offers to end and save the running conversation, then teach; Skip and back stay');
+    },
+  ),
+  AuditScenario(
+    id: 'settings-voice-profile-microphone',
+    title: 'Teach Omi your voice, microphone not allowed',
+    page: 'lib/pages/voice_profile/voice_profile_page.dart (VoiceProfilePage)',
+    state: 'No Omi; the phone microphone is not allowed yet',
+    run: (a) async {
+      await a.pump(
+        VoiceProfilePage(
+          entry: VoiceProfileEntry.settings,
+          deviceConnected: false,
+          capture: AuditVoiceCapture(device: false, startResult: ActivationStart.needsMicrophone),
+        ),
+        scaffold: false,
+      );
+      await a.shot('Asks for the microphone first');
     },
   ),
 ];
-
-Widget _voiceProfile(GuidedVoiceController flow) => Scaffold(
-      appBar: AppBar(leading: const OmiBackButton()),
-      body: SpeechProfileWidget(flowSource: 'settings', controller: flow, goNext: () {}, onSkip: () {}),
-    );
 
 class _NoNumbersPhoneCallProvider extends PhoneCallProvider {
   _NoNumbersPhoneCallProvider() : super.forTesting();
@@ -322,28 +431,6 @@ class _NoNumbersPhoneCallProvider extends PhoneCallProvider {
   List<VerifiedPhoneNumber> get verifiedNumbers => const [];
   @override
   Future<void> loadVerifiedNumbers() async {}
-}
-
-/// No microphone, network or on-device transcription behind the guided introduction.
-class _SilentGuidedVoiceIO implements GuidedVoiceIO {
-  @override
-  bool get livePreview => false;
-  @override
-  Future<void> prepare() async {}
-  @override
-  Future<void> start(void Function(Uint8List) onAudio, VoidCallback onInterrupted) async {}
-  @override
-  Future<void> stop() async {}
-  @override
-  Future<String> transcribe(Uint8List pcm) async => '';
-  @override
-  Future<bool> enroll(Uint8List pcm) async => true;
-  @override
-  Future<bool> remember(String text) async => true;
-  @override
-  Future<bool> saveGoal(String text, String idempotencyKey) async => true;
-  @override
-  Future<void> close() async {}
 }
 
 /// PlansSheet borrows its animation controllers from the page that opens it.

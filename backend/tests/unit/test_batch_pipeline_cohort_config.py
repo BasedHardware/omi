@@ -50,7 +50,8 @@ def test_shadow_controls_match_the_batch_ladder_and_stay_prod_only(manifest, rec
     # through the live rungs. Prod pins 25 in the manifest because the 11:13Z Cloud Run deploy
     # reset the hand-applied values — manifest-pinned keys survive deploys, ops env does not.
     # The paid recovery cap stays at the shared 200 base (lead ruling 12:15Z).
-    expected = {'dev': ('0', '200'), 'prod': ('25', '200')}
+    # 2026-11-28 (David, card:prod-shadows-settled-retire-the-dead): retired to 0 at batch 100.
+    expected = {'dev': ('0', '200'), 'prod': ('0', '200')}
     for stage, config in manifest.items():
         for service in SERVICES:
             env = config['cloud_run']['services'][service]['env']
@@ -111,7 +112,6 @@ def test_batch_pipeline_admission_is_configured_without_uid_allowlists(manifest,
                 allowlist = env.get('BATCH_PIPELINE_UID_ALLOWLIST')
                 assert allowlist is None or allowlist.get('value', '') == ''
             assert env['BATCH_PIPELINE_WORKER_ENABLED']['value'] == 'false'
-            assert env['BATCH_PIPELINE_SHARED_LIVE_ENABLED']['value'] == 'false'
             if stage == 'dev':
                 assert env['BATCH_PIPELINE_SERVING_ENABLED']['value'] == 'false'
                 assert env.get('BATCH_PIPELINE_UID_ALLOWLIST', {}).get('value', '') == ''
@@ -141,19 +141,15 @@ def test_prod_sync_redrive_and_summary_deadline_manifest_fail_safe(manifest, mon
 
     for service in ('backend-sync', 'backend-sync-backfill', 'backend-integration'):
         env = prod_hosts[service]
-        assert env['FIRST_SUMMARY_DEADLINE_ENABLED']['value'] == 'true'
-        assert env['FIRST_SUMMARY_DEADLINE_PERCENT']['value'] == '100'
+        assert 'FIRST_SUMMARY_DEADLINE_ENABLED' not in env
+        assert 'FIRST_SUMMARY_DEADLINE_PERCENT' not in env
         assert 'FIRST_SUMMARY_UID_ALLOWLIST' not in env
-        monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_ENABLED', env['FIRST_SUMMARY_DEADLINE_ENABLED']['value'])
-        monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_PERCENT', env['FIRST_SUMMARY_DEADLINE_PERCENT']['value'])
         monkeypatch.delenv('FIRST_SUMMARY_UID_ALLOWLIST', raising=False)
-        assert summary_guarantee.enabled('any-user')
-        monkeypatch.setenv('FIRST_SUMMARY_UID_ALLOWLIST', 'canary-owner')
-        assert summary_guarantee.enabled('canary-owner')
-        assert summary_guarantee.enabled('any-user')
-        monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_ENABLED', 'false')
-        assert not summary_guarantee.enabled('canary-owner')
-        assert not summary_guarantee.enabled('any-user')
+        assert summary_guarantee.first_summary_pending({'uid': 'any-user'})
+        assert summary_guarantee.first_summary_pending({'uid': 'canary-owner'})
+        assert summary_guarantee.first_summary_pending({'uid': 'any-user'})
+        assert summary_guarantee.first_summary_pending({'uid': 'canary-owner'})
+        assert summary_guarantee.first_summary_pending({'uid': 'any-user'})
 
 
 def test_quarantine_recovery_uses_private_membership_only_on_prod_integration(

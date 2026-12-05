@@ -4,29 +4,23 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/preferences.dart';
-import 'package:omi/backend/schema/transcript_segment.dart';
 
 enum PowerCycleSubState { waitingForOff, deviceOff, waitingForReconnect, reconnected }
 
 class DeviceOnboardingProvider extends ChangeNotifier {
-  static const int transcriptionStep = 0;
+  // Keep existing step numbers for historical abandonment analytics.
   static const int askQuestionStep = 1;
   static const int voiceReplyStep = 2;
   static const int powerCycleStep = 3;
   static const int doublePressStep = 4;
   static const int allSetStep = 5;
   static const int totalSteps = 6;
-  static const int _wordThreshold = 5;
 
+  // Zero is the intro analytics bucket. The first lesson starts at step one.
   int currentStep = 0;
   bool isOnboardingActive = false;
 
-  // Step 0: Transcription demo
-  List<TranscriptSegment> demoSegments = [];
-  int wordCount = 0;
-  bool transcriptionComplete = false;
-
-  // Step 1: Single press - ask a question
+  // Single press: ask a question.
   bool voiceSessionActive = false;
   bool questionSent = false;
   String? aiResponse;
@@ -58,16 +52,13 @@ class DeviceOnboardingProvider extends ChangeNotifier {
   bool _disposed = false;
 
   void startOnboarding() {
-    currentStep = transcriptionStep;
+    currentStep = askQuestionStep;
     isOnboardingActive = true;
     _resetOnboardingState();
     notifyListeners();
   }
 
   void _resetOnboardingState() {
-    demoSegments = [];
-    wordCount = 0;
-    transcriptionComplete = false;
     voiceSessionActive = false;
     questionSent = false;
     aiResponse = null;
@@ -94,7 +85,7 @@ class DeviceOnboardingProvider extends ChangeNotifier {
   }
 
   void goToStep(int step) {
-    if (step < transcriptionStep || step >= totalSteps || step == currentStep) return;
+    if (step < askQuestionStep || step >= totalSteps || step == currentStep) return;
     reviewingFromSummary = currentStep == allSetStep;
     _questionAttempt++;
     currentStep = step;
@@ -126,24 +117,6 @@ class DeviceOnboardingProvider extends ChangeNotifier {
     isOnboardingActive = false;
     _hintTimer?.cancel();
     _hintTimer = null;
-    notifyListeners();
-  }
-
-  // --- Step 0: Transcription ---
-
-  void onTranscriptSegments(List<TranscriptSegment> segments) {
-    if (currentStep != transcriptionStep || transcriptionComplete) return;
-
-    demoSegments = segments;
-    int count = 0;
-    for (final seg in segments) {
-      count += seg.text.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
-    }
-    wordCount = count;
-
-    if (wordCount >= _wordThreshold && !transcriptionComplete) {
-      transcriptionComplete = true;
-    }
     notifyListeners();
   }
 

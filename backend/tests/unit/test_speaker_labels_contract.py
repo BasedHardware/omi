@@ -23,7 +23,9 @@ from google.cloud.firestore_v1.field_path import FieldPath
 from pydantic import ValidationError
 
 from database import conversations as conversations_db
+from database import transcript_multipart
 from database import voice_profiles as voice_profiles_db
+from database.legal_holds import DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
 from models.other import Person
 from models.speaker_labels import RejectSpeakerRequest, VoiceMatch, VoiceMatchesResponse
 from models.transcript_segment import TranscriptSegment
@@ -425,9 +427,10 @@ def test_reject_body_preserves_legacy_person_ids(client, monkeypatch, document_i
     assert seen == [document_id]
 
 
-def test_reject_route_conflict_returns_sanitized_409(client, monkeypatch):
+@pytest.mark.parametrize('failure', [ValueError, transcript_multipart.InvalidMultipartTranscript])
+def test_reject_route_conflict_returns_sanitized_409(client, monkeypatch, failure):
     def raise_conflict(*args, **kwargs):
-        raise ValueError('internal invariant detail that must not leak')
+        raise failure('internal invariant detail that must not leak')
 
     monkeypatch.setattr(conversations_db, 'assign_conversation_speaker', raise_conflict)
     response = client.post('/v1/conversations/conv1/speakers/3/reject', json={'kind': 'not_me'})
@@ -643,3 +646,20 @@ def test_generated_ids_fit_the_released_doc_id_contract():
 
     for _ in range(1000):
         assert speaker_labels_router._valid_document_id(str(uuid.uuid4()))
+
+
+@pytest.mark.parametrize(
+    'error_type',
+    [DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable],
+)
+def test_reject_route_maps_destructive_gate_to_account_gate_busy(client, monkeypatch, error_type):
+    """A live account gate makes the reject retryable (409), never an unhandled 500."""
+
+    def gate_busy(*args, **kwargs):
+        raise error_type('external data write blocked by destructive operation')
+
+    monkeypatch.setattr(conversations_db, 'assign_conversation_speaker', gate_busy)
+    response = client.post('/v1/conversations/conv1/speakers/3/reject', json={'kind': 'not_me'})
+    assert response.status_code == 409
+    assert response.json() == {'detail': 'account_gate_busy'}
+    assert response.headers['Retry-After'] == '2'

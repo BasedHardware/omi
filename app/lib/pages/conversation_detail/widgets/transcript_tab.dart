@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:pull_down_button/pull_down_button.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api/conversations.dart' show assignBulkConversationTranscriptSegments;
@@ -9,11 +11,15 @@ import 'package:omi/backend/http/api/speaker_labels.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/backend/schema/person.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/pages/capture/widgets/widgets.dart';
+import 'package:omi/pages/conversation_detail/widgets/transcript_line_menu.dart';
+import 'package:omi/pages/conversation_detail/widgets/conversation_scrolling_header.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_meta.dart';
+import 'package:omi/pages/conversation_detail/page.dart' show detailFloatingBarBottom, detailFloatingBarHeight;
 import 'package:omi/pages/conversation_detail/widgets/earlier_voice_matches_sheet.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_detail_chip.dart';
 import 'package:omi/pages/conversation_detail/widgets/edit_segment_sheet.dart';
@@ -23,13 +29,18 @@ import 'package:omi/pages/conversation_detail/widgets/speaker_quick_picker.dart'
 import 'package:omi/pages/conversation_detail/widgets/speaker_summary_action.dart';
 import 'package:omi/pages/conversation_detail/widgets/speaker_tag_outcome.dart';
 import 'package:omi/providers/connectivity_provider.dart';
+import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/people_provider.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/audio/conversation_playback_controller.dart';
 import 'package:omi/utils/constants.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/utils/reliability_experiments.dart';
+import 'package:omi/widgets/conversation_bottom_bar.dart' show kDetailPlayerExpandedExtra;
 import 'package:omi/widgets/expandable_text.dart';
+import 'package:omi/widgets/transcript.dart';
 import 'package:omi/widgets/speaker_label.dart';
 import 'package:omi/widgets/extensions/string.dart';
 import 'package:omi/pages/review/widgets/review_question_card.dart';
@@ -38,19 +49,23 @@ import 'package:omi/providers/review_provider.dart';
 /// The conversation detail's Transcript tab: the speaker-summary action, then the transcript (or
 /// the imported text of an external conversation), with segment editing and speaker naming.
 class TranscriptWidgets extends StatefulWidget {
+  final Key? transcriptKey;
   final String searchQuery;
   final int currentResultIndex;
   final VoidCallback? onTapWhenSearchEmpty;
   final Function(TranscriptSegment)? onSegmentTap;
   final ConversationPlaybackController? playbackController;
+  final Widget? Function(ServerConversation, Widget?)? livePreviewTail;
 
   const TranscriptWidgets({
     super.key,
+    this.transcriptKey,
     this.searchQuery = '',
     this.currentResultIndex = -1,
     this.onTapWhenSearchEmpty,
     this.onSegmentTap,
     this.playbackController,
+    this.livePreviewTail,
   });
 
   @override
@@ -70,6 +85,9 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
   /// Lines chosen to name together; null outside selection mode.
   Set<String>? _selection;
 
+  /// Height of the fade the conversation page paints above its floating bar.
+  static const double _barFade = 28;
+
   /// The last person tagged during a labeling pass. Its outcome card waits for Done instead of
   /// interrupting every label.
   ({String personId, String personName, int linesLabeled})? _deferredOutcome;
@@ -80,7 +98,8 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
     super.dispose();
   }
 
-  void _beginSelection(ConversationDetailProvider provider) async {
+  /// [first] is the line the reader held to get here: it starts out chosen.
+  void _beginSelection(ConversationDetailProvider provider, {String? first}) async {
     final id = provider.conversation.id;
     await provider.loadRecordingTranscript();
     if (!mounted || provider.conversationOrNull?.id != id) return;
@@ -91,7 +110,114 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
     }
     if (!_readyForTranscriptEdit(provider)) return;
     provider.beginSpeakerLabelingSession();
-    setState(() => _selection = {});
+    setState(() => _selection = {if (first != null) first});
+  }
+
+  /// Experimental design: holding a line offers to choose lines or to name the line's speaker.
+  Future<void> _openLineMenu(
+    ConversationDetailProvider provider,
+    TranscriptSegment segment,
+    Offset at,
+    Rect lineRect, {
+    required bool canName,
+    required String speakerName,
+  }) async {
+    final l10n = context.l10n;
+    final actions = <(Key, String, IconData, VoidCallback)>[
+      (
+        const Key('transcript_line_menu_select'),
+        l10n.selectOption,
+        Icons.checklist,
+        () => _beginSelection(provider, first: segment.id),
+      ),
+      if (canName)
+        (
+          const Key('transcript_line_menu_name'),
+          l10n.nameSpeakerTitle,
+          Icons.person_outline,
+          () => _nameSpeaker(provider, segment.id, segment.speakerId),
+        ),
+      // Holding a line no longer selects its words, so the menu copies them.
+      (
+        const Key('transcript_line_menu_copy'),
+        l10n.copy,
+        Icons.copy_outlined,
+        () async {
+          if (mounted) await OmiClipboard.copy(context, segment.text.decodeString);
+        },
+      ),
+    ];
+    // Each platform's own menu: Material's on Android; on iPhone the page blurs and the line lifts
+    // with its actions under it; the blurred pull-down elsewhere.
+    if (Theme.of(context).platform == TargetPlatform.iOS) {
+      await showTranscriptLineMenu(
+        context,
+        lineRect: lineRect,
+        preview: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (speakerName.isNotEmpty) ...[
+              Text(
+                speakerName,
+                style: OmiType.footnote.copyWith(color: OmiColors.textTertiary, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 3),
+            ],
+            Text(segment.text.decodeString, style: OmiType.body.copyWith(height: 1.5)),
+          ],
+        ),
+        actions: [
+          for (final (key, title, _, action) in actions)
+            // Outline glyphs with a thinner stroke than Material's, which has one weight only.
+            (key: key, title: title, icon: _thinIcon(key), onTap: action),
+        ],
+      );
+      return;
+    }
+    if (Theme.of(context).platform == TargetPlatform.android) {
+      final screen = MediaQuery.sizeOf(context);
+      final chosen = await showMenu<VoidCallback>(
+        context: context,
+        position: RelativeRect.fromLTRB(at.dx, at.dy, screen.width - at.dx, screen.height - at.dy),
+        items: [
+          for (final (key, title, icon, action) in actions)
+            PopupMenuItem<VoidCallback>(
+              key: key,
+              value: action,
+              child: Row(children: [Icon(icon, size: 20), const SizedBox(width: OmiSpacing.sm), Text(title)]),
+            ),
+        ],
+      );
+      chosen?.call();
+      return;
+    }
+    await showPullDownMenu(
+      context: context,
+      position: Rect.fromCenter(center: at, width: 1, height: 1),
+      items: [
+        for (final (key, title, icon, action) in actions)
+          PullDownMenuItem(key: key, title: title, icon: icon, onTap: action),
+      ],
+    );
+  }
+
+  /// The name the transcript shows for [segment]'s speaker.
+  String _speakerNameFor(
+      ConversationDetailProvider provider, List<TranscriptSegment> segments, TranscriptSegment segment) {
+    final people = context.read<PeopleProvider?>()?.people ?? SharedPreferencesUtil().cachedPeople;
+    return SpeakerNames.forSegments(
+      segments,
+      people: people,
+      l10n: context.l10n,
+      unresolved: provider.conversation.speakerResolution?.status == 'unavailable',
+    ).forSegment(segment, person: personById(people, segment.personId));
+  }
+
+  static FaIconData _thinIcon(Key key) {
+    if (key == const Key('transcript_line_menu_select')) return FontAwesomeIcons.circleCheck;
+    if (key == const Key('transcript_line_menu_name')) return FontAwesomeIcons.user;
+    return FontAwesomeIcons.copy;
   }
 
   void _toggleSelection(TranscriptSegment segment) {
@@ -236,6 +362,12 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
   void _nameSpeaker(ConversationDetailProvider provider, String segmentId, int speakerId) {
     speakerId = provider.sourceSpeakerId(segmentId, speakerId);
     if (!_readyForTranscriptEdit(provider)) return;
+    final conversation = provider.conversation;
+    // The speaker's clips play on this conversation's saved audio: not while it is still being
+    // captured, and only lines on its own clock (not a capture's other recordings).
+    final canPlayClips = widget.playbackController != null &&
+        conversation.hasAudio() &&
+        conversation.v3?.tileState != ConversationTileState.live;
     showNameSpeakerSheet(
       context,
       speakerId: speakerId,
@@ -249,6 +381,8 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
         return provider.voiceSegmentsFor(segmentId, speakerId);
       },
       unresolvedSpeakers: provider.conversation.speakerResolution?.status == 'unavailable',
+      clipPlayback: canPlayClips ? widget.playbackController : null,
+      playableSegmentIds: canPlayClips ? {for (final line in conversation.transcriptSegments) line.id} : null,
       // The name heads a turn; naming it names that voice's lines, which the sheet lists to uncheck.
       defaultApplyToSpeaker: true,
       onSpeakerAssigned: (speakerId, personId, personName, segmentIds, applyToSpeaker) async {
@@ -398,7 +532,6 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
                     ? context.l10n.speakerLabelLinesLabeled(provider.lastSpeakerAppliedCount)
                     : context.l10n.speakerRecordingCoverage('saved', provider.lastSpeakerAppliedCount));
           }
-          PlatformManager.instance.analytics.taggedSegment(resolvedId == 'user' ? 'User' : 'User Person');
           if (mounted && resolvedId != 'user' && provider.conversationOrNull?.id == conversationId) {
             if (provider.speakerLabelingSessionActive) {
               _deferredOutcome = (personId: resolvedId, personName: personName, linesLabeled: linesLabeled);
@@ -406,6 +539,8 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
               _outcome.follow(personId: resolvedId, personName: personName, linesLabeled: linesLabeled);
             }
           }
+          // Last: the outcome card above must not depend on analytics succeeding.
+          PlatformManager.instance.analytics.taggedSegment(resolvedId == 'user' ? 'User' : 'User Person');
         }
       }),
     );
@@ -427,57 +562,75 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
             final segments = conversation.transcriptSegments;
             final photos = conversation.photos;
 
+            Widget? empty;
             if (segments.isEmpty && photos.isEmpty) {
-              final pending = _pendingTranscriptState(context, provider, conversation);
-              if (pending != null) return pending;
-              return Padding(
-                padding: const EdgeInsets.only(top: OmiSpacing.xxl),
-                child: ExpandableTextWidget(
-                  text: (conversation.externalIntegration?.text ?? '').decodeString,
-                  maxLines: 1000,
-                  linkColor: OmiColors.textSecondary,
-                  style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.3),
-                  toggleExpand: provider.toggleIsTranscriptExpanded,
-                  isExpanded: provider.isTranscriptExpanded,
-                ),
-              );
+              empty = _pendingTranscriptState(context, provider, conversation) ??
+                  Padding(
+                    padding: const EdgeInsets.only(top: OmiSpacing.xxl),
+                    child: ExpandableTextWidget(
+                      text: (conversation.externalIntegration?.text ?? '').decodeString,
+                      maxLines: 1000,
+                      linkColor: OmiColors.textSecondary,
+                      style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.3),
+                      toggleExpand: provider.toggleIsTranscriptExpanded,
+                      isExpanded: provider.isTranscriptExpanded,
+                    ),
+                  );
             }
+            final tail = widget.livePreviewTail?.call(conversation, empty);
+            // No list of its own: the page's header stays where it is.
+            if (tail == null && empty != null) return ConversationScrollingHeaderPinned(child: empty);
 
             final selection = _selection;
-            return Column(
-              children: [
-                SpeakerSummaryAction(provider: provider),
-                if (provider.speakerLabelingSessionActive || selection != null)
-                  SpeakerLabelingSessionBar(
-                    linesRelabeled: provider.speakerLabelingSessionLineCount,
-                    selectedCount: selection?.length,
-                    onDone: () => _finishLabeling(provider),
-                    onSelect: () => _beginSelection(provider),
-                    onCancelSelection: () => setState(() => _selection = null),
-                    onAssign: () => _assignSelection(provider),
-                    onUndo: provider.canUndoSpeakerLabel ? () => _undoLabel(provider) : null,
-                  ),
-                ListenableBuilder(
-                  listenable: _outcome,
-                  builder: (context, _) {
-                    final outcome = _outcome.outcome;
-                    if (outcome == null) return const SizedBox.shrink();
-                    return SpeakerTagOutcomeCard(
-                      outcome: outcome,
-                      onClose: _outcome.dismiss,
-                      onReview: () => _reviewEarlierMatches(outcome),
-                    );
-                  },
-                ),
-                Expanded(
-                  child: widget.playbackController == null
-                      ? _buildTranscript(null)
-                      : _PlaybackFollowScope(
-                          controller: widget.playbackController!,
-                          builder: (context) => _buildTranscript(widget.playbackController),
+            // A bar pinned above the lines holds the page's header in place too; otherwise the
+            // header scrolls away with the lines (experimental design).
+            return ListenableBuilder(
+              listenable: _outcome,
+              builder: (context, _) {
+                final barPinned = provider.speakerLabelingSessionActive ||
+                    selection != null ||
+                    _outcome.outcome != null ||
+                    provider.offerSpeakerSummaryRefresh;
+                return ConversationScrollingHeaderPinned(
+                  pinned: barPinned,
+                  child: Column(
+                    children: [
+                      SpeakerSummaryAction(provider: provider),
+                      if (provider.speakerLabelingSessionActive || selection != null)
+                        SpeakerLabelingSessionBar(
+                          linesRelabeled: provider.speakerLabelingSessionLineCount,
+                          selectedCount: selection?.length,
+                          onDone: () => _finishLabeling(provider),
+                          onSelect: () => _beginSelection(provider),
+                          onCancelSelection: () => setState(() => _selection = null),
+                          onAssign: () => _assignSelection(provider),
+                          onUndo: provider.canUndoSpeakerLabel ? () => _undoLabel(provider) : null,
                         ),
-                ),
-              ],
+                      ListenableBuilder(
+                        listenable: _outcome,
+                        builder: (context, _) {
+                          final outcome = _outcome.outcome;
+                          if (outcome == null) return const SizedBox.shrink();
+                          return SpeakerTagOutcomeCard(
+                            outcome: outcome,
+                            onClose: _outcome.dismiss,
+                            onReview: () => _reviewEarlierMatches(outcome),
+                          );
+                        },
+                      ),
+                      Expanded(
+                        child: widget.playbackController == null
+                            ? _buildTranscript(null, tail, headerInset: !barPinned)
+                            : _PlaybackFollowScope(
+                                controller: widget.playbackController!,
+                                builder: (context) =>
+                                    _buildTranscript(widget.playbackController, tail, headerInset: !barPinned),
+                              ),
+                      ),
+                    ],
+                  ),
+                );
+              },
             );
           },
         ),
@@ -485,32 +638,89 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
     );
   }
 
-  Widget _buildTranscript(ConversationPlaybackController? controller) {
+  Widget _buildTranscript(ConversationPlaybackController? controller, Widget? tail, {bool headerInset = false}) {
     return Consumer<ConversationDetailProvider>(
       builder: (context, provider, child) {
         final conversation = provider.conversation;
         final segments = provider.recordingDisplaySegments;
         final photos = conversation.photos;
         final playback = provider.hasRecordingSiblings ? null : controller;
+        // Follow while the reader hasn't taken the scroll back AND playback
+        // is either running or a fresh explicit request (line tap, scrub,
+        // Play, back-to-current) asks for it — an idle first open does not.
+        final followPlayback =
+            playback != null && playback.isFollowing && (playback.isPlaying || playback.followRequest > 0);
+        // A conversation still in progress keeps its newest line in view, the stored lines and the
+        // live ones under them alike, until the reader scrolls away. Playing a line and choosing lines
+        // hold the reader's place instead.
+        final live = context.select<ConversationsV3Provider?, bool>((v3) => v3?.v3 ?? false) &&
+            conversation.v3?.tileState == ConversationTileState.live;
+        final followLatest = live && !followPlayback && _selection == null;
+        // What the page's floating bar and the fade above it cover at the foot of the list. While
+        // audio plays the player is two rows tall, and the foot grows with it.
+        final expandedExtra = controller?.playerExpanded == true ? kDetailPlayerExpandedExtra : 0.0;
+        final barReach = detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom) +
+            detailFloatingBarHeight +
+            expandedExtra +
+            _barFade;
         // Review's "Who said this?" for this conversation sits above the lines it asks about.
         final reviewQuestion = context.watch<ReviewProvider?>()?.speakerQuestionIn(conversation.id);
         playback?.updateSegments(segments);
+        // Each leading row carries its own id so the two lists TranscriptWidget needs can't drift apart.
+        final experimental = ExperimentalDesign.of(context);
+        final onDevice = segments.any((s) => s.sttProvider?.startsWith('on_device:') == true);
+        // Room for the page's header when it scrolls with these lines (experimental design).
+        final inset = headerInset ? ConversationScrollingHeader.insetOf(context) : 0.0;
+        final leading = <(String, Widget)>[
+          if (inset > 0) ('page-header-inset', SizedBox(height: inset)),
+          // A reprocess shows in the activity strip under the tabs; this row is only for the recording
+          // transcript load, which has no other indicator.
+          if (provider.loadingRecordingTranscript)
+            (
+              'speaker-summary-updating',
+              const Padding(
+                  padding: EdgeInsets.only(bottom: OmiSpacing.sm), child: OmiSpinner(size: OmiSpinnerSize.small)),
+            ),
+          if (segments.isNotEmpty)
+            (
+              'transcript-heading',
+              _TranscriptHeading(
+                conversation: conversation,
+                segments: segments,
+                holdHint: experimental,
+                onSelect: provider.speakerLabelingSessionActive || _selection != null
+                    ? null
+                    : () => _beginSelection(provider),
+              ),
+            ),
+          if (segments.isNotEmpty && reviewQuestion != null)
+            (
+              'review-question-${reviewQuestion.itemId}',
+              ReviewQuestionCard(item: reviewQuestion, margin: const EdgeInsets.only(bottom: OmiSpacing.md)),
+            ),
+        ];
         return getTranscriptWidget(
           false,
           segments,
           photos,
           null,
           conversationId: conversation.id,
+          transcriptKey: widget.transcriptKey,
           horizontalMargin: false,
           topMargin: false,
           canDisplaySeconds: provider.canDisplaySeconds,
           isConversationDetail: true,
           unresolvedSpeakers: conversation.speakerResolution?.status == 'unavailable',
-          bottomMargin: 150,
+          // A saved conversation ends with room to spare. One still in progress is read at its end,
+          // so its newest line sits just above the bar instead of a third of the way up the screen.
+          bottomMargin: live
+              ? (barReach + OmiSpacing.lg - TranscriptWidget.footerHeight).clamp(0.0, 150.0 + expandedExtra).toDouble()
+              : 150 + expandedExtra,
           searchQuery: widget.searchQuery,
           currentResultIndex: widget.currentResultIndex,
           onTapWhenSearchEmpty: widget.onTapWhenSearchEmpty,
-          onSegmentTap: widget.onSegmentTap == null
+          // Reliability experiment no_live_player: with no player on the page a line tap seeks nothing.
+          onSegmentTap: widget.onSegmentTap == null || (live && ReliabilityExperiments.enabled('no_live_player'))
               ? null
               : (TranscriptSegment segment) {
                   final local = conversation.transcriptSegments.where((line) => line.id == segment.id).firstOrNull;
@@ -520,45 +730,36 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
             final local = conversation.transcriptSegments.indexWhere((line) => line.id == segments[segmentIndex].id);
             if (local >= 0) _editSegmentText(provider, local);
           },
-          editSegment: segments.any((s) => s.sttProvider?.startsWith('on_device:') == true)
-              ? null
-              : (segmentId, speakerId) => _nameSpeaker(provider, segmentId, speakerId),
+          editSegment: onDevice ? null : (segmentId, speakerId) => _nameSpeaker(provider, segmentId, speakerId),
           onConfirmSpeakerLabel: (segment) => _confirmSpeakerLabel(provider, segment),
           onRejectSpeakerLabel: (segment) => _rejectSpeakerLabel(provider, segment),
           startedAt: conversation.startedAt ?? conversation.createdAt,
-          leadingItems: [
-            if (provider.isReprocessingOpenConversation || provider.loadingRecordingTranscript)
-              const Padding(
-                  padding: EdgeInsets.only(bottom: OmiSpacing.sm), child: OmiSpinner(size: OmiSpinnerSize.small)),
-            if (segments.isNotEmpty)
-              _TranscriptHeading(
-                conversation: conversation,
-                segments: segments,
-                onSelect: provider.speakerLabelingSessionActive || _selection != null
-                    ? null
-                    : () => _beginSelection(provider),
-              ),
-            if (segments.isNotEmpty && reviewQuestion != null)
-              ReviewQuestionCard(item: reviewQuestion, margin: const EdgeInsets.only(bottom: OmiSpacing.md)),
-          ],
-          leadingItemIds: [
-            if (provider.isReprocessingOpenConversation) 'speaker-summary-updating',
-            if (segments.isNotEmpty) 'transcript-heading',
-            if (segments.isNotEmpty && reviewQuestion != null) 'review-question-${reviewQuestion.itemId}',
-          ],
+          leadingItems: [for (final item in leading) item.$2],
+          leadingItemIds: [for (final item in leading) item.$1],
+          contentVersion: identityHashCode(segments),
+          trailingItem: tail,
           currentSegmentId: playback?.currentSegmentId,
           highlightedSegment: playback?.highlightedSegment,
           followTargetSegmentId: playback?.followTargetSegmentId,
-          // Follow while the reader hasn't taken the scroll back AND playback
-          // is either running or a fresh explicit request (line tap, scrub,
-          // Play, back-to-current) asks for it — an idle first open does not.
-          followCurrentSegment:
-              playback != null && playback.isFollowing && (playback.isPlaying || playback.followRequest > 0),
+          followCurrentSegment: followPlayback,
+          followLatest: followLatest,
+          // Above the page's floating bar and the fade the page paints over the lines behind it.
+          jumpToLatestButtonBottom: barReach + OmiSpacing.xs,
           playbackFollowRequest: playback?.followRequest ?? 0,
           onUserScroll: playback?.suspendFollowing,
           onTopVisibleSegmentChanged: playback?.readerMovedTo,
           selectedSegmentIds: _selection,
           onToggleSegmentSelection: _toggleSelection,
+          onSegmentLongPress: !experimental || _selection != null
+              ? null
+              : (segment, at, lineRect) => _openLineMenu(
+                    provider,
+                    segment,
+                    at,
+                    lineRect,
+                    canName: !onDevice && (segment.isUser || segment.speakerId != omiSpeakerId),
+                    speakerName: _speakerNameFor(provider, segments, segment),
+                  ),
         );
       },
     );
@@ -568,7 +769,11 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
 /// "Transcript · 2 speakers" over the lines (Omi v8 transcript heading): how many voices took part,
 /// counting the owner once. The length is in the header's date chip, so it is not repeated here.
 class _TranscriptHeading extends StatelessWidget {
-  const _TranscriptHeading({required this.conversation, this.segments, this.onSelect});
+  const _TranscriptHeading({required this.conversation, this.segments, this.onSelect, this.holdHint = false});
+
+  /// Experimental design: no heading chip and no Select button (the tab already says Transcript, and
+  /// holding a line offers Select); a line of text says how to name speakers instead.
+  final bool holdHint;
 
   final ServerConversation conversation;
   final List<TranscriptSegment>? segments;
@@ -597,12 +802,45 @@ class _TranscriptHeading extends StatelessWidget {
     });
   }
 
+  static void _explainUnresolved(BuildContext context) => showOmiSheet<void>(
+        context: context,
+        title: context.l10n.unresolvedSpeakersTitle,
+        builder: (sheetContext) => SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: OmiSpacing.md),
+            child: Text(
+              sheetContext.l10n.unresolvedSpeakersMessage,
+              style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+            ),
+          ),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final people = context.watch<PeopleProvider?>()?.people ?? SharedPreferencesUtil().cachedPeople;
     final count = _speakerCount(conversation, people, l10n.you, segments ?? conversation.transcriptSegments);
     final label = [l10n.transcript, if (count != null) l10n.transcriptSpeakerCount(count)].join(' · ');
+    if (holdHint) {
+      final note = OmiType.footnote.copyWith(color: OmiColors.textSecondary);
+      final unresolved = _hasUnnamedVoice(conversation, people);
+      final hint = Text(
+        unresolved ? '${l10n.unresolvedSpeakersNotice} ${l10n.transcriptHoldLineHint}' : l10n.transcriptHoldLineHint,
+        key: const Key('transcript_hold_line_hint'),
+        style: note,
+      );
+      return Padding(
+        padding: const EdgeInsets.only(top: 14, bottom: 14),
+        child: unresolved
+            ? InkWell(
+                key: const Key('transcript_unresolved_speakers_notice'),
+                onTap: () => _explainUnresolved(context),
+                child: hint,
+              )
+            : hint,
+      );
+    }
     return Padding(
       padding: const EdgeInsets.only(top: 18, bottom: 18),
       child: Column(
@@ -634,19 +872,7 @@ class _TranscriptHeading extends StatelessWidget {
           if (_hasUnnamedVoice(conversation, people))
             InkWell(
               key: const Key('transcript_unresolved_speakers_notice'),
-              onTap: () => showOmiSheet<void>(
-                context: context,
-                title: context.l10n.unresolvedSpeakersTitle,
-                builder: (sheetContext) => SingleChildScrollView(
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: OmiSpacing.md),
-                    child: Text(
-                      sheetContext.l10n.unresolvedSpeakersMessage,
-                      style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
-                    ),
-                  ),
-                ),
-              ),
+              onTap: () => _explainUnresolved(context),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: kOmiMinTapTarget),
                 child: Align(

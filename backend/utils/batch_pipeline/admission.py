@@ -1,19 +1,23 @@
 """Backend-only spend policy RPC. GPU images must not import Redis/provider code."""
 
-from utils.observability.stt_cap_dispatch import DispatchPath, DispatchReason, record_decision
+from utils.observability.stt_cap_dispatch import (
+    BATCH_ADMISSION_STAGE_SECONDS,
+    DispatchPath,
+    DispatchReason,
+    record_decision,
+)
 
 import asyncio
 import logging
 import math
 import time
 
-from prometheus_client import Histogram
-
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
 from config.sync_telemetry import bounded_exception_class
 from config.batch_pipeline import allowance_hold_retry_seconds
 from utils.stt_cap_dispatch import sync_admission
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
 from utils.batch_pipeline.scheduler import owns_lease
 from utils.fair_use import get_hard_restriction_status, is_daily_audio_ceiling_exceeded
 from utils.executors import db_executor, run_blocking
@@ -25,12 +29,22 @@ AUTHORIZE_SECONDS = 4.0
 # A worker that advertises a longer client timeout (X-Omi-Admission-Seconds)
 # gets up to this deadline; workers that send nothing keep AUTHORIZE_SECONDS.
 MAX_AUTHORIZE_SECONDS = 8.0
-STAGE_SECONDS = Histogram(
-    'omi_batch_compute_admission_stage_seconds',
-    'Admission substage wall time including executor wait; bounded stages, no identifiers',
-    ['stage'],
-    buckets=(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 4, 8),
-)
+# A unit whose upload intake is gone and that carries no positive duration of
+# its own can never be priced; it parks for the longest retry a receipt allows
+# instead of re-leasing every 300 s as an unevaluated decision.
+INTAKE_MISSING_HOLD_SECONDS = 86400
+INTAKE_MISSING = 'intake_missing'
+
+
+def _positive_seconds(value: object) -> float:
+    """``value`` as finite positive seconds, else 0.0 (absent, malformed, zero or negative)."""
+    if isinstance(value, bool):
+        return 0.0
+    try:
+        seconds = float(value)  # pyright: ignore[reportArgumentType]
+    except (TypeError, ValueError):
+        return 0.0
+    return seconds if math.isfinite(seconds) and seconds > 0 else 0.0
 
 
 def admitted_as_byok(job: object) -> bool:
@@ -42,6 +56,30 @@ def admitted_as_byok(job: object) -> bool:
     """
     policy = job.get('policy') if isinstance(job, dict) else None  # pyright: ignore[reportUnknownMemberType]
     return isinstance(policy, dict) and policy.get('provider_reason') == 'byok'
+
+
+class LegacyWaiver:
+    """Pre-rollover stock skips the current month's allowance re-check (SCA-6157).
+
+    Create one per recovery pass and call it only where the allowance check would
+    otherwise run. The first waived check counts ``legacy_period`` once; later
+    checks in the same pass waive without counting again. ``period`` is the
+    billing month the pass's paid intent records. Fair-use, privacy and vendor
+    gates are separate.
+    """
+
+    def __init__(self, job: object, path: DispatchPath):
+        self.period = legacy_period(job)
+        self.path = path
+        self.counted = False
+
+    def __call__(self) -> bool:
+        if self.period is None:
+            return False
+        if not self.counted:
+            record_decision(self.path, True, DispatchReason.LEGACY_PERIOD)
+            self.counted = True
+        return True
 
 
 def deadline_seconds(requested: str | float | None) -> float:
@@ -59,6 +97,10 @@ def batch_admission(job: dict, seconds: float, provider: str, *, path: DispatchP
     """Spend gate with its bounded DispatchReason surfaced for the durable per-unit record."""
     if admitted_as_byok(job):
         return record_decision(path, True, DispatchReason.BYOK), DispatchReason.BYOK.value
+    if legacy_period(job) is not None:
+        # Pre-rollover stock is billed to its (already closed) capture month, so the
+        # current month's allowance is not the budget it spends (SCA-6157).
+        return record_decision(path, True, DispatchReason.LEGACY_PERIOD), DispatchReason.LEGACY_PERIOD.value
     return sync_admission(job['owner_id'], seconds, provider, lane='batch', path=path)
 
 
@@ -74,6 +116,7 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
     current = time.time() if now is None else now
     deadline = time.monotonic() + deadline_seconds(budget)
     allowed, retries, held_reason = [], {lease['segment_id']: 30 for lease in leases}, {}
+    observations = []
 
     async def stage(name, fn, *args, **kwargs):
         # Check in the executor too: a queued call must not start after expiry.
@@ -82,7 +125,7 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                 raise TimeoutError('admission deadline')
             return fn(*args, **kwargs)
 
-        with STAGE_SECONDS.labels(stage=name).time():
+        with BATCH_ADMISSION_STAGE_SECONDS.labels(stage=name).time():
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError('admission deadline')
@@ -96,6 +139,9 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
         if time.monotonic() >= deadline:
             break
         segment, token = lease['segment_id'], lease['token']
+        # Bounded ``reason=`` of the unevaluated warning: intake_missing,
+        # no_content_id, zero_duration or other. Never an identifier.
+        unevaluated = 'other'
         try:
 
             def read(tx):
@@ -104,23 +150,49 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                     return None
                 tx.check_privacy(
                     job['owner_id'],
-                    (job['conversation_id'],) if job.get('conversation_id') else (),
+                    tuple(
+                        value
+                        for value in (job.get('conversation_id'), job.get('capture_source_conversation_id'))
+                        if value
+                    ),
                     job.get('privacy_generation'),
                 )
                 binding = job.get('projection_binding') or {}
                 intake = tx.get('intakes', binding.get('job_id', 'missing'))
-                return job, binding, intake
+                # Clock check plus a switch read, off the event loop; the seal records it
+                # so projection bills the same month. A recorded month bills the reservation.
+                return job, binding, intake, legacy_period(job), stamped_period(job)
 
             snapshot = await stage('read', store.run, read)
             if snapshot is None:
                 retries[segment] = 30
                 continue
-            job, binding, intake = snapshot
+            job, binding, intake, legacy, stamped = snapshot
+            # A capture_span upload shares one intake across units of several
+            # conversations; a partial erasure or TTL can leave a unit without
+            # it. Projection already copes with a missing intake; admission
+            # prices from the unit's own durable duration instead (below).
+            intake_missing = not intake
+            duration = 0.0
+            if intake_missing:
+                unevaluated = INTAKE_MISSING
+                # The upload total is gone with its intake; the unit's own
+                # audio length is a durable upper bound for its speech. Without
+                # one nothing can price the unit, in either lane: record a
+                # bounded hold (long retry) instead of an unevaluated loop.
+                # Before the funding gate, which parses the same field.
+                duration = _positive_seconds(job.get('duration_seconds'))
+                if duration <= 0:
+                    retries[segment] = INTAKE_MISSING_HOLD_SECONDS
+                    held_reason[segment] = INTAKE_MISSING
+                    continue
             # Latest admission decision, not a sticky last denial: the same
             # transaction that seals (or defers) the unit records {reason,
             # outcome, at} so an outside reader can tell an exhausted-owner
             # hold from a wedge without inventing an age TTL.
             allow_reason = 'scope_disabled'
+            # The unlimited_v2 backfill day cap is enforced only at sync upload
+            # admission, so a batch unit never parks on it in staging.
             if await stage('scope', cap_dispatch_enabled, job['owner_id'], 'batch'):
                 permitted, reason = await stage(
                     'funding',
@@ -151,7 +223,10 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
             # priority: fresh-lane catch-up leases at RECENT after fresh
             # uploads but keeps the fresh-audio fair-use checks.
             fresh_lane = intake['lane'] == 'fresh' if intake.get('lane') else int(job['priority']) == 0
-            if fresh_lane:
+            # Without its intake a unit's lane is unknown (fresh catch-up also
+            # leases at RECENT), so it gets the fresh checks and, unless its
+            # priority proves it fresh, the backfill reservation as well.
+            if fresh_lane or intake_missing:
                 # Known overshoot, intentionally unchanged: these fair-use reads
                 # are check-then-act with no reservation, and the meter advances
                 # only at projection, so in-flight audio is invisible. Each
@@ -166,17 +241,25 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                     retries[segment] = await stage('retry_day', retry_after_next_utc_day)
                     held_reason[segment] = 'daily_audio_ceiling'
                     continue
-            else:
+            if not fresh_lane:
                 # Speech is unknown before GPU VAD. Reserve an upper bound
                 # once per content key using the exact existing Redis guard.
-                duration = float(intake.get('total_audio_seconds', 0))
-                if not binding.get('content_id') or not math.isfinite(duration) or duration <= 0:
+                if not intake_missing:
+                    duration = float(intake.get('total_audio_seconds', 0))
+                if not binding.get('content_id'):
+                    unevaluated = 'no_content_id'
+                    raise ValueError('durable content duration required for spend admission')
+                if not math.isfinite(duration) or duration <= 0:
+                    unevaluated = 'zero_duration'
                     raise ValueError('durable content duration required for spend admission')
                 reservation = await stage(
                     'backfill_reservation',
                     reserve_backfill_speech,
                     job['owner_id'],
-                    binding['content_id'],
+                    # The guard charges a key once. With the intake, one charge
+                    # covers the whole upload; without it each unit carries
+                    # only its own length, so each charges its own key.
+                    f"{binding['content_id']}:unit:{segment}" if intake_missing else binding['content_id'],
                     math.ceil(duration * 1000),
                 )
                 if not reservation.allowed:
@@ -192,6 +275,9 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                     return False
                 latest['compute_admission_token'] = token
                 latest['compute_decision'] = {'reason': allow_reason, 'outcome': 'allowed', 'at': current}
+                if legacy is not None:
+                    # Never cleared once recorded: audio admitted as legacy stays on its capture month.
+                    latest[LEGACY_PERIOD_FIELD] = legacy
                 latest.pop('last_policy_hold', None)  # an allow ends the parked hold
                 if time.monotonic() >= deadline:
                     return False
@@ -201,6 +287,14 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
             if await stage('seal', store.run, seal):
                 allowed.append(segment)
                 retries.pop(segment, None)
+                observations.append(
+                    (
+                        job['owner_id'],
+                        segment,
+                        job.get('duration_seconds', 0),
+                        legacy or stamped or intake.get('usage_period'),
+                    )
+                )
             else:
                 retries[segment] = 30
         except BatchPrivacyBlocked:
@@ -212,6 +306,18 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
             # unclassified for outside readers (BLIND), not falsely held/allowed.
             retries[segment] = 30
             logger.warning(
-                'event=batch_compute_admission_unevaluated exception_class=%s', bounded_exception_class(error)
+                'event=batch_compute_admission_unevaluated exception_class=%s reason=%s',
+                bounded_exception_class(error),
+                unevaluated,
             )
+    # Finish every authorization before spending any remaining budget on telemetry.
+    # An observation cannot make another unit miss its policy/transaction deadline.
+    from utils.stt.allowance_session import Operation
+
+    for uid, segment, seconds, period in observations:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        scope = Operation(uid, 'batch_gpu', operation=f'batch-unit:{segment}', seconds=seconds, billing_period=period)
+        await scope.reserve_async('parakeet', timeout=min(0.1, remaining))
     return {'allowed': allowed, 'retry_after': retries, 'held_reason': held_reason}

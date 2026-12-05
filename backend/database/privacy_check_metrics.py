@@ -7,12 +7,18 @@ from contextvars import ContextVar
 from functools import wraps
 import inspect
 import logging
+import hashlib
+from dataclasses import dataclass, field
 import threading
 import time
 
+from google.api_core import exceptions as google_errors
 from prometheus_client import Counter, Gauge, Histogram
-from database.batch_privacy_attempt import PrivacyAttempt
+from config.plan_catalog import PlanType
+from database.batch_privacy_attempt import PrivacyAttempt, token_version
+from database.firestore_tier_context import current_tier
 from utils.async_tasks import create_named_task, drain_tasks, wait_for_event
+from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
 
 logger = logging.getLogger(__name__)
 FAMILIES = frozenset({'batch', 'external', 'tombstone', 'deletion_marker'})
@@ -34,15 +40,157 @@ REASONS = frozenset(
         'unknown',
     }
 )
-CHECKS = Counter('privacy_checks_total', 'Privacy check decisions', ['family', 'mode', 'reason'])
+CHECKS = Counter('privacy_checks_total', 'Privacy check decisions', ['family', 'mode', 'reason', 'plan_group'])
 CALLS = Counter('privacy_check_calls_total', 'Privacy check calls including invalid inputs', ['family', 'mode'])
-READS = Counter('privacy_check_reads_total', 'Privacy document reads issued', ['family', 'mode', 'result'])
+STATUS_SKIP = Counter(
+    'omi_batch_pipeline_privacy_status_skips_total',
+    'Content-free job-status polls that skip the batch privacy check',
+    ['path'],
+)
+PURGE_COMPLETED = Counter(
+    'omi_batch_pipeline_privacy_purge_completed_total',
+    'Existing batch privacy sweeps that reached durable completion',
+    ['scope'],
+)
+PURGE_ROWS = Counter(
+    'omi_batch_pipeline_privacy_purge_rows_total',
+    'Rows handled by completed batch owner privacy sweeps',
+    ['scope'],
+)
+POST_WINDOW_SWEEPS = Counter(
+    'omi_batch_pipeline_privacy_post_window_sweeps_total',
+    'Delayed privacy sweeps that durably completed',
+    ['reason'],
+)
+POST_WINDOW_DEAD_LETTERS = Counter(
+    'omi_batch_pipeline_privacy_post_window_dead_letters_total',
+    'Permanent delayed erasure failures retained for recovery',
+    ['error'],
+)
+# Expose a baseline before the first failure so an increase alert sees it.
+for error in (
+    'artifact_address',
+    'artifact_identity',
+    'malformed_intent',
+    'recording_lane_unproven',
+    'scope_history_ambiguous',
+    'scope_history_unavailable',
+):
+    POST_WINDOW_DEAD_LETTERS.labels(error)
+POST_WINDOW_OPERATIONS = Counter(
+    'omi_batch_pipeline_privacy_post_window_operations_total',
+    'Delayed sweep erasure or reconciliation operations, including retry work',
+    ['reason', 'sink'],
+)
+POST_WINDOW_PENDING = Gauge(
+    'omi_batch_pipeline_privacy_post_window_pending',
+    'Exact count of durable delayed erasure work by phase',
+    ['phase'],
+)
+POST_WINDOW_PENDING_OBSERVED_AT = Gauge(
+    'omi_batch_pipeline_privacy_post_window_pending_observed_at_seconds',
+    'Unix time of the last successful delayed erasure count by phase',
+    ['phase'],
+)
+# Late-sweep readback (SCA-6348). The FSR leader's reconcile tick publishes these
+# with a paired observation time, so a stale replica's values can be excluded.
+POST_WINDOW_OUTCOMES = Counter(
+    'omi_batch_pipeline_privacy_post_window_outcomes_total',
+    'Delayed privacy intent step outcomes by stage',
+    ['stage', 'outcome'],
+)
+PROOF_PROGRESS = ('superseded', 'scope_verified', 'proof_unresolved')
+EXECUTION_PROGRESS = ('completed', 'superseded')
+for _outcome in PROOF_PROGRESS:
+    POST_WINDOW_OUTCOMES.labels('proof', _outcome)
+for _outcome in EXECUTION_PROGRESS:
+    POST_WINDOW_OUTCOMES.labels('execution', _outcome)
+POST_WINDOW_PROOF_DUE = Gauge(
+    'omi_batch_pipeline_privacy_post_window_proof_due',
+    'Exact count of late-sweep intents with due_at <= now',
+)
+POST_WINDOW_EXECUTION_DUE = Gauge(
+    'omi_batch_pipeline_privacy_post_window_execution_due',
+    'Exact count of late-sweep intents with execute_at <= now',
+)
+POST_WINDOW_PROOF_OLDEST_AGE = Gauge(
+    'omi_batch_pipeline_privacy_post_window_proof_oldest_due_age_seconds',
+    'Age of the oldest due late-sweep proof (now - due_at), 0 when none is due',
+)
+POST_WINDOW_EXECUTION_OLDEST_AGE = Gauge(
+    'omi_batch_pipeline_privacy_post_window_execution_oldest_due_age_seconds',
+    'Age of the oldest due late-sweep execution (now - execute_at), 0 when none is due',
+)
+POST_WINDOW_ACCOUNT_DELETED_OLDEST_AGE = Gauge(
+    'omi_batch_pipeline_privacy_post_window_account_deleted_oldest_age_seconds',
+    'Age since commit of the oldest pending account_deleted late-sweep intent, 0 when none',
+)
+POST_WINDOW_UNRESOLVED_PROOFS = Gauge(
+    'omi_batch_pipeline_privacy_post_window_unresolved_proofs',
+    'Late-sweep intents parked because their commit-time scope cannot be proven',
+)
+POST_WINDOW_CENSUS_OBSERVED_AT = Gauge(
+    'omi_batch_pipeline_privacy_post_window_census_observed_at_seconds',
+    'Unix time of the last successful late-sweep census by this replica',
+)
+
+
+def observe_post_window_pending(collection, schedule_field: str, phase: str) -> None:
+    try:
+        result = collection.order_by(schedule_field).count().get(timeout=5, retry=None)
+        count = result[0][0].value
+        # The Firestore SDK decodes zero COUNT through its double-value fallback.
+        if not (type(count) is int or (type(count) is float and count.is_integer())) or count < 0:
+            raise ValueError('invalid delayed erasure count')
+        POST_WINDOW_PENDING.labels(phase).set(count)
+        POST_WINDOW_PENDING_OBSERVED_AT.labels(phase).set(time.time())
+    except (google_errors.GoogleAPICallError, TimeoutError, IndexError, TypeError, ValueError, AttributeError) as error:
+        logger.warning('delayed privacy backlog count unavailable phase=%s error_type=%s', phase, type(error).__name__)
+
+
+ACCOUNT_AUTHORITY_WRITES = Counter(
+    'omi_batch_pipeline_account_privacy_writes_total',
+    'Committed account authority writes observed by the Firestore interceptor',
+    ['writer_class', 'field_group', 'certified'],
+)
+READS = Counter(
+    'privacy_check_reads_total', 'Privacy document reads issued', ['family', 'mode', 'result', 'plan_group']
+)
 WALKS = Counter('privacy_conversations_walked_total', 'Distinct conversation documents walked per check', ['mode'])
 DECISION_MISMATCH = Counter(
     'privacy_decision_mismatch_total', 'Live and candidate privacy decisions disagree', ['family', 'reason']
 )
+COMPARISONS = Counter(
+    'privacy_decision_comparison_total',
+    'Live/candidate comparisons with identifier-free cache evidence',
+    [
+        'family',
+        'result',
+        'candidate_source',
+        'cache_age',
+        'token_versions',
+        'generation_versions',
+        'marker_changed',
+        'cache_certification',
+    ],
+)
 SHADOW_CHECKS = Counter('privacy_shadow_checks_total', 'Privacy shadow comparisons', ['family', 'result'])
+OWNER_COMPARISONS = Counter(
+    'privacy_owner_comparison_total',
+    'Owner candidate comparisons by bounded transactional call shape',
+    ['shape', 'result', 'candidate_source'],
+)
+OWNER_SHADOW_ERRORS = Counter(
+    'privacy_owner_shadow_error_total',
+    'Owner candidate failures by bounded call shape and exception class',
+    ['shape', 'error_class'],
+)
 MEMO_REQUESTS = Counter('privacy_memo_requests_total', 'Candidate decision reuse', ['family', 'result'])
+NEGATIVE_LOOKUPS = Counter(
+    'privacy_negative_lookup_total',
+    'Token-certified NOT_FOUND lookup cache outcomes',
+    ['collection', 'mode', 'result'],
+)
 TTL_BOUND_SECONDS = 60.0
 MEMO_INELIGIBLE = Counter(
     'privacy_memo_ineligible_total',
@@ -80,6 +228,156 @@ CENSUS = Histogram(
     buckets=(0, 1, 2, 3, 4, 8, 16, 32, 64, 128, 256),
 )
 
+# SCA-3508 site census: zero extra reads. It attributes every batch privacy
+# check to the code that asked for it, so step (d) can size check removal.
+CHECK_CENSUS = Counter(
+    'bpp_check_total',
+    'Batch privacy checks by calling site, how the decision was reached, and transactionality',
+    ['site', 'class', 'txn'],
+)
+FULL_WALK_DOCS = Histogram(
+    'bpp_full_walk_docs',
+    'Non-token authority documents read by one live batch privacy walk, by calling site',
+    ['site'],
+    buckets=(0, 2, 3, 4, 5, 6, 8, 12, 16, 32, 64, 128, 256, 520),
+)
+# The batch worker exports only counters from its job children, so the same
+# per-walk document count is also kept as a sum (mean = reads / full_walk checks).
+FULL_WALK_READS = Counter(
+    'bpp_full_walk_reads',
+    'Non-token authority documents read by live batch privacy walks, by calling site',
+    ['site'],
+)
+# Frames that only carry a check to its authority, never decide where it comes from.
+_CENSUS_PLUMBING = frozenset(
+    {
+        'database.batch_pipeline_privacy',
+        'database.privacy_check_metrics',
+        'database.batch_privacy_write_authority',
+        'database.batch_privacy_owner_cache',
+        'database.batch_pipeline_store',
+        'database.batch_pipeline_transaction_attempt',
+        'database.firestore_transaction_retry',
+        'database.firestore_document_probe',
+        'utils.executors',
+    }
+)
+_CENSUS_PLUMBING_PREFIXES = ('google.', 'grpc', 'contextlib', 'functools', 'concurrent.', 'threading', 'asyncio')
+_CENSUS_SITE_CAP = 256
+_CENSUS_SITES: set[str] = set()
+_CENSUS_LOCK = threading.Lock()
+
+
+@dataclass
+class _CensusCheck:
+    site: str
+    txn: str
+    called: bool = False
+    walks: int = 0
+    partial: int = 0
+
+
+_CENSUS: ContextVar['_CensusCheck | None'] = ContextVar('bpp_check_census', default=None)
+
+
+def census_site() -> str:
+    """``module:function`` of the first frame outside privacy and store plumbing.
+
+    Static code identity only, never arguments or identifiers. A process keeps
+    at most 256 distinct sites; later ones are counted as ``other``.
+    """
+    current = frame = None
+    try:
+        current = inspect.currentframe()
+        frame = current.f_back if current is not None else None
+        for _ in range(48):
+            if frame is None:
+                return 'other'
+            module = frame.f_globals.get('__name__', '') or ''
+            if module not in _CENSUS_PLUMBING and not module.startswith(_CENSUS_PLUMBING_PREFIXES):
+                site = f'{module}:{frame.f_code.co_name}'
+                with _CENSUS_LOCK:
+                    if site in _CENSUS_SITES:
+                        return site
+                    if len(_CENSUS_SITES) < _CENSUS_SITE_CAP:
+                        _CENSUS_SITES.add(site)
+                        return site
+                return 'other'
+            frame = frame.f_back
+        return 'other'
+    except Exception:
+        return 'other'
+    finally:
+        # Break the frame reference cycle so request frames are freed immediately.
+        del current, frame
+
+
+@contextmanager
+def census_check(transaction):
+    """Count one batch privacy check at its outermost entry; nested entries join it."""
+    if _CENSUS.get() is not None:
+        yield
+        return
+    try:
+        record = _CensusCheck(census_site(), 'true' if transaction is not None else 'false')
+    except Exception:
+        yield
+        return
+    token = _CENSUS.set(record)
+    unavailable = False
+    try:
+        yield
+    except BaseException as error:
+        unavailable = not _is_privacy_refusal(error)
+        raise
+    finally:
+        _CENSUS.reset(token)
+        if record.called or record.walks or record.partial:
+            try:
+                if unavailable:
+                    kind = 'unavailable'
+                elif record.walks:
+                    kind = 'full_walk'
+                elif record.partial:
+                    kind = 'partial_walk'
+                else:
+                    kind = 'token_only'
+                CHECK_CENSUS.labels(record.site, kind, record.txn).inc()
+            except Exception:
+                pass  # Metrics never alter authority.
+
+
+def _is_privacy_refusal(error) -> bool:
+    # Avoid importing the authority module here (it imports this one).
+    return type(error).__name__ == 'BatchPrivacyBlocked'
+
+
+def census_token_check() -> None:
+    """Mark the current census record as a check without touching privacy_check_calls_total."""
+    record = _CENSUS.get()
+    if record is not None:
+        record.called = True
+
+
+def census_walk(docs: int, *, partial: bool = False) -> None:
+    """Record one live walk (full or new-id only) and, for a full walk, its non-token reads."""
+    try:
+        if _MODE.get() != 'live':
+            return
+        record = _CENSUS.get()
+        if record is not None:
+            if partial:
+                record.partial += 1
+            else:
+                record.walks += 1
+        if not partial:
+            site = record.site if record is not None else census_site()
+            FULL_WALK_READS.labels(site).inc(docs)
+            FULL_WALK_DOCS.labels(site).observe(docs)
+    except Exception:
+        pass
+
+
 _MODE: ContextVar[str] = ContextVar('privacy_metrics_mode', default='live')
 _READ_CALLER: ContextVar[str | None] = ContextVar('privacy_read_caller', default=None)
 _READ_CALLERS = {
@@ -91,6 +389,181 @@ _READ_CALLERS = {
 _SESSION: ContextVar['SessionCensus | None'] = ContextVar('privacy_metrics_session', default=None)
 _LOG_LOCK = threading.Lock()
 _LOG_AT = {}
+
+
+# Margin meter: margin_core.segment_rollup / margin-basis.json split.segments.
+_PLAN_SEGMENTS: dict[str, str] = {
+    PlanType.basic: 'free',
+    PlanType.architect: 'paid',
+    PlanType.operator: 'paid',
+    PlanType.plus: 'paid',
+    PlanType.unlimited: 'paid',
+    PlanType.unlimited_v2: 'unlimited_v2',
+}
+
+
+def plan_group(plan):
+    """Explicit meter allowlist; legacy 'free' follows database.users normalization."""
+    if not isinstance(plan, str):
+        return 'unattributed'
+    return _PLAN_SEGMENTS.get(plan, 'free' if plan == 'free' else 'unattributed')
+
+
+@dataclass
+class _BatchPlan:
+    uid: str | None  # Scope identity only; never a metric label.
+    group: str
+    reads: Counts = field(default_factory=Counts)
+
+
+_BATCH_PLAN: ContextVar[_BatchPlan | None] = ContextVar('privacy_batch_plan', default=None)
+
+
+def observe_batch_plan(plan):
+    """Consume only the user snapshot the authority walk already needed."""
+    holder = _BATCH_PLAN.get()
+    if holder is not None:
+        holder.group = plan_group(plan)
+
+
+def with_batch_plan(function):
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        uid = kwargs.get('uid', args[2] if len(args) > 2 else None)
+        transaction = kwargs.get('transaction', args[1] if len(args) > 1 else None)
+        holder = _BatchPlan(uid, plan_group(current_tier(uid)) if uid is not None else 'unattributed')
+        token = _BATCH_PLAN.set(holder)
+        try:
+            with census_check(transaction):
+                return function(*args, **kwargs)
+        finally:
+            try:
+                _BATCH_PLAN.reset(token)
+                # At most six counters; a hard kill before exit drops this check's reads.
+                for (mode, result), count in holder.reads.items():
+                    READS.labels('batch', mode, result, holder.group).inc(count)
+            except Exception:
+                pass  # Including iteration faults: metrics never alter authority.
+
+    return wrapped
+
+
+def _plan_label(family, uid):
+    holder = _BATCH_PLAN.get() if _family(family) == 'batch' else None
+    if holder is not None:
+        return holder.group if uid is None or uid == holder.uid else 'unattributed'
+    return plan_group(current_tier(uid)) if uid is not None else 'unattributed'
+
+
+@dataclass
+class DecisionEvidence:
+    # Private, request-scoped observations. Only closed relations leave compare().
+    source: str = 'fresh_read'
+    age: float | None = None
+    certification: str = 'not_used'
+    token_seen: bool = False
+    token: object = None
+    generation: object = None
+    markers: dict = field(default_factory=dict)
+
+    def cached(self, payload, age):
+        self.age = age
+        try:
+            self.markers.update(payload.get('markers', {}))
+        except (TypeError, ValueError):
+            pass
+
+
+_EVIDENCE: ContextVar[DecisionEvidence | None] = ContextVar('privacy_comparison_evidence', default=None)
+
+
+@contextmanager
+def evidence_scope(evidence):
+    token = _EVIDENCE.set(evidence)
+    try:
+        yield evidence
+    finally:
+        _EVIDENCE.reset(token)
+
+
+def current_evidence():
+    return _EVIDENCE.get()
+
+
+def observe_snapshot(reference, snapshot, family):
+    evidence = _EVIDENCE.get()
+    if evidence is None:
+        return
+    try:
+        path = reference.path
+        parts = path.split('/') if isinstance(path, str) else list(path)
+        if parts[0] == 'batch_pipeline_privacy':
+            data = snapshot.to_dict() or {}
+            evidence.token_seen = True
+            evidence.token = token_version(snapshot)
+            evidence.generation = data.get('generation', 0)
+        elif parts[0] in {'account_deletions', 'legal_hold_deletion_gates'} or (
+            family == 'tombstone' and len(parts) == 4 and parts[2] == 'deleted_conversations'
+        ):
+            data = snapshot.to_dict() or {}
+            # Fixed-size private fingerprint: no paths or marker payloads in cache
+            # envelopes, logs or labels. Observe revisions AND state/existence.
+            revision = getattr(snapshot, 'update_time', None)
+            state = (
+                snapshot.exists,
+                str(revision),
+                getattr(revision, 'nanosecond', 0),
+                data.get('wipe_status'),
+                data.get('state'),
+            )
+            # Closed keys keep cache metadata bounded to two fingerprints;
+            # batch observes the owner erasure marker, not every source row.
+            key = parts[0] if parts[0] != 'users' else 'deleted_conversations'
+            evidence.markers[key] = hashlib.sha256(repr(state).encode()).hexdigest()
+    except Exception:
+        pass  # Instrumentation must not change the authoritative read.
+
+
+def version_relation(left, right):
+    if left is None or right is None:
+        return 'unavailable'
+    return 'same' if left == right else 'changed'
+
+
+def age_bucket(age):
+    if age is None:
+        return 'unknown'
+    if not isinstance(age, (int, float)) or not 0 <= age < float('inf'):
+        return 'unknown'
+    for bound, label in ((1, 'lt_1s'), (10, '1_10s'), (30, '10_30s'), (60, '30_60s')):
+        if age < bound:
+            return label
+    return 'expired'
+
+
+def comparison_labels(live, candidate):
+    live, candidate = live or DecisionEvidence(), candidate or DecisionEvidence(source='unknown')
+    observed = live.token_seen and candidate.token_seen
+    common = live.markers.keys() & candidate.markers.keys()
+    changed = (
+        'true' if any(live.markers[k] != candidate.markers[k] for k in common) else ('false' if common else 'unknown')
+    )
+    return (
+        (
+            candidate.source
+            if candidate.source in {'ttl_hit', 'token_hit', 'session_hit', 'owner_hit', 'fresh_read'}
+            else 'unknown'
+        ),
+        age_bucket(candidate.age),
+        version_relation(live.token, candidate.token) if observed else 'unknown',
+        version_relation(live.generation, candidate.generation) if observed else 'unknown',
+        changed,
+        (
+            candidate.certification
+            if candidate.certification in {'matched', 'mismatch', 'unavailable', 'miss'}
+            else 'not_used'
+        ),
+    )
 
 
 def _family(value):
@@ -109,9 +582,9 @@ def _count(family, kind):
                 session.counts[(_family(family), _MODE.get(), kind)] += 1
 
 
-def decision(family, reason='allow'):
+def decision(family, reason='allow', *, uid=None):
     try:
-        CHECKS.labels(_family(family), _MODE.get(), _reason(reason)).inc()
+        CHECKS.labels(_family(family), _MODE.get(), _reason(reason), _plan_label(family, uid)).inc()
     except Exception:
         pass  # Metrics must never alter authority decisions.
 
@@ -120,16 +593,30 @@ def called(family):
     try:
         CALLS.labels(_family(family), _MODE.get()).inc()
         _count(family, 'checks')
+        record = _CENSUS.get()
+        if record is not None and _family(family) == 'batch':
+            record.called = True
     except Exception:
         pass
 
 
 TTL_KILL = Gauge('privacy_ttl_cache_disabled', '1 when the privacy decision cache kill switch is set or unreadable')
+TTL_SWITCH_READS = Counter(
+    'privacy_ttl_cache_switch_reads_total', 'Actual privacy kill-switch polls by closed read outcome', ['result']
+)
 
 
 def ttl_kill_state(disabled):
     try:
         TTL_KILL.set(1 if disabled else 0)
+    except Exception:
+        pass
+
+
+def ttl_switch_read(result):
+    try:
+        result = result if result in {'clear', 'disabled', 'error'} else 'error'
+        TTL_SWITCH_READS.labels(result).inc()
     except Exception:
         pass
 
@@ -174,23 +661,34 @@ def memo_result(family, result):
         pass
 
 
-def read_snapshot(family, reference, *, memo_read=False, read_budget=None, **kwargs):
+def negative_lookup(collection, mode, result):
+    try:
+        collection = (
+            collection if collection in {'account_deletions', 'deleted_conversations', 'conversations'} else 'other'
+        )
+        mode = 'shadow' if mode == 'shadow' else 'enforce'
+        result = result if result in {'hit', 'miss', 'mismatch'} else 'miss'
+        NEGATIVE_LOOKUPS.labels(collection, mode, result).inc()
+    except Exception:
+        pass
+
+
+def read_snapshot(family, reference, *, read_budget=None, uid=None, **kwargs):
     """Count issued reads, including failures, without inspecting paths or payloads."""
     _count(family, 'reads')
-    caller = (
-        'database.batch_pipeline_privacy:get' if family == 'batch' and memo_read else _READ_CALLERS[_family(family)]
-    )
+    caller = _READ_CALLERS[_family(family)]
     caller_token = _READ_CALLER.set(caller)
     try:
         if read_budget is not None:
             kwargs.update(timeout=read_budget.timeout(10), retry=None)
         snapshot = reference.get(**kwargs)
     except BaseException:
-        _read_result(family, 'error')
+        _read_result(family, 'error', uid=uid)
         raise
     finally:
         _READ_CALLER.reset(caller_token)
-    _read_result(family, 'hit' if snapshot.exists else 'miss')
+    _read_result(family, 'hit' if snapshot.exists else 'miss', uid=uid)
+    observe_snapshot(reference, snapshot, family)
     return snapshot
 
 
@@ -199,9 +697,13 @@ def current_read_caller():
     return _READ_CALLER.get()
 
 
-def _read_result(family, result):
+def _read_result(family, result, *, uid=None):
     try:
-        READS.labels(_family(family), _MODE.get(), result).inc()
+        holder = _BATCH_PLAN.get() if _family(family) == 'batch' else None
+        if holder is not None and (uid is None or uid == holder.uid):
+            holder.reads[(_MODE.get(), result)] += 1
+        else:
+            READS.labels(_family(family), _MODE.get(), result, _plan_label(family, uid)).inc()
     except Exception:
         pass
 
@@ -223,35 +725,39 @@ def mode_scope(mode):
         _MODE.reset(token)
 
 
-def compare(family, live, candidate, *, cached_age=None):
-    """Only bounded decision names leave this module; never exception text.
+def compare(family, live, candidate, *, cached_age=None, live_evidence=None, candidate_evidence=None):
+    """Emit only closed labels, never raw versions, paths or exception text.
 
-    ``cached_age`` is the age in seconds of a reused 60s-bounded decision
-    (database.privacy_ttl_cache). A stale allow younger than the ruling's bound
-    is the accepted cost of that bound, so it is labelled ``stale_within_ttl``
-    and kept apart from real mismatches; the kill switch ignores only that label.
+    TTL is an upper bound, never permission for a stale ALLOW. Version fields
+    describe live versus candidate observations, not raw token values. A marker
+    change is known only when both sides observed the same marker (including
+    a cached observation); token rotation alone does not prove marker change.
     """
     family, live, candidate = _family(family), _reason(live), _reason(candidate)
     mismatch = live != candidate
     try:
-        within = mismatch and candidate == 'allow' and cached_age is not None and 0 <= cached_age <= TTL_BOUND_SECONDS
-        SHADOW_CHECKS.labels(family, ('within_ttl' if within else 'mismatch') if mismatch else 'match').inc()
+        if candidate_evidence is None and cached_age is not None:
+            candidate_evidence = DecisionEvidence(age=cached_age)
+        labels = comparison_labels(live_evidence, candidate_evidence)
+        COMPARISONS.labels(family, 'mismatch' if mismatch else 'match', *labels).inc()
+        SHADOW_CHECKS.labels(family, 'mismatch' if mismatch else 'match').inc()
         if mismatch:
             reason = 'stale_allow' if candidate == 'allow' else 'stale_block' if live == 'allow' else 'block_reason'
-            if within:
-                reason = 'stale_within_ttl'
             DECISION_MISMATCH.labels(family, reason).inc()
-            # At most one fixed-size line per family per minute, across threads.
+            # Preserve at most one fixed-size line per family per minute.
             with _LOG_LOCK:
                 now = time.monotonic()
                 if now - _LOG_AT.get(family, -60.0) >= 60:
                     _LOG_AT[family] = now
                     logger.warning(
-                        'privacy shadow decision_mismatch family=%s reason=%s live=%s candidate=%s',
+                        'privacy shadow decision_mismatch family=%s reason=%s live=%s candidate=%s '
+                        'candidate_source=%s cache_age=%s token_versions=%s generation_versions=%s '
+                        'marker_changed=%s cache_certification=%s',
                         family,
                         reason,
                         live,
                         candidate,
+                        *labels,
                     )
     except Exception:
         pass
@@ -351,3 +857,41 @@ def with_session_census(plane):
         return wrapped
 
     return decorate
+
+
+def owner_comparison(shape, result, source):
+    """Counts only: evidence that each newly eligible path actually compared."""
+    shape = shape if shape in {'attempt', 'no_attempt', 'snapshots'} else 'other'
+    result = result if result in {'match', 'mismatch', 'error'} else 'error'
+    source = source if source in {'owner_hit', 'fresh_read', 'session_hit', 'ttl_hit'} else 'unknown'
+    try:
+        OWNER_COMPARISONS.labels(shape, result, source).inc()
+    except Exception:
+        pass
+
+
+def owner_shadow_error(shape, error):
+    """Classify without exception messages, custom type names, paths or payloads."""
+    shape = shape if shape in {'attempt', 'no_attempt', 'snapshots'} else 'other'
+    error_class = 'other'
+    for kind, label in (
+        (google_errors.DeadlineExceeded, 'deadline_exceeded'),
+        (google_errors.Aborted, 'aborted'),
+        (google_errors.FailedPrecondition, 'failed_precondition'),
+        (google_errors.PermissionDenied, 'permission_denied'),
+        (google_errors.ResourceExhausted, 'resource_exhausted'),
+        (google_errors.ServiceUnavailable, 'service_unavailable'),
+        (google_errors.InvalidArgument, 'invalid_argument'),
+        (TimeoutError, 'timeout'),
+        (ValueError, 'value_error'),
+        (TypeError, 'type_error'),
+        (ArtifactReadLimit, 'artifact_read_limit'),
+        (RuntimeError, 'runtime_error'),
+    ):
+        if isinstance(error, kind):
+            error_class = label
+            break
+    try:
+        OWNER_SHADOW_ERRORS.labels(shape, error_class).inc()
+    except Exception:
+        pass

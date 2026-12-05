@@ -26,6 +26,8 @@ on:
       - 'backend/scripts/pusher_release_receipt.py'
       - 'backend/scripts/pusher_semantic_probe.py'
       - 'backend/scripts/pusher_prod_canary.py'
+      - 'backend/scripts/listen_canary_routes.py'
+      - 'backend/scripts/listen_canary_guard.py'
       - 'backend/scripts/verify_pusher_live_alert_route.py'
       - 'backend/scripts/runtime_env_capability_contracts.py'
       - 'backend/scripts/runtime_env_validation/**'
@@ -34,6 +36,10 @@ on:
       - 'backend/scripts/firebase_release_probe_token.py'
       - 'backend/testing/release_fixtures/transcription-release-probe.json'
       - 'backend/testing/release_fixtures/transcription-release-probe.wav'
+      - '.github/scripts/pusher_canary_inverse.py'
+      - '.github/scripts/pusher_image_rehearsal.py'
+      - '.github/scripts/pusher_image_only.py'
+      - 'backend/scripts/pusher_canary_from_live.py'
       - '.github/workflows/gcp_backend_pusher_auto_deploy.yml'
       - '.github/workflows/gcp_backend_pusher.yml'
 
@@ -83,6 +89,7 @@ jobs:
         with:
           source_sha: ${{ github.sha }}
           project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
+          database: ${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}
           workload_identity_provider: projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github
           service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
 

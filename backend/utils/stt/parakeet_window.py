@@ -22,7 +22,7 @@ import numpy as np
 from utils.async_tasks import wait_for_event
 from utils.stt.batch_pressure import BatchPressure
 from config.live_stt_resilience import window_replica_recovery_enabled
-from config.parakeet_ja import window_endpoint
+from config.live_stt_gpu_fleet import parakeet_window_endpoint
 from utils.stt.window_replicas import QueueTimeout, can_route_replicas, post_window, window_replicas
 from utils.stt import window_replicas as replica_http
 from utils.http_client import get_stt_client, get_stt_semaphore
@@ -307,6 +307,8 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
         api_url: str,
         sample_rate: int,
         release: Callable[[], None],
+        *,
+        qualification_diarization: bool = False,
     ) -> None:
         pace = read_pace_seconds()
         super().__init__(callback, api_url, sample_rate, window_seconds=pace)
@@ -332,10 +334,6 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
             pace, _positive_float_env('PARAKEET_WINDOW_FIRST_POST_SECONDS', FIRST_POST_SECONDS)
         )
         self._first_text_cut_enabled = os.getenv('PARAKEET_WINDOW_FIRST_TEXT_CUT_ENABLED', 'true').lower() != 'false'
-        self._deadline_cut_enabled = os.getenv('PARAKEET_WINDOW_DEADLINE_CUT_ENABLED', 'false').lower() == 'true'
-        self._deadline_cut_post_latency = _positive_float_env(
-            'PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS', DEADLINE_CUT_POST_LATENCY_SECONDS
-        )
         self._max_empty_streak = _positive_int_env('PARAKEET_WINDOW_MAX_EMPTY_STREAK', MAX_EMPTY_STREAK)
         self._empty_streak = 0
         self._first_text_timer: asyncio.TimerHandle | None = None
@@ -364,7 +362,7 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
         self._last_post_end = -1
         self._next_post = 0.0
         self._post_timeout = max(0.1, float(os.getenv('PARAKEET_WINDOW_POST_TIMEOUT_SECONDS', '8')))
-        self._diarize = self._diarize and os.getenv('PARAKEET_WINDOW_DIARIZATION', 'false').lower() == 'true'
+        self._diarize = qualification_diarization and bool(os.getenv('HOSTED_SPEAKER_EMBEDDING_API_URL'))
         self._embedded_this_window = False
         self._next_send_speech = False
         self._received_bytes = 0
@@ -891,13 +889,7 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
                 segments, job.duration, self._max_context_seconds, force=job.force, pause=job.pause
             ).emit
         )
-        deadline_cut = deadline_text_cut or (
-            self._deadline_cut_enabled
-            and self._deadline_speech_at is not None
-            and (not self._first_text_recorded or self.progress_deadline_enabled)
-            and self._deadline_speech_at + self._first_text_deadline - time.monotonic()
-            <= self._deadline_cut_post_latency
-        )
+        deadline_cut = deadline_text_cut
         decision = decide_window(
             segments,
             job.duration,
@@ -1524,18 +1516,15 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
         return emitted
 
 
-def connect_window(
-    callback: Callable[[list[dict[str, Any]]], None], sample_rate: int, *, language: str = ''
-) -> WindowedParakeetSocket:
-    api_url = window_endpoint(language)
+def connect_window(callback: Callable[[list[dict[str, Any]]], None], sample_rate: int) -> WindowedParakeetSocket:
+    api_url = parakeet_window_endpoint()
     if not api_url:
         raise ParakeetConnectionError('config_incomplete')
     try:
         min_replicas = int(os.getenv('PARAKEET_BATCH_PRESSURE_MIN_REPLICAS', '2'))
     except ValueError:
         min_replicas = 0
-    # Batch pressure describes the default pool; the Japanese deployment has its own.
-    if api_url == os.getenv('HOSTED_PARAKEET_API_URL') and not batch_pressure.allows(
+    if not batch_pressure.allows(
         os.getenv('PARAKEET_BATCH_PRESSURE_POOL_HOST', ''),
         min_replicas,
     ):

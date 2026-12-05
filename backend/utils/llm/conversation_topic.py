@@ -7,7 +7,7 @@ the model and the output contract now live here, behind ``get_llm('conv_structur
 
 from typing import Any, Optional, cast, Sequence, Mapping
 from config.llm_spend import topic_deterministic_short_enabled
-from config.episodes import episode_output_language_pinned
+from config.output_language import episode_output_language_pinned
 from config.refactor_modes import serving_for
 from utils.llm.output_language import language_preference, normalize_language
 from utils.llm.notes_language_inputs import in_profile_segments

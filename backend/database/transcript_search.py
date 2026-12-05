@@ -12,6 +12,7 @@ from typing import Any
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
+from database import transcript_multipart
 from database._client import get_firestore_client
 from database.conversations import document_data_with_revision, is_visible_conversation, prepare_conversation_for_read
 from utils.conversation_page_cursor import BookmarkDict, decode_cursor, encode_cursor, query_scope
@@ -39,6 +40,7 @@ class TranscriptScanPage:
     unreadable: int = 0
 
 
+@transcript_multipart.bounded_read_attempt
 def read_transcript_search_page(
     uid: str,
     query: str,

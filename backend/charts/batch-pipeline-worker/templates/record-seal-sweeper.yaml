@@ -48,6 +48,7 @@ spec:
         metadata:
           labels:
             app.kubernetes.io/name: record-seal-sweeper
+            service_name: record-seal-sweeper
         spec:
           serviceAccountName: {{ required "existing worker KSA required" .Values.serviceAccountName }}
           automountServiceAccountToken: true
@@ -73,6 +74,8 @@ spec:
               image: "{{ required "image.repository required" .Values.image.repository }}@{{ required "image.digest required" .Values.image.digest }}"
               command: [python, scripts/record_seal_sweep.py]
               env:
+                - {name: QUEUE_FLOW_LOG_EXPORT, value: "true"}
+                - {name: FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED, value: {{ .Values.firstWeekSummaryGuaranteeEnabled | quote }}}
                 - {name: RECORD_SEAL_SWEEPER_ENABLED, value: {{ .Values.recordSealSweeper.runtimeEnabled | quote }}}
                 - {name: RECORD_SEAL_OVERLAP_TRIM_ENABLED, value: {{ .Values.recordSealRules.overlapTrimEnabled | quote }}}
                 - {name: RECORD_SEAL_SWEEPER_MODE, value: {{ .Values.recordSealSweeper.mode | quote }}}
@@ -82,7 +85,17 @@ spec:
                 - {name: OMI_ENV_STAGE, value: prod}
                 - {name: OMI_LOG_FORMAT, value: json}
                 - {name: OMI_FIRESTORE_DATA_PLANE_PROJECT, value: {{ .Values.dataPlaneProject | quote }}}
+{{- if .Values.firestoreDatabaseId }}
+{{- if eq .Values.stage "dev" }}{{ fail "firestoreDatabaseId would retarget dev-local clients; dev sets firestoreDataPlaneDatabaseId" }}{{ end }}
+                - {name: FIRESTORE_DATABASE_ID, value: {{ .Values.firestoreDatabaseId | quote }}}
+                # The bare-ADC client refuses a named database, so the switch pins the customer project too (SCA-6184).
+                - {name: OMI_CUSTOMER_DATA_PROJECT, value: {{ .Values.dataPlaneProject | quote }}}
+{{- end }}
+{{- if .Values.firestoreDataPlaneDatabaseId }}
+                - {name: OMI_FIRESTORE_DATA_PLANE_DATABASE_ID, value: {{ .Values.firestoreDataPlaneDatabaseId | quote }}}
+{{- end }}
                 - {name: BUCKET_BATCH_PIPELINE, value: {{ .Values.bucket | quote }}}
+{{- include "batch-pipeline-worker.canonicalAudioEnv" . | nindent 16 }}
                 - {name: BATCH_PIPELINE_ENABLED, value: "false"}
                 - {name: BATCH_PIPELINE_WORKER_ENABLED, value: "false"}
                 - {name: PYTHONDONTWRITEBYTECODE, value: "1"}

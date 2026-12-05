@@ -8,6 +8,14 @@ polls GET /v2/sync-local-files/{job_id} until the job reaches a terminal status.
 v1 remains completely unchanged.
 """
 
+from pathlib import Path
+from types import SimpleNamespace
+
+from routers import (
+    enrichment as real_enrichment_adapter,
+)  # noqa: F401 - retain the canonical adapter across package stubs
+from utils.batch_pipeline import upload_entitlement as real_upload_entitlement  # noqa: F401 - CPU boundary dependency
+
 from utils.sync import size_telemetry  # noqa: F401 - retain real scoped telemetry across legacy package stubs
 from utils.sync import repeat_work_metrics  # noqa: F401 - retain real telemetry across legacy package stubs
 from utils.other import owned_paths  # noqa: F401 - retain real scratch guard across legacy package stubs
@@ -17,13 +25,15 @@ from utils import dream_vocabulary  # noqa: F401 - retain shared keyterms across
 from utils import firestore_document_size  # noqa: F401 - retain pure size estimate across legacy package stubs
 from utils.enrichment import admission  # noqa: F401 - retain shared custody types across package stubs
 from utils.conversations import size_limit as actual_size_limit
-from utils.conversations import episode_attach_key  # noqa: F401 - retain pure identity across legacy package stubs
 from utils import manual_speaker_assignments  # noqa: F401 - retain pure policy across legacy package stubs
+from utils.stt import pod_drain  # noqa: F401 - retain the process drain marker across legacy package stubs
 from utils.stt import speaker_identity  # noqa: F401 - retain allocator across legacy package stubs
 from utils.stt import sync_speaker_evidence  # noqa: F401 - retain pure evidence policy across legacy package stubs
 from utils.stt import voiceprints  # noqa: F401 - retain pure voiceprint policy across legacy package stubs
 from utils.stt import transcript_admission  # noqa: F401 - retain shared admission policy across legacy package stubs
 from utils.stt import batch_language  # noqa: F401 - retain detector/metric owner across legacy package stubs
+from utils.stt import allowance_session  # noqa: F401 - retain operation scopes across legacy package stubs
+from utils.stt import allowance_watch  # noqa: F401 - retain observer metrics across legacy package stubs
 from utils.observability import speaker_identification  # noqa: F401 - retain telemetry across legacy package stubs
 from utils.observability import sync_phases  # noqa: F401 - retain aggregate telemetry across legacy package stubs
 
@@ -35,6 +45,7 @@ import sys
 import threading
 import time
 import types
+from types import SimpleNamespace
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
@@ -50,6 +61,7 @@ from utils.batch_pipeline import live_upload as _batch_live_upload  # noqa: F401
 from routers import batch_pipeline as _batch_router  # noqa: F401
 from models import sync_job_status as _sync_job_status  # noqa: F401
 from fastapi.routing import APIRoute
+from fastapi import HTTPException
 from models.users import PlanType
 from utils.executors import run_blocking as _production_run_blocking
 
@@ -1289,14 +1301,6 @@ def _install_sync_observability_stubs(saved_modules):
     )
     sys.modules['utils.metrics'] = MagicMock(OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL=MagicMock())
 
-    # The pipeline schedules the episodes finalize hook at module scope; the
-    # fire-and-forget hook itself is no sync-coordinator concern, so the whole
-    # package stubs like observability above (MagicMock('utils') is not a package).
-    saved_modules.setdefault('utils.episodes', sys.modules.get('utils.episodes'))
-    episodes_pkg = types.ModuleType('utils.episodes')
-    episodes_pkg.__path__ = []  # type: ignore[attr-defined]
-    sys.modules['utils.episodes'] = episodes_pkg
-    install_package_submodule_stubs('utils.episodes', saved_modules)
     return fallback_mod
 
 
@@ -1522,9 +1526,15 @@ class TestAsyncCoordinatorBehavioral:
         # Keep SyncLane real: V2 responses serialize lane as a str-enum value, and a
         # MagicMock lane fails response validation. lanes.py is stdlib-only.
         sys.modules['utils.sync.lanes'] = actual_sync_lanes
-        from testing.import_isolation import register_pure_relevance_modules
+        from testing.import_isolation import load_module_fresh, register_pure_relevance_modules
 
         register_pure_relevance_modules(saved_modules)
+        for leaf in ('end_checkpoint_receipt', 'end_checkpoint'):
+            name = f'utils.conversations.{leaf}'
+            saved_modules.setdefault(name, sys.modules.get(name))
+            path = Path(__file__).resolve().parents[2] / 'utils' / 'conversations' / f'{leaf}.py'
+            module = load_module_fresh(name, str(path))
+            setattr(sys.modules['utils.conversations'], leaf, module)
         sys.modules['utils.conversations.location'].async_resolve_geolocation = _passthrough_resolve_geolocation
         sys.modules['utils.multipart'].MultipartMaxPartSizeRoute = APIRoute
         sys.modules['utils.multipart'].SYNC_AUDIO_MAX_PART_SIZE = 200 * 1024 * 1024
@@ -1551,7 +1561,6 @@ class TestAsyncCoordinatorBehavioral:
         sys.modules['database.sync_ledger'].is_valid_completed_sync_content_result = MagicMock(return_value=False)
         sys.modules['database.sync_ledger'].mark_sync_content_completed = MagicMock()
         sys.modules['database.sync_ledger'].try_mark_sync_content_side_effect = MagicMock(return_value=True)
-        sys.modules['utils.sync.backfill'].try_acquire_backfill_slot = MagicMock(return_value=True)
         sys.modules['utils.sync.backfill'].release_backfill_slot = MagicMock()
         sys.modules['utils.sync.backfill'].reserve_backfill_speech = MagicMock(
             return_value=MagicMock(allowed=True, reason=None, retry_after=None)
@@ -1648,7 +1657,18 @@ class TestAsyncCoordinatorBehavioral:
         sys.modules['models.sync_audio'].AudioPrecacheResponse = _AudioPrecacheResponse
         sys.modules['models.sync_audio'].AudioUrlsResponse = _AudioUrlsResponse
         sys.modules['utils.other.endpoints'].get_current_user_uid = MagicMock(return_value='test-uid')
-        sys.modules['utils.subscription'].has_transcription_credits = MagicMock(return_value=True)
+        sys.modules['utils.subscription'].resolve_transcription_allowance = MagicMock(
+            return_value=types.SimpleNamespace(managed=True, reason='plan_within_allowance')
+        )
+        subscription_stub = sys.modules['utils.subscription']
+
+        def has_transcription_credits(uid, source=None):
+            return subscription_stub.resolve_transcription_allowance(uid, source).managed
+
+        subscription_stub.has_transcription_credits = MagicMock(side_effect=has_transcription_credits)
+        sys.modules['utils.subscription'].TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS = frozenset(
+            {'allowance_unavailable', 'usage_invalid'}
+        )
 
         sys.modules.pop('routers.sync', None)
         sys.modules.pop('utils.sync.pipeline', None)
@@ -1662,6 +1682,7 @@ class TestAsyncCoordinatorBehavioral:
         module = importlib.util.module_from_spec(spec)
 
         spec.loader.exec_module(module)
+        module.upload_entitlement = SimpleNamespace(classify=lambda _uid: 'unknown')
 
         pipeline_mod = sys.modules['utils.sync.pipeline']
 
@@ -1704,6 +1725,26 @@ class TestAsyncCoordinatorBehavioral:
             yield module, stubs
         finally:
             self._cleanup(stubs['saved_modules'])
+
+    def test_direct_live_member_deferral_preserves_intake_and_siblings(self, fenced_worker_module):
+        _module, stubs = fenced_worker_module
+        pipeline = stubs['pipeline']
+        pipeline._reprocess_conversation_after_update = MagicMock(
+            side_effect=[
+                pipeline.processing_hold.ProcessingDeferred('live_episode_notes', 1000),
+                None,
+            ]
+        )
+        pipeline.logger = MagicMock()
+        response = {
+            '_merged': {'live-member': 'en', 'outside': 'en'},
+            'updated_memories': {'live-member', 'outside'},
+            'new_memories': set(),
+        }
+        pipeline._reprocess_merged_conversations('uid', response)
+        assert response['updated_memories'] == {'live-member', 'outside'}
+        assert pipeline._reprocess_conversation_after_update.call_count == 2
+        pipeline.logger.error.assert_not_called()
 
     def test_merged_reprocess_fence_isolated_to_its_conversation(self, fenced_worker_module):
         """One replaced merge target must not supersede its sibling conversations."""
@@ -1819,6 +1860,28 @@ class TestAsyncCoordinatorBehavioral:
 
         original.discarded = False
         pipeline._reprocess_conversation_after_update('uid-1', 'limitless-conversation', 'en')
+        pipeline._run_conversation_created_webhook.assert_called_once()
+
+    def test_omi_source_discard_recovery_emits_creation_webhook(self, fenced_worker_module):
+        """An omi pendant conversation (e.g. custom STT / WAL upload) emits webhook when revived from discarded."""
+        _module, stubs = fenced_worker_module
+        pipeline = stubs['pipeline']
+        omi_source = pipeline.ConversationSource.omi
+        original = types.SimpleNamespace(source=omi_source, discarded=True)
+        recovered = types.SimpleNamespace(source=omi_source, discarded=False)
+
+        pipeline.conversations_db.get_conversation = MagicMock(return_value={'id': 'omi-conversation'})
+        pipeline.deserialize_conversation = MagicMock(return_value=original)
+        pipeline.process_conversation = MagicMock(return_value=recovered)
+        pipeline._run_conversation_created_webhook = MagicMock()
+        pipeline.submit_with_context = MagicMock(side_effect=lambda _executor, fn, *args: fn(*args))
+
+        pipeline._reprocess_conversation_after_update('uid-1', 'omi-conversation', 'en')
+
+        pipeline._run_conversation_created_webhook.assert_called_once_with('uid-1', recovered)
+
+        original.discarded = False
+        pipeline._reprocess_conversation_after_update('uid-1', 'omi-conversation', 'en')
         pipeline._run_conversation_created_webhook.assert_called_once()
 
     @pytest.mark.asyncio
@@ -3578,9 +3641,15 @@ class TestV2EndpointExecution:
         # Keep SyncLane real: V2 responses serialize lane as a str-enum value, and a
         # MagicMock lane fails response validation. lanes.py is stdlib-only.
         sys.modules['utils.sync.lanes'] = actual_sync_lanes
-        from testing.import_isolation import register_pure_relevance_modules
+        from testing.import_isolation import load_module_fresh, register_pure_relevance_modules
 
         register_pure_relevance_modules(saved_modules)
+        for leaf in ('end_checkpoint_receipt', 'end_checkpoint'):
+            name = f'utils.conversations.{leaf}'
+            saved_modules.setdefault(name, sys.modules.get(name))
+            path = Path(__file__).resolve().parents[2] / 'utils' / 'conversations' / f'{leaf}.py'
+            module = load_module_fresh(name, str(path))
+            setattr(sys.modules['utils.conversations'], leaf, module)
         sys.modules['utils.conversations.location'].async_resolve_geolocation = _passthrough_resolve_geolocation
         sys.modules['utils.multipart'].MultipartMaxPartSizeRoute = APIRoute
         sys.modules['utils.multipart'].SYNC_AUDIO_MAX_PART_SIZE = 200 * 1024 * 1024
@@ -3607,7 +3676,6 @@ class TestV2EndpointExecution:
         sys.modules['database.sync_ledger'].is_valid_completed_sync_content_result = MagicMock(return_value=False)
         sys.modules['database.sync_ledger'].mark_sync_content_completed = MagicMock()
         sys.modules['database.sync_ledger'].try_mark_sync_content_side_effect = MagicMock(return_value=True)
-        sys.modules['utils.sync.backfill'].try_acquire_backfill_slot = MagicMock(return_value=True)
         sys.modules['utils.sync.backfill'].release_backfill_slot = MagicMock()
         sys.modules['utils.sync.backfill'].reserve_backfill_speech = MagicMock(
             return_value=MagicMock(allowed=True, reason=None, retry_after=None)
@@ -3653,7 +3721,18 @@ class TestV2EndpointExecution:
         sys.modules['utils.fair_use'].get_enforcement_stage = MagicMock(return_value='off')
         sys.modules['utils.fair_use'].FAIR_USE_ENABLED = False
         sys.modules['utils.fair_use'].FAIR_USE_RESTRICT_DAILY_DG_MS = 0
-        sys.modules['utils.subscription'].has_transcription_credits = MagicMock(return_value=True)
+        sys.modules['utils.subscription'].resolve_transcription_allowance = MagicMock(
+            return_value=types.SimpleNamespace(managed=True, reason='plan_within_allowance')
+        )
+        subscription_stub = sys.modules['utils.subscription']
+
+        def has_transcription_credits(uid, source=None):
+            return subscription_stub.resolve_transcription_allowance(uid, source).managed
+
+        subscription_stub.has_transcription_credits = MagicMock(side_effect=has_transcription_credits)
+        sys.modules['utils.subscription'].TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS = frozenset(
+            {'allowance_unavailable', 'usage_invalid'}
+        )
         sys.modules['utils.request_validation'].parse_sync_filename_timestamp = MagicMock(return_value=time.time())
         sync_pkg = types.ModuleType('utils.sync')
         sync_pkg.__path__ = [os.path.join(os.path.dirname(__file__), '..', '..', 'utils', 'sync')]
@@ -3924,6 +4003,167 @@ class TestV2EndpointExecution:
         finally:
             self._cleanup_modules(saved)
 
+    async def test_memoized_custody_retry_never_acquires_or_renews_a_token(self, sync_endpoint_module, monkeypatch):
+        _, _, module = sync_endpoint_module
+        monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE', 'serve')
+        monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT', '100')
+        waiting = module.JSONResponse(status_code=503, content={'code': 'record_jobs_missing'})
+        monkeypatch.setattr(module, 'memoized_record_wait', AsyncMock(return_value=waiting))
+        monkeypatch.setattr(module, 'prepare_sync_uploads', lambda files, uid: files)
+        acquire = AsyncMock(side_effect=AssertionError('memoized retry acquired custody'))
+        renew = AsyncMock(side_effect=AssertionError('memoized retry renewed custody'))
+        monkeypatch.setattr(module.custody_lease, 'begin_upload', acquire)
+        monkeypatch.setattr(module, '_renew_custody_lease', renew)
+
+        async def run(executor, fn, *args, **kwargs):
+            return fn(*args, **kwargs)
+
+        monkeypatch.setattr(module, 'run_blocking', run)
+        result = await module.sync_local_files_v2(
+            files=[SimpleNamespace(filename='synthetic.bin')],
+            uid='synthetic',
+            conversation_id='record',
+        )
+        assert result is waiting
+        acquire.assert_not_called()
+        renew.assert_not_called()
+
+    @pytest.mark.parametrize('mode', ['off', 'shadow', 'serve'])
+    @pytest.mark.parametrize('percent', [0, 100])
+    async def test_custody_manifest_lease_fences_before_claim(self, sync_endpoint_module, monkeypatch, mode, percent):
+
+        _, _, module = sync_endpoint_module
+        events = []
+        monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE', mode)
+        monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT', str(percent))
+        module.resolve_client_device = lambda **kw: SimpleNamespace(client_device_id='synthetic-device')
+        module._capture_matches_server_conversation = lambda *a: True
+        module.claim_conversation_manifest = lambda *a: events.append('claim') or True
+        module.issue_capture_manifest = lambda *a: 'synthetic-manifest'
+        module.record_product_event = lambda *a, **kw: None
+        module.record_audio_db = SimpleNamespace(renew_record_token_lease=lambda *a, **kw: events.append('renew'))
+
+        async def run(executor, fn, *args, **kwargs):
+            return fn(*args, **kwargs)
+
+        module.run_blocking = run
+        payload = SimpleNamespace(
+            conversation_id='record',
+            files=[SimpleNamespace(name='synthetic.bin', model_dump=lambda: {'name': 'synthetic.bin'})],
+        )
+        result = await module.create_sync_capture_manifest(
+            payload,
+            uid='synthetic',
+            x_app_platform=None,
+            x_device_id_hash=None,
+            x_app_version=None,
+        )
+        assert result.manifest == 'synthetic-manifest'
+        assert events == (['renew', 'claim'] if mode == 'serve' and percent == 100 else ['claim'])
+
+    async def test_custody_lease_outage_preserves_retry_before_claim(self, sync_endpoint_module, monkeypatch):
+
+        _, _, module = sync_endpoint_module
+        monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE', 'serve')
+        monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT', '100')
+        module.resolve_client_device = lambda **kw: SimpleNamespace(client_device_id='synthetic-device')
+        module._capture_matches_server_conversation = lambda *a: True
+        module.claim_conversation_manifest = MagicMock()
+        module.record_audio_db = SimpleNamespace(renew_record_token_lease=MagicMock(side_effect=OSError('synthetic')))
+
+        async def run(executor, fn, *args, **kwargs):
+            return fn(*args, **kwargs)
+
+        module.run_blocking = run
+        payload = SimpleNamespace(conversation_id='record', files=[SimpleNamespace(name='synthetic.bin')])
+        with pytest.raises(HTTPException) as error:
+            await module.create_sync_capture_manifest(payload, uid='synthetic')
+        assert error.value.status_code == 503
+        module.claim_conversation_manifest.assert_not_called()
+
+    @pytest.mark.parametrize('mode', ['off', 'shadow', 'serve'])
+    async def test_manifest_non_serving_renewal_outage_has_no_io(self, sync_endpoint_module, monkeypatch, mode):
+        _, _, module = sync_endpoint_module
+        monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE', mode)
+        monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT', '0')
+        monkeypatch.delenv('RECORD_TOKEN_LEASE_MODE_SERVE_UID_SHA256S', raising=False)
+        forbidden = AsyncMock(side_effect=OSError('metadata unavailable'))
+        monkeypatch.setattr(module, 'run_blocking', forbidden)
+        await module._renew_custody_lease('synthetic', 'record')
+        forbidden.assert_not_awaited()
+
+    @staticmethod
+    def _capture_end_payload(**changes):
+        base = dict(
+            recording_session_id='session',
+            end_type='user_initiated',
+            last_speech_at=1000.0,
+            end_decided_at=1002.0,
+            sent_at=1010.0,
+            pending_wals=0,
+        )
+        return SimpleNamespace(**{**base, **changes})
+
+    @pytest.mark.parametrize(
+        'stored, accepted, retry', [('stored', True, False), ('duplicate', True, False), ('unbound', False, True)]
+    )
+    async def test_capture_end_stores_the_marker_and_types_the_ledger_end(
+        self, sync_endpoint_module, monkeypatch, stored, accepted, retry
+    ):
+        _, _, module = sync_endpoint_module
+        monkeypatch.delenv('SYNC_UPLOAD_WATERMARK_ENABLED', raising=False)
+        saved, ended = [], []
+        module.capture_end_db = SimpleNamespace(
+            store=lambda uid, session, marker: saved.append((uid, session, marker)) or (stored, 'conversation')
+        )
+        module.pipeline_ledger = SimpleNamespace(record_end=lambda uid, cid, **kw: ended.append((uid, cid, kw)))
+
+        async def run(executor, fn, *args, **kwargs):
+            return fn(*args, **kwargs)
+
+        module.run_blocking = run
+        result = await module.record_sync_capture_end(self._capture_end_payload(), uid='synthetic')
+        assert (result.accepted, result.retry) == (accepted, retry)
+        uid, session, marker = saved[0]
+        assert (uid, session, marker['end_type'], marker['pending_wals']) == (
+            'synthetic',
+            'session',
+            'user_initiated',
+            0,
+        )
+        if stored == 'stored':
+            assert ended[0][:2] == ('synthetic', 'conversation')
+            assert ended[0][2]['end_at'] == marker['end_at'] and ended[0][2]['last_speech_at'] == 1000.0
+        else:
+            assert not ended
+
+    async def test_capture_end_refuses_a_malformed_marker_and_reports_a_store_outage(
+        self, sync_endpoint_module, monkeypatch
+    ):
+        _, _, module = sync_endpoint_module
+        monkeypatch.delenv('SYNC_UPLOAD_WATERMARK_ENABLED', raising=False)
+        module.capture_end_db = SimpleNamespace(store=MagicMock(side_effect=OSError('synthetic')))
+
+        async def run(executor, fn, *args, **kwargs):
+            return fn(*args, **kwargs)
+
+        module.run_blocking = run
+        with pytest.raises(HTTPException) as error:
+            await module.record_sync_capture_end(self._capture_end_payload(last_speech_at=9999.0), uid='synthetic')
+        assert error.value.status_code == 422
+        module.capture_end_db.store.assert_not_called()
+        with pytest.raises(HTTPException) as error:
+            await module.record_sync_capture_end(self._capture_end_payload(), uid='synthetic')
+        assert error.value.status_code == 503
+
+    async def test_capture_end_kill_switch_stores_nothing(self, sync_endpoint_module, monkeypatch):
+        _, _, module = sync_endpoint_module
+        monkeypatch.setenv('SYNC_UPLOAD_WATERMARK_ENABLED', 'false')
+        module.capture_end_db = SimpleNamespace(store=MagicMock())
+        result = await module.record_sync_capture_end(self._capture_end_payload(), uid='synthetic')
+        assert (result.accepted, result.retry) == (False, False)
+        module.capture_end_db.store.assert_not_called()
+
     @pytest.fixture
     def sync_endpoint_module(self):
         """Keep real router import/setup outside the endpoint execution budget."""
@@ -3936,6 +4176,8 @@ class TestV2EndpointExecution:
             )
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
+            module.upload_entitlement = SimpleNamespace(classify=lambda _uid: 'unknown')
+            module.retained_source_offsets = MagicMock(return_value={})  # Fake staged paths have no source bytes.
             gc.collect()
             yield saved, jobs, module
         finally:
@@ -4002,9 +4244,7 @@ class TestConversationFinalizerExecutor:
 
     def test_process_conversation_uses_postprocess_bulkhead(self):
         source = self._read_finalizer_source()
-        assert re.search(
-            r'run_blocking\(\s+lifecycle_executor\(uid\),\s+process_with_episode_budget,\s+process_conversation', source
-        )
+        assert re.search(r'run_blocking\(\s+lifecycle_executor\(uid\),\s+process_conversation,', source)
         # The selector preserves the original bulkhead outside the serve cohort.
         from utils.executors import lifecycle_executor, postprocess_executor
 

@@ -1,5 +1,7 @@
 image:
   repository: gcr.io/based-hardware/backend
+  # The Listen workflow pins the exporter by digest; a tag is used only when no digest is set.
+  digest: ""
   tag: ""
   pullPolicy: IfNotPresent
 

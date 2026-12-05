@@ -29,6 +29,8 @@ UNIQUE_FIELDS = frozenset(
         'summary_due_at',
         'summary_completed_at',
         'finalization_status',
+        'terminal_family',
+        'terminal_family_at',
         'wrap_up_requested_at',
         'composed_fingerprint',
         'recorded_merged_into',
@@ -36,16 +38,6 @@ UNIQUE_FIELDS = frozenset(
         'home_transcription_pending_at',
         'home_transcription_deadline_at',
         'projection_state',
-    }
-)
-STATUS_MODULES = frozenset(
-    {
-        'utils/conversations/lifecycle.py',
-        'database/conversations.py',
-        'database/conversation_finalization_jobs.py',
-        'database/conversation_terminal_title.py',
-        'database/episodes.py',
-        'database/episode_timeline.py',
     }
 )
 
@@ -207,10 +199,10 @@ def test_new_finalization_status_needs_a_table_row():
     assert set(ast.literal_eval(declaration.value.slice)) == {
         row.state for row in STATES if row.machine == 'finalization'
     }
-    # These three labels are helper return envelopes, never persisted job
-    # statuses. A fourth literal still needs explicit review and a state row.
     response_statuses = {'missing', 'identity_mismatch', 'recorded'}
-    allowed = {row.state for row in STATES if row.machine in {'conversation', 'finalization'}} | response_statuses
+    allowed = {
+        row.state for row in STATES if row.machine in {'conversation', 'finalization', 'finalization_receipt'}
+    } | response_statuses
     assert literal_states((BACKEND / 'database/conversation_finalization_jobs.py').read_text(), 'status') <= allowed
 
 

@@ -72,16 +72,58 @@ Charts read the admin-authenticated `GET /api/omi/stats/wall/series/<name>`
 - MRR history is the FinOps Stripe-book snapshot table (deduplicated by
   `snapshot_date`, known unmapped-price/JPY gaps disclosed); the final point is
   the live book, never a fixture. The MRR/ARPMAU deltas use the same-source FinOps
-  change. Cost is all-in (`lib/wall-cost.ts`, shared with the snapshot's
-  `cost.net_day` / `cost.per_mau_month`): GCP net of committed-use credits minus
-  one-time incident excess (a service-day ≥2× and ≥$500 over its 14-day median),
-  Vertex LLM, OpenAI and Anthropic invoices, STT at $5.3K/month from the
-  Soniox console (October 2026, read 2026-10-16; the dated fallback is labelled
-  "STT est.", while measured rows are labelled "STT measured") and SaaS from
-  complete, fresh Mercury daily aggregates, with the dated fixed $4.8K/month
-  fallback labelled "SaaS est.". Measured SaaS is labelled "SaaS measured
-  (Mercury)" and drawn as a solid blue-grey segment. Unsourced lines are named
-  in the reason, never dropped.
+  change. Cost and Variable margin read one ledger (SCA-5490, basis
+  `2026-11-28.1`): `omi_finops.spend_daily` (non-provisional, newest run per
+  date and source) and the `omi_finops.margin_daily` view over it
+  (`lib/services/finops-ledger.ts`, `lib/wall-ledger.ts`). Cost vs revenue
+  stacks each settled ledger day by group, variable first (GCP usage, LLM, STT,
+  Fees & Pinecone, then GCP fixed, SaaS & infra; unknown lines as Other
+  variable/fixed by their flags), with the variable total and revenue
+  (margin_daily MRR ÷ 30.44) as lines; vendor detail and memo lines (Vertex
+  PT, dev GCP, tooling, company-overhead and one-time SaaS) ride in the
+  tooltip only; every all-in `saas_*` line stacks as SaaS & infra. A
+  `crosscheck` line (the Modulate volume model) is tooltip-only and in no
+  total, memo included. One usable-day rule (`ledgerDayGap`) serves the
+  chart, the tile, All-in/day, Cost / user and Margin by plan's shared pool: a
+  day is usable when margin_daily calls it `current_basis` and `complete`, its
+  unrounded line sum reconciles with margin_daily's all-in and variable totals
+  within $0.01, and its `variable_margin_pct_7d` is not null. Any other day is
+  a gap with its reason: never an older method's number, never $0. The lines
+  and the totals come from ONE BigQuery statement (one table snapshot).
+  Variable margin's big number is always the latest usable day's
+  `variable_margin_pct_7d` (reported, cash MRR); the hourly margin meter is
+  not read in ledger mode and never supplies or extends it. The line under the
+  tile reads `Settled · <date>`, plus `· <date> gap` when a newer day is not
+  usable; `No usable ledger day` when none is; `Ledger unavailable` when the
+  ledger cannot be read or margin_daily returns no rows (with or without
+  spend rows; an empty view is an answer, so it replaces a cached value, while
+  a failed query keeps the last good value ≤24 h). The ledger leg is re-read
+  every 45 minutes all day (`LEDGER_REFRESH_MS`), since the producer loads
+  D−2 around 15:30Z and may publish a corrected run later; a failed re-read
+  backs off as every leg does (60 s doubling, ≤30 min). The data-through line
+  adds `cost through <newest usable day>`, `cost ledger: no usable day` or
+  `cost ledger unavailable`.
+  Kill switch: `OMI_TV_COST_SOURCE=legacy` on the admin service restores the
+  previous model (`lib/wall-cost.ts`: billing export, vendor APIs, dated
+  constants) byte for byte in the API, and the board draws it exactly as
+  before: Cost vs revenue keeps the pre-ledger target, fields and overrides
+  (target A, over legacy rows) beside the ledger target B (rows with
+  `costSource: "ledger"`). The Health, Cost vs revenue and Variable margin
+  descriptions are hidden query variables (`${healthHelp}`, `${costHelp}`,
+  `${marginHelp}`) that read the health series and pick the ledger text when
+  the API serves its ledger-only `costSource` frame, else the pre-ledger
+  description byte for byte. `test_fixtures/pre_ledger_panels.json` pins the
+  pre-ledger panels; `verify_cost_panel_local.py` runs both targets and the
+  help variables in Grafana 13.1.3 + Infinity 4.1.1 (whose JSONata errors on
+  an empty result and yields null for a top-level object constructor) and
+  records `test_fixtures/cost_panel_grafana_frames.json`: same legacy frame as
+  before, pixel-identical legacy render, no error on an empty cost frame, each
+  variable's resolved text, and legacy tooltips identical to the pre-ledger
+  panels' tooltips. The admin reader
+  (omi-admin-billing-ro) needs `roles/bigquery.dataViewer` on the
+  `margin_daily` view, as on every table (below). The tile's reducer never
+  borrows an older non-null margin. Missing prior MRR/ARPMAU comparisons read
+  `history gap`; a zero prior still has no percentage delta.
 - Cold-load rules match the wall and converge across Cloud Run instances
   (`lib/wall-series-store.ts`). Each leg's last-good value, retry schedule and
   the day's successful reads live in one doc in the admin Firestore payload cache
@@ -178,6 +220,10 @@ Run records and screenshots are written only to
 `/Users/dazheng/workspace/omi/data/run-2026-10-14-omi-tv-metrics/`;
 never commit that workspace run directory in the public repository. The local
 verifier writes `omi-tv-v3-1920.png` / `omi-tv-v3-1440.png` (default `build-screens/`).
+A board still loading when `--wait-seconds` (default 240) runs out is written as
+`omi-tv-v3-<width>-partial.png` and reported as a partial board; copy the `-partial` file too.
+The funnel board, once checked in, renders as `omi-tv-funnel-<width>.png` (or
+`-partial`), and the run ends with a `partial boards:` summary line.
 Tracked UI-evidence copies belong under `.agent-artifacts/ui-evidence/`.
 
 Deploy prerequisites and limits:

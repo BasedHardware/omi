@@ -36,8 +36,7 @@ from config.policy.batch import resolve_batch_policy
 from database import batch_pipeline_intake
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from testing.pipeline_sim.store import CustomerData, SimStore
-from config.batch_pipeline_vendor_overflow import overflow_enabled
-from utils.batch_pipeline import gpu_overflow, provider_stt, route_selection
+from utils.batch_pipeline import overflow_pump, provider_stt, route_selection
 from utils.batch_pipeline import vendor_health as health_module
 from utils.batch_pipeline import vendor_route_metrics as vendor_metrics
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem, WorkResult
@@ -139,7 +138,7 @@ class Unit:
     capture_at: float
     duration: float
     admitted_at: float
-    route: str  # gpu | modulate | soniox (admission selection)
+    route: str  # gpu | modulate | soniox (admission selection; a pump move to a vendor updates it)
 
 
 @dataclass
@@ -270,19 +269,11 @@ class DrillWorld:
             health=self.health,
         )
         self.merge = OrderedMerge(self.store)
-        # GPU-saturation overflow at admission, as intake wires it for fresh units: the real
-        # sampler over this store's own admissible-fresh reads, on drill time, read synchronously.
-        self.overflow = (
-            gpu_overflow.GpuOverflow(
-                gpu_overflow._fresh_sample(self.store.oldest_admissible_ready, self.store.ready_for_capacity),
-                clock=self.clock.time,
-                monotonic=self.clock.time,
-                submit=lambda fn: fn(),
-            )
-            if overflow
-            else None
-        )
-        self.overflow_answers: list[tuple[float, bool]] = []
+        # GPU-capacity overflow as serving runs it: admission stamps the units a vendor may take,
+        # and the real pump moves units that waited past the threshold into free vendor slots.
+        self.overflow = overflow
+        self.overflow_moves: list[tuple[float, str, str]] = []  # (time, segment, vendor)
+        self.slots_seen: dict[str, int] = {}  # most slots any vendor held at a pump tick
 
     # -- environment ------------------------------------------------------------------------------
 
@@ -366,6 +357,9 @@ class DrillWorld:
             self._push(t, 'merge_all', ())
         for t in _ticks(start, horizon, 15.0):
             self._push(t, 'observe', ())
+        if self.overflow:
+            for t in _ticks(start, horizon, overflow_pump.PUMP_INTERVAL_SECONDS):
+                self._push(t, 'pump', ())
         self._ticked_until = max(start, horizon + 1e-6)
         end = EPOCH + horizon
         while self.events and self.events[0][0] <= end:
@@ -395,7 +389,6 @@ class DrillWorld:
             uid=owner_id,
             batch_percent=100.0,
             vendor_eligible=True,
-            gpu_saturated=self._gpu_saturated if self.overflow is not None else None,
         )
         route = decision.route
         provider = route.stt_route == 'provider'
@@ -420,7 +413,14 @@ class DrillWorld:
         enqueue = provider_stt_admission.provider_enqueue(route, _Outbox(), {}) if provider else None
         try:
             outcome = batch_pipeline_intake.admit(
-                self.store, [item], binding, now, namespace=self.store.namespace, enqueue=enqueue, policy=policy
+                self.store,
+                [item],
+                binding,
+                now,
+                namespace=self.store.namespace,
+                enqueue=enqueue,
+                policy=policy,
+                overflow_language=None if provider else route_selection.overflow_language(decision, language),
             )
         except BatchPrivacyBlocked as error:
             # The privacy fence refused custody: no unit, no audio kept, nothing to upload.
@@ -433,10 +433,28 @@ class DrillWorld:
         if provider:
             self._push_abs(now + 2.0, 'deliver', (segment_id,))
 
-    def _gpu_saturated(self) -> bool:
-        answer = overflow_enabled() and self.overflow.saturated()
-        self.overflow_answers.append((self.clock.elapsed(), answer))
-        return answer
+    def _on_pump(self):
+        world = self
+
+        class _PumpOutbox(_Outbox):
+            def wake(self, row_id, wake_token):
+                job = world.store.get('jobs', row_id)
+                service = job['stt_route']['provider_service']
+                world.units[row_id] = replace(world.units[row_id], route=service)
+                world.overflow_moves.append((world.clock.elapsed(), row_id, service))
+                world._push_abs(world.clock.now + 1.0, 'deliver', (row_id,))
+
+        overflow_pump.run_pass(
+            self.store,
+            _PumpOutbox(),
+            self.health,
+            now=self.clock.now,
+            vendors_for=route_selection.overflow_vendors,
+            in_cohort=route_selection.overflow_in_cohort,
+        )
+        for service in ('modulate', 'soniox'):
+            held = self.health.shared.slots_in_use(service, self.clock.now)
+            self.slots_seen[service] = max(self.slots_seen.get(service, 0), held)
 
     # -- provider-stt queue (Cloud Tasks model) ----------------------------------------------------
 
@@ -498,6 +516,8 @@ class DrillWorld:
         self._push_abs(self.clock.now + latency, 'finish', (segment_id, claim, plan, response, latency))
 
     def _on_finish(self, segment_id, claim, plan, response, latency):
+        # Match the delivery drivers: the slot stays occupied until the vendor call ends.
+        self.stage._release_call_slot(plan)
         outcome = self.stage._guarded(segment_id, self.stage._finish, plan, response, latency)
         self._settled(segment_id, claim, outcome)
 

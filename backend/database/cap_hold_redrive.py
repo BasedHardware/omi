@@ -71,20 +71,20 @@ def _aggregation_map(results) -> dict:
     for item in row:
         alias = getattr(item, 'alias', None)
         if alias:
-            values[alias] = getattr(item, 'value', 0)
+            values[alias] = item.value
     return values
 
 
 def _nonnegative(value) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return 0.0
-    return max(0.0, float(value))
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        raise ValueError('invalid held-content aggregation')
+    return float(value)
 
 
 def fleet_snapshot(firestore_client=None, timeout: float | None = None) -> dict:
     """Authoritative held and backlog totals for one redrive cadence.
 
-    One holds aggregation (count and sum of seconds), one dated-hold count
+    One indexed holds count, one dated-hold count
     (``listed_at`` > 0, same index as the oldest row), one oldest ``limit(1)``,
     and one backlog sum. ``undated_pending`` is the pending count minus that
     dated count: holds with a missing, non-numeric, or non-positive
@@ -97,7 +97,7 @@ def fleet_snapshot(firestore_client=None, timeout: float | None = None) -> dict:
     budget = _snapshot_timeout(timeout)
     pending = list(PENDING_STATES)
     holds = client.collection_group('stt_cap_holds').where(filter=firestore.FieldFilter('state', 'in', pending))
-    totals = _aggregation_map(holds.count(alias='count').sum('seconds', alias='seconds').get(timeout=budget))
+    totals = _aggregation_map(holds.count(alias='count').get(timeout=budget))
     dated_totals = _aggregation_map(
         client.collection_group('stt_cap_holds')
         .where(filter=firestore.FieldFilter('state', 'in', pending))
@@ -124,14 +124,13 @@ def fleet_snapshot(firestore_client=None, timeout: float | None = None) -> dict:
         .sum('count', alias='items')
         .get(timeout=budget)
     )
-    pending_count = int(_nonnegative(totals.get('count')))
-    dated_count = int(_nonnegative(dated_totals.get('dated')))
+    pending_count = int(_nonnegative(totals['count']))
+    dated_count = int(_nonnegative(dated_totals['dated']))
     return {
         'pending_count': pending_count,
-        'pending_seconds': _nonnegative(totals.get('seconds')),
         'oldest_listed_at': oldest,
         # Two aggregations are not one transaction. A hold that appears only in
         # the dated count cannot make this gauge negative.
         'undated_pending': max(0, pending_count - dated_count),
-        'backlog_items': int(_nonnegative(backlog.get('items'))),
+        'backlog_items': int(_nonnegative(backlog['items'])),
     }

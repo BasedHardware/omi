@@ -5,10 +5,8 @@ from _multion import router as multion_router
 from basic import conversation_created as basic_conversation_created_router
 from oauth import conversation_created as oauth_conversation_created_router
 from zapier import conversation_created as zapier_conversation_created_router
-from chatgpt import main as chatgpt_router
 from subscription import main as subscription_router
 from notifications import hey_omi
-from iq_rating import main as iq_rating_router
 
 # from ahda import client as ahda_realtime_transcription_router
 
@@ -18,7 +16,6 @@ from iq_rating import main as iq_rating_router
 # 2. There has to be a better way to trigger those plugins, current way is not efficient.
 # 3. Didn't find killer use cases.
 # from basic import realtime as basic_realtime_router
-from basic import mentor as basic_realtime_mentor_router
 
 # ****************************************
 
@@ -32,9 +29,7 @@ async def root():
     return {
         "message": "OMI Plugins API",
         "available_routes": {
-            "score": "/score/?uid=USER_ID",
             "subscription": "/subscription/?uid=USER_ID",
-            "chatgpt": "/chatgpt/?uid=USER_ID",
             "docs": "/docs",
         },
     }
@@ -45,7 +40,6 @@ app.include_router(oauth_conversation_created_router.router)
 app.include_router(zapier_conversation_created_router.router)
 # app.include_router(ahda_realtime_transcription_router.router)
 
-app.include_router(basic_realtime_mentor_router.router)
 # app.include_router(basic_realtime_router.router)
 
 # ***********************************************
@@ -55,14 +49,10 @@ app.include_router(basic_realtime_mentor_router.router)
 # Multion
 app.include_router(multion_router.router)
 
-# ChatGPT
-app.include_router(chatgpt_router.router)
 
 # Subscription
 app.include_router(subscription_router.router)
 
 # Notifications
 app.include_router(hey_omi.router)
-
-# IQ Rating
-app.include_router(iq_rating_router.router)
+app.add_api_route('/health', hey_omi.health, include_in_schema=False)

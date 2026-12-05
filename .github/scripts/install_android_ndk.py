@@ -52,6 +52,10 @@ def wait_for_group_exit(pgid: int, timeout: float = 10.0) -> None:
             os.killpg(pgid, 0)
         except ProcessLookupError:
             return
+        except PermissionError:
+            # A fresh session contains only this sdkmanager process tree. If
+            # its numeric group ID was reused by another UID, our group exited.
+            return
         time.sleep(0.1)
 
 

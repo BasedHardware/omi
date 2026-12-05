@@ -8,7 +8,7 @@ from langchain_core.output_parsers import PydanticOutputParser
 from pydantic import BaseModel, Field
 from pydantic.json_schema import SkipJsonSchema
 
-from config.llm_spend import memory_l1_owner_neutral_prefix_enabled, memory_l1_prompt_schema_trim_enabled
+from config.llm_spend import memory_l1_prompt_schema_trim_enabled
 from database.memory_non_active_routes import (
     NonActiveRoute,
     NonActiveRouteOutcome,
@@ -451,6 +451,7 @@ def extract_l1_memory_archive_items_from_text(
     prompt_prefix: Optional['ConversationPromptPrefix'] = None,
     prompt_cache_enabled: bool = False,
     rejected_memory_examples: Sequence[str] = (),
+    before_model_call: Callable[[], None] | None = None,
 ) -> List[WorkingObservationArchiveItem]:
     stripped_text = text.strip() if text else ""
     normalized_source_type = (source_type or "").casefold()
@@ -464,7 +465,7 @@ def extract_l1_memory_archive_items_from_text(
 
     name = user_name or "the user"
     parser = PydanticOutputParser(pydantic_object=WorkingObservationBatch)
-    owner_neutral = memory_l1_owner_neutral_prefix_enabled()
+    owner_neutral = False
     prompt_messages = _build_l1_messages(
         name,
         source_type,
@@ -533,6 +534,8 @@ def extract_l1_memory_archive_items_from_text(
     else:
         messages = [static_system_message, {'role': 'user', 'content': prompt_messages[1][1]}]
 
+    if before_model_call is not None:
+        before_model_call()
     try:
         with track_usage(uid, Features.MEMORIES):
             response = model.invoke(messages)

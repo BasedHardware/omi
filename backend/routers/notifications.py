@@ -1,4 +1,3 @@
-import os
 from typing import Any, Dict, Optional, cast
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -6,6 +5,7 @@ from fastapi.responses import JSONResponse
 
 from database.redis_db import get_enabled_apps
 from database.chat import add_integration_chat_message
+from utils.admin_key import has_valid_admin_key
 from utils.apps import (
     verify_api_key,
     get_available_app_by_id,
@@ -48,7 +48,8 @@ def save_token(
     token_data: Dict[str, Any] = data.model_dump()
     token_data['device_key'] = device_key
 
-    notification_db.save_token(uid, token_data)
+    if notification_db.save_token(uid, token_data) is False:
+        raise HTTPException(status_code=409, detail='Push token registration was superseded')
     # Analytics-only lifecycle signal (Firestore stays the eligibility source of
     # truth): a recent `registered` event is how churn/re-engagement analysis
     # knows a uid had a deliverable push token as of a date. Low cardinality —
@@ -67,7 +68,10 @@ def sync_user_time_zone(
     uid: str = Depends(auth.get_current_user_uid),
 ) -> FcmTokenResponse:
     """Persist the device's IANA timezone without requiring push notification registration."""
-    notification_db.sync_user_time_zone_from_client(uid, data.time_zone)
+    try:
+        notification_db.sync_user_time_zone_from_client(uid, data.time_zone, strict=True)
+    except Exception:
+        raise HTTPException(status_code=503, detail='Time zone could not be saved; retry later') from None
     return FcmTokenResponse(status='Ok')
 
 
@@ -78,7 +82,7 @@ def sync_user_time_zone(
 
 @router.post('/v1/notification')
 def send_notification_to_user(data: Dict[str, Any], secret_key: str = Header(...)) -> Dict[str, str]:
-    if not secret_key or secret_key != os.getenv('ADMIN_KEY'):
+    if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
     if not data.get('uid'):
         raise HTTPException(status_code=400, detail='uid is required')

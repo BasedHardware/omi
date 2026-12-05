@@ -7,7 +7,6 @@ call. Each dispatch rechecks admission against current usage.
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
-from functools import wraps
 import os
 import logging
 from typing import Any, Mapping
@@ -46,7 +45,6 @@ def backlog_consent(uid: str, period: str):
 
 def allowance(uid: str, *, subscription: Any = _UNSET, usage: Any = _UNSET, firestore_client: Any = None):
     # Admission callers short-circuit before loading database/provider dependencies.
-    from config import ladder_v1 as ladder_policy
     from database.funded_usage_session import budget_session
     from utils.transcription_allowance import TranscriptionAllowance
 
@@ -57,27 +55,7 @@ def allowance(uid: str, *, subscription: Any = _UNSET, usage: Any = _UNSET, fire
                 from database import users as users_db
 
                 subscription = users_db.get_user_valid_subscription(uid, provision=False, **client_kwargs)
-            entitlement = (
-                ladder_policy.entitlements(subscription) if ladder_policy.budget_enforcement_enabled() else None
-            )
-            if entitlement is not None:
-                from utils import ladder_v1
-
-                # Use the actual projection and client, not a placeholder allowance.
-                # The same unit session serves direct chat budget_snapshot callers.
-                snapshot = ladder_v1.budget_snapshot(uid, subscription, session_cache=session.units, **client_kwargs)
-                if snapshot is None:
-                    raise ValueError('Missing enforced ladder budget')
-                exhausted = snapshot['budget_percent'] >= 100
-                result = TranscriptionAllowance(
-                    'on_device' if exhausted else 'managed',
-                    0 if exhausted else None,
-                    'usage_budget_exhausted' if exhausted else 'usage_budget_available',
-                    limit_seconds=None,
-                    remaining_units=max(0, snapshot['budget_units'] - snapshot['used_units']),
-                    budget_units=snapshot['budget_units'],
-                )
-            elif legacy_enabled():
+            if legacy_enabled():
                 from config.plan_catalog import allocation_limit
                 from utils.subscription import resolve_transcription_allowance
 
@@ -181,15 +159,12 @@ def period_id() -> str:
     return datetime.now(timezone.utc).strftime('%Y-%m')
 
 
-def scoped(fn):
-    @wraps(fn)
-    def wrapped(*args, **kwargs):
-        uid = args[0] if args else kwargs['uid']
-        if not enabled(uid, 'batch'):
-            return fn(*args, **kwargs)
-        from utils.llm.usage_tracker import track_usage
+@contextmanager
+def processing_usage_scope(uid):
+    if not enabled(uid, 'batch'):
+        yield
+        return
+    from utils.llm.usage_tracker import track_usage
 
-        with track_usage(uid, 'conversation_processing'):
-            return fn(*args, **kwargs)
-
-    return wrapped
+    with track_usage(uid, 'conversation_processing'):
+        yield

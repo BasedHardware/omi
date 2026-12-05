@@ -13,8 +13,6 @@ Quarantine recovery is separately fenced by RecoveryStore.start: its task and
 inline fallback adopt the same paid token and cannot both invoke the provider.
 """
 
-from config import audio_archive
-
 import json
 import logging
 import hashlib
@@ -33,6 +31,8 @@ from google.oauth2 import id_token
 from google.protobuf import duration_pb2
 from google.protobuf import timestamp_pb2
 
+from config.backend_sync_workers import is_staging_sync_service
+from database import speaker_evidence_verification as verification
 from utils.log_sanitizer import sanitize
 from utils.sync.backfill_order import direct_schedule_at
 
@@ -128,14 +128,23 @@ def _oidc_audience() -> str:
     return os.getenv('SYNC_TASKS_OIDC_AUDIENCE') or _handler_url()
 
 
-def _audio_merge_handler_url(uid: str = '') -> str:
-    if audio_archive.admitted(uid, 'SEPARATE_MERGE'):
-        worker = os.getenv('AUDIO_MERGE_WORKER_URL', '').strip()
-        if not worker:
-            logger.warning('separate merge worker missing AUDIO_MERGE_WORKER_URL; retaining legacy handler')
-        else:
-            return worker
+def _audio_merge_handler_url() -> str:
     return os.getenv('AUDIO_MERGE_HANDLER_URL', '')
+
+
+def _audio_merge_oidc_audience() -> str:
+    handler = _audio_merge_handler_url()
+    if is_staging_sync_service():
+        audience = os.getenv('SYNC_TASKS_OIDC_AUDIENCE', '')
+        host = urlsplit(audience).hostname or ''
+        if (
+            audience == f'https://{host}'
+            and re.fullmatch(r'backend-sync-staging-[a-z0-9-]+\.a\.run\.app', host)
+            and handler in {f'https://probe-w{arm}---{host}/v2/audio-merge-jobs/run' for arm in (1, 2)}
+        ):
+            # Cloud Run authenticates a tag request against its base service URL.
+            return audience
+    return handler
 
 
 def _account_deletion_oidc_audience() -> str:
@@ -243,6 +252,115 @@ def assert_account_deletion_queue_exists(client: Any = None) -> None:
         logger.warning('account-deletion queue existence probe inconclusive: %s', sanitize(str(exc)))
 
 
+CONVERSATION_BATCH_PURGE_PATH = '/v1/conversations/deletion-batch-purges/run'
+
+
+def _conversation_batch_purge_handler_url() -> str:
+    """Same backend-sync host as the account-deletion handler, different path."""
+    deletion_url = os.getenv('ACCOUNT_DELETION_HANDLER_URL', '').strip()
+    if not deletion_url:
+        return ''
+    parts = urlsplit(deletion_url)
+    if not parts.scheme or not parts.netloc:
+        return ''
+    return f'{parts.scheme}://{parts.netloc}{CONVERSATION_BATCH_PURGE_PATH}'
+
+
+def conversation_erasure_queues() -> tuple[str, ...]:
+    """Queues that may hold a batch-purge or erasure task, dispatch target first.
+
+    These units run on their own queue (``CONVERSATION_ERASURE_TASKS_QUEUE``) so a
+    cleanup burst cannot queue in front of account wipes. Unset, they stay on
+    ``ACCOUNT_DELETION_TASKS_QUEUE``, where revisions predating the split also
+    sent them; those tasks run there, so that queue is always the second place to look.
+    """
+    dedicated = os.getenv('CONVERSATION_ERASURE_TASKS_QUEUE', '').strip()
+    shared = os.getenv('ACCOUNT_DELETION_TASKS_QUEUE', '').strip()
+    return tuple(dict.fromkeys(queue for queue in (dedicated, shared) if queue))
+
+
+def is_conversation_batch_purge_dispatch_configured() -> bool:
+    """Conversation batch purges use the account-deletion handler host and invoker identity."""
+    return bool(
+        is_account_deletion_dispatch_enabled()
+        and conversation_erasure_queues()
+        and _conversation_batch_purge_handler_url()
+        and _invoker_sa()
+    )
+
+
+def conversation_batch_purge_task_id(job_id: str, generation: int) -> str:
+    # One name per dispatch generation: a completed, deleted or still-reserved
+    # name (Cloud Tasks keeps them for up to 24 h) never swallows a redrive.
+    return f'conversation-batch-purge-{job_id}-g{int(generation)}'
+
+
+def conversation_erasure_task_id(job_id: str, generation: int) -> str:
+    return f'conversation-erasure-{job_id}-g{int(generation)}'
+
+
+def _conversation_batch_purge_task_name(job_id: str, generation: int, erasure: bool) -> str:
+    return (conversation_erasure_task_id if erasure else conversation_batch_purge_task_id)(job_id, generation)
+
+
+def enqueue_conversation_batch_purge(
+    job_id: str, generation: int, *, erasure: bool = False, queue: Optional[str] = None
+) -> None:
+    """Dispatch one generation of a durable purge (or accepted-delete erasure) obligation to backend-sync.
+
+    The payload stays opaque. An erasure carries ``kind``; a consumer that predates
+    it looks the id up among purge obligations, answers ``missing``, and the
+    erasure is redriven. ``queue`` defaults to the first of ``conversation_erasure_queues``.
+    """
+    payload: dict = {'job_id': job_id, 'generation': int(generation)}
+    if erasure:
+        payload['kind'] = 'erasure'
+    enqueue_named_task(
+        queue or next(iter(conversation_erasure_queues()), ''),
+        _conversation_batch_purge_handler_url(),
+        _conversation_batch_purge_task_name(job_id, generation, erasure),
+        payload,
+        audience=_conversation_batch_purge_handler_url(),
+        invoker_sa=_invoker_sa(),
+    )
+
+
+def conversation_batch_purge_task_pending(job_id: str, generation: int, *, erasure: bool = False) -> bool:
+    """Whether this generation's task is still in a queue (waiting, delivering, or between retries).
+
+    Only an authoritative NotFound in every queue that may hold it proves it gone;
+    any other probe failure raises.
+    """
+    name = _conversation_batch_purge_task_name(job_id, generation, erasure)
+    return any(named_task_exists(queue, name) for queue in conversation_erasure_queues())
+
+
+def conversation_batch_purge_consumer_ready() -> Optional[bool]:
+    """Probe the live handler URL without credentials: does the serving consumer have the route?
+
+    The new handler rejects the unauthenticated probe with its own 403
+    ("Missing bearer token"); a revision without the route answers 404/405.
+    None means the probe itself failed (network), which proves nothing.
+    """
+    url = _conversation_batch_purge_handler_url()
+    if not url:
+        return False
+    try:
+        response = _get_auth_request()(
+            url, method='POST', body=b'{}', headers={'Content-Type': 'application/json'}, timeout=5
+        )
+    except Exception as exc:  # noqa: BLE001 - an unreachable probe is an unanswered question
+        logger.warning('conversation batch purge consumer probe failed: %s', type(exc).__name__)
+        return None
+    if response.status in (404, 405):
+        return False
+    try:
+        detail = json.loads(response.data or b'{}').get('detail')
+    except Exception:  # noqa: BLE001
+        detail = None
+    return response.status == 403 and detail == 'Missing bearer token'
+
+
 def is_listen_finalization_dispatch_enabled() -> bool:
     """Whether platform-key listen finalization uses its durable worker."""
     return os.getenv('LISTEN_FINALIZATION_DISPATCH_MODE', 'inline') == 'cloud_tasks'
@@ -319,9 +437,11 @@ def enqueue_named_task(
     audience: Optional[str] = None,
     invoker_sa: Optional[str] = None,
     schedule_at: Optional[int] = None,
-) -> None:
+) -> bool:
     """Enqueue one named HTTP task. Duplicate names are treated as success —
-    Cloud Tasks deduplicates named tasks. Any other failure raises."""
+    Cloud Tasks deduplicates named tasks. Any other failure raises.
+
+    Returns False when the name was refused as a duplicate, True when this call created the task."""
     project = os.getenv('SYNC_TASKS_PROJECT', '')
     location = os.getenv('SYNC_TASKS_LOCATION', '')
     selected_invoker_sa = invoker_sa or _invoker_sa()
@@ -349,6 +469,8 @@ def enqueue_named_task(
         client.create_task(parent=parent, task=task)  # type: ignore[reportUnknownMemberType]  # google.cloud.tasks_v2 partially untyped
     except AlreadyExists:
         logger.info('task %s already enqueued, skipping duplicate', task_id)
+        return False
+    return True
 
 
 def named_task_exists(queue: str, task_id: str) -> bool:
@@ -453,8 +575,14 @@ def enqueue_sync_uid_wake(uid: str, uid_hash: str, deadline: int) -> None:
     if not handler.endswith('/v2/sync-jobs/run'):
         raise RuntimeError('sync task handler URL is not the expected v2 route')
     wake_url = handler.removesuffix('/v2/sync-jobs/run') + '/v2/sync-backfill-sequencer/wake'
+    # A backfill wake must not spend the fresh queue's dispatch budget new recordings need
+    # (2026-11-16 fresh-vs-backlog audit). Same handler; only the delivering queue moves.
+    queue = os.getenv('SYNC_TASKS_QUEUE', '')
+    backfill_queue = os.getenv('SYNC_BACKFILL_TASKS_QUEUE', '').strip()
+    if backfill_queue and is_sync_backfill_routing_enabled():
+        queue = backfill_queue
     enqueue_named_task(
-        os.getenv('SYNC_TASKS_QUEUE', ''),
+        queue,
         wake_url,
         f'sbu-{uid_hash}-{deadline}',
         {'uid': uid},
@@ -469,7 +597,7 @@ def enqueue_audio_merge_job(payload: Dict[str, Any]) -> None:
     Task name am-{conversation_id}-{audio_file_id} dedupes concurrent enqueues
     from /urls polling; the handler's artifact-exists check covers the rest.
 
-    The OIDC audience is the merge handler URL, not the sync-jobs audience.
+    The normal OIDC audience is the merge handler URL. Isolated staging tags use the base service URL.
     backend-sync-backfill clones backend-sync's env and overlays
     SYNC_TASKS_HANDLER_URL / SYNC_TASKS_OIDC_AUDIENCE onto the backfill
     worker; AUDIO_MERGE_HANDLER_URL still names backend-sync. Minting the
@@ -480,13 +608,13 @@ def enqueue_audio_merge_job(payload: Dict[str, Any]) -> None:
     and isn't swallowed by the named-task tombstone. 'amc-' cannot collide with
     per-part names (audio_file ids are UUIDv4).
     """
-    handler_url = _audio_merge_handler_url(str(payload.get('uid') or ''))
+    handler_url = _audio_merge_handler_url()
     enqueue_named_task(
         os.getenv('AUDIO_MERGE_TASKS_QUEUE', ''),
         handler_url,
         _audio_merge_task_id(payload),
         payload,
-        audience=handler_url,
+        audience=_audio_merge_oidc_audience(),
     )
 
 
@@ -507,25 +635,37 @@ def _audio_merge_task_id(payload: Dict[str, Any]) -> str:
 
 
 def enqueue_audio_merge_job_deferred(payload: Dict[str, Any], delay_seconds: int) -> None:
-    """Re-enqueue a merge task that ran into a destructive-operation fence.
+    """Schedule a named replacement, deduping replays of the same deferral.
 
-    The ``-dd{n}`` suffix (n = ``payload['destructive_deferrals']``) escapes the
-    original name's tombstone, and ``schedule_at`` places the new task after the
-    gate has cleared. Gate holds last seconds to a few minutes.
+    Include both counters so interleaving fence and readiness deferrals
+    cannot reuse a predecessor's name.
     """
-    deferral = int(payload['destructive_deferrals'])
-    handler_url = _audio_merge_handler_url(str(payload.get('uid') or ''))
+    task_id = _audio_merge_task_id(payload)
+    if payload.get('destructive_deferrals'):
+        task_id += f"-dd{payload['destructive_deferrals']}"
+    if payload.get('piece_readiness_deferrals'):
+        task_id += f"-pr{payload['piece_readiness_deferrals']}"
+    handler_url = _audio_merge_handler_url()
     enqueue_named_task(
         os.getenv('AUDIO_MERGE_TASKS_QUEUE', ''),
         handler_url,
-        f'{_audio_merge_task_id(payload)}-dd{deferral}',
+        task_id,
         payload,
-        audience=handler_url,
+        audience=_audio_merge_oidc_audience(),
         schedule_at=int(time.time()) + delay_seconds,
     )
 
 
-def enqueue_account_deletion_wipe(wipe_job_id: str) -> None:
+def account_deletion_queue_path() -> str:
+    project = os.getenv('SYNC_TASKS_PROJECT', '')
+    location = os.getenv('SYNC_TASKS_LOCATION', '')
+    queue = os.getenv('ACCOUNT_DELETION_TASKS_QUEUE', '')
+    if not all((project, location, queue)):
+        return ''
+    return tasks_v2.CloudTasksClient.queue_path(project, location, queue)
+
+
+def enqueue_account_deletion_wipe(wipe_job_id: str, *, verification_uid: str = '') -> None:
     """Wake one durable deletion job without exposing a user identifier.
 
     The Firestore job is canonical. Cloud Tasks diagnostics must not contain a
@@ -536,13 +676,24 @@ def enqueue_account_deletion_wipe(wipe_job_id: str) -> None:
         raise ValueError('wipe_job_id must be non-empty')
     job_hash = hashlib.sha256(wipe_job_id.encode('utf-8')).hexdigest()[:32]
     task_id = f"account-delete-{job_hash}-{uuid.uuid4().hex}"
-    enqueue_named_task(
+
+    payload = {'job_id': wipe_job_id}
+    task = (
+        verification.reserve_task(verification_uid, wipe_job_id, account_deletion_queue_path(), task_id)
+        if verification_uid
+        else None
+    )
+    if task is not None:
+        payload[verification.TASK_FIELD] = task.run.token
+    created = enqueue_named_task(
         os.getenv('ACCOUNT_DELETION_TASKS_QUEUE', ''),
         os.getenv('ACCOUNT_DELETION_HANDLER_URL', ''),
         task_id,
-        {'job_id': wipe_job_id},
+        payload,
         audience=_account_deletion_oidc_audience(),
     )
+    if created and task is not None:
+        verification.confirm_enqueue(task)
 
 
 def _listen_finalization_handler_url() -> str:
@@ -630,12 +781,9 @@ def verify_audio_merge_cloud_tasks_oidc(request: Request) -> int:
 
     Audience is the merge handler URL so an enqueuer whose SYNC_TASKS_*
     audience names a different service (backend-sync-backfill) can still
-    mint a token the merge worker will accept.
+    mint a token the merge handler will accept.
     """
-    audiences = list(filter(None, (_audio_merge_handler_url(), os.getenv('AUDIO_MERGE_WORKER_URL', '').strip())))
-    return verify_configured_cloud_tasks_oidc(
-        request, audience=audiences[0] if len(audiences) == 1 else audiences, invoker_sa=_invoker_sa()
-    )
+    return verify_configured_cloud_tasks_oidc(request, audience=_audio_merge_oidc_audience(), invoker_sa=_invoker_sa())
 
 
 def verify_account_deletion_cloud_tasks_oidc(request: Request) -> AccountDeletionTaskAuthentication:
@@ -648,6 +796,13 @@ def verify_account_deletion_cloud_tasks_oidc(request: Request) -> AccountDeletio
         log_failure=False,
     )
     return AccountDeletionTaskAuthentication(retry_count=retry_count)
+
+
+def verify_conversation_batch_purge_cloud_tasks_oidc(request: Request) -> int:
+    """Audience is this handler's own URL, minted from the same env as the task URL."""
+    return verify_configured_cloud_tasks_oidc(
+        request, audience=_conversation_batch_purge_handler_url(), invoker_sa=_invoker_sa()
+    )
 
 
 def verify_listen_finalization_cloud_tasks_oidc(request: Request) -> int:

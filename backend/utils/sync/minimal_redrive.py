@@ -30,7 +30,6 @@ from utils.byok import set_byok_keys
 from utils.conversations import lifecycle as lifecycle_service
 from utils.observability.fallback import record_fallback
 from utils.stt.outcomes import TranscriptionFailure, is_destructive_operation_in_progress
-from utils.sync import empty_recovery
 from utils.sync.clock_run import SYNC_CLOCK_RUN_FIELD
 from utils.sync.live_overlap import compatible_capture
 
@@ -91,11 +90,6 @@ def select_service(
     return dispatch['selected_service']
 
 
-def paid_recovery_enabled(redrive_mode: Optional[str]) -> bool:
-    """Minimal never buys empty-segment recovery: a double empty is silence."""
-    return redrive_mode != MINIMAL and empty_recovery.enabled()
-
-
 def segment_target(
     redrive_mode: Optional[str],
     target_id: Optional[str],
@@ -144,7 +138,7 @@ def _company_title_call(uid: str, prompt: str) -> Any:
     from utils.llm.clients import get_llm
 
     # Operator work never bills or routes through a user's own key: with no
-    # BYOK key in scope get_llm stays on the company gpt-5-nano lane.
+    # BYOK key in scope get_llm stays on the company gpt-6-luna lane.
     set_byok_keys({})
     return get_llm('sync_redrive_title', uid=uid).invoke(prompt)
 

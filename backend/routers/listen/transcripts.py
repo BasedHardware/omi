@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import math
 import time
@@ -42,18 +43,18 @@ from models.transcript_segment import (
 )
 from routers.listen.contracts import persisted_started_seconds
 from utils.app_integrations import trigger_realtime_integrations
+from utils.enrichment.outbox import mark as mark_enrichment
 from utils.audio_timeline import UNPLACED_SEGMENT_OFFSET
-from utils.episodes import live as episode_live
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.recorded_time import is_late, recorded_span
 from utils.sync.late_audio import ingest_late_transcript
+from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from utils.metrics import (
     OMI_AUDIO_TIMELINE_SEGMENTS_TOTAL,
     OMI_LIVE_AUDIO_CAPTURE_WINDOWS_TOTAL,
     OMI_LIVE_AUDIO_CAPTURE_ATTRIBUTION_TOTAL,
 )
 from utils.observability.fallback import record_fallback
-from utils.observability.soniox_idle_arm import note_segments
 from utils.manual_speaker_assignments import LiveTranscriptMerge
 import config.speaker_match_scores as match_scores
 from utils.speaker_assignment import process_speaker_assigned_segments, should_update_speaker_to_person_map
@@ -126,8 +127,20 @@ def _observe_embedding_admission(speaker, raw, enabled):
         _observe_refusal(speaker, 'already_mapped', raw.get('speaker_id_scope'))
 
 
+def _queue_end_tail_rewrite(uid: str, conversation_id: str, language: str) -> None:
+    """Pre-End speech landed after the conversation was finalized: queue its summary rewrite."""
+    try:
+        mark_enrichment(uid, conversation_id, language, end_tail=True)
+    except Exception as error:
+        logger.warning('event=end_tail_schedule outcome=failed exception_type=%s', type(error).__name__)
+
+
 class LateTranscriptReplyError(RuntimeError):
     """Late speech committed, but its read-side reply could not be built."""
+
+
+class LateTranscriptSuperseded(LateTranscriptReplyError):
+    """Late speech's anchor is user-managed: acknowledge it, never replay it."""
 
 
 class LegacyPhotoPersistError(RuntimeError):
@@ -172,6 +185,10 @@ class ConversationCache:
 class TranscriptProcessor:
     def __init__(self, host: Any):
         self.host = host
+        self.checkpoint_inflight: dict[str, str | None] = {}
+        self.checkpoint_pending: set[str] | None = None
+        self.checkpoint_owner: str | None = None
+        self.checkpoint_commits = 0
         self.media_admission = AdmissionState()
         self.segment_buffer: deque[Dict[str, Any]] = deque(maxlen=host.limits.max_segment_buffer_size)
         self.photo_buffer: deque[ConversationPhoto] = deque(maxlen=host.limits.max_photo_buffer_size)
@@ -289,6 +306,13 @@ class TranscriptProcessor:
         unplaced = dict(raw)
         unplaced.update(start=UNPLACED_SEGMENT_OFFSET, end=UNPLACED_SEGMENT_OFFSET, audio_alignment='unplaced')
         unplaced.pop('audio_capture_run', None)
+        if raw.get('_checkpoint_owner') and isinstance(data.get('started_at'), datetime):
+            base = data['started_at'].timestamp()
+            start = raw.get('_capture_abs_start')
+            end = raw.get('_capture_abs_end')
+            if isinstance(start, (float, int)) and isinstance(end, (float, int)):
+                unplaced.update(start=start - base, end=end - base, audio_capture_start=start, audio_capture_end=end)
+                unplaced.pop('audio_alignment', None)
         segment = TranscriptSegment(**unplaced, speech_profile_processed=True)
         result = await self._update_live_conversation(
             deserialize_conversation(data),
@@ -303,12 +327,6 @@ class TranscriptProcessor:
             raise RuntimeError('Legacy unplaced transcript persistence returned no receipt')
         self.current_session_segments[str(segment.id)] = segment.speech_profile_processed
         if is_current:
-            # This recovery path bypasses _deliver_live_updates and its pusher
-            # integrations. Retained speech still owes the episode activity/notes.
-            if self.host.user_has_credits:
-                await episode_live.on_realtime_segments(
-                    self.host.request.uid, [segment.model_dump()], owner, self.host.request.source
-                )
             await self._deliver_segments([item.model_dump() for item in result[1]])
 
     def _queue_v2_photos(self, photos: List[ConversationPhoto]) -> None:
@@ -347,8 +365,19 @@ class TranscriptProcessor:
                 raw['id'] = str(uuid.uuid4())
         # refactor: superseded by utils.stt.transcript_admission when MEDIA_NOISE_MODE=serve
         segments = admit_segments(self.host.request.uid, segments, origin='live', state=self.media_admission)
+        if (pending := getattr(self, 'checkpoint_pending', None)) is not None:
+            pending.update(
+                str(raw['id'])
+                for raw in segments
+                if (raw.get('_conversation_id') or raw.get('_checkpoint_owner') or self.checkpoint_owner)
+                == self.checkpoint_owner
+            )
         if not getattr(self.host.state, 'capture_timeline_v2', False):
-            self.segment_buffer.extend(segments)
+            for raw in segments:
+                owner = raw.get('_checkpoint_owner') or getattr(self, 'checkpoint_owner', None)
+                if owner:
+                    raw['_checkpoint_owner'] = owner
+                self.segment_buffer.append(raw)
             return
         # The callback is synchronous. Admit the whole batch before changing
         # either queue; if both bounded lanes are full, fail visibly rather
@@ -494,9 +523,18 @@ class TranscriptProcessor:
             snapshot = conversation.model_dump()
             snapshot['started_at'] = origin
             snapshot['data_protection_level'] = self.cache.protection_level
-            assigned = await self.host.persistence.call(
-                ingest_late_transcript, self.host.request.uid, snapshot, fresh_segments
-            )
+            try:
+                assigned = await self.host.persistence.call(
+                    ingest_late_transcript, self.host.request.uid, snapshot, fresh_segments
+                )
+            except SyncAssignmentSuperseded:
+                # The retry anchor is user-managed, so the chunk is already
+                # owned by that row. Acknowledge the batch and stop: replaying
+                # it can only raise the same user-authority guard again.
+                if getattr(self.host.state, 'capture_timeline_v2', False):
+                    self._v2_committed_ids.update(str(segment.id) for segment in segments)
+                logger.debug('event=late_transcript outcome=superseded')
+                raise LateTranscriptSuperseded('late transcript anchor is user managed') from None
             if getattr(self.host.state, 'capture_timeline_v2', False):
                 self._v2_committed_ids.update(str(segment.id) for segment in segments)
             try:
@@ -553,6 +591,7 @@ class TranscriptProcessor:
                 conversation.id,
                 [segment.model_dump() for segment in targets],
                 live_segments=fresh,
+                on_end_tail=functools.partial(_queue_end_tail_rewrite, self.host.request.uid, conversation.id),
                 live_capture_reasons={str(s.id): s.capture_window_reason for s in segments},
                 **snapshot_proofs(self._capture_merge_tails, conversation.id, segments),
                 started_at=started_at,
@@ -572,6 +611,13 @@ class TranscriptProcessor:
             ).inc()
             if not isinstance(written, LiveTranscriptMerge):
                 return None
+            committed = {str(segment.id) for segment in segments}
+            if hasattr(self, 'checkpoint_inflight'):
+                for sid in committed:
+                    self.checkpoint_inflight.pop(sid, None)
+            if getattr(self, 'checkpoint_owner', None) == conversation.id and self.checkpoint_pending is not None:
+                self.checkpoint_commits += len(self.checkpoint_pending & committed)
+                self.checkpoint_pending.difference_update(committed)
             if not getattr(self.host.state, 'capture_timeline_v2', False):
                 # Later reply/photo/coverage work can fail after this commit.
                 # Such faults must never earn a cross-generation text replay.
@@ -721,16 +767,15 @@ class TranscriptProcessor:
         speaker = self.host.speakers
         for segment in segments:
             try:
-                if match_scores.enabled():
-                    segment.speaker_match_scores = next(
-                        (
-                            row
-                            for row in getattr(speaker, 'match_scores', [])
-                            if row['speaker_id'] == segment.speaker_id
-                            and row['speaker_id_scope'] == (segment.speaker_id_scope or '')[:128]
-                        ),
-                        None,
-                    )
+                segment.speaker_match_scores = next(
+                    (
+                        row
+                        for row in getattr(speaker, 'match_scores', [])
+                        if row['speaker_id'] == segment.speaker_id
+                        and row['speaker_id_scope'] == (segment.speaker_id_scope or '')[:128]
+                    ),
+                    None,
+                )
             except Exception:
                 match_scores.record_failure(logger, reason='malformed_doc')
             person_id = speaker.segment_assignments.get(cast(str, segment.id))
@@ -902,8 +947,6 @@ class TranscriptProcessor:
         delivered = await self._deliver_segments(client_segments)
         if delivered and client_segments:
             self.host.complete_live_transcription()
-        if delivered:
-            note_segments(self.host, client_segments, removed)
         if self.host.transcript_send is not None and self.host.user_has_credits:
             self.host.transcript_send([transcript_segment_for_client(segment.model_dump()) for segment in new_segments])
         elif not self.host.pusher_enabled and self.host.user_has_credits:
@@ -1022,6 +1065,18 @@ class TranscriptProcessor:
                         logger.error('Live speaker flush failed type=%s', type(error).__name__)
                 continue
             raw_segments = sort_segments_by_start(list(self.segment_buffer))
+            if not getattr(self.host.state, 'capture_timeline_v2', False) and any(
+                raw.get('_checkpoint_owner') for raw in raw_segments
+            ):
+                current = []
+                for raw in raw_segments:
+                    owner = raw.get('_checkpoint_owner')
+                    if owner and owner != self.host.state.current_conversation_id:
+                        raw['_conversation_id'] = owner
+                        self._queue_v2_fallback(raw)
+                    else:
+                        current.append(raw)
+                raw_segments = current
             # Pristine copies (pre-offset, capture windows intact) so a failed legacy persist can
             # be re-queued and replayed without double-applying the offset.
             legacy_retry_segments = (
@@ -1032,6 +1087,10 @@ class TranscriptProcessor:
                     if not raw.get('id'):
                         raw['id'] = str(uuid.uuid4())
             conversation_id = self.host.state.current_conversation_id
+            self.checkpoint_inflight = {
+                str(raw.get('id')): raw.get('_conversation_id') or raw.get('_checkpoint_owner') or conversation_id
+                for raw in raw_segments
+            }
             self.segment_buffer.clear()
             photos = list(self.photo_buffer)
             self.photo_buffer.clear()
@@ -1478,6 +1537,8 @@ class TranscriptProcessor:
                 # advanced. The segment transaction invalidates stale client
                 # processing; do not reopen the row or move finished_at.
                 for raw in segments:
+                    if data.get('end_checkpoint_at') and raw.get('audio_alignment') != 'unplaced':
+                        raw['audio_capture_start'], raw['audio_capture_end'] = raw['start'], raw['end']
                     raw['audio_alignment'] = 'unplaced'
                     raw.pop('audio_capture_run', None)
 

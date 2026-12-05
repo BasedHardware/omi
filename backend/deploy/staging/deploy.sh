@@ -56,13 +56,19 @@ fi
 PY="${REPO_ROOT}/backend/.venv/bin/python"
 DEPLOY_LOG="${OMI_STAGING_DEPLOY_LOG:-$HOME/workspace/omi/data/run-2026-10-19-legacy-retire/lane02/deploys.log}"
 
-# Prod-shaped runtime per service (prod live Cloud Run, read 2026-10-19 on ro-prod; sync memory
-# follows the 2026-10-24 costcut to 6Gi, backend/backfill the margin-20 2026-11-04 cut to 4Gi/2Gi). Replica counts are staging-sized
-# by the overlay; these mirror concurrency, CPU, memory and timeout.
+# Prod-shaped concurrency, CPU and timeout. Staging owns its replica counts
+# and reads the backend and sync memory limits from the staging ops file.
 shape_flags() {
+  local sync_timeout memory
   case "$1" in
-    backend) echo "--concurrency=20 --cpu=2 --memory=4Gi --timeout=3600 --ingress=all" ;;
-    backend-sync) echo "--concurrency=20 --cpu=2 --memory=6Gi --timeout=3600 --ingress=all" ;;
+    backend|backend-sync)
+      memory="$("$PY" "$REPO_ROOT/backend/scripts/ops_train.py" render-memory --env staging --service "$1-staging")" || return 1
+      sync_timeout=3600
+      if [[ "$1" == backend-sync ]]; then
+        sync_timeout="$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))["backend-sync"])' "$REPO_ROOT/backend/config/cloud_run_request_timeouts.json")" || return 1
+      fi
+      echo "--concurrency=20 --cpu=2 --memory=$memory --timeout=$sync_timeout --ingress=all"
+      ;;
     backend-sync-backfill) echo "--concurrency=6 --cpu=2 --memory=2Gi --timeout=1500 --ingress=all" ;;
     backend-integration) echo "--concurrency=80 --cpu=2 --memory=4Gi --ingress=all" ;;
     *) return 1 ;;
@@ -349,6 +355,7 @@ PYEOF
   if [[ "$GMP" == 1 && -n "$current" ]]; then
     gmp_config=cloud_run_gmp_sync.yaml ingress=backend-1
     [[ "$svc" == backend ]] && gmp_config=cloud_run_gmp_sidecar.yaml
+    [[ "$svc" == backend-sync ]] && gmp_config=cloud_run_gmp_backend_sync.yaml
     [[ "$svc" == backend-integration ]] && ingress=backend-integration
     # The attach re-checks the ingress env against what was rendered (names and values stay in $WORK).
     "$PY" -c 'import json, sys, yaml

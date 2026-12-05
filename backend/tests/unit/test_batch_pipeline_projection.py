@@ -2,22 +2,25 @@
 
 from dataclasses import replace
 from dataclasses import asdict
+from datetime import datetime, timedelta, timezone
 from copy import deepcopy
 from types import SimpleNamespace
 from config.policy import BatchUnitPolicy, ProjectionPolicy, resolve_batch_policy, resolve_stage_policy
 import logging
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 from google.api_core.exceptions import Aborted, InvalidArgument
 import pytest
 
 from utils.batch_pipeline.contracts import ProjectionBinding
+from database import batch_pipeline_projection as completion
 from database.batch_pipeline_projection import ProjectionStore
 from utils.batch_pipeline import projection
 from utils.sync import bridge
 from database.sync_ledger import sync_content_ledger_ref
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.batch_pipeline.scheduler import owner_key
+from utils.conversations.v3.live import FINISH_RECORDING_FIELD
 from utils.sync.capture import chunk_identity
 
 
@@ -184,7 +187,7 @@ def test_production_result_cannot_invent_vad_groups_from_transcript_gaps():
 
 def test_assignment_held_without_recovery_matrix():
     """Which quarantined-receipt rows the held-partial scan may treat as held."""
-    from database.batch_pipeline_projection import assignment_held_without_recovery
+    from utils.batch_pipeline.held_terminal import assignment_held_without_recovery
 
     quarantined = {'projection': {'state': 'quarantined'}}
     assert assignment_held_without_recovery({'recovery_state': 'held'}, quarantined)
@@ -582,6 +585,7 @@ def test_default_off_projection_uses_one_existing_read_and_no_claim(monkeypatch)
 
 
 def test_dark_control_preserves_empty_race_failure_boundary(monkeypatch, binding):
+    monkeypatch.setenv('BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED', 'false')
     from dataclasses import asdict
     from utils.batch_pipeline.contracts import WorkItem, Priority
     from utils.batch_pipeline.projection import Projector
@@ -624,6 +628,61 @@ def test_contention_control_retains_existing_expired_transaction_restart(monkeyp
     assert operation.call_args_list[0] != operation.call_args_list[1]
 
 
+def test_projection_bridge_superseded_keeps_the_receipt_canonical(binding, monkeypatch, caplog):
+    from utils.sync.assignment_errors import SyncAssignmentSuperseded
+
+    projector = projection.Projector(Mock(), Mock(), playback=Mock())
+    monkeypatch.setattr(projector.store, 'settle_deleted_output', Mock())
+    mark = Mock()
+    monkeypatch.setattr(projector.store, 'mark_enrichment', mark)
+    monkeypatch.setattr(
+        bridge,
+        'finish_sync_bridges',
+        Mock(side_effect=SyncAssignmentSuperseded('sync anchor is user managed')),
+    )
+    receipt = {
+        'state': 'persisted',
+        'conversation_id': 'managed',
+        'audio_required': False,
+        'enrichment_required': True,
+        'language': 'en',
+    }
+    policy = resolve_stage_policy(binding.owner_id, 'projection')
+
+    with caplog.at_level(logging.DEBUG, logger=projection.__name__):
+        projector.finish_part(Mock(), binding, receipt, None, policy=policy)
+
+    assert 'event=batch_projection action=bridge outcome=superseded' in caplog.text
+    # The assignment already committed: follow-up stays on its own canonical.
+    mark.assert_called_once()
+    assert mark.call_args.args[3] == 'managed'
+
+
+@pytest.mark.parametrize('engine', ['go', 'pending'])
+def test_projection_bridge_refuses_foreign_target_before_followup(binding, monkeypatch, engine):
+    from utils.sync import processing_hold
+
+    projector = projection.Projector(Mock(), Mock(), playback=Mock())
+    monkeypatch.setattr(projector.store, 'settle_deleted_output', Mock())
+    monkeypatch.setattr(projector.store, 'mark_enrichment', Mock())
+    receipt = {'state': 'persisted', 'conversation_id': 'donor', 'audio_required': True, 'enrichment_required': True}
+    read = Mock(
+        side_effect=[
+            {'deleted': True, 'sync_merged_into': 'target'},
+            {'finalization_engine': engine, 'finalization_owner_epoch': 1},
+        ]
+    )
+    monkeypatch.setattr(bridge, 'read_metadata', read)
+    policy = resolve_stage_policy(binding.owner_id, 'projection')
+
+    with pytest.raises(processing_hold.ProcessingDeferred, match='finalization_owned_elsewhere'):
+        projector.finish_part(Mock(), binding, receipt, None, policy=policy)
+
+    assert [call.args[2] for call in read.call_args_list] == ['donor', 'target']
+    projector.playback.assert_not_called()
+    projector.store.mark_enrichment.assert_not_called()
+
+
 @pytest.mark.parametrize('enabled', [False, True])
 def test_phase_timing_preserves_playback_retry_and_never_logs_private_error(binding, monkeypatch, caplog, enabled):
 
@@ -655,6 +714,35 @@ def test_phase_timing_preserves_playback_retry_and_never_logs_private_error(bind
         assert 'exception_type=ValueError' in text
     else:
         assert 'event=batch_projection_phase' not in text
+
+
+@pytest.mark.parametrize(
+    'percent,key,expected', [('0', 'unit', False), ('1', 'in', True), ('1', 'out', False), ('100', 'out', True)]
+)
+def test_phase_sampling_keeps_pairs_and_unsampled_errors(monkeypatch, caplog, percent, key, expected):
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT', percent)
+    cohort = Mock(side_effect=lambda unit, _: 0.5 if unit == 'in' else 1.5)
+    monkeypatch.setattr(projection, 'cohort_bucket', cohort)
+    policy = Mock(projection_timing=True)
+
+    with caplog.at_level(logging.INFO, logger=projection.__name__):
+        with projection.projection_phase('test_success', policy, unit_key=key):
+            pass
+        with pytest.raises(ValueError):
+            with projection.projection_phase('test_failure', policy, unit_key=key):
+                raise ValueError('private')
+        monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED', 'false')
+        with projection.projection_phase('test_rollback', policy, unit_key=key):
+            pass
+
+    assert ('phase=test_success outcome=started' in caplog.text) is expected
+    assert ('phase=test_success outcome=completed' in caplog.text) is expected
+    assert 'phase=test_failure outcome=error' in caplog.text
+    assert 'private' not in caplog.text
+    assert 'phase=test_rollback outcome=started' in caplog.text
+    assert 'phase=test_rollback outcome=completed' in caplog.text
+    assert cohort.call_count == (2 if percent == '1' else 0)
 
 
 @pytest.mark.parametrize('finish', [False, True])
@@ -824,6 +912,91 @@ def test_separate_output_guards_preserve_distinct_document_budget(binding, delet
     session.guard(transaction, ['later-input'])
 
 
+@pytest.mark.parametrize('case', ['allowed', 'deleted', 'budget'])
+def test_decision_only_guard_checks_capture_source_and_counts_it_in_prepare(binding, monkeypatch, case):
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'local')
+    client = StrictFirestore()
+    store = ProjectionStore(SimpleNamespace(client=client, namespace='batch_capture_source_privacy'))
+    user = client.collection('users').document(binding.owner_id)
+    user.create({'data_protection_level': 'standard'})
+    session = store.session('segment', binding, 10000, policy=ProjectionPolicy())
+    session.job['capture_source_conversation_id'] = 'capture-source'
+    session._privacy_fence_ids = {f'prior-{index}' for index in range(255)} if case == 'budget' else set()
+    if case == 'deleted':
+        user.collection('deleted_conversations').document('capture-source').create({'deleted': True})
+    transaction = client.transaction()
+    if case == 'allowed':
+        session.guard(transaction, ['output'])
+    else:
+        reason = 'conversation_deleted' if case == 'deleted' else 'conversation_fence_budget'
+        with pytest.raises(BatchPrivacyBlocked, match=reason):
+            session.guard(transaction, ['output'])
+    assert {'capture-source', 'output'} <= session._privacy_fence_ids
+
+
+def test_prepare_fence_counts_redirect_survivors_across_guards(binding, monkeypatch):
+    """Two redirect chains each fit the per-call cap, together they must not."""
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'local')
+    client = StrictFirestore()
+    store = ProjectionStore(SimpleNamespace(client=client, namespace='batch_privacy_hops'))
+    user = client.collection('users').document(binding.owner_id)
+    user.create({'data_protection_level': 'standard'})
+
+    def chain(prefix, hops):
+        for index in range(hops):
+            user.collection('conversations').document(f'{prefix}-{index}').create(
+                {'deleted': True, 'sync_merged_into': f'{prefix}-{index + 1}'}
+            )
+        user.collection('conversations').document(f'{prefix}-{hops}').create({})
+
+    chain('first', 129)  # 130 distinct documents: under the walk's per-call cap
+    chain('second', 129)
+    session = store.session('segment', binding, 10000, policy=ProjectionPolicy())
+    session._privacy_fence_ids = set()
+    transaction = client.transaction()
+    session.guard(transaction, ['first-0'])
+    with pytest.raises(BatchPrivacyBlocked, match='conversation_fence_budget'):
+        session.guard(transaction, ['second-0'])
+    assert len(session._privacy_fence_ids) == 260
+
+
+def test_prepare_fence_counts_blocked_redirect_prefixes_across_guards(binding, monkeypatch):
+    """A deletion refusal still charges every redirect row read to the prepare."""
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'local')
+    client = StrictFirestore()
+    store = ProjectionStore(SimpleNamespace(client=client, namespace='batch_privacy_blocked_hops'))
+    user = client.collection('users').document(binding.owner_id)
+    user.create({'data_protection_level': 'standard'})
+
+    def blocked_chain(prefix, redirects):
+        for index in range(redirects):
+            user.collection('conversations').document(f'{prefix}-{index}').create(
+                {'deleted': True, 'sync_merged_into': f'{prefix}-{index + 1}'}
+            )
+        target = f'{prefix}-{redirects}'
+        user.collection('deleted_conversations').document(target).create({'deleted': True})
+
+    blocked_chain('first', 126)  # 126 conversation rows plus the refusing tombstone ID = 127
+    blocked_chain('second', 129)  # 129 rows plus the refusing tombstone ID = 130; aggregate = 257
+    session = store.session('segment', binding, 10000, policy=ProjectionPolicy())
+    session._privacy_fence_ids = set()
+    transaction = client.transaction()
+
+    with pytest.raises(BatchPrivacyBlocked, match='conversation_deleted'):
+        session.guard(transaction, ['first-0'])
+    assert len(session._privacy_fence_ids) == 127
+
+    with pytest.raises(BatchPrivacyBlocked, match='conversation_fence_budget'):
+        session.guard(transaction, ['second-0'])
+    assert len(session._privacy_fence_ids) == 257
+
+
 @pytest.mark.parametrize('reason', ['conversation_fence_budget', 'conversation_deleted', 'private-text-not-a-reason'])
 def test_assignment_privacy_fence_logs_bounded_reason(binding, monkeypatch, caplog, reason):
     from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -964,3 +1137,427 @@ def test_claim_peek_uses_only_get(monkeypatch):
         call.get('batch_projection:synthetic:owner'),
         call.get('batch_projection:synthetic:owner'),
     ]
+
+
+def _ledger_completion_store(client=None):
+    store = ProjectionStore(SimpleNamespace(client=client or Mock(), namespace='synthetic'))
+    store.policy = lambda _: ProjectionPolicy()
+    store._mirror = lambda *args, **kwargs: None
+    return store
+
+
+def _recording_binding():
+    return ProjectionBinding(
+        'synthetic-owner', 'job', 'content', ('segment',), target_conversation_id='capture', record_origin=True
+    )
+
+
+def test_first_completion_writes_transcribed_on_the_completion_clock(monkeypatch):
+    from database import pipeline_ledger
+
+    writes = []
+    monkeypatch.setattr(pipeline_ledger, 'advance', lambda *args, **kwargs: writes.append((args, kwargs)) or True)
+    client = Mock()
+    store = _ledger_completion_store(client)
+    store.run = lambda operation, policy=None: ({'outcome': 'success'}, True, 4.5)
+    accounting = {'seconds': 4.5, 'source_deleted': False}
+
+    assert store.complete('segment', _recording_binding(), 1234.5, accounting)['outcome'] == 'success'
+
+    ((args, kwargs),) = writes
+    assert args == ('synthetic-owner', 'capture', pipeline_ledger.TRANSCRIBED)
+    assert kwargs['now'] == 1234.5  # the completion clock, not the ledger-write time
+    assert kwargs['speech_seconds'] == 4.5 and kwargs['has_speech'] is True
+    assert kwargs['speech_basis'] == 'transcript'
+    assert kwargs['firestore_client'] is client
+
+
+def test_replayed_completion_does_not_write_a_second_transcription(monkeypatch):
+    from database import pipeline_ledger
+
+    writes = []
+    monkeypatch.setattr(pipeline_ledger, 'advance', lambda *args, **kwargs: writes.append(args) or True)
+    store = _ledger_completion_store()
+    store.run = lambda operation, policy=None: ({'outcome': 'success'}, False, 4.5)
+
+    assert store.complete('segment', _recording_binding(), 2.0, {'seconds': 4.5})['outcome'] == 'success'
+    assert not writes
+
+
+@pytest.mark.parametrize(
+    'accounting,result',
+    [({'seconds': 4.5, 'source_deleted': True}, {}), ({'seconds': 0.0}, {'reason_code': 'source_deleted'})],
+)
+def test_source_deletion_keeps_its_erasure_fence(monkeypatch, accounting, result):
+    from database import pipeline_ledger
+
+    writes = []
+    monkeypatch.setattr(pipeline_ledger, 'advance', lambda *args, **kwargs: writes.append(args) or True)
+    store = _ledger_completion_store()
+    store.run = lambda operation, policy=None: (result or {'outcome': 'success'}, True, 0.0)
+
+    store.complete('segment', _recording_binding(), 2.0, accounting)
+    assert not writes
+
+
+def test_transcription_writer_is_fail_open_and_needs_a_capture_identity(monkeypatch):
+    from database import pipeline_ledger
+
+    store = _ledger_completion_store()
+    binding = replace(_recording_binding(), target_conversation_id=None)
+    store._observe_transcription(binding, 2.0, {'seconds': 4.5}, {'outcome': 'success'})
+    monkeypatch.setattr(pipeline_ledger, 'advance', Mock(side_effect=RuntimeError('synthetic outage')))
+    store._observe_transcription(_recording_binding(), 2.0, {'seconds': 4.5}, {'outcome': 'success'})
+
+
+def native_finish_completion(
+    monkeypatch,
+    db,
+    uid,
+    cid,
+    unit_count,
+    *,
+    empty_outcome=None,
+    native_record=True,
+    settle_allowance=None,
+    admitted_binding=None,
+    run=None,
+    namespace='synthetic',
+    job=None,
+):
+    """Supply ready sibling fixtures; use the real completion transaction and ledger writer."""
+    from contextlib import nullcontext
+
+    from config.record_audio import record_identity
+    from database import batch_pipeline_projection as completion
+
+    monkeypatch.setattr(completion, 'writing', lambda *_: nullcontext())
+    monkeypatch.setattr(completion, 'record_notes_eager_enabled', lambda: False)
+    monkeypatch.setattr(completion.capture_end, 'enabled', lambda: False)
+    content, first = record_identity(uid, cid)
+    binding = admitted_binding or ProjectionBinding(
+        uid,
+        'bp_' + content,
+        content,
+        (first, *(f'second-{i}' for i in range(unit_count - 1))),
+        target_conversation_id=cid,
+        record_origin=native_record,
+        native_record=native_record,
+    )
+    ledger = sync_content_ledger_ref(db, uid, binding.content_id)
+    db.rows.setdefault(
+        ledger.path,
+        {
+            'status': 'processing',
+            'dispatch_protocol': 'batch_v1',
+            'job_id': binding.job_id,
+            'batch_pipeline': {'segment_ids': list(binding.segment_ids)},
+        },
+    )
+    for sid in binding.segment_ids:
+        db.rows[f'{namespace}_jobs', sid] = {'projection_binding': asdict(binding), 'duration_seconds': 3.0}
+        db.rows[f'{namespace}_results', sid] = {
+            'result': {'outcome': empty_outcome or 'success'},
+            'projection': {
+                'state': 'ready',
+                'conversation_id': None if empty_outcome else cid,
+                'created': False,
+                'speech_seconds': 0.0 if empty_outcome else 1.0,
+            },
+        }
+
+    store = _ledger_completion_store(db)
+    store.store.namespace = namespace
+    session = Mock(job=job or {}, ledger_ref=ledger)
+    session.prepare.side_effect = lambda tx, **_: setattr(session, 'ledger', ledger.get(transaction=tx).to_dict())
+    monkeypatch.setattr(store, 'session', lambda *a, **k: session)
+    monkeypatch.setattr(store, '_observe_transcription', Mock())
+    monkeypatch.setattr(store, '_settle_allowance', settle_allowance if settle_allowance is not None else Mock())
+    monkeypatch.setattr(store, 'run', run or (lambda operation, **_: operation(db.transaction())))
+    accounting = {'seconds': 0.0 if empty_outcome else float(unit_count), 'updates': {}}
+
+    def complete(now):
+        return store.complete(binding.segment_ids[0], binding, now, accounting)
+
+    return complete, ledger.path, [db.rows[f'{namespace}_results', sid]['projection'] for sid in binding.segment_ids]
+
+
+@pytest.mark.parametrize(
+    'lane,partial,missing_stamp,lose_commit',
+    [
+        ('gpu', False, False, False),
+        ('soniox', False, False, False),
+        ('gpu', True, False, False),
+        ('soniox', False, True, False),
+        ('gpu', False, False, True),
+    ],
+)
+def test_native_finish_receipt_at_canonical_commit(monkeypatch, lane, partial, missing_stamp, lose_commit):
+    from database import native_finish_transcript as metric
+    from config.record_audio import record_identity
+    from prometheus_client import REGISTRY
+    from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    monkeypatch.setattr('utils.conversations.v3.triggers.wake_native_manual_ready', Mock())
+    uid, cid = 'synthetic-owner', 'native-capture'
+    content, sid = record_identity(uid, cid)
+    started = datetime.fromtimestamp(100, timezone.utc)
+    seal = 115.0
+    finish = {'job_id': 'finish-job', 'revision': 4}
+    stamp = None if missing_stamp else {'at': started, 'path': 'finalization_job'}
+    source_path = ('users', uid, 'conversations', cid)
+    job_path = ('conversation_finalization_jobs', finish['job_id'])
+    db = StrictFirestore(
+        {
+            source_path: {
+                'id': cid,
+                'recording': True,
+                'status': 'completed',
+                'finished_at': started,
+                'record_projection_revision': 2,
+                'private_cloud_sync_enabled': True,
+                'data_protection_level': 'standard',
+                'record_lane_owner': 'batch_live_v1',
+                'record_audio_closed': True,
+                'record_upload_revision': 7,
+                'record_sealed_at': seal,
+                'finalization_revision': 4,
+                'finalization_job_id': finish['job_id'],
+                'v3_native_manual_stop': {**finish, 'finished_at': started},
+                # Summary state does not affect the transcript milestone.
+                'summary_output_present': True,
+                FINISH_STAMP_FIELD: stamp,
+            },
+            job_path: {
+                'uid': uid,
+                'conversation_id': cid,
+                'finalization_revision': 4,
+                'finalization_outcome': 'server_batch_capture',
+                metric.FIELD: metric.pending(stamp, started),
+            },
+        }
+    )
+
+    def run(operation, **_):
+        # Model two callback executions with the first transaction rolled back.
+        # No observations may escape either callback before the final commit.
+        transaction = db.transaction()
+        snapshot = deepcopy(db.rows)
+        operation(transaction)
+        db.rows.clear()
+        db.rows.update(snapshot)
+        transaction = db.transaction()
+        transaction.commit_time = datetime.fromtimestamp(175, timezone.utc)
+        result = operation(transaction)
+        if lose_commit and result[1]:
+            raise RuntimeError('synthetic commit acknowledgement lost')
+        return result
+
+    binding = ProjectionBinding(
+        uid,
+        'bp_' + content,
+        content,
+        (sid, 'sibling'),
+        target_conversation_id=cid,
+        native_record=True,
+        record_origin=True,
+        partial_record=partial,
+    )
+    proof = {
+        'v3_native_manual_input_revision': 7,
+        'record_sealed_at': seal,
+        metric.UNIT_IDENTITY: finish,
+        'priority': 0,
+    }
+    complete, ledger, _ = native_finish_completion(
+        monkeypatch,
+        db,
+        uid,
+        cid,
+        2,
+        admitted_binding=binding,
+        job=proof,
+        run=run,
+    )
+    for segment in binding.segment_ids:
+        result = {'outcome': 'success'}
+        vendor = (
+            {'provider_intent': {'service': 'soniox', 'settled_at': 140}, 'provider_attempts': [{'outcome': 'ok'}]}
+            if lane == 'soniox'
+            else {}
+        )
+        db.rows['synthetic_jobs', segment].update(
+            {**proof, **vendor},
+            owner_id=uid,
+            privacy_generation=binding.privacy_generation,
+            result=result,
+            capture_at=101,
+        )
+        db.rows['synthetic_results', segment].update(
+            owner_key=owner_key(uid),
+            segment_id=segment,
+            capture_at=101,
+            projection_state='ready',
+        )
+
+    samples = 'omi_native_finish_to_durable_transcript_seconds'
+    labels = {'lane': lane, 'outcome': 'transcript', 'priority': 'fresh'}
+    expected_state = 'pending' if partial else 'missing_intent_stamp' if missing_stamp else 'transcript'
+    coverage = 'omi_native_finish_transcript_settlements_total'
+    coverage_labels = {'outcome': expected_state}
+
+    def value(name, sample_labels):
+        return REGISTRY.get_sample_value(name, sample_labels) or 0
+
+    count_before = value(samples + '_count', labels)
+    sum_before = value(samples + '_sum', labels)
+    coverage_before = value(coverage, coverage_labels)
+    # One unit has finished; whole-record proof is still pending.
+    db.rows['synthetic_results', 'sibling']['projection']['state'] = 'persisted'
+    assert complete(155) is None
+    assert value(samples + '_count', labels) == count_before
+    db.rows['synthetic_results', 'sibling']['projection']['state'] = 'ready'
+    if lose_commit:
+        with pytest.raises(RuntimeError, match='acknowledgement lost'):
+            complete(160)
+    else:
+        assert complete(160)['outcome'] == 'success'
+
+    assert db.rows[ledger]['status'] == 'completed'
+    assert db.rows[job_path][metric.FIELD]['state'] == expected_state
+    winner_receipt = deepcopy(db.rows[job_path][metric.FIELD])
+    assert complete(210)['outcome'] == 'success'
+    assert not db.transactions[-1].updates
+    assert db.rows[job_path][metric.FIELD]['state'] == winner_receipt['state']
+    sampled = expected_state == 'transcript' and not lose_commit
+    assert value(samples + '_count', labels) - count_before == int(sampled)
+    assert value(samples + '_sum', labels) - sum_before == (75 if sampled else 0)
+    assert value(coverage, coverage_labels) - coverage_before == int(not (partial or lose_commit))
+
+
+def test_ordinary_upload_observes_first_durable_transcript_only(monkeypatch):
+    from database import batch_pipeline_upload_metrics as metrics
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setattr(completion, 'time', lambda: 175.0)
+    uid, cid = 'synthetic-owner', 'synthetic-conversation'
+    db = StrictFirestore({('users', uid, 'conversations', cid): {'status': 'completed'}})
+    settle_allowance = Mock(side_effect=[RuntimeError('synthetic post-commit failure'), None])
+    complete, ledger_path, _ = native_finish_completion(
+        monkeypatch, db, uid, cid, 2, native_record=False, settle_allowance=settle_allowance
+    )
+    db.rows[ledger_path].update(
+        upload_arrived_at=100.0,
+        upload_entitlement='free',
+        upload_hold_state='bg300',
+        upload_recovered=True,
+        upload_app_platform='ios',
+        upload_wal_seal_age_ms=300_500,
+    )
+    delivered = Mock()
+    monkeypatch.setattr(metrics, 'DELIVERED', delivered)
+
+    with pytest.raises(RuntimeError, match='synthetic post-commit failure'):
+        complete(172.0)
+    assert db.rows[ledger_path]['status'] == 'completed'
+    assert complete(200.0) is not None
+    assert delivered.labels.call_args_list == [
+        call('free', 'bg300', 'true', 'ios', ''),
+        call('free', 'bg300', 'true', 'ios', 'wal_seal'),
+    ]
+    assert delivered.labels.return_value.observe.call_args_list == [call(72.0), call(375.5)]
+
+
+@pytest.mark.parametrize('marker_mode', ['on', 'off'])
+def test_full_multi_unit_completion_consumes_late_v3_finish_once(monkeypatch, marker_mode):
+    from datetime import datetime, timezone
+
+    from database import batch_pipeline_projection as completion
+    from utils.conversations.v3.live import FINISH_WINDOW_FIELD
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    monkeypatch.setenv('CONVERSATIONS_V3_BATCH_MANUAL_END', marker_mode)
+    enqueue = Mock()
+    monkeypatch.setattr(completion.v3_triggers, 'enqueue_pending', enqueue)
+
+    uid, cid = 'synthetic-owner', 'capture'
+    path = ('users', uid, 'conversations', cid)
+    db = StrictFirestore(
+        {
+            path: {
+                'recording': True,
+                'status': 'completed',
+                'finished_at': datetime.fromtimestamp(1, timezone.utc),
+                'record_projection_revision': 1,
+                'v3_manual_end_requested': True,
+                FINISH_WINDOW_FIELD: 'visible-window',
+            }
+        }
+    )
+    complete, ledger_path, receipts = native_finish_completion(monkeypatch, db, uid, cid, 2)
+    receipts[1]['state'] = 'persisted'
+    assert complete(2) is None
+    assert 'v3_manual_end' not in db.rows[path]
+    assert not db.transactions[-1].updates
+    enqueue.assert_not_called()
+
+    receipts[1]['state'] = 'ready'
+    db.rows[path]['record_projection_revision'] = 2
+    assert complete(3)['outcome'] == 'success'
+    assert db.rows[ledger_path]['status'] == 'completed'
+    if marker_mode == 'on':
+        assert db.rows[path]['v3_manual_end'] and db.rows[path]['v3_pending']
+        enqueue.assert_called_once_with(uid, manual_end_id=cid)
+    else:
+        assert db.rows[path]['v3_manual_end_requested'] and 'v3_manual_end' not in db.rows[path]
+        enqueue.assert_not_called()
+    assert complete(4)['outcome'] == 'success'
+    assert not db.transactions[-1].updates
+    assert enqueue.call_count == int(marker_mode == 'on')
+
+
+@pytest.mark.parametrize('unit_count', [1, 2])
+def test_native_completion_resolves_recording_finish_on_the_redirect_donor(monkeypatch, unit_count):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    monkeypatch.setenv('CONVERSATIONS_V3_BATCH_MANUAL_END', 'on')
+    counter, enqueue = Mock(), Mock()
+    monkeypatch.setattr(completion.v3_metrics, 'FINISH_NO_POINTER', counter)
+    monkeypatch.setattr(completion.v3_triggers, 'enqueue_pending', enqueue)
+    uid, cid = 'synthetic-owner', 'capture'
+    path = ('users', uid, 'conversations', cid)
+    destination_path = (*path[:-1], 'survivor')
+    end = datetime.fromtimestamp(1, timezone.utc)
+    survivor = {'recording': True, 'status': 'completed', 'finished_at': end + timedelta(seconds=10)}
+    db = StrictFirestore(
+        {
+            path: {
+                'recording': True,
+                'status': 'completed',
+                'finished_at': end,
+                'record_projection_revision': unit_count,
+                'deleted': True,
+                'discarded': True,
+                'sync_merged_into': 'survivor',
+                'v3_manual_end_requested': True,
+                FINISH_RECORDING_FIELD: True,
+            },
+            destination_path: dict(survivor),
+        }
+    )
+    complete, ledger_path, receipts = native_finish_completion(monkeypatch, db, uid, cid, unit_count)
+    receipts[-1]['state'] = 'persisted'
+    assert complete(2) is None
+    assert db.rows[path]['v3_manual_end_requested'] is True
+    counter.labels.assert_not_called()
+
+    receipts[-1]['state'] = 'ready'
+    for now in (3, 4):
+        assert complete(now)['updated_memories'] == ['survivor']
+    assert db.rows[ledger_path]['status'] == 'completed'
+    assert db.rows[path]['v3_manual_end_requested'] is False
+    assert 'v3_manual_end' not in db.rows[path]
+    assert db.rows[destination_path] == survivor
+    counter.labels.assert_called_once_with('whole_record_redirected')
+    counter.labels.return_value.inc.assert_called_once_with()
+    enqueue.assert_not_called()

@@ -7,7 +7,6 @@ default off until their eval is accepted.
 
 import os
 
-from config.refactor_switches import default_off as rollout_default_off
 from config.refactor_switches import default_on as rollout_default_on
 
 _FALSE_WORDS = frozenset({'false', '0', 'off', 'no'})
@@ -32,15 +31,23 @@ def topic_deterministic_short_enabled() -> bool:
     )
 
 
-def memory_l1_owner_neutral_prefix_enabled() -> bool:
-    """Serve the L1 system prompt without the owner name embedded in it.
+def outline_cache_prefix_enabled() -> bool:
+    """Revert to the legacy wire prompt and cache policy with OMI_OUTLINE_CACHE_PREFIX=off."""
+    return os.getenv('OMI_OUTLINE_CACHE_PREFIX', '').strip().lower() in _TRUE_WORDS
 
-    Off keeps the exact legacy wording. On moves the owner name to the volatile
-    tail so the instruction prefix is shareable across a user's calls (and the
-    provider's prompt cache can read it); enable only after the fixture eval
-    shows unchanged extraction behavior.
-    """
-    return rollout_default_off(
-        'MEMORY_L1_OWNER_NEUTRAL_PREFIX_ENABLED',
-        os.getenv('MEMORY_L1_OWNER_NEUTRAL_PREFIX_ENABLED', 'false').strip().lower() in _TRUE_WORDS,
+
+def background_outline_flex_enabled() -> bool:
+    """Use streamed realtime outlines with LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX=off."""
+    return background_flex_retry_enabled() and (
+        os.getenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', '').strip().lower() in _TRUE_WORDS
     )
+
+
+def background_flex_retry_enabled() -> bool:
+    """Restore legacy Flex-first dispatch with LLM_GATEWAY_BACKGROUND_FLEX_RETRY=off."""
+    return os.getenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', 'true').strip().lower() not in _FALSE_WORDS
+
+
+def v3_summary_first_open_gating_enabled() -> bool:
+    """Opt in to V3 summary generation controls for explicit detail opens."""
+    return os.getenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', '').strip().lower() in _TRUE_WORDS

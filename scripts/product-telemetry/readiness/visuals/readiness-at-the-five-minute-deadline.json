@@ -1,0 +1,84 @@
+{
+  "display": "ActionsStackedBar",
+  "chartSettings": {
+    "xAxis": {
+      "column": "period"
+    },
+    "yAxis": [
+      {
+        "column": "b_le_5m",
+        "settings": {
+          "display": {
+            "color": "#185FA5",
+            "label": "Within 5 min"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 0
+          }
+        }
+      },
+      {
+        "column": "b_5_30m",
+        "settings": {
+          "display": {
+            "color": "#85B7EB",
+            "label": "5 to 30 min"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 0
+          }
+        }
+      },
+      {
+        "column": "b_30m_2h",
+        "settings": {
+          "display": {
+            "color": "#F09595",
+            "label": "30 min to 2 h"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 0
+          }
+        }
+      },
+      {
+        "column": "b_late",
+        "settings": {
+          "display": {
+            "color": "#A32D2D",
+            "label": "Over 2 h or unobserved (transcript)"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 0
+          }
+        }
+      },
+      {
+        "column": "outside",
+        "settings": {
+          "display": {
+            "color": "#a14242",
+            "label": "Missed 5 min (record or combined)"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      }
+    ],
+    "showLegend": true,
+    "stackBars100": true,
+    "legendPosition": "top",
+    "showValuesOnSeries": true
+  }
+}

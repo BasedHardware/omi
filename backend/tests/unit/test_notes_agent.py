@@ -17,6 +17,8 @@ from llm_gateway.gateway.accounting import rate_card_for
 from utils.conversations import notes_agent_tools as tools
 from utils.conversations.screen_people_leads import screen_people_leads
 from utils.conversations.meeting_participants import MeetingRoster, RosterEntry
+from utils.conversations.processing_steps import run_async
+from utils.executors import postprocess_executor
 from utils.llm import conversation_processing as notes
 from utils.llm import notes_agent as agent
 from utils.llm import notes_agent_policy as policy
@@ -28,6 +30,11 @@ from utils.llm.meeting_notes_rich_prompts import NotesFrameImage
 from utils.llm.notes_output_contract import check_notes, nested_bullet_count, repair_notes
 from utils.llm.notes_identity import NotesIdentity
 from utils.llm.gateway_client import GatewayContextChatOpenAI
+from utils.llm.finalization_notes_operation import (
+    admit_v2_notes,
+    finalization_notes_operation,
+    notes_v2_operation_id,
+)
 
 FIXTURE = Path(__file__).parent / 'fixtures' / 'notes_agent' / 'weekly_sync_replay.json'
 OWNER = 'synthetic-owner'
@@ -37,7 +44,7 @@ START = datetime(2026, 10, 1, 15, 0, tzinfo=timezone.utc)
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
     monkeypatch.setenv('CONVERSATION_NOTES_AGENT_LOOKUP_EFFICIENCY_ENABLED', 'false')
-    for key in (policy.FLAG, policy.PERCENT, policy.UID_ALLOWLIST):
+    for key in (policy.FLAG,):
         monkeypatch.delenv(key, raising=False)
 
 
@@ -82,18 +89,6 @@ def test_kill_switch_returns_everything_to_one_shot(monkeypatch, value):
 def test_unknown_kill_switch_value_stays_on(monkeypatch):
     monkeypatch.setenv(policy.FLAG, 'garbage')
     assert plan().run is True
-
-
-def test_percent_cohort_is_stable_and_allowlist_always_in(monkeypatch):
-    monkeypatch.setenv(policy.PERCENT, '5')
-    admitted = [cid for cid in (f'conv-{index}' for index in range(400)) if plan(conversation_id=cid).run]
-    assert 5 <= len(admitted) <= 40
-    assert admitted == [cid for cid in (f'conv-{index}' for index in range(400)) if plan(conversation_id=cid).run]
-    monkeypatch.setenv(policy.UID_ALLOWLIST, f'someone,{OWNER}')
-    assert all(plan(conversation_id=f'conv-{index}').run for index in range(50))
-    monkeypatch.setenv(policy.PERCENT, 'garbage')
-    monkeypatch.delenv(policy.UID_ALLOWLIST)
-    assert not any(plan(conversation_id=f'conv-{index}').run for index in range(50))
 
 
 def test_cost_estimate_uses_luna_card():
@@ -520,7 +515,7 @@ def test_efficiency_switch_restores_prompt_tools_packet_and_charging(monkeypatch
     monkeypatch.setenv(policy.LOOKUP_EFFICIENCY, 'off')
     assert prompt.instructions_for_run() == prompt.INSTRUCTIONS
     assert prompt.tools_for_run() == prompt.TOOL_SCHEMAS
-    assert prompt.version_for_run() == 'notes-agent-v7'
+    assert prompt.version_for_run() == 'notes-agent-v9-legacy'
     box = CountingToolbox()
     result = run_agent(
         ScriptedModel(lookups_per_turn=4),
@@ -727,7 +722,8 @@ def test_repair_keeps_only_new_commitments():
 # ---------------------------------------------------------------- synthetic replay through the writer
 
 
-def test_synthetic_replay_through_shaped_notes_writer(monkeypatch):
+@pytest.mark.parametrize('async_steps', [False, True])
+def test_synthetic_replay_through_shaped_notes_writer(monkeypatch, async_steps):
     fixture = json.loads(FIXTURE.read_text())
     lines = [f'[{sid} {spk}] {text}' for sid, spk, text in fixture['segments']] * fixture['repeat']
     prefix = build_conversation_prompt_prefix(
@@ -777,8 +773,7 @@ def test_synthetic_replay_through_shaped_notes_writer(monkeypatch):
     monkeypatch.setattr(tools.screen_activity_db, 'get_screen_activity', lambda *a, **k: [])
     monkeypatch.setattr(tools, 'load_people_documents', lambda uid: [{'id': 'p1', 'name': 'Maya Okafor'}])
 
-    structured = notes._get_shaped_conversation_notes(
-        prefix,
+    options = dict(
         uid=OWNER,
         started_at=START,
         finished_at=START + timedelta(minutes=25),
@@ -790,6 +785,11 @@ def test_synthetic_replay_through_shaped_notes_writer(monkeypatch):
         roster=MeetingRoster((RosterEntry('Maya Okafor', None, None, 'human', 'screen_activity'),), None, False),
         rich_context_enabled=False,
     )
+    if async_steps:
+        monkeypatch.setenv('OMI_SHAPED_AGENT_MODE', 'on')
+        structured = asyncio.run(run_async(notes.conversation_notes_steps(prefix, **options), postprocess_executor))
+    else:
+        structured = notes._get_shaped_conversation_notes(prefix, **options)
     assert structured.title.startswith('Maya Okafor')
     assert [participant.name for participant in structured.participants] == ['Maya Okafor']
     assert structured.participants[0].evidence.startswith('Zoom tile')
@@ -798,16 +798,24 @@ def test_synthetic_replay_through_shaped_notes_writer(monkeypatch):
     assert seen and seen[0][0] == serving.EXPLICIT_CACHE_OPTIONS and seen[0][1].startswith(prompt.version_for_run())
 
 
-def test_writer_keeps_one_shot_when_agent_declines(monkeypatch):
-    monkeypatch.setattr(notes, 'agentic_notes_payload', lambda **kwargs: None)
+@pytest.mark.parametrize(
+    'words,meeting,pinned',
+    [(2, False, True), (2000, False, False), (400, True, False), (2000, False, True), (400, True, True)],
+)
+def test_writer_keeps_one_shot_when_agent_declines(monkeypatch, words, meeting, pinned):
+    agent_calls = []
+    monkeypatch.setattr(notes, 'agentic_notes_payload', lambda **kwargs: agent_calls.append(kwargs))
     one_shot = []
+    managed_calls = []
+    monkeypatch.setattr(serving, 'transport_skip_reason', lambda uid, model: None)
 
     async def fake_run_loop(mount, evidence, model_turn, *args, **kwargs):
         one_shot.append(mount)
         return shaped_agent.LoopResult(value={'title': 'One shot'}, reason='stopped', turns=1, tool_calls=0)
 
     @asynccontextmanager
-    async def isolated(model):
+    async def isolated(model, *, finalization_notes=False):
+        managed_calls.append(finalization_notes)
         yield model
 
     monkeypatch.setattr(notes, 'get_llm', lambda *args, **kwargs: object())
@@ -815,20 +823,38 @@ def test_writer_keeps_one_shot_when_agent_declines(monkeypatch):
     monkeypatch.setattr(notes, 'run_loop', fake_run_loop)
     prefix = build_conversation_prompt_prefix(
         conversation_id='c',
-        transcript='hello there',
+        transcript='word ' * words,
         started_at=START,
         timezone_name='UTC',
         language_code='en',
     )
-    structured = notes._get_shaped_conversation_notes(
-        prefix,
-        uid=OWNER,
-        started_at=START,
-        language_code='en',
-        tz='UTC',
-        task_intelligence_capture=False,
-    )
+    with finalization_notes_operation('job', 2 if pinned else None, START):
+        structured = notes._get_shaped_conversation_notes(
+            prefix,
+            uid=OWNER,
+            started_at=START,
+            language_code='en',
+            tz='UTC',
+            task_intelligence_capture=False,
+            desktop_meeting_capture=meeting,
+        )
+    assert managed_calls == [pinned]
+    assert bool(agent_calls) is not pinned
     assert structured.title == 'One shot' and len(one_shot) == 1 and not one_shot[0].tools
+
+
+def test_notes_v2_operation_id_matches_go():
+    job_id = '12345678-1234-4234-9234-123456789abc'
+    assert notes_v2_operation_id(job_id, 4) == 'c229c0fc-45af-4f25-8906-0feaedaa012a'
+    assert notes_v2_operation_id(job_id, 5) != notes_v2_operation_id(job_id, 4)
+
+
+def test_managed_admission_requires_agent_disabled(monkeypatch):
+    monkeypatch.setenv('LISTEN_FINALIZATION_NOTES_V2_ADMISSION', 'on')
+    monkeypatch.delenv('CONVERSATION_NOTES_AGENT_ENABLED', raising=False)
+    assert not admit_v2_notes()
+    monkeypatch.setenv('CONVERSATION_NOTES_AGENT_ENABLED', 'off')
+    assert admit_v2_notes()
 
 
 # ---------------------------------------------------------------- naming the other speaker (v5 regression)

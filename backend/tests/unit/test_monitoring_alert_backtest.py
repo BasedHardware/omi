@@ -140,6 +140,16 @@ def test_committed_offline_admission_gate():
     assert not b.lint(b.rules(), json.loads(b.INVENTORY.read_text()))['failures']
 
 
+@pytest.mark.parametrize('increase,expected', [(0, 0), (1, 1)])
+def test_batch_privacy_dead_letter_alert_fires_on_first_failure(increase, expected):
+    alert = b.rules()['omi-batch-privacy-erasure-dead-letter']
+    query = alert['data'][0]
+    assert query['datasourceUid'] == 'gmp-cloud-run'
+    assert b.metric_names(query['model']['expr']) == {'omi_batch_pipeline_privacy_post_window_dead_letters_total'}
+    assert not alert['isPaused'] and b.seconds(alert['for']) == 0
+    assert b.evaluate(alert, {'A': {(): [increase]}}) == {(): expected}
+
+
 def test_observed_metric_from_another_datasource_cannot_admit_a_local_prometheus_rule():
     r = rule()
     inventory = {
@@ -161,8 +171,8 @@ def test_observed_metric_from_another_datasource_cannot_admit_a_local_prometheus
     [
         (7201, 0, 8000, 0, 1),
         (0, 0, 7201, 0, 1),
-        (7201, 900, 7201, 120, 0),
-        (7201, 900, 7201, 0, 1),
+        (7201, 1200, 7201, 120, 0),
+        (7201, 1200, 7201, 0, 1),
         (7201, 0, 7201, 120, 1),
         (7200, 0, 7200, 0, 0),
     ],
@@ -270,3 +280,20 @@ def test_declared_gmp_log_metrics_are_not_admitted_as_observed_or_local():
     r['data'][0]['model']['datasource'] = {'type': 'prometheus', 'uid': 'gmp-cloud-run'}
     assert not b.lint({'fixture': r}, inventory)['failures']
     assert 'metrics' not in inventory['datasource_metrics']['gmp-cloud-run']
+
+
+def test_record_lease_invariant_pages_on_first_event_without_pending():
+    actual = b.rules()['omi-record-token-lease-late-append']
+    assert actual['for'] == '0s'
+    # A positive five-minute counter increase has the same >0 trigger as its
+    # rate, and represents an invariant event rather than a noisy rate level.
+    assert actual['data'][0]['model']['expr'] == (
+        'sum(increase(omi_record_token_late_append_total[5m])) > 0 or vector(0)'
+    )
+    quiet = b.evaluate(actual, {'A': {(): [0]}})
+    event = b.evaluate(actual, {'A': {(): [1]}})
+    assert quiet == {(): 0}
+    assert event == {(): 1}
+    result = b.episodes(actual, [(0, quiet), (60, event), (120, quiet)], 0, 120, 60)
+    assert result['episodes'] == 1
+    assert result['total_duration_seconds'] == 60

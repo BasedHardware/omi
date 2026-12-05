@@ -12,10 +12,12 @@ import 'package:omi/backend/schema/folder.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/schema.dart';
 import 'package:omi/pages/conversations/auto_sync_page.dart';
+import 'package:omi/pages/conversations/local_storage_page.dart';
 import 'package:omi/pages/conversations/conversations_page.dart';
 import 'package:omi/pages/conversations/daily_recaps_page.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/pages/conversations/home/home_locked_row.dart';
 import 'package:omi/providers/folder_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -27,6 +29,58 @@ const _page = 'lib/pages/conversations/conversations_page.dart (ConversationsPag
 
 /// A real history (from a customer's Offline Sync): capture backs audio up every 75 s and the pendant
 /// handed storage over in 3 minute chunks, so each day of recording is dozens of rows.
+/// Phone recordings waiting to upload while every upload fails with a server error, beside backup
+/// copies of saved conversations.
+class _FailingSyncProvider extends InertSyncProvider {
+  _FailingSyncProvider() {
+    final now = DateTime.now();
+    Wal wal(int hour, int minutes, {String? conversationId}) => Wal(
+        timerStart: DateTime(now.year, now.month, now.day, hour).millisecondsSinceEpoch ~/ 1000,
+        codec: BleAudioCodec.opus,
+        seconds: minutes * 60,
+        status: WalStatus.miss,
+        storage: WalStorage.disk,
+        device: 'pendant',
+        conversationId: conversationId);
+    _wals = [wal(9, 30), wal(8, 25), wal(7, 28), wal(6, 360, conversationId: 'c1')];
+  }
+
+  late final List<Wal> _wals;
+  @override
+  bool get uploadsFailing => true;
+  @override
+  List<Wal> get allWals => _wals;
+  @override
+  List<Wal> get displaySortedWals => _wals;
+  @override
+  List<Wal> walsForDisplayFilter(WalDisplayFilter filter) => _wals;
+}
+
+/// Only backup copies of saved conversations are left on the phone.
+class _CopiesOnlySyncProvider extends InertSyncProvider {
+  _CopiesOnlySyncProvider() {
+    final now = DateTime.now();
+    _wals = [
+      Wal(
+          timerStart: DateTime(now.year, now.month, now.day, 6).millisecondsSinceEpoch ~/ 1000,
+          codec: BleAudioCodec.opus,
+          seconds: 6 * 3600,
+          status: WalStatus.miss,
+          storage: WalStorage.disk,
+          device: 'pendant',
+          conversationId: 'c1'),
+    ];
+  }
+
+  late final List<Wal> _wals;
+  @override
+  List<Wal> get allWals => _wals;
+  @override
+  List<Wal> get displaySortedWals => _wals;
+  @override
+  List<Wal> walsForDisplayFilter(WalDisplayFilter filter) => _wals;
+}
+
 class _HistorySyncProvider extends InertSyncProvider {
   _HistorySyncProvider() {
     final now = DateTime.now();
@@ -99,8 +153,8 @@ final conversationsScenarios = <AuditScenario>[
     id: 'conversations-locked-preview',
     title: 'Saved conversations waiting on their allowance',
     page: _page,
-    state: 'An unlocked conversation followed by three consecutive locked previews, which share one '
-        'frosted card, a waiting status and one usage action; synthetic titles only',
+    state: 'An unlocked conversation and three locked ones on the same day, which Home shows as one '
+        'row with their count and one Unlock; synthetic titles only',
     run: (a) async {
       final items = [
         auditConversation('unlocked', title: 'Design catch-up with Alex'),
@@ -115,13 +169,11 @@ final conversationsScenarios = <AuditScenario>[
           ),
       ];
       await a.pump(const ConversationsPage(requestInitialLoad: false), providers: _listProviders(items));
-      expect(find.byType(ConversationListItem), findsNWidgets(4));
-      expect(find.byType(LockedConversationRun), findsOneWidget);
-      expect(find.text('Pending'), findsNothing, reason: 'David, 11-02: the frosted card carries no Pending text');
-      expect(find.text('Upgrade'), findsOneWidget);
-      expect(find.byIcon(Icons.lock_outline), findsNothing);
-      expect(find.byIcon(Icons.hourglass_empty), findsOneWidget);
-      await a.shot('Conversation list with saved-content waiting previews');
+      expect(find.byType(ConversationListItem), findsOneWidget);
+      expect(find.byType(HomeLockedRowView), findsOneWidget);
+      expect(find.text('3 recordings waiting'), findsOneWidget);
+      expect(find.textContaining('Planning the next team meeting'), findsNothing);
+      await a.shot('Conversation list with the day\'s locked conversations as one row');
     },
   ),
   AuditScenario(
@@ -201,6 +253,74 @@ final conversationsScenarios = <AuditScenario>[
     run: (a) async {
       await a.pump(const AutoSyncPage());
       await a.shot('Open Offline Sync with no pending recordings');
+    },
+  ),
+  AuditScenario(
+    id: 'conversations-offline-sync-not-uploading',
+    title: 'Offline Sync while uploads fail',
+    page: 'lib/pages/conversations/auto_sync_page.dart (AutoSyncPage)',
+    state: 'Three recordings on the phone today and 6 h of backup copies of saved conversations; every '
+        'upload fails with a server error',
+    run: (a) async {
+      await a.pump(const AutoSyncPage(),
+          providers: [ChangeNotifierProvider<SyncProvider>(create: (_) => _FailingSyncProvider())]);
+      expect(find.text("Uploads aren't going through"), findsOneWidget);
+      expect(find.textContaining('Being checked'), findsNothing);
+      await a.shot('Open Offline Sync while uploads fail');
+    },
+  ),
+  AuditScenario(
+    id: 'conversations-offline-sync-copies-only',
+    title: 'Offline Sync with only backup copies left',
+    page: 'lib/pages/conversations/auto_sync_page.dart (AutoSyncPage)',
+    state: 'Nothing new to upload; 6 h of backup copies of saved conversations are still on the phone',
+    run: (a) async {
+      await a.pump(const AutoSyncPage(),
+          providers: [ChangeNotifierProvider<SyncProvider>(create: (_) => _CopiesOnlySyncProvider())]);
+      expect(find.text('No new recordings to sync'), findsOneWidget);
+      expect(find.text('All recordings synced'), findsNothing);
+      await a.shot('Calm, with no completion claim');
+    },
+  ),
+  AuditScenario(
+    id: 'conversations-keep-audio-legacy',
+    title: 'Keep audio on phone on an upgraded install',
+    page: 'lib/pages/conversations/local_storage_page.dart (LocalStoragePage)',
+    state: 'Upgraded install still on Auto-Remove after 30 days; then Last 7 days is tapped',
+    prefs: const {'autoRemoveSyncedCopies': true, 'autoRemoveSyncedCopiesDays': 30},
+    run: (a) async {
+      await a.pump(const LocalStoragePage(), scaffold: false);
+      expect(find.byKey(const Key('keep_audio_current')), findsOneWidget);
+      await a.shot('The current 30-day setting, read-only, above the two choices');
+      await a.tap(find.byKey(const Key('keep_audio_recent')));
+      expect(find.text('Keep only the last 7 days?'), findsOneWidget);
+      await a.shot('Choosing Last 7 days asks first', step: 'confirm');
+    },
+  ),
+  AuditScenario(
+    id: 'conversations-offline-sync-keep-audio',
+    title: 'Offline Sync storage on a new install',
+    page: 'lib/pages/conversations/auto_sync_page.dart (AutoSyncPage)',
+    state: 'New install on the 7-day policy: Keep audio on phone reads Last 7 days and Auto-Remove is gone',
+    prefs: const {'localAudioRetention': 'recent'},
+    run: (a) async {
+      await a.pump(const AutoSyncPage());
+      expect(find.text('Keep audio on phone'), findsOneWidget);
+      expect(find.text('Last 7 days'), findsOneWidget);
+      expect(find.text('Auto-Remove Synced Copies'), findsNothing);
+      await a.shot('Open Offline Sync on a new install');
+    },
+  ),
+  AuditScenario(
+    id: 'conversations-keep-audio-page',
+    title: 'Keep audio on phone',
+    page: 'lib/pages/conversations/local_storage_page.dart (LocalStoragePage)',
+    state: 'New install on the 7-day policy',
+    prefs: const {'localAudioRetention': 'recent'},
+    run: (a) async {
+      await a.pump(const LocalStoragePage(), scaffold: false);
+      expect(find.byKey(const Key('keep_audio_recent')), findsOneWidget);
+      await a.shot('Open Keep audio on phone');
     },
   ),
   AuditScenario(

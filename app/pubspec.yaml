@@ -57,6 +57,9 @@ dependencies:
   pool: ^1.5.1
   collection: ^1.19.1
   http: ^1.4.0
+  # Android-only Google Play Billing (official in_app_purchase federation); no iOS StoreKit plugin.
+  in_app_purchase_android: 0.5.5
+  in_app_purchase_platform_interface: ^1.4.0
   intl: ^0.20.2
   permission_handler: ^12.0.0+1
   # Must stay >=2.0.0 — 1.x's iOS registration force-unwraps
@@ -101,6 +104,10 @@ dependencies:
   flutter_background_service_android: 6.3.0
   flutter_background_service_platform_interface: 5.1.2
   onnxruntime_v2: 1.23.2+2
+  # Android on-device transcription (Parakeet v3, SenseVoice, Whisper). Pinned with onnxruntime_v2:
+  # 1.12.36 is the last release whose bundled ONNX Runtime is 1.23.2. See packages/sherpa_onnx_stubs/README.md.
+  sherpa_onnx: 1.12.36
+  sherpa_onnx_android: 1.12.36
   opus_flutter: ^3.0.3
   opus_dart:
     git:
@@ -133,15 +140,20 @@ dependencies:
     git:
       url: https://github.com/BasedHardware/whisper_flutter_new.git
       ref: af6b457cca4cdd6c97cc2dfa8557333ee09c81f1
+  ffi: ^2.1.5
   disk_space_2: ^1.0.11
   vector_math: ^2.2.0
   marionette_flutter: ^0.3.0
   quick_actions: ^1.0.0
   in_app_review: ^2.0.12
   cryptography: ^2.9.0
+  qr_flutter: ^4.1.0
 
 dependency_overrides:
   js: ^0.7.1
+  # Vendored with a one-time BGTask registration guard; see packages/flutter_background_service_ios/README.md.
+  flutter_background_service_ios:
+    path: packages/flutter_background_service_ios
   uuid: ^4.4.0
   opus_flutter_ios:
     git:
@@ -152,6 +164,15 @@ dependency_overrides:
     git:
       url: https://github.com/mdmohsin7/opus_flutter.git
       path: opus_flutter_android
+  # Android-only sherpa-onnx: empty stand-ins for the other platforms; see packages/sherpa_onnx_stubs/README.md.
+  sherpa_onnx_ios:
+    path: packages/sherpa_onnx_stubs/sherpa_onnx_ios
+  sherpa_onnx_macos:
+    path: packages/sherpa_onnx_stubs/sherpa_onnx_macos
+  sherpa_onnx_linux:
+    path: packages/sherpa_onnx_stubs/sherpa_onnx_linux
+  sherpa_onnx_windows:
+    path: packages/sherpa_onnx_stubs/sherpa_onnx_windows
 
 dev_dependencies:
   flutter_driver:
@@ -163,6 +184,11 @@ dev_dependencies:
     sdk: flutter
   flutter_test:
     sdk: flutter
+  # Fault-inject preference writes that the legacy test API cannot model.
+  # The restart fixture uses the file-backed preferences plugin in separate Flutter VMs.
+  shared_preferences_linux: 2.4.1
+  path_provider_linux: 2.2.1
+  shared_preferences_platform_interface: 2.4.1
   fake_async: ^1.3.3
   # Direct dev deps for the phone-call provider test's fake WebSocketChannel:
   # the forwarding signatures need these types, which web_socket_channel
@@ -191,6 +217,7 @@ dev_dependencies:
   flutter_flavorizr: ^2.2.3
   flutter_gen_runner: 5.15.0
   pigeon: ^26.0.1
+  firebase_messaging_platform_interface: ^4.6.5
 
 flutter_launcher_icons:
   android: true
@@ -218,6 +245,7 @@ flutter:
     - assets/images/
     - assets/test/tts_progressive_probe.mp3
     - assets/integration_app_logos/
+    - assets/agent_logos/
     - assets/competitor-logos/
     - shorebird.yaml
 

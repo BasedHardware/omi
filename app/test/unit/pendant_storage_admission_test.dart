@@ -28,16 +28,17 @@ class _Listener implements IWalSyncListener {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory directory;
+  late Directory root;
 
-  setUpAll(() async {
-    directory = await Directory.systemTemp.createTemp('pendant_storage_admission_');
+  setUpAll(() async => root = await Directory.systemTemp.createTemp('pendant_storage_admission_'));
+
+  setUp(() async {
+    // Each admission scenario starts with its own durable recording history.
+    directory = await root.createTemp('case-');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
       (_) async => directory.path,
     );
-  });
-
-  setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     await WalFileManager.init();
@@ -49,15 +50,13 @@ void main() {
     // Also drains queued diagnostics before the next test or directory removal.
     await DebugLogManager.clear();
     await DebugLogManager.setEnabled(false);
-  });
-
-  tearDownAll(() async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
       null,
     );
-    await directory.delete(recursive: true);
   });
+
+  tearDownAll(() => root.delete(recursive: true));
 
   WalFrame frame(int counter) => WalFrame(
         payload: [0xAA, counter & 0xFF],
@@ -162,7 +161,7 @@ void main() {
     // a successful free-space probe, engaging the separate storage latch.
     final obstruction = await Directory('${directory.path}/${buffered.getFileName()}').create();
     addTearDown(() => obstruction.delete());
-    await sync.stop();
+    await sync.onAudioCodecChanged(BleAudioCodec.opus);
     expect(sync.retentionRisk?.reason, 'count_cap');
     expect(buffered.storage, WalStorage.mem);
     expect(buffered.data, hasLength(2000));
@@ -184,14 +183,14 @@ void main() {
       sync.onFrameCaptured(frame(i));
     }
     expect(events, isEmpty);
-    await sync.stop();
+    await sync.onAudioCodecChanged(BleAudioCodec.opus);
     expect(events.whereType<PendantFramesDropped>().map((e) => e.properties), [
       {'count': 3, 'reason': 'disk_reserve'},
     ]);
     expect(sync.testWals.single.storage, WalStorage.mem);
     expect(sync.testWals.single.totalFrames, 2000);
     sync.onFrameCaptured(frame(2003));
-    await sync.stop();
+    await sync.onAudioCodecChanged(BleAudioCodec.opus);
     expect(events.whereType<PendantFramesDropped>().last.properties, {'count': 1, 'reason': 'disk_reserve'});
     expect(events.whereType<PendantFramesDropped>(), hasLength(2));
   });

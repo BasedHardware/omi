@@ -58,13 +58,13 @@ LOCK_CONTRACTS = {
         "deploy-cloud-run-omi-web-app-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || github.ref == 'refs/heads/development' && 'development' || github.ref == 'refs/heads/main' && 'prod' || format('nondeploy-{0}', github.run_id) }}"
     ),
     "gcp_backend.yml": LockContract(
-        "${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}"
+        "${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}"
     ),
     # Create-only schema reconciliation owns its own domain. See
     # validate_firestore_schema_lock_isolation for why it must not be in the
     # backend-stack group.
     "gcp_firestore_indexes.yml": LockContract(
-        "firestore-schema-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'prod' }}"
+        "firestore-schema-${{ github.event.inputs.environment }}"
     ),
     "gcp_backend_auto_dev.yml": LockContract("deploy-backend-stack-development"),
     "gcp_cloud_run_metrics_egress.yml": LockContract(
@@ -74,11 +74,11 @@ LOCK_CONTRACTS = {
         "${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment || 'development') }}"
     ),
     "gcp_backend_pusher.yml": LockContract(
-        "${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || (github.event.inputs.service || 'pusher') == 'llm-gateway' && format('deploy-backend-stack-{0}', github.event.inputs.environment) || format('deploy-gke-pusher-{0}', github.event.inputs.environment) }}"
+        "${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && (github.event.inputs.service || 'pusher') != 'llm-gateway' && (github.event.inputs.pusher_canary_only == 'true' || (github.event.inputs.pusher_image_only || 'disabled') != 'disabled') && 'deploy-gke-pusher-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || (github.event.inputs.service || 'pusher') == 'llm-gateway' && format('deploy-backend-stack-{0}', github.event.inputs.environment) || format('deploy-gke-pusher-{0}', github.event.inputs.environment) }}"
     ),
     "gcp_backend_pusher_auto_deploy.yml": LockContract("deploy-gke-pusher-development"),
     "gcp_diarizer.yml": LockContract(
-        "${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-gke-{0}-{1}', github.event.inputs.service || 'diarizer', github.event.inputs.environment) }}"
+        "${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'publish-only' && format('publish-batch-pipeline-worker-prod-{0}', github.event.inputs.branch) || format('deploy-gke-{0}-{1}', github.event.inputs.service || 'diarizer', github.event.inputs.environment) }}"
     ),
     "gcp_frontend.yml": LockContract(
         "deploy-cloud-run-frontend-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || github.ref == 'refs/heads/development' && 'development' || github.ref == 'refs/heads/main' && 'prod' || format('nondeploy-{0}', github.run_id) }}"
@@ -96,7 +96,7 @@ LOCK_CONTRACTS = {
         "deploy-cloud-run-day3-reengagement-email-job-development"
     ),
     "gcp_finops_unit_cost_job.yml": LockContract(
-        "deploy-cloud-run-finops-unit-cost-job-${{ github.event.inputs.environment }}"
+        "${{ inputs.operation == 'margin_scheduler' && 'margin-scheduler-prod' || format('deploy-cloud-run-finops-unit-cost-job-{0}', github.event.inputs.environment) }}"
     ),
     "gcp_models.yml": LockContract("deploy-gke-vad-${{ github.event.inputs.environment }}"),
     "gcp_nllb_translation.yml": LockContract("deploy-gke-nllb-translation-${{ github.event.inputs.environment }}"),
@@ -106,9 +106,7 @@ LOCK_CONTRACTS = {
     "gcp_x_connector_sync_job.yml": LockContract(
         "deploy-cloud-run-x-connector-sync-job-${{ github.event.inputs.environment }}"
     ),
-    "gcp_parakeet.yml": LockContract(
-        "${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-gke-parakeet-{0}', github.event.inputs.environment) }}"
-    ),
+    "gcp_parakeet.yml": LockContract("${{ format('deploy-gke-parakeet-{0}', github.event.inputs.environment) }}"),
     "config_train.yml": LockContract(
         "${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}"
     ),
@@ -237,6 +235,28 @@ def backend_deploy_job_steps(name: str, workflow_text: str) -> list[list[str]]:
 
 def validate_lock(name: str, text: str, contract: LockContract) -> list[str]:
     errors: list[str] = []
+    if name == "gcp_firestore_indexes.yml":
+        # Schema checks must not reserve the writer lock while waiting for an
+        # unrelated PR/push job. Preserve the same per-environment writer API.
+        if parse_top_level_concurrency(text) is not None:
+            errors.append(f"{name}: read-only checks must not hold workflow-level concurrency")
+        writers = {
+            "reconcile_composite_indexes": contract.group,
+            "reconcile_development_composite_indexes": "firestore-schema-development",
+            "apply_field_exemptions": "firestore-schema-prod",
+        }
+        for job, group in writers.items():
+            block = job_block(text, job) or []
+            fields = parse_top_level_concurrency("\n".join(line[4:] for line in block)) or {}
+            if fields.get("group") != group or fields.get("cancel-in-progress") != "false":
+                errors.append(f"{name}: {job} requires noncancelling job lock {group!r}")
+        for job in re.findall(r"^  ([A-Za-z_][A-Za-z_0-9]*):$", text.split("\njobs:", 1)[-1], re.M):
+            block = "\n".join(job_block(text, job) or [])
+            if job not in writers and has_firestore_index_writer(block):
+                errors.append(f"{name}: unaudited schema writer job {job!r}")
+            if job not in writers and parse_top_level_concurrency("\n".join(line[4:] for line in block.splitlines())):
+                errors.append(f"{name}: read-only job {job!r} must not reserve writer concurrency")
+        return errors
     concurrency = parse_top_level_concurrency(text)
     if concurrency is None:
         return [f"{name}: missing workflow-level concurrency block"]
@@ -330,7 +350,6 @@ def validate_phase_aware_backend_promotion(name: str, text: str) -> list[str]:
     promotion_index = step_index("Shift Cloud Run traffic to validated revisions")
     serving_vector_index = step_index("Verify serving backend release vector")
     production_smoke_index = step_index("Smoke promoted production serving API")
-    development_smoke_index = step_index("Smoke What Matters Now datastore query")
     restore_steps = [
         (index, "\n".join(step))
         for index, step in enumerate(steps)
@@ -355,10 +374,6 @@ def validate_phase_aware_backend_promotion(name: str, text: str) -> list[str]:
         "steps.smoke-promoted-production-serving-api.outcome == 'failure'" in step for step in profile_restore
     ):
         errors.append(f"{name}: traffic restoration must include failed production serving smoke")
-    if name == "gcp_backend.yml" and not any(
-        "steps.smoke-what-matters-now-datastore-query.outcome == 'failure'" in step for step in profile_restore
-    ):
-        errors.append(f"{name}: traffic restoration must include failed development serving smoke")
     if name == "gcp_backend_auto_dev.yml" and any(
         "steps.smoke-promoted-production-serving-api.outcome == 'failure'" in step for step in profile_restore
     ):
@@ -406,12 +421,8 @@ def validate_phase_aware_backend_promotion(name: str, text: str) -> list[str]:
     if name == "gcp_backend.yml":
         if production_smoke_index <= serving_vector_index:
             errors.append(f"{name}: production serving smoke must follow serving release-vector verification")
-        if development_smoke_index <= serving_vector_index:
-            errors.append(f"{name}: development serving smoke must follow serving release-vector verification")
         if restore_index <= production_smoke_index:
             errors.append(f"{name}: traffic snapshot restoration must follow production serving smoke")
-        if restore_index <= development_smoke_index:
-            errors.append(f"{name}: traffic snapshot restoration must follow development serving smoke")
 
     snapshot_step = "\n".join(steps[snapshot_index]) if snapshot_index >= 0 else ""
     if not any(
@@ -594,7 +605,16 @@ DISPATCH_OR_DEFAULT_ENVIRONMENT = re.compile(
 )
 
 
-def resolve_environment(group: str, environment: str, *, break_glass: bool = False, service: str = "") -> str:
+def resolve_environment(
+    group: str,
+    environment: str,
+    *,
+    break_glass: bool = False,
+    service: str = "",
+    pusher_canary_only: bool = False,
+    pusher_image_only: str = "disabled",
+    mode: str = "deploy",
+) -> str:
     rendered = DISPATCH_OR_DEFAULT_ENVIRONMENT.sub(environment, group)
     rendered = rendered.replace("${{ github.event.inputs.environment || 'development' }}", environment).replace(
         "${{ github.event.inputs.environment }}", environment
@@ -605,6 +625,11 @@ def resolve_environment(group: str, environment: str, *, break_glass: bool = Fal
         "github.event.inputs.environment": environment,
         "github.event.inputs.break_glass_lock": "true" if break_glass else "false",
         "github.event.inputs.service": service,
+        "github.event.inputs.pusher_canary_only": "true" if pusher_canary_only else "false",
+        "github.event.inputs.pusher_image_only": pusher_image_only,
+        "github.event.inputs.mode": mode,
+        "github.event.inputs.release_sha": "RELEASE_SHA",
+        "github.event.inputs.branch": "BRANCH",
         "github.event_name": "workflow_dispatch",
         "github.run_id": "RUN_ID",
     }
@@ -731,18 +756,74 @@ def render_expressions(text: str, context: dict[str, str]) -> str:
 # the GPU services shares one lock. lane 6's ramp controller and the lead's tools read it
 # through backend/scripts/prod_train_lock.py. Break-glass must fall back to the
 # workflow's pre-B5 per-target lock, never to an unserialized group.
+#
+# David's 2026-11-28 protected-Pusher-slot ruling (SCA-4763) adds one audited lane
+# that keeps every admission gate but not the prod-train lock: the isolated Pusher
+# canary and the protected image-only preview/canary/promote/rollback, which only
+# read or patch the Pusher release. They serialize on the same per-target Pusher
+# lock as break-glass, so a Cloud Run train can run while Pusher qualifies.
 PROD_TRAIN_GROUP = "prod-train"
+PUSHER_ISOLATED_LANES = (
+    ("isolated canary", "pusher_canary_only", {"pusher_canary_only": True}),
+    ("image-only preview", "pusher_image_only", {"pusher_image_only": "preview"}),
+    ("image-only rollback", "pusher_image_only", {"pusher_image_only": "rollback"}),
+)
 PROD_TRAIN_WRITERS = {
     # Break-glass config-train shares the backend stack lock: both mutate the same Cloud Run services and queues.
     "config_train.yml": "deploy-backend-stack-prod",
     "gcp_backend.yml": "deploy-backend-stack-prod",
     "gcp_backend_listen_helm.yml": "deploy-backend-stack-prod",
+    # The full Pusher deploy applies the shared backend-config ConfigMap; its isolated lanes take the Pusher lock.
     "gcp_backend_pusher.yml": "deploy-gke-pusher-prod",
-    "gcp_diarizer.yml": "deploy-gke-diarizer-prod",
     "gcp_llm_gateway.yml": "deploy-backend-stack-prod",
-    "gcp_parakeet.yml": "deploy-gke-parakeet-prod",
     "sync_ledger_fence_cutover.yml": "deploy-backend-stack-prod",
 }
+
+# Per-surface prod locks (David, 2026-12-02, release delay audit). prod-train serialized every prod writer, and
+# GitHub keeps one pending run per group, so a queued batch run replaced a pending Listen deploy (run
+# 46829709282). These writers touch only their own GKE release, so prod serializes per release instead.
+# Everything that writes the shared backend stack (Cloud Run services, queues, backend-secrets, the Listen
+# release, the backend-config ConfigMap) stays on prod-train above, including the full Pusher deploy. The ramp controller still holds while any writer in
+# either map runs: backend/scripts/prod_train_lock.py reads them all, and the self-test keeps the sets equal.
+# workflow -> {service input: its prod lock}; "" is a workflow without a service input.
+PUSHER_SURFACE_LOCK = "deploy-gke-pusher-prod"
+SURFACE_WRITERS = {
+    "gcp_diarizer.yml": {"diarizer": "deploy-gke-diarizer-prod",
+                         "diarizer-batch": "deploy-gke-diarizer-batch-prod",
+                         "batch-pipeline-worker": "deploy-gke-batch-pipeline-worker-prod"},
+    "gcp_parakeet.yml": {"": "deploy-gke-parakeet-prod"},
+}
+# Modes a surface writer declares; every one of them takes the surface lock.
+SURFACE_MODES = {"gcp_diarizer.yml": ("standard", "worker-depth-only")}
+# Build-only lanes of a surface writer: (mode, service, group). They write no prod surface.
+SURFACE_BUILD_LANES = {
+    "gcp_diarizer.yml": ("publish-only", "batch-pipeline-worker", "publish-batch-pipeline-worker-prod-BRANCH"),
+}
+
+
+def validate_surface_locks(groups: dict[str, str]) -> list[str]:
+    errors: list[str] = []
+    for name, services in sorted(SURFACE_WRITERS.items()):
+        group = groups.get(name)
+        if group is None:
+            errors.append(f"{name}: audited surface writer has no concurrency group")
+            continue
+        for service, expected in services.items():
+            for mode in SURFACE_MODES.get(name, ("deploy",)):
+                for broken in (False, True):
+                    resolved = resolve_environment(group, "prod", break_glass=broken, service=service, mode=mode)
+                    if resolved != expected:
+                        errors.append(f"{name}: prod service={service or '-'} mode={mode} must take its surface "
+                                      f"lock {expected!r}, got {resolved!r}")
+            if resolve_environment(group, "development", service=service) in (PROD_TRAIN_GROUP, expected):
+                errors.append(f"{name}: development service={service or '-'} must never take a prod lock")
+        if name in SURFACE_BUILD_LANES:
+            mode, service, expected = SURFACE_BUILD_LANES[name]
+            for broken in (False, True):
+                resolved = resolve_environment(group, "prod", break_glass=broken, service=service, mode=mode)
+                if resolved != expected:
+                    errors.append(f"{name}: the prod {mode} lane must take {expected!r}, got {resolved!r}")
+    return errors
 
 
 def validate_prod_train_lock(groups: dict[str, str], workflow_text: dict[str, str]) -> list[str]:
@@ -765,8 +846,69 @@ def validate_prod_train_lock(groups: dict[str, str], workflow_text: dict[str, st
             errors.append(f"{name}: development must never take the prod-train lock")
         if "      break_glass_lock:\n" not in workflow_text.get(name, ""):
             errors.append(f"{name}: prod-train writers must declare the break_glass_lock dispatch input")
+        if "pusher_image_only" in group or "pusher_canary_only" in group:
+            errors.extend(validate_pusher_isolated_lanes(name, group))
+        if name in BUILD_ONLY_LANES:
+            errors.extend(validate_build_only_lane(name, group))
     for name in sorted(set(PROD_TRAIN_WRITERS) - set(groups)):
         errors.append(f"{name}: audited prod-train writer has no concurrency group")
+    return errors + validate_surface_locks(groups)
+
+
+# David's 2026-12-01 ruling (release delay audit): a build-only run pushes an immutable
+# image and writes no prod surface, so it takes no deploy lock. It serializes only with
+# other builds of the same source commit. Every other prod mode keeps prod-train.
+# workflow -> (build-only mode, its group)
+BUILD_ONLY_LANES = {
+    "gcp_backend.yml": ("build-only", "build-backend-prod-RELEASE_SHA"),
+}
+# Every other mode the workflow declares; each must keep prod-train.
+BUILD_ONLY_OTHER_MODES = {
+    "gcp_backend.yml": ("deploy", "workerd-image-only", "workerd-install", "workerd-rollback",
+                        "workerd-install-batchshadow", "workerd-rollback-batchshadow",
+                        "repair-traffic-only", "operator-qualify-publish", "recover-pump-cap",
+                        "recover-split", "probe-app-icon"),
+}
+
+
+def validate_build_only_lane(name: str, group: str) -> list[str]:
+    errors: list[str] = []
+    build_mode, expected = BUILD_ONLY_LANES[name]
+    for broken in (False, True):
+        resolved = resolve_environment(group, "prod", break_glass=broken, mode=build_mode)
+        if resolved != expected:
+            errors.append(f"{name}: the prod {build_mode} lane must take {expected!r}, got {resolved!r}")
+    for mode in BUILD_ONLY_OTHER_MODES[name]:
+        if resolve_environment(group, "prod", mode=mode) != PROD_TRAIN_GROUP:
+            errors.append(f"{name}: prod mode={mode} must keep the {PROD_TRAIN_GROUP!r} lock")
+    if resolve_environment(group, "development", mode=build_mode) == PROD_TRAIN_GROUP:
+        errors.append(f"{name}: the development {build_mode} lane must never take the prod-train lock")
+    return errors
+
+
+def validate_pusher_isolated_lanes(name: str, group: str) -> list[str]:
+    """The isolated Pusher lanes leave prod-train without leaving the audited lock graph.
+
+    They must land on the writer's per-target lock -- never prod-train (the slot
+    exists to run beside a Cloud Run train) and never a run-scoped group (that
+    would unserialize two writers of the same GKE release). Break-glass must not
+    move them anywhere else, and the ordinary full Pusher deploy must keep
+    prod-train, which the caller already asserts.
+    """
+
+    errors: list[str] = []
+    per_target = PUSHER_SURFACE_LOCK
+    for label, _input_name, lane in PUSHER_ISOLATED_LANES:
+        resolved = resolve_environment(group, "prod", **lane)
+        if resolved != per_target:
+            errors.append(
+                f"{name}: the {label} lane must serialize on the per-target lock {per_target!r}, "
+                f"got {resolved!r}"
+            )
+        if resolve_environment(group, "prod", break_glass=True, **lane) != per_target:
+            errors.append(f"{name}: break-glass must not move the {label} lane off {per_target!r}")
+        if resolve_environment(group, "development", **lane) == PROD_TRAIN_GROUP:
+            errors.append(f"{name}: the development {label} lane must never take the prod-train lock")
     return errors
 
 
@@ -915,7 +1057,10 @@ def check_repository() -> list[str]:
             errors.append(f"{name}: audited deploy workflow is missing")
             continue
         errors.extend(validate_lock(name, text, contract))
-        concurrency = parse_top_level_concurrency(text)
+        lock_text = text
+        if name == "gcp_firestore_indexes.yml":
+            lock_text = "\n".join(line[4:] for line in job_block(text, "reconcile_composite_indexes") or [])
+        concurrency = parse_top_level_concurrency(lock_text)
         if concurrency and concurrency.get("group"):
             groups[name] = concurrency["group"]
 
@@ -991,6 +1136,9 @@ jobs:
 """
     if is_persistent_writer(firestore_read_only):
         raise PolicyError("read-only Firestore readiness was classified as a persistent writer")
+    local_plan = firestore_read_only.replace("--check-only", "--add-only-base base.json --plan-additions")
+    if is_persistent_writer(local_plan):
+        raise PolicyError("credential-free additive manifest planning was classified as a schema writer")
     default_reconciliation = firestore_read_only.replace(" \\" + "\n            --check-only\n", "\n")
     if not is_persistent_writer(default_reconciliation):
         raise PolicyError("default Firestore reconciliation bypassed persistent-writer detection")
@@ -1122,6 +1270,26 @@ jobs:
     canceling = good.replace("cancel-in-progress: false", "cancel-in-progress: true")
     if not any("cancel-in-progress" in error for error in validate_lock("fixture.yml", canceling, contract)):
         raise PolicyError("cancel-in-progress: true satisfied the deploy contract")
+
+
+def _self_test_firestore_schema_job_locks() -> None:
+    name = "gcp_firestore_indexes.yml"
+    group = LOCK_CONTRACTS[name].group
+    fixture = "jobs:\n" + "".join(
+        f"  {job}:\n    concurrency:\n      group: {lock}\n      cancel-in-progress: false\n"
+        for job, lock in (("reconcile_composite_indexes", group),
+                          ("reconcile_development_composite_indexes", "firestore-schema-development"),
+                          ("apply_field_exemptions", "firestore-schema-prod"))
+    )
+    if validate_lock(name, fixture, LOCK_CONTRACTS[name]):
+        raise PolicyError("matching schema writer job locks rejected")
+    for invalid in (fixture.replace("firestore-schema-prod", "different-field-lock"),
+                    fixture.replace("cancel-in-progress: false", "cancel-in-progress: true", 1),
+                    "concurrency:\n  group: firestore-schema-prod\n  cancel-in-progress: false\n" + fixture,
+                    fixture + "  push_check:\n    concurrency:\n      group: firestore-schema-prod\n      cancel-in-progress: false\n",
+                    fixture + "  extra_writer:\n    steps:\n      - run: python3 backend/scripts/reconcile_firestore_indexes.py --provision-missing\n"):
+        if not validate_lock(name, invalid, LOCK_CONTRACTS[name]):
+            raise PolicyError("invalid schema writer scheduling passed")
 
 
 def _self_test_firestore_schema_lock_isolation() -> None:
@@ -1397,25 +1565,26 @@ jobs:
 
 def _self_test_prod_train_lock() -> None:
     gate = "github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train'"
-    group = "${{ " + gate + " || format('deploy-gke-parakeet-{0}', github.event.inputs.environment) }}"
+    group = "${{ " + gate + " || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}"
     text = "on:\n  workflow_dispatch:\n    inputs:\n      break_glass_lock:\n        type: boolean\n"
     cases = {
         ("prod", False): "prod-train",
-        ("prod", True): "deploy-gke-parakeet-prod",
-        ("development", False): "deploy-gke-parakeet-development",
+        ("prod", True): "deploy-backend-stack-prod",
+        ("development", False): "deploy-backend-stack-development",
     }
     for (environment, broken), expected in cases.items():
         if resolve_environment(group, environment, break_glass=broken) != expected:
             raise PolicyError(f"prod-train group did not resolve to {expected!r}")
-    if validate_prod_train_lock({"gcp_parakeet.yml": group}, {"gcp_parakeet.yml": text}) != [
+    fixture = "gcp_llm_gateway.yml"
+    if validate_prod_train_lock({fixture: group}, {fixture: text}) != [
         f"{name}: audited prod-train writer has no concurrency group"
-        for name in sorted(set(PROD_TRAIN_WRITERS) - {"gcp_parakeet.yml"})
-    ]:
+        for name in sorted(set(PROD_TRAIN_WRITERS) - {fixture})
+    ] + [f"{name}: audited surface writer has no concurrency group" for name in sorted(SURFACE_WRITERS)]:
         raise PolicyError("a correct prod-train writer was rejected")
     unserialized = "${{ " + gate + " || format('break-glass-{0}', github.run_id) }}"
-    if not validate_prod_train_lock({"gcp_parakeet.yml": unserialized}, {"gcp_parakeet.yml": text}):
+    if not validate_prod_train_lock({fixture: unserialized}, {fixture: text}):
         raise PolicyError("a break-glass group without a per-target lock satisfied the prod-train contract")
-    if not validate_prod_train_lock({"gcp_parakeet.yml": group}, {"gcp_parakeet.yml": "on: {}\n"}):
+    if not validate_prod_train_lock({fixture: group}, {fixture: "on: {}\n"}):
         raise PolicyError("a prod-train writer without a break_glass_lock input satisfied the contract")
     intruder = {"gcp_models.yml": "${{ github.event.inputs.environment == 'prod' && 'prod-train' || 'x' }}"}
     if not any("only audited" in error for error in validate_prod_train_lock(intruder, {})):
@@ -1428,6 +1597,78 @@ def _self_test_prod_train_lock() -> None:
     if resolve_environment(pusher, "prod", break_glass=True, service="llm-gateway") != "deploy-backend-stack-prod":
         raise PolicyError("pusher llm-gateway break-glass did not keep the backend-stack lock")
 
+    # SCA-4763: the isolated Pusher lanes take the per-target lock, the ordinary full deploy keeps prod-train
+    # (it applies the shared backend-config ConfigMap), and llm-gateway never leaves the stack lock.
+    isolated = LOCK_CONTRACTS["gcp_backend_pusher.yml"].group
+    isolated_cases = (
+        (("prod", {}), "prod-train"),
+        (("prod", {"pusher_canary_only": True}), "deploy-gke-pusher-prod"),
+        (("prod", {"pusher_image_only": "preview"}), "deploy-gke-pusher-prod"),
+        (("prod", {"pusher_image_only": "promote"}), "deploy-gke-pusher-prod"),
+        (("prod", {"pusher_image_only": "rollback"}), "deploy-gke-pusher-prod"),
+        (("prod", {"service": "llm-gateway"}), "prod-train"),
+        (("development", {}), "deploy-gke-pusher-development"),
+    )
+    for (environment, lane), expected in isolated_cases:
+        if resolve_environment(isolated, environment, **lane) != expected:
+            raise PolicyError(f"pusher isolated lane {lane!r} did not resolve to {expected!r}")
+    for lane in ({"pusher_canary_only": True}, {"pusher_image_only": "preview"}):
+        if resolve_environment(isolated, "prod", break_glass=True, **lane) != "deploy-gke-pusher-prod":
+            raise PolicyError("break-glass moved an isolated Pusher lane off its per-target lock")
+        if resolve_environment(isolated, "development", **lane) == "prod-train":
+            raise PolicyError("an isolated Pusher lane took prod-train in development")
+    if validate_pusher_isolated_lanes("gcp_backend_pusher.yml", isolated):
+        raise PolicyError("a correct pusher isolated-lane group was rejected")
+
+    # 2026-12-01: backend build-only takes a per-commit build group, every other prod mode keeps prod-train.
+    backend = LOCK_CONTRACTS["gcp_backend.yml"].group
+    if validate_build_only_lane("gcp_backend.yml", backend):
+        raise PolicyError("the backend build-only lane was rejected")
+    if resolve_environment(backend, "development", mode="build-only") != "deploy-backend-stack-development":
+        raise PolicyError("development build-only left the development backend-stack lock")
+    old_backend = backend.replace(
+        "github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && "
+        "format('build-backend-prod-{0}', github.event.inputs.release_sha) || ", "")
+    if not validate_build_only_lane("gcp_backend.yml", old_backend):
+        raise PolicyError("a build-only lane that still takes prod-train satisfied the contract")
+    every_mode = "${{ github.event.inputs.environment == 'prod' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || 'x' }}"
+    if not validate_build_only_lane("gcp_backend.yml", every_mode):
+        raise PolicyError("a group that moves deploy mode off prod-train satisfied the build-only contract")
+    one_mode = backend.replace(
+        "github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && ",
+        "github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'build-only' || "
+        "github.event.inputs.mode == 'workerd-rollback') && ")
+    if not validate_build_only_lane("gcp_backend.yml", one_mode):
+        raise PolicyError("a group that moves workerd-rollback off prod-train satisfied the build-only contract")
+    unserialized_pusher = isolated.replace("'deploy-gke-pusher-prod'", "format('pusher-{0}', github.run_id)")
+    if not validate_pusher_isolated_lanes("gcp_backend_pusher.yml", unserialized_pusher):
+        raise PolicyError("a run-scoped pusher isolated lane satisfied the per-target contract")
+
+    # 2026-12-02 per-surface prod locks: each surface writer takes its own release lock in every mode, the
+    # batch publish-only lane its per-commit group, and the old prod-train shapes are refused.
+    surfaces = {name: LOCK_CONTRACTS[name].group for name in SURFACE_WRITERS}
+    if validate_surface_locks(surfaces):
+        raise PolicyError("the per-surface prod locks were rejected")
+    diarizer = surfaces["gcp_diarizer.yml"]
+    on_train = diarizer.replace("|| format('deploy-gke-", "|| github.event.inputs.environment == 'prod' && "
+                                "'prod-train' || format('deploy-gke-", 1)
+    if not validate_surface_locks(dict(surfaces, **{"gcp_diarizer.yml": on_train})):
+        raise PolicyError("a batch writer still on prod-train satisfied the surface contract")
+    no_publish = diarizer.replace(
+        "github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'publish-only' && "
+        "format('publish-batch-pipeline-worker-prod-{0}', github.event.inputs.branch) || ", "")
+    if not validate_surface_locks(dict(surfaces, **{"gcp_diarizer.yml": no_publish})):
+        raise PolicyError("a batch publish-only run that can displace a pending batch deploy satisfied the contract")
+    pusher = LOCK_CONTRACTS["gcp_backend_pusher.yml"].group
+    full_off_train = pusher.replace("&& 'prod-train' ||", "&& 'deploy-gke-pusher-prod' ||")
+    if not validate_prod_train_lock({"gcp_backend_pusher.yml": full_off_train}, {"gcp_backend_pusher.yml": text}):
+        raise PolicyError("a full Pusher deploy off prod-train (it writes the shared ConfigMap) satisfied the contract")
+    # The ramp controller's holder set (prod_train_lock.py) must name exactly the audited prod writers.
+    lock_reader = (Path(__file__).resolve().parents[2] / "backend/scripts/prod_train_lock.py").read_text()
+    readers = set(re.findall(r"'\.github/workflows/([a-z0-9_]+\.yml)'", lock_reader))
+    if readers != set(PROD_TRAIN_WRITERS) | set(SURFACE_WRITERS):
+        raise PolicyError(f"prod_train_lock.py holders {sorted(readers)} differ from the audited prod writers")
+
 
 def run_self_test() -> None:
     """Exercise independent policy fixtures without creating a monolithic test body."""
@@ -1435,6 +1676,7 @@ def run_self_test() -> None:
     _self_test_prod_train_lock()
     _self_test_firestore_schema_ownership()
     _self_test_firestore_schema_lock_isolation()
+    _self_test_firestore_schema_job_locks()
     _self_test_automatic_backend_stack_lifecycle()
     _self_test_environment_resolution()
     _self_test_workflow_lock()

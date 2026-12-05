@@ -43,11 +43,17 @@ if AUTH_MODE == "cloudrun":
     import cloudrun as gcpauth  # noqa: E402
 else:
     import gcpauth  # noqa: E402
+import pull_vendor_balance  # noqa: E402
 
 RUN_ROOT = pathlib.Path(
     os.environ.get("FINOPS_RUN_ROOT", os.environ.get("SCRATCH_ROOT", "/Volumes/scratch") + "/finops-runs")
 )
 SETTLEMENT_LAG_DAYS = 2
+
+
+def firestore_database() -> str:
+    """The Firestore database every pull in this run reads; recorded in the run manifest."""
+    return os.environ.get("FIRESTORE_DATABASE_ID") or "(default)"
 
 
 def pull_log_tail(log: pathlib.Path, n: int = 80) -> str:
@@ -60,13 +66,61 @@ def pull_log_tail(log: pathlib.Path, n: int = 80) -> str:
     return "\n".join(lines[-n:])
 
 
+# Bounded tokens this job may copy into Cloud Logging for a balance skip: the
+# puller's own vocabulary plus orchestrator-local states. Anything else in the
+# artifact is reported as `reason_unrecognized`, never echoed.
+def vendor_balance_skip(raw: pathlib.Path) -> tuple[str, int | None] | None:
+    """Bounded skip reason from the balance artifact; None when ready or absent.
+
+    Only a fixed token (and an integer HTTP status) leaves this function, so a
+    tampered or unexpected artifact can never inject free text into the log.
+    """
+    path = raw / "vendor_balance_snapshot.json"
+    if not path.exists():
+        return None
+    try:
+        document = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return ("artifact_unreadable", None)
+    if not isinstance(document, dict) or document.get("status") != "skipped":
+        return None
+    reason = document.get("reason")
+    # A JSON array/object reason is unhashable: membership would raise TypeError
+    # and abort the daily job. Type-check first so any non-string is bounded.
+    if not isinstance(reason, str) or reason not in pull_vendor_balance.SKIP_REASONS:
+        return ("reason_unrecognized", None)
+    status = document.get("http_status")
+    if isinstance(status, bool) or not isinstance(status, int) or not 100 <= status <= 599:
+        status = None
+    return (reason, status)
+
+
+def log_vendor_balance_skip(raw: pathlib.Path, skipped: set[str]) -> None:
+    """Surface the balance skip reason in Cloud Logging (pull.log is ephemeral)."""
+    skip = vendor_balance_skip(raw)
+    if skip:
+        reason, http_status = skip
+        sys.stderr.write(
+            "WARNING: Soniox balance snapshot skipped: %s%s; see pull.log\n"
+            % (reason, " http_status=%d" % http_status if http_status is not None else "")
+        )
+    elif "balance" not in skipped and not (raw / "vendor_balance_snapshot.json").exists():
+        sys.stderr.write("WARNING: Soniox balance snapshot skipped: artifact_missing; see pull.log\n")
+
+
 def sh(argv: list[str], log: pathlib.Path, label: str, required: bool = True) -> bool:
     t0 = time.time()
     sys.stderr.write("[%s] %s\n" % (label, " ".join(str(x) for x in argv)))
     with open(log, "a") as fh:
         fh.write("\n===== %s: %s\n" % (label, " ".join(str(x) for x in argv)))
         fh.flush()
+        offset = fh.tell()
         p = subprocess.run([sys.executable] + argv, stdout=fh, stderr=subprocess.STDOUT)
+    with open(log) as fh:
+        fh.seek(offset)
+        for line in fh:
+            if line.startswith("WARNING:"):
+                sys.stderr.write(line)
     ok = p.returncode == 0
     sys.stderr.write("[%s] %s in %.0fs\n" % (label, "ok" if ok else "FAILED rc=%d" % p.returncode, time.time() - t0))
     if not ok and required:
@@ -74,6 +128,16 @@ def sh(argv: list[str], log: pathlib.Path, label: str, required: bool = True) ->
         sys.stderr.write("FINOPS PULL FAILED %s rc=%d; last pull.log lines follow\n%s\n" % (label, p.returncode, tail))
         raise SystemExit("required pull %s failed; see %s" % (label, log))
     return ok
+
+
+# Pulls a spend-only run never makes: they feed only the per-user allocation.
+# `stt` is pull_hourly_usage.py, a Firestore collection-group scan; measured STT dollars come
+# from pull_providers.py (stt_vendor_cost_daily.json).
+SPEND_ONLY_SKIP = {"ledger", "users", "stt", "balance", "posthog"}
+SPEND_ONLY_RUN_PREFIX = "spend-only_"
+# The fixed 90-day Mercury and Stripe windows ending at --date must cover 30 posted days
+# before the first date, so one spend-only run prices at most 60 days (cloudrun_entry too).
+SPEND_ONLY_MAX_DAYS = 60
 
 
 def daterange(a: str, b: str) -> list[str]:
@@ -173,7 +237,7 @@ def settlement_frontier(raw: pathlib.Path) -> str | None:
 
 
 def main() -> None:
-    today = dt.date.today()
+    today = dt.datetime.now(dt.timezone.utc).date()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument(
         "--date",
@@ -197,6 +261,13 @@ def main() -> None:
         default="",
         help="comma-separated pulls to skip: gcp,ledger,users,stt,prom,modulate,providers,mercury,stripe,balance,posthog",
     )
+    ap.add_argument(
+        "--spend-only",
+        action="store_true",
+        help="spend ledger only (backfill): pull gcp, stt, prom, modulate, providers, mercury and stripe; "
+        "assemble and load spend_daily and its source tables; no users snapshot, gateway ledger, Firestore, "
+        "PostHog, unit-cost allocation or plan-revenue rows",
+    )
     ap.add_argument("--recon-tolerance-pct", type=float, default=0.5)
     ap.add_argument("--allow-unsettled", action="store_true")
     a = ap.parse_args()
@@ -212,17 +283,29 @@ def main() -> None:
             % (end, frontier, SETTLEMENT_LAG_DAYS)
         )
     dates = daterange(start, end)
-    run_id = "%s_%s_%s" % (start, end, uuid.uuid4().hex[:8])
+    run_id = ("spend-only_" if a.spend_only else "") + "%s_%s_%s" % (start, end, uuid.uuid4().hex[:8])
     run = pathlib.Path(a.run_dir) if a.run_dir else RUN_ROOT / ("%s_%s" % (start, end))
     raw, derived = run / "raw", run / "derived"
     raw.mkdir(parents=True, exist_ok=True)
     log = run / "pull.log"
     skip = {s.strip() for s in a.skip.split(",") if s.strip()}
+    if a.spend_only:
+        skip |= SPEND_ONLY_SKIP
+        if len(dates) > SPEND_ONLY_MAX_DAYS:
+            raise SystemExit(
+                "--spend-only covers at most %d days: the 90-day Mercury and Stripe pulls end at --date"
+                % SPEND_ONLY_MAX_DAYS
+            )
     t0 = time.time()
 
     if not a.reuse_raw:
         if "gcp" not in skip:
-            sh([str(HERE / "pull_gcp.py"), "--start", start, "--end", end, "--raw", str(raw)], log, "gcp")
+            sh(
+                [str(HERE / "pull_gcp.py"), "--start", start, "--end", end, "--raw", str(raw)]
+                + (["--spend-only"] if a.spend_only else []),
+                log,
+                "gcp",
+            )
         if "ledger" not in skip:
             for f in ("ledger_agg_daily.csv", "ledger_user_daily.csv", "ledger_daily_totals.csv"):
                 (raw / f).unlink(missing_ok=True)  # pull_ledger appends; never double-count a rerun
@@ -290,13 +373,14 @@ def main() -> None:
     if stripe_fees.exists() and json.loads(stripe_fees.read_text()).get("status") == "skipped":
         sys.stderr.write("WARNING: Stripe fee line unavailable; see pull.log\n")
 
-    vendor_balance = raw / "vendor_balance_snapshot.json"
-    if vendor_balance.exists() and json.loads(vendor_balance.read_text()).get("status") == "skipped":
-        sys.stderr.write("WARNING: Soniox balance snapshot unavailable; see pull.log\n")
+    log_vendor_balance_skip(raw, skip)
 
     modulate_modelled = raw / "stt_modulate_modelled_daily.json"
     if modulate_modelled.exists() and json.loads(modulate_modelled.read_text()).get("status") == "skipped":
         sys.stderr.write("WARNING: Modulate modelled STT line unavailable; see pull.log\n")
+
+    if a.spend_only:
+        return spend_only(a, raw, derived, run, run_id, start, end, frontier, t0)
 
     cws = a.cohort_window_start
     with open(run / "assembly_output.md", "w") as fh:
@@ -317,6 +401,9 @@ def main() -> None:
         sys.stderr.write(p.stderr[-3000:])
         raise SystemExit("assembly failed")
 
+    from assemble_spend_daily import assemble as assemble_spend
+
+    assemble_spend(raw, derived, start, end, frontier)
     recon = validate(derived, raw, a.recon_tolerance_pct, dates)
     manifest = {
         "run_id": run_id,
@@ -327,6 +414,8 @@ def main() -> None:
         "settlement_frontier_export": settlement_frontier(raw),
         "computed_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
         "run_dir": str(run),
+        # Same resolution as fs.py / pull_ledger.py, which the pulls inherit (SCA-6184).
+        "firestore_database": firestore_database(),
         "recon_tolerance_pct": a.recon_tolerance_pct,
         "users_snapshot": (
             json.load(open(raw / "_users_snapshot.json")) if (raw / "_users_snapshot.json").exists() else None
@@ -411,6 +500,75 @@ def main() -> None:
         "  gross $/user-day by plan: "
         + ", ".join("%s %.2f" % (k, v[0] / v[1]) for k, v in sorted(by_plan.items(), key=lambda kv: -kv[1][0])[:8])
     )
+    print("  run dir: %s" % run)
+
+
+def spend_only(a, raw, derived, run, run_id, start, end, frontier, t0) -> None:
+    """Assemble and (with --load) load only the spend ledger for start..end."""
+    from assemble_spend_daily import assemble as assemble_spend
+
+    artifact = assemble_spend(raw, derived, start, end, frontier)
+    manifest = {
+        "run_id": run_id,
+        "mode": "spend_only",
+        "window": [start, end],
+        "settled_through": frontier,
+        "computed_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
+        "run_dir": str(run),
+        # Same resolution as fs.py / pull_ledger.py, which the pulls inherit (SCA-6184).
+        "firestore_database": firestore_database(),
+        "gcp_bytes_billed": (
+            json.load(open(raw / "_gcp_pull_stats.json")).get("bytes_billed_total")
+            if (raw / "_gcp_pull_stats.json").exists()
+            else None
+        ),
+        "wall_seconds": round(time.time() - t0, 1),
+    }
+    (run / "run_manifest.json").write_text(json.dumps(manifest, indent=1))
+    loaded = None
+    if a.load:
+        p = subprocess.run(
+            [
+                sys.executable,
+                str(HERE / "load_bigquery.py"),
+                "--derived",
+                str(derived),
+                "--raw",
+                str(raw),
+                "--run-id",
+                run_id,
+                "--settled-through",
+                frontier,
+                "--spend-only",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        sys.stderr.write(p.stderr)
+        if p.returncode != 0:
+            raise SystemExit("BigQuery load failed")
+        loaded = json.loads(p.stdout)
+        manifest["bigquery"] = loaded
+        (run / "run_manifest.json").write_text(json.dumps(manifest, indent=1))
+    if loaded is not None:
+        # The loader re-prices the Mercury lines with the run rates it just loaded; print those rows.
+        from assemble_spend_daily import read
+
+        rates = read(derived, "mercury_run_rates.json")
+        if rates is not None and artifact["modelled_window"]:
+            window = artifact["modelled_window"]
+            artifact = assemble_spend(raw, derived, min(window), max(window), artifact["frontier"], mercury_rates=rates)
+    by_day = {}
+    for r in artifact["rows"]:
+        d = by_day.setdefault(r["date"], [0.0, 0.0, 0.0])
+        d[0] += r["usd"] if r["in_margin_basis"] else 0.0
+        d[1] += r["usd"] if r["in_all_in"] else 0.0
+        d[2] += r["usd"] if r["basis_class"] == "memo" else 0.0  # a cross-check is never cost
+    print("Omi spend ledger %s..%s  (run %s)  %s" % (start, end, run_id, "LOADED" if loaded else "not loaded"))
+    for day in daterange(start, end):
+        if day in by_day:
+            v, al, memo = by_day[day]
+            print("  %s variable $%-9.2f all-in $%-9.2f memo $%.2f" % (day, v, al, memo))
     print("  run dir: %s" % run)
 
 

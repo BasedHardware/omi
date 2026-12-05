@@ -103,7 +103,12 @@ def test_error_serves_last_known_good_indefinitely(reader, clock):
     snap = rp.ramp_snapshot()
     assert snap.source == 'lkg'
     assert snap.error_seconds >= 300
-    assert rp.RUNTIME_PERCENT_SOURCE.labels(source='lkg')._value.get() == 1
+    assert (
+        rp.RUNTIME_PERCENT_SOURCE.labels(
+            source='lkg', revision=rp.runtime_revision(), revision_name=rp.os.getenv('K_REVISION', '')
+        )._value.get()
+        == 1
+    )
 
 
 def test_malformed_document_is_an_error_not_a_value(reader, clock):
@@ -185,7 +190,8 @@ def test_one_mode_write_rolls_every_bucket_back_without_changing_percent(reader,
         assert rp.legacy_sync_mode('synthetic-owner') == 'on'
 
 
-def test_legacy_retirement_read_error_serves_on_even_with_a_dark_lkg(reader, clock, monkeypatch):
+def test_legacy_retirement_read_error_keeps_a_dark_lkg(reader, clock, monkeypatch):
+    # SCA-2965: serving 'on' on a read error re-created legacy jobs after legacy went dark.
     outcomes, _ = reader
     monkeypatch.setattr(rp, 'cohort_bucket', lambda uid, salt: 0)
     outcomes.extend(
@@ -196,8 +202,25 @@ def test_legacy_retirement_read_error_serves_on_even_with_a_dark_lkg(reader, clo
     )
     assert rp.legacy_sync_mode('synthetic-owner') == 'dark'
     clock[0] += 31
-    assert rp.legacy_sync_mode('synthetic-owner') == 'on'
+    assert rp.legacy_sync_mode('synthetic-owner') == 'dark'
+    assert rp.legacy_sync_mode() == 'on'  # ownerless needs legacy-sync AND batch at 100
+    assert rp.ramp_snapshot().source == 'lkg'
     assert rp.runtime_percent('batch-pipeline', env_default=100) == 25
+
+
+def test_legacy_retirement_read_error_keeps_an_on_lkg(reader, clock):
+    # The kill switch: an explicit 'on' survives a read error too.
+    outcomes, _ = reader
+    outcomes.extend(
+        [
+            ramp_doc(legacy_sync='on', percents={'legacy-sync': 100, 'batch-pipeline': 100}),
+            RuntimeError('synthetic read failure'),
+        ]
+    )
+    assert rp.legacy_sync_mode('synthetic-owner') == 'on'
+    clock[0] += 31
+    assert rp.legacy_sync_mode('synthetic-owner') == 'on'
+    assert rp.ramp_snapshot().source == 'lkg'
 
 
 @pytest.mark.parametrize('batch_percent,legacy_percent', [(0, 0), (5, 5), (25, 25), (50, 25), (100, 50), (25, 50)])
@@ -257,11 +280,9 @@ def test_event_loop_cold_path_never_blocks(monkeypatch, clock):
 
 def test_bound_config_modules_read_runtime_percent(monkeypatch):
     monkeypatch.setattr(policy, '_percent_resolver', lambda name, default: {'first-summary': 100.0}.get(name, default))
-    monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_ENABLED', 'true')
-    monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_PERCENT', '0')
-    assert summary_guarantee.enabled('synthetic-owner')
+    assert summary_guarantee.first_summary_pending({'uid': 'synthetic-owner'})
     monkeypatch.setattr(policy, '_percent_resolver', lambda name, default: default)
-    assert not summary_guarantee.enabled('synthetic-owner')
+    assert summary_guarantee.first_summary_pending({'uid': 'synthetic-owner'})
     # After E1 the batch and retire percents come from the policy resolver, which reads _ramp
     # through the same seam (production only; explicit replay flags never read it).
     monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')

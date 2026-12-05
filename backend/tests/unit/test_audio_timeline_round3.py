@@ -42,7 +42,6 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.audio_timeline import CaptureTimeline, ProviderEpochTranslator, UNPLACED_SEGMENT_OFFSET
 from utils.stt.transcript_admission import AdmissionState
 from utils.stt.speaker_identity import ConversationSpeakerIdAllocator
-from utils.episodes import live as episode_live
 
 RATE = 16000
 UID = 'uid-r3'
@@ -322,7 +321,6 @@ def _processor(monkeypatch, store, *, current: Optional[str], photos_sink=None):
     # Historical-clock transport replay exercises the live persistence rollback.
     monkeypatch.setenv('LATE_AUDIO_SYNC_INTAKE_ENABLED', 'false')
     monkeypatch.setattr(conversations_db, 'get_firestore_client', lambda: store)
-    monkeypatch.setattr(episode_live, 'on_realtime_segments', _async_noop)
     from database import capture_coverage as coverage_store
     from routers.listen.coverage import record_committed
 
@@ -541,30 +539,6 @@ async def test_unplaced_retry_after_committed_write_with_lost_ack_is_idempotent(
         ('earlier', 'earlier words'),
         ('ack-lost', 'store once'),
     ]
-
-
-async def test_unplaced_fallback_delivers_retained_identity_to_episode_tracker(monkeypatch):
-    store = StrictFirestore()
-    _seed_row(store, 'conv-fallback', started_at=datetime.fromtimestamp(T0, tz=timezone.utc))
-    processor, _ = _processor(monkeypatch, store, current='conv-fallback')
-    seen = []
-
-    async def observe(uid, segments, cid, source):
-        seen.append((uid, segments, cid, source))
-
-    monkeypatch.setattr(episode_live, 'on_realtime_segments', observe)
-    await processor._persist_v1_unplaced(
-        _v2_segment('retained-id', T0, T0 + 1, 'conv-fallback', text='retained speech')
-    )
-    assert len(seen) == 1 and seen[0][0] == UID and seen[0][2] == 'conv-fallback'
-    segment = seen[0][1][0]
-    assert segment['id'] == 'retained-id' and segment['text'] == 'retained speech'
-    assert segment['start'] == segment['end'] == -1
-    processor.host.user_has_credits = False
-    await processor._persist_v1_unplaced(
-        _v2_segment('retained-without-credits', T0 + 2, T0 + 3, 'conv-fallback', text='still retained')
-    )
-    assert len(seen) == 1  # Persistence never bypasses the existing notes-spend boundary.
 
 
 async def test_resumed_v1_row_is_never_marked_v2(monkeypatch):

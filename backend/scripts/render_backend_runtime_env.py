@@ -6,6 +6,8 @@ import json
 import os
 import re
 import sys
+from collections.abc import Mapping
+from copy import deepcopy
 from pathlib import Path
 from typing import Any, cast
 
@@ -16,10 +18,16 @@ if str(ROOT / 'backend') not in sys.path:
     sys.path.insert(0, str(ROOT / 'backend'))
 
 from scripts.runtime_env_compat import normalize_runtime_manifest  # noqa: E402
+from scripts.runtime_env_canary_ops import compose  # noqa: E402
 
 DEFAULT_MANIFEST = ROOT / 'backend/deploy/runtime_env.yaml'
 ConfigDict = dict[str, Any]
 _DEPLOY_CLOUD_RUN_ENV_SEPARATORS = frozenset({',', '\n', '\r', '\u2028', '\u2029'})
+DESKTOP_CONVERSATIONS_V3_ENV_NAMES = ('CONVERSATIONS_V3', 'CONVERSATIONS_V3_STAGE', 'CONVERSATIONS_V3_FIRST_APP_BUILD')
+# desktop-backend's Firestore database (SCA-6184). Its deploy workflows pass these through from the
+# manifest like every other runtime, so the cutover is one manifest edit; absent means (default).
+DESKTOP_FIRESTORE_DATABASE_ENV_NAMES = ('FIRESTORE_DATABASE_ID', 'OMI_FIRESTORE_DATA_PLANE_DATABASE_ID')
+
 # Env names that once carried an exportable service-account key (or the path to one). A service
 # pinned to an attached runtime identity drops them in the same deploy: its runtime SA deliberately
 # cannot read the key secret, so a lingering ref would fail revision creation.
@@ -197,6 +205,29 @@ def require_sync_lineage_rollout(env: str, env_config: dict[str, Any]) -> None:
         raise ValueError('; '.join(errors))
 
 
+def bind_backend_sync_lease(env_config: ConfigDict, env: str, environ: Mapping[str, str]) -> ConfigDict:
+    """Apply the approved SCA-4463 shadow pair to the two prod Cloud Run readers."""
+    if env != 'prod':
+        return env_config
+    mode = environ.get('BACKEND_SYNC_RECORD_TOKEN_LEASE_MODE', '')
+    epoch = environ.get('BACKEND_SYNC_RECORD_TOKEN_LEASE_DEPLOYED_AT', '')
+    if not mode and not epoch:
+        return env_config
+    if (mode, epoch) != ('shadow', '1795662310'):
+        raise ValueError('Backend/Sync lease override requires both shadow mode and epoch 1795662310')
+    bound = deepcopy(env_config)
+    for service in ('backend', 'backend-sync'):
+        entries = bound['cloud_run']['services'][service]['env']
+        for key, value in {
+            'RECORD_TOKEN_LEASE_MODE': mode,
+            'RECORD_TOKEN_LEASE_DEPLOYED_AT': epoch,
+            'RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT': '0',
+            'RECORD_TOKEN_LEASE_SECONDS': '3600',
+        }.items():
+            entries[key] = {'value': value, 'category': 'rollout'}
+    return bound
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description='Render backend Cloud Run runtime env from the manifest.')
     parser.add_argument('--env', choices=('dev', 'prod'), required=True)
@@ -205,6 +236,8 @@ def main() -> int:
         help='render only this Cloud Run job and the shared network flags; services remain full-environment only',
     )
     parser.add_argument('--manifest', type=Path, default=DEFAULT_MANIFEST)
+    parser.add_argument('--integration-canary-state', type=Path)
+    parser.add_argument('--integration-canary-source')
     parser.add_argument(
         '--state-output',
         type=Path,
@@ -227,6 +260,19 @@ def main() -> int:
     manifest = _load_yaml(args.manifest)
     environments = _as_config_dict(manifest['environments']) or {}
     env_config = _as_config_dict(environments[args.env]) or {}
+    if not args.job and (not args.desktop_state_output or args.state_output):
+        env_config = bind_backend_sync_lease(env_config, args.env, os.environ)
+    if args.integration_canary_state or args.integration_canary_source:
+        if (
+            args.env != 'prod'
+            or args.job
+            or args.desktop_state_output
+            or not (args.integration_canary_state and args.integration_canary_source)
+        ):
+            parser.error('integration canary requires a full prod render and bound source/state')
+        env_config = compose(
+            env_config, json.loads(args.integration_canary_state.read_text()), args.integration_canary_source
+        )
 
     if args.desktop_state_output:
         desktop_state = _render_desktop_backend_state(env_config)
@@ -262,6 +308,22 @@ def main() -> int:
             # deploy action binds the same selected-environment reference directly,
             # without copying credential-shaped mappings through workflow outputs.
             _emit_output('firestore_read_env_vars', firestore_read_env_vars)
+            _emit_output(
+                'conversations_v3_env_vars',
+                '\n'.join(
+                    f'{name}={_escape_deploy_cloud_run_env_value(desktop_env[name])}'
+                    for name in DESKTOP_CONVERSATIONS_V3_ENV_NAMES
+                    if name in desktop_env
+                ),
+            )
+            _emit_output(
+                'firestore_database_env_vars',
+                '\n'.join(
+                    f'{name}={_escape_deploy_cloud_run_env_value(desktop_env[name])}'
+                    for name in DESKTOP_FIRESTORE_DATABASE_ENV_NAMES
+                    if name in desktop_env
+                ),
+            )
             return 0
 
     if not args.job:
@@ -335,8 +397,12 @@ def main() -> int:
             )
         )
     if args.state_output:
+        state = _render_cloud_run_state(env_config)
+        if args.integration_canary_state:
+            for service, service_config in env_config['cloud_run']['services'].items():
+                state['services'][service]['forbidden_env'] = list(service_config.get('forbidden_env', []))
         args.state_output.write_text(
-            json.dumps(_render_cloud_run_state(env_config), indent=2, sort_keys=True) + '\n',
+            json.dumps(state, indent=2, sort_keys=True) + '\n',
             encoding='utf-8',
         )
     for name, value in rendered_outputs:
