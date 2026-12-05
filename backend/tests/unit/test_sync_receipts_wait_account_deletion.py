@@ -21,6 +21,7 @@ from config import reliability_experiments
 from database import redis_db, sync_jobs
 from models.sync_job_status import SyncReceiptsWaitRequest
 from routers import sync
+from utils.stt import pod_drain
 from utils.sync import completed_status
 
 OWNER = 'owner'
@@ -233,4 +234,15 @@ async def test_an_empty_answer_reads_no_marker(monkeypatch):
     monkeypatch.setattr(sync, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
     answer = await asyncio.wait_for(harness.start('job-a'), 2)
     assert answer == {'receipts': [], 'fallback': []}
+    assert harness.marker_reads == []
+
+
+@pytest.mark.asyncio
+async def test_sigterm_releases_an_already_waiting_request_without_returning_job_ids(monkeypatch):
+    monkeypatch.setattr(pod_drain, '_draining', False)
+    harness = Harness(monkeypatch, jobs={'job-a': legacy_job('processing')})
+    waiter = harness.start('job-a')
+    await asyncio.wait_for(harness.listening.wait(), 2)
+    pod_drain.mark_draining()
+    assert await asyncio.wait_for(waiter, 2) == {'receipts': [], 'fallback': []}
     assert harness.marker_reads == []
