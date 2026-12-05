@@ -15,8 +15,8 @@ import database.action_items as action_items_db
 import database.conversations as conversations_db
 import database.redis_db as redis_db
 from database.firestore_transaction_retry import FirestoreContentionExhausted
-from database.legal_holds import DestructiveOperationInProgress
-from utils.task_intelligence.task_source_validation import TaskSourceValidationError
+from database.legal_holds import DestructiveOperationInProgress, external_write_fence
+from utils.task_intelligence.task_source_validation import TaskSourceValidationError, validate_task_sources
 from utils.retrieval.tool_services.action_items import (
     create_action_item as create_task,
     create_action_items_batch as create_tasks,
@@ -387,30 +387,17 @@ def _upsert_created_action_item_vector(
     *,
     idempotent: bool,
 ) -> None:
-    """Keep gate refusals from turning a committed create into an HTTP 500."""
+    """Keep keyed creates retryable when their post-commit vector write is unavailable."""
     try:
-        upsert_action_item_vector(uid, action_item_id, description)
-        return
+        vector = upsert_action_item_vector(uid, action_item_id, description)
     except DestructiveOperationInProgress as error:
         if idempotent:
             raise account_gate_busy_http_exception() from error
+        raise
 
-    deadline = time.monotonic() + ACTION_ITEM_VECTOR_GATE_RETRY_BUDGET_SECONDS
-    while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            break
-        time.sleep(min(ACTION_ITEM_VECTOR_GATE_RETRY_INTERVAL_SECONDS, remaining))
-        try:
-            upsert_action_item_vector(uid, action_item_id, description)
-            return
-        except DestructiveOperationInProgress:
-            continue
+    if vector is not None:
+        return
 
-    # Older clients can omit Idempotency-Key, so never return a retryable
-    # response after the Firestore commit. Persist a named repair task before
-    # returning success; the task only repeats the fenced, stable-ID vector
-    # upsert and reschedules itself while the gate is held.
     try:
         enqueue_action_item_vector_retry(uid, action_item_id)
     except Exception as error:  # noqa: BLE001 - indexing is post-commit maintenance
@@ -423,6 +410,92 @@ def _upsert_created_action_item_vector(
             from_mode='action_item_vector_gate',
             to_mode='best_effort',
             reason='enqueue_failed',
+            outcome='degraded',
+            log=logger,
+        )
+        if idempotent:
+            raise HTTPException(status_code=503, detail="Service temporarily unavailable") from error
+
+
+def _upsert_unkeyed_action_item_vector_before_create(uid: str, action_item_id: str, description: str) -> bool:
+    """Do not commit an unkeyed item until its vector or repair task is durable.
+
+    Returns True when the vector is already written, or False when a task was
+    persisted before the Firestore create.
+    """
+    deadline: float | None = None
+    last_gate_error: DestructiveOperationInProgress | None = None
+
+    while True:
+        try:
+            vector = upsert_action_item_vector(uid, action_item_id, description)
+        except DestructiveOperationInProgress as error:
+            if deadline is None:
+                deadline = time.monotonic() + ACTION_ITEM_VECTOR_GATE_RETRY_BUDGET_SECONDS
+            last_gate_error = error
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                time.sleep(min(ACTION_ITEM_VECTOR_GATE_RETRY_INTERVAL_SECONDS, remaining))
+                continue
+
+            # Queue the repair before the Firestore create. If enqueue fails, the
+            # caller receives a safe retryable response while no item is committed.
+            try:
+                enqueue_action_item_vector_retry(uid, action_item_id)
+            except Exception as enqueue_error:  # noqa: BLE001 - fail closed before commit
+                logger.error(
+                    'event=action_item_vector outcome=durable_retry_schedule_failed exception_type=%s',
+                    type(enqueue_error).__name__,
+                )
+                record_fallback(
+                    component='other',
+                    from_mode='action_item_vector_gate',
+                    to_mode='best_effort',
+                    reason='enqueue_failed',
+                    outcome='degraded',
+                    log=logger,
+                )
+                raise account_gate_busy_http_exception() from last_gate_error
+            return False
+
+        if vector is not None:
+            return True
+
+        # Provider/index failures also need a durable task before the item write.
+        try:
+            enqueue_action_item_vector_retry(uid, action_item_id)
+        except Exception as enqueue_error:  # noqa: BLE001 - fail closed before commit
+            logger.error(
+                'event=action_item_vector outcome=durable_retry_schedule_failed exception_type=%s',
+                type(enqueue_error).__name__,
+            )
+            record_fallback(
+                component='other',
+                from_mode='action_item_vector_gate',
+                to_mode='best_effort',
+                reason='enqueue_failed',
+                outcome='degraded',
+                log=logger,
+            )
+            raise HTTPException(status_code=503, detail="Service temporarily unavailable") from None
+        return False
+
+
+def _discard_uncommitted_action_item_vector(uid: str, action_item_id: str) -> None:
+    """Best-effort cleanup when validation fails after the pre-commit vector write."""
+    try:
+        with external_write_fence(uid):
+            delete_action_item_vector(uid, action_item_id)
+    except Exception as error:  # noqa: BLE001 - preserve the create failure
+        logger.error(
+            'event=action_item_vector outcome=precommit_cleanup_failed exception_type=%s',
+            type(error).__name__,
+        )
+        record_fallback(
+            component='other',
+            from_mode='action_item_vector_precommit',
+            to_mode='orphaned_vector',
+            reason='cleanup_failed',
             outcome='degraded',
             log=logger,
         )
@@ -446,14 +519,47 @@ def create_action_item(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     action_item_data = request.storage_payload()
 
-    try:
-        action_item_id = create_task(uid, action_item_data, idempotency_key=_client_idempotency_key(idempotency_key))
-    except TaskSourceValidationError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except FirestoreContentionExhausted as exc:
-        raise HTTPException(status_code=503, detail="Service temporarily unavailable") from exc
-    except action_items_db.TaskRelationshipConflictError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    request_idempotency_key = _client_idempotency_key(idempotency_key)
+    if request_idempotency_key:
+        try:
+            action_item_id = create_task(uid, action_item_data, idempotency_key=request_idempotency_key)
+        except TaskSourceValidationError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except FirestoreContentionExhausted as exc:
+            raise HTTPException(status_code=503, detail="Service temporarily unavailable") from exc
+        except action_items_db.TaskRelationshipConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+    else:
+        action_item_id = uuid.uuid4().hex
+        vector_written = False
+        try:
+            validate_task_sources(uid, [action_item_data])
+            vector_written = _upsert_unkeyed_action_item_vector_before_create(
+                uid,
+                action_item_id,
+                str(action_item_data.get('description') or ''),
+            )
+            action_item_id = action_items_db.create_action_item(
+                uid,
+                action_item_data,
+                document_id=action_item_id,
+                check_undo_removals=bool(action_item_data.get('conversation_id')),
+            )
+        except TaskSourceValidationError as exc:
+            if vector_written:
+                _discard_uncommitted_action_item_vector(uid, action_item_id)
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except FirestoreContentionExhausted as exc:
+            raise HTTPException(status_code=503, detail="Service temporarily unavailable") from exc
+        except action_items_db.TaskRelationshipConflictError as exc:
+            if vector_written:
+                _discard_uncommitted_action_item_vector(uid, action_item_id)
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except Exception:
+            # The Firestore transaction may have committed even if its response
+            # was lost. Keep a possibly matching vector rather than deleting it
+            # and leaving a committed item unindexed.
+            raise
     action_item = action_items_db.get_action_item(uid, action_item_id)
 
     if not action_item:
@@ -473,12 +579,8 @@ def create_action_item(
             deleted=bool(action_item.get('deleted')),
         )
 
-    _upsert_created_action_item_vector(
-        uid,
-        action_item_id,
-        response.description,
-        idempotent=bool(_client_idempotency_key(idempotency_key)),
-    )
+    if request_idempotency_key:
+        _upsert_created_action_item_vector(uid, action_item_id, response.description, idempotent=True)
 
     def _run_auto_sync():
         asyncio.run(auto_sync_action_item(uid, action_item, skip_apple_reminders=True))

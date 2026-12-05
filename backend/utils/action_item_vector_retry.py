@@ -1,10 +1,11 @@
-"""Durable Cloud Tasks retries for action-item vector writes refused by a gate."""
+"""Durable Cloud Tasks retries for action-item vector writes that cannot complete inline."""
 
 from __future__ import annotations
 
 import base64
 import hashlib
 import hmac
+import logging
 import os
 import time
 from typing import Any
@@ -20,12 +21,17 @@ from utils.observability.fallback import record_fallback
 
 ACTION_ITEM_VECTOR_RETRY_KIND = 'action_item_vector_retry'
 ACTION_ITEM_VECTOR_RETRY_MAX_DELAY_SECONDS = 300
-ACTION_ITEM_VECTOR_RETRY_MAX_ATTEMPTS = 5
+ACTION_ITEM_VECTOR_RETRY_MAX_ATTEMPTS = 293
+ACTION_ITEM_VECTOR_RETRY_INITIAL_DELAY_SECONDS = 60
+ACTION_ITEM_VECTOR_ITEM_CREATION_GRACE_ATTEMPTS = 2
 _UID_TOKEN_AAD = b'action-item-vector-retry-uid-v1'
 _UID_TOKEN_KEY = hmac.digest(ENCRYPTION_SECRET, _UID_TOKEN_AAD, 'sha256')
+logger = logging.getLogger(__name__)
 
 
 def _retry_delay_seconds(attempt: int) -> int:
+    if attempt == 0:
+        return ACTION_ITEM_VECTOR_RETRY_INITIAL_DELAY_SECONDS
     return min(2 ** min(attempt + 1, 9), ACTION_ITEM_VECTOR_RETRY_MAX_DELAY_SECONDS)
 
 
@@ -108,7 +114,7 @@ def parse_action_item_vector_retry_payload(payload: Any) -> tuple[str, str, str,
     return uid_hash, uid_token, action_item_id, attempt
 
 
-def _record_terminal_retry(reason: str) -> None:
+def _record_terminal_retry(uid: str, action_item_id: str, reason: str, *, repair_required: bool = False) -> None:
     record_fallback(
         component='other',
         from_mode='action_item_vector_retry',
@@ -116,11 +122,19 @@ def _record_terminal_retry(reason: str) -> None:
         reason=reason,
         outcome='exhausted',
     )
+    if repair_required:
+        uid_hash = hashlib.sha256(uid.encode('utf-8')).hexdigest()
+        logger.error(
+            'event=action_item_vector_repair status=required uid_hash=%s action_item_id=%s reason=%s',
+            uid_hash,
+            action_item_id,
+            reason,
+        )
 
 
 def _reschedule_or_exhaust(uid: str, action_item_id: str, attempt: int, reason: str) -> str:
     if attempt + 1 >= ACTION_ITEM_VECTOR_RETRY_MAX_ATTEMPTS:
-        _record_terminal_retry(reason)
+        _record_terminal_retry(uid, action_item_id, reason, repair_required=True)
         return 'exhausted'
     enqueue_action_item_vector_retry(uid, action_item_id, attempt=attempt + 1)
     return 'rescheduled'
@@ -139,14 +153,17 @@ def run_action_item_vector_retry(payload: Any) -> str:
     if uid is None:
         return 'invalid_payload'
     if account_deletion_blocks_user_work(uid):
-        _record_terminal_retry('policy')
+        _record_terminal_retry(uid, action_item_id, 'policy')
         return 'account_blocked'
     action_item = action_items_db.get_action_item(uid, action_item_id)
     if action_item is None:
-        _record_terminal_retry('input_missing')
+        if attempt < ACTION_ITEM_VECTOR_ITEM_CREATION_GRACE_ATTEMPTS:
+            enqueue_action_item_vector_retry(uid, action_item_id, attempt=attempt + 1)
+            return 'rescheduled'
+        _record_terminal_retry(uid, action_item_id, 'input_missing')
         return 'item_missing'
     if action_item.get('deleted'):
-        _record_terminal_retry('policy')
+        _record_terminal_retry(uid, action_item_id, 'policy')
         return 'item_deleted'
     try:
         vector = upsert_action_item_vector(uid, action_item_id, action_item.get('description') or '')
