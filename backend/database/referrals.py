@@ -31,17 +31,9 @@ def claim_referral_trial(
     path, and the claim endpoint answers 503 so the client can retry.
     Programming errors are never reported as a database failure.
     """
-    if (
-        not isinstance(referred_uid, str)
-        or not referred_uid.strip()
-        or referred_uid != referred_uid.strip()
-    ):
+    if not isinstance(referred_uid, str) or not referred_uid.strip() or referred_uid != referred_uid.strip():
         return False, "invalid_referred_uid"
-    if (
-        not isinstance(referrer_uid, str)
-        or not referrer_uid.strip()
-        or referrer_uid != referrer_uid.strip()
-    ):
+    if not isinstance(referrer_uid, str) or not referrer_uid.strip() or referrer_uid != referrer_uid.strip():
         return False, "invalid_referrer_uid"
 
     try:
