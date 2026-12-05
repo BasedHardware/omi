@@ -322,6 +322,22 @@ class AuditRun {
     final name = step == null ? scenario.id : '${scenario.id}-$step';
     expect(_shots.any((s) => s['file'] == '$name.png'), isFalse, reason: 'duplicate capture name $name');
     if (_write) {
+      await tester.runAsync(() async {
+        for (final element in find.byType(Image).evaluate()) {
+          try {
+            await precacheImage((element.widget as Image).image, element);
+          } catch (_) {}
+        }
+        for (final element in find.byType(DecoratedBox).evaluate()) {
+          final decoration = (element.widget as DecoratedBox).decoration;
+          if (decoration is BoxDecoration && decoration.image != null) {
+            try {
+              await precacheImage(decoration.image!.image, element);
+            } catch (_) {}
+          }
+        }
+      });
+      await tester.pump();
       final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(_surface));
       await tester.runAsync(() async {
         final image = await boundary.toImage(pixelRatio: 2);

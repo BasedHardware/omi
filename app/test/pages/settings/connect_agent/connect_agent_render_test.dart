@@ -1,187 +1,68 @@
-import 'dart:convert';
-import 'dart:io';
-import 'dart:ui' as ui;
-
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
-import 'package:omi/l10n/app_localizations.dart';
-import 'package:omi/pages/home/widgets/home_agent_card.dart';
 import 'package:omi/pages/home/widgets/recap_notification_sheet.dart';
 import 'package:omi/pages/onboarding/ai_tools/ai_tools_step.dart';
 import 'package:omi/pages/settings/connect_agent/connect_agent_page.dart';
-import 'package:omi/pages/settings/connect_agent/settings_gear_hint.dart';
 import 'package:omi/services/agent_connect/agent_card_gate.dart';
 import 'package:omi/services/notifications/recap_notification_ask.dart';
 import 'package:omi/ui/ui.dart';
 
 import '../../../helpers/daily_summary_fixtures.dart';
-import '../../../helpers/sfpro_font_fixtures.dart';
+import '../../../helpers/render_shells.dart';
 import 'connect_agent_fixture.dart';
 
-/// Renders every Connect an Agent state on an iPhone-sized screen with the app's real fonts and
-/// asserts each lays out without overflow. With
-/// `--dart-define=CONNECT_AGENT_RENDER_OUTPUT=<dir>` it also writes the PNGs used as PR evidence.
-Future<void> _loadFonts() async {
-  final manifest = jsonDecode(await rootBundle.loadString('FontManifest.json')) as List;
-  for (final family in manifest) {
-    final loader = FontLoader(family['family'] as String);
-    for (final font in family['fonts'] as List) {
-      loader.addFont(rootBundle.load(font['asset'] as String));
-    }
-    await loader.load();
-  }
-  for (final family in [
-    '.SF UI Text',
-    '.SF UI Display',
-    '.SF Pro Text',
-    '.SF Pro Display',
-    'SF Pro Display',
-    'CupertinoSystemText',
-    'CupertinoSystemDisplay',
-    'FlutterTest',
-    'Roboto'
-  ]) {
-    final loader = FontLoader(family);
-    for (final font in ['REGULAR', 'MEDIUM', 'BOLD']) {
-      loader.addFont(sfProFont('SFPRODISPLAY$font.OTF'));
-    }
-    await loader.load();
-  }
-  // The prompt preview asks for `monospace`, then Menlo, which iOS provides. Use a local monospace
-  // face for the evidence when the machine has one; the layout assertions do not depend on it.
-  const courier = '/System/Library/Fonts/Supplemental/Courier New.ttf';
-  if (File(courier).existsSync()) {
-    for (final family in ['monospace', 'Menlo']) {
-      final mono = FontLoader(family)..addFont(Future.value(ByteData.sublistView(File(courier).readAsBytesSync())));
-      await mono.load();
-    }
-  }
-}
-
-/// On a phone, text with no family (the app bar title) uses the system font; the test engine's
-/// default is a placeholder face, so the evidence theme names SF Pro for it.
-ThemeData _evidenceTheme([Brightness brightness = Brightness.dark]) {
-  final theme = buildOmiTheme(brightness: brightness);
-  return theme.copyWith(
-    appBarTheme: theme.appBarTheme.copyWith(
-      titleTextStyle: theme.appBarTheme.titleTextStyle?.copyWith(fontFamily: 'SF Pro Display'),
-    ),
-  );
-}
-
+/// Renders every Connect an Agent state on an iPhone-sized screen inside realistic app shells
+/// (populated Home feed, real onboarding backdrop, and sheet over Home) and asserts each lays out
+/// without overflow. With `--dart-define=OMI_RENDER_OUTPUT=<dir>` (or legacy
+/// `CONNECT_AGENT_RENDER_OUTPUT=<dir>`) it also writes the PNGs used as PR evidence.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(_loadFonts);
+  setUpAll(loadFonts);
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     SharedPreferencesUtil().uid = 'render-uid';
   });
-  const output = String.fromEnvironment('CONNECT_AGENT_RENDER_OUTPUT');
-  final boundary = GlobalKey();
+  const legacyOutput = String.fromEnvironment('CONNECT_AGENT_RENDER_OUTPUT');
 
-  Future<void> writeFrame(WidgetTester tester, String name) async {
-    if (output.isEmpty) return;
-    // Logo PNGs decode off the fake clock: let them land before the frame is captured.
-    await tester.runAsync(() async {
-      for (final element in find.byType(Image).evaluate()) {
-        await precacheImage((element.widget as Image).image, element);
-      }
-    });
-    await tester.pump();
-    await tester.runAsync(() async {
-      final render = boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-      final image = await render.toImage(pixelRatio: 3);
-      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      await Directory(output).create(recursive: true);
-      await File('$output/$name.png').writeAsBytes(bytes!.buffer.asUint8List());
-    });
-  }
-
-  /// Checks the frame, writes it when an output directory is set, and clears the platform
-  /// override before the test ends (the binding asserts it is unset).
-  Future<void> shoot(WidgetTester tester, String name) async {
-    expect(tester.takeException(), isNull, reason: '$name rendered with an exception');
-    await writeFrame(tester, name);
-    debugDefaultTargetPlatformOverride = null;
-  }
+  Future<void> shoot(WidgetTester tester, String name) => captureRenderFrame(tester, name, outputDir: legacyOutput);
 
   Future<FakeAgentBackend> pump(
     WidgetTester tester,
     FakeAgentBackend backend, {
-    Widget? home,
     Brightness brightness = Brightness.dark,
   }) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    OmiColors.active = OmiColors.forBrightness(brightness);
-    await tester.pumpWidget(RepaintBoundary(
-      key: boundary,
-      child: MaterialApp(
-        debugShowCheckedModeBanner: false,
-        theme: _evidenceTheme(brightness),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: home ?? ConnectAgentPage(service: backend.service()),
-      ),
-    ));
-    await settle(tester);
+    await pumpRenderApp(
+      tester,
+      ConnectAgentPage(service: backend.service()),
+      brightness: brightness,
+      includeDefaultProviders: false,
+    );
     return backend;
   }
 
-  /// Home's agent card on a Home-like page, with the gear the dismiss hint points at.
-  Widget homeWithCard(GlobalKey gear, {Set<AiTool>? tools}) {
-    final gate = AgentCardGate(hasAnyConnection: () async => false);
-    if (tools != null) gate.saveAiTools(tools);
-    SettingsGearAnchor.current = gear;
-    addTearDown(() => SettingsGearAnchor.current = null);
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Home'),
-        actions: [
-          IconButton(key: gear, icon: Icon(Icons.settings, color: OmiColors.textSecondary), onPressed: () {}),
-        ],
-      ),
-      body: ListView(
-        children: [
-          HomeAgentCard(
-            fallback: const SizedBox.shrink(),
-            gate: gate,
-            hasConversation: true,
-            openConnect: (_) async {},
-          ),
-        ],
-      ),
-    );
-  }
-
   testWidgets('H1 Home agent card', (tester) async {
-    await pump(tester, FakeAgentBackend(), home: homeWithCard(GlobalKey()));
+    await pumpHomeShell(tester, showAgentCard: true);
     expect(find.byKey(const ValueKey('home_agent_card')), findsOneWidget);
     await shoot(tester, 'h1-home-agent-card');
   });
 
   testWidgets('H1L Home agent card, light, after answering Claude', (tester) async {
-    await pump(
+    await pumpHomeShell(
       tester,
-      FakeAgentBackend(),
-      home: homeWithCard(GlobalKey(), tools: {AiTool.claude}),
       brightness: Brightness.light,
+      showAgentCard: true,
+      agentCardTools: {AiTool.claude},
     );
+    expect(find.byKey(const ValueKey('home_agent_card')), findsOneWidget);
     await shoot(tester, 'h1l-home-agent-card-light');
   });
 
   testWidgets('H2 gear callout after dismissing the card, light', (tester) async {
-    await pump(tester, FakeAgentBackend(), home: homeWithCard(GlobalKey()), brightness: Brightness.light);
+    await pumpHomeShell(tester, brightness: Brightness.light, showAgentCard: true);
     await tester.drag(find.byKey(const ValueKey('home_agent_card')), const Offset(-500, 0));
     await settle(tester);
     expect(find.byKey(const ValueKey('home_agent_card')), findsNothing);
@@ -191,16 +72,14 @@ void main() {
   });
 
   testWidgets('O1 onboarding: which AI do you use', (tester) async {
-    await pump(tester, FakeAgentBackend(),
-        home: Scaffold(body: AiToolsStep(goNext: () {}, openConnect: (_, __) async {})));
+    await pumpOnboardingShell(tester, AiToolsStep(goNext: () {}, openConnect: (_, __) async {}));
     await shoot(tester, 'o1-onboarding-ai-tools');
   });
 
   testWidgets('O1L onboarding: which AI do you use, light', (tester) async {
-    await pump(
+    await pumpOnboardingShell(
       tester,
-      FakeAgentBackend(),
-      home: Scaffold(body: AiToolsStep(goNext: () {}, openConnect: (_, __) async {})),
+      AiToolsStep(goNext: () {}, openConnect: (_, __) async {}),
       brightness: Brightness.light,
     );
     await shoot(tester, 'o1l-onboarding-ai-tools-light');
@@ -214,29 +93,17 @@ void main() {
   });
 
   testWidgets('R1 recap notification ask, light', (tester) async {
-    await pump(
+    await pumpSheetOnShell(
       tester,
-      FakeAgentBackend(),
-      brightness: Brightness.light,
-      home: Builder(
-        builder: (context) => Scaffold(
-          body: Center(
-            child: TextButton(
-              onPressed: () => showRecapNotificationSheet(
-                context,
-                check: RecapNotificationCheck(recap: sampleRecap(), status: OmiPermissionStatus.askable),
-                track: (_, __) {},
-                request: () async => true,
-                openSettings: () async => true,
-              ),
-              child: const Text('ask'),
-            ),
-          ),
-        ),
+      (context) => showRecapNotificationSheet(
+        context,
+        check: RecapNotificationCheck(recap: sampleRecap(), status: OmiPermissionStatus.askable),
+        track: (_, __) {},
+        request: () async => true,
+        openSettings: () async => true,
       ),
+      brightness: Brightness.light,
     );
-    await tester.tap(find.text('ask'));
-    await settle(tester);
     await shoot(tester, 'r1-recap-notification-ask-light');
   });
 

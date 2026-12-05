@@ -3,39 +3,31 @@
 // The frame mirrors HomePage's layout; its Ask Omi bar is HomePage._buildChatBar's widget.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
-import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/conversation.dart' show ConversationPhoto;
 import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/backend/schema/review.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/backend/http/api_result.dart';
-import 'package:omi/pages/activity/activity_bell_button.dart';
 import 'package:omi/pages/activity/activity_page.dart';
 import 'package:omi/pages/activity/activity_seen.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
-import 'package:omi/pages/home/home_content.dart';
-import 'package:omi/pages/home/widgets/battery_info_widget.dart';
-import 'package:omi/pages/home/widgets/home_tab_switcher.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/capture/home_row_telemetry.dart';
 import 'package:omi/services/sockets/local_stt_failure.dart';
 import 'package:omi/providers/conversation_provider.dart';
-import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/services/wals/wal.dart';
-import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/enums.dart';
-import 'package:omi/widgets/home_bottom_bar.dart';
-import 'package:omi/widgets/header_circle_button.dart';
 
+import '../../../test/helpers/render_shells.dart';
 import '../fakes.dart';
 import '../harness.dart';
 
@@ -202,79 +194,8 @@ Future<({List<DailySummary> items, bool ok})> _noRecaps() async => (items: const
 
 final auditPendant = BtDevice(id: 'd1', name: 'Omi Device', type: DeviceType.omi, rssi: -40);
 
-/// Home as HomePage lays it out: header (device chip, settings), content, the tab bar, and the
-/// [Ask Omi | record] row floating above it.
-/// Mirrors HomePage's layout: the header, the Home | Tasks switcher, Home, and the floating
-/// Ask Omi row.
-class HomeFrame extends StatelessWidget {
-  const HomeFrame({super.key, this.tasks, this.activitySeen});
-
-  /// The bell's state; null uses the app's.
-  final ActivitySeen? activitySeen;
-
-  /// The Tasks page to show instead of Home (Tasks selected in the switcher; no chat bar there).
-  final Widget? tasks;
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: OmiColors.surface0,
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        backgroundColor: Theme.of(context).colorScheme.surface,
-        titleSpacing: NavigationToolbar.kMiddleSpacing - (kMinTapTarget - kHeaderCircleDiameter) / 2,
-        title: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          const Flexible(
-            child: Padding(
-              padding: EdgeInsets.only(left: (kMinTapTarget - kHeaderCircleDiameter) / 2),
-              child: BatteryInfoWidget(),
-            ),
-          ),
-          Row(children: [
-            HeaderCircleButton(
-              semanticLabel: 'Filter by date',
-              onTap: () {},
-              icon: FaIcon(FontAwesomeIcons.calendar, size: 16, color: OmiColors.textSecondary),
-            ),
-            HeaderCircleButton(
-              semanticLabel: 'Search',
-              onTap: () {},
-              icon: Icon(Icons.search, size: 20, color: OmiColors.textSecondary),
-            ),
-            ActivityBellButton(seen: activitySeen),
-            HeaderCircleButton(
-              semanticLabel: 'Settings',
-              onTap: () {},
-              icon: FaIcon(FontAwesomeIcons.gear, size: 16, color: OmiColors.textSecondary),
-            ),
-          ]),
-        ]),
-      ),
-      body: Stack(children: [
-        Column(children: [
-          HomeTabSwitcher(onTabTap: (_, __) {}),
-          Expanded(child: tasks ?? const HomeContentPage()),
-        ]),
-        if (tasks == null) const HomeChatBarBackdrop(),
-        if (tasks == null)
-          Positioned(
-            left: 16,
-            right: 16,
-            bottom: homeChatBarOffset(context),
-            child: const _AskOmiBar(),
-          ),
-      ]),
-    );
-  }
-}
-
-/// Copy of HomePage._buildChatBar's look.
-class _AskOmiBar extends StatelessWidget {
-  const _AskOmiBar();
-
-  @override
-  Widget build(BuildContext context) => const HomeAskOmiButton();
-}
+/// Shared Home shell used across visual audit scenarios and unit render tests.
+typedef HomeFrame = HomeRenderShell;
 
 Future<void> _runHome(
   AuditRun a,
@@ -291,6 +212,7 @@ Future<void> _runHome(
             ? AuditDeviceProvider(connected: true, battery: 72, device: auditPendant)
             : AuditDeviceProvider()),
     ChangeNotifierProvider<CaptureProvider>.value(value: AuditCaptureProvider(live)),
+    ChangeNotifierProvider<ConversationProvider>.value(value: seededHomeConversationProvider()),
     if (call) ChangeNotifierProvider<PhoneCallProvider>.value(value: _CallInProgress()),
   ]);
   if (tap != null) await a.tap(tap);
@@ -300,37 +222,13 @@ Future<void> _runHome(
 
 /// Home's list: five conversations, with the live row in [live]'s state.
 Future<void> _runFeed(AuditRun a, {AuditLive live = AuditLive.idle}) async {
-  final now = DateTime.now();
-  ServerConversation convo(String id, String title, String emoji, DateTime at, int minutes) => ServerConversation(
-        id: id,
-        createdAt: at,
-        startedAt: at,
-        finishedAt: at.add(Duration(minutes: minutes)),
-        structured: Structured(title, 'Overview', emoji: emoji, category: 'work'),
-        status: ConversationStatus.completed,
-      );
-  final today = DateTime(now.year, now.month, now.day);
-  final items = [
-    convo('h1', 'Device Connection Troubleshooting', '🔧', today.add(const Duration(hours: 9, minutes: 12)), 2),
-    convo('h2', 'Trying to Identify a Place', '📍', today.subtract(const Duration(hours: 1, minutes: 42)), 3),
-    convo('h3', 'Dinner, a Mall Walk, and Plans for Tomorrow', '🍽️',
-        today.subtract(const Duration(hours: 2, minutes: 50)), 49),
-    convo('h4', 'Omi Reliability Talk on Stage', '🎤', today.subtract(const Duration(hours: 9)), 31),
-    convo('h5', 'Weekly Sync', '📅', today.subtract(const Duration(days: 6, hours: 7)), 32),
-  ];
-  final conversations = ConversationProvider(
-    conversationListFetcher: () async => (items: items, ok: true),
-    isSignedIn: () => true,
-  )
-    ..conversations = items
-    ..groupConversationsByDate();
   await a.pump(const HomeFrame(), scaffold: false, providers: [
     ChangeNotifierProvider<DeviceProvider>.value(
         value: live == AuditLive.idle
             ? AuditDeviceProvider()
             : AuditDeviceProvider(connected: true, battery: 89, device: auditPendant)),
     ChangeNotifierProvider<CaptureProvider>.value(value: AuditCaptureProvider(live)),
-    ChangeNotifierProvider<ConversationProvider>.value(value: conversations),
+    ChangeNotifierProvider<ConversationProvider>.value(value: seededHomeConversationProvider()),
   ]);
   await a.shot(live == AuditLive.idle ? 'Open the app: Home' : 'Open the app while recording');
 }

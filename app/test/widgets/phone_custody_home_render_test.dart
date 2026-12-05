@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
@@ -18,7 +17,7 @@ import 'package:omi/ui/ui.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 import '../support/custody_test_helpers.dart';
 import '../support/typed_conversation_screen.dart';
-import '../helpers/sfpro_font_fixtures.dart';
+import '../helpers/real_fonts.dart';
 
 class _EnvFields implements EnvFields {
   const _EnvFields();
@@ -28,38 +27,11 @@ class _EnvFields implements EnvFields {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
-Future<void> _loadFonts() async {
-  final manifest = jsonDecode(await rootBundle.loadString('FontManifest.json')) as List;
-  for (final family in manifest) {
-    final loader = FontLoader(family['family'] as String);
-    for (final font in family['fonts'] as List) {
-      loader.addFont(rootBundle.load(font['asset'] as String));
-    }
-    await loader.load();
-  }
-  for (final family in [
-    '.SF UI Text',
-    '.SF UI Display',
-    '.SF Pro Text',
-    '.SF Pro Display',
-    'CupertinoSystemText',
-    'CupertinoSystemDisplay',
-    'FlutterTest',
-    'Roboto'
-  ]) {
-    final loader = FontLoader(family);
-    for (final weight in ['REGULAR', 'MEDIUM', 'BOLD']) {
-      loader.addFont(sfProFont('SFPRODISPLAY$weight.OTF'));
-    }
-    await loader.load();
-  }
-}
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
     Env.init(const _EnvFields());
-    await _loadFonts();
+    await loadFonts();
   });
   for (final processing in [false, true]) {
     testWidgets('only explicit Transcribe Later recordings are rows, on Home while processing (processing=$processing)',
