@@ -1,0 +1,143 @@
+{
+  "name": "trusted_sync_burst_across_recordings",
+  "description": "Three individually published device recordings arrive in a short sync burst behind newer speech. Their recorded pauses are below the outline gap.",
+  "env": {
+    "CONVERSATIONS_V3_SETTLE_OLDER_OWNERS": ""
+  },
+  "origins": [
+    {
+      "id": "Device",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "Newer",
+      "origin": "Device",
+      "audio": [
+        2220,
+        2520
+      ],
+      "transcript_at": 2535,
+      "speech": [
+        {
+          "fill": [
+            2221,
+            2519
+          ],
+          "every": 4,
+          "words": 11,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "sync": [
+    {
+      "id": "First",
+      "origin": "Device",
+      "audio": [
+        0,
+        100
+      ],
+      "arrives_at": 2695,
+      "speech": [
+        {
+          "fill": [
+            1,
+            99
+          ],
+          "every": 4,
+          "words": 11,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Second",
+      "origin": "Device",
+      "audio": [
+        165,
+        265
+      ],
+      "arrives_at": 2765,
+      "speech": [
+        {
+          "fill": [
+            166,
+            264
+          ],
+          "every": 4,
+          "words": 11,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Third",
+      "origin": "Device",
+      "audio": [
+        326,
+        426
+      ],
+      "arrives_at": 2840,
+      "speech": [
+        {
+          "fill": [
+            327,
+            425
+          ],
+          "every": 4,
+          "words": 11,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "conversation_of": "First",
+      "at": 2740,
+      "holders": 1,
+      "on_home": true
+    },
+    {
+      "conversation_of": "First",
+      "at": 2790,
+      "recordings": [
+        "First",
+        "Second"
+      ],
+      "holders": 1
+    },
+    {
+      "conversation_of": "Third",
+      "recordings": [
+        "First",
+        "Second",
+        "Third"
+      ],
+      "holders": 1,
+      "on_home": true
+    },
+    {
+      "conversation_of": "Newer",
+      "recordings": [
+        "Newer"
+      ],
+      "holders": 1
+    }
+  ]
+}

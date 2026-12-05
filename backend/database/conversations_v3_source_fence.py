@@ -43,6 +43,7 @@ def speech_moved(recording, current):
     return bool(
         fence is not None
         and current
+        and not recording.get('_v3_exact_capture_input')
         and not recording.get('_v3_derive')
         and not (recording.get('v3_manual_end') and not recording.get('transcript_segments'))
         and not recording.get('_v3_rederive_live')

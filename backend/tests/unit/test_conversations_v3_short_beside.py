@@ -6,6 +6,8 @@ home_short_beside_conversation.
 
 from datetime import datetime, timedelta, timezone
 
+from typing import Any
+
 from utils.conversations.v3 import visibility
 
 T0 = datetime(2026, 12, 3, 14, tzinfo=timezone.utc)
@@ -75,3 +77,20 @@ def test_manual_end_and_already_hidden_rows_are_untouched():
 def test_short_inside_a_full_cards_minutes_is_hidden():
     rows = [card('u', 100, 130, reason='uncertain_background_below_word_minimum')]
     assert visibility.hide_short_beside(rows, {'full': card('full', 0, 3600)}) == ['u']
+
+
+def test_tiny_uncertain_background_hides_only_when_finished_and_automatic(monkeypatch):
+    args: dict[str, Any] = dict(words=400, own_words=19, finished=True, manual_end=False, list_short=True)
+    row = {'r': {'transcript_segments': []}}
+
+    def hidden(**changes):
+        return visibility.project('background', row, ['r'], **{**args, **changes})[1]
+
+    assert hidden()
+    assert not hidden(own_words=20)
+    assert not hidden(manual_end=True)
+    assert not hidden(finished=False)
+    assert not hidden(uncertain_background_min_words=0)
+    assert not visibility.project('conversation', row, ['r'], **args)[1]
+    monkeypatch.setenv('CONVERSATIONS_V3_HOME_FRAGMENT_FILTER', 'off')
+    assert not hidden()

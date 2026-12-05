@@ -18,8 +18,8 @@ observation window and 100% after it, matching the operator gate's ~4-hour audit
 
 Android: the newest build on the Play internal/alpha tracks that is newer than the live
 production release is written to production as a staged rollout at 1% (haltable in Play
-Console) and promoted one ladder hop per advancing run (1% -> 10% -> 50% -> full, one run
-every ~4 hours — a full ramp in about 12 hours). Every advancing action stamps a
+Console). Advancement requires an explicit ceiling for the staged version code and moves
+at most one ladder hop per run (1% -> 10% -> 50% -> full). Every advancing action stamps a
 minute-precision gate receipt into the release name so a retry inside the observation
 window cannot hop twice. Automatic Android review requires a matching TRAIN_PIN_ANDROID
 and checks Play publication before starting each observation window. If Play requires a held
@@ -50,6 +50,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
@@ -97,6 +98,9 @@ STAGED_ROLLOUT_FRACTION = 0.01
 # None disables the ladder too (queue-for-human rollback parks any rollout
 # that is already in flight).
 STAGED_ROLLOUT_LADDER = (0.01, 0.10, 0.50, 1.0)
+# Add a code or raise its cap only in a reviewed PR citing David's explicit
+# Multica authorization for that exact code and fraction.
+ANDROID_ROLLOUT_CEILINGS = {1698: Decimal("0.01")}
 # Apple's phased release starts at 1% and reaches 100% only on day 7, and its
 # schedule is not customizable. The train therefore releases to everyone once
 # the live rollout has been observable for this many hours: PATCH
@@ -1398,6 +1402,19 @@ def existing_production_staged(production: object) -> dict[str, object] | None:
     return staged[0] if staged else None
 
 
+def _android_ceiling_hold(code: str, fraction: float, next_fraction: float) -> str | None:
+    if int(code) not in ANDROID_ROLLOUT_CEILINGS:
+        return "missing ceiling"
+    ceiling = ANDROID_ROLLOUT_CEILINGS[int(code)]
+    if not isinstance(ceiling, Decimal) or not ceiling.is_finite() or not 0 < ceiling <= 1:
+        return "invalid ceiling"
+    if Decimal(str(fraction)) > ceiling:
+        return f"current fraction exceeds ceiling {ceiling.normalize():%}"
+    if Decimal(str(next_fraction)) > ceiling:
+        return f"next fraction {Decimal(str(next_fraction)).normalize():%} exceeds ceiling {ceiling.normalize():%}"
+    return None
+
+
 @dataclass(frozen=True)
 class HeldSupersedePlan:
     action: str  # supersede | park | refuse
@@ -1606,10 +1623,19 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             if isinstance(staged_name, str)
             else None
         )
-        codes = [str(code) for code in staged.get("versionCodes", [])]
+        raw_codes = staged.get("versionCodes")
         current = staged.get("userFraction")
         current = float(current) if isinstance(current, (int, float)) else None
-        if staged_version is None or not codes:
+        try:
+            codes = promote.release_codes(staged)
+        except promote.PromotionError:
+            codes = []
+        if len(codes) != 1:
+            fraction_text = f"{current:.2%}" if current is not None else "unknown"
+            reason = f"codes {raw_codes!r} at {fraction_text}; ambiguous version codes"
+            log(f"Android rollout hold: {reason}")
+            return f"android=parked ({reason})"
+        if staged_version is None:
             raise TrainError(f"production staged release has no readable identity: {staged}")
         if STAGED_ROLLOUT_FRACTION is None:
             # Staged rollouts are disabled (the queue-for-human rollback).
@@ -1623,7 +1649,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             )
             at = f"@{current:.0%} " if current is not None else ""
             return f"android=staged {staged_version} {codes[0]} {at}parked (staged disabled)"
-        if staged.get("status") == "halted" or current is None:
+        if staged.get("status") == "halted" or current is None or not 0 < current <= 1:
             # An operator halted the rollout (Google returns status "halted"
             # with the fraction retained) or its fraction is unreadable: the
             # brake stays on until a human resumes or halts it in Play Console.
@@ -1632,6 +1658,13 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                 f"a human decides halt or resume in Play Console"
             )
             return f"android=staged-halted {staged_version} {codes[0]}"
+        # A publication stamp also writes the staged release. Hold before that
+        # write when the next ladder step has no authorization.
+        hop = next((step for step in STAGED_ROLLOUT_LADDER if step > current + 1e-9), None)
+        ceiling_hold = _android_ceiling_hold(codes[0], current, hop if hop is not None else current)
+        if ceiling_hold:
+            log(f"Android rollout hold: code {codes[0]} at {current:.2%}; {ceiling_hold}")
+            return f"android=staged {staged_version} {codes[0]} @{current:.0%} held ({ceiling_hold})"
         if automatic_review:
             if not staged_name.endswith((ANDROID_AUTO_REVIEW, ANDROID_AUTO_ROLLOUT)):
                 promote.discard_play_edit(client, edit_id)
@@ -1668,6 +1701,11 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             if plan.action == "refuse":
                 raise TrainError(plan.reason)
             if plan.action == "supersede":
+                ceiling_hold = _android_ceiling_hold(candidate.version_code, current, current)
+                if ceiling_hold:
+                    reason = f"replacement code {candidate.version_code} at {current:.2%}; {ceiling_hold}"
+                    log(f"Android rollout hold: {reason}")
+                    return f"android=staged {staged_version} {codes[0]} @{current:.0%} held ({reason})"
                 log(
                     f"Android production staged {staged_version} {codes[0]} @{current:.0%} is a held train commit; "
                     f"{plan.reason}; writing the replacement at the same {current:.0%} fraction (exposure never rises)"
@@ -1852,11 +1890,9 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
         if hop_verdict.should_hold:
             promote.discard_play_edit(client, edit_id)
             return f"android=staged {staged_version} {codes[0]} @{current:.0%} held on release health ({hop_verdict.summary})"
-        next_hops = [hop for hop in STAGED_ROLLOUT_LADDER if hop > current + 1e-9]
-        if not next_hops:
+        if hop is None:
             log(f"Android production staged {staged_version} at {current:.0%} is at or past the ladder top; nothing to do")
             return f"android=staged {staged_version} {codes[0]} @{current:.0%} (ladder done)"
-        hop = next_hops[0]
         log(f"Android live {live}; promoting staged {staged_version} {codes[0]} from {current:.0%} to {hop:.0%}")
         # The staged rollout shipped its What's-New text when it started. Re-use the
         # exact text Play already holds, falling back to the durable release
