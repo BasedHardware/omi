@@ -16716,26 +16716,4 @@ class AppLocalizationsLt extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Pirmųjų Pro metų kaina $price galioja iki $date';
   }
-
-  @override
-  String get captureStallPhoneTitle => 'Įrašai neįkeliami';
-
-  @override
-  String captureStallPhoneMessage(int minutes, int hours) {
-    return 'Jūsų telefone laukia $minutes min įrašų, kurie jau $hours val. nepajudėjo iš vietos.';
-  }
-
-  @override
-  String get captureStallPhoneFix => 'Taisyti';
-
-  @override
-  String get captureStallDeviceTitle => 'Garso įrašai įstrigo jūsų Omi įrenginyje';
-
-  @override
-  String captureStallDeviceMessage(int minutes, int hours) {
-    return '$minutes min garso įrašai jau $hours val. nepersisiunčia iš jūsų Omi.';
-  }
-
-  @override
-  String get captureStallDeviceRetry => 'Bandyti dar kartą';
 }

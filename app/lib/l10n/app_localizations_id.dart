@@ -16708,26 +16708,4 @@ class AppLocalizationsId extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Harga $price untuk tahun pertama Pro berakhir $date';
   }
-
-  @override
-  String get captureStallPhoneTitle => 'Rekaman tidak terunggah';
-
-  @override
-  String captureStallPhoneMessage(int minutes, int hours) {
-    return '$minutes menit menunggu di ponsel Anda dan tidak bergerak selama $hours jam.';
-  }
-
-  @override
-  String get captureStallPhoneFix => 'Perbaiki';
-
-  @override
-  String get captureStallDeviceTitle => 'Audio tertahan di Omi Anda';
-
-  @override
-  String captureStallDeviceMessage(int minutes, int hours) {
-    return '$minutes menit belum berpindah dari Omi Anda selama $hours jam.';
-  }
-
-  @override
-  String get captureStallDeviceRetry => 'Coba lagi';
 }

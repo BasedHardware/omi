@@ -1,10 +1,14 @@
-import 'package:omi/services/capture/capture_stall_notice.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
-/// SCA-6567 kill switch and shadow switch: one multivariate flag, `live` / `shadow` / `off`.
-/// Read from the on-device Omi flag store (cached; no new request). Never resolved is `shadow`, so
-/// the shadow-first ramp holds for clients that cannot read the flag; an unreadable read keeps the
-/// last resolved variant.
+/// The two states of the `capture-stall-nudge-v1` flag: `shadow` detects and records the day on
+/// Mobile Device Health Daily, `off` is today's behaviour. There is no state that shows anything:
+/// David's 2026-12-04 ruling on SCA-6567 (15, 16) keeps capture stalls off Home, and any future
+/// notice must first measure at most 5% of user-days in shadow.
+enum CaptureStallNudgeMode { shadow, off }
+
+/// SCA-6567 shadow switch and kill switch: one flag, `shadow` / `off`.
+/// Read from the on-device Omi flag store (cached; no new request). Never resolved is `shadow`;
+/// an unreadable read keeps the last resolved variant.
 class CaptureStallNudgePolicy {
   static const killSwitchFlag = 'capture-stall-nudge-v1';
 
@@ -17,10 +21,9 @@ class CaptureStallNudgePolicy {
   /// Whether this process has ever resolved a variant; false means `shadow` is the fallback.
   bool get resolved => _lastResolved != null;
 
-  /// `live`, `shadow` or `off`. The store answers null both for an unset flag and for a read it
-  /// could not make (identity not settled, timeout), so null, a failed read, or a variant this
-  /// build does not know all keep the last resolved mode; a process that never resolved one is
-  /// `shadow` (panel F5, 2026-12-04): detection and the day record only, never the row.
+  /// `shadow` or `off`. The store answers null both for an unset flag and for a read it could not
+  /// make (identity not settled, timeout), so null, a failed read, or a variant this build does
+  /// not know all keep the last resolved mode; a process that never resolved one is `shadow`.
   Future<CaptureStallNudgeMode> mode() async {
     final String? variant;
     try {
@@ -34,9 +37,9 @@ class CaptureStallNudgePolicy {
     return parsed;
   }
 
+  /// `live` is read as `shadow`: this build has no notice to show (SCA-6567 ruling 15).
   static CaptureStallNudgeMode? parse(String variant) => switch (variant.trim().toLowerCase()) {
-        'live' => CaptureStallNudgeMode.live,
-        'shadow' => CaptureStallNudgeMode.shadow,
+        'shadow' || 'live' => CaptureStallNudgeMode.shadow,
         'off' => CaptureStallNudgeMode.off,
         _ => null,
       };

@@ -16702,26 +16702,4 @@ class AppLocalizationsTr extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Pro\'nun ilk yılı için $price fiyatı $date tarihinde bitiyor';
   }
-
-  @override
-  String get captureStallPhoneTitle => 'Kayıtlar yüklenmiyor';
-
-  @override
-  String captureStallPhoneMessage(int minutes, int hours) {
-    return 'Telefonunuzda $minutes dk bekliyor ve $hours saattir hiçbir ilerleme yok.';
-  }
-
-  @override
-  String get captureStallPhoneFix => 'Düzelt';
-
-  @override
-  String get captureStallDeviceTitle => 'Ses, Omi cihazınızda takılı kaldı';
-
-  @override
-  String captureStallDeviceMessage(int minutes, int hours) {
-    return '$minutes dk, $hours saattir Omi cihazınızdan aktarılmıyor.';
-  }
-
-  @override
-  String get captureStallDeviceRetry => 'Tekrar dene';
 }

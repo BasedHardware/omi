@@ -20698,45 +20698,5 @@
                 "type": "String"
             }
         }
-    },
-    "captureStallPhoneTitle": "Recordings aren't uploading",
-    "@captureStallPhoneTitle": {
-        "description": "Home row title: recordings kept on the phone have not uploaded for hours."
-    },
-    "captureStallPhoneMessage": "{minutes} min are waiting on your phone and haven't moved for {hours} h.",
-    "@captureStallPhoneMessage": {
-        "description": "Home row line under captureStallPhoneTitle. {minutes} is how many minutes of audio wait on the phone (at least 10); {hours} is how many hours nothing has uploaded (at least 6). 'min' and 'h' are short units.",
-        "placeholders": {
-            "minutes": {
-                "type": "int"
-            },
-            "hours": {
-                "type": "int"
-            }
-        }
-    },
-    "captureStallPhoneFix": "Fix",
-    "@captureStallPhoneFix": {
-        "description": "Button on the 'Recordings aren't uploading' Home row; opens the offline sync details where uploads can be retried."
-    },
-    "captureStallDeviceTitle": "Audio is stuck on your Omi",
-    "@captureStallDeviceTitle": {
-        "description": "Home row title: audio recorded on the connected Omi device has not transferred to the phone for hours."
-    },
-    "captureStallDeviceMessage": "{minutes} min haven't come off your Omi for {hours} h.",
-    "@captureStallDeviceMessage": {
-        "description": "Home row line under captureStallDeviceTitle. {minutes} is how many minutes of audio are still on the Omi device (at least 30); {hours} is how many hours nothing has transferred (at least 6). 'min' and 'h' are short units.",
-        "placeholders": {
-            "minutes": {
-                "type": "int"
-            },
-            "hours": {
-                "type": "int"
-            }
-        }
-    },
-    "captureStallDeviceRetry": "Retry",
-    "@captureStallDeviceRetry": {
-        "description": "Button on the 'Audio is stuck on your Omi' Home row; retries the transfer from the device."
     }
 }

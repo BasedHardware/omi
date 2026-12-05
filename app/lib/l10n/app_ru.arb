@@ -5049,11 +5049,5 @@
     "newOwnerOfferFinePrint": "Сегодня списывается {price}. Подписка продлевается по цене {regular}/год, если вы не отмените её в «Настройки > Тариф и использование».",
     "newOwnerOfferRowMinutesMeta": "Первый год Pro за {price} до {date}",
     "newOwnerOfferLastDayTitle": "Последний день цены для новых владельцев",
-    "newOwnerOfferLastDayMeta": "Предложение {price} за первый год Pro заканчивается {date}",
-    "captureStallPhoneTitle": "Записи не загружаются",
-    "captureStallPhoneMessage": "{minutes} мин ждут на вашем телефоне и не загружаются уже {hours} ч.",
-    "captureStallPhoneFix": "Исправить",
-    "captureStallDeviceTitle": "Аудио застряло на вашем Omi",
-    "captureStallDeviceMessage": "{minutes} мин не передаются с вашего Omi уже {hours} ч.",
-    "captureStallDeviceRetry": "Повторить"
+    "newOwnerOfferLastDayMeta": "Предложение {price} за первый год Pro заканчивается {date}"
 }

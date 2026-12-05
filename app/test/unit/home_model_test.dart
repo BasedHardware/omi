@@ -204,30 +204,12 @@ void main() {
     expect(homeTileState(row), ConversationTileState.transcribing);
   });
 
-  test(
-      'one prompt at most: payment, then capture stall, then firmware, then voice profile, then new owner offer, '
-      'then free minutes, then Review', () {
-    HomePrompt? prompt(
-            {bool p = false,
-            bool c = false,
-            bool f = false,
-            bool v = false,
-            bool o = false,
-            bool m = false,
-            bool r = false}) =>
-        homePrompt(
-            paymentIssue: p,
-            captureStall: c,
-            firmwareUpdate: f,
-            voiceProfileMissing: v,
-            newOwnerReminder: o,
-            freeMinutesWarning: m,
-            reviewWaiting: r);
-    expect(prompt(p: true, c: true, f: true, v: true, o: true, m: true, r: true), HomePrompt.payment);
-    expect(prompt(c: true, f: true, v: true, o: true, m: true, r: true), HomePrompt.captureStall);
-    expect(prompt(f: true, v: true, o: true, m: true, r: true), HomePrompt.firmware);
-    expect(prompt(v: true, o: true, m: true, r: true), HomePrompt.voiceProfile);
-    expect(prompt(o: true, m: true, r: true), HomePrompt.newOwnerOffer);
+  test('one prompt at most: payment, then firmware, then voice profile, then free minutes, then Review', () {
+    HomePrompt? prompt({bool p = false, bool f = false, bool v = false, bool m = false, bool r = false}) =>
+        homePrompt(paymentIssue: p, firmwareUpdate: f, voiceProfileMissing: v, freeMinutesWarning: m, reviewWaiting: r);
+    expect(prompt(p: true, f: true, v: true, m: true, r: true), HomePrompt.payment);
+    expect(prompt(f: true, v: true, m: true, r: true), HomePrompt.firmware);
+    expect(prompt(v: true, m: true, r: true), HomePrompt.voiceProfile);
     expect(prompt(m: true, r: true), HomePrompt.freeMinutes);
     expect(prompt(r: true), HomePrompt.review);
     expect(prompt(), isNull);

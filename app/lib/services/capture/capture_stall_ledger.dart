@@ -16,9 +16,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/services/capture/capture_stall_detector.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
-/// How the day's evaluations ran: `live` and `shadow` are flag-resolved; `unresolved` is the
-/// `live` fallback of a process that never read the flag, which the shadow read must not count.
-enum CaptureStallDayVariant { live, shadow, unresolved }
+/// How the day's evaluations ran: `shadow` is flag-resolved; `unresolved` is the fallback of a
+/// process that never read the flag, which the shadow read must not count.
+enum CaptureStallDayVariant { shadow, unresolved }
 
 /// What one local day saw. Merged monotonically: a flag never goes back to false within a day.
 @immutable
@@ -27,31 +27,25 @@ class CaptureStallDay {
     required this.variant,
     this.phoneFired = false,
     this.deviceFired = false,
-    this.shown = false,
     this.cleared24h = false,
   });
 
   final CaptureStallDayVariant variant;
 
-  /// Condition A held at an evaluation that day (detected, shown or not).
+  /// Condition A held at an evaluation that day.
   final bool phoneFired;
 
   /// Condition B held at an evaluation that day.
   final bool deviceFired;
 
-  /// A notice was set for Home that day; only possible while `live`. Distinct from fired, so a
-  /// shadow day's detection is never reported as a stall shown.
-  final bool shown;
-
   /// An episode that started this day ended within 24 h of starting, as known by the day's emit.
   final bool cleared24h;
 
   CaptureStallDay merge(CaptureStallDay other) => CaptureStallDay(
-        // The strongest resolution seen wins, so one fallback evaluation does not hide a live day.
+        // The strongest resolution seen wins, so one fallback evaluation does not hide a shadow day.
         variant: variant.index <= other.variant.index ? variant : other.variant,
         phoneFired: phoneFired || other.phoneFired,
         deviceFired: deviceFired || other.deviceFired,
-        shown: shown || other.shown,
         cleared24h: cleared24h || other.cleared24h,
       );
 
@@ -59,7 +53,6 @@ class CaptureStallDay {
         'variant': variant.name,
         'phone': phoneFired,
         'device': deviceFired,
-        'shown': shown,
         'cleared_24h': cleared24h,
       };
 
@@ -70,7 +63,6 @@ class CaptureStallDay {
       variant: variant,
       phoneFired: json['phone'] == true,
       deviceFired: json['device'] == true,
-      shown: json['shown'] == true,
       cleared24h: json['cleared_24h'] == true,
     );
   }
@@ -81,7 +73,6 @@ class CaptureStallDay {
         'capture_stall_variant': variant.name,
         'capture_stall_phone_fired': phoneFired,
         'capture_stall_device_fired': deviceFired,
-        'capture_stall_shown': shown,
         'capture_stall_cleared_24h': cleared24h,
       };
 
@@ -91,11 +82,10 @@ class CaptureStallDay {
       other.variant == variant &&
       other.phoneFired == phoneFired &&
       other.deviceFired == deviceFired &&
-      other.shown == shown &&
       other.cleared24h == cleared24h;
 
   @override
-  int get hashCode => Object.hash(variant, phoneFired, deviceFired, shown, cleared24h);
+  int get hashCode => Object.hash(variant, phoneFired, deviceFired, cleared24h);
 }
 
 /// The detector's persistence. [memory] for tests and platforms without preferences.

@@ -16697,26 +16697,4 @@ class AppLocalizationsSv extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Erbjudandet på $price för första året med Pro slutar $date';
   }
-
-  @override
-  String get captureStallPhoneTitle => 'Inspelningar laddas inte upp';
-
-  @override
-  String captureStallPhoneMessage(int minutes, int hours) {
-    return '$minutes min väntar på din telefon och har inte flyttats på $hours t.';
-  }
-
-  @override
-  String get captureStallPhoneFix => 'Åtgärda';
-
-  @override
-  String get captureStallDeviceTitle => 'Ljud sitter fast på din Omi';
-
-  @override
-  String captureStallDeviceMessage(int minutes, int hours) {
-    return '$minutes min har inte kommit över från din Omi på $hours t.';
-  }
-
-  @override
-  String get captureStallDeviceRetry => 'Försök igen';
 }

@@ -5014,11 +5014,5 @@
     "newOwnerOfferFinePrint": "Сьогодні списується {price}. Підписка продовжується за {regular}/рік, якщо ви не скасуєте її в «Налаштування > План та використання».",
     "newOwnerOfferRowMinutesMeta": "Перший рік Pro за {price} до {date}",
     "newOwnerOfferLastDayTitle": "Останній день ціни для нових власників",
-    "newOwnerOfferLastDayMeta": "Пропозиція {price} за перший рік Pro закінчується {date}",
-    "captureStallPhoneTitle": "Записи не завантажуються",
-    "captureStallPhoneMessage": "На вашому телефоні чекає {minutes} хв, і вже {hours} год нічого не змінюється.",
-    "captureStallPhoneFix": "Виправити",
-    "captureStallDeviceTitle": "Аудіо застрягло на вашому Omi",
-    "captureStallDeviceMessage": "{minutes} хв аудіо не передається з вашого Omi вже {hours} год.",
-    "captureStallDeviceRetry": "Повторити"
+    "newOwnerOfferLastDayMeta": "Пропозиція {price} за перший рік Pro закінчується {date}"
 }

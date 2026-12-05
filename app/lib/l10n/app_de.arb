@@ -5014,11 +5014,5 @@
     "newOwnerOfferFinePrint": "Heute werden {price} abgebucht. Verlängert sich zu {regular}/Jahr, außer du kündigst unter Einstellungen > Abonnement & Nutzung.",
     "newOwnerOfferRowMinutesMeta": "Erstes Jahr Pro für {price} bis zum {date}",
     "newOwnerOfferLastDayTitle": "Letzter Tag für deinen Neukundenpreis",
-    "newOwnerOfferLastDayMeta": "Erstes Jahr Pro für {price} nur bis zum {date}",
-    "captureStallPhoneTitle": "Aufnahmen werden nicht hochgeladen",
-    "captureStallPhoneMessage": "{minutes} Min. warten auf Ihrem Telefon und bewegen sich seit {hours} Std. nicht.",
-    "captureStallPhoneFix": "Beheben",
-    "captureStallDeviceTitle": "Audio steckt auf Ihrem Omi-Gerät fest",
-    "captureStallDeviceMessage": "{minutes} Min. werden seit {hours} Std. nicht von Ihrem Omi-Gerät übertragen.",
-    "captureStallDeviceRetry": "Erneut versuchen"
+    "newOwnerOfferLastDayMeta": "Erstes Jahr Pro für {price} nur bis zum {date}"
 }

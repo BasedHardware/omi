@@ -5014,11 +5014,5 @@
     "newOwnerOfferFinePrint": "本日{price}が請求されます。「設定 > プランと使用状況」でキャンセルしない限り、{regular}/年で自動更新されます。",
     "newOwnerOfferRowMinutesMeta": "Proの初年度が{price}（{date}まで）",
     "newOwnerOfferLastDayTitle": "新規オーナー価格の最終日",
-    "newOwnerOfferLastDayMeta": "Proの初年度{price}の特典は{date}で終了",
-    "captureStallPhoneTitle": "録音がアップロードされていません",
-    "captureStallPhoneMessage": "{minutes}分の録音がスマホで待機しており、{hours}時間変化していません。",
-    "captureStallPhoneFix": "対処",
-    "captureStallDeviceTitle": "音声がOmiに残ったままです",
-    "captureStallDeviceMessage": "{minutes}分の音声が{hours}時間経過してもOmiから転送されていません。",
-    "captureStallDeviceRetry": "再試行"
+    "newOwnerOfferLastDayMeta": "Proの初年度{price}の特典は{date}で終了"
 }

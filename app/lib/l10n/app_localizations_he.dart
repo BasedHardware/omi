@@ -16560,26 +16560,4 @@ class AppLocalizationsHe extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'המחיר $price לשנה הראשונה של Pro בתוקף עד $date';
   }
-
-  @override
-  String get captureStallPhoneTitle => 'ההקלטות לא מועלות';
-
-  @override
-  String captureStallPhoneMessage(int minutes, int hours) {
-    return '$minutes דק\' ממתינות בטלפון שלך ולא זזות כבר $hours ש\'.';
-  }
-
-  @override
-  String get captureStallPhoneFix => 'תיקון';
-
-  @override
-  String get captureStallDeviceTitle => 'האודיו תקוע ב-Omi שלך';
-
-  @override
-  String captureStallDeviceMessage(int minutes, int hours) {
-    return '$minutes דק\' לא יורדות מה-Omi שלך כבר $hours ש\'.';
-  }
-
-  @override
-  String get captureStallDeviceRetry => 'נסה שוב';
 }

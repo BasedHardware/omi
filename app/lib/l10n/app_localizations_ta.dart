@@ -16819,26 +16819,4 @@ class AppLocalizationsTa extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return '$price-க்கு Pro-வின் முதல் ஆண்டு சலுகை $date அன்று முடிகிறது';
   }
-
-  @override
-  String get captureStallPhoneTitle => 'பதிவுகள் பதிவேற்றப்படுவதில்லை';
-
-  @override
-  String captureStallPhoneMessage(int minutes, int hours) {
-    return '$minutes நிமிடங்கள் உங்கள் போனில் காத்திருக்கின்றன, $hours மணி நேரமாக மாறவில்லை.';
-  }
-
-  @override
-  String get captureStallPhoneFix => 'சரிசெய்';
-
-  @override
-  String get captureStallDeviceTitle => 'உங்கள் Omi இல் ஆடியோ சிக்கியுள்ளது';
-
-  @override
-  String captureStallDeviceMessage(int minutes, int hours) {
-    return '$minutes நிமிடங்கள் $hours மணி நேரமாக உங்கள் Omi இலிருந்து வெளிவரவில்லை.';
-  }
-
-  @override
-  String get captureStallDeviceRetry => 'மீண்டும் முயற்சிக்கவும்';
 }

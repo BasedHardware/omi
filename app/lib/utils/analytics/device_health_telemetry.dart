@@ -696,7 +696,7 @@ class DeviceHealthTelemetry {
           'os_version': null,
           'phone_model': phone,
           'device_model': device.modelNumber,
-          // SCA-6567: the capture-stall day record (fired A/B, shown, cleared within 24 h, variant).
+          // SCA-6567: the capture-stall day record (fired A/B, cleared within 24 h, variant).
           // Absent when the detector never ran that day: unobserved, never reported as false.
           ...?CaptureStallLedger.readDay(prefs, day, identityEpoch)?.toDailyProperties(),
         };

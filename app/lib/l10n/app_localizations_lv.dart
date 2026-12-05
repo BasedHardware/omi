@@ -16726,26 +16726,4 @@ class AppLocalizationsLv extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Pro pirmā gada cena $price ir spēkā līdz $date';
   }
-
-  @override
-  String get captureStallPhoneTitle => 'Ieraksti netiek augšupielādēti';
-
-  @override
-  String captureStallPhoneMessage(int minutes, int hours) {
-    return 'Jūsu tālrunī gaida $minutes min ieraksti, kas jau $hours h nav mainījušies.';
-  }
-
-  @override
-  String get captureStallPhoneFix => 'Labot';
-
-  @override
-  String get captureStallDeviceTitle => 'Audio ir iestrēdzis jūsu Omi ierīcē';
-
-  @override
-  String captureStallDeviceMessage(int minutes, int hours) {
-    return '$minutes min audio jau $hours h netiek pārsūtīts no jūsu Omi.';
-  }
-
-  @override
-  String get captureStallDeviceRetry => 'Mēģināt vēlreiz';
 }

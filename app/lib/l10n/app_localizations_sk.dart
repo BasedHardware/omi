@@ -16688,26 +16688,4 @@ class AppLocalizationsSk extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Cena $price za prvý rok Pro končí $date';
   }
-
-  @override
-  String get captureStallPhoneTitle => 'Nahrávky sa neodosielajú';
-
-  @override
-  String captureStallPhoneMessage(int minutes, int hours) {
-    return '$minutes min čaká vo vašom telefóne a už $hours h sa nič neprenáša.';
-  }
-
-  @override
-  String get captureStallPhoneFix => 'Opraviť';
-
-  @override
-  String get captureStallDeviceTitle => 'Audio je zaseknuté na vašom Omi';
-
-  @override
-  String captureStallDeviceMessage(int minutes, int hours) {
-    return '$minutes min sa neprenáša z vášho Omi už $hours h.';
-  }
-
-  @override
-  String get captureStallDeviceRetry => 'Skúsiť znova';
 }

@@ -5014,11 +5014,5 @@
     "newOwnerOfferFinePrint": "Šiandien nuskaičiuojama {price}. Atnaujinama už {regular}/metus, nebent atšauksite skiltyje „Nustatymai > Planas ir naudojimas“.",
     "newOwnerOfferRowMinutesMeta": "Pirmieji Pro metai už {price} iki {date}",
     "newOwnerOfferLastDayTitle": "Paskutinė naujo savininko kainos diena",
-    "newOwnerOfferLastDayMeta": "Pirmųjų Pro metų kaina {price} galioja iki {date}",
-    "captureStallPhoneTitle": "Įrašai neįkeliami",
-    "captureStallPhoneMessage": "Jūsų telefone laukia {minutes} min įrašų, kurie jau {hours} val. nepajudėjo iš vietos.",
-    "captureStallPhoneFix": "Taisyti",
-    "captureStallDeviceTitle": "Garso įrašai įstrigo jūsų Omi įrenginyje",
-    "captureStallDeviceMessage": "{minutes} min garso įrašai jau {hours} val. nepersisiunčia iš jūsų Omi.",
-    "captureStallDeviceRetry": "Bandyti dar kartą"
+    "newOwnerOfferLastDayMeta": "Pirmųjų Pro metų kaina {price} galioja iki {date}"
 }

@@ -5014,11 +5014,5 @@
     "newOwnerOfferFinePrint": "Avui es cobra {price}. Es renova a {regular}/any si no el cancel·les a Configuració > Pla i ús.",
     "newOwnerOfferRowMinutesMeta": "El primer any de Pro per {price} fins al {date}",
     "newOwnerOfferLastDayTitle": "Últim dia del preu per a nous propietaris",
-    "newOwnerOfferLastDayMeta": "L'oferta de {price} pel primer any de Pro acaba el {date}",
-    "captureStallPhoneTitle": "Els enregistraments no es pugen",
-    "captureStallPhoneMessage": "{minutes} min esperen al vostre telèfon i no avancen des de fa {hours} h.",
-    "captureStallPhoneFix": "Soluciona",
-    "captureStallDeviceTitle": "L'àudio està encallat al vostre Omi",
-    "captureStallDeviceMessage": "{minutes} min no surten del vostre Omi des de fa {hours} h.",
-    "captureStallDeviceRetry": "Torneu-ho a provar"
+    "newOwnerOfferLastDayMeta": "L'oferta de {price} pel primer any de Pro acaba el {date}"
 }

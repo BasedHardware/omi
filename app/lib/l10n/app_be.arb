@@ -12520,11 +12520,5 @@
     "newOwnerOfferFinePrint": "Сёння спісваецца {price}. Падпіска падаўжаецца па {regular}/год, калі вы не адменіце яе ў «Параметры > План і выкарыстанне».",
     "newOwnerOfferRowMinutesMeta": "Першы год Pro за {price} да {date}",
     "newOwnerOfferLastDayTitle": "Апошні дзень цаны для новых уладальнікаў",
-    "newOwnerOfferLastDayMeta": "Прапанова {price} за першы год Pro заканчваецца {date}",
-    "captureStallPhoneTitle": "Запісы не загружаюцца",
-    "captureStallPhoneMessage": "{minutes} хв чакаюць на вашым тэлефоне і ўжо {hours} г. не загружаюцца.",
-    "captureStallPhoneFix": "Выправіць",
-    "captureStallDeviceTitle": "Аўдыё затрымалася на вашым Omi",
-    "captureStallDeviceMessage": "{minutes} хв не перадаюцца з вашага Omi ўжо {hours} г.",
-    "captureStallDeviceRetry": "Паўтарыць"
+    "newOwnerOfferLastDayMeta": "Прапанова {price} за першы год Pro заканчваецца {date}"
 }

@@ -16441,26 +16441,4 @@ class AppLocalizationsKo extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Pro 첫해 $price 혜택이 $date에 종료돼요';
   }
-
-  @override
-  String get captureStallPhoneTitle => '녹음이 업로드되지 않고 있습니다';
-
-  @override
-  String captureStallPhoneMessage(int minutes, int hours) {
-    return '$minutes분 분량의 녹음이 휴대폰에서 대기 중이며 $hours시간째 변동이 없습니다.';
-  }
-
-  @override
-  String get captureStallPhoneFix => '해결';
-
-  @override
-  String get captureStallDeviceTitle => '오디오가 Omi 기기에 남아 있습니다';
-
-  @override
-  String captureStallDeviceMessage(int minutes, int hours) {
-    return '$minutes분 분량의 오디오가 $hours시간째 Omi에서 전송되지 않고 있습니다.';
-  }
-
-  @override
-  String get captureStallDeviceRetry => '재시도';
 }

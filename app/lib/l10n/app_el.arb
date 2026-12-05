@@ -5014,11 +5014,5 @@
     "newOwnerOfferFinePrint": "Σήμερα χρεώνεται {price}. Ανανεώνεται στα {regular}/έτος, εκτός αν ακυρώσεις από Ρυθμίσεις > Πρόγραμμα & Χρήση.",
     "newOwnerOfferRowMinutesMeta": "Πρώτος χρόνος Pro με {price} έως {date}",
     "newOwnerOfferLastDayTitle": "Τελευταία μέρα για την τιμή νέου κατόχου",
-    "newOwnerOfferLastDayMeta": "Η προσφορά {price} για τον πρώτο χρόνο Pro λήγει στις {date}",
-    "captureStallPhoneTitle": "Οι ηχογραφήσεις δεν ανεβαίνουν",
-    "captureStallPhoneMessage": "{minutes} λεπ. περιμένουν στο τηλέφωνό σας χωρίς πρόοδο εδώ και {hours} ώ.",
-    "captureStallPhoneFix": "Επιδιόρθωση",
-    "captureStallDeviceTitle": "Ο ήχος έχει κολλήσει στο Omi σας",
-    "captureStallDeviceMessage": "{minutes} λεπ. δεν μεταφέρονται από το Omi σας εδώ και {hours} ώ.",
-    "captureStallDeviceRetry": "Δοκιμή ξανά"
+    "newOwnerOfferLastDayMeta": "Η προσφορά {price} για τον πρώτο χρόνο Pro λήγει στις {date}"
 }

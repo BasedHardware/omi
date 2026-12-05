@@ -1,4 +1,0 @@
-{
-  "change": "Home can now tell you when recordings haven't uploaded for hours or audio is stuck on your Omi, and how to fix it.",
-  "platforms": ["ios", "android"]
-}

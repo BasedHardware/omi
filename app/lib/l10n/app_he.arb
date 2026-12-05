@@ -12520,11 +12520,5 @@
     "newOwnerOfferFinePrint": "היום יחויבו {price}. המינוי מתחדש ב־{regular}/שנה, אלא אם תבטלו דרך הגדרות, ואז תוכנית ושימוש.",
     "newOwnerOfferRowMinutesMeta": "השנה הראשונה של Pro ב־{price} עד {date}",
     "newOwnerOfferLastDayTitle": "יום אחרון למחיר לבעלים חדשים",
-    "newOwnerOfferLastDayMeta": "המחיר {price} לשנה הראשונה של Pro בתוקף עד {date}",
-    "captureStallPhoneTitle": "ההקלטות לא מועלות",
-    "captureStallPhoneMessage": "{minutes} דק' ממתינות בטלפון שלך ולא זזות כבר {hours} ש'.",
-    "captureStallPhoneFix": "תיקון",
-    "captureStallDeviceTitle": "האודיו תקוע ב-Omi שלך",
-    "captureStallDeviceMessage": "{minutes} דק' לא יורדות מה-Omi שלך כבר {hours} ש'.",
-    "captureStallDeviceRetry": "נסה שוב"
+    "newOwnerOfferLastDayMeta": "המחיר {price} לשנה הראשונה של Pro בתוקף עד {date}"
 }

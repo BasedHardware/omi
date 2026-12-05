@@ -16698,26 +16698,4 @@ class AppLocalizationsSr extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Цена од $price за прву годину Pro истиче $date';
   }
-
-  @override
-  String get captureStallPhoneTitle => 'Снимци се не отпремају';
-
-  @override
-  String captureStallPhoneMessage(int minutes, int hours) {
-    return '$minutes мин чека на вашем телефону и не отпрема се већ $hours ч.';
-  }
-
-  @override
-  String get captureStallPhoneFix => 'Поправи';
-
-  @override
-  String get captureStallDeviceTitle => 'Звук је заглављен на вашем Omi-ју';
-
-  @override
-  String captureStallDeviceMessage(int minutes, int hours) {
-    return '$minutes мин се не преноси са вашег Omi-ја већ $hours ч.';
-  }
-
-  @override
-  String get captureStallDeviceRetry => 'Покушај поново';
 }

@@ -16754,26 +16754,4 @@ class AppLocalizationsTe extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return '$priceకి Pro మొదటి సంవత్సరం ఆఫర్ $dateన ముగుస్తుంది';
   }
-
-  @override
-  String get captureStallPhoneTitle => 'రికార్డింగ్‌లు అప్‌లోడ్ అవ్వడం లేదు';
-
-  @override
-  String captureStallPhoneMessage(int minutes, int hours) {
-    return 'మీ ఫోన్‌లో $minutes నిమిషాలు వేచి ఉన్నాయి మరియు $hours గంటలుగా ముందుకు సాగడం లేదు.';
-  }
-
-  @override
-  String get captureStallPhoneFix => 'సరిచేయి';
-
-  @override
-  String get captureStallDeviceTitle => 'మీ Omiలో ఆడియో నిలిచిపోయింది';
-
-  @override
-  String captureStallDeviceMessage(int minutes, int hours) {
-    return '$minutes నిమిషాలు $hours గంటలుగా మీ Omi నుంచి బయటకు రావడం లేదు.';
-  }
-
-  @override
-  String get captureStallDeviceRetry => 'మళ్లీ ప్రయత్నించండి';
 }

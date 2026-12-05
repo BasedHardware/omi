@@ -16693,26 +16693,4 @@ class AppLocalizationsVi extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Giá $price cho năm đầu tiên của Pro kết thúc vào $date';
   }
-
-  @override
-  String get captureStallPhoneTitle => 'Bản ghi âm không tải lên được';
-
-  @override
-  String captureStallPhoneMessage(int minutes, int hours) {
-    return '$minutes phút đang chờ trên điện thoại của bạn và không có tiến triển trong $hours giờ.';
-  }
-
-  @override
-  String get captureStallPhoneFix => 'Khắc phục';
-
-  @override
-  String get captureStallDeviceTitle => 'Âm thanh bị kẹt trên Omi của bạn';
-
-  @override
-  String captureStallDeviceMessage(int minutes, int hours) {
-    return '$minutes phút chưa được truyền từ Omi của bạn trong $hours giờ.';
-  }
-
-  @override
-  String get captureStallDeviceRetry => 'Thử lại';
 }

@@ -16685,26 +16685,4 @@ class AppLocalizationsFa extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'قیمت $price برای سال اول Pro در $date تمام می‌شود';
   }
-
-  @override
-  String get captureStallPhoneTitle => 'ضبط‌ها آپلود نمی‌شوند';
-
-  @override
-  String captureStallPhoneMessage(int minutes, int hours) {
-    return '$minutes دقیقه روی گوشی شما در انتظار است و $hours ساعت است جابه‌جا نشده است.';
-  }
-
-  @override
-  String get captureStallPhoneFix => 'اصلاح';
-
-  @override
-  String get captureStallDeviceTitle => 'صدا در Omi شما گیر کرده است';
-
-  @override
-  String captureStallDeviceMessage(int minutes, int hours) {
-    return '$minutes دقیقه $hours ساعت است که از Omi شما منتقل نشده است.';
-  }
-
-  @override
-  String get captureStallDeviceRetry => 'تلاش دوباره';
 }

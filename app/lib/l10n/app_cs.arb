@@ -5014,11 +5014,5 @@
     "newOwnerOfferFinePrint": "Dnes bude strženo {price}. Předplatné se obnoví za {regular}/rok, pokud ho nezrušíte v „Nastavení > Plán a využití“.",
     "newOwnerOfferRowMinutesMeta": "První rok Pro za {price} do {date}",
     "newOwnerOfferLastDayTitle": "Poslední den ceny pro nové majitele",
-    "newOwnerOfferLastDayMeta": "Cena {price} za první rok Pro končí {date}",
-    "captureStallPhoneTitle": "Nahrávky se neodesílají",
-    "captureStallPhoneMessage": "{minutes} min čekají ve vašem telefonu a už {hours} h se neposouvají.",
-    "captureStallPhoneFix": "Opravit",
-    "captureStallDeviceTitle": "Zvuk je zaseknutý ve vašem Omi",
-    "captureStallDeviceMessage": "{minutes} min se z vašeho Omi už {hours} h nepřesouvají.",
-    "captureStallDeviceRetry": "Zkusit znovu"
+    "newOwnerOfferLastDayMeta": "Cena {price} za první rok Pro končí {date}"
 }

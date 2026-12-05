@@ -16693,26 +16693,4 @@ class AppLocalizationsFi extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Pron ensimmäisen vuoden hinta $price päättyy $date';
   }
-
-  @override
-  String get captureStallPhoneTitle => 'Nauhoituksia ei ladata';
-
-  @override
-  String captureStallPhoneMessage(int minutes, int hours) {
-    return '$minutes min odottavat puhelimellasi eivätkä ole liikkuneet $hours h aikana.';
-  }
-
-  @override
-  String get captureStallPhoneFix => 'Korjaa';
-
-  @override
-  String get captureStallDeviceTitle => 'Ääni on jumissa Omi-laitteessasi';
-
-  @override
-  String captureStallDeviceMessage(int minutes, int hours) {
-    return '$minutes min ei ole siirtynyt Omi-laitteeltasi $hours h aikana.';
-  }
-
-  @override
-  String get captureStallDeviceRetry => 'Yritä uudelleen';
 }

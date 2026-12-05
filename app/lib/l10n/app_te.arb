@@ -12520,11 +12520,5 @@
     "newOwnerOfferFinePrint": "ఈరోజు {price} ఛార్జ్ చేయబడుతుంది. సెట్టింగ్‌లు > ప్లాన్ & ఉపయోగం లో రద్దు చేయకపోతే {regular}/సంవత్సరం ధరకు పునరుద్ధరించబడుతుంది.",
     "newOwnerOfferRowMinutesMeta": "Pro మొదటి సంవత్సరం {price}కి, {date} వరకు",
     "newOwnerOfferLastDayTitle": "కొత్త యజమాని ధరకు చివరి రోజు",
-    "newOwnerOfferLastDayMeta": "{price}కి Pro మొదటి సంవత్సరం ఆఫర్ {date}న ముగుస్తుంది",
-    "captureStallPhoneTitle": "రికార్డింగ్‌లు అప్‌లోడ్ అవ్వడం లేదు",
-    "captureStallPhoneMessage": "మీ ఫోన్‌లో {minutes} నిమిషాలు వేచి ఉన్నాయి మరియు {hours} గంటలుగా ముందుకు సాగడం లేదు.",
-    "captureStallPhoneFix": "సరిచేయి",
-    "captureStallDeviceTitle": "మీ Omiలో ఆడియో నిలిచిపోయింది",
-    "captureStallDeviceMessage": "{minutes} నిమిషాలు {hours} గంటలుగా మీ Omi నుంచి బయటకు రావడం లేదు.",
-    "captureStallDeviceRetry": "మళ్లీ ప్రయత్నించండి"
+    "newOwnerOfferLastDayMeta": "{price}కి Pro మొదటి సంవత్సరం ఆఫర్ {date}న ముగుస్తుంది"
 }

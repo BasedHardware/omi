@@ -16751,26 +16751,4 @@ class AppLocalizationsHu extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'A Pro első éve $price áron, az ajánlat vége: $date';
   }
-
-  @override
-  String get captureStallPhoneTitle => 'A felvételek nem töltődnek fel';
-
-  @override
-  String captureStallPhoneMessage(int minutes, int hours) {
-    return '$minutes perc vár a telefonodon, és már $hours órája nem mozdul.';
-  }
-
-  @override
-  String get captureStallPhoneFix => 'Javítás';
-
-  @override
-  String get captureStallDeviceTitle => 'A hang beragadt az Omi eszközödön';
-
-  @override
-  String captureStallDeviceMessage(int minutes, int hours) {
-    return '$minutes perc nem jön le az Omi eszközödről már $hours órája.';
-  }
-
-  @override
-  String get captureStallDeviceRetry => 'Próbáld újra';
 }

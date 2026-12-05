@@ -7,7 +7,6 @@ import 'package:omi/services/capture/capture_composition.dart';
 import 'package:omi/services/capture/capture_ingress_health.dart';
 import 'package:omi/services/capture/capture_stall_detector.dart';
 import 'package:omi/services/capture/capture_stall_ledger.dart';
-import 'package:omi/services/capture/capture_stall_notice.dart';
 import 'package:omi/services/capture/conversation_source_for_device.dart';
 import 'package:omi/services/experiments/capture_stall_nudge.dart';
 import 'package:omi/services/telemetry/client_telemetry.dart';
@@ -92,7 +91,6 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     required CaptureWedgeTrack track,
     required Future<void> Function(String deviceId) bleRetry,
     Future<void> Function()? transferRetry,
-    Future<void> Function()? stallTransferRetry,
     required String Function() appBuild,
     required String Function() platform,
     CaptureStallNudgePolicy? stallNudgePolicy,
@@ -104,7 +102,6 @@ class CaptureWedgeMonitor extends ChangeNotifier {
         _track = track,
         _bleRetry = bleRetry,
         _transferRetry = transferRetry,
-        _stallTransferRetry = stallTransferRetry ?? transferRetry,
         _appBuild = appBuild,
         _platform = platform;
 
@@ -169,12 +166,10 @@ class CaptureWedgeMonitor extends ChangeNotifier {
   final CaptureWedgeTrack _track;
   final Future<void> Function(String deviceId) _bleRetry;
   final Future<void> Function()? _transferRetry;
-  // A user's tap on Home: the manual path, which also reads an independent ring drain.
-  final Future<void> Function()? _stallTransferRetry;
   final String Function() _appBuild;
   final String Function() _platform;
 
-  /// SCA-6567. Null (tests, other composers) is `off`: no detection, no day record, no notice.
+  /// SCA-6567. Null (tests, other composers) is `off`: no detection and no day record.
   final CaptureStallNudgePolicy? _stallNudgePolicy;
   final CaptureStallLedger _stallLedger;
   final CaptureStallDetector _stallDetector = CaptureStallDetector();
@@ -191,7 +186,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
   CaptureUploadStall? _uploadStall;
   CaptureSyncSilence? _syncSilence;
   DateTime? _captureAttentionSeenAt;
-  CaptureStallNotice? _captureStallNotice;
+  CaptureStallVerdict? _lastCaptureStallVerdict;
 
   /// The latest slow-burn local capture state, for Activity's Needs attention rows.
   CaptureStorageAtRisk? get storageAtRisk => _storageAtRisk;
@@ -201,24 +196,16 @@ class CaptureWedgeMonitor extends ChangeNotifier {
   /// The sustained sync stall the watchdog declared, if any.
   CaptureSyncSilence? get syncSilence => _syncSilence;
 
-  /// SCA-6567: the zero-progress capture stall Home shows a new payer, or null. Non-null only
-  /// while `capture-stall-nudge-v1` resolves to `live`; `shadow` detects without showing.
-  CaptureStallNotice? get captureStallNotice => _captureStallNotice;
-
+  /// SCA-6567: the last capture-stall verdict, for tests. Nothing in the app shows it: David's
+  /// 2026-12-04 ruling on SCA-6567 keeps stalls off Home, so detection only feeds the day record.
   @visibleForTesting
-  set debugCaptureStallNotice(CaptureStallNotice? notice) => _setCaptureStallNotice(notice);
-
-  void _setCaptureStallNotice(CaptureStallNotice? notice) {
-    if (_captureStallNotice == notice) return;
-    _captureStallNotice = notice;
-    notifyListeners();
-  }
+  CaptureStallVerdict? get debugLastCaptureStallVerdict => _lastCaptureStallVerdict;
 
   /// SCA-6567: judges the zero-progress capture stall (conditions A and B of the approved DESIGN)
   /// from a snapshot the sync inventory refresh already holds. Runs only on that existing event —
-  /// no timer, no BLE read, no request. `live` sets or clears [captureStallNotice]; `shadow`
-  /// detects and records the day without a notice; `off` does nothing. Evaluations run in order,
-  /// so a slow flag read cannot let an older snapshot overwrite a newer verdict.
+  /// no timer, no BLE read, no request. `shadow` detects and records the day; `off` does nothing.
+  /// Nothing is shown (SCA-6567 ruling 15, 2026-12-04). Evaluations run in order, so a slow flag
+  /// read cannot let an older snapshot overwrite a newer verdict.
   Future<void> observeCaptureStall(CaptureStallSnapshot snapshot) {
     final generation = _stallGeneration;
     final next = _stallEvaluation.then((_) => _evaluateCaptureStall(snapshot, generation)).catchError((Object e) {
@@ -233,7 +220,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     final mode = policy == null ? CaptureStallNudgeMode.off : await policy.mode();
     if (generation != _stallGeneration) return;
     if (mode == CaptureStallNudgeMode.off) {
-      _setCaptureStallNotice(null);
+      _lastCaptureStallVerdict = null;
       return;
     }
     if (!_stallClocksRestored) {
@@ -244,29 +231,8 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     }
     final now = _now();
     final verdict = _stallDetector.evaluate(snapshot, now);
-    CaptureStallNotice? notice;
-    if (mode == CaptureStallNudgeMode.live) {
-      // Audio on the device can be overwritten once its ring fills, so B outranks A in the one slot.
-      if (verdict.deviceFired) {
-        notice = CaptureStallNotice(
-          condition: CaptureStallCondition.audioStuckOnDevice,
-          pendingAudio: verdict.devicePending,
-          stalledFor: verdict.deviceStalledFor,
-        );
-      } else if (verdict.phoneFired) {
-        notice = CaptureStallNotice(
-          condition: CaptureStallCondition.phoneQueueNotUploading,
-          pendingAudio: verdict.phonePending,
-          stalledFor: verdict.phoneStalledFor,
-        );
-      }
-    }
-    _setCaptureStallNotice(notice);
-    final variant = !(policy?.resolved ?? false)
-        ? CaptureStallDayVariant.unresolved
-        : mode == CaptureStallNudgeMode.shadow
-            ? CaptureStallDayVariant.shadow
-            : CaptureStallDayVariant.live;
+    _lastCaptureStallVerdict = verdict;
+    final variant = (policy?.resolved ?? false) ? CaptureStallDayVariant.shadow : CaptureStallDayVariant.unresolved;
     final writes = <Future<void>>[
       _stallLedger.markDay(
         _localDay(now),
@@ -274,7 +240,6 @@ class CaptureWedgeMonitor extends ChangeNotifier {
           variant: variant,
           phoneFired: verdict.phoneFired,
           deviceFired: verdict.deviceFired,
-          shown: notice != null,
         ),
       ),
       for (final firedAt in [verdict.phoneClearedFiredAt, verdict.deviceClearedFiredAt])
@@ -882,41 +847,14 @@ class CaptureWedgeMonitor extends ChangeNotifier {
 
   void retryVisibleEpisode() {
     final episode = visiblePrompt;
-    if (episode == null) return;
-    if (episode.trigger == triggerIngressRecoveryFailed || _retryInFlightDevices.contains(episode.deviceId)) {
+    if (episode == null ||
+        episode.trigger == triggerIngressRecoveryFailed ||
+        _retryInFlightDevices.contains(episode.deviceId)) {
       return;
     }
     episode.promptVisible = false;
     notifyListeners();
     unawaited(_attemptRecovery(episode));
-  }
-
-  bool _captureStallRetryInFlight = false;
-
-  /// SCA-6567: Home's Retry for condition B (audio stuck on a connected device) has no episode to
-  /// retry: the stall is slow-burn and deliberately never takes the acute or storage slot. The row
-  /// calls this directly, never [retryVisibleEpisode], so a separate acute episode on screen can't
-  /// take the tap. It runs
-  /// the existing transfer retry, the same drain wake an upload-silence episode uses. One at a
-  /// time; no timer and no BLE read beyond what that wake already does. Condition A's row opens
-  /// Offline Sync instead, so it never lands here.
-  void retryCaptureStall() {
-    final transferRetry = _stallTransferRetry;
-    if (transferRetry == null ||
-        _captureStallRetryInFlight ||
-        _captureStallNotice?.condition != CaptureStallCondition.audioStuckOnDevice) {
-      return;
-    }
-    _captureStallRetryInFlight = true;
-    unawaited(() async {
-      try {
-        await transferRetry().timeout(retryTimeout);
-      } catch (e) {
-        Logger.debug('CaptureWedgeMonitor: capture stall transfer retry failed: $e');
-      } finally {
-        _captureStallRetryInFlight = false;
-      }
-    }());
   }
 
   void dismissDeviceEpisode(String deviceId) {
@@ -972,7 +910,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     _stallGeneration++;
     _stallDetector.reset();
     _stallClocksRestored = false;
-    _captureStallNotice = null;
+    _lastCaptureStallVerdict = null;
     // Queued behind any evaluation already writing, so no earlier verdict lands after the clear.
     _stallEvaluation = _stallEvaluation.then((_) => _stallLedger.clear()).catchError((Object _) {});
     notifyListeners();
@@ -1179,7 +1117,10 @@ class CaptureWedgeMonitor extends ChangeNotifier {
   ({int ingress, int transcript}) _silenceAge(String deviceId, {_OpenCaptureSession? session}) {
     final resolved = session ?? _longestOpenSession(deviceId);
     if (resolved == null) return (ingress: -1, transcript: -1);
-    return (ingress: _secondsSince(resolved.lastBleIngressAt), transcript: _secondsSince(resolved.lastTranscriptAt));
+    return (
+      ingress: _secondsSince(resolved.lastBleIngressAt),
+      transcript: _secondsSince(resolved.lastTranscriptAt),
+    );
   }
 
   _OpenCaptureSession? _longestOpenSession(String deviceId) {

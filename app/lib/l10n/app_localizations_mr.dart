@@ -16695,26 +16695,4 @@ class AppLocalizationsMr extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return '$price मध्ये Pro चे पहिले वर्ष ही ऑफर $date रोजी संपेल';
   }
-
-  @override
-  String get captureStallPhoneTitle => 'रेकॉर्डिंग अपलोड होत नाहीत';
-
-  @override
-  String captureStallPhoneMessage(int minutes, int hours) {
-    return 'आपल्या फोनवर $minutes मिनिटांचे रेकॉर्डिंग प्रतीक्षेत आहे आणि $hours तासांपासून हलत नाही.';
-  }
-
-  @override
-  String get captureStallPhoneFix => 'दुरुस्त करा';
-
-  @override
-  String get captureStallDeviceTitle => 'ऑडिओ आपल्या Omi वर अडकले आहे';
-
-  @override
-  String captureStallDeviceMessage(int minutes, int hours) {
-    return '$minutes मिनिटांचे ऑडिओ $hours तासांपासून आपल्या Omi वरून येत नाही.';
-  }
-
-  @override
-  String get captureStallDeviceRetry => 'पुन्हा प्रयत्न करा';
 }

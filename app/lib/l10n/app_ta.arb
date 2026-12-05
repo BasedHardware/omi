@@ -12520,11 +12520,5 @@
     "newOwnerOfferFinePrint": "இன்று {price} வசூலிக்கப்படும். அமைப்புகள் > திட்டம் & பயன்பாடு பகுதியில் ரத்து செய்யாவிட்டால் {regular}/ஆண்டு விலையில் புதுப்பிக்கப்படும்.",
     "newOwnerOfferRowMinutesMeta": "Pro-வின் முதல் ஆண்டு {price}-க்கு, {date} வரை",
     "newOwnerOfferLastDayTitle": "புதிய உரிமையாளர் விலையின் கடைசி நாள்",
-    "newOwnerOfferLastDayMeta": "{price}-க்கு Pro-வின் முதல் ஆண்டு சலுகை {date} அன்று முடிகிறது",
-    "captureStallPhoneTitle": "பதிவுகள் பதிவேற்றப்படுவதில்லை",
-    "captureStallPhoneMessage": "{minutes} நிமிடங்கள் உங்கள் போனில் காத்திருக்கின்றன, {hours} மணி நேரமாக மாறவில்லை.",
-    "captureStallPhoneFix": "சரிசெய்",
-    "captureStallDeviceTitle": "உங்கள் Omi இல் ஆடியோ சிக்கியுள்ளது",
-    "captureStallDeviceMessage": "{minutes} நிமிடங்கள் {hours} மணி நேரமாக உங்கள் Omi இலிருந்து வெளிவரவில்லை.",
-    "captureStallDeviceRetry": "மீண்டும் முயற்சிக்கவும்"
+    "newOwnerOfferLastDayMeta": "{price}-க்கு Pro-வின் முதல் ஆண்டு சலுகை {date} அன்று முடிகிறது"
 }

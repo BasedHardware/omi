@@ -12520,11 +12520,5 @@
     "newOwnerOfferFinePrint": "Денес се наплаќа {price}. Се обновува по {regular}/година, освен ако не откажете во „Поставки > План и користење“.",
     "newOwnerOfferRowMinutesMeta": "Прва година Pro за {price} до {date}",
     "newOwnerOfferLastDayTitle": "Последен ден за цената за нови сопственици",
-    "newOwnerOfferLastDayMeta": "Цената од {price} за првата година Pro истекува на {date}",
-    "captureStallPhoneTitle": "Записите не се прикачуваат",
-    "captureStallPhoneMessage": "{minutes} мин записи чекаат на вашиот телефон и не се поместуваат веќе {hours} ч.",
-    "captureStallPhoneFix": "Поправи",
-    "captureStallDeviceTitle": "Аудиото е заглавено на вашиот Omi",
-    "captureStallDeviceMessage": "{minutes} мин аудио не се пренесуваат од вашиот Omi веќе {hours} ч.",
-    "captureStallDeviceRetry": "Обиди се повторно"
+    "newOwnerOfferLastDayMeta": "Цената од {price} за првата година Pro истекува на {date}"
 }

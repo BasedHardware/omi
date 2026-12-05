@@ -72,7 +72,7 @@ void main() {
       }),
       // Another identity's row never reaches this account's event.
       CaptureStallLedger.dayKey(DateTime(2026, 11, 14)): jsonEncode({
-        ...const CaptureStallDay(variant: CaptureStallDayVariant.live, phoneFired: true, shown: true).toJson(),
+        ...const CaptureStallDay(variant: CaptureStallDayVariant.shadow, phoneFired: true).toJson(),
         'identity_epoch': epoch - 1,
       }),
     });
@@ -95,7 +95,7 @@ void main() {
     expect(emitted[1]['capture_stall_variant'], 'shadow');
     expect(emitted[1]['capture_stall_device_fired'], isTrue);
     expect(emitted[1]['capture_stall_phone_fired'], isFalse);
-    expect(emitted[1]['capture_stall_shown'], isFalse);
+    expect(emitted[1].containsKey('capture_stall_shown'), isFalse);
     expect(emitted[1]['capture_stall_cleared_24h'], isFalse);
     expect(emitted[2].keys.where((k) => k.startsWith('capture_stall_')), isEmpty, reason: 'never evaluated');
   });

@@ -12520,11 +12520,5 @@
     "newOwnerOfferFinePrint": "Danes bo bremenjeno {price}. Naročnina se podaljša po {regular}/leto, razen če prekličeš v »Nastavitve > Načrt in uporaba«.",
     "newOwnerOfferRowMinutesMeta": "Prvo leto Pro za {price} do {date}",
     "newOwnerOfferLastDayTitle": "Zadnji dan cene za nove lastnike",
-    "newOwnerOfferLastDayMeta": "Cena {price} za prvo leto Pro se konča {date}",
-    "captureStallPhoneTitle": "Posnetki se ne nalagajo",
-    "captureStallPhoneMessage": "{minutes} min čaka na vašem telefonu in se že {hours} h ni premaknilo.",
-    "captureStallPhoneFix": "Popravi",
-    "captureStallDeviceTitle": "Zvok je obtičal na vašem Omi",
-    "captureStallDeviceMessage": "{minutes} min se ne prenaša z vašega Omi že {hours} h.",
-    "captureStallDeviceRetry": "Poskusite znova"
+    "newOwnerOfferLastDayMeta": "Cena {price} za prvo leto Pro se konča {date}"
 }

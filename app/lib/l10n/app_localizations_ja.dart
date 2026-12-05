@@ -16432,26 +16432,4 @@ class AppLocalizationsJa extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Proの初年度$priceの特典は$dateで終了';
   }
-
-  @override
-  String get captureStallPhoneTitle => '録音がアップロードされていません';
-
-  @override
-  String captureStallPhoneMessage(int minutes, int hours) {
-    return '$minutes分の録音がスマホで待機しており、$hours時間変化していません。';
-  }
-
-  @override
-  String get captureStallPhoneFix => '対処';
-
-  @override
-  String get captureStallDeviceTitle => '音声がOmiに残ったままです';
-
-  @override
-  String captureStallDeviceMessage(int minutes, int hours) {
-    return '$minutes分の音声が$hours時間経過してもOmiから転送されていません。';
-  }
-
-  @override
-  String get captureStallDeviceRetry => '再試行';
 }
