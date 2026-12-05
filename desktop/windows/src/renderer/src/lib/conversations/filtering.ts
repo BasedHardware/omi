@@ -105,14 +105,19 @@ export function canMerge(rows: ConversationRow[]): boolean {
 
 // --- Backend list query ---
 
-/** List-query params for the cloud fetch. Folder/starred/date are applied
+/** Page size of the cloud conversation list request. */
+export const CONVERSATION_PAGE_SIZE = 100
+/** Ends the page loop if a backend ever keeps answering with full pages. */
+const MAX_CONVERSATION_PAGES = 200
+
+/** List-query params for one cloud list page. Folder/starred/date are applied
  *  server-side (the /v1/conversations query supports them, so pagination stays
  *  correct); type + search stay client-side over the merged rows. Dates serialize
  *  to ISO strings spanning the selected days. */
 export function buildConversationQuery(
   folder: FolderFilter,
   dateRange: DateRange,
-  limit = 100,
+  limit = CONVERSATION_PAGE_SIZE,
   offset = 0
 ): Record<string, string | number | boolean> {
   const params: Record<string, string | number | boolean> = { limit, offset }
@@ -121,6 +126,35 @@ export function buildConversationQuery(
   if (dateRange.start != null) params.start_date = new Date(dateRange.start).toISOString()
   if (dateRange.end != null) params.end_date = new Date(dateRange.end).toISOString()
   return params
+}
+
+/** Every cloud conversation for the filter, in the backend's order (newest
+ *  first), paged until the backend returns a short page. Yields the rows loaded
+ *  so far after each page (the same array, grown in place), so a caller can paint
+ *  the newest rows before older pages arrive. The list, its client-side
+ *  type/search filters and the sync reconcile all treat the result as the
+ *  complete set, so stopping after the first page hid everything older than the
+ *  newest 100. */
+export async function* fetchAllConversations<T>(
+  fetchPage: (query: Record<string, string | number | boolean>) => Promise<unknown>,
+  folder: FolderFilter,
+  dateRange: DateRange
+): AsyncGenerator<T[]> {
+  const all: T[] = []
+  for (let page = 0; page < MAX_CONVERSATION_PAGES; page++) {
+    const data = await fetchPage(
+      buildConversationQuery(
+        folder,
+        dateRange,
+        CONVERSATION_PAGE_SIZE,
+        page * CONVERSATION_PAGE_SIZE
+      )
+    )
+    const rows: T[] = Array.isArray(data) ? data : []
+    all.push(...rows)
+    yield all
+    if (rows.length < CONVERSATION_PAGE_SIZE) break
+  }
 }
 
 // --- Date grouping ---
