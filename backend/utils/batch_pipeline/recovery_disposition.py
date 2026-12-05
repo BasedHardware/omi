@@ -206,6 +206,8 @@ def result_vad_evidence(payload):
     outcome = result_outcome(payload)
     if outcome == 'silence':
         return payload.get('measured_vad_speech_seconds', 0.0)
+    if payload.get('words_provider') == SPEECH_FLOOR_PROVIDER:
+        return speech_floor_seconds(payload)
     return payload.get('speech_seconds')
 
 
@@ -243,6 +245,13 @@ def speech_floor_payload(duration, spans, worker_seconds=None):
 def speech_floor_seconds(payload):
     """The most speech any VAD measured for a floor close (strict CPU spans or the worker receipt)."""
     return max(payload['speech_seconds'], payload.get('worker_vad_speech_seconds') or 0.0)
+
+
+def speech_floor_limit_seconds(payload):
+    """The threshold stored with a validated floor result, independent of the live rule value."""
+    if result_outcome(payload) != 'no_recoverable_speech' or payload.get('words_provider') != SPEECH_FLOOR_PROVIDER:
+        return None
+    return payload['recognition_evidence']['floor_seconds']
 
 
 def valid_speech_floor(payload):

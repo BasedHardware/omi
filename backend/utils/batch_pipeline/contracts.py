@@ -12,7 +12,6 @@ from config.batch_pipeline_protected_share import MAX_DURATION_SECONDS
 from config.batch_language_recovery import (
     language_guarded,
     below_silence_threshold,
-    below_speech_floor,
     guarded_exhausted,
 )
 from config.batch_pipeline_empty_asr import language_guarded_empty_close_enabled
@@ -244,20 +243,28 @@ def held_silence_allowed(job, seconds=None, *, independent=False):
     return not language_guarded(job) and census == 0
 
 
-def held_result_allowed(job, outcome, seconds=None, *, independent=False):
+def held_result_allowed(job, outcome, seconds=None, *, independent=False, floor_limit_seconds=None):
     if outcome == 'silence':
         return held_silence_allowed(job, seconds, independent=independent)
+    if outcome != 'no_recoverable_speech':
+        return True
+    if floor_limit_seconds is not None:
+        census = held_vad_census(job, seconds)
+        return (
+            type(floor_limit_seconds) in {int, float}
+            and math.isfinite(floor_limit_seconds)
+            and 0 < floor_limit_seconds <= 10
+            and census is not None
+            and census < floor_limit_seconds
+        )
+    if not language_guarded(job):
+        return True
     # A guarded unit closes as no-speech only behind its switch and on both
     # recognizers' validated empty receipts, the evidence the operator
     # disposition already requires.
-    # A guarded unit whose cumulative strict-VAD census is below the speech floor has no language to
-    # recognize; it closes without a recognizer (speech_floor_payload).
-    return (
-        outcome != 'no_recoverable_speech'
-        or not language_guarded(job)
-        or below_speech_floor(held_vad_census(job, seconds))
-        or (language_guarded_empty_close_enabled() and guarded_exhausted(job))
-    )
+    # Floor closes take the separately validated saved floor above; recognizer exhaustion
+    # never inherits that exception from today's live floor value.
+    return language_guarded_empty_close_enabled() and guarded_exhausted(job)
 
 
 def vad_receipt(audio_uri, captured_samples, speech_seconds):

@@ -18,6 +18,7 @@ from utils.batch_pipeline.recovery_disposition import (
     SPEECH_FLOOR_PROVIDER,
     RecoveryFailure,
     result_outcome,
+    result_vad_evidence,
     speech_floor_payload,
 )
 
@@ -51,10 +52,17 @@ def test_floor_payload_names_the_floor_and_validates_only_below_it():
 
 
 def test_guarded_unit_may_settle_below_the_floor_and_never_above_it():
-    assert held_result_allowed(GUARDED, 'no_recoverable_speech', 0.6)
-    assert not held_result_allowed(GUARDED, 'no_recoverable_speech', 1.2)
+    assert held_result_allowed(GUARDED, 'no_recoverable_speech', 0.6, floor_limit_seconds=1.0)
+    assert not held_result_allowed(GUARDED, 'no_recoverable_speech', 1.2, floor_limit_seconds=1.0)
     # Cumulative census: an earlier larger measurement cannot be erased by a later small one.
-    assert not held_result_allowed({**GUARDED, 'measured_held_vad_speech_seconds': 2.0}, 'no_recoverable_speech', 0.6)
+    assert not held_result_allowed(
+        {**GUARDED, 'measured_held_vad_speech_seconds': 2.0},
+        'no_recoverable_speech',
+        0.6,
+        floor_limit_seconds=1.0,
+    )
+    # Recognizer exhaustion has its own receipt rule; it cannot borrow a live speech-floor value.
+    assert not held_result_allowed(GUARDED, 'no_recoverable_speech', 0.6)
 
 
 def test_close_needs_every_vad_below_the_floor_and_the_rule(monkeypatch):
@@ -84,7 +92,12 @@ def test_guarded_unit_below_the_floor_closes_without_any_vendor(setup, monkeypat
     assert payload['words_provider'] == SPEECH_FLOOR_PROVIDER
     job = row(client)
     assert job['result']['outcome'] == 'no_recoverable_speech'
-    assert job['recovery']['no_vendor_call'] == {'version': 1, 'reason': 'speech_floor', 'vad_speech_seconds': 0.6}
+    assert job['recovery']['no_vendor_call'] == {
+        'version': 1,
+        'reason': 'speech_floor',
+        'vad_speech_seconds': 0.6,
+        'floor_seconds': SPEECH_FLOOR_SECONDS,
+    }
     assert not job['recovery'].get('recognizers')
     modulate.assert_not_called()
     soniox.assert_not_called()
@@ -152,6 +165,8 @@ def test_worker_heard_sub_floor_speech_the_cpu_vad_missed(setup, monkeypatch, le
     assert payload['words_provider'] == SPEECH_FLOOR_PROVIDER
     assert payload['speech_seconds'] == 0 and payload['worker_vad_speech_seconds'] == pytest.approx(0.4)
     assert row(client)['recovery']['no_vendor_call']['vad_speech_seconds'] == pytest.approx(0.4)
+    assert row(client)['measured_held_vad_speech_seconds'] == pytest.approx(0.4)
+    assert result_vad_evidence(payload) == pytest.approx(0.4)
     modulate.assert_not_called()
     soniox.assert_not_called()
 
@@ -172,3 +187,116 @@ def test_floor_close_without_strict_spans_needs_the_worker_measure():
         speech_floor_payload(30.0, [])  # no VAD heard anything: not a floor close
     with pytest.raises(RecoveryFailure):
         speech_floor_payload(30.0, [], 0.0)
+
+
+def _interrupt_first_floor_settlement(monkeypatch, recovery):
+    settle = recovery.protocol.settle
+    interrupted = False
+
+    def interrupt(*args, **kwargs):
+        nonlocal interrupted
+        if (
+            not interrupted
+            and kwargs.get('outcome') == 'no_recoverable_speech'
+            and len(args) > 3
+            and args[3] is not None
+        ):
+            interrupted = True
+            return False  # The upload exists, but this worker did not settle it.
+        return settle(*args, **kwargs)
+
+    monkeypatch.setattr(recovery.protocol, 'settle', interrupt)
+    return settle
+
+
+def test_uploaded_floor_result_reconciles_after_live_floor_is_lowered(setup, monkeypatch, legacy_dependencies):
+    from config import batch_language_recovery as floor_config
+    from tests.unit.test_batch_language_recovery import worker_receipt
+
+    client, _, binding, artifacts, modulate, soniox, recovery, _ = guarded(
+        setup, monkeypatch, legacy_dependencies, speech=0
+    )
+    worker_receipt(client, 0.4)
+    floor_on(monkeypatch)
+    settle = _interrupt_first_floor_settlement(monkeypatch, recovery)
+    assert recovery.recover('bad', binding.owner_id) == 'result_held'
+    payload = artifacts.persist_recovery_result.call_args.args[1]
+    assert payload['recognition_evidence']['floor_seconds'] == 1.0
+    assert result_vad_evidence(payload) == pytest.approx(0.4)
+
+    artifacts.find_recovery_result.return_value = 'gs://synthetic/floor-result'
+    artifacts.load_result.return_value = payload
+    monkeypatch.setattr(floor_config, 'SPEECH_FLOOR_SECONDS', 0.3)
+    monkeypatch.setattr(recovery.protocol, 'settle', settle)
+    assert recovery.recover('bad', binding.owner_id) == 'reconciled'
+    assert row(client)['result']['outcome'] == 'no_recoverable_speech'
+    assert row(client)['measured_held_vad_speech_seconds'] == pytest.approx(0.4)
+    modulate.assert_not_called()
+    soniox.assert_not_called()
+
+
+def test_settlement_veto_uses_saved_floor_and_latest_census_after_floor_rises(setup, monkeypatch, legacy_dependencies):
+    from config import batch_language_recovery as floor_config
+
+    client, _, binding, artifacts, modulate, soniox, recovery, _ = guarded(
+        setup, monkeypatch, legacy_dependencies, speech=0.8
+    )
+    floor_on(monkeypatch)
+    settle = _interrupt_first_floor_settlement(monkeypatch, recovery)
+    assert recovery.recover('bad', binding.owner_id) == 'result_held'
+    payload = artifacts.persist_recovery_result.call_args.args[1]
+    artifacts.find_recovery_result.return_value = 'gs://synthetic/floor-result'
+    artifacts.load_result.return_value = payload
+    monkeypatch.setattr(floor_config, 'SPEECH_FLOOR_SECONDS', 2.0)
+
+    def race_with_newer_census(*args, **kwargs):
+        # Simulate a concurrent observer between caller validation and the CAS settlement.
+        row(client)['measured_held_vad_speech_seconds'] = 1.2
+        return settle(*args, **kwargs)
+
+    monkeypatch.setattr(recovery.protocol, 'settle', race_with_newer_census)
+    assert recovery.recover('bad', binding.owner_id) == 'held'
+    assert row(client)['measured_held_vad_speech_seconds'] == pytest.approx(1.2)
+    assert 'result' not in row(client)
+    assert row(client)['recovery_state'] == 'running'
+    modulate.assert_not_called()
+    soniox.assert_not_called()
+
+
+def test_late_floor_upload_uses_its_no_vendor_intent_without_paid_receipt_or_call(
+    setup, monkeypatch, legacy_dependencies
+):
+    from config import batch_language_recovery as floor_config
+
+    client, _, binding, artifacts, modulate, soniox, recovery, _ = guarded(
+        setup, monkeypatch, legacy_dependencies, speech=0.8
+    )
+    floor_on(monkeypatch)
+    settle = _interrupt_first_floor_settlement(monkeypatch, recovery)
+    assert recovery.recover('bad', binding.owner_id) == 'result_held'
+    payload = artifacts.persist_recovery_result.call_args.args[1]
+    old_token = row(client)['recovery']['token']
+    assert row(client)['recovery']['no_vendor_call']['reason'] == 'speech_floor'
+
+    # The first probe misses the uploaded object; a single local-only replacement is prepared.
+    recovery.clock = lambda: 1001
+    assert recovery.recover('bad', binding.owner_id) == 'held'
+    new_marker = row(client)['recovery']
+    assert new_marker['token'] != old_token
+    history = new_marker['missing_result_history'][0]
+    assert history['token'] == old_token
+    assert history['no_vendor_call']['reason'] == 'speech_floor'
+    assert not history.get('recognizers')
+
+    artifacts.find_recovery_result.side_effect = lambda _item, token: (
+        'gs://synthetic/late-floor-result' if token == old_token else None
+    )
+    artifacts.load_result.return_value = payload
+    monkeypatch.setattr(floor_config, 'SPEECH_FLOOR_SECONDS', 0.5)
+    monkeypatch.setattr(recovery.protocol, 'settle', settle)
+    assert recovery.recover('bad', binding.owner_id) == 'reconciled'
+    assert row(client)['recovery_state'] == 'recovered'
+    assert row(client)['result']['result_uri'] == 'gs://synthetic/late-floor-result'
+    assert artifacts.persist_recovery_result.call_count == 1
+    modulate.assert_not_called()
+    soniox.assert_not_called()

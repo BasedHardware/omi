@@ -63,6 +63,7 @@ from database.batch_pipeline_quarantine_recovery import (
     recovery_walk_cursor,
     cancel_fenced_recovery,
     has_words_receipt,
+    has_speech_floor_intent,
     MISSING_RESULT_DWELL_SECONDS,
 )
 from utils.batch_pipeline.contracts import (
@@ -99,6 +100,7 @@ from utils.batch_pipeline.recovery_disposition import (
     log_result_held,
     speech_floor_payload,
     speech_floor_seconds,
+    speech_floor_limit_seconds,
     SPEECH_FLOOR_PROVIDER,
 )
 
@@ -249,13 +251,13 @@ def local_close_payload(job, owner_id, duration, spans, measured, worker):
     return None
 
 
-def local_close_intent(local_payload) -> tuple[bool, float | None]:
-    """(local silence, speech-floor seconds): the start intent's no-vendor-call evidence for a local close."""
+def local_close_intent(local_payload) -> tuple[bool, float | None, float | None]:
+    """(local silence, VAD measure, saved floor): token-bound no-vendor evidence for a local close."""
     if local_payload is None:
-        return False, None
+        return False, None, None
     if local_payload['outcome'] == 'silence':
-        return True, None
-    return False, speech_floor_seconds(local_payload)
+        return True, None, None
+    return False, speech_floor_seconds(local_payload), speech_floor_limit_seconds(local_payload)
 
 
 def vendor_answered(payload):
@@ -422,8 +424,11 @@ class QuarantineRecovery:
                 payload = self.artifacts.load_result(item, uri)
                 outcome = result_outcome(payload)
                 measured = result_vad_evidence(payload)
+                floor_limit = speech_floor_limit_seconds(payload)
                 independent = payload.get('words_provider') == 'independent_empty_strict_vad'
-                if not held_result_allowed(job, outcome, measured, independent=independent):
+                if not held_result_allowed(
+                    job, outcome, measured, independent=independent, floor_limit_seconds=floor_limit
+                ):
                     continue
                 changed = self.protocol.settle(
                     item.segment_id,
@@ -433,6 +438,7 @@ class QuarantineRecovery:
                     outcome=outcome,
                     measured_held_vad_speech_seconds=measured,
                     independent_silence=independent,
+                    speech_floor_limit_seconds=floor_limit,
                     previous_token=previous,
                 )
                 return 'reconciled' if changed else 'held'
@@ -507,8 +513,11 @@ class QuarantineRecovery:
                     payload = self.artifacts.load_result(item, uri)
                     outcome = result_outcome(payload)
                     measured = result_vad_evidence(payload)
+                    floor_limit = speech_floor_limit_seconds(payload)
                     independent = payload.get('words_provider') == 'independent_empty_strict_vad'
-                    if not held_result_allowed(job, outcome, measured, independent=independent):
+                    if not held_result_allowed(
+                        job, outcome, measured, independent=independent, floor_limit_seconds=floor_limit
+                    ):
                         failure = {'stage': 'payload_validation', 'reason': 'invalid_payload'}
                         return (
                             'failed_held'
@@ -531,6 +540,7 @@ class QuarantineRecovery:
                             outcome=outcome,
                             measured_held_vad_speech_seconds=measured,
                             independent_silence=independent,
+                            speech_floor_limit_seconds=floor_limit,
                         )
                         else 'held'
                     )
@@ -538,7 +548,7 @@ class QuarantineRecovery:
                 # under a new token; the normal task path rechecks funding and
                 # privacy before another call. Never run STT in this scan.
                 if self.clock() - job['recovery']['started_at'] > MISSING_RESULT_DWELL_SECONDS:
-                    if has_words_receipt(job['recovery']):
+                    if has_words_receipt(job['recovery']) or has_speech_floor_intent(job['recovery']):
                         retry = self.protocol.retry_missing_result(segment_id, token, self.clock())
                         logger.warning('event=batch_recovery_missing_result outcome=%s', retry)
                         return 'held'
@@ -621,14 +631,15 @@ class QuarantineRecovery:
             previous = self._previous_result(job, item, token)
             if previous is not None:
                 return previous
-            local_silence, floor_seconds = local_close_intent(local_payload)
+            local_silence, floor_measure, floor_limit = local_close_intent(local_payload)
             if not self.protocol.start(
                 segment_id,
                 token,
                 self.clock(),
                 provider='modulate' if multilingual else 'legacy_sync',
                 local_silence=local_silence,
-                speech_floor_seconds=floor_seconds,
+                speech_floor_seconds=floor_measure,
+                speech_floor_limit_seconds=floor_limit,
                 legacy_usage_period=waiver.period,
             ):
                 return 'held'
@@ -801,6 +812,7 @@ class QuarantineRecovery:
                     outcome=outcome,
                     measured_held_vad_speech_seconds=result_vad_evidence(payload),
                     independent_silence=payload.get('words_provider') == 'independent_empty_strict_vad',
+                    speech_floor_limit_seconds=speech_floor_limit_seconds(payload),
                 )
                 if not changed:
                     log_result_held('quarantine', 'settle', reason='refused')
