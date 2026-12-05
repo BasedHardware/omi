@@ -37,7 +37,7 @@ List<String> _zkrReceiveSteps(String agentLink, String envVar, String file) => [
       'The key is in a one-time encrypted ZK Relay link. It opens exactly once and expires within 1 hour:\n   $agentLink',
       'If the `zkr` command is missing, install it by following $zkrLlmsTxt (the receiver decrypts locally; $zkrOrigin never sees the key). Do not fetch the link with curl or a browser: that does not decrypt it, and it uses up the one opening.',
       "In a private working directory, pass the link on stdin so it never appears in process arguments:\n   printf '%s\\n' '$agentLink' | $zkrReceiveCommand $file\n   (`--output` must be a relative path that does not exist yet.)",
-      "Save the value from `$file` somewhere that survives a restart: your MCP client's config or secret store, the OS keychain, or your own vault. A variable exported in a shell (`export $envVar=...`) is gone after a restart, so it is not enough on its own.",
+      "Save the value from `$file` somewhere that survives a restart: your MCP client's config or secret store, the OS keychain, or your own vault. A variable exported in a shell (`export $envVar=...`) is gone after a restart, so it is not enough on its own.", // omi-ux-allow: three-dot-ellipsis -- agent prompt text (shell and JSON placeholders), not UI copy
       'Check that the saved key works (see "Done when" below). Only then delete `$file`. The link cannot be opened again: if the key is deleted before it is saved, it is lost and I have to make a new one.',
       'Never print, echo, log, or paste the key, and never commit it. Refer to it only by its variable or secret name.',
       'If the link says it was already opened or expired, stop and ask me for a new one.',
@@ -92,7 +92,7 @@ Option 3: API key without an MCP client
 Receive and save the key as in option 2, then call Omi over HTTPS with the same Authorization header:
 ${_bullets([
         'MCP JSON-RPC: POST $url with `Content-Type: application/json`, `Accept: application/json, text/event-stream` and a body such as `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`. No session is needed.',
-        'Plain REST: `GET $url/memories?limit=3` returns a JSON list like `[{"id":"...","content":"...","category":"...","source_at":"..."}]`. `GET $url/conversations?limit=3` works the same way.',
+        'Plain REST: `GET $url/memories?limit=3` returns a JSON list like `[{"id":"...","content":"...","category":"...","source_at":"..."}]`. `GET $url/conversations?limit=3` works the same way.', // omi-ux-allow: three-dot-ellipsis -- agent prompt text (shell and JSON placeholders), not UI copy
       ])}
 
 Option 4: your secrets live only in a vault I fill in by hand
