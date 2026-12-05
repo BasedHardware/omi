@@ -2045,16 +2045,27 @@ def set_stripe_renewal_state(
 
 @cache_writer('subscription_cache')
 def clear_stripe_renewal_state(uid: str, subscription_id: str) -> bool:
-    """Remove a renewal fence once its Stripe subscription reaches a terminal state."""
+    """Persist terminal cancellation and remove its renewal fence atomically."""
     document = db.collection('users').document(uid)
 
     @transactional
     def clear(transaction):
-        snapshot = document.get(field_paths=[STRIPE_RENEWAL_FIELD], transaction=transaction)
-        renewal = (snapshot.to_dict() or {}).get(STRIPE_RENEWAL_FIELD) or {}
-        if renewal.get('subscription_id') != subscription_id:
+        snapshot = document.get(field_paths=['subscription', STRIPE_RENEWAL_FIELD], transaction=transaction)
+        data = snapshot.to_dict() or {}
+        subscription = data.get('subscription') or {}
+        current_matches = (
+            subscription.get('stripe_subscription_id') == subscription_id and subscription.get('provider') != 'play'
+        )
+        renewal = data.get(STRIPE_RENEWAL_FIELD) or {}
+        renewal_matches = renewal.get('subscription_id') == subscription_id
+        if not current_matches and not renewal_matches:
             return False
-        transaction.update(document, {STRIPE_RENEWAL_FIELD: firestore.DELETE_FIELD})
+        updates: dict[str, Any] = {}
+        if current_matches:
+            updates['subscription.cancel_at_period_end'] = True
+        if renewal_matches:
+            updates[STRIPE_RENEWAL_FIELD] = firestore.DELETE_FIELD
+        transaction.update(document, updates)
         return True
 
     invalidate_subscription(uid)

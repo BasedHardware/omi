@@ -226,6 +226,7 @@ class AppSubscriptionDetails(BaseModel):
 
 class AppSubscriptionResponse(BaseModel):
     subscription: Optional[AppSubscriptionDetails] = None
+    has_cancellable_subscription: bool = False
 
 
 class AppSubscriptionCancelResponse(BaseModel):
@@ -2604,11 +2605,46 @@ def set_default_payment_method_endpoint(
 def get_app_subscription(app_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Get user's subscription for a specific app"""
     try:
-
         latest_subscription = find_app_subscription(app_id, uid, status_filter='all')
+        subscription_ids = []
+        if latest_subscription and latest_subscription.get('id'):
+            subscription_ids.append(latest_subscription['id'])
+        try:
+            subscription_ids.extend(apps_db.get_paid_app_subscription_ids(uid, app_id))
+        except Exception as error:
+            logger.warning('App subscription receipts unavailable: %s', type(error).__name__)
+        try:
+            subscription_ids.extend(stripe_utils.find_app_subscription_ids(app_id, uid))
+        except Exception as error:
+            logger.warning('App subscription search unavailable: %s', type(error).__name__)
+
+        has_cancellable_subscription = False
+        for subscription_id in dict.fromkeys(subscription_ids):
+            try:
+                candidate = (
+                    latest_subscription
+                    if latest_subscription and latest_subscription.get('id') == subscription_id
+                    else stripe.Subscription.retrieve(subscription_id)
+                )
+            except stripe.InvalidRequestError as error:
+                if error.code == 'resource_missing' or error.http_status == 404:
+                    continue
+                logger.warning('App subscription status unavailable: %s', type(error).__name__)
+                has_cancellable_subscription = True
+                break
+            except stripe.error.StripeError as error:
+                logger.warning('App subscription status unavailable: %s', type(error).__name__)
+                has_cancellable_subscription = True
+                break
+            if candidate.get('status') in stripe_utils.CANCELABLE_APP_SUBSCRIPTION_STATUSES and not candidate.get(
+                'cancel_at_period_end'
+            ):
+                has_cancellable_subscription = True
+                break
 
         if latest_subscription:
             return {
+                "has_cancellable_subscription": has_cancellable_subscription,
                 "subscription": {
                     "id": latest_subscription.get('id'),
                     "status": latest_subscription.get('status'),
@@ -2620,10 +2656,10 @@ def get_app_subscription(app_id: str, uid: str = Depends(auth.get_current_user_u
                         else None
                     ),
                     "customer_id": latest_subscription.get('customer'),
-                }
+                },
             }
 
-        return {"subscription": None}
+        return {"subscription": None, "has_cancellable_subscription": has_cancellable_subscription}
     except Exception as e:
         logger.error(f"Error getting app subscription: {e}")
         raise HTTPException(status_code=500, detail="Could not retrieve subscription information")

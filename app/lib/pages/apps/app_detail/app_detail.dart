@@ -201,6 +201,8 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
   bool _hasActiveSubscription() {
     if (_confirmedCancellation != null) return false;
     if (_cancellationUnconfirmed) return true;
+    final hasCancellableSubscription = _subscriptionData?['has_cancellable_subscription'];
+    if (hasCancellableSubscription is bool) return hasCancellableSubscription;
     if (_subscriptionData == null || _subscriptionData!['subscription'] == null) {
       return false;
     }
@@ -210,6 +212,9 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
 
   String? _subscriptionEndingLabel(BuildContext context, AppLocalizations l10n) {
     if (_cancellationUnconfirmed) return null;
+    if (_confirmedCancellation == null && _subscriptionData?['has_cancellable_subscription'] == true) {
+      return null;
+    }
     final current = _confirmedCancellation ?? _subscriptionData?['subscription'] as Map?;
     if (current == null) return null;
     final status = current['status'];
