@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import uuid
+from functools import cached_property
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterator
 
@@ -63,6 +64,16 @@ class LiveAudioArchive:
         # Retired recording -> successor. A frame still addressed to a retired recording
         # (bound before the switch, appended after) joins the successor, never the sealed row.
         self.retargets: dict[str, str] = {}
+
+    @cached_property
+    def shared_receipts(self) -> bool:
+        query = getattr(getattr(self.host.request, 'websocket', None), 'query_params', {})
+        return (
+            query.get('audio_custody') == '1'
+            and query.get('capture_receipts') == '1'
+            and framed_pack(self.host.request.uid)
+            and getattr(self.host, 'is_multi_channel', False) is False
+        )
 
     def _privacy_lease(self, uid: str) -> SocketLease:
         # One allow-only lease per socket and owner (SCA-3508 L1); never shared across sockets.
@@ -165,7 +176,15 @@ class LiveAudioArchive:
             self._server_audio_marked.add(conversation_id)
         # Queue bounded commits ahead of pusher's batched upload without
         # stalling capture/STT clocks.
-        if self.durable and pack.start is not None and pack.end is not None and pack.end - pack.start >= 60 - 0.0001:
+        tracker = getattr(getattr(self.host, 'state', None), 'realtime_demand', None) if self.shared_receipts else None
+        foreground = tracker is not None and tracker.reported and not tracker.in_background
+        seconds = 15 if foreground and channel == 0 and source_frame else 60
+        if (
+            self.durable
+            and pack.start is not None
+            and pack.end is not None
+            and pack.end - pack.start >= seconds - 0.0001
+        ):
             await self.flush(channel)
 
     def _disable(self, reason: str):
@@ -328,6 +347,10 @@ class LiveAudioArchive:
             metadata.update(
                 frame_schema=FRAME_SCHEMA, gap_count=sum(frame['gap_before'] for frame in self.frames.get(id(pack), []))
             )
+        if self.shared_receipts and channel == 0 and metadata.get('frame_schema') == FRAME_SCHEMA:
+            from utils.capture.shared_receipts import pack_index
+
+            metadata.update(pack_index(self.frames.get(id(pack), [])))
         headers = getattr(request.websocket, 'headers', {})
         metadata.update(
             firmware=headers.get('x-omi-firmware-version'),
