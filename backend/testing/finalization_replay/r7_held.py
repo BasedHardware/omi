@@ -23,7 +23,6 @@ from testing.finalization_replay.metrics import suspend_meter
 from testing.finalization_replay.ordinary_sync_retry import UNREADABLE
 from testing.finalization_replay.providers import allow_provider_port
 from testing.finalization_replay.r7_assignment import (
-    MATCHED_UNREADABLE_ENV,
     _assign,
     _assignment_row,
     assignment_index_snapshot,
@@ -390,7 +389,7 @@ def run_worker(
             else:
                 if state.case['name'] == UNREADABLE:
                     with suspend_meter():
-                        if os.environ.get(MATCHED_UNREADABLE_ENV) == '1':
+                        if state.replay_matched_case040:
                             bound = state.conversation.get().to_dict()
                             fields = (
                                 'status',

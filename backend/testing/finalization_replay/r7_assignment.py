@@ -16,7 +16,6 @@ PRIVACY_COUNTERS = {
 }
 _MEMO_TOKEN = re.compile(r'[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}')
 UNREADABLE_SCOPE_CASE = 'unreadable-ciphertext-dead-letters'
-MATCHED_UNREADABLE_ENV = 'OMI_REPLAY_MATCHED_UNREADABLE'
 
 
 def seed_matched_unreadable(state, *, binding=None):
