@@ -27,12 +27,14 @@ class PrepaidCodeEntry extends StatelessWidget {
     this.center = false,
     this.onRedeemed,
     this.onDiscountCode,
+    this.redeem,
   });
 
   final TextStyle? style;
   final bool center;
   final VoidCallback? onRedeemed;
   final ValueChanged<String>? onDiscountCode;
+  final Future<ApiResult<PrepaidCodeRedemption>> Function(String, PrepaidCodeRedeem)? redeem;
 
   @override
   Widget build(BuildContext context) {
@@ -42,7 +44,12 @@ class PrepaidCodeEntry extends StatelessWidget {
       child: InkWell(
         key: const ValueKey('prepaid_code_entry'),
         onTap: () async {
-          final redeemed = await showPrepaidCodeSheet(context, onDiscountCode: onDiscountCode);
+          final guardedRedeem = redeem;
+          final redeemed = await showPrepaidCodeSheet(
+            context,
+            onDiscountCode: onDiscountCode,
+            redeem: guardedRedeem == null ? null : (code) => guardedRedeem(code, prepaidCodeRedeemer),
+          );
           if (redeemed) onRedeemed?.call();
         },
         borderRadius: OmiRadius.smAll,
@@ -70,18 +77,30 @@ Future<bool> showPrepaidCodeSheet(
   PrepaidCodeRedeem? redeem,
 }) async {
   final usage = context.read<UsageProvider>();
+  final session = usage.accountSessionGeneration;
   var redeemed = false;
   String? discountCode;
   await showOmiSheet<void>(
     context: context,
     title: context.l10n.prepaidCodeTitle,
     builder: (sheetContext) => PrepaidCodeSheet(
-      redeem: redeem ?? prepaidCodeRedeemer,
-      onRedeemed: () {
-        redeemed = true;
-        // The Stripe webhook grants Pro a moment after the subscription exists: read now and once more.
-        unawaited(usage.fetchSubscription(fresh: true));
-        Future.delayed(const Duration(seconds: 4), () => unawaited(usage.fetchSubscription(fresh: true)));
+      redeem: (code) async {
+        if (session != usage.accountSessionGeneration) {
+          return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
+        }
+        final result = await (redeem ?? prepaidCodeRedeemer)(code);
+        if (session != usage.accountSessionGeneration) {
+          return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
+        }
+        if (result is ApiSuccess<PrepaidCodeRedemption>) {
+          redeemed = true;
+          // The payment webhook can finish after the sheet closes.
+          unawaited(usage.fetchSubscription(fresh: true));
+          Future.delayed(const Duration(seconds: 4), () {
+            if (session == usage.accountSessionGeneration) unawaited(usage.fetchSubscription(fresh: true));
+          });
+        }
+        return result;
       },
       onDiscountCode: onDiscountCode == null
           ? null
@@ -190,7 +209,9 @@ class _PrepaidCodeSheetState extends State<PrepaidCodeSheet> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => SingleChildScrollView(child: _content(context));
+
+  Widget _content(BuildContext context) {
     final l10n = context.l10n;
     final redeemed = _redeemed;
     if (redeemed != null) {
