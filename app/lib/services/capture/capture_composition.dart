@@ -169,6 +169,11 @@ CaptureProvider composeProductionCaptureProvider({
   if (Platform.environment.containsKey('FLUTTER_TEST') || const bool.fromEnvironment('FLUTTER_TEST')) {
     throw UnsupportedError('composeProductionCaptureProvider refuses FLUTTER_TEST');
   }
+  if (Platform.isAndroid && ForegroundUtil.lazyAndroidLocationEnabled) {
+    // Retire a surviving legacy task even if location permission was revoked
+    // and Home never requests its old foreground hold.
+    unawaited(ForegroundUtil.startForegroundTask());
+  }
   final provider = CaptureProvider(
     calendarGapMonitor: CalendarCaptureGapMonitor(
       localMeetings: GoogleCalendarService.knownMeetings,
@@ -188,7 +193,6 @@ CaptureProvider composeProductionCaptureProvider({
         if (!Platform.isAndroid) {
           return;
         }
-        await ForegroundUtil.initializeForegroundService();
         await ForegroundUtil.startForegroundTask();
       },
       startMicrophoneForeground: ForegroundUtil.startMicrophoneTask,

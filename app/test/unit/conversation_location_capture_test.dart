@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 
@@ -138,6 +140,61 @@ void main() {
       );
       expect(await capture.captureAndUpload(), isNull);
     }
+  });
+
+  test('a cached-position lookup that returns after the deadline cannot start a location fix', () {
+    fakeAsync((time) {
+      final lastKnown = Completer<Position?>();
+      var currentCalls = 0;
+      final capture = ConversationLocationCapture(
+        newStopwatch: clock.stopwatch,
+        isLocationServiceEnabled: () async => true,
+        checkPermission: () async => LocationPermission.whileInUse,
+        getLastKnownPosition: () => lastKnown.future,
+        getCurrentPosition: () async {
+          currentCalls++;
+          return _position(latitude: 1, longitude: 2);
+        },
+      );
+
+      var completed = false;
+      capture.capture().then((result) {
+        expect(result, isNull);
+        completed = true;
+      });
+      time.elapse(const Duration(seconds: 3));
+      expect(completed, isTrue);
+      lastKnown.complete(null);
+      time.flushMicrotasks();
+      expect(currentCalls, 0);
+    });
+  });
+
+  test('one current fix shares the remaining recording location budget', () {
+    fakeAsync((time) {
+      var currentCalls = 0;
+      final capture = ConversationLocationCapture(
+        newStopwatch: clock.stopwatch,
+        isLocationServiceEnabled: () async => true,
+        checkPermission: () async => LocationPermission.whileInUse,
+        getLastKnownPosition: () => Future<Position?>.delayed(const Duration(milliseconds: 2500), () => null),
+        getCurrentPosition: () {
+          currentCalls++;
+          return Completer<Position>().future;
+        },
+      );
+
+      var completed = false;
+      capture.capture().then((result) {
+        expect(result, isNull);
+        completed = true;
+      });
+      time.elapse(const Duration(milliseconds: 2999));
+      expect(currentCalls, 1);
+      expect(completed, isFalse);
+      time.elapse(const Duration(milliseconds: 1));
+      expect(completed, isTrue);
+    });
   });
 
   test('preserves the snapshot when the compatibility upload fails', () async {
