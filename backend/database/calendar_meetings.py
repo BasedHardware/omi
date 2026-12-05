@@ -106,10 +106,17 @@ def create_meeting(uid: str, meeting_data: Dict[str, Any]) -> str:
     doc_ref = _get_meetings_collection(safe_uid).document(meeting_id)
     now = datetime.now(timezone.utc)
 
+    # The stored fields must equal the natural-key values: a padded event id
+    # otherwise lands in Firestore with whitespace while the lookup queries
+    # the stripped value and never matches, so a re-store never hits update.
+    payload = dict(meeting_data)
+    payload['calendar_source'] = source
+    payload['calendar_event_id'] = event_id
+
     deadline = time.monotonic() + _UPSERT_TIMEOUT_SECONDS
 
     def upsert(transaction: Any) -> None:
-        _upsert_meeting_transaction(transaction, doc_ref, meeting_data, now, deadline)
+        _upsert_meeting_transaction(transaction, doc_ref, payload, now, deadline)
 
     run_with_transaction_contention_retry(
         db.transaction,
@@ -186,14 +193,13 @@ def list_meetings(
 ) -> List[Dict[str, Any]]:
     """List calendar meetings, optionally filtered by date range, sorted by start_time descending."""
     safe_uid = clean_id(uid, "uid")
-    safe_limit = max(1, limit)
 
     query: Any = _get_meetings_collection(safe_uid)
     if start_date:
         query = query.where(filter=FieldFilter('start_time', '>=', _to_utc(start_date)))
     if end_date:
         query = query.where(filter=FieldFilter('start_time', '<=', _to_utc(end_date)))
-    query = query.order_by('start_time', direction=firestore.Query.DESCENDING).limit(safe_limit)
+    query = query.order_by('start_time', direction=firestore.Query.DESCENDING).limit(limit)
 
     meetings: List[Dict[str, Any]] = []
     for doc in query.stream():
