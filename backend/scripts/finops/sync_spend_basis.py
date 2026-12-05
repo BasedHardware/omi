@@ -91,9 +91,15 @@ def project(basis: dict) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('kb_margin_basis', type=pathlib.Path)
+    parser.add_argument(
+        '--output',
+        type=pathlib.Path,
+        required=True,
+        help='Destination path for spend_basis.json (write to private omi-knowledge-base finops-config/, never this public repo)',
+    )
     args = parser.parse_args()
     projection = project(json.loads(args.kb_margin_basis.read_text()))
-    (HERE / 'spend_basis.json').write_text(json.dumps(projection, indent=2, sort_keys=True) + '\n')
+    args.output.write_text(json.dumps(projection, indent=2, sort_keys=True) + '\n')
 
 
 if __name__ == '__main__':

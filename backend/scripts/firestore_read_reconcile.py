@@ -6,6 +6,8 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
+import pathlib
 import subprocess
 import sys
 import time
@@ -14,7 +16,21 @@ import urllib.request
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-TABLE = "based-hardware.gcp_billing_export.gcp_billing_export_resource_v1_01B287_9348DC_02D256"
+FINOPS_DIR = pathlib.Path(__file__).resolve().parent / "finops"
+if str(FINOPS_DIR) not in sys.path:
+    sys.path.insert(0, str(FINOPS_DIR))
+
+
+def billing_table() -> str:
+    env_val = os.environ.get("FINOPS_GCP_BILLING_TABLE", "").strip()
+    if env_val:
+        return env_val
+    import finops_config
+
+    return finops_config.billing_export_table()
+
+
+TABLE = os.environ.get("FINOPS_GCP_BILLING_TABLE", "").strip()
 PROJECT_ID = "based-hardware"
 # Services we ship that read Firestore. A ledger row from any of them,
 # including pusher, still sums into the scaled sample.
@@ -191,7 +207,7 @@ def fetch_day(day: str) -> tuple[float, list[dict[str, Any]]]:
     start = start_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     end = end_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     sql = f"""SELECT COALESCE(SUM(usage.amount), 0) AS billed
-FROM `{TABLE}`
+FROM `{TABLE or billing_table()}`
 WHERE _PARTITIONTIME >= TIMESTAMP_SUB(TIMESTAMP('{start}'), INTERVAL 2 DAY)
   AND _PARTITIONTIME < TIMESTAMP_ADD(TIMESTAMP('{end}'), INTERVAL 2 DAY)
   AND usage_start_time >= TIMESTAMP('{start}') AND usage_start_time < TIMESTAMP('{end}')

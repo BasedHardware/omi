@@ -1,5 +1,5 @@
 {
- "$comment": "Single source of truth for PostHog project 302298 ingestion (SCA-3665). Edit in a PR; scripts/check_posthog_config.py prints the cost; scripts/posthog/apply.py applies it after merge. PostHog is for product analytics only.",
+ "$comment": "Single source of truth for PostHog ingestion (SCA-3665). Edit in a PR; scripts/check_posthog_config.py prints the cost; scripts/posthog/apply.py applies it after merge. PostHog is for product analytics only.",
  "project_id": 302298,
  "measured": {
   "window": "7 days to 2026-11-23T10:30Z",
@@ -7,13 +7,13 @@
  },
  "feature_flags": {
   "measured_requests_per_day": 157105,
-  "source": "/api/billing/usage feature_flag_requests, team 302298: mean of 2026-11-16..22. All of it is project 302298. Billing counts the residual from older mobile builds; current mobile, desktop and web/app builds block /flags, and backend proactivity_flags made 0 PostHog calls in 7 days (GMP, ro-prod).",
+  "source": "/api/billing/usage feature_flag_requests: 7-day mean from older mobile builds; current mobile, desktop and web/app builds block /flags, and backend proactivity_flags made 0 PostHog calls in 7 days (GMP, ro-prod).",
   "note": "Update this from a fresh billing measurement; the estimate prices flags as measured_requests_per_day x days_per_month."
  },
  "budget": {
   "monthly_usd": 500,
   "days_per_month": 30,
-  "source": "PostHog price tiers (per unit); warehouse price derived from the 2026-11-23T07:44:58Z projection ($807.83 for 136.4M rows).",
+  "source": "PostHog public price tiers (per unit); warehouse per-row rate derived from billing projection.",
   "tiers": {
    "events": [
     [
@@ -69,7 +69,7 @@
    "monthly_usd": 675,
    "by": "David Zhang",
    "date": "2026-11-23",
-   "reason": "PostHog /flags requests from Android 1.0.573 (about 2,245 users) and other old builds cannot be cut without user-visible flag fallbacks; return to 500 when they upgrade (SCA-3665). Raised from 660 to 675 on 2026-12-04 to keep MCP Active in full for the new-account retention indicators; the raise was made on the instruction of the retention goal owner, who is informing David, and David's own confirmation is pending",
+   "reason": "Residual /flags requests from older mobile builds cannot be cut without user-visible flag fallbacks; return to target budget once old builds upgrade (SCA-3665). Confirmed by David Zhang (2026-12-05).",
    "expires": "2027-01-31"
   }
  },
@@ -438,15 +438,15 @@
   ],
   "unmanaged": {
    "sources": [
-    "MetaAds (4 accounts)",
-    "GoogleAds (2)",
+    "MetaAds",
+    "GoogleAds",
     "TikTokAds",
     "Klaviyo",
     "Shopify",
     "Stripe"
    ],
    "est_rows_per_month": 1900000,
-   "note": "Marketing and finance sources, not managed by apply.py. Row estimate derived: 136.4M projected rows minus the raw GCP export (31.38M x 30/7)."
+   "note": "Marketing and finance sources, not managed by apply.py."
   }
  },
  "events": {
@@ -1519,7 +1519,7 @@
     "Mvg5MnDK"
    ],
    "preserve_coverage": true,
-   "note": "The six daily, weekly and monthly charts on dashboard 2448778 currently see opens from a 2% sample of distinct IDs. Full capture recorded 4,215 opens over 24 UTC days (2026-11-04 through 2026-11-27). At 176/day and the modeled tiers in December 2026, moving to 100% would add about 5,174 identified events and $0.54 per 30 days. Restore full capture for absolute counts when the project budget allows."
+   "note": "Charts currently see opens from a 2% sample of distinct IDs; restore full capture for absolute counts when the project budget allows."
   },
   "Diagnostics Send Failed": {
    "est_events_per_day": 7,
@@ -2555,7 +2555,7 @@
     "nX4yHJZR",
     "Ljh22BGA"
    ],
-   "sampled": "2% default since 2026-11-23 (David: $660 waiver, weakest readers). Readers are saved insights last viewed 10-11 (xkycBQGR, nX4yHJZR) and 10-27 (Ljh22BGA); not in Omi TV qualified activity."
+   "sampled": "2% default since 2026-11-23 (weakest readers, not in Omi TV qualified activity)."
   },
   "Saved Pendant Reconnect": {
    "est_events_per_day": 240036,

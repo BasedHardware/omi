@@ -19,8 +19,8 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Iterable
 
-CURRENT_BILLING_TABLE = "based-hardware.gcp_billing_export.gcp_billing_export_resource_v1_01B287_9348DC_02D256"
-PREDECESSOR_BILLING_TABLE = "based-hardware.gcp_billing_export.gcp_billing_export_resource_v1_01B896_918303_539138"
+CURRENT_BILLING_TABLE = "example.gcp_billing_export.gcp_billing_export_resource_v1_current"
+PREDECESSOR_BILLING_TABLE = "example.gcp_billing_export.gcp_billing_export_resource_v1_predecessor"
 SETTLEMENT_WINDOW_DAYS = 3
 PARTITION_LOOKBACK_DAYS = 2
 PARTITION_LOOKAHEAD_DAYS = 3
@@ -103,14 +103,19 @@ def settlement_window(today: date) -> tuple[date, date, date]:
     return today - timedelta(days=2), today - timedelta(days=1), today
 
 
-def sum_export_rows(rows: Iterable[dict[str, Any]]) -> dict[str, Decimal]:
+def sum_export_rows(
+    rows: Iterable[dict[str, Any]],
+    *,
+    current_table: str = CURRENT_BILLING_TABLE,
+    predecessor_table: str | None = PREDECESSOR_BILLING_TABLE,
+) -> dict[str, Decimal]:
     """Sum current-account rows. The predecessor table contributes nothing."""
     gross = Decimal("0")
     credits = Decimal("0")
     for row in rows:
-        if row.get("table") == PREDECESSOR_BILLING_TABLE:
+        if predecessor_table and row.get("table") == predecessor_table:
             continue
-        if row.get("table") not in (None, CURRENT_BILLING_TABLE):
+        if row.get("table") not in (None, current_table):
             continue
         gross += money(row.get("gross", 0))
         credits += money(row.get("credits", 0))

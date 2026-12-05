@@ -97,7 +97,7 @@ Billing export, daily:
 
 ```sql
 SELECT DATE(usage_start_time) d, sku.description, ROUND(SUM(usage.amount_in_pricing_units),1) gib, ROUND(SUM(cost),2) cost
-FROM `based-hardware.gcp_billing_export.gcp_billing_export_v1_01B287_9348DC_02D256`
+FROM `<GCP_BILLING_EXPORT_TABLE>`
 WHERE _PARTITIONTIME >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 10 DAY)
   AND (sku.description LIKE '%Log%' OR sku.description LIKE '%Telemetry%')
 GROUP BY 1, 2 ORDER BY 2, 1

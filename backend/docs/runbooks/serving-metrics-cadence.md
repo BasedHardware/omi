@@ -88,7 +88,7 @@ Billed SKU totals come from the billing export. Set `@before_day` and
 SELECT DATE(usage_start_time) AS day, usage.pricing_unit AS unit,
   SUM(usage.amount_in_pricing_units) AS billed_samples,
   ROUND(SUM(cost + IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) AS c), 0)), 2) AS net_usd
-FROM `based-hardware.gcp_billing_export.gcp_billing_export_resource_v1_01B287_9348DC_02D256`
+FROM `<GCP_BILLING_EXPORT_TABLE>`
 WHERE DATE(usage_start_time) IN (@before_day, @after_day)
   AND project.id = 'based-hardware'
   AND service.description = 'Cloud Monitoring'

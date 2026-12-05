@@ -10,6 +10,7 @@ import pytest
 
 FINOPS = pathlib.Path(__file__).resolve().parents[2] / 'scripts' / 'finops'
 FIXTURES = pathlib.Path(__file__).parent / 'fixtures' / 'finops'
+SYNTHETIC_CONFIG = FIXTURES / 'synthetic_config'
 
 
 def load(name):
@@ -22,6 +23,7 @@ def load(name):
 @pytest.fixture
 def mercury(monkeypatch):
     monkeypatch.syspath_prepend(str(FINOPS))
+    monkeypatch.setenv('FINOPS_CONFIG_DIR', str(SYNTHETIC_CONFIG))
     for name in (
         'FINOPS_AUTH',
         'FINOPS_MERCURY_ENABLED',
@@ -189,7 +191,7 @@ def test_exclusion_map_and_alias_boundaries(mercury):
     tx['counterpartyName'] = 'PRIVATE_PERSON'
     tx['mercuryCategory'] = 'Taxes'
     assert costs.classify(tx, config) == ('excluded', 'excluded')
-    tx['counterpartyName'] = 'JLCPCB'
+    tx['counterpartyName'] = 'Sample Excluded PCB'
     tx.pop('mercuryCategory')
     assert costs.classify(tx, config) == ('excluded', 'excluded')
     tx['counterpartyName'] = 'Google Workspace'
@@ -205,33 +207,30 @@ def test_exclusion_map_and_alias_boundaries(mercury):
 
 
 def test_large_one_off_vendor_aliases_and_software_costs_rule(mercury):
-    """Aliases from the 2026-10-23 read-only 13-month check: the $12,000 Modal
-    Group compute wire lands in infra_non_gcp (compute, never SaaS), the
-    annual-scale WWW.DEEPGRAM.COM wire stays STT cash, and the once-a-year
-    Software posters (vanta, mintlify) get named SaaS entries so cadence
-    detection reads their own series. `Software Costs` joins `Software &
-    Subscriptions` as a saas category-data rule."""
+    """Named infra wires land in infra_non_gcp, STT wires stay stt_vendor, named
+    annual software posters get their own SaaS entries, and `Software Costs`
+    maps to saas via category_data_rules."""
     costs = load('mercury_costs')
     config = costs.load_map()
     wire = {
         'kind': 'outgoingPayment',
-        'counterpartyName': 'Modal Group, Inc.',
+        'counterpartyName': 'Example Compute, Inc.',
         'mercuryCategory': None,
         'categoryData': None,
     }
-    assert costs.classify(wire, config) == ('modal', 'infra_non_gcp')
+    assert costs.classify(wire, config) == ('example_compute', 'infra_non_gcp')
     wire['counterpartyName'] = 'WWW.DEEPGRAM.COM'
     wire['categoryData'] = {'name': 'Software Costs'}
     assert costs.classify(wire, config) == ('deepgram', 'stt_vendor')
     card = {
         'kind': 'debitCardTransaction',
-        'counterpartyName': 'Vanta',
+        'counterpartyName': 'Sample Annual A',
         'mercuryCategory': 'Software',
         'categoryData': None,
     }
-    assert costs.classify(card, config) == ('vanta', 'saas')
-    card['counterpartyName'] = 'Mintlify'
-    assert costs.classify(card, config) == ('mintlify', 'saas')
+    assert costs.classify(card, config) == ('sample_annual_a', 'saas')
+    card['counterpartyName'] = 'Sample Annual B'
+    assert costs.classify(card, config) == ('sample_annual_b', 'saas')
     card['counterpartyName'] = 'Unlisted Software Vendor'
     assert costs.classify(card, config) == ('mercury_category', 'saas')
     unlabelled = {
@@ -265,16 +264,16 @@ def test_category_rules_precedence_and_safe_aliases(mercury):
     tx['counterpartyName'] = 'Google Payment Corp'
     assert costs.classify(tx, config) == ('gcp', 'gcp')  # avoid counting the GCP invoice as SaaS
 
-    tx['counterpartyName'] = 'Facebook Ads Card'
+    tx['counterpartyName'] = 'Sample Ads Card'
     tx['mercuryCategory'] = 'Software'
-    assert costs.classify(tx, config) == ('facebook', 'marketing')
-    tx['counterpartyName'] = 'X Ads'
-    assert costs.classify(tx, config) == ('x_ads', 'marketing')
-    tx['counterpartyName'] = 'Twitter'
+    assert costs.classify(tx, config) == ('sample_ads', 'marketing')
+    tx['counterpartyName'] = 'Sample Social Ads'
+    assert costs.classify(tx, config) == ('sample_social_ads', 'marketing')
+    tx['counterpartyName'] = 'Unlisted Social'
     tx['mercuryCategory'] = None
     tx['categoryData'] = None
     tx['kind'] = 'debitCardTransaction'
-    assert costs.classify(tx, config) == ('unmapped', 'unmapped')  # x ads does not claim another alias
+    assert costs.classify(tx, config) == ('unmapped', 'unmapped')  # ads alias does not claim another merchant
     tx['kind'] = 'outgoingPayment'
 
     tx['counterpartyName'] = 'Unlisted Manufacturer'
@@ -288,21 +287,20 @@ def test_category_rules_precedence_and_safe_aliases(mercury):
     tx['categoryData'] = {'name': 'Transfer'}
     assert costs.classify(tx, config) == ('excluded', 'excluded')
 
-    # David 2026-12-05 (ANX ev_adad241c): Micro Center dev hardware is excluded; Verizon is telecom (other_opex).
-    mc = {
+    excluded_hw = {
         'kind': 'debitCardTransaction',
-        'counterpartyName': 'Micro Center',
+        'counterpartyName': 'Sample Excluded Hardware',
         'mercuryCategory': None,
         'categoryData': None,
     }
-    assert costs.classify(mc, config) == ('excluded', 'excluded')
-    vz = {
+    assert costs.classify(excluded_hw, config) == ('excluded', 'excluded')
+    telecom = {
         'kind': 'debitCardTransaction',
-        'counterpartyName': 'Verizon Wireless',
+        'counterpartyName': 'Sample Telecom Wireless',
         'mercuryCategory': None,
         'categoryData': None,
     }
-    assert costs.classify(vz, config) == ('verizon', 'other_opex')
+    assert costs.classify(telecom, config) == ('sample_telecom', 'other_opex')
 
 
 def test_unlabelled_transfers_are_other_opex_but_unlabelled_cards_stay_uncategorized(mercury):
@@ -317,8 +315,8 @@ def test_unlabelled_transfers_are_other_opex_but_unlabelled_cards_stay_uncategor
     assert costs.classify(wire, config) == ('uncategorized_payment', 'other_opex')
     card = dict(wire, kind='debitCardTransaction')
     assert costs.classify(card, config) == ('unmapped', 'unmapped')
-    named = dict(wire, counterpartyName='Upstash')  # a SaaS paid by ACH is caught by its alias first
-    assert costs.classify(named, config) == ('upstash', 'saas')
+    named = dict(wire, counterpartyName='Sample ACH SaaS')  # a SaaS paid by ACH is caught by its alias first
+    assert costs.classify(named, config) == ('sample_ach_saas', 'saas')
     labelled = dict(wire, categoryData={'name': 'Software & Subscriptions'})
     assert costs.classify(labelled, config) == ('category_data', 'saas')
 
@@ -462,37 +460,25 @@ def test_annual_leap_day_expiry(mercury):
 def test_committed_cadence_map_is_ledger_evidence_based(mercury):
     """Cadence is detected from ledger history; the map only corrects it.
 
-    No `annual: true` override is committed: forcing a vendor annual requires a
-    ~12-month repeat in the ledger or a billing confirmation. Ledger evidence
-    (omi_finops.mercury_vendor_spend_daily, 2026-07-04..2026-10-20, re-checked
-    read-only 2026-10-23): shopify bills monthly on the 3rd, posthog monthly on
-    the ~7th, nevercode monthly on the 1st-2nd, pinecone monthly on the 2nd. The
-    2026-10-22 wall audit suspected those four of being single annual payments;
-    they are monthly bills, and detection must classify that same-day-of-month
-    pattern as monthly cash, never an annual bill. The 2026-10-23 read-only
-    13-month check found the real once-a-year postings outside that window
-    (Modal Group $12,000 on 2026-01-08 and once-each software bills); those
-    drive the completeness gate, not a forced cadence.
-    Anthropic is SaaS: its Mercury cash is Claude team seats (David 2026-10-22).
+    Monthly same-day-of-month bills stay monthly cash; infra_non_gcp compute wires
+    never enter SaaS; Anthropic is SaaS; Modulate cash is stt_vendor.
     """
     costs = load('mercury_costs')
     config = costs.load_map()
     assert {vendor for vendor, entry in config['vendors'].items() if entry['annual']} == set()
     rows = coverage(costs, '2026-07-04', '2026-10-17') + [
-        cash('2026-08-03', 'shopify', 2969),
-        cash('2026-09-03', 'shopify', 3011),
-        cash('2026-10-03', 'shopify', 4013),
+        cash('2026-08-03', 'shopify', 300),
+        cash('2026-09-03', 'shopify', 310),
+        cash('2026-10-03', 'shopify', 400),
     ]
     result = costs.saas_rows(rows, ['2026-10-17'], config)[0]
     assert Decimal(result['annual_monthly_usd']) == 0
-    assert Decimal(result['amount_usd']) == (Decimal('4013') / costs.DAYS_PER_MONTH).quantize(Decimal('0.000000001'))
-    # Modal's once-a-year compute wire is infra_non_gcp cash: it never enters SaaS.
-    assert config['vendors']['modal']['category'] == 'infra_non_gcp'
-    modal_rows = rows + [cash('2026-01-08', 'modal', 12000, 'infra_non_gcp')]
-    assert costs.saas_rows(modal_rows, ['2026-10-17'], config)[0]['amount_usd'] == result['amount_usd']
+    assert Decimal(result['amount_usd']) == (Decimal('400') / costs.DAYS_PER_MONTH).quantize(Decimal('0.000000001'))
+    assert config['vendors']['example_compute']['category'] == 'infra_non_gcp'
+    compute_rows = rows + [cash('2026-01-08', 'example_compute', 1200, 'infra_non_gcp')]
+    assert costs.saas_rows(compute_rows, ['2026-10-17'], config)[0]['amount_usd'] == result['amount_usd']
     assert config['vendors']['anthropic']['category'] == 'saas'
     assert config['vendors']['anthropic']['annual'] is False
-    # Modulate cash is STT vendor spend, never SaaS, and never a GCP line.
     assert config['vendors']['modulate']['category'] == 'stt_vendor'
 
 

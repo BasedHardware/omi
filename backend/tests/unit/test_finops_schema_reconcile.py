@@ -20,6 +20,7 @@ import types
 import pytest
 
 FINOPS = pathlib.Path(__file__).resolve().parents[2] / "scripts" / "finops"
+SYNTHETIC_CONFIG = pathlib.Path(__file__).parent / "fixtures" / "finops" / "synthetic_config"
 
 
 def load(name):
@@ -32,6 +33,7 @@ def load(name):
 @pytest.fixture
 def loader(monkeypatch):
     monkeypatch.syspath_prepend(str(FINOPS))
+    monkeypatch.setenv("FINOPS_CONFIG_DIR", str(SYNTHETIC_CONFIG))
     monkeypatch.delenv("FINOPS_AUTH", raising=False)
     return load("load_bigquery")
 
