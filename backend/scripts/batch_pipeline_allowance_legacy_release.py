@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from google.cloud import firestore
 
 from database.batch_pipeline_allowance_migration import RowRateLimiter
+from config.batch_legacy_operator import OPERATOR_FIELD as LEGACY_SWITCH_FIELD
 from database.batch_pipeline_legacy_period import LEGACY_ENQUEUED_BEFORE
 from database.batch_pipeline_store import FirestoreStore
 from scripts.batch_pipeline_allowance_migration import error_report
@@ -76,15 +77,27 @@ def checkpoint(store, expected: dict, after: str | None, complete: bool, now: fl
 
 
 def drive(
-    store, releaser: Releaser, owner_page, *, apply: bool, max_owner_pages: int, concurrency: int, clock=time.time
+    store,
+    releaser: Releaser,
+    owner_page,
+    *,
+    apply: bool,
+    max_owner_pages: int,
+    concurrency: int,
+    clock=time.time,
+    restart: bool = False,
 ):
     """Owner pages in document order. Apply checkpoints after each fully successful page;
-    a failed page raises before its checkpoint, so a rerun resumes at that page."""
+    a failed page raises before its checkpoint, so a rerun resumes at that page. An apply
+    rerun after a complete pass reads nothing unless ``restart`` asks for a new full pass."""
     progress = store.client.collection(f'{store.namespace}_migrations').document(KEY)
     expected = (progress.get().to_dict() or {}) if apply else {}
-    after = expected.get('after') if apply else None
     total = Report()
     mode = 'apply' if apply else 'dry_run'
+    if apply and expected.get('complete') and not restart:
+        print(json.dumps({'total': total.as_dict(), 'mode': mode, 'skipped': 'checkpoint_complete'}), flush=True)
+        return total
+    after = expected.get('after') if apply and not restart else None
     for _ in range(max_owner_pages):
         now = clock()
         owners = owner_page(store, after)
@@ -108,6 +121,11 @@ def main():
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--apply', action='store_true')
     parser.add_argument('--confirm-approved-release', action='store_true')
+    parser.add_argument(
+        '--restart',
+        action='store_true',
+        help='apply only: start a new full pass from the first owner even after a complete pass (a full pass of reads)',
+    )
     parser.add_argument('--max-owner-pages', type=int, default=1, help=f'owner pages of {OWNER_PAGE} (1..1000)')
     parser.add_argument('--concurrency', type=int, default=1, help='concurrent owners, 1..16')
     parser.add_argument(
@@ -128,6 +146,8 @@ def main():
         args.max_rows_per_second is None or not 0 < args.max_rows_per_second <= MAX_APPLY_ROWS_PER_SECOND
     ):
         parser.error(f'apply requires --max-rows-per-second in (0, {MAX_APPLY_ROWS_PER_SECOND:g}]')
+    if args.restart and not args.apply:
+        parser.error('--restart applies to --apply only; a dry run never reads the checkpoint')
     if not 1 <= args.max_owner_pages <= 1000:
         parser.error('max-owner-pages must be 1..1000')
     if not 1 <= args.concurrency <= 16:
@@ -143,7 +163,8 @@ def main():
         parser.error('wrong identity for production operation')
     logging.disable(logging.CRITICAL)
     os.environ['OMI_ENV_STAGE'] = args.stage
-    require_enabled()
+    legacy_switch = require_enabled(apply=args.apply)
+    print(json.dumps({LEGACY_SWITCH_FIELD: legacy_switch, 'mode': 'apply' if args.apply else 'dry_run'}), flush=True)
     store = FirestoreStore(f'batch_pipeline_{args.stage}')
     releaser = Releaser(
         store,
@@ -159,6 +180,7 @@ def main():
         apply=args.apply,
         max_owner_pages=args.max_owner_pages,
         concurrency=args.concurrency,
+        restart=args.restart,
     )
 
 

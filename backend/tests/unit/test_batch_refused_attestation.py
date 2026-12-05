@@ -124,8 +124,9 @@ def test_attested_takeover_dry_run_never_writes_or_fetches_audio(
     transaction = client.transaction
     monkeypatch.setattr(client, 'transaction', lambda **kw: transaction())
     before = deepcopy(client.rows)
-    module.attestation_dry_run(args, binding.owner_id, 50, 200, ['bad'], spec)
+    module.attestation_dry_run(args, binding.owner_id, 50, 200, ['bad'], spec, legacy_switch='off')
     output = json.loads(capsys.readouterr().out)
+    assert output['legacy_period_switch'] == 'off'  # SCA-6157: the receipt names the resolved switch
     assert output['firestore_writes'] == output['paid_stt_calls'] == output['audio_downloads'] == 0
     assert output['apply_supported'] is False
     assert client.rows == before

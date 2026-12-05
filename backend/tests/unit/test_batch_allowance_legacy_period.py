@@ -4,6 +4,7 @@ Synthetic owners only; stores are in-memory.
 """
 
 import asyncio
+import json
 from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -596,4 +597,56 @@ def test_dry_run_drive_never_touches_the_checkpoint(monkeypatch, capsys):
         concurrency=1,
     )
     assert ('batch_pipeline_dev_migrations', release.KEY) not in store.client.rows
+    capsys.readouterr()
+
+
+def test_release_deactivates_an_owner_it_empties(world):
+    """Panel F4 (#27051): mirror the controller's finish, which deactivates an owner at held_count 0."""
+    store, queue = world
+    parked(store, queue, 'nov-1', owner='emptied')
+    parked(store, queue, 'nov-2', owner='mixed')
+    parked(store, queue, 'dec-1', owner='mixed', enqueued_at=DEC_ENQUEUE)
+    releaser = Releaser(store, lambda *a: held_rows(store, *a), apply=True)
+    for owner in ('emptied', 'mixed'):
+        assert store.rows[OWNERS, owner_key(owner)]['active']
+        releaser.owner(owner_key(owner), True, DEC_NOW)
+    emptied, mixed = store.rows[OWNERS, owner_key('emptied')], store.rows[OWNERS, owner_key('mixed')]
+    assert (emptied['held_count'], emptied['active']) == (0, False)
+    # A December refusal still holds this owner, so it stays on the controller's walk.
+    assert (mixed['held_count'], mixed['active']) == (1, True)
+
+
+def test_apply_rerun_after_a_complete_pass_reads_nothing_unless_restarted(monkeypatch, capsys):
+    """Panel F1 (#27051): a confirm or recover rerun must not spend a second full pass of reads."""
+    from database.batch_pipeline_store import FirestoreStore
+    from scripts import batch_pipeline_allowance_legacy_release as cli
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    marker = ('batch_pipeline_dev_migrations', release.KEY)
+    store = FirestoreStore(
+        'batch_pipeline_dev',
+        firestore_client=StrictFirestore({marker: {'after': None, 'complete': True, 'updated_at': 5.0}}),
+    )
+    pages = []
+
+    def owner_page(_store, after):
+        pages.append(after)
+        return [('k0', True)]
+
+    class Walker:
+        stopped = SimpleNamespace(set=lambda: None)
+
+        def owner(self, key, active, now):
+            return release.Report(owners=1)
+
+    total = cli.drive(store, Walker(), owner_page, apply=True, max_owner_pages=10, concurrency=1, clock=lambda: 9.0)
+    assert pages == [] and total.owners == 0
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])['skipped'] == 'checkpoint_complete'
+    assert store.client.rows[marker] == {'after': None, 'complete': True, 'updated_at': 5.0}
+
+    total = cli.drive(
+        store, Walker(), owner_page, apply=True, max_owner_pages=10, concurrency=1, clock=lambda: 10.0, restart=True
+    )
+    assert pages == [None] and total.owners == 1
+    assert store.client.rows[marker] == {'after': None, 'complete': True, 'updated_at': 10.0}
     capsys.readouterr()

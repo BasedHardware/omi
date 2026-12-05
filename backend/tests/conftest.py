@@ -22,6 +22,10 @@ os.environ.setdefault(
 # Product tests exercise the normal universal write-enabled deployment. Tests
 # for the global incident fence override this explicitly to ``off``.
 os.environ.setdefault('MEMORY_ENABLED', 'on')
+# Operator scripts refuse to run unless the legacy-month switch is explicit (SCA-6157).
+# 'on' is the code default, so service behaviour under test is unchanged; the guard's
+# own tests unset it.
+os.environ.setdefault('BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED', 'on')
 
 # Some unit tests exercise canonical-memory LLM call paths. Provide a fake key
 # so client construction remains hermetic when those tests invoke it.
