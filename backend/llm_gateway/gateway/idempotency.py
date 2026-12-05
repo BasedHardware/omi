@@ -155,7 +155,7 @@ async def complete(
         operation = Operation.for_caller(caller, key, environment)
         if not _settlement_slots.acquire(blocking=False):
             raise IdempotencyError(503, 'idempotency_store_busy', retry_after='2')
-        settlement: Future[bool | None] | None = None
+        settlement: Future[None] | None = None
         try:
             body = await _request_body(request)
             if v2 and body.get('model') != 'omi:auto:conv-structure':
@@ -203,7 +203,7 @@ async def complete(
             if cancellation is not None:
                 raise cancellation
             assert response is not None
-            projected_daily_usage = await _storage(asyncio.shield(settled))
+            await _storage(asyncio.shield(settled))
             if saved is None:
                 OUTCOMES.labels('post', 'indeterminate').inc()
             else:
@@ -211,7 +211,7 @@ async def complete(
                 if v2:
                     V2_POST_OUTCOMES.labels(environment, 'committed').inc()
                 response.headers[ACK_HEADER] = key
-                if projected_daily_usage:
+                if isinstance(store, NotesOperationStore) and store.gateway_daily_usage:
                     response.headers[NOTES_DAILY_USAGE_HEADER] = NOTES_DAILY_USAGE_GATEWAY
             response.headers['Cache-Control'] = 'no-store'
             return response

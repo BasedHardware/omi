@@ -51,6 +51,7 @@ class NotesOperationStore(Store):
         super().__init__(operation, client=client)
         self.claim = self.client.collection(ATTEMPTS_COLLECTION).document(f'notes_v2_{operation.document_id}')
         self.project_daily_usage = project_daily_usage
+        self.gateway_daily_usage = False
 
     def claim_or_replay(self, canonical: bytes) -> StoredResponse | None:
         now = datetime.now(timezone.utc)
@@ -119,7 +120,7 @@ class NotesOperationStore(Store):
 
         return read(self.client.transaction(read_only=True))
 
-    def finish(self, response: StoredResponse | None, accounting: AccountingEvent | None = None) -> bool:
+    def finish(self, response: StoredResponse | None, accounting: AccountingEvent | None = None) -> None:
         event = accounting.as_dict() if accounting is not None else {}
         now = datetime.now(timezone.utc)
         oversized = response is not None and len(response.body) > MAX_RESULT_BYTES
@@ -185,4 +186,4 @@ class NotesOperationStore(Store):
         projected_daily_usage = settle(self.client.transaction())
         if response is not None and update['state'] != 'committed':
             raise IdempotencyError(409, 'idempotency_indeterminate')
-        return projected_daily_usage
+        self.gateway_daily_usage = projected_daily_usage
