@@ -340,3 +340,50 @@ def test_index_gates_and_reconcilers_follow_the_database_variable():
     indexes = (workflows / 'gcp_firestore_indexes.yml').read_text()
     project_args = indexes.count('--project "${{ vars.RUNTIME_GCP_PROJECT_ID }}"')
     assert project_args and indexes.count(f'--database "{_DATABASE_VARIABLE}"') == project_args
+
+
+def test_reconcilers_fail_closed_when_prod_database_disagrees_with_manifest(monkeypatch):
+    """SCA-6184 (panel F2): prod index gates and reconcilers refuse '(default)' when manifest targets omi-uc1."""
+    from scripts import reconcile_firestore_field_exemptions as field_reconciler
+    from scripts import reconcile_firestore_indexes as index_reconciler
+
+    assert index_reconciler.expected_prod_manifest_database() == TARGET
+    index_reconciler.validate_database_against_prod_manifest('based-hardware', TARGET)
+    with pytest.raises(ValueError, match='does not match prod manifest'):
+        index_reconciler.validate_database_against_prod_manifest('based-hardware', '(default)')
+
+    # CLI entrypoints reject a mismatched --database before touching gcloud.
+    monkeypatch.setattr(
+        'sys.argv',
+        ['reconcile_firestore_indexes.py', '--project', 'based-hardware', '--database', '(default)', '--check-only'],
+    )
+    assert index_reconciler.main() == 1
+
+    monkeypatch.setattr(
+        'sys.argv',
+        [
+            'reconcile_firestore_field_exemptions.py',
+            '--project',
+            'based-hardware',
+            '--database',
+            '(default)',
+            '--check-only',
+        ],
+    )
+    assert field_reconciler.main() == 1
+
+
+def test_workflow_validator_rejects_hardcoded_default_database_in_readiness_gate():
+    """SCA-6184 (panel F2): workflow validation rejects omitted or hardcoded '(default)' readiness gate database."""
+    from scripts.runtime_env_validation import workflows as workflow_validator
+
+    loader = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
+    workflow_path = BACKEND.parent / '.github' / 'workflows' / 'gcp_backend.yml'
+    parsed = yaml.load(workflow_path.read_text(), Loader=loader)
+    steps = parsed['jobs']['firestore_readiness']['steps']
+    gate = next(s for s in steps if str(s.get('uses', '')).endswith('/actions/firestore-readiness'))
+    gate['with']['database'] = '(default)'
+    errors = workflow_validator._validate_firestore_readiness_workflow_contract(
+        str(workflow_path), parsed, workflow_root=BACKEND.parent
+    )
+    assert errors, 'expected validator to reject hardcoded (default) database on firestore-readiness'
