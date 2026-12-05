@@ -41,7 +41,7 @@ against Postgres, each test in its own database (`internal/platform/pgtest`).
 | Invalid policy or declarations fail at `Open`, before any connection | `Config.Validate`, `newRegistry` | `TestOpenRejectsInvalidPolicyAndDeclarations` |
 | A replica claims only the kinds it has a handler for and the formats it declares; the rest stays untouched for a replica that can run it, and is reported | `candidate` in `claim.go`, `Store.Stranded` | `TestReplicaClaimsOnlyKindsAndFormatsItDeclares`, `TestWorkersLeaveKindsTheyHaveNoHandlerFor`, `TestStartRejectsWhatIsNotDeclared` |
 | One lease holder at a time; a takeover gets a larger token; a stale holder can neither save nor call out | `Store.lease`, `Run.transition`, `Run.Guard` | `TestSingleLeaseProperty`, `TestGuardReadsLeaseAfterWaitingForErase` |
-| The heartbeat keeps a long handler's lease while it saves progress | `Run.execute`, `Store.renewUntilDone` | `TestWorkersRenewTheLeaseWhileTheHandlerSavesProgress` |
+| The heartbeat keeps a long handler's lease while it saves progress | `Run.execute`, `Store.renewUntilDone` | `TestWorkersRenewTheLeaseWhileTheHandlerSavesProgress`, `TestALapsedLeaseStillBelongsToItsUnsupersededClaim` |
 | A claim is charged when it is issued, so a worker that dies has spent it; a yield refunds it | `Store.lease`, `Run.wait` | `TestAttemptAccountingProperty` |
 | What follows a transient or deterministic failure | `rules.AfterRetry`, `rules.AfterFail` | `TestAfterRetry`, `TestAfterFail` |
 | Backoff doubles from the base and caps at 30 times | `rules.Backoff` | `TestBackoffDoublesFromBaseAndCapsAtThirtyTimes`, `TestBackoffNeverDecreasesAsAttemptsGrow` |
@@ -132,9 +132,10 @@ statement. Renewals use a separate small pool so a busy work pool cannot starve 
 
 - A replica learns of work enqueued on another replica when its idle wait ends (at most two
   seconds), not immediately. `LISTEN`/`NOTIFY` would remove that delay.
-- A lease renewal that was already waiting on a row lock when the lease expired can still extend
-  it, as long as nobody took the job over in between. Once a takeover commits, the old token can
-  never write. The fence is the token, not the clock.
+- The fence is the token, not the clock. After its deadline a claim still writes to its job and
+  extends its lease: only another replica taking the job over changes the token, and from that
+  point the old holder can neither write nor renew. The deadline decides when the job becomes
+  claimable again, not whether the holder still holds it.
 - Call `Workers.Drain(ctx)` before cancelling the context passed to `Start`. At the deadline
   it cancels handlers and gives fenced lease cleanup up to three additional seconds. A gated
   job still needs a fresh secret unless it is already reconciling. A guarded call that ignores

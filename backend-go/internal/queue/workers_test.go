@@ -93,6 +93,14 @@ func finished(t *testing.T, ctx context.Context, s *Store, key string) func() bo
 	}
 }
 
+// TestWorkersRenewTheLeaseWhileTheHandlerSavesProgress proves the heartbeat keeps a claim
+// alive while the handler runs longer than its lease and saves progress between renewals.
+//
+// The claims are taken once and driven directly. A second claimer is entitled to take over
+// a lease that lapsed, so with dispatchers running this test would measure how long the
+// machine stalls instead of the heartbeat: a stall longer than the lease (a busy shared CI
+// runner) then fails it with a claim that was legitimately reclaimed. The dispatcher path,
+// including drain, is covered by TestDrainLetsRunningHandlerSaveAndFinish.
 func TestWorkersRenewTheLeaseWhileTheHandlerSavesProgress(t *testing.T) {
 	t.Parallel()
 	ctx, s := workerStore(t)
@@ -116,20 +124,34 @@ func TestWorkersRenewTheLeaseWhileTheHandlerSavesProgress(t *testing.T) {
 		}
 		return Done()
 	}}
-	_, seen := run(t, ctx, s, handler)
 	for i := range jobs {
 		enqueue(t, ctx, s, demo(fmt.Sprint(i), fmt.Sprint("tenant-", i%3)))
 	}
-	for i := range jobs {
-		key := fmt.Sprint(i)
-		eventually(t, ctx, "job "+key+" finishes", finished(t, ctx, s, key))
-		j, err := s.Get(ctx, key)
-		if err != nil || *j.Outcome != TerminalSuccess || j.Attempts != 1 || j.Step != "late" {
-			t.Errorf("job %s: %+v %v: it must finish in its first claim, kept alive by renewals", key, j, err)
+	runs := make([]*Run, 0, jobs)
+	for range jobs {
+		r, err := tryClaim(ctx, s)
+		if errors.Is(err, ErrAbsent) {
+			t.Fatalf("only %d of %d jobs were claimable", len(runs), jobs)
 		}
+		if err != nil {
+			t.Fatalf("claim: %v", err)
+		}
+		runs = append(runs, r)
 	}
-	if errs := seen.all(); len(errs) != 0 {
-		t.Errorf("unexpected reports: %v", errs)
+	var wg sync.WaitGroup
+	for _, r := range runs {
+		wg.Go(func() { r.execute(ctx, handler, func(err error) { t.Error(err) }) })
+	}
+	wg.Wait()
+	for _, r := range runs {
+		key := r.Job().Key
+		j, err := s.Get(ctx, key)
+		if err != nil {
+			t.Fatalf("get job %s: %v", key, err)
+		}
+		if j.Outcome == nil || *j.Outcome != TerminalSuccess || j.Attempts != 1 || j.Step != "late" {
+			t.Errorf("job %s: %+v: it must finish in its first claim, kept alive by renewals", key, j)
+		}
 	}
 }
 
@@ -198,6 +220,50 @@ SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))`, blocker)
 	}
 	if renewErr != nil || !errors.Is(claimErr, ErrAbsent) {
 		t.Fatalf("renewal: %v, competing claim: %v", renewErr, claimErr)
+	}
+}
+
+// A claim that nobody took over keeps its job after its deadline: both its writes and its
+// heartbeat are fenced by the claim's token, not by the elapsed time. Without this, one tick
+// or one save delayed past the deadline (a stalled scheduler or database) ended the
+// heartbeat and cost a still-owned handler the work it was holding.
+func TestALapsedLeaseStillBelongsToItsUnsupersededClaim(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	cfg := testConfig()
+	cfg.Lease = 500 * time.Millisecond
+	s := openStore(t, pgtest.New(t), cfg, testKinds())
+	enqueue(t, ctx, s, demo("job", "tenant"))
+	r := claim(t, ctx, s)
+
+	// The deadline passes while nobody competes for the job.
+	eventually(t, ctx, "the claim's deadline passes", func() bool {
+		var expired bool
+		if err := s.pool.QueryRow(ctx, "SELECT clock_timestamp() > lease_until FROM queue_jobs WHERE job_key='job'").Scan(&expired); err != nil {
+			t.Fatal(err)
+		}
+		return expired
+	})
+	if err := r.Save(ctx, "late", []byte("42")); err != nil {
+		t.Fatalf("a save by the claim that still owns the job: %v", err)
+	}
+	if err := s.renew(ctx, r.lease); err != nil {
+		t.Fatalf("late renewal of a lease nobody took over: %v", err)
+	}
+	if other, err := tryClaim(ctx, s); other != nil || !errors.Is(err, ErrAbsent) {
+		t.Fatalf("a revived lease was claimable: %+v %v", other, err)
+	}
+
+	// A takeover still wins: once another claim holds the job, the old token can neither
+	// write nor renew.
+	due(t, ctx, s, "job")
+	claim(t, ctx, s)
+	if err := r.Save(ctx, "late", []byte("43")); !errors.Is(err, ErrLease) {
+		t.Fatalf("save with a superseded token: %v", err)
+	}
+	if err := s.renew(ctx, r.lease); !errors.Is(err, ErrLease) {
+		t.Fatalf("renew with a superseded token: %v", err)
 	}
 }
 
