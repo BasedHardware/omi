@@ -18,7 +18,9 @@ construction): those must not re-buy anything.
 
 from __future__ import annotations
 
-NOTES_PROMPT_VERSION = 'notes-11'
+NOTES_PROMPT_VERSION = 'notes-12'
+# notes-12 freezes the prompt clock for pinned finalization jobs. Existing
+# validated notes-11 checkpoints for identical inputs remain reusable.
 # notes-11 scopes background model attempts for Flex and lease handoff.
 # Prompt inputs and the output contract are unchanged, so notes-10 checkpoints stay reusable.
 # notes-10 fences model admission for backfilled v3 notes during account deletion.
@@ -38,7 +40,16 @@ NOTES_PROMPT_VERSION = 'notes-11'
 # for every non-v3 conversation is unchanged, so notes-5 checkpoints stay reusable.
 # Unchanged notes-4 checkpoints are filtered locally, not invalidated by the
 # quality prompt. Retain the earlier unscaled notes-3 alias.
-NOTES_REUSABLE_PREVIOUS_VERSIONS = ('notes-10', 'notes-9', 'notes-8', 'notes-7', 'notes-6', 'notes-5', 'notes-4')
+NOTES_REUSABLE_PREVIOUS_VERSIONS = (
+    'notes-11',
+    'notes-10',
+    'notes-9',
+    'notes-8',
+    'notes-7',
+    'notes-6',
+    'notes-5',
+    'notes-4',
+)
 NOTES_UNSCALED_PREVIOUS_VERSION = 'notes-3'
 L1_PROMPT_VERSION = 'l1-1'
 

@@ -55,10 +55,8 @@ bool _orphanCloudConfigKnown(Object? value) {
 /// How often the orphan census may run while live audio streams (15 minutes otherwise).
 const orphanRecoveryStreamingInterval = Duration(hours: 2);
 
-/// Whether the orphan census may run now. It walks every file in Documents on the UI isolate (2.6 s
-/// freezes on a heavy phone, 2026-11-21), so while live audio is arriving (a frame in the last
-/// minute) it runs at most every two hours instead of every 15 minutes: a streaming pendant is not
-/// interrupted by it each quarter hour, and it still runs.
+/// The census touches every file. While capture is active, keep the existing
+/// two-hour interval even when a worker paces directory and framing reads.
 @visibleForTesting
 bool orphanRecoveryDue({required DateTime now, DateTime? lastRun, DateTime? lastLiveFrame}) {
   if (lastRun == null) return true;
@@ -84,8 +82,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
 
   /// Explicit recovery pass, separate from startup admission/native intake.
   /// Coalesced across resume/timer wakes. No audio mutation and no second uploader.
-  /// Registered as lag work: the census walks every file in Documents (~168k on a heavy phone) and
-  /// copies that inventory into its isolates from the UI isolate, so a stall it causes is named.
+  /// Register the pass so diagnostics can correlate capture lag with its I/O.
   Future<void> recoverOrphanAudio() => _orphanRecoveryInFlight ??= () {
         final work = lagWork.begin(LagWork.orphanCensus);
         return _recoverOrphanAudioOnce().whenComplete(() {
@@ -97,6 +94,8 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
   Future<void> _recoverOrphanAudioOnce() async {
     final generation = _sessionGeneration, uid = SharedPreferencesUtil().uid;
     RecordingOrphanCensus? census;
+    Directory? auditDirectory;
+    SharedPreferences? auditPrefs;
     final counts = <String, int>{};
     var result = 'completed', published = false;
     String? fence() {
@@ -134,10 +133,26 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       if (_orphanCensusOverride != null) {
         census = await _orphanCensusOverride!();
       } else {
+        bool? reclaimOff;
+        int? freeBytes;
+        if (const bool.fromEnvironment('OMI_BOUNDED_RECORDING_CENSUS', defaultValue: true) &&
+            await OrphanDryRunReporter.shared.begin(documents, prefs, _now())) {
+          auditDirectory = documents;
+          auditPrefs = prefs;
+          try {
+            reclaimOff = await (_orphanReclaimOffOverride ?? OrphanAudioReclaimPolicy.isOff)()
+                .timeout(const Duration(seconds: 2), onTimeout: () => true);
+            freeBytes = await _freeDiskBytes().timeout(const Duration(seconds: 2), onTimeout: () => null);
+          } catch (_) {
+            reclaimOff = true; // Same fail-closed default as reclaim.
+          }
+        }
         // The full stat walk, JSON and frame parsing never hold _bufferQueue.
         census = await captureRecordingCensus(
             documents: documents.path,
             memoryBuckets: recordingInventorySnapshot,
+            dryRunObservation: reclaimOff == null ? null : (at: _now(), reclaimOff: reclaimOff),
+            freeBytes: freeBytes,
             phoneSeconds: _now().millisecondsSinceEpoch ~/ 1000,
             currentOwner: uid,
             frameCache: _orphanFrameCache,
@@ -324,6 +339,14 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     } finally {
       if (published) result = 'completed';
       _emitOrphanRecovery(census, counts, result);
+      // Publishing into Documents changes its directory stamp. Finish all
+      // recovery decisions using the snapshot before writing the report.
+      if (auditDirectory != null && auditPrefs != null) {
+        try {
+          await OrphanDryRunReporter.shared.finish(auditDirectory, auditPrefs, _now(), census?.dryRun,
+              interrupted: fence() != null || result == 'failed', interruptionReason: fence());
+        } catch (_) {/* Reporting never changes recovery or reclaim eligibility. */}
+      }
     }
   }
 
@@ -406,6 +429,14 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         pressureCap: skips['pressureCap'] ?? 0,
         result: OrphanAudioRecoveryResult.values
             .firstWhere((v) => v.wireName == result, orElse: () => OrphanAudioRecoveryResult.failed),
+        censusComplete: census?.complete ?? false,
+      ));
+      const TypedEvents().emit(OrphanAudioReceiptless(
+        phase: OrphanAudioReceiptlessPhase.recovery,
+        receiptlessManagedCount: count('classes', 'receiptless_managed', 'count'),
+        receiptlessManagedBytes: count('classes', 'receiptless_managed', 'bytes'),
+        managedReceiptMissingSkipCount: count('classes', 'receiptless_managed', 'count'),
+        receiptScanTruncated: census?.summary['receipt_scan_truncated'] == true,
         censusComplete: census?.complete ?? false,
       ));
     } catch (_) {/* Diagnostics never affect custody. */}

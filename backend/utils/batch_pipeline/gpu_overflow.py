@@ -23,6 +23,7 @@ from threading import Lock
 from typing import Any, Callable, cast
 
 from config.batch_pipeline import Priority
+from config.batch_ready_count_cap import above
 from config.batch_pipeline_vendor_overflow import min_ready_units, thresholds
 from utils.batch_pipeline import vendor_route_metrics as metrics
 
@@ -30,8 +31,15 @@ logger = logging.getLogger(__name__)
 
 REFRESH_SECONDS = 30.0
 
-# now -> (enqueue time of the oldest admissible unit or None, admissible ready count for one priority)
-Sample = Callable[[float], tuple[float | None, int]]
+# (now, count cap) -> (enqueue time of the oldest admissible unit or None, admissible ready count for one
+# priority, at most the cap)
+Sample = Callable[[float, int], tuple[float | None, int]]
+
+
+def count_cap(units: int) -> int:
+    """The ready-count cap for ``waiting >= units`` and ``waiting * 2 >= units`` (SCA-6363): strictly above
+    ``units``, so a capped answer satisfies both exactly when the true count does."""
+    return above(units)
 
 
 def _submit(fn: Callable[[], None]) -> Any:
@@ -78,8 +86,11 @@ class GpuOverflow:
 
     def _refresh(self) -> None:
         now = self._clock()
+        # Read the thresholds first: the count's cap and the comparison below use the same ``units``.
+        enter, exit_ = thresholds()
+        units = min_ready_units()
         try:
-            oldest, waiting = self._sample(now)
+            oldest, waiting = self._sample(now, count_cap(units))
             age = 0.0 if oldest is None else max(0.0, now - float(oldest))
             waiting = int(waiting)
         except Exception as error:
@@ -87,8 +98,6 @@ class GpuOverflow:
             logger.warning('event=batch_gpu_overflow_sample outcome=error exception_type=%s', type(error).__name__)
             self._settle(False, 0.0)
             return
-        enter, exit_ = thresholds()
-        units = min_ready_units()
         with self._lock:
             was = self._active
         active = (age >= exit_ and waiting * 2 >= units) if was else (age >= enter and waiting >= units)
@@ -105,11 +114,11 @@ class GpuOverflow:
 
 
 _Oldest = Callable[[int, float], 'float | None']
-_Count = Callable[[int, float], int]
+_Count = Callable[..., int]
 
 
 def _priority_sample(oldest: _Oldest, count: _Count, priority: int) -> Sample:
-    return lambda now: (oldest(priority, now), count(priority, now))
+    return lambda now, cap: (oldest(priority, now), count(priority, now, cap=cap))
 
 
 _overflows: dict[int, GpuOverflow] = {}

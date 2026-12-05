@@ -61,6 +61,10 @@ def test_real_transaction_closes_receipt_and_increments_once_with_reads_before_w
 
 
 def test_sdk_commit_reply_loss_does_not_require_local_metric_emission(durable_store, monkeypatch):
+    observations = []
+    monkeypatch.setattr(
+        'database.batch_final_pass_retry.record_queue_rows', lambda *args, **kwargs: observations.append(kwargs)
+    )
     client, store = durable_store
     make_transaction = client.transaction
     transaction = client.transaction()
@@ -81,6 +85,27 @@ def test_sdk_commit_reply_loss_does_not_require_local_metric_emission(durable_st
     monkeypatch.setattr(client, 'transaction', make_transaction)
     assert not store.take_terminal(KEY, 'wake')
     assert client.rows == snapshot
+    assert observations == []
+
+
+def test_terminal_age_uses_receipt_creation_and_skips_repeated_ack(durable_store, monkeypatch):
+    from datetime import datetime, timezone
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreSnapshot
+
+    client, store = durable_store
+    created = datetime(2026, 10, 3, tzinfo=timezone.utc)
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'create_time', created, raising=False)
+    observations = []
+
+    def observed(queue, event, *, accepted_at):
+        # The authoritative acknowledgement is already visible to its reporter.
+        assert 'terminal_pending' not in client.rows[('synthetic-outbox', KEY)]
+        observations.append((queue, event, accepted_at))
+
+    monkeypatch.setattr('database.batch_final_pass_retry.record_queue_rows', observed)
+    assert store.take_terminal(KEY, 'wake')
+    assert not store.take_terminal(KEY, 'wake')
+    assert observations == [('speaker_final_pass', 'done', created)]
 
 
 def test_counter_refresh_is_one_fixed_size_bounded_read(durable_store, monkeypatch):

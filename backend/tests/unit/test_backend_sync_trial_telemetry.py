@@ -86,6 +86,18 @@ def test_trial_profile_stays_within_the_sync_sample_budget():
     )
 
 
+@pytest.mark.parametrize(
+    'profile', [SYNC_PROFILE, TRIAL_PROFILE, BACKEND / 'deploy/cloud_run_gmp_projection_pump.yaml']
+)
+def test_native_finish_metrics_fit_the_scrape_allowlist(profile):
+    relabels = _relabels(profile)
+    for suffix in ('bucket', 'count', 'sum'):
+        assert _kept(f'omi_native_finish_to_durable_transcript_seconds_{suffix}', relabels)
+    assert _kept('omi_native_finish_transcript_settlements_total', relabels)
+    assert not _kept('omi_native_finish_to_durable_transcript_seconds_created', relabels)
+    assert not _kept('omi_native_finish_transcript_settlements_created', relabels)
+
+
 def _histogram_count(name):
     return REGISTRY.get_sample_value(f'{name}_count') or 0
 

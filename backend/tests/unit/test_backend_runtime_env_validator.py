@@ -649,7 +649,14 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'\n        {"name": "PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED", "value": "true"},'
         r'\n        {"name": "BATCH_HELD_DEAD_LETTER_ENABLED", "value": "true"},'
         r'\n        {"name": "BATCH_PARKED_JOB_SWEEPER_ENABLED", "value": "true"},'
+        r'\n        {"name": "DELETION_MARKER_FOUND_CACHE", "value": "false"},'
         r'\n        {"name": "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED", "value": "true"},'
+        r'\n        {"name": "BPP_FENCE_PRECONDITION_EXEMPT", "value": "true"},'
+        r'\n        {"name": "LISTEN_LIFECYCLE_EPOCH", "value": "on"},'
+        r'\n        {"name": "PUSHER_CREATOR_FILTER_FIRST", "value": "true"},'
+        r'\n        {"name": "BATCH_READY_COUNT_CAP_ENABLED", "value": "true"},'
+        r'\n        {"name": "BPP_CERT_MODE", "value": "shadow"},'
+        r'\n        {"name": "CAPTURE_CLOCK_PREFIX_PROBE_ENABLED", "value": "true"},'
         r'\n        {"name": "CONVERSATION_TERMINAL_FAMILY_MODE", "value": "on"},',
         payload,
         flags=re.DOTALL,
@@ -682,6 +689,9 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
                 'value': ALLOWANCE_INTAKE_PARK_BY_SERVICE[match.group('service')],
             }
         )
+        + ','
+        + '\n        '
+        + json.dumps({'name': 'BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED', 'value': 'off'})
         + ','
         + '\n        '
         + json.dumps({'name': 'FIRESTORE_READ_LEDGER', 'value': '1'})
@@ -3685,6 +3695,25 @@ def test_prod_backend_billing_key_is_public_project_token(monkeypatch):
     assert validator._validate_cloud_run(env_config, deployed, strict_provisional=False) == []
 
 
+def test_prod_capture_mark_token_is_only_on_cloud_run_backend():
+    """The mark token admits one event where the product family is off; listen and pusher use the product token."""
+    validator = load_validator()
+    manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)
+    prod = manifest['environments']['prod']
+    backend_env = prod['cloud_run']['services']['backend']['env']
+    token = prod['gke']['backend-listen']['env']['POSTHOG_PRODUCT_CAPTURE_TOKEN']['value']
+    assert backend_env['POSTHOG_CAPTURE_MARK_TOKEN'] == {'value': token, 'category': 'telemetry'}
+    assert 'POSTHOG_PRODUCT_CAPTURE_TOKEN' not in backend_env
+
+    classification = json.loads((ROOT.parent / 'config/deployment-setting-classification.json').read_text())
+    assert 'POSTHOG_CAPTURE_MARK_TOKEN' in classification['kinds']['config']
+    assert 'POSTHOG_CAPTURE_MARK_TOKEN' not in classification['kinds']['secret']
+
+    for scope, env in _manifest_env_blocks(prod):
+        if scope != 'cloud_run/backend':
+            assert 'POSTHOG_CAPTURE_MARK_TOKEN' not in env, scope
+
+
 def test_prod_product_capture_token_is_scoped_to_gke_listen_and_pusher():
     validator = load_validator()
     manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)
@@ -4121,6 +4150,26 @@ def test_allowance_intake_parking_is_bound_only_to_upload_roles(environment, mon
         # SCA-3120: the projection pump derives integration's env; it takes no uploads (internal ingress).
         expected['backend-projection-pump'] = ALLOWANCE_INTAKE_PARK_BY_SERVICE['backend-integration']
     assert rendered == {service: [value] for service, value in expected.items()}
+
+
+@pytest.mark.parametrize('environment', ['dev', 'prod'])
+def test_legacy_period_billing_is_declared_off_on_every_reader(environment, monkeypatch):
+    """SCA-6157 (#26997) merges dark: the code default is on, so every reading role pins 'off'.
+
+    backend-sync serves the GPU admission RPC; backend-integration serves provider STT, recovery,
+    the allowance-hold release and projection; the pump derives integration's env. backend and
+    backend-sync-backfill mount the same routers, so they are pinned too.
+    """
+    config = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())['environments'][environment]
+    state = render_cloud_run_state(config, monkeypatch)
+    rendered = {
+        service: [entry['value'] for entry in target['env'] if entry['name'] == 'BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED']
+        for service, target in state['services'].items()
+    }
+    assert set(rendered) >= {'backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'}
+    if environment == 'prod':
+        assert 'backend-projection-pump' in rendered
+    assert rendered == {service: ['off'] for service in rendered}
 
 
 @pytest.mark.parametrize('environment', ['dev', 'prod'])

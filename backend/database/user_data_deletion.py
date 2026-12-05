@@ -18,6 +18,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from database.conversation_finalization_schema import FINALIZATION_JOBS_COLLECTION
 from database._client import get_data_plane_firestore_client, run_transactional
 from database.batch_account_authority import account_authority_writer_enabled, mutate_account_authority
+from database.llm_gateway_accounting import ATTEMPTS_COLLECTION
 from database.memory_collections import RELEASED_MEMORY_CHANGE_HEAD
 from database.people_generation import generation_ref
 from database import transcript_multipart
@@ -55,6 +56,21 @@ def purge_finalization_jobs(uid: str, client: Any) -> None:
             batch.delete(job.reference)
         batch.commit()
         deleted += len(page)
+
+
+def purge_keyed_notes_attempts(uid: str, firestore_client: Any) -> None:
+    """Erase root-level v2 receipts and claims, including on a retry after root deletion."""
+    query = (
+        firestore_client.collection(ATTEMPTS_COLLECTION)
+        .where(filter=FieldFilter('keyed_notes_owner', '==', uid))
+        .select([])
+        .limit(450)
+    )
+    while page := list(query.stream()):
+        batch = firestore_client.batch()
+        for row in page:
+            batch.delete(row.reference)
+        batch.commit()
 
 
 @invalidate_around_write
@@ -133,6 +149,7 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
         user_ref.delete()
     _sweep_speaker_evidence(uid, data_plane, delete_collection)
     purge_finalization_jobs(uid, client)
+    purge_keyed_notes_attempts(uid, data_plane)
     return {'status': 'ok', 'message': 'Account deleted successfully'}
 
 

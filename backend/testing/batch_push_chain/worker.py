@@ -75,8 +75,11 @@ class ScriptedGpu:
         return results
 
 
-def new_upload(env, owner: str, sids: tuple[str, ...], capture_at: float) -> None:
-    """One upload of ``sids`` (one unit each, captured back to back), through the route's admission."""
+def new_upload(env, owner: str, sids: tuple[str, ...], capture_at: float, source_key: str | None = None) -> None:
+    """One upload of ``sids`` (one unit each, captured back to back), through the route's admission.
+
+    ``source_key``: the exact-source identity of the audio. Two uploads of one account that name the same
+    key carry the same audio, so the later one is written as an alias of the earlier one's row."""
     binding = ProjectionBinding(
         owner,
         f'job-{uuid4().hex}',
@@ -95,6 +98,7 @@ def new_upload(env, owner: str, sids: tuple[str, ...], capture_at: float) -> Non
             Priority.DEEP,
             conversation_id=chunk_identity(owner, 'omi', DEVICE, False, capture_at + index * UNIT_SECONDS),
             privacy_generation=0,
+            source_reuse_key=source_key,
         )
         for index, sid in enumerate(sids)
     ]
@@ -122,10 +126,35 @@ def lease(queue: Scheduler, wanted: list[str]) -> dict:
     raise RuntimeError('seeded unit was not leased')
 
 
+def wait_parked(env, sid: str, head_wait: float, follower: str, seconds: float = 60.0) -> None:
+    """Hold admission of the unit after ``sid`` until ``sid`` is parked beyond the head wait.
+
+    The ``held`` class has a follower behind a unit refused by a policy hold: the row is ``retry`` with
+    ``available_at`` past the head wait, which is what makes it gone for the skip. Admitting the follower
+    1.5 s after the head is a race with the head's first flight on a loaded runner; the follower then
+    correctly keeps its head wait, and the class no longer measures what its name says.
+
+    A transient emulator read is retried, as the admission does; a head still not parked at the deadline
+    fails the load, so the class cannot silently measure something else."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            job = env.client.collection(f'{NAMESPACE}_jobs').document(sid).get().to_dict() or {}
+        except Exception as error:  # noqa: BLE001 - a passing emulator fault must not stop the load
+            logger.warning('parked read failed: %s', type(error).__name__)
+            time.sleep(0.2)
+            continue
+        due = job.get('available_at')
+        if job.get('state') == 'retry' and isinstance(due, (int, float)) and due - time.time() > head_wait:
+            return
+        time.sleep(0.05)
+    raise RuntimeError(f'{sid} was not parked within {seconds:.0f} s; {follower} was not admitted')
+
+
 def seed(env, queue: Scheduler, plan: dict) -> dict:
     """Accounts and their old stock: units admitted days ago that will never get a result."""
     jobs = env.client.collection(f'{NAMESPACE}_jobs')
-    counts = {'dead': 0, 'aged': 0, 'vendor': 0, 'stuck': 0}
+    counts = {'dead': 0, 'aged': 0, 'vendor': 0, 'stuck': 0, 'stuck_rows': 0}
     for owner in plan['owners']:
         env.client.collection('users').document(owner['id']).set({'data_protection_level': 'standard'})
     for owner in plan['owners']:
@@ -161,15 +190,20 @@ def seed(env, queue: Scheduler, plan: dict) -> dict:
                     )
                 counts[kind] += 1
         elif kind == 'stuck':
-            # Old uploads of two units whose second never finishes: the first is committed (the writing
-            # instances write it) and then stays unfinished, so every scan keeps reading it.
+            # Old uploads of ``units`` units (two unless the account says otherwise) whose last never
+            # finishes: the others are committed (the writing instances write them) and then stay
+            # unfinished, so every scan keeps reading them.
             for index in range(int(owner.get('old', 1))):
-                first, second = f's-{uuid4().hex[:12]}', f'n-{uuid4().hex[:12]}'
-                new_upload(env, uid, (first, second), base + 60.0 * index)
-                leases = lease(queue, [first, second])
-                done = WorkResult(first, f'gs://synthetic/results/{first}#1', 'success')
-                if not queue.complete(done, leases[first].token, time.time()):
-                    raise RuntimeError('seeded unit was not completed')
+                size = max(2, int(owner.get('units', 2)))
+                finished = [f's-{uuid4().hex[:12]}' for _ in range(size - 1)]
+                second = f'n-{uuid4().hex[:12]}'
+                new_upload(env, uid, (*finished, second), base + (60.0 if size == 2 else 600.0) * index)
+                leases = lease(queue, [*finished, second])
+                for first in finished:
+                    done = WorkResult(first, f'gs://synthetic/results/{first}#1', 'success')
+                    if not queue.complete(done, leases[first].token, time.time()):
+                        raise RuntimeError('seeded unit was not completed')
+                    counts['stuck_rows'] += 1
                 jobs.document(second).update(
                     {
                         'state': 'provider_pending',
@@ -195,8 +229,18 @@ def wake_sender(config: dict, sent: dict):
         with urllib.request.urlopen(request, timeout=5) as response:
             return json.loads(response.read())['accepted']
 
+    def routed() -> tuple[str, list[int]]:
+        # The driver can re-route wakes while the world runs (``World.route_wakes``): a file next to ``go``.
+        try:
+            with open(config['go'] + '.wake') as handle:
+                route = json.load(handle)
+            return route.get('mode') or mode, [int(port) for port in route.get('ports') or ports]
+        except (OSError, ValueError):
+            return mode, ports
+
     def send(owner_ids: list[str]) -> int:
         sent['calls'] += 1
+        mode, ports = routed()
         try:
             if mode == 'unreachable':
                 # A loopback port nothing listens on: the connection is refused, as for an endpoint that is down.
@@ -250,6 +294,11 @@ async def main(config: dict) -> None:
     def snapshot() -> dict:
         return {
             **progress,
+            'firestore': {
+                kind: sum(value for name, _, value in samples if name == f'omi_firestore_billed_{kind}_by_origin_total')
+                for samples in [metrics_snapshot()['samples']]
+                for kind in ('reads', 'writes')
+            },
             'seeded': seeded,
             'timers_pending': len(pump._wait_timers),
             'wakes_waiting_to_send': len(sender._pending),
@@ -270,7 +319,8 @@ async def main(config: dict) -> None:
     def admit_one(unit: dict, started: float) -> None:
         for attempt in range(4):
             try:
-                new_upload(env, unit['owner'], (unit['sid'],), started + float(unit['capture']))
+                capture = unit.get('fixed_capture', started + float(unit['capture']))
+                new_upload(env, unit['owner'], (unit['sid'],), capture, unit.get('source_key'))
                 progress['admitted'] += 1
                 return
             except Exception as error:
@@ -283,11 +333,33 @@ async def main(config: dict) -> None:
             await asyncio.sleep(0.05)
         started_wall, started = time.time(), time.monotonic()
         progress['load_started'] = progress['load_started'] or started_wall
+        head_wait = float(os.environ.get('BATCH_PIPELINE_MERGE_HEAD_WAIT_SECONDS') or 60.0)
+
+        async def wait_then_admit(unit: dict) -> None:
+            await asyncio.to_thread(wait_parked, env, unit['behind'], head_wait, unit['sid'])
+            await asyncio.to_thread(admit_one, unit, started_wall)
+
+        # A unit behind another waits on its own task: holding the whole load loop for it would push every
+        # unit scheduled after it, and the arms are compared on when their load is admitted.
+        waiting = []
         for unit in sorted(batch, key=lambda unit: unit['at']):
             pause = started + float(unit['at']) - time.monotonic()
             if pause > 0:
                 await asyncio.sleep(pause)
-            await asyncio.to_thread(admit_one, unit, started_wall)
+            if unit.get('behind'):
+                waiting.append(asyncio.create_task(wait_then_admit(unit), name=unit['sid']))
+            else:
+                await asyncio.to_thread(admit_one, unit, started_wall)
+        if waiting:
+            await asyncio.wait(waiting)
+            for task in waiting:
+                error = None if task.cancelled() else task.exception()
+                if error is not None:
+                    # The plan could not be admitted as written: the unit never reaches the queue, so the
+                    # run's delivery check reports it; stop the pump rather than time the rest of a world
+                    # that is missing one unit.
+                    logger.error('admission of %s failed: %s: %s', task.get_name(), type(error).__name__, error)
+                    halt.set()
         progress['load_done'] = time.time()
 
     parent = os.getppid()

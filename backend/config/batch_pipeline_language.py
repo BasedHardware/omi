@@ -34,6 +34,11 @@ def admission_language_sample_enabled() -> bool:
     )
 
 
+def guarded_unit_provider_enabled() -> bool:
+    """Route sync units the worker would language-block through provider STT."""
+    return os.getenv('BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED', 'false').strip().lower() == 'true'
+
+
 def multilingual_profile_routing_enabled() -> bool:
     """Ship-on kill switch; false trusts a supported conversation pin for every multi-language user again."""
     return default_on(

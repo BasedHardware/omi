@@ -37,13 +37,13 @@ on:
         default: prod
         required: true
       alert_scope:
-        description: 'Provision all alerts or only the Soniox daily-hours alert'
+        description: 'Select all alerts, the Soniox daily-hours alert, or the SCA-2116 page alarms'
         type: choice
-        options: [all, soniox-alert]
+        options: [all, soniox-alert, sca-2116-page-alarms]
         default: all
         required: true
       alert_operation:
-        description: 'Apply alert definitions, or restore the selected Soniox apply'
+        description: 'Apply alert definitions or restore a scoped apply'
         type: choice
         options: [apply, restore]
         default: apply
@@ -55,11 +55,11 @@ on:
         default: full
         required: true
       source_run_id:
-        description: 'Original Soniox apply run ID (restore only)'
+        description: 'Original scoped apply run ID (restore only)'
         type: string
         required: false
       source_sha:
-        description: 'Full source SHA from the original Soniox apply run (restore only)'
+        description: 'Full source SHA from the original scoped apply run (restore only)'
         type: string
         required: false
 
@@ -108,6 +108,7 @@ jobs:
           ENVIRONMENT: ${{ inputs.environment }}
           ALERT_SCOPE: ${{ inputs.alert_scope }}
           ALERT_OPERATION: ${{ inputs.alert_operation }}
+          MONITORING_SCOPE: ${{ inputs.scope }}
           SOURCE_RUN_ID: ${{ inputs.source_run_id }}
           SOURCE_SHA: ${{ inputs.source_sha }}
         run: |
@@ -118,7 +119,7 @@ jobs:
           fi
           case "$ALERT_SCOPE" in
             all)
-              [[ "$ALERT_OPERATION" == apply ]] || { echo 'restore is available only for soniox-alert scope' >&2; exit 1; }
+              [[ "$ALERT_OPERATION" == apply ]] || { echo 'restore requires an alert-only scope' >&2; exit 1; }
               python3 backend/scripts/provision_monitoring_alerts.py --lint
               ;;
             soniox-alert)
@@ -132,6 +133,17 @@ jobs:
                 exit 1
               fi
               python3 backend/scripts/provision_monitoring_alerts.py --soniox-alert-only --lint
+              ;;
+            sca-2116-page-alarms)
+              [[ "$GITHUB_REF" == refs/heads/main && "$ENVIRONMENT" == prod ]] || { echo 'SCA-2116 requires main and prod' >&2; exit 1; }
+              [[ "$MONITORING_SCOPE" == full ]] || { echo 'SCA-2116 cannot be combined with a dashboard scope' >&2; exit 1; }
+              if [[ "$ALERT_OPERATION" == restore ]]; then
+                [[ "$SOURCE_RUN_ID" =~ ^[1-9][0-9]*$ ]] || { echo 'restore requires a positive source_run_id' >&2; exit 1; }
+                [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'restore requires a full lowercase source_sha' >&2; exit 1; }
+              elif [[ "$ALERT_OPERATION" != apply ]]; then
+                echo 'unsupported SCA-2116 alert operation' >&2
+                exit 1
+              fi
               ;;
             *)
               echo 'unsupported alert_scope' >&2
@@ -160,7 +172,7 @@ jobs:
           echo "::error::scope=${{ github.event.inputs.scope }} is a production-only reviewed subset; dispatch with environment=prod"
           exit 1
       - name: Provision dashboards
-        if: inputs.alert_scope != 'soniox-alert'
+        if: github.event_name != 'workflow_dispatch' || inputs.alert_scope == 'all'
         env:
           # Ops Grafana service-account token (same secret family the pusher
           # auto-deploy uses for alert-route verification). The former TV
@@ -191,7 +203,7 @@ jobs:
             "${selection[@]}"
       - name: Provision private Business board (prod only)
         # A scoped dispatch owns no Business board; skip it entirely.
-        if: matrix.environment == 'prod' && inputs.alert_scope != 'soniox-alert' && (github.event_name != 'workflow_dispatch' || github.event.inputs.scope == 'full')
+        if: matrix.environment == 'prod' && (github.event_name != 'workflow_dispatch' || (inputs.alert_scope == 'all' && inputs.scope == 'full'))
         env:
           BUSINESS_GRAFANA_TOKEN: ${{ secrets.BUSINESS_GRAFANA_TOKEN }}
           GRAFANA_URL: ${{ matrix.environment == 'prod' && 'https://monitor.omi.me' || 'https://monitor.omiapi.com' }}
@@ -209,7 +221,7 @@ jobs:
       - name: Apply production alert definitions and check drift
         # Dispatch-only: a push resolves to the dev environment anyway, so no
         # dashboard-path push can reach this prod step.
-        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope != 'soniox-alert'
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'all'
         env:
           MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
           MONITORING_SCOPE: ${{ github.event.inputs.scope || 'full' }}
@@ -281,6 +293,68 @@ jobs:
             --expected-source-sha "$SOURCE_SHA" \
             --expected-source-run-id "$SOURCE_RUN_ID" \
             --apply --confirm-soniox-alert-restore
+      - name: Capture the SCA-2116 page-alarm preimage
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'sca-2116-page-alarms' && inputs.alert_operation == 'apply'
+        env:
+          MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 backend/scripts/provision_page_alarms.py prepare \
+            --source-sha "$GITHUB_SHA" --source-run-id "$GITHUB_RUN_ID" \
+            --backup-file "$RUNNER_TEMP/sca-2116-page-alarms.json"
+      - name: Preserve SCA-2116 preimage before any rule write
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'sca-2116-page-alarms' && inputs.alert_operation == 'apply'
+        uses: actions/upload-artifact@v7
+        with:
+          name: sca-2116-page-alarms-${{ github.run_id }}
+          path: ${{ runner.temp }}/sca-2116-page-alarms.json
+          if-no-files-found: error
+          retention-days: 15
+      - name: Apply only the five SCA-2116 page alarms
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'sca-2116-page-alarms' && inputs.alert_operation == 'apply'
+        env:
+          MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 backend/scripts/provision_page_alarms.py apply \
+            --source-sha "$GITHUB_SHA" --source-run-id "$GITHUB_RUN_ID" \
+            --backup-file "$RUNNER_TEMP/sca-2116-page-alarms.json"
+      - name: Verify the SCA-2116 backup came from a completed main dispatch
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'sca-2116-page-alarms' && inputs.alert_operation == 'restore'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          set -euo pipefail
+          workflow="repos/$GITHUB_REPOSITORY/actions/workflows/grafana_dashboard_provisioning.yml"
+          workflow_id="$(gh api "$workflow" --jq .id)"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID" |
+            jq -e --arg workflow_id "$workflow_id" --arg repo "$GITHUB_REPOSITORY" --arg sha "$SOURCE_SHA" '
+              (.workflow_id | tostring) == $workflow_id and .head_repository.full_name == $repo
+              and .head_branch == "main" and .head_sha == $sha and .event == "workflow_dispatch"
+              and .status == "completed"
+            ' >/dev/null
+      - name: Download the selected SCA-2116 apply backup
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'sca-2116-page-alarms' && inputs.alert_operation == 'restore'
+        uses: actions/download-artifact@v7
+        with:
+          name: sca-2116-page-alarms-${{ inputs.source_run_id }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/sca-2116-restore
+      - name: Restore only the five SCA-2116 page alarms
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'sca-2116-page-alarms' && inputs.alert_operation == 'restore'
+        env:
+          MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          set -euo pipefail
+          python3 backend/scripts/provision_page_alarms.py restore \
+            --source-sha "$SOURCE_SHA" --source-run-id "$SOURCE_RUN_ID" \
+            --backup-file "$RUNNER_TEMP/sca-2116-restore/sca-2116-page-alarms.json"
       - name: Preserve pre-apply dashboard definitions for reviewed rollback
         if: always()
         uses: actions/upload-artifact@v7
@@ -290,7 +364,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 15
       - name: Preserve pre-apply alert definitions for reviewed rollback
-        if: always() && matrix.environment == 'prod' && inputs.alert_scope != 'soniox-alert'
+        if: always() && github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'all'
         uses: actions/upload-artifact@v7
         with:
           name: grafana-alert-backup-${{ github.run_id }}

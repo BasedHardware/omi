@@ -166,6 +166,18 @@ void main() {
     expect(_dayTexts(tester, 'undated'), ['No date', '1 recording · 3m', 'Next']);
   });
 
+  testWidgets('future recordings join No date with duration while legitimate days remain', (tester) async {
+    await _pump(tester, [
+      _wal(DateTime(2050, 3, 5, 8), 180, WalStatus.miss),
+      _wal(DateTime(2029, 11, 6, 11), 120, WalStatus.miss),
+      _wal(_now.subtract(const Duration(hours: 1)), 240, WalStatus.uploaded),
+    ]);
+    expect(_day('2050-03-05'), findsNothing);
+    expect(_day('2029-11-06'), findsNothing);
+    expect(_dayTexts(tester, 'undated'), ['No date', '2 recordings · 5m', 'Next']);
+    expect(_dayTexts(tester, '2026-10-18'), ['Today', '1 recording · 4m', 'Transcribing']);
+  });
+
   testWidgets('a wearable source outlives its exhausted phone copy and is still counted', (tester) async {
     // A device drain copies audio to the phone piece by piece; copy and source share the
     // recording id. The phone copy exhausted its retries while the audio still sits on the
@@ -235,16 +247,18 @@ void main() {
 }
 
 void _heldAllowanceGroup() {
-  testWidgets('uploads parked behind the monthly allowance say when and how, never Transcribing', (tester) async {
+  // SCA-6157 C (contract v5): held cloud audio processes free once its capture month has closed,
+  // after the minutes renew on the 1st; the row also offers the way out.
+  testWidgets('uploads parked behind the monthly allowance wait for minutes, never Transcribing', (tester) async {
     final renewal = DateTime(2026, 11, 1).millisecondsSinceEpoch ~/ 1000;
     await _pump(tester, [
       _wal(DateTime(2026, 10, 18, 8, 15), 40 * 60, WalStatus.uploaded)..allowanceHeldUntil = renewal,
       _wal(DateTime(2026, 10, 17, 10), 20 * 60, WalStatus.uploaded),
     ]);
-    expect(find.text('Will process on Nov 1 when your minutes renew'), findsOneWidget);
-    expect(find.text('Or process them right away with a plan upgrade'), findsOneWidget);
-    expect(_dayTexts(tester, '2026-10-18').last, 'Processes Nov 1');
-    expect(_dayTexts(tester, '2026-10-17').last, isNot('Processes Nov 1'));
+    expect(find.text('Waiting for your minutes to renew'), findsOneWidget);
+    expect(find.text('Processes free after Nov 1, or upgrade to process it now'), findsOneWidget);
+    expect(_dayTexts(tester, '2026-10-18').last, 'Processes free after Nov 1');
+    expect(_dayTexts(tester, '2026-10-17').last, isNot('Processes free after Nov 1'));
   });
 
   testWidgets('a held date already past shows no allowance row', (tester) async {

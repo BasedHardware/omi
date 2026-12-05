@@ -8,6 +8,7 @@ import Speech
 import WidgetKit
 import BackgroundTasks
 import flutter_background_service_ios
+import Darwin
 
 extension FlutterError: Error {}
 // MARK: - Quick Actions Icon Patcher
@@ -228,6 +229,36 @@ final class QuickActionsIconPatcher: NSObject {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
     OmiPostHogSetup.register(messenger: messenger)
+    FlutterMethodChannel(name: "com.omi/live_wal_receipt_durability", binaryMessenger: messenger)
+      .setMethodCallHandler { call, result in
+        guard call.method == "syncDirectory" else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        guard let arguments = call.arguments as? [String: Any], let rawPath = arguments["path"] as? String else {
+          result(FlutterError(code: "invalid_path", message: "directory path is required", details: nil))
+          return
+        }
+        let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        DispatchQueue.global(qos: .utility).async {
+          do {
+            try LiveWalReceiptDurability.syncDirectory(rawPath, documentsURL: documentsURL)
+            DispatchQueue.main.async { result(nil) }
+          } catch LiveWalReceiptDurabilityError.invalidPath {
+            DispatchQueue.main.async {
+              result(FlutterError(code: "invalid_path", message: "directory is outside app documents", details: nil))
+            }
+          } catch let LiveWalReceiptDurabilityError.syncFailed(message) {
+            DispatchQueue.main.async {
+              result(FlutterError(code: "directory_sync_failed", message: message, details: nil))
+            }
+          } catch {
+            DispatchQueue.main.async {
+              result(FlutterError(code: "directory_sync_failed", message: error.localizedDescription, details: nil))
+            }
+          }
+        }
+      }
     FlutterMethodChannel(name: "com.omi/device_health_policy", binaryMessenger: messenger).setMethodCallHandler { call, result in
       guard call.method == "setPolicy", let args = call.arguments as? [String: Any], let epoch = args["epoch"] as? NSNumber else {
         result(FlutterMethodNotImplemented); return
@@ -492,6 +523,14 @@ final class QuickActionsIconPatcher: NSObject {
     // so this telemetry read cannot leave UIDevice battery monitoring enabled.
     let phoneBatteryChannel = FlutterMethodChannel(name: "com.omi/phone_battery", binaryMessenger: messenger)
     phoneBatteryChannel.setMethodCallHandler { call, result in
+        if call.method == "cpuMillis" {
+            var usage = rusage()
+            guard getrusage(RUSAGE_SELF, &usage) == 0 else { result(nil); return }
+            let seconds = Int64(usage.ru_utime.tv_sec) + Int64(usage.ru_stime.tv_sec)
+            let micros = Int64(usage.ru_utime.tv_usec) + Int64(usage.ru_stime.tv_usec)
+            result(seconds * 1000 + micros / 1000)
+            return
+        }
         guard call.method == "read" else {
             result(FlutterMethodNotImplemented)
             return
@@ -1522,6 +1561,11 @@ enum OmiBluetoothLaunchDiagnostics {
 
   private static func log(_ message: String) {
     NSLog("[OmiLifecycle] %@", message)
+    appendToSharedLog(type: "ios_lifecycle", message: message)
+  }
+
+  // Also available before Flutter has registered its method channel.
+  static func appendToSharedLog(type: String, message: String) {
     guard UserDefaults.standard.bool(forKey: "flutter.devLogsToFileEnabled") else { return }
     let timestamp = ISO8601DateFormatter().string(from: Date())
     let day = timestamp.prefix(10).replacingOccurrences(of: "-", with: "")
@@ -1529,7 +1573,7 @@ enum OmiBluetoothLaunchDiagnostics {
       .appendingPathComponent("omi_debug_\(day)_ios_lifecycle.log")
     let previous = (try? Data(contentsOf: url)) ?? Data()
     guard var line = try? SafeJSON.data(withJSONObject: [
-      "timestamp": timestamp, "level": "EVENT", "type": "ios_lifecycle", "message": message,
+      "timestamp": timestamp, "level": "EVENT", "type": type, "message": message,
     ]) else { return }
     line.append(0x0A)
     // This stream has one native writer and its own rotation boundary.

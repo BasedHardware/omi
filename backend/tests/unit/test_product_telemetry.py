@@ -148,6 +148,38 @@ def test_product_capture_token_wins_over_disabled_project_key(monkeypatch):
     assert factory.call_args.kwargs['project_api_key'] == 'phc_product_capture'
 
 
+@pytest.mark.parametrize(
+    'configured,key',
+    [
+        ({'POSTHOG_CAPTURE_MARK_TOKEN': 'phc_mark'}, 'phc_mark'),
+        ({'POSTHOG_CAPTURE_MARK_TOKEN': 'phc_mark', 'POSTHOG_PRODUCT_CAPTURE_TOKEN': 'phc_product'}, 'phc_mark'),
+        ({'POSTHOG_PRODUCT_CAPTURE_TOKEN': 'phc_product'}, 'phc_product'),
+        ({'POSTHOG_PROJECT_API_KEY': 'phc_project'}, 'phc_project'),
+        ({'POSTHOG_CAPTURE_MARK_TOKEN': 'disabled', 'POSTHOG_PRODUCT_CAPTURE_TOKEN': 'phc_product'}, None),
+        ({'POSTHOG_BILLING_API_KEY': 'phc_billing', 'POSTHOG_EVENTS_API_KEY': 'phc_mcp'}, None),
+    ],
+)
+def test_capture_day_mark_admission_key(monkeypatch, configured, key):
+    for name, value in configured.items():
+        monkeypatch.setenv(name, value)
+    assert telemetry._capture_project_key('Capture Day Marked') == key
+
+
+def test_capture_mark_token_enables_only_the_mark_and_sends_synchronously(monkeypatch):
+    sdk = Mock()
+    factory = Mock(return_value=sdk)
+    monkeypatch.setattr(telemetry.importlib, 'import_module', lambda _: SimpleNamespace(Posthog=factory))
+    monkeypatch.setenv('POSTHOG_CAPTURE_MARK_TOKEN', 'phc_mark')
+    for event in ('Example', 'Conversation Memories Extracted', 'MCP Daily Activity', 'Billing Subscription Started'):
+        assert not telemetry.emit_product_event(uid='u', event=event, properties={})
+    factory.assert_not_called()
+    assert telemetry.emit_product_event(uid='u', event='Capture Day Marked', properties={})
+    factory.assert_called_once()
+    assert factory.call_args.kwargs['project_api_key'] == 'phc_mark'
+    assert factory.call_args.kwargs['sync_mode'] is True
+    assert sdk.capture.call_args.kwargs['event'] == 'Capture Day Marked'
+
+
 def test_capture_failure_and_queue_rejection_are_not_success():
     fake = Mock()
     telemetry.set_product_telemetry_client_for_tests(fake)

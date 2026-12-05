@@ -128,6 +128,7 @@ class AttemptTrace:
 
     attempts: list[ProviderAttempt] = field(default_factory=list)
     keyed: bool = False
+    notes_accounting_event: AccountingEvent | None = None
 
     def record(
         self,

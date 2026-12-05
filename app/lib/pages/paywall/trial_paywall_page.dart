@@ -11,6 +11,7 @@ import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/settings/widgets/plans/play_plans_content.dart';
 import 'package:omi/pages/settings/widgets/plans/prepaid_code_sheet.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
+import 'package:omi/pages/paywall/trial_paywall_proof.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/billing/play_billing.dart';
@@ -26,12 +27,25 @@ import 'package:omi/utils/platform/platform_manager.dart';
 /// "Try for a formatted zero amount" button that opens the shared Stripe checkout with a trial. Light canvas on
 /// purpose: it sits between the light onboarding steps. Prices come from the catalog.
 class TrialPaywallPage extends StatefulWidget {
-  const TrialPaywallPage({super.key, required this.source, this.offer, this.checkout, this.now, this.clock});
+  const TrialPaywallPage({
+    super.key,
+    required this.source,
+    this.offer,
+    this.checkout,
+    this.now,
+    this.clock,
+    this.onOfferPresented,
+  });
 
   /// Days before the first charge; the backend only honors it for a first-time subscriber.
   static const int trialDays = 7;
 
   final String source;
+
+  /// Called once, when the page first renders an offer the reader can buy from the provider that
+  /// sells on this build (Stripe's catalog, or Google Play's offers). Never for a page that only
+  /// loaded, or failed to load, its prices.
+  final VoidCallback? onOfferPresented;
 
   /// Test seam: a fixed offer instead of the provider's catalog.
   final PaywallOffer? offer;
@@ -57,7 +71,14 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
   bool _busy = false;
   bool _dismissed = false;
   bool _monthlyOffered = false;
+  bool _offerReported = false;
   Timer? _dayTimer;
+
+  void _reportOffer() {
+    if (_offerReported) return;
+    _offerReported = true;
+    widget.onOfferPresented?.call();
+  }
 
   Clock get _clock => widget.clock ?? clock;
 
@@ -88,6 +109,12 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
     WidgetsBinding.instance.addObserver(this);
     _scheduleDayChange();
     PaywallPacing.markShown();
+    // Read the new-owner price now, so it is on hand when the page closes (`NewOwnerCloseOffer`).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final usage = context.read<UsageProvider>();
+      if (usage.mayOfferNewOwnerPrice) unawaited(usage.loadNewOwnerOffer().catchError((_) => null));
+    });
     if (widget.offer == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -339,6 +366,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                   usage.playBilledPurchaser &&
                   usage.playOffers != null &&
                   (usage.subscription?.trialEligible != true || !_everyPlayPlanHasTrial(usage))) {
+                _reportOffer();
                 return SafeArea(
                   child: Column(
                     children: [
@@ -365,6 +393,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                 );
               }
               final offer = widget.offer ?? PaywallOffer.forUsage(usage);
+              if (offer != null) _reportOffer();
               final loading = offer == null &&
                   widget.offer == null &&
                   (usage.isLoadingPlans || usage.playOffersLoading || usage.billingProviderPending);
@@ -466,6 +495,13 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                                   last: true),
                             ],
                           ),
+                        ),
+                        const SizedBox(height: 16),
+                        TrialPaywallProof(
+                          oneQuote: notesScroll,
+                          labelStyle: _Paper.label(size: 13, color: _Paper.textSecondary, weight: FontWeight.w600),
+                          quoteStyle: _Paper.label(size: 16, weight: FontWeight.w600),
+                          byStyle: _Paper.body(size: 13),
                         ),
                         const SizedBox(height: 16),
                         Padding(

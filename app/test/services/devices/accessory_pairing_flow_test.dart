@@ -58,6 +58,59 @@ void main() {
     }
   });
 
+  test('a connect past its deadline is stopped and fails instead of spinning forever', () async {
+    final stopped = <String>[];
+    final flow = AccessoryPairingFlow(
+      pick: (_) async => _picked('ID-1'),
+      connect: (_) => Completer<bool>().future, // never answers
+      stop: (device) async => stopped.add(device.id),
+      connectTimeout: const Duration(milliseconds: 20),
+    );
+    await flow.start();
+    expect(flow.phase, AccessoryPairingPhase.failed);
+    expect(flow.failure, AccessoryPairingFailure.connectFailed);
+    expect(stopped, ['ID-1'], reason: 'the attempt underneath is stopped so it cannot connect later');
+  });
+
+  test('a connect that fails underneath (its own ready timeout) is stopped too', () async {
+    final stopped = <String>[];
+    final flow = AccessoryPairingFlow(
+      pick: (_) async => _picked('ID-1'),
+      connect: (_) async => false,
+      stop: (device) async => stopped.add(device.id),
+    );
+    await flow.start();
+    expect(flow.phase, AccessoryPairingPhase.failed);
+    expect(stopped, ['ID-1']);
+  });
+
+  test('the current device leads the nearby devices; devices out of reach come last', () async {
+    final flow = AccessoryPairingFlow(
+      pick: (_) async => _picked('NEW'),
+      connect: (_) async => true,
+      current: 'CUR',
+      devices: () async => [_device('FAR'), _device('NEAR'), _device('CUR')],
+      nearby: (_) async => {'NEAR': -40, 'CUR': -80},
+    );
+    await flow.loadChoices();
+    expect(flow.choices.map((c) => c.device.id), ['CUR', 'NEAR', 'FAR']);
+  });
+
+  test('a connect to a listed device is said on its row', () async {
+    final connecting = Completer<bool>();
+    final flow = AccessoryPairingFlow(
+      pick: (_) async => _picked('NEW'),
+      connect: (_) => connecting.future,
+      devices: () async => [_device('A')],
+    );
+    await flow.loadChoices();
+    expect(flow.onListedDevice, isFalse);
+    final done = flow.connectChoice(flow.choices.single.device);
+    expect(flow.onListedDevice, isTrue);
+    connecting.complete(true);
+    await done;
+  });
+
   test('a connect that throws is a connect failure', () async {
     final flow = AccessoryPairingFlow(pick: (_) async => _picked('ID-1'), connect: (_) async => throw StateError('x'));
     await flow.start();

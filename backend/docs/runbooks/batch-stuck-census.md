@@ -55,14 +55,15 @@ email or conversation id is read or exported.
   measurement.
 - **A stock with no immutable acceptance clock publishes `-1`, not an age.**
   The memory outbox (`MemoryOutboxEvent`) and the speaker final-pass outbox
-  carry only retry/wake clocks today, so those seven stocks publish their count
+  carry only retry/wake clocks today, so these stocks publish their count
   with the undated sentinel and deliberately have **no dwell alarm**: an unknown
   age cannot have a threshold. Stamping an acceptance timestamp at those writers
   is the follow-up that turns them into dwell stocks; until then their counts
   are the reading and `-1` is honest.
 - **Production only, one collection per stock.** Every stage-scoped stock reads
   its production collection (`batch_pipeline_prod_*`, `memory_outbox`,
-  `sync_reprocess_outbox`, `stt_cap_holds`, `pipeline_ledger`). Dev-stage
+  `sync_reprocess_outbox`, `stt_cap_holds`, `pipeline_ledger`,
+  `batch_privacy_late_sweeps`). Dev-stage
   collections are excluded from production totals, so each registered
   `(machine, state)` costs exactly one count aggregation and at most one
   clock-only oldest-row read.
@@ -79,16 +80,21 @@ email or conversation id is read or exported.
 
 ## Stocks and thresholds
 
-The registry is the source of truth (`backend/config/batch_census.py`); the
-generator renders one rule per stock that sets `age_alarm_seconds`.
+Census queries are defined in `backend/config/batch_census.py`. Queue owners,
+drain windows and hold review dates are defined in `backend/config/queue_flow.py`.
 
 | machine | stocks |
 |---|---|
 | `batch` | every job state (`record_pending` … `dead`, provider trio, `record_recovery_waiting`, `allowance_held`) plus `committed_hidden`, `ready_parked`, `allowance_refused`, `deep_backlog` |
 | `batch_projection` | result projection states (`pending`, `persisted`, `ready`, `quarantine_held`, `completed`, `erased`, `claimed`) |
 | `batch_recovery` | recovery intents (`held`, `prepared`, `running`, `failed_held`, `recovered`, `cancelled`) |
-| `provider_outbox` | `open`, `closed` |
-| `memory_outbox` | `pending`, `processing`, `delivered`, `retryable_failure`, `dead_letter` (count + `-1`, no acceptance clock) |
+| `provider_outbox` | `open` |
+| `privacy_late_erasure` | `account_deleted` |
+| `record_projection_rebuild` | all outstanding playback repair markers |
+| `frame_deletion_outbox` | all outstanding frame deletion receipts |
+| `dream_due` | owner rows whose scheduled time has arrived |
+| `vector_repair_outbox` | pending or in-progress vector repair events |
+| `memory_outbox` | `pending`, `processing`, `retryable_failure`, `dead_letter` (count + `-1`, no acceptance clock) |
 | `enrichment_outbox` | `pending`, `parked`, `sync_hold` (`sync_reprocess_outbox`) |
 | `speaker_outbox` | `open`, `terminal_pending` (`batch_pipeline_prod_speaker_final_pass_outbox`, count + `-1`) |
 | `cap_hold` | over-cap holds: `held`, `staging`, `sealing`, `retained`, `batch_admitted` (`stt_cap_holds`) |
@@ -104,35 +110,71 @@ from `compute_decision.at`, preserving visibility of allowance/budget refusals
 that have not been parked. `batch:allowance_held` counts the explicit job state
 introduced by allowance parking, from `enqueued_at`. Both are durable until
 the plan changes, so measured and not paged; they overlap and must not be summed.
-The registry now contains 55 stocks; acceptance always compares fresh-stock
-count with the deployed registered-stock count.
+The census response's `units` field sums the runnable stocks listed in
+`RUNNABLE_STOCKS`. Individual gauges also expose terminal outcomes, held
+populations and overlapping predicates for diagnosis. Both `batch:committed_hidden`
+and `batch:allowance_refused` overlap other stocks and are excluded from the
+total. Enrichment pending counts explicit `dormant == false` records.
+The census omits closed provider receipts and delivered memory events.
 
-Job and projection thresholds, all on dwell from acceptance: `ready_runnable` /
-`result_ready` / `committed_hidden` / projection `ready` 2 h; `retry` 6 h;
-`leased` none (a live lease is owned, not stuck); `record_pending` 13 days (the
-barrier-approach page one day before the 14-day record deadline);
-`quarantined`, `privacy_blocked`, `vendor_held`, `record_recovery_waiting`,
-`quarantine_held` 24 h; `provider_running` 6 h; `provider_pending` 7 days;
-`cap_hold:staging` / `sealing` 1 h; `pipeline_ledger` 6 h / 1 h / 30 min / 30 min;
-`speaker_outbox:open` 6 h and `:terminal_pending` 24 h; `enrichment_outbox:pending`
-24 h; `provider_outbox:open` 24 h; `memory_outbox` 24 h pending/retryable, 1 h
-processing. This paragraph is illustrative, not exhaustive (projection
-`pending` / `persisted` and the recovery stocks also have thresholds).
-The complete list is `backend/charts/monitoring/alerts/batch-census.json`,
-generated from the registry's `age_alarm_seconds`.
+Queue alerts check admissions, completions, visits without progress, and
+telemetry silence. Staged transcript loss and account erasure have separate
+deadlines. The account erasure census uses the original `changed_at` for
+unresolved `account_deleted` late-sweep rows, including retained dead letters.
+
+## Hourly waiting-age distribution
+
+`batch-stock-census-ages` runs at minute five UTC. Its authenticated request
+sets `age_distribution=true` on the census endpoint. A fleet-wide Redis
+reservation admits one attempt per UTC hour. Redis failure prevents the range
+queries. Set `BATCH_CENSUS_EXPORT_ENABLED=false` on backend-sync to stop both
+censuses. The ten-minute job continues to publish the total population when
+enabled.
+
+`omi_batch_pipeline_census_state_units_older_than{machine,state,age}` counts
+rows strictly older than `1d`, `7d` and `30d`. All three use the same cutoff
+instant and stock predicate. A missing or nonpositive timestamp contributes
+only to the ten-minute total. Each stock's last valid bucket set and
+`omi_batch_pipeline_census_state_age_observed_at_seconds` survive partial
+failures on that process. Choose the latest observed timestamp per stock
+across scraped instances. An observation older than 75 minutes is stale.
+
+| Waiting population | Clock origin |
+|---|---|
+| Batch jobs, ready splits, allowance refusals, deep backlog and nonterminal recovery | `enqueued_at` records reservation for record-pending work and admission for compute jobs. Promotion of a recording reservation starts a new compute obligation. After admission, time spent in earlier stages contributes to each stock's age, including `result_ready`. |
+| Pending, persisted, ready or quarantined projection slots, including the committed-hidden view | `committed_at` on the original ordered result slot, preserved by re-drives. |
+| Open provider outbox | `created_at` of the current open obligation, preserved on coalescing, lease and retry. |
+| Pipeline ledger in capturing, sealed, transcribed or noted | First `admitted_at` of the item, including its lifetime before a later revision reopens it. |
+| Account-deletion late erasure | Server-stamped `changed_at` on the original privacy event. |
+
+All six physical cap-hold states omit age buckets because the rows mix free
+and paid accounts. Separate stocks for the allowance, provider and quarantine
+holds have review dates. The memory and speaker outboxes, Dream, playback
+markers, frame deletion, vector repair and conversation purge lack a stable
+queryable enqueue clock. Enrichment re-stamps `first_pending_at` on
+supersession or transfer. Terminal job, recovery and projection outcomes and
+the undated legacy claimed projection have no waiting-age buckets.
 
 ## Cost
 
-A pass costs one `count()` aggregation per stock plus at most one oldest-row
-pointer read, over production collections only. Firestore bills a count at one
-read per 1,000 matched index entries (minimum one), so a pass is bounded by
-roughly the registry's declared ceilings divided by 1,000: about 25k reads at
-today's ceilings, about 3.6M reads/day at the 10-minute cadence (on the order of
-a dollar a day), and much less in practice because the ceilings are upper
-bounds. Staging both prod and dev collections would have doubled every
-stage-scoped stock, which is why dev is excluded. Record the measured first
-production pass here; if it is materially above that bound, lower the cadence
-rather than removing stocks.
+At the ten-minute schedule, each count costs
+`144 × max(1, ceil(matching index entries / 1000))` reads per day. A stock
+with a clock adds 144 single-row lookups. The frame, vector, playback marker,
+and Dream stocks use only COUNT. At two million playback markers the marker
+stock costs approximately 288,000 reads per day. Closed provider receipts and
+delivered memory events incur zero census reads. The account-deletion cohort
+costs 288 reads/day while at or below 1,000 matching rows.
+
+The hourly scan adds 89 range COUNTs over 30 waiting stocks. The deep-backlog
+predicate already requires age over seven days, so its one-day and seven-day
+buckets use one COUNT. The estimated daily read cost is
+`24 × Σ max(1, ceil(matching rows / 1000))` over those 89 queries, with
+2,136 reads/day at empty stock. The December 3 inventory accounts for about
+8.42 million memberships across measured eligible stocks, including overlaps.
+Those memberships would cost at most about 607,000 reads/day at the reported
+depths if every row exceeded all three thresholds. Unreported stocks add at
+most about 72,000 reads/day per million memberships, or 48,000 for deep
+backlog. Actual billing depends on the age mix and index entries scanned.
 
 ## Responding to a breach
 
@@ -160,7 +202,10 @@ alert or dashboard to production.
    queries need no composite; each oldest-age query needs the
    `(state, clock)` composite for its stock, and `stt_cap_holds` /
    `pipeline_ledger` / `memory_outbox` need their collection-group twins.
-2. Apply the scheduler job `batch-stock-census` (enabled every 10 minutes).
+2. Apply the scheduler jobs `batch-stock-census` (every ten minutes) and
+   `batch-stock-census-ages` (hourly) after the reviewed indexes and backend-sync
+   revision are serving. Select the planned hourly job explicitly with
+   `--jobs batch-stock-census-ages` in scheduler reconciliation.
 3. Apply the Grafana alert export and the `omi-batch-stuck-census` dashboard
    through the normal monitoring workflow. A full production dispatch also
    applies unrelated boards and rules, so the census is provisioned with the
@@ -168,9 +213,11 @@ alert or dashboard to production.
    `grafana_dashboard_provisioning.yml` with `environment=prod` and
    `scope=census`. That scope resolves from
    `backend/charts/monitoring/provisioning-scopes.json` to this dashboard and
-   to the 29 rules `alerts/batch-census.json` contributes (27 age rules and two
-   blind rules); it skips the Business boards, writes no other board, rule or
-   folder, and its rollback backup holds only the definitions it can change.
+   to the rules in `alerts/batch-census.json`. After all replacement definitions
+   pass readback, the dispatch pauses the 27 historical age alarms listed in
+   `retired-census-age-rules.json` that are still active and match their reviewed
+   definitions. An edited historical alarm requires owner review. Its pre-write
+   backup includes the complete original definition of each alarm it can pause.
    The dispatch prints `SCOPE census: …` with the selected dashboard UIDs and
    rule UIDs, then verifies each installed UID by read-back. Roll back a scoped
    apply by restoring exactly those definitions from the run's
@@ -184,5 +231,4 @@ alert or dashboard to production.
 `BATCH_CENSUS_EXPORT_ENABLED=false` on `backend-sync` makes the endpoint return
 `disabled` without sampling; existing series then go stale and the snapshot
 blind alarm fires, which is the intended signal. Removing the scheduler job is a
-complete rollback: nothing else reads this signal. The metric families are
-additive and no existing gauge, alarm or threshold changes meaning.
+complete rollback: nothing else reads this signal. For queue flow counters, set `QUEUE_FLOW_METRICS_ENABLED=false` on the emitters.

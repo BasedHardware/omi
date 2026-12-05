@@ -30,18 +30,21 @@ def non_retryable_expiry_enabled() -> bool:
     return os.getenv('PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED', 'true').strip().lower() != 'false'
 
 
-def expired_non_retryable(item: dict[str, Any], now: datetime) -> bool:
-    created_at = item.get('created_at')
-    if isinstance(created_at, str):
+def _utc(value: Any) -> datetime | None:
+    if isinstance(value, str):
         try:
-            created_at = datetime.fromisoformat(created_at.replace('Z', '+00:00'))
+            value = datetime.fromisoformat(value.replace('Z', '+00:00'))
         except ValueError:
-            return False
-    if not isinstance(created_at, datetime):
+            return None
+    if not isinstance(value, datetime):
+        return None
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+def expired_non_retryable(item: dict[str, Any], now: datetime) -> bool:
+    created_at = _utc(item.get('created_at'))
+    if created_at is None:
         return False
-    created_at = (
-        created_at.replace(tzinfo=timezone.utc) if created_at.tzinfo is None else created_at.astimezone(timezone.utc)
-    )
     return (
         item.get('failure_code') in PERMANENTLY_NON_RETRYABLE_FAILURE_CODES
         and not item.get('retryable')
@@ -159,17 +162,39 @@ def _scan_pages(uid: str, start_after: Any | None, *, firestore_client: Any | No
         cursor = page[-1]
 
 
+def aged_out(item: dict[str, Any], operation: dict[str, Any] | None = None) -> bool:
+    """Read-time only: the item's latest failure (creation or last retry) is past Home's cutoff.
+
+    A retry with a live lease never ages out. Nothing is written; the item stays active.
+    """
+    if item.get('retry', {}).get('state') == 'in_progress' and (operation is None or lease_live(operation, now_utc())):
+        return False
+    moments = [_utc(item.get('created_at'))]
+    if operation:
+        moments += [_utc(operation.get('completed_at')), _utc(operation.get('created_at'))]
+    known = [moment for moment in moments if moment is not None]
+    if not known or not home_step.failure_aged_out(max(known)):
+        return False
+    home_step.record_aged_out()
+    return True
+
+
 def list_items(
     uid: str,
     limit: int | None = None,
     start_after: Any | None = None,
     *,
     firestore_client: Any | None = None,
+    hide_aged: bool = False,
 ) -> list[dict[str, Any]]:
+    """Active items; ``hide_aged`` leaves out failures past Home's age cutoff (presentation reads)."""
     if limit is not None and limit <= 0:
         return []
     client = firestore_client or get_firestore_client()
     result: list[dict[str, Any]] = []
+    # With ``hide_aged`` every scanned candidate counts toward ``limit``, so a bounded
+    # presentation read reads at most ``limit`` items however many it hides.
+    hidden = 0
     expiry_enabled = non_retryable_expiry_enabled()
     now = now_utc()
     for snapshot in _scan_pages(uid, start_after, firestore_client=client):
@@ -181,11 +206,15 @@ def list_items(
         row = conv.to_dict() if conv.exists else None
         if not unresolved(row):
             snapshot.reference.update({'active': False, 'resolved_at': datetime.now(timezone.utc)})
+            hidden += hide_aged
+            if limit is not None and hide_aged and len(result) + hidden >= limit:
+                return result
             continue
         claim_ref = conv_ref.collection('processing_retry_claims').document(
             claim_id(item['conversation_id'], item['generation'])
         )
         claim_snapshot = claim_ref.get()
+        operation = None
         if claim_snapshot.exists:
             operation = claim_snapshot.to_dict() or {}
             if operation['state'] == 'failed' and item.get('retry', {}).get('state') == 'failed':
@@ -193,12 +222,20 @@ def list_items(
             item['retry'] = {'state': operation['state'], 'operation_id': operation['operation_id']}
         if expiry_enabled and expired_non_retryable(item, now):
             if run_transactional(client, firestore.transactional(expire_in_transaction), snapshot, now):
+                hidden += hide_aged
+                if limit is not None and hide_aged and len(result) + hidden >= limit:
+                    return result
                 continue
+        if hide_aged and aged_out(item, operation):
+            hidden += 1
+            if limit is not None and len(result) + hidden >= limit:
+                return result
+            continue
         item['title'] = (row or {}).get('user_title') or ((row or {}).get('structured') or {}).get('title')
         item.pop('generation', None)
         item.pop('active', None)
         result.append(item)
-        if limit is not None and len(result) >= limit:
+        if limit is not None and len(result) + hidden >= limit:
             return result
     return result
 
@@ -469,6 +506,9 @@ def pending_conversations(uid: str, *, exclude: Callable[[dict[str, Any]], bool]
                 if excluded:
                     if stored_pending or row.get('status') in {'processing', 'merging'}:
                         stored_excluded = True
+                    continue
+                if step == home_step.FAILED and home_step.aged_failure_step(row, step) is not None:
+                    # Past Home's failure cutoff: neither pending work nor a failure to present.
                     continue
                 if exclude is not None and exclude(dict(row, id=snapshot.id)):
                     owned_excluded = True

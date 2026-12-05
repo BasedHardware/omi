@@ -249,6 +249,16 @@ BATCH_PIPELINE_INDEX_REQUIREMENTS = (
         )
         for stage in ('prod', 'dev')
     ),
+    # The fresh recovery window starts when a worker refuses the unit, even after a long GPU wait.
+    *(
+        FirestoreIndexRequirement(
+            f'{stage}_batch_fresh_worker_refusals',
+            f'batch_pipeline_{stage}_jobs',
+            'COLLECTION',
+            (_asc('state'), _asc('recovery_state'), _asc('quarantined_at'), _asc('__name__')),
+        )
+        for stage in ('prod', 'dev')
+    ),
     # Current replacement-object clock; legacy objects reuse the enqueue index.
     *(
         FirestoreIndexRequirement(
@@ -373,6 +383,17 @@ BATCH_PIPELINE_INDEX_REQUIREMENTS = (
             _asc('__name__'),
         ),
     ),
+    FirestoreIndexRequirement(
+        'prod_batch_census_compute_hold_admission_age',
+        'batch_pipeline_prod_jobs',
+        'COLLECTION',
+        (
+            _asc('compute_decision.outcome'),
+            _asc('compute_decision.reason'),
+            _asc('enqueued_at'),
+            _asc('__name__'),
+        ),
+    ),
     # Enrichment outbox: the whole collection is one stock (no filter), and the
     # two durable sub-stocks filter on a boolean before the acceptance clock.
     *(
@@ -390,5 +411,46 @@ BATCH_PIPELINE_INDEX_REQUIREMENTS = (
         'pipeline_ledger',
         'COLLECTION_GROUP',
         (_asc('stage'), _asc('admitted_at'), _asc('__name__')),
+    ),
+    # Allowance-held and exhausted-allowance retry staging-input age streams.
+    *(
+        FirestoreIndexRequirement(
+            f'{stage}_batch_staged_allowance_audio_age',
+            f'batch_pipeline_{stage}_jobs',
+            'COLLECTION',
+            (_asc('state'), _asc('audio_staged_at'), _asc('__name__')),
+        )
+        for stage in ('prod', 'dev')
+    ),
+    *(
+        FirestoreIndexRequirement(
+            f'{stage}_batch_staged_allowance_retry_{clock}',
+            f'batch_pipeline_{stage}_jobs',
+            'COLLECTION',
+            (
+                _asc('compute_decision.outcome'),
+                _asc('compute_decision.reason'),
+                _asc('state'),
+                _asc(field),
+                _asc('__name__'),
+            ),
+        )
+        for stage in ('prod', 'dev')
+        for clock, field in (('enqueue', 'enqueued_at'), ('audio', 'audio_staged_at'))
+    ),
+    *(
+        FirestoreIndexRequirement(
+            f'{stage}_batch_staged_allowance_dead_enqueue',
+            f'batch_pipeline_{stage}_jobs',
+            'COLLECTION',
+            (
+                _asc('dead_letter_reason'),
+                _asc('input_expiring_leg'),
+                _asc('state'),
+                _asc('enqueued_at'),
+                _asc('__name__'),
+            ),
+        )
+        for stage in ('prod', 'dev')
     ),
 )
