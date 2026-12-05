@@ -5,7 +5,10 @@ import 'package:flutter/foundation.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/capture/capture_composition.dart';
 import 'package:omi/services/capture/capture_ingress_health.dart';
+import 'package:omi/services/capture/capture_stall_detector.dart';
+import 'package:omi/services/capture/capture_stall_ledger.dart';
 import 'package:omi/services/capture/conversation_source_for_device.dart';
+import 'package:omi/services/experiments/capture_stall_nudge.dart';
 import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/services/telemetry/client_telemetry_schema.dart';
 import 'package:omi/utils/debug_log_manager.dart';
@@ -90,13 +93,45 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     Future<void> Function()? transferRetry,
     required String Function() appBuild,
     required String Function() platform,
+    CaptureStallNudgePolicy? stallNudgePolicy,
+    CaptureStallLedger? stallLedger,
   })  : _now = now ?? DateTime.now,
+        _stallNudgePolicy = stallNudgePolicy,
+        _stallLedger = stallLedger ?? CaptureStallLedger.memory(),
         _featureGate = featureGate,
         _track = track,
         _bleRetry = bleRetry,
         _transferRetry = transferRetry,
         _appBuild = appBuild,
         _platform = platform;
+
+  /// SCA-6567 F2: the phone's network came back. The phone stall window restarts even when no
+  /// inventory refresh saw it offline, so offline time is never counted as a stall. SyncProvider
+  /// calls this from the transfer coordinator's existing connectivity-restored hook.
+  void noteConnectivityRestored() => _updateStallClocks(_stallDetector.markNetworkChange);
+
+  /// Applies a progress event to the stall clocks in evaluation order: after any restore from the
+  /// ledger (so an event right after a restart is not lost), then saved (so a kill before the next
+  /// refresh does not lose it). Nothing runs with no policy or once the flag resolved `off`.
+  void _updateStallClocks(void Function(DateTime at) apply) {
+    if (_stallNudgePolicy == null || _lastStallMode == CaptureStallNudgeMode.off) return;
+    final generation = _stallGeneration;
+    final at = _now();
+    _stallEvaluation = _stallEvaluation.then((_) async {
+      if (generation != _stallGeneration || _lastStallMode == CaptureStallNudgeMode.off) return;
+      if (!_stallClocksRestored) {
+        final stored = await _stallLedger.loadClocks();
+        if (generation != _stallGeneration) return;
+        _stallDetector.restore(stored);
+        _stallClocksRestored = true;
+      }
+      apply(at);
+      final clocks = _stallDetector.clocks;
+      if (clocks != null) await _stallLedger.saveClocks(clocks);
+    }).catchError((Object e) {
+      Logger.debug('CaptureWedgeMonitor: capture stall clock update failed: $e');
+    });
+  }
 
   static CaptureWedgeMonitor? _instance;
   static CaptureWedgeMonitor get instance => _instance ??= composeCaptureWedgeMonitor();
@@ -140,6 +175,15 @@ class CaptureWedgeMonitor extends ChangeNotifier {
   final String Function() _appBuild;
   final String Function() _platform;
 
+  /// SCA-6567. Null (tests, other composers) is `off`: no detection and no day record.
+  final CaptureStallNudgePolicy? _stallNudgePolicy;
+  final CaptureStallLedger _stallLedger;
+  final CaptureStallDetector _stallDetector = CaptureStallDetector();
+  Future<void> _stallEvaluation = Future.value();
+  bool _stallClocksRestored = false;
+  CaptureStallNudgeMode? _lastStallMode;
+  int _stallGeneration = 0;
+
   final Map<String, _DeviceWedgeState> _devices = {};
   final Map<String, String> _ingressEvents = {};
   final Set<String> _nativeIngressDevices = {};
@@ -149,6 +193,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
   CaptureUploadStall? _uploadStall;
   CaptureSyncSilence? _syncSilence;
   DateTime? _captureAttentionSeenAt;
+  CaptureStallVerdict? _lastCaptureStallVerdict;
 
   /// The latest slow-burn local capture state, for Activity's Needs attention rows.
   CaptureStorageAtRisk? get storageAtRisk => _storageAtRisk;
@@ -157,6 +202,78 @@ class CaptureWedgeMonitor extends ChangeNotifier {
 
   /// The sustained sync stall the watchdog declared, if any.
   CaptureSyncSilence? get syncSilence => _syncSilence;
+
+  /// SCA-6567: the last capture-stall verdict, for tests. Nothing in the app shows it: David's
+  /// 2026-12-04 ruling on SCA-6567 keeps stalls off Home, so detection only feeds the day record.
+  @visibleForTesting
+  CaptureStallVerdict? get debugLastCaptureStallVerdict => _lastCaptureStallVerdict;
+
+  /// SCA-6567: judges the zero-progress capture stall (conditions A and B of the approved DESIGN)
+  /// from a snapshot the sync inventory refresh already holds. Runs only on that existing event —
+  /// no timer, no BLE read, no request. `shadow` detects and records the day; `off` does nothing.
+  /// Nothing is shown (SCA-6567 ruling 15, 2026-12-04). Evaluations run in order, so a slow flag
+  /// read cannot let an older snapshot overwrite a newer verdict.
+  Future<void> observeCaptureStall(CaptureStallSnapshot snapshot) {
+    final generation = _stallGeneration;
+    final next = _stallEvaluation.then((_) => _evaluateCaptureStall(snapshot, generation)).catchError((Object e) {
+      Logger.debug('CaptureWedgeMonitor: capture stall evaluation failed: $e');
+    });
+    _stallEvaluation = next;
+    return next;
+  }
+
+  Future<void> _evaluateCaptureStall(CaptureStallSnapshot snapshot, int generation) async {
+    final policy = _stallNudgePolicy;
+    final mode = policy == null ? CaptureStallNudgeMode.off : await policy.mode();
+    if (generation != _stallGeneration) return;
+    _lastStallMode = mode;
+    if (mode == CaptureStallNudgeMode.off) {
+      _lastCaptureStallVerdict = null;
+      return;
+    }
+    if (!_stallClocksRestored) {
+      final stored = await _stallLedger.loadClocks();
+      if (generation != _stallGeneration) return;
+      _stallDetector.restore(stored);
+      _stallClocksRestored = true;
+    }
+    final now = _now();
+    final verdict = _stallDetector.evaluate(snapshot, now);
+    _lastCaptureStallVerdict = verdict;
+    final variant = (policy?.resolved ?? false) ? CaptureStallDayVariant.shadow : CaptureStallDayVariant.unresolved;
+    final writes = <Future<void>>[
+      _stallLedger.markDay(
+        _localDay(now),
+        CaptureStallDay(
+          variant: variant,
+          phoneFired: verdict.phoneFired,
+          deviceFired: verdict.deviceFired,
+        ),
+      ),
+      // Unresolved never outranks the variant the fire day already recorded.
+      if (_clearedWithin24h(verdict.phoneClearedFiredAt, now))
+        _stallLedger.markDay(
+          _localDay(verdict.phoneClearedFiredAt!),
+          const CaptureStallDay(variant: CaptureStallDayVariant.unresolved, phoneCleared24h: true),
+        ),
+      if (_clearedWithin24h(verdict.deviceClearedFiredAt, now))
+        _stallLedger.markDay(
+          _localDay(verdict.deviceClearedFiredAt!),
+          const CaptureStallDay(variant: CaptureStallDayVariant.unresolved, deviceCleared24h: true),
+        ),
+    ];
+    final clocks = _stallDetector.clocks;
+    if (clocks != null) writes.add(_stallLedger.saveClocks(clocks));
+    await Future.wait(writes);
+  }
+
+  static bool _clearedWithin24h(DateTime? firedAt, DateTime now) =>
+      firedAt != null && now.difference(firedAt) <= CaptureStallDetector.clearanceWindow;
+
+  static DateTime _localDay(DateTime at) {
+    final local = at.toLocal();
+    return DateTime(local.year, local.month, local.day);
+  }
 
   /// The acute link episode the reader is being asked about (a stalled or
   /// silent pendant link, or an exhausted ingress recovery), if any. The
@@ -683,6 +800,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
 
   void onUploadCompleted() {
     _lastUploadAt = _now();
+    _updateStallClocks(_stallDetector.markPhoneProgress);
     final state = _devices[localWalDeviceId];
     if (state != null) _resolveIfActive(localWalDeviceId, state);
   }
@@ -803,6 +921,16 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     hasUnseenCaptureAttention.value = false;
     _connectedWatchdog?.cancel();
     _connectedWatchdog = null;
+    // The previous account's stall clocks and day rows must not count for the next one.
+    _stallGeneration++;
+    _stallDetector.reset();
+    // The next account resolves its own variant; it never inherits this one's (Codex P2).
+    _stallNudgePolicy?.reset();
+    _lastStallMode = null;
+    _stallClocksRestored = false;
+    _lastCaptureStallVerdict = null;
+    // Queued behind any evaluation already writing, so no earlier verdict lands after the clear.
+    _stallEvaluation = _stallEvaluation.then((_) => _stallLedger.clear()).catchError((Object _) {});
     notifyListeners();
   }
 

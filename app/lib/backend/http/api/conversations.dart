@@ -1788,7 +1788,7 @@ Future<SyncReceiptBatch> waitForSyncReceipts(List<String> jobs, Future<void> abo
     ..headers.addAll(headers)
     ..headers['Content-Type'] = 'application/json'
     // omi-perf-allow: history-json-on-ui -- the job ids being waited on, a handful per request
-    ..body = jsonEncode({'job_ids': jobs});
+    ..body = jsonEncode({'job_ids': jobs, 'polls_waiting_jobs': true});
   final stream = await HttpPoolManager.instance.sendStreaming(request, timeout: const Duration(seconds: 28));
   final response = await http.Response.fromStream(stream).timeout(const Duration(seconds: 5));
   if (response.statusCode == 429) {

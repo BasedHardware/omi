@@ -93,8 +93,11 @@ class Bucket:
         self.fail_at, self.after_upload = None, None
         self.size_delta, self.bad_checksum = 0, False
 
-    def blob(self, name):
-        return Blob(self, name)
+    def blob(self, name, generation=None):
+        blob = Blob(self, name)
+        if generation is not None:
+            blob.generation = generation
+        return blob
 
 
 def make_wal(tmp_path, ordinal, codec='pcm16', payload=None):
@@ -832,3 +835,33 @@ async def test_scoped_recovery_verifies_object_on_replay_after_commit_crash(worl
     assert paths[0].exists()
     assert len(world.bucket.rows) == len(world.rows('wal_obligations')) == len(world.rows('wal_outbox')) == 1
     assert sum(row['state'] == 'accepted' for row in world.rows('wal_handoffs').values()) == 1
+
+
+async def test_regional_wal_route_survives_failure_and_percent_rollback(world, monkeypatch):
+    regional = Bucket()
+    regional.name = 'synthetic-wal-regional'
+    buckets = {world.bucket.name: world.bucket, regional.name: regional}
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: SimpleNamespace(bucket=buckets.__getitem__))
+    monkeypatch.setenv('BUCKET_AUDIO_CANONICAL_REGIONAL', regional.name)
+    monkeypatch.setenv('AUDIO_CANONICAL_REGIONAL_WAL_PERCENT', '100')
+    regional.fail_at = 2
+
+    with pytest.raises(OSError, match='synthetic write failure'):
+        await handoff.handoff(
+            store=world.store, uid=UID, cid=CID, paths=world.paths, source='omi', device='synthetic-device'
+        )
+
+    monkeypatch.setenv('AUDIO_CANONICAL_REGIONAL_WAL_PERCENT', '0')
+    result = await handoff.handoff(
+        store=world.store, uid=UID, cid=CID, paths=world.paths, source='omi', device='synthetic-device'
+    )
+    assert result is not None
+    assert len(regional.rows) == 2
+    assert not world.bucket.rows
+    files = world.rows('wal_files')
+    assert len(files) == 2
+    assert all(row['archive_bucket'] == regional.name for row in files.values())
+    assert all(row['uri'].startswith(f'gs://{regional.name}/record-wal/') for row in files.values())
+    for row in files.values():
+        storage.delete_record_wal_original(UID, row['receipt'])
+    assert not regional.rows

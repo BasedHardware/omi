@@ -30,7 +30,6 @@ ENV = 'OMI_RELIABILITY_EXPERIMENTS'
 
 # Flag store keys. The names double as the experiment names used at call sites.
 RECEIPT_LONG_POLL_FLAG_KEY = 'receipt_long_poll'
-RECEIPT_FINISHED_NOTE_FLAG_KEY = 'receipt_finished_note'
 BATCH_FRAME_OUTCOMES_FLAG_KEY = 'batch_frame_outcomes'
 END_OPEN_CONVERSATION_FLAG_KEY = 'end_open_conversation'
 FAST_END_FEEDBACK_FLAG_KEY = 'fast_end_feedback'
@@ -56,15 +55,9 @@ PENDING_AUDIO_CARD_FLAG_KEY = 'pending_audio_card'
 EXPERIMENTS = {
     RECEIPT_LONG_POLL_FLAG_KEY: (
         'POST /v2/sync-local-files/receipts/wait exists: a client waits up to 20 s on several upload jobs and '
-        'gets the finished ones together; a finished legacy job and a batch upload whose ledger just completed '
-        'publish a wake. Off, the path is a 404 and nothing is published.'
-    ),
-    RECEIPT_FINISHED_NOTE_FLAG_KEY: (
-        'With receipt_long_poll. A finished upload job also leaves a note in Redis for an hour, written before '
-        'the wake. The receipts wait reads job state only for jobs that have a note (checked once when the '
-        'request starts) or that a wake names, one job at a time, and answers an expired wait without reading '
-        'anything; a noted job whose state is not final is returned as fallback. Jobs without a note are left to '
-        'the client\'s paced status polls. Off, every start, wake and expiry of a wait re-reads every listed job.'
+        'gets the finished ones together. Finished legacy and batch jobs leave a one-hour Redis note before '
+        'publishing a wake. Only named jobs are read; the mobile app polls older jobs as a backstop. '
+        'Off, the path returns 404 and neither notes nor wakes are written.'
     ),
     BATCH_FRAME_OUTCOMES_FLAG_KEY: (
         'A completed batch upload that carried capture-evidence claims reports frame_outcomes_v1 in its status '

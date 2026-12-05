@@ -206,8 +206,8 @@ def test_helm_cannot_erase_source_secret_metadata(tmp_path):
     assert 'PRIVATE-CANARY' not in repr(denied)
 
 
-# SCA-3508 switches ship these values. The replay clears os.environ, so a dropped key falls
-# back to its parser default (found-status caching on) instead of what the service runs.
+# The replay preserves explicit SCA-3508 bindings and models Pusher's startup
+# defaults for the two keys omitted from its production chart.
 SHIPPED_SCA3508 = {
     'backend': {'DELETION_MARKER_FOUND_CACHE': 'false'},
     'backend:dev': {'DELETION_MARKER_FOUND_CACHE': 'false'},
@@ -219,6 +219,12 @@ SHIPPED_SCA3508 = {
         'LIVE_PRIVACY_LEASE_TOMBSTONES': 'false',
     },
     'pusher': {
+        'LIVE_PRIVACY_LEASE': 'shadow',
+        'LIVE_PRIVACY_LEASE_SERVE_PERCENT': '0',
+        'LIVE_PRIVACY_LEASE_TOMBSTONES': 'false',
+    },
+    'pusher:dev': {
+        'BATCH_READY_COUNT_CAP_ENABLED': 'true',
         'DELETION_MARKER_FOUND_CACHE': 'false',
         'LIVE_PRIVACY_LEASE': 'shadow',
         'LIVE_PRIVACY_LEASE_SERVE_PERCENT': '0',
@@ -233,8 +239,9 @@ def test_real_runtime_env_load_carries_shipped_privacy_switches(selector):
     import shutil
     from unittest.mock import patch
 
-    if selector in ('backend-listen', 'pusher') and not shutil.which('helm'):
+    if selector in ('backend-listen', 'pusher', 'pusher:dev') and not shutil.which('helm'):
         pytest.skip('GKE runtime env renders through helm')
+    from config.batch_ready_count_cap import enabled as ready_count_cap_enabled
     from config.deletion_marker_found_cache import found_status_cache_enabled
     from utils.other.live_privacy_socket import lease_mode, tombstones_serve
 
@@ -243,9 +250,14 @@ def test_real_runtime_env_load_carries_shipped_privacy_switches(selector):
     runtime = load_runtime_env(selector)
     expected = SHIPPED_SCA3508[selector]
     assert {name: runtime.values.get(name) for name in expected} == expected
+    if selector == 'pusher':
+        assert 'BATCH_READY_COUNT_CAP_ENABLED' not in runtime.values
+        assert 'DELETION_MARKER_FOUND_CACHE' not in runtime.values
     settings = {}
     runtime.apply(settings)
     with patch.dict(os.environ, settings, clear=True):
         assert found_status_cache_enabled() is False
+        if selector.startswith('pusher'):
+            assert ready_count_cap_enabled() is (selector == 'pusher:dev')
         if 'LIVE_PRIVACY_LEASE' in expected:
             assert lease_mode() == 'shadow' and tombstones_serve() is False
