@@ -204,7 +204,8 @@ class PlayVitalsTests(unittest.TestCase):
         )
         admit = health.check_play_vitals("1696", stage="admit", client=client)
         self.assertEqual(admit.action, "halt")
-        self.assertIn("thin-sample BREACH (HOURLY thin window (12 users)", admit.reason)
+        self.assertIn("thin-sample BREACH (HOURLY thin window (12 users): crash 25.0% > floor 2.5%", admit.reason)
+        self.assertNotIn("ANR", admit.reason.split("thin-sample BREACH", 1)[1])
         hop = health.check_play_vitals("1696", stage="hop", client=client)
         self.assertEqual(hop.action, "hold")
         calm = FakePlayVitalsClient(

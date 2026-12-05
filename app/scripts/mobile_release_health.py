@@ -15,6 +15,9 @@ Three layers, evaluated deterministically with zero third-party dependencies:
      Play Vitals has <20 users yet (upstream CI smoke in `mobile-app-checks.yml`
      gates the build before upload). On rollout hops (`stage="hop"`), holds until
      Play Vitals has >=20 users.
+   - Any thin window (<20 users) whose observed crash/ANR rate is already above
+     the absolute floor halts admission and holds hops, even when another
+     window is eligible and calm.
 2. iOS Crashlytics BigQuery (ready-to-enable hook):
    - When `CRASHLYTICS_BQ_PROJECT` is unset, reports `not_enabled` without blocking.
    - When `CRASHLYTICS_BQ_PROJECT` is set, queries the exported `firebase_crashlytics`
@@ -683,11 +686,12 @@ def judge_play_vitals(
     ]
     if thin_breaches:
         thin = thin_breaches[0]
-        note = (
-            f"{thin.granularity} thin window ({thin.distinct_users} users) observed "
-            f"crash={f'{100 * thin.crash_rate:.1f}%' if thin.crash_rate is not None else 'n/a'}, "
-            f"ANR={f'{100 * thin.anr_rate:.1f}%' if thin.anr_rate is not None else 'n/a'} above floor"
-        )
+        over = []
+        if thin.crash_rate is not None and thin.crash_rate > CRASH_RATE_FLOOR:
+            over.append(f"crash {100 * thin.crash_rate:.1f}% > floor {100 * CRASH_RATE_FLOOR:.1f}%")
+        if thin.anr_rate is not None and thin.anr_rate > ANR_RATE_FLOOR:
+            over.append(f"ANR {100 * thin.anr_rate:.1f}% > floor {100 * ANR_RATE_FLOOR:.1f}%")
+        note = f"{thin.granularity} thin window ({thin.distinct_users} users): {', '.join(over)}"
         details["thin_breach"] = {"granularity": thin.granularity, "distinct_users": thin.distinct_users,
                                   "crash_rate": thin.crash_rate, "anr_rate": thin.anr_rate}
         if stage == "admit":
