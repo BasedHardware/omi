@@ -1,11 +1,15 @@
 """Per-unit handoff; ordinary worker tokens and upload ownership never transfer."""
 
+import logging
 import math
 from typing import Any
 from uuid import uuid4
 
+from google.api_core.exceptions import FailedPrecondition
+
 from database.firestore_read_origin import read_origin
 from database.batch_pipeline_recovery_fence import RecoveryFence
+from database.batch_pipeline_legacy_period import record_period
 from database.batch_pipeline_policy import (
     PROCESS_ENVIRONMENT,
     load_stage_policy,
@@ -16,16 +20,31 @@ from database.batch_pipeline_projection_protocol import ProjectionBlocked, norma
 from config.batch_language_recovery import MAX_AUDIO_SECONDS, language_guarded
 from config.batch_paid_attempt import attempted, renewed, retryable
 from utils.batch_pipeline.correctness_metrics import record as record_correctness, record_recovery_settlement
-from utils.batch_pipeline.contracts import WorkResult, held_vad_census, held_silence_allowed, held_result_allowed
+from utils.batch_pipeline.contracts import (
+    WorkResult,
+    held_vad_census,
+    held_silence_allowed,
+    held_result_allowed,
+    worker_vad_speech,
+)
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
-from utils.batch_pipeline.input_retention import held_input_leg, staged_at, staged_enqueue, TERMINAL_SECONDS
+from utils.batch_pipeline.input_retention import (
+    held_input_leg,
+    input_expiring,
+    staged_at,
+    staged_enqueue,
+    TERMINAL_SECONDS,
+)
 from utils.batch_pipeline.held_terminal import RETAINED_DIGEST_CHANGED, retained_digest_changed_held
+from database.batch_pipeline_allowance_hold import OWNERS as ALLOWANCE_OWNERS, STATE as ALLOWANCE_HELD
 from config.batch_pipeline import batch_held_dead_letter_enabled, HELD_DEAD_LETTER_SECONDS
+from utils.observability.fallback import record_fallback
 
 # A receipt proves words existed, but deliberately contains no transcript.
 # Permit one replacement recognition only after the original intent's dwell.
 MISSING_RESULT_DWELL_SECONDS = 900
 MAX_MISSING_RESULT_RETRIES = 1
+logger = logging.getLogger(__name__)
 
 
 def has_words_receipt(marker):
@@ -43,6 +62,102 @@ def has_words_receipt(marker):
     )
 
 
+def _entitled_for_allowance_release(owner_id: str) -> bool:
+    """Live batch-lane entitlement verification; transient or invalid usage fails closed."""
+    from config.support_credit import enabled as support_credit_enabled
+    from database._client import get_data_plane_firestore_client
+    from utils.stt_cap_dispatch import funded_allowance
+    from utils.subscription import TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
+    from utils.support_credit import read_credit
+
+    try:
+        credit = (
+            read_credit(owner_id, firestore_client=get_data_plane_firestore_client())
+            if support_credit_enabled()
+            else None
+        )
+        allowance = funded_allowance(owner_id, lane='batch', support_credit=credit)
+    except Exception:
+        return False
+    if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
+        return False
+    return bool(allowance.managed)
+
+
+def _active_operator_intent(job: dict) -> bool:
+    return any(
+        isinstance(job.get(key), dict) and job[key].get('state') not in {'completed', 'failed_held'}
+        for key in ('silence_disposition', 'terminal_disposition', 'speech_redrive')
+    )
+
+
+def _allowance_staging_fences_ok(job: dict, existing: dict, now: float, *, allow_dead: bool) -> bool:
+    allowance_dead = allow_dead and input_expiring(job) and job.get('input_expiring_leg') == 'allowance'
+    if held_input_leg(job) != 'allowance' and not allowance_dead:
+        return False
+    if allow_dead and job.get('state') != 'dead' and held_input_leg(job) != 'allowance':
+        return False
+    if staged_enqueue(job) is None or job.get('result') or existing:
+        return False
+    if job.get('source_alias_of') or job.get('source_alias') or job.get('token'):
+        return False
+    lease = job.get('lease_until', 0)
+    if type(lease) not in (int, float) or not math.isfinite(lease) or lease > now:
+        return False
+    route = job.get('stt_route')
+    if route is not None and (not isinstance(route, dict) or route.get('stt_route') == 'provider'):
+        return False
+    return not _active_operator_intent(job)
+
+
+def _decrement_allowance_hold(tx: Any, hold: dict[str, Any] | None, owner_key_value: str) -> None:
+    if not hold:
+        return
+    hold['held_count'] = max(0, hold.get('held_count', 0) - 1)
+    hold['active'] = hold['held_count'] > 0
+    tx.put(ALLOWANCE_OWNERS, owner_key_value, hold)
+
+
+RECOVERY_WALK_CURSOR = 'quarantine_recovery_walk'
+RECOVERY_PARK_CURSOR = 'quarantine_recovery_park'
+
+
+def recovery_walk_cursor(store, key=RECOVERY_WALK_CURSOR):
+    return store.run(lambda tx: tx.get('control', key))
+
+
+def checkpoint_recovery_walk(store, previous, after, key=RECOVERY_WALK_CURSOR):
+    def commit(tx):
+        if tx.get('control', key) == previous:
+            tx.put('control', key, {'after': after, 'revision': previous.get('revision', 0) + 1})
+
+    store.run(commit)
+
+
+def held_recovery_can_prepare(job):
+    marker = job.get('recovery') or {}
+    if _active_operator_intent(job):
+        return False
+    settled = marker.get('settled_at')
+    redriven = job.get('held_requeued_at')
+    quarantined = job.get('quarantined_at')
+    if (
+        isinstance(settled, (int, float))
+        and isinstance(redriven, (int, float))
+        and isinstance(quarantined, (int, float))
+        and not any(isinstance(stamp, bool) for stamp in (settled, redriven, quarantined))
+    ):
+        # A fenced redrive created a later worker attempt. Its quarantine
+        # cannot reuse the settled recovery token from the previous episode.
+        if 0 < settled <= redriven <= quarantined:
+            return True
+    # Never replace a provider attempt solely because a row says "held".
+    return not any(
+        key in marker
+        for key in ('started_at', 'settled_at', 'recognizers', 'provider', 'paid_attempt', 'missing_result_history')
+    )
+
+
 class RecoveryStore(RecoveryFence):
     # Serving workers resolve an unpinned part from their own env; operator
     # subclasses replace this with explicit server settings or None (refuse).
@@ -57,6 +172,27 @@ class RecoveryStore(RecoveryFence):
             if expire_input_in_transaction(tx, job, now):
                 return 'expired'
             return expire_held_in_transaction(tx, job, now)
+
+        return self.store.run(commit)
+
+    def park_quarantined(self, segment_id, now, *, before):
+        """Remove a dormant GPU hold from queues while its staged input is still recoverable."""
+
+        def commit(tx):
+            job, _ = self.checked(tx, segment_id)
+            quarantined_at = job.get('quarantined_at', 0)
+            staged = staged_enqueue(job)
+            if (
+                type(quarantined_at) not in (float, int)
+                or not 0 < quarantined_at < before
+                or staged is None
+                or now - staged >= TERMINAL_SECONDS
+                or not Scheduler.held_requeue_eligible(tx, job, now, allow_dead=False)
+            ):
+                return False
+            job.update(state='quarantine_parked', recovery_state='parked', quarantine_parked_at=now)
+            tx.put('jobs', segment_id, job)
+            return True
 
         return self.store.run(commit)
 
@@ -95,6 +231,44 @@ class RecoveryStore(RecoveryFence):
             record_transition('held_redrive_budget_spent')
         return outcome is not None
 
+    def release_allowance_input(self, segment_id, now, *, expected_job=None, entitled=None):
+        """Release an allowance staging hold (pre-expiry or input_expiring terminal) only when entitled."""
+        if expected_job is not None:
+            candidate_uid = expected_job.get('owner_id')
+            if not isinstance(candidate_uid, str) or not candidate_uid:
+                return False
+        else:
+            _, binding = self.store.run(lambda tx: self.checked(tx, segment_id))
+            candidate_uid = binding.owner_id
+        allowed = (
+            bool(entitled(candidate_uid))
+            if callable(entitled)
+            else (bool(entitled) if entitled is not None else _entitled_for_allowance_release(candidate_uid))
+        )
+        if not allowed:
+            return False
+
+        def commit(tx):
+            job, binding = self.checked(tx, segment_id)
+            if expected_job is not None and job != expected_job:
+                return False
+            if binding.owner_id != candidate_uid:
+                return False
+            existing = tx.get('results', segment_id)
+            if not _allowance_staging_fences_ok(job, existing, now, allow_dead=True):
+                return False
+            previous_state = job.get('state')
+            hold = tx.get(ALLOWANCE_OWNERS, job['owner_key']) if previous_state == ALLOWANCE_HELD else None
+            if hold is not None:
+                _decrement_allowance_hold(tx, hold, job['owner_key'])
+            if previous_state == 'dead':
+                for key in ('dead_letter_reason', 'input_expiring_at', 'input_expiring_leg'):
+                    job.pop(key, None)
+            Scheduler.release_allowance_in_transaction(tx, job, now)
+            return True
+
+        return bool(self.store.run(commit))
+
     def prepare(self, segment_id, owner_id, now):
         load_stage_policy(self.store, segment_id, 'recovery', server_flags=self.server_flags)
         # Generated outside the retryable transaction; a lost reply is reconciled
@@ -115,10 +289,12 @@ class RecoveryStore(RecoveryFence):
                 or result
             ):
                 return None
-            if job.get('recovery_state') == 'held' and not job.get('recovery'):
+            if job.get('recovery_state') == 'held' and held_recovery_can_prepare(job):
+                previous = job.get('recovery') or {}
+                job.pop('recovery_wake', None)
                 job['recovery'] = {
                     'token': token,
-                    'epoch': 1,
+                    'epoch': previous.get('epoch', 0) + 1,
                     'privacy_generation': binding.privacy_generation,
                     'prepared_at': now,
                 }
@@ -210,8 +386,18 @@ class RecoveryStore(RecoveryFence):
         return self.store.run(commit)
 
     def start(
-        self, segment_id, token, now, *, provider="legacy_sync", operator_paid_attempt=False, local_silence=False
+        self,
+        segment_id,
+        token,
+        now,
+        *,
+        provider="legacy_sync",
+        operator_paid_attempt=False,
+        local_silence=False,
+        legacy_usage_period=None,
     ):
+        """``legacy_usage_period`` records a legacy funding decision (SCA-6157) with the intent."""
+
         def commit(tx):
             job, _ = self.checked(tx, segment_id)
             result = tx.get('results', segment_id)
@@ -243,6 +429,7 @@ class RecoveryStore(RecoveryFence):
             job['recovery']['started_at'] = now
             if operator_paid_attempt:
                 attempted(job['recovery'], 'soniox', max_attempts=2)
+            record_period(job, legacy_usage_period)
             tx.put('jobs', segment_id, job)
             return True
 
@@ -407,7 +594,17 @@ class RecoveryStore(RecoveryFence):
 
         return self.store.run(commit)
 
-    def start_duration_limited(self, segment_id, token, now, *, audio_uri, audio_seconds, operator_paid_attempt=False):
+    def start_duration_limited(
+        self,
+        segment_id,
+        token,
+        now,
+        *,
+        audio_uri,
+        audio_seconds,
+        operator_paid_attempt=False,
+        legacy_usage_period=None,
+    ):
         """Operator take-over of a duration-limited intent: refusal -> running.
 
         The exact mirror of hold_duration_limit: only the never-started guarded
@@ -454,12 +651,13 @@ class RecoveryStore(RecoveryFence):
             if operator_paid_attempt:
                 attempted(recovery, 'soniox', max_attempts=2)
             job['recovery_state'] = 'running'
+            record_period(job, legacy_usage_period)
             tx.put('jobs', segment_id, job)
             return True
 
         return self.store.run(commit)
 
-    def retry_paid_takeover(self, segment_id, token, now):
+    def retry_paid_takeover(self, segment_id, token, now, *, legacy_usage_period=None):
         """One explicit operator retry, with a new token fencing late writers."""
         next_token = uuid4().hex
 
@@ -488,6 +686,7 @@ class RecoveryStore(RecoveryFence):
             job['recovery'].update(started_at=now)
             attempted(job['recovery'], 'soniox')
             job['recovery_state'] = 'running'
+            record_period(job, legacy_usage_period)
             tx.put('jobs', segment_id, job)
             return next_token
 
@@ -611,10 +810,11 @@ def expire_input_in_transaction(tx, job, now):
         or lease > now
     ):
         return False
+    hold = None
     if leg == 'gpu':
         if not Scheduler.held_requeue_eligible(tx, job, now, allow_dead=False):
             return False
-    else:
+    elif leg == 'assignment':
         entry = tx.get('results', job['segment_id'])
         receipts = [entry.get('projection') or {}, *(entry.get('projection_parts') or {}).values()]
         if (
@@ -630,6 +830,16 @@ def expire_input_in_transaction(tx, job, now):
             )
         ):
             return False
+    elif leg == 'allowance':
+        existing = tx.get('results', job['segment_id'])
+        if not _allowance_staging_fences_ok(job, existing, now, allow_dead=False):
+            return False
+        if job.get('state') == ALLOWANCE_HELD:
+            hold = tx.get(ALLOWANCE_OWNERS, job['owner_key'])
+    else:
+        return False
+    if leg == 'allowance' and hold:
+        _decrement_allowance_hold(tx, hold, job['owner_key'])
     if leg == 'gpu':
         binding = normalized_binding(job['projection_binding'])
         if not (binding.native_record or binding.record_origin or binding.partial_record):
@@ -714,29 +924,35 @@ def recovery_candidates(client, namespace: str, owner_id: str | None, limit: int
 
 
 @read_origin('job:batch_pipeline_quarantine_recovery:fresh_recovery_candidates')
-def fresh_recovery_candidates(client, namespace: str, since: float, limit: int = 64, *, after: dict | None = None):
-    """Recently admitted quarantined units no recovery intent was prepared for, oldest admission first.
-
-    ``recovery_candidates`` walks every quarantined unit in document order, so a new one
-    waits for the walk to reach its id. This page is bounded below by admission time and
-    leaves out prepared and running units, so it holds only what was refused lately and
-    not yet handed over. Served by the state / recovery_state / enqueued_at index that
-    ``input_expiring_candidates`` already uses. Returns ``(segment_id, owner_id, enqueued_at)``.
-    """
+def fresh_recovery_candidates(
+    client,
+    namespace: str,
+    since: float,
+    limit: int = 64,
+    *,
+    after: dict | None = None,
+    catchup: bool = False,
+    before: float | None = None,
+    recovery_state: str = 'held',
+):
+    """Page fresh refusals by quarantine time; catch-up also reaches rows with only an admission clock."""
     collection = client.collection(f'{namespace}_jobs')
+    clock = 'enqueued_at' if catchup else 'quarantined_at'
     query = (
         collection.where('state', '==', 'quarantined')
-        .where('recovery_state', '==', 'held')
-        .where('enqueued_at', '>=', since)
-        .order_by('enqueued_at')
-        .order_by('__name__')
+        .where('recovery_state', '==', recovery_state)
+        .where(clock, '>=', since)
     )
+    if before is not None:
+        query = query.where(clock, '<', before)
+    query = query.order_by(clock).order_by('__name__')
     if after:
-        query = query.start_after({'enqueued_at': after['at'], '__name__': collection.document(after['id'])})
+        query = query.start_after({clock: after['at'], '__name__': collection.document(after['id'])})
+    fields = ('owner_id', 'enqueued_at') if catchup else ('owner_id', 'enqueued_at', 'quarantined_at')
     rows = []
-    for doc in query.select(('owner_id', 'enqueued_at')).limit(max(1, min(limit, 64))).stream():
+    for doc in query.select(fields).limit(max(1, min(limit, 64))).stream():
         job = doc.to_dict() or {}
-        rows.append((doc.id, job.get('owner_id'), job['enqueued_at']))
+        rows.append((doc.id, job.get('owner_id'), job[clock], job.get('enqueued_at')))
     return rows
 
 
@@ -753,7 +969,7 @@ def held_candidates(client, namespace: str, limit: int = 32, *, after_id: str | 
 
 @read_origin('job:batch_pipeline_quarantine_recovery:input_expiring_candidates')
 def input_expiring_candidates(client, namespace, now, *, after=None):
-    """Two indexed clock streams, each at most 128 snapshots; no legacy backfill.
+    """Bounded indexed clock streams (128 snapshots each) across held/allowance staging inputs.
 
     Legacy enqueue rows and stamped replacements have different expiry anchors.
     Advance independent age cursors even over filtered/fenced rows: fresh
@@ -761,19 +977,70 @@ def input_expiring_candidates(client, namespace, now, *, after=None):
     """
     collection = client.collection(f'{namespace}_jobs')
     cutoff = now - TERMINAL_SECONDS
-    candidates, cursors = [], {}
-    for field in ('enqueued_at', 'audio_staged_at'):
-        query = (
-            collection.where('state', 'in', ['quarantined', 'committed'])
-            .where('recovery_state', 'in', ['held', 'failed_held'])
-            .where(field, '<=', cutoff)
-            .order_by(field)
-            .order_by('__name__')
-        )
-        cursor = (after or {}).get(field)
+    streams = (
+        (
+            'enqueued_at',
+            'enqueued_at',
+            (('state', 'in', ['quarantined', 'committed']), ('recovery_state', 'in', ['held', 'failed_held'])),
+        ),
+        (
+            'audio_staged_at',
+            'audio_staged_at',
+            (('state', 'in', ['quarantined', 'committed']), ('recovery_state', 'in', ['held', 'failed_held'])),
+        ),
+        ('allowance_held_enqueued_at', 'enqueued_at', (('state', '==', ALLOWANCE_HELD),)),
+        ('allowance_held_audio_staged_at', 'audio_staged_at', (('state', '==', ALLOWANCE_HELD),)),
+        (
+            'allowance_retry_enqueued_at',
+            'enqueued_at',
+            (
+                ('state', '==', 'retry'),
+                ('compute_decision.outcome', '==', 'held'),
+                ('compute_decision.reason', '==', 'allowance_exhausted'),
+            ),
+        ),
+        (
+            'allowance_retry_audio_staged_at',
+            'audio_staged_at',
+            (
+                ('state', '==', 'retry'),
+                ('compute_decision.outcome', '==', 'held'),
+                ('compute_decision.reason', '==', 'allowance_exhausted'),
+            ),
+        ),
+    )
+    candidates, cursors, seen = [], {}, set()
+    for cursor_key, field, filters in streams:
+        query = collection
+        for filter_field, op, value in filters:
+            query = query.where(filter_field, op, value)
+        query = query.where(field, '<=', cutoff).order_by(field).order_by('__name__')
+        cursor = (after or {}).get(cursor_key)
         if cursor:
             query = query.start_after({field: cursor['at'], '__name__': collection.document(cursor['id'])})
-        docs = list(query.limit(128).stream())
+        try:
+            docs = list(query.limit(128).stream())
+        except FailedPrecondition as error:
+            message = str(error).lower()
+            if not cursor_key.startswith('allowance_') or not (
+                'requires an index' in message
+                or ('index' in message and ('not ready' in message or 'building' in message))
+            ):
+                raise
+            logger.warning(
+                'event=batch_input_expiring action=query outcome=degraded stream=%s reason=index_not_ready',
+                cursor_key,
+            )
+            record_fallback(
+                component='firestore_read',
+                from_mode='batch_input_expiring_allowance',
+                to_mode='none',
+                reason='unavailable',
+                outcome='degraded',
+                log=logger,
+            )
+            cursors[cursor_key] = cursor
+            continue
         for doc in docs:
             job = doc.to_dict() or {}
             # Route by clock validity, not field presence. Malformed replacements
@@ -787,9 +1054,10 @@ def input_expiring_candidates(client, namespace, now, *, after=None):
                 stamp, leg = staged_enqueue(job), held_input_leg(job)
             except (TypeError, AttributeError):
                 continue  # Malformed eligibility metadata cannot pin the age cursor.
-            if stamp is not None and stamp <= cutoff and leg:
+            if stamp is not None and stamp <= cutoff and leg and doc.id not in seen:
+                seen.add(doc.id)
                 candidates.append((doc.id, job))
-        cursors[field] = {'at': docs[-1].to_dict()[field], 'id': docs[-1].id} if len(docs) == 128 else None
+        cursors[cursor_key] = {'at': docs[-1].to_dict()[field], 'id': docs[-1].id} if len(docs) == 128 else None
     return sorted(candidates, key=lambda pair: (staged_enqueue(pair[1]), pair[0])), cursors
 
 
@@ -831,6 +1099,21 @@ def cancel_fenced_recovery(store, segment_id):
     return cancelled
 
 
+def silence_disposition_eligible(job, *, include_unattempted=True):
+    if job.get('state') not in {'quarantined', 'quarantine_parked'}:
+        return False
+    recovery_state = job.get('recovery_state')
+    intent = job.get('recovery') or {}
+    if recovery_state == 'failed_held' or (recovery_state == 'parked' and intent):
+        return bool(intent.get('settled_at'))
+    return (
+        include_unattempted
+        and recovery_state in {'held', 'parked'}
+        and not intent
+        and (job.get('worker_failure') or {}).get('reason') == 'empty_asr'
+    )
+
+
 class SilenceDispositionStore(RecoveryStore):
     """Explicit operator-only no-provider intent. The spent STT intent stays intact."""
 
@@ -862,14 +1145,12 @@ class SilenceDispositionStore(RecoveryStore):
                 raise ProjectionBlocked('disposition owner mismatch')
             if marker.get('plan_digest') == plan_digest and marker.get('state') == 'completed':
                 return job
-            if not held_silence_allowed(job, 0):
+            if worker_vad_speech(job) is not None or not held_silence_allowed(job, 0):
                 raise ProjectionBlocked('held speech blocks no-provider silence')
             if (
                 binding.owner_id != owner_id
-                or job.get('state') != 'quarantined'
                 or job.get('quarantine_reason') != 'worker_failed'
-                or job.get('recovery_state') != 'failed_held'
-                or not job.get('recovery', {}).get('settled_at')
+                or not silence_disposition_eligible(job)
                 or job.get('speech_redrive')
                 or job.get('token')
                 or job.get('lease_until', 0) > now
@@ -919,8 +1200,7 @@ class SilenceDispositionStore(RecoveryStore):
             if marker.get('state') == 'completed':
                 return WorkResult(segment_id, result_uri, 'silence').matches_persisted(job.get('result'))
             if (
-                job.get('state') != 'quarantined'
-                or job.get('recovery_state') != 'failed_held'
+                not silence_disposition_eligible(job)
                 or marker.get('state') != 'prepared'
                 or job.get('result')
                 or existing
@@ -930,7 +1210,7 @@ class SilenceDispositionStore(RecoveryStore):
             ):
                 return False
             census = held_vad_census(job, measured_held_vad_speech_seconds)
-            if not held_silence_allowed(job, measured_held_vad_speech_seconds):
+            if worker_vad_speech(job) is not None or not held_silence_allowed(job, measured_held_vad_speech_seconds):
                 if job.get('measured_held_vad_speech_seconds') != census:
                     job['measured_held_vad_speech_seconds'] = census
                     tx.put('jobs', segment_id, job)

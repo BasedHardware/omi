@@ -194,6 +194,7 @@ void main() {
       'settings_group_privacy',
       'settings_row_memories',
       'settings_row_goals',
+      'settings_row_people',
       'settings_group_help',
       'settings_row_feedback', // where Intercom is supported (the host test is)
       'settings_group_developer',
@@ -213,6 +214,7 @@ void main() {
       en.dataAndPrivacy,
       en.memories,
       en.goals,
+      en.people,
       en.helpAndAbout,
       en.feedbackBug,
       en.developerSettings,
@@ -296,11 +298,15 @@ void main() {
       SettingsDestination.language,
       SettingsDestination.customVocabulary,
       SettingsDestination.voiceProfile,
-      SettingsDestination.people,
       SettingsDestination.deleteAccount,
     ];
     for (final destination in wasOnProfile) {
       expect(keyDepth['settings_row_${destination.name}'], 1, reason: '${destination.name} stays one tap deep');
+    }
+    // People was on Profile too, and moved up onto the sheet (2026-12-01); Recording keeps its row.
+    const promotedToSheet = {SettingsDestination.people: 'settings_row_people'};
+    for (final entry in promotedToSheet.entries) {
+      expect(keyDepth[entry.value], 0, reason: '${entry.key.name} is on the sheet');
     }
 
     // Every Profile row title, by its visible English text, is still one tap below the sheet.
@@ -325,6 +331,7 @@ void main() {
       ...wasOnSheet.keys,
       ...movedOffSheet,
       ...wasOnProfile,
+      ...promotedToSheet.keys,
       SettingsDestination.creatorPayouts,
       // New child of Integrations. task_delivery_test.dart verifies its localized
       // search destination and opens the real TaskIntegrationsPage with zero tasks.

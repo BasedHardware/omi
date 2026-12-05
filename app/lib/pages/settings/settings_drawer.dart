@@ -236,6 +236,13 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               icon: FontAwesomeIcons.bullseye,
               title: l10n.goals,
             ),
+            // Identifying people is a first-class job (David, 2026-12-01): one tap, not two groups deep.
+            _row(
+              SettingsDestination.people,
+              key: 'settings_row_people',
+              icon: FontAwesomeIcons.users,
+              title: l10n.people,
+            ),
           ],
         ),
         const SizedBox(height: OmiSpacing.xl),

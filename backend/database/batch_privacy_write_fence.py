@@ -38,9 +38,16 @@ from database.batch_account_authority_schema import (
     PRIVACY_COLLECTION,
     USER_POLICY_FIELDS,
 )
+from database.batch_privacy_masked_writes import masked_writes_enabled
+from database.batch_privacy_cert import (
+    end_attempt as end_certificate_attempt,
+    enforce_commit as enforce_certificate_commit,
+    rollback_attempt as certificate_rollback_attempt,
+)
 from database.batch_privacy_write_cache import TOKENLESS, invalidate_tokenless
 from database.batch_privacy_late_intents import late_sweep_writes
 from database.privacy_check_metrics import ACCOUNT_AUTHORITY_WRITES
+from utils.observability.queue_flow import record_queue_rows
 from utils.executors import db_executor, run_blocking
 from database.home_feed_writer import augment_home_writes, affects_home, bulk_erasure_scope
 from database.batch_privacy_attempt import CONVERSATION_AUTHORITY_FIELDS, TOKEN_FIELD, SCHEMA_FIELD, TOKEN_SCHEMA
@@ -91,11 +98,21 @@ def _validate_authority_write(write: Any) -> None:
             raise ValueError('batch privacy authority generation must be nonnegative')
 
 
+def _proves_existence(write: Any) -> bool:
+    condition = Precondition.pb(write.current_document).WhichOneof('condition_type')
+    if condition == 'exists':
+        return bool(write.current_document.exists)
+    # Firestore rejects an update_time precondition on a missing document, so a
+    # CAS update cannot create one either (SCA-3508 step a; kill switch
+    # BPP_FENCE_PRECONDITION_EXEMPT restores the conservative fence).
+    return condition == 'update_time' and masked_writes_enabled()
+
+
 def _changes_answer(write: Any, fields: frozenset[str]) -> bool:
     # An upsert can change document existence even when its field mask is only
-    # metadata. Only a masked update with an exists=True precondition may be
-    # excluded. CAS update_time also proves existence, but conservatively fences.
-    if write.delete or not write.current_document.exists or not Write.pb(write).HasField('update_mask'):
+    # metadata. Only a masked update whose precondition proves existence may be
+    # excluded, and only when no mask or transform path is a privacy field.
+    if write.delete or not _proves_existence(write) or not Write.pb(write).HasField('update_mask'):
         return True
     paths = [*write.update_mask.field_paths, *(t.field_path for t in write.update_transforms)]
     return any(path.split('.', 1)[0].strip('`') in fields for path in paths)
@@ -237,7 +254,9 @@ def token_write(path: str) -> Write:
     )
 
 
-def augment_commit(request: Any, *, invalidations: set[str] | None = None) -> tuple[Any, int]:
+def augment_commit(
+    request: Any, *, invalidations: set[str] | None = None, sweep_counts: list[int] | None = None
+) -> tuple[Any, int]:
     writes = (request.get('writes') if isinstance(request, dict) else request.writes) or ()
     count = len(writes)
     home_writes = augment_home_writes(writes)
@@ -255,7 +274,10 @@ def augment_commit(request: Any, *, invalidations: set[str] | None = None) -> tu
     # no generation, blocked or purging field is changed by this masked write.
     prepared.writes.extend(token_write(path) for path in sorted(tokens))
     if tokens:
-        prepared.writes.extend(late_sweep_writes(writes))
+        intents = late_sweep_writes(writes)
+        prepared.writes.extend(intents)
+        if sweep_counts is not None:
+            sweep_counts.append(len(intents))
     # Preserve expanded atomic batches. The installed list-projection writer
     # already emits >500 writes in a Commit (covered by emulator tests). The
     # server owns request-size/transaction limits; never split the request or
@@ -280,9 +302,18 @@ def _wrap_commit(original: Any) -> Any:
         if request is not None and any(value is not None for value in fields.values()):
             raise ValueError('request and flattened commit fields cannot both be supplied')
         source = request if request is not None else fields
-        invalidations: set[str] = set()
-        prepared, count = augment_commit(source, invalidations=invalidations)
-        return prepared, count, source, invalidations
+        # SCA-3508 (c'): a transaction attempt that a privacy certificate
+        # authorized commits within its server-time budget or aborts here. The
+        # attempt stays in the drain count until this Commit's outcome is known.
+        attempt = enforce_certificate_commit(source, kwargs)
+        try:
+            invalidations: set[str] = set()
+            sweeps = []
+            prepared, count = augment_commit(source, invalidations=invalidations, sweep_counts=sweeps)
+        except BaseException:
+            end_certificate_attempt(attempt)  # nothing was sent
+            raise
+        return prepared, count, source, invalidations, attempt, sum(sweeps)
 
     def response(value, count):
         if len(value.write_results) == count:
@@ -295,13 +326,20 @@ def _wrap_commit(original: Any) -> Any:
 
         @functools.wraps(original)
         async def async_wrapped(client, request=None, **kwargs):
-            prepared, count, source, invalidations = prepare(request, kwargs)
-            result = await original(client, request=prepared, **kwargs)
+            prepared, count, source, invalidations, attempt, sweeps = prepare(request, kwargs)
+            try:
+                result = await original(client, request=prepared, **kwargs)
+            except BaseException as error:
+                end_certificate_attempt(attempt, error)
+                raise
+            end_certificate_attempt(attempt)
             if invalidations and getattr(result, "commit_time", None):
                 try:
                     await run_blocking(db_executor, invalidate_tokenless, invalidations, result.commit_time)
                 except Exception as error:
                     _invalidation_failed(error)
+            if sweeps:
+                record_queue_rows('privacy_late_erasure', 'in', sweeps)
             _observe_account_writes(source)
             return response(result, count)
 
@@ -311,13 +349,20 @@ def _wrap_commit(original: Any) -> Any:
 
         @functools.wraps(original)
         def sync_wrapped(client, request=None, **kwargs):
-            prepared, count, source, invalidations = prepare(request, kwargs)
-            result = original(client, request=prepared, **kwargs)
+            prepared, count, source, invalidations, attempt, sweeps = prepare(request, kwargs)
+            try:
+                result = original(client, request=prepared, **kwargs)
+            except BaseException as error:
+                end_certificate_attempt(attempt, error)
+                raise
+            end_certificate_attempt(attempt)
             if invalidations and getattr(result, "commit_time", None):
                 try:
                     invalidate_tokenless(invalidations, result.commit_time)
                 except Exception as error:
                     _invalidation_failed(error)
+            if sweeps:
+                record_queue_rows('privacy_late_erasure', 'in', sweeps)
             _observe_account_writes(source)
             return response(result, count)
 
@@ -426,7 +471,39 @@ def _wrap_bulk(original: Any) -> Any:
     return wrapped
 
 
+def _wrap_rollback(original: Any) -> Any:
+    """SCA-3508 (c'): a Rollback ends a certificate-accepted attempt that never sent its Commit."""
+    if getattr(original, '_omi_batch_privacy_fence', False):
+        return original
+
+    if inspect.iscoroutinefunction(original):
+
+        @functools.wraps(original)
+        async def async_wrapped(client, request=None, **kwargs):
+            attempt = certificate_rollback_attempt(request, kwargs)
+            try:
+                return await original(client, request=request, **kwargs)
+            finally:
+                end_certificate_attempt(attempt)
+
+        wrapped = async_wrapped
+    else:
+
+        @functools.wraps(original)
+        def sync_wrapped(client, request=None, **kwargs):
+            attempt = certificate_rollback_attempt(request, kwargs)
+            try:
+                return original(client, request=request, **kwargs)
+            finally:
+                end_certificate_attempt(attempt)
+
+        wrapped = sync_wrapped
+    setattr(wrapped, '_omi_batch_privacy_fence', True)
+    return wrapped
+
+
 def install_write_fence() -> None:
     for cls in (FirestoreClient, FirestoreAsyncClient):
         cls.commit = _wrap_commit(cls.commit)
         cls.batch_write = _wrap_bulk(cls.batch_write)
+        cls.rollback = _wrap_rollback(cls.rollback)

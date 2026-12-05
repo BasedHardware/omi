@@ -3,14 +3,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/pages/voice_profile/teach_voice_view.dart';
 import 'package:omi/pages/voice_profile/voice_profile_page.dart';
+import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -219,6 +222,54 @@ void main() {
       expect(capture.finished, 0);
     });
 
+    testWidgets('a running Omi conversation is ended and saved, then the page listens', (tester) async {
+      final capture = _RecordingCapture();
+      await _open(tester, capture);
+      expect(find.byKey(const Key('voice_profile_recording_in_progress')), findsOneWidget);
+      expect(find.text('End Conversation and Teach'), findsOneWidget);
+      expect(find.byKey(const Key('first_memory_continue')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('voice_profile_end_and_teach')));
+      await tester.pumpAndSettle();
+      expect(capture.ended, 1);
+      expect(capture.starts, 2);
+      expect(find.byKey(const Key('voice_profile_recording_in_progress')), findsNothing);
+      expect(find.byKey(const Key('first_memory_continue')), findsOneWidget);
+    });
+
+    testWidgets('ending that fails keeps the notice and says so', (tester) async {
+      final capture = _RecordingCapture(endSucceeds: false);
+      await _open(tester, capture);
+      await tester.tap(find.byKey(const Key('voice_profile_end_and_teach')));
+      await tester.pumpAndSettle();
+      expect(capture.starts, 1, reason: 'nothing starts while the recording still runs');
+      expect(find.byKey(const Key('voice_profile_recording_in_progress')), findsOneWidget);
+      expect(find.text("Couldn't end the conversation. Try again."), findsOneWidget);
+    });
+
+    testWidgets('a recording the page cannot end offers only Skip', (tester) async {
+      await _open(tester, _RecordingCapture(endable: false));
+      expect(find.byKey(const Key('voice_profile_recording_in_progress')), findsOneWidget);
+      expect(find.byKey(const Key('voice_profile_end_and_teach')), findsNothing);
+      expect(find.byKey(const Key('first_memory_skip')), findsOneWidget);
+    });
+
+    testWidgets("End appears once the running conversation is verified as this phone's", (tester) async {
+      final capture = _RecordingCapture(endable: false);
+      final live = _Live();
+      addTearDown(live.dispose);
+      await tester
+          .pumpWidget(ChangeNotifierProvider<ConversationsV3Provider?>.value(value: live, child: _host(capture)));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('voice_profile_end_and_teach')), findsNothing);
+
+      capture.endable = true;
+      live.changed();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('voice_profile_end_and_teach')), findsOneWidget);
+    });
+
     testWidgets('records a new voice sample even when a profile exists', (tester) async {
       SharedPreferencesUtil().hasSpeakerProfile = true;
       await _open(tester, _Capture());
@@ -327,4 +378,38 @@ class _AskFirstCapture extends _Capture {
 
   @override
   Future<ActivationStart> start() async => ++starts == 1 ? ActivationStart.needsMicrophone : ActivationStart.listening;
+}
+
+/// The live read, which a test can announce as changed.
+class _Live extends ConversationsV3Provider {
+  _Live() : super(fetchLive: () async => const ApiFailure(ApiProblem(ApiProblemKind.transport)), uid: () => 'u1');
+
+  void changed() => notifyListeners();
+}
+
+/// An Omi conversation is running when the page opens; ending it lets the page listen.
+class _RecordingCapture extends _Capture implements EndsRecordingInProgress {
+  _RecordingCapture({this.endable = true, this.endSucceeds = true});
+
+  bool endable;
+  final bool endSucceeds;
+  bool running = true;
+  int starts = 0;
+  int ended = 0;
+
+  @override
+  Future<ActivationStart> start() async {
+    starts++;
+    return running ? ActivationStart.busy : ActivationStart.listening;
+  }
+
+  @override
+  bool get canEndRecordingInProgress => endable;
+
+  @override
+  Future<bool> endRecordingInProgress() async {
+    ended++;
+    if (endSucceeds) running = false;
+    return endSucceeds;
+  }
 }

@@ -7,6 +7,8 @@ struct BillingWebFlow: Identifiable {
   let title: String
   let url: URL
   let completionURLs: [String]
+  let checkoutPlan: String
+  let checkoutInterval: String
 }
 
 enum BillingWebFlowOutcome {
@@ -18,6 +20,7 @@ enum BillingWebFlowOutcome {
 struct BillingWebFlowSheet: View {
   let flow: BillingWebFlow
   let onComplete: (BillingWebFlowOutcome) -> Void
+  @State private var reportedOpened = false
 
   var body: some View {
     VStack(spacing: 0) {
@@ -43,6 +46,12 @@ struct BillingWebFlowSheet: View {
         .frame(minWidth: 860, minHeight: 680)
     }
     .background(Ink.surface)
+    .onAppear {
+      guard !reportedOpened else { return }
+      reportedOpened = true
+      AnalyticsManager.shared.checkoutOpened(
+        plan: flow.checkoutPlan, billingInterval: flow.checkoutInterval, source: .settings)
+    }
   }
 }
 

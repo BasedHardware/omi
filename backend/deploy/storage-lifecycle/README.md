@@ -50,3 +50,29 @@ hold/privacy floors. Review the proposed Delete against that same strict cutoff
 before applying it and retain both checker receipts. Metadata denial or any failed
 prerequisite blocks qualification. No automatic batch scheduler/apply integration
 is claimed; out-of-band changes bypass this procedural detection.
+
+## Regional derived audio
+
+`prod-regional.json` is for `omi-audio-derived-uc1`. The manual
+`prod-regional` workflow target uses the prod reviewer and exact-main
+admission gates. Dispatch requires `APPLY_STORAGE_LIFECYCLE_PROD_REGIONAL`.
+Bind a custom role with `storage.buckets.get` (metadata and notification
+listing) and `storage.buckets.update` (lifecycle apply and rollback) on
+`omi-audio-derived-uc1` to the existing GitHub WIF service account
+`omi-ci-schema-prod@based-hardware.iam.gserviceaccount.com`.
+
+Before dispatch, record the production design and David's ANX approval in the
+release issue for the prod environment reviewer. Estimate objects already eligible under
+each rule and the transition charges before the write, since age rules also
+match existing data. The policy expires `merged/` after 3 days and `playback/`
+after 30 days. The validator enforces the accepted-staging retention floor
+for `syncing/`.
+The age-30 Coldline transition is for Standard batch chunks over 128 KiB.
+The regional retention contract requires an explicit soft-delete duration of at
+most 604800 seconds (7 days), the live setting David kept on 2026-12-03 (SCA-6215);
+the erasure consequence is disclosed in docs/runbooks/audio-cleanup-custody.md. If
+live metadata is longer or missing, reconcile the bucket through a separately approved
+retention change before dispatch. The workflow writes only the
+lifecycle field with the observed metageneration and verifies the result.
+Rollback removes these three rules from the bucket only while the live rules
+remain within that scope. Rollback cannot undo actions already performed.

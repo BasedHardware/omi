@@ -61,9 +61,9 @@ def test_sync_cloud_tasks_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -
 
     assert 'timeout-minutes: 25' in job
     assert 'needs: scope' in job
-    assert "if: needs.scope.outputs.applies == 'true'" in job
+    assert "github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true'" in job
     assert 'uses: actions/setup-python@v6' in job
-    assert 'uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84' in job
+    assert 'uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a' in job
     assert 'uv venv .venv' in job
     assert 'uv pip sync pylock.toml --python .venv/bin/python' in job
     assert 'uses: actions/setup-node@v7' in job

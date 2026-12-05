@@ -101,7 +101,7 @@ def test_retry_all_replay_is_exact_and_read_before_write(database, http_client, 
     monkeypatch.setattr(
         store,
         'list_items',
-        lambda uid: [
+        lambda uid, **kwargs: [
             {'id': item_id, 'conversation_id': 'c1', 'retryable': True},
             {'id': second, 'conversation_id': 'c2', 'retryable': True},
         ],
@@ -369,6 +369,7 @@ def test_expiry_refuses_changed_snapshot(database, monkeypatch, change):
 
 
 def test_attention_limit_is_after_expiry_filter(database, http_client, monkeypatch):
+    monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', 'false')  # ROW's fixed clock is past the cutoff.
     ids = []
     for index in range(5):
         cid = f'c{index}'
@@ -687,7 +688,9 @@ def test_concurrent_reclaim_after_failure_starts_one_new_paid_attempt(database, 
 
 def test_retry_all_failed_attempt_replay_and_new_batch_key(database, http_client, monkeypatch):
     item_id = create_item(database)
-    monkeypatch.setattr(store, 'list_items', lambda uid: [{'id': item_id, 'conversation_id': 'c1', 'retryable': True}])
+    monkeypatch.setattr(
+        store, 'list_items', lambda uid, **kwargs: [{'id': item_id, 'conversation_id': 'c1', 'retryable': True}]
+    )
     calls = []
 
     def paid(uid, item_id, operation, background_tasks):
@@ -870,6 +873,7 @@ def test_inflight_sync_uses_admission_target_and_recording_count(monkeypatch, en
 
 @pytest.mark.parametrize('mode', ['on', 'off'])
 def test_pending_conversations_fills_visible_page_after_owned_page(monkeypatch, mode):
+    monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', 'false')  # ROW's fixed clock is past the cutoff.
     monkeypatch.setenv('HOME_STEP_PROJECTION', mode)
     query = Mock()
     query.where.return_value = query
@@ -1024,6 +1028,7 @@ def test_pending_exposes_existing_home_kill_switch(http_client, monkeypatch, set
 
 
 def test_pending_keeps_unfinished_jobs_past_home_deadline_and_bounds_stale_candidates(monkeypatch):
+    monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', 'false')  # ROW's fixed clock is past the cutoff.
     monkeypatch.setenv('HOME_STEP_PROJECTION', 'on')
     old = dict(ROW, status='processing', summary_retryable=False)
     queued = SimpleNamespace(id='queued', to_dict=lambda: old)
@@ -1047,6 +1052,7 @@ def test_pending_keeps_unfinished_jobs_past_home_deadline_and_bounds_stale_candi
 
 
 def test_pending_on_fills_after_stored_terminal_page(monkeypatch):
+    monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', 'false')  # ROW's fixed clock is past the cutoff.
     monkeypatch.setenv('HOME_STEP_PROJECTION', 'on')
     query = Mock()
     query.where.return_value = query

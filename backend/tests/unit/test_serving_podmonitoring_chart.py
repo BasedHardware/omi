@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.support.gmp_queue_rules import queue_recording_names
+
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -125,6 +127,8 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
             'omi_firestore_billed_writes_by_caller_total',
             'omi_firestore_billed_writes_by_origin_total',
             'omi_batch_pipeline_completed_audio_seconds_total',
+            'omi_batch_pipeline_backlog_refused_total',
+            'omi_batch_pipeline_privacy_post_window_pending',
             'omi_audio_pcm_storage_total',
             'omi_audio_pcm_storage_seconds_bucket',
             'omi_audio_custody_failures_total',
@@ -138,6 +142,18 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
             'omi_conversations_v3_end_to_summary_by_arm_seconds_bucket',
             'omi_conversations_v3_finish_to_visible_by_arm_seconds_bucket',
             'omi_conversations_v3_end_to_done_shown_seconds_bucket',
+            'omi_conversations_v3_end_request_to_summary_seconds_bucket',
+            'omi_conversations_v3_end_request_to_summary_by_arm_seconds_bucket',
+            'omi_conversations_v3_end_request_to_title_seconds_bucket',
+            'omi_conversations_v3_end_request_to_title_by_arm_seconds_bucket',
+            'omi_conversations_v3_end_request_matches_total',
+            'omi_conversations_v3_end_tap_to_request_seconds_bucket',
+            'omi_conversations_v3_end_tap_to_request_by_arm_seconds_bucket',
+            'omi_conversations_v3_end_tap_to_summary_seconds_bucket',
+            'omi_conversations_v3_end_tap_to_summary_by_arm_seconds_bucket',
+            'omi_conversations_v3_end_tap_to_title_seconds_bucket',
+            'omi_conversations_v3_end_tap_to_title_by_arm_seconds_bucket',
+            'omi_conversations_v3_end_request_taps_total',
             'omi_conversations_v3_speech_gap_seconds_bucket',
             'omi_conversations_v3_group_max_speech_gap_seconds_count',
             'omi_conversations_v3_summary_wait_total',
@@ -157,12 +173,25 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
         # All application metrics referenced by a GMP page retain 15s resolution.
         from scripts.alert_backtest import metric_names
 
+        # Long-window warnings may read the 120s scrape: each window holds at least 30 samples.
+        # omi_fallback_total has ~69k live series (2026-12-03), so a 15s scrape would cost
+        # tens of dollars a day; the GMP shadow matched in-cluster decisions at 120s.
+        bulk_resolution_ok = {'omi-stt-fallback-leg-dead', 'omi-owner-identified-share-drop'}
         rules = json.loads((ROOT / 'backend/charts/monitoring/alert-rules.json').read_text())
+        recorded = queue_recording_names()
         for rule in rules:
             for node in rule['data']:
                 if node.get('datasourceUid') != 'gmp-cloud-run':
                     continue
-                for name in metric_names(node.get('model', {}).get('expr', '')):
+                if rule['uid'] in bulk_resolution_ok:
+                    windows = re.findall(r'\[(\d+)([mhd])[:\]]', node['model']['expr'])
+                    assert windows, rule['uid']
+                    assert all(int(n) * {'m': 60, 'h': 3600, 'd': 86400}[u] >= 3600 for n, u in windows), (
+                        rule['uid'],
+                        windows,
+                    )
+                    continue
+                for name in metric_names(node.get('model', {}).get('expr', '')) - recorded:
                     if name.startswith(('omi_', 'privacy_')) and 'cluster="__run__"' not in node['model']['expr']:
                         assert re.fullmatch(expression, name), (rule['uid'], name)
         # A missing partition expression must fail rather than drop all fast metrics.

@@ -30,7 +30,6 @@ ENV = 'OMI_RELIABILITY_EXPERIMENTS'
 
 # Flag store keys. The names double as the experiment names used at call sites.
 RECEIPT_LONG_POLL_FLAG_KEY = 'receipt_long_poll'
-RECEIPT_FINISHED_NOTE_FLAG_KEY = 'receipt_finished_note'
 BATCH_FRAME_OUTCOMES_FLAG_KEY = 'batch_frame_outcomes'
 END_OPEN_CONVERSATION_FLAG_KEY = 'end_open_conversation'
 FAST_END_FEEDBACK_FLAG_KEY = 'fast_end_feedback'
@@ -38,12 +37,13 @@ END_BUTTON_BY_DEVICE_FLAG_KEY = 'end_button_by_device'
 INSTANT_LIVE_TEXT_FLAG_KEY = 'instant_live_text'
 COMMIT_WAKE_FLAG_KEY = 'commit_wake'
 BATCH_SCAN_PACE_FLAG_KEY = 'batch_scan_pace'
+BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY = 'batch_followup_recent_read'
+BATCH_FOLLOWUP_PUSH_FLAG_KEY = 'batch_followup_push'
 RECOVERY_FRESH_DISPATCH_FLAG_KEY = 'recovery_fresh_dispatch'
 MANUAL_END_LANDING_WAKE_FLAG_KEY = 'manual_end_landing_wake'
 VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY = 'vendor_recognizer_on_opened_app'
 TITLE_AT_END_FLAG_KEY = 'title_at_end'
 LIVE_WORDS_CASCADE_FLAG_KEY = 'live_words_cascade'
-ONE_CAPTURE_TRANSPORT_FLAG_KEY = 'one_capture_transport'
 STAGE_QUEUES_FLAG_KEY = 'stage_queues'
 FRESH_CLASS_FOR_NEW_AUDIO_FLAG_KEY = 'fresh_class_for_new_audio'
 DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY = 'declared_unsupported_language_route'
@@ -51,20 +51,15 @@ OUTLINE_KEEP_STORED_FLAG_KEY = 'outline_keep_stored'
 LEAN_BUILDER_PASS_FLAG_KEY = 'lean_builder_pass'
 OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY = 'outline_context_on_demand'
 TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
+PENDING_AUDIO_CARD_FLAG_KEY = 'pending_audio_card'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
     RECEIPT_LONG_POLL_FLAG_KEY: (
         'POST /v2/sync-local-files/receipts/wait exists: a client waits up to 20 s on several upload jobs and '
-        'gets the finished ones together; a finished legacy job and a batch upload whose ledger just completed '
-        'publish a wake. Off, the path is a 404 and nothing is published.'
-    ),
-    RECEIPT_FINISHED_NOTE_FLAG_KEY: (
-        'With receipt_long_poll. A finished upload job also leaves a note in Redis for an hour, written before '
-        'the wake. The receipts wait reads job state only for jobs that have a note (checked once when the '
-        'request starts) or that a wake names, one job at a time, and answers an expired wait without reading '
-        'anything; a noted job whose state is not final is returned as fallback. Jobs without a note are left to '
-        'the client\'s paced status polls. Off, every start, wake and expiry of a wait re-reads every listed job.'
+        'gets the finished ones together. Finished legacy and batch jobs leave a one-hour Redis note before '
+        'publishing a wake. Only named jobs are read; the mobile app polls older jobs as a backstop. '
+        'Off, the path returns 404 and neither notes nor wakes are written.'
     ),
     BATCH_FRAME_OUTCOMES_FLAG_KEY: (
         'A completed batch upload that carried capture-evidence claims reports frame_outcomes_v1 in its status '
@@ -171,6 +166,36 @@ EXPERIMENTS = {
         'durable changes. Meant to follow commit_wake for every account. Off, the sweep reads everything on '
         'every pass and the follow-up scan follows its setting alone (unset: every pass).'
     ),
+    BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY: (
+        'Batch pipeline, the follow-up scan split by age: one switch for every account, read like '
+        'batch_scan_pace (on only when the rule admits everyone). On: the serving maintenance leader, and '
+        'only a process that really holds that lease, also reads the unfinished rows committed between 90 s '
+        'and 15 minutes ago (two pages of 100 per pass, at most one read per 10 s, in commit order, starting '
+        'again at the old edge when it reaches the young one), offers each row once and hands it to the '
+        'ordinary follow-up attempt, ahead of the rows the cursor found and never ahead of a row a wake, a walk '
+        'or a retry of that process named. Only the periodic serving pass makes the read, and the lease is '
+        'checked again right before it. A row whose attempt answers incomplete or blocked is not offered again; one '
+        'whose attempt broke (retry, timeout), or met another process\'s claim (claim_busy, offered again '
+        '150 s later), is offered up to three times in all. A new leader starts at the old edge with an empty '
+        'memory. The cursor over the whole stock is unchanged and stays on every process, paced by '
+        'batch_scan_pace or its setting; this read is what finds a lost follow-up within minutes while that '
+        'cursor is slow. The page is the cursor\'s own query (same states, order and index), started at a '
+        'commit time. With leases switched off or the lease store failing nobody runs the read. Nothing is '
+        'durable. Off, no process makes the read.'
+    ),
+    BATCH_FOLLOWUP_PUSH_FLAG_KEY: (
+        'Batch pipeline, two pushes of the follow-up step, per account. (1) A walk that stops on a duplicate '
+        'unit because its source row is not ready yet (alias_wait) asks at once for the follow-up of that '
+        'source row, as a targeted attempt in the same process: at most one request per source row per 30 s '
+        'and three per 10 minutes. (2) When the attempt for such an awaited source row leaves the row '
+        'ready, the process asks its owner drain for one walk of that owner, so the duplicate and every '
+        'unit behind it are written without waiting for a sweep pass; an attempt that finds the row claimed '
+        'by another process asks for the walk 3 s later instead. One walk request per awaited row, plus at '
+        'most three more when an upload of that owner closes while the duplicate still waits, so a walk and '
+        'a follow-up cannot keep calling each other. Both are hints held in memory (4,096 rows): a lost '
+        'one is found by the sweep as before, and every claim and fence of the walk and of the attempt is '
+        'unchanged. Off, the duplicate waits for the next sweep pass that walks its owner.'
+    ),
     RECOVERY_FRESH_DISPATCH_FLAG_KEY: (
         'A batch unit a GPU worker refused (a language Parakeet cannot serve, an empty answer) is handed to the '
         'paid recovery recognizer within seconds: with BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS set, a pass '
@@ -222,21 +247,6 @@ EXPERIMENTS = {
         'and only there, so the notes (title, summary, proposed action items) can reflect them. Off, the message is ignored, live_tail is dropped unread, nothing is stored and the '
         'summary and the rewrite rule are the baseline.'
     ),
-    ONE_CAPTURE_TRANSPORT_FLAG_KEY: (
-        'One transport per listen session. (1) The phone-file grant (mobile_standard_batch with the on-phone '
-        'preview) is given only to a session the server itself transcribes in batch (server_batch_only). A '
-        'session it recognises live (a language batch does not take, a profile mismatch, a capture it does not '
-        'own) is refused with outcome live_session, keeps its ordinary provider stream from the first frame and '
-        'gets no preview grant on renewal, so its audio does not also arrive as phone files through that grant. '
-        'The Standard cohort grant also requires a batch session at start and on renewal. '
-        '(2) mobile_batch_admission '
-        'carries server_batch_only, true or false, on every renewal, so a phone can keep pendant audio off a '
-        'batch-only socket and resume at once if the session turns live (the app half of this experiment). Off, '
-        'the grant ignores how the session is transcribed and the renewal carries no session mode. The app half '
-        'does nothing unless end_open_conversation is also on for the account: a batch session then has no '
-        'socket audio, so the baseline End, which finalizes the socket\'s recording row, would close nothing and '
-        'leave the conversation open until the silence rule. This half reads its own rule alone.'
-    ),
     STAGE_QUEUES_FLAG_KEY: (
         'A rollout switch, not a behaviour change: it only chooses where the next stage of an account\'s '
         'conversation work runs (utils/conversations/v3/handoff.py is its one reader). On, the grouping task '
@@ -263,8 +273,11 @@ EXPERIMENTS = {
         'process) and resumes under 300. That bounds what the rule adds to the fresh ring; a unit that is '
         'fresh without the rule shares the ring with the promoted ones and can wait behind them. An '
         'unreadable count means no promotion. Vendor-route uploads, automatic releases, repair re-drives '
-        'and uploads held to be combined are never promoted. Off, every such upload is queued as recent, '
-        'as before.'
+        'and uploads held to be combined are never promoted. The upload age is counted from the start of '
+        'its oldest file, so one long file, or a new file sent with older ones, is older than the bar as a '
+        'whole. In such an upload a unit is served fresh when its own audio ended at most 10 minutes before '
+        'admission, not after it, and its capture clock is not flagged untrusted; the other units stay '
+        'recent. The same pause applies. Off, every such upload is queued as recent, as before.'
     ),
     DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY: (
         'Batch upload intake, for a multilingual-profile user only (config/batch_pipeline_language.py '
@@ -319,6 +332,19 @@ EXPERIMENTS = {
         'One difference in outcome: a pass that planned an unchanged conversation whose tombstone already '
         'exists commits its other rows instead of parking the owner on target_deleted. Off, every planned '
         'conversation is looked up.'
+    ),
+    PENDING_AUDIO_CARD_FLAG_KEY: (
+        'The first default Home page of the phone app (GET /v1/conversations, X-App-Platform ios or android) '
+        'carries one unstored row, status processing and tile_state transcribing, while the owner has audio '
+        'on the server that is not transcribed yet: batch units without a result, captured in the last 2 hours, '
+        'at least 60 s of audio in one stretch whose last unit ended at least 120 s ago, from the moment '
+        'it is queued, not held by the allowance. The row is left out when one of the '
+        'owner\'s conversations, listed or hidden, covers that time, or an open one\'s last speech is within '
+        '5 minutes of it. GET /v1/conversations/{id} answers the same row for its id (one id per owner) from '
+        'the same decision, so the app keeps it until the list would drop it. One indexed read of the '
+        'owner\'s pending units per such page or read by id, and one bounded read of the owner\'s recent '
+        'conversations only when a stretch qualifies. Nothing is stored. Off, nothing is read and Home shows '
+        'nothing for that audio until its transcript lands.'
     ),
 }
 

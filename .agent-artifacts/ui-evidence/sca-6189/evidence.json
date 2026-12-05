@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-empty-catalog-before.png",
+      "platform": "mobile-ios",
+      "description": "Pinned main with an empty catalog. Flutter renders its error widget after the plans sheet throws.",
+      "captured_by": "agent",
+      "source": "manual"
+    },
+    {
+      "file": "002-mobile-ios-empty-catalog-after.png",
+      "platform": "mobile-ios",
+      "description": "Empty catalog now renders Unable to load plans with Try Again. Upgrade is absent.",
+      "captured_by": "agent",
+      "source": "manual"
+    },
+    {
+      "file": "003-mobile-ios-missing-yearly-price-before.png",
+      "platform": "mobile-ios",
+      "description": "The default yearly selection has only a monthly price in the catalog. Pinned main offers Upgrade.",
+      "captured_by": "agent",
+      "source": "manual"
+    },
+    {
+      "file": "004-mobile-ios-missing-yearly-price-after.png",
+      "platform": "mobile-ios",
+      "description": "With the same default yearly selection and monthly-only catalog, Upgrade is absent.",
+      "captured_by": "agent",
+      "source": "manual"
+    }
+  ]
+}

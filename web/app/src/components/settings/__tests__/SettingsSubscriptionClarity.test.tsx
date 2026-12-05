@@ -34,6 +34,7 @@ vi.mock('@/components/auth/AuthProvider', () => ({
 }));
 vi.mock('@/lib/analytics/subscriptionFunnel', () => ({
   trackPaywallOpened: mocks.opened,
+  trackCheckoutOpened: vi.fn(),
   trackUpgradePlanSelected: mocks.selected,
   trackUpgradeSucceeded: mocks.succeeded,
 }));

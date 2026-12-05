@@ -35,8 +35,12 @@ STAGE = 'dev'
 NAMESPACE = f'batch_pipeline_{STAGE}'
 # The per-account rule of the push path: the commit wake, the head-wait timer and the gone-head skip.
 RULES = (reliability_experiments.COMMIT_WAKE_FLAG_KEY,)
+# The per-account rule of the follow-up pushes. Apart from ``RULES``: a world switches it on its own.
+PUSH_RULES = (reliability_experiments.BATCH_FOLLOWUP_PUSH_FLAG_KEY,)
 # The rule that paces the scans. One switch for every account: a world has it on or off.
 PACE = reliability_experiments.BATCH_SCAN_PACE_FLAG_KEY
+# The rule of the follow-up scan's read of recent commits. Also one switch for every account.
+RECENT = reliability_experiments.BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY
 # Addresses, queues, credentials and other deploy-time inputs are not settings of the batch path.
 SKIP = ('URL', 'AUDIENCE', 'SERVICE_ACCOUNT', 'QUEUE', 'VENDOR', 'SHADOW', 'RECOVERY', 'WORKER', 'TASK', 'BUCKET')
 # A synthetic account id says whether a world's rules admit it: ``pw-<run>-<class>-on-<n>`` is the cohort.
@@ -65,6 +69,10 @@ KEEP = (
     'omi_batch_pipeline_projection_followup_outcomes',
     'omi_batch_pipeline_projection_closing_retry',
     'omi_batch_pipeline_text_to_closed_seconds',
+    'omi_batch_pipeline_followup_recent',
+    'omi_batch_pipeline_followup_push',
+    'omi_batch_pipeline_source_reuse',
+    'omi_batch_leader_lease',
     'omi_batch_pipeline_sweep_writes',
     'omi_batch_projection_stock_passes',
     'omi_fallback',
@@ -132,7 +140,7 @@ _network = ExitStack()
 def connect(world: dict) -> SimpleNamespace:
     """Bind this process to one world.
 
-    ``world``: project, redis_port, redis_db, rules, pace, pace_seconds, settings."""
+    ``world``: project, redis_port, redis_db, rules, pace, pace_seconds, recent, settings."""
     host = os.environ.get('FIRESTORE_EMULATOR_HOST', '')
     if not host.startswith(('127.0.0.1:', 'localhost:')):
         raise RuntimeError('loopback Firestore emulator required')
@@ -158,20 +166,24 @@ def connect(world: dict) -> SimpleNamespace:
     # One rule set per world, admitted for the cohort accounts only: what a flag-store rule with those
     # accounts on its allow list answers. Every other account, and every other rule, reads off.
     rules = frozenset(world.get('rules') or ())
-    unknown = rules - set(RULES)
+    unknown = rules - set(RULES) - set(PUSH_RULES)
     if unknown:
         raise ValueError(f'not a push rule: {sorted(unknown)}')
     resolver = lambda name, uid: name in rules and cohort(uid)
     # The scan-pace rule at 100 % (or absent): what the flag store answers for "every account". A world
     # with a pace of its own carries it where an operator would put it: on the rule's payload.
     pace = world.get('pace') is True
-    everyone = lambda name: pace and name == PACE
+    # Rule batch_followup_recent_read at 100 % (or absent), the same kind of answer.
+    recent = world.get('recent') is True
+    everyone = lambda name: (pace and name == PACE) or (recent and name == RECENT)
     seconds = world.get('pace_seconds')
     payload = json.dumps({'interval_seconds': float(seconds)}) if pace and seconds else None
     everyone_payload = lambda name: payload if name == PACE else None
     reliability_experiments.configure_resolver(resolver, None, everyone=everyone, everyone_payload=everyone_payload)
     store = FirestoreStore(NAMESPACE, firestore_client=client)
-    return SimpleNamespace(client=client, store=store, redis=shared, resolver=resolver, rules=rules, pace=pace)
+    return SimpleNamespace(
+        client=client, store=store, redis=shared, resolver=resolver, rules=rules, pace=pace, recent=recent
+    )
 
 
 def metrics_snapshot(extra: dict | None = None) -> dict:

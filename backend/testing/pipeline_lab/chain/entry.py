@@ -143,8 +143,10 @@ def run(root: Path, run_id: str, engine: str) -> dict[str, Any]:
             embedder: Any = FakeEmbedder(int(os.environ.get('OMI_PIPELINE_LAB_EMBED_DIMENSION') or 3072))
         else:
             embedder = CachedEmbedder(ProductEmbedder(), store.root / 'cache' / 'embeddings')
-        # One index per run, seeded from the start state: no vectors leak between runs.
-        index = NumericVectorIndex.open(run_dir / 'vector_index.json', dimension=embedder.dimension)
+        # One in-memory index per run, seeded from the start state: no vectors leak between runs. Never
+        # written to the run dir: nothing reads it back, and a dump (~670 MB of 3072-d floats per day) would
+        # also be copied into every chain stage-cache entry as an artifact.
+        index = NumericVectorIndex(dimension=embedder.dimension)
         spec = ChainRunSpec(
             run_dir=run_dir,
             day_start=window.start,

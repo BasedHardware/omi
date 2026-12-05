@@ -1,5 +1,10 @@
 # Parakeet — streaming capacity per ready replica
 
+> **Alerts retired 2026-12-03.** `omi-parakeet-stream-capacity-warning` and `-critical` were removed from the
+> Grafana sources with the rest of the Parakeet alerts while `prod-omi-parakeet` runs at 0/0 and exports no
+> series. This page remains the operator reference if the fleet returns; restore the rules from Git history
+> together with a fresh series check.
+
 **What it means:** Production Parakeet has less streaming headroom per ready
 replica than intended. This is an infrastructure signal: it can precede live
 transcription delay or rejected streams, but does not by itself prove a user

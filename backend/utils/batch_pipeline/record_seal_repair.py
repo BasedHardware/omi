@@ -9,6 +9,7 @@ import math
 import time
 from typing import Any
 
+from utils.observability.queue_flow import record_queue_rows
 from google.cloud import firestore
 from config.record_seal_rules import overlap_trim_enabled, upload_failed_repair_enabled
 from config import record_seal_repair as repair_config
@@ -391,6 +392,10 @@ def apply_seals(store, plan, approved_digest, *, check_budget=lambda: None, outc
         try:
             result = run_transactional(store.client, commit, transient=True)
             outcomes[result] += 1
+            if result in {'sealed', 'upload_failed_cleared'} and not entry['row'].get('record_audio_closed'):
+                record_queue_rows('record_seal', 'done')
+            elif observation:
+                record_queue_rows('record_seal', 'noop')
             if result in {'sealed', 'upload_failed_cleared'}:
                 try:
                     # The real seal has committed. Optional ledger IO must not

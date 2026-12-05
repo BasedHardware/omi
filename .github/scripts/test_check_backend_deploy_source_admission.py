@@ -390,8 +390,8 @@ class WorkflowContractTests(unittest.TestCase):
     def test_workerd_helm_requires_admission_and_identity_binding(self) -> None:
         cases = (
             (
-                "(inputs.mode == 'workerd-install' || inputs.mode == 'workerd-rollback') &&",
-                "(inputs.mode == 'workerd-install' || inputs.mode == 'deploy') &&",
+                "(inputs.mode == 'workerd-install' || inputs.mode == 'workerd-rollback' ||",
+                "(inputs.mode == 'workerd-install' || inputs.mode == 'deploy' ||",
                 "workerd helm must run only for normal admitted main-ref production install or rollback",
             ),
             (
@@ -400,9 +400,19 @@ class WorkflowContractTests(unittest.TestCase):
                 'workerd helm must retain if [[ "$identity" != "$EXPECTED_IDENTITY" ]]; then',
             ),
             (
-                '--ref "$ADMITTED_SHA" --verify-image "$REPOSITORY" --check-worktree)"',
-                '--ref "$ADMITTED_SHA")"',
-                'workerd helm must retain --ref "$ADMITTED_SHA" --verify-image "$REPOSITORY" --check-worktree)"',
+                '--verify-image "$REPOSITORY" --check-worktree)"',
+                ')"',
+                'workerd helm must retain --verify-image "$REPOSITORY" --check-worktree)"',
+            ),
+            (
+                '--ref "$ADMITTED_SHA" --chart "$CHART" --release "$RELEASE" ${values[@]+"${values[@]}"} \\',
+                '--ref "$ADMITTED_SHA" \\',
+                'workerd helm must retain --ref "$ADMITTED_SHA" --chart "$CHART" --release "$RELEASE" ${values[@]+"${values[@]}"} \\',
+            ),
+            (
+                "RELEASE: ${{ endsWith(inputs.mode, '-batchshadow') && 'prod-omi-batchshadow' || 'prod-omi-workerd' }}",
+                "RELEASE: ${{ inputs.release }}",
+                "workerd helm must retain RELEASE: ${{ endsWith(inputs.mode, '-batchshadow') && 'prod-omi-batchshadow' || 'prod-omi-workerd' }}",
             ),
             (
                 "refusing a rollback that would enable private intake.",
@@ -420,9 +430,9 @@ class WorkflowContractTests(unittest.TestCase):
                 'workerd helm must retain if [[ "$REVISION" == 0 ]]; then',
             ),
             (
-                "refusing ${{ inputs.mode }} while private intake is live.",
+                "refusing $ACTION while private intake is live.",
                 "continuing.",
-                "workerd helm must retain refusing ${{ inputs.mode }} while private intake is live.",
+                "workerd helm must retain refusing $ACTION while private intake is live.",
             ),
             (
                 "not restoring it automatically.",
@@ -430,9 +440,54 @@ class WorkflowContractTests(unittest.TestCase):
                 "workerd helm must retain not restoring it automatically.",
             ),
             (
-                'if [[ "${{ inputs.mode }}" == workerd-install && "$image" != "$REPOSITORY@$WORKERD_DIGEST" ]]; then',
+                'if [[ "$ACTION" == install && "$image" != "$REPOSITORY@$WORKERD_DIGEST" ]]; then',
                 "if false; then",
-                'workerd helm must retain if [[ "${{ inputs.mode }}" == workerd-install && "$image" != "$REPOSITORY@$WORKERD_DIGEST" ]]; then',
+                'workerd helm must retain if [[ "$ACTION" == install && "$image" != "$REPOSITORY@$WORKERD_DIGEST" ]]; then',
+            ),
+            (
+                "printf 'enabled: true\\n' > \"$RUNNER_TEMP/release-values.yaml\"",
+                "true",
+                "workerd helm must retain printf 'enabled: true\\n' > \"$RUNNER_TEMP/release-values.yaml\"",
+            ),
+            (
+                'render templates/migration-serviceaccount.yaml | kubectl -n "$NAMESPACE" apply -f -',
+                "true",
+                'workerd helm must retain render templates/migration-serviceaccount.yaml | kubectl -n "$NAMESPACE" apply -f -',
+            ),
+            (
+                "      - name: Install chart\n        id: install\n        if: env.ACTION == 'install'\n",
+                "      - name: Install chart\n        id: install\n        if: env.ACTION == 'install'\n        env:\n          RELEASE: ${{ inputs.workerd_identity }}\n",
+                "workerd helm must set RELEASE exactly once, in the job env",
+            ),
+            (
+                'if [[ -f "$CHART/templates/migration-serviceaccount.yaml" ]]; then',
+                "if true; then",
+                'workerd helm must retain if [[ -f "$CHART/templates/migration-serviceaccount.yaml" ]]; then',
+            ),
+            (
+                'if [[ "$RELEASE" == prod-omi-batchshadow && "$REVISION" == 0 ]]; then',
+                'if [[ "$REVISION" == 0 ]]; then',
+                'workerd helm must retain if [[ "$RELEASE" == prod-omi-batchshadow && "$REVISION" == 0 ]]; then',
+            ),
+            (
+                '[[ -z "$left" ]] || { echo "::error::$RELEASE pods remain after uninstall: $left" >&2; exit 1; }',
+                "true",
+                'workerd helm must retain [[ -z "$left" ]] || { echo "::error::$RELEASE pods remain after uninstall: $left" >&2; exit 1; }',
+            ),
+            (
+                'if status_err="$(helm -n "$NAMESPACE" status "$RELEASE" 2>&1 >/dev/null)" || [[ "$status_err" != *"release: not found"* ]]; then',
+                "if false; then",
+                'workerd helm must retain if status_err="$(helm -n "$NAMESPACE" status "$RELEASE" 2>&1 >/dev/null)" || [[ "$status_err" != *"release: not found"* ]]; then',
+            ),
+            (
+                '[[ -z "$RELEASE_VALUES" ]] || values+=(-f "$RELEASE_VALUES")\n          helm upgrade --install "$RELEASE" "$CHART"',
+                'helm upgrade --install "$RELEASE" "$CHART"',
+                'workerd helm must retain [[ -z "$RELEASE_VALUES" ]] || values+=(-f "$RELEASE_VALUES")\n          helm upgrade --install "$RELEASE" "$CHART"',
+            ),
+            (
+                '[[ "$RELEASE" == prod-omi-batchshadow && "$REQUESTED_REVISION" == 0 && "$ACTION" == rollback ]] ||',
+                'true ||',
+                'workerd helm must retain [[ "$RELEASE" == prod-omi-batchshadow && "$REQUESTED_REVISION" == 0 && "$ACTION" == rollback ]] ||',
             ),
             (
                 "version: v4.2.4",
@@ -440,9 +495,9 @@ class WorkflowContractTests(unittest.TestCase):
                 "workerd helm must retain version: v4.2.4",
             ),
             (
-                "if: failure() && inputs.mode == 'workerd-install' && steps.install.outcome != 'skipped'",
+                "if: failure() && env.ACTION == 'install' && steps.install.outcome != 'skipped'",
                 "if: false",
-                "workerd helm must retain if: failure() && inputs.mode == 'workerd-install' && steps.install.outcome != 'skipped'",
+                "workerd helm must retain if: failure() && env.ACTION == 'install' && steps.install.outcome != 'skipped'",
             ),
         )
         for old, new, error in cases:
@@ -846,8 +901,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.mutate(
             root,
             CHECKER.MANUAL_WORKFLOW_PATH,
-            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback')\n",
-            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback') || true\n",
+            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow')\n",
+            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow') || true\n",
         )
         self.assertIn("manual source admission must use exactly the main-ref deploy condition", CHECKER.validate(root))
 

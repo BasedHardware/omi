@@ -17,6 +17,7 @@ from google.cloud import firestore
 from google.api_core.exceptions import AlreadyExists, FailedPrecondition, Aborted
 
 from config.firestore_read_levers import lever_enabled
+from config.batch_ready_count_cap import effective as ready_count_cap
 from config import batch_pipeline_packing as batch_packing
 from config.batch_pipeline_protected_share import (
     lower_bound as protected_lower_bound,
@@ -28,6 +29,8 @@ from config.batch_pipeline import (
     contention_retry_enabled,
     control_candidate_fanout,
 )
+from utils.observability.queue_flow_transaction import track_queue_transaction
+from database import batch_pipeline_queue_flow
 from database.batch_pipeline_projection_finish import (
     PROJECTION_FINISH_DUE_FIELD,
     PROJECTION_FINISH_STATES as PROJECTION_FINISH_STATES,
@@ -39,6 +42,7 @@ from database import batch_pipeline_projection_outbox as outbox
 from database.firestore_read_origin import read_origin
 from database._client import get_data_plane_firestore_client
 from database import record_recovery_gate
+from database import batch_privacy_cert
 from database.batch_pipeline_privacy import assert_batch_write_allowed
 from database import batch_privacy_write_audit as write_audit
 from database.batch_privacy_write_authority import authorize_buffered_writes, check_cached_write
@@ -55,6 +59,7 @@ from database.batch_pipeline_transaction_labels import (
 )
 from utils.sync.stage import collection_name
 from utils.batch_pipeline.input_retention import held_input_leg, invalid_staged_clock, staged_enqueue
+from utils.observability.fallback import record_fallback
 
 # Every state an obligation can drain from. Assignment needs only ``pending``;
 # completion of persisted/ready rows has its own page. All share one index.
@@ -87,12 +92,14 @@ class Store(Protocol):
     def run(self, body: Callable[[Transaction], T]) -> T: ...
     def projection_finish_backfill_complete(self) -> bool: ...
     def projection_followup_backfill_complete(self) -> bool: ...
-    def projection_outbox_page(self, now: float, limit: int) -> list[outbox.DueObligation]: ...
+    def projection_outbox_page(
+        self, now: float, limit: int, *, due_after: float | None = None
+    ) -> list[outbox.DueObligation]: ...
     def due(self, state: str, now: float, limit: int) -> list[str]: ...
     def protected_retries(self, now: float, limit: int, *, after=None) -> list[dict]: ...
     def oldest(self, priority: int, *, ready_only: bool) -> float | None: ...
     def oldest_retry(self, priority: int) -> float | None: ...
-    def ready_for_capacity(self, priority: int, now: float) -> int: ...
+    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int: ...
     def control_candidate(
         self, priority: int, pool: str, now: float, *, worker_id: str = '', exclude=()
     ) -> str | None: ...
@@ -140,6 +147,7 @@ class FirestoreTransaction:
         self.writes: dict[tuple[str, str], dict] = {}
         self.patches: dict[tuple[str, str], dict] = {}
         # Documents outside the batch tables that join this transaction (the provider-STT outbox row).
+        self.provider_admissions: set[str] = set()
         self.external: dict[Any, tuple[Any, dict]] = {}
         # Reads that go through the raw transaction instead of the cache (queries, privacy state):
         # their kind only, so contention logs can name them.
@@ -282,7 +290,7 @@ class FirestoreTransaction:
             uid,
             conversation_ids=ids,
             expected_generation=expected_generation,
-            shared_owner_cache=True,
+            cert_site=batch_privacy_cert.store_site(),
             **({'read_budget': self.read_budget} if self.read_budget is not None else {}),
         )
 
@@ -410,7 +418,10 @@ class FirestoreStore:
 
         def _observed_commit(transaction):
             with observe_transaction_attempt():
-                return commit(transaction)
+                result = commit(transaction)
+            if last_view:
+                batch_pipeline_queue_flow.observe_commit(last_view[0])
+            return result
 
         if not contention_retry_enabled():
             return _observed_commit(transaction_with_safe_rollback(prepare_transaction(client, before_attempt)))
@@ -446,8 +457,8 @@ class FirestoreStore:
     def oldest(self, priority: int, *, ready_only: bool = False) -> float | None:
         return oldest(self.client, self.namespace, priority, ready_only=ready_only)
 
-    def ready_for_capacity(self, priority: int, now: float) -> int:
-        return ready_for_capacity(self.client, self.namespace, priority, now)
+    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int:
+        return ready_for_capacity(self.client, self.namespace, priority, now, cap=cap)
 
     def oldest_admissible_ready(self, priority: int, now: float) -> float | None:
         return oldest_admissible_ready(self.client, self.namespace, priority, now)
@@ -495,7 +506,7 @@ class FirestoreStore:
 
         ref = self.client.collection(f'{self.namespace}_jobs').document(segment_id)
 
-        @firestore.transactional
+        @track_queue_transaction(firestore.transactional)
         def cancel(transaction):
             job = ref.get(transaction=transaction).to_dict() or {}
             if not job or not job.get('recovery'):
@@ -514,6 +525,7 @@ class FirestoreStore:
                     expected_generation=binding.privacy_generation,
                 )
             except BatchPrivacyBlocked:
+                batch_pipeline_queue_flow.stage_job(transaction, job, {**job, 'recovery_state': 'cancelled'})
                 transaction.update(ref, {'recovery_state': 'cancelled'})
                 return True
             return False
@@ -590,8 +602,10 @@ class FirestoreStore:
     def projection_page_with_outbox(self, **scope):
         return projection_page(self.client, self.namespace, include_outbox=True, **scope)
 
-    def projection_outbox_page(self, now: float, limit: int) -> list[outbox.DueObligation]:
-        return projection_outbox_page(self.client, self.namespace, now, limit)
+    def projection_outbox_page(
+        self, now: float, limit: int, *, due_after: float | None = None
+    ) -> list[outbox.DueObligation]:
+        return projection_outbox_page(self.client, self.namespace, now, limit, due_after=due_after)
 
     def projection_successor(self, owner_key: str, previous: str | None) -> str | None:
         return projection_successor(self.client, self.namespace, owner_key, previous)
@@ -691,17 +705,10 @@ def projection_page(
     return ids, cursor
 
 
-def projection_outbox_page(client: Any, namespace: str, now: float, limit: int) -> list[outbox.DueObligation]:
-    docs = (
-        client.collection(f'{namespace}_results')
-        .where(outbox.KIND_FIELD, '==', outbox.KIND)
-        .where(outbox.DUE_FIELD, '<=', now)
-        .order_by(outbox.DUE_FIELD)
-        .order_by('__name__')
-        .select([outbox.KIND_FIELD, outbox.DUE_FIELD, 'log_sequence'])
-        .limit(max(1, min(limit, 200)))
-        .stream()
-    )
+def projection_outbox_page(
+    client: Any, namespace: str, now: float, limit: int, *, due_after: float | None = None
+) -> list[outbox.DueObligation]:
+    docs = outbox.due_query(client, namespace, now, limit, due_after=due_after).stream()
     return [due for doc in docs if (due := outbox.due_obligation(doc.id, doc.to_dict())) is not None]
 
 
@@ -735,6 +742,37 @@ def pending_page(client: Any, namespace: str, owner_key: str, limit: int, *, tra
     )
     docs = query.order_by('capture_at').order_by('segment_id').limit(limit).stream(transaction=transaction)
     return [doc.to_dict() for doc in docs]
+
+
+RECENT_PENDING_FIELDS = (
+    'capture_at',
+    'duration_seconds',
+    'enqueued_at',
+    'state',
+    'compute_decision',
+    'recovery_state',
+)
+
+
+def recent_pending(
+    client: Any, namespace: str, owner_key: str, since: float, limit: int, *, timeout: float | None = None
+) -> list[dict]:
+    """The owner's units not merged yet whose audio was captured at or after ``since``, earliest first.
+
+    Scheduling fields only, no content. Served by the owner pending index (``pending_nonterminal``): the
+    range sits on its first ordered field, so no new index is needed.
+    """
+    query = (
+        client.collection(f'{namespace}_jobs')
+        .where('owner_key', '==', owner_key)
+        .where('merge_pending', '==', True)
+        .where('capture_at', '>=', since)
+        .order_by('capture_at')
+        .order_by('segment_id')
+        .select(RECENT_PENDING_FIELDS)
+        .limit(max(1, min(limit, 160)))
+    )
+    return [doc.to_dict() for doc in query.stream(timeout=timeout, retry=None)]
 
 
 def first_ready_pending(client: Any, namespace: str, owner_key: str, *, transaction: Any = None) -> dict | None:
@@ -1007,7 +1045,7 @@ def is_policy_hold(job: dict[str, Any], now: float | None = None) -> bool:
     )
 
 
-def ready_for_capacity(client: Any, namespace: str, priority: int, now: float) -> int:
+def ready_for_capacity(client: Any, namespace: str, priority: int, now: float, *, cap: int | None = None) -> int:
     """Count work awaiting a first/re-authorized attempt, never held legacy debt.
 
     New admission explicitly records unattempted; existing workers already
@@ -1015,7 +1053,13 @@ def ready_for_capacity(client: Any, namespace: str, priority: int, now: float) -
     that authoritative state avoids a new eligibility bit that old workers
     would fail to clear during a mixed-version roll. Unmarked legacy jobs remain
     durable/drainable but cannot buy GPUs. This hint never grants paid compute.
+
+    ``cap`` limits the aggregation to that many index entries (SCA-6363): the answer is
+    ``min(true count, cap)`` and bills at most ``ceil(cap / 1000)`` reads. Callers pass a cap
+    strictly above their decision threshold (``config.batch_ready_count_cap.above``).
+    ``BATCH_READY_COUNT_CAP_ENABLED=false`` ignores it.
     """
+    limit = ready_count_cap(cap)
     query = (
         client.collection(f'{namespace}_jobs')
         .where('priority', '==', priority)
@@ -1024,13 +1068,15 @@ def ready_for_capacity(client: Any, namespace: str, priority: int, now: float) -
         .where('compute_decision.outcome', 'in', ['unattempted', 'allowed'])
         .where('available_at', '<=', now)
     )
+    if limit is not None:
+        query = query.limit(limit)
     count = query.count().get()[0][0].value
     # The pinned SDK decodes integer_value=0 through ``integer or double``,
     # yielding 0.0. Preserve that real empty result; do not coerce missing,
     # fractional, negative or otherwise malformed responses into capacity.
     if type(count) is float and count == 0.0:
         count = 0
-    if type(count) is not int or count < 0:
+    if type(count) is not int or count < 0 or (limit is not None and count > limit):
         raise ValueError('nonnegative integer capacity count required')
     return count
 
@@ -1168,7 +1214,7 @@ def is_queue_dispositioned(job: dict[str, Any]) -> bool:
     A completed terminal marker alone is insufficient: result_ready still owes
     its ordered commit. Unknown states remain measured, so schema drift fails closed.
     """
-    return job.get('state') in {'dead', 'quarantined', 'committed', 'privacy_blocked'}
+    return job.get('state') in {'dead', 'quarantined', 'quarantine_parked', 'committed', 'privacy_blocked'}
 
 
 def oldest_retry(client: Any, namespace: str, priority: int) -> float | None:
@@ -1215,6 +1261,11 @@ def is_terminal_empty(job: dict[str, Any]) -> bool:
     )
 
 
+def _index_not_ready(error: FailedPrecondition) -> bool:
+    message = str(error).lower()
+    return 'requires an index' in message or ('index' in message and ('not ready' in message or 'building' in message))
+
+
 @read_origin('job:batch_pipeline_store:timeliness_sample')
 def timeliness_sample(
     client: Any,
@@ -1240,7 +1291,8 @@ def timeliness_sample(
     the query, admission holds park in ``retry`` without ``retry_started_at`` (compute-failure retries are read
     by that field), and live ``vendor_held`` units are walked apart from active work. Results carry no enqueue
     time, so the projection leg reads the jobs behind its oldest committed rows; its counts clock from
-    ``committed_at``, a lower bound. ``truncated`` names a leg whose bounded prefix may hide an older unit.
+    ``committed_at``, a lower bound. ``truncated`` names a leg whose bounded prefix may hide an older unit;
+    an allowance staged-input index that is not ready degrades only its own stream and marks ``staged_input``.
     """
     jobs = client.collection(f'{namespace}_jobs')
     results = client.collection(f'{namespace}_results')
@@ -1388,15 +1440,49 @@ def timeliness_sample(
         quarantined_oldest = kept[0] if kept else docs[-1]['enqueued_at'] if over_sla['quarantined'] and docs else None
     else:
         quarantined_oldest = first(quarantined.where('enqueued_at', '>=', epoch), 'enqueued_at')
-    staged = [
-        first_valid_clock(
-            jobs.where('state', '==', state).where('recovery_state', 'in', ['held', 'failed_held']),
-            'enqueued_at',
-            lambda job: held_input_leg(job) is not None and staged_enqueue(job) is not None,
-            clock=staged_enqueue,
-        )
-        for state in ('quarantined', 'committed')
-    ]
+    staged_queries = (
+        *(
+            (None, jobs.where('state', '==', state).where('recovery_state', 'in', ['held', 'failed_held']))
+            for state in ('quarantined', 'committed')
+        ),
+        ('allowance_held', jobs.where('state', '==', 'allowance_held')),
+        (
+            'allowance_retry',
+            jobs.where('state', '==', 'retry')
+            .where('compute_decision.outcome', '==', 'held')
+            .where('compute_decision.reason', '==', 'allowance_exhausted'),
+        ),
+    )
+    staged = []
+    allowance_stream_missing = False
+    for stream, query in staged_queries:
+        try:
+            staged.append(
+                first_valid_clock(
+                    query,
+                    'enqueued_at',
+                    lambda job: held_input_leg(job) is not None and staged_enqueue(job) is not None,
+                    clock=staged_enqueue,
+                )
+            )
+        except FailedPrecondition as error:
+            # An allowance index that is missing or still building must not stale
+            # every other series. Its age is then incomplete, so mark it truncated.
+            if stream is None or not _index_not_ready(error):
+                raise
+            allowance_stream_missing = True
+            logger.warning(
+                'event=batch_timeliness_sample action=query outcome=degraded stream=%s reason=index_not_ready',
+                stream,
+            )
+            record_fallback(
+                component='firestore_read',
+                from_mode='batch_timeliness_staged_allowance',
+                to_mode='none',
+                reason='unavailable',
+                outcome='degraded',
+                log=logger,
+            )
     sample: dict[str, Any] = {
         # Bounded-prefix observations, not a distinct-row fleet census.
         'staged_input_clock_invalid': len(invalid_staged_clocks),
@@ -1431,7 +1517,7 @@ def timeliness_sample(
         'truncated': {
             'uncommitted': any(truncated for _, truncated in walks),
             'projection': projection_truncated,
-            'staged_input': bool(unclocked_staged_inputs),
+            'staged_input': bool(unclocked_staged_inputs) or allowance_stream_missing,
         },
     }
     return sample

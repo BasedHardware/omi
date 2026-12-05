@@ -18,6 +18,15 @@ for fragment in 'kind: Job'; do
   fi
 done
 
+# SCA-6184: the database switch renders only when set, and only in prod.
+[[ "$disabled" != *FIRESTORE_DATABASE_ID* ]] || { echo 'an unset firestoreDatabaseId rendered FIRESTORE_DATABASE_ID' >&2; exit 1; }
+[[ "$(render --set-string firestoreDatabaseId=omi-uc1)" == *'{name: FIRESTORE_DATABASE_ID, value: "omi-uc1"}'* ]] ||
+  { echo 'firestoreDatabaseId did not render FIRESTORE_DATABASE_ID' >&2; exit 1; }
+if helm template dev-omi-workerd "$chart" --namespace dev-omi-backend --set-string "image.digest=$digest" \
+    --set-string firestoreDatabaseId=omi-uc1 >/dev/null 2>&1; then
+  echo 'firestoreDatabaseId rendered outside prod' >&2; exit 1
+fi
+
 for switch in migration.enabled; do
   if result="$(render --set-string "$switch=false" 2>&1)" ||
       [[ "$result" != *"$switch:"* || "$result" != *boolean* ]]; then
@@ -36,6 +45,12 @@ first="$("$identity" --digest "$digest")"
 [[ "$first" == *"\"backend_go_tree\":\"$(git -C "$chart" rev-parse HEAD:backend-go)\""* ]] ||
   { echo 'release identity does not report the backend-go tree' >&2; exit 1; }
 rendered_of() { sed -E 's/.*"rendered_sha256":"([a-f0-9]{64})".*/\1/' <<<"$1"; }
+default_render="$(render)"
+render_hash() { printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1; }
+[[ "$(rendered_of "$first")" == "$(render_hash "$default_render")" ]] ||
+  { echo 'default release identity no longer matches the prod workerd render' >&2; exit 1; }
+[[ "$first" == "$("$identity" --digest "$digest" --chart deploy/workerd --release prod-omi-workerd)" ]] ||
+  { echo 'explicit workerd flags differ from the default identity' >&2; exit 1; }
 [[ "$(rendered_of "$first")" != "$(rendered_of "$("$identity" --digest "$other")")" ]] ||
   { echo 'release identity ignores the digest' >&2; exit 1; }
 release_values="$(mktemp)"
@@ -54,13 +69,15 @@ for bad in '--digest sha256:abc' "--digest $digest --ref no-such-ref" "--digest 
   if "$identity" $bad >/dev/null 2>&1; then echo "release identity accepted: $bad" >&2; exit 1; fi
 done
 
-# A synthetic commit whose backend-go tree differs only in values-prod.yaml. The identity must
-# report that tree and render it, while the working copy stays untouched.
+# A synthetic commit changes the default chart values and puts a copy of the original chart at
+# another path. The identity must report that tree and render the selected chart from it.
 repo_root="$(git -C "$chart" rev-parse --show-toplevel)"
 head_commit="$(git -C "$repo_root" rev-parse HEAD)"
 index="$(mktemp)"
 trap 'rm -f "$release_values" "$index"' EXIT
 GIT_INDEX_FILE="$index" git -C "$repo_root" read-tree "$head_commit"
+alt_chart=backend-go/deploy/identity-fixture
+GIT_INDEX_FILE="$index" git -C "$repo_root" read-tree --prefix="$alt_chart/" "$head_commit:backend-go/deploy/workerd"
 changed_blob="$( (git -C "$repo_root" show "$head_commit:backend-go/deploy/workerd/values-prod.yaml"; printf '# identity fixture\nreplicaCount: 3\n') |
   git -C "$repo_root" hash-object -w --stdin)"
 GIT_INDEX_FILE="$index" git -C "$repo_root" update-index --cacheinfo "100644,$changed_blob,backend-go/deploy/workerd/values-prod.yaml"
@@ -72,6 +89,14 @@ fixture="$("$identity" --digest "$digest" --ref "$fixture_commit")"
   { echo 'release identity does not follow --ref' >&2; exit 1; }
 [[ "$(rendered_of "$fixture")" != "$(rendered_of "$first")" ]] ||
   { echo 'release identity renders the working copy instead of the --ref tree' >&2; exit 1; }
+alt="$("$identity" --digest "$digest" --ref "$fixture_commit" --chart "$alt_chart")"
+[[ "$(rendered_of "$alt")" == "$(rendered_of "$first")" ]] ||
+  { echo 'release identity ignores the selected chart from --ref' >&2; exit 1; }
+renamed="$("$identity" --digest "$digest" --ref "$fixture_commit" --chart "$alt_chart" --release prod-omi-identity-fixture)"
+renamed_render="$(helm template prod-omi-identity-fixture "$chart" --namespace prod-omi-backend \
+  -f "$chart/values-prod.yaml" --set-string "image.digest=$digest")"
+[[ "$(rendered_of "$renamed")" == "$(render_hash "$renamed_render")" ]] ||
+  { echo 'release identity ignores the selected release name' >&2; exit 1; }
 # At install time the checkout must equal --ref: HEAD's worktree is not the fixture commit.
 "$identity" --digest "$digest" --check-worktree >/dev/null ||
   { echo 'release identity refused a clean checkout' >&2; exit 1; }

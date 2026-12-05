@@ -52,7 +52,6 @@ tests/unit/test_action_item_reminder_state_notifications.py	7.7
 tests/unit/test_action_item_sync_batch_reminder.py	7.7
 tests/unit/test_action_item_tool_result_bound.py	9.7
 tests/unit/test_action_item_tools_sanitization.py	10.7
-tests/unit/test_action_item_validity.py	3.7
 tests/unit/test_action_item_vector_best_effort.py	7.7
 tests/unit/test_action_items_batch_chunking.py	3.7
 tests/unit/test_action_items_bounded_scan.py	3.7
@@ -764,7 +763,6 @@ tests/unit/test_drift_check.py	2.7
 tests/unit/test_duplicate_capture_policy.py	11.7
 tests/unit/test_durable_queue.py	3.7
 tests/unit/test_durable_queue_substrate_contract.py	2.7
-tests/unit/test_edge_shadow.py	10.7
 tests/unit/test_edge_storm_preparation.py	2.7
 tests/unit/test_edit_tools_resilience.py	2.7
 tests/unit/test_email_preferences_routes.py	3.7
@@ -2185,7 +2183,6 @@ tests/unit/test_wave2_owner_memory_admission.py	7.7
 tests/unit/test_wave2_recap_integration.py	7.7
 tests/unit/test_wave2_speaker_cache_integration.py	3.7
 tests/unit/test_wave2_speaker_live_integration.py	9.7
-tests/unit/test_wave2_stt_vocabulary.py	11.7
 tests/unit/test_wear_device_reminder.py	7.7
 tests/unit/test_web_tool_model_text.py	10.7
 tests/unit/test_webhook_auto_disable.py	10.7
