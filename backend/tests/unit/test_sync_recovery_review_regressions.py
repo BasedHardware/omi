@@ -96,6 +96,7 @@ async def test_missing_recovered_audio_repair_counts_with_clamp_off(anchors, tmp
         lambda *a: (
             repair_context,
             {'segment': {'stt_language': 'en'}},
+            None,
         ),
     )
     staged = []

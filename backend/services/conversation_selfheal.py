@@ -330,8 +330,8 @@ def _evaluate_row(
             if finished_at <= (page_cutoff if page_cutoff.tzinfo else page_cutoff.replace(tzinfo=timezone.utc)):
                 counters['content_holding_over_12h'] += 1
     refusal = jobs_db.recovery_admission_refusal(uid, data, stale_cutoff)
-    if refusal is None:
-        return None
+    if refusal in (None, jobs_db.CLOSED_BATCH_EMPTY):
+        return refusal
     if has_content and refusal not in {'not_stale', 'no_finished_at', 'status', 'no_content'}:
         counters['skipped'] += 1
         _log_action('skipped', reason=refusal, uid=uid, conversation_id=row['conversation_id'])
@@ -418,12 +418,12 @@ def run_selfheal_tick(
                     counters['errors'] += 1
                     logger.error('selfheal deletion fence failed type=%s', type(error).__name__)
                     continue
-                if (
-                    _evaluate_row(row, now=now, stale_cutoff=stale_cutoff, page_cutoff=page_cutoff, counters=counters)
-                    is None
-                ):
+                refusal = _evaluate_row(
+                    row, now=now, stale_cutoff=stale_cutoff, page_cutoff=page_cutoff, counters=counters
+                )
+                if refusal in (None, jobs_db.CLOSED_BATCH_EMPTY):
                     if len(eligible) < MAX_ELIGIBLE_PER_TICK:
-                        eligible.append(row)
+                        eligible.append({**row, 'closed_batch_empty': True} if refusal else row)
                     elif content_due_scan or mode == 'heal':
                         # Resume after the considered window instead of the
                         # scan tail, so an eligible row behind the cap comes
@@ -597,6 +597,21 @@ def _act_on_eligible(
                 uid=row['uid'],
                 conversation_id=row['conversation_id'],
             )
+            continue
+        if row.get('closed_batch_empty'):
+            from utils.conversations import quiet_finalization
+
+            try:
+                if quiet_finalization.arm(
+                    row['uid'],
+                    row['conversation_id'],
+                    row['data'].get('listen_quiet_timeout_seconds', 120),
+                    firestore_client=firestore_client,
+                ):
+                    admitted += 1
+            except Exception as error:
+                counters['errors'] += 1
+                logger.warning('selfheal closed empty quiet arm failed type=%s', type(error).__name__)
             continue
         if len(pending) >= jobs_db.SELFHEAL_MAX_PENDING_VERIFICATIONS:
             deferred_at = index if deferred_at is None else deferred_at
