@@ -77,7 +77,7 @@ from utils.conversations.v3 import (
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers
 from utils.conversations.v3 import end_record, end_requests, live_tail, locked_append, size_check
-from utils.conversations.v3 import capture_device
+from utils.conversations.v3 import capture_device, finish_rewake
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -1383,6 +1383,8 @@ async def reconcile(
     # One held-sibling read allowance for the whole pass: every load attempt and its batch-cap retry share it.
     sibling_reads = _sibling_reads or SiblingReads()
     settlement_unscheduled = False
+    recordings: dict[str, Any] = {}
+    rewake = None
     if not on_open and not derive:
         await reliability_experiments.warm(uid)
         lean = reliability_experiments.enabled(reliability_experiments.LEAN_BUILDER_PASS_FLAG_KEY, uid)
@@ -1780,6 +1782,8 @@ async def reconcile(
             now=now,
         )
         pass_timing.mark('after')
+        if moved and not derive and not on_open:
+            rewake = partial(finish_rewake.after_moved, uid, recordings, moved)
         metrics.safe_metric(lambda: metrics.RECONCILES.labels('committed').inc())
         deferred = preview_wakes(rows, recordings)
     except Conflict as error:
@@ -1798,6 +1802,8 @@ async def reconcile(
                     lambda: logger.warning('v3 reconcile race wake failed exception_type=%s', type(dispatch).__name__)
                 )
                 raise error from dispatch
+            if not on_open:
+                rewake = partial(finish_rewake.after_raced, uid, recordings)
             metrics.safe_metric(lambda: metrics.RECONCILES.labels('raced').inc())
             metrics.safe_metric(lambda: metrics.RACES.labels(reason).inc())
             metrics.safe_metric(lambda: logger.info('v3 reconcile raced reason=%s', reason))
@@ -1848,6 +1854,9 @@ async def reconcile(
         raise
     finally:
         await _release_reconcile_lease(uid, key, token, primary_failed=primary_failed)
+        if rewake is not None:
+            # After the release, so the follow-up finds the builder lease free instead of answering busy.
+            await rewake()
     pass_timing.mark('tail')
     if smaller_seeds is not None:
         # Nothing was written and pending is still owed; the lease is released, so the retry can take it.
