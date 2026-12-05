@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import hashlib
 import json
 import os
@@ -43,6 +44,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 from unittest.mock import patch
 
@@ -475,7 +477,7 @@ def replay_custody(
     from config.batch_pipeline_providers import provider_config
     from config.policy import resolve_batch_policy
     from config.prerecorded_language import language_class
-    from database import batch_pipeline_intake
+    from database import batch_pipeline_intake, batch_privacy_cert
     from diarizer.batch_pipeline import PipelineWorker
     from diarizer.batch_pipeline_models import StagedAudio
     from testing.pipeline_sim.store import CustomerData, SimStore
@@ -678,6 +680,11 @@ def replay_custody(
         recovery_module, 'independent_ready', lambda: True  # production has the Soniox key and gate on
     ), patch.object(
         allowance_watch, 'enabled', lambda: False  # no free-allowance ledger for the lab owner
+    ), patch.object(
+        # The provider stage's vendor pre-call runs the real privacy authority over the lab's in-memory Firestore.
+        batch_privacy_cert,
+        'precall_for_item',
+        functools.partial(_precall_in_memory, batch_privacy_cert.precall_for_item, customer.client),
     ):
         artifacts.phase = 'provider'
         stage = ProviderSttStage(store, artifacts, allowed=lambda *_: True)
@@ -744,6 +751,10 @@ def _failure_of(job: Mapping) -> Optional[str]:
     if isinstance(failure, Mapping) and failure.get('reason'):
         return f"{failure.get('stage')}:{failure['reason']}"
     return None
+
+
+def _precall_in_memory(precall, client, _store, item, permit=None):
+    return precall(SimpleNamespace(client=client), item, permit)
 
 
 def _provider_failure(job: Mapping) -> Optional[str]:
