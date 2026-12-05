@@ -471,9 +471,15 @@ class PostHogCanarySyncTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(self.patches, [])
 
-    def test_dry_run_needs_the_exact_platform_build_on_all_functions(self):
+    def test_dry_run_reports_a_missing_exact_build_as_a_planned_add_without_writing(self):
         for inputs in self.inputs.values():
             inputs["canaryBuilds"]["value"] = "android:1695,ios:16950"
+        ok, msg = health.sync_posthog_canary_builds(["1695"], platform="ios", read_only=True, http_request=self.request)
+        self.assertTrue(ok)
+        self.assertIn("dry run would add ios:1695", msg)
+        self.assertEqual(self.patches, [])
+        for inputs in self.inputs.values():
+            inputs["canaryBuilds"]["value"] = 7
         ok, _ = health.sync_posthog_canary_builds(["1695"], platform="ios", read_only=True, http_request=self.request)
         self.assertFalse(ok)
         self.assertEqual(self.patches, [])

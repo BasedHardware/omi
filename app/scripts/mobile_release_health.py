@@ -1127,13 +1127,22 @@ def sync_posthog_canary_builds(
                 new_inputs[POSTHOG_CANARY_INPUT_KEY] = dict(kept, value=desired_csv)
                 call("PATCH", url, {"inputs": new_inputs})
                 updated += 1
+        would_add: set[str] = set()
         for url in urls:
             _, current_csv = read_inputs(url)
             entries = {item.strip() for item in current_csv.split(",") if item.strip()}
-            if not required <= entries or (not read_only and entries != set(filter(None, _merge_csv(current_csv).split(",")))):
+            if read_only:
+                # A dry run cannot PATCH, so a not-yet-exempted candidate is a
+                # planned add, not a failure; the live run still verifies it.
+                would_add |= required - entries
+                continue
+            if not required <= entries or entries != set(filter(None, _merge_csv(current_csv).split(","))):
                 raise ReleaseHealthError("canaryBuilds readback differs from the required configuration")
     except Exception as exc:  # noqa: BLE001
         return False, f"failed syncing/verifying {url}: {exc}"
+    if read_only:
+        planned = f"; dry run would add {','.join(sorted(would_add))}" if would_add else ""
+        return True, f"read canaryBuilds on all {len(urls)} functions (read-only){planned}"
     return True, f"verified canaryBuilds on all {len(urls)} functions (updated={updated})"
 
 
