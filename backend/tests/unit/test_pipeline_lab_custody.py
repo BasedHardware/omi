@@ -186,6 +186,7 @@ def _run(name: str, arm=()):
     raise KeyError(name)
 
 
+@pytest.mark.slow  # whole custody pipeline (real Silero VAD); over the fast-unit CPU limit
 def test_control_speech_keeps_its_worker_words():
     result = _run('control')
     (unit,) = result.units
@@ -196,6 +197,7 @@ def test_control_speech_keeps_its_worker_words():
     assert invented_report(result.segments)['invented_segments'] == 0
 
 
+@pytest.mark.slow  # whole custody pipeline (real Silero VAD); over the fast-unit CPU limit
 def test_red_unsupported_language_reaches_velma_through_recovery():
     """The reproduction itself: every step is the product's, the invented text carries the recovery label."""
     result = _run('red_unsupported_language')
@@ -208,6 +210,7 @@ def test_red_unsupported_language_reaches_velma_through_recovery():
     assert {(s['words_provider'], s['stage']) for s in result.segments} == {('legacy_sync', 'recovery')}
 
 
+@pytest.mark.slow  # whole custody pipeline (real Silero VAD); over the fast-unit CPU limit
 def test_red_empty_asr_reaches_velma_for_a_declared_english_speaker():
     result = _run('red_empty_asr')
     (unit,) = result.units
@@ -217,6 +220,7 @@ def test_red_empty_asr_reaches_velma_for_a_declared_english_speaker():
     assert {(s['words_provider'], s['stage']) for s in result.segments} == {('legacy_sync', 'recovery')}
 
 
+@pytest.mark.slow  # whole custody pipeline (real Silero VAD); over the fast-unit CPU limit
 def test_red_record_proof_freezes_und_and_reaches_velma():
     """The production route for a native record with an auto pin: one window's ja verdict freezes the unit und."""
     result = _run('red_record_proof')
@@ -227,6 +231,7 @@ def test_red_record_proof_freezes_und_and_reaches_velma():
     assert {(s['words_provider'], s['stage']) for s in result.segments} == {('legacy_sync', 'recovery')}
 
 
+@pytest.mark.slow  # whole custody pipeline (real Silero VAD); over the fast-unit CPU limit
 def test_prod_intake_routes_a_ja_unit_to_the_provider_stage():
     """backend-sync sets BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED: a ja unit never meets the worker there."""
     result = _run('prod_intake_ja')
@@ -241,6 +246,7 @@ SPEECH_FIRST = (('OMI_RELIABILITY_EXPERIMENTS', 'speech_first_lid'),)  # hashabl
 RED = ['red_unsupported_language', 'red_record_proof', 'red_empty_asr']
 
 
+@pytest.mark.slow  # whole custody pipeline (real Silero VAD); over the fast-unit CPU limit
 @pytest.mark.parametrize('name', RED)
 def test_near_silent_unit_invents_text_with_the_rule_off(name):
     """The reproduction: refused, record-proof and empty-ASR near-silent units reach Velma, which invents text."""
@@ -249,6 +255,7 @@ def test_near_silent_unit_invents_text_with_the_rule_off(name):
     assert report['invented_segments.provider.legacy_sync'] == report['invented_segments']
 
 
+@pytest.mark.slow  # whole custody pipeline (real Silero VAD); over the fast-unit CPU limit
 @pytest.mark.parametrize('name', RED)
 def test_near_silent_unit_invents_no_text_with_speech_first_lid(name):
     """The fix (SCA-6889): below the 1 s strict-VAD floor recovery closes the unit with no vendor call."""
