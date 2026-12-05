@@ -1,7 +1,7 @@
 // Home's card that offers Connect an Agent. It replaces the full-screen page that opened once a day
 // after onboarding: it waits in Home's prompt slot, after every more urgent prompt, until the person
-// connects something or dismisses it. The X points at the Settings gear, where Connect an Agent
-// stays.
+// connects something or swipes it away. Dismissing points at the Settings gear, where Connect an
+// Agent stays.
 
 import 'package:flutter/material.dart';
 
@@ -104,19 +104,13 @@ class _AgentCardState extends State<_AgentCard> {
     final l10n = context.l10n;
     return HomeRowShell(
       key: const ValueKey('home_agent_card'),
-      tile: AgentAppsTile(logos: homeAgentCardLogos(widget.gate.aiTools)),
+      tile: AgentAppsTile(logos: homeAgentCardLogos(widget.gate.aiTools), size: HomeRowShell.contentExtent),
       title: l10n.homeAgentCardTitle,
       titleMaxLines: 2,
       onTap: widget.onOpen,
-      semanticsLabel: l10n.homeAgentCardTitle,
-      actionTrailing: true,
-      trailing: OmiIconButton(
-        key: const ValueKey('home_agent_card_dismiss'),
-        icon: const Icon(Icons.close_rounded, size: 18),
-        label: l10n.dismiss,
-        color: OmiColors.textTertiary,
-        onPressed: widget.onDismiss,
-      ),
+      trailing: HomeRowShell.chevron(),
+      onDismiss: widget.onDismiss,
+      dismissLabel: l10n.dismiss,
     );
   }
 }

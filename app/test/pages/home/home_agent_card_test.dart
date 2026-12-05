@@ -75,12 +75,12 @@ void main() {
       expect(connected.isDone, isTrue);
     });
 
-    testWidgets('the X retires it and says where Connect an Agent lives', (tester) async {
+    testWidgets('swiping it away retires it and says where Connect an Agent lives', (tester) async {
       final gate = AgentCardGate(hasAnyConnection: () async => false);
       await tester.pumpWidget(_host(HomeAgentCard(fallback: fallback, gate: gate, hasConversation: true)));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('home_agent_card_dismiss')));
-      await tester.pump();
+      await tester.drag(find.byKey(const ValueKey('home_agent_card')), const Offset(-500, 0));
+      await tester.pumpAndSettle();
       expect(gate.isDone, isTrue);
       expect(find.byKey(const ValueKey('home_agent_card')), findsNothing);
       expect(find.text('fallback'), findsOneWidget);

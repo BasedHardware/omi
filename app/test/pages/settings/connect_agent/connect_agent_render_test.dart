@@ -187,18 +187,17 @@ void main() {
       );
 
   Widget templateGallery() => Scaffold(
-        appBar: AppBar(title: const Text('Home card templates')),
+        appBar: AppBar(title: const Text('Home rows')),
         body: ListView(
           padding: const EdgeInsets.only(bottom: 24),
           children: [
-            const Padding(padding: EdgeInsets.fromLTRB(20, 8, 20, 0), child: Text('Row')),
             HomeRowShell(
-              tile: tileIcon(Icons.credit_card),
+              tile: tileIcon(Icons.credit_card_off_outlined, color: OmiColors.danger),
               title: 'Your card was declined',
-              subtitle: 'Update it to get Pro back',
-              subtitleColor: OmiColors.danger,
-              actionTrailing: true,
-              trailing: HomeRowAction(label: 'Update', onPressed: () {}),
+              subtitle: 'Update it, or get Pro back for \$19 a month',
+              subtitleMaxLines: 2,
+              trailing: HomeRowShell.chevron(),
+              onTap: () {},
             ),
             HomeRowShell(
               tile: tileIcon(Icons.upload),
@@ -207,56 +206,169 @@ void main() {
               onTap: () {},
             ),
             HomeRowShell(
+              tile: tileIcon(Icons.multitrack_audio),
+              title: 'Teach Omi your voice',
+              trailing: HomeRowShell.chevron(),
+              onTap: () {},
+            ),
+            HomeRowShell(
               tile: tileIcon(Icons.record_voice_over_outlined),
               title: 'Questions for you',
-              subtitle: '3 waiting',
               trailing: HomeRowShell.chevron(),
               onTap: () {},
             ),
             HomeRowShell(
               tile: tileIcon(Icons.sensors_off_outlined),
               title: 'No recordings in 5 days',
-              subtitle: 'Check your Omi',
-              actionTrailing: true,
-              trailing: HomeRowAction(label: 'Check', onPressed: () {}),
+              subtitle: 'Check your Omi.',
+              trailing: HomeRowShell.chevron(),
+              onTap: () {},
             ),
             HomeRowShell(
-              tile: AgentAppsTile(logos: homeAgentCardLogos(null)),
+              tile: AgentAppsTile(logos: homeAgentCardLogos(null), size: HomeRowShell.contentExtent),
               title: 'Connect the AI tools you already use to Omi',
               titleMaxLines: 2,
+              trailing: HomeRowShell.chevron(),
               onTap: () {},
-              actionTrailing: true,
-              trailing: OmiIconButton(
-                icon: const Icon(Icons.close_rounded, size: 18),
-                label: 'Dismiss',
-                color: OmiColors.textTertiary,
-                onPressed: () {},
-              ),
-            ),
-            const Padding(padding: EdgeInsets.fromLTRB(20, 16, 20, 0), child: Text('Callout')),
-            HomeCalloutCard(
-              tile: const HomeRowTile(child: Text('🎁', style: TextStyle(fontSize: 20))),
-              title: 'Last day for your new-owner price',
-              body: "Pro's first year for \$99 ends today",
-              actions: [
-                OmiButton.secondary(label: 'Upgrade', size: OmiButtonSize.compact, pill: true, onPressed: () {}),
-              ],
-              onDismiss: () {},
-              onTap: () {},
-            ),
-            HomeCalloutCard(
-              tile: tileIcon(Icons.timelapse_rounded),
-              title: '250 of 300 free minutes used',
-              body: 'Resets Jan 1',
-              actions: [
-                OmiButton.secondary(label: 'Upgrade', size: OmiButtonSize.compact, pill: true, onPressed: () {}),
-              ],
               onDismiss: () {},
             ),
-            agentCallout(),
           ],
         ),
       );
+
+  Widget label(String text) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
+        child: Text(text, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
+      );
+
+  Widget gift() => const HomeRowTile(child: Text('🎁', style: TextStyle(fontSize: 20)));
+
+  /// The same geometry as a row with the colors turned over: the one prompt that is an offer.
+  Widget invertedRow({required Widget tile, required String title, required String subtitle}) => Padding(
+        padding: HomeRowShell.homeMargin,
+        child: Material(
+          color: OmiColors.accent,
+          shape: const RoundedRectangleBorder(borderRadius: OmiRadius.xlAll),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Row(children: [
+                tile,
+                const SizedBox(width: 12),
+                Expanded(
+                  child:
+                      Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                    Text(title, style: OmiType.callout.copyWith(color: OmiColors.onAccent)),
+                    const SizedBox(height: 3),
+                    Text(subtitle, style: OmiType.subhead.copyWith(color: OmiColors.onAccent.withValues(alpha: 0.6))),
+                  ]),
+                ),
+                Icon(Icons.chevron_right_rounded, color: OmiColors.onAccent.withValues(alpha: 0.5)),
+              ]),
+            ),
+          ),
+        ),
+      );
+
+  Widget valueChip(String text) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(color: OmiColors.surface3, borderRadius: OmiRadius.pillAll),
+        child: Text(text, style: OmiType.footnote.copyWith(fontWeight: FontWeight.w600)),
+      );
+
+  Widget minutesBar(double used, String resets) => Row(children: [
+        Expanded(
+          child: ClipRRect(
+            borderRadius: OmiRadius.pillAll,
+            child: LinearProgressIndicator(
+              value: used,
+              minHeight: 4,
+              backgroundColor: OmiColors.surface3,
+              color: OmiColors.textPrimary,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(resets, style: HomeRowShell.subtitleStyle),
+      ]);
+
+  Widget calloutOptions() => Scaffold(
+        appBar: AppBar(title: const Text('Callout options')),
+        body: ListView(
+          padding: const EdgeInsets.only(bottom: 24),
+          children: [
+            label('A · Plain row: like every other row; swipe to dismiss'),
+            HomeRowShell(
+              tile: gift(),
+              title: 'Last day for your new-owner price',
+              subtitle: "Pro's first year for \$99 ends today",
+              trailing: HomeRowShell.chevron(),
+              onTap: () {},
+            ),
+            HomeRowShell(
+              tile: tileIcon(Icons.timelapse_rounded),
+              title: '250 of 300 free minutes used',
+              subtitle: 'Resets Jan 1',
+              trailing: HomeRowShell.chevron(),
+              onTap: () {},
+            ),
+            label('B · Inverted row: same shape, colors turned over'),
+            invertedRow(
+              tile: Container(
+                width: 36,
+                height: 36,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: OmiColors.onAccent.withValues(alpha: 0.08),
+                  borderRadius: OmiRadius.mdAll,
+                ),
+                child: const Text('🎁', style: TextStyle(fontSize: 20)),
+              ),
+              title: 'Last day for your new-owner price',
+              subtitle: "Pro's first year for \$99 ends today",
+            ),
+            label('C · Value chip: the offer itself where the chevron goes'),
+            HomeRowShell(
+              tile: gift(),
+              title: 'Pro for your first year',
+              subtitle: 'New-owner price ends today',
+              trailing: valueChip('\$99'),
+              onTap: () {},
+            ),
+            HomeRowShell(
+              tile: tileIcon(Icons.timelapse_rounded),
+              title: '50 free minutes left',
+              subtitle: 'Resets Jan 1',
+              trailing: valueChip('Upgrade'),
+              onTap: () {},
+            ),
+            label('D · Progress row: the number as a bar'),
+            HomeRowShell(
+              tile: tileIcon(Icons.timelapse_rounded),
+              title: '250 of 300 free minutes used',
+              subtitleWidget: minutesBar(250 / 300, 'Resets Jan 1'),
+              trailing: HomeRowShell.chevron(),
+              onTap: () {},
+            ),
+          ],
+        ),
+      );
+
+  testWidgets('T2 callout options', (tester) async {
+    await pump(tester, FakeAgentBackend(), home: Builder(builder: (_) => calloutOptions()));
+    tester.view.physicalSize = const Size(390, 900);
+    await settle(tester);
+    await shoot(tester, 't2-callout-options');
+  });
+
+  testWidgets('T2L callout options, light', (tester) async {
+    await pump(tester, FakeAgentBackend(),
+        home: Builder(builder: (_) => calloutOptions()), brightness: Brightness.light);
+    tester.view.physicalSize = const Size(390, 900);
+    await settle(tester);
+    await shoot(tester, 't2l-callout-options-light');
+  });
 
   testWidgets('X1 agent card as a callout', (tester) async {
     await pump(
@@ -269,7 +381,7 @@ void main() {
 
   testWidgets('T1 Home card templates', (tester) async {
     await pump(tester, FakeAgentBackend(), home: templateGallery());
-    tester.view.physicalSize = const Size(390, 1040);
+    tester.view.physicalSize = const Size(390, 640);
     await settle(tester);
     await shoot(tester, 't1-home-card-templates');
   });
@@ -277,7 +389,7 @@ void main() {
   testWidgets('T1L Home card templates, light', (tester) async {
     await pump(tester, FakeAgentBackend(),
         home: Builder(builder: (_) => templateGallery()), brightness: Brightness.light);
-    tester.view.physicalSize = const Size(390, 1040);
+    tester.view.physicalSize = const Size(390, 640);
     await settle(tester);
     await shoot(tester, 't1l-home-card-templates-light');
   });
@@ -294,7 +406,7 @@ void main() {
 
   testWidgets('H2 gear callout after dismissing the card, light', (tester) async {
     await pump(tester, FakeAgentBackend(), home: homeWithCard(GlobalKey()), brightness: Brightness.light);
-    await tester.tap(find.byKey(const ValueKey('home_agent_card_dismiss')));
+    await tester.drag(find.byKey(const ValueKey('home_agent_card')), const Offset(-500, 0));
     await settle(tester);
     expect(find.byKey(const ValueKey('home_agent_card')), findsNothing);
     await shoot(tester, 'h2-gear-callout-light');

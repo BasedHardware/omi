@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 
 import 'package:omi/ui/ui.dart';
 
@@ -21,6 +22,9 @@ class HomeRowShell extends StatelessWidget {
     this.actionTrailing = false,
     this.margin = homeMargin,
     this.titleMaxLines = 1,
+    this.subtitleMaxLines = 1,
+    this.onDismiss,
+    this.dismissLabel,
   });
 
   /// Home's gap above a row and its sides.
@@ -56,6 +60,16 @@ class HomeRowShell extends StatelessWidget {
   /// A prompt whose title is its whole message may wrap to two lines; list rows keep one.
   final int titleMaxLines;
 
+  /// A prompt whose subtitle says what to do may wrap to two lines; list rows keep one.
+  final int subtitleMaxLines;
+
+  /// Makes the row dismissible: swiping it toward the start retires it (screen readers get a
+  /// Dismiss action). Null for a row that leaves only once it is resolved.
+  final VoidCallback? onDismiss;
+
+  /// The screen-reader name of the dismiss action; defaults to the platform's "Dismiss".
+  final String? dismissLabel;
+
   /// The subtitle style of every Home row, the conversation meta line included.
   static TextStyle get subtitleStyle => OmiType.subhead.copyWith(color: OmiColors.textTertiary);
 
@@ -75,11 +89,13 @@ class HomeRowShell extends StatelessWidget {
             : Text(
                 subtitle!,
                 style: subtitleColor == null ? subtitleStyle : subtitleStyle.copyWith(color: subtitleColor),
-                maxLines: 1,
+                maxLines: subtitleMaxLines,
                 overflow: TextOverflow.ellipsis,
               ));
-    return Padding(
-      padding: margin,
+    final onDismiss = this.onDismiss;
+    final dismissName = dismissLabel ?? MaterialLocalizations.of(context).modalBarrierDismissLabel;
+    final card = Semantics(
+      customSemanticsActions: onDismiss == null ? null : {CustomSemanticsAction(label: dismissName): onDismiss},
       child: Semantics(
         button: onTap != null,
         label: semanticsLabel ?? [title, if (subtitle != null) subtitle].join(', '),
@@ -124,7 +140,34 @@ class HomeRowShell extends StatelessWidget {
         ),
       ),
     );
+    return Padding(
+      padding: margin,
+      child: onDismiss == null
+          ? card
+          : Dismissible(
+              key: ValueKey('home_row_dismiss_$title'),
+              direction: DismissDirection.endToStart,
+              onDismissed: (_) => onDismiss(),
+              background: _DismissBackground(label: dismissName),
+              child: card,
+            ),
+    );
   }
+}
+
+/// What shows under a row while it is swiped away: a close glyph at the trailing edge.
+class _DismissBackground extends StatelessWidget {
+  const _DismissBackground({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        alignment: AlignmentDirectional.centerEnd,
+        padding: const EdgeInsetsDirectional.only(end: OmiSpacing.xl),
+        decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.xlAll),
+        child: ExcludeSemantics(child: Icon(Icons.close_rounded, color: OmiColors.textSecondary)),
+      );
 }
 
 /// The 36pt rounded tile at a row's start, holding an emoji, an icon, a dot or a ring.
