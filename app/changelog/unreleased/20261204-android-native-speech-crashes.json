@@ -1,0 +1,4 @@
+{
+  "change": "Fixes crashes during recording and on-device speech recognition on affected Android phones.",
+  "platforms": ["android"]
+}

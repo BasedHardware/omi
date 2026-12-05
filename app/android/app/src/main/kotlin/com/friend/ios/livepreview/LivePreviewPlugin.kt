@@ -231,6 +231,7 @@ private class OnDeviceSession(
 
     @Volatile private var output: OutputStream? = null
     @Volatile private var stopped = false
+    private var input: ParcelFileDescriptor? = null
     private var restartPending = false
     private var audioOriginMs: Long? = null
 
@@ -295,6 +296,11 @@ private class OnDeviceSession(
             recognizer.setRecognitionListener(listener)
             recognizer.startListening(intent)
         }
+        // startListening queues the Intent. The read descriptor must survive
+        // until the service consumes it, including a delayed service bind.
+        val oldInput = input
+        input = pipe[0]
+        oldInput?.close()
         audioOriginMs = null
         val previous = output
         output = ParcelFileDescriptor.AutoCloseOutputStream(write)
@@ -352,5 +358,9 @@ private class OnDeviceSession(
         writer.shutdown()
         runCatching { recognizer.cancel() }
         runCatching { recognizer.destroy() }
+        // Let already-queued main-looper start messages marshal the descriptor.
+        val read = input
+        input = null
+        main.post { runCatching { read?.close() } }
     }
 }

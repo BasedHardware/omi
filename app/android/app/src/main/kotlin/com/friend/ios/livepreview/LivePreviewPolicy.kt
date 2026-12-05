@@ -55,7 +55,7 @@ object LivePreviewPolicy {
 
     /**
      * Starts a recognizer on a fresh pipe: [start] receives the read end. On
-     * success the read end is closed (the service holds its own duplicate) and
+     * success the caller retains the read end for deferred Binder marshalling and
      * the write end returned; if [start] throws, BOTH ends are closed and the
      * error rethrown, so a failed (re)start never leaks descriptors.
      */
@@ -67,7 +67,6 @@ object LivePreviewPolicy {
             runCatching { write.close() }
             throw error
         }
-        runCatching { read.close() }
         return write
     }
 

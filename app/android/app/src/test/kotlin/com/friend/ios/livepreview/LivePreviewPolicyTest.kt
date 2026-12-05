@@ -92,13 +92,13 @@ class LivePreviewPolicyTest {
         assertEquals(1, write.closed)
     }
 
-    @Test fun `a started recognizer keeps only the write end`() {
+    @Test fun `deferred start can still marshal its read end after startListening returns`() {
         val read = Fd()
         val write = Fd()
         var handed: Fd? = null
         assertSame(write, LivePreviewPolicy.startOnPipe(read, write) { handed = it })
         assertSame(read, handed)
-        assertEquals(1, read.closed)
+        assertEquals(0, read.closed)
         assertEquals(0, write.closed)
     }
 }
