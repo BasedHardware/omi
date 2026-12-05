@@ -12616,8 +12616,8 @@
     "phoneOnlyTranscribeAll": "అన్నింటినీ ట్రాన్స్‌క్రైబ్ చేయండి",
     "phoneOnlyTranscribeBoth": "రెండింటినీ ట్రాన్స్‌క్రైబ్ చేయండి",
     "phoneOnlyRemindLater": "3 రోజుల తర్వాత గుర్తు చేయండి",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "ఆడియోను సేవ్ చేయండి",
+    "phoneOnlySaveAll": "అన్నీ సేవ్ చేయండి",
+    "phoneOnlySaveFailed": "ఆడియోను సేవ్ చేయడానికి విఫలమైంది.",
+    "phoneOnlyTooOld": "ట్రాన్‌స్క్రిప్ట్ చేయడానికి చాలా పాతది"
 }

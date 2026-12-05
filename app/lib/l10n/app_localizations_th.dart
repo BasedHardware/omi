@@ -17009,14 +17009,14 @@ class AppLocalizationsTh extends AppLocalizations {
   String get phoneOnlyRemindLater => 'เตือนฉันในอีก 3 วัน';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'บันทึกเสียง';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'บันทึกทั้งหมด';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'บันทึกเสียงไม่สำเร็จ';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'เก่าเกินกว่าจะถอดเสียงได้';
 }

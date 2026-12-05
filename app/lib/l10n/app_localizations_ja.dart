@@ -16834,14 +16834,14 @@ class AppLocalizationsJa extends AppLocalizations {
   String get phoneOnlyRemindLater => '3日後にリマインド';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => '音声を保存';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'すべて保存';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => '音声を保存できませんでした。';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => '文字起こしの期限を過ぎています';
 }

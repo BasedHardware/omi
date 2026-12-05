@@ -5110,8 +5110,8 @@
     "phoneOnlyTranscribeAll": "Phiên âm tất cả",
     "phoneOnlyTranscribeBoth": "Phiên âm cả hai",
     "phoneOnlyRemindLater": "Nhắc tôi sau 3 ngày",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "Lưu âm thanh",
+    "phoneOnlySaveAll": "Lưu tất cả",
+    "phoneOnlySaveFailed": "Không thể lưu âm thanh.",
+    "phoneOnlyTooOld": "Quá cũ để phiên âm"
 }

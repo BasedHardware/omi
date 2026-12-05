@@ -5110,8 +5110,8 @@
     "phoneOnlyTranscribeAll": "सभी ट्रांसक्राइब करें",
     "phoneOnlyTranscribeBoth": "दोनों ट्रांसक्राइब करें",
     "phoneOnlyRemindLater": "3 दिन बाद मुझे याद दिलाएं",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "ऑडियो सहेजें",
+    "phoneOnlySaveAll": "सभी सहेजें",
+    "phoneOnlySaveFailed": "ऑडियो सहेजने में विफल।",
+    "phoneOnlyTooOld": "ट्रांसक्राइब करने के लिए बहुत पुराना"
 }

@@ -5145,8 +5145,8 @@
     "phoneOnlyTranscribeAll": "Tümünü Yazıya Dök",
     "phoneOnlyTranscribeBoth": "İkisini de Yazıya Dök",
     "phoneOnlyRemindLater": "3 Gün Sonra Hatırlat",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "Sesi kaydet",
+    "phoneOnlySaveAll": "Tümünü Kaydet",
+    "phoneOnlySaveFailed": "Ses kaydedilemedi.",
+    "phoneOnlyTooOld": "Transkripsiyon için çok eski"
 }

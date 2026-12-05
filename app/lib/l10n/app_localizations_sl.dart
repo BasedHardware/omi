@@ -17122,14 +17122,14 @@ class AppLocalizationsSl extends AppLocalizations {
   String get phoneOnlyRemindLater => 'Opomni me čez 3 dneve';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'Shrani zvok';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'Shrani vse';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'Shranjevanje zvoka ni uspelo.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'Prestar za prepis';
 }

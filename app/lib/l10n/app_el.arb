@@ -5110,8 +5110,8 @@
     "phoneOnlyTranscribeAll": "Μεταγραφή όλων",
     "phoneOnlyTranscribeBoth": "Μεταγραφή και των δύο",
     "phoneOnlyRemindLater": "Υπενθυμίστε μου σε 3 ημέρες",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "Αποθήκευση ήχου",
+    "phoneOnlySaveAll": "Αποθήκευση όλων",
+    "phoneOnlySaveFailed": "Αποτυχία αποθήκευσης ήχου.",
+    "phoneOnlyTooOld": "Πολύ παλιό για απομαγνητοφώνηση"
 }

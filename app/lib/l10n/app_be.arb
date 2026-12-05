@@ -12616,8 +12616,8 @@
     "phoneOnlyTranscribeAll": "Расшыфраваць усе",
     "phoneOnlyTranscribeBoth": "Расшыфраваць абодва",
     "phoneOnlyRemindLater": "Нагадаць праз 3 дні",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "Захаваць аўдыё",
+    "phoneOnlySaveAll": "Захаваць усё",
+    "phoneOnlySaveFailed": "Не ўдалося захаваць аўдыё.",
+    "phoneOnlyTooOld": "Занадта стары для расшыфроўкі"
 }

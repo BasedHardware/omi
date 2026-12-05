@@ -17142,14 +17142,14 @@ class AppLocalizationsNl extends AppLocalizations {
   String get phoneOnlyRemindLater => 'Herinner mij over 3 dagen';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'Audio opslaan';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'Alles opslaan';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'Kan de audio niet opslaan.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'Te oud om te transcriberen';
 }

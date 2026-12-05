@@ -5110,8 +5110,8 @@
     "phoneOnlyTranscribeAll": "Transcriu-ho tot",
     "phoneOnlyTranscribeBoth": "Transcriu ambdues",
     "phoneOnlyRemindLater": "Recorda-m'ho d'aquí a 3 dies",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "Desar l'àudio",
+    "phoneOnlySaveAll": "Desa-ho tot",
+    "phoneOnlySaveFailed": "No s'ha pogut desar l'àudio.",
+    "phoneOnlyTooOld": "Massa antic per transcriure"
 }

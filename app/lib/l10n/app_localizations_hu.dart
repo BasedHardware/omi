@@ -17158,14 +17158,14 @@ class AppLocalizationsHu extends AppLocalizations {
   String get phoneOnlyRemindLater => 'Emlékeztess 3 nap múlva';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'Hang mentése';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'Összes mentése';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'A hang mentése sikertelen.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'Túl régi az átíráshoz';
 }

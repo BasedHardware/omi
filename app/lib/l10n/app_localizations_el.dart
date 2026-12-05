@@ -17215,14 +17215,14 @@ class AppLocalizationsEl extends AppLocalizations {
   String get phoneOnlyRemindLater => 'Υπενθυμίστε μου σε 3 ημέρες';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'Αποθήκευση ήχου';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'Αποθήκευση όλων';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'Αποτυχία αποθήκευσης ήχου.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'Πολύ παλιό για απομαγνητοφώνηση';
 }

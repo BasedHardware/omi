@@ -12616,8 +12616,8 @@
     "phoneOnlyTranscribeAll": "அனைத்தையும் எழுத்துப்பெயர்க்கவும்",
     "phoneOnlyTranscribeBoth": "இரண்டையும் எழுத்துப்பெயர்க்கவும்",
     "phoneOnlyRemindLater": "3 நாட்களில் நினைவூட்டவும்",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "ஆடியோவைச் சேமிக்கவும்",
+    "phoneOnlySaveAll": "அனைத்தையும் சேமிக்கவும்",
+    "phoneOnlySaveFailed": "ஆடியோவைச் சேமிக்க முடியவில்லை.",
+    "phoneOnlyTooOld": "எழுத்து மாற்றுவதற்கு மிகவும் பழையது"
 }

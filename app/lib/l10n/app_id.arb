@@ -5145,8 +5145,8 @@
     "phoneOnlyTranscribeAll": "Transkripsikan Semua",
     "phoneOnlyTranscribeBoth": "Transkripsikan Keduanya",
     "phoneOnlyRemindLater": "Ingatkan Saya dalam 3 Hari",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "Simpan audio",
+    "phoneOnlySaveAll": "Simpan Semua",
+    "phoneOnlySaveFailed": "Gagal menyimpan audio.",
+    "phoneOnlyTooOld": "Terlalu lama untuk ditranskripsi"
 }

@@ -17132,14 +17132,14 @@ class AppLocalizationsLv extends AppLocalizations {
   String get phoneOnlyRemindLater => 'Atgādināt pēc 3 dienām';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'Saglabāt audio';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'Saglabāt visu';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'Neizdevās saglabāt audio.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'Pārāk vecs transkribēšanai';
 }

@@ -17172,14 +17172,14 @@ class AppLocalizationsRo extends AppLocalizations {
   String get phoneOnlyRemindLater => 'Amintește-mi în 3 zile';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'Salvează audio';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'Salvează tot';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'Nu s-a putut salva audio-ul.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'Prea veche pentru transcriere';
 }

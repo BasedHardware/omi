@@ -5110,8 +5110,8 @@
     "phoneOnlyTranscribeAll": "Transkribēt visus",
     "phoneOnlyTranscribeBoth": "Transkribēt abus",
     "phoneOnlyRemindLater": "Atgādināt pēc 3 dienām",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "Saglabāt audio",
+    "phoneOnlySaveAll": "Saglabāt visu",
+    "phoneOnlySaveFailed": "Neizdevās saglabāt audio.",
+    "phoneOnlyTooOld": "Pārāk vecs transkribēšanai"
 }

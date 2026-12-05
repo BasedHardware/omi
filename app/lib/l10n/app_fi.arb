@@ -5110,8 +5110,8 @@
     "phoneOnlyTranscribeAll": "Litteroi kaikki",
     "phoneOnlyTranscribeBoth": "Litteroi molemmat",
     "phoneOnlyRemindLater": "Muistuta 3 päivän kuluttua",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "Tallenna ääni",
+    "phoneOnlySaveAll": "Tallenna kaikki",
+    "phoneOnlySaveFailed": "Äänen tallentaminen epäonnistui.",
+    "phoneOnlyTooOld": "Liian vanha litteroitavaksi"
 }

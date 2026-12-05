@@ -17166,14 +17166,14 @@ class AppLocalizationsMk extends AppLocalizations {
   String get phoneOnlyRemindLater => 'Потсети ме за 3 дена';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'Зачувај аудио';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'Зачувај сè';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'Не успеа да се зачува аудиото.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'Премногу старо за транскрибирање';
 }

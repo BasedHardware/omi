@@ -12616,8 +12616,8 @@
     "phoneOnlyTranscribeAll": "Препиши ги сите",
     "phoneOnlyTranscribeBoth": "Препиши ги двете",
     "phoneOnlyRemindLater": "Потсети ме за 3 дена",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "Зачувај аудио",
+    "phoneOnlySaveAll": "Зачувај сè",
+    "phoneOnlySaveFailed": "Не успеа да се зачува аудиото.",
+    "phoneOnlyTooOld": "Премногу старо за транскрибирање"
 }

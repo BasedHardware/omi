@@ -12616,8 +12616,8 @@
     "phoneOnlyTranscribeAll": "رونویسی همه",
     "phoneOnlyTranscribeBoth": "رونویسی هر دو",
     "phoneOnlyRemindLater": "یادآوری در ۳ روز دیگر",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "ذخیره صدا",
+    "phoneOnlySaveAll": "ذخیره همه",
+    "phoneOnlySaveFailed": "خطا در ذخیره صدا.",
+    "phoneOnlyTooOld": "برای رونویس بسیار قدیمی است"
 }

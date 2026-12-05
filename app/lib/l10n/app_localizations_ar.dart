@@ -16987,14 +16987,14 @@ class AppLocalizationsAr extends AppLocalizations {
   String get phoneOnlyRemindLater => 'ذكّرني بعد 3 أيام';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'حفظ الصوت';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'حفظ الكل';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'فشل حفظ الصوت.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'قديم جدًا للنسخ';
 }

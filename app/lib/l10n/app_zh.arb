@@ -5110,8 +5110,8 @@
     "phoneOnlyTranscribeAll": "全部转录",
     "phoneOnlyTranscribeBoth": "两条都转录",
     "phoneOnlyRemindLater": "3 天后提醒我",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "保存音频",
+    "phoneOnlySaveAll": "保存全部",
+    "phoneOnlySaveFailed": "无法保存音频。",
+    "phoneOnlyTooOld": "录音过旧，无法转写"
 }

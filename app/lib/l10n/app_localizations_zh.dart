@@ -16805,14 +16805,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get phoneOnlyRemindLater => '3 天后提醒我';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => '保存音频';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => '保存全部';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => '无法保存音频。';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => '录音过旧，无法转写';
 }

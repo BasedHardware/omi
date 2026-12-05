@@ -17234,14 +17234,14 @@ class AppLocalizationsTl extends AppLocalizations {
   String get phoneOnlyRemindLater => 'Ipaalala sa Akin sa Loob ng 3 Araw';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'I-save ang audio';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'I-save ang Lahat';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'Nabigo ang pagsave ng audio.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'Masyadong luma upang i-transcribe';
 }

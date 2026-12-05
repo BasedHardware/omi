@@ -17092,14 +17092,14 @@ class AppLocalizationsFa extends AppLocalizations {
   String get phoneOnlyRemindLater => 'یادآوری در ۳ روز دیگر';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'ذخیره صدا';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'ذخیره همه';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'خطا در ذخیره صدا.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'برای رونویس بسیار قدیمی است';
 }

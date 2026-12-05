@@ -17118,14 +17118,14 @@ class AppLocalizationsBs extends AppLocalizations {
   String get phoneOnlyRemindLater => 'Podsjeti me za 3 dana';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'Sačuvaj audio';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'Sačuvaj sve';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'Nije uspelo čuvanje audio zapisa.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'Suviše staro za transkribiranje';
 }

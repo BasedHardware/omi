@@ -17087,14 +17087,14 @@ class AppLocalizationsEt extends AppLocalizations {
   String get phoneOnlyRemindLater => 'Meenuta 3 päeva pärast';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'Salvesta heli';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'Salvesta kõik';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'Heli salvestamine ebaõnnestus.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'Liiga vana transkribeerimiseks';
 }

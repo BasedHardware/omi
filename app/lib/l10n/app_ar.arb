@@ -5110,8 +5110,8 @@
     "phoneOnlyTranscribeAll": "تفريغ الكل",
     "phoneOnlyTranscribeBoth": "تفريغ كليهما",
     "phoneOnlyRemindLater": "ذكّرني بعد 3 أيام",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "حفظ الصوت",
+    "phoneOnlySaveAll": "حفظ الكل",
+    "phoneOnlySaveFailed": "فشل حفظ الصوت.",
+    "phoneOnlyTooOld": "قديم جدًا للنسخ"
 }

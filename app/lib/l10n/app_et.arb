@@ -5110,8 +5110,8 @@
     "phoneOnlyTranscribeAll": "Transkribeeri kõik",
     "phoneOnlyTranscribeBoth": "Transkribeeri mõlemad",
     "phoneOnlyRemindLater": "Meenuta 3 päeva pärast",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "Salvesta heli",
+    "phoneOnlySaveAll": "Salvesta kõik",
+    "phoneOnlySaveFailed": "Heli salvestamine ebaõnnestus.",
+    "phoneOnlyTooOld": "Liiga vana transkribeerimiseks"
 }

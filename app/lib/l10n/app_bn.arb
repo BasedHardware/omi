@@ -12616,8 +12616,8 @@
     "phoneOnlyTranscribeAll": "সব ট্রান্সক্রাইব করুন",
     "phoneOnlyTranscribeBoth": "দুটোই ট্রান্সক্রাইব করুন",
     "phoneOnlyRemindLater": "৩ দিন পরে মনে করিয়ে দিন",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "অডিও সংরক্ষণ করুন",
+    "phoneOnlySaveAll": "সব সংরক্ষণ করুন",
+    "phoneOnlySaveFailed": "অডিও সংরক্ষণ করতে ব্যর্থ।",
+    "phoneOnlyTooOld": "ট্রান্সক্রাইব করার জন্য খুব পুরনো"
 }

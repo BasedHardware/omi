@@ -17161,14 +17161,14 @@ class AppLocalizationsTe extends AppLocalizations {
   String get phoneOnlyRemindLater => '3 రోజుల తర్వాత గుర్తు చేయండి';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'ఆడియోను సేవ్ చేయండి';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'అన్నీ సేవ్ చేయండి';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'ఆడియోను సేవ్ చేయడానికి విఫలమైంది.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'ట్రాన్‌స్క్రిప్ట్ చేయడానికి చాలా పాతది';
 }

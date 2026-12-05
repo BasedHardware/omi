@@ -5110,8 +5110,8 @@
     "phoneOnlyTranscribeAll": "Alles transcriberen",
     "phoneOnlyTranscribeBoth": "Beide transcriberen",
     "phoneOnlyRemindLater": "Herinner mij over 3 dagen",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "Audio opslaan",
+    "phoneOnlySaveAll": "Alles opslaan",
+    "phoneOnlySaveFailed": "Kan de audio niet opslaan.",
+    "phoneOnlyTooOld": "Te oud om te transcriberen"
 }

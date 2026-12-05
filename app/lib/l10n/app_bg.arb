@@ -5110,8 +5110,8 @@
     "phoneOnlyTranscribeAll": "Транскрибирайте всички",
     "phoneOnlyTranscribeBoth": "Транскрибирайте и двата",
     "phoneOnlyRemindLater": "Напомнете ми след 3 дни",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "Запази аудио",
+    "phoneOnlySaveAll": "Запази всички",
+    "phoneOnlySaveFailed": "Неуспешно запазване на аудио.",
+    "phoneOnlyTooOld": "Твърде старо за транскрибиране"
 }

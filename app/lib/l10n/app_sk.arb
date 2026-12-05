@@ -5110,8 +5110,8 @@
     "phoneOnlyTranscribeAll": "Prepísať všetky",
     "phoneOnlyTranscribeBoth": "Prepísať obe",
     "phoneOnlyRemindLater": "Pripomenúť mi o 3 dni",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "Uložiť audio",
+    "phoneOnlySaveAll": "Uložiť všetko",
+    "phoneOnlySaveFailed": "Nepodarilo sa uložiť audio.",
+    "phoneOnlyTooOld": "Príliš stará na prepis"
 }

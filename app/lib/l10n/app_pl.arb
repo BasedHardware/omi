@@ -5145,8 +5145,8 @@
     "phoneOnlyTranscribeAll": "Transkrybuj wszystkie",
     "phoneOnlyTranscribeBoth": "Transkrybuj oba",
     "phoneOnlyRemindLater": "Przypomnij mi za 3 dni",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "Zapisz audio",
+    "phoneOnlySaveAll": "Zapisz wszystkie",
+    "phoneOnlySaveFailed": "Nie udało się zapisać audio.",
+    "phoneOnlyTooOld": "Za stare do transkrypcji"
 }

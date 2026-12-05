@@ -5206,8 +5206,8 @@
     "phoneOnlyTranscribeAll": "Összes átírása",
     "phoneOnlyTranscribeBoth": "Mindkettő átírása",
     "phoneOnlyRemindLater": "Emlékeztess 3 nap múlva",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "Hang mentése",
+    "phoneOnlySaveAll": "Összes mentése",
+    "phoneOnlySaveFailed": "A hang mentése sikertelen.",
+    "phoneOnlyTooOld": "Túl régi az átíráshoz"
 }

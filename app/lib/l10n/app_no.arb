@@ -5110,8 +5110,8 @@
     "phoneOnlyTranscribeAll": "Transkriber alle",
     "phoneOnlyTranscribeBoth": "Transkriber begge",
     "phoneOnlyRemindLater": "Påminn meg om 3 dager",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "Lagre lyd",
+    "phoneOnlySaveAll": "Lagre alle",
+    "phoneOnlySaveFailed": "Kunne ikke lagre lyden.",
+    "phoneOnlyTooOld": "For gammelt til å transkriberes"
 }

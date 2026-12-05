@@ -17182,14 +17182,14 @@ class AppLocalizationsCa extends AppLocalizations {
   String get phoneOnlyRemindLater => 'Recorda-m\'ho d\'aquí a 3 dies';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'Desar l\'àudio';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'Desa-ho tot';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'No s\'ha pogut desar l\'àudio.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'Massa antic per transcriure';
 }

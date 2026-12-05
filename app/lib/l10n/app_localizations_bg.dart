@@ -17153,14 +17153,14 @@ class AppLocalizationsBg extends AppLocalizations {
   String get phoneOnlyRemindLater => 'Напомнете ми след 3 дни';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'Запази аудио';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'Запази всички';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'Неуспешно запазване на аудио.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'Твърде старо за транскрибиране';
 }

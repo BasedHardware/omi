@@ -17123,14 +17123,14 @@ class AppLocalizationsLt extends AppLocalizations {
   String get phoneOnlyRemindLater => 'Priminti po 3 dienų';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'Išsaugoti garsą';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'Išsaugoti viską';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'Nepavyko išsaugoti garso.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'Transkribavimui per senas';
 }

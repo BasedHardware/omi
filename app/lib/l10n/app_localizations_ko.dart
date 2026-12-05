@@ -16842,14 +16842,14 @@ class AppLocalizationsKo extends AppLocalizations {
   String get phoneOnlyRemindLater => '3일 후에 알림';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => '오디오 저장';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => '모두 저장';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => '오디오 저장에 실패했습니다.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => '전사하기에 너무 오래되었습니다';
 }

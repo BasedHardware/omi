@@ -17114,14 +17114,14 @@ class AppLocalizationsId extends AppLocalizations {
   String get phoneOnlyRemindLater => 'Ingatkan Saya dalam 3 Hari';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'Simpan audio';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'Simpan Semua';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'Gagal menyimpan audio.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'Terlalu lama untuk ditranskripsi';
 }

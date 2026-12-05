@@ -17151,14 +17151,14 @@ class AppLocalizationsRu extends AppLocalizations {
   String get phoneOnlyRemindLater => 'Напомнить через 3 дня';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'Сохранить аудио';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'Сохранить все';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'Не удалось сохранить аудио.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'Слишком старая для расшифровки';
 }

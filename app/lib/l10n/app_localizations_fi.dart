@@ -17099,14 +17099,14 @@ class AppLocalizationsFi extends AppLocalizations {
   String get phoneOnlyRemindLater => 'Muistuta 3 päivän kuluttua';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'Tallenna ääni';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'Tallenna kaikki';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'Äänen tallentaminen epäonnistui.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'Liian vanha litteroitavaksi';
 }

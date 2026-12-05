@@ -12616,8 +12616,8 @@
     "phoneOnlyTranscribeAll": "Transkribuj sve",
     "phoneOnlyTranscribeBoth": "Transkribuj oba",
     "phoneOnlyRemindLater": "Podsjeti me za 3 dana",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "Sačuvaj audio",
+    "phoneOnlySaveAll": "Sačuvaj sve",
+    "phoneOnlySaveFailed": "Nije uspelo čuvanje audio zapisa.",
+    "phoneOnlyTooOld": "Suviše staro za transkribiranje"
 }

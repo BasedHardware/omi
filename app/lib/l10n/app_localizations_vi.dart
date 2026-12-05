@@ -17099,14 +17099,14 @@ class AppLocalizationsVi extends AppLocalizations {
   String get phoneOnlyRemindLater => 'Nhắc tôi sau 3 ngày';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'Lưu âm thanh';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'Lưu tất cả';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'Không thể lưu âm thanh.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'Quá cũ để phiên âm';
 }

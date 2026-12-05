@@ -17078,14 +17078,14 @@ class AppLocalizationsHi extends AppLocalizations {
   String get phoneOnlyRemindLater => '3 दिन बाद मुझे याद दिलाएं';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'ऑडियो सहेजें';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'सभी सहेजें';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'ऑडियो सहेजने में विफल।';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'ट्रांसक्राइब करने के लिए बहुत पुराना';
 }

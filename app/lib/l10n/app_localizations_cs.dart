@@ -17092,14 +17092,14 @@ class AppLocalizationsCs extends AppLocalizations {
   String get phoneOnlyRemindLater => 'Připomenout za 3 dny';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'Uložit zvuk';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'Uložit vše';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'Uložení zvuku se nezdařilo.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'Příliš staré pro přepis';
 }

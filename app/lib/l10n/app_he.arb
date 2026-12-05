@@ -12616,8 +12616,8 @@
     "phoneOnlyTranscribeAll": "תמלל הכול",
     "phoneOnlyTranscribeBoth": "תמלל את שתיהן",
     "phoneOnlyRemindLater": "הזכר לי בעוד 3 ימים",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "שמור אודיו",
+    "phoneOnlySaveAll": "שמור הכל",
+    "phoneOnlySaveFailed": "שמירת האודיו נכשלה.",
+    "phoneOnlyTooOld": "ישן מדי לתמלול"
 }

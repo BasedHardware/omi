@@ -17094,14 +17094,14 @@ class AppLocalizationsSk extends AppLocalizations {
   String get phoneOnlyRemindLater => 'Pripomenúť mi o 3 dni';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'Uložiť audio';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'Uložiť všetko';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'Nepodarilo sa uložiť audio.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'Príliš stará na prepis';
 }

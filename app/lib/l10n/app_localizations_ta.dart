@@ -17226,14 +17226,14 @@ class AppLocalizationsTa extends AppLocalizations {
   String get phoneOnlyRemindLater => '3 நாட்களில் நினைவூட்டவும்';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'ஆடியோவைச் சேமிக்கவும்';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'அனைத்தையும் சேமிக்கவும்';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'ஆடியோவைச் சேமிக்க முடியவில்லை.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'எழுத்து மாற்றுவதற்கு மிகவும் பழையது';
 }

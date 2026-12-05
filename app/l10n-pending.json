@@ -1,6 +1,0 @@
-{"strings": [
-  {"key": "phoneOnlySaveAudio", "en": "Save audio", "description": "Accessibility label of the save (download) icon on one recording kept only on this phone. Saves the recording's audio as a WAV file through the system share sheet (Save to Files on iOS)."},
-  {"key": "phoneOnlySaveAll", "en": "Save All", "description": "Button (Title Case) under Transcribe All in the 'Only on this phone' sheet: saves the audio of every listed recording as WAV files in one system share sheet."},
-  {"key": "phoneOnlySaveFailed", "en": "Couldn't save the audio.", "description": "Error toast when building or sharing the WAV file for a recording kept only on this phone fails."},
-  {"key": "phoneOnlyTooOld", "en": "Too old to transcribe", "description": "Status line of a recording kept only on this phone that is 60 or more days old: the server no longer transcribes it, so it can only be saved or deleted."}
-]}

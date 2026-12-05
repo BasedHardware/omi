@@ -12616,8 +12616,8 @@
     "phoneOnlyTranscribeAll": "I-transcribe ang Lahat",
     "phoneOnlyTranscribeBoth": "I-transcribe ang Dalawa",
     "phoneOnlyRemindLater": "Ipaalala sa Akin sa Loob ng 3 Araw",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "I-save ang audio",
+    "phoneOnlySaveAll": "I-save ang Lahat",
+    "phoneOnlySaveFailed": "Nabigo ang pagsave ng audio.",
+    "phoneOnlyTooOld": "Masyadong luma upang i-transcribe"
 }

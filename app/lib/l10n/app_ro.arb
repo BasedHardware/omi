@@ -5110,8 +5110,8 @@
     "phoneOnlyTranscribeAll": "Transcrie tot",
     "phoneOnlyTranscribeBoth": "Transcrie ambele",
     "phoneOnlyRemindLater": "Amintește-mi în 3 zile",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "Salvează audio",
+    "phoneOnlySaveAll": "Salvează tot",
+    "phoneOnlySaveFailed": "Nu s-a putut salva audio-ul.",
+    "phoneOnlyTooOld": "Prea veche pentru transcriere"
 }

@@ -5110,8 +5110,8 @@
     "phoneOnlyTranscribeAll": "Transkribuoti visus",
     "phoneOnlyTranscribeBoth": "Transkribuoti abu",
     "phoneOnlyRemindLater": "Priminti po 3 dienų",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "Išsaugoti garsą",
+    "phoneOnlySaveAll": "Išsaugoti viską",
+    "phoneOnlySaveFailed": "Nepavyko išsaugoti garso.",
+    "phoneOnlyTooOld": "Transkribavimui per senas"
 }

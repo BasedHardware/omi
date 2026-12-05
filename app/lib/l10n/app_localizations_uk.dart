@@ -17130,14 +17130,14 @@ class AppLocalizationsUk extends AppLocalizations {
   String get phoneOnlyRemindLater => 'Нагадати за 3 дні';
 
   @override
-  String get phoneOnlySaveAudio => 'Save audio';
+  String get phoneOnlySaveAudio => 'Зберегти аудіо';
 
   @override
-  String get phoneOnlySaveAll => 'Save All';
+  String get phoneOnlySaveAll => 'Зберегти все';
 
   @override
-  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+  String get phoneOnlySaveFailed => 'Не вдалося зберегти аудіо.';
 
   @override
-  String get phoneOnlyTooOld => 'Too old to transcribe';
+  String get phoneOnlyTooOld => 'Занадто старий для транскрипції';
 }

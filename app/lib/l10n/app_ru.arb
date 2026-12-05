@@ -5145,8 +5145,8 @@
     "phoneOnlyTranscribeAll": "Расшифровать все",
     "phoneOnlyTranscribeBoth": "Расшифровать обе",
     "phoneOnlyRemindLater": "Напомнить через 3 дня",
-    "phoneOnlySaveAudio": "Save audio",
-    "phoneOnlySaveAll": "Save All",
-    "phoneOnlySaveFailed": "Couldn't save the audio.",
-    "phoneOnlyTooOld": "Too old to transcribe"
+    "phoneOnlySaveAudio": "Сохранить аудио",
+    "phoneOnlySaveAll": "Сохранить все",
+    "phoneOnlySaveFailed": "Не удалось сохранить аудио.",
+    "phoneOnlyTooOld": "Слишком старая для расшифровки"
 }
