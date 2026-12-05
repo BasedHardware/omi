@@ -8,12 +8,13 @@ import wave
 import httpx
 import pytest
 
-from utils.batch_pipeline import provider_stt
+from config import batch_pipeline_vendor_health as health_config
+from utils.batch_pipeline import provider_stt, vendor_health, vendor_route_contracts as contracts
 from utils.batch_pipeline.contracts import Priority, WorkItem
 from utils.observability.reasons import VendorAttemptOutcome
 from utils.stt import batch_language as lid
 from utils.stt import language_gate, soniox_batch
-from utils.stt import modulate_batch, pre_recorded
+from utils.stt import modulate_batch, pre_recorded, vendor_guard
 
 
 def wav(seconds=5):
@@ -74,9 +75,10 @@ def test_velma_batch_async_posts_once_and_parses_like_the_sync_client():
         (429, 'Insufficient credits', 'credit_refusal'),
         (401, 'unauthorized', 'credit_refusal'),
         (429, 'concurrent request limit reached', 'rate_limited'),
+        (429, 'The uploaded file is too large', 'payload_too_large'),
+        (413, 'too large', 'payload_too_large'),
         (500, 'internal', 'error_5xx'),
         (504, 'timeout', 'error_5xx'),
-        (413, 'too large', 'error'),
     ],
 )
 def test_velma_batch_async_types_every_refusal_without_retry(status, body, kind):
@@ -90,6 +92,60 @@ def test_velma_batch_async_types_every_refusal_without_retry(status, body, kind)
         modulate(handler)
     assert raised.value.kind == kind and raised.value.posted and len(calls) == 1
     assert 'synthetic' not in str(raised.value) and str(raised.value) == 'modulate_batch_failed'
+
+
+def test_velma_batch_async_enforces_exact_payload_size_boundary_before_upload(monkeypatch):
+    monkeypatch.setenv('STT_PRERECORDED_VENDOR_FAIL_FAST', 'true')
+    payload = wav(1)
+    breaker_calls = []
+    monkeypatch.setattr(modulate_batch, 'record_breaker_other_failure', lambda *a, **kw: breaker_calls.append(a))
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(200, json=UTTERANCES)
+
+    async def call_with(audio):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await modulate_batch.modulate_batch_async(audio, language='ja', client=client)
+
+    # Exact limit is admitted and posted once.
+    monkeypatch.setattr(modulate_batch, 'MODULATE_BATCH_MAX_BYTES', len(payload))
+    words, _ = asyncio.run(call_with(payload))
+    assert len(calls) == 1 and words
+
+    # Limit + 1 byte is rejected pre-upload without posting or touching the breaker.
+    monkeypatch.setattr(modulate_batch, 'MODULATE_BATCH_MAX_BYTES', len(payload) - 1)
+    with pytest.raises(modulate_batch.ModulateBatchError) as raised:
+        asyncio.run(call_with(payload))
+    assert raised.value.kind == 'payload_too_large'
+    assert raised.value.posted is False
+    assert len(calls) == 1
+    assert breaker_calls == []
+
+
+def test_velma_batch_async_429_too_large_releases_half_open_trial_without_tripping_breaker(monkeypatch):
+    monkeypatch.setenv('STT_PRERECORDED_VENDOR_FAIL_FAST', 'true')
+    vendor_guard.reset_vendor_guard_for_tests()
+    try:
+        now = [1000.0]
+        monkeypatch.setattr(vendor_guard, '_clock', lambda: now[0])
+        for _ in range(vendor_guard.BREAKER_FAILURE_THRESHOLD):
+            vendor_guard.record_breaker_quota_error(vendor_guard.ENDPOINT_STT, budget=False)
+        # Advance past the open window so the next call acquires the half-open trial.
+        now[0] += vendor_guard.BREAKER_OPEN_SECONDS + 1.0
+
+        def handler(request):
+            return httpx.Response(429, text='The uploaded file is too large')
+
+        with pytest.raises(modulate_batch.ModulateBatchError) as raised:
+            modulate(handler)
+        assert raised.value.kind == 'payload_too_large'
+        assert raised.value.posted is True
+        # Half-open trial must be released immediately so a subsequent healthy probe is allowed.
+        assert vendor_guard.breaker_allows(vendor_guard.ENDPOINT_STT) is True
+    finally:
+        vendor_guard.reset_vendor_guard_for_tests()
 
 
 @pytest.mark.parametrize(
@@ -181,6 +237,7 @@ def test_soniox_failure_after_submission_counts_as_paid():
     [
         (modulate_batch.ModulateBatchError('breaker_open'), VendorAttemptOutcome.RATE_LIMITED),
         (modulate_batch.ModulateBatchError('credit_refusal', posted=True), VendorAttemptOutcome.CREDIT_REFUSAL),
+        (modulate_batch.ModulateBatchError('payload_too_large', posted=False), VendorAttemptOutcome.PAYLOAD_TOO_LARGE),
         (modulate_batch.ModulateBatchError('timeout', posted=True), VendorAttemptOutcome.TIMEOUT),
         (modulate_batch.ModulateBatchError('error_5xx', posted=True), VendorAttemptOutcome.ERROR_5XX),
         (modulate_batch.ModulateBatchError('invalid_response', posted=True), VendorAttemptOutcome.INVALID_RESPONSE),
@@ -196,6 +253,31 @@ def test_stage_transcribe_maps_typed_client_failures_onto_attempt_outcomes(monke
     with pytest.raises(provider_stt.VendorCallFailure) as raised:
         asyncio.run(provider_stt.transcribe_async(item, 'ja', inspected, service='modulate'))
     assert raised.value.outcome is outcome and provider_stt.attempt_outcome_for(raised.value) is outcome
+
+
+def test_payload_too_large_fails_over_to_soniox_without_retrying_modulate_or_counting_as_throttling():
+    assert (
+        vendor_health.increments(VendorAttemptOutcome.PAYLOAD_TOO_LARGE, 1.0, health_config.Thresholds(), 60.0) is None
+    )
+    assert VendorAttemptOutcome.PAYLOAD_TOO_LARGE in contracts.UNBILLED_OUTCOMES
+    attempt = provider_stt._settled(
+        contracts.VendorAttempt(
+            attempt=1,
+            service='modulate',
+            token='tok-1',
+            privacy_generation=0,
+            started_at=100.0,
+            table_version='builtin',
+        ),
+        VendorAttemptOutcome.PAYLOAD_TOO_LARGE,
+        101.0,
+        3200.0,
+    )
+    assert attempt.audio_seconds == 0.0
+    assert attempt.billable is False
+    with pytest.raises(contracts.AttemptRefused):
+        contracts.check_new_attempt([attempt], 'modulate')
+    assert contracts.check_new_attempt([attempt], 'soniox') == 2
 
 
 @pytest.mark.parametrize(
