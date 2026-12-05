@@ -44,6 +44,9 @@ enum SettingsDestination {
 
   /// Opens the web developer home (agent setup prompts, MCP and Developer API keys).
   connectAgent,
+
+  /// Opens the Intercom messenger: a support conversation that carries the signed-in user.
+  contactSupport,
   feedback,
   helpCenter,
   whatsNew,
@@ -219,7 +222,14 @@ final List<SettingsSearchEntry> settingsSearchEntries = [
   SettingsSearchEntry('whatsNew', (l) => l.whatsNew, SettingsDestination.whatsNew, _groups),
   SettingsSearchEntry('helpAndAbout', (l) => l.helpAndAbout, SettingsDestination.helpGroup, _drawer),
 
-  // Feedback (on the sheet, where Intercom is supported)
+  // Contact Support and Feedback (on the sheet, where Intercom is supported)
+  SettingsSearchEntry(
+    'contactSupportAction',
+    (l) => l.contactSupportAction,
+    SettingsDestination.contactSupport,
+    _drawer,
+    visible: _whenSupportLinks,
+  ),
   SettingsSearchEntry(
     'feedbackBug',
     (l) => l.feedbackBug,
