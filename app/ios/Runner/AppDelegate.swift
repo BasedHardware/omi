@@ -200,6 +200,9 @@ final class QuickActionsIconPatcher: NSObject {
       self.runPeriodicSync(task)
     }
     OnDeviceOverflowPlugin.registerBackgroundTask()
+    // MetricKit summaries stay in a bounded in-memory queue until Dart drains
+    // them behind consent, identity and the power-telemetry kill switch.
+    if #available(iOS 13.0, *) { OmiMetricKitSubscriber.shared.register() }
     // The plugin registers in its own didFinishLaunching, which runs after launch under UIScene (iOS 18
     // raises). Register here first; its once-per-process guard makes the plugin's later calls no-ops.
     SwiftFlutterBackgroundServicePlugin.registerTaskIdentifier(
@@ -529,6 +532,26 @@ final class QuickActionsIconPatcher: NSObject {
             let seconds = Int64(usage.ru_utime.tv_sec) + Int64(usage.ru_stime.tv_sec)
             let micros = Int64(usage.ru_utime.tv_usec) + Int64(usage.ru_stime.tv_usec)
             result(seconds * 1000 + micros / 1000)
+            return
+        }
+        if call.method == "takeMetricKitPayloads" {
+            if #available(iOS 13.0, *) {
+                result(OmiMetricKitSubscriber.shared.take())
+            } else {
+                result([[String: Any]]())
+            }
+            return
+        }
+        if call.method == "clearMetricKitPayloads" {
+            if #available(iOS 13.0, *) { OmiMetricKitSubscriber.shared.clear() }
+            result(nil)
+            return
+        }
+        if call.method == "setMetricKitCollection" {
+            if #available(iOS 13.0, *) {
+                OmiMetricKitSubscriber.shared.setCollection((call.arguments as? Bool) == true)
+            }
+            result(nil)
             return
         }
         guard call.method == "read" else {
