@@ -119,7 +119,7 @@ class _CallInfoRow extends StatelessWidget {
             Color iconColor;
             switch (provider.transcriptionStatus) {
               case TranscriptionStatus.reconnecting:
-                iconColor = OmiColors.warning;
+                iconColor = OmiColors.textTertiary;
                 break;
               case TranscriptionStatus.failed:
                 iconColor = OmiColors.danger;

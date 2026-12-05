@@ -953,7 +953,7 @@ extension _DeviceLiveSections on _DeviceSettingsState {
   }
 }
 
-/// How much recording is waiting on the device to be synced ("4m 10s"), in the warning colour.
+/// How much recording is waiting on the device to be synced ("4m 10s"). Neutral: the audio is safe on the device.
 class _PendingSyncChip extends StatelessWidget {
   const _PendingSyncChip({required this.seconds});
 
@@ -963,10 +963,10 @@ class _PendingSyncChip extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 6),
-      decoration: BoxDecoration(color: OmiColors.warning.withValues(alpha: 0.15), borderRadius: OmiRadius.pillAll),
+      decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.pillAll),
       child: Text(
         OmiDuration.compact(seconds, context.l10n),
-        style: OmiType.footnote.copyWith(color: OmiColors.warning, fontWeight: FontWeight.w500),
+        style: OmiType.footnote.copyWith(color: OmiColors.textSecondary, fontWeight: FontWeight.w500),
       ),
     );
   }

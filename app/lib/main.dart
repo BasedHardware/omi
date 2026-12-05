@@ -177,7 +177,6 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
       channelKey: 'channel',
       channelName: NotificationChannelStrings.omiChannelName,
       channelDescription: NotificationChannelStrings.omiChannelDescription,
-      defaultColor: const Color(0xFF9D50DD),
       ledColor: Colors.white,
     ),
   ]);

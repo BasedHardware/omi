@@ -40,7 +40,7 @@ class PersonAvatar extends StatelessWidget {
         ? null
         : switch (person.voiceReadiness) {
             'ready' => OmiColors.success,
-            'saved_sample_awaiting_embedding' => OmiColors.warning,
+            'saved_sample_awaiting_embedding' => OmiColors.textTertiary,
             _ => null,
           };
     final badgeSize = size * 0.34;
