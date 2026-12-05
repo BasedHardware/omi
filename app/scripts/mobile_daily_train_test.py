@@ -2121,6 +2121,57 @@ class CaptureHealthWiringTests(unittest.TestCase):
         self.assertEqual(action, "pause")
         self.assertIn("AUTO-PAUSE", reason)
 
+    def test_ios_phased_rollout_pauses_on_health_hold_past_12h_to_freeze_apple_ramp(self):
+        phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
+        hold_verdict = train.release_health.HealthVerdict("ios", "1360", "hop", "hold", "PostHog HTTP 503", ())
+        with patch.object(train, "ios_phased_release", return_value=phased), patch.object(
+            train, "ios_version_build_number", return_value="1360"
+        ), patch.object(train, "evaluate_rollout_health", return_value=hold_verdict):
+            action, reason = train.ios_phased_release_action(
+                "live-id", now=datetime(2026, 1, 1, 13, tzinfo=timezone.utc)
+            )
+        self.assertEqual(action, "pause")
+        self.assertIn("AUTO-PAUSE on health hold", reason)
+
+    def test_ios_beta_soak_requires_in_beta_testing_external_group_and_20h_since_submission(self):
+        _BETA_SOAK_READY.stop()
+        try:
+            now = datetime(2026, 12, 5, 13, 30, tzinfo=timezone.utc)
+
+            def rest_payload(state, groups, submitted):
+                return lambda _m, _p, _b=None: (
+                    200,
+                    {
+                        "data": {"id": "b1", "attributes": {"uploadedDate": "2026-12-03T10:00:00Z"}},
+                        "included": [
+                            {"type": "buildBetaDetails", "attributes": {"externalBuildState": state}},
+                            *groups,
+                            {"type": "betaAppReviewSubmissions", "attributes": {"submittedDate": submitted}},
+                        ],
+                    },
+                )
+
+            ext_group = [{"type": "betaGroups", "id": "g1", "attributes": {"name": "Discord Folks", "isInternalGroup": False}}]
+            ok, _ = train.ios_build_beta_soak_ready("b1", now=now, rest_call=rest_payload("BETA_APPROVED", ext_group, "2026-12-04T10:00:00Z"))
+            self.assertFalse(ok)
+            ok, _ = train.ios_build_beta_soak_ready("b1", now=now, rest_call=rest_payload("IN_BETA_TESTING", [], "2026-12-04T10:00:00Z"))
+            self.assertFalse(ok)
+            ok, _ = train.ios_build_beta_soak_ready("b1", now=now, rest_call=rest_payload("IN_BETA_TESTING", ext_group, "2026-12-05T10:00:00Z"))
+            self.assertFalse(ok)
+            ok, reason = train.ios_build_beta_soak_ready("b1", now=now, rest_call=rest_payload("IN_BETA_TESTING", ext_group, "2026-12-04T14:00:00Z"))
+            self.assertTrue(ok, reason)
+        finally:
+            _BETA_SOAK_READY.start()
+
+    def test_required_canary_sync_raises_even_when_posthog_key_missing(self):
+        _CANARY_SYNC_NOOP.stop()
+        try:
+            with patch.dict(os.environ, {}, clear=True):
+                with self.assertRaisesRegex(train.TrainError, "PostHog canaryBuilds sync failed"):
+                    train._sync_canary_builds(["1695"], platform="ios", dry_run=False, require_when_configured=True)
+        finally:
+            _CANARY_SYNC_NOOP.start()
+
     def test_promote_ios_beta_assigns_newest_build_and_is_idempotent(self):
         def fake_asc(*args):
             if args[:2] == ("apps", "app-store-versions"):

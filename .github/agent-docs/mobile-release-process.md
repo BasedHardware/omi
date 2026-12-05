@@ -356,10 +356,11 @@ each active rollout is evaluated directly through `app/scripts/mobile_release_he
   ceiling or awaiting its first observation stamp) or **AUTO-PAUSE** (App Store
   Connect `phasedReleaseState=PAUSED`), exiting non-zero so GitHub Actions and
   the `omi-control-01` backstop in `omi-workspace` escalate immediately.
-- **Transient read error or thin hop sample (`action="hold"`):** holds the
-  current ladder step without expanding exposure (on iOS, refuses the 12-hour
-  jump to 100% without tripping the manual operator `PAUSED` brake, which
-  requires explicit human resumption).
+- **Transient read error or thin hop sample (`action="hold"`):** on Android,
+  holds the current staged fraction without expanding exposure; on iOS past the
+  12-hour observation window, pauses the phased release (`phasedReleaseState=PAUSED`)
+  so Apple's native day-2..day-7 ramp cannot expand exposure blindly while
+  telemetry is unreadable or insufficient.
 - **Healthy & observation window elapsed (`action="proceed"`):** advances one
   step (Android `1% -> 10% -> 50% -> 100%` per 4h; iOS phased -> `100%` after 12h).
 - **Overrides:** `TRAIN_CAPTURE_HEALTH_OVERRIDE` bypasses only `capture_health`

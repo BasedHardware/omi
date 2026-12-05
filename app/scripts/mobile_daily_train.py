@@ -64,7 +64,7 @@ import mobile_testflight_canary as testflight  # noqa: E402
 
 IOS_PUBLIC_BETA_GROUP = "Discord Folks"
 IOS_BETA_MIN_SOAK_HOURS = 20.0
-IOS_EXTERNAL_BETA_READY_STATES = ("IN_BETA_TESTING", "BETA_APPROVED", "READY_FOR_BETA_TESTING")
+IOS_EXTERNAL_BETA_READY_STATES = ("IN_BETA_TESTING",)
 
 APP_ID = promote.APP_ID
 PACKAGE_NAME = promote.PACKAGE_NAME
@@ -199,16 +199,16 @@ def _sync_canary_builds(
 ) -> None:
     """Platform-scoped sync of PostHog canaryBuilds for 100% canary telemetry.
 
-    When `require_when_configured` is True and POSTHOG_PERSONAL_API_KEY is set,
-    a sync failure raises TrainError rather than silently proceeding without
-    unsampled canary telemetry (F3).
+    When `require_when_configured` is True, ANY sync failure (including missing
+    POSTHOG_PERSONAL_API_KEY or HTTP failure) raises TrainError rather than
+    silently proceeding without confirmed unsampled canary telemetry (F3).
     """
     if dry_run:
         return
     active = [str(b) for b in builds if b]
     ok, msg = release_health.sync_posthog_canary_builds(active, platform=platform)
     log(f"PostHog canaryBuilds sync ({platform}, {'ok' if ok else 'warn'}): {msg}")
-    if require_when_configured and not ok and os.environ.get(capture_health.KEY_ENV, "").strip():
+    if require_when_configured and not ok:
         raise TrainError(f"PostHog canaryBuilds sync failed for {platform}: {msg}")
 
 
@@ -676,7 +676,10 @@ def ios_phased_release_action(
     if age_hours < IOS_PHASED_JUMP_HOURS:
         return "none", f"phased rollout is {age_hours:.1f}h old (< {IOS_PHASED_JUMP_HOURS:g}h observation window)"
     if verdict.should_hold:
-        return "hold", f"phased rollout is {age_hours:.1f}h old; held on release health: {verdict.summary}"
+        # Apple's native phased release continues auto-expanding (day 2=2%..day 7=100%)
+        # while ACTIVE, so a HOLD past the 12h observation window pauses the phased
+        # release to freeze exposure until an operator verifies telemetry (F4).
+        return "pause", f"phased rollout is {age_hours:.1f}h old; AUTO-PAUSE on health hold: {verdict.summary}"
     return "complete", f"phased rollout is {age_hours:.1f}h old; releasing to everyone"
 
 
@@ -721,13 +724,13 @@ def ios_build_beta_soak_ready(
     now: datetime | None = None,
     rest_call: Callable[..., tuple[int, dict[str, object]]] = _asc_rest_json,
 ) -> tuple[bool, str]:
-    """Verify an unpinned iOS candidate completed external beta review and soaked >= IOS_BETA_MIN_SOAK_HOURS (F2)."""
+    """Verify an unpinned iOS candidate is IN_BETA_TESTING in an external beta group and soaked >= IOS_BETA_MIN_SOAK_HOURS (F2)."""
     now = now or datetime.now(timezone.utc)
     import urllib.parse
 
     status, payload = rest_call(
         "GET",
-        f"/v1/builds/{urllib.parse.quote(build_id)}?include=buildBetaDetail",
+        f"/v1/builds/{urllib.parse.quote(build_id)}?include=buildBetaDetail,betaGroups,betaAppReviewSubmission&limit%5BbetaGroups%5D=50",
     )
     if status != 200:
         return False, f"App Store Connect build beta-soak lookup failed: HTTP {status}"
@@ -737,21 +740,39 @@ def ios_build_beta_soak_ready(
     if not isinstance(uploaded_raw, str):
         return False, f"build {build_id} has no readable uploadedDate"
     try:
-        uploaded_at = datetime.fromisoformat(uploaded_raw.replace("Z", "+00:00"))
+        soak_anchor = datetime.fromisoformat(uploaded_raw.replace("Z", "+00:00"))
     except ValueError:
         return False, f"build {build_id} has invalid uploadedDate {uploaded_raw!r}"
-    age_hours = (now - uploaded_at).total_seconds() / 3600.0
     included = payload.get("included") if isinstance(payload, dict) else []
     ext_state = None
+    external_groups: list[str] = []
+    submitted_at: datetime | None = None
     for item in (included or []):
-        if isinstance(item, dict) and item.get("type") == "buildBetaDetails":
-            ext_state = (item.get("attributes") or {}).get("externalBuildState")
-            break
+        if not isinstance(item, dict):
+            continue
+        item_type = item.get("type")
+        item_attrs = item.get("attributes") or {}
+        if item_type == "buildBetaDetails":
+            ext_state = item_attrs.get("externalBuildState")
+        elif item_type == "betaGroups" and item_attrs.get("isInternalGroup") is False:
+            external_groups.append(str(item_attrs.get("name") or item.get("id") or "external"))
+        elif item_type == "betaAppReviewSubmissions":
+            sub_raw = item_attrs.get("submittedDate")
+            if isinstance(sub_raw, str):
+                try:
+                    submitted_at = datetime.fromisoformat(sub_raw.replace("Z", "+00:00"))
+                except ValueError:
+                    pass
     if ext_state not in IOS_EXTERNAL_BETA_READY_STATES:
-        return False, f"external beta state is {ext_state!r}, waiting for {IOS_EXTERNAL_BETA_READY_STATES}"
+        return False, f"external beta state is {ext_state!r}, waiting for IN_BETA_TESTING"
+    if not external_groups:
+        return False, "build is not assigned to any external TestFlight beta group"
+    if submitted_at is not None and submitted_at > soak_anchor:
+        soak_anchor = submitted_at
+    age_hours = (now - soak_anchor).total_seconds() / 3600.0
     if age_hours < IOS_BETA_MIN_SOAK_HOURS:
-        return False, f"beta soak {age_hours:.1f}h < {IOS_BETA_MIN_SOAK_HOURS:g}h minimum"
-    return True, f"external beta {ext_state} soaked {age_hours:.1f}h"
+        return False, f"external beta soak {age_hours:.1f}h < {IOS_BETA_MIN_SOAK_HOURS:g}h minimum"
+    return True, f"external beta {ext_state} in {external_groups} soaked {age_hours:.1f}h"
 
 
 def promote_ios_beta(
@@ -1364,6 +1385,7 @@ def run_ios(
         if not soak_ok:
             log(f"iOS {candidate.version} ({candidate.build_number}) waiting for beta soak: {soak_reason}")
             return f"ios=waiting-beta-soak {candidate.version} ({candidate.build_number}) ({soak_reason})"
+        _sync_canary_builds([str(candidate.build_number)], platform="ios", dry_run=dry_run, require_when_configured=True)
     admit_verdict = evaluate_rollout_health("ios", build=str(candidate.build_number), stage="admit")
     if admit_verdict.should_halt:
         return f"ios=blocked-health {candidate.version} ({candidate.build_number}) ({admit_verdict.summary})"
@@ -2067,6 +2089,8 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
     if admit_verdict.should_hold:
         promote.discard_play_edit(client, edit_id)
         return f"android=held-health {candidate.version} ({candidate.version_code}) ({admit_verdict.summary})"
+    if pin is None:
+        _sync_canary_builds([candidate.version_code], platform="android", dry_run=dry_run, require_when_configured=True)
     draft = existing_production_draft(production)
     draft_codes = promote.release_codes(draft) if draft is not None else None
     if automatic_review and draft is not None and draft_codes != [candidate.version_code]:
