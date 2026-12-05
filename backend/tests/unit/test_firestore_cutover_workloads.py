@@ -86,7 +86,7 @@ def _gke_chart_workloads(environment: str) -> dict[str, dict[str, str]]:
     return found
 
 
-def _batch_worker_workloads(environment: str, setting: str | None) -> dict[str, dict[str, str]]:
+def _batch_worker_workloads(environment: str, setting: str | None, value: str = TARGET) -> dict[str, dict[str, str]]:
     helm = shutil.which('helm')
     if helm is None:
         pytest.skip('Helm unavailable; render check runs on the packaging host')
@@ -104,7 +104,7 @@ def _batch_worker_workloads(environment: str, setting: str | None) -> dict[str, 
         'image.digest=sha256:' + 'a' * 64,
     ]
     if setting:
-        arguments += ['--set-string', f'{setting}={TARGET}']
+        arguments += ['--set-string', f'{setting}={value}']
     result = subprocess.run(arguments, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     found = {}
@@ -128,8 +128,17 @@ def _messaging_job() -> dict[str, dict[str, str]]:
     return {'cloud_run/messaging-maintenance-job': env}
 
 
+def _configured_workloads(environment: str) -> dict[str, dict[str, str]]:
+    """Each workload's env exactly as the repository configures it."""
+    found = {**_runtime_env_workloads(environment), **_gke_chart_workloads(environment)}
+    if environment == 'prod':
+        found.update(_messaging_job())
+    found.update(_batch_worker_workloads(environment, None))
+    return found
+
+
 def _workloads(environment: str, switched: bool) -> dict[str, dict[str, str]]:
-    """Each workload's env, with the cutover setting from the PR's table applied when ``switched``."""
+    """Each workload's env with the cutover setting forced on (``switched``) or stripped back to (default)."""
     switch = PROD_SWITCH if environment == 'prod' else DEV_SWITCH
     found = {**_runtime_env_workloads(environment), **_gke_chart_workloads(environment)}
     if environment == 'prod':
@@ -137,9 +146,21 @@ def _workloads(environment: str, switched: bool) -> dict[str, dict[str, str]]:
     for env in found.values():
         if switched:
             env[switch] = TARGET
+        else:
+            env.pop(switch, None)
     chart_setting = 'firestoreDatabaseId' if environment == 'prod' else 'firestoreDataPlaneDatabaseId'
-    found.update(_batch_worker_workloads(environment, chart_setting if switched else None))
+    found.update(_batch_worker_workloads(environment, chart_setting, TARGET if switched else ''))
     return found
+
+
+@pytest.mark.parametrize('environment', ['prod', 'dev'])
+def test_every_workload_is_configured_on_the_listed_db(environment):
+    """SCA-6184 cutover: the repository config itself selects the listed database for every workload."""
+    switch = PROD_SWITCH if environment == 'prod' else DEV_SWITCH
+    other = DEV_SWITCH if environment == 'prod' else PROD_SWITCH
+    for name, env in _configured_workloads(environment).items():
+        assert env.get(switch) == TARGET, (environment, name)
+        assert other not in env, (environment, name)
 
 
 class _FakeClient:
