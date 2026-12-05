@@ -62,8 +62,6 @@ overlay:
           value: 'false'
         STT_LIVE_DEMAND_UID_ALLOWLIST:
           value: ''
-        STT_FAILOVER_RECOVERY_ENABLED:
-          value: 'false'
         STT_ROUTING_MODE:
           value: shadow
         STT_ROUTING_ON_PERCENT:

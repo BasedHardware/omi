@@ -1,4 +1,4 @@
-"""Pinned pre-recovery receiver paths (STT_FAILOVER_RECOVERY_ENABLED off).
+"""Legacy receiver paths for sessions without a recovery pin.
 
 Bodies are the pinned main versions of the gated ``ListenReceiver`` methods,
 held as unbound functions taking ``self``. Module-level helpers resolve through

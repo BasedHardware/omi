@@ -120,8 +120,8 @@ def test_off_returns_original_adapter_and_no_idle_series(monkeypatch, value, war
 
 
 @pytest.mark.parametrize('recovery', ['false', 'true'])
-def test_silence_close_onset_exact_and_timestamp_continuity(monkeypatch, recovery):
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', recovery)
+def test_silence_close_onset_exact_and_timestamp_continuity(pin_stt_recovery, monkeypatch, recovery):
+    pin_stt_recovery(recovery == 'true')
 
     async def run():
         socket, idle, gate, peers, seen, tick = build(monkeypatch)
@@ -265,8 +265,8 @@ def test_hourly_close_cap_config(monkeypatch, value, expected):
 
 @pytest.mark.parametrize('recovery', ['false', 'true'])
 @pytest.mark.parametrize('cap', [None, 3])
-def test_threshold_flapping_bounds_paid_dials(monkeypatch, recovery, cap):
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', recovery)
+def test_threshold_flapping_bounds_paid_dials(pin_stt_recovery, monkeypatch, recovery, cap):
+    pin_stt_recovery(recovery == 'true')
     monkeypatch.setenv('SONIOX_IDLE_CLOSE_SECONDS', '20')
     monkeypatch.delenv('SONIOX_IDLE_REARM_SECONDS', raising=False)
     if cap is None:
@@ -480,8 +480,8 @@ def test_failed_dial_preserves_preroll_through_actual_buffer_retry(monkeypatch):
 
 
 @pytest.mark.parametrize('recovery', ['false', 'true'])
-def test_managed_idle_close_does_not_claim_health_or_breaker(monkeypatch, recovery):
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', recovery)
+def test_managed_idle_close_does_not_claim_health_or_breaker(pin_stt_recovery, monkeypatch, recovery):
+    pin_stt_recovery(recovery == 'true')
     monkeypatch.setenv('STT_ROUTING_MODE', 'off')
 
     async def run():

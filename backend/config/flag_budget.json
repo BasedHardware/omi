@@ -1103,9 +1103,6 @@
     "STT_CIRCUIT_GAUGE_REFRESH_SECONDS": {
       "seeded": "2026-10-25"
     },
-    "STT_FAILOVER_RECOVERY_ENABLED": {
-      "seeded": "2026-10-25"
-    },
     "STT_FALLBACK_LIVENESS_GRACE_SECONDS": {
       "seeded": "2026-10-25"
     },

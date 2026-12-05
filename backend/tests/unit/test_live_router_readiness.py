@@ -17,8 +17,8 @@ from utils.stt.streaming import STTService
 @pytest.mark.asyncio
 @pytest.mark.parametrize('recovery', [False, True])
 @pytest.mark.parametrize('capacity', [False, True])
-async def test_all_breakers_protected_keeps_static_alias(monkeypatch, isolated, recovery, capacity):
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', str(recovery).lower())
+async def test_all_breakers_protected_keeps_static_alias(pin_stt_recovery, monkeypatch, isolated, recovery, capacity):
+    pin_stt_recovery(recovery)
     monkeypatch.setenv('STT_ROUTING_MODE', 'on')
     monkeypatch.setenv('STT_ROUTING_ON_PERCENT', '100')
     monkeypatch.setenv('SYNTHETIC_FULL', str(capacity).lower())

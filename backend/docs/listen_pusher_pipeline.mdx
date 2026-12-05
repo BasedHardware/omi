@@ -2822,20 +2822,14 @@ breakers, and `omi_stt_provider_retired{provider}` exporting the deployment's
 `STT_RETIRED_PROVIDERS` (default `deepgram`). See
 `backend/docs/operational/windowed-live-stt.md` for the alerts.
 
-The new live-STT recovery behavior described below — enlarged replay retention,
-paced prefix replay, the recovery controller, and its metrics — is gated by
-`STT_FAILOVER_RECOVERY_ENABLED`, which defaults to `false` in code and remains
-`false` for dev listen; prod listen chart/runtime values set it to `true`.
-The mode is pinned once at session start; in-flight sessions
-and successor legs keep it even if the environment changes, so toggling the
-variable only affects new sessions (or replacement pods). When off, sessions
-run the pre-recovery paths: the 135-second capture cap and legacy reconnect
-budgets, plain `asyncio.Queue` provider send queues without writer pacing, the
-legacy finalize/EOS order, and legacy circuit rejection semantics; the new
-recovery metrics register but stay at zero. When on, including prod listen
-after the stable Helm rollout, the recovery paths below apply. See the rollout
-gate in
-`backend/docs/operational/windowed-live-stt.md`.
+Production Listen pins recovery at admission using the production environment
+stage. Reconnecting sessions reuse their stored policy, and successor legs
+inherit the session pin. Dev Listen and shared callers such as push-to-talk
+use the legacy recovery paths, including the 135-second capture cap where
+applicable, plain provider send queues, the legacy finalize/EOS order, and
+legacy circuit rejection semantics. Recovery-specific metric series are
+initialized when the first recovery-enabled session is admitted.
+See [windowed live STT](operational/windowed-live-stt.md) for operational details.
 
 Recovery-armed initial paid legs and recovered successors use the independent
 paced tail, including when the replay prefix is empty. Its supervised pump

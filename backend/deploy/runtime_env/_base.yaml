@@ -291,8 +291,6 @@ environment_shared:
         STT_LIVE_DEMAND_MIN_DWELL_SECONDS:
           value: '15'
           category: rollout
-        STT_FAILOVER_RECOVERY_ENABLED:
-          category: rollout
         STT_ROUTING_MODE:
           category: rollout
         STT_ROUTING_REDIS_TIMEOUT_SECONDS:

@@ -38,8 +38,8 @@ from config.live_stt_replay import ReplayLimits
 
 
 @pytest.fixture(autouse=True)
-def recovery_on(monkeypatch):
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', 'true')
+def recovery_on(pin_stt_recovery):
+    pin_stt_recovery(True)
 
 
 @pytest.mark.asyncio
@@ -255,8 +255,10 @@ async def test_initial_capacity_wait_does_not_delay_audio_or_disconnect(monkeypa
 @pytest.mark.asyncio
 @pytest.mark.parametrize('enabled', [False, True])
 @pytest.mark.parametrize('accepted', [False, True])
-async def test_enqueue_capacity_cause_is_preserved_without_changing_flag_off(monkeypatch, enabled, accepted):
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', str(enabled).lower())
+async def test_enqueue_capacity_cause_is_preserved_without_changing_flag_off(
+    pin_stt_recovery, monkeypatch, enabled, accepted
+):
+    pin_stt_recovery(enabled)
     import utils.stt.live_failure as failure_module
 
     circuit = st._soniox_circuit

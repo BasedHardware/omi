@@ -207,9 +207,9 @@ async def test_off_receipt(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_recovery_pacer_and_writer_preserve_capture_spans(monkeypatch, virtual_clock):
+async def test_recovery_pacer_and_writer_preserve_capture_spans(pin_stt_recovery, monkeypatch, virtual_clock):
     monkeypatch.setenv('SONIOX_WIRE_LEDGER', 'true')
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', 'true')
+    pin_stt_recovery(True)
     receiver, epoch, processor, store, leg, wire, _ = await managed(monkeypatch, True)
     leg.gate = None
     leg.raw.enable_writer_pacing(RATE, 1.0)

@@ -33,6 +33,21 @@ import pytest
 import config.rollout_cohorts as _rollout_cohorts
 
 
+@pytest.fixture
+def pin_stt_recovery():
+    from config.live_stt_recovery import current_recovery_enabled
+
+    original = current_recovery_enabled.set(None)
+
+    def pin(enabled: bool | None) -> None:
+        current_recovery_enabled.set(enabled)
+
+    try:
+        yield pin
+    finally:
+        current_recovery_enabled.reset(original)
+
+
 @pytest.fixture(scope='session', autouse=True)
 def legacy_offline_spend_policy():
     # Component fixtures have fake storage/providers but no funded subscription.

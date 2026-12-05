@@ -476,7 +476,7 @@ The abort step for a router-arm regression is back to `on/90` (the
 approximately 10% static cohort this section describes), with the same image,
 through the normal listen configuration workflow. Keep
 `PARAKEET_WINDOW_ALLOCATION_PERCENT=100`, `PARAKEET_WINDOW_MAX_SESSIONS=16`,
-`STT_FAILOVER_RECOVERY_ENABLED=true`, and `STT_NO_TEXT_RESCUE_ENABLED=true`.
+and `STT_NO_TEXT_RESCUE_ENABLED=true`. Production Listen pins recovery at session admission.
 There is no provider, endpoint, GPU-pool, or admission-limit change. Custom STT,
 BYOK, and multi-channel sessions remain outside the managed cohort.
 
@@ -623,7 +623,7 @@ different environment to clear a production alert.
 ## Router-on readiness controls (default off)
 
 `STT_NO_TEXT_RESCUE_ENABLED=false` preserves existing first-text handling.
-Enabling it also requires `STT_FAILOVER_RECOVERY_ENABLED=true`; the choice and
+It applies to sessions with the production Listen recovery policy. The choice and
 `STT_NO_TEXT_RESCUE_SECONDS` are pinned when the managed session is created.
 The default 60-second lease (range 5–120) bounds paid audio admission by wall time and paid
 admitted audio, including replay and successor switches, for one ambiguous

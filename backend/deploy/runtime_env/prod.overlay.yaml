@@ -184,8 +184,6 @@ overlay:
           value: 'true'
         STT_LIVE_DEMAND_UID_ALLOWLIST:
           value: vi7SA9ckQCe4ccobWNxlbdcNdC23
-        STT_FAILOVER_RECOVERY_ENABLED:
-          value: 'true'
         STT_ROUTING_MODE:
           value: 'on'
         STT_ROUTING_ON_PERCENT:

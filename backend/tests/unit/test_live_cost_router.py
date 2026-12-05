@@ -36,13 +36,13 @@ from utils.stt.live_metrics import COST_SHADOW, COST_DECISION, CONNECT_BACKOFF
 
 
 @pytest.fixture(autouse=True)
-def controls(monkeypatch):
+def controls(pin_stt_recovery, monkeypatch):
     enabled_live_targets(monkeypatch)
     monkeypatch.setenv('STT_CONNECT_ORDER_FROM_CONFIG', 'true')
     monkeypatch.setenv('PARAKEET_WINDOW_ALLOCATION_PERCENT', '100')
     monkeypatch.setenv('STT_ROUTING_MODE', 'shadow')
     monkeypatch.setenv('STT_ROUTING_ON_PERCENT', '0')
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', 'true')
+    pin_stt_recovery(True)
     monkeypatch.delenv('STT_ROUTING_DISRUPTION_GATE', raising=False)
     # Scope every new test's process state; do not poison another module's circuits.
     for family in ('parakeet', 'modulate', 'soniox', 'deepgram'):
