@@ -90,8 +90,8 @@ func (s Store) Apply(ctx context.Context, notice Notice) error {
 			return err
 		}
 		if notice.Refused {
-			if err := fenceReservations(ctx, tx, notice.UID); err != nil {
-				return err
+			if fenceErr := fenceReservations(ctx, tx, notice.UID); fenceErr != nil {
+				return fenceErr
 			}
 		}
 		if notice.Deleting {

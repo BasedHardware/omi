@@ -62,8 +62,31 @@ func (s Intake) Admit(ctx context.Context, uid string, in Audio) (Chunk, bool, e
 // AdmitUpload stages speech at deterministic, create-only keys and commits
 // all resulting chunks in one transaction under the tenant's erasure barrier.
 func (s Intake) AdmitUpload(ctx context.Context, uid string, input []Audio, details UploadDetails) (UploadReceipt, error) {
+	chunks, keys, err := prepareUpload(uid, input, details.Keys)
+	if err != nil {
+		return UploadReceipt{}, err
+	}
+	handle := uploadHandle(keys)
+	receipt := UploadReceipt{Handle: handle}
+	err = s.Queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		return sc.Subject(ctx, "session.upload", handle, func() error {
+			a := sc.Admitting()
+			for i := range chunks {
+				if stageErr := s.stage(ctx, a, &chunks[i], input[i].Bytes); stageErr != nil {
+					return stageErr
+				}
+			}
+			var admitErr error
+			receipt.Chunks, receipt.Inserted, admitErr = s.Store.AdmitUpload(ctx, a, handle, chunks, details)
+			return admitErr
+		})
+	})
+	return receipt, err
+}
+
+func prepareUpload(uid string, input []Audio, manifest []IdempotencyKey) ([]Chunk, []IdempotencyKey, error) {
 	if uid == "" || len(input) == 0 || len(input) > 128 {
-		return UploadReceipt{}, ErrInvalid
+		return nil, nil, ErrInvalid
 	}
 	chunks := make([]Chunk, len(input))
 	keys := make([]IdempotencyKey, len(input))
@@ -71,7 +94,7 @@ func (s Intake) AdmitUpload(ctx context.Context, uid string, input []Audio, deta
 		if len(in.Bytes) == 0 || !(in.Duration > 0 && in.Duration <= 7200) ||
 			math.Abs(in.CaptureStart) >= 1e11 || math.IsNaN(in.CaptureStart) ||
 			(!in.Silent && in.Route != GPU && in.Route != Modulate && in.Route != Soniox) {
-			return UploadReceipt{}, ErrInvalid
+			return nil, nil, ErrInvalid
 		}
 		key := Key(uid, in.CaptureStart, sha256.Sum256(in.Bytes))
 		keys[i] = key
@@ -81,30 +104,15 @@ func (s Intake) AdmitUpload(ctx context.Context, uid string, input []Audio, deta
 			chunks[i].State, chunks[i].Route = Pending, in.Route
 		}
 	}
-	if len(details.Keys) > 0 {
+	if len(manifest) > 0 {
 		for _, key := range keys {
-			if !slices.Contains(details.Keys, key) {
-				return UploadReceipt{}, ErrInvalid
+			if !slices.Contains(manifest, key) {
+				return nil, nil, ErrInvalid
 			}
 		}
-		keys = details.Keys
+		keys = manifest
 	}
-	handle := uploadHandle(keys)
-	receipt := UploadReceipt{Handle: handle}
-	err := s.Queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
-		return sc.Subject(ctx, "session.upload", handle, func() error {
-			a := sc.Admitting()
-			for i := range chunks {
-				if err := s.stage(ctx, a, &chunks[i], input[i].Bytes); err != nil {
-					return err
-				}
-			}
-			var err error
-			receipt.Chunks, receipt.Inserted, err = s.Store.AdmitUpload(ctx, a, handle, chunks, details)
-			return err
-		})
-	})
-	return receipt, err
+	return chunks, keys, nil
 }
 
 func (s Intake) stage(ctx context.Context, a queue.Admitting, chunk *Chunk, audio []byte) error {

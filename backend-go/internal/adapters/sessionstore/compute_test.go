@@ -77,9 +77,9 @@ func TestExpireAuthorizedSettlesPaidFailureOnce(t *testing.T) {
 	err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
 		a := sc.Admitting()
 		c := addComputeChunk(t, s, a, 100, session.GPU)
-		claims, err := s.Claim(ctx, session.GPU, 1, 10, time.Minute)
-		if err != nil || len(claims) != 1 {
-			t.Fatalf("claim = %+v, %v", claims, err)
+		claims, claimErr := s.Claim(ctx, session.GPU, 1, 10, time.Minute)
+		if claimErr != nil || len(claims) != 1 {
+			t.Fatalf("claim = %+v, %v", claims, claimErr)
 		}
 		token := claims[0].Reservation()
 		if granted, err := s.Authorize(ctx, a, c.Key, token); err != nil || !granted {

@@ -10,12 +10,12 @@ import time
 from tempfile import TemporaryFile
 from urllib.parse import urlsplit
 
-import requests
+import httpx
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import fetch_id_token
 
 from config.go_batch import session_edge_key, session_log_configured, workerd_endpoint
-from utils.batch_pipeline.go_engine import GoAdmissionUnavailable
+from utils.batch_pipeline.go_engine import GoAdmissionUnavailable, read_workerd_receipt
 
 ADMISSION_PATH = '/internal/batch/session-admissions'
 MAX_ADMISSION_BYTES = 156 << 20  # Leave headroom below workerd's 160 MiB body cap.
@@ -135,27 +135,23 @@ def _call(method, path, uid, payload=None, *, byok=None):
         token = fetch_id_token(GoogleRequest(), audience)
         if not isinstance(token, str) or not token:
             raise ValueError('missing workerd identity token')
-        with requests.request(
+        with httpx.stream(
             method,
             origin + path,
-            data=payload,
+            content=payload,
             headers={
                 'Authorization': 'Bearer ' + token,
                 'X-Omi-Session-Owner': f'{subject}.{proof}',
                 'Content-Type': 'application/json',
             },
-            timeout=(3, 30),
-            allow_redirects=False,
-            stream=True,
+            timeout=httpx.Timeout(30, connect=3),
+            follow_redirects=False,
         ) as response:
             if response.status_code in {404, 410}:
                 return None
             if response.status_code != 200:
                 raise ValueError
-            raw = response.raw.read(65537, decode_content=True)
-            if len(raw) > 65536:
-                raise ValueError
-            reply = json.loads(raw)
+            reply = json.loads(read_workerd_receipt(response, 65536))
             if not isinstance(reply, dict):
                 raise ValueError
             return reply

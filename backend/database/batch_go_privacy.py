@@ -6,7 +6,7 @@ import os
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from google.cloud import firestore
+from google.cloud import firestore_v1 as firestore
 
 from config.go_batch import workerd_endpoint, workerd_url
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status

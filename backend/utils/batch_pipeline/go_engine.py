@@ -6,7 +6,7 @@ import re
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
-import requests
+import httpx
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import fetch_id_token
 
@@ -252,6 +252,15 @@ def protect_staging(store, envelope: dict) -> None:
     store.run(protect)
 
 
+def read_workerd_receipt(response: httpx.Response, limit: int) -> bytearray:
+    body = bytearray()
+    for chunk in response.iter_bytes(chunk_size=limit + 1):
+        if len(body) + len(chunk) > limit:
+            raise ValueError('workerd receipt exceeds the response limit')
+        body.extend(chunk)
+    return body
+
+
 def submit(envelope: dict, *, send=None, token=None) -> dict:
     """Use a bounded, non-redirecting HTTPS call with an explicit service audience."""
     origin, audience = workerd_endpoint()
@@ -269,19 +278,16 @@ def submit(envelope: dict, *, send=None, token=None) -> dict:
     body = json.dumps(envelope, allow_nan=False, separators=(',', ':')).encode()
     try:
         service_token = token(audience) if token else fetch_id_token(GoogleRequest(), audience)
-        with (send or requests.post)(
+        with (send or httpx.stream)(
+            'POST',
             origin + '/internal/batch/admissions',
-            data=body,
+            content=body,
             headers={'Authorization': f'Bearer {service_token}', 'Content-Type': 'application/json'},
-            allow_redirects=False,
-            timeout=(3, 8),
-            stream=True,
+            follow_redirects=False,
+            timeout=httpx.Timeout(8, connect=3),
         ) as response:
-            # Requests read timeouts are per read. One bounded read also caps decoded bytes.
-            raw = response.raw.read(4097, decode_content=True)
+            raw = read_workerd_receipt(response, 4096)
             status = response.status_code
-        if len(raw) > 4096:
-            raise ValueError
         receipt = json.loads(raw)
         if not isinstance(receipt, dict) or set(receipt) != {'version', 'disposition', 'upload_id'}:
             raise ValueError

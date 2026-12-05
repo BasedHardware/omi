@@ -2,11 +2,13 @@
 
 import asyncio
 from dataclasses import replace
+import gzip
 import hashlib
 import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import httpx
 import pytest
 
 from config.policy import BatchUnitPolicy
@@ -292,35 +294,67 @@ def test_oidc_post_uses_k0_receipt_and_single_bounded_attempt(monkeypatch, statu
     monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://synthetic.invalid/')
     monkeypatch.setenv('GO_BATCH_WORKERD_AUDIENCE', 'synthetic-workerd')
     receipt = {'version': 1, 'disposition': disposition, 'upload_id': handle}
-    response = MagicMock(status_code=status)
-    response.__enter__.return_value = response
-    response.raw.read.return_value = json.dumps(receipt).encode()
-    send = MagicMock(return_value=response)
+    request_handler = MagicMock(return_value=httpx.Response(status, json=receipt))
     token = MagicMock(return_value='synthetic-oidc')
     body = envelope()
-    assert go_engine.submit(body, send=send, token=token) == receipt
+    with httpx.Client(transport=httpx.MockTransport(request_handler)) as client:
+        send = MagicMock(wraps=client.stream)
+        assert go_engine.submit(body, send=send, token=token) == receipt
     token.assert_called_once_with('synthetic-workerd')
-    send.assert_called_once()
-    assert send.call_args.args == ('https://synthetic.invalid/internal/batch/admissions',)
-    kwargs = send.call_args.kwargs
-    assert json.loads(kwargs['data']) == body
-    assert kwargs['headers']['Authorization'] == 'Bearer synthetic-oidc'
-    assert not kwargs['allow_redirects']
-    assert kwargs['timeout'] == (3, 8)
-    response.raw.read.assert_called_once_with(4097, decode_content=True)
+    request_handler.assert_called_once()
+    request = request_handler.call_args.args[0]
+    assert (request.method, str(request.url)) == ('POST', 'https://synthetic.invalid/internal/batch/admissions')
+    assert json.loads(request.content) == body
+    assert request.headers['Authorization'] == 'Bearer synthetic-oidc'
+    assert not send.call_args.kwargs['follow_redirects']
+    assert request.extensions['timeout'] == {'connect': 3, 'read': 8, 'write': 8, 'pool': 8}
 
 
 @pytest.mark.parametrize(
-    'raw', [b'private upstream error', b'x' * 4097, b'{"version":1,"disposition":"busy","upload_id":""}']
+    'raw',
+    [
+        b'private upstream error',
+        b'{"version":1,"disposition":"accepted","upload_id":"bp_first"}'.ljust(4097),
+        b'{"version":1,"disposition":"busy","upload_id":""}',
+    ],
 )
 def test_untrusted_or_uncertain_upstream_never_acknowledges_custody(monkeypatch, raw):
     monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://synthetic.invalid/')
     monkeypatch.setenv('GO_BATCH_WORKERD_AUDIENCE', 'synthetic-workerd')
-    response = MagicMock(status_code=200)
-    response.__enter__.return_value = response
-    response.raw.read.return_value = raw
-    with pytest.raises(go_engine.GoAdmissionUnavailable, match='^unusable workerd admission receipt$'):
-        go_engine.submit(envelope(), send=lambda *a, **kw: response, token=lambda _: 'synthetic-oidc')
+    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, content=raw))) as client:
+        with pytest.raises(go_engine.GoAdmissionUnavailable, match='^unusable workerd admission receipt$'):
+            go_engine.submit(envelope(), send=client.stream, token=lambda _: 'synthetic-oidc')
+
+
+@pytest.mark.parametrize('status, size', [(200, 65536), (200, 65537), (302, 65536), (404, 0), (410, 0)])
+def test_session_status_bounds_decoded_receipts_and_never_redirects(monkeypatch, status, size):
+    monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://synthetic.invalid/')
+    monkeypatch.setenv('GO_BATCH_WORKERD_AUDIENCE', 'synthetic-workerd')
+    monkeypatch.setattr(go_session, 'session_edge_key', lambda: 'x' * 32)
+    monkeypatch.setattr(go_session, 'fetch_id_token', lambda request, audience: 'synthetic-oidc')
+    handle = 'bp_go_' + 'a' * 64
+    receipt = {'job_id': handle}
+
+    def respond(request):
+        assert request.headers['Authorization'] == 'Bearer synthetic-oidc'
+        assert request.headers['X-Omi-Session-Owner']
+        return httpx.Response(
+            status,
+            headers={'Location': '/redirect', 'Content-Encoding': 'gzip'},
+            stream=httpx.ByteStream(gzip.compress(json.dumps(receipt).encode().ljust(size))),
+        )
+
+    request_handler = MagicMock(side_effect=respond)
+    with httpx.Client(transport=httpx.MockTransport(request_handler)) as client:
+        monkeypatch.setattr(go_session.httpx, 'stream', client.stream)
+        if status == 302 or size > 65536:
+            with pytest.raises(go_engine.GoAdmissionUnavailable, match='^session workerd request unavailable$'):
+                go_session.status(OWNER, handle)
+        else:
+            assert go_session.status(OWNER, handle) == (receipt if status == 200 else None)
+    request_handler.assert_called_once()
+    request = request_handler.call_args.args[0]
+    assert (request.method, request.url.path) == ('GET', '/internal/batch/session-status/' + handle)
 
 
 def test_provider_admission_is_fenced_before_enqueuing_or_waking_work():

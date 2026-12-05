@@ -11,9 +11,9 @@ import threading
 import time
 from types import SimpleNamespace
 
+import httpx
 from prometheus_client import CollectorRegistry
 import pytest
-import requests
 
 from diarizer import batch_pipeline_runtime as runtime
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
@@ -84,15 +84,16 @@ def go_server(respond):
         served = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01})
         served.start()
         try:
+            with httpx.Client() as transport:
 
-            def loopback(url, **kwargs):
-                return requests.post(
-                    url.replace('https://go.invalid', f'http://127.0.0.1:{server.server_port}'), **kwargs
-                )
+                def loopback(method, url, **kwargs):
+                    return transport.stream(
+                        method, url.replace('https://go.invalid', f'http://127.0.0.1:{server.server_port}'), **kwargs
+                    )
 
-            yield RemoteScheduler(
-                'https://go.invalid', 'synthetic-go', token_source=lambda: 'local-jwt', send=loopback
-            ), calls
+                yield RemoteScheduler(
+                    'https://go.invalid', 'synthetic-go', token_source=lambda: 'local-jwt', send=loopback
+                ), calls
         finally:
             server.shutdown()
             served.join(timeout=2)

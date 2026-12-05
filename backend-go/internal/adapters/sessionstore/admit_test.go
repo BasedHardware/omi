@@ -17,9 +17,9 @@ import (
 func testStore(t *testing.T) (*Store, *queue.Store) {
 	t.Helper()
 	h := queuetest.Open(t, queuetest.Policy())
-	pool, err := pgxpool.New(t.Context(), h.URL)
-	if err != nil {
-		t.Fatal(err)
+	pool, poolErr := pgxpool.New(t.Context(), h.URL)
+	if poolErr != nil {
+		t.Fatal(poolErr)
 	}
 	t.Cleanup(pool.Close)
 	s := New(pool, h.Store)

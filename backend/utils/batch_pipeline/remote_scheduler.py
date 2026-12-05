@@ -14,7 +14,7 @@ from functools import partial
 from typing import Any, TypedDict
 from urllib.parse import urlsplit
 
-import requests
+import httpx
 from google.auth.exceptions import GoogleAuthError
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import fetch_id_token
@@ -112,8 +112,8 @@ def _instant(value):
 
 
 def _fetch_oidc_token(audience):
-    with requests.Session() as session:
-        transport = GoogleRequest(session=session)
+    transport = GoogleRequest()
+    with transport.session:
 
         def request(*args, **kwargs):
             # Bound each ADC metadata/token exchange independently of the RPC.
@@ -130,7 +130,7 @@ class RemoteScheduler:
     completion replays need no process-local lease index or expiry memo.
     """
 
-    def __init__(self, base_url, audience, *, token_source=None, send=requests.post):
+    def __init__(self, base_url, audience, *, token_source=None, send=httpx.stream):
         parsed = urlsplit(base_url)
         if (
             parsed.scheme != 'https'
@@ -160,12 +160,12 @@ class RemoteScheduler:
         try:
             token = self._token()
             with self._send(
+                'POST',
                 self._url + action,
                 json={'version': 1, **fields},
                 headers={'Authorization': f'Bearer {token}', 'Accept': 'application/json'},
-                timeout=(2, 5),
-                allow_redirects=False,
-                stream=True,
+                timeout=httpx.Timeout(5, connect=2),
+                follow_redirects=False,
             ) as response:
                 if response.status_code == 409 and action in {'heartbeat', *_DISPOSITIONS}:
                     return None
@@ -176,11 +176,11 @@ class RemoteScheduler:
                 if response.status_code != 200:
                     raise OSError(f'Go compute HTTP {response.status_code}')
                 data = bytearray()
-                for chunk in response.iter_content(16384):
+                for chunk in response.iter_bytes(chunk_size=16384):
                     data.extend(chunk)
                     if len(data) > _MAX_BODY:
                         raise InvalidReceipt('oversized Go compute reply')
-        except (requests.RequestException, GoogleAuthError):
+        except (httpx.HTTPError, GoogleAuthError):
             raise OSError('Go compute transport unavailable') from None
         try:
             reply = json.loads(data)
