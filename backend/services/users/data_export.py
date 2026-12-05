@@ -113,10 +113,46 @@ MEMORY_LEDGER_EXPORT_COLLECTIONS = (
 )
 
 
-def _json_default(obj: object) -> str:
+# Lossless, explicitly-marked marker for a value JSON cannot represent natively.
+# Firestore stores ``bytes`` (``bytesValue``) in a handful of legacy fields --
+# notably a conversation whose ``transcript_segments`` blob predates the
+# compressed/pointer encodings. Base64 keeps the payload byte-for-byte
+# recoverable while making the encoding unambiguous to a reader of the export.
+_BYTES_BASE64_KEY = "$bytes_base64"
+
+# Fallback marker for a value the export cannot encode even recursively. It keeps
+# the record's position in the archive and names what was dropped instead of
+# aborting every remaining record.
+_UNSERIALIZABLE_TYPE_KEY = "$unserializable_type"
+
+
+def _json_default(obj: object) -> Any:
     if isinstance(obj, datetime):
         return obj.isoformat()
+    if isinstance(obj, (bytes, bytearray, memoryview)):
+        return {_BYTES_BASE64_KEY: base64.b64encode(bytes(obj)).decode("ascii")}
     raise TypeError(f"Type {type(obj)} not serializable")
+
+
+def _mark_unserializable(value: Any) -> Any:
+    """Return a JSON-safe copy of ``value``, explicitly marking what cannot be encoded.
+
+    JSON-safe leaves are returned untouched, so a record only reaches this path
+    after ``json.dumps`` rejected it and its representable fields keep their
+    original shape. Non-finite floats are deliberately preserved so the caller
+    still fails closed on them; only structurally unencodable values are marked.
+    """
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return value
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return {_BYTES_BASE64_KEY: base64.b64encode(bytes(value)).decode("ascii")}
+    if isinstance(value, Mapping):
+        return {str(key): _mark_unserializable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_mark_unserializable(item) for item in value]
+    return {_UNSERIALIZABLE_TYPE_KEY: type(value).__name__}
 
 
 def _dumps(obj: object, **kwargs: Any) -> str:
@@ -144,6 +180,22 @@ def _dump(obj: object, fp: IO[str], **kwargs: Any) -> None:
         ) from exc
 
 
+def _dumps_record(obj: object, **kwargs: Any) -> str:
+    """Serialize one exported record without letting it abort every later record.
+
+    A record can carry a value JSON structurally cannot encode (a legacy Firestore
+    ``bytes`` blob, or another opaque value). ``_json_default`` already renders
+    ``bytes`` losslessly, so this fallback only runs for records that still fail;
+    it marks the offending leaves in place instead of dropping the record or
+    failing the whole export. Non-finite numbers keep aborting the export through
+    ``_dumps`` because a silently truncated numeric value is not a portable record.
+    """
+    try:
+        return _dumps(obj, **kwargs)
+    except TypeError:
+        return _dumps(_mark_unserializable(obj), **kwargs)
+
+
 def _yield_json_array(items: Iterable[Mapping[str, Any]]) -> Iterator[str]:
     iterator = iter(items)
     try:
@@ -153,7 +205,7 @@ def _yield_json_array(items: Iterable[Mapping[str, Any]]) -> Iterator[str]:
             if not first:
                 yield ',\n'
             first = False
-            yield '    ' + _dumps(item, indent=4)
+            yield '    ' + _dumps_record(item, indent=4)
         yield '\n  ]'
     finally:
         close = getattr(iterator, 'close', None)
@@ -177,7 +229,7 @@ def _spool_export_memories_json(uid: str) -> IO[str]:
             if not first:
                 spool.write(",\n")
             first = False
-            spool.write("    " + _dumps(memory.model_dump(mode="json"), indent=4))
+            spool.write("    " + _dumps_record(memory.model_dump(mode="python"), indent=4))
         spool.write("\n  ]")
         spool.seek(0)
         return spool
@@ -249,7 +301,7 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
     yield "{\n"
 
     profile = cast(JsonRecord | None, get_user_profile(uid))
-    yield ('  "profile": ' + _dumps(profile if profile else {}, indent=2) + ",\n")
+    yield ('  "profile": ' + _dumps_record(profile if profile else {}, indent=2) + ",\n")
 
     yield '  "conversations": [\n'
     first = True
@@ -263,7 +315,7 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
             if not first:
                 yield ",\n"
             first = False
-            yield "    " + _dumps(conv, indent=4)
+            yield "    " + _dumps_record(conv, indent=4)
     finally:
         conversations.close()
     yield "\n  ],\n"
@@ -288,7 +340,7 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
             MemoryService().iter_portability_export_memories(uid, include_archive=True)
         )
         try:
-            yield from _yield_json_array(memory.model_dump(mode="json") for memory in memory_items)
+            yield from _yield_json_array(memory.model_dump(mode="python") for memory in memory_items)
         finally:
             memory_items.close()
     else:
@@ -322,7 +374,7 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
     # Soft-dismissed people stay in the user's portable archive even though
     # normal product and MCP reads hide them.
     people = cast(Sequence[Mapping[str, Any]], get_people(uid, include_dismissed=True))
-    yield '  "people": ' + _dumps(people, indent=2) + ",\n"
+    yield '  "people": ' + _dumps_record(people, indent=2) + ",\n"
 
     yield '  "action_items": '
     yield from _yield_json_array(iter_all_action_items(uid))
@@ -357,7 +409,7 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
             if not first:
                 yield ",\n"
             first = False
-            yield "    " + _dumps(msg, indent=4)
+            yield "    " + _dumps_record(msg, indent=4)
     finally:
         messages.close()
     yield "\n  ]"
