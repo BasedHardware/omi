@@ -59,6 +59,7 @@ def test_cancel_subscription_endpoint_reraises_400_when_customer_id_missing():
     mock_sub.stripe_subscription_id = 'sub_123'
     with (
         patch('routers.payment.users_db.get_user_subscription', return_value=mock_sub),
+        patch('routers.payment.users_db.stripe_renewal_state', return_value={'revision': 'revision_fixture'}),
         patch('routers.payment.users_db.set_user_cancellation_feedback'),
         patch('routers.payment.stripe.Subscription.retrieve', return_value={'customer': None}),
     ):
@@ -80,13 +81,17 @@ def cancellation(monkeypatch):
         release=Mock(),
         modify=Mock(return_value={'status': 'active', 'cancel_at_period_end': True}),
         update=Mock(return_value=True),
+        clear=Mock(return_value=True),
+        renewal_state=Mock(return_value={'revision': 'revision_fixture'}),
         feedback=Mock(),
     )
     monkeypatch.setattr(payment.users_db, 'get_user_subscription', mocks.read)
     monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', mocks.retrieve)
     monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'release', mocks.release)
     monkeypatch.setattr(payment.stripe.Subscription, 'modify', mocks.modify)
+    monkeypatch.setattr(payment.users_db, 'stripe_renewal_state', mocks.renewal_state)
     monkeypatch.setattr(payment.users_db, 'set_stripe_renewal_state', mocks.update)
+    monkeypatch.setattr(payment.users_db, 'clear_stripe_renewal_state', mocks.clear)
     monkeypatch.setattr(payment.users_db, 'set_user_cancellation_feedback', mocks.feedback)
     return mocks
 
@@ -103,7 +108,8 @@ def test_terminal_subscription_reconciles_without_a_stripe_write(cancellation, c
     cancellation.retrieve.assert_called_once_with('sub_123')
     cancellation.release.assert_not_called()
     cancellation.modify.assert_not_called()
-    cancellation.update.assert_called_once_with('test_uid', 'sub_123', cancel_at_period_end=True)
+    cancellation.clear.assert_called_once_with('test_uid', 'sub_123')
+    cancellation.update.assert_not_called()
     assert [record.getMessage() for record in caplog.records if record.name == payment.logger.name] == [
         f'Subscription cancellation recorded: stripe_status={status}'
     ]
@@ -138,7 +144,13 @@ def test_active_subscription_cancels_on_either_path(cancellation, scheduled, ter
     if not scheduled:
         cancellation.release.assert_not_called()
     cancellation.modify.assert_called_once_with('sub_123', cancel_at_period_end=True)
-    cancellation.update.assert_called_once_with('test_uid', 'sub_123', cancel_at_period_end=True)
+    if terminal_race:
+        cancellation.clear.assert_called_once_with('test_uid', 'sub_123')
+        cancellation.update.assert_not_called()
+    else:
+        cancellation.update.assert_called_once_with(
+            'test_uid', 'sub_123', cancel_at_period_end=True, expected_revision='revision_fixture'
+        )
 
 
 @pytest.mark.parametrize(
@@ -181,7 +193,9 @@ def test_retry_repairs_local_state_for_an_already_scheduled_subscription(cancell
 
     assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
     cancellation.modify.assert_not_called()
-    cancellation.update.assert_called_once_with('test_uid', 'sub_123', cancel_at_period_end=True)
+    cancellation.update.assert_called_once_with(
+        'test_uid', 'sub_123', cancel_at_period_end=True, expected_revision='revision_fixture'
+    )
 
 
 def test_replacement_during_stripe_confirmation_surfaces_conflict(cancellation):

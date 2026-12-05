@@ -548,7 +548,7 @@ def _try_reactivate_subscription(uid: str, target_price_id: str) -> dict | None:
                 if recovered_from_stripe:
                     current_subscription.cancel_at_period_end = False
                     users_db.update_user_subscription(uid, current_subscription.model_dump())
-                elif not users_db.set_stripe_renewal_state(
+                if not users_db.set_stripe_renewal_state(
                     uid, current_subscription.stripe_subscription_id, cancel_at_period_end=False
                 ):
                     raise HTTPException(
@@ -1385,6 +1385,8 @@ def cancel_subscription_endpoint(
 
     stripe_status = 'unknown'
     try:
+        renewal_state = users_db.stripe_renewal_state(uid)
+        renewal_revision = renewal_state.get('revision')
         try:
             stripe_sub = stripe.Subscription.retrieve(subscription.stripe_subscription_id)
         except stripe.InvalidRequestError as e:
@@ -1412,7 +1414,14 @@ def cancel_subscription_endpoint(
             stripe_sub = stripe_utils.cancel_subscription(subscription.stripe_subscription_id)
             stripe_status = stripe_sub.get('status') or 'unknown'
 
-        if not users_db.set_stripe_renewal_state(uid, subscription.stripe_subscription_id, cancel_at_period_end=True):
+        if stripe_status in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
+            users_db.clear_stripe_renewal_state(uid, subscription.stripe_subscription_id)
+        elif not users_db.set_stripe_renewal_state(
+            uid,
+            subscription.stripe_subscription_id,
+            cancel_at_period_end=True,
+            expected_revision=renewal_revision,
+        ):
             raise HTTPException(status_code=409, detail="Your subscription changed. Refresh your plan and try again.")
         if request.reason:
             users_db.set_user_cancellation_feedback(uid, request.reason, request.reason_details)
@@ -2064,6 +2073,16 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             event.get('data', {}).get('previous_attributes'),
                         ),
                     )
+                    event_subscription_id = subscription_obj.get('id')
+                    if subscription_obj.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES and isinstance(
+                        event_subscription_id, str
+                    ):
+                        await run_blocking(
+                            db_executor,
+                            users_db.clear_stripe_renewal_state,
+                            uid,
+                            event_subscription_id,
+                        )
                     await _schedule_payment_recovery_notification(
                         background_tasks,
                         uid,

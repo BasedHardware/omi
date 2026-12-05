@@ -1974,6 +1974,7 @@ def paid_since_patch(
 
 
 STRIPE_RENEWAL_FIELD = 'stripe_renewal_state'
+_NO_EXPECTED_STRIPE_RENEWAL_REVISION = object()
 
 
 def _apply_stripe_renewal_projection(subscription: dict, user: dict) -> None:
@@ -1993,7 +1994,11 @@ def stripe_renewal_state(uid: str) -> dict:
 
 @cache_writer('subscription_cache')
 def set_stripe_renewal_state(
-    uid: str, subscription_id: str, *, cancel_at_period_end: bool, expected_revision: str | None = None
+    uid: str,
+    subscription_id: str,
+    *,
+    cancel_at_period_end: bool,
+    expected_revision: object = _NO_EXPECTED_STRIPE_RENEWAL_REVISION,
 ) -> bool:
     """Apply the confirmed renewal state only to the current Stripe subscription."""
     document = db.collection('users').document(uid)
@@ -2007,7 +2012,10 @@ def set_stripe_renewal_state(
         if current.get('stripe_subscription_id') != subscription_id or current.get('provider') == 'play':
             return False
         renewal = data.get(STRIPE_RENEWAL_FIELD) or {}
-        if expected_revision is not None and renewal.get('revision') != expected_revision:
+        if (
+            expected_revision is not _NO_EXPECTED_STRIPE_RENEWAL_REVISION
+            and renewal.get('revision') != expected_revision
+        ):
             return False
         transaction.update(
             document,
@@ -2025,6 +2033,27 @@ def set_stripe_renewal_state(
     invalidate_subscription(uid)
     try:
         return run_transactional(db, apply, transient=True)
+    finally:
+        invalidate_subscription(uid)
+
+
+@cache_writer('subscription_cache')
+def clear_stripe_renewal_state(uid: str, subscription_id: str) -> bool:
+    """Remove a renewal fence once its Stripe subscription reaches a terminal state."""
+    document = db.collection('users').document(uid)
+
+    @transactional
+    def clear(transaction):
+        snapshot = document.get(field_paths=[STRIPE_RENEWAL_FIELD], transaction=transaction)
+        renewal = (snapshot.to_dict() or {}).get(STRIPE_RENEWAL_FIELD) or {}
+        if renewal.get('subscription_id') != subscription_id:
+            return False
+        transaction.update(document, {STRIPE_RENEWAL_FIELD: firestore.DELETE_FIELD})
+        return True
+
+    invalidate_subscription(uid)
+    try:
+        return run_transactional(db, clear, transient=True)
     finally:
         invalidate_subscription(uid)
 
