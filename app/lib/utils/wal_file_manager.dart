@@ -148,15 +148,12 @@ class WalFileManager {
       primary,
       backup,
       onDirectorySyncFailure: onDirectorySyncFailure,
-      loadBindings: _publishIndexProjections
-          ? _retirementBindingsLocked
-          : LiveWalReceipt.readIndexBindings,
+      loadBindings: _publishIndexProjections ? _retirementBindingsLocked : LiveWalReceipt.readIndexBindings,
     );
   }
 
   static void _scheduleLiveWalReceiptRetirement() {
-    if (_liveWalReceiptRetirementRunning ||
-        _liveWalReceiptRetirementTimer != null) {
+    if (_liveWalReceiptRetirementRunning || _liveWalReceiptRetirementTimer != null) {
       _liveWalReceiptRetirementRequested = true;
       return;
     }
@@ -164,9 +161,7 @@ class WalFileManager {
   }
 
   static void _continueLiveWalReceiptRetirement() {
-    if (_liveWalReceiptRetirementRunning ||
-        _liveWalReceiptRetirementTimer != null)
-      return;
+    if (_liveWalReceiptRetirementRunning || _liveWalReceiptRetirementTimer != null) return;
     _armLiveWalReceiptRetirement();
   }
 
@@ -200,8 +195,7 @@ class WalFileManager {
   }
 
   @visibleForTesting
-  static bool get liveWalReceiptMaintenanceScheduledForTesting =>
-      _liveWalReceiptRetirementTimer != null;
+  static bool get liveWalReceiptMaintenanceScheduledForTesting => _liveWalReceiptRetirementTimer != null;
 
   @visibleForTesting
   static Future<void> runLiveWalReceiptMaintenanceForTesting() async {
@@ -211,8 +205,7 @@ class WalFileManager {
   }
 
   @visibleForTesting
-  static void cancelLiveWalReceiptMaintenanceForTesting() =>
-      _cancelLiveWalReceiptMaintenance();
+  static void cancelLiveWalReceiptMaintenanceForTesting() => _cancelLiveWalReceiptMaintenance();
 
   static Future<LiveWalReceiptPurgeResult> purgeUnindexedLiveWalReceipts({
     required Set<String> owners,
@@ -223,22 +216,19 @@ class WalFileManager {
     bool Function()? shouldContinue,
   }) async {
     if (owners.isEmpty) return (removed: 0, referenceScanIncomplete: false);
-    if (!initialReferenceScanComplete)
-      return (removed: 0, referenceScanIncomplete: true);
+    if (!initialReferenceScanComplete) return (removed: 0, referenceScanIncomplete: true);
     File? primary;
     File? backup;
     await _withIndex(() async {
       primary = _walFile;
       backup = _walBackupFile;
     });
-    if (primary == null || backup == null)
-      return (removed: 0, referenceScanIncomplete: true);
+    if (primary == null || backup == null) return (removed: 0, referenceScanIncomplete: true);
 
     LiveWalPurgeSnapshot? referenceSnapshot = initialReferenceSnapshot;
     var snapshotAttempted = referenceSnapshot != null;
     var protectedNames = referenceSnapshot?.basenames ?? <String>{};
-    if (referenceSnapshot != null &&
-        referenceSnapshot.documentsPath != primary!.parent.path) {
+    if (referenceSnapshot != null && referenceSnapshot.documentsPath != primary!.parent.path) {
       return (removed: 0, referenceScanIncomplete: true);
     }
     var removed = 0;
@@ -264,8 +254,7 @@ class WalFileManager {
               referenceSnapshot = null;
             }
           });
-          if (referenceSnapshot == null ||
-              referenceSnapshot!.documentsPath != primary!.parent.path) {
+          if (referenceSnapshot == null || referenceSnapshot!.documentsPath != primary!.parent.path) {
             referenceScanIncomplete = true;
             break;
           }
@@ -273,8 +262,7 @@ class WalFileManager {
         }
         final result = await _withIndex(() async {
           final snapshot = referenceSnapshot!;
-          if (snapshot.refreshFailed)
-            return (removed: 0, referenceScanIncomplete: true);
+          if (snapshot.refreshFailed) return (removed: 0, referenceScanIncomplete: true);
           if (snapshot.revision != _indexRevision) {
             try {
               final refreshed = await LiveWalReceipt.capturePurgeSnapshot(
@@ -282,8 +270,7 @@ class WalFileManager {
                 backup!,
                 _indexRevision,
               );
-              if (refreshed.revision != _indexRevision ||
-                  refreshed.documentsPath != snapshot.documentsPath) {
+              if (refreshed.revision != _indexRevision || refreshed.documentsPath != snapshot.documentsPath) {
                 throw const FileSystemException(
                   'WAL purge reference refresh changed identity',
                 );
@@ -307,8 +294,7 @@ class WalFileManager {
           );
         });
         removed += result.removed;
-        referenceScanIncomplete =
-            referenceScanIncomplete || result.referenceScanIncomplete;
+        referenceScanIncomplete = referenceScanIncomplete || result.referenceScanIncomplete;
         if (result.referenceScanIncomplete) break;
         // Yield between small batches so WAL admission, capture and foreground
         // work continue while a large deleted-owner archive is drained.
@@ -320,8 +306,7 @@ class WalFileManager {
     return (removed: removed, referenceScanIncomplete: referenceScanIncomplete);
   }
 
-  static Future<LiveWalPurgeSnapshot?> captureLiveWalPurgeSnapshot() =>
-      _withIndex(() async {
+  static Future<LiveWalPurgeSnapshot?> captureLiveWalPurgeSnapshot() => _withIndex(() async {
         final primary = _walFile;
         final backup = _walBackupFile;
         if (primary == null || backup == null) return null;
@@ -336,69 +321,62 @@ class WalFileManager {
         }
       });
 
-  static Future<
-    ({LiveWalPurgeSnapshot? snapshot, bool referenceScanIncomplete})
-  >
-  captureLiveWalPurgeSnapshotForPendingReceipts() =>
-      _withIndex(() async {
-        final primary = _walFile;
-        final backup = _walBackupFile;
-        if (primary == null || backup == null) {
-          return (snapshot: null, referenceScanIncomplete: true);
-        }
-        try {
-          if (!await LiveWalReceipt.hasPendingReceiptEntries(primary.parent)) {
-            return (snapshot: null, referenceScanIncomplete: false);
-          }
-          return (
-            snapshot: await LiveWalReceipt.capturePurgeSnapshot(
-              primary,
-              backup,
-              _indexRevision,
-            ),
-            referenceScanIncomplete: false,
-          );
-        } catch (_) {
-          return (snapshot: null, referenceScanIncomplete: true);
-        }
-      });
+  static Future<({LiveWalPurgeSnapshot? snapshot, bool referenceScanIncomplete})>
+      captureLiveWalPurgeSnapshotForPendingReceipts() => _withIndex(() async {
+            final primary = _walFile;
+            final backup = _walBackupFile;
+            if (primary == null || backup == null) {
+              return (snapshot: null, referenceScanIncomplete: true);
+            }
+            try {
+              if (!await LiveWalReceipt.hasPendingReceiptEntries(primary.parent)) {
+                return (snapshot: null, referenceScanIncomplete: false);
+              }
+              return (
+                snapshot: await LiveWalReceipt.capturePurgeSnapshot(
+                  primary,
+                  backup,
+                  _indexRevision,
+                ),
+                referenceScanIncomplete: false,
+              );
+            } catch (_) {
+              return (snapshot: null, referenceScanIncomplete: true);
+            }
+          });
 
   static Future<bool> matchesPendingLiveWalPurge(
     File audio,
     Wal wal,
     LiveWalPurgeSnapshot snapshot,
-  ) => _saveLock.withResource(() async {
-    final primary = _walFile;
-    final backup = _walBackupFile;
-    if (primary == null ||
-        backup == null ||
-        snapshot.documentsPath != primary.parent.path) {
-      return false;
-    }
-    if (snapshot.refreshFailed) return false;
-    if (snapshot.revision != _indexRevision) {
-      try {
-        final refreshed = await LiveWalReceipt.capturePurgeSnapshot(
-          primary,
-          backup,
-          _indexRevision,
-        );
-        if (refreshed.revision != _indexRevision ||
-            refreshed.documentsPath != snapshot.documentsPath)
+  ) =>
+      _saveLock.withResource(() async {
+        final primary = _walFile;
+        final backup = _walBackupFile;
+        if (primary == null || backup == null || snapshot.documentsPath != primary.parent.path) {
           return false;
-        snapshot
-          ..basenames = refreshed.basenames
-          ..revision = refreshed.revision;
-      } catch (_) {
-        // A stale snapshot grants no deletion authority if refresh is incomplete.
-        snapshot.refreshFailed = true;
-        return false;
-      }
-    }
-    if (snapshot.revision != _indexRevision) return false;
-    return LiveWalReceipt.matchesPendingPurgeInSnapshot(audio, wal, snapshot);
-  });
-
+        }
+        if (snapshot.refreshFailed) return false;
+        if (snapshot.revision != _indexRevision) {
+          try {
+            final refreshed = await LiveWalReceipt.capturePurgeSnapshot(
+              primary,
+              backup,
+              _indexRevision,
+            );
+            if (refreshed.revision != _indexRevision || refreshed.documentsPath != snapshot.documentsPath) return false;
+            snapshot
+              ..basenames = refreshed.basenames
+              ..revision = refreshed.revision;
+          } catch (_) {
+            // A stale snapshot grants no deletion authority if refresh is incomplete.
+            snapshot.refreshFailed = true;
+            return false;
+          }
+        }
+        if (snapshot.revision != _indexRevision) return false;
+        return LiveWalReceipt.matchesPendingPurgeInSnapshot(audio, wal, snapshot);
+      });
 
   static Future<int> purgeDeletedBatchJournals(
     Set<String> owners, {
@@ -498,9 +476,7 @@ class WalFileManager {
   }) async {
     if (_walFile == null) await _initLocked();
     final main = _walFile!;
-    final loaded = await main.exists()
-        ? await _loadIndex(main, project, includeBindings: includeBindings)
-        : null;
+    final loaded = await main.exists() ? await _loadIndex(main, project, includeBindings: includeBindings) : null;
     if (loaded != null) return loaded;
     final backup = _walBackupFile!;
     if (await backup.exists()) {
@@ -591,9 +567,7 @@ class WalFileManager {
     } catch (error) {
       await _quarantineIndex(
         file,
-        error is FormatException && error.message == 'invalid_schema'
-            ? 'invalid_schema'
-            : 'unreadable',
+        error is FormatException && error.message == 'invalid_schema' ? 'invalid_schema' : 'unreadable',
       );
       return null;
     }
@@ -610,40 +584,40 @@ class WalFileManager {
     Wal? seedRow,
     @visibleForTesting SendPort? beforeWriteForTesting,
   }) =>
-      _saveLock.withResource(() async {
-        if (_walFile == null) await _initLocked();
-        final target = _walFile!.path;
-        late final WalIndexWorker worker;
-        return worker = await WalIndexWorker.start(target,
-            recover: recover,
-            publishProjections: _publishIndexProjections,
-            seedFromDisk: seedFromDisk,
-            seedPath: seedPath,
-            seedStamp: seedRow == null ? null : _loadStamps[seedRow]?.stamp,
-            seedVersion: seedRow == null ? null : _loadStamps[seedRow]?.version,
-            journalMaxRecords: journalMaxRecordsForTesting ?? WalIndexWorker.defaultJournalMaxRecords,
-            journalMaxBytes: journalMaxBytesForTesting ?? WalIndexWorker.defaultJournalMaxBytes,
-            faultForTesting: indexWorkerFaultForTesting,
-            beforeWriteForTesting: beforeWriteForTesting, serialize: (write) async {
-          await _saveLock.withResource(() async {
-            _invalidateIndex();
-            final revision = _indexRevision;
-            final commit = await write();
-            _observedVersion = worker.lastWriteVersion;
-            if (revision == _indexRevision && target == _walFile?.path) {
-              if (commit != null) {
-                _installCommit(commit, revision);
-              } else if (worker.lastSaveJournaled) {
-                _projectionSource = worker;
+      _saveLock.withResource(
+        () async {
+          if (_walFile == null) await _initLocked();
+          final target = _walFile!.path;
+          late final WalIndexWorker worker;
+          return worker = await WalIndexWorker.start(target,
+              recover: recover,
+              publishProjections: _publishIndexProjections,
+              seedFromDisk: seedFromDisk,
+              seedPath: seedPath,
+              seedStamp: seedRow == null ? null : _loadStamps[seedRow]?.stamp,
+              seedVersion: seedRow == null ? null : _loadStamps[seedRow]?.version,
+              journalMaxRecords: journalMaxRecordsForTesting ?? WalIndexWorker.defaultJournalMaxRecords,
+              journalMaxBytes: journalMaxBytesForTesting ?? WalIndexWorker.defaultJournalMaxBytes,
+              faultForTesting: indexWorkerFaultForTesting,
+              beforeWriteForTesting: beforeWriteForTesting, serialize: (write) async {
+            await _saveLock.withResource(() async {
+              _invalidateIndex();
+              final revision = _indexRevision;
+              final commit = await write();
+              _observedVersion = worker.lastWriteVersion;
+              if (revision == _indexRevision && target == _walFile?.path) {
+                if (commit != null) {
+                  _installCommit(commit, revision);
+                } else if (worker.lastSaveJournaled) {
+                  _projectionSource = worker;
+                }
               }
-            }
+            });
+            _scheduleLiveWalReceiptRetirement();
           });
           _scheduleLiveWalReceiptRetirement();
-        });
-        _scheduleLiveWalReceiptRetirement();
-      },
-    );
-  });
+        },
+      );
 
   /// [tokens] is null when the rows carry their positions, as in every index without a journal.
   @visibleForTesting
@@ -868,10 +842,7 @@ class WalFileManager {
       if (stat.type == FileSystemEntityType.notFound) return;
       final last = _lastWritten;
       final unchangedSinceOurWrite =
-          last != null &&
-          last.path == walFile.path &&
-          last.length == stat.size &&
-          last.modified == stat.modified;
+          last != null && last.path == walFile.path && last.length == stat.size && last.modified == stat.modified;
       if (!unchangedSinceOurWrite) {
         // Written by an earlier process or changed under us: prove it parses
         // before it may replace the last good backup.
@@ -1072,9 +1043,7 @@ class WalFileManager {
 
     for (var wal in wals) {
       // Case 1: FlashPage WAL that has a file locally - was downloaded but not transitioned
-      if (wal.storage == WalStorage.flashPage &&
-          wal.filePath != null &&
-          wal.filePath!.isNotEmpty) {
+      if (wal.storage == WalStorage.flashPage && wal.filePath != null && wal.filePath!.isNotEmpty) {
         Logger.debug(
           'WalFileManager: Fixing inconsistent WAL ${wal.id} - has file but storage=flashPage',
         );

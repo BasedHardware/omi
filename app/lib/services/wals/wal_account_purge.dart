@@ -26,17 +26,17 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     final deleted = _deletedOwners;
     final receiptPurgeOwners = LiveWalReceipt.purgeEnabled ? deleted : const <String>{};
     // Keep old index/backup references before any purge or later save can rewrite them.
-    final startupReferences = receiptPurgeOwners.isEmpty
-        ? null
-        : await WalFileManager.captureLiveWalPurgeSnapshotForPendingReceipts();
+    final startupReferences =
+        receiptPurgeOwners.isEmpty ? null : await WalFileManager.captureLiveWalPurgeSnapshotForPendingReceipts();
     _deletedAccountReceiptPurgeOwners = receiptPurgeOwners;
     _deletedAccountReceiptPurgeSnapshot = startupReferences?.snapshot;
-    _deletedAccountReceiptPurgeReferencesComplete = receiptPurgeOwners.isEmpty ||
-        startupReferences == null || !startupReferences.referenceScanIncomplete;
+    _deletedAccountReceiptPurgeReferencesComplete =
+        receiptPurgeOwners.isEmpty || startupReferences == null || !startupReferences.referenceScanIncomplete;
     if (deleted.isNotEmpty) {
       await WalFileManager.purgeDeletedBatchJournals(
         deleted,
-        mayDelete: (name) => _isCurrent(generation) &&
+        mayDelete: (name) =>
+            _isCurrent(generation) &&
             ![..._wals, ..._retiredWals, ..._foreignWals].any((wal) =>
                 !deleted.contains(wal.ownerUid) &&
                 (wal.filePath ?? wal.getFileName()).split('/').last.toLowerCase() == name.toLowerCase()),
@@ -125,7 +125,8 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     }
     var removed = await WalFileManager.purgeDeletedBatchJournals(
       owners,
-      mayDelete: (name) => _isCurrent(generation) &&
+      mayDelete: (name) =>
+          _isCurrent(generation) &&
           ![..._wals, ..._retiredWals, ..._foreignWals].any((wal) =>
               !owners.contains(wal.ownerUid) &&
               (wal.filePath ?? wal.getFileName()).split('/').last.toLowerCase() == name.toLowerCase()),
@@ -143,7 +144,6 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     );
     removed += receipts.removed;
     return (removed: removed, referenceScanIncomplete: receipts.referenceScanIncomplete);
-  }
   }
 
   Future<void> _purgeDeletedAccountReceiptsAfterReady(
