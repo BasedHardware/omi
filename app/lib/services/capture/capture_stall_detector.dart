@@ -1,8 +1,9 @@
 // SCA-6567: the zero-progress capture-stall conditions (DESIGN 2026-12-03, approved 17:48Z).
 //
 // Pure state machine: it never reads anything itself. The sync inventory refresh hands it a
-// [CaptureStallSnapshot] built from WALs already in memory; the monitor records the day. Nothing is
-// shown (SCA-6567 ruling 15, 2026-12-04).
+// [CaptureStallSnapshot] built from WALs already in memory; the monitor records the day and sends
+// the episode's entry and clear (capture_stall_episode.dart). Nothing is shown (SCA-6567 ruling
+// 15, 2026-12-04).
 // No timer, no BLE read, no request: a stall is only ever judged at an existing event.
 
 import 'package:flutter/foundation.dart';

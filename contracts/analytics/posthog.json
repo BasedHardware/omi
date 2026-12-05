@@ -3588,6 +3588,15 @@
    ],
    "note": "Server mark (backend/utils/capture_day_mark.py): at most one row per account per captured UTC day, sent when the account's first kept live, sync or desktop conversation from that day is stored. Kept in full because its reader counts captured days per account. The estimate predates first data and is the midpoint of two measured bounds over 2026-11-21..27, the last full week before the keep-list default sampled the phone events at 2%: the mean daily number of accounts whose app reported a saved, kept conversation (Memory Created) or a desktop recording (about 1,900, low because the app does not see conversations created while it is closed), and the mean daily number of accounts with any phone or desktop capture event (about 2,610, high because a session with no kept conversation sends no mark). Replace it with a 7-day count once live.",
    "preserve_coverage": true
+  },
+  "Capture Stall Episode": {
+   "est_events_per_day": 3900,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/capture-stall-prevalence.hogql"
+   ],
+   "note": "Pre-release sizing assumption (SCA-6567): one entry and at most one clear per condition per pendant user-day, while capture-stall-nudge-v1 resolves to shadow. Sized from the looser wedge signals measured in PostHog over 30 days to 2026-12-05 (upload_silence about 1,212 users/day, Local WAL Stuck about 738 users/day), assuming each stalled user-day also shows the matching signal that day: 2 x (1,212 + 738) = 3,900. Sampled at the 2% keep-list default, about 78 stored rows a day. Replace it with a 7-day count reweighted by omi_sample_pct once live."
   }
  }
 }

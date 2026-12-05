@@ -4491,3 +4491,43 @@ final class PendantStopQuestionDismissed extends RegisteredEvent {
   @override
   Map<String, Object> get properties => {};
 }
+
+enum CaptureStallEpisodeTransition {
+  entered("entered"),
+  cleared("cleared");
+  const CaptureStallEpisodeTransition(this.wireName);
+  final String wireName;
+}
+
+enum CaptureStallEpisodeCondition {
+  phoneQueue("phone_queue"),
+  deviceAudio("device_audio");
+  const CaptureStallEpisodeCondition(this.wireName);
+  final String wireName;
+}
+
+enum CaptureStallEpisodePendingSecondsBucket {
+  to15Min("to_15_min"),
+  to30Min("to_30_min"),
+  to60Min("to_60_min"),
+  to120Min("to_120_min"),
+  to240Min("to_240_min"),
+  to480Min("to_480_min"),
+  over480Min("over_480_min");
+  const CaptureStallEpisodePendingSecondsBucket(this.wireName);
+  final String wireName;
+}
+
+final class CaptureStallEpisode extends RegisteredEvent {
+  const CaptureStallEpisode({required this.transition, required this.condition, required this.pendingSecondsBucket, required this.stalledHours, required this.networkUp, required this.deviceConnected});
+  final CaptureStallEpisodeTransition transition;
+  final CaptureStallEpisodeCondition condition;
+  final CaptureStallEpisodePendingSecondsBucket pendingSecondsBucket;
+  final int stalledHours;
+  final bool networkUp;
+  final bool deviceConnected;
+  @override
+  String get wireName => "Capture Stall Episode";
+  @override
+  Map<String, Object> get properties => {"transition": transition.wireName, "condition": condition.wireName, "pending_seconds_bucket": pendingSecondsBucket.wireName, "stalled_hours": stalledHours, "network_up": networkUp, "device_connected": deviceConnected};
+}
