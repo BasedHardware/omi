@@ -78,27 +78,27 @@ Everything below is blank in `.env.example` and safe to leave unset:
 
 ## Self-hosted build
 
-The app can be built against your own backend — e.g. the `omi-local-llm` shim
+The app can be built against your own backend — e.g. a local-model gateway
 in front of private inference hosts — instead of Omi's cloud. Set these in
 `.env` before building; Vite inlines them at build time (see
 [Build](#build)), so changing them means rebuilding, not restarting.
 
 ```dotenv
-VITE_OMI_API_BASE=http://192.168.50.2:8787        # your backend
-VITE_OMI_DESKTOP_API_BASE=http://192.168.50.2:8787
+VITE_OMI_API_BASE=http://192.0.2.10:8787        # your backend
+VITE_OMI_DESKTOP_API_BASE=http://192.0.2.10:8787
 VITE_SELF_HOSTED=1            # hides cloud-only surfaces: Plan & Usage, the app
                               #   marketplace, X / Google Calendar / Gmail connectors,
                               #   hosted-MCP export, developer BYOK keys
 VITE_FIREBASE_PROJECT_ID=demo-omi
 VITE_FIREBASE_API_KEY=fake-api-key               # any non-empty string satisfies the SDK
-VITE_FIREBASE_AUTH_EMULATOR_URL=http://192.168.50.2:8787
+VITE_FIREBASE_AUTH_EMULATOR_URL=http://192.0.2.10:8787
 MAIN_VITE_OMI_AUTH_EMULATOR=1   # main accepts the Auth Emulator's unsigned ID tokens
                                 #   after iss/aud/exp checks — never set on a
                                 #   production build
 MAIN_VITE_OMI_UPDATER_DISABLED=1  # auto-updater off, so an update feed cannot replace
                                   #   the private build with the stock app
-VITE_OMI_LISTEN_WS_BASE=ws://192.168.50.2:8787   # STT websocket (default wss://api.omi.me)
-VITE_CONNECT_SRC_EXTRA=http://192.168.50.2:8787 ws://192.168.50.2:8787
+VITE_OMI_LISTEN_WS_BASE=ws://192.0.2.10:8787   # STT websocket (default wss://api.omi.me)
+VITE_CONNECT_SRC_EXTRA=http://192.0.2.10:8787 ws://192.0.2.10:8787
                                 # extra space-separated renderer CSP connect-src origins
 VITE_POSTHOG_KEY=              # blank disables analytics entirely — no fallback to
                                 #   Omi's production project

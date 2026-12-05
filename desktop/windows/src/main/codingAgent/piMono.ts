@@ -542,12 +542,12 @@ export class PiMonoAdapter {
       'omi-sonnet',
       // Trim the first-turn prompt: every turn re-sends the system prompt, and
       // on the self-hosted lane a ~20k-token prompt costs ~100 s of prefill on
-      // Layla before the first token (measured 2026-12-04; KV caching only
-      // helps turns after the first). Skills listings (~6k tokens of trigger
-      // text for every installed skill) and cwd context files (AGENTS.md /
-      // CLAUDE.md of whatever directory the session runs in) are coding-agent
-      // baggage a chat surface does not need. Global extensions stay enabled
-      // deliberately — the Hindsight memory pages ride in through one.
+      // a local model host before the first token (measured 2026-12-04; KV
+      // caching only helps turns after the first). Skills listings (~6k tokens
+      // of trigger text for every installed skill) and cwd context files
+      // (AGENTS.md / CLAUDE.md of whatever directory the session runs in) are
+      // coding-agent baggage a chat surface does not need. Global extensions
+      // stay enabled deliberately — memory extensions ride in through one.
       '--no-skills',
       '--no-context-files'
       // Auto-discover extensions and MCP servers from the user's machine
