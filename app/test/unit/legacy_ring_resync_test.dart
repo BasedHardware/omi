@@ -468,6 +468,67 @@ void main() {
           isTrue);
     });
 
+    test('short 4-record read with clock ahead recovers all 3 trailing records after first 243-byte drop', () {
+      final four = shiftedClock(0, 30 * 86400).sublist(0, 4 * RingProtocol.recordSize);
+      final trailing = four.sublist(243);
+      expect(trailing.length, 1533);
+      // Streamed in 243-byte BLE notifications and in one chunk.
+      final chunks = <Uint8List>[
+        for (var o = 0; o < trailing.length; o += 243)
+          Uint8List.sublistView(trailing, o, math.min(o + 243, trailing.length)),
+      ];
+      for (final notes in [
+        chunks,
+        [trailing]
+      ]) {
+        final r = LegacyRingRecordResync(phoneNowSeconds: _phoneNow);
+        final got = drain(r, notes);
+        expect(r.resyncs, 1);
+        expect(got.length, 3);
+        for (var i = 0; i < 3; i++) {
+          final expected = four.sublist((i + 1) * RingProtocol.recordSize, (i + 2) * RingProtocol.recordSize);
+          expect(got[i].record, expected);
+        }
+        final frames = [
+          for (final rec in got) ...RingProtocol.parseAudioPayload(rec.record.sublist(RingProtocol.timestampBytes)),
+        ];
+        _expectDecodes(decoder, frames);
+      }
+    });
+
+    test('short 4-record read with unusable timestamps recovers all 3 trailing records after first 243-byte drop', () {
+      for (final badTs in [0, RingProtocol.recordTimestampUptimeFlag | 12345]) {
+        final four = Uint8List.fromList(_records.sublist(0, 4 * RingProtocol.recordSize));
+        final bd = ByteData.sublistView(four);
+        for (var o = 0; o < four.length; o += RingProtocol.recordSize) {
+          bd.setUint32(o, badTs);
+        }
+        final trailing = four.sublist(243);
+        expect(trailing.length, 1533);
+        final chunks = <Uint8List>[
+          for (var o = 0; o < trailing.length; o += 243)
+            Uint8List.sublistView(trailing, o, math.min(o + 243, trailing.length)),
+        ];
+        for (final notes in [
+          chunks,
+          [trailing]
+        ]) {
+          final r = LegacyRingRecordResync(phoneNowSeconds: _phoneNow);
+          final got = drain(r, notes);
+          expect(r.resyncs, 1);
+          expect(got.length, 3);
+          for (var i = 0; i < 3; i++) {
+            final expected = four.sublist((i + 1) * RingProtocol.recordSize, (i + 2) * RingProtocol.recordSize);
+            expect(got[i].record, expected);
+          }
+          final frames = [
+            for (final rec in got) ...RingProtocol.parseAudioPayload(rec.record.sublist(RingProtocol.timestampBytes)),
+          ];
+          _expectDecodes(decoder, frames);
+        }
+      }
+    });
+
     test('a pendant clock that jumps a month forward mid-read costs no record', () {
       final shifted = shiftedClock(200, 30 * 86400);
       final r = LegacyRingRecordResync(phoneNowSeconds: _phoneNow)..append(shifted);

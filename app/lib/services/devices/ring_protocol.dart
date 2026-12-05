@@ -247,10 +247,15 @@ abstract final class LegacyRingFrames {
 
   /// Whether the packed audio of the record at [start] in [bytes] walks, with
   /// the same rules as [RingProtocol.parseAudioPayload], to at least one frame
-  /// and only to frames that pass [frameValid].
-  static bool audioPlausible(List<int> bytes, int start) {
+  /// and only to frames that pass [frameValid]. When [requireLeadingFrame] is
+  /// true, offset 0 of the audio payload must itself start a valid frame rather
+  /// than leading zero padding (the 3.0.20/3.0.21 writer always places frame 0
+  /// at payload byte 0, so realignment must not anchor early on trailing zeros
+  /// of a timestamp or preceding record).
+  static bool audioPlausible(List<int> bytes, int start, {bool requireLeadingFrame = false}) {
     final end = start + RingProtocol.recordSize;
     var offset = start + RingProtocol.timestampBytes;
+    if (requireLeadingFrame && bytes[offset] == 0) return false;
     var frames = 0;
     while (offset < end - 1) {
       final size = bytes[offset];
@@ -290,14 +295,16 @@ class LegacyRingRecord {
 /// (at least [LegacyRingFrames.minRecordTimestamp], uptime flag clear; the
 /// 3.0.21 writer stores nothing else) no later than
 /// [LegacyRingFrames.futureSlackSeconds] past the later of the phone clock and
-/// the newest record accepted in this read. Two exceptions keep a read from
+/// the newest record accepted in this read. Three exceptions keep a read from
 /// being refused whole: after a record with an unusable time, realignment
-/// relies on the packed audio alone; and a realignment that has skipped more
-/// than [relaxAfterBytes] drops the upper bound, then ignores the timestamp
-/// after twice that, so a clock far ahead or unusable (for example with the
-/// read's first notification lost) costs a bounded number of records, never
-/// the rest of the read. A lost or repeated notification on a read with a sane
-/// clock realigns within one record, before either tier engages.
+/// relies on the packed audio alone; a candidate with plausible packed audio
+/// whose timestamp cannot anchor is confirmed immediately when the next
+/// stride-aligned record ([RingProtocol.recordSize] bytes later) also has
+/// plausible audio and a consistent timestamp class (recovering intact trailing
+/// records even on short reads below [relaxAfterBytes]); and a realignment that
+/// has skipped more than [relaxAfterBytes] drops the upper bound, then ignores
+/// the timestamp after twice that. A lost or repeated notification on a read
+/// with a sane clock realigns within one record, before any fallback engages.
 class LegacyRingRecordResync {
   LegacyRingRecordResync({required this.phoneNowSeconds});
 
@@ -320,27 +327,60 @@ class LegacyRingRecordResync {
     final out = <LegacyRingRecord>[];
     var pos = 0;
     while (_buffer.length - pos >= RingProtocol.recordSize) {
-      final ts = (_buffer[pos] << 24) | (_buffer[pos + 1] << 16) | (_buffer[pos + 2] << 8) | _buffer[pos + 3];
-      if (_timestampPlausible(ts) && LegacyRingFrames.audioPlausible(_buffer, pos)) {
+      final ts = _readTs(_buffer, pos);
+      final audioOk = LegacyRingFrames.audioPlausible(_buffer, pos, requireLeadingFrame: _skipping > 0);
+      if (audioOk && _timestampPlausible(ts)) {
         out.add(LegacyRingRecord(Uint8List.fromList(_buffer.sublist(pos, pos + RingProtocol.recordSize)), _skipping));
         _accepted = true;
         _lastUsable = _usable(ts);
         if (_lastUsable && ts > _newestTimestamp) _newestTimestamp = ts;
         _skipping = 0;
         pos += RingProtocol.recordSize;
-      } else {
-        if (_skipping == 0) resyncs++;
-        _skipping++;
-        skippedBytes++;
-        pos++;
+        continue;
       }
+      if (audioOk) {
+        final nextPos = pos + RingProtocol.recordSize;
+        if (_buffer.length - nextPos < RingProtocol.recordSize) {
+          // Wait for the next notification so a short clock-ahead or
+          // unusable-timestamp read does not skip past a real boundary.
+          break;
+        }
+        final nextTs = _readTs(_buffer, nextPos);
+        if (_stridePairConsistent(ts, nextTs) &&
+            LegacyRingFrames.audioPlausible(_buffer, nextPos, requireLeadingFrame: true)) {
+          out.add(LegacyRingRecord(Uint8List.fromList(_buffer.sublist(pos, nextPos)), _skipping));
+          _accepted = true;
+          _lastUsable = _usable(ts);
+          if (_lastUsable && ts > _newestTimestamp) _newestTimestamp = ts;
+          _skipping = 0;
+          pos = nextPos;
+          continue;
+        }
+      }
+      if (_skipping == 0) resyncs++;
+      _skipping++;
+      skippedBytes++;
+      pos++;
     }
     _buffer.removeRange(0, pos);
     return out;
   }
 
+  static int _readTs(List<int> bytes, int offset) =>
+      (bytes[offset] << 24) | (bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3];
+
   static bool _usable(int ts) =>
       ts >= LegacyRingFrames.minRecordTimestamp && ts & RingProtocol.recordTimestampUptimeFlag == 0;
+
+  static bool _stridePairConsistent(int ts, int nextTs) {
+    final usable = _usable(ts);
+    final nextUsable = _usable(nextTs);
+    if (!usable && !nextUsable) return true;
+    if (usable && nextUsable) {
+      return nextTs >= ts && nextTs - ts <= LegacyRingFrames.futureSlackSeconds;
+    }
+    return false;
+  }
 
   bool _timestampPlausible(int ts) {
     if (_skipping == 0 || (_accepted && !_lastUsable)) return true;
