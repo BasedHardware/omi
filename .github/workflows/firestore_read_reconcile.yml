@@ -46,7 +46,8 @@ jobs:
       # dependency but the runner's system python3 is bare, matching the
       # established per-workflow pip pattern.
       - name: Install google-auth for the reconcile script
-        run: python3 -m pip install -q google-auth
+        # google-cloud-storage: finops_config (billing-table resolution) imports it at module scope.
+        run: python3 -m pip install -q google-auth==2.32.0 google-cloud-storage==2.18.0
 
       - name: Reconcile closed UTC day
         env:

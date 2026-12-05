@@ -308,16 +308,12 @@ def test_billing_table_prefers_env_and_refuses_predecessor(monkeypatch):
     monkeypatch.setenv("FINOPS_GCP_BILLING_TABLE", "example.ds.current")
     assert reconcile_module.billing_table() == "example.ds.current"
     monkeypatch.setenv("FINOPS_GCP_PREDECESSOR_BILLING_TABLE", "example.ds.current")
-    import finops_config
-
-    with pytest.raises(finops_config.ConfigError, match="predecessor"):
+    with pytest.raises(reconcile_module.finops_config.ConfigError, match="predecessor"):
         reconcile_module.billing_table()
 
 
 def test_billing_table_without_env_or_config_raises(monkeypatch):
     for var in ("FINOPS_GCP_BILLING_TABLE", "FINOPS_GCP_PREDECESSOR_BILLING_TABLE", "FINOPS_CONFIG_DIR"):
         monkeypatch.delenv(var, raising=False)
-    import finops_config
-
-    with pytest.raises(finops_config.ConfigError):
+    with pytest.raises(reconcile_module.finops_config.ConfigError):
         reconcile_module.billing_table()

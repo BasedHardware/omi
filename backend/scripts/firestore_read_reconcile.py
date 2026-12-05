@@ -20,11 +20,11 @@ FINOPS_DIR = pathlib.Path(__file__).resolve().parent / "finops"
 if str(FINOPS_DIR) not in sys.path:
     sys.path.insert(0, str(FINOPS_DIR))
 
+import finops_config  # noqa: E402
+
 
 def billing_table() -> str:
     """FINOPS_GCP_BILLING_TABLE, else the private config; never the predecessor table."""
-    import finops_config
-
     return finops_config.checked_billing_export_table()
 
 
