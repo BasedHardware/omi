@@ -19,7 +19,7 @@ import hashlib
 import logging
 import os
 import time
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from threading import Lock
 from typing import Any, Mapping
 
@@ -203,6 +203,12 @@ def resolve(key: str, uid: str) -> Resolved | None:
     return evaluate(rule, uid) if rule is not None else None
 
 
+def admits_chunk_diagnostics(uid: str, platform: str) -> bool:
+    """Use the server enrollment at write time, including platform limits and explicit exclusions."""
+    rule = snapshot().rules.get('mobile-private-chunk-diagnostics')
+    return bool(rule and 'mobile' in rule.surfaces and evaluate(rule, uid, platform).enabled)
+
+
 def _build_number(value: str | None) -> int | None:
     if not value or not value.isascii() or not value.isdecimal():
         return None
@@ -214,7 +220,7 @@ def _build_number(value: str | None) -> int | None:
 
 
 def resolve_surface(
-    uid: str, surface: str, platform: str | None = None, *, app_build: str | None = None, testflight: bool = False
+    uid: str, surface: str, platform: str | None = None, *, app_build: str | None = None
 ) -> tuple[int | None, dict[str, Resolved]]:
     snap = snapshot()
     resolved = {}
@@ -227,9 +233,6 @@ def resolve_surface(
             if not minimum or build is None or build < minimum:
                 resolved[key] = Resolved(False)
                 continue
-        if key == 'mobile-private-chunk-diagnostics' and surface == 'mobile' and platform == 'ios' and testflight:
-            # An install cohort only. The rule's active, deny and platform checks still apply.
-            rule = replace(rule, rollout_percentage=100)
         resolved[key] = evaluate(rule, uid, platform)
     if surface == 'mobile' and RECEIPT_LONG_POLL_FLAG_KEY in resolved:
         # Released phones read both names from this snapshot, including at fractional rollouts.

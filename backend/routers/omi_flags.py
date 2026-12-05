@@ -36,8 +36,7 @@ def client_flags(
     platform = platforms[0] if len(platforms) == 1 else None
     builds = request.headers.getlist('X-App-Build')
     app_build = builds[0] if len(builds) == 1 else None
-    testflight = request.headers.getlist('X-Omi-Install-Channel') == ['testflight']
-    version, resolved = omi_flags.resolve_surface(uid, surface, platform, app_build=app_build, testflight=testflight)
+    version, resolved = omi_flags.resolve_surface(uid, surface, platform, app_build=app_build)
     return ClientFlagsResponse(
         version=version,
         flags=[
