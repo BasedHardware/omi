@@ -92,8 +92,10 @@ def completion_cannot_progress(
         receipt = (result.get('projection') or {}).get('state')
         erased = result.get('projection_state') == 'erased'
         quarantined = receipt == 'quarantined' or job.get('state') == 'quarantined'
-        if not erased and not _bound(job, binding):
-            return False  # A missing or foreign sibling is not evidence of anything: take the full path.
+        if (quarantined or not erased) and not _bound(job, binding):
+            # A missing or foreign sibling is not evidence of anything, and the hold refuses a quarantined
+            # one even when its result is erased: take the full path.
+            return False
         if quarantined:
             if job.get('state') == 'quarantined' and job.get('merge_pending') is not False:
                 return False

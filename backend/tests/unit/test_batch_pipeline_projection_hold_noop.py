@@ -142,6 +142,11 @@ def scenario(name, monkeypatch):
     elif name == 'foreign_unready':
         bad['state'] = 'leased'
         bad['projection_binding']['content_id'] = 'synthetic-foreign'
+    elif name == 'erased_quarantined_foreign':
+        # The hold still validates a quarantined job whose result is erased; another sibling is unready.
+        client.rows[(RESULTS, 'bad')] = {'projection_state': 'erased', 'segment_id': 'bad'}
+        bad['projection_binding']['content_id'] = 'synthetic-foreign'
+        client.rows[(RESULTS, 'other')].update(projection_state='persisted', projection={'state': 'persisted'})
     elif name == 'persisted_sibling':
         client.rows[(RESULTS, 'other')]['projection_state'] = 'persisted'
     elif name == 'missing_clock':
@@ -174,6 +179,7 @@ CASES = {
     'invalid_prefix': False,
     'missing_sibling': False,
     'foreign_unready': False,
+    'erased_quarantined_foreign': False,
     'persisted_sibling': False,
     'missing_clock': False,
     'foreign_ready': False,
