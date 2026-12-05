@@ -785,14 +785,28 @@ def release_memory_lock(uid, token) -> None:
         logger.warning('event=v3_memory_lock outcome=release_failed exception_type=%s', type(error).__name__)
 
 
-def pending_memory(uid, *, firestore_client=None):
+def pending_memory(uid, *, firestore_client=None, include_claimed=False):
     """Owed memory extractions for one owner: ``(conversation id, content hash, attempts)``, bounded.
 
     Collection-scoped like ``pending_created``. Left out: a row whose summary is owed again (that
-    summary's settle arms the extraction for the final text) and a row another worker is extracting now.
+    summary's settle arms the extraction for the final text). A queue drain includes live claims so
+    their retryable outcome goes back to Cloud Tasks.
     """
     client = firestore_client or store.get_firestore_client()
-    query = store.user_conversations(client, uid).where(filter=FieldFilter(MEMORY_PENDING_FIELD, '==', True))
+    query = (
+        store.user_conversations(client, uid)
+        .where(filter=FieldFilter(MEMORY_PENDING_FIELD, '==', True))
+        .select(
+            (
+                'v3_memory_claim_until',
+                'v3_process_pending',
+                'v3_memory_hash',
+                'v3_memory_attempts',
+                ENGINE_FIELD,
+                EPOCH_FIELD,
+            )
+        )
+    )
     now = datetime.now(timezone.utc)
     owed = []
     page = query
@@ -805,7 +819,7 @@ def pending_memory(uid, *, firestore_client=None):
             if (
                 python_owns_finalization(row)
                 and not row.get('v3_process_pending')
-                and not (isinstance(claimed, datetime) and claimed > now)
+                and (include_claimed or not (isinstance(claimed, datetime) and claimed > now))
             ):
                 owed.append((snapshot.id, row.get('v3_memory_hash'), int(row.get('v3_memory_attempts') or 0)))
         if len(owed) >= MEMORY_PAGE or len(snapshots) < page_size:
