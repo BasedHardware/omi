@@ -130,6 +130,62 @@ def test_boundary_refuses_every_other_pump_dispatch_before_side_effects(tmp_path
     assert not output.exists()
 
 
+CACHE_ONLY_SERVING_IMAGE = 'gcr.io/based-hardware/backend@sha256:' + 'b' * 64
+CACHE_ONLY_GUARD = (
+    f'cx1.pump-guard2v ^backend-projection-pump-aaaaaaa-[0-9]+-[0-9]+$ {"a" * 40} '
+    f'gcr.io/based-hardware/backend@sha256:{"c" * 64}'
+)
+CACHE_ONLY_DISPOSITION = (
+    '01a1f818-f3a6-7183-bd19-9bd0f7e7bb75 backend-projection-pump-69ba4fa-45432239458-1 '
+    + 'e' * 40
+    + ' '
+    + CACHE_ONLY_SERVING_IMAGE
+    + ' cache-only true '
+    + CACHE_ONLY_GUARD
+)
+
+
+def test_boundary_admits_the_cache_only_activation_through_the_disposition(tmp_path):
+    result, output = _boundary(tmp_path, PUMP_RELEASE_DISPOSITION=CACHE_ONLY_DISPOSITION)
+    assert result.returncode == 0, result.stderr
+    summary = (tmp_path / 'summary').read_text()
+    assert '"env_scope": "cache-only"' in summary
+    assert 'cx1.pump-guard2v' in summary
+
+
+def test_boundary_keeps_the_four_field_manifest_disposition(tmp_path):
+    result, output = _boundary(tmp_path, PUMP_RELEASE_DISPOSITION=INVERSE_RECEIPT)
+    assert result.returncode == 0, result.stderr
+    assert '"env_scope": "manifest"' in (tmp_path / 'summary').read_text()
+
+
+@pytest.mark.parametrize(
+    'extra',
+    [
+        {'PUMP_RELEASE_DISPOSITION': CACHE_ONLY_DISPOSITION.replace(' cache-only true ', ' something true ')},
+        {'PUMP_RELEASE_DISPOSITION': CACHE_ONLY_DISPOSITION.replace('cache-only true', 'cache-only maybe')},
+        {
+            'PUMP_RELEASE_DISPOSITION': CACHE_ONLY_DISPOSITION.replace(
+                '^backend-projection-pump-aaaaaaa-', '^backend-projection-pump-bbbbbbb-'
+            )
+        },
+        {'PUMP_RELEASE_DISPOSITION': CACHE_ONLY_DISPOSITION.replace(' ' + 'a' * 40 + ' gcr', ' ' + 'd' * 40 + ' gcr')},
+        {'PUMP_RELEASE_DISPOSITION': CACHE_ONLY_DISPOSITION.rsplit(' ', 1)[0]},
+        {'PUMP_RELEASE_DISPOSITION': CACHE_ONLY_DISPOSITION + ' extra'},
+        {'PUMP_RELEASE_DISPOSITION': 'not-a-disposition'},
+        {
+            'PUMP_RELEASE_DISPOSITION': CACHE_ONLY_DISPOSITION.replace(
+                'gcr.io/based-hardware/backend@sha256:' + 'c' * 64, 'gcr.io/based-hardware/backend:aaaaaaa'
+            )
+        },
+    ],
+)
+def test_boundary_refuses_an_invalid_cache_only_disposition(tmp_path, extra):
+    result, output = _boundary(tmp_path, **extra)
+    assert result.returncode != 0
+    assert not output.exists()
+
+
 def test_workflow_input_offers_the_pump_but_defaults_to_all():
     choice = WORKFLOW[True]['workflow_dispatch']['inputs']['cloud_run_service']
     assert choice['default'] == 'all'
@@ -430,11 +486,67 @@ def test_deploy_step_fixes_size_and_keeps_the_service_internal():
     ):
         assert flag in flags, flag
     assert '--allow-unauthenticated' not in flags
-    assert '${{ steps.runtime-env.outputs.backend_projection_pump_identity_flags }}' in step['with']['flags']
-    assert '${{ steps.runtime-env.outputs.backend_projection_pump_env_vars }}' in step['with']['env_vars']
-    assert step['with']['secrets'] == '${{ steps.runtime-env.outputs.backend_projection_pump_secrets }}'
+    assert '${{ steps.pump-env.outputs.identity_flags }}' in step['with']['flags']
+    assert step['with']['env_vars'] == '${{ steps.pump-env.outputs.env_vars }}'
+    assert step['with']['secrets'] == '${{ steps.pump-env.outputs.secrets }}'
+    assert step['with']['env_vars_update_strategy'] == 'merge'
+    assert '--remove-env-vars' not in step['with']['flags']
     assert '--timeout' not in step['with']['flags'].replace('cloud_run_flags', '')
     assert str(_prod_services()[PROJECTION_PUMP]['flags']['--timeout']) == '3600s'
+
+
+def test_pump_env_prepare_preserves_the_manifest_branch_and_scopes_the_activation():
+    step = next(s for s in PUMP_ACTION['runs']['steps'] if s.get('id') == 'pump-env')
+    script = step['run']
+    env = step['env']
+    # The default branch still deploys the full rendered manifest env and its removals.
+    assert env['MANIFEST_ENV_VARS'] == '${{ steps.runtime-env.outputs.backend_projection_pump_env_vars }}'
+    assert env['MANIFEST_SECRETS'] == '${{ steps.runtime-env.outputs.backend_projection_pump_secrets }}'
+    assert env['MANIFEST_IDENTITY_FLAGS'] == '${{ steps.runtime-env.outputs.backend_projection_pump_identity_flags }}'
+    assert 'remove_env_flags=--remove-env-vars=${RETIRED_ENV_NAMES}${MANIFEST_REMOVE_EXTRA}' in script
+    assert 'OMI_BACKEND_RELEASE_SHA=%s' in script
+    # The cache-only branch comes from the extended disposition and runs the
+    # patch verifier with the two-key payload only.
+    assert 'read -r -a disposition_fields' in script
+    assert 'ENV_SCOPE=cache-only' in script
+    assert 'echo "env_scope=$ENV_SCOPE"' in script
+    assert 'verify_projection_pump_env_patch.py" prepare' in script
+    assert '--pump-enabled "$PUMP_ENABLED"' in script
+    assert '--guard-binding "$GUARD_BINDING"' in script
+    assert '--prepared-state "$RUNNER_TEMP/backend-runtime-env-state-prepared.json"' in script
+
+
+def test_pump_manifest_removals_match_the_renderer_contract():
+    step = next(s for s in PUMP_ACTION['runs']['steps'] if s.get('id') == 'pump-env')
+    removals = [name for name in step['env']['RETIRED_ENV_NAMES'].split(',') if name]
+    assert len(removals) == len(set(removals))
+    # The literal list moved into the prepare step; pin it to the renderer's
+    # authority so a new retired key cannot silently stop being removed.
+    assert set(removals) == set(RENDERER['RETIRED_ENV_NAMES']) | {'HOSTED_PUSHER_API_URL'}
+
+
+def test_pump_consumers_use_the_prepared_env_state_and_verify_the_patch():
+    steps = PUMP_ACTION['runs']['steps']
+    names = [step['name'] for step in steps]
+    ids = [step.get('id') for step in steps]
+    sidecar = next(step for step in steps if 'Attach revision-aware Managed Prometheus' in step['name'])
+    assert '--expected-env-state="${{ steps.pump-env.outputs.prepared_env_state }}"' in sidecar['run']
+    shape = next(step for step in steps if step['name'] == 'Verify projection pump ingress, invoker and fixed shape')
+    assert '--expected-env-state "${{ steps.pump-env.outputs.prepared_env_state }}"' in shape['run']
+    verify = next(step for step in steps if step['name'] == 'Verify projection pump env patch')
+    assert verify['if'] == "${{ steps.pump-env.outputs.env_scope == 'cache-only' }}"
+    assert 'verify_projection_pump_env_patch.py" verify' in verify['run']
+    assert names.index('Verify projection pump env patch') < names.index('Accept no-traffic projection pump candidate')
+    guard = next(step for step in steps if step['name'] == 'Reconfirm the armed SCA-3318 guard before promotion')
+    assert guard['if'] == "${{ steps.pump-env.outputs.env_scope == 'cache-only' }}"
+    assert 'verify_projection_pump_guard.py" verify' in guard['run']
+    assert '--expect-record-sha256 "$guard_record"' in guard['run']
+    assert names.index('Reconfirm the armed SCA-3318 guard before promotion') < names.index(
+        'Shift projection pump traffic to the validated revision'
+    )
+    shift = steps[ids.index('shift-projection-pump-traffic')]
+    assert 'projection-pump-env-patch-receipt.json' in shift['run']
+    assert 'test($pattern)' in shift['run']
 
 
 def test_pump_composite_never_builds_pushes_or_grants_an_invoker():
