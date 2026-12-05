@@ -64,7 +64,9 @@ def test_old_failure_with_content_presents_ready(failure):
     before = aged_count()
     projected = home_step.project(data)
     assert projected['home_step'] == 'ready'
-    assert projected['status'] != 'failed'
+    # No released client may still draw a failure, a retry or a processing chip.
+    assert projected['status'] == 'completed'
+    assert projected['summary_retryable'] is False
     assert aged_count() == before + 1
     assert data['status'] == FAILURES[failure].get('status', 'completed')  # Input row not mutated.
 
@@ -156,6 +158,14 @@ def test_old_ready_rows_are_untouched():
     assert aged_count() == before
 
 
+@pytest.mark.parametrize('status', ['processing', 'merging'])
+def test_aged_stranded_processing_row_is_completed_on_the_wire(status):
+    projected = home_step.project(row(status=status, summary_retryable=True))
+    assert projected['status'] == 'completed'
+    assert projected['summary_retryable'] is False
+    assert home_step.project(row(at=RECENT, status=status))['status'] == status
+
+
 def test_aged_failure_serializes_as_completed():
     wire = Conversation.model_validate(home_step.project(row(status='failed'))).model_dump(mode='json')
     assert wire['status'] == 'completed'
@@ -221,7 +231,12 @@ def test_attention_items_are_filtered_by_age_without_writes(monkeypatch):
         item('old-old-retry', OLD),
     ]
     claims = {
-        'old-running': {'state': 'in_progress', 'operation_id': 'op1', 'created_at': OLD},
+        'old-running': {
+            'state': 'in_progress',
+            'operation_id': 'op1',
+            'created_at': OLD,
+            'lease_expires_at': NOW + timedelta(minutes=30),
+        },
         'old-recent-retry': {'state': 'failed', 'operation_id': 'op2', 'created_at': RECENT, 'completed_at': RECENT},
         'old-old-retry': {'state': 'failed', 'operation_id': 'op3', 'created_at': OLD, 'completed_at': OLD},
     }
@@ -237,6 +252,34 @@ def test_attention_items_are_filtered_by_age_without_writes(monkeypatch):
     assert len(store.list_items('owner', firestore_client=client)) == len(items)
 
 
+def test_expired_retry_lease_does_not_keep_an_old_item_visible(monkeypatch):
+    claims = {
+        'stale': {
+            'state': 'in_progress',
+            'operation_id': 'op',
+            'created_at': OLD,
+            'lease_expires_at': OLD + timedelta(minutes=30),
+        },
+        'live': {
+            'state': 'in_progress',
+            'operation_id': 'op2',
+            'created_at': OLD,
+            'lease_expires_at': NOW + timedelta(minutes=30),
+        },
+    }
+    items = [item('stale', OLD, retry={'state': 'in_progress'}), item('live', OLD, retry={'state': 'in_progress'})]
+    client, _ = attention_client(monkeypatch, items, claims)
+    assert [entry['id'] for entry in store.list_items('owner', firestore_client=client, hide_aged=True)] == ['live']
+
+
+def test_hidden_aged_items_count_toward_the_read_limit(monkeypatch):
+    items = [item(f'old{index}', OLD) for index in range(3)] + [item('recent', RECENT)]
+    client, snapshots = attention_client(monkeypatch, items)
+    assert store.list_items('owner', limit=2, firestore_client=client, hide_aged=True) == []
+    # The bounded read stopped after two candidates instead of walking every aged item.
+    assert sum(snapshot.to_dict.called for snapshot in snapshots) == 2
+
+
 def test_attention_kill_switch_shows_old_items(monkeypatch):
     monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', 'false')
     client, _ = attention_client(monkeypatch, [item('old', OLD)])
@@ -246,8 +289,13 @@ def test_attention_kill_switch_shows_old_items(monkeypatch):
 def test_presentation_routes_hide_aged_attention_items(monkeypatch):
     calls = []
 
+    class Listed(Exception):
+        pass
+
     def list_items(uid, **kwargs):
         calls.append(kwargs)
+        if len(calls) == 3:
+            raise Listed  # Retry-all's item source is all this test needs; stop before its Firestore batch.
         return []
 
     monkeypatch.setattr(store, 'list_items', list_items)
@@ -259,7 +307,9 @@ def test_presentation_routes_hide_aged_attention_items(monkeypatch):
     client = TestClient(app)
     assert client.get('/v1/attention-items').status_code == 200
     assert client.get('/v1/pending-work').status_code == 200
-    assert [call.get('hide_aged') for call in calls] == [True, True]
+    with pytest.raises(Listed):
+        client.post('/v1/attention-items/retry-all', json={'idempotency_key': 'k'})
+    assert [call.get('hide_aged') for call in calls] == [True, True, True]
 
 
 # Pending work: a stranded processing row past the cutoff is not offered as a failure.

@@ -18,8 +18,9 @@ list wire as ``home_step`` so clients stop inferring it from titles.
 Failures age out (``HOME_FAILURE_AGE_CUTOFF_ENABLED``, default on): a failure
 whose capture ended more than ``HOME_FAILURE_AGE_CUTOFF_SECONDS`` (7 days) ago
 presents as ``ready`` when it has content and ``noise`` when it is empty. The
-wire copy's v3 ``tile_state`` and stored ``failed`` status follow, so released
-clients stop listing it under Activity's failures. Storage and retry are unchanged.
+wire copy's v3 ``tile_state``, ``failed``/``processing``/``merging`` status and
+``summary_retryable`` follow, so released clients stop presenting it as failed or
+processing. Storage, detail reads and retry are unchanged.
 
 Presentation only: nothing is stored, search and direct links are unaffected,
 and a completed curated row (user title, star, folder, photos) is always ``ready``.
@@ -224,15 +225,17 @@ def aged_failure_step(row: Mapping[str, Any], step: str | None) -> str | None:
 
 
 def _aged_wire(wire: dict[str, Any], step: str) -> dict[str, Any]:
-    updates: dict[str, Any] = {}
-    if _value(wire.get('status')) == 'failed':
+    # Clients also read a stranded processing status (web polls, macOS chip) and
+    # summary_retryable (mobile "Summary failed" + Retry); detail keeps the stored row.
+    updates: dict[str, Any] = {'summary_retryable': False}
+    if _value(wire.get('status')) in ('failed', 'processing', 'merging'):
         updates['status'] = 'completed'
     if wire.get('tile_state') == 'failed':
         updates['tile_state'] = 'done'
         if step == NOISE:
             # The v3 Home's existing hidden marker, as for other empty captures.
             updates['home_hidden'] = True
-    return {**wire, **updates} if updates else wire
+    return {**wire, **updates}
 
 
 def _older_than(moment: Any, seconds: float) -> bool:

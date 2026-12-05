@@ -165,9 +165,9 @@ def _scan_pages(uid: str, start_after: Any | None, *, firestore_client: Any | No
 def aged_out(item: dict[str, Any], operation: dict[str, Any] | None = None) -> bool:
     """Read-time only: the item's latest failure (creation or last retry) is past Home's cutoff.
 
-    A running retry never ages out. Nothing is written; the item stays active.
+    A retry with a live lease never ages out. Nothing is written; the item stays active.
     """
-    if item.get('retry', {}).get('state') == 'in_progress':
+    if item.get('retry', {}).get('state') == 'in_progress' and (operation is None or lease_live(operation, now_utc())):
         return False
     moments = [_utc(item.get('created_at'))]
     if operation:
@@ -192,6 +192,8 @@ def list_items(
         return []
     client = firestore_client or get_firestore_client()
     result: list[dict[str, Any]] = []
+    # Hidden aged items count toward ``limit`` so a bounded read stays bounded.
+    aged_skipped = 0
     expiry_enabled = non_retryable_expiry_enabled()
     now = now_utc()
     for snapshot in _scan_pages(uid, start_after, firestore_client=client):
@@ -218,12 +220,15 @@ def list_items(
             if run_transactional(client, firestore.transactional(expire_in_transaction), snapshot, now):
                 continue
         if hide_aged and aged_out(item, operation):
+            aged_skipped += 1
+            if limit is not None and len(result) + aged_skipped >= limit:
+                return result
             continue
         item['title'] = (row or {}).get('user_title') or ((row or {}).get('structured') or {}).get('title')
         item.pop('generation', None)
         item.pop('active', None)
         result.append(item)
-        if limit is not None and len(result) >= limit:
+        if limit is not None and len(result) + aged_skipped >= limit:
             return result
     return result
 

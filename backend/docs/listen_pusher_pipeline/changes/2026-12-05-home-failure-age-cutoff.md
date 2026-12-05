@@ -15,11 +15,12 @@ projection therefore rewrites every one of those signals, using only values rele
 
 | Aged failure | `home_step` | `status` (wire) | `tile_state` (wire) | Client result |
 | --- | --- | --- | --- | --- |
-| Has a real title, overview, user title or transcript | `ready` | `failed` becomes `completed`; others unchanged | `failed` becomes `done` | Normal finished row |
-| Empty | `noise` | `failed` becomes `completed`; others unchanged | `failed` becomes `done`, plus `home_hidden=true` | Hidden, as other empty captures are |
+| Has a real title, overview, user title or transcript | `ready` | `failed`, `processing` or `merging` becomes `completed` | `failed` becomes `done` | Normal finished row |
+| Empty | `noise` | `failed`, `processing` or `merging` becomes `completed` | `failed` becomes `done`, plus `home_hidden=true` | Hidden, as other empty captures are |
 
-A stranded `processing` row keeps its stored status on the wire. `homeStepOf` reads `ready`/`noise`
-before it falls back to status, so the row no longer counts as processing or failed.
+Every aged wire copy also carries `summary_retryable=false`, because mobile list rows draw "Summary failed"
+with Retry from that field alone. A stranded `processing`/`merging` status is rewritten too: web polls and
+macOS shows a processing chip for any `status=processing` row that is not `home_step=failed`.
 
 ## Anchor
 
@@ -34,7 +35,10 @@ retry claim's later `completed_at`/`created_at`, so a recent retry that failed s
   replace a list row with a detail result after the user opens it.
 - Search and browse reads do not apply Home projection. The default list never returns stored
   `status=failed` rows.
-- Retry-all and seen-all still act on every active attention item.
+- Retry-all acts only on visible items, so aged ones are never reprocessed unseen. Seen-all still marks
+  every active item.
+- A bounded attention read (`limit`) counts hidden aged items toward the limit, so it reads no more
+  candidates than before.
 
 ## Rollback and readback
 

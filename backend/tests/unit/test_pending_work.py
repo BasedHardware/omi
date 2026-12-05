@@ -101,7 +101,7 @@ def test_retry_all_replay_is_exact_and_read_before_write(database, http_client, 
     monkeypatch.setattr(
         store,
         'list_items',
-        lambda uid: [
+        lambda uid, **kwargs: [
             {'id': item_id, 'conversation_id': 'c1', 'retryable': True},
             {'id': second, 'conversation_id': 'c2', 'retryable': True},
         ],
@@ -688,7 +688,9 @@ def test_concurrent_reclaim_after_failure_starts_one_new_paid_attempt(database, 
 
 def test_retry_all_failed_attempt_replay_and_new_batch_key(database, http_client, monkeypatch):
     item_id = create_item(database)
-    monkeypatch.setattr(store, 'list_items', lambda uid: [{'id': item_id, 'conversation_id': 'c1', 'retryable': True}])
+    monkeypatch.setattr(
+        store, 'list_items', lambda uid, **kwargs: [{'id': item_id, 'conversation_id': 'c1', 'retryable': True}]
+    )
     calls = []
 
     def paid(uid, item_id, operation, background_tasks):

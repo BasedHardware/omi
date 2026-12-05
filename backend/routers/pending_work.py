@@ -121,7 +121,8 @@ def _claim_item(uid: str, item_id: str, idempotency_key: str | None = None) -> t
 def retry_all(
     request: RetryAllRequest, background_tasks: BackgroundTasks, uid: str = Depends(auth.get_current_user_uid)
 ):
-    items = [item for item in store.list_items(uid) if item['retryable']]
+    # Retry only what Activity shows; aged items stay hidden and unpaid.
+    items = [item for item in store.list_items(uid, hide_aged=True) if item['retryable']]
     request_ref = (
         db.collection('users')
         .document(uid)
