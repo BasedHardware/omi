@@ -4439,7 +4439,7 @@ environments:
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
             FROM_SEGMENTS_CONTINUED_PROCESSING_MODE: {value: shadow, category: rollout}
-            FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT: {value: '1', category: rollout}
+            FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT: {value: '10', category: rollout}
             TYPESENSE_HOST_PORT: {value: '443', category: rollout}
             OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: {value: '3600', category: rollout}
             OMI_LANGSMITH_AGENTIC_PROMPT_NAME: {value: agentic-chat-main, category: rollout}
