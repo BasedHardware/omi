@@ -139,28 +139,38 @@ def result_outcome(payload):
     elif outcome == 'no_recoverable_speech':
         from utils.batch_pipeline.contracts import projection_speech_spans
 
-        if (
-            payload.get('words') != []
-            or payload.get('words_provider') != 'exhausted_recognizers'
-            or payload.get('recognition_evidence')
-            not in (
-                EMPTY_EVIDENCE,
-                TWO_PROVIDER_EMPTY_EVIDENCE,
-                LANGUAGE_GUARD_EMPTY_EVIDENCE,
-                SECOND_CHANCE_EMPTY_EVIDENCE,
-            )
-            or (
-                payload.get('recognition_evidence') == SECOND_CHANCE_EMPTY_EVIDENCE
-                and payload.get('recognizer_receipts')
-                != {
-                    provider: {
-                        'provider': provider,
-                        'outcome': 'empty',
-                        'word_count': 0,
-                        'vad_speech_seconds': payload.get('speech_seconds'),
+        from config.batch_language_recovery import below_speech_floor
+
+        floor = payload.get('words_provider') == SPEECH_FLOOR_PROVIDER
+        if floor and (
+            payload.get('recognition_evidence') != SPEECH_FLOOR_EVIDENCE
+            or not below_speech_floor(payload.get('speech_seconds'))
+        ):
+            raise RecoveryFailure('payload_validation', 'invalid_payload')
+        if payload.get('words') != [] or (
+            not floor
+            and (
+                payload.get('words_provider') != 'exhausted_recognizers'
+                or payload.get('recognition_evidence')
+                not in (
+                    EMPTY_EVIDENCE,
+                    TWO_PROVIDER_EMPTY_EVIDENCE,
+                    LANGUAGE_GUARD_EMPTY_EVIDENCE,
+                    SECOND_CHANCE_EMPTY_EVIDENCE,
+                )
+                or (
+                    payload.get('recognition_evidence') == SECOND_CHANCE_EMPTY_EVIDENCE
+                    and payload.get('recognizer_receipts')
+                    != {
+                        provider: {
+                            'provider': provider,
+                            'outcome': 'empty',
+                            'word_count': 0,
+                            'vad_speech_seconds': payload.get('speech_seconds'),
+                        }
+                        for provider in ('modulate', 'soniox')
                     }
-                    for provider in ('modulate', 'soniox')
-                }
+                )
             )
         ):
             raise RecoveryFailure('payload_validation', 'invalid_payload')
@@ -197,6 +207,29 @@ def result_vad_evidence(payload):
     if outcome == 'silence':
         return payload.get('measured_vad_speech_seconds', 0.0)
     return payload.get('speech_seconds')
+
+
+SPEECH_FLOOR_PROVIDER = 'strict_vad_speech_floor'
+SPEECH_FLOOR_EVIDENCE = {'strict_vad_speech': 'below_floor'}
+
+
+def speech_floor_payload(duration, spans):
+    """A unit with less strict-VAD speech than the floor closes without a vendor call (speech_first_lid).
+
+    It projects as silence does; the evidence and provider name the floor, not a recognizer."""
+    payload = {
+        'audio_seconds': duration,
+        'speech_seconds': sum(s['end'] - s['start'] for s in spans),
+        'speech_spans': spans,
+        'words': [],
+        'diarization': {'turns': [], 'outcome': 'no_recoverable_speech'},
+        'words_provider': SPEECH_FLOOR_PROVIDER,
+        'recovery_version': 1,
+        'outcome': 'no_recoverable_speech',
+        'recognition_evidence': dict(SPEECH_FLOOR_EVIDENCE),
+    }
+    result_outcome(payload)
+    return payload
 
 
 def independent_silence_payload(duration, spans):

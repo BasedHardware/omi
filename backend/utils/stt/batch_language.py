@@ -37,10 +37,9 @@ from utils.stt.vendor_guard import (
     record_vendor_burn,
     record_vendor_payload,
 )
+from config.batch_language_recovery import SPEECH_FLOOR_SECONDS  # one floor for the language proof and recovery
 
 MAX_PROBE_SECONDS = 30
-# Less strict-VAD speech than this has no language to detect (near-silence reads as ja/nb/sv to vendor LID).
-SPEECH_FLOOR_SECONDS = 1.0
 MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024
 MIN_CONFIDENCE = MIN_AUDIO_LID_CONFIDENCE
 LID_URL = 'https://platform.modulate.ai/api/velma-2-language-detection-batch'

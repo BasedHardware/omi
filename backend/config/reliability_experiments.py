@@ -252,8 +252,10 @@ EXPERIMENTS = {
         'Native-record language proof hears speech, not silence (utils/batch_pipeline/record_language.py). Each 30 s '
         'window with less than 1 s of strict-VAD speech is skipped instead of probed, so a silent stretch can no '
         'longer refuse the whole unit to und, the worker barrier and multilingual vendor recovery. Every window '
-        'with speech must still pass both classifiers. Off: every window of the timeline is probed and any failure '
-        'freezes the unit und.'
+        'with speech must still pass both classifiers. Quarantine recovery (utils/batch_pipeline/quarantine_recovery.py) '
+        'closes a unit whose strict-VAD speech, worker VAD and census are all under the same 1 s floor as no '
+        'recoverable speech (words_provider strict_vad_speech_floor) with no vendor call. Off: every window of the '
+        'timeline is probed, any failure freezes the unit und, and recovery sends any unit with speech to Velma multi.'
     ),
     DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY: (
         'Batch upload intake, for a multilingual-profile user only (config/batch_pipeline_language.py '

@@ -17,7 +17,7 @@ from database.batch_pipeline_policy import (
     record_policy_observations,
 )
 from database.batch_pipeline_projection_protocol import ProjectionBlocked, normalized_binding
-from config.batch_language_recovery import MAX_AUDIO_SECONDS, language_guarded
+from config.batch_language_recovery import MAX_AUDIO_SECONDS, below_speech_floor, language_guarded
 from config.batch_paid_attempt import attempted, renewed, retryable
 from utils.batch_pipeline.correctness_metrics import record as record_correctness, record_recovery_settlement
 from utils.batch_pipeline.contracts import (
@@ -394,6 +394,7 @@ class RecoveryStore(RecoveryFence):
         provider="legacy_sync",
         operator_paid_attempt=False,
         local_silence=False,
+        speech_floor_seconds=None,
         legacy_usage_period=None,
     ):
         """``legacy_usage_period`` records a legacy funding decision (SCA-6157) with the intent."""
@@ -424,6 +425,21 @@ class RecoveryStore(RecoveryFence):
                     'version': 1,
                     'reason': 'strict_vad_silence',
                     'vad_speech_seconds': 0,
+                }
+            if speech_floor_seconds is not None:
+                if (
+                    local_silence
+                    or not below_speech_floor(speech_floor_seconds)
+                    or not below_speech_floor(held_vad_census(job, speech_floor_seconds))
+                    or job['recovery'].get('recognizers')
+                    or operator_paid_attempt
+                ):
+                    raise ValueError('unattempted unit below the speech floor required')
+                # Below the floor there is no language to recognize: no vendor call, guarded or not.
+                job['recovery']['no_vendor_call'] = {
+                    'version': 1,
+                    'reason': 'speech_floor',
+                    'vad_speech_seconds': speech_floor_seconds,
                 }
             job['recovery']['provider'] = provider
             job['recovery']['started_at'] = now

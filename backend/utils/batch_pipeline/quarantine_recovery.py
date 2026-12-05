@@ -31,7 +31,12 @@ from config.batch_pipeline import (
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_policy import load_stage_policy, refresh_disabled_recovery
 from config.policy import kill_switch
-from config.reliability_experiments import RECOVERY_FRESH_DISPATCH_FLAG_KEY, enabled as experiment_enabled
+from config.reliability_experiments import (
+    RECOVERY_FRESH_DISPATCH_FLAG_KEY,
+    SPEECH_FIRST_LID_FLAG_KEY,
+    enabled as experiment_enabled,
+    warm as experiment_warm,
+)
 from config.batch_pipeline_empty_asr import (
     language_guarded_empty_close_enabled,
     safety_net_enabled,
@@ -45,6 +50,7 @@ from config.batch_language_recovery import (
     enabled as independent_enabled,
     language_guarded,
     below_silence_threshold,
+    below_speech_floor,
 )
 from database.batch_pipeline_recognizer_receipts import record_recognizer
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
@@ -91,6 +97,7 @@ from utils.batch_pipeline.recovery_disposition import (
     LANGUAGE_GUARD_EMPTY_EVIDENCE,
     independent_silence_payload,
     log_result_held,
+    speech_floor_payload,
 )
 
 from utils.observability.queue_flow import record_queue_rows
@@ -210,6 +217,21 @@ def second_provider_eligible(job, empty):
     if SECOND_PROVIDER is None:
         return False
     return second_multilingual_enabled()
+
+
+def speech_floor_close(job, owner_id, spans, measured, worker):
+    """True when a unit with some strict-VAD speech, all of it below the floor, closes without a vendor call.
+
+    Both the strict CPU VAD and the worker's bound GPU VAD receipt (when present) must be below the floor, and
+    so must the job's cumulative census. Behind ``speech_first_lid``; a cold flag read keeps today's route.
+    """
+    return (
+        bool(spans)
+        and below_speech_floor(measured)
+        and below_speech_floor(held_vad_census(job, measured))
+        and (worker is None or below_speech_floor(worker))
+        and experiment_enabled(SPEECH_FIRST_LID_FLAG_KEY, owner_id)
+    )
 
 
 class QuarantineRecovery:
@@ -359,6 +381,7 @@ class QuarantineRecovery:
         return run_sync(self._recover_steps(segment_id, owner_id))
 
     async def recover_async(self, segment_id, owner_id):
+        await experiment_warm(owner_id, SPEECH_FIRST_LID_FLAG_KEY)
         return await run_async(self._recover_steps(segment_id, owner_id))
 
     def _previous_result(self, job, item, token):
@@ -533,6 +556,8 @@ class QuarantineRecovery:
                         if not held_silence_allowed(job, measured_vad):
                             raise RecoveryFailure('payload_validation', 'invalid_payload')
                         local_payload = silence_payload(duration)
+                    elif speech_floor_close(job, owner_id, spans, measured_vad, worker):
+                        local_payload = speech_floor_payload(duration, spans)
                 except RecoveryFailure as error:
                     inspection_failure = error
             if (
@@ -577,7 +602,12 @@ class QuarantineRecovery:
                 token,
                 self.clock(),
                 provider='modulate' if multilingual else 'legacy_sync',
-                local_silence=local_payload is not None,
+                local_silence=local_payload is not None and local_payload['outcome'] == 'silence',
+                speech_floor_seconds=(
+                    measured_vad
+                    if local_payload is not None and local_payload['outcome'] == 'no_recoverable_speech'
+                    else None
+                ),
                 legacy_usage_period=waiver.period,
             ):
                 return 'held'
@@ -612,7 +642,7 @@ class QuarantineRecovery:
                     )
                 )
                 result_outcome(payload)
-                if payload.get('outcome') != 'silence':
+                if local_payload is None and payload.get('outcome') != 'silence':
                     metered(record_accepted, owner_id, 'modulate' if multilingual else 'unknown', item.duration_seconds)
                     if language_guarded(job) or (multilingual and self.stt is transcribe):
                         raw_words = payload['words']
