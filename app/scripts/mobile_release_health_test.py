@@ -281,6 +281,27 @@ class PostHogCanarySyncTests(unittest.TestCase):
         # Unchanged inputs are preserved intact
         self.assertEqual(patched_inputs["keep"]["value"], ["A"])
 
+    def test_platform_scoped_sync_preserves_other_platform_entries(self):
+        patched = []
+
+        def fake_http(method: str, url: str, body: dict | None = None) -> dict:
+            if method == "GET":
+                return {
+                    "inputs_schema": [{"key": "canaryBuilds"}],
+                    "inputs": {"canaryBuilds": {"value": "android:1696,ios:1690"}},
+                }
+            patched.append(body["inputs"]["canaryBuilds"]["value"])
+            return {"ok": True}
+
+        ok, _ = health.sync_posthog_canary_builds(["1695"], platform="ios", http_request=fake_http)
+        self.assertTrue(ok)
+        self.assertEqual(patched[0], "android:1696,ios:1695")
+        # Clearing android removes android:* while keeping ios:1695
+        patched.clear()
+        ok, _ = health.sync_posthog_canary_builds([], platform="android", http_request=fake_http)
+        self.assertTrue(ok)
+        self.assertEqual(patched[0], "ios:1690")
+
 
 if __name__ == "__main__":
     unittest.main()

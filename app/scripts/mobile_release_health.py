@@ -824,6 +824,7 @@ def check_capture_health(
 def sync_posthog_canary_builds(
     active_builds: Iterable[str],
     *,
+    platform: str | None = None,
     env: Mapping[str, str] | None = None,
     http_request: Callable[..., dict[str, Any]] | None = None,
 ) -> tuple[bool, str]:
@@ -832,10 +833,14 @@ def sync_posthog_canary_builds(
     Beta and <100% rollout builds get 100% unsampled telemetry on the critical
     mobile health events; once a build reaches 100% prod it is removed and
     immediately reverts to 2% sampling.
+
+    When `platform` ("ios" or "android") is supplied, entries are stored as
+    `ios:<build>` / `android:<build>` and only that platform's entries are
+    replaced, so iOS and Android trains never overwrite each other.
     """
     env = os.environ if env is None else env
+    plat_norm = platform.lower().strip() if platform else None
     cleaned = sorted({str(b).strip() for b in active_builds if BUILD_RE.fullmatch(str(b).strip())})
-    desired_csv = ",".join(cleaned)
     key = (env.get(capture_health.KEY_ENV) or "").strip()
     if not key and http_request is None:
         return False, "skipped (POSTHOG_PERSONAL_API_KEY not set)"
@@ -855,9 +860,22 @@ def sync_posthog_canary_builds(
             raw = resp.read().decode()
             return json.loads(raw) if raw else {}
 
+    def _merge_csv(current_csv: str) -> str:
+        if plat_norm not in ("ios", "android"):
+            return ",".join(cleaned)
+        prefix = f"{plat_norm}:"
+        preserved = [
+            item.strip()
+            for item in current_csv.split(",")
+            if item.strip() and not item.strip().lower().startswith(prefix)
+        ]
+        replacement = [f"{prefix}{b}" for b in cleaned]
+        return ",".join(sorted(set(preserved + replacement)))
+
     call = http_request or _default_req
     updated = 0
     skipped = 0
+    last_desired = ",".join(f"{plat_norm}:{b}" for b in cleaned) if plat_norm in ("ios", "android") else ",".join(cleaned)
     for fid in POSTHOG_CANARY_HOG_FUNCTIONS:
         url = f"{host}/api/projects/{project}/hog_functions/{fid}/"
         try:
@@ -868,6 +886,8 @@ def sync_posthog_canary_builds(
                 continue
             live_inputs = fn.get("inputs") or {}
             current_csv = str(((live_inputs.get(POSTHOG_CANARY_INPUT_KEY) or {}).get("value")) or "").strip()
+            desired_csv = _merge_csv(current_csv)
+            last_desired = desired_csv
             if current_csv == desired_csv:
                 continue
             new_inputs = {k: dict(v) for k, v in live_inputs.items() if isinstance(v, dict)}
@@ -878,7 +898,7 @@ def sync_posthog_canary_builds(
             updated += 1
         except Exception as exc:  # noqa: BLE001
             return False, f"failed syncing {fid}: {exc}"
-    return True, f"synced canaryBuilds={desired_csv!r} (updated={updated}, skipped_no_schema={skipped})"
+    return True, f"synced canaryBuilds={last_desired!r} (updated={updated}, skipped_no_schema={skipped})"
 
 
 # ----------------------------------------------------------- Top-Level Gate

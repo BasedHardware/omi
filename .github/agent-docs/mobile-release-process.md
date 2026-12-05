@@ -4,6 +4,33 @@ This is the repository-side contract for shipping the Flutter mobile app. It
 describes admission and evidence; it does not grant store credentials or
 replace the Codemagic/App Store Connect/Google Play owner runbooks.
 
+## Linear mobile release conveyor (SCA-6956)
+
+Steady-state mobile releases are driven deterministically by GitHub Actions +
+Codemagic with `omi-control-01` (Release Owner) acting as the read-only
+backstop:
+
+1. **Internal builds** (`mobile_internal_build.yml`): batched on `main` when
+   `app/**` changes -> TestFlight Internal (iOS) and Google Play `internal`
+   (Android, self-healing `changesNotSentForReview`).
+2. **Daily public beta** (`mobile_daily_train.yml`, `0 14 * * *`,
+   `mode=promote-beta`): auto-promotes the exact newest processed iOS internal
+   build to the TestFlight external group `Discord Folks` and syncs PostHog
+   `canaryBuilds` so Beta/<100% builds receive 100% unsampled health telemetry
+   while 100% prod remains at 2%.
+3. **Twice-weekly production train** (`mobile_daily_train.yml`,
+   `30 14 * * 2,4`, `mode=train`): evaluates iOS and Android independently via
+   the unified deterministic health gate (`app/scripts/mobile_release_health.py`:
+   Android Play Vitals hourly + daily crash/ANR, ready-to-enable iOS
+   Crashlytics BigQuery hook, and reweighted PostHog capture health with
+   thin-sample admission for 1% rollout). Submits clean candidates to App Store
+   (`AFTER_APPROVAL` + phased release) and Play Production (`1%` staged).
+4. **4-hour rollout watch + auto-brake** (`mobile_rollout_watch.yml`): runs
+   independently of the Tue/Thu train (no 26h cross-platform ladder freeze).
+   Evaluates active rollouts on every tick; confirmed health breaches trigger
+   immediate **AUTO-HALT** (Play) or **AUTO-PAUSE** (App Store Connect) and fail
+   loudly, while transient API errors **HOLD** without false-halting.
+
 ## Release identity
 
 Production mobile tags must use:
