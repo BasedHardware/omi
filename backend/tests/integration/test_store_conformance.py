@@ -1259,6 +1259,7 @@ def test_pl945_only_eligible_recent_unit_ends_promote_an_old_upload(h, monkeypat
     now = 1_800_000_000.0
     uid = h.uid('o')
     queue = Scheduler(h.store)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
     monkeypatch.setenv(reliability_experiments.ENV, fresh_class.EXPERIMENT)
     monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_ENABLED', 'false')
     monkeypatch.setattr(fresh_class, '_gate', fresh_class.Gate(limit=1))
