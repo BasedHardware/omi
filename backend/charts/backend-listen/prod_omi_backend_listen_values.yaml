@@ -424,6 +424,8 @@ env:
     value: "https://omi.me"
   - name: CLIENT_SUMMARIES_AT_CAP_ENABLED
     value: "true"
+  - name: BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS
+    value: "account_deleted"
   - name: ACCOUNT_DELETION_DISPATCH_MODE
     value: "cloud_tasks"
   - name: ACCOUNT_DELETION_TASKS_QUEUE
