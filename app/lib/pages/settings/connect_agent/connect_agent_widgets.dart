@@ -51,7 +51,10 @@ class AgentLogo extends StatelessWidget {
           // a soft shadow keeps white icons from melting into a white surface.
           borderRadius: BorderRadius.circular(size * 0.225),
           boxShadow: Theme.of(context).brightness == Brightness.light
-              ? const [BoxShadow(color: Color(0x24000000), blurRadius: 3, offset: Offset(0, 1))]
+              ? [
+                  BoxShadow(
+                      color: OmiColors.textPrimary.withValues(alpha: 0.14), blurRadius: 3, offset: const Offset(0, 1))
+                ]
               : null,
         ),
         child: asset == null

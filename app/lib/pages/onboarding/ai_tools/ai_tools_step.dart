@@ -1,3 +1,6 @@
+// Onboarding's "Which AI do you use?" step: a grid of AI apps that opens the picked app's setup
+// in Connect an Agent, and records the answer for Home's agent row.
+
 import 'package:flutter/material.dart';
 
 import 'package:omi/pages/settings/connect_agent/connect_agent_page.dart';
