@@ -171,6 +171,7 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                     await showPhoneMicSheet(
                       context,
                       deviceName: pairedDevice.name,
+                      deviceImage: DeviceUtils.getDeviceImageFromBtDevice(pairedDevice),
                       connecting: isConnecting,
                       onReconnect: () =>
                           unawaited(ServiceManager.instance().device.reconnectSavedDevice('phone_mic_sheet')),

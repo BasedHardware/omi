@@ -195,8 +195,8 @@ Future<void> _loadFonts() async {
 }
 
 /// The test engine has no system font: text with no family (the toast) names SF Pro here.
-ThemeData _evidenceTheme() {
-  final theme = buildOmiTheme(brightness: Brightness.dark);
+ThemeData _evidenceTheme([Brightness brightness = Brightness.dark]) {
+  final theme = buildOmiTheme(brightness: brightness);
   final toast = theme.snackBarTheme.contentTextStyle ?? theme.textTheme.bodyMedium ?? const TextStyle();
   return theme.copyWith(
     snackBarTheme: theme.snackBarTheme.copyWith(
@@ -255,14 +255,16 @@ void main() {
 
   /// Home's header as the app draws it (the device pill on the left), above the live row Home
   /// shows while the phone records. [paired] null is a user with no pendant.
-  Future<void> pumpHeader(WidgetTester tester, _FakeCapture capture, {BtDevice? paired, double height = 520}) async {
+  Future<void> pumpHeader(WidgetTester tester, _FakeCapture capture,
+      {BtDevice? paired, double height = 520, Brightness brightness = Brightness.dark}) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     tester.view.physicalSize = Size(393, height);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+    OmiColors.active = OmiColors.forBrightness(brightness);
+    addTearDown(() => OmiColors.active = OmiColors.forBrightness(Brightness.dark));
     await tester.pumpWidget(RepaintBoundary(
       key: boundary,
       child: MultiProvider(
@@ -273,7 +275,7 @@ void main() {
         ],
         child: MaterialApp(
           debugShowCheckedModeBanner: false,
-          theme: _evidenceTheme(),
+          theme: _evidenceTheme(brightness),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
@@ -320,7 +322,7 @@ void main() {
   group('Start: the device pill\'s sheet', () {
     tearDown(() => LiveRunningLength.now = () => DateTime.now());
 
-    testWidgets('a disconnected pendant\'s pill opens a sheet: Record with Phone Mic, Reconnect, Device Settings',
+    testWidgets('a disconnected pendant\'s pill opens a sheet: the pendant and Reconnect, then the phone',
         (tester) async {
       final capture = _FakeCapture();
       await pumpHeader(tester, capture, paired: omi);
@@ -329,9 +331,14 @@ void main() {
       expect(find.text('Record with Phone Mic'), findsNothing);
       await openSheet(tester);
       expect(sheet, findsOneWidget);
-      expect(find.text('Device Not Connected'), findsOneWidget);
-      expect(find.text('Omi · Disconnected'), findsOneWidget);
+      // Not an error dialog: no alarm title, and "Disconnected" once in the sheet, on the pendant's row.
+      expect(find.text('Device Not Connected'), findsNothing);
+      final settingsRow = find.byKey(const Key('phone_mic_sheet_settings'));
+      expect(find.descendant(of: settingsRow, matching: find.text('Omi')), findsOneWidget);
+      expect(find.descendant(of: sheet, matching: find.text('Disconnected')), findsOneWidget);
       expect(record, findsOneWidget);
+      // The pendant leads; the phone follows.
+      expect(tester.getTopLeft(settingsRow).dy, lessThan(tester.getTopLeft(record).dy));
       expect(find.byKey(const Key('phone_mic_sheet_reconnect')), findsOneWidget);
       expect(find.byKey(const Key('phone_mic_sheet_settings')), findsOneWidget);
       expect(find.byKey(const Key('phone_mic_sheet_connect')), findsNothing);
@@ -346,10 +353,27 @@ void main() {
         ..isConnecting = true
         ..notifyListeners();
       await tester.pump();
-      await openSheet(tester);
-      expect(find.text('Omi · Connecting…'), findsOneWidget);
+      // The reconnect spinner never settles: wait out the sheet's arrival instead.
+      await tester.tap(pill);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.descendant(of: find.byKey(const Key('phone_mic_sheet_settings')), matching: find.text('Connecting…')),
+          findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('phone_mic_sheet_settings')), matching: find.byType(OmiSpinner)),
+          findsOneWidget);
       expect(record, findsOneWidget);
       expect(find.byKey(const Key('phone_mic_sheet_reconnect')), findsNothing);
+      await shoot(tester, '006-mobile-ios-reconnecting-phone-mic-sheet');
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('the sheet reads the same in light mode', (tester) async {
+      final capture = _FakeCapture();
+      await pumpHeader(tester, capture, paired: omi, brightness: Brightness.light);
+      await openSheet(tester);
+      expect(sheet, findsOneWidget);
+      expect(record, findsOneWidget);
+      await shoot(tester, '007-mobile-ios-light-disconnected-phone-mic-sheet');
       debugDefaultTargetPlatformOverride = null;
     });
 
@@ -363,6 +387,9 @@ void main() {
       expect(find.byKey(const Key('phone_mic_sheet_connect')), findsOneWidget);
       expect(find.byKey(const Key('phone_mic_sheet_reconnect')), findsNothing);
       expect(find.byKey(const Key('phone_mic_sheet_settings')), findsNothing);
+      // With no pendant the phone comes first.
+      expect(tester.getTopLeft(record).dy,
+          lessThan(tester.getTopLeft(find.byKey(const Key('phone_mic_sheet_connect'))).dy));
       await shoot(tester, '002-mobile-ios-no-device-pill-phone-mic-sheet');
       debugDefaultTargetPlatformOverride = null;
     });
@@ -394,7 +421,8 @@ void main() {
       await openSheet(tester);
       await tester.tap(record);
       await tester.pump();
-      // A second tap while starting does nothing; the button shows its wait.
+      // A second tap while starting does nothing; the row shows its wait.
+      expect(find.descendant(of: record, matching: find.byType(OmiSpinner)), findsOneWidget);
       await tester.tap(record, warnIfMissed: false);
       await tester.pump();
       expect(capture.starts, 1);
