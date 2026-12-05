@@ -58,7 +58,9 @@ exists before dispatch. An exact-name guard rebind before dispatch is therefore 
 reviewed design binds the guard by predicate instead:
 
 1. Release arms the guard with the canonical pattern, the admitted source and the resolved image,
-   and posts that binding before dispatch.
+   and posts that binding before dispatch. The deploy creates a `-base` intermediate revision first;
+   the trailing digits in the pattern intentionally exclude it, so the guard binds the final
+   sidecar revision.
 2. The dispatch carries that binding in the disposition. The boundary and the prepare step both
    reject a binding for another source, image or pattern.
 3. The deploy's traffic shift refuses unless the env-patch receipt matches the promoted revision
