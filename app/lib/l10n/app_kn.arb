@@ -12520,5 +12520,9 @@
     "newOwnerOfferFinePrint": "ಇಂದು {price} ಶುಲ್ಕ ವಿಧಿಸಲಾಗುತ್ತದೆ. ಸೆಟ್ಟಿಂಗ್‌ಗಳು > ಯೋಜನೆ ಮತ್ತು ಬಳಕೆ ಯಲ್ಲಿ ರದ್ದು ಮಾಡದಿದ್ದರೆ {regular}/ವರ್ಷ ದರದಲ್ಲಿ ನವೀಕರಿಸಲಾಗುತ್ತದೆ.",
     "newOwnerOfferRowMinutesMeta": "Pro ನ ಮೊದಲ ವರ್ಷ {price} ಗೆ, {date} ರವರೆಗೆ",
     "newOwnerOfferLastDayTitle": "ಹೊಸ ಮಾಲೀಕರ ಬೆಲೆಯ ಕೊನೆಯ ದಿನ",
-    "newOwnerOfferLastDayMeta": "{price} ಗೆ Pro ನ ಮೊದಲ ವರ್ಷದ ಆಫರ್ {date} ರಂದು ಮುಕ್ತಾಯ"
+    "newOwnerOfferLastDayMeta": "{price} ಗೆ Pro ನ ಮೊದಲ ವರ್ಷದ ಆಫರ್ {date} ರಂದು ಮುಕ್ತಾಯ",
+    "deviceLinkNotConnected": "ಸಂಪರ್ಕ ಆಗಿಲ್ಲ",
+    "deviceLinkNotConnectedSince": "{time} ರಿಂದ ಸಂಪರ್ಕ ಆಗಿಲ್ಲ",
+    "deviceLinkNotNearby": "{device} ಹತ್ತಿರ ಇಲ್ಲ",
+    "deviceLinkNotNearbyHint": "ಅದನ್ನು ಹತ್ತಿರ ತನ್ನಿ ಅಥವಾ ಚಾರ್ಜ್ ಆಗಿದೆಯೇ ಎಂದು ಪರಿಶೀಲಿಸಿ"
 }

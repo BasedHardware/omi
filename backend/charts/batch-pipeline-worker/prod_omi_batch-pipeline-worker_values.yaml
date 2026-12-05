@@ -10,6 +10,7 @@ serviceAccountName: batch-pipeline-worker
 gcpServiceAccount: batch-pipeline-worker@based-hardware.iam.gserviceaccount.com
 bucket: based-hardware-batch-pipeline-staging
 audioDerivedBucket: null
+audioCanonicalRegionalBucket: omi-audio-canonical-uc1
 dataPlaneProject: based-hardware
 # SCA-6184 cutover: the region-moved database. Rollback: "" ((default) nam5).
 firestoreDatabaseId: "omi-uc1"

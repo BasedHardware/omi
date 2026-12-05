@@ -1540,6 +1540,20 @@ def try_acquire_daily_wear_lock(uid: str, date: str, ttl: int = 60 * 60 * 24) ->
     return result is not None
 
 
+def try_mark_capture_day(uid: str, day: str, ttl: int = 8 * 24 * 60 * 60) -> bool:
+    """First completed conversation for this uid and captured UTC day. True iff this caller is first.
+
+    Runs on the conversation persist path, so it uses the client with bounded waits.
+    """
+    result = _REQUEST_DEADLINE_REDIS_CLIENT.set(f'users:{uid}:capture_day:{day}', '1', ex=ttl, nx=True)
+    return result is not None
+
+
+def release_capture_day(uid: str, day: str) -> None:
+    """Give the day back when its mark was not accepted, so a later conversation sends it."""
+    _REQUEST_DEADLINE_REDIS_CLIENT.delete(f'users:{uid}:capture_day:{day}')
+
+
 def release_daily_summary_lock(uid: str, date: str) -> None:
     """Release a day lock this process took but did not spend on generation.
 

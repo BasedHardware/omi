@@ -113,6 +113,22 @@ class DispatchTests(unittest.TestCase):
             self.assertEqual(dispatcher.main(["--app-id", "app-1"]), 1)
         post.assert_not_called()
 
+    def test_promote_beta_mode_sets_flag_without_pins(self):
+        payload = dispatcher.build_payload("app-1", dry_run=False, mode="promote-beta")
+        self.assertEqual(payload["workflowId"], "mobile-daily-train")
+        self.assertEqual(
+            payload["environment"]["variables"],
+            {"TRAIN_DRY_RUN": "false", "TRAIN_PROMOTE_BETA": "true"},
+        )
+        with patch.dict(os.environ, {"CODEMAGIC_API_TOKEN": "t"}), patch.object(
+            dispatcher, "_api_post", return_value={"buildId": "b-beta"}
+        ) as post:
+            self.assertEqual(dispatcher.main(["--app-id", "app-1", "--mode", "promote-beta"]), 0)
+        self.assertEqual(
+            post.call_args.args[2]["environment"]["variables"],
+            {"TRAIN_DRY_RUN": "false", "TRAIN_PROMOTE_BETA": "true"},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

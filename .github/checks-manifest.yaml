@@ -19,6 +19,11 @@ checks:
     triggers: [".github/scripts/worker_image_only.py", ".github/scripts/test_worker_image_only.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml", "backend/charts/batch-pipeline-worker/**"]
     lanes: ["local", "ci"]
     reason: "SCA-2149: image.digest-only Helm overrides would activate 28 levers over the approved live empty map; execute the guarded image-only primitive against private-runtime and drift fixtures"
+  - id: worker-env-only-tests
+    command: ["python3", ".github/scripts/test_worker_env_only.py"]
+    triggers: [".github/scripts/worker_env_only.py", ".github/scripts/test_worker_env_only.py", ".github/scripts/worker_image_only.py", ".github/scripts/test_worker_image_only.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-6559: prove the five workload env patches are server-dry-run only, round-trip exactly, and refuse drift"
   - id: batch-pipeline-tuning-disclosure
     command: ["python3", ".github/scripts/check_batch_tuning_disclosure.py", "--base", "{base}", "--head", "{head}", "--pr-body-file", "{pr_body_file}", "--run-tests"]
     triggers: ["backend/config/batch_pipeline.py", "backend/utils/batch_pipeline/**", "backend/charts/batch-pipeline-worker/**", "backend/charts/pusher/**", "backend/utils/pusher_*.py", ".github/scripts/*check_batch_tuning_disclosure.py", ".github/checks-manifest.yaml"]
@@ -75,6 +80,11 @@ checks:
     triggers: ["plugins/omi-pcloud-app/**", "plugins/omi-plugin-sdk/**", "backend/utils/plugin_transport.py", "backend/utils/plugin_backup_audio.py", "scripts/run-plugin-pcloud-tests.sh", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#20498 passed unrelated checks while UID-only relinking, default-on private export and destructive upload retries escaped its direct-coroutine tests; exercise real installed HTTP routing, encrypted durable state, backend-issued grants and failure recovery"
+  - id: zapier-contract-tests
+    command: ["bash", "scripts/run-plugin-zapier-tests.sh"]
+    triggers: ["plugins/zapier/**", "plugins/main.py", "plugins/notifications/hey_omi.py", "plugins/templates/setup_zapier.html", "plugins/requirements.txt", "plugins/omi-plugin-sdk/**", "backend/utils/plugin_transport.py", "scripts/run-plugin-zapier-tests.sh", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "#27253 exposed a shared health route collision and missing setup recovery page while the Zapier Python suite was absent from preflight"
   - id: speaker-identity-interpolation-ratchet
     command: ["python3", ".github/scripts/check_speaker_label_interpolation.py", "--changed-files", "{changed_files}", "--base", "{base}"]
     triggers: ["backend/**/*.py", "app/lib/**/*.dart", ".github/scripts/*speaker_label_interpolation.py", ".github/checks-manifest.yaml"]
@@ -662,6 +672,11 @@ checks:
     triggers: ["app/android/gradle.properties", ".github/scripts/test_android_gradle_heap.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "run 47101296070 failed the Android Compile Smoke dev debug build at :app:minifyDevDebugWithR8 after exhausting the existing 5 GiB Gradle heap"
+  - id: android-gradle-repository-retry-contract
+    command: ["python3", ".github/scripts/test_android_gradle_repository_retry.py"]
+    triggers: ["app/android/gradle.properties", ".github/scripts/test_android_gradle_repository_retry.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Mobile PR Checks run 47433285034 attempt 1 died resolving the Flutter tools plugin classpath from repo.maven.apache.org on repeated HTTP 429s after the old five-attempt/75 s Gradle retry budget, and attempt 2 of the same commit passed; the retry window must outlast the throttle yet still fit the tightest Android Gradle job ceiling with the measured cold setup, cold build and Flutter's second attempt"
   - id: android-emulator-acceptance-contract
     command: ["python3", "app/scripts/android_startup_smoke_test.py"]
     triggers: ["app/scripts/android_emulator.py", "app/scripts/android_startup_smoke.py", "app/scripts/android_startup_smoke_test.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]
@@ -672,6 +687,11 @@ checks:
     triggers: ["app/scripts/android_fgs_probe.py", "app/scripts/android_fgs_probe_test.py", "app/integration_test/android_fgs_probe/src/main/kotlin/com/omi/fgsprobe/ProbeActivity.kt", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "run 39680972837 failed the burst case as 'a queued stop terminated the later active transfer' because a slow emulator delivered 201 queued commands past the activity's wall-clock stop; the runner must verify the live service and acknowledge before the activity stops, and must save the ACTIVE snapshots before failing"
+  - id: kotlin-plugin-mirror-contract
+    command: ["python3", ".github/scripts/test_kotlin_plugin_mirror.py"]
+    triggers: ["app/android/settings.gradle", "app/android/build.gradle", "app/integration_test/android_fgs_probe/settings.gradle", "app/integration_test/android_fgs_probe/build.gradle", ".github/scripts/test_kotlin_plugin_mirror.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Runs 47011653888, 47030748135 and 47071187814 failed Android checks after Kotlin plugin artifacts hit Maven Central HTTP 429; Android checks in 47032488015 saw the same resolution error, but that queue build also had an independent Dart assertion failure. Both app/android and android_fgs_probe builds need filtered Kotlin plugin and project-dependency mirrors."
 
   - id: mobile-store-promote-contract
     command: ["python3", "app/scripts/mobile_store_promote_test.py"]
@@ -680,7 +700,7 @@ checks:
     reason: "manual public promotion requires exact already-processed build, matching release notes and roll-forward checks"
   - id: mobile-daily-train-contract
     command: ["python3", "app/scripts/mobile_daily_train_test.py"]
-    triggers: ["app/scripts/mobile_daily_train.py", "app/scripts/mobile_daily_train_test.py", "app/scripts/mobile_capture_health.py", "app/scripts/mobile_store_promote.py", "codemagic.yaml", ".github/workflows/mobile_daily_train.yml", ".github/workflows/mobile_rollout_watch.yml", ".github/checks-manifest.yaml"]
+    triggers: ["app/scripts/mobile_daily_train.py", "app/scripts/mobile_daily_train_test.py", "app/scripts/mobile_testflight_canary.py", "app/scripts/mobile_capture_health.py", "app/scripts/mobile_store_promote.py", "codemagic.yaml", ".github/workflows/mobile_daily_train.yml", ".github/workflows/mobile_rollout_watch.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "the daily store train is self-driving but store-gated: hold while a submission is in flight, release an approved-but-unreleased version via appStoreVersionReleaseRequests with the phased rollout attached, iOS releases on approval with a pausable phased rollout that jumps to 100% after its 12h observation window, Android stages a haltable production rollout at 1% and advances it one ladder hop per 4-hour observation window (halted rollouts wait for a human)"
   - id: mobile-capture-health-contract
@@ -688,6 +708,11 @@ checks:
     triggers: ["app/scripts/mobile_capture_health.py", "app/scripts/mobile_capture_health_test.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "store rollout hops hold when the build under rollout loses pendant capture (capture-loss wedge share over 2x the store build it replaces, or over 50 users a day); fails closed, one-shot override"
+  - id: mobile-release-health-contract
+    command: ["python3", "app/scripts/mobile_release_health_test.py"]
+    triggers: ["app/scripts/mobile_release_health.py", "app/scripts/mobile_release_health_test.py", "app/scripts/mobile_capture_health.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "unified deterministic health gate evaluates Play Vitals crash/ANR, Crashlytics BQ hook, and reweighted capture health with thin-sample admission and halt-vs-hold separation"
   - id: mobile-daily-train-dispatch
     command: ["python3", ".github/scripts/test_dispatch_mobile_daily_train.py"]
     triggers: [".github/scripts/dispatch_mobile_daily_train.py", ".github/scripts/test_dispatch_mobile_daily_train.py", ".github/scripts/dispatch_mobile_internal_builds.py", ".github/workflows/mobile_daily_train.yml", ".github/checks-manifest.yaml"]
@@ -695,7 +720,7 @@ checks:
     reason: "Codemagic drops a variables object holding an empty string, so the daily dispatch must always send a non-empty TRAIN_DRY_RUN and target the train workflow on main"
   - id: mobile-rollout-advance-dispatch
     command: ["python3", ".github/scripts/test_dispatch_mobile_rollout_watch.py"]
-    triggers: [".github/scripts/dispatch_mobile_rollout_watch.py", ".github/scripts/test_dispatch_mobile_rollout_watch.py", ".github/workflows/mobile_rollout_watch.yml", ".github/checks-manifest.yaml"]
+    triggers: [".github/scripts/dispatch_mobile_rollout_watch.py", ".github/scripts/test_dispatch_mobile_rollout_watch.py", ".github/scripts/dispatch_mobile_daily_train.py", ".github/workflows/mobile_daily_train.yml", ".github/workflows/mobile_rollout_watch.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "the intraday rollout advance never submits or stages a candidate: its dispatch must target the advance workflow on main with TRAIN_ADVANCE_ROLLOUTS=true and a non-empty TRAIN_DRY_RUN"
   - id: omi-macos-dev-cli
@@ -897,6 +922,12 @@ checks:
     lanes: ["local", "ci"]
     platforms: ["macos"]
     reason: "a debug build opened without Flutter tooling has no engine; AppDelegate must skip plugin registration instead of handing plugins a nil registrar (launch crash in SwiftAwesomeNotificationsPlugin.register)"
+  - id: live-wal-receipt-durability
+    command: ["ruby", "app/ios/test/live_wal_receipt_durability_test.rb"]
+    triggers: ["app/ios/Runner/LiveWalReceiptDurability.swift", "app/ios/Runner/AppDelegate.swift", "app/ios/Runner.xcodeproj/project.pbxproj", "app/ios/test/live_wal_receipt_durability_test.rb", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["macos"]
+    reason: "SCA-5578: keep iOS directory fsync path bounds and AppDelegate registration covered on hosts where an Xcode build is unavailable"
   - id: ios-ble-energy-policy
     command: ["ruby", "app/ios/test/omi_ble_energy_policy_test.rb"]
     triggers: ["app/ios/Runner/Ble/OmiBleEnergyPolicy.swift", "app/ios/Runner/Ble/OmiBleManager.swift", "app/ios/Runner/Ble/BleHostApiImpl.swift", "app/ios/Runner.xcodeproj/project.pbxproj", "app/ios/test/omi_ble_energy_policy_test.rb", ".github/checks-manifest.yaml"]

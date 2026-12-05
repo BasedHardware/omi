@@ -5049,5 +5049,9 @@
     "newOwnerOfferFinePrint": "{price} ditagih hari ini. Diperpanjang dengan {regular}/tahun kecuali kamu batalkan di Pengaturan > Paket & Penggunaan.",
     "newOwnerOfferRowMinutesMeta": "Tahun pertama Pro seharga {price} sampai {date}",
     "newOwnerOfferLastDayTitle": "Hari terakhir harga pemilik baru",
-    "newOwnerOfferLastDayMeta": "Harga {price} untuk tahun pertama Pro berakhir {date}"
+    "newOwnerOfferLastDayMeta": "Harga {price} untuk tahun pertama Pro berakhir {date}",
+    "deviceLinkNotConnected": "Tidak terhubung",
+    "deviceLinkNotConnectedSince": "Tidak terhubung sejak {time}",
+    "deviceLinkNotNearby": "{device} tidak berada di dekat Anda",
+    "deviceLinkNotNearbyHint": "Dekatkan perangkat, atau pastikan baterainya terisi"
 }

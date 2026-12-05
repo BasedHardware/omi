@@ -16702,4 +16702,20 @@ class AppLocalizationsTr extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Pro\'nun ilk yılı için $price fiyatı $date tarihinde bitiyor';
   }
+
+  @override
+  String get deviceLinkNotConnected => 'Bağlı değil';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return '$time itibarıyla bağlı değil';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device yakında değil';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Yakınına getirin veya şarjlı olduğunu kontrol edin';
 }

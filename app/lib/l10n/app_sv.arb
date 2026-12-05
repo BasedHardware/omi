@@ -5014,5 +5014,9 @@
     "newOwnerOfferFinePrint": "{price} dras i dag. Förnyas till {regular}/år om du inte avslutar under Inställningar > Plan och användning.",
     "newOwnerOfferRowMinutesMeta": "Första året med Pro för {price} fram till {date}",
     "newOwnerOfferLastDayTitle": "Sista dagen för ditt pris för nya ägare",
-    "newOwnerOfferLastDayMeta": "Erbjudandet på {price} för första året med Pro slutar {date}"
+    "newOwnerOfferLastDayMeta": "Erbjudandet på {price} för första året med Pro slutar {date}",
+    "deviceLinkNotConnected": "Ej ansluten",
+    "deviceLinkNotConnectedSince": "Ej ansluten sedan {time}",
+    "deviceLinkNotNearby": "{device} är inte i närheten",
+    "deviceLinkNotNearbyHint": "Flytta den närmare eller kontrollera att den är laddad"
 }

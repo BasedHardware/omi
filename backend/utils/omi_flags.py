@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from threading import Lock
 from typing import Any, Mapping
 
+from config.reliability_experiments import RECEIPT_LONG_POLL_FLAG_KEY
 from database import omi_flags as store
 from database.omi_flags import InvalidFlagPlatformsError, parse_platforms
 from utils.observability.fallback import record_fallback
@@ -34,6 +35,8 @@ STORE_POLL_SECONDS = 60.0
 _LONG_SCALE = float(0xFFFFFFFFFFFFFFF)
 CLIENT_SURFACES = ('macos', 'mobile', 'web-app', 'windows')
 MOBILE_BATCH_UPLOAD_HOLD = 'mobile-batch-upload-hold'
+# Only a wire alias for released phones, never an independently selectable experiment.
+LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY = 'receipt_finished_note'
 
 
 @dataclass(frozen=True)
@@ -194,6 +197,8 @@ def snapshot() -> Snapshot:
 
 def resolve(key: str, uid: str) -> Resolved | None:
     """The flag for ``uid``, or None when the store is unconfigured, unreadable, or has no rule for ``key``."""
+    if key == LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY:
+        key = RECEIPT_LONG_POLL_FLAG_KEY
     rule = snapshot().rules.get(key)
     return evaluate(rule, uid) if rule is not None else None
 
@@ -214,7 +219,7 @@ def resolve_surface(
     snap = snapshot()
     resolved = {}
     for key, rule in sorted(snap.rules.items()):
-        if surface not in rule.surfaces:
+        if surface not in rule.surfaces or key == LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY:
             continue
         if key == MOBILE_BATCH_UPLOAD_HOLD and platform == 'ios':
             minimum = _build_number(os.getenv('MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD'))
@@ -223,4 +228,7 @@ def resolve_surface(
                 resolved[key] = Resolved(False)
                 continue
         resolved[key] = evaluate(rule, uid, platform)
+    if surface == 'mobile' and RECEIPT_LONG_POLL_FLAG_KEY in resolved:
+        # Released phones read both names from this snapshot, including at fractional rollouts.
+        resolved[LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY] = resolved[RECEIPT_LONG_POLL_FLAG_KEY]
     return snap.version, resolved

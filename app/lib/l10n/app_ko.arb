@@ -5014,5 +5014,9 @@
     "newOwnerOfferFinePrint": "오늘 결제 금액: {price}. 설정 > 플랜 및 사용량에서 해지하지 않으면 {regular}/년으로 자동 갱신돼요.",
     "newOwnerOfferRowMinutesMeta": "Pro 첫해 {price}, {date}까지",
     "newOwnerOfferLastDayTitle": "신규 오너 가격 마지막 날",
-    "newOwnerOfferLastDayMeta": "Pro 첫해 {price} 혜택이 {date}에 종료돼요"
+    "newOwnerOfferLastDayMeta": "Pro 첫해 {price} 혜택이 {date}에 종료돼요",
+    "deviceLinkNotConnected": "연결 안 됨",
+    "deviceLinkNotConnectedSince": "{time}부터 연결 안 됨",
+    "deviceLinkNotNearby": "{device}이(가) 근처에 없습니다",
+    "deviceLinkNotNearbyHint": "가까이 가져오거나 충전 상태를 확인해 주세요"
 }

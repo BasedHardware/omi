@@ -5014,5 +5014,9 @@
     "newOwnerOfferFinePrint": "今天将扣费 {price}。除非你在“设置 > 套餐与用量”中取消，否则将按 {regular}/年 自动续订。",
     "newOwnerOfferRowMinutesMeta": "Pro 首年仅需 {price}，{date}截止",
     "newOwnerOfferLastDayTitle": "新机主价格最后一天",
-    "newOwnerOfferLastDayMeta": "Pro 首年 {price} 优惠于 {date} 截止"
+    "newOwnerOfferLastDayMeta": "Pro 首年 {price} 优惠于 {date} 截止",
+    "deviceLinkNotConnected": "未连接",
+    "deviceLinkNotConnectedSince": "自 {time} 起未连接",
+    "deviceLinkNotNearby": "{device} 不在附近",
+    "deviceLinkNotNearbyHint": "请将设备靠近，或检查其是否已充电"
 }

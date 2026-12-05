@@ -5014,5 +5014,9 @@
     "newOwnerOfferFinePrint": "{price} dicaj hari ini. Diperbaharui pada {regular}/tahun melainkan anda batalkan di Tetapan > Pelan & Penggunaan.",
     "newOwnerOfferRowMinutesMeta": "Tahun pertama Pro pada {price} sehingga {date}",
     "newOwnerOfferLastDayTitle": "Hari terakhir harga pemilik baharu",
-    "newOwnerOfferLastDayMeta": "Harga {price} untuk tahun pertama Pro tamat {date}"
+    "newOwnerOfferLastDayMeta": "Harga {price} untuk tahun pertama Pro tamat {date}",
+    "deviceLinkNotConnected": "Tidak disambungkan",
+    "deviceLinkNotConnectedSince": "Tidak disambungkan sejak {time}",
+    "deviceLinkNotNearby": "{device} tidak berdekatan",
+    "deviceLinkNotNearbyHint": "Bawa lebih dekat atau semak sama ada ia dicas"
 }

@@ -16808,4 +16808,20 @@ class AppLocalizationsEl extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Η προσφορά $price για τον πρώτο χρόνο Pro λήγει στις $date';
   }
+
+  @override
+  String get deviceLinkNotConnected => 'Δεν είναι συνδεδεμένο';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Δεν είναι συνδεδεμένο από $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device δεν βρίσκεται κοντά';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Φέρτε το κοντά ή ελέγξτε αν είναι φορτισμένο';
 }

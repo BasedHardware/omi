@@ -12520,5 +12520,9 @@
     "newOwnerOfferFinePrint": "Сёння спісваецца {price}. Падпіска падаўжаецца па {regular}/год, калі вы не адменіце яе ў «Параметры > План і выкарыстанне».",
     "newOwnerOfferRowMinutesMeta": "Першы год Pro за {price} да {date}",
     "newOwnerOfferLastDayTitle": "Апошні дзень цаны для новых уладальнікаў",
-    "newOwnerOfferLastDayMeta": "Прапанова {price} за першы год Pro заканчваецца {date}"
+    "newOwnerOfferLastDayMeta": "Прапанова {price} за першы год Pro заканчваецца {date}",
+    "deviceLinkNotConnected": "Не падключана",
+    "deviceLinkNotConnectedSince": "Не падключана з {time}",
+    "deviceLinkNotNearby": "Поблизу няма {device}",
+    "deviceLinkNotNearbyHint": "Паднясіце прыладу бліжэй або праверце, ці яна зараджана"
 }

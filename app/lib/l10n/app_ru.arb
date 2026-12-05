@@ -5049,5 +5049,9 @@
     "newOwnerOfferFinePrint": "Сегодня списывается {price}. Подписка продлевается по цене {regular}/год, если вы не отмените её в «Настройки > Тариф и использование».",
     "newOwnerOfferRowMinutesMeta": "Первый год Pro за {price} до {date}",
     "newOwnerOfferLastDayTitle": "Последний день цены для новых владельцев",
-    "newOwnerOfferLastDayMeta": "Предложение {price} за первый год Pro заканчивается {date}"
+    "newOwnerOfferLastDayMeta": "Предложение {price} за первый год Pro заканчивается {date}",
+    "deviceLinkNotConnected": "Нет подключения",
+    "deviceLinkNotConnectedSince": "Нет подключения с {time}",
+    "deviceLinkNotNearby": "{device} сейчас не рядом",
+    "deviceLinkNotNearbyHint": "Поднесите устройство ближе или проверьте его заряд"
 }

@@ -5014,5 +5014,9 @@
     "newOwnerOfferFinePrint": "Oggi viene addebitato {price}. Si rinnova a {regular}/anno, a meno che tu non annulli in Impostazioni > Piano e Utilizzo.",
     "newOwnerOfferRowMinutesMeta": "Primo anno di Pro a {price} fino al {date}",
     "newOwnerOfferLastDayTitle": "Ultimo giorno per il tuo prezzo da nuovo proprietario",
-    "newOwnerOfferLastDayMeta": "L'offerta di {price} per il primo anno di Pro scade il {date}"
+    "newOwnerOfferLastDayMeta": "L'offerta di {price} per il primo anno di Pro scade il {date}",
+    "deviceLinkNotConnected": "Non connesso",
+    "deviceLinkNotConnectedSince": "Non connesso da {time}",
+    "deviceLinkNotNearby": "{device} non è nelle vicinanze",
+    "deviceLinkNotNearbyHint": "Avvicinalo, oppure controlla che sia carico"
 }

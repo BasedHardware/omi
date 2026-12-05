@@ -45,6 +45,7 @@ def test_staging_composes_and_passes_the_fence(composer):
         assert env['OMI_ENV_STAGE'] == 'prod'
         assert env['FIRESTORE_DATABASE_ID'] == 'staging'
         assert env['REDIS_DB_HOST'] == '10.0.0.7'
+        assert env['BUCKET_AUDIO_CANONICAL_REGIONAL'] == ''
         assert all(entry['secret'].startswith('staging-') for entry in config['secrets'].values())
         for key, value in env.items():
             if key.endswith('_QUEUE'):

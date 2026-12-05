@@ -121,6 +121,7 @@ extension _CaptureConversationCustody on CaptureController {
         recordingState != RecordingState.error &&
         recordingState != RecordingState.initialising;
     _sessionTransportInterrupted = false;
+    _liveWindowRolledAt = continuing ? _now() : null;
     // Reset and rearm before notifying; selectors must never observe a transient null window.
     _resetStateVariables(rearmLive: continuing);
     if (!continuing) _clearSessionLocation();

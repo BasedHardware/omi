@@ -5014,5 +5014,9 @@
     "newOwnerOfferFinePrint": "يُخصم {price} اليوم. يتجدد الاشتراك بسعر {regular}/سنة ما لم تلغِه من الإعدادات، ثم الخطة والاستخدام.",
     "newOwnerOfferRowMinutesMeta": "السنة الأولى من Pro بسعر {price} حتى {date}",
     "newOwnerOfferLastDayTitle": "آخر يوم لسعر المالكين الجدد",
-    "newOwnerOfferLastDayMeta": "عرض السنة الأولى من Pro بسعر {price} ينتهي في {date}"
+    "newOwnerOfferLastDayMeta": "عرض السنة الأولى من Pro بسعر {price} ينتهي في {date}",
+    "deviceLinkNotConnected": "غير متصل",
+    "deviceLinkNotConnectedSince": "غير متصل منذ {time}",
+    "deviceLinkNotNearby": "{device} ليس قريبًا",
+    "deviceLinkNotNearbyHint": "قرّبه من الهاتف، أو تحقق من شحنه"
 }

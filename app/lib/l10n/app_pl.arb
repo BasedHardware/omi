@@ -5049,5 +5049,9 @@
     "newOwnerOfferFinePrint": "Dziś pobierzemy {price}. Plan odnowi się za {regular}/rok, chyba że anulujesz w „Ustawienia > Plan i wykorzystanie”.",
     "newOwnerOfferRowMinutesMeta": "Pierwszy rok Pro za {price} do {date}",
     "newOwnerOfferLastDayTitle": "Ostatni dzień ceny dla nowych właścicieli",
-    "newOwnerOfferLastDayMeta": "Cena {price} za pierwszy rok Pro obowiązuje do {date}"
+    "newOwnerOfferLastDayMeta": "Cena {price} za pierwszy rok Pro obowiązuje do {date}",
+    "deviceLinkNotConnected": "Brak połączenia",
+    "deviceLinkNotConnectedSince": "Brak połączenia od {time}",
+    "deviceLinkNotNearby": "{device} jest poza zasięgiem",
+    "deviceLinkNotNearbyHint": "Przybliż go lub sprawdź, czy jest naładowany"
 }

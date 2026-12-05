@@ -30,7 +30,6 @@ ENV = 'OMI_RELIABILITY_EXPERIMENTS'
 
 # Flag store keys. The names double as the experiment names used at call sites.
 RECEIPT_LONG_POLL_FLAG_KEY = 'receipt_long_poll'
-RECEIPT_FINISHED_NOTE_FLAG_KEY = 'receipt_finished_note'
 BATCH_FRAME_OUTCOMES_FLAG_KEY = 'batch_frame_outcomes'
 END_OPEN_CONVERSATION_FLAG_KEY = 'end_open_conversation'
 FAST_END_FEEDBACK_FLAG_KEY = 'fast_end_feedback'
@@ -38,6 +37,8 @@ END_BUTTON_BY_DEVICE_FLAG_KEY = 'end_button_by_device'
 INSTANT_LIVE_TEXT_FLAG_KEY = 'instant_live_text'
 COMMIT_WAKE_FLAG_KEY = 'commit_wake'
 BATCH_SCAN_PACE_FLAG_KEY = 'batch_scan_pace'
+BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY = 'batch_followup_recent_read'
+BATCH_FOLLOWUP_PUSH_FLAG_KEY = 'batch_followup_push'
 RECOVERY_FRESH_DISPATCH_FLAG_KEY = 'recovery_fresh_dispatch'
 MANUAL_END_LANDING_WAKE_FLAG_KEY = 'manual_end_landing_wake'
 VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY = 'vendor_recognizer_on_opened_app'
@@ -51,20 +52,15 @@ LEAN_BUILDER_PASS_FLAG_KEY = 'lean_builder_pass'
 OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY = 'outline_context_on_demand'
 TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
 PENDING_AUDIO_CARD_FLAG_KEY = 'pending_audio_card'
+SPEECH_FIRST_LID_FLAG_KEY = 'speech_first_lid'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
     RECEIPT_LONG_POLL_FLAG_KEY: (
         'POST /v2/sync-local-files/receipts/wait exists: a client waits up to 20 s on several upload jobs and '
-        'gets the finished ones together; a finished legacy job and a batch upload whose ledger just completed '
-        'publish a wake. Off, the path is a 404 and nothing is published.'
-    ),
-    RECEIPT_FINISHED_NOTE_FLAG_KEY: (
-        'With receipt_long_poll. A finished upload job also leaves a note in Redis for an hour, written before '
-        'the wake. The receipts wait reads job state only for jobs that have a note (checked once when the '
-        'request starts) or that a wake names, one job at a time, and answers an expired wait without reading '
-        'anything; a noted job whose state is not final is returned as fallback. Jobs without a note are left to '
-        'the client\'s paced status polls. Off, every start, wake and expiry of a wait re-reads every listed job.'
+        'gets the finished ones together. Finished legacy and batch jobs leave a one-hour Redis note before '
+        'publishing a wake. Only named jobs are read; the mobile app polls older jobs as a backstop. '
+        'Off, the path returns 404 and neither notes nor wakes are written.'
     ),
     BATCH_FRAME_OUTCOMES_FLAG_KEY: (
         'A completed batch upload that carried capture-evidence claims reports frame_outcomes_v1 in its status '
@@ -171,6 +167,36 @@ EXPERIMENTS = {
         'durable changes. Meant to follow commit_wake for every account. Off, the sweep reads everything on '
         'every pass and the follow-up scan follows its setting alone (unset: every pass).'
     ),
+    BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY: (
+        'Batch pipeline, the follow-up scan split by age: one switch for every account, read like '
+        'batch_scan_pace (on only when the rule admits everyone). On: the serving maintenance leader, and '
+        'only a process that really holds that lease, also reads the unfinished rows committed between 90 s '
+        'and 15 minutes ago (two pages of 100 per pass, at most one read per 10 s, in commit order, starting '
+        'again at the old edge when it reaches the young one), offers each row once and hands it to the '
+        'ordinary follow-up attempt, ahead of the rows the cursor found and never ahead of a row a wake, a walk '
+        'or a retry of that process named. Only the periodic serving pass makes the read, and the lease is '
+        'checked again right before it. A row whose attempt answers incomplete or blocked is not offered again; one '
+        'whose attempt broke (retry, timeout), or met another process\'s claim (claim_busy, offered again '
+        '150 s later), is offered up to three times in all. A new leader starts at the old edge with an empty '
+        'memory. The cursor over the whole stock is unchanged and stays on every process, paced by '
+        'batch_scan_pace or its setting; this read is what finds a lost follow-up within minutes while that '
+        'cursor is slow. The page is the cursor\'s own query (same states, order and index), started at a '
+        'commit time. With leases switched off or the lease store failing nobody runs the read. Nothing is '
+        'durable. Off, no process makes the read.'
+    ),
+    BATCH_FOLLOWUP_PUSH_FLAG_KEY: (
+        'Batch pipeline, two pushes of the follow-up step, per account. (1) A walk that stops on a duplicate '
+        'unit because its source row is not ready yet (alias_wait) asks at once for the follow-up of that '
+        'source row, as a targeted attempt in the same process: at most one request per source row per 30 s '
+        'and three per 10 minutes. (2) When the attempt for such an awaited source row leaves the row '
+        'ready, the process asks its owner drain for one walk of that owner, so the duplicate and every '
+        'unit behind it are written without waiting for a sweep pass; an attempt that finds the row claimed '
+        'by another process asks for the walk 3 s later instead. One walk request per awaited row, plus at '
+        'most three more when an upload of that owner closes while the duplicate still waits, so a walk and '
+        'a follow-up cannot keep calling each other. Both are hints held in memory (4,096 rows): a lost '
+        'one is found by the sweep as before, and every claim and fence of the walk and of the attempt is '
+        'unchanged. Off, the duplicate waits for the next sweep pass that walks its owner.'
+    ),
     RECOVERY_FRESH_DISPATCH_FLAG_KEY: (
         'A batch unit a GPU worker refused (a language Parakeet cannot serve, an empty answer) is handed to the '
         'paid recovery recognizer within seconds: with BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS set, a pass '
@@ -253,6 +279,15 @@ EXPERIMENTS = {
         'whole. In such an upload a unit is served fresh when its own audio ended at most 10 minutes before '
         'admission, not after it, and its capture clock is not flagged untrusted; the other units stay '
         'recent. The same pause applies. Off, every such upload is queued as recent, as before.'
+    ),
+    SPEECH_FIRST_LID_FLAG_KEY: (
+        'Native-record language proof hears speech, not silence (utils/batch_pipeline/record_language.py). Each 30 s '
+        'window with less than 1 s of strict-VAD speech is skipped instead of probed, so a silent stretch can no '
+        'longer refuse the whole unit to und, the worker barrier and multilingual vendor recovery. Every window '
+        'with speech must still pass both classifiers. Quarantine recovery (utils/batch_pipeline/quarantine_recovery.py) '
+        'closes a unit whose strict-VAD speech, worker VAD and census are all under the same 1 s floor as no '
+        'recoverable speech (words_provider strict_vad_speech_floor) with no vendor call. Off: every window of the '
+        'timeline is probed, any failure freezes the unit und, and recovery sends any unit with speech to Velma multi.'
     ),
     DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY: (
         'Batch upload intake, for a multilingual-profile user only (config/batch_pipeline_language.py '

@@ -240,9 +240,12 @@ class LidCache:
         self.calls = 0
 
     def decision(self, pcm16: bytes):
+        return self.decision_for_probe(*_probe(pcm16))
+
+    def decision_for_probe(self, body: bytes, seconds: float):
+        """The answer for one probe WAV exactly as ``batch_language.probe_wav`` cut it (the vendor's request body)."""
         from utils.stt.batch_language import LanguageDecision
 
-        body, seconds = _probe(pcm16)
         digest = hashlib.sha256(body).hexdigest()
         path = self.directory / f'{digest}.json'
         committed = self.fixtures / f'{digest}.json' if self.fixtures is not None else None

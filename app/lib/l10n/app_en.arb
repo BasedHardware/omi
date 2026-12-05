@@ -20698,5 +20698,31 @@
                 "type": "String"
             }
         }
+    },
+    "deviceLinkNotConnected": "Not connected",
+    "@deviceLinkNotConnected": {
+        "description": "Short status for a paired wearable (the Omi pendant) that is not connected right now. Shown muted in the Home header pill next to the device image, and under the device name in the record sheet. Calm, not an error."
+    },
+    "deviceLinkNotConnectedSince": "Not connected since {time}",
+    "@deviceLinkNotConnectedSince": {
+        "description": "Status under the paired device's name in the record sheet when the app knows when the device's connection dropped. {time} is a localized moment such as '8:41 PM' or 'Yesterday at 8:41 PM'.",
+        "placeholders": {
+            "time": {
+                "type": "String"
+            }
+        }
+    },
+    "deviceLinkNotNearby": "{device} isn't nearby",
+    "@deviceLinkNotNearby": {
+        "description": "Title in the record sheet after a reconnect attempt to the paired wearable ended without connecting. {device} is the device's name, usually 'Omi'.",
+        "placeholders": {
+            "device": {
+                "type": "String"
+            }
+        }
+    },
+    "deviceLinkNotNearbyHint": "Bring it close, or check that it's charged",
+    "@deviceLinkNotNearbyHint": {
+        "description": "One-line hint under the 'isn't nearby' title in the record sheet, after a reconnect attempt to the wearable failed. Advice to the user: move the device close to the phone or check its battery."
     }
 }

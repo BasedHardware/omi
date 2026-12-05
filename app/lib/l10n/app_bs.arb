@@ -12520,5 +12520,9 @@
     "newOwnerOfferFinePrint": "Danas se naplaćuje {price}. Obnavlja se po cijeni od {regular}/godina, osim ako ne otkažete u „Postavke > Plan & Upotreba“.",
     "newOwnerOfferRowMinutesMeta": "Prva godina Pro za {price} do {date}",
     "newOwnerOfferLastDayTitle": "Posljednji dan cijene za nove vlasnike",
-    "newOwnerOfferLastDayMeta": "Cijena od {price} za prvu godinu Pro ističe {date}"
+    "newOwnerOfferLastDayMeta": "Cijena od {price} za prvu godinu Pro ističe {date}",
+    "deviceLinkNotConnected": "Nije povezan",
+    "deviceLinkNotConnectedSince": "Nije povezan od {time}",
+    "deviceLinkNotNearby": "{device} nije u blizini",
+    "deviceLinkNotNearbyHint": "Približite ga ili provjerite je li napunjen"
 }

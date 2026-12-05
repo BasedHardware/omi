@@ -1245,6 +1245,117 @@ def test_ready_for_capacity_cap_limits_the_aggregation(h, monkeypatch, cap, expe
     assert h.store.ready_for_capacity(1, 100.0, cap=cap) == 5  # the kill switch restores the full count
 
 
+@pytest.mark.parametrize('mode', ['eligible', 'paused', 'allowance_held', 'provider'])
+def test_pl945_only_eligible_recent_unit_ends_promote_an_old_upload(h, monkeypatch, mode):
+    from functools import partial
+
+    from config import reliability_experiments
+    from config.policy import BatchUnitPolicy
+    from database import batch_pipeline_intake
+    from database.batch_pipeline_allowance_hold import IntakeRefusal
+    from utils.batch_pipeline import fresh_class, provider_stt_admission
+    from utils.batch_pipeline.contracts import ProjectionBinding
+
+    now = 1_800_000_000.0
+    uid = h.uid('o')
+    queue = Scheduler(h.store)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    monkeypatch.setenv(reliability_experiments.ENV, fresh_class.EXPERIMENT)
+    monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_ENABLED', 'false')
+    monkeypatch.setattr(fresh_class, '_gate', fresh_class.Gate(limit=1))
+    monkeypatch.setattr(fresh_class, 'time', SimpleNamespace(time=lambda: now))
+    monkeypatch.setattr(batch_pipeline_intake, 'time', SimpleNamespace(time=lambda: now))
+
+    intake_refusal = None
+    if mode == 'allowance_held':
+        monkeypatch.setenv('BATCH_ALLOWANCE_PARK_ENABLED', 'true')
+        monkeypatch.setenv('BATCH_ALLOWANCE_INTAKE_PARK_ENABLED', 'true')
+        intake_refusal = IntakeRefusal(now, (None, None))
+
+    paused = Mock()
+    if mode == 'paused':
+        monkeypatch.setattr(fresh_class.PROMOTIONS.labels('paused'), 'inc', paused)
+        existing = WorkItem('existing-fresh', h.uid('p'), now - 40, 'gs://synthetic/existing', 30, Priority.FRESH)
+        assert queue.enqueue(existing, now)
+        assert h.store.ready_for_capacity(Priority.FRESH, now) == 1
+
+    provider = mode == 'provider'
+    enqueue = None
+    policy = BatchUnitPolicy(batch_enabled=True)
+    if provider:
+        route = provider_stt_admission.SttRoute('provider', 'unsupported_language', 'modulate', 'ja')
+        enqueue = partial(provider_stt_admission.enqueue_in_transaction, route=route)
+        policy = BatchUnitPolicy(
+            batch_enabled=True,
+            stt_route=route.stt_route,
+            provider_reason=route.provider_reason,
+            provider_service=route.provider_service,
+        )
+
+    captures = [
+        ('older', now - 900, None),
+        ('untrusted', now - 70, 'untrusted'),
+        ('just-ended', now - 40, None),
+        ('future-end', now - 5, None),
+    ]
+    items = [
+        WorkItem(
+            segment,
+            uid,
+            start,
+            f'gs://synthetic/{segment}',
+            30,
+            Priority.RECENT,
+            unit_kind='capture_span',
+            privacy_generation=0,
+            requires_compute_admission=mode == 'allowance_held',
+            capture_time_trust=trust,
+        )
+        for segment, start, trust in captures
+    ]
+    segments = tuple(item.segment_id for item in items)
+    binding = ProjectionBinding(uid, 'synthetic-upload', 'synthetic-content', segments)
+    result = fresh_class.admit_served(
+        batch_pipeline_intake.admit,
+        h.store,
+        items,
+        binding,
+        now,
+        namespace=h.namespace,
+        intake={'owner_id': uid, 'lane': 'backfill', 'segment_ids': list(segments)},
+        policy=policy,
+        enqueue=enqueue,
+        intake_refusal=intake_refusal,
+        served=('backfill', 900.0, Priority.RECENT, provider),
+    )
+    assert result['outcome'] == 'batch'
+    if mode == 'paused':
+        paused.assert_called_once_with()
+
+    rows, intake = h.store.run(
+        lambda tx: ([tx.get('jobs', segment) for segment in segments], tx.get('intakes', binding.job_id))
+    )
+    assert intake['lane'] == 'backfill'
+    assert [row['priority'] for row in rows] == [
+        Priority.RECENT,
+        Priority.RECENT,
+        Priority.FRESH if mode == 'eligible' else Priority.RECENT,
+        Priority.RECENT,
+    ]
+    assert {row['segment_id']: row['admitted_priority'] for row in rows if 'admitted_priority' in row} == (
+        {'just-ended': Priority.RECENT} if mode == 'eligible' else {}
+    )
+    expected_state = {'allowance_held': 'allowance_held', 'provider': 'provider_pending'}.get(mode, 'ready')
+    assert {row['state'] for row in rows} == {expected_state}
+    expected = {
+        'eligible': ['just-ended', 'older'],
+        'paused': ['existing-fresh', 'older'],
+        'allowance_held': [],
+        'provider': [],
+    }
+    assert [lease.item.segment_id for lease in queue.pull(now, limit=2)] == expected[mode]
+
+
 def test_oldest_uncommitted_age_skips_allowance_holds(h):
     hold = {'compute_decision': {'outcome': 'held', 'reason': 'allowance_exhausted'}}
     parked = {'last_policy_hold': {'reason': 'allowance_exhausted'}}

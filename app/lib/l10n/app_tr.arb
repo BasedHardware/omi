@@ -5049,5 +5049,9 @@
     "newOwnerOfferFinePrint": "Bugün {price} tahsil edilir. Ayarlar > Plan ve Kullanım bölümünden iptal etmezsen {regular}/yıl fiyatla yenilenir.",
     "newOwnerOfferRowMinutesMeta": "Pro'nun ilk yılı {price}, {date} tarihine kadar",
     "newOwnerOfferLastDayTitle": "Yeni sahip fiyatının son günü",
-    "newOwnerOfferLastDayMeta": "Pro'nun ilk yılı için {price} fiyatı {date} tarihinde bitiyor"
+    "newOwnerOfferLastDayMeta": "Pro'nun ilk yılı için {price} fiyatı {date} tarihinde bitiyor",
+    "deviceLinkNotConnected": "Bağlı değil",
+    "deviceLinkNotConnectedSince": "{time} itibarıyla bağlı değil",
+    "deviceLinkNotNearby": "{device} yakında değil",
+    "deviceLinkNotNearbyHint": "Yakınına getirin veya şarjlı olduğunu kontrol edin"
 }

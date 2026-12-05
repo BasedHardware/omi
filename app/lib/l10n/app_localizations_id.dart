@@ -16708,4 +16708,20 @@ class AppLocalizationsId extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Harga $price untuk tahun pertama Pro berakhir $date';
   }
+
+  @override
+  String get deviceLinkNotConnected => 'Tidak terhubung';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Tidak terhubung sejak $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device tidak berada di dekat Anda';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Dekatkan perangkat, atau pastikan baterainya terisi';
 }

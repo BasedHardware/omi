@@ -5014,5 +5014,9 @@
     "newOwnerOfferFinePrint": "Šiandien nuskaičiuojama {price}. Atnaujinama už {regular}/metus, nebent atšauksite skiltyje „Nustatymai > Planas ir naudojimas“.",
     "newOwnerOfferRowMinutesMeta": "Pirmieji Pro metai už {price} iki {date}",
     "newOwnerOfferLastDayTitle": "Paskutinė naujo savininko kainos diena",
-    "newOwnerOfferLastDayMeta": "Pirmųjų Pro metų kaina {price} galioja iki {date}"
+    "newOwnerOfferLastDayMeta": "Pirmųjų Pro metų kaina {price} galioja iki {date}",
+    "deviceLinkNotConnected": "Neprisijungęs",
+    "deviceLinkNotConnectedSince": "Neprisijungęs nuo {time}",
+    "deviceLinkNotNearby": "{device} nėra netoliese",
+    "deviceLinkNotNearbyHint": "Padėkite arčiau arba patikrinkite, ar jis įkrautas"
 }

@@ -16693,4 +16693,20 @@ class AppLocalizationsFi extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Pron ensimmäisen vuoden hinta $price päättyy $date';
   }
+
+  @override
+  String get deviceLinkNotConnected => 'Ei yhteyttä';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Ei yhteyttä $time lähtien';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device ei ole lähellä';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Tu se lähemmäs tai tarkista, että se on ladattu';
 }

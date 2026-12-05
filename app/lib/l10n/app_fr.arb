@@ -5049,5 +5049,9 @@
     "newOwnerOfferFinePrint": "{price} débités aujourd'hui. Renouvellement à {regular}/an, sauf si tu annules dans Paramètres > Forfait et utilisation.",
     "newOwnerOfferRowMinutesMeta": "Ta première année de Pro à {price} jusqu'au {date}",
     "newOwnerOfferLastDayTitle": "Dernier jour pour ton prix nouveau propriétaire",
-    "newOwnerOfferLastDayMeta": "Ton offre à {price} pour la première année de Pro se termine le {date}"
+    "newOwnerOfferLastDayMeta": "Ton offre à {price} pour la première année de Pro se termine le {date}",
+    "deviceLinkNotConnected": "Non connecté",
+    "deviceLinkNotConnectedSince": "Non connecté depuis {time}",
+    "deviceLinkNotNearby": "{device} n'est pas à proximité",
+    "deviceLinkNotNearbyHint": "Rapprochez-le ou vérifiez qu'il est chargé"
 }
