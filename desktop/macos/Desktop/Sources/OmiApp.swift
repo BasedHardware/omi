@@ -108,7 +108,6 @@ class AuthState: ObservableObject {
   }
 }
 
-@main
 struct OMIApp: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
   @StateObject private var appState = AppState()

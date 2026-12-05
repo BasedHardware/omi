@@ -1,0 +1,18 @@
+# release-plan.yaml — ordered epic list for Omi Coach parity completion
+# Source: specs/product/SCOPE_LATEST.yaml
+epics:
+  - id: e01
+    slug: omi-coach-parity
+    title: "Omi Coach parity completion"
+    capsule: specs/epics/e01-omi-coach-parity
+    wsjf_order: 1
+    stories: [e01s01, e01s02, e01s03, e01s04]
+  - id: e02
+    slug: persona-coach-screen-context
+    title: "Persona coach with selected-window context"
+    capsule: specs/epics/e02-persona-coach-screen-context
+    wsjf_order: 2
+    stories: [e02s01, e02s02, e02s04]
+    deferred_stories:
+      - story: e02s03
+        reason: "Meeting-app speaker probe pending; see specs/archive/spikes/SPIKE-window-text-extraction.md"

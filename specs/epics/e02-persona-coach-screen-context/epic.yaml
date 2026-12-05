@@ -1,0 +1,28 @@
+# epic.yaml — e02 persona coach with screen context
+id: e02
+slug: persona-coach-screen-context
+title: "Persona coach with selected-window context"
+status: planned
+source_scope: specs/product/SCOPE_LATEST.yaml
+stories:
+  - id: e02s01
+    title: "DevOps persona model"
+    bcps: 5
+    delta: ADDED
+    maps_to_scope: e02s01
+    spec: e02s01-persona-model.md
+  - id: e02s02
+    title: "Per-meeting window watching"
+    bcps: 8
+    delta: ADDED
+    maps_to_scope: e02s02
+    spec: e02s02-window-watching.md
+  - id: e02s04
+    title: "Live suggestion dialog"
+    bcps: 8
+    delta: ADDED
+    maps_to_scope: e02s04
+    spec: e02s04-suggestion-dialog.md
+deferred_stories:
+  - story: e02s03
+    reason: "Meeting-app speaker probe pending; see specs/archive/spikes/SPIKE-window-text-extraction.md"

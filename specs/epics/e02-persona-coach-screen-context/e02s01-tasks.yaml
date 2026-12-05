@@ -1,0 +1,47 @@
+story_id: e02s01
+title: "DevOps persona model"
+spec: e02s01-persona-model.md
+status: passing
+bcps: 5
+risk: P0
+tasks:
+  - id: e02s01-t01
+    description: "Deliver manual profile save/relaunch through CoachModels, the next CoachStore migration, CoachWorkspace and CoachSettingsTab. Fields: role, stack, responsibilities, goals; each at most 512 characters. Explicit Save reports validation/storage errors without losing the draft. Empty profile preserves current behavior."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoachPersonaTests'"
+    risk: P1
+    status: passing
+    allure:
+      severity: high
+      categories: ["unit", "storage", "ui"]
+  - id: e02s01-t02
+    description: "Condition CoachCardEngine guidance and all CoachCommitmentExtractor construction paths (chat observer, finalized meeting, explicit retry) on profile data. Snapshot profile at session start; retain it for stop extraction. No new model protocol or provider. Test prompt inclusion, empty-profile behavior, unchanged evidence-backed ownership and no persona text as a citable source."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoachPersonaTests|PrivateCoachValidationTests|PrivateCoachModelSelectionTests'"
+    risk: P1
+    status: passing
+    allure:
+      severity: high
+      categories: ["unit", "inference", "regression"]
+  - id: e02s01-t03
+    description: "After finalized-turn extraction and recap, generate learning proposals with the same pinned local model. Validate fields, limits and exact meeting-scoped citation/quote before persisting pending proposals. Render field-level before/after and citations in Settings. Approve applies only the selected field transactionally if its base value still matches; stale approval shows conflict without overwrite. Dismiss never changes profile. Cover empty transcript, no proposals, invalid output, provider failure and approved/dismissed persistence."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoachPersonaTests|PrivateCoachRecapTests'"
+    risk: P1
+    status: passing
+    allure:
+      severity: high
+      categories: ["unit", "review", "inference"]
+  - id: e02s01-t04
+    description: "Fence proposal writes and approvals across meeting deletion and Erase Everything. Deleted meetings leave a Source removed proposal tombstone with no retained quote and approval disabled; another meeting reusing the turn id cannot resolve it. Erase removes profile and proposals. Controlled late model responses after delete/erase cannot persist or access a closed store. Test fresh and migrated databases, unchanged approved profile on meeting deletion, and repeated approval/dismiss actions."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoachPersonaTests|PrivateCoachCitationNavigationTests'"
+    risk: P0
+    status: passing
+    allure:
+      severity: critical
+      categories: ["unit", "privacy", "storage"]
+  - id: e02s01-t05
+    description: "Exercise persona-flow in the named omi-coach bundle. Record actual Settings persistence, cited pending learning, approval/dismissal, stale-edit conflict and visible local-model failure. Validate changed Swift formatting and repository preflight before implementation handoff; manual observations are not replaced by unit tests."
+    verify-script: "e02s01-persona-model.md#persona-flow"
+    risk: P1
+    status: passing
+    allure:
+      severity: high
+      categories: ["manual", "e2e"]
