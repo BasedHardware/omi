@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-connect-an-agent-hub.png",
+      "platform": "mobile-ios",
+      "description": "Connect an Agent: Chat Apps with Dot and Duet riding on ChatGPT and Claude, Muse signed in, Instinct key active",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-connect-an-agent-other-agents.png",
+      "platform": "mobile-ios",
+      "description": "Other Agents: any number of named agents (Codex active, My Assistant waiting) plus Add an Agent",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-add-an-agent-sheet.png",
+      "platform": "mobile-ios",
+      "description": "Add an Agent sheet: name an unlisted agent",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-muse-sign-in-sheet.png",
+      "platform": "mobile-ios",
+      "description": "Muse connects with Omi sign-in: prompt, client ID meta-muse, Copy Client ID",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-agent-prompt-sheet.png",
+      "platform": "mobile-ios",
+      "description": "Key agent sheet: new ordered prompt (sign-in first) and Copy Key Instead",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-active-agent-sheet.png",
+      "platform": "mobile-ios",
+      "description": "Connected agent: Reconnect With a New Link and Revoke",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-home-agent-card.png",
+      "platform": "mobile-ios",
+      "description": "Home card that replaces the first-day full-screen page",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-ios-home-agent-card-light.png",
+      "platform": "mobile-ios",
+      "description": "Home card, light mode, leading with Claude after the onboarding answer",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-ios-home-card-dismiss-gear-hint.png",
+      "platform": "mobile-ios",
+      "description": "After dismissing the card: the hint points at the Settings gear",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-mobile-ios-onboarding-ai-tools-picked.png",
+      "platform": "mobile-ios",
+      "description": "New onboarding step: which AI do you use (ChatGPT and personal agents picked, Connect Now)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "011-mobile-ios-onboarding-ai-tools-light.png",
+      "platform": "mobile-ios",
+      "description": "Onboarding AI step, light mode, nothing picked yet",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

@@ -13605,7 +13605,7 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get connectAgentComputerAgentsSubtitle =>
-      'ایک پرامپٹ کاپی کریں۔ Omi صرف اسی ایجنٹ کے لیے ایک کلید بناتا ہے اور اسے محفوظ طریقے سے بھیجتا ہے۔';
+      'Muse signs in. The others get one prompt with a key just for them, sent securely.';
 
   @override
   String get connectAgentOtherAgent => 'دیگر ایجنٹ';
@@ -16703,4 +16703,140 @@ class AppLocalizationsUr extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return '$price میں Pro کے پہلے سال کی پیشکش $date کو ختم ہوگی';
   }
+
+  @override
+  String get connectAgentAdd => 'Add an Agent';
+
+  @override
+  String get connectAgentAddTitle => 'Add an Agent';
+
+  @override
+  String get connectAgentAddBody =>
+      'Name the agent you want to connect. It gets its own key, so you can see when it last used Omi and revoke it on its own.';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, my assistant…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Enter a name for the agent.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Use $max characters or fewer.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Use a name without “(Omi app)”.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'You already connected an agent called $name. Open it from the list instead.';
+  }
+
+  @override
+  String get connectAgentCopyKeyInstead => 'Can\'t Open Links? Copy Key Instead';
+
+  @override
+  String get connectAgentCopyKeyHint => 'For agents that keep secrets only in a vault you fill in yourself.';
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Key copied. Paste it only into your agent\'s secret vault, then clear your clipboard.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Copy the Key Itself?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Anyone with this key can read your Omi memories and conversations until you revoke it. Paste it only into $name\'s secret vault, never into a chat.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Copy Key';
+
+  @override
+  String get connectAgentKeyWhat => 'Key';
+
+  @override
+  String get connectAgentReconnect => 'Reconnect With a New Link';
+
+  @override
+  String get connectAgentSignInSubtitle => 'Connects with Omi sign-in';
+
+  @override
+  String connectAgentUsesConnection(String app) {
+    return 'Uses your $app connection';
+  }
+
+  @override
+  String get connectAgentYourAgents => 'Other Agents';
+
+  @override
+  String get connectAgentYourAgentsSubtitle => 'Coding agents and any agent that speaks MCP. Add as many as you like.';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'Disconnect $name?';
+  }
+
+  @override
+  String get connectMuseSubtitle => 'Muse signs in to Omi. No key to copy.';
+
+  @override
+  String get connectMuseStepPrompt => 'Paste the prompt into Muse';
+
+  @override
+  String get connectMuseStepPromptBody => 'Muse sets up the Omi connection and asks you for a client ID.';
+
+  @override
+  String get connectMuseStepClientId => 'Enter Omi\'s client ID';
+
+  @override
+  String connectMuseStepClientIdBody(String clientId) {
+    return 'Type $clientId when Muse asks, and leave the client secret empty.';
+  }
+
+  @override
+  String get connectMuseStepApprove => 'Open the link and sign in to Omi';
+
+  @override
+  String get connectMuseStepApproveBody =>
+      'Muse sends you a sign-in link. Approve Omi with the same account you use here, then come back.';
+
+  @override
+  String get connectMuseCopyClientId => 'Copy Client ID';
+
+  @override
+  String get connectMuseClientIdWhat => 'Client ID';
+
+  @override
+  String get homeAgentCardTitle => 'Use your Omi memory in your AI';
+
+  @override
+  String get homeAgentCardBody =>
+      'Connect ChatGPT, Claude, or your own agent so it can answer from your conversations and memories.';
+
+  @override
+  String get onboardingAiToolsTitle => 'Which AI do you use?';
+
+  @override
+  String get onboardingAiToolsSubtitle => 'Omi can give them your memories and conversations. Pick all that apply.';
+
+  @override
+  String get onboardingAiToolsCoding => 'Coding agents';
+
+  @override
+  String get onboardingAiToolsPersonal => 'Personal agents';
+
+  @override
+  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
+
+  @override
+  String get onboardingAiToolsOther => 'Something else';
+
+  @override
+  String get onboardingAiToolsConnect => 'Connect Now';
+
+  @override
+  String get onboardingAiToolsLater => 'Later';
 }

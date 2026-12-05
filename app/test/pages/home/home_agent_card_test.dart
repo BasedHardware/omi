@@ -1,0 +1,136 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/home/widgets/home_agent_card.dart';
+import 'package:omi/pages/onboarding/ai_tools/ai_tools_step.dart';
+import 'package:omi/services/agent_connect/agent_card_gate.dart';
+import 'package:omi/ui/ui.dart';
+
+Widget _host(Widget child) => MaterialApp(
+      theme: buildOmiTheme(brightness: Brightness.dark),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(body: ListView(children: [child])),
+    );
+
+/// The onboarding step fills a phone-sized screen, like in the flow.
+Future<void> _pumpStep(WidgetTester tester, Widget step) async {
+  tester.view.physicalSize = const Size(390, 1000);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(MaterialApp(
+    theme: buildOmiTheme(brightness: Brightness.dark),
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    home: Scaffold(body: step),
+  ));
+}
+
+void main() {
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    SharedPreferencesUtil().uid = 'u1';
+    OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+  });
+
+  const fallback = Text('fallback');
+
+  group('Home agent card', () {
+    testWidgets('shows with a conversation and nothing connected; Connect opens the page', (tester) async {
+      var opened = 0;
+      final gate = AgentCardGate(hasAnyConnection: () async => false);
+      await tester.pumpWidget(_host(HomeAgentCard(
+        fallback: fallback,
+        gate: gate,
+        hasConversation: true,
+        openConnect: (_) async => opened++,
+      )));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('home_agent_card')), findsOneWidget);
+      expect(find.text('fallback'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('home_agent_card_connect')));
+      await tester.pumpAndSettle();
+      expect(opened, 1);
+    });
+
+    testWidgets('no conversation yet, or something connected: the fallback holds the slot', (tester) async {
+      await tester.pumpWidget(_host(HomeAgentCard(
+        fallback: fallback,
+        gate: AgentCardGate(hasAnyConnection: () async => false),
+        hasConversation: false,
+      )));
+      await tester.pumpAndSettle();
+      expect(find.text('fallback'), findsOneWidget);
+
+      final connected = AgentCardGate(hasAnyConnection: () async => true);
+      await tester.pumpWidget(_host(HomeAgentCard(fallback: fallback, gate: connected, hasConversation: true)));
+      await tester.pumpAndSettle();
+      expect(find.text('fallback'), findsOneWidget);
+      expect(connected.isDone, isTrue);
+    });
+
+    testWidgets('the X retires it and says where Connect an Agent lives', (tester) async {
+      final gate = AgentCardGate(hasAnyConnection: () async => false);
+      await tester.pumpWidget(_host(HomeAgentCard(fallback: fallback, gate: gate, hasConversation: true)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('home_agent_card_dismiss')));
+      await tester.pump();
+      expect(gate.isDone, isTrue);
+      expect(find.byKey(const ValueKey('home_agent_card')), findsNothing);
+      expect(find.text('fallback'), findsOneWidget);
+      // No gear on screen: a plain notice instead of the callout.
+      expect(find.text('Connect ChatGPT, Claude, or your agents anytime in Settings.'), findsOneWidget);
+      await tester.pumpAndSettle(const Duration(seconds: 5));
+    });
+  });
+
+  group('onboarding AI tools step', () {
+    testWidgets('picking a tool offers Connect Now, saves the answer and continues after', (tester) async {
+      var next = 0;
+      var opened = 0;
+      final gate = AgentCardGate(hasAnyConnection: () async => false);
+      await _pumpStep(tester, AiToolsStep(goNext: () => next++, gate: gate, openConnect: (_) async => opened++));
+      expect(tester.widget<OmiButton>(find.byKey(const Key('ai_tools_primary'))).onPressed, isNull);
+      await tester.tap(find.byKey(const ValueKey('ai_tools_claude')));
+      await tester.tap(find.byKey(const ValueKey('ai_tools_codingAgents')));
+      await tester.pump();
+      expect(find.text('Connect Now'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('ai_tools_primary')));
+      await tester.pumpAndSettle();
+      expect(opened, 1);
+      expect(next, 1);
+      expect(gate.aiTools, {AiTool.claude, AiTool.codingAgents});
+    });
+
+    testWidgets('"I don\'t use AI tools" stands alone, continues, and keeps the Home card away', (tester) async {
+      var next = 0;
+      final gate = AgentCardGate(hasAnyConnection: () async => false);
+      await _pumpStep(
+          tester, AiToolsStep(goNext: () => next++, gate: gate, openConnect: (_) async => fail('no connect')));
+      await tester.tap(find.byKey(const ValueKey('ai_tools_chatgpt')));
+      await tester.tap(find.byKey(const ValueKey('ai_tools_none')));
+      await tester.pump();
+      expect(find.text('Connect Now'), findsNothing);
+      await tester.tap(find.byKey(const Key('ai_tools_primary')));
+      await tester.pump();
+      expect(next, 1);
+      expect(gate.aiTools, {AiTool.none});
+      expect(gate.isDone, isTrue);
+    });
+
+    testWidgets('Skip records nothing', (tester) async {
+      var next = 0;
+      final gate = AgentCardGate(hasAnyConnection: () async => false);
+      await _pumpStep(tester, AiToolsStep(goNext: () => next++, gate: gate));
+      await tester.tap(find.byKey(const Key('ai_tools_secondary')));
+      await tester.pump();
+      expect(next, 1);
+      expect(gate.aiTools, isNull);
+    });
+  });
+}

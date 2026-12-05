@@ -70,7 +70,16 @@ BILLING_EVENTS = frozenset(
     }
 )
 
-MCP_EVENTS = frozenset({'MCP Active', 'MCP Tool Call', 'MCP Tool Use Succeeded', 'MCP Daily Activity'})
+MCP_EVENTS = frozenset(
+    {
+        'MCP Active',
+        'MCP Tool Call',
+        'MCP Tool Use Succeeded',
+        'MCP Daily Activity',
+        'MCP Key Created',
+        'MCP Key First Used',
+    }
+)
 # utils.capture_day_mark: at most one row per account per captured day.
 CAPTURE_MARK_EVENTS = frozenset({'Capture Day Marked'})
 SYNC_FAMILIES = frozenset({'billing', 'capture_mark'})
