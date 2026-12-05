@@ -312,6 +312,11 @@ concurrency:
   group: backend-emulator-proofs-${{ github.ref }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
   cancel-in-progress: true
 
+# Checks only read the repository; declare that instead of inheriting the
+# repository default token scope.
+permissions:
+  contents: read
+
 env:
   # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
   # retries instead of hanging 7-10 min until the TCP reset (#22890).
@@ -329,6 +334,11 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
+          sparse-checkout: |
+            .github
+            backend
+            contracts
+            scripts
 
       - name: Set up Python
         uses: actions/setup-python@v6

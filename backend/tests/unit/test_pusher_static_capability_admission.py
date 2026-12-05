@@ -7,6 +7,8 @@ from unittest.mock import MagicMock
 import pytest
 
 import pusher.main as pusher_main
+from config import batch_ready_count_cap, deletion_marker_found_cache
+from database import pinecone_mutation_lifecycle, pinecone_partition_state
 
 
 @pytest.mark.parametrize(
@@ -44,3 +46,29 @@ async def test_pusher_startup_checks_static_capability_before_starting_backgroun
         await pusher_main.startup_event()
 
     start_background_task.assert_not_called()
+
+
+async def test_pusher_startup_keeps_unset_rollouts_inactive(monkeypatch) -> None:
+    for config in (batch_ready_count_cap, deletion_marker_found_cache):
+        monkeypatch.delenv(config.KILL_SWITCH_ENV, raising=False)
+        monkeypatch.setattr(config, '_enabled_when_unset', True)
+
+    assert batch_ready_count_cap.effective(10) == 10
+    assert deletion_marker_found_cache.found_status_cache_enabled()
+
+    monkeypatch.setattr(pusher_main, '_validate_static_capabilities', MagicMock())
+    monkeypatch.setattr(pinecone_partition_state, 'start_mutations', MagicMock())
+    monkeypatch.setattr(pinecone_mutation_lifecycle, 'install_shutdown_drain', MagicMock())
+    monkeypatch.setattr(pusher_main.app.state, 'pinecone_restore_signal', None, raising=False)
+    monkeypatch.setattr(pusher_main, 'install_month_shadow', MagicMock())
+    monkeypatch.setattr(pusher_main, 'start_background_task', lambda coroutine, **_: coroutine.close())
+    await pusher_main.startup_event()
+
+    assert batch_ready_count_cap.effective(10) is None
+    assert not deletion_marker_found_cache.found_status_cache_enabled()
+    monkeypatch.setenv(batch_ready_count_cap.KILL_SWITCH_ENV, 'true')
+    monkeypatch.setenv(deletion_marker_found_cache.KILL_SWITCH_ENV, 'false')
+    assert batch_ready_count_cap.effective(10) == 10
+    assert not deletion_marker_found_cache.found_status_cache_enabled()
+    monkeypatch.setenv(deletion_marker_found_cache.KILL_SWITCH_ENV, 'true')
+    assert deletion_marker_found_cache.found_status_cache_enabled()

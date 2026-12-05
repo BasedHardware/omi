@@ -21,6 +21,7 @@ import time
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD
 from utils.conversations import phase_shadow
 
+from config.record_wal_storage import canonical_regional_bucket
 from config.policy import resolve_batch_policy
 from config.audio_archive import derived_audio_bucket
 from config.record_wal_duplicate import SOURCE_FIELD
@@ -304,7 +305,7 @@ def retained_record_units(
     trim_divergent = overlap_trim_enabled()
     unit_frames = (UNIT_SECONDS if partial else unit_seconds) * 16000
     reference_limit = UNIT_REFERENCES if partial else MAX_REFERENCES
-    allowed = {private_cloud_sync_bucket, derived_audio_bucket()}
+    allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
     references, start, end, previous_pcm = [], None, None, b''
     capture_origin = None
     for chunk in chunks:
@@ -493,7 +494,7 @@ async def _manual_finish_admitted(
         _FAST_FINISH_STARTED[conversation_id] = None
         while len(_FAST_FINISH_STARTED) > _FAST_FINISH_STARTED_MAX:
             _FAST_FINISH_STARTED.pop(next(iter(_FAST_FINISH_STARTED)))
-        allowed = {private_cloud_sync_bucket, derived_audio_bucket()}
+        allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
         # The manifest and attestation hold the same reference dicts; reading adds metadata to them.
         copied = [(start, duration, [dict(ref) for ref in refs]) for start, duration, refs in units]
 

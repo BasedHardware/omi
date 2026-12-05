@@ -51,6 +51,8 @@ from database.batch_pipeline_quarantine_recovery import held_candidates
 from database.batch_pipeline_store import PROJECTION_ASSIGNMENT_STATES, PROJECTION_FINISH_STATES, FirestoreStore
 from database.batch_pipeline_upload_metrics import observe_full_completion
 from utils.batch_pipeline.projection_discovery import ProjectionDiscovery
+from utils.batch_pipeline.projection_overlap import observed_namespace
+from utils.batch_pipeline.projection_sweep_shadow import SweepShadow
 from utils.batch_pipeline.projection_finish_page import FinishPage
 from utils.batch_pipeline.projection_stock_pace import StockPace
 from utils.batch_pipeline.projection_disposition import persist_disposition, mirror_assignment
@@ -462,6 +464,9 @@ class Projector:
         self.finish_discovery = ProjectionDiscovery(
             store, states=PROJECTION_FINISH_STATES, outbox_coverage=self.has_outbox_coverage
         )
+        # SCA-6814 shadow sizing; None (off, or not a direct Firestore read) keeps every discovery call exact.
+        # A DualStore is excluded: its optional query parity deep-copies call kwargs, snapshots included.
+        self.sweep_shadow_namespace = observed_namespace(store, mirror=False)
         # Search/people-stats work walks owe, converged off the ordered chain.
         self.index = ProjectionIndex()
         # Owners a sweep or wake wants drained; ``draining`` is live in this process.
@@ -555,7 +560,7 @@ class Projector:
                 raise ProjectionBlocked('projection assignment claim busy')
             return self._assign(segment_id, job, entry, binding, finish=False, hint=hint)
 
-    async def start_followups(self, priority=(), *, discover=True, include_walk=False):
+    async def start_followups(self, priority=(), *, discover=True, include_walk=False, recent=False):
         # Imported lazily: the synchronous worker seam remains lightweight.
         from utils.batch_pipeline.projection_followup import ProjectionFollowups
 
@@ -567,7 +572,7 @@ class Projector:
             )
         if not discover and include_walk:
             priority, tail = (*priority, *tail), ()
-        await self.followups.schedule(priority, tail=tail, discover=discover)
+        await self.followups.schedule(priority, tail=tail, discover=discover, **({'recent': True} if recent else {}))
 
     def project(self, segment_id: str) -> dict | None:
         return self._project_read(segment_id, *self.store.read(segment_id))
@@ -1827,8 +1832,12 @@ class Projector:
         # owners for it and still hands its own persisted page rows off.
         drain = chain and owner_drain_enabled()
         discovery = self.assignment_discovery if pending_page else self.discovery
+        # Metrics only: reuses documents the page query already streamed; no read, claim or write changes.
+        shadow = SweepShadow(self.sweep_shadow_namespace)
+        snapshots = shadow.snapshots()
+        reuse = {} if snapshots is None else {'snapshots': snapshots}
         # Old stock (main cursor, finish page) may be paced; the newest commits never are.
-        page = None if not pending_page or self.stock_pace.due() else discovery.newest(limit=size)
+        page = None if not pending_page or self.stock_pace.due() else discovery.newest(limit=size, **reuse)
         stock = page is None
         # At most one walk per owner per sweep. Page rows a walk already
         # persisted are skipped unread and left out of ``counts``: the
@@ -1843,10 +1852,21 @@ class Projector:
         handed: set[str] = set()
         # The shared budget starts with the first walk, not the page.
         chain_deadline: float | None = None
-        for segment_id in discovery.next(limit=size) if page is None else page:
+        if page is not None:
+            rows = page
+        elif snapshots is None:
+            rows = discovery.next(limit=size)
+        else:
+            rows = discovery.next(limit=size, snapshots=snapshots)
+        # A paced newest-only pass reads half a page (``ProjectionDiscovery.recent_page``): record what it had.
+        capacity = size if page is None else size // 2
+        shadow.page(discovery.streamed, capacity)
+        for segment_id in rows:
+            read = 'newest' if segment_id in discovery.newest_rows else 'main'
             if segment_id in chained:
+                shadow.row(read, 'chained_skip')
                 continue
-            commit_to_text.found_by('newest' if segment_id in discovery.newest_rows else 'main')
+            commit_to_text.found_by(read)
             binding = None
             job = entry = None
             try:
@@ -1855,6 +1875,7 @@ class Projector:
                     # That chain is the drain's: walking now (its claim would
                     # only refuse the row) or handed over earlier in this pass.
                     counts['waiting'] += 1
+                    shadow.row(read, 'drain_skip')
                     continue
                 policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
                 contention = contention or policy.projection_contention
@@ -1866,9 +1887,11 @@ class Projector:
                 else:
                     result = self._project_read(segment_id, job, entry, binding)
                 counts['completed' if result is not None else 'waiting'] += 1
+                shadow.row(read, 'completed' if result is not None else 'waiting')
                 touched.add(segment_id)
             except ProjectionPredecessorPending:
                 blocked[sweep_block_group(entry, 'predecessor_pending')] += 1
+                shadow.row(read, 'blocked')
                 # Discovery may have paged past the unprojected head. Rebuild it
                 # from the watermark rather than waiting for the cursor to wrap.
                 # The walk still runs every transactional assignment fence.
@@ -1882,6 +1905,7 @@ class Projector:
                     if drain:
                         handed.add(binding.owner_id)
                         self.request_drain(binding.owner_id, reason='predecessor_replay')
+                        shadow.request(binding.owner_id)
                     else:
                         if chain_deadline is None:
                             chain_deadline = time.monotonic() + OWNER_CHAIN_SECONDS
@@ -1902,9 +1926,11 @@ class Projector:
                 continue
             except (ProjectionBlocked, BatchPrivacyBlocked) as error:
                 blocked[sweep_block_group(entry, sweep_block_reason(error))] += 1
+                shadow.row(read, 'blocked')
                 continue
             except Exception as error:
                 counts['error'] += 1
+                shadow.row(read, 'error')
                 logger.error(
                     'event=batch_projection action=sweep outcome=error exception_type=%s%s',
                     error_type(error),
@@ -1929,6 +1955,7 @@ class Projector:
                 if drain:
                     handed.add(binding.owner_id)
                     self.request_drain(binding.owner_id, reason='discovery_after_assignment')
+                    shadow.request(binding.owner_id)
                 elif binding.owner_id not in walked:
                     if chain_deadline is None:
                         chain_deadline = time.monotonic() + OWNER_CHAIN_SECONDS
@@ -1957,10 +1984,11 @@ class Projector:
                             error_type(error),
                         )
         if pending_page and stock:
-            contention = self._sweep_finish(size, counts, blocked, touched | chained) or contention
+            contention = self._sweep_finish(size, counts, blocked, touched | chained, shadow) or contention
             self.stock_pace.read(self.has_async_followups)
         elif pending_page:
             self.has_async_followups = self.stock_pace.paced() or self.has_async_followups
+        shadow.finish()
         counts['blocked'] = sum(blocked.values())
         # A read can be fenced before its policy is available. Include those
         # attempts without changing the historical contention-summary denominator.
@@ -1986,7 +2014,12 @@ class Projector:
         return counts
 
     def _sweep_finish(
-        self, size: int, counts: dict[str, int], blocked: Counter[tuple[str, str]], touched: set[str]
+        self,
+        size: int,
+        counts: dict[str, int],
+        blocked: Counter[tuple[str, str]],
+        touched: set[str],
+        shadow: SweepShadow | None = None,
     ) -> bool:
         """Advance persisted/ready rows that the pending-only assignment page skips.
 
@@ -1997,8 +2030,13 @@ class Projector:
         from database.batch_pipeline_privacy import BatchPrivacyBlocked
 
         contention = False
-        for segment_id in self.finish_page.page(size):
+        shadow = shadow if shadow is not None else SweepShadow(None)
+        snapshots = shadow.snapshots()
+        rows = self.finish_page.page(size, **({} if snapshots is None else {'snapshots': snapshots}))
+        shadow.page(self.finish_discovery.streamed, size, read='finish')
+        for segment_id in rows:
             if segment_id in touched:
+                shadow.row('finish', 'chained_skip')
                 continue
             commit_to_text.found_by('finish')
             PROJECTION_FINISH_READS.inc()
@@ -2009,15 +2047,19 @@ class Projector:
                 contention = contention or policy.projection_contention
                 if policy.async_projection:
                     self.finish_page.observed_async(segment_id, entry)
+                    shadow.row('finish', 'async_skip')
                     continue
                 result = self._project_read(segment_id, job, entry, binding)
                 counts['completed' if result is not None else 'waiting'] += 1
+                shadow.row('finish', 'completed' if result is not None else 'waiting')
                 if result is not None:
                     PROJECTION_FINISH_COMPLETED.inc()
             except (ProjectionBlocked, BatchPrivacyBlocked) as error:
                 blocked[sweep_block_group(entry, sweep_block_reason(error))] += 1
+                shadow.row('finish', 'blocked')
             except Exception as error:
                 counts['error'] += 1
+                shadow.row('finish', 'error')
                 logger.error(
                     'event=batch_projection action=sweep outcome=error exception_type=%s%s',
                     error_type(error),

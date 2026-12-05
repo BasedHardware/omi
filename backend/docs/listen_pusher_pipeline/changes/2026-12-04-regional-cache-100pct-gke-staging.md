@@ -1,0 +1,9 @@
+# Regional audio cache at 100% on Cloud Run and staged at 5% on GKE
+
+David’s Dec 4 decision raises `AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT` from 5% to 100% on `backend`, `backend-integration`, `backend-sync`, `backend-sync-backfill`, and `backend-projection-pump`. The Dec 2 readback qualified the 5% cohort. [SCA-6455](https://multica.ai/issues/SCA-6455)
+
+The production runtime manifest and both GKE charts stage the cache at 5% with `AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED=true` and `BUCKET_AUDIO_DERIVED=omi-audio-derived-uc1`. Regional chunk writes stay at 0%. Apply the GKE charts through their owning canaries and observe at least 12 hours at 5% if they activate separately. [SCA-1317](https://multica.ai/issues/SCA-1317)
+
+After independent review of the current PR head, Release pins `RELEASE_GO` to the rollout SHA. Omi-deployer owns the first four Cloud Run services, and the projection pump requires its selected-service deploy. Record all five serving revisions. Compare the multi-region transfer SKU and regional Class A and storage costs over matched pre- and post-rollout windows. Compare both buckets’ native request counts, including LIST, and bytes per completed playback build and batch job. Use separate attribution windows for the LIST reduction and the cache ramp. Monitor completion, backlog, errors, and p95 playback latency for at least four representative peak hours. [LIST reduction PR #27191](https://github.com/BasedHardware/omi/pull/27191) · [Cache ramp PR #27192](https://github.com/BasedHardware/omi/pull/27192)
+
+Set the Cloud Run cache percent to 0 through the owning deploy paths if a rollout guard trips. For an affected GKE canary, disable the cache and set the percent to 0. Keep the bucket configured for reads and erasure while derived objects remain. The regional bucket has no Delete lifecycle rule, so track storage growth in the readback. Bucket lifecycle changes and Step 2 have separate scope.

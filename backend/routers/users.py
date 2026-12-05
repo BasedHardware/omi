@@ -2841,6 +2841,7 @@ _AI_PROFILE_REFRESH_STATUS = {
     'ai_profile_refresh_in_progress': 409,
     'ai_profile_insufficient_data': 422,
     'ai_profile_synthesis_failed': 502,
+    'ai_profile_synthesis_insufficient_credits': 503,
 }
 
 
@@ -2899,20 +2900,23 @@ async def synthesize_ai_profile(
 
     if generated_compute_configured():
         await run_blocking(db_executor, require_generated_compute, uid, 'memories')
-    synthesis = await run_blocking(
-        llm_executor,
-        lambda: ai_user_profile_llm.synthesize_ai_user_profile(
-            uid,
-            ai_user_profile_llm.ProfileSources(
-                memories=body.memories,
-                tasks=body.tasks,
-                goals=body.goals,
-                conversations=body.conversations,
-                messages=body.messages,
+    try:
+        synthesis = await run_blocking(
+            llm_executor,
+            lambda: ai_user_profile_llm.synthesize_ai_user_profile(
+                uid,
+                ai_user_profile_llm.ProfileSources(
+                    memories=body.memories,
+                    tasks=body.tasks,
+                    goals=body.goals,
+                    conversations=body.conversations,
+                    messages=body.messages,
+                ),
+                past_profiles=body.past_profiles,
             ),
-            past_profiles=body.past_profiles,
-        ),
-    )
+        )
+    except ai_user_profile_llm.ProfileSynthesisInsufficientCredits as error:
+        raise HTTPException(status_code=503, detail="ai_profile_synthesis_insufficient_credits") from error
     if synthesis is None:
         raise HTTPException(status_code=502, detail="ai_profile_synthesis_failed")
     return SynthesizeAIUserProfileResponse(

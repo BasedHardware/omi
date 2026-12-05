@@ -30,6 +30,7 @@ from database.conversations_v3_projection_budget import (
     log_largest_write,
     partition_rows,
 )
+from database import conversations_v3_outline_cache as outline_cache_storage
 from database._client import firestore_failure_reason, get_firestore_client
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database import transcript_multipart, transcript_part_retirement, transcript_pointer
@@ -51,7 +52,7 @@ from database.conversations_v3_row_codec import (
 from database import conversations_v3_commit_cost as commit_cost
 from database import conversations_v3_collisions as collisions
 from database.conversations_v3_finish_predecessors import attach as attach_finish_predecessors
-from database.conversations_v3_home_owners import attach as attach_home_owners
+from database.conversations_v3_home_owners import NeighbourUpdates, attach as attach_home_owners, validate_final_patches
 from database.conversations_v3_undo_removals import removal_ref
 from database import conversations_v3_write_equality as write_equality
 from database.recurring_voice_privacy import filter_processing_write
@@ -351,6 +352,50 @@ def id_free(uid, cid, *, firestore_client=None) -> bool:
     return not tombstones.document(cid).get().exists
 
 
+# What ``overlapping`` reads of each conversation: its time, whether it is still open, and the End that closed it.
+OVERLAP_FIELDS = ('started_at', 'finished_at', 'status', 'v3_unlocked', 'deleted', 'v3_manual_cut_at')
+OVERLAP_LIMIT = 32
+
+
+def overlapping(uid, left, right, *, firestore_client=None) -> list[dict] | None:
+    """The stored conversations whose time meets ``[left, right]``, as ``OVERLAP_FIELDS`` plus ``id``.
+
+    One query of the shape ``load`` asks for a recording's neighbours, with no transcript read. None when
+    more than ``OVERLAP_LIMIT`` rows meet the range: the answer is then not known to be complete. For
+    utils/conversations/v3/end_record.py, which must judge an End against the store and not only against
+    the rows its pass happened to load.
+    """
+    client = firestore_client or get_firestore_client()
+    snapshots = list(
+        user_conversations(client, uid)
+        .where(filter=FieldFilter('v3_derived', '==', True))
+        .where(filter=FieldFilter('finished_at', '>=', left))
+        .where(filter=FieldFilter('started_at', '<=', right))
+        .select(OVERLAP_FIELDS)
+        .limit(OVERLAP_LIMIT + 1)
+        .stream()
+    )
+    if len(snapshots) > OVERLAP_LIMIT:
+        return None
+    return [{**(doc.to_dict() or {}), 'id': doc.id} for doc in snapshots]
+
+
+def has_stored_end(uid, at, *, firestore_client=None) -> bool:
+    """A prior conversation already owns this End, even if its last speech was outside the neighbour window.
+
+    A deleted owner also reserves its End, so a later pass cannot recreate it under the live-word id.
+    """
+    client = firestore_client or get_firestore_client()
+    matches = (
+        user_conversations(client, uid)
+        .where(filter=FieldFilter('v3_manual_cut_at', '==', at))
+        .select([])
+        .limit(1)
+        .stream()
+    )
+    return next(iter(matches), None) is not None
+
+
 def adoptable(uid, ids, *, batched=False, firestore_client=None):
     """Derived rows that already own a planned id but were outside the loaded closure.
 
@@ -397,7 +442,16 @@ def save_outline(uid, token, fingerprint, entries, *, key='builder', preview=Non
         cache = json.loads(decrypt(row['outline_cache'], uid)) if row.get('outline_cache') else []
         cache = [c for c in cache if c.get('fingerprint') != fingerprint]
         cache.append({'fingerprint': fingerprint, 'entries': entries, **(preview or {})})
-        tx.update(ref, {'outline_cache': encrypt(json.dumps(cache[-128:], default=str), uid)})
+        cache = cache[-128:]
+        encoded = encrypt(json.dumps(cache, default=str), uid)
+        tx.update(
+            ref,
+            {
+                'outline_cache': outline_cache_storage.fit(
+                    uid, cache, encoded, row, f'users/{uid}/conversation_v3_leases/{key}'
+                )
+            },
+        )
 
     run_preloaded_transaction_with_contention_retry(client, save)
 
@@ -1632,7 +1686,8 @@ def size_error(error):
 
 def fixed_write_bytes(recordings, rows, encrypted_cache):
     """Estimated bytes every batch writes besides its rows: each source's claim update and the lease."""
-    total = _encoded_bytes(encrypted_cache)
+    # The cached portion of the lease is bounded inside each transaction, after its other fields are known.
+    total = min(_encoded_bytes(encrypted_cache), outline_cache_storage.HARD_DOCUMENT_LIMIT)
     for rid, recording in recordings.items():
         spans = sum(
             len(row.get('_v3_claims', {}).get(rid) or [None]) for row in rows if rid in row.get('v3_recording_ids', [])
@@ -1792,16 +1847,10 @@ def commit_projection(
     client = firestore_client or get_firestore_client()
     retire = dict(retire or {})
     settle = dict(settle or {})
-    if any(
-        existing.get(cid, {}).get(field)
-        for cid in remove
-        for field in (policy.NATIVE_MANUAL_BINDING, policy.NATIVE_MANUAL_NOTES_VISIBILITY, policy.NATIVE_MANUAL_SETTLED)
-    ):
-        raise Conflict('backfill_native_finish_unsupported')
-    if settle and (
-        key != 'builder' or remove or retire or not settle.keys() <= existing.keys() - {r['id'] for r in rows}
-    ):
-        raise Conflict('source_changed')
+    validate_final_patches(rows, existing, key, retire, remove, settle)
+    neighbours = NeighbourUpdates(
+        rows, existing, key=key, clear_pending=clear_pending, retire=retire, remove=remove, settle=settle
+    )
     locking_sync = locking_sync_sources(key, rows, existing, recordings)
     moved = set()
     coll = user_conversations(client, uid)
@@ -1904,9 +1953,8 @@ def commit_projection(
     skip_unchanged = skip_unchanged_writes_enabled()
     written_only = key == 'builder' and experiment(TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY, uid)
     written_rows, skipped_rows = set(), set()
-    # What the current transaction attempt writes, kept by reference and sized only after a failure.
+    # Payloads are retained by reference for size-error attribution.
     staged = {}
-    # Bookkeeping only: which document, and whose write, costs this commit a try or the whole pass.
     watch = collisions.CommitWatch(key, {**recordings, **existing}, lead=SOURCE_FENCE_FIELDS)
 
     @track_queue_transaction(firestore.transactional)
@@ -1961,8 +2009,9 @@ def commit_projection(
         watch.phase('guards')
         absorbed = {cid: row['id'] for row in batch_rows for cid in row.get('_v3_absorbed', ())}
         touched = {*(row['id'] for row in batch_rows), *absorbed}
+        patches = retire or neighbours.fitted
         if final:
-            touched.update((*retire, *remove, *settle))
+            touched.update((*patches, *remove, *settle))
         if any(has_retained_custody(observed.get(cid)) for cid in touched):
             collisions.report(
                 collisions.RACED, collisions.CONVERSATION, None, writer='retained_custody', lane=key, phase='guards'
@@ -1976,7 +2025,7 @@ def commit_projection(
         if retired and merge_donors_have_tasks(uid, retired, firestore_client=client, transaction=tx):
             raise Conflict('rederive_live_donor_tasks')
         tombstones = client.collection('users').document(uid).collection('deleted_conversations')
-        patched = [*absorbed, *((retire.keys() | settle.keys()) if final else ())]
+        patched = [*absorbed, *((patches.keys() | settle.keys()) if final else ())]
 
         def refuse_deleted(ids):
             ids = list(dict.fromkeys(ids))
@@ -2164,7 +2213,7 @@ def commit_projection(
                 tx.delete(coll.document(cid))
                 written.add(cid)
             planned_ids = {r['id'] for r in batch_rows}
-            for cid, patch in retire.items():
+            for cid, patch in patches.items():
                 if cid not in planned_ids:
                     update_if_changed(coll.document(cid), observed.get(cid, {}), patch)
                 if cid in retired:
@@ -2277,6 +2326,13 @@ def commit_projection(
             write_equality.same_outline_cache, uid, lease.get('outline_cache'), encrypted_cache
         ):
             lease_update['outline_cache'] = lease['outline_cache']
+        lease_update['outline_cache'] = outline_cache_storage.fit(
+            uid,
+            cache,
+            lease_update['outline_cache'],
+            {**lease, **lease_update},
+            f'users/{uid}/conversation_v3_leases/{key}',
+        )
         staged['lease'] = (lease, lease_update)
         update_if_changed(held, lease, lease_update, count_row=False)
         return observed, batch_moved, batch_prepared, skipped_ids, written, skipped_ids | skipped_patches, deleting
@@ -2298,6 +2354,7 @@ def commit_projection(
             removals=bool(retired or remove),
             settle=bool(settle),
             replacing_claimants=replacing_claimants,
+            neighbours=neighbours,
         )
 
     heavy = _past_origin_bound(uid, existing, key=key)
@@ -2319,14 +2376,13 @@ def commit_projection(
         transcript_pointer.upload_deferred(deferred, prepared)
     else:
         prepared = [prepare(row) for row in rows]
-    # Every charged attempt's pointer batches are preloaded and run at most LOCKED_BATCH_EXECUTIONS times, inside the
-    # origin bound too (panel F2 on #26490): a listed owner's load is charged whether or not it passes the bound.
-    # Inline-only commits, and unlisted owners, keep main's path unchanged.
+    # Charge pointer preloads to the listed owner even inside the origin bound.
     guarded = heavy or (
         _locked_allowance(uid, key=key) != (0, 0)
         and any(isinstance(row.get('transcript_segments'), dict) for row in prepared)
     )
     batches = partition(prepared)
+    neighbours.keep_pending(deferred_wakes, rows, recordings, datetime.now(timezone.utc))
     if heavy and len(batches) > LOCKED_MAX_BATCHES:
         # Backstop, unreachable while the stand-ins bound the real pointers (a real pointer is never larger). If it
         # ever fires, this attempt's uploads already exist and stay for the lake's orphan janitor (SCA-4941).

@@ -31,6 +31,16 @@
   },
   "budgets": [
     {
+      "collection": "record_projection_maintenance",
+      "owner": "Goal: Pipeline / SCA-6562",
+      "unit": "one enabled terminal-marker sweep invocation",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 720,
+      "basis": "planning-bound",
+      "source": "backend/utils/record_projection_rebuild.py and backend/charts/batch-pipeline-worker/templates/record-projection-rebuild.yaml: one cursor point read without SDK retries per two-minute invocation, including completed-cohort checks. Enabled passes scan at most 256 markers, with at most two single-attempt point reads for each marker in their respective collections. Up to nine checkpoint writes per pass. Disabled sweeps incur no cursor reads.",
+      "reviewed": "2026-12-03"
+    },
+    {
       "collection": "v3_transcript_retirement_checkpoints",
       "owner": "Goal: Pipeline / SCA-5779",
       "unit": "one enabled v3 transcript retirement sweep invocation",
@@ -115,10 +125,10 @@
       "owner": "Goal: Margin (SCA-3508)",
       "unit": "due post-window artifact sweep slice",
       "reads_per_unit_budget": 250,
-      "reads_per_day_budget": 1471680,
+      "reads_per_day_budget": 10514880,
       "basis": "planning-bound",
-      "source": "Planning allocation at a one-minute cadence: four shared proof and execution slots per minute times 1,440 minutes. Each slot budgets the full 100-document artifact page (576,000/day) plus 150 reads for intent, cursor, scope, authority and retry reads (864,000/day). Two backlog count queries capped at 10,001 index entries each add at most 22 billed reads per minute (31,680/day). Total 1,471,680/day. Optional Postgres owner reconciliation adds up to two primary point reads per mirror key. Validate billed readback before raising cadence.",
-      "reviewed": "2026-11-24"
+      "source": "Planning allocation at a one-minute cadence (SCA-6348 ruling). Execution: 20 steps a minute, each budgeting the full 100-document artifact page plus 150 intent, cursor, scope, authority and retry reads (7,200,000/day); a reason-restricted pass scans up to 500 due rows (720,000/day). Proof: 200 intents a minute at up to 4 reads each (1,152,000/day). Census: five exact counts budgeted at 100 billed reads each, assuming at most 100,000 indexed rows (720,000/day), two oldest-row reads (2,880/day) and an account_deleted scan of at most 500 rows (720,000/day). Total 10,514,880/day. Optional Postgres owner reconciliation adds up to two primary point reads per mirror key. Validate billed readback before raising cadence.",
+      "reviewed": "2026-12-03"
     },
     {
       "collection": "conversation_batch_purge_jobs",
@@ -649,6 +659,11 @@
       "site": "backend/testing/batch_push_chain/collect.py",
       "expression": "f'{NAMESPACE}_results'",
       "reason": "Emulator-only test harness (tests/integration/test_batch_push_wakes_whole_chain_firestore.py). It refuses any Firestore host that is not loopback and blocks outbound network, so it never reads a production collection. It reads back the batch job and result rows its own worlds wrote and adds no collection."
+    },
+    {
+      "site": "backend/testing/batch_push_chain/collect.py",
+      "expression": "f'{NAMESPACE}_artifacts'",
+      "reason": "Emulator-only test harness (testing/batch_push_chain/followup_study.py). It refuses any Firestore host that is not loopback and blocks outbound network, so it never touches a production collection. It writes the artifact ownership records of its own synthetic duplicate units, which the scripted GPU does not store, and adds no collection."
     },
     {
       "site": "backend/testing/batch_push_chain/worker.py",

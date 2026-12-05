@@ -65,10 +65,10 @@ from utils.batch_pipeline.capture_decode import (
 )
 from utils.batch_pipeline.future_capture_decode import decode_future_units
 from utils.sync import future_capture_request
+from utils.sync.clock_run import ESTIMATED_POLICY
 from utils.sync.future_capture_request import Outcome as FutureCaptureOutcome
 from utils.sync.receipt_clock import (
     POLICY as FUTURE_CLOCK_POLICY,
-    ESTIMATED_POLICY,
     FutureCaptureRefused,
     FutureCaptureRetry,
 )
@@ -83,7 +83,7 @@ from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.owner_cancel import cancelled_status
 from database.outbox import OutboxKind, outbox_for
 from utils.batch_pipeline import fresh_class, gpu_overflow
-from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
+from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue, resolve_route
 from utils.batch_pipeline.route_selection import overflow_language as route_overflow_language, select_route
 from utils.sync import lanes, legacy_dark
 from utils.sync.legacy_dark import LegacySyncMode
@@ -213,8 +213,10 @@ def _terminally_held(job: dict) -> bool:
     Its encrypted artifacts stay server-side for a reviewed operator redrive, so
     a re-upload can neither change the outcome nor add a recovery path.
     """
-    return (job.get('state') == 'quarantined' and job.get('recovery_state') == 'failed_held') or (
-        job.get('state') == 'dead' and job.get('dead_letter_reason') == 'held_expired'
+    return (
+        job.get('state') == 'quarantine_parked'
+        or (job.get('state') == 'quarantined' and job.get('recovery_state') == 'failed_held')
+        or (job.get('state') == 'dead' and job.get('dead_letter_reason') == 'held_expired')
     )
 
 
@@ -691,6 +693,7 @@ def _select_intake_route(
     store: FirestoreStore,
     priority: int,
     sync_predecessor: bool,
+    batch_owned: bool = False,
 ) -> tuple[SttRoute, bool, str | None]:
     """Restore immediate overflow at the backend-sync upload boundary only."""
     saturated = (
@@ -706,6 +709,10 @@ def _select_intake_route(
         vendor_eligible=vendor_table and mode is not LegacySyncMode.ON,
         immediate_gpu_overflow=saturated,
     )
+    if known_unsupported_batch_language(language):
+        route = decision.route if decision.route.stt_route == 'provider' else resolve_route(language, byok=byok)
+        if route.stt_route == 'provider' and (mode is not LegacySyncMode.ON or batch_owned):
+            return route, True, None
     provider = mode is not LegacySyncMode.ON and decision.route.stt_route == 'provider'
     deferred = (
         None
@@ -763,7 +770,12 @@ async def _upload_languages(
         # while legacy drains or is dark) is not capability proof without single-language mode.
         inherited = None
         language = input_language = 'multi'
-    if mode is LegacySyncMode.ON and language_guard_enabled() and language_class(input_language) == 'unsupported':
+    if (
+        mode is LegacySyncMode.ON
+        and target.get('record_lane_owner') != 'batch_sync_v1'
+        and language_guard_enabled()
+        and language_class(input_language) == 'unsupported'
+    ):
         # Main's prerecorded language guard; with legacy draining or dark the C8
         # provider-STT route below serves unsupported speech instead of legacy.
         record_route('intake', input_language, 'multilingual')
@@ -1036,6 +1048,7 @@ async def accept_upload(
             store=store,
             priority=int(seed.priority),
             sync_predecessor=sync_predecessor and lane == lanes.SyncLane.FRESH.value,
+            batch_owned=target.get('record_lane_owner') == 'batch_sync_v1',
         )
         route_guarded_units = not provider and guarded_unit_provider_enabled()
         # Contract (c): admission records the route it actually takes. A unit that
@@ -1051,6 +1064,7 @@ async def accept_upload(
         # 'multi' languages.
         if (
             mode is LegacySyncMode.ON
+            and not provider
             and policy.live_record_enabled
             and (route.stt_route == 'provider' or language in {'', 'multi'})
         ):

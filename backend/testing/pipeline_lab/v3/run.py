@@ -365,6 +365,4 @@ async def replay_v3(spec: V3RunSpec) -> dict[str, Any]:
             clear_admission(config.uid)  # never leave the app-capability markers behind
         result['notifications'] = len(sinks.notifications)
         result['network_refusals'] = list(env.network.refusals)
-        if getattr(spec.vector_index, 'path', None):
-            spec.vector_index.save()
     return result

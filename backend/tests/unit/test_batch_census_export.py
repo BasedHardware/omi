@@ -527,9 +527,9 @@ def test_scheduler_declares_the_census_run_without_creating_it_in_code():
 
 def test_dashboard_reads_the_census_series_and_is_not_empty():
     dashboard = json.loads((MONITORING / 'dashboards/general/batch-stuck-census.json').read_text())
-    expressions = [
-        target['expr'] for panel in dashboard['panels'] for target in panel.get('targets', []) if target.get('expr')
-    ]
+    # Collapsed rows keep their panels nested under the row.
+    panels = [nested for panel in dashboard['panels'] for nested in [panel, *panel.get('panels', [])]]
+    expressions = [target['expr'] for panel in panels for target in panel.get('targets', []) if target.get('expr')]
     joined = '\n'.join(expressions)
     assert 'omi_batch_pipeline_census_state_units' in joined
     assert 'omi_batch_pipeline_census_state_oldest_age_seconds' in joined

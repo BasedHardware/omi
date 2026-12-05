@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/utils/enums.dart';
 
 import '../../support/capture/capture_replay_world.dart';
@@ -71,6 +72,28 @@ void main() {
       expect(muteWrites, [true, false]);
     });
   }
+
+  test('storage backpressure keeps pendant capture and live delivery active', () async {
+    final socket = world.socket!;
+    final connection = world.deviceConnection!;
+    world.freeDiskBytes = minFreeDiskReserveBytes;
+
+    connection.emitAudio();
+    await world.wal.syncs.phone.onAudioCodecChanged(BleAudioCodec.opus);
+    await world.settle();
+
+    final phoneSync = world.wal.syncs.phone;
+    expect(phoneSync.pendantStorageBackpressureActive, isTrue);
+    expect(world.controller.isPaused, isFalse);
+    expect(socket.closeCalls, 0);
+    expect(connection.openAudioSubscriptions, 1);
+
+    final sentBefore = socket.sentBinary.length;
+    connection.emitAudio(value: 8);
+    await world.settle();
+    expect(socket.sentBinary.length, sentBefore + 1);
+    expect(connection.openAudioSubscriptions, 1);
+  });
 
   test('device pause failure reaches the UI caller without confirming pause', () async {
     rejectMuteWrite = true;

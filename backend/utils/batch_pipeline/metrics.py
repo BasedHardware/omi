@@ -58,6 +58,40 @@ PROJECTION_FINISH_CLASSIFICATION_FAILURES = Counter(
     'omi_batch_projection_finish_classification_failures_total',
     'Legacy async finish clock classification attempts that raised; rows remain eligible',
 )
+# SCA-6814 Phase 0: shadow sizing of one fleet-wide sweep discoverer. Metrics only;
+# every label is a small closed set, never an owner or row identifier.
+SWEEP_SHADOW_READS = ('newest', 'main', 'finish')
+SWEEP_SHADOW_OUTCOMES = ('completed', 'waiting', 'blocked', 'error', 'drain_skip', 'chained_skip', 'async_skip')
+SWEEP_SHADOW_SHARDS = 4
+SWEEP_SHADOW_ROWS = Counter(
+    'omi_batch_pipeline_sweep_shadow_rows_total',
+    'Projection sweep page rows by the read that found them and what the pass did with them. drain_skip: the '
+    'owner was already draining or handed off this pass; chained_skip: an earlier walk or page row of this pass '
+    'already handled it; async_skip: a finish-page row owned by the follow-up drain',
+    ['read', 'outcome'],
+)
+SWEEP_SHADOW_OWNER_SHARD = Counter(
+    'omi_batch_pipeline_sweep_shadow_owner_shard_total',
+    'Owner visits by owner_key hash shard: one per owner per projection sweep page, so an owner on several pages '
+    'counts on each. Size distinct owners from the sweep_owners HLL sketch',
+    ['shards', 'shard'],
+)
+SWEEP_SHADOW_OWNER_MISSING = Counter(
+    'omi_batch_pipeline_sweep_shadow_owner_missing_total',
+    'Projection sweep page rows whose already-read result document had no usable owner_key',
+    ['read'],
+)
+SWEEP_SHADOW_LEADER_CAPACITY = Counter(
+    'omi_batch_pipeline_sweep_shadow_leader_capacity_rows_total',
+    'Row limit each projection sweep read actually used (half a page on a paced newest-only pass); the '
+    'per-instance rate is one leader\'s row capacity',
+)
+for _read in SWEEP_SHADOW_READS:
+    SWEEP_SHADOW_OWNER_MISSING.labels(_read)
+    for _outcome in SWEEP_SHADOW_OUTCOMES:
+        SWEEP_SHADOW_ROWS.labels(_read, _outcome)
+for _shard in range(SWEEP_SHADOW_SHARDS):
+    SWEEP_SHADOW_OWNER_SHARD.labels(str(SWEEP_SHADOW_SHARDS), str(_shard))
 _SILENT_READ_SKIPS = Counter(
     'omi_batch_pipeline_silent_read_skips_total',
     'Silent projection read decisions by stage and outcome',

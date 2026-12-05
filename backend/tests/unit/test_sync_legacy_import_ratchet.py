@@ -45,6 +45,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -290,6 +291,28 @@ def write_baseline() -> None:
     BASELINE_PATH.write_text(json.dumps(data, indent=2, sort_keys=False) + '\n', encoding='utf-8')
 
 
+def _without_runtime_env_removals(relative: str, source: str) -> str:
+    service_indent = {
+        'deploy/runtime_env.yaml': 10,
+        'deploy/runtime_env/prod.overlay.yaml': 8,
+    }.get(relative)
+    if service_indent is None:
+        return source
+    # Compose emits indentless service-level removal lists. The prod overlay
+    # can interleave comments with entries, so keep the comments in the scan.
+    indent = ' ' * service_indent
+    removal = re.compile(rf'{indent}- [A-Z0-9_]+')
+    in_removals = False
+    kept = []
+    for line in source.splitlines(keepends=True):
+        if in_removals and removal.fullmatch(line.rstrip()):
+            continue
+        if line.strip() and not line.lstrip().startswith('#'):
+            in_removals = line.rstrip() == f'{indent}forbidden_env:'
+        kept.append(line)
+    return ''.join(kept)
+
+
 @pytest.fixture(scope='module')
 def deleted_artifact_references():
     """Permanent-dark cleanup: keep retired env/config/imports out of the backend.
@@ -316,6 +339,7 @@ def deleted_artifact_references():
             except UnicodeDecodeError:
                 continue
             relative = path.relative_to(BACKEND_DIR).as_posix()
+            source = _without_runtime_env_removals(relative, source)
             if name == module_path.rsplit('/', 1)[1] or any(needle in source for needle in needles):
                 found.append(relative)
             if name.endswith('.py') and module.rsplit('.', 1)[1] in source:
@@ -340,6 +364,23 @@ def deleted_artifact_references():
 
 def test_deleted_legacy_sync_artifacts_stay_absent(deleted_artifact_references):
     assert not deleted_artifact_references, f'Retired legacy sync artifacts reintroduced: {deleted_artifact_references}'
+
+
+@pytest.mark.parametrize(
+    'path, indent, body, remains',
+    [
+        ('deploy/runtime_env.yaml', 10, 'forbidden_env:\n- {key}', False),
+        ('deploy/runtime_env.yaml', 10, 'forbidden_env:\n- OTHER_KEY\nenv:\n- {key}', True),
+        ('deploy/runtime_env.yaml', 10, 'env:\n  {key}: true', True),
+        ('deploy/runtime_env/prod.overlay.yaml', 8, 'forbidden_env:\n# Remove on deploy.\n- {key}', False),
+        ('deploy/runtime_env/prod.overlay.yaml', 8, 'other_list:\n- {key}', True),
+        ('deploy/other.yaml', 10, 'forbidden_env:\n- {key}', True),
+    ],
+)
+def test_only_runtime_manifest_removals_may_name_retired_env(path, indent, body, remains):
+    key = 'SYNC_LEGACY_' + 'FRESH_ENABLED'
+    source = ''.join(f'{" " * indent}{line}\n' for line in body.format(key=key).splitlines())
+    assert (key in _without_runtime_env_removals(path, source)) is remains
 
 
 def test_retiring_modules_exist():

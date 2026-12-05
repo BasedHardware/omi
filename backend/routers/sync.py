@@ -15,6 +15,7 @@ from utils.sync import future_capture_request, minimal_redrive, redrive_policy, 
 from utils.sync.future_capture_request import Outcome as FutureCaptureOutcome
 from utils.other.playback_identity import PlaybackSourceChanged
 from utils.capture.coverage_endpoint import router as coverage_router
+from utils.capture import shared_receipt_http
 from utils.sync.owner_cancel_endpoint import router as owner_cancel_router
 from utils.observability.sync_phases import sync_attempt, set_sync_metrics_lane
 from utils.observability.sync_upload import compare_recovery_label, observe_hold_age
@@ -35,6 +36,10 @@ from config.request_clock import context_fields, parse_upload_age_ms, started_at
 from utils.batch_pipeline import upload_entitlement
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query, Request, Response, Header
 from fastapi.responses import JSONResponse, StreamingResponse
+from redis.exceptions import (
+    ConnectionError as RedisConnectionError,
+    TimeoutError as RedisTimeoutError,
+)
 from pydantic import BaseModel
 
 from config.summary_guarantee import repair_enabled as summary_repair_enabled
@@ -264,15 +269,15 @@ from utils.sync.capture_clock import (
     is_early_capture_time,
     is_implausible_future_capture_time,
 )
-from utils.sync.clock_run import capture_clock_run_from_path
+from utils.sync.clock_run import ESTIMATED_POLICY, capture_clock_run_from_path
 from utils.sync.receipt_clock import (
     POLICY as RECEIPT_CLOCK_POLICY,
-    ESTIMATED_POLICY,
     FutureCaptureRefused,
     require_future_upload,
     retained_source_offsets,
 )
 from utils.stt.outcomes import TranscriptionOutcome, sync_failure_from_exception
+from utils.stt.pod_drain import is_draining
 from utils.speaker_learning_jobs import schedule_person_voice_learning_retries
 from utils.sync.rate_limit import (
     FAIR_USE_RATE_LIMIT_CODE,
@@ -294,11 +299,9 @@ from config.batch_pipeline_coverage_wait import (
     coverage_wait_memo_enabled,
     coverage_wait_retry_after_seconds,
 )
-from database.record_custody_append import resolve_target
 from database.sync_record_wait_cache import (
     cached_coverage_wait,
     coverage_wait_remaining_seconds,
-    first_recovery_wait,
     remember_recovery_waits,
 )
 from utils.batch_pipeline.live_upload import (
@@ -307,13 +310,13 @@ from utils.batch_pipeline.live_upload import (
     memoized_record_wait,
     registered_record_response,
 )
-from utils.sync.content_id import compute_sync_content_id, compute_sync_content_ids, sync_content_id_from_claims
+from utils.sync.wal_receipt_lookup import accepted_wal_receipt, prepare_coverage_recovery
+from utils.sync.content_id import compute_sync_content_id, compute_sync_content_ids
 from utils.sync.failure_reason import stamped_failure_kwargs
 from utils.sync.capture_manifest import (
     COVERAGE_TICKET_SECONDS,
     RECOVERY_HEADER,
     is_coverage_recovery_handle,
-    issue_coverage_recovery_handle,
     coverage_names_supported,
     issue_coverage_ticket,
     verify_coverage_ticket,
@@ -321,7 +324,6 @@ from utils.sync.capture_manifest import (
     issue_capture_manifest,
     issue_retry_handle,
     valid_retry_handle,
-    validate_file_claims,
     manifest_claims_match_paths,
     verify_capture_manifest,
 )
@@ -380,6 +382,7 @@ async def _offer_shadow_upload(**kwargs) -> None:
 
 router = APIRouter(route_class=MultipartMaxPartSizeRoute, dependencies=[Depends(sync_stage.require_http_stage)])
 router.include_router(coverage_router)
+router.include_router(shared_receipt_http.router)
 router.include_router(owner_cancel_router)
 
 
@@ -477,34 +480,17 @@ async def check_sync_retry(
     retry_handle: Optional[str] = Header(None, alias='X-Omi-Wal-Retry'),
     coverage_ticket: Optional[str] = Header(None, alias='X-Omi-Wal-Coverage', include_in_schema=False),
     recovery_request: Optional[str] = Header(None, alias=RECOVERY_HEADER, include_in_schema=False),
+    receipt_request: Optional[str] = Header(None, alias='X-Omi-Wal-Receipt', include_in_schema=False),
 ):
     """Check a live wait after manifest admission. A 204 directs the client to upload."""
     device = resolve_client_device(x_app_platform=x_app_platform, x_device_id_hash=x_device_id_hash)
     claims = [item.model_dump() for item in payload.files]
+    if receipt_request == 'lookup':
+        return await run_blocking(db_executor, accepted_wal_receipt, uid, claims)
     if recovery_request == 'prepare':
-        if device.client_device_id and len(claims) == 1 and coverage_recovery_enabled(uid):
-            try:
-                claim = validate_file_claims(claims)[0]
-                name = claim['name']
-                capture_at = get_timestamp_from_path(name)
-                session = recording_session_id.strip() if isinstance(recording_session_id, str) else None
-                explicit_target = None if payload.conversation_id == '-' else payload.conversation_id
-                target = await run_blocking(db_executor, resolve_target, uid, explicit_target, session)
-                if not target or target == '-':
-                    return Response(status_code=204)
-                content_id = sync_content_id_from_claims(uid, [(name, claim['sha256'])])
-                first_wait = await run_blocking(
-                    db_executor, first_recovery_wait, device.client_device_id, target, content_id
-                )
-                now = time.time()
-                if first_wait is not None and 0 < first_wait <= now:
-                    due = min(first_wait + 86400, capture_at + 28 * 86400)
-                    if not is_early_capture_time(capture_at) and now >= due:
-                        grant = issue_coverage_recovery_handle(uid, device.client_device_id, target, claim)
-                        return Response(status_code=204, headers={RECOVERY_HEADER: grant})
-            except (ValueError, RuntimeError):
-                pass
-        return Response(status_code=204)
+        return await prepare_coverage_recovery(
+            uid, device.client_device_id, payload.conversation_id, recording_session_id, claims
+        )
     if isinstance(coverage_ticket, str):
         if coverage_precheck_enabled(uid) and coverage_wait_memo_enabled():
             proof = verify_coverage_ticket(
@@ -832,6 +818,13 @@ def _backfill_day_cap_defers(uid: str, lane: SyncLane, repair_identity: Optional
     return backfill_hours_cap.defers_upload(uid, allowance)
 
 
+@router.post(
+    '/v2/capture-receipts/upload',
+    dependencies=[Depends(shared_receipt_http.expand_upload)],
+    status_code=202,
+    response_model=SyncJobStartResponse,
+    responses=SYNC_LOCAL_FILES_V2_RESPONSES,
+)
 @router.post(  # v2 async sync-local-files
     "/v2/sync-local-files",
     status_code=202,
@@ -2538,7 +2531,7 @@ async def wait_for_sync_receipts(
     body: SyncReceiptsWaitRequest, request: Request, uid: str = Depends(auth.get_current_user_uid)
 ):
     # Experiment receipt_long_poll. For an account it is off for, the path answers as an unknown route does.
-    await warm_experiments(uid)
+    await warm_experiments(uid, 'receipt_long_poll')
     if not experiment('receipt_long_poll', uid):
         raise HTTPException(status_code=404, detail='Not Found')
     if not await run_blocking(db_executor, admit_sync_job_poll, uid):
@@ -2547,7 +2540,18 @@ async def wait_for_sync_receipts(
             detail='Receipt requests too frequent',
             headers={'Retry-After': str(SYNC_POLL_WINDOW_SECONDS)},
         )
-    result = await _wait_for_sync_receipts(body, request, uid)
+    transport_failure = None
+    try:
+        result = await _wait_for_sync_receipts(body, request, uid)
+    except (RedisConnectionError, RedisTimeoutError, RuntimeError) as error:
+        # uvloop reports a closed TCP handle as RuntimeError when redis-py writes to it.
+        closed_transport = isinstance(error, RuntimeError) and 'TCPTransport closed=True' in str(error)
+        # Redis subclasses ConnectionError for ACL, startup and pool failures as well.
+        redis_transport = type(error) in (RedisConnectionError, RedisTimeoutError)
+        if not (redis_transport or closed_transport):
+            raise
+        transport_failure = 'timeout' if isinstance(error, RedisTimeoutError) else 'connection_error'
+        result = {'receipts': [], 'fallback': sorted(set(body.job_ids))}
     if not result['receipts'] and not result['fallback']:
         return result
     # The auth fence ran before a wait of up to ~23s. Deletion can become pending meanwhile, and a
@@ -2564,6 +2568,14 @@ async def wait_for_sync_receipts(
     if blocked:
         logger.info('event=sync_receipts_wait outcome=account_pending_deletion')
         return JSONResponse(status_code=503, content={'status': 'account_pending_deletion'})
+    if transport_failure is not None:
+        record_fallback(
+            component='sync_dispatch',
+            from_mode='receipt_wait',
+            to_mode='status_poll',
+            reason=transport_failure,
+            outcome='degraded',
+        )
     return result
 
 
@@ -2572,13 +2584,10 @@ async def _wait_for_sync_receipts(body: SyncReceiptsWaitRequest, request: Reques
     from database.sync_jobs import receipt_channel, receipt_note_key, TERMINAL_STATUSES
 
     jobs = set(body.job_ids)
-    # Experiment receipt_finished_note: job state is read only for a job that a note or a wake
-    # says finished. Off, every start, wake and expiry reads every listed job.
-    noted = experiment('receipt_finished_note', uid)
 
-    def snapshot(named=None):
+    def snapshot(named):
         receipts, fallback = [], []
-        for job_id in jobs if named is None else named:
+        for job_id in named:
             try:
                 status = _read_sync_job_status(job_id, uid, None)
             except HTTPException as error:
@@ -2594,7 +2603,7 @@ async def _wait_for_sync_receipts(body: SyncReceiptsWaitRequest, request: Reques
                 fallback.append(job_id)
             elif status.get('status') in TERMINAL_STATUSES:
                 receipts.append(status)
-            elif named is not None:
+            else:
                 # Named as finished but not final: the paced status polls own this handle.
                 fallback.append(job_id)
         return {'receipts': receipts, 'fallback': fallback}
@@ -2607,27 +2616,33 @@ async def _wait_for_sync_receipts(body: SyncReceiptsWaitRequest, request: Reques
         message = await sub.get_message(timeout=3)
         if not message or message['type'] != 'subscribe':
             raise HTTPException(status_code=503, detail='Receipt waiter unavailable')
-        if noted:
-            # A job that finished before the subscription left a note; a later one publishes a wake.
-            listed = sorted(jobs)
-            keys = await run_blocking(db_executor, lambda: [receipt_note_key(uid, job_id) for job_id in listed])
-            notes = await redis.mget(keys)
-            finished = [job_id for job_id, note in zip(listed, notes) if note]
-            result = (
-                await run_blocking(db_executor, snapshot, finished) if finished else {'receipts': [], 'fallback': []}
-            )
-        else:
-            result = await run_blocking(db_executor, snapshot)
+        # A job that finished before subscription left a note; later completions publish a wake.
+        listed = sorted(jobs)
+        keys = await run_blocking(db_executor, lambda: [receipt_note_key(uid, job_id) for job_id in listed])
+        notes = await redis.mget(keys)
+        finished = [job_id for job_id, note in zip(listed, notes) if note]
+        result = await run_blocking(db_executor, snapshot, finished) if finished else {'receipts': [], 'fallback': []}
         deadline = time.monotonic() + 20
         while not result['receipts'] and not result['fallback']:
+            # Redis is polled at most one second at a time. On SIGTERM release this connection
+            # before Cloud Run's ten-second shutdown deadline; the phone can wait on a new replica.
+            if is_draining():
+                logger.info('event=sync_receipts_wait outcome=instance_draining')
+                return result
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                return result if noted else await run_blocking(db_executor, snapshot)
+                break
             if await request.is_disconnected():
                 return result
             message = await sub.get_message(ignore_subscribe_messages=True, timeout=min(1, remaining))
             if message and message['data'] in jobs:
-                result = await run_blocking(db_executor, snapshot, [message['data']] if noted else None)
+                result = await run_blocking(db_executor, snapshot, [message['data']])
+        if not body.has_poll_backstop(request.headers.get('x-app-version')):
+            # An old phone suppresses status GETs for the entire wait set. Return every unresolved
+            # handle even when a different job wakes the request; concurrent completions must not
+            # starve a lost note. The outer deletion fence gates this handoff.
+            completed = {receipt['job_id'] for receipt in result['receipts']}
+            result['fallback'] = sorted(jobs - completed)
         return result
 
 

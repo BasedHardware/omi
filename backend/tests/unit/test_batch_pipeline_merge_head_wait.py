@@ -298,7 +298,8 @@ class _OwnerFencedStore(MemoryStore):
 
 
 def test_owner_wide_privacy_fence_behind_a_blocked_head_leaves_the_owner_blocked():
-    # quarantine_fenced leaves the head privacy_blocked with merge_pending set.
+    # A head left privacy_blocked with merge_pending still set (rows fenced before 2026-12-03, which
+    # quarantine_fenced now releases) keeps holding the owner while an owner-wide fence refuses writes.
     store = _OwnerFencedStore()
     queue = Scheduler(store)
     for segment, owner, capture in (('a', 'heavy', 1), ('b', 'heavy', 2), ('x', 'other', 1)):
