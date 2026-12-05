@@ -708,6 +708,11 @@ checks:
     triggers: ["app/scripts/mobile_capture_health.py", "app/scripts/mobile_capture_health_test.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "store rollout hops hold when the build under rollout loses pendant capture (capture-loss wedge share over 2x the store build it replaces, or over 50 users a day); fails closed, one-shot override"
+  - id: mobile-release-health-contract
+    command: ["python3", "app/scripts/mobile_release_health_test.py"]
+    triggers: ["app/scripts/mobile_release_health.py", "app/scripts/mobile_release_health_test.py", "app/scripts/mobile_capture_health.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "unified deterministic health gate evaluates Play Vitals crash/ANR, Crashlytics BQ hook, and reweighted capture health with thin-sample admission and halt-vs-hold separation"
   - id: mobile-daily-train-dispatch
     command: ["python3", ".github/scripts/test_dispatch_mobile_daily_train.py"]
     triggers: [".github/scripts/dispatch_mobile_daily_train.py", ".github/scripts/test_dispatch_mobile_daily_train.py", ".github/scripts/dispatch_mobile_internal_builds.py", ".github/workflows/mobile_daily_train.yml", ".github/checks-manifest.yaml"]
