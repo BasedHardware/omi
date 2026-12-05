@@ -1978,6 +1978,12 @@ _NO_EXPECTED_STRIPE_RENEWAL_REVISION = object()
 
 
 def _apply_stripe_renewal_projection(subscription: dict, user: dict) -> None:
+    # The fence describes a live paid subscription only. A terminal or Basic row
+    # that still carries the same Stripe id must not inherit a stale cancellation.
+    if subscription.get('plan') in (PlanType.basic.value, 'free', None):
+        return
+    if subscription.get('status') in ('canceled', 'incomplete_expired'):
+        return
     renewal = user.get(STRIPE_RENEWAL_FIELD) or {}
     if (
         subscription.get('provider') != 'play'
