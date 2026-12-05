@@ -85,6 +85,7 @@ func (s Store) refreshOwner(ctx context.Context, docs *docstore.Store, uid strin
 	}
 	return s.Apply(ctx, Notice{
 		UID: uid, Revision: revision, Generation: generation, MemoToken: token, Refused: refused, Deleting: deleting,
+		PurgeStaging: !deleting && fields["go_user_refused"] == true,
 	})
 }
 
