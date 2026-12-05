@@ -80,9 +80,10 @@ logger = logging.getLogger(__name__)
 class ExternalIntegrationFanoutError(RetryableDependencyFailure):
     """At least one durable finalization webhook did not acknowledge delivery.
 
-    Raised only for retryable outcomes (5xx, 408/425/429, timeout, open
-    circuit), so the job keeps its full attempt budget and the terminal attempt
-    drops the delivery instead of dead-lettering the conversation.
+    Raised only for retryable HTTP outcomes (5xx, 408/425/429), request
+    transport errors, or an open circuit. Local setup and processing errors
+    stay deterministic; retryable delivery failures keep the full attempt
+    budget and are dropped on the terminal attempt.
     """
 
 
@@ -256,6 +257,8 @@ async def trigger_external_integrations(
 
     results = {}
     failed_deliveries: list[str] = []
+    # Keep safe exception type names only; local config errors can contain secret values.
+    processing_failures: list[str] = []
 
     async def _single(app: App):
         if not app.external_integration.webhook_url:
@@ -314,13 +317,28 @@ async def trigger_external_integrations(
                 headers['X-Omi-Idempotency-Key'] = idempotency_key
             async with get_webhook_semaphore():
                 client = get_webhook_client()
-                response = await client.post(
-                    pinned_url,
-                    json=payload,
-                    headers=headers,
-                    extensions=pin_kwargs['extensions'],
-                    follow_redirects=False,
-                )
+                try:
+                    response = await client.post(
+                        pinned_url,
+                        json=payload,
+                        headers=headers,
+                        extensions=pin_kwargs['extensions'],
+                        follow_redirects=False,
+                    )
+                except (httpx.RequestError, TimeoutError) as e:
+                    is_timeout = isinstance(e, (httpx.TimeoutException, TimeoutError))
+                    journey_attempt.fail('upstream_timeout' if is_timeout else 'provider_error')
+                    cb.record_failure()
+                    error_str = type(e).__name__
+                    action = await run_blocking(db_executor, record_app_webhook_failure, app.id, 0, error_str)
+                    await run_blocking(db_executor, _handle_webhook_health_action, app.id, action, error_str)
+                    logger.error('Plugin integration request failed app=%s error=%s', app.id, error_str)
+                    if require_delivery:
+                        if last_delivery_attempt:
+                            _drop_exhausted_delivery(app.id, 'timeout' if is_timeout else 'other')
+                        else:
+                            failed_deliveries.append(app.id)
+                    return
             if response.status_code < 200 or response.status_code >= 300:
                 journey_attempt.fail('upstream_rejected')
                 cb.record_failure()
@@ -386,6 +404,13 @@ async def trigger_external_integrations(
             except Exception:
                 pass
         except Exception as e:
+            if require_delivery:
+                # Only errors from the HTTP request above are retryable delivery failures.
+                journey_attempt.fail('unknown')
+                error_type = type(e).__name__
+                logger.error('Plugin integration processing failed app=%s error=%s', app.id, error_type)
+                processing_failures.append(error_type)
+                return
             journey_attempt.fail('upstream_timeout' if isinstance(e, TimeoutError) else 'provider_error')
             cb.record_failure()
             error_str = type(e).__name__
@@ -400,6 +425,12 @@ async def trigger_external_integrations(
             return
 
     await gather_safe(*[_single(app) for app in filtered_apps], label="trigger_integrations", max_concurrency=10)
+
+    if processing_failures:
+        raise RuntimeError(
+            f'{len(processing_failures)} finalization app integrations failed during processing '
+            f'({processing_failures[0]})'
+        )
 
     if failed_deliveries:
         raise ExternalIntegrationFanoutError(f'{len(failed_deliveries)} durable integration deliveries failed')
