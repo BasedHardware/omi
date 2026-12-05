@@ -435,9 +435,9 @@ def test_scheduler_refills_saturated_candidates_without_stranding_the_seventeent
         return select_candidates(priority, pool, now, worker_id=worker_id, fanout=fanout)
 
     monkeypatch.setattr(h.store, 'control_candidates', record_selection)
-    leases = queue.pull(2)
+    leases = queue.pull(2, limit=2)
 
-    assert requested_widths == [16, 64]
+    assert requested_widths == [16, 64, 16, 64]
     assert [lease.item.segment_id for lease in leases] == list(set(owners) - set(prefix))
     assert all(h.store.run(lambda tx, shard=shard: tx.get('jobs', shard))['state'] == 'ready' for shard in prefix)
 
