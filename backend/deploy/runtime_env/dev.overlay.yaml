@@ -121,6 +121,8 @@ overlay:
           value: '0'
     pusher:
       env:
+        DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
+        BATCH_READY_COUNT_CAP_ENABLED: {value: 'true', category: ops_kill}
         PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
         PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
         PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}

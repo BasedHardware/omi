@@ -19,7 +19,7 @@ from typing import Any
 
 from google.cloud.firestore_v1 import FieldFilter
 
-from config.record_wal_storage import private_archive_bucket
+from config.record_wal_storage import canonical_regional_bucket, private_archive_bucket
 from database.account_deletion_marker import account_deletion_firestore_client
 
 try:  # optional: backup coverage is best-effort
@@ -191,6 +191,11 @@ def _storage_prefixes(uid: str, conversation_id: str) -> list[tuple[str, str]]:
     return [
         (sync, f'chunks/{uid}/{conversation_id}/'),
         (sync, f'raw-live/{uid}/{conversation_id}/'),
+        *(
+            [(regional, f'{prefix}/{uid}/{conversation_id}/') for prefix in ('raw-live', 'audio-outbox')]
+            if (regional := canonical_regional_bucket())
+            else []
+        ),
         (sync, f'playback/{uid}/{conversation_id}/'),
         (_memories_recordings_bucket(), f'{uid}/{conversation_id}.wav'),
         # The regional derived bucket keeps a 7-day soft delete (David 2026-12-03, SCA-6215), so its

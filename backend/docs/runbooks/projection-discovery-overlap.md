@@ -11,9 +11,11 @@ physical billed reads or a fleet census.
 ## Bounded signals
 
 `omi_batch_pipeline_projection_overlap_visits_total` counts row visits, including
-repeats; `pages_total` counts successful pages, including empty pages. Labels are
+repeats; `pages_total` counts successful observations, including empty ones: one
+per page, except `sweep_requested`, which is observed once per sweep pass. Labels are
 only `data_namespace` (`batch_pipeline_dev`, `batch_pipeline_prod`) and `mode`
-(`legacy`, `due`). `skipped_total{reason}` reports invalid/regressing clocks and
+(`legacy`, `due`, `sweep_rows`, `sweep_owners`, `sweep_requested`; the sweep modes are
+described below). `skipped_total{reason}` reports invalid/regressing clocks and
 observer errors; missing observer coverage must never be treated as zero work.
 
 `omi_batch_pipeline_projection_overlap_register` exports a64-register HLL sketch
@@ -60,10 +62,12 @@ A root ro-prod metadata-only probe on2026-11-17 found11 distinct `instance`/`pod
 labels for the existing pump tick family on GKE; that does NOT establish the
 new family's coverage or API target identity. Prove both on the actual carrier.
 
-One active scope has128 register series after two windows, plus4 counter/time
-series. Worst case, all4 scopes use512 registers plus16 counter/time series,
-with up to3 skipped-reason counter/time pairs. At a15-second scrape, register
-samples alone are737,280/day/target for one scope,2,949,120/day/target for all4.
+One active scope has 128 register series after two windows, plus 4 counter/time
+series. There are 10 scopes (2 namespaces x 5 modes). One namespace's 5 scopes use
+640 registers plus 20 counter/time series; worst case, all 10 scopes use 1,280
+registers plus 40 counter/time series, with up to 3 skipped-reason counter/time
+pairs. At a 15-second scrape, register samples alone are 737,280/day/target for one
+scope, 3,686,400/day/target for one namespace and 7,372,800/day/target for all 10.
 Budget against the ACTUAL target count, scrape interval and existing sample cap;
 Release must confirm headroom and the telemetry cost before admitting a carrier.
 No new scrape target, rate, service, timer or paid capacity is authorized here.
@@ -83,3 +87,45 @@ Root then proposes one fenced discovery lease per namespace/task with bounded
 renewal/takeover, fairness and retained targeted/owed repair. This PR does NOT
 elect a sweeper. Rollback is the previous ordinary artifact; no data migration or
 receipt change needs reversal. Any telemetry error leaves discovery unchanged.
+
+## Sweep shadow: one-discoverer sizing (SCA-6814 Phase 0)
+
+`Projector.sweep` adds three `mode` values to the same families, observed only
+for a direct `FirestoreStore` (not `DualStore`, index or Postgres) and under the
+same switch. `sweep_rows` sketches the segment ids every sweep page query
+streamed (the newest-commits read, the main cursor and the finish page), counted
+before the offered-row and outbox filters: a blocked recent row that the newest
+read streams again on each pass but no longer returns is still a visit, because
+it was read and billed. `sweep_owners` sketches the distinct `owner_key` of
+those streamed rows per sweep read. `sweep_requested` sketches the owners the sweep handed to
+the owner drain in one pass, keyed by `owner_key` so it unions with
+`sweep_owners`. Owner keys come from the result documents the page query
+already streamed (`snapshots`), so the sweep makes no extra Firestore read; a
+unit test compares the store calls, writes, drains and counts with the shadow
+on and off. Per namespace the sweep modes add 3 modes x 2 slots x 64 = 384 register
+series (2,211,840 samples/day/target at a 15-second scrape); the full budget is
+above.
+
+Counters, all with closed labels and no identifiers:
+
+- `omi_batch_pipeline_sweep_shadow_rows_total{read=newest|main|finish,outcome}`:
+  what the pass did with each page row: `completed`, `waiting`, `blocked`,
+  `error`, `drain_skip` (owner already draining or handed off this pass),
+  `chained_skip` (an earlier walk or page row of this pass handled it) or
+  `async_skip` (finish-page row owned by the follow-up drain).
+- `omi_batch_pipeline_sweep_shadow_owner_shard_total{shards="4",shard}`: owner
+  visits, one per owner per page (an owner on several pages counts on each), by
+  shard `int(owner_key[:8], 16) % 4`. It shows how load splits across shards, not
+  how many owners there are: size distinct owners from the HLL `sweep_owners` sketch.
+- `omi_batch_pipeline_sweep_shadow_owner_missing_total{read}`: page rows whose
+  already-read document had no usable `owner_key`.
+- `omi_batch_pipeline_sweep_shadow_leader_capacity_rows_total`: the row limit each
+  read of a pass actually used: the page size for a full assignment/main page and
+  for the finish page, half of it for a paced newest-only pass. Its per-instance
+  rate is one leader's row capacity at the current tick, page size and pacing.
+
+Readout per completed 10-minute epoch: fleet `sweep_rows` visits divided by the
+HLL-union distinct estimate is the sweep's redundancy. If the distinct
+`sweep_rows` at peak fits within one instance's leader-capacity rate over the
+window, one scanner suffices; otherwise size shards from the shard counter.
+Rows the sweep actually wrote stay on `omi_batch_pipeline_sweep_writes_total`.
