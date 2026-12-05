@@ -5,6 +5,7 @@
 
 import 'package:flutter/material.dart';
 
+import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/models/local_recording.dart';
@@ -24,16 +25,19 @@ List<LocalRecording> onThisPhoneRecordings(Iterable<LocalRecording> all) => [
     ];
 
 /// Whether Transcribe all sends [r]: one waiting (unless on-device transcription owns the waiting
-/// ones), or one that failed where sending again can help.
-bool sendableFromPhone(LocalRecording r, {required bool onDeviceActive}) => switch (r.state) {
+/// ones), or one that failed where sending again can help. Never one 60 days old or older: the
+/// server no longer takes it, so it can only be saved or deleted.
+bool sendableFromPhone(LocalRecording r, {required bool onDeviceActive, required DateTime now}) =>
+    !phoneOnlyTooOld(r, now) &&
+    switch (r.state) {
       LocalRecordingState.pending => !onDeviceActive,
       LocalRecordingState.failed => r.retryCanHelp,
       LocalRecordingState.uploading || LocalRecordingState.processing => false,
     };
 
 /// Recordings kept only on this phone, in the same rows Home uses (play, Try Again, swipe to
-/// delete with a confirm), under a header that counts them and offers Transcribe all. Nothing when
-/// there are none.
+/// delete with a confirm; one too old to transcribe offers Save and Delete), under a header that
+/// counts them and offers Transcribe all. Nothing when there are none.
 class OnThisPhoneSection extends StatefulWidget {
   const OnThisPhoneSection({super.key});
 
@@ -82,7 +86,7 @@ class _OnThisPhoneSectionState extends State<OnThisPhoneSection> {
     final onDevice = OnDeviceTranscriptionController.instance.isActive;
     final sendable = [
       for (final r in recordings)
-        if (sendableFromPhone(r, onDeviceActive: onDevice)) r,
+        if (sendableFromPhone(r, onDeviceActive: onDevice, now: clock.now())) r,
     ];
     final largeText = MediaQuery.textScalerOf(context).scale(1) >= 1.6;
     final header = Semantics(

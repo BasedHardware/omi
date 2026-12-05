@@ -2,6 +2,17 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/services/wals/wal.dart';
 
+/// The server transcribes audio up to this many days old, by recording time.
+const int phoneOnlyMaxAgeDays = 60;
+
+/// Whole days since [r] was recorded.
+int phoneOnlyAgeDays(LocalRecording r, DateTime now) => now.difference(r.startedAt).inDays;
+
+/// Whether [r] is past the server's age limit, so it can only be saved or deleted. A recording kept
+/// for on-device transcription only is never sent, so the limit does not apply to it.
+bool phoneOnlyTooOld(LocalRecording r, DateTime now) =>
+    !r.onDeviceOnly && phoneOnlyAgeDays(r, now) >= phoneOnlyMaxAgeDays;
+
 /// Lifecycle of a local recording captured in batch/offline mode.
 enum LocalRecordingState {
   /// On disk, not yet uploaded. The user can transcribe it.

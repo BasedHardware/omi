@@ -12615,5 +12615,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{Huling araw} =1{1 araw na lang} other{{count} araw na lang}}",
     "phoneOnlyTranscribeAll": "I-transcribe ang Lahat",
     "phoneOnlyTranscribeBoth": "I-transcribe ang Dalawa",
-    "phoneOnlyRemindLater": "Ipaalala sa Akin sa Loob ng 3 Araw"
+    "phoneOnlyRemindLater": "Ipaalala sa Akin sa Loob ng 3 Araw",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

@@ -71,6 +71,35 @@ void main() {
     expect(phoneOnlyDaysLeft(_rec('x', daysOld: 70), _now), 0);
   });
 
+  test('old audio alerts from 45 days and stops at the 60-day limit', () {
+    expect(_alert([_rec('r', daysOld: 44)]), isNull);
+    expect(_alert([_rec('r', daysOld: 45)])!.trigger, PhoneOnlyTrigger.aging);
+    expect(_alert([_rec('r', daysOld: 59)])!.trigger, PhoneOnlyTrigger.aging);
+    expect(_alert([_rec('r', daysOld: 60)]), isNull, reason: 'the server no longer takes it: no Home row');
+    expect(_alert([_rec('r', daysOld: 200)]), isNull);
+  });
+
+  test('a recording 60 days or older never triggers, counts or dates the card', () {
+    final tooOld = _rec('ancient', daysOld: 61);
+    final failedTooOld = _rec('ancient-failed', daysOld: 70, state: LocalRecordingState.failed);
+    expect(_alert([tooOld, failedTooOld]), isNull, reason: 'a failed send past the limit cannot be retried either');
+    final alert = _alert([tooOld, _rec('old', daysOld: 50), _rec('new', daysOld: 3)])!;
+    expect(alert.recordings.map((r) => r.id), ['old', 'new']);
+    expect(alert.keys, {'aging:old'});
+    expect(alert.sendBefore, alert.recordings.first.startedAt.add(const Duration(days: 60)));
+  });
+
+  test('only old audio that can still be sent ages into an alert', () {
+    expect(_alert([_rec('t', daysOld: 50, state: LocalRecordingState.failed, retryCanHelp: false)]), isNull);
+  });
+
+  test('old audio swipes away; a failed send or a full phone does not', () {
+    expect(_alert([_rec('old', daysOld: 50)])!.dismissible, isTrue);
+    expect(_alert([_rec('f', state: LocalRecordingState.failed)])!.dismissible, isFalse);
+    expect(_alert([_rec('old', daysOld: 50), _rec('f', state: LocalRecordingState.failed)])!.dismissible, isFalse);
+    expect(_alert([_rec('old', daysOld: 50)], storage: _full)!.dismissible, isFalse);
+  });
+
   test('a recording kept for on-device transcription only never ages into an alert', () {
     expect(_alert([_rec('local', daysOld: 50, onDeviceOnly: true)]), isNull);
   });

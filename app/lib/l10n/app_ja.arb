@@ -5109,5 +5109,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{最終日} =1{残り1日} other{残り{count}日}}",
     "phoneOnlyTranscribeAll": "すべて文字起こし",
     "phoneOnlyTranscribeBoth": "両方を文字起こし",
-    "phoneOnlyRemindLater": "3日後にリマインド"
+    "phoneOnlyRemindLater": "3日後にリマインド",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

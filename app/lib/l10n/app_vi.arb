@@ -5109,5 +5109,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{Ngày cuối} =1{Còn 1 ngày} other{Còn {count} ngày}}",
     "phoneOnlyTranscribeAll": "Phiên âm tất cả",
     "phoneOnlyTranscribeBoth": "Phiên âm cả hai",
-    "phoneOnlyRemindLater": "Nhắc tôi sau 3 ngày"
+    "phoneOnlyRemindLater": "Nhắc tôi sau 3 ngày",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

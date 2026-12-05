@@ -12615,5 +12615,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{Последен ден} =1{Уште 1 ден} other{Уште {count} дена}}",
     "phoneOnlyTranscribeAll": "Препиши ги сите",
     "phoneOnlyTranscribeBoth": "Препиши ги двете",
-    "phoneOnlyRemindLater": "Потсети ме за 3 дена"
+    "phoneOnlyRemindLater": "Потсети ме за 3 дена",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

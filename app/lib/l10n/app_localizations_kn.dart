@@ -17145,4 +17145,16 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get phoneOnlyRemindLater => '3 ದಿನಗಳಲ್ಲಿ ನೆನಪಿಸಿ';
+
+  @override
+  String get phoneOnlySaveAudio => 'Save audio';
+
+  @override
+  String get phoneOnlySaveAll => 'Save All';
+
+  @override
+  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+
+  @override
+  String get phoneOnlyTooOld => 'Too old to transcribe';
 }

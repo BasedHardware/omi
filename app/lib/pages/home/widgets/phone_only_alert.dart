@@ -3,13 +3,17 @@
 // alert. The card speaks up only when waiting has become a problem the user can fix:
 //
 // - a send failed and trying again can help;
-// - the oldest recording is 45 or more days old (the server refuses audio older than 60 days);
+// - the oldest recording that can still be sent is 45 to 59 days old (the server refuses audio 60
+//   days old or older);
 // - the phone is low on storage and recording paused.
 //
 // It never shows while a recording is uploading or processing, or while on-device transcription is
-// working through them. Dismissing it, or Remind Me in 3 Days, hides it for 3 days unless a new
-// trigger appears, and never past the day before the oldest recording's 60-day limit. The rules are
-// in [phoneOnlyAlert] and [phoneOnlySnoozeUntil], pure functions.
+// working through them. A failed send and a paused recording are problems: the row stays until they
+// are fixed. Old audio alone is a reminder: swiping the row away, like Remind Me in 3 Days in the
+// sheet, hides it for 3 days unless a new trigger appears, and never past the day before the oldest
+// recording's 60-day limit. Recordings 60 days old or older never bring the row back; the sheet and
+// the Activity log list them as too old to transcribe, with Save and Delete. Nothing is deleted on
+// its own. The rules are in [phoneOnlyAlert] and [phoneOnlySnoozeUntil], pure functions.
 
 import 'dart:async';
 import 'dart:convert';
@@ -22,6 +26,8 @@ import 'package:provider/provider.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/pages/activity/on_this_phone_section.dart' show sendableFromPhone;
+import 'package:omi/pages/activity/save_phone_audio.dart';
+import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart' show openOfflineSyncDetails;
 import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
@@ -32,13 +38,12 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
-/// The server transcribes audio up to this many days old.
-const int phoneOnlyMaxAgeDays = 60;
+export 'package:omi/models/local_recording.dart' show phoneOnlyMaxAgeDays, phoneOnlyAgeDays, phoneOnlyTooOld;
 
 /// From this age on, a recording kept on the phone is worth an alert.
 const int phoneOnlyWarnAgeDays = 45;
 
-/// How long Dismiss and Remind Me in 3 Days hide the card.
+/// How long a swipe and Remind Me in 3 Days hide the card.
 const Duration phoneOnlySnoozeLength = Duration(days: 3);
 
 /// Why the card shows. The card's copy follows the first one present in this order.
@@ -90,13 +95,26 @@ class PhoneOnlyAlertState {
   /// in the last snooze is a new trigger and brings the card back early.
   final Set<String> keys;
 
-  /// The recordings kept only on this phone, oldest first.
+  /// The recordings kept only on this phone that the server still takes (under 60 days old),
+  /// oldest first.
   final List<LocalRecording> recordings;
 
-  /// When the oldest recording reaches the server's age limit.
-  DateTime? get sendBefore =>
-      recordings.isEmpty ? null : recordings.first.startedAt.add(const Duration(days: phoneOnlyMaxAgeDays));
+  /// When the oldest recording that can still be sent reaches the server's age limit.
+  DateTime? get sendBefore {
+    for (final r in recordings) {
+      if (_canSend(r)) return r.startedAt.add(const Duration(days: phoneOnlyMaxAgeDays));
+    }
+    return null;
+  }
+
+  /// Old audio alone is a reminder the reader may swipe away. A failed send or a paused recording
+  /// is a problem: the row stays until it is fixed.
+  bool get dismissible => keys.every((k) => k.startsWith('aging:'));
 }
+
+/// Waiting to be sent, or failed where sending again can help.
+bool _canSend(LocalRecording r) =>
+    r.state == LocalRecordingState.pending || (r.state == LocalRecordingState.failed && r.retryCanHelp);
 
 /// When a Dismiss or Remind at [now] hides the card until: 3 days, cut short so the card is back
 /// the day before the oldest recording passes the 60-day limit ([sendBefore]). Null when there is no
@@ -109,8 +127,6 @@ DateTime? phoneOnlySnoozeUntil({required DateTime now, DateTime? sendBefore}) {
   }
   return until.isAfter(now) ? until : null;
 }
-
-int phoneOnlyAgeDays(LocalRecording r, DateTime now) => now.difference(r.startedAt).inDays;
 
 /// Days until [r] passes the server's age limit, never below 0.
 int phoneOnlyDaysLeft(LocalRecording r, DateTime now) {
@@ -130,10 +146,11 @@ PhoneOnlyAlertState? phoneOnlyAlert({
   // through the waiting ones.
   if (recordings.any((r) => r.isBusy)) return null;
   if (onDeviceActive && recordings.any((r) => r.state == LocalRecordingState.pending)) return null;
-  // A recording kept for on-device transcription only is never sent, so it never ages out.
+  // A recording kept for on-device transcription only is never sent, so it never ages out. One 60
+  // days old or older can no longer be sent: it never triggers the card or counts in it.
   final kept = [
     for (final r in recordings)
-      if (!r.onDeviceOnly) r,
+      if (!r.onDeviceOnly && !phoneOnlyTooOld(r, now)) r,
   ]..sort((a, b) => a.timerStart.compareTo(b.timerStart));
   final keys = <String>{};
   PhoneOnlyTrigger? trigger;
@@ -147,7 +164,7 @@ PhoneOnlyAlertState? phoneOnlyAlert({
   // is still paused, which errs on the side of not losing audio.
   if (storage != null) add(PhoneOnlyTrigger.storage, 'storage:${storage.engagedAt.millisecondsSinceEpoch}');
   for (final r in kept) {
-    if (phoneOnlyAgeDays(r, now) >= phoneOnlyWarnAgeDays) add(PhoneOnlyTrigger.aging, 'aging:${r.id}');
+    if (_canSend(r) && phoneOnlyAgeDays(r, now) >= phoneOnlyWarnAgeDays) add(PhoneOnlyTrigger.aging, 'aging:${r.id}');
     if (r.state == LocalRecordingState.failed && r.retryCanHelp) add(PhoneOnlyTrigger.failed, 'failed:${r.id}');
   }
   final shown = trigger;
@@ -208,8 +225,9 @@ Listenable get phoneOnlyAlertListenable => Listenable.merge([
       PhoneOnlySnoozeStore.instance,
     ]);
 
-/// The card: one title, one short line, ×. A tap opens the sheet (or, for a full phone with nothing
-/// kept on it, Offline Sync's phone storage).
+/// The card: one Home row (tile, title, one status line, chevron); the whole row opens the sheet (or,
+/// for a full phone with nothing kept on it, Offline Sync's phone storage). Old audio alone swipes
+/// away; a failed send or a paused recording does not.
 class PhoneOnlyAlertCard extends StatefulWidget {
   const PhoneOnlyAlertCard({super.key, required this.alert, this.snoozeStore});
 
@@ -229,7 +247,7 @@ class _PhoneOnlyAlertCardState extends State<PhoneOnlyAlertCard> {
 
   void _dismiss(DateTime until) {
     OmiHaptics.selection();
-    PlatformManager.instance.analytics.phoneOnlyAlertDismissed(trigger: widget.alert.trigger.name, via: 'card');
+    PlatformManager.instance.analytics.phoneOnlyAlertDismissed(trigger: widget.alert.trigger.name, via: 'swipe');
     unawaited(_store.snooze(widget.alert.keys, until: until));
   }
 
@@ -265,7 +283,9 @@ class _PhoneOnlyAlertCardState extends State<PhoneOnlyAlertCard> {
     }
     final l10n = context.l10n;
     final dates = OmiDateFormat.of(context);
-    final snoozeUntil = phoneOnlySnoozeUntil(now: clock.now(), sendBefore: alert.sendBefore);
+    // Near the oldest recording's limit there is no room left to hide it: a hidden row would mean
+    // losing the recording.
+    final snoozeUntil = alert.dismissible ? phoneOnlySnoozeUntil(now: clock.now(), sendBefore: alert.sendBefore) : null;
     final (IconData icon, String title, String subtitle) = switch (alert.trigger) {
       PhoneOnlyTrigger.storage => (
           Icons.sd_storage_outlined,
@@ -284,77 +304,24 @@ class _PhoneOnlyAlertCardState extends State<PhoneOnlyAlertCard> {
           l10n.phoneOnlyTapToTryAgain
         ),
     };
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, 0),
-      child: Material(
-        key: const ValueKey('phone_only_alert_card'),
-        color: OmiColors.surface1,
-        borderRadius: OmiRadius.lgAll,
-        clipBehavior: Clip.antiAlias,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 60),
-          child: Row(
-            children: [
-              Expanded(
-                child: Semantics(
-                  button: true,
-                  label: '$title, $subtitle',
-                  excludeSemantics: true,
-                  onTap: _open,
-                  child: InkWell(
-                    key: const ValueKey('phone_only_alert_open'),
-                    onTap: _open,
-                    child: Padding(
-                      padding: const EdgeInsetsDirectional.fromSTEB(12, 10, 4, 10),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 32,
-                            height: 32,
-                            decoration: BoxDecoration(
-                              color: OmiColors.warning.withValues(alpha: 0.16),
-                              borderRadius: OmiRadius.smAll,
-                            ),
-                            alignment: Alignment.center,
-                            child: Icon(icon, size: 16, color: OmiColors.warning),
-                          ),
-                          const SizedBox(width: OmiSpacing.sm),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(title, style: OmiType.body.copyWith(fontWeight: FontWeight.w600), maxLines: 2),
-                                const SizedBox(height: 2),
-                                Text(subtitle, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
-                              ],
-                            ),
-                          ),
-                          Icon(Icons.chevron_right_rounded, size: 20, color: OmiColors.textTertiary),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              if (snoozeUntil != null)
-                OmiIconButton(
-                  key: const ValueKey('phone_only_alert_dismiss'),
-                  icon: Icon(Icons.close_rounded, size: 18, color: OmiColors.textTertiary),
-                  label: l10n.dismiss,
-                  onPressed: () => _dismiss(snoozeUntil),
-                ),
-            ],
-          ),
-        ),
-      ),
+    return HomeRowShell(
+      key: const ValueKey('phone_only_alert_card'),
+      tile: HomeRowTile(child: Icon(icon, size: 20, color: OmiColors.warning)),
+      title: title,
+      subtitle: subtitle,
+      semanticsLabel: '$title, $subtitle',
+      trailing: HomeRowShell.chevron(),
+      onTap: _open,
+      onDismiss: snoozeUntil == null ? null : () => _dismiss(snoozeUntil),
+      dismissLabel: l10n.dismiss,
     );
   }
 }
 
 /// The sheet behind the card: every recording kept only on this phone with play, when it was
-/// recorded, its length and the days left before the 60-day limit, then Transcribe All and
-/// Remind Me in 3 Days.
+/// recorded, its length, the days left before the 60-day limit (or that it is too old to transcribe)
+/// and Save, then Transcribe All, Save All and Remind Me in 3 Days. A recording too old to transcribe
+/// also offers Delete, with the usual confirm; Transcribe All skips it.
 Future<void> showPhoneOnlySheet(
   BuildContext context, {
   required Set<String> keys,
@@ -389,6 +356,10 @@ class _PhoneOnlySheetBody extends StatefulWidget {
 class _PhoneOnlySheetBodyState extends State<_PhoneOnlySheetBody> {
   bool _sending = false;
 
+  /// What a running save covers: one recording's id, or [_allSaving] for Save All. One at a time.
+  String? _saving;
+  static const _allSaving = '*';
+
   /// One at a time, as the Activity log's Transcribe All does: out of allowance or a busy server
   /// stops the rest, which would only fail the same way.
   Future<void> _transcribeAll(LocalRecordingsProvider provider, List<LocalRecording> recordings) async {
@@ -421,6 +392,28 @@ class _PhoneOnlySheetBodyState extends State<_PhoneOnlySheetBody> {
     }
   }
 
+  /// Saves [recordings]' audio (WAV files in one share sheet). The WAVs are built off the UI
+  /// isolate; the button shows progress meanwhile. Saving never changes the recordings.
+  Future<void> _save(LocalRecordingsProvider provider, List<LocalRecording> recordings, {required bool all}) async {
+    if (_saving != null) return;
+    setState(() => _saving = all ? _allSaving : recordings.single.id);
+    await savePhoneAudio(context, provider, recordings, source: all ? 'all' : 'row');
+    if (mounted) setState(() => _saving = null);
+  }
+
+  Future<void> _delete(LocalRecordingsProvider provider, LocalRecording r) async {
+    final l10n = context.l10n;
+    // The file on this phone may be the only copy of the audio: deleting cannot be undone.
+    final confirmed = await showOmiConfirm(
+      context,
+      title: l10n.deleteRecording,
+      message: l10n.thisCannotBeUndone,
+      confirmLabel: l10n.delete,
+      destructive: true,
+    );
+    if (confirmed) await provider.delete(r);
+  }
+
   void _remind(DateTime until) {
     PlatformManager.instance.analytics.phoneOnlyAlertDismissed(trigger: widget.trigger.name, via: 'remind');
     unawaited(widget.snoozeStore.snooze(widget.keys, until: until));
@@ -440,7 +433,11 @@ class _PhoneOnlySheetBodyState extends State<_PhoneOnlySheetBody> {
     final onDevice = OnDeviceTranscriptionController.instance.isActive;
     final sendable = [
       for (final r in recordings)
-        if (sendableFromPhone(r, onDeviceActive: onDevice)) r,
+        if (sendableFromPhone(r, onDeviceActive: onDevice, now: now)) r,
+    ];
+    final savable = [
+      for (final r in recordings)
+        if (provider?.canPlay(r) ?? false) r,
     ];
     final dates = OmiDateFormat.of(context);
     // Remind Me in 3 Days only when it can keep that promise before the oldest recording's limit.
@@ -469,7 +466,13 @@ class _PhoneOnlySheetBodyState extends State<_PhoneOnlySheetBody> {
                         playing: provider?.isPlaying(recordings[i]) ?? false,
                         when: '${dates.weekdayDate(recordings[i].startedAt)} · ${dates.time(recordings[i].startedAt)}',
                         daysLeft: phoneOnlyDaysLeft(recordings[i], now),
+                        tooOld: phoneOnlyTooOld(recordings[i], now),
                         onPlay: provider == null ? null : () => provider.togglePlayback(recordings[i]),
+                        saving: _saving == recordings[i].id,
+                        onSave: provider == null || _saving != null || !savable.contains(recordings[i])
+                            ? null
+                            : () => _save(provider, [recordings[i]], all: false),
+                        onDelete: provider == null ? null : () => _delete(provider, recordings[i]),
                       ),
                     ],
                   ],
@@ -485,6 +488,17 @@ class _PhoneOnlySheetBodyState extends State<_PhoneOnlySheetBody> {
               onPressed:
                   sendable.isEmpty || _sending || provider == null ? null : () => _transcribeAll(provider, sendable),
             ),
+            if (savable.length >= 2) ...[
+              const SizedBox(height: OmiSpacing.xs),
+              OmiButton.secondary(
+                key: const ValueKey('phone_only_save_all'),
+                label: l10n.phoneOnlySaveAll,
+                pill: true,
+                expand: true,
+                isLoading: _saving == _allSaving,
+                onPressed: _saving != null || provider == null ? null : () => _save(provider, savable, all: true),
+              ),
+            ],
             if (canRemind) ...[
               const SizedBox(height: OmiSpacing.xs),
               OmiButton.tertiary(
@@ -509,21 +523,35 @@ class _SheetRecordingRow extends StatelessWidget {
     required this.playing,
     required this.when,
     required this.daysLeft,
+    required this.tooOld,
     required this.onPlay,
+    required this.saving,
+    required this.onSave,
+    required this.onDelete,
   });
 
   final LocalRecording recording;
   final bool playing;
   final String when;
   final int daysLeft;
+
+  /// Past the server's age limit: it says so and offers Delete beside Save.
+  final bool tooOld;
   final VoidCallback? onPlay;
+
+  /// Its WAV is being built for the share sheet.
+  final bool saving;
+
+  /// Null while another save runs or when it has no audio on this phone.
+  final VoidCallback? onSave;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final urgent = daysLeft <= phoneOnlyMaxAgeDays - phoneOnlyWarnAgeDays;
     return Padding(
-      padding: const EdgeInsetsDirectional.fromSTEB(OmiSpacing.xs, OmiSpacing.xs, 14, OmiSpacing.xs),
+      padding: const EdgeInsetsDirectional.fromSTEB(OmiSpacing.xs, OmiSpacing.xs, OmiSpacing.xxs, OmiSpacing.xs),
       child: Row(
         children: [
           OmiIconButton.filled(
@@ -539,17 +567,40 @@ class _SheetRecordingRow extends StatelessWidget {
                 Text(when, style: OmiType.body.copyWith(fontWeight: FontWeight.w600)),
                 const SizedBox(height: 2),
                 Text(
-                  l10n.phoneOnlyDaysLeft(daysLeft),
-                  style: OmiType.footnote.copyWith(color: urgent ? OmiColors.warning : OmiColors.textSecondary),
+                  tooOld ? l10n.phoneOnlyTooOld : l10n.phoneOnlyDaysLeft(daysLeft),
+                  style: OmiType.footnote.copyWith(
+                    color: !tooOld && urgent ? OmiColors.warning : OmiColors.textSecondary,
+                  ),
                 ),
               ],
             ),
           ),
-          const SizedBox(width: OmiSpacing.sm),
+          const SizedBox(width: OmiSpacing.xs),
           Text(
             OmiDuration.compact(recording.seconds, l10n),
             style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
           ),
+          saving
+              ? const SizedBox.square(
+                  key: ValueKey('phone_only_saving'),
+                  dimension: kOmiMinTapTarget,
+                  child: Center(child: OmiSpinner(size: OmiSpinnerSize.small)),
+                )
+              : OmiIconButton(
+                  key: ValueKey('phone_only_save_${recording.id}'),
+                  icon: const Icon(Icons.file_download_outlined, size: 20),
+                  label: l10n.phoneOnlySaveAudio,
+                  color: OmiColors.textSecondary,
+                  onPressed: onSave,
+                ),
+          if (tooOld)
+            OmiIconButton(
+              key: ValueKey('phone_only_delete_${recording.id}'),
+              icon: const Icon(Icons.delete_outline_rounded, size: 20),
+              label: l10n.deleteRecording,
+              isDestructive: true,
+              onPressed: onDelete,
+            ),
         ],
       ),
     );

@@ -12615,5 +12615,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{ಕೊನೆಯ ದಿನ} =1{1 ದಿನ ಉಳಿದಿದೆ} other{{count} ದಿನ ಉಳಿದಿವೆ}}",
     "phoneOnlyTranscribeAll": "ಎಲ್ಲವನ್ನೂ ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡಿ",
     "phoneOnlyTranscribeBoth": "ಎರಡನ್ನೂ ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡಿ",
-    "phoneOnlyRemindLater": "3 ದಿನಗಳಲ್ಲಿ ನೆನಪಿಸಿ"
+    "phoneOnlyRemindLater": "3 ದಿನಗಳಲ್ಲಿ ನೆನಪಿಸಿ",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

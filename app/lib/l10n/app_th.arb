@@ -5109,5 +5109,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{วันสุดท้าย} =1{เหลืออีก 1 วัน} other{เหลืออีก {count} วัน}}",
     "phoneOnlyTranscribeAll": "ถอดความทั้งหมด",
     "phoneOnlyTranscribeBoth": "ถอดความทั้งสองรายการ",
-    "phoneOnlyRemindLater": "เตือนฉันในอีก 3 วัน"
+    "phoneOnlyRemindLater": "เตือนฉันในอีก 3 วัน",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

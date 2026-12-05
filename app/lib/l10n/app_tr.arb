@@ -5144,5 +5144,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{Son gün} =1{1 gün kaldı} other{{count} gün kaldı}}",
     "phoneOnlyTranscribeAll": "Tümünü Yazıya Dök",
     "phoneOnlyTranscribeBoth": "İkisini de Yazıya Dök",
-    "phoneOnlyRemindLater": "3 Gün Sonra Hatırlat"
+    "phoneOnlyRemindLater": "3 Gün Sonra Hatırlat",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

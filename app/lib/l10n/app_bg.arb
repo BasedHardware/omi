@@ -5109,5 +5109,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{Последен ден} =1{Остава 1 ден} other{Остават {count} дни}}",
     "phoneOnlyTranscribeAll": "Транскрибирайте всички",
     "phoneOnlyTranscribeBoth": "Транскрибирайте и двата",
-    "phoneOnlyRemindLater": "Напомнете ми след 3 дни"
+    "phoneOnlyRemindLater": "Напомнете ми след 3 дни",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

@@ -173,6 +173,9 @@ class _Recordings extends ChangeNotifier implements LocalRecordingsProvider {
   bool isPlaying(LocalRecording recording) => false;
 
   @override
+  bool canPlay(LocalRecording recording) => true;
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
@@ -317,6 +320,8 @@ void main() {
   testWidgets('Home: the phone-only card and its sheet', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       final recordings = _Recordings([
+        // Past the 60-day limit: listed in the sheet as too old to transcribe, never counted.
+        _rec('ancient', DateTime(2026, 9, 28, 8, 5), 1500),
         _rec('old', DateTime(2026, 10, 19, 18, 40), 2280),
         _rec('new', DateTime(2026, 11, 30, 11, 15), 720),
       ]);
@@ -349,11 +354,13 @@ void main() {
       await shoot(tester, '004-mobile-ios-home-phone-only-cards');
 
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-      await tester.tap(find.byKey(const ValueKey('phone_only_alert_open')).first);
+      await tester.tap(find.byKey(const ValueKey('phone_only_alert_card')).first);
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 150));
       }
       expect(find.text('Transcribe Both'), findsOneWidget);
+      expect(find.text('Save All'), findsOneWidget);
+      expect(find.text('Too old to transcribe'), findsOneWidget);
       await shoot(tester, '005-mobile-ios-phone-only-sheet');
       await tester.pumpWidget(const SizedBox());
     });

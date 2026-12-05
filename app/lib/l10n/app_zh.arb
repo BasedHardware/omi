@@ -5109,5 +5109,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{最后一天} =1{剩 1 天} other{剩 {count} 天}}",
     "phoneOnlyTranscribeAll": "全部转录",
     "phoneOnlyTranscribeBoth": "两条都转录",
-    "phoneOnlyRemindLater": "3 天后提醒我"
+    "phoneOnlyRemindLater": "3 天后提醒我",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

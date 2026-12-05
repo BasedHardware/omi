@@ -5109,5 +5109,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{Posledný deň} =1{Zostáva 1 deň} other{Zostáva dní: {count}}}",
     "phoneOnlyTranscribeAll": "Prepísať všetky",
     "phoneOnlyTranscribeBoth": "Prepísať obe",
-    "phoneOnlyRemindLater": "Pripomenúť mi o 3 dni"
+    "phoneOnlyRemindLater": "Pripomenúť mi o 3 dni",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

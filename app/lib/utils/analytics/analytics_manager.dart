@@ -983,6 +983,7 @@ class AnalyticsManager {
     required int totalBytes,
     required bool claimsLiveCapture,
     String? recordingId,
+    bool heldForUser = false,
   }) =>
       track(
         'Recording Upload Started',
@@ -992,6 +993,7 @@ class AnalyticsManager {
           'file_count': fileCount,
           'total_bytes': totalBytes,
           'claims_live_capture': claimsLiveCapture,
+          'held_for_user': heldForUser,
           'upload_source': 'offline_audio_queue',
         },
       );
@@ -1004,6 +1006,7 @@ class AnalyticsManager {
     required double durationSeconds,
     required String result,
     String? recordingId,
+    bool heldForUser = false,
   }) =>
       track(
         'Recording Upload Completed',
@@ -1013,6 +1016,7 @@ class AnalyticsManager {
           'file_count': fileCount,
           'total_bytes': totalBytes,
           'claims_live_capture': claimsLiveCapture,
+          'held_for_user': heldForUser,
           'upload_source': 'offline_audio_queue',
           'duration_seconds': durationSeconds,
           'result': result,
@@ -1027,6 +1031,7 @@ class AnalyticsManager {
     required double durationSeconds,
     required String failureClass,
     String? recordingId,
+    bool heldForUser = false,
   }) =>
       track(
         'Recording Upload Failed',
@@ -1036,6 +1041,7 @@ class AnalyticsManager {
           'file_count': fileCount,
           'total_bytes': totalBytes,
           'claims_live_capture': claimsLiveCapture,
+          'held_for_user': heldForUser,
           'upload_source': 'offline_audio_queue',
           'duration_seconds': durationSeconds,
           'failure_class': failureClass,
@@ -2794,9 +2800,13 @@ class AnalyticsManager {
   void phoneOnlyAlertTapped({required String trigger}) =>
       track('Phone Only Alert Tapped', properties: {'trigger': trigger});
 
-  /// [via]: card (the ×) | remind (Remind Me in 3 Days).
+  /// [via]: swipe (old audio only) | remind (Remind Me in 3 Days).
   void phoneOnlyAlertDismissed({required String trigger, required String via}) =>
       track('Phone Only Alert Dismissed', properties: {'trigger': trigger, 'via': via});
+
+  /// A save of phone-only audio reached the share sheet. [source]: row | all.
+  void phoneOnlyAudioSaved({required int count, required String source}) =>
+      track('Phone Only Audio Saved', properties: {'count': count, 'source': source});
 
   /// [source]: settings | home_toast | day_page.
   void activityLogOpened({required String source}) => track('Activity Log Opened', properties: {'source': source});

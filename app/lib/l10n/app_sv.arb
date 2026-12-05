@@ -5109,5 +5109,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{Sista dagen} =1{1 dag kvar} other{{count} dagar kvar}}",
     "phoneOnlyTranscribeAll": "Transkribera alla",
     "phoneOnlyTranscribeBoth": "Transkribera båda",
-    "phoneOnlyRemindLater": "Påminn mig om 3 dagar"
+    "phoneOnlyRemindLater": "Påminn mig om 3 dagar",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

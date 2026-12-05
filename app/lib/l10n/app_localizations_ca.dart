@@ -17180,4 +17180,16 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get phoneOnlyRemindLater => 'Recorda-m\'ho d\'aquí a 3 dies';
+
+  @override
+  String get phoneOnlySaveAudio => 'Save audio';
+
+  @override
+  String get phoneOnlySaveAll => 'Save All';
+
+  @override
+  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+
+  @override
+  String get phoneOnlyTooOld => 'Too old to transcribe';
 }

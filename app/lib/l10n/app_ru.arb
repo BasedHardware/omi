@@ -5144,5 +5144,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{Последний день} =1{Остался 1 день} other{Осталось дней: {count}}}",
     "phoneOnlyTranscribeAll": "Расшифровать все",
     "phoneOnlyTranscribeBoth": "Расшифровать обе",
-    "phoneOnlyRemindLater": "Напомнить через 3 дня"
+    "phoneOnlyRemindLater": "Напомнить через 3 дня",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

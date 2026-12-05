@@ -5109,5 +5109,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{Paskutinė diena} =1{Liko 1 diena} other{Liko {count} dienos}}",
     "phoneOnlyTranscribeAll": "Transkribuoti visus",
     "phoneOnlyTranscribeBoth": "Transkribuoti abu",
-    "phoneOnlyRemindLater": "Priminti po 3 dienų"
+    "phoneOnlyRemindLater": "Priminti po 3 dienų",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

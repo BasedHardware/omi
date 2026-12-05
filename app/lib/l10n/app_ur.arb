@@ -12615,5 +12615,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{آخری دن} =1{1 دن باقی} other{{count} دن باقی}}",
     "phoneOnlyTranscribeAll": "سب کی ٹرانسکرپٹ کریں",
     "phoneOnlyTranscribeBoth": "دونوں کی ٹرانسکرپٹ کریں",
-    "phoneOnlyRemindLater": "3 دن بعد یاد دلائیں"
+    "phoneOnlyRemindLater": "3 دن بعد یاد دلائیں",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

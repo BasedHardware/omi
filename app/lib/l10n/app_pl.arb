@@ -5144,5 +5144,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{Ostatni dzień} =1{Został 1 dzień} other{Zostało dni: {count}}}",
     "phoneOnlyTranscribeAll": "Transkrybuj wszystkie",
     "phoneOnlyTranscribeBoth": "Transkrybuj oba",
-    "phoneOnlyRemindLater": "Przypomnij mi za 3 dni"
+    "phoneOnlyRemindLater": "Przypomnij mi za 3 dni",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

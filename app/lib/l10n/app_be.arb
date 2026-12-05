@@ -12615,5 +12615,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{Апошні дзень} =1{Застаўся 1 дзень} other{Засталося {count} дзён}}",
     "phoneOnlyTranscribeAll": "Расшыфраваць усе",
     "phoneOnlyTranscribeBoth": "Расшыфраваць абодва",
-    "phoneOnlyRemindLater": "Нагадаць праз 3 дні"
+    "phoneOnlyRemindLater": "Нагадаць праз 3 дні",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

@@ -5144,5 +5144,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{Hari terakhir} =1{1 hari tersisa} other{{count} hari tersisa}}",
     "phoneOnlyTranscribeAll": "Transkripsikan Semua",
     "phoneOnlyTranscribeBoth": "Transkripsikan Keduanya",
-    "phoneOnlyRemindLater": "Ingatkan Saya dalam 3 Hari"
+    "phoneOnlyRemindLater": "Ingatkan Saya dalam 3 Hari",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

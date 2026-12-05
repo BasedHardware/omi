@@ -353,6 +353,7 @@ void main() {
       'file_count': 2,
       'total_bytes': 4096,
       'claims_live_capture': true,
+      'held_for_user': false,
       'upload_source': 'offline_audio_queue',
       'app_platform': 'unknown',
       'app_version': '2.3.4',

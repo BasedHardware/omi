@@ -17232,4 +17232,16 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get phoneOnlyRemindLater => 'Ipaalala sa Akin sa Loob ng 3 Araw';
+
+  @override
+  String get phoneOnlySaveAudio => 'Save audio';
+
+  @override
+  String get phoneOnlySaveAll => 'Save All';
+
+  @override
+  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+
+  @override
+  String get phoneOnlyTooOld => 'Too old to transcribe';
 }

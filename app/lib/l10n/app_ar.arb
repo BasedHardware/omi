@@ -5109,5 +5109,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{اليوم الأخير} =1{يوم واحد متبقٍ} other{{count} أيام متبقية}}",
     "phoneOnlyTranscribeAll": "تفريغ الكل",
     "phoneOnlyTranscribeBoth": "تفريغ كليهما",
-    "phoneOnlyRemindLater": "ذكّرني بعد 3 أيام"
+    "phoneOnlyRemindLater": "ذكّرني بعد 3 أيام",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

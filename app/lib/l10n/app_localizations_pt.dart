@@ -17131,4 +17131,16 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get phoneOnlyRemindLater => 'Lembrar-me em 3 dias';
+
+  @override
+  String get phoneOnlySaveAudio => 'Save audio';
+
+  @override
+  String get phoneOnlySaveAll => 'Save All';
+
+  @override
+  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+
+  @override
+  String get phoneOnlyTooOld => 'Too old to transcribe';
 }

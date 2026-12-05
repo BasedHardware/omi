@@ -25,14 +25,14 @@
     {
       "file": "004-mobile-ios-home-phone-only-cards.png",
       "platform": "mobile-ios",
-      "description": "Home alert card for recordings kept only on this phone, in its three triggers: aging audio, a failed send, storage full",
+      "description": "Home phone-only rows on HomeRowShell (36pt tile, chevron, whole row tappable): old audio (swipes away), failed send and phone storage full (problems, no swipe, no X); Home shows one at a time",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
       "file": "005-mobile-ios-phone-only-sheet.png",
       "platform": "mobile-ios",
-      "description": "The sheet behind the card: each recording with play, date, length and days left; Transcribe Both and Remind Me in 3 Days",
+      "description": "Phone-only sheet: each recording has Save; a recording past 60 days says Too old to transcribe with Save and Delete; Transcribe Both skips it; Save All under Transcribe Both",
       "captured_by": "agent",
       "source": "visual-audit"
     },

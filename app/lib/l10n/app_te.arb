@@ -12615,5 +12615,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{చివరి రోజు} =1{1 రోజు మిగిలింది} other{{count} రోజులు మిగిలాయి}}",
     "phoneOnlyTranscribeAll": "అన్నింటినీ ట్రాన్స్‌క్రైబ్ చేయండి",
     "phoneOnlyTranscribeBoth": "రెండింటినీ ట్రాన్స్‌క్రైబ్ చేయండి",
-    "phoneOnlyRemindLater": "3 రోజుల తర్వాత గుర్తు చేయండి"
+    "phoneOnlyRemindLater": "3 రోజుల తర్వాత గుర్తు చేయండి",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

@@ -5109,5 +5109,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{आख़िरी दिन} =1{1 दिन बाक़ी} other{{count} दिन बाक़ी}}",
     "phoneOnlyTranscribeAll": "सभी ट्रांसक्राइब करें",
     "phoneOnlyTranscribeBoth": "दोनों ट्रांसक्राइब करें",
-    "phoneOnlyRemindLater": "3 दिन बाद मुझे याद दिलाएं"
+    "phoneOnlyRemindLater": "3 दिन बाद मुझे याद दिलाएं",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

@@ -12615,5 +12615,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{கடைசி நாள்} =1{1 நாள் மீதுள்ளது} other{{count} நாட்கள் மீதுள்ளன}}",
     "phoneOnlyTranscribeAll": "அனைத்தையும் எழுத்துப்பெயர்க்கவும்",
     "phoneOnlyTranscribeBoth": "இரண்டையும் எழுத்துப்பெயர்க்கவும்",
-    "phoneOnlyRemindLater": "3 நாட்களில் நினைவூட்டவும்"
+    "phoneOnlyRemindLater": "3 நாட்களில் நினைவூட்டவும்",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

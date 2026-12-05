@@ -5109,5 +5109,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{Ultima zi} =1{Mai este 1 zi} other{Mai sunt {count} zile}}",
     "phoneOnlyTranscribeAll": "Transcrie tot",
     "phoneOnlyTranscribeBoth": "Transcrie ambele",
-    "phoneOnlyRemindLater": "Amintește-mi în 3 zile"
+    "phoneOnlyRemindLater": "Amintește-mi în 3 zile",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

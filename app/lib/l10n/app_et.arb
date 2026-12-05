@@ -5109,5 +5109,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{Viimane päev} =1{1 päev alles} other{{count} päeva alles}}",
     "phoneOnlyTranscribeAll": "Transkribeeri kõik",
     "phoneOnlyTranscribeBoth": "Transkribeeri mõlemad",
-    "phoneOnlyRemindLater": "Meenuta 3 päeva pärast"
+    "phoneOnlyRemindLater": "Meenuta 3 päeva pärast",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

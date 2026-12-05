@@ -5109,5 +5109,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{Τελευταία ημέρα} =1{Απομένει 1 ημέρα} other{Απομένουν {count} ημέρες}}",
     "phoneOnlyTranscribeAll": "Μεταγραφή όλων",
     "phoneOnlyTranscribeBoth": "Μεταγραφή και των δύο",
-    "phoneOnlyRemindLater": "Υπενθυμίστε μου σε 3 ημέρες"
+    "phoneOnlyRemindLater": "Υπενθυμίστε μου σε 3 ημέρες",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

@@ -12615,5 +12615,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{শেষ দিন} =1{১ দিন বাকি} other{{count} দিন বাকি}}",
     "phoneOnlyTranscribeAll": "সব ট্রান্সক্রাইব করুন",
     "phoneOnlyTranscribeBoth": "দুটোই ট্রান্সক্রাইব করুন",
-    "phoneOnlyRemindLater": "৩ দিন পরে মনে করিয়ে দিন"
+    "phoneOnlyRemindLater": "৩ দিন পরে মনে করিয়ে দিন",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

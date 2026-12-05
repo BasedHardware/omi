@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart' show ShareResultStatus;
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/l10n/app_localizations.dart';
@@ -33,6 +34,27 @@ class _Recordings extends ChangeNotifier implements LocalRecordingsProvider {
   Future<LocalUploadOutcome> upload(LocalRecording rec) async {
     sent.add(rec.id);
     return answer;
+  }
+
+  final saved = <List<String>>[];
+  final deleted = <String>[];
+
+  @override
+  bool canPlay(LocalRecording r) => true;
+
+  @override
+  Future<ShareResultStatus> saveAudio(List<LocalRecording> recordings) async {
+    saved.add([for (final r in recordings) r.id]);
+    return ShareResultStatus.success;
+  }
+
+  @override
+  Future<void> delete(LocalRecording rec) async {
+    deleted.add(rec.id);
+    recordings = [
+      for (final r in _recordings)
+        if (r.id != rec.id) r,
+    ];
   }
 
   @override
@@ -79,12 +101,47 @@ void main() {
   });
 
   test('Transcribe all sends a waiting recording, and a failed one only when sending again can help', () {
-    expect(sendableFromPhone(_rec('w', LocalRecordingState.pending), onDeviceActive: false), isTrue);
-    expect(sendableFromPhone(_rec('w', LocalRecordingState.pending), onDeviceActive: true), isFalse,
+    final now = DateTime.now();
+    bool sendable(LocalRecording r, {bool onDevice = false}) =>
+        sendableFromPhone(r, onDeviceActive: onDevice, now: now);
+    expect(sendable(_rec('w', LocalRecordingState.pending)), isTrue);
+    expect(sendable(_rec('w', LocalRecordingState.pending), onDevice: true), isFalse,
         reason: 'on-device transcription owns the waiting ones');
-    expect(sendableFromPhone(_rec('f', LocalRecordingState.failed), onDeviceActive: false), isTrue);
-    expect(
-        sendableFromPhone(_rec('t', LocalRecordingState.failed, retryCanHelp: false), onDeviceActive: false), isFalse);
+    expect(sendable(_rec('f', LocalRecordingState.failed)), isTrue);
+    expect(sendable(_rec('t', LocalRecordingState.failed, retryCanHelp: false)), isFalse);
+    expect(sendable(_rec('old', LocalRecordingState.pending, minutesAgo: 59 * 24 * 60)), isTrue);
+    expect(sendable(_rec('too-old', LocalRecordingState.pending, minutesAgo: 60 * 24 * 60 + 5)), isFalse,
+        reason: 'the server no longer takes audio 60 days old');
+    expect(sendable(_rec('too-old', LocalRecordingState.failed, minutesAgo: 61 * 24 * 60)), isFalse);
+  });
+
+  testWidgets('a recording too old to transcribe says so, is not sent, and offers Save and Delete', (tester) async {
+    final recordings = _Recordings([
+      _rec('waiting', LocalRecordingState.pending),
+      _rec('ancient', LocalRecordingState.failed, minutesAgo: 70 * 24 * 60),
+    ]);
+    await tester.pumpWidget(_app(recordings, const OnThisPhoneSection()));
+    await _frames(tester);
+    expect(find.text('Too old to transcribe'), findsOneWidget);
+    expect(find.byKey(const ValueKey('rec_retry_ancient')), findsNothing, reason: 'no Try Again past the limit');
+
+    await tester.tap(find.byKey(const Key('activity_transcribe_all')));
+    await _frames(tester);
+    expect(recordings.sent, ['waiting'], reason: 'Transcribe all skips it');
+
+    await tester.tap(find.byKey(const ValueKey('rec_save_ancient')));
+    await _frames(tester);
+    expect(recordings.saved, [
+      ['ancient']
+    ]);
+    expect(recordings.recordings.map((r) => r.id), contains('ancient'), reason: 'saving keeps the recording');
+
+    await tester.tap(find.byKey(const ValueKey('rec_delete_ancient')));
+    await _frames(tester);
+    expect(recordings.deleted, isEmpty, reason: 'deleting asks first');
+    await tester.tap(find.text('Delete').last);
+    await _frames(tester);
+    expect(recordings.deleted, ['ancient']);
   });
 
   testWidgets('the section counts them, Transcribe all sends the sendable ones, and nothing shows when empty',

@@ -5109,5 +5109,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{Останній день} =1{Залишився 1 день} other{Залишилося {count} днів}}",
     "phoneOnlyTranscribeAll": "Транскрибувати все",
     "phoneOnlyTranscribeBoth": "Транскрибувати обидва",
-    "phoneOnlyRemindLater": "Нагадати за 3 дні"
+    "phoneOnlyRemindLater": "Нагадати за 3 дні",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

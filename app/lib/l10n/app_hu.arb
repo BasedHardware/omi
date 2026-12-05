@@ -5205,5 +5205,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{Utolsó nap} =1{1 nap maradt} other{{count} nap maradt}}",
     "phoneOnlyTranscribeAll": "Összes átírása",
     "phoneOnlyTranscribeBoth": "Mindkettő átírása",
-    "phoneOnlyRemindLater": "Emlékeztess 3 nap múlva"
+    "phoneOnlyRemindLater": "Emlékeztess 3 nap múlva",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

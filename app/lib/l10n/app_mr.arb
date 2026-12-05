@@ -12615,5 +12615,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{शेवटचा दिवस} =1{1 दिवस बाकी} other{{count} दिवस बाकी}}",
     "phoneOnlyTranscribeAll": "सर्व ट्रान्सक्राइब करा",
     "phoneOnlyTranscribeBoth": "दोन्ही ट्रान्सक्राइब करा",
-    "phoneOnlyRemindLater": "3 दिवसांनी आठवण करा"
+    "phoneOnlyRemindLater": "3 दिवसांनी आठवण करा",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

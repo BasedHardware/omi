@@ -67,12 +67,18 @@ reader leaves, or that fails, closes the plans sheet back to Home
   (failed conversations with Try Again, capture problems, recordings kept only on this phone
   with Transcribe all, older processing). A failed conversation is also listed, with Try Again,
   on its Day page.
-- Recordings kept only on this phone are normal and stay off Home, except for one alert card in
-  the prompt slot (`PhoneOnlyAlertCard`) when waiting has become a problem: a send failed and
-  trying again can help, the oldest is 45+ days old, or storage paused recording. Never while
-  one is sending or processing or on-device transcription works through them. × or Remind Me in
-  3 Days hides it for 3 days unless a new trigger appears, and never past the day before the
-  oldest recording's 60-day limit.
+- Recordings kept only on this phone are normal and stay off Home, except for one row in the
+  prompt slot (`PhoneOnlyAlertCard`, a `HomeRowShell` with a chevron) when waiting has become a
+  problem: a send failed and trying again can help, the oldest recording that can still be sent
+  is 45 to 59 days old, or storage paused recording. Never while one is sending or processing or
+  on-device transcription works through them. A failed send and paused recording are problems:
+  no swipe, no ×, the row stays until fixed. Old audio alone swipes away; that, or Remind Me in 3
+  Days in its sheet, hides it for 3 days unless a new trigger appears, and never past the day
+  before the oldest recording's 60-day limit. Recordings 60 days old or older never show on Home
+  and never count in the row; its sheet and the Activity log list them as "Too old to
+  transcribe" with Save and Delete (no Transcribe or Try Again). Save shares WAV files through the
+  system share sheet (one per recording, or Save All in one sheet) and never changes custody.
+  Nothing is deleted on its own.
 - The calendar opens Your days (`YourDaysPage`): Week day cards and a Month heat map whose day or
   range opens recaps, chat scoped to those dates, or Home filtered to them.
 - A row that fails while Home is on screen leaves with one toast, "Couldn't finish …", whose

@@ -5109,5 +5109,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{마지막 날} =1{1일 남음} other{{count}일 남음}}",
     "phoneOnlyTranscribeAll": "모두 변환하기",
     "phoneOnlyTranscribeBoth": "둘 다 변환하기",
-    "phoneOnlyRemindLater": "3일 후에 알림"
+    "phoneOnlyRemindLater": "3일 후에 알림",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }

@@ -29906,6 +29906,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Remind Me in 3 Days'**
   String get phoneOnlyRemindLater;
+
+  /// Accessibility label of the save (download) icon on one recording kept only on this phone. Saves the recording's audio as a WAV file through the system share sheet (Save to Files on iOS).
+  ///
+  /// In en, this message translates to:
+  /// **'Save audio'**
+  String get phoneOnlySaveAudio;
+
+  /// Button (Title Case) under Transcribe All in the 'Only on this phone' sheet: saves the audio of every listed recording as WAV files in one system share sheet.
+  ///
+  /// In en, this message translates to:
+  /// **'Save All'**
+  String get phoneOnlySaveAll;
+
+  /// Error toast when building or sharing the WAV file for a recording kept only on this phone fails.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t save the audio.'**
+  String get phoneOnlySaveFailed;
+
+  /// Status line of a recording kept only on this phone that is 60 or more days old: the server no longer transcribes it, so it can only be saved or deleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Too old to transcribe'**
+  String get phoneOnlyTooOld;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

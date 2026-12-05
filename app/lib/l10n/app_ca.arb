@@ -5109,5 +5109,9 @@
     "phoneOnlyDaysLeft": "{count, plural, =0{Últim dia} =1{Queda 1 dia} other{Queden {count} dies}}",
     "phoneOnlyTranscribeAll": "Transcriu-ho tot",
     "phoneOnlyTranscribeBoth": "Transcriu ambdues",
-    "phoneOnlyRemindLater": "Recorda-m'ho d'aquí a 3 dies"
+    "phoneOnlyRemindLater": "Recorda-m'ho d'aquí a 3 dies",
+    "phoneOnlySaveAudio": "Save audio",
+    "phoneOnlySaveAll": "Save All",
+    "phoneOnlySaveFailed": "Couldn't save the audio.",
+    "phoneOnlyTooOld": "Too old to transcribe"
 }
