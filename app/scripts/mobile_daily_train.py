@@ -716,9 +716,11 @@ def promote_ios_beta(
 
     import urllib.parse
 
+    # Top-level /v1/betaGroups supports filter[app] and filter[name]
+    # (the /v1/apps/{id}/betaGroups relationship endpoint does not).
     status, groups_payload = rest_call(
         "GET",
-        f"/v1/apps/{APP_ID}/betaGroups?filter%5Bname%5D={urllib.parse.quote(target_group)}",
+        f"/v1/betaGroups?filter%5Bapp%5D={APP_ID}&filter%5Bname%5D={urllib.parse.quote(target_group)}",
     )
     if status != 200:
         raise TrainError(f"App Store Connect betaGroups lookup failed for {target_group!r}: HTTP {status}")
@@ -730,13 +732,15 @@ def promote_ios_beta(
         raise TrainError(f"expected exactly one TestFlight beta group named {target_group!r}, found {len(groups)}")
     group_id = _resource_id(groups[0])
 
-    # Check if this exact build is already assigned to the external group.
-    status, assigned_payload = rest_call(
+    # Check group membership through the build resource (same pattern as
+    # mobile_testflight_canary.build_beta; /v1/betaGroups/{id}/builds rejects filter[id]).
+    status, build_payload = rest_call(
         "GET",
-        f"/v1/betaGroups/{group_id}/builds?filter%5Bid%5D={urllib.parse.quote(candidate.build_id)}&limit=5",
+        f"/v1/builds/{urllib.parse.quote(candidate.build_id)}?include=betaGroups&limit%5BbetaGroups%5D=50",
     )
     if status != 200:
-        raise TrainError(f"App Store Connect beta group builds lookup failed: HTTP {status}")
+        raise TrainError(f"App Store Connect build betaGroups lookup failed: HTTP {status}")
+    rel_groups = (((build_payload.get("data") or {}).get("relationships") or {}).get("betaGroups") or {}).get("data") or []
     def _ios_canary_builds_with_live(beta_build: str) -> list[str]:
         builds = [beta_build]
         try:
@@ -753,9 +757,7 @@ def promote_ios_beta(
             pass
         return builds
 
-    already = any(
-        isinstance(b, dict) and b.get("id") == candidate.build_id for b in (assigned_payload.get("data") or [])
-    )
+    already = any(isinstance(g, dict) and g.get("id") == group_id for g in rel_groups)
     if already:
         if not dry_run:
             # Retry Beta App Review submission in case a prior run assigned the group
@@ -1235,6 +1237,12 @@ def run_ios(
                     f"ios=hold (live {state.live_version} phased rollout is PAUSED — the operator brake; "
                     f"releasing approved {pending.version} is deferred until it is resumed)"
                 )
+            pending_build = ios_version_build_number(pending.id)
+            pending_verdict = evaluate_rollout_health("ios", build=pending_build, stage="admit")
+            if pending_verdict.should_halt:
+                return f"ios=blocked-health {pending.version} ({pending_build}) ({pending_verdict.summary})"
+            if pending_verdict.should_hold:
+                return f"ios=held-health {pending.version} ({pending_build}) ({pending_verdict.summary})"
             if dry_run:
                 return (
                     f"ios=dry-run:release-approved {pending.version} "

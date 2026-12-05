@@ -44,6 +44,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
@@ -64,6 +65,7 @@ jobs:
 
       - name: Start the Codemagic rollout advance
         env:
+          GH_TOKEN: ${{ github.token }}
           CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
           TRAIN_PLATFORM: ${{ inputs.platform || 'both' }}
           TRAIN_DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}

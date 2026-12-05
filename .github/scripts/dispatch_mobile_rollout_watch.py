@@ -13,19 +13,65 @@ for any live rollout on iOS and Android independently:
 
 Because the production train runs 2x/week (Tue/Thu) and each advance tick runs
 the deterministic health gate directly, there is no global 26-hour cross-platform
-ladder freeze. Optional `ios_pin` / `canary_only` parameters remain supported
-for SCA-6858 TestFlight Everyone canary retries.
+ladder freeze. Best-effort recovery of the latest `ios-pin=...` from the most
+recent successful live `mobile_daily_train.yml` run preserves SCA-6858
+TestFlight Everyone canary retries without ever blocking or freezing rollouts.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import re
+import subprocess
 import sys
 
 from dispatch_mobile_daily_train import BUILDS_API, PIN_RE, PLATFORMS, SKIP_PIN, DispatchError, _api_post
 
 WORKFLOW_ID = "mobile-rollout-advance"
+IOS_PIN_IN_TITLE_RE = re.compile(r"\bios-pin=([0-9]+\.[0-9]+\.[0-9]+/[1-9][0-9]*)\b")
+
+
+def latest_ios_canary_pin() -> str:
+    """Best-effort lookup of the latest live `ios-pin=X.Y.Z/build` for SCA-6858 retries.
+
+    Never raises or freezes the rollout ladder: if GitHub is unavailable or the
+    newest live train run carries no `ios-pin`, returns "".
+    """
+    repository = os.environ.get("GITHUB_REPOSITORY", "BasedHardware/omi")
+    try:
+        result = subprocess.run(
+            [
+                "gh",
+                "api",
+                "--method",
+                "GET",
+                f"repos/{repository}/actions/workflows/mobile_daily_train.yml/runs",
+                "-f",
+                "branch=main",
+                "-f",
+                "status=success",
+                "-f",
+                "per_page=10",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=20,
+        )
+        runs = (json.loads(result.stdout) or {}).get("workflow_runs") or []
+    except Exception:  # noqa: BLE001 - best-effort only; never blocks rollout watch
+        return ""
+    for run in runs:
+        if not isinstance(run, dict) or run.get("conclusion") != "success":
+            continue
+        title = str(run.get("display_title") or "")
+        if "dry-run=true" in title or "mode=promote-beta" in title:
+            continue
+        match = IOS_PIN_IN_TITLE_RE.search(title)
+        return match.group(1) if match else ""
+    return ""
 
 
 def build_payload(
@@ -110,6 +156,7 @@ def main(argv: list[str] | None = None) -> int:
     if not token:
         print("CODEMAGIC_API_TOKEN is required", file=sys.stderr)
         return 1
+    ios_pin = args.ios_pin.strip() or (latest_ios_canary_pin() if args.platform in ("ios", "both") else "")
     try:
         build_id = dispatch(
             args.app_id,
@@ -117,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
             dry_run=args.dry_run == "true",
             platform=args.platform,
             capture_health_override=args.capture_health_override,
-            ios_pin=args.ios_pin,
+            ios_pin=ios_pin,
         )
     except DispatchError as error:
         print(f"dispatch failed: {error}", file=sys.stderr)

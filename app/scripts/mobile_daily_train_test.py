@@ -2124,10 +2124,10 @@ class CaptureHealthWiringTests(unittest.TestCase):
 
         def fake_rest(method, path, body=None):
             rest_calls.append((method, path, body))
-            if method == "GET" and "/betaGroups?" in path:
+            if method == "GET" and path.startswith("/v1/betaGroups?filter%5Bapp%5D="):
                 return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Discord Folks"}}]}
-            if method == "GET" and "/betaGroups/grp-discord/builds" in path:
-                return 200, {"data": []}
+            if method == "GET" and path.startswith("/v1/builds/build-1695?include=betaGroups"):
+                return 200, {"data": {"id": "build-1695", "relationships": {"betaGroups": {"data": []}}}}
             if method == "POST" and path == "/v1/betaBuildLocalizations":
                 return 201, {"data": {"id": "loc-1"}}
             if method == "POST" and path == "/v1/betaGroups/grp-discord/relationships/builds":
@@ -2144,10 +2144,10 @@ class CaptureHealthWiringTests(unittest.TestCase):
 
         # Second run sees the build already assigned -> retries Beta App Review (409 OK), does not re-add to group
         def fake_rest_already(method, path, body=None):
-            if method == "GET" and "/betaGroups?" in path:
+            if method == "GET" and path.startswith("/v1/betaGroups?filter%5Bapp%5D="):
                 return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Discord Folks"}}]}
-            if method == "GET" and "/betaGroups/grp-discord/builds" in path:
-                return 200, {"data": [{"id": "build-1695"}]}
+            if method == "GET" and path.startswith("/v1/builds/build-1695?include=betaGroups"):
+                return 200, {"data": {"id": "build-1695", "relationships": {"betaGroups": {"data": [{"id": "grp-discord"}]}}}}
             if method == "POST" and path == "/v1/betaAppReviewSubmissions":
                 return 409, {"errors": [{"detail": "already submitted"}]}
             raise AssertionError(f"should not re-add when already assigned: {method} {path}")
