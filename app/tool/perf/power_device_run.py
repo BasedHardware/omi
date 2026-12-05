@@ -95,10 +95,11 @@ class Runner:
         self.timeout = timeout
         self.log = []
 
-    def __call__(self, argv, check=True):
+    def __call__(self, argv, check=True, *, timeout=None):
         tokens = guard_argv(argv)
         self.log.append(tokens)
-        result = subprocess.run(tokens, capture_output=True, text=True, timeout=self.timeout)
+        limit = self.timeout if timeout is None else timeout
+        result = subprocess.run(tokens, capture_output=True, text=True, timeout=limit)
         if check and result.returncode != 0:
             raise RuntimeError(f'{shlex.join(tokens)} exited {result.returncode}: {result.stderr.strip()[:400]}')
         return result.stdout
@@ -405,6 +406,11 @@ def summarize_xctrace(tables, impact_columns=None):
     return measured
 
 
+def trace_timeout(seconds):
+    """Subprocess limit for a trace of `seconds`: the recording itself plus finalize/export headroom."""
+    return max(180, int(seconds) + 120)
+
+
 def ios_trial(run, udid, seconds, label, scenario, allow_charging, out, impact_columns=None):
     transport = ios_transport(run, udid)
     if transport is None:
@@ -421,17 +427,20 @@ def ios_trial(run, udid, seconds, label, scenario, allow_charging, out, impact_c
     pid = ios_dev_pid(run, udid, IOS_DEV_BUNDLE)
     trace = Path(out) / f'{label}.trace'
     run(['xcrun', 'xctrace', 'record', '--device', udid, '--template', 'Power Profiler',
-         '--attach', str(pid), '--time-limit', f'{int(seconds)}s', '--output', str(trace), '--no-prompt'])
+         '--attach', str(pid), '--time-limit', f'{int(seconds)}s', '--output', str(trace), '--no-prompt'],
+        timeout=trace_timeout(seconds))
     if ios_dev_pid(run, udid, IOS_DEV_BUNDLE) != pid:
         raise AdmissionError('the DEV app restarted during the trial; the attached trace is invalid')
     end_charging = ios_battery(run, udid, transport)
     if end_charging is not False and not allow_charging:
         raise AdmissionError(f'{udid} battery was {"charging" if end_charging else "unverified"} at the end of '
                              'the trial; rerun unplugged')
-    schemas = parse_xctrace_toc(run(['xcrun', 'xctrace', 'export', '--input', str(trace), '--toc']))
+    schemas = parse_xctrace_toc(run(['xcrun', 'xctrace', 'export', '--input', str(trace), '--toc'],
+                                    timeout=trace_timeout(seconds)))
     wanted = [s for s in schemas if any(word in s.lower() for word in ('power', 'energy', 'cpu', 'network'))]
     tables = [parse_xctrace_table(run(['xcrun', 'xctrace', 'export', '--input', str(trace), '--xpath',
-                                       f'/trace-toc/run[@number="1"]/data/table[@schema="{schema}"]']))
+                                       f'/trace-toc/run[@number="1"]/data/table[@schema="{schema}"]'],
+                                      timeout=trace_timeout(seconds)))
               for schema in wanted]
     summary = scorer.score({'tier': 'device', 'platform': 'ios', 'label': label, 'scenario': scenario,
                             'duration_s': seconds, 'unavailable': ['radio', 'cpu', 'ble', 'disk', 'wake']})

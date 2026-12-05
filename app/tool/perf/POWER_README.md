@@ -110,7 +110,7 @@ returns a `power.rails` trace config for deeper attribution. Batterystats is
 never reset.
 
 iOS per trial: `xcrun xctrace record --template 'Power Profiler' --attach <DEV
-Runner PID>` for `--seconds`, then `xctrace export` of every power/energy/CPU/
+Runner PID>` for `--seconds` (subprocess limit `max(180, seconds + 120)`), then `xctrace export` of every power/energy/CPU/
 network table. Instruments column mnemonics change between Xcode releases, so
 the receipt keeps raw per-column stats and the headline (`power_impact`) is the
 mean per-row sum of `*impact*` columns, overridable with `--xctrace-impact-column`.
@@ -127,7 +127,7 @@ deltas or null:
 
 | Property | Null unless |
 |---|---|
-| `interval_charge_uah_drop` | both endpoints known, same boot, discharging at both endpoints, no charging callback, counter did not rise |
+| `interval_charge_uah_drop` | both endpoints known, same boot and Dart process, discharging at both endpoints, the native plug/unplug observer (`charging_coverage_known`) attached at or before the previous read and saw no charge since it (`last_charging_elapsed_ms`), no charging callback, counter did not rise |
 | `interval_app_cpu_ms` | same Dart process (per-process token), counter did not decrease |
 | `interval_app_tx_bytes` / `interval_app_rx_bytes` | same boot, counter did not decrease |
 

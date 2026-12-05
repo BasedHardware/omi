@@ -3,18 +3,32 @@ package com.friend.ios.ondevice
 import android.content.Intent
 import android.net.TrafficStats
 import android.os.BatteryManager
+import android.os.Looper
 import android.provider.Settings
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class PhoneBatteryChannelTest {
     private val context get() = RuntimeEnvironment.getApplication()
+
+    @After fun detachObserver() {
+        repeat(4) { PhoneBatteryChannel.detachChargingObserver() }
+    }
+
+    private fun broadcast(action: String) {
+        context.sendBroadcast(Intent(action))
+        shadowOf(Looper.getMainLooper()).idle()
+    }
 
     private fun stickyBattery(level: Int = 40, scale: Int = 100, plugged: Int = 0) {
         @Suppress("DEPRECATION")
@@ -54,6 +68,61 @@ class PhoneBatteryChannelTest {
     @Test fun bootCountIsReadWhenPresent() {
         Settings.Global.putInt(context.contentResolver, Settings.Global.BOOT_COUNT, 7)
         assertEquals(7, PhoneBatteryChannel.appCounters(context)["boot_count"])
+    }
+
+    @Test fun withoutObserverChargingCoverageIsUnknown() {
+        stickyBattery(plugged = 0)
+        val snapshot = PhoneBatteryChannel.snapshot(context)!!
+        assertEquals(false, snapshot["charging_coverage_known"])
+        assertNull(snapshot["charging_coverage_since_elapsed_ms"])
+        assertNull(snapshot["last_charging_elapsed_ms"])
+    }
+
+    @Test fun cleanDischargeHasCoverageAndNoChargeObserved() {
+        PhoneBatteryChannel.attachChargingObserver(context)
+        stickyBattery(plugged = 0)
+        val snapshot = PhoneBatteryChannel.snapshot(context)!!
+        assertEquals(true, snapshot["charging_coverage_known"])
+        assertTrue((snapshot["charging_coverage_since_elapsed_ms"] as Long) <= (snapshot["elapsed_realtime_ms"] as Long))
+        assertNull(snapshot["last_charging_elapsed_ms"])
+    }
+
+    @Test fun chargeCycleBetweenDischargingReadsIsRecorded() {
+        PhoneBatteryChannel.attachChargingObserver(context)
+        stickyBattery(plugged = 0)
+        val before = PhoneBatteryChannel.snapshot(context)!!
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(5))
+        broadcast(Intent.ACTION_POWER_CONNECTED)
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(5))
+        broadcast(Intent.ACTION_POWER_DISCONNECTED)
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(5))
+        val after = PhoneBatteryChannel.snapshot(context)!!
+        assertEquals(false, after["battery_charging"])
+        val lastCharging = after["last_charging_elapsed_ms"] as Long
+        assertTrue(lastCharging > (before["elapsed_realtime_ms"] as Long))
+        assertTrue(lastCharging < (after["elapsed_realtime_ms"] as Long))
+    }
+
+    @Test fun chargingReadCountsAsObservedCharge() {
+        PhoneBatteryChannel.attachChargingObserver(context)
+        stickyBattery(plugged = BatteryManager.BATTERY_PLUGGED_AC)
+        val snapshot = PhoneBatteryChannel.snapshot(context)!!
+        assertEquals(snapshot["elapsed_realtime_ms"], snapshot["last_charging_elapsed_ms"])
+    }
+
+    @Test fun observerIsRefCountedAndDetachClearsCoverage() {
+        PhoneBatteryChannel.attachChargingObserver(context)
+        PhoneBatteryChannel.attachChargingObserver(context)
+        PhoneBatteryChannel.detachChargingObserver()
+        broadcast(Intent.ACTION_POWER_CONNECTED)
+        assertEquals(true, PhoneBatteryChannel.chargingCoverage(false)["charging_coverage_known"])
+        assertNotNull(PhoneBatteryChannel.chargingCoverage(false)["last_charging_elapsed_ms"])
+        PhoneBatteryChannel.detachChargingObserver()
+        val detached = PhoneBatteryChannel.chargingCoverage(false)
+        assertEquals(false, detached["charging_coverage_known"])
+        assertNull(detached["last_charging_elapsed_ms"])
+        broadcast(Intent.ACTION_POWER_CONNECTED) // unregistered: no longer observed
+        assertNull(PhoneBatteryChannel.chargingCoverage(false)["last_charging_elapsed_ms"])
     }
 
     @Test fun unsupportedCountersBecomeNullNeverZero() {

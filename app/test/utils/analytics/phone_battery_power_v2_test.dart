@@ -90,6 +90,9 @@ void main() {
       'app_uid_tx_bytes': 10000,
       'app_uid_rx_bytes': 20000,
       'boot_count': 7,
+      // Native plug/unplug observer attached before the first read; no charge seen.
+      'charging_coverage_known': true,
+      'charging_coverage_since_elapsed_ms': 0,
     };
     sampler = build();
   });
@@ -209,7 +212,7 @@ void main() {
     final stored = jsonDecode(prefs.getString(PhoneBatterySampleTelemetry.snapshotKey)!) as Map<String, dynamic>;
     await prefs.setString(PhoneBatterySampleTelemetry.snapshotKey, jsonEncode({...stored, 'process': 'other'}));
     await prefs.remove(PhoneBatterySampleTelemetry.lastSampleKey);
-    counters = {...counters, 'app_cpu_ms': 9000, 'app_uid_tx_bytes': 10500};
+    counters = {...counters, 'app_cpu_ms': 9000, 'app_uid_tx_bytes': 10500, 'charge_counter_uah': 2990000};
     now = now.add(const Duration(minutes: 15));
     elapsedMs += const Duration(minutes: 15).inMilliseconds;
     sampler = build();
@@ -218,6 +221,8 @@ void main() {
     expect(sample['battery_interval_validity'], 'same_build');
     expect(sample['interval_app_cpu_ms'], isNull);
     expect(sample['interval_app_tx_bytes'], 500);
+    // A restart could hide an unobserved charge cycle: no charge drop either.
+    expect(sample['interval_charge_uah_drop'], isNull);
     sampler.dispose();
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
@@ -231,6 +236,48 @@ void main() {
     expect(afterPlug['interval_charge_uah_drop'], isNull); // previous endpoint was charging
     final clean = await nextTimerSample(tester, {'charge_counter_uah': 2970000});
     expect(clean['interval_charge_uah_drop'], 10000);
+    sampler.dispose();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('a charge cycle between two discharging samples voids the charge drop', (tester) async {
+    await foreground(tester);
+    final previousElapsed = elapsedMs;
+    // Plugged in and unplugged between reads: both endpoints report charging=false.
+    final second = await nextTimerSample(tester, {
+      'charge_counter_uah': 2995000,
+      'last_charging_elapsed_ms': previousElapsed + const Duration(minutes: 7).inMilliseconds,
+    });
+    expect(second['battery_charging'], isFalse);
+    expect(second['previous_battery_charging'], isFalse);
+    expect(second['interval_charge_uah_drop'], isNull);
+    expect(second['interval_app_cpu_ms'], 0); // other counters are unaffected
+    // The next interval has no charge after its start and is valid again.
+    final third = await nextTimerSample(tester, {'charge_counter_uah': 2985000});
+    expect(third['interval_charge_uah_drop'], 10000);
+    sampler.dispose();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('clean same-process discharge with charging coverage emits the exact drop', (tester) async {
+    await foreground(tester);
+    final second = await nextTimerSample(tester, {'charge_counter_uah': 2987654});
+    expect(second['interval_charge_uah_drop'], 12346);
+    sampler.dispose();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('missing or late charging coverage voids the charge drop', (tester) async {
+    counters = {...counters, 'charging_coverage_known': false, 'charging_coverage_since_elapsed_ms': null};
+    await foreground(tester);
+    final uncovered = await nextTimerSample(tester, {'charge_counter_uah': 2990000});
+    expect(uncovered['interval_charge_uah_drop'], isNull);
+    // Observer (re)attached after the previous read: the start of the interval was unobserved.
+    final late = await nextTimerSample(tester, {
+      'charge_counter_uah': 2980000,
+      'charging_coverage_known': true,
+      'charging_coverage_since_elapsed_ms': elapsedMs + const Duration(minutes: 5).inMilliseconds,
+    });
+    expect(late['interval_charge_uah_drop'], isNull);
+    final covered = await nextTimerSample(tester, {'charge_counter_uah': 2970000});
+    expect(covered['interval_charge_uah_drop'], 10000);
     sampler.dispose();
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 

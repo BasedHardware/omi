@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+import unittest.mock
 
 spec = importlib.util.spec_from_file_location('power_device_run', Path(__file__).with_name('power_device_run.py'))
 device = importlib.util.module_from_spec(spec)
@@ -42,7 +43,7 @@ class FakeAndroid:
         self.cpu_scale = cpu_scale
         self.log = self.calls
 
-    def __call__(self, argv, check=True):
+    def __call__(self, argv, check=True, *, timeout=None):
         argv = device.guard_argv(argv)
         self.calls.append(argv)
         command = argv[4:] if argv[3:4] == ['shell'] else argv[3:]
@@ -289,10 +290,12 @@ class IosTests(unittest.TestCase):
         devices = {'result': {'devices': [{'hardwareProperties': {'udid': 'U1'},
                                            'connectionProperties': {'transportType': transport}}]}}
         calls = []
+        timeouts = {}
 
-        def run(argv, check=True):
+        def run(argv, check=True, *, timeout=None):
             argv = device.guard_argv(argv)
             calls.append(argv)
+            timeouts.setdefault(argv[2] if argv[:2] == ['xcrun', 'xctrace'] else argv[0], []).append(timeout)
             if argv[:4] == ['xcrun', 'devicectl', 'list', 'devices']:
                 return json.dumps(devices)
             if argv[3:5] == ['info', 'apps']:
@@ -314,6 +317,7 @@ class IosTests(unittest.TestCase):
                         '<key>BatteryCurrentCapacity</key><integer>80</integer></dict></plist>')
             raise AssertionError(argv)
         run.calls = calls
+        run.timeouts = timeouts
         return run
 
     def test_wireless_trial_attaches_to_dev_runner_only(self):
@@ -351,6 +355,25 @@ class IosTests(unittest.TestCase):
         self.assertTrue(summary['diagnostic_only'])
         self.assertEqual(summary['qualification_failure'], 'charging_unverified')
         self.assertIsNone(device.ios_battery(lambda argv, check=True: '<plist><dict/></plist>', 'U1', 'localNetwork'))
+
+    def test_long_trace_gets_a_subprocess_timeout_beyond_its_time_limit(self):
+        run = self.fake_ios('localNetwork')
+        with tempfile.TemporaryDirectory() as directory:
+            device.ios_trial(run, 'U1', 600, 'A1', 'idle', False, directory)
+        record = next(argv for argv in run.calls if argv[2] == 'record')
+        self.assertEqual(record[record.index('--time-limit') + 1], '600s')
+        self.assertEqual(len(run.timeouts['record']), 1)
+        self.assertGreater(run.timeouts['record'][0], 600)
+        self.assertTrue(all(limit > 600 for limit in run.timeouts['export']))
+        self.assertEqual(device.trace_timeout(30), 180)
+
+    def test_runner_applies_per_call_timeout_override(self):
+        runner = device.Runner(timeout=180)
+        completed = device.subprocess.CompletedProcess([], 0, stdout='ok', stderr='')
+        with unittest.mock.patch.object(device.subprocess, 'run', return_value=completed) as spawn:
+            runner(['xcrun', 'xctrace', 'version'])
+            runner(['xcrun', 'xctrace', 'version'], timeout=720)
+        self.assertEqual([call.kwargs['timeout'] for call in spawn.call_args_list], [180, 720])
 
     def test_wired_iphone_is_charging(self):
         with tempfile.TemporaryDirectory() as directory:

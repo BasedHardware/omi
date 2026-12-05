@@ -251,12 +251,32 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
         (elapsed == null || previousElapsed == null || elapsed >= previousElapsed);
     final sameProcess = previous != null && previous['process'] == _processToken;
     final dischargeOnly = previous?['charging'] == false && !charging && !chargingObserved;
+    // Two discharging endpoints do not rule out a charge in between. The native
+    // plug/unplug observer must have covered the whole interval (registered at or
+    // before the previous read, in this process) and seen no charge since it.
+    final coverageSince = _counter(battery['charging_coverage_since_elapsed_ms']);
+    final lastChargingElapsed = _counter(battery['last_charging_elapsed_ms']);
+    final hasChargingCoverage = battery['charging_coverage_known'] == true &&
+        coverageSince != null &&
+        previousElapsed != null &&
+        coverageSince <= previousElapsed;
+    final chargingDuringGap =
+        lastChargingElapsed != null && (previousElapsed == null || lastChargingElapsed >= previousElapsed);
     return {
       if (battery['charge_counter_uah'] is int)
         'interval_charge_uah_drop': () {
           final before = _counter(previous?['charge_uah']);
           final after = _counter(battery['charge_counter_uah']);
-          if (!sameBoot || !dischargeOnly || before == null || after == null || after > before) return null;
+          if (!sameBoot ||
+              !sameProcess ||
+              !hasChargingCoverage ||
+              chargingDuringGap ||
+              !dischargeOnly ||
+              before == null ||
+              after == null ||
+              after > before) {
+            return null;
+          }
           return before - after;
         }(),
       if (battery['app_cpu_ms'] is int)
