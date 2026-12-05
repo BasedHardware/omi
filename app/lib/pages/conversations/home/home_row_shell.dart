@@ -20,6 +20,7 @@ class HomeRowShell extends StatelessWidget {
     this.border,
     this.actionTrailing = false,
     this.margin = homeMargin,
+    this.titleMaxLines = 1,
   });
 
   /// Home's gap above a row and its sides.
@@ -51,6 +52,9 @@ class HomeRowShell extends StatelessWidget {
 
   /// Space around the card: [homeMargin] on Home, [listMargin] where the list has its own sides.
   final EdgeInsets margin;
+
+  /// A prompt whose title is its whole message may wrap to two lines; list rows keep one.
+  final int titleMaxLines;
 
   /// The subtitle style of every Home row, the conversation meta line included.
   static TextStyle get subtitleStyle => OmiType.subhead.copyWith(color: OmiColors.textTertiary);
@@ -105,7 +109,7 @@ class HomeRowShell extends StatelessWidget {
                         children: [
                           Text(title,
                               style: Theme.of(context).textTheme.titleMedium,
-                              maxLines: 1,
+                              maxLines: titleMaxLines,
                               overflow: TextOverflow.ellipsis),
                           if (line != null) ...[const SizedBox(height: 3), line],
                         ],
@@ -163,4 +167,88 @@ class HomeRowAction extends StatelessWidget {
           onPressed: busy ? null : onPressed,
         ),
       );
+}
+
+/// Home's second prompt shape, for a prompt that needs a sentence and a button rather than one tap:
+/// the same card as [HomeRowShell] (margin, `surface1`, `OmiRadius.xl`, 14pt padding, a tile at
+/// the start), then a title of up to two lines, an optional body line, its actions under the text,
+/// and an optional close button in the top corner.
+class HomeCalloutCard extends StatelessWidget {
+  const HomeCalloutCard({
+    super.key,
+    required this.tile,
+    required this.title,
+    this.body,
+    this.actions = const [],
+    this.onDismiss,
+    this.dismissLabel,
+    this.onTap,
+    this.margin = HomeRowShell.homeMargin,
+  });
+
+  final Widget tile;
+  final String title;
+  final String? body;
+
+  /// Compact pill buttons, the main one first.
+  final List<Widget> actions;
+
+  /// Shows the close button; null for a prompt that leaves only when it is resolved.
+  final VoidCallback? onDismiss;
+  final String? dismissLabel;
+
+  /// The whole card's tap, usually the same as the main action.
+  final VoidCallback? onTap;
+  final EdgeInsets margin;
+
+  @override
+  Widget build(BuildContext context) {
+    final body = this.body;
+    return Padding(
+      padding: margin,
+      child: Material(
+        color: OmiColors.surface1,
+        shape: const RoundedRectangleBorder(borderRadius: OmiRadius.xlAll),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            // The close button's 44pt target sits in the corner, so its side gets less padding.
+            padding: EdgeInsetsDirectional.fromSTEB(14, 14, onDismiss == null ? 14 : 4, 14),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                tile,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(title, style: OmiType.headline, maxLines: 2, overflow: TextOverflow.ellipsis),
+                      if (body != null) ...[
+                        const SizedBox(height: 2),
+                        Text(body, style: HomeRowShell.subtitleStyle),
+                      ],
+                      if (actions.isNotEmpty) ...[
+                        const SizedBox(height: OmiSpacing.sm),
+                        Wrap(spacing: OmiSpacing.xs, runSpacing: OmiSpacing.xs, children: actions),
+                      ],
+                    ],
+                  ),
+                ),
+                if (onDismiss != null)
+                  OmiIconButton(
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                    label: dismissLabel ?? MaterialLocalizations.of(context).closeButtonTooltip,
+                    color: OmiColors.textTertiary,
+                    onPressed: onDismiss,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

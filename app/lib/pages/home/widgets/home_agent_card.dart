@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/conversations/home/home_row_shell.dart';
+
 import 'package:omi/pages/settings/connect_agent/connect_agent_page.dart';
 import 'package:omi/pages/settings/connect_agent/connect_agent_widgets.dart';
 import 'package:omi/pages/settings/connect_agent/settings_gear_hint.dart';
@@ -100,104 +102,34 @@ class _AgentCardState extends State<_AgentCard> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final tools = widget.gate.aiTools ?? const <AiTool>{};
-    final chatApps = [AgentLogos.chatGpt, AgentLogos.claude];
-    // Lead with what the person said they use in onboarding.
-    final logos = <String?>[
-      ...(tools.contains(AiTool.claude) && !tools.contains(AiTool.chatgpt) ? chatApps.reversed : chatApps),
-      AgentLogos.muse,
-      for (final agent in ComputerAgent.values) AgentLogos.forAgent(KeyAgent.listed(agent)),
-      null,
-    ];
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, 0),
-      child: DecoratedBox(
-        key: const ValueKey('home_agent_card'),
-        decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.xlAll),
-        child: Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(OmiSpacing.md, OmiSpacing.xxs, OmiSpacing.xxs, OmiSpacing.md),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Expanded(child: _LogoRow(logos: logos)),
-                  const SizedBox(width: OmiSpacing.xs),
-                  OmiIconButton(
-                    key: const ValueKey('home_agent_card_dismiss'),
-                    icon: const Icon(Icons.close_rounded, size: 18),
-                    label: l10n.dismiss,
-                    color: OmiColors.textTertiary,
-                    onPressed: widget.onDismiss,
-                  ),
-                ],
-              ),
-              Padding(
-                padding: const EdgeInsetsDirectional.only(end: OmiSpacing.sm),
-                child: Row(
-                  children: [
-                    Expanded(child: Text(l10n.homeAgentCardTitle, style: OmiType.headline)),
-                    const SizedBox(width: OmiSpacing.md),
-                    OmiButton.secondary(
-                      key: const ValueKey('home_agent_card_connect'),
-                      label: l10n.connect,
-                      size: OmiButtonSize.compact,
-                      pill: true,
-                      onPressed: widget.onOpen,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
+    return HomeRowShell(
+      key: const ValueKey('home_agent_card'),
+      tile: AgentAppsTile(logos: homeAgentCardLogos(widget.gate.aiTools)),
+      title: l10n.homeAgentCardTitle,
+      titleMaxLines: 2,
+      onTap: widget.onOpen,
+      semanticsLabel: l10n.homeAgentCardTitle,
+      actionTrailing: true,
+      trailing: OmiIconButton(
+        key: const ValueKey('home_agent_card_dismiss'),
+        icon: const Icon(Icons.close_rounded, size: 18),
+        label: l10n.dismiss,
+        color: OmiColors.textTertiary,
+        onPressed: widget.onDismiss,
       ),
     );
   }
 }
 
-/// The apps and agents Omi connects to, side by side; they overlap only when the row is too narrow
-/// for all of them.
-class _LogoRow extends StatelessWidget {
-  const _LogoRow({required this.logos});
-
-  final List<String?> logos;
-
-  static const _size = 28.0;
-  static const _ring = 2.0;
-  static const _gap = 4.0;
-
-  @override
-  Widget build(BuildContext context) {
-    const tile = _size + _ring * 2;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final room = (constraints.maxWidth - tile) / (logos.length - 1);
-        final step = room.clamp(tile * 0.55, tile + _gap - _ring * 2);
-        return SizedBox(
-          height: tile,
-          width: tile + step * (logos.length - 1),
-          child: Stack(
-            // The first ring sits outside the row, so the first icon lines up with the title.
-            clipBehavior: Clip.none,
-            children: [
-              for (var i = 0; i < logos.length; i++)
-                PositionedDirectional(
-                  start: step * i - _ring,
-                  child: Container(
-                    padding: const EdgeInsets.all(_ring),
-                    decoration: BoxDecoration(
-                      color: OmiColors.surface1,
-                      borderRadius: BorderRadius.circular(tile * 0.225),
-                    ),
-                    child: AgentLogo(logos[i], size: _size),
-                  ),
-                ),
-            ],
-          ),
-        );
-      },
-    );
-  }
+/// The logos in the card's tile: the chat apps (the one the person named in onboarding first), Muse,
+/// the listed agents, then the glyph for any other agent.
+List<String?> homeAgentCardLogos(Set<AiTool>? tools) {
+  final chatApps = [AgentLogos.chatGpt, AgentLogos.claude];
+  final claudeFirst = (tools?.contains(AiTool.claude) ?? false) && !(tools?.contains(AiTool.chatgpt) ?? false);
+  return [
+    ...(claudeFirst ? chatApps.reversed : chatApps),
+    AgentLogos.muse,
+    for (final agent in ComputerAgent.values) AgentLogos.forAgent(KeyAgent.listed(agent)),
+    null,
+  ];
 }

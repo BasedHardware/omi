@@ -54,7 +54,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('home_agent_card')), findsOneWidget);
       expect(find.text('fallback'), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('home_agent_card_connect')));
+      await tester.tap(find.text('Connect the AI tools you already use to Omi'));
       await tester.pumpAndSettle();
       expect(opened, 1);
     });

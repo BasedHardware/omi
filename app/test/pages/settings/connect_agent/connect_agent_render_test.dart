@@ -12,10 +12,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/home/widgets/home_agent_card.dart';
 import 'package:omi/pages/home/widgets/recap_notification_sheet.dart';
 import 'package:omi/pages/onboarding/ai_tools/ai_tools_step.dart';
 import 'package:omi/pages/settings/connect_agent/connect_agent_page.dart';
+import 'package:omi/pages/settings/connect_agent/connect_agent_widgets.dart';
 import 'package:omi/pages/settings/connect_agent/settings_gear_hint.dart';
 import 'package:omi/services/agent_connect/agent_card_gate.dart';
 import 'package:omi/services/notifications/recap_notification_ask.dart';
@@ -168,6 +170,116 @@ void main() {
     await pump(tester, FakeAgentBackend(), home: homeWithCard(GlobalKey()));
     expect(find.byKey(const ValueKey('home_agent_card')), findsOneWidget);
     await shoot(tester, 'h1-home-agent-card');
+  });
+
+  // Audit renders: the agent card as a Callout, and every Home prompt drawn on the two templates.
+  Widget tileIcon(IconData icon, {Color? color}) =>
+      HomeRowTile(child: Icon(icon, size: 20, color: color ?? OmiColors.textPrimary));
+
+  Widget agentCallout() => HomeCalloutCard(
+        tile: AgentAppsTile(logos: homeAgentCardLogos(null)),
+        title: 'Connect the AI tools you already use to Omi',
+        actions: [
+          OmiButton.secondary(label: 'Connect', size: OmiButtonSize.compact, pill: true, onPressed: () {}),
+        ],
+        onDismiss: () {},
+        onTap: () {},
+      );
+
+  Widget templateGallery() => Scaffold(
+        appBar: AppBar(title: const Text('Home card templates')),
+        body: ListView(
+          padding: const EdgeInsets.only(bottom: 24),
+          children: [
+            const Padding(padding: EdgeInsets.fromLTRB(20, 8, 20, 0), child: Text('Row')),
+            HomeRowShell(
+              tile: tileIcon(Icons.credit_card),
+              title: 'Your card was declined',
+              subtitle: 'Update it to get Pro back',
+              subtitleColor: OmiColors.danger,
+              actionTrailing: true,
+              trailing: HomeRowAction(label: 'Update', onPressed: () {}),
+            ),
+            HomeRowShell(
+              tile: tileIcon(Icons.upload),
+              title: 'Update Omi firmware',
+              trailing: HomeRowShell.chevron(),
+              onTap: () {},
+            ),
+            HomeRowShell(
+              tile: tileIcon(Icons.record_voice_over_outlined),
+              title: 'Questions for you',
+              subtitle: '3 waiting',
+              trailing: HomeRowShell.chevron(),
+              onTap: () {},
+            ),
+            HomeRowShell(
+              tile: tileIcon(Icons.sensors_off_outlined),
+              title: 'No recordings in 5 days',
+              subtitle: 'Check your Omi',
+              actionTrailing: true,
+              trailing: HomeRowAction(label: 'Check', onPressed: () {}),
+            ),
+            HomeRowShell(
+              tile: AgentAppsTile(logos: homeAgentCardLogos(null)),
+              title: 'Connect the AI tools you already use to Omi',
+              titleMaxLines: 2,
+              onTap: () {},
+              actionTrailing: true,
+              trailing: OmiIconButton(
+                icon: const Icon(Icons.close_rounded, size: 18),
+                label: 'Dismiss',
+                color: OmiColors.textTertiary,
+                onPressed: () {},
+              ),
+            ),
+            const Padding(padding: EdgeInsets.fromLTRB(20, 16, 20, 0), child: Text('Callout')),
+            HomeCalloutCard(
+              tile: const HomeRowTile(child: Text('🎁', style: TextStyle(fontSize: 20))),
+              title: 'Last day for your new-owner price',
+              body: "Pro's first year for \$99 ends today",
+              actions: [
+                OmiButton.secondary(label: 'Upgrade', size: OmiButtonSize.compact, pill: true, onPressed: () {}),
+              ],
+              onDismiss: () {},
+              onTap: () {},
+            ),
+            HomeCalloutCard(
+              tile: tileIcon(Icons.timelapse_rounded),
+              title: '250 of 300 free minutes used',
+              body: 'Resets Jan 1',
+              actions: [
+                OmiButton.secondary(label: 'Upgrade', size: OmiButtonSize.compact, pill: true, onPressed: () {}),
+              ],
+              onDismiss: () {},
+            ),
+            agentCallout(),
+          ],
+        ),
+      );
+
+  testWidgets('X1 agent card as a callout', (tester) async {
+    await pump(
+      tester,
+      FakeAgentBackend(),
+      home: Scaffold(appBar: AppBar(title: const Text('Home')), body: ListView(children: [agentCallout()])),
+    );
+    await shoot(tester, 'x1-agent-card-callout');
+  });
+
+  testWidgets('T1 Home card templates', (tester) async {
+    await pump(tester, FakeAgentBackend(), home: templateGallery());
+    tester.view.physicalSize = const Size(390, 1040);
+    await settle(tester);
+    await shoot(tester, 't1-home-card-templates');
+  });
+
+  testWidgets('T1L Home card templates, light', (tester) async {
+    await pump(tester, FakeAgentBackend(),
+        home: Builder(builder: (_) => templateGallery()), brightness: Brightness.light);
+    tester.view.physicalSize = const Size(390, 1040);
+    await settle(tester);
+    await shoot(tester, 't1l-home-card-templates-light');
   });
 
   testWidgets('H1L Home agent card, light, after answering Claude', (tester) async {

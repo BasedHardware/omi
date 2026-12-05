@@ -62,6 +62,37 @@ class AgentLogo extends StatelessWidget {
   }
 }
 
+/// The apps and agents Omi connects to, as one icon: up to nine logos in a 3×3 grid on a rounded
+/// tile, like a folder of apps on a phone's home screen.
+class AgentAppsTile extends StatelessWidget {
+  const AgentAppsTile({super.key, required this.logos, this.size = 48});
+
+  /// Logo assets in reading order; null shows the terminal glyph (any other agent).
+  final List<String?> logos;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final pad = size * 0.1;
+    final gap = size * 0.05;
+    final cell = (size - pad * 2 - gap * 2) / 3;
+    final shown = logos.take(9).toList();
+    return ExcludeSemantics(
+      child: Container(
+        width: size,
+        height: size,
+        padding: EdgeInsets.all(pad),
+        decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: BorderRadius.circular(size * 0.225)),
+        child: Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: [for (final logo in shown) AgentLogo(logo, size: cell)],
+        ),
+      ),
+    );
+  }
+}
+
 /// What an agent's row says under its name. A key the agent has not used yet means the prompt was
 /// not run, not that it is connected.
 String? agentRowSubtitle(BuildContext context, KeyAgent agent, AgentConnections connections) {
