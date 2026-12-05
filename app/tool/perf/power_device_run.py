@@ -15,7 +15,9 @@ import argparse
 from datetime import datetime, timezone
 import importlib.util
 import json
+import os
 from pathlib import Path
+import plistlib
 import re
 import shlex
 import subprocess
@@ -30,9 +32,21 @@ _spec.loader.exec_module(scorer)
 
 ANDROID_DEV_PACKAGE = 'com.friend.ios.dev'
 IOS_DEV_BUNDLE = 'com.friend-app-with-wearable.ios12.development'
-PROTECTED_IDS = ('com.friend.ios', 'com.friend-app-with-wearable.ios12')
-FORBIDDEN_TOKENS = ('uninstall', 'install', 'install-multiple', 'clear', 'force-stop', 'kill', 'kill-all',
-                    'reboot', 'terminate', '--reset', 'unplug', 'set-inactive')
+# Production identifiers, matched anywhere in the command text (a DEV suffix is not a match).
+PROTECTED_ID_PATTERN = re.compile(r'com\.friend\.ios(?![\w.-])|com\.friend-app-with-wearable\.ios12(?![\w.-])')
+# Device-destructive operations, matched as words anywhere in the joined command text so
+# quoting (`sh -c '... uninstall ...'`) or a device-side shell cannot hide them.
+FORBIDDEN_PATTERN = re.compile(
+    r'(?<![\w-])(uninstall|install|install-multiple|install-create|clear|force-stop|kill|kill-all|killall|'
+    r'reboot|terminate|erase|wipe|factory|unplug|set-inactive|rm|pkill)(?![\w-])|--reset(?![\w-])', re.I)
+# Interpreters and command wrappers run arbitrary text the guard cannot see; refused anywhere.
+INTERPRETERS = frozenset((
+    'sh', 'bash', 'zsh', 'dash', 'fish', 'csh', 'tcsh', 'ksh', 'mksh', 'busybox', 'toybox', 'env', 'eval',
+    'exec', 'command', 'xargs', 'nohup', 'nice', 'timeout', 'time', 'sudo', 'su', 'doas', 'script', 'watch',
+    'python', 'python2', 'python3', 'perl', 'ruby', 'node', 'deno', 'bun', 'php', 'lua', 'tclsh', 'osascript',
+    'swift', 'awk', 'gawk', 'sed', 'find', 'make', 'open'))
+# --prepare-* commands may only start with these executables.
+PREPARE_EXECUTABLES = frozenset(('adb', 'xcrun'))
 EXIT_ADMISSION = 65
 RECEIPT_SCHEMA = 'omi.power_device_receipt/v1'
 
@@ -41,14 +55,36 @@ class AdmissionError(ValueError):
     """The device or request cannot produce a trustworthy receipt; nothing ran."""
 
 
+def _interpreter(token):
+    name = os.path.basename(token.strip().strip('\'"')).lower()
+    return name in INTERPRETERS or re.fullmatch(r'(python|perl|ruby|node|php|lua)[\d.]*', name) is not None
+
+
 def guard_argv(argv):
-    """Refuse destructive or production-targeting commands before they spawn."""
+    """Refuse destructive, production-targeting or interpreter-wrapped commands before they spawn."""
     tokens = [str(token) for token in argv]
+    if not tokens:
+        raise AdmissionError('refusing an empty command')
+    text = ' '.join(tokens)
     for token in tokens:
-        if token in FORBIDDEN_TOKENS:
-            raise AdmissionError(f'refusing destructive command token {token!r}: {shlex.join(tokens)}')
-        if token in PROTECTED_IDS or any(token.endswith('/' + ident) for ident in PROTECTED_IDS):
-            raise AdmissionError(f'refusing to target production app {token!r}')
+        for word in re.split(r"[\s'\"`;&|()]+", token):
+            if word and _interpreter(word):
+                raise AdmissionError(f'refusing interpreter or command wrapper {word!r}: {shlex.join(tokens)}')
+    match = FORBIDDEN_PATTERN.search(text)
+    if match:
+        raise AdmissionError(f'refusing destructive operation {match.group(0)!r}: {shlex.join(tokens)}')
+    match = PROTECTED_ID_PATTERN.search(text)
+    if match:
+        raise AdmissionError(f'refusing to target production app {match.group(0)!r}')
+    return tokens
+
+
+def guard_prepare(command):
+    """--prepare-* commands: a direct adb/xcrun invocation, never a shell string."""
+    tokens = guard_argv(shlex.split(command))
+    if os.path.basename(tokens[0]) not in PREPARE_EXECUTABLES:
+        raise AdmissionError(f'--prepare commands must start with one of {sorted(PREPARE_EXECUTABLES)}; '
+                             f'got {tokens[0]!r}')
     return tokens
 
 
@@ -154,6 +190,16 @@ def coulomb(before, after, seconds):
             'average_mw': round(energy * 3600.0 / seconds, 6)}
 
 
+def qualify(summary, failure):
+    """A device trial is a baseline only with a hardware headline and a verified unplugged battery."""
+    summary['qualified_baseline'] = failure is None
+    summary['diagnostic_only'] = failure is not None
+    summary['qualification'] = 'qualified_baseline' if failure is None else 'diagnostic_only'
+    if failure is not None:
+        summary['qualification_failure'] = failure
+    return summary
+
+
 def adb(serial, *args):
     return ['adb', '-s', serial, *args]
 
@@ -242,8 +288,7 @@ def android_trial(run, serial, package, seconds, label, scenario, allow_charging
         measured.update(headline_value=best['average_mw'], headline_unit='mW',
                         headline_source='odpm' if odpm else 'coulomb')
     summary['measured'] = measured
-    summary['diagnostic_only'] = plugged
-    summary['qualification'] = 'diagnostic_only' if plugged else 'qualified_baseline'
+    qualify(summary, 'charging' if plugged else None if best else 'no_hardware_headline')
     summary['device'] = {'serial': serial, 'package': package, 'pid': pid, 'uid': uid,
                          'battery_start': battery0, 'battery_end': battery1}
     return summary
@@ -277,6 +322,25 @@ def ios_dev_pid(run, udid, bundle):
         raise AdmissionError(f'expected exactly one running DEV Runner process, found {len(pids)}; '
                              'open the DEV app yourself (this runner never launches or stops it)')
     return pids[0]
+
+
+def ios_battery(run, udid, transport):
+    """Battery state from lockdownd (libimobiledevice `ideviceinfo`): charging, or None when unverifiable.
+
+    Transport alone cannot prove the phone is unplugged (MagSafe/Qi charge wirelessly),
+    so an unreadable state is treated as unverified, never as unplugged.
+    """
+    argv = ['ideviceinfo', '-u', udid, '-q', 'com.apple.mobile.battery', '-x']
+    if transport == 'localNetwork':
+        argv.insert(1, '-n')
+    try:
+        state = plistlib.loads(run(argv).encode())
+    except (OSError, RuntimeError, ValueError, plistlib.InvalidFileException, subprocess.TimeoutExpired):
+        return None
+    charging, external = state.get('BatteryIsCharging'), state.get('ExternalConnected')
+    if not isinstance(charging, bool) or not isinstance(external, bool):
+        return None
+    return charging or external
 
 
 def parse_xctrace_toc(text):
@@ -349,12 +413,21 @@ def ios_trial(run, udid, seconds, label, scenario, allow_charging, out, impact_c
     if wired and not allow_charging:
         raise AdmissionError(f'{udid} is connected over USB, which charges it; connect wirelessly (localNetwork) '
                              'and unplug, or pass --allow-charging-diagnostic')
+    start_charging = ios_battery(run, udid, transport)
+    if start_charging is not False and not allow_charging:
+        raise AdmissionError(f'{udid} battery is {"charging" if start_charging else "unverified"}; unplug it '
+                             '(including MagSafe/Qi) and make `ideviceinfo -q com.apple.mobile.battery` readable '
+                             '(brew install libimobiledevice), or pass --allow-charging-diagnostic')
     pid = ios_dev_pid(run, udid, IOS_DEV_BUNDLE)
     trace = Path(out) / f'{label}.trace'
     run(['xcrun', 'xctrace', 'record', '--device', udid, '--template', 'Power Profiler',
          '--attach', str(pid), '--time-limit', f'{int(seconds)}s', '--output', str(trace), '--no-prompt'])
     if ios_dev_pid(run, udid, IOS_DEV_BUNDLE) != pid:
         raise AdmissionError('the DEV app restarted during the trial; the attached trace is invalid')
+    end_charging = ios_battery(run, udid, transport)
+    if end_charging is not False and not allow_charging:
+        raise AdmissionError(f'{udid} battery was {"charging" if end_charging else "unverified"} at the end of '
+                             'the trial; rerun unplugged')
     schemas = parse_xctrace_toc(run(['xcrun', 'xctrace', 'export', '--input', str(trace), '--toc']))
     wanted = [s for s in schemas if any(word in s.lower() for word in ('power', 'energy', 'cpu', 'network'))]
     tables = [parse_xctrace_table(run(['xcrun', 'xctrace', 'export', '--input', str(trace), '--xpath',
@@ -363,10 +436,14 @@ def ios_trial(run, udid, seconds, label, scenario, allow_charging, out, impact_c
     summary = scorer.score({'tier': 'device', 'platform': 'ios', 'label': label, 'scenario': scenario,
                             'duration_s': seconds, 'unavailable': ['radio', 'cpu', 'ble', 'disk', 'wake']})
     summary['measured'] = summarize_xctrace(tables, impact_columns)
-    summary['diagnostic_only'] = wired
-    summary['qualification'] = 'diagnostic_only' if wired else 'qualified_baseline'
+    if wired or start_charging is not False or end_charging is not False:
+        failure = 'charging' if wired or start_charging or end_charging else 'charging_unverified'
+    else:
+        failure = None if summary['measured'].get('headline_value') is not None else 'no_hardware_headline'
+    qualify(summary, failure)
     summary['device'] = {'udid': udid, 'bundle': IOS_DEV_BUNDLE, 'pid': pid, 'transport': transport,
-                         'trace': str(trace)}
+                         'trace': str(trace), 'battery_charging_start': start_charging,
+                         'battery_charging_end': end_charging}
     return summary
 
 
@@ -394,7 +471,7 @@ def run_batch(args, run=None, sleep=time.sleep):
                'started_at_utc': datetime.now(timezone.utc).isoformat(), 'trials': [], 'arms': {'A': [], 'B': []}}
     for arm, label in trial_labels(args.order):
         if prepare[arm]:
-            run(shlex.split(prepare[arm]))
+            run(guard_prepare(prepare[arm]))
         if args.platform == 'android':
             summary = android_trial(run, args.device, args.package, args.seconds, label, args.scenario,
                                     args.allow_charging_diagnostic, sleep)
@@ -407,7 +484,7 @@ def run_batch(args, run=None, sleep=time.sleep):
         receipt['trials'].append(summary)
         receipt['arms'][arm].append(label)
     diagnostic = any(trial['diagnostic_only'] for trial in receipt['trials'])
-    receipt.update(diagnostic_only=diagnostic,
+    receipt.update(diagnostic_only=diagnostic, qualified_baseline=not diagnostic,
                    qualification='diagnostic_only' if diagnostic else 'qualified_baseline',
                    finished_at_utc=datetime.now(timezone.utc).isoformat(), commands=getattr(run, 'log', []))
     if not diagnostic:
@@ -441,6 +518,9 @@ def parse_args(argv=None):
     if args.seconds < 60:
         raise AdmissionError('--seconds must be >= 60; shorter windows cannot resolve the radio tail or ODPM')
     trial_labels(args.order)
+    for command in (args.prepare_a, args.prepare_b):
+        if command:
+            guard_prepare(command)
     return args
 
 

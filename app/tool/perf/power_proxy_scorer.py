@@ -383,6 +383,10 @@ def compare(before, after, max_regression_percent=5.0, max_cv_percent=10.0, min_
                 raise ValueError(f'{name}: incomparable schema {summary.get("schema")}')
             if summary.get('diagnostic_only') is True:
                 raise ValueError(f'{name}: diagnostic_only evidence (charging or unqualified) cannot be compared')
+            if summary.get('tier') == 'device' and (summary.get('qualified_baseline') is not True
+                                                    or headline(summary)[1] == 'estimated_mW'):
+                raise ValueError(f'{name}: device evidence needs a qualified hardware headline; '
+                                 'a proxy estimate never stands in for a hardware baseline')
     reference = before[0]
     for key in ('model_version', 'tier', 'platform', 'scenario'):
         values = {summary.get(key) for summary in before + after}

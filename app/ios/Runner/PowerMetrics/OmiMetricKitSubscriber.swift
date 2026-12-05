@@ -4,19 +4,50 @@ import MetricKit
 /// Daily app-attributed power metrics from MetricKit (SCA-7048).
 ///
 /// Holds at most `maxPayloads` bounded, non-PII summaries in memory. Nothing is
-/// persisted or sent from native code: Dart drains them via
-/// `com.omi/phone_battery` `takeMetricKitPayloads` and applies analytics
-/// consent, the settled-identity fence and the power-telemetry kill switch
-/// before emitting `MetricKit Daily Power`. Payloads not drained before the
-/// process exits are dropped.
+/// sent from native code: Dart drains them via `com.omi/phone_battery`
+/// `takeMetricKitPayloads` and applies analytics consent, the settled-identity
+/// fence and the power-telemetry kill switch before emitting
+/// `MetricKit Daily Power`. Payloads not drained before the process exits are dropped.
+///
+/// Summaries never cross a consent or account boundary: Dart turns collection
+/// off (which also empties the queue) whenever consent, a settled identity or
+/// the kill switch is missing, and clears the queue on every identity change.
+/// The gate is persisted so payloads MetricKit delivers at the next launch,
+/// before Dart starts, are dropped instead of queued for a later opt-in.
 @available(iOS 13.0, *)
 final class OmiMetricKitSubscriber: NSObject, MXMetricManagerSubscriber {
   static let shared = OmiMetricKitSubscriber()
   static let maxPayloads = 3
+  static let collectionKey = "omi.metrickit.collection_enabled_v1"
 
   private let lock = NSLock()
+  private let defaults: UserDefaults
   private var pending: [[String: Any]] = []
   private var registered = false
+  private var collecting: Bool
+
+  init(defaults: UserDefaults = .standard) {
+    self.defaults = defaults
+    // Matches the Dart analytics default (on until the user opts out).
+    collecting = defaults.object(forKey: Self.collectionKey) as? Bool ?? true
+    super.init()
+  }
+
+  /// Off drops arriving payloads and empties the queue; the choice survives relaunch.
+  func setCollection(_ enabled: Bool) {
+    lock.lock()
+    collecting = enabled
+    if !enabled { pending = [] }
+    lock.unlock()
+    try? SafeDefaults.store(.bool(enabled), forKey: Self.collectionKey, in: defaults)
+  }
+
+  /// Empties the queue (identity change); collection stays as it was.
+  func clear() {
+    lock.lock()
+    pending = []
+    lock.unlock()
+  }
 
   /// Idempotent. Call early in launch: MetricKit delivers on its own schedule.
   func register() {
@@ -36,6 +67,7 @@ final class OmiMetricKitSubscriber: NSObject, MXMetricManagerSubscriber {
     guard !summaries.isEmpty else { return }
     lock.lock()
     defer { lock.unlock() }
+    guard collecting else { return }
     pending.append(contentsOf: summaries)
     if pending.count > Self.maxPayloads {
       pending.removeFirst(pending.count - Self.maxPayloads)

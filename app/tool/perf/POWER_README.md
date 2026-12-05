@@ -67,15 +67,26 @@ diagnostic receipts, too few runs). The verdict is `regression` or
 
 The README rules apply: DEV bundle only, never install/uninstall/clear/
 force-stop (`--keep-app-running` is mandatory and every command passes
-`guard_argv` before spawning), and admission fails closed. Open the DEV app and
+`guard_argv` before spawning), and admission fails closed. `guard_argv` refuses
+interpreters and command wrappers (`sh`, `bash`, `env`, `python3`, `xargs`,
+`nice`, ...) anywhere in a command and scans the whole command text for
+destructive operations and production IDs, so quoting cannot hide them.
+`--prepare-a/-b` must be a direct `adb` or `xcrun` invocation. Open the DEV app and
 hold the scenario yourself; the runner never launches or stops it, and rejects
 a trial whose app PID changed.
 
 A charging phone measures the charger. Android rejects any `AC`/`USB`/
 `Wireless`/`Dock` powered state at the start or end of a trial and requires a
-Wi-Fi ADB serial; iOS rejects a `wired` devicectl transport. With
-`--allow-charging-diagnostic` such trials run but every summary and the receipt
-are `diagnostic_only: true`, never `qualified_baseline`, and `compare` refuses them.
+Wi-Fi ADB serial. iOS rejects a `wired` devicectl transport and, because
+MagSafe/Qi charge over any transport, also reads `BatteryIsCharging` and
+`ExternalConnected` from `ideviceinfo -q com.apple.mobile.battery` (install
+libimobiledevice) before and after each trace; a charging or unreadable state
+fails closed. With `--allow-charging-diagnostic` such trials run but every
+summary and the receipt are `diagnostic_only: true` with a
+`qualification_failure`, never `qualified_baseline`, and `compare` refuses them.
+A trial is also unqualified (`no_hardware_headline`) when neither ODPM nor the
+coulomb counter (Android) or a Power Profiler impact column (iOS) produced a
+measurement; `compare` never substitutes the proxy estimate for device evidence.
 
 ```bash
 # Android Pixel (ODPM) over Wi-Fi ADB, unplugged: A/B/A/B, 10 min each.
@@ -124,7 +135,13 @@ iOS `MetricKit Daily Power` carries MetricKit's daily window, CPU, cellular/Wi-F
 up/down bytes, foreground/background/audio/location time and logical disk
 writes. Native code keeps at most three summaries in memory; Dart drains them
 on foreground resume only with consent, a settled identity and the kill switch
-on, and drops any taken during an identity change.
+on, and drops any taken during an identity change. Summaries never cross a
+consent or account boundary: without consent (or with the kill switch off)
+native collection is off, persisted across relaunch, and the queue is empty;
+the queue belongs to a persisted owner fence and is cleared on sign-out, on a
+different settled identity, and on a first start that cannot prove ownership.
+At most one event is emitted per 24 hours: the newest valid window, never one
+at or before the last window sent.
 
 Kill switch: preference `power_telemetry_v2_enabled` (default true). `false`
 removes every `interval_*` key and stops MetricKit draining; the v2 event is unchanged.

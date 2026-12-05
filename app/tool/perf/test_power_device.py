@@ -35,8 +35,9 @@ def checkin(user, system, active, mah):
 class FakeAndroid:
     """Answers the exact adb commands the runner issues; records every argv."""
 
-    def __init__(self, plugged_at=(), serial=SERIAL, pid='4242', restart=False, cpu_scale=1.0):
+    def __init__(self, plugged_at=(), serial=SERIAL, pid='4242', restart=False, cpu_scale=1.0, hardware=True):
         self.calls, self.plugged_at, self.pid, self.restart = [], set(plugged_at), pid, restart
+        self.hardware = hardware
         self.battery_reads = self.powerstats_reads = self.checkin_reads = self.pid_reads = 0
         self.cpu_scale = cpu_scale
         self.log = self.calls
@@ -52,14 +53,15 @@ class FakeAndroid:
         if command == ['dumpsys', 'battery']:
             self.battery_reads += 1
             plugged = self.battery_reads in self.plugged_at
-            return battery(powered=plugged, counter=3_000_000 - 1000 * self.battery_reads)
+            counter = 3_000_000 - 1000 * self.battery_reads if self.hardware else -2147483648
+            return battery(powered=plugged, counter=counter)
         if command[0] == 'pidof':
             self.pid_reads += 1
             return ('9999' if self.restart and self.pid_reads % 2 == 0 else self.pid) + '\n'
         if command == ['dumpsys', 'powerstats']:
             self.powerstats_reads += 1
             n = self.powerstats_reads
-            return powerstats(1_000_000 * n, 500_000 * n, 60_000 * n)
+            return powerstats(1_000_000 * n, 500_000 * n, 60_000 * n) if self.hardware else ''
         if command == ['dumpsys', 'batterystats', '--checkin']:
             self.checkin_reads += 1
             n = self.checkin_reads
@@ -78,6 +80,41 @@ class GuardTests(unittest.TestCase):
             with self.assertRaises(device.AdmissionError, msg=argv):
                 device.guard_argv(argv)
         self.assertEqual(device.guard_argv(['adb', 'shell', 'pidof', PKG])[-1], PKG)
+
+    def test_shell_and_interpreter_wrappers_cannot_bypass_the_guard(self):
+        for command in (
+            f"sh -c 'adb -s {SERIAL} shell pm uninstall com.friend.ios'",
+            f"/bin/bash -c 'adb -s {SERIAL} shell pm list packages'",
+            f"env sh -c 'adb -s {SERIAL} shell true'",
+            "python3 -c 'import os; os.system(\"adb shell pm uninstall com.friend.ios.dev\")'",
+            "/usr/bin/python3.12 helper.py",
+            f"adb -s {SERIAL} shell sh -c 'pm list packages'",
+            f"adb -s {SERIAL} shell 'pm uninstall com.friend.ios.dev'",
+            f"adb -s {SERIAL} shell 'pm clear com.friend.ios.dev'",
+            f"adb -s {SERIAL} shell am force-stop com.friend.ios.dev",
+            f"adb -s {SERIAL} shell setprop debug.target com.friend.ios",
+            "xcrun devicectl device erase --device U1",
+            "xargs adb shell",
+            "nice -n 19 adb shell true",
+        ):
+            with self.assertRaises(device.AdmissionError, msg=command):
+                device.guard_prepare(command)
+
+    def test_prepare_allows_only_direct_adb_or_xcrun(self):
+        ok = device.guard_prepare(f'adb -s {SERIAL} shell setprop debug.omi.variant a')
+        self.assertEqual(ok[0], 'adb')
+        self.assertEqual(device.guard_prepare(f'adb -s {SERIAL} shell settings put global x com.friend.ios.dev')[0],
+                         'adb')
+        with self.assertRaises(device.AdmissionError):
+            device.guard_prepare('curl https://api.omi.me/reset')
+        with self.assertRaises(device.AdmissionError):
+            device.guard_prepare('')
+
+    def test_parse_args_rejects_wrapped_prepare_before_any_trial(self):
+        base = ['--platform', 'android', '--device', SERIAL, '--scenario', 'idle', '--out', '/tmp/x',
+                '--keep-app-running']
+        with self.assertRaises(device.AdmissionError):
+            device.parse_args(base + ['--prepare-a', f"sh -c 'adb -s {SERIAL} shell pm uninstall com.friend.ios'"])
 
     def test_keep_app_running_is_mandatory(self):
         base = ['--platform', 'android', '--device', SERIAL, '--scenario', 'idle', '--out', '/tmp/x']
@@ -158,6 +195,33 @@ class AndroidTrialTests(unittest.TestCase):
         self.assertTrue(summary['diagnostic_only'])
         self.assertEqual(summary['qualification'], 'diagnostic_only')
 
+    def test_no_hardware_headline_fails_qualification(self):
+        summary = device.android_trial(FakeAndroid(hardware=False), SERIAL, PKG, 60, 'A1', 'idle', False,
+                                       sleep=lambda s: None)
+        self.assertIsNone(summary['measured']['odpm'])
+        self.assertIsNone(summary['measured']['coulomb'])
+        self.assertNotIn('headline_value', summary['measured'])
+        self.assertFalse(summary['qualified_baseline'])
+        self.assertTrue(summary['diagnostic_only'])
+        self.assertEqual(summary['qualification_failure'], 'no_hardware_headline')
+        qualified = device.android_trial(FakeAndroid(), SERIAL, PKG, 60, 'A1', 'idle', False, sleep=lambda s: None)
+        with self.assertRaises(ValueError):   # a proxy estimate never stands in for hardware
+            device.scorer.compare([qualified, qualified], [summary, summary])
+        unmeasured = dict(summary, diagnostic_only=False, qualified_baseline=True)
+        with self.assertRaises(ValueError):
+            device.scorer.compare([qualified, qualified], [unmeasured, unmeasured])
+
+    def test_batch_without_hardware_headline_is_not_a_baseline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args = argparse.Namespace(platform='android', device=SERIAL, package=PKG, scenario='idle', seconds=60,
+                                      order='AB', prepare_a=None, prepare_b=None, out=directory,
+                                      allow_charging_diagnostic=False, xctrace_impact_column=None,
+                                      max_regression_percent=5.0, max_cv_percent=10.0)
+            receipt = device.run_batch(args, run=FakeAndroid(hardware=False), sleep=lambda s: None)
+        self.assertFalse(receipt['qualified_baseline'])
+        self.assertEqual(receipt['qualification'], 'diagnostic_only')
+        self.assertNotIn('comparison', receipt)
+
     def test_admission_fails_closed(self):
         with self.assertRaises(device.AdmissionError):
             device.android_trial(FakeAndroid(), 'R5CT1234', PKG, 60, 'A1', 'idle', False, sleep=lambda s: None)
@@ -214,7 +278,8 @@ class IosTests(unittest.TestCase):
         only_cpu = device.summarize_xctrace([(schema, columns, rows)], impact_columns=['cpu-impact'])
         self.assertEqual(only_cpu['headline_value'], 2.5)
 
-    def fake_ios(self, transport):
+    def fake_ios(self, transport, battery=('false', 'false')):
+        """battery: (BatteryIsCharging, ExternalConnected) plist values, or None for an unreadable probe."""
         apps = {'result': {'apps': [{'bundleIdentifier': device.IOS_DEV_BUNDLE,
                                      'url': 'file:///private/var/containers/Bundle/Application/X/Runner.app/'}]}}
         processes = {'result': {'runningProcesses': [
@@ -240,6 +305,13 @@ class IosTests(unittest.TestCase):
                 return TOC
             if '--xpath' in argv:
                 return TABLE
+            if argv[0] == 'ideviceinfo':
+                if battery is None:
+                    raise RuntimeError('ideviceinfo: No device found')
+                return ('<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'
+                        f'<key>BatteryIsCharging</key><{battery[0]}/>'
+                        f'<key>ExternalConnected</key><{battery[1]}/>'
+                        '<key>BatteryCurrentCapacity</key><integer>80</integer></dict></plist>')
             raise AssertionError(argv)
         run.calls = calls
         return run
@@ -255,6 +327,30 @@ class IosTests(unittest.TestCase):
         self.assertEqual(record[record.index('--template') + 1], 'Power Profiler')
         exported = [argv for argv in run.calls if '--xpath' in argv]
         self.assertEqual(len(exported), 2)   # power-impact + cpu-profile, not os-signpost
+        probes = [argv for argv in run.calls if argv[0] == 'ideviceinfo']
+        self.assertEqual(len(probes), 2)     # verified unplugged before and after the trace
+        self.assertIn('-n', probes[0])       # network lockdown for a wireless device
+        self.assertTrue(summary['qualified_baseline'])
+
+    def test_wireless_transport_with_charging_observed_fails_closed(self):
+        for state in (('true', 'false'), ('false', 'true')):   # charging, or MagSafe/Qi connected
+            with tempfile.TemporaryDirectory() as directory:
+                with self.assertRaises(device.AdmissionError, msg=state):
+                    device.ios_trial(self.fake_ios('localNetwork', state), 'U1', 60, 'A1', 'idle', False, directory)
+                summary = device.ios_trial(self.fake_ios('localNetwork', state), 'U1', 60, 'A1', 'idle', True,
+                                           directory)
+            self.assertTrue(summary['diagnostic_only'])
+            self.assertFalse(summary['qualified_baseline'])
+            self.assertEqual(summary['qualification_failure'], 'charging')
+
+    def test_wireless_transport_with_unverified_battery_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(device.AdmissionError):
+                device.ios_trial(self.fake_ios('localNetwork', None), 'U1', 60, 'A1', 'idle', False, directory)
+            summary = device.ios_trial(self.fake_ios('localNetwork', None), 'U1', 60, 'A1', 'idle', True, directory)
+        self.assertTrue(summary['diagnostic_only'])
+        self.assertEqual(summary['qualification_failure'], 'charging_unverified')
+        self.assertIsNone(device.ios_battery(lambda argv, check=True: '<plist><dict/></plist>', 'U1', 'localNetwork'))
 
     def test_wired_iphone_is_charging(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -542,6 +542,18 @@ final class QuickActionsIconPatcher: NSObject {
             }
             return
         }
+        if call.method == "clearMetricKitPayloads" {
+            if #available(iOS 13.0, *) { OmiMetricKitSubscriber.shared.clear() }
+            result(nil)
+            return
+        }
+        if call.method == "setMetricKitCollection" {
+            if #available(iOS 13.0, *) {
+                OmiMetricKitSubscriber.shared.setCollection((call.arguments as? Bool) == true)
+            }
+            result(nil)
+            return
+        }
         guard call.method == "read" else {
             result(FlutterMethodNotImplemented)
             return

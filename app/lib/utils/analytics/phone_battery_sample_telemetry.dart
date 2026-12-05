@@ -45,6 +45,7 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
     bool? supported,
     bool Function()? powerTelemetryV2Enabled,
     Future<List<Object?>?> Function()? readMetricKitPayloads,
+    Future<void> Function(String method, [Object? argument])? metricKitControl,
   })  : _readBattery = readBattery ?? (() => _channel.invokeMapMethod<String, Object?>('read')),
         _readBuild = readBuild ?? (() async => (await PackageInfo.fromPlatform()).buildNumber),
         _preferences = preferences ?? SharedPreferences.getInstance,
@@ -58,7 +59,8 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
         _supported = supported ?? (Platform.isAndroid || Platform.isIOS),
         _powerTelemetryV2Override = powerTelemetryV2Enabled,
         _readMetricKitPayloads =
-            readMetricKitPayloads ?? (() => _channel.invokeListMethod<Object?>('takeMetricKitPayloads'));
+            readMetricKitPayloads ?? (() => _channel.invokeListMethod<Object?>('takeMetricKitPayloads')),
+        _metricKitControl = metricKitControl ?? ((method, [argument]) => _channel.invokeMethod<void>(method, argument));
 
   bool get _usesAndroidElapsed => defaultTargetPlatform == TargetPlatform.android;
 
@@ -83,6 +85,10 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
   static const powerTelemetryV2PreferenceKey = 'power_telemetry_v2_enabled';
   static const metricKitEventName = 'MetricKit Daily Power';
   static const metricKitMaxPayloads = 3;
+  // Fence of the settled identity that owns the native MetricKit queue.
+  static const metricKitOwnerKey = 'power_metrickit_owner_v1';
+  static const metricKitLastEmitKey = 'power_metrickit_last_emit_v1';
+  static const metricKitMinInterval = Duration(hours: 24);
   static const metricKitFields = [
     'cpu_time_ms',
     'cellular_up_bytes',
@@ -115,6 +121,8 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
   final bool _supported;
   final bool Function()? _powerTelemetryV2Override;
   final Future<List<Object?>?> Function() _readMetricKitPayloads;
+  final Future<void> Function(String method, [Object? argument]) _metricKitControl;
+  Future<void> _metricKitSync = Future.value();
   bool _metricKitInFlight = false;
   SharedPreferences? _prefs;
   Map<String, dynamic>? _previous;
@@ -196,6 +204,7 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
       if (_enabled) {
         unawaited(_observeBuild(await _observedBuild(), _now().millisecondsSinceEpoch).catchError((Object _) => null));
       }
+      _syncMetricKit(identityEvent: false);
       if (!_disposed) didChangeAppLifecycleState(_state);
     } catch (_) {
       debugPrint('Phone battery telemetry: preferences/build unavailable');
@@ -292,21 +301,86 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
     return properties;
   }
 
+  bool get _metricKitAllowed => _consent.value && _persistedConsent && !_disposed && powerTelemetryV2Enabled;
+
+  /// Keeps the native queue inside one consent and account boundary. Collection
+  /// is off (and the queue empty) without consent or with the kill switch off.
+  /// The queue belongs to the persisted owner fence: a different settled identity
+  /// clears it before anything is drained, and so does signing out. A same-account
+  /// relaunch keeps payloads MetricKit delivered before Dart started.
+  void _syncMetricKit({required bool identityEvent}) {
+    if (defaultTargetPlatform != TargetPlatform.iOS || !_started) return;
+    final prefs = _prefs;
+    final allowed = prefs != null && _metricKitAllowed;
+    final consentOff = !_consent.value || !_persistedConsent;
+    final fence = _identityFence;
+    _metricKitSync = _metricKitSync.then((_) async {
+      try {
+        if (consentOff || (prefs != null && !allowed)) {
+          await _metricKitControl('setMetricKitCollection', false);
+          await prefs?.remove(metricKitOwnerKey);
+          return;
+        }
+        if (prefs == null) {
+          if (identityEvent) await _metricKitControl('clearMetricKitPayloads');
+          return;
+        }
+        await _metricKitControl('setMetricKitCollection', true);
+        if (fence == null) {
+          if (identityEvent) {
+            await _metricKitControl('clearMetricKitPayloads');
+            await prefs.remove(metricKitOwnerKey);
+          }
+          return;
+        }
+        if (prefs.getString(metricKitOwnerKey) != fence) {
+          await _metricKitControl('clearMetricKitPayloads');
+          await prefs.setString(metricKitOwnerKey, fence);
+        }
+      } on MissingPluginException {
+        // A host without the MetricKit bridge has no queue.
+      } catch (_) {
+        debugPrint('Phone battery telemetry: MetricKit gate unavailable');
+      }
+    });
+  }
+
   Future<void> _drainMetricKit() async {
     if (_metricKitInFlight || defaultTargetPlatform != TargetPlatform.iOS) return;
-    if (!_enabled || !powerTelemetryV2Enabled || _identityFence == null) return;
     _metricKitInFlight = true;
-    final generation = _generation;
-    final identity = _identityFence;
     try {
+      await _metricKitSync;
+      if (!_enabled || !_metricKitAllowed || _identityFence == null) return;
+      final generation = _generation;
+      final identity = _identityFence;
+      if (_prefs!.getString(metricKitOwnerKey) != identity) return;
       final payloads = await _readMetricKitPayloads();
       if (payloads == null || payloads.isEmpty) return;
       // Payloads taken under a changed identity or withdrawn consent are dropped, never re-attributed.
-      if (!_enabled || !powerTelemetryV2Enabled || generation != _generation || identity != _identityFence) return;
+      if (!_enabled || !_metricKitAllowed || generation != _generation || identity != _identityFence) return;
+      if (_prefs!.getString(metricKitOwnerKey) != identity) return;
+      Map<String, Object?>? newest;
       for (final raw in payloads.take(metricKitMaxPayloads)) {
         final properties = metricKitProperties(raw);
-        if (properties != null) _emit(metricKitEventName, properties);
+        if (properties == null) continue;
+        if (newest == null || (properties['window_end_ms'] as int) > (newest['window_end_ms'] as int)) {
+          newest = properties;
+        }
       }
+      if (newest == null) return;
+      // At most one daily event per 24h, and never a window at or before the last one sent.
+      final nowMs = _now().millisecondsSinceEpoch;
+      final last = _record(_prefs!.getString(metricKitLastEmitKey));
+      final lastAt = last?['at_ms'];
+      final lastWindow = last?['window_end_ms'];
+      if (lastWindow is int && (newest['window_end_ms'] as int) <= lastWindow) return;
+      if (lastAt is int && nowMs - lastAt >= 0 && nowMs - lastAt < metricKitMinInterval.inMilliseconds) return;
+      if (!await _prefs!
+          .setString(metricKitLastEmitKey, jsonEncode({'at_ms': nowMs, 'window_end_ms': newest['window_end_ms']}))) {
+        return;
+      }
+      if (!_enabled || !_metricKitAllowed || generation != _generation || identity != _identityFence) return;
+      _emit(metricKitEventName, newest);
     } on MissingPluginException {
       // A host without the MetricKit bridge has nothing to drain.
     } catch (_) {
@@ -347,12 +421,16 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
     );
   }
 
-  void _onIdentityChanged() => _invalidateBaseline(identityChanged: true);
+  void _onIdentityChanged() {
+    _invalidateBaseline(identityChanged: true);
+    _syncMetricKit(identityEvent: true);
+  }
 
   void _onConsentChanged() {
     _consentGeneration++;
     _persistedConsent = _consent.value;
     _invalidateBaseline(identityChanged: false);
+    _syncMetricKit(identityEvent: false);
     _updateTimer();
   }
 
@@ -432,6 +510,7 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
     _updateTimer();
     if (_prefs == null) return;
     if (state == AppLifecycleState.resumed) {
+      _syncMetricKit(identityEvent: false);
       unawaited(_drainMetricKit());
       if (!_backgrounded) return;
       _backgrounded = false;

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/utils/analytics/phone_battery_sample_telemetry.dart';
@@ -22,6 +23,15 @@ void main() {
   var charging = false;
   var metricKitTakes = 0;
   Future<List<Object?>?> Function()? metricKit;
+  // Fake native OmiMetricKitSubscriber: bounded queue behind a collection gate.
+  late List<Object?> nativeQueue;
+  late bool nativeCollecting;
+  late List<String> controlCalls;
+  void deliver(Object? summary) {
+    if (!nativeCollecting) return;
+    nativeQueue.add(summary);
+    if (nativeQueue.length > 3) nativeQueue.removeAt(0);
+  }
 
   PhoneBatterySampleTelemetry build() => PhoneBatterySampleTelemetry(
         preferences: () async => prefs,
@@ -36,7 +46,18 @@ void main() {
         powerTelemetryV2Enabled: v2Enabled == null ? null : () => v2Enabled!,
         readMetricKitPayloads: () async {
           metricKitTakes++;
-          return metricKit?.call();
+          if (metricKit != null) return metricKit!();
+          final taken = [...nativeQueue];
+          nativeQueue.clear();
+          return taken;
+        },
+        metricKitControl: (method, [argument]) async {
+          controlCalls.add(argument == null ? method : '$method:$argument');
+          if (method == 'clearMetricKitPayloads') nativeQueue.clear();
+          if (method == 'setMetricKitCollection') {
+            nativeCollecting = argument == true;
+            if (!nativeCollecting) nativeQueue.clear();
+          }
         },
         readBattery: () async => {
           'battery_level': 70,
@@ -60,6 +81,9 @@ void main() {
     charging = false;
     metricKitTakes = 0;
     metricKit = null;
+    nativeQueue = [];
+    nativeCollecting = true;
+    controlCalls = [];
     counters = {
       'charge_counter_uah': 3000000,
       'app_cpu_ms': 5000,
@@ -289,15 +313,26 @@ void main() {
             if (e.name == PhoneBatterySampleTelemetry.metricKitEventName) e.properties,
         ];
 
-    testWidgets('emits bounded, allow-listed payloads on foreground resume', (tester) async {
-      metricKit = () async => [payload(), payload(start: 1764892800000), payload(cpu: -1), 'junk', payload()];
-      await foreground(tester);
+    String fence(String id) => sha256.convert(utf8.encode(id)).toString();
+
+    Future<void> resume(WidgetTester tester) async {
+      sampler.didChangeAppLifecycleState(AppLifecycleState.paused);
+      sampler.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      await settle(tester);
+    }
+
+    testWidgets('emits only the newest valid, allow-listed payload per drain', (tester) async {
+      await foreground(tester); // records the owner of the native queue
+      deliver(payload());
+      deliver(payload(start: 1764892800000));
+      deliver(payload(cpu: -1));
+      await resume(tester);
       final emitted = metricKitEvents();
-      expect(emitted, hasLength(2)); // first three taken; the negative one is rejected
-      expect(emitted.first, {
+      expect(emitted, hasLength(1));
+      expect(emitted.single, {
         'schema_version': 1,
-        'window_start_ms': 1764806400000,
-        'window_end_ms': 1764806400000 + Duration.millisecondsPerDay,
+        'window_start_ms': 1764892800000,
+        'window_end_ms': 1764892800000 + Duration.millisecondsPerDay,
         'cpu_time_ms': 1200,
         'cellular_up_bytes': 1,
         'cellular_down_bytes': 2,
@@ -309,18 +344,119 @@ void main() {
         'bg_location_time_ms': null,
         'disk_write_bytes': 9,
       });
-      expect(emitted.first.containsKey('device_name'), isFalse);
+      expect(emitted.single.containsKey('device_name'), isFalse);
+      expect(nativeQueue, isEmpty);
       sampler.dispose();
     }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
-    testWidgets('never takes payloads before consent, without identity, or with the kill switch off', (tester) async {
-      metricKit = () async => [payload()];
+    testWidgets('at most one daily event per 24h and never an older window', (tester) async {
+      await foreground(tester);
+      deliver(payload());
+      await resume(tester);
+      expect(metricKitEvents(), hasLength(1));
+      deliver(payload(start: 1764892800000));
+      now = now.add(const Duration(hours: 23));
+      await resume(tester);
+      expect(metricKitEvents(), hasLength(1)); // inside 24h: dropped
+      deliver(payload()); // a repeated old window
+      now = now.add(const Duration(hours: 2));
+      await resume(tester);
+      expect(metricKitEvents(), hasLength(1));
+      deliver(payload(start: 1764979200000));
+      await resume(tester);
+      expect(metricKitEvents(), hasLength(2));
+      expect(metricKitEvents().last['window_start_ms'], 1764979200000);
+      sampler.dispose();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+    testWidgets('a summary queued under account A is cleared and never emitted for account B', (tester) async {
+      await foreground(tester);
+      expect(prefs.getString(PhoneBatterySampleTelemetry.metricKitOwnerKey), fence('user-a'));
+      deliver(payload()); // MetricKit delivers while A is signed in, not yet drained
+      identity = 'user-b';
+      identityChanges.value++;
+      await settle(tester);
+      expect(nativeQueue, isEmpty);
+      expect(controlCalls, contains('clearMetricKitPayloads'));
+      await resume(tester);
+      expect(metricKitEvents(), isEmpty);
+      expect(prefs.getString(PhoneBatterySampleTelemetry.metricKitOwnerKey), fence('user-b'));
+      sampler.dispose();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+    testWidgets('sign-out clears the queue; payloads never reach the next sign-in', (tester) async {
+      await foreground(tester);
+      deliver(payload());
+      identity = null;
+      identityChanges.value++;
+      await settle(tester);
+      expect(nativeQueue, isEmpty);
+      deliver(payload(start: 1764892800000)); // arrives while signed out
+      identity = 'user-a';
+      identityChanges.value++;
+      await settle(tester);
+      await resume(tester);
+      expect(metricKitEvents(), isEmpty);
+      sampler.dispose();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+    testWidgets('consent off clears and stops collection; opting back in never emits old summaries', (tester) async {
+      await foreground(tester);
+      deliver(payload());
+      consent.value = false;
+      await settle(tester);
+      expect(nativeCollecting, isFalse);
+      expect(nativeQueue, isEmpty);
+      deliver(payload(start: 1764892800000)); // dropped natively while consent is off
+      expect(nativeQueue, isEmpty);
+      consent.value = true;
+      await settle(tester);
+      expect(nativeCollecting, isTrue);
+      await resume(tester);
+      expect(metricKitEvents(), isEmpty);
+      expect(nativeQueue, isEmpty);
+      sampler.dispose();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+    testWidgets('first start cannot prove ownership of a pre-start queue and clears it', (tester) async {
+      deliver(payload());
+      await foreground(tester);
+      expect(metricKitEvents(), isEmpty);
+      expect(nativeQueue, isEmpty);
+      sampler.dispose();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+    testWidgets('cold start clears a queue owned by another account before draining', (tester) async {
+      await prefs.setString(PhoneBatterySampleTelemetry.metricKitOwnerKey, fence('user-z'));
+      deliver(payload()); // delivered at launch, before Dart started
+      await foreground(tester);
+      expect(metricKitEvents(), isEmpty);
+      expect(nativeQueue, isEmpty);
+      expect(prefs.getString(PhoneBatterySampleTelemetry.metricKitOwnerKey), fence('user-a'));
+      sampler.dispose();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+    testWidgets('same-account relaunch keeps a payload delivered before Dart started', (tester) async {
+      await foreground(tester);
+      sampler.dispose();
+      deliver(payload());
+      sampler = build();
+      await foreground(tester);
+      expect(metricKitEvents(), hasLength(1));
+      sampler.dispose();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+    testWidgets('never takes payloads without consent, identity, or with the kill switch off', (tester) async {
+      deliver(payload());
       consent.value = false;
       await foreground(tester);
       expect(metricKitTakes, 0);
+      expect(nativeCollecting, isFalse);
       sampler.dispose();
       consent.value = true;
       identity = null;
+      nativeCollecting = true;
+      deliver(payload());
       sampler = build();
       await foreground(tester);
       expect(metricKitTakes, 0);
@@ -330,6 +466,8 @@ void main() {
       sampler = build();
       await foreground(tester);
       expect(metricKitTakes, 0);
+      expect(nativeCollecting, isFalse);
+      expect(nativeQueue, isEmpty);
       expect(metricKitEvents(), isEmpty);
       sampler.dispose();
     }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
@@ -348,9 +486,10 @@ void main() {
     }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
     testWidgets('Android never asks for MetricKit', (tester) async {
-      metricKit = () async => [payload()];
+      deliver(payload());
       await foreground(tester);
       expect(metricKitTakes, 0);
+      expect(controlCalls, isEmpty);
       sampler.dispose();
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
