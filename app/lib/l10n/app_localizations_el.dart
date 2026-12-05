@@ -16983,7 +16983,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'Φέρτε το κοντά ή ελέγξτε αν είναι φορτισμένο';
 
   @override
-  String get connectAgentIntroTitle => 'Σύνδεσε το Omi με τους AI agents σου';
+  String get connectAgentIntroTitle => 'Συνδέστε το Omi με τους πράκτορες τεχνητής νοημοσύνης σας';
 
   @override
   String get connectAgentExampleNotifications => 'Παραδείγματα ειδοποιήσεων';
@@ -16993,8 +16993,8 @@ class AppLocalizationsEl extends AppLocalizations {
       'Ο Άλεξ ρώτησε για τις τιμές στην κλήση σας. Να του στείλω μήνυμα σχετικά με αυτό;';
 
   @override
-  String get connectAgentGiftExample => 'Ανέφερες ένα Steam Deck για τον Σαμ. Να συγκρίνω τα μοντέλα;';
+  String get connectAgentGiftExample => 'Αναφέρατε ένα Steam Deck για τον Σαμ. Να συγκρίνω τα μοντέλα;';
 
   @override
-  String get connectAgentChoose => 'Επίλεξε agent';
+  String get connectAgentChoose => 'Επιλέξτε πράκτορα';
 }

@@ -232,8 +232,9 @@ def test_unpaid_yearly_renewal_keeps_the_row_without_the_monthly_offer(monkeypat
         ('trialing', NOW, NOW + 86400, {'uid': 'wrong-owner'}, False),
     ],
 )
-def test_mobile_subscription_trial_dates_require_verified_billing_evidence(
-    monkeypatch, status, start, end, metadata, expect_trial
+@pytest.mark.parametrize('platform', ['ios', 'android', 'web', None])
+def test_subscription_trial_dates_require_verified_mobile_billing_evidence(
+    monkeypatch, status, start, end, metadata, expect_trial, platform
 ):
     reads = []
 
@@ -249,11 +250,13 @@ def test_mobile_subscription_trial_dates_require_verified_billing_evidence(
         }
 
     monkeypatch.setattr(users_router.screen_vector_entitlements, 'read_stripe_subscription', read)
-    body, _ = _client(monkeypatch, plan=users_router.PlanType.unlimited_v2)
+    body, _ = _client(monkeypatch, plan=users_router.PlanType.unlimited_v2, platform=platform)
     row = body['subscription']
-    assert row['plan'] == 'unlimited_v2' and row['status'] == 'active'
-    if expect_trial:
+    assert row['plan'] == ('unlimited_v2' if platform else 'unlimited')
+    assert row['status'] == 'active'
+    if expect_trial and platform in ('ios', 'android'):
         assert (row['trial_start'], row['trial_end']) == (start, end)
     else:
         assert 'trial_start' not in row and 'trial_end' not in row
+    # Every platform refreshes the billed price. Trial metadata reuses that same read.
     assert reads == ['sub_1']

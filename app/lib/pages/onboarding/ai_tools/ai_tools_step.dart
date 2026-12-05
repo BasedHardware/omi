@@ -32,6 +32,7 @@ class _AiToolsStepState extends State<AiToolsStep> {
 
   Future<void> _choose() async {
     if (_picking) return;
+    OmiHaptics.selection();
     setState(() => _picking = true);
     try {
       await routeToPage(
@@ -96,7 +97,12 @@ class _AiToolsStepState extends State<AiToolsStep> {
             variant: OmiButtonVariant.tertiary,
             label: l10n.notNow,
             expand: true,
-            onPressed: _picking ? null : _continue,
+            onPressed: _picking
+                ? null
+                : () {
+                    OmiHaptics.selection();
+                    _continue();
+                  },
           ),
         ],
       ),

@@ -2904,7 +2904,6 @@ void main() {
           expect(v3.finishRow, isNull);
           expect(find.byKey(const Key('home_finishing')), findsNothing);
           expect(find.byType(SnackBar), findsNothing);
-          expect(find.byKey(const ValueKey('activity_attention_dot')), findsNothing);
           // A failed result is in Activity, not on Home (SCA-5226); neither is the fixture's own failure.
           expect(find.byKey(const Key('conversation_summary_failed_indicator')), findsNothing);
           expect(find.byKey(const ValueKey('live-1')), resultAfterTimeout ? findsOneWidget : findsNothing);

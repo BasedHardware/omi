@@ -16873,7 +16873,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get connectAgentExampleNotifications => 'Esimerkki-ilmoituksia';
 
   @override
-  String get connectAgentPricingExample => 'Alex kysyi puhelussanne hinnoista. Lähetänkö hänelle aiheesta viestin?';
+  String get connectAgentPricingExample => 'Alex kysyi puhelussasi hinnoista. Lähetänkö hänelle aiheesta viestin?';
 
   @override
   String get connectAgentGiftExample => 'Mainitsit Steam Deckin Samille. Vertailenko malleja?';

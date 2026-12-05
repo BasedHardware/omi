@@ -16867,7 +16867,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'Đưa thiết bị lại gần hoặc kiểm tra xem đã sạc chưa';
 
   @override
-  String get connectAgentIntroTitle => 'Kết nối Omi với các tác nhân AI của bạn';
+  String get connectAgentIntroTitle => 'Kết nối Omi với các agent AI của bạn';
 
   @override
   String get connectAgentExampleNotifications => 'Thông báo ví dụ';
@@ -16881,5 +16881,5 @@ class AppLocalizationsVi extends AppLocalizations {
       'Bạn có nhắc đến một chiếc Steam Deck cho Sam. Bạn muốn tôi so sánh các mẫu không?';
 
   @override
-  String get connectAgentChoose => 'Chọn tác nhân';
+  String get connectAgentChoose => 'Chọn agent';
 }

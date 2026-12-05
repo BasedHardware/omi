@@ -16877,7 +16877,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get connectAgentPricingExample =>
-      'Alex frågade om priser under ert samtal. Ska jag följa upp med ett meddelande?';
+      'Alex frågade om priser under ditt samtal. Ska jag följa upp med ett meddelande?';
 
   @override
   String get connectAgentGiftExample => 'Du nämnde en Steam Deck till Sam. Ska jag jämföra modellerna?';

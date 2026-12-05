@@ -440,7 +440,7 @@ final captureScenarios = <AuditScenario>[
     id: 'home-capture-link-stall',
     title: 'Pendant recording, link stalled',
     page: _home,
-    state: 'The pendant streams, but the BLE link stalled: Activity in Settings lists the stall',
+    state: 'The pendant streams, but the BLE link stalled: Home shows no banner; Activity in Settings lists the stall',
     run: (a) {
       _seedVisibleWedgeEpisode();
       return _runHome(a, AuditLive.pendant, pendantConnected: true);

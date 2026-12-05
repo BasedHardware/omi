@@ -5067,7 +5067,7 @@
     "deviceLinkNotNearbyHint": "Flytta den närmare eller kontrollera att den är laddad",
     "connectAgentIntroTitle": "Anslut Omi till dina AI-agenter",
     "connectAgentExampleNotifications": "Exempel på notiser",
-    "connectAgentPricingExample": "Alex frågade om priser under ert samtal. Ska jag följa upp med ett meddelande?",
+    "connectAgentPricingExample": "Alex frågade om priser under ditt samtal. Ska jag följa upp med ett meddelande?",
     "connectAgentGiftExample": "Du nämnde en Steam Deck till Sam. Ska jag jämföra modellerna?",
     "connectAgentChoose": "Välj en agent"
 }

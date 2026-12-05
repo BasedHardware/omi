@@ -5065,9 +5065,9 @@
     "deviceLinkNotConnectedSince": "Mất kết nối từ {time}",
     "deviceLinkNotNearby": "{device} không ở gần đây",
     "deviceLinkNotNearbyHint": "Đưa thiết bị lại gần hoặc kiểm tra xem đã sạc chưa",
-    "connectAgentIntroTitle": "Kết nối Omi với các tác nhân AI của bạn",
+    "connectAgentIntroTitle": "Kết nối Omi với các agent AI của bạn",
     "connectAgentExampleNotifications": "Thông báo ví dụ",
     "connectAgentPricingExample": "Alex đã hỏi về giá trong cuộc gọi. Bạn muốn tôi nhắn lại cho anh ấy về việc này không?",
     "connectAgentGiftExample": "Bạn có nhắc đến một chiếc Steam Deck cho Sam. Bạn muốn tôi so sánh các mẫu không?",
-    "connectAgentChoose": "Chọn tác nhân"
+    "connectAgentChoose": "Chọn agent"
 }

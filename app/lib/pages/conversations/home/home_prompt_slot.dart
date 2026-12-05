@@ -1,8 +1,5 @@
-// Home's one prompt slot (SCA-5226): at most one card in Today, chosen by a pure order
-// (payment, then firmware, then voice profile, then free minutes running out, then Review), so
-// prompts never stack on Home. When none of those wants the slot, the Connect an Agent card may
-// take it, then the quiet-payer row; each decides for itself. Pairing a device is offered by the header's Connect pill, not by a prompt
-// here.
+// Home shows one prompt. After payment and firmware come voice setup, the device guide,
+// the new-owner offer, free minutes and Review. Connect an Agent and the quiet-payer row fill an empty slot.
 
 import 'dart:async';
 

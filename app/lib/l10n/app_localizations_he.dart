@@ -16736,11 +16736,11 @@ class AppLocalizationsHe extends AppLocalizations {
   String get connectAgentExampleNotifications => 'התראות לדוגמה';
 
   @override
-  String get connectAgentPricingExample => 'אלכס שאל על המחירים בשיחה שלכם. לשלוח לו הודעת המשך?';
+  String get connectAgentPricingExample => 'אלכס שאל על המחירים בשיחה שלך. לשלוח לו הודעת המשך?';
 
   @override
   String get connectAgentGiftExample => 'הזכרת Steam Deck בשביל סם. להשוות בין הדגמים?';
 
   @override
-  String get connectAgentChoose => 'בחירת סוכן';
+  String get connectAgentChoose => 'בחר סוכן';
 }

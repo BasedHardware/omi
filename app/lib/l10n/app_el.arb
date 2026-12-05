@@ -5065,9 +5065,9 @@
     "deviceLinkNotConnectedSince": "Δεν είναι συνδεδεμένο από {time}",
     "deviceLinkNotNearby": "{device} δεν βρίσκεται κοντά",
     "deviceLinkNotNearbyHint": "Φέρτε το κοντά ή ελέγξτε αν είναι φορτισμένο",
-    "connectAgentIntroTitle": "Σύνδεσε το Omi με τους AI agents σου",
+    "connectAgentIntroTitle": "Συνδέστε το Omi με τους πράκτορες τεχνητής νοημοσύνης σας",
     "connectAgentExampleNotifications": "Παραδείγματα ειδοποιήσεων",
     "connectAgentPricingExample": "Ο Άλεξ ρώτησε για τις τιμές στην κλήση σας. Να του στείλω μήνυμα σχετικά με αυτό;",
-    "connectAgentGiftExample": "Ανέφερες ένα Steam Deck για τον Σαμ. Να συγκρίνω τα μοντέλα;",
-    "connectAgentChoose": "Επίλεξε agent"
+    "connectAgentGiftExample": "Αναφέρατε ένα Steam Deck για τον Σαμ. Να συγκρίνω τα μοντέλα;",
+    "connectAgentChoose": "Επιλέξτε πράκτορα"
 }

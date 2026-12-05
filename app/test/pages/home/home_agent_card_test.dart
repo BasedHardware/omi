@@ -116,14 +116,46 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('connect_agent_claude')));
       await tester.pumpAndSettle();
       expect(gate.aiTools, {AiTool.claude});
+      // Close the Claude sheet, then navigate back from the picker.
       Navigator.of(tester.element(find.byType(ConnectAgentPage))).pop();
       await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('connect_agent_claude')), findsOneWidget);
+      expect(next, 0);
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(next, 1);
       expect(gate.timeUntilEligible > Duration.zero, isTrue);
       expect(gate.aiTools, {AiTool.claude});
     });
+
+    for (final (name, expected) in [
+      ('Duet', AiTool.claude),
+      ('Instinct', AiTool.personalAgents),
+      ('My agent', AiTool.other)
+    ]) {
+      testWidgets('canceling Add leaves the answer open and accepting $name records the resolved agent',
+          (tester) async {
+        final backend = FakeAgentBackend();
+        final gate = AgentCardGate(hasAnyConnection: () async => false);
+        await _pumpStep(tester, AiToolsStep(goNext: () {}, gate: gate, service: backend.service()));
+        await tester.tap(find.byKey(const Key('ai_tools_choose')));
+        await tester.pumpAndSettle();
+        final add = find.byKey(const ValueKey('connect_agent_add'));
+        await tester.ensureVisible(add);
+        await tester.tap(add);
+        await tester.pumpAndSettle();
+        expect(gate.aiTools, isNull);
+        Navigator.of(tester.element(find.byKey(const ValueKey('add_agent_name')))).pop();
+        await tester.pumpAndSettle();
+        expect(gate.aiTools, isNull);
+        await tester.tap(add);
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byKey(const ValueKey('add_agent_name')), name);
+        await tester.tap(find.byKey(const ValueKey('add_agent_continue')));
+        await tester.pumpAndSettle();
+        expect(gate.aiTools, {expected});
+      });
+    }
 
     testWidgets('Not now continues and defers only this account for one day', (tester) async {
       var next = 0;

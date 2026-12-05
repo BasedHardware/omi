@@ -50,11 +50,12 @@ class HomePromptCardRow extends StatelessWidget {
           if (onDismiss == null)
             HomeRowShell.chevron()
           else
-            IconButton(
+            OmiIconButton(
               key: const ValueKey('home-setup-dismiss'),
-              tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+              label: MaterialLocalizations.of(context).closeButtonTooltip,
+              icon: const Icon(Icons.close_rounded, size: 18),
+              color: OmiColors.textTertiary,
               onPressed: onDismiss,
-              icon: Icon(Icons.close_rounded, size: 18, color: OmiColors.textTertiary),
             ),
         ],
       ),
