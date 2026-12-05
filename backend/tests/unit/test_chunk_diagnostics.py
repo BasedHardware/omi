@@ -13,6 +13,10 @@ from routers import device_diagnostics as route
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.setenv('MOBILE_CHUNK_DIAGNOSTICS_ENABLED', 'true')
+    rule = route.omi_flags.FlagRule(
+        key='mobile-private-chunk-diagnostics', active=True, allow_uids=frozenset({'owner'}), surfaces=('mobile',)
+    )
+    monkeypatch.setattr(route.omi_flags, 'snapshot', lambda: route.omi_flags.Snapshot(1, {rule.key: rule}))
     app = FastAPI()
     app.include_router(route.router)
     app.dependency_overrides[route.chunk_upload_uid] = lambda: 'owner'
@@ -88,6 +92,14 @@ def test_upload_disabled_by_default(client, monkeypatch):
     save = Mock()
     monkeypatch.setattr(store, 'save_page', save)
     assert client.post('/v1/mobile/chunk-diagnostics', json=page()).status_code == 503
+    save.assert_not_called()
+
+
+def test_upload_needs_server_enrollment(client, monkeypatch):
+    monkeypatch.setattr(route.omi_flags, 'snapshot', lambda: route.omi_flags.EMPTY)
+    save = Mock()
+    monkeypatch.setattr(store, 'save_page', save)
+    assert client.post('/v1/mobile/chunk-diagnostics', json=page()).status_code == 403
     save.assert_not_called()
 
 
