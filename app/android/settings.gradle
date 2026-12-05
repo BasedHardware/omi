@@ -11,6 +11,15 @@ pluginManagement {
 
     repositories {
         google()
+        // Maven Central throttles shared GitHub-hosted runner egress: run
+        // 47433285034 attempt 1 died on "429 Too Many Requests" while the
+        // plugin classpath resolved, past Gradle's five retry tentatives
+        // (app/android/gradle.properties), and attempt 2 passed unchanged.
+        // Read Central through Google's mirror first; the canonical
+        // repositories below stay as fallbacks for artifacts it lacks.
+        maven {
+            url 'https://maven-central.storage-download.googleapis.com/maven2/'
+        }
         mavenCentral()
         gradlePluginPortal()
     }

@@ -1,0 +1,40 @@
+// Route Maven Central through Google's mirror inside included builds.
+//
+// Run 47433285034 attempt 1 failed Android Emulator Acceptance while Gradle
+// configured Flutter's included `:gradle` plugin build: Maven Central answered
+// HTTP 429 for kotlin-stdlib and kotlin-gradle-plugin, after the five retry
+// tentatives in app/android/gradle.properties were exhausted. Attempt 2 of the
+// same commit passed, so the failure is throttling rather than a build defect.
+//
+// Flutter's included build declares no pluginManagement repositories, so
+// Gradle falls back to the Gradle Plugin Portal, which redirects Central
+// artifacts to repo.maven.apache.org. The application build's repositories
+// (app/android/settings.gradle and app/android/build.gradle) cannot change an
+// included build's resolution. A Gradle init script is the one repo-owned hook
+// that reaches every build in the tree, so the Android CI jobs install it into
+// $GRADLE_USER_HOME/init.d before any Gradle invocation.
+//
+// The root application build keeps owning its own repository blocks (already
+// mirror-first), so this script only touches included builds.
+
+def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2/'
+
+beforeSettings { settings ->
+    if (settings.gradle.parent == null) {
+        return
+    }
+
+    logger.lifecycle("[maven-central-mirror] included build at ${settings.settingsDir} reads Maven Central through ${mirrorUrl}")
+
+    settings.pluginManagement.repositories.maven {
+        name = 'mavenCentralMirror'
+        url = mirrorUrl
+    }
+    settings.pluginManagement.repositories.mavenCentral()
+    settings.pluginManagement.repositories.gradlePluginPortal()
+
+    settings.dependencyResolutionManagement.repositories.maven {
+        name = 'mavenCentralMirror'
+        url = mirrorUrl
+    }
+}
