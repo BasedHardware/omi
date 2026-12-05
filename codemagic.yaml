@@ -3093,19 +3093,12 @@ workflows:
       - name: Advance the live rollouts along the exposure ladder
         script: |
           set -euo pipefail
-          # Dispatched daily by the operator release gate (.github/workflows/mobile_daily_train.yml)
-          # and advanced every 4 hours by .github/workflows/mobile_rollout_watch.yml.
-          # iOS: submit the newest processed TestFlight build for review with release type
-          # AFTER_APPROVAL and the phased rollout enabled (pausable in App Store Connect); one
-          # submission in flight at a time; an approved-but-unreleased version is released via
-          # appStoreVersionReleaseRequests with the phased rollout attached (never rejected);
-          # the live phased rollout jumps to 100% after its 12-hour observation window.
-          # Android: start a staged production rollout at 1% from the newest internal/alpha build
-          # (haltable in Play Console) and hop the ladder (1% -> 10% -> 50% -> 100%) one step per
-          # 4-hour observation window. Nothing here bypasses store approval or the operator brakes.
-          # TRAIN_PIN_IOS / TRAIN_PIN_ANDROID (X.Y.Z/build, or none = audited
-          # no-candidate; optional): the gate's audited verdicts; when set, the
-          # train fails closed if the store moved on after the audit.
+          # Dispatched every 4 hours by .github/workflows/mobile_rollout_watch.yml (SCA-6956).
+          # Never submits or stages a new candidate: evaluates the unified deterministic
+          # health gate (Play Vitals + Crashlytics BQ hook + reweighted capture health)
+          # on active rollouts — auto-halting (Play) / auto-pausing (ASC) on confirmed
+          # regression, holding on transient read errors, and advancing clean rollouts
+          # (Android 1% -> 10% -> 50% -> 100% per 4h; iOS phased -> 100% after 12h).
           DRY_RUN_FLAG=""
           if [ "${TRAIN_DRY_RUN:-false}" = "true" ]; then
             DRY_RUN_FLAG="--dry-run"

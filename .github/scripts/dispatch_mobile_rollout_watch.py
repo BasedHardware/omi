@@ -70,7 +70,8 @@ def latest_ios_canary_pin() -> str:
         if "dry-run=true" in title or "mode=promote-beta" in title:
             continue
         match = IOS_PIN_IN_TITLE_RE.search(title)
-        return match.group(1) if match else ""
+        if match:
+            return match.group(1)
     return ""
 
 

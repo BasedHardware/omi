@@ -567,11 +567,25 @@ def judge_play_vitals(
     if not eligible:
         fallback = daily_row or hourly_row
         users = fallback.distinct_users if fallback else 0
+        obs_crash = fallback.crash_rate if fallback is not None else None
+        obs_anr = fallback.anr_rate if fallback is not None else None
         obs_note = (
-            f" (observed crash={100 * fallback.crash_rate:.1f}%)"
-            if fallback is not None and fallback.crash_rate is not None
+            f" (observed crash={100 * obs_crash:.1f}%)"
+            if obs_crash is not None
             else ""
         )
+        # Never admit a thin build whose observed crash/ANR rate already breaches the floor (F10).
+        if (obs_crash is not None and obs_crash > CRASH_RATE_FLOOR) or (obs_anr is not None and obs_anr > ANR_RATE_FLOOR):
+            if stage == "admit":
+                return CheckResult(
+                    name="play_vitals",
+                    action="halt",
+                    reason=(
+                        f"Android {build} Play Vitals thin-sample BREACH ({users} users){obs_note}; "
+                        f"refusing admission above crash/ANR floor"
+                    ),
+                    details={"build": build, "distinct_users": users, "crash_rate": obs_crash, "anr_rate": obs_anr, "stage": stage},
+                )
         if stage == "admit":
             return CheckResult(
                 name="play_vitals",
@@ -720,13 +734,17 @@ def check_crashlytics_bq(
             details={"enabled": False},
         )
     table = (env.get("CRASHLYTICS_BQ_TABLE") or "firebase_crashlytics.com_friend_app_with_wearable_ios12_IOS").strip()
-    if not re.fullmatch(r"[A-Za-z0-9_]+\.[A-Za-z0-9_]+", table):
-        return CheckResult(
-            name="crashlytics_bq",
-            action="hold",
-            reason=f"Crashlytics BigQuery invalid table identifier {table!r}; holding",
-            details={"enabled": True, "project": project},
-        )
+    sessions_table = (
+        env.get("CRASHLYTICS_BQ_SESSIONS_TABLE") or "firebase_sessions.com_friend_app_with_wearable_ios12_IOS"
+    ).strip()
+    for tbl in (table, sessions_table):
+        if not re.fullmatch(r"[A-Za-z0-9_]+\.[A-Za-z0-9_]+", tbl):
+            return CheckResult(
+                name="crashlytics_bq",
+                action="hold",
+                reason=f"Crashlytics BigQuery invalid table identifier {tbl!r}; holding",
+                details={"enabled": True, "project": project},
+            )
 
     def _default_bq_query(proj: str, sql: str) -> list[dict[str, Any]]:
         sa = load_gcp_service_account(env)
@@ -755,13 +773,22 @@ def check_crashlytics_bq(
             out.append(dict(zip(fields, vals)))
         return out
 
+    # Join firebase_sessions (all active installations denominator) LEFT JOIN
+    # firebase_crashlytics (fatal crashes) so crash-free builds report 0% crashes.
     sql = (
-        f"SELECT application.build_version AS build_version, "
-        f"COUNT(DISTINCT installation_uuid) AS total_installs, "
-        f"COUNT(DISTINCT IF(is_fatal, installation_uuid, NULL)) AS crashed_installs "
-        f"FROM `{project}.{table}` "
-        f"WHERE event_timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 7 DAY) "
-        f"GROUP BY build_version"
+        f"WITH sessions AS ("
+        f"  SELECT app_version_code AS build_version, COUNT(DISTINCT installation_uuid) AS total_installs "
+        f"  FROM `{project}.{sessions_table}` "
+        f"  WHERE event_timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 7 DAY) "
+        f"  GROUP BY build_version"
+        f"), crashes AS ("
+        f"  SELECT application.build_version AS build_version, COUNT(DISTINCT installation_uuid) AS crashed_installs "
+        f"  FROM `{project}.{table}` "
+        f"  WHERE is_fatal = TRUE AND event_timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 7 DAY) "
+        f"  GROUP BY build_version"
+        f") "
+        f"SELECT s.build_version, s.total_installs, COALESCE(c.crashed_installs, 0) AS crashed_installs "
+        f"FROM sessions s LEFT JOIN crashes c ON s.build_version = c.build_version"
     )
     try:
         rows = (bq_query or _default_bq_query)(project, sql)
@@ -785,18 +812,12 @@ def check_crashlytics_bq(
     cand = by_build.get(str(build))
     if cand is None or cand[1] < CRASHLYTICS_MIN_SESSIONS:
         seen = cand[1] if cand else 0
-        if stage == "admit":
-            return CheckResult(
-                name="crashlytics_bq",
-                action="proceed",
-                reason=f"iOS {build} Crashlytics BQ thin sample ({seen} installs < {CRASHLYTICS_MIN_SESSIONS}); admitted for 1% rollout",
-                details={"enabled": True, "project": project, "total_installs": seen},
-            )
+        # When Crashlytics BQ is explicitly enabled, never proceed without usable session metrics.
         return CheckResult(
             name="crashlytics_bq",
             action="hold",
-            reason=f"iOS {build} Crashlytics BQ thin sample ({seen} installs < {CRASHLYTICS_MIN_SESSIONS}); holding hop until metrics populate",
-            details={"enabled": True, "project": project, "total_installs": seen},
+            reason=f"iOS {build} Crashlytics BQ thin sample ({seen} installs < {CRASHLYTICS_MIN_SESSIONS}); holding until session metrics populate",
+            details={"enabled": True, "project": project, "total_installs": seen, "stage": stage},
         )
 
     cand_crashed, cand_total = cand
@@ -935,6 +956,11 @@ def judge_capture_health(
         return CheckResult(name="capture_health", action="halt", reason="; ".join(parts), details=details)
 
     if observed < CAPTURE_MIN_PENDANT_USERS:
+        if stage == "hop":
+            parts.append(
+                f"thin sample (obs {observed} < {CAPTURE_MIN_PENDANT_USERS}); holding hop until sample meets floor"
+            )
+            return CheckResult(name="capture_health", action="hold", reason="; ".join(parts), details=details)
         parts.append(f"thin sample (obs {observed} < {CAPTURE_MIN_PENDANT_USERS}); no regression observed")
     return CheckResult(name="capture_health", action="proceed", reason="; ".join(parts), details=details)
 

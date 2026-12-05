@@ -41,6 +41,7 @@ def _green_health(platform: str, *, build: str | None, stage: str = "hop"):
 
 _CAPTURE_HEALTH_GREEN = patch.object(train, "capture_health_hold", return_value=None)
 _RELEASE_HEALTH_GREEN = patch.object(train, "evaluate_rollout_health", side_effect=_green_health)
+_BETA_SOAK_READY = patch.object(train, "ios_build_beta_soak_ready", return_value=(True, "soaked 24h"))
 _CANARY_SYNC_NOOP = patch.object(train, "_sync_canary_builds", return_value=None)
 _STORE_BUILD_LOOKUP = patch.object(train, "ios_version_build_number", return_value="1")
 _LEGACY_PLAY = patch.dict(train.os.environ, {"TRAIN_ANDROID_AUTO_SUBMIT": "false"})
@@ -53,6 +54,7 @@ _TEST_CEILINGS = patch.dict(
 def setUpModule():
     _CAPTURE_HEALTH_GREEN.start()
     _RELEASE_HEALTH_GREEN.start()
+    _BETA_SOAK_READY.start()
     _CANARY_SYNC_NOOP.start()
     _STORE_BUILD_LOOKUP.start()
     _LEGACY_PLAY.start()
@@ -64,6 +66,7 @@ def tearDownModule():
     _LEGACY_PLAY.stop()
     _STORE_BUILD_LOOKUP.stop()
     _CANARY_SYNC_NOOP.stop()
+    _BETA_SOAK_READY.stop()
     _RELEASE_HEALTH_GREEN.stop()
     _CAPTURE_HEALTH_GREEN.stop()
 
@@ -2119,13 +2122,17 @@ class CaptureHealthWiringTests(unittest.TestCase):
         self.assertIn("AUTO-PAUSE", reason)
 
     def test_promote_ios_beta_assigns_newest_build_and_is_idempotent(self):
-        asc = Mock(
-            side_effect=lambda *args: (
-                [{"attributes": {"platform": "IOS", "version": "1.0.605"}}]
-                if args[:2] == ("apps", "pre-release-versions")
-                else [{"id": "build-1695", "attributes": {"version": "1695", "processingState": "VALID", "expired": False}}]
-            )
-        )
+        def fake_asc(*args):
+            if args[:2] == ("apps", "app-store-versions"):
+                return [version("live-604", "1.0.604", "READY_FOR_SALE")]
+            if args[:2] == ("apps", "pre-release-versions"):
+                return [
+                    {"attributes": {"platform": "IOS", "version": "1.0.605"}},
+                    {"attributes": {"platform": "IOS", "version": "1.0.604"}},
+                ]
+            return [{"id": "build-1695", "attributes": {"version": "1695", "processingState": "VALID", "expired": False}}]
+
+        asc = Mock(side_effect=fake_asc)
         rest_calls = []
 
         def fake_rest(method, path, body=None):
@@ -2161,6 +2168,52 @@ class CaptureHealthWiringTests(unittest.TestCase):
         with patch.dict(os.environ, CREDENTIALS):
             result2 = train.promote_ios_beta(dry_run=False, asc=asc, rest_call=fake_rest_already)
         self.assertEqual(result2, "ios-beta=already-assigned 1.0.605 (1695) -> Discord Folks")
+
+    def test_promote_ios_beta_skips_live_build_and_prunes_canary_list(self):
+        def fake_asc(*args):
+            if args[:2] == ("apps", "app-store-versions"):
+                return [version("live-605", "1.0.605", "READY_FOR_SALE")]
+            if args[:2] == ("apps", "pre-release-versions"):
+                return [{"attributes": {"platform": "IOS", "version": "1.0.605"}}]
+            return []
+
+        with patch.dict(os.environ, CREDENTIALS), patch.object(
+            train, "ios_phased_release", return_value=None
+        ), patch.object(train, "_sync_canary_builds") as sync:
+            result = train.promote_ios_beta(dry_run=False, asc=Mock(side_effect=fake_asc))
+        self.assertIn("ios-beta=nothing", result)
+        sync.assert_called_once_with([], platform="ios", dry_run=False, require_when_configured=True)
+
+    def test_ceiling_capped_android_rollout_still_auto_halts_on_health_breach(self):
+        client = Mock()
+        staged_name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_ROLLOUT
+        staged = {"name": staged_name, "versionCodes": ["1698"], "status": "inProgress", "userFraction": 0.01}
+        tracks = {
+            "internal": {"track": "internal", "releases": []},
+            "alpha": {"track": "alpha", "releases": []},
+            "production": {
+                "track": "production",
+                "releases": [
+                    {"name": "1.0.603", "versionCodes": ["1682"], "status": "completed"},
+                    staged,
+                ],
+            },
+        }
+        halt_verdict = train.release_health.HealthVerdict(
+            "android", "1698", "hop", "halt", "Play Vitals crash 14.71% > 2.50%", ()
+        )
+        with patch.dict(train.os.environ, {"TRAIN_ANDROID_AUTO_SUBMIT": "true"}), patch.object(
+            promote, "play_edit", return_value=(client, "edit")
+        ), patch.object(
+            promote, "play_track", side_effect=lambda c, e, name: tracks[name]
+        ), patch.object(
+            promote, "play_release_lifecycle", return_value=train.PLAY_PUBLISHED
+        ), patch.object(train, "evaluate_rollout_health", return_value=halt_verdict):
+            with self.assertRaisesRegex(train.TrainError, "AUTO_HALTED"):
+                train.run_android(dry_run=False, release_date="2026-12-05", advance_only=True)
+        written = client.edits().tracks().update.call_args.kwargs["body"]["releases"][0]
+        self.assertEqual(written["status"], "halted")
+        self.assertEqual(written["versionCodes"], ["1698"])
 
     def test_capture_health_hold_logs_and_returns_the_verdict(self):
         verdict = train.capture_health.Verdict(True, "no PostHog key")
@@ -2399,8 +2452,10 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.client.edits().commit.assert_not_called()
 
     def test_shared_watcher_still_advances_ios_while_android_is_held(self):
-        self.staged(STALE_RECEIPT_NAME + train.ANDROID_AUTO_REVIEW)
+        name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_REVIEW
+        self.staged(name)
         self.production["releases"][-1]["versionCodes"] = ["1698"]
+        self.lifecycle(name, train.PLAY_PUBLISHED, 1698)
         run_ios = train.run_ios
         with (
             patch.dict(train.os.environ, CREDENTIALS | {

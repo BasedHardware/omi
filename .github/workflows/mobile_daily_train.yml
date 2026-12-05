@@ -17,10 +17,11 @@ run-name: "Mobile train mode=${{ github.event.schedule == '0 14 * * *' && 'promo
 
 on:
   schedule:
+    # Twice-weekly production release train (Tue & Thu 13:30 UTC, BEFORE daily
+    # 14:00 beta promotion so candidates have soaked >=20h from prior day's beta)
+    - cron: "30 13 * * 2,4"
     # Daily public beta promotion (iOS TestFlight Discord Folks)
     - cron: "0 14 * * *"
-    # Twice-weekly production release train (Tue & Thu, after 24-48h beta soak)
-    - cron: "30 14 * * 2,4"
   workflow_dispatch:
     inputs:
       mode:

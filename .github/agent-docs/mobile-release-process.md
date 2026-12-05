@@ -333,49 +333,38 @@ parks on candidate drift and leaves an iOS approval outside the exact pin for
 the operator to resolve. The other selected platform can continue. The
 dispatcher passes an internal `skip` guard for an excluded platform. An
 older train rejects this pin before reaching store operations and may report
-a failed build. Leave `platform` empty for legacy two-platform dispatch with
-optional pins. Only that mode accepts `none` as an audited no-candidate pin.
-Android's default automatic submission still requires an exact pin in legacy
-dispatch mode.
+a failed build. Leave `platform` empty for self-gated two-platform dispatch
+(runs the unified deterministic health gate in `app/scripts/mobile_release_health.py`
+directly; unpinned iOS candidates also require external beta approval and a
+minimum 20-hour beta soak). Explicit `pin_ios` / `pin_android` values remain
+supported for operator-pinned runs and fail closed on candidate drift.
 
 Gate receipts: see "Intraday exposure ladder" above. Automatic Android
 observation stamps a second-precision receipt into the Play release name so a
 retry inside an observation window cannot hop twice. The legacy Android path
 continues to use minute-precision receipts.
 
-### Ladder liveness
+### Ladder liveness and automatic brakes (SCA-6956)
 
-`mobile_rollout_watch.yml` reads the scope of the latest successful live
-`mobile_daily_train` dispatch on `main` within `GATE_RECEIPT_MAX_AGE` (26h).
-A partial live dispatch supersedes the previous receipt and authorizes hops
-only for its selected platform. Older permissions for the excluded platform
-cannot carry through a newer decision. Dry runs and old titles that omit the
-run mode supply no authorization. At cutover, the watch waits for the first
-successful dispatch with an explicit live title. A red or silent gate freezes
-every ladder hop once the last live receipt expires. On 2026-11-14 → 11-16 that happened for real: the
-external dispatcher was paused, no train ran, every watch run printed
-`LADDER FROZEN`, and Android sat at 10% on 1.0.587 for two days while each
-scheduled run reported success.
+`mobile_rollout_watch.yml` runs every 4 hours independently of the Tue/Thu
+production train (the legacy 26-hour cross-platform `LADDER FROZEN` coupling
+and `gate_freeze_override` input were retired under SCA-6956). On every tick,
+each active rollout is evaluated directly through `app/scripts/mobile_release_health.py`:
 
-Two properties now keep that from being invisible:
-
-- **A frozen ladder fails the scheduled run.** The dispatcher exits non-zero
-  and emits a `::error::` annotation, so a stalled pipeline is a red run
-  instead of a green no-op. The step summary keeps the reason either way.
-- **The freeze says which failure it is.** The message names the last
-  verified live dispatch and the newest run with its conclusion, so "no dispatcher
-  at all" (`latest run: none`), "the train is failing" (`latest run: failure
-  at …`) and "the train is fine but stale" are distinguishable without reading
-  the workflow list by hand.
-
-Recovery, in order of preference:
-
-1. Get a green daily train dispatched (that is the normal path; the ladder
-   unfreezes as soon as the run succeeds and the next watch run hops).
-2. If the dispatcher is deliberately paused and the release owner has decided
-   the already-released rollouts should still move, dispatch the watch
-   manually with `gate_freeze_override=<reason>`. The reason is printed,
-   summarized, and emitted as a warning; the default stays frozen.
+- **Confirmed regression (`action="halt"`):** triggers immediate **AUTO-HALT**
+  (Play `status=halted`, evaluated even when capped by an Android rollout
+  ceiling or awaiting its first observation stamp) or **AUTO-PAUSE** (App Store
+  Connect `phasedReleaseState=PAUSED`), exiting non-zero so GitHub Actions and
+  the `omi-control-01` backstop in `omi-workspace` escalate immediately.
+- **Transient read error or thin hop sample (`action="hold"`):** holds the
+  current ladder step without expanding exposure (on iOS, refuses the 12-hour
+  jump to 100% without tripping the manual operator `PAUSED` brake, which
+  requires explicit human resumption).
+- **Healthy & observation window elapsed (`action="proceed"`):** advances one
+  step (Android `1% -> 10% -> 50% -> 100%` per 4h; iOS phased -> `100%` after 12h).
+- **Overrides:** `TRAIN_CAPTURE_HEALTH_OVERRIDE` bypasses only `capture_health`
+  holds (never Play Vitals or Crashlytics crash/ANR halts); `TRAIN_HEALTH_OVERRIDE`
+  is the explicit unified override.
 
 With `TRAIN_ANDROID_AUTO_SUBMIT=false` and the legacy
 `CHANGES_NOT_SENT_FOR_REVIEW` setting enabled, the Android train parks the

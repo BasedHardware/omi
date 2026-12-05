@@ -7221,14 +7221,14 @@
     "mobile_daily_train.yml": {
       "name": "Mobile daily train",
       "owner": "CI maintainers",
-      "rationale": "2026-12-05 (SCA-6956 + SCA-6858): linear mobile release conveyor. Daily 14:00 UTC schedule runs promote-beta (TestFlight Discord Folks + PostHog canaryBuilds sync); Tue/Thu 14:30 UTC schedule runs the self-gated production train (Play Vitals + Crashlytics BQ hook + reweighted capture health). Manual workflow_dispatch supports mode, platform, dry_run, optional pins, ios_replacement_reason, and capture_health_override.",
+      "rationale": "2026-12-05 (SCA-6956 + SCA-6858): linear mobile release conveyor. Tue/Thu 13:30 UTC schedule runs the self-gated production train BEFORE daily 14:00 UTC promote-beta (TestFlight Discord Folks + PostHog canaryBuilds sync) so unpinned iOS candidates soak >=20h in external beta before prod submission. Manual workflow_dispatch supports mode, platform, dry_run, optional pins, ios_replacement_reason, and capture_health_override.",
       "triggers": {
         "schedule": [
           {
-            "cron": "0 14 * * *"
+            "cron": "30 13 * * 2,4"
           },
           {
-            "cron": "30 14 * * 2,4"
+            "cron": "0 14 * * *"
           }
         ],
         "workflow_dispatch": {

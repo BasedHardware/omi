@@ -162,16 +162,24 @@ class PlayVitalsTests(unittest.TestCase):
         self.assertEqual(res.action, "proceed")
         self.assertIn("OK", res.reason)
 
-    def test_thin_vitals_sample_admits_on_admit_but_holds_on_hop(self):
-        client = FakePlayVitalsClient(
+    def test_thin_vitals_sample_admits_clean_but_halts_crashing_and_holds_on_hop(self):
+        clean_client = FakePlayVitalsClient(
+            daily_crash_rows=[_vitals_row("1500", "userPerceivedCrashRate", 0.012, 500)],
+            hourly_crash_rows=[_vitals_row("1696", "userPerceivedCrashRate", 0.010, 12)],
+        )
+        admit_clean = health.check_play_vitals("1696", stage="admit", client=clean_client)
+        self.assertEqual(admit_clean.action, "proceed")
+        self.assertIn("admitted for 1% rollout", admit_clean.reason)
+        # Thin sample ALREADY crashing above floor must HALT even on stage="admit" (F10)!
+        bad_client = FakePlayVitalsClient(
             daily_crash_rows=[_vitals_row("1500", "userPerceivedCrashRate", 0.012, 500)],
             hourly_crash_rows=[_vitals_row("1696", "userPerceivedCrashRate", 0.79, 19)],
         )
-        admit_res = health.check_play_vitals("1696", stage="admit", client=client)
-        self.assertEqual(admit_res.action, "proceed")
-        self.assertIn("admitted for 1% rollout", admit_res.reason)
-        # On stage="hop", <20 users MUST hold rather than wave a crashing build through!
-        hop_res = health.check_play_vitals("1696", stage="hop", client=client)
+        admit_bad = health.check_play_vitals("1696", stage="admit", client=bad_client)
+        self.assertEqual(admit_bad.action, "halt")
+        self.assertIn("thin-sample BREACH", admit_bad.reason)
+        # On stage="hop", <20 users MUST hold rather than wave a build through!
+        hop_res = health.check_play_vitals("1696", stage="hop", client=bad_client)
         self.assertEqual(hop_res.action, "hold")
         self.assertIn("holding hop", hop_res.reason)
         self.assertIn("79.0%", hop_res.reason)
@@ -230,8 +238,10 @@ class CaptureHealthThinSampleTests(unittest.TestCase):
                 ["Android", "1500", 100.0, 2],
             ],
         )
-        res = health.check_capture_health("android", "1682", stage="hop", runner=runner)
+        res = health.check_capture_health("android", "1682", stage="admit", runner=runner)
         self.assertEqual(res.action, "proceed")
+        hop_res = health.check_capture_health("android", "1682", stage="hop", runner=runner)
+        self.assertEqual(hop_res.action, "hold")
 
     def test_real_capture_regression_with_sufficient_raw_users_triggers_halt(self):
         runner = FakePostHog(
@@ -259,8 +269,10 @@ class CaptureHealthThinSampleTests(unittest.TestCase):
                 ["Android", "1500", 625.0, 12],  # 50% baseline rate
             ],
         )
-        res = health.check_capture_health("android", "1682", stage="hop", runner=runner)
+        res = health.check_capture_health("android", "1682", stage="admit", runner=runner)
         self.assertEqual(res.action, "proceed")
+        hop_res = health.check_capture_health("android", "1682", stage="hop", runner=runner)
+        self.assertEqual(hop_res.action, "hold")
 
 
 class EvaluateAndOverrideTests(unittest.TestCase):
