@@ -36,6 +36,11 @@ def _finite(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def _finite_speech(result: dict) -> bool:
+    value = (result.get('projection') or {}).get('speech_seconds')
+    return _finite(value) and value >= 0
+
+
 def _same(previous: Any, value: Any) -> bool:
     return type(previous) is type(value) and previous == value
 
@@ -76,8 +81,8 @@ def completion_cannot_progress(
     """True only when ``complete_content`` would return None without writing (hints, never a fence).
 
     ``rows`` maps sibling ids to (job, result) hints already in hand; ``read`` fetches the others.
-    Mirrors ``prepare_accounting`` (held=False) and ``hold_for_quarantine``: accounting stops at a
-    non-erased sibling without a ready receipt, and the hold writes only when a sibling is
+    Mirrors ``prepare_accounting`` (held=False) and ``hold_for_quarantine``: accounting validates each
+    ready receipt in order and stops at the first non-erased sibling without one, and the hold writes only when a sibling is
     quarantined and a ready row would change or the sealed record's first notes are owed. Anything
     the hold would refuse (a binding mismatch) returns False, so the full path keeps its outcome.
     """
@@ -93,6 +98,8 @@ def completion_cannot_progress(
             if job.get('state') == 'quarantined' and job.get('merge_pending') is not False:
                 return False
             held = True
+        if not blocked and not erased and receipt == 'ready' and not _finite_speech(result):
+            return False  # Accounting would refuse this ready receipt before it reaches an unready sibling.
         blocked = blocked or (not erased and receipt != 'ready')
         unsettled = unsettled or not (quarantined or erased or receipt == 'ready')
         if receipt == 'ready' and result.get('projection_state') in SETTLED_STATES:

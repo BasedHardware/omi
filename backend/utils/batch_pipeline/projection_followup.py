@@ -125,6 +125,8 @@ for _source in TEXT_TO_CLOSED_SOURCES:
 # What the attempt running in this task has read of its row: (owner, text written at). Per attempt,
 # not per row: a projection-outbox delivery can run beside a scheduler attempt of the same row.
 _SEEN: ContextVar[tuple[str, float | None] | None] = ContextVar('batch_projection_followup_seen', default=None)
+# Whether the attempt running in this task came from periodic discovery (the only source that may precheck).
+_PRECHECK: ContextVar[bool] = ContextVar('batch_projection_followup_precheck', default=False)
 MAX_WAKE_MARKS = 20_000
 # Walk-owed rows held between discovery passes. Dropped rows stay durable and
 # are rediscovered; the bound only caps memory.
@@ -790,6 +792,8 @@ class ProjectionFollowups:
             # row remains eligible for a later sweep, including a lost reply
             # after a side effect committed. Receipt transactions fence retries.
             async with asyncio.timeout(FOLLOWUP_TIMEOUT_SECONDS):
+                # Only a discovered attempt may stop on hints (#27410); every wake keeps the full path.
+                _PRECHECK.set((source or ('discovered' if track_backoff else 'targeted')) == 'discovered')
                 outcome = await self._run(segment)
                 # Hint persistence shares the attempt's original deadline. A
                 # slow DB must not pin a follow-up slot after useful work ended.
@@ -861,7 +865,11 @@ class ProjectionFollowups:
                 return 'claim_busy'
             page = self.pages.get(segment)
             discovery_hint = self.hints.get(segment) if page is not None else None
-            if discovery_hint is not None and await self.sibling_precheck(segment, page, discovery_hint):
+            if (
+                _PRECHECK.get()
+                and discovery_hint is not None
+                and await self.sibling_precheck(segment, page, discovery_hint)
+            ):
                 OUTCOMES.labels('sibling_precheck_incomplete').inc()
                 return 'incomplete'
             early = (

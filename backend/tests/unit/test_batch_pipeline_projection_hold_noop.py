@@ -114,6 +114,13 @@ def scenario(name, monkeypatch):
         binding = replace(binding, segment_ids=('good', 'other'))
         for sid in binding.segment_ids:
             client.rows[(JOBS, sid)]['projection_binding']['segment_ids'] = list(binding.segment_ids)
+    elif name == 'invalid_prefix':
+        # Accounting validates good's receipt first and refuses it before reaching unready bad.
+        bad['state'] = 'leased'
+        binding = replace(binding, segment_ids=('good', 'bad', 'other'))
+        for sid in ('good', 'bad', 'other'):
+            client.rows[(JOBS, sid)]['projection_binding']['segment_ids'] = list(binding.segment_ids)
+        client.rows[(RESULTS, 'good')]['projection']['speech_seconds'] = -1
     elif name == 'persisted_sibling':
         client.rows[(RESULTS, 'other')]['projection_state'] = 'persisted'
     elif name == 'missing_clock':
@@ -143,6 +150,7 @@ CASES = {
     'unheld_unsettled': True,
     'record_sealed': True,
     'all_ready': False,
+    'invalid_prefix': False,
     'persisted_sibling': False,
     'missing_clock': False,
     'foreign_ready': False,
@@ -183,10 +191,20 @@ def test_precheck_uses_rows_in_hand_before_reading():
     read.assert_called_once_with('bad')
 
 
+async def discovered(f, segment='head'):
+    """One attempt as periodic discovery would start it (the only source that may precheck)."""
+    token = projection_followup._PRECHECK.set(True)
+    try:
+        return await f.run(segment)
+    finally:
+        projection_followup._PRECHECK.reset(token)
+
+
 def unready_later(f):
     store = f.projector.store
     later = store.client.rows[store.ref('results', 'later').path]
     later.update(projection_state='persisted', projection={'state': 'persisted'})
+    store.client.rows[store.ref('results', 'head').path]['projection']['speech_seconds'] = 1.0
     job, entry, _ = store.read('head')
     pinned = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
     f.runner.hints['head'] = projection_followup.DiscoveryHint(job, entry, pinned)
@@ -200,7 +218,7 @@ async def test_discovered_attempt_stops_before_the_session_check(ready_followup,
     monkeypatch.setenv(PRECHECK_ENV, enabled)
     store = unready_later(f)
     before = projection_followup.OUTCOMES.labels('sibling_precheck_incomplete')._value.get()
-    outcome = await f.run('head')
+    outcome = await discovered(f)
     after = projection_followup.OUTCOMES.labels('sibling_precheck_incomplete')._value.get()
     if enabled == 'true':
         assert outcome == 'incomplete' and after == before + 1
@@ -218,8 +236,8 @@ async def test_same_page_siblings_share_one_verdict_until_the_page_ends(ready_fo
     unready_later(f)
     probe = Mock(wraps=hold.completion_cannot_progress)
     monkeypatch.setattr(hold, 'completion_cannot_progress', probe)
-    assert await f.run('head') == 'incomplete'
-    assert await f.run('head') == 'incomplete'
+    assert await discovered(f) == 'incomplete'
+    assert await discovered(f) == 'incomplete'
     assert probe.call_count == 1
     f.runner.forget_page('head')
     f.runner.forget_page('later')
@@ -233,9 +251,67 @@ async def test_ready_upload_and_targeted_attempts_take_the_full_path(ready_follo
     job, entry, _ = store.read('head')
     pinned = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
     f.runner.hints['head'] = projection_followup.DiscoveryHint(job, entry, pinned)
-    assert await f.run('head') == 'completed'  # Every sibling ready: completion may commit.
+    store.client.rows[store.ref('results', 'head').path]['projection']['speech_seconds'] = 1.0
+    assert await discovered(f) == 'completed'  # Every sibling ready: completion may commit.
     f.projector.complete_content.reset_mock()
     unready_later(f)
     f.runner.pages.clear()  # A targeted attempt has no page and no hint.
     assert await f.run('head') == 'completed'
     f.projector.complete_content.assert_called_once()
+
+
+def test_precheck_follows_the_hold_rollback(monkeypatch):
+    """C1 off: the legacy hold restamps ready rows, so the precheck must not skip that write."""
+    monkeypatch.setenv(hold.HOLD_UNCHANGED_SKIP_ENV, 'false')
+    client, store, binding = scenario('held_settled', monkeypatch)
+    rows = plain_rows(client, binding)
+    assert not hold.completion_cannot_progress(client, binding, {}, lambda sid: rows[sid], 200.0)
+    store.hold_for_quarantine('good', binding, 200.0)
+    assert client.transactions[-1].updates  # The legacy write still happens.
+
+
+@pytest.mark.asyncio
+async def test_early_exit_seeds_no_durable_due_clock_preimage(ready_followup, monkeypatch):
+    f, _ = ready_followup
+    unready_later(f)
+    f.runner.due_clock.active = True
+    observe = Mock()
+    monkeypatch.setattr(f.runner.due_clock, 'observe', observe)
+    assert await discovered(f) == 'incomplete'
+    observe.assert_not_called()
+    assert 'head' not in f.runner.due_clock.entries
+
+
+@pytest.mark.asyncio
+async def test_targeted_wake_after_a_cached_negative_verdict_takes_the_full_path(ready_followup):
+    f, _ = ready_followup
+    unready_later(f)
+    assert await discovered(f) == 'incomplete'
+    assert list(f.runner.sibling_prechecks.values()) == [True]
+    assert not f.runner.completion_attempts  # The verdict is separate from completion coalescing.
+    assert await f.run('head') == 'completed'  # A wake never consults the cached verdict.
+    f.projector.complete_content.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'source,track_backoff,expected',
+    [
+        (None, True, True),
+        ('discovered', True, True),
+        ('requeued', True, False),
+        (None, False, False),
+        ('owed', False, False),
+    ],
+)
+async def test_only_a_discovered_attempt_may_precheck(followup, source, track_backoff, expected):
+    f = followup
+    seen = []
+
+    async def run(segment):
+        seen.append(projection_followup._PRECHECK.get())
+        return 'coalesced'
+
+    f.runner._run = run
+    await f.runner.run_attempt('head', track_backoff=track_backoff, source=source)
+    assert seen == [expected]
