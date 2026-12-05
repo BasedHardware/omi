@@ -697,6 +697,13 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       return const RecordingTransferDrainResult.contended();
     }
 
+    // SCA-6839: refused CV1 legacy-ring recordings get a repaired copy, which
+    // uploads like any new recording. The refused original is left as it is.
+    if (!liveCaptureOnly && syncs is WalSyncs) {
+      await syncs.phone.repairRefusedLegacyRingWals();
+      if (!_isCurrent(generation)) return const RecordingTransferDrainResult.contended();
+    }
+
     final nowSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final eligibleWals = [
       ...missingWals,
