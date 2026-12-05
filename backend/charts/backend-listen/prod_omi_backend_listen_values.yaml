@@ -328,13 +328,13 @@ env:
   - name: AUDIO_ARCHIVE_READ_ENABLED
     value: "true"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED
-    value: "false"
+    value: "true"
   - name: AUDIO_ARCHIVE_PERCENT
     value: "100"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT
-    value: "0"
+    value: "5"
   - name: BUCKET_AUDIO_DERIVED
-    value: ""
+    value: "omi-audio-derived-uc1"
   # Public client token for v2 cohort reads only; shared backend PostHog stays disabled.
   - name: PROACTIVITY_V2_POSTHOG_TOKEN
     value: "phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y"

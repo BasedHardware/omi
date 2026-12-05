@@ -161,8 +161,12 @@ overlay:
           value: based-hardware-batch-pipeline-staging
         AUDIO_ARCHIVE_PERCENT:
           value: '100'
+        AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
+          value: 'true'
         AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
-          value: '0'
+          value: '5'
+        BUCKET_AUDIO_DERIVED:
+          value: omi-audio-derived-uc1
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
           value: 'true'
         LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS:
@@ -377,8 +381,12 @@ overlay:
         OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
         AUDIO_ARCHIVE_PERCENT:
           value: '100'
+        AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
+          value: 'true'
         AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
-          value: '0'
+          value: '5'
+        BUCKET_AUDIO_DERIVED:
+          value: omi-audio-derived-uc1
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
           value: 'true'
         LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS:
@@ -810,7 +818,7 @@ overlay:
           AUDIO_ARCHIVE_PERCENT:
             value: '100'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
-            value: '5'
+            value: '100'
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'true'
           BUCKET_AUDIO_DERIVED:
@@ -1310,7 +1318,7 @@ overlay:
           AUDIO_ARCHIVE_PERCENT:
             value: '100'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
-            value: '5'
+            value: '100'
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'true'
           BUCKET_AUDIO_DERIVED:
@@ -1799,7 +1807,7 @@ overlay:
           AUDIO_ARCHIVE_PERCENT:
             value: '100'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
-            value: '5'
+            value: '100'
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'true'
           BUCKET_AUDIO_DERIVED:
@@ -2305,7 +2313,7 @@ overlay:
           AUDIO_ARCHIVE_PERCENT:
             value: '100'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
-            value: '5'
+            value: '100'
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'true'
           BUCKET_AUDIO_DERIVED:
