@@ -36,8 +36,16 @@ dark successor showing nothing else. The existing path also omits no secrets and
   - A post-deploy `verify_projection_pump_env_patch.py verify` compares the deployed candidate to
     the prepared state key by key, including secret refs by name and version, and requires the
     candidate name to satisfy the guard predicate.
-  - The traffic shift refuses without an env-patch receipt that binds the admitted SHA and whose
-    guard predicate matches the revision being promoted.
+  - A promotion step re-reads the guard's authoritative record from the service, re-verifies its
+    armed state and window, requires the record digest the receipt bound, and requires the
+    promoted revision to satisfy the predicate.
+  - The traffic shift refuses without an env-patch receipt that binds the admitted SHA, the armed
+    guard record and a guard predicate that matches the revision being promoted.
+- **`backend/scripts/verify_projection_pump_guard.py`.** New: reads the
+  `release.scalingforever.com/pump-guard` annotation from a live service document and verifies the
+  guard's armed state, service, source, digest, canonical predicate and bounded window; a missing,
+  tripped, expired or mismatched record fails closed. The env-patch receipt carries the record's
+  SHA-256 so promotion can require the same record.
 - **`backend/scripts/verify_projection_pump_env_patch.py`.** New prepare/verify pair.
   - `prepare` reads the live serving revision and the live service template, refuses when they
     differ (the deploy would not merge the serving env), refuses drift in the serving role, ledger
@@ -58,13 +66,44 @@ exists before dispatch. An exact-name guard rebind before dispatch is therefore 
 reviewed design binds the guard by predicate instead:
 
 1. Release arms the guard with the canonical pattern, the admitted source and the resolved image,
-   and posts that binding before dispatch. The deploy creates a `-base` intermediate revision first;
-   the trailing digits in the pattern intentionally exclude it, so the guard binds the final
-   sidecar revision.
+   and records that arming on the target service itself. The deploy creates a `-base` intermediate
+   revision first; the trailing digits in the pattern intentionally exclude it, so the guard binds
+   the final sidecar revision.
 2. The dispatch carries that binding in the disposition. The boundary and the prepare step both
    reject a binding for another source, image or pattern.
 3. The deploy's traffic shift refuses unless the env-patch receipt matches the promoted revision
-   and the guard predicate. A guard record without that consumer would be documentation.
+   and the guard predicate.
+
+A dispatch-supplied guard ID is not evidence that a guard exists. The authoritative record is the
+`release.scalingforever.com/pump-guard` annotation on `backend-projection-pump`, a JSON object
+written when the guard is armed:
+
+```json
+{"schema": 1, "service": "backend-projection-pump", "guard_id": "cx1.pump-guard2v",
+ "state": "armed", "source": "<admitted 40-hex SHA>",
+ "image": "gcr.io/based-hardware/backend@sha256:<64-hex>",
+ "revision_pattern": "^backend-projection-pump-<sha7>-[0-9]+-[0-9]+$",
+ "armed_at": "<RFC3339 Z>", "expires_at": "<RFC3339 Z>"}
+```
+
+The arming procedure writes the record in the same step that starts the guard, with a bounded
+window (at most 24 hours); a trip or a disarm updates `state` (or removes the annotation):
+
+```bash
+gcloud run services update backend-projection-pump --project=based-hardware --region=us-central1 \
+  --update-annotations "release.scalingforever.com/pump-guard=$(jq -c . guard-record.json)"
+```
+
+- **Before any revision exists.** `prepare` reads the live service it already needs, requires the
+  record to be present and `armed`, bound to this service, source, image and predicate, and inside
+  its window, and stores the record's SHA-256 in the env-patch receipt. A missing, tripped,
+  expired or mismatched record fails the deploy before the candidate revision is created.
+- **Before promotion.** The promotion step re-reads the annotation and requires the same record
+  digest the receipt bound, so a guard that tripped, expired or was replaced during the deploy
+  stops the traffic shift. A guard record without that consumer would be documentation.
+- **Fail closed on drift.** The annotation is not part of the dispatch input, so a caller cannot
+  satisfy the check by naming an ID. `verify_projection_pump_guard.py` re-derives the canonical
+  predicate from the source and rejects any other window, state or binding.
 
 ## Rollback
 

@@ -436,6 +436,9 @@ runs:
         # Activation starts from the serving dark successor. A first create, a
         # missing inverse receipt or a service template that drifted from the
         # serving revision would make the merge base wrong, so each fails closed.
+        # The patch verifier also reads the SCA-3318 guard's authoritative record
+        # from this live service and refuses unless it is armed for this source,
+        # image and predicate, so no revision exists without an armed guard.
         if [[ "$PUMP_EXISTS" != true ]]; then
           echo 'cache-only activation requires the existing serving pump.' >&2
           exit 1
@@ -718,6 +721,37 @@ runs:
       run: |
         test "$(gcloud run services describe backend-projection-pump --project=${{ inputs.project_id }} --region=${{ inputs.region }} --format='value(status.latestCreatedRevisionName)')" = "${{ steps.capture-backend-projection-pump-revision.outputs.revision }}"
 
+    # SCA-6964 F1: the dispatch only names the guard, so promotion re-reads the
+    # authoritative record from the service. The exact record that prepare
+    # verified must still be armed, still bind this source, image and predicate,
+    # and its digest must equal the prepared receipt's. A guard that tripped,
+    # expired or was replaced after prepare stops the traffic shift.
+    - name: Reconfirm the armed SCA-3318 guard before promotion
+      if: ${{ steps.pump-env.outputs.env_scope == 'cache-only' }}
+      shell: bash
+      env:
+        REVISION: ${{ steps.capture-backend-projection-pump-revision.outputs.revision }}
+      run: |
+        set -euo pipefail
+        receipt=artifacts/projection-pump-env-patch-receipt.json
+        test -s "$receipt"
+        guard_id="$(jq -er '.guard.id' "$receipt")"
+        guard_pattern="$(jq -er '.guard.revision_pattern' "$receipt")"
+        guard_record="$(jq -er '.guard.record_sha256' "$receipt")"
+        gcloud run services describe backend-projection-pump \
+          --project='${{ inputs.project_id }}' --region='${{ inputs.region }}' --format=json \
+          > "$RUNNER_TEMP/pump-live-service-promotion.json"
+        python3 "$DEPLOY_CONTROL_SCRIPTS/verify_projection_pump_guard.py" verify \
+          --service-json "$RUNNER_TEMP/pump-live-service-promotion.json" \
+          --guard-id "$guard_id" \
+          --revision-pattern "$guard_pattern" \
+          --source '${{ inputs.admitted_sha }}' \
+          --image '${{ steps.published-image.outputs.ref }}' \
+          --revision "$REVISION" \
+          --expect-record-sha256 "$guard_record" \
+          --output artifacts/projection-pump-guard-promotion.json \
+          | tee artifacts/projection-pump-guard-readback.txt
+
     - name: Shift projection pump traffic to the validated revision
       id: shift-projection-pump-traffic
       shell: bash
@@ -728,7 +762,8 @@ runs:
         set -euo pipefail
         # A guard record the dispatch path never consults is documentation: the
         # traffic shift refuses without a receipt that binds this source, image
-        # and the revision predicate the SCA-3318 guard armed before dispatch.
+        # and the revision predicate the SCA-3318 guard armed before dispatch,
+        # and the promotion step above proved the same armed record still holds.
         if [[ "$ENV_SCOPE" == cache-only ]]; then
           receipt=artifacts/projection-pump-env-patch-receipt.json
           test -s "$receipt"

@@ -537,6 +537,13 @@ def test_pump_consumers_use_the_prepared_env_state_and_verify_the_patch():
     assert verify['if'] == "${{ steps.pump-env.outputs.env_scope == 'cache-only' }}"
     assert 'verify_projection_pump_env_patch.py" verify' in verify['run']
     assert names.index('Verify projection pump env patch') < names.index('Accept no-traffic projection pump candidate')
+    guard = next(step for step in steps if step['name'] == 'Reconfirm the armed SCA-3318 guard before promotion')
+    assert guard['if'] == "${{ steps.pump-env.outputs.env_scope == 'cache-only' }}"
+    assert 'verify_projection_pump_guard.py" verify' in guard['run']
+    assert '--expect-record-sha256 "$guard_record"' in guard['run']
+    assert names.index('Reconfirm the armed SCA-3318 guard before promotion') < names.index(
+        'Shift projection pump traffic to the validated revision'
+    )
     shift = steps[ids.index('shift-projection-pump-traffic')]
     assert 'projection-pump-env-patch-receipt.json' in shift['run']
     assert 'test($pattern)' in shift['run']

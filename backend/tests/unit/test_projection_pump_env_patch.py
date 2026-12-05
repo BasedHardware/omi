@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import copy
 import json
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from scripts import verify_projection_pump_env_patch as patch
+from scripts import verify_projection_pump_guard as pump_guard
 
 SOURCE = '1a73773bb534' + '0' * 28
 CONTROL = 'b' * 40
@@ -19,6 +21,27 @@ IMAGE = 'gcr.io/based-hardware/backend@sha256:' + 'a' * 64
 BASE_REVISION = 'backend-projection-pump-69ba4fa-45432239458-1'
 CANDIDATE_REVISION = 'backend-projection-pump-1a73773-47480000000-1'
 GUARD = f'cx1.pump-guard2v ^backend-projection-pump-1a73773-[0-9]+-[0-9]+$ {SOURCE} {IMAGE}'
+
+
+def _stamp(value):
+    return value.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def _guard_record(**overrides):
+    now = datetime.now(timezone.utc)
+    record = {
+        'schema': 1,
+        'service': 'backend-projection-pump',
+        'guard_id': 'cx1.pump-guard2v',
+        'state': 'armed',
+        'source': SOURCE,
+        'image': IMAGE,
+        'revision_pattern': '^backend-projection-pump-1a73773-[0-9]+-[0-9]+$',
+        'armed_at': _stamp(now - timedelta(hours=1)),
+        'expires_at': _stamp(now + timedelta(hours=2)),
+    }
+    record.update(overrides)
+    return record
 
 
 def _env():
@@ -57,9 +80,14 @@ def _revision(name=BASE_REVISION, env=None, ready=True):
     }
 
 
-def _service(env=None):
+def _service(env=None, annotations=None):
     return {
-        'metadata': {'name': 'backend-projection-pump'},
+        'metadata': {
+            'name': 'backend-projection-pump',
+            'annotations': (
+                {pump_guard.ANNOTATION: json.dumps(_guard_record())} if annotations is None else annotations
+            ),
+        },
         'spec': {
             'template': {
                 'metadata': {'name': BASE_REVISION},
@@ -97,6 +125,7 @@ def _manifest_state(cache_percent='100'):
 
 
 def _prepare(**overrides):
+    live_service = overrides.pop('live_service', None)
     arguments = dict(
         expected_revision=BASE_REVISION,
         admitted_sha=SOURCE,
@@ -107,7 +136,7 @@ def _prepare(**overrides):
         guard_binding=GUARD,
     )
     arguments.update(overrides)
-    return patch.prepare(_service(), _revision(), _manifest_state(), **arguments)
+    return patch.prepare(live_service or _service(), _revision(), _manifest_state(), **arguments)
 
 
 def _prepared_env(state):
@@ -257,6 +286,62 @@ def test_prepare_requires_a_guard_binding_for_this_source_and_image(binding):
         _prepare(guard_binding=binding)
 
 
+def _service_with_record(**overrides):
+    return _service(annotations={pump_guard.ANNOTATION: json.dumps(_guard_record(**overrides))})
+
+
+def test_prepare_refuses_a_missing_guard_record():
+    with pytest.raises(patch.PatchError, match='no .*pump-guard'):
+        _prepare(live_service=_service(annotations={}))
+
+
+@pytest.mark.parametrize(
+    ('record', 'match'),
+    [
+        ({'state': 'tripped'}, 'not armed'),
+        ({'guard_id': 'cx1.pump-guard2w'}, 'armed guard is'),
+        (
+            {'source': '9' * 40, 'revision_pattern': '^backend-projection-pump-9999999-[0-9]+-[0-9]+$'},
+            'source does not match',
+        ),
+        ({'image': 'gcr.io/based-hardware/backend@sha256:' + 'c' * 64}, 'image does not match'),
+        (
+            {'revision_pattern': '^backend-projection-pump-9efb42f-[0-9]+-[0-9]+$'},
+            'not the canonical generated candidate',
+        ),
+        (
+            {
+                'armed_at': _stamp(datetime.now(timezone.utc) - timedelta(hours=3)),
+                'expires_at': _stamp(datetime.now(timezone.utc) - timedelta(hours=1)),
+            },
+            'expired',
+        ),
+        (
+            {
+                'armed_at': _stamp(datetime.now(timezone.utc) + timedelta(hours=1)),
+                'expires_at': _stamp(datetime.now(timezone.utc) + timedelta(hours=2)),
+            },
+            'armed_at is in the future',
+        ),
+        (
+            {'expires_at': _stamp(datetime.now(timezone.utc) + timedelta(hours=30))},
+            'window exceeds',
+        ),
+        ({'schema': 2}, 'schema'),
+        ({'service': 'backend-integration'}, 'not bound'),
+    ],
+)
+def test_prepare_requires_an_armed_guard_record_for_this_binding(record, match):
+    with pytest.raises(patch.PatchError, match=match):
+        _prepare(live_service=_service_with_record(**record))
+
+
+def test_prepare_binds_the_armed_guard_record_digest():
+    record = _guard_record()
+    _, receipt = _prepare(live_service=_service(annotations={pump_guard.ANNOTATION: json.dumps(record)}))
+    assert receipt['guard']['record_sha256'] == pump_guard.record_sha256(record)
+
+
 def test_verify_accepts_the_candidate_that_matches_the_prepared_state():
     state, receipt = _prepare()
     candidate = _revision(
@@ -353,6 +438,20 @@ def test_verify_refuses_a_tampered_receipt():
     )
     with pytest.raises(patch.PatchError, match='receipt hash'):
         patch.verify(candidate, state, receipt, admitted_sha=SOURCE, control_sha=CONTROL, image=IMAGE)
+
+
+def test_verify_refuses_a_receipt_without_the_armed_guard_record():
+    state, receipt = _prepare()
+    guard = dict(receipt['guard'])
+    guard.pop('record_sha256')
+    tampered = dict(receipt, guard=guard)
+    tampered['receipt_sha256'] = patch.receipt_sha256(tampered)
+    candidate = _revision(
+        name=CANDIDATE_REVISION,
+        env=state['services']['backend-projection-pump']['env'],
+    )
+    with pytest.raises(patch.PatchError, match='does not bind the armed guard record'):
+        patch.verify(candidate, state, tampered, admitted_sha=SOURCE, control_sha=CONTROL, image=IMAGE)
 
 
 def test_env_hash_ignores_entry_order_and_secret_payload_absence():

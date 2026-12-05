@@ -25,12 +25,15 @@ import json
 import re
 import sys
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 try:  # imported as scripts.verify_projection_pump_env_patch by tests
+    from scripts import verify_projection_pump_guard as pump_guard
     from scripts.verify_projection_pump_shape import SERVICE, _application
 except ModuleNotFoundError:  # direct execution: the script directory is on sys.path
+    import verify_projection_pump_guard as pump_guard
     from verify_projection_pump_shape import SERVICE, _application
 
 PUMP_FLAG = 'BATCH_PIPELINE_PROJECTION_PUMP_ENABLED'
@@ -48,6 +51,7 @@ IMAGE_REPOSITORY = 'gcr.io/based-hardware/backend'
 GUARD_ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,62}')
 SHA_RE = re.compile(r'[0-9a-f]{40}')
 IMAGE_RE = re.compile(rf'{re.escape(IMAGE_REPOSITORY)}@sha256:[0-9a-f]{{64}}')
+DIGEST_RE = re.compile(r'[0-9a-f]{64}')
 
 
 class PatchError(ValueError):
@@ -200,6 +204,7 @@ def prepare(
     pump_enabled: str,
     cache_percent: str,
     guard_binding: str,
+    now: datetime | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Return the prepared Cloud Run env state and its receipt."""
     if pump_enabled not in {'true', 'false'}:
@@ -214,6 +219,20 @@ def prepare(
     if not IMAGE_RE.fullmatch(image):
         raise PatchError('image must be an immutable fat backend digest')
     guard = parse_guard_binding(guard_binding, source=admitted_sha, image=image)
+    # SCA-6964 F1: the dispatch only names the guard. Read the armed record from
+    # the target service itself before writing any prepared state, so a guard
+    # that was never armed, tripped or expired creates no revision.
+    try:
+        guard_record_sha256 = pump_guard.verify(
+            live_service,
+            guard_id=guard.guard_id,
+            revision_pattern=guard.pattern,
+            source=guard.source,
+            image=guard.image,
+            now=now or datetime.now(timezone.utc),
+        )
+    except pump_guard.GuardRecordError as error:
+        raise PatchError(str(error)) from error
 
     metadata = live_revision.get('metadata') if isinstance(live_revision.get('metadata'), Mapping) else {}
     if metadata.get('name') != expected_revision:
@@ -299,6 +318,7 @@ def prepare(
             'revision_pattern': guard.pattern,
             'source': guard.source,
             'image': guard.image,
+            'record_sha256': guard_record_sha256,
         },
     }
     receipt['receipt_sha256'] = receipt_sha256(receipt)
@@ -332,6 +352,9 @@ def verify(
     pattern = guard.get('revision_pattern')
     if not isinstance(pattern, str) or pattern != canonical_revision_pattern(admitted_sha):
         raise PatchError('env patch receipt does not carry the canonical guard revision pattern')
+    record_sha256 = guard.get('record_sha256')
+    if not isinstance(record_sha256, str) or not DIGEST_RE.fullmatch(record_sha256):
+        raise PatchError('env patch receipt does not bind the armed guard record')
 
     metadata = candidate_revision.get('metadata') if isinstance(candidate_revision.get('metadata'), Mapping) else {}
     name = metadata.get('name')
@@ -398,6 +421,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     prepare_parser.add_argument('--pump-enabled', choices=('true', 'false'), required=True)
     prepare_parser.add_argument('--cache-percent', default=EXPECTED_CACHE_PERCENT)
     prepare_parser.add_argument('--guard-binding', required=True)
+    prepare_parser.add_argument('--now', help='RFC3339 UTC instant for the guard window; defaults to now')
     prepare_parser.add_argument('--prepared-state', type=Path, required=True)
     prepare_parser.add_argument('--receipt', type=Path, required=True)
     prepare_parser.add_argument('--github-output', type=Path)
@@ -425,6 +449,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 pump_enabled=args.pump_enabled,
                 cache_percent=args.cache_percent,
                 guard_binding=args.guard_binding,
+                now=(
+                    datetime.strptime(args.now, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc) if args.now else None
+                ),
             )
             args.prepared_state.write_text(json.dumps(state, indent=2, sort_keys=True) + '\n', encoding='utf-8')
             args.receipt.write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n', encoding='utf-8')
