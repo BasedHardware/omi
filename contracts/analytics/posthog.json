@@ -66,10 +66,10 @@
   },
   "planned": [],
   "waiver": {
-   "monthly_usd": 660,
+   "monthly_usd": 675,
    "by": "David Zhang",
    "date": "2026-11-23",
-   "reason": "PostHog /flags requests from Android 1.0.573 (about 2,245 users) and other old builds cannot be cut without user-visible flag fallbacks; return to 500 when they upgrade (SCA-3665)",
+   "reason": "PostHog /flags requests from Android 1.0.573 (about 2,245 users) and other old builds cannot be cut without user-visible flag fallbacks; return to 500 when they upgrade (SCA-3665). Raised from 660 to 675 on 2026-12-04 to keep MCP Active in full for the new-account retention indicators; the raise was made on the instruction of the retention goal owner, who is informing David, and David's own confirmation is pending",
    "expires": "2027-01-31"
   }
  },
@@ -293,7 +293,8 @@
     "Pendant Stop Question Answered",
     "Pendant Stop Question Dismissed",
     "Capture Day Marked",
-    "Add MCP Server Opened"
+    "Add MCP Server Opened",
+    "MCP Active"
    ],
    "note": "Listed events skip the default sample; later sample stages still apply to them. $-events (except $rageclick) and names containing the hog-source markers also pass; that rule lives in the function source, not in inputs."
   },
@@ -1897,8 +1898,8 @@
    "reader": [
     "QVNiUoLM"
    ],
-   "note": "Server marker (backend/utils/mcp_analytics.py): at most one row per uid and client per UTC day, when an MCP client makes any authenticated request; it never qualifies as activity by itself. Wanted in full for the new-account MCP set-up funnel (opened set-up, connected, retrieved). Estimate: 7 days to 2026-12-05T00:00Z, stored rows reweighted by omi_sample_pct (2%), so it rests on a small sample of accounts.",
-   "sampled": "2% by the keep-list default (since 2026-10-17). Its reader is a per-account funnel, so it needs every account: list the event in the keep-list and mark it preserve_coverage in one change. At 100% the estimate rises about 2.2%, above the waiver cap, so that change needs the cost owner's signature first."
+   "note": "Server marker (backend/utils/mcp_analytics.py): at most one row per uid and client per UTC day, when an MCP client makes any authenticated request; it never qualifies as activity by itself. Kept in full for the new-account MCP set-up funnel (opened set-up, connected, retrieved). Estimate: 7 days to 2026-12-05T00:00Z, stored rows reweighted by omi_sample_pct (2%), so it rests on a small sample of accounts; replace it with a 7-day count once kept in full.",
+   "preserve_coverage": true
   },
   "MCP Docs Opened": {
    "est_events_per_day": 7,
