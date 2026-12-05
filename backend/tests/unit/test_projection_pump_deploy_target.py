@@ -516,6 +516,15 @@ def test_pump_env_prepare_preserves_the_manifest_branch_and_scopes_the_activatio
     assert '--prepared-state "$RUNNER_TEMP/backend-runtime-env-state-prepared.json"' in script
 
 
+def test_pump_manifest_removals_match_the_renderer_contract():
+    step = next(s for s in PUMP_ACTION['runs']['steps'] if s.get('id') == 'pump-env')
+    removals = [name for name in step['env']['RETIRED_ENV_NAMES'].split(',') if name]
+    assert len(removals) == len(set(removals))
+    # The literal list moved into the prepare step; pin it to the renderer's
+    # authority so a new retired key cannot silently stop being removed.
+    assert set(removals) == set(RENDERER['RETIRED_ENV_NAMES']) | {'HOSTED_PUSHER_API_URL'}
+
+
 def test_pump_consumers_use_the_prepared_env_state_and_verify_the_patch():
     steps = PUMP_ACTION['runs']['steps']
     names = [step['name'] for step in steps]
