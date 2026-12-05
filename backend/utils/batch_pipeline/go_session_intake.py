@@ -29,6 +29,11 @@ from utils.sync.admission_responses import sync_content_in_progress_response
 from utils.sync.legacy_dark import LegacySyncMode
 
 
+def _refuse_denied_recording_policy(user):
+    if account_recording_policy_denies(user):
+        raise BatchPrivacyBlocked('recording_policy_changed')
+
+
 async def admit_session_upload(
     uid,
     paths,
@@ -51,8 +56,7 @@ async def admit_session_upload(
     user,
 ):
     # Refused owners (E2EE, private cloud sync off) fail closed before staging.
-    if account_recording_policy_denies(user):
-        raise BatchPrivacyBlocked('recording_policy_changed')
+    await run_blocking(db_executor, _refuse_denied_recording_policy, user)
     if unsupported or not await run_blocking(db_executor, go_engine.switch_open):
         return sync_unavailable_response()
     route, provider, _ = select_intake_route(
