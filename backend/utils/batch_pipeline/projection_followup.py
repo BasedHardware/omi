@@ -44,7 +44,7 @@ from database.batch_pipeline_projection_session import (
     ready_followup_privacy_ids,
 )
 from utils.observability.queue_flow import record_queue_rows
-from utils.batch_pipeline import push_pace
+from utils.batch_pipeline import followup_push, push_pace
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.projection import (
     error_site_field,
@@ -64,6 +64,7 @@ from utils.batch_pipeline.projection_closing_retry import (
 )
 from utils.batch_pipeline.projection_discovery import ProjectionDiscovery
 from utils.batch_pipeline.projection_followup_clock import FollowupClock
+from utils.batch_pipeline.projection_followup_recent import RECENT, RecentLead, RecentRead, count_read, count_rows
 from utils.batch_pipeline.projection_overlap import observer_for_store
 
 if TYPE_CHECKING:
@@ -110,8 +111,9 @@ TARGETED_START_SECONDS = Histogram(
 # A row's text written (its receipt's ``persisted_at``) to the attempt that closed its upload, by what
 # started that attempt. ``discovered`` is the share the follow-up discovery read still closes, which
 # rule batch_scan_pace makes rarer (a sibling requeued from a discovered page counts there);
-# ``retried`` is what the in-process retry closed in its place; ``other`` is the projection outbox.
-TEXT_TO_CLOSED_SOURCES = ('owed', 'targeted', 'discovered', RETRIED, 'other')
+# ``retried`` is what the in-process retry closed in its place; ``recent`` is what the leader's read of
+# recently committed rows closed (rule batch_followup_recent_read); ``other`` is the projection outbox.
+TEXT_TO_CLOSED_SOURCES = ('owed', 'targeted', 'discovered', RETRIED, RECENT, 'other')
 TEXT_TO_CLOSED_SECONDS = Histogram(
     'omi_batch_pipeline_text_to_closed_seconds',
     'Batch result text written to its upload closed by a follow-up attempt, by what started the attempt',
@@ -123,6 +125,8 @@ for _source in TEXT_TO_CLOSED_SOURCES:
 # What the attempt running in this task has read of its row: (owner, text written at). Per attempt,
 # not per row: a projection-outbox delivery can run beside a scheduler attempt of the same row.
 _SEEN: ContextVar[tuple[str, float | None] | None] = ContextVar('batch_projection_followup_seen', default=None)
+# The attempt running in this task got past its row's own receipts: the row is ready now.
+_READY: ContextVar[bool] = ContextVar('batch_projection_followup_ready', default=False)
 MAX_WAKE_MARKS = 20_000
 # Walk-owed rows held between discovery passes. Dropped rows stay durable and
 # are rediscovered; the bound only caps memory.
@@ -237,6 +241,15 @@ class ProjectionFollowups:
         hints = getattr(projector, 'followup_owners', None)
         self.owner_hints = hints if isinstance(hints, OwnerHints) else OwnerHints()
         self.retries = ClosingRetries(self.relaunch, lambda: self.closed, self.close, self.start_retry_timer)
+        # Rule batch_followup_recent_read: rows the maintenance leader's read of recent commits
+        # offered. A queue of its own, launched only when every other queue of this process is empty.
+        lead = getattr(projector, 'followup_recent_lead', None)
+        self.recent = RecentRead(
+            projector,
+            lead=lead if isinstance(lead, RecentLead) else None,
+            outbox_coverage=getattr(projector, 'has_outbox_coverage', None),
+        )
+        self.recent_pending: deque[str] = deque()
 
     def seed_offset(self):
         """Start this process's first pass at a hashed point between the oldest receipt and now.
@@ -460,6 +473,7 @@ class ProjectionFollowups:
         elif self.pending:
             self.launch()
             if (self.pending or not self.owed) and not self.only_owed_queued_and_discovery_due():
+                await self.offer_recent()
                 return
         if not discover:
             return
@@ -471,6 +485,7 @@ class ProjectionFollowups:
         if interval > 0 and self.last_discovery is not None and now - self.last_discovery < interval:
             OUTCOMES.labels('discovery_paced').inc()
             self.launch_owed()
+            await self.offer_recent()
             return
         self.last_discovery = now
         # No await of slow follow-ups. Durable rows are rediscovered after restart.
@@ -504,6 +519,55 @@ class ProjectionFollowups:
         self.pending_sources.update(dict.fromkeys(owed, 'owed'))
         self.pending = deque(queued + discovered + owed)
         self.launch()
+        await self.offer_recent()
+
+    async def offer_recent(self):
+        """Rule batch_followup_recent_read: the maintenance leader reads the recently committed rows.
+
+        Off, or on a process that does not hold the lease, this returns without reading or
+        awaiting anything. The rows it offers wait in ``recent_pending``; the read is not made
+        again until that queue has emptied, so a slow page is never overrun by the next one."""
+        if self.closed or self.recent_pending or not self.recent.due():
+            return
+        try:
+            rows = await self.recent.read(lambda step, *args: run_blocking(db_executor, step, *args))
+        except Exception as error:
+            # The read is a second finder: a pass that cannot make it is the pass it was before.
+            count_read('error')
+            logger.warning(
+                'event=batch_projection_followup action=recent_read outcome=error exception_type=%s', error_type(error)
+            )
+            return
+        if self.closed:
+            return
+        held = set(self.pending) | set(self.targeted_pending) | set(self.owed)
+        offered = [row for row in rows if row not in self.tasks and row not in held]
+        count_rows('queued', len(rows) - len(offered))  # Another queue of this process has them.
+        if not offered:
+            return
+        # One page marker for the batch, so ready siblings of one upload share one closing probe.
+        self.page += 1
+        for row in offered:
+            self.pages[row] = self.page
+        self.recent_pending.extend(offered)
+        self.launch()
+
+    def recent_goes_first(self) -> bool:
+        """A recently committed row waits, and the ordinary queue is empty or headed by a discovered row.
+
+        Rows a wake or a walk of this process named (targeted, owed, retried) stay ahead of it."""
+        if not self.recent_pending:
+            return False
+        return not self.pending or self.pending_sources.get(self.pending[0], 'discovered') == 'discovered'
+
+    def launch_recent(self):
+        """Start the next recently committed row, if one is not already running."""
+        segment = self.recent_pending.popleft()
+        if segment in self.tasks:
+            return
+        task = start_background_task(self.run(segment, source=RECENT), name='batch_projection_followup')
+        self.tasks[segment] = task
+        task.add_done_callback(lambda done, sid=segment: self.finished(sid, done, targeted=False))
 
     def launch_owed(self):
         """Queue the walk-owed rows behind whatever is queued, with no discovery read.
@@ -546,6 +610,7 @@ class ProjectionFollowups:
         self.pending.clear()
         self.pending_sources.clear()
         self.targeted_pending.clear()
+        self.recent_pending.clear()
         self.owed.clear()
         self.pages.clear()
         self.hints.clear()
@@ -581,7 +646,12 @@ class ProjectionFollowups:
 
     def launch(self):
         self.launch_targeted()
-        while self.pending and len(self.tasks) < projection_followup_slots(MAX_FOLLOWUPS) and not self.closed:
+        while len(self.tasks) < projection_followup_slots(MAX_FOLLOWUPS) and not self.closed:
+            if self.recent_goes_first():
+                self.launch_recent()
+                continue
+            if not self.pending:
+                break
             segment = self.pending.popleft()
             source = self.pending_sources.pop(segment, 'discovered')
             if segment in self.tasks:
@@ -747,6 +817,7 @@ class ProjectionFollowups:
 
     async def run_attempt(self, segment, *, track_backoff, source=None):
         seen_token = _SEEN.set(None)
+        ready_token = _READY.set(False)
         try:
             # Cancel this coordinator, not the drain. The persisted/ready outbox
             # row remains eligible for a later sweep, including a lost reply
@@ -768,6 +839,8 @@ class ProjectionFollowups:
             self.due_clock.entries.pop(segment, None)
             seen = _SEEN.get()
             _SEEN.reset(seen_token)
+            ready = _READY.get()
+            _READY.reset(ready_token)
         label = source or ('discovered' if track_backoff else 'targeted')
         if track_backoff:
             self.note(segment, outcome, retried=label == RETRIED)
@@ -788,6 +861,12 @@ class ProjectionFollowups:
             logger.warning('event=batch_projection_closing_retry outcome=error exception_type=%s', error_type(error))
         if label in RETRY_SOURCES:
             self.owner_hints.forget(segment)
+        if label == RECENT:
+            self.recent.settle(segment, outcome)
+        # Rule batch_followup_push: a source row a duplicate waits on is ready, or an upload closed.
+        followup_push.attempt_ended(
+            self.projector, segment, outcome, ready=ready, owner=seen[0] if seen is not None else None
+        )
         return outcome
 
     def observe_closed(self, source, written_at):
@@ -919,6 +998,7 @@ class ProjectionFollowups:
                 await self.finish_part(
                     item, binding, receipt, int(index) if index is not None else None, **policy_options
                 )
+            _READY.set(True)
             # Usage is resolved only when every sibling has ready receipts;
             # complete() atomically fences ledger/usage/client status as before.
             current_page = self.pages.get(segment, 0)
