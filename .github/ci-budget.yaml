@@ -3515,7 +3515,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-12-05 (SCA-6956 + SCA-6858): self-driving linear mobile conveyor \u2014 daily 14:00 UTC promote-beta (iOS TestFlight Discord Folks) + Tue/Thu 14:30 UTC self-gated prod train (Play Vitals + capture health) + occasional manual dispatch / iOS replacement (<=3/day, ~35s dispatch-only linux job).",
+      "rationale": "2026-12-05 (SCA-6956 + SCA-6858): self-driving linear mobile conveyor \u2014 daily 14:00 UTC promote-beta (iOS TestFlight Everyone) + Tue/Thu 14:30 UTC self-gated prod train (Play Vitals + capture health) + occasional manual dispatch / iOS replacement (<=3/day, ~35s dispatch-only linux job).",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -7292,7 +7292,7 @@
     "mobile_daily_train.yml": {
       "name": "Mobile daily train",
       "owner": "CI maintainers",
-      "rationale": "2026-12-05 (SCA-6956 + SCA-6858): linear mobile release conveyor. Tue/Thu 13:30 UTC schedule runs the self-gated production train BEFORE daily 14:00 UTC promote-beta (TestFlight Discord Folks + PostHog canaryBuilds sync) so unpinned iOS candidates soak >=20h in external beta before prod submission. Manual workflow_dispatch supports mode, platform, dry_run, optional pins, ios_replacement_reason, and capture_health_override.",
+      "rationale": "2026-12-05 (SCA-6956 + SCA-6858): linear mobile release conveyor. Tue/Thu 13:30 UTC schedule runs the self-gated production train BEFORE daily 14:00 UTC promote-beta (TestFlight Everyone + PostHog canaryBuilds sync) so unpinned iOS candidates soak >=20h in external beta before prod submission. Manual workflow_dispatch supports mode, platform, dry_run, optional pins, ios_replacement_reason, and capture_health_override.",
       "triggers": {
         "schedule": [
           {

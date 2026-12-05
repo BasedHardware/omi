@@ -15,11 +15,11 @@ backstop:
    (Android, self-healing `changesNotSentForReview`).
 2. **Daily public beta** (`mobile_daily_train.yml`, 14:00 UTC). The worker
    reads back the exact build's 100% exemption on all three PostHog sampling
-   functions before assigning it to TestFlight's external `Discord Folks` group
+   functions before assigning it to TestFlight's external `Everyone` group
    or retrying Beta App Review.
 3. **Twice-weekly production train** (`mobile_daily_train.yml`, Tue/Thu at
    13:30 UTC). Android uses Play Vitals and PostHog before a staged 1% release.
-   iOS uses the Discord Folks soak and release-health checks before submission
+   iOS uses the Everyone soak and release-health checks before submission
    with `AFTER_APPROVAL` and phased release.
 4. **4-hour rollout watch** (`mobile_rollout_watch.yml`). A confirmed health
    breach triggers **AUTO-HALT** on Play or **AUTO-PAUSE** in App Store Connect.
@@ -27,7 +27,7 @@ backstop:
    to stop Apple's native progression. Only an operator resumes a paused phase.
 
 For iOS production admission, the exact App Store Connect build must currently
-belong to `Discord Folks` and be installable (`IN_BETA_TESTING`). All candidates,
+belong to `Everyone` and be installable (`IN_BETA_TESTING`). All candidates,
 including pinned and approved builds, need 20 hours from the first durable UTC
 observation of both conditions. Known removal or ineligibility resets the
 record. Missing receipts, incomplete current readback, and unavailable
@@ -354,7 +354,7 @@ older train rejects this pin before reaching store operations and may report
 a failed build. Leave `platform` empty for self-gated two-platform dispatch
 (runs the unified deterministic health gate in `app/scripts/mobile_release_health.py`
 directly; all iOS production candidates also require the exact-build
-20-hour Discord Folks soak). Explicit `pin_ios` / `pin_android` values remain
+20-hour Everyone soak). Explicit `pin_ios` / `pin_android` values remain
 supported for operator-pinned runs and fail closed on candidate drift.
 
 Gate receipts: see "Intraday exposure ladder" above. Automatic Android

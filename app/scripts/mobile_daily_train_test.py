@@ -2385,7 +2385,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
         def fake_rest(method, path, body=None):
             rest_calls.append((method, path, body))
             if method == "GET" and path.startswith("/v1/betaGroups?filter%5Bapp%5D="):
-                return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Discord Folks", "isInternalGroup": False}}]}
+                return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Everyone", "isInternalGroup": False}}]}
             if method == "GET" and path.startswith("/v1/betaGroups/grp-discord/builds?"):
                 return 200, {"data": []}
             if method == "POST" and path == "/v1/betaBuildLocalizations":
@@ -2412,14 +2412,14 @@ class CaptureHealthWiringTests(unittest.TestCase):
             held = train.promote_ios_beta(dry_run=False, asc=asc, rest_call=fake_rest)
         self.assertIn("unverified PostHog sampling", held)
         self.assertTrue(all(method == "GET" for method, _, _ in rest_calls))
-        self.assertIn("ios-beta=promoted 1.0.605 (1695) -> Discord Folks", result)
+        self.assertIn("ios-beta=promoted 1.0.605 (1695) -> Everyone", result)
         self.assertIn("already in/past Beta App Review", result)
         self.assertTrue(any(p == "/v1/betaGroups/grp-discord/relationships/builds" for _, p, _ in successful_rest_calls))
 
         # Second run sees the build already assigned -> retries Beta App Review (409 OK), does not re-add to group
         def fake_rest_already(method, path, body=None):
             if method == "GET" and path.startswith("/v1/betaGroups?filter%5Bapp%5D="):
-                return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Discord Folks", "isInternalGroup": False}}]}
+                return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Everyone", "isInternalGroup": False}}]}
             if method == "GET" and path.startswith("/v1/betaGroups/grp-discord/builds?"):
                 return 200, {"data": []}
             if method == "POST" and path == "/v1/betaAppReviewSubmissions":
@@ -2432,7 +2432,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
             train, "observe_ios_beta", return_value=(True, True, "soaked")
         ):
             result2 = train.promote_ios_beta(dry_run=False, asc=asc, rest_call=fake_rest_already)
-        self.assertEqual(result2, "ios-beta=already-assigned 1.0.605 (1695) -> Discord Folks")
+        self.assertEqual(result2, "ios-beta=already-assigned 1.0.605 (1695) -> Everyone")
 
     def test_promote_ios_beta_skips_live_build_and_prunes_canary_list(self):
         def fake_asc(*args):
@@ -2468,7 +2468,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
 
         def fake_rest(method, path, body=None):
             if method == "GET" and path.startswith("/v1/betaGroups?filter%5Bapp%5D="):
-                return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Discord Folks", "isInternalGroup": False}}]}
+                return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Everyone", "isInternalGroup": False}}]}
             if method == "GET" and path.startswith("/v1/betaGroups/grp-discord/builds?"):
                 return 200, group_builds
             raise AssertionError(f"unexpected REST call {method} {path}")
