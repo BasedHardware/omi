@@ -92,6 +92,9 @@ func (c *client) request(ctx context.Context, g queue.Guarded, in Request) (*htt
 	req.Header.Set(idempotencyHeader, key)
 	req.Header.Set("X-Omi-Request-Id", key)
 	req.Header.Set("X-Omi-LLM-Feature", string(payloadFeature(in)))
+	if in.NotesV2Key != "" {
+		req.Header.Set("X-Omi-Notes-Daily-Usage", "gateway")
+	}
 	switch platform := strings.ToLower(strings.TrimSpace(in.AppPlatform)); platform {
 	case "desktop", "mobile", "web":
 		req.Header.Set("X-Omi-App-Platform", platform)

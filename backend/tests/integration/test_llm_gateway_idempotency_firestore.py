@@ -29,6 +29,7 @@ from llm_gateway.gateway.providers import FakeChatCompletionProvider, ProviderFa
 from llm_gateway.gateway.schemas import FailureClass, ProviderRef, RetryPolicy
 from llm_gateway.main import app
 from llm_gateway.routers import dependencies, openai_compatible
+from utils.llm.idempotency_request import NOTES_DAILY_USAGE_GATEWAY, NOTES_DAILY_USAGE_HEADER
 
 pytestmark = pytest.mark.integration
 POST = '/v1/chat/completions/operations'
@@ -79,11 +80,17 @@ def docs(db, headers, collection):
     return db.collection('users').document(headers['X-Omi-User-Uid']).collection(collection)
 
 
+def metered_success(provider_ref, **kwargs):
+    return fake_success_response(provider_ref, **kwargs) | {
+        'usage': {'prompt_tokens': 20, 'completion_tokens': 5, 'total_tokens': 25}
+    }
+
+
 @pytest.mark.parametrize('hold_on', [False, True], ids=['direct', 'quiet-hold'])
 def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypatch, hold_on):
     """Interrupt real Go submission after gateway settlement and resume in Python."""
     import uvicorn
-    from database import conversations as conversations_db
+    from database import conversations as conversations_db, llm_usage
     from database.llm_gateway_accounting import USER_DAYS_COLLECTION, _hashed_uid
     from utils.conversations import interrupted_notes
     from utils.conversations.summary_delivery import PROCESS_CONTEXT
@@ -100,6 +107,7 @@ def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypa
     if pg.hostname != '127.0.0.1' or pg.scheme != 'postgres' or pg.query != 'sslmode=disable':
         pytest.skip('requires isolated local Postgres with the Firestore emulator')
     uid = headers['X-Omi-User-Uid']
+    monkeypatch.setattr(llm_usage, 'db', db)
     project = f'demo-sync-replay-{uuid4().hex[:8]}'
     source = firestore.Client(project=project, credentials=AnonymousCredentials())
     monkeypatch.setattr(interrupted_notes, 'get_data_plane_firestore_client', lambda: source)
@@ -200,13 +208,13 @@ def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypa
     provider_ref = ProviderRef(provider='openai', model='fixture-notes')
     provider = FakeChatCompletionProvider(
         [
-            fake_success_response(
+            metered_success(
                 provider_ref,
                 content=json.dumps(
                     {'title': 'Original Plan', 'overview': 'Original overview', 'emoji': '📝', 'category': 'work'}
                 ),
             ),
-            fake_success_response(
+            metered_success(
                 provider_ref,
                 content=json.dumps(
                     {'title': 'Updated Plan', 'overview': 'Updated overview', 'emoji': '📝', 'category': 'work'}
@@ -221,9 +229,11 @@ def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypa
     monkeypatch.setenv('NO_PROXY', '*')
     monkeypatch.setenv('no_proxy', '*')
     rollup = db.collection(USER_DAYS_COLLECTION).document(f'{now.date()}_{_hashed_uid(uid)}')
+    daily = docs(db, headers, 'llm_usage').document(now.date().isoformat())
 
     def counts():
-        return len(provider.calls), rollup.get().get('attempts')
+        notes = daily.get().get('conv_structure')
+        return len(provider.calls), rollup.get().get('attempts'), sum(model['call_count'] for model in notes.values())
 
     def recover(revision):
         snapshot = row.get().to_dict()
@@ -274,7 +284,7 @@ def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypa
                 check=False,
             )
             assert result.returncode == 0, result.stdout + result.stderr
-            assert counts() == (1, 1)
+            assert counts() == (1, 1, 1)
             snapshot = row.get().to_dict()
             marker = snapshot['go_finalization_custody']['interrupted_notes_receipt']
             assert marker['operation_id'] == notes_v2_operation_id(snapshot['finalization_job_id'], 1)
@@ -283,13 +293,12 @@ def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypa
                 assert snapshot[processing_hold.FIELD][processing_hold.GO_PENDING_FULL_SNAPSHOT] == source_snapshot
             assert recover(1).overview == 'Original overview'
             assert row.get().get('go_finalization_custody.interrupted_notes_receipt.reconciled') is True
-            assert counts() == (1, 1)
+            assert counts() == (1, 1, 1)
             row.update({'sync_content_revision': 2})
             assert recover(2).overview == 'Updated overview'
-            assert counts() == (2, 2)
+            assert counts() == (2, 2, 2)
             assert recover(2).overview == 'Updated overview'
-            assert counts() == (2, 2)
-            print('F6 dispatch and rollup counts: handback 1/1, new source 2/2')
+            assert counts() == (2, 2, 2)
         finally:
             server.should_exit = True
             thread.join(timeout=15)
@@ -905,6 +914,7 @@ def test_v2_deletion_marker_prevents_result_and_rollup(db, headers, monkeypatch,
     from utils.llm.idempotency_request import NOTES_V2_ROUTE
 
     uid = headers['X-Omi-User-Uid']
+    headers[NOTES_DAILY_USAGE_HEADER] = NOTES_DAILY_USAGE_GATEWAY
 
     class DeleteAfterProvider(FakeChatCompletionProvider):
         async def create_chat_completion(self, request, **kwargs):
@@ -915,7 +925,7 @@ def test_v2_deletion_marker_prevents_result_and_rollup(db, headers, monkeypatch,
                 await asyncio.to_thread(purge_keyed_notes_attempts, uid, db)
             return response
 
-    provider = DeleteAfterProvider()
+    provider = DeleteAfterProvider([metered_success(ProviderRef(provider='openai', model='fixture-notes'))])
     use_providers(monkeypatch, provider)
     with TestClient(app) as client:
         first = client.post(NOTES_V2_ROUTE, json=BODY, headers=headers)
@@ -935,14 +945,19 @@ def test_v2_deletion_marker_prevents_result_and_rollup(db, headers, monkeypatch,
         assert not rows[0].reference.get().exists
     rollup = db.collection(USER_DAYS_COLLECTION).document(f'{datetime.now(timezone.utc).date()}_{_hashed_uid(uid)}')
     assert not rollup.get().exists
+    assert not list(docs(db, headers, 'llm_usage').stream())
 
 
-def test_v2_measures_firestore_cost_and_committed_post_collision(db, headers, monkeypatch):
+@pytest.mark.parametrize('project_daily_usage', [False, True], ids=['legacy', 'gateway-daily-usage'])
+def test_v2_measures_firestore_cost_and_committed_post_collision(db, headers, monkeypatch, project_daily_usage):
     from collections import Counter
     from utils.llm.idempotency_request import NOTES_V2_ROUTE
 
-    provider = FakeChatCompletionProvider()
+    provider = FakeChatCompletionProvider([metered_success(ProviderRef(provider='openai', model='fixture.notes'))])
     use_providers(monkeypatch, provider)
+    db.collection('users').document(headers['X-Omi-User-Uid']).set({'subscription': {'plan': 'pro'}})
+    if project_daily_usage:
+        headers[NOTES_DAILY_USAGE_HEADER] = NOTES_DAILY_USAGE_GATEWAY
     operations = Counter()
     api = db._firestore_api
     read = api.batch_get_documents
@@ -965,15 +980,33 @@ def test_v2_measures_firestore_cost_and_committed_post_collision(db, headers, mo
     with TestClient(app) as client:
         original = client.post(NOTES_V2_ROUTE, json=BODY, headers=headers)
         assert original.status_code == 200
-        assert operations == {'reads': 3, 'writes': 3}
+        assert operations == {'reads': 3, 'writes': 4 if project_daily_usage else 3}
         operations.clear()
-        result = client.post(NOTES_V2_ROUTE, json=BODY, headers=headers)
+        replay_headers = {**headers, NOTES_DAILY_USAGE_HEADER: NOTES_DAILY_USAGE_GATEWAY}
+        result = client.post(NOTES_V2_ROUTE, json=BODY, headers=replay_headers)
         assert result.status_code == 200 and result.content == original.content
         assert operations == {'reads': 3, 'writes': 0}
+        assert (
+            original.headers.get(NOTES_DAILY_USAGE_HEADER)
+            == result.headers.get(NOTES_DAILY_USAGE_HEADER)
+            == (NOTES_DAILY_USAGE_GATEWAY if project_daily_usage else None)
+        )
         changed = client.post(NOTES_V2_ROUTE, json={**BODY, 'temperature': 0.7}, headers=headers)
         assert changed.status_code == 409 and changed.json()['error']['code'] == 'idempotency_conflict'
     assert len(provider.calls) == 1
     assert (replays._value.get(), dispatches._value.get()) == (metrics_before[0] + 1, metrics_before[1] + 1)
+    daily = list(docs(db, headers, 'llm_usage').stream())
+    if project_daily_usage:
+        [usage] = daily
+        notes = {'fixture_notes': {'call_count': 1, 'input_tokens': 20, 'output_tokens': 5}}
+        assert usage.get('conv_structure') == usage.get('plan_usage.architect.conv_structure') == notes
+        assert usage.get('plan_usage.architect._metadata') == {
+            'cost_status_counts': {'missing': 1},
+            'last_cost_status': 'missing',
+            'cost_exclusions': {'provider_cost_not_recorded': 1},
+        }
+    else:
+        assert not daily
 
 
 async def test_v2_provider_cancellation_settles_an_indeterminate_attempt(db, headers, monkeypatch):
@@ -1027,11 +1060,12 @@ def test_paid_notes_receipt_replays_once_and_is_erased_with_account(db, headers,
     from utils.llm.idempotency_request import NOTES_V2_ROUTE
 
     uid = headers['X-Omi-User-Uid']
+    headers[NOTES_DAILY_USAGE_HEADER] = NOTES_DAILY_USAGE_GATEWAY
     user = db.collection('users').document(uid)
     user.set({'data_protection_level': 'standard'})
     conversation = user.collection('conversations').document('paid-notes')
     conversation.set({'status': 'completed'})
-    provider = FakeChatCompletionProvider()
+    provider = FakeChatCompletionProvider([metered_success(ProviderRef(provider='openai', model='fixture-notes'))])
     use_providers(monkeypatch, provider)
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: db)
     monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
@@ -1048,6 +1082,7 @@ def test_paid_notes_receipt_replays_once_and_is_erased_with_account(db, headers,
         assert first.json() == replay.json()
         assert receipt.headers['X-Omi-Idempotency-Key'] == headers['Idempotency-Key']
         assert len(provider.calls) == 1
+        assert len(list(docs(db, headers, 'llm_usage').stream())) == 1
         [attempt] = attempts.stream()
         assert attempt.get('state') == 'committed'
 
@@ -1061,6 +1096,7 @@ def test_paid_notes_receipt_replays_once_and_is_erased_with_account(db, headers,
 
     assert len(provider.calls) == 1
     assert not user.get().exists and not conversation.get().exists
+    assert not list(docs(db, headers, 'llm_usage').stream())
     assert not attempt.reference.get().exists and not list(attempts.stream())
 
 

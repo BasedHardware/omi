@@ -12,7 +12,7 @@ import httpx
 
 from models.finalization_owner import HandedBackNotes, NotesHandbackUnavailable, bind_handback
 from models.finalization_owner import notes_v2_operation_id as notes_v2_operation_id
-from utils.llm.idempotency_request import NOTES_V2_ROUTE
+from utils.llm.idempotency_request import NOTES_DAILY_USAGE_GATEWAY, NOTES_DAILY_USAGE_HEADER, NOTES_V2_ROUTE
 from utils.executors import db_executor, run_blocking
 
 _input_revision: ContextVar[int | None] = ContextVar('finalization_notes_input_revision', default=None)
@@ -106,6 +106,7 @@ async def route_notes_operation(request: httpx.Request) -> None:
         key = str(UUID(bytes=sha256(request_identity.encode()).digest()[:16], version=4))
     request.url = request.url.copy_with(path=request.url.path.removesuffix('/v1/chat/completions') + NOTES_V2_ROUTE)
     request.headers['Idempotency-Key'] = key
+    request.headers[NOTES_DAILY_USAGE_HEADER] = NOTES_DAILY_USAGE_GATEWAY
 
 
 async def verify_notes_receipt(response: httpx.Response) -> None:
