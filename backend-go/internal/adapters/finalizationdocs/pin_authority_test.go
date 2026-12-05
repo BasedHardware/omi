@@ -2,6 +2,7 @@ package finalizationdocs
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -57,8 +58,17 @@ func TestSyncPinRequiresCurrentPrivacyAuthority(t *testing.T) {
 				}
 				put(t, bench, user, document{"data_protection_level": "e2ee"})
 				guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)
-				if reconcile, source, beginErr := store.BeginSync(t.Context(), guard, finalization.Claim{Intent: intent, Epoch: 1}); source != nil || !reconcile || beginErr != nil {
-					t.Fatal("a protection change after bind allowed the lease to expose a source")
+				claim := finalization.Claim{Intent: intent, Epoch: 1}
+				if reconcile, source, beginErr := store.BeginSync(t.Context(), guard, claim); source == nil || reconcile || beginErr != nil {
+					t.Fatalf("lease must use the admitted binding: reconcile=%v err=%v", reconcile, beginErr)
+				}
+				_, settleErr := store.ApplyAndClaimFanout(t.Context(), guard, claim, true, false,
+					func(*docstore.Tx, map[string]any) (bool, error) {
+						t.Error("a protection change after bind allowed the settlement write")
+						return false, nil
+					})
+				if !errors.Is(settleErr, finalization.ErrStale) {
+					t.Fatalf("settlement did not fence changed authority: %v", settleErr)
 				}
 				return
 			}

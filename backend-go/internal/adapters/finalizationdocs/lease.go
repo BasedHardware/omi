@@ -59,16 +59,6 @@ func (s Store) beginJob(ctx context.Context, g queue.Guarded, claim finalization
 			reconcile = true
 			return nil
 		}
-		if claim.Intent.FoldedSync() && !reconcile {
-			match, _, err := syncPinAuthority(tx, claim.Intent.Ref.Owner, bound().row)
-			if err != nil {
-				return err
-			}
-			if !match {
-				reconcile = true
-				return closeJob(tx, ref, job, finalization.TerminalStale, finalization.CauseStale, now)
-			}
-		}
 		if stop, err := waitForSync(tx, ref, job, claim, now); stop || err != nil {
 			reconcile = stop
 			return err

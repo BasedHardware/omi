@@ -22,7 +22,7 @@ func checkSyncSettlementAuthority(tx *docstore.Tx, owner string, row document) e
 }
 
 // syncPinAuthority re-reads both Python authority documents within the
-// transaction that binds, leases, or settles the pinned source.
+// transaction that binds or settles the pinned source.
 func syncPinAuthority(tx *docstore.Tx, owner string, row document) (match, purge bool, err error) {
 	userRef, err := docstore.Doc("users", owner)
 	if err != nil {
