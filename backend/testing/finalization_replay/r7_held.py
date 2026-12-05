@@ -23,11 +23,13 @@ from testing.finalization_replay.metrics import suspend_meter
 from testing.finalization_replay.ordinary_sync_retry import UNREADABLE
 from testing.finalization_replay.providers import allow_provider_port
 from testing.finalization_replay.r7_assignment import (
+    MATCHED_UNREADABLE_ENV,
     _assign,
     _assignment_row,
     assignment_index_snapshot,
     privacy_operations,
     scope_witness,
+    seed_matched_unreadable,
 )
 from utils import encryption
 from utils.byok import has_byok_keys, set_byok_keys
@@ -388,14 +390,29 @@ def run_worker(
             else:
                 if state.case['name'] == UNREADABLE:
                     with suspend_meter():
-                        raw = seed_document(state.raw_case, state.cid)
-                        state.conversation.update(
-                            {
-                                'transcript_segments': raw['transcript_segments'],
-                                'transcript_segments_compressed': raw.get('transcript_segments_compressed', False),
-                            }
-                        )
-                        state.expected_ciphertext = state.conversation.get().to_dict()
+                        if os.environ.get(MATCHED_UNREADABLE_ENV) == '1':
+                            bound = state.conversation.get().to_dict()
+                            fields = (
+                                'status',
+                                ENGINE_FIELD,
+                                EPOCH_FIELD,
+                                CUSTODY_FIELD,
+                                'finalization_job_id',
+                                'finalization_revision',
+                            )
+                            state.expected_ciphertext, witness = seed_matched_unreadable(
+                                state, binding={field: bound[field] for field in fields}
+                            )
+                            state.held_assignment['scope_witness']['matched_unreadable'] = witness
+                        else:
+                            raw = seed_document(state.raw_case, state.cid)
+                            state.conversation.update(
+                                {
+                                    'transcript_segments': raw['transcript_segments'],
+                                    'transcript_segments_compressed': raw.get('transcript_segments_compressed', False),
+                                }
+                            )
+                            state.expected_ciphertext = state.conversation.get().to_dict()
                         state.held_assignment['scope_witness']['after_ciphertext_injection'] = scope_witness(
                             state.expected_ciphertext
                         )

@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 import importlib
 import json
 import re
@@ -15,6 +16,40 @@ PRIVACY_COUNTERS = {
 }
 _MEMO_TOKEN = re.compile(r'[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}')
 UNREADABLE_SCOPE_CASE = 'unreadable-ciphertext-dead-letters'
+MATCHED_UNREADABLE_ENV = 'OMI_REPLAY_MATCHED_UNREADABLE'
+
+
+def seed_matched_unreadable(state, *, binding=None):
+    """Install the frozen business row, then inject the archived fault."""
+    from testing.finalization_replay.corpus import pack, seed_document
+    from testing.finalization_replay.metrics import suspend_meter
+
+    seed = seed_document(state.case, state.cid)
+    fault = {'transcript_segments': seed['transcript_segments']}
+    if 'transcript_segments_compressed' in seed:
+        fault['transcript_segments_compressed'] = seed['transcript_segments_compressed']
+    readable = dict(seed)
+    readable['transcript_segments'] = seed_document({'recording': state.case['recording']}, state.cid)[
+        'transcript_segments'
+    ]
+    readable.pop('transcript_segments_compressed', None)
+    if not readable['transcript_segments'] or not isinstance(fault['transcript_segments'], str):
+        raise RuntimeError('matched unreadable diagnostic requires a readable recording and archived ciphertext')
+    with suspend_meter():
+        state.conversation.set({**readable, **(binding or {})})
+        committed = state.conversation.get().to_dict()
+        business = {**committed, 'status': readable['status']}
+        for field in binding or {}:
+            if field != 'status':
+                business.pop(field)
+        if business != readable:
+            raise RuntimeError('matched unreadable diagnostic did not persist the shared readable row')
+        state.conversation.update(fault)
+        injected = state.conversation.get().to_dict()
+        if injected != {**committed, **fault}:
+            raise RuntimeError('matched unreadable diagnostic changed fields outside the transcript fault')
+    digest = sha256(json.dumps(pack(business), sort_keys=True).encode()).hexdigest()
+    return injected, {'readable_row_sha256': digest, 'fault_changed_only_transcript': True}
 
 
 def scope_witness(row):

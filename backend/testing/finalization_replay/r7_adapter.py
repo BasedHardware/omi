@@ -20,6 +20,7 @@ from uuid import uuid4
 
 FROZEN = 'b6f42614d538a82016f16ced72c73bc0aef81100'
 CORPUS = '283a521f0dda1c16dc250bf57650ae222773f5f5453d7d4d941ff461907b1318'
+MATCHED_UNREADABLE_ENV = 'OMI_REPLAY_MATCHED_UNREADABLE'
 SETTINGS = {
     'paired_lifecycle': True,
     'gateway_v2': True,
@@ -124,6 +125,8 @@ def run_frozen_lifecycle(diag, cases, side, binary, database, backend, state_typ
         seed(state, provider_url)
         if state.case['name'] == case_name:
             with metrics.suspend_meter():
+                if os.environ.get(MATCHED_UNREADABLE_ENV) == '1':
+                    _, witness['matched_unreadable'] = assignment['seed_matched_unreadable'](state)
                 witness['seed'] = scope_witness(state.conversation.get().to_dict() or {})
 
     with patch.object(state_type, 'seed', observe_seed):
@@ -315,6 +318,8 @@ def run(args):
         if key in os.environ
     }
     env['NO_PROXY'] = env['no_proxy'] = '*'
+    if args.matched_case040:
+        env[MATCHED_UNREADABLE_ENV] = '1'
     with TemporaryDirectory(prefix='omi-r7-') as directory:
         work = Path(directory)
         archive = work / 'frozen.tar'
@@ -390,12 +395,20 @@ def run(args):
             args.output / 'assignment-index.json', provenance | report_tools.assignment_index_report(observations)
         )
         report = report_tools.gateway_report(observations, manifest['entrypoint_contract'])
+        if args.matched_case040:
+            case = next(case for case in observations if case['name'] == 'unreadable-ciphertext-dead-letters')
+            python_witness = case['python']['scope_witness']['matched_unreadable']
+            go_witness = case['go']['held_assignment']['scope_witness']['matched_unreadable']
+            if python_witness != go_witness:
+                raise RuntimeError('case 040 readable pre-fault rows differed')
+            write_json(args.output / 'case040-matched-prefault.json', provenance | python_witness)
         write_json(args.output / 'gateway-r7.json', provenance | report)
         for case in observations:
             for side in sides:
                 case.get(side, {}).pop('gateway_r7', None)
         write_json(args.output / 'observations.json', provenance | {'cases': observations})
-        write_stock_observations(args.output / 'stock-observations.json', observations, candidate, CORPUS)
+        if not args.matched_case040:
+            write_stock_observations(args.output / 'stock-observations.json', observations, candidate, CORPUS)
         print(
             f"Assignment {assignment['status']} ({len(assignment['cases'])} cases). "
             f"Gateway measurement {report['measurement_status']} ({len(report['cases'])} cases). "
@@ -433,6 +446,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--corpus', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--matched-case040', action='store_true', help='run the paired case 040 seed diagnostic')
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     return run(parser.parse_args())
 
