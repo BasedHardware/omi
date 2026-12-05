@@ -53,10 +53,15 @@ func (r *reports) all() []error {
 // within one handler call.
 func workerStore(t *testing.T) (context.Context, *Store) {
 	t.Helper()
+	return workerStoreWithLease(t, 600*time.Millisecond)
+}
+
+func workerStoreWithLease(t *testing.T, lease time.Duration) (context.Context, *Store) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	t.Cleanup(cancel)
 	cfg := testConfig()
-	cfg.Lease, cfg.Backoff = 600*time.Millisecond, 10*time.Millisecond
+	cfg.Lease, cfg.Backoff = lease, 10*time.Millisecond
 	return ctx, openStore(t, pgtest.New(t), cfg, testKinds())
 }
 
@@ -95,7 +100,7 @@ func finished(t *testing.T, ctx context.Context, s *Store, key string) func() bo
 
 func TestWorkersRenewTheLeaseWhileTheHandlerSavesProgress(t *testing.T) {
 	t.Parallel()
-	ctx, s := workerStore(t)
+	ctx, s := workerStoreWithLease(t, 3*time.Second)
 	const jobs, saves = 12, 8
 	handler := funcHandler{work: func(ctx context.Context, r *Run) Outcome {
 		// Longer than the lease: only the heartbeat keeps this claim alive. Each pass reads
@@ -203,7 +208,7 @@ SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))`, blocker)
 
 func TestHandlerPanicIsRetriedAndTheReplicaKeepsRunning(t *testing.T) {
 	t.Parallel()
-	ctx, s := workerStore(t)
+	ctx, s := workerStoreWithLease(t, 3*time.Second)
 	var mu sync.Mutex
 	calls := map[string]int{}
 	handler := funcHandler{work: func(_ context.Context, r *Run) Outcome {

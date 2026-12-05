@@ -91,7 +91,8 @@ func reviewPostErasurePrivacy(diffs []difference, python, goRun, pythonBefore, g
 }
 
 func postErasurePrivacyMemosMatch(python, goRun, pythonBefore, goBefore *observation) bool {
-	if !batchPrivacyEvidenceValid(pythonBefore, goBefore) {
+	if !batchPrivacyEvidenceValid(pythonBefore, goBefore) ||
+		!batchPrivacyWithinBudget(pythonBefore, goBefore) || !batchPrivacyWithinBudget(python, goRun) {
 		return false
 	}
 	for _, phase := range [][2]*observation{{python, pythonBefore}, {goRun, goBefore}} {
@@ -108,5 +109,6 @@ func postErasurePrivacyMemosMatch(python, goRun, pythonBefore, goBefore *observa
 			return false
 		}
 	}
-	return privacyStateEqual(python.BatchPrivacy.Final.Fields, goRun.BatchPrivacy.Final.Fields)
+	return python.BatchPrivacy.Final.Fields["memo_token"] != goRun.BatchPrivacy.Final.Fields["memo_token"] &&
+		privacyStateEqual(python.BatchPrivacy.Final.Fields, goRun.BatchPrivacy.Final.Fields)
 }

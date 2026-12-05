@@ -36,6 +36,7 @@ type speakerTrace struct {
 }
 
 type observation struct {
+	AssignmentIndexCheckpoint map[string]any             `json:"assignment_index_checkpoint,omitempty"`
 	ObservedNotesOutput       string                     `json:"observed_notes_output,omitempty"`
 	SpeakerTrace              *speakerTrace              `json:"speaker_trace,omitempty"`
 	BeforeErasure             *beforeErasure             `json:"before_erasure,omitempty"`

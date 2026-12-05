@@ -21,6 +21,7 @@ from database import google_credentials
 from utils import staging_fence
 
 BACKEND = Path(__file__).resolve().parents[2]
+SAFE_LOADER = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
 PROD = 'based-hardware'
 TARGET = 'omi-uc1'
 PROD_SWITCH = 'FIRESTORE_DATABASE_ID'
@@ -58,7 +59,9 @@ def _values(env) -> dict[str, str]:
 
 
 def _runtime_env_workloads(environment: str) -> dict[str, dict[str, str]]:
-    spec = yaml.safe_load((BACKEND / 'deploy' / 'runtime_env.yaml').read_text())['environments'][environment]
+    spec = yaml.load((BACKEND / 'deploy' / 'runtime_env.yaml').read_text(), Loader=SAFE_LOADER)['environments'][
+        environment
+    ]
     found: dict[str, dict[str, str]] = {}
     cloud_run = spec['cloud_run']
     for kind in ('services', 'jobs'):
@@ -82,7 +85,7 @@ def _gke_chart_workloads(environment: str) -> dict[str, dict[str, str]]:
         ('llm-gateway', 'omi_llm_gateway'),
     ):
         path = BACKEND / 'charts' / chart / f'{environment}_{values}_values.yaml'
-        found[f'gke/{chart}'] = _values(yaml.safe_load(path.read_text())['env'])
+        found[f'gke/{chart}'] = _values(yaml.load(path.read_text(), Loader=SAFE_LOADER)['env'])
     return found
 
 
@@ -108,7 +111,7 @@ def _batch_worker_workloads(environment: str, setting: str | None) -> dict[str, 
     result = subprocess.run(arguments, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     found = {}
-    for doc in yaml.safe_load_all(result.stdout):
+    for doc in yaml.load_all(result.stdout, Loader=SAFE_LOADER):
         if not doc or doc.get('kind') not in ('Deployment', 'CronJob'):
             continue
         spec = doc['spec']

@@ -218,6 +218,7 @@ def test_account_purge_removes_creator_owned_public_apps_and_nested_data(monkeyp
     monkeypatch.setattr('database.user_data_deletion.delete_generic_cache', delete_generic_cache)
     monkeypatch.setattr('database.user_data_deletion.delete_app_cache_by_id', delete_app_cache)
     monkeypatch.setattr('database.user_data_deletion.purge_finalization_jobs', lambda *_a, **_kw: None)
+    monkeypatch.setattr('database.user_data_deletion.purge_enrichment_outbox', lambda uid, client: None)
 
     assert purge_user_subtree('creator', client, recursive)['status'] == 'ok'
 
@@ -308,7 +309,7 @@ def test_account_and_conversation_purge_erase_sticky_language_decisions(monkeypa
 
     monkeypatch.setattr(purge.queries, 'owner_documents', owner_documents)
     monkeypatch.setattr(purge.queries, 'artifacts_by_owner_id', lambda *a, **k: [])
-    monkeypatch.setattr(purge, 'advance_privacy_generation', lambda *a, **k: 1)
+    monkeypatch.setattr(purge, 'begin_privacy_purge', lambda *a, **k: (1, None))
     monkeypatch.setattr(purge, 'finish_privacy_purge', lambda *a, **k: None)
     monkeypatch.setattr(purge, '_purge_owner_fairness', lambda *a, **k: None)
     monkeypatch.setattr(purge, 'purge_jobstore_owner', lambda *a, **k: 0)

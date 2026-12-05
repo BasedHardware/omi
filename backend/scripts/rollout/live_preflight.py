@@ -48,6 +48,7 @@ RAMP_NAMES = frozenset(
         'batch-vendor-routing',
         'new-owner-cell1',
         'go-finalization',
+        'go-finalization-bucket-percent',
     }
 )
 

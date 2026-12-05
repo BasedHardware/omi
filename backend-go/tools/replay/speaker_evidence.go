@@ -32,8 +32,10 @@ func measuredResolver(run *observation) map[string]any {
 		return nil
 	}
 	resolution := documentField(run, "speaker_resolution")
-	if (current["reason"] == "empty_transcript" && (current["status"] != "absent" || resolution != nil)) ||
-		(current["reason"] == "private_cloud_disabled" && (current["status"] != "capture" || objectField(resolution, "status") != "capture")) {
+	status := current["status"]
+	if (current["reason"] == "empty_transcript" && (status != "absent" || resolution != nil)) ||
+		(current["reason"] == "private_cloud_disabled" &&
+			((status != "capture" && status != "unavailable") || objectField(resolution, "status") != status)) {
 		return nil
 	}
 	seconds, ok := current["elapsed_seconds"].(json.Number)
@@ -151,19 +153,18 @@ func provedJobdDeparture(run *observation) bool {
 		return false
 	}
 	job := run.GoEvidence["job"]
-	switch run.ConversationID {
-	case "worker-missing-row-fence":
+	if run.ConversationID == "worker-missing-row-fence" {
 		return run.Status == "fenced" && objectField(job, "outcome") == "fenced" &&
 			len(run.ProviderCalls) == 0
-	case "erase-removes-owner-and-jobs":
-		erasure := run.GoEvidence["erasure"]
-		jobs, jobsOK := integerValue(objectField(erasure, "jobs_for_uid"))
-		tenants, tenantsOK := integerValue(objectField(erasure, "tenants_for_uid"))
-		return completedErasure(run) && equalReplayValue(erasure, run.Effects["erasure"]) &&
-			objectField(job, "state") == "completed" && jobsOK && tenantsOK && jobs == 0 && tenants == 0
-	default:
+	}
+	if !isErasureFixture(run.ConversationID) {
 		return false
 	}
+	erasure := run.GoEvidence["erasure"]
+	jobs, jobsOK := integerValue(objectField(erasure, "jobs_for_uid"))
+	tenants, tenantsOK := integerValue(objectField(erasure, "tenants_for_uid"))
+	return completedErasure(run) && equalReplayValue(erasure, run.Effects["erasure"]) &&
+		objectField(job, "state") == "completed" && jobsOK && tenantsOK && jobs == 0 && tenants == 0
 }
 
 func expectsResolverWitness(run *observation) bool {

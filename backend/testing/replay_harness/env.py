@@ -156,6 +156,7 @@ def replay_environment(runtime_env=None):
         import fakeredis
         from testing.pipeline_sim.clock import VirtualClock
         from utils.other.local_storage import LocalBlob, LocalBucket, LocalStorageClient
+        from utils.batch_pipeline import record_wal_erasure
         from utils.other import storage as product_storage, local_storage
         from database import redis_db
 
@@ -190,6 +191,8 @@ def replay_environment(runtime_env=None):
         stack.callback(fake_redis.close)
         stack.enter_context(patch.object(product_storage, '_get_storage_client', lambda: local))
         stack.enter_context(patch.object(local_storage, 'create_storage_client', lambda: local))
+        # The purge path can be imported before this replay scope is entered.
+        stack.enter_context(patch.object(record_wal_erasure, 'create_storage_client', lambda: local))
         # Override the import-time bucket constant if a test process previously
         # imported storage under different ambient defaults.
         stack.enter_context(patch.object(product_storage, 'private_cloud_sync_bucket', 'replay-chunks'))
