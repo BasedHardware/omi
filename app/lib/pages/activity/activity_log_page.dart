@@ -1,3 +1,6 @@
+// The Activity log, under Settings: what Omi changed on its own (Dream's passes, batched, with
+// Review and Undo) and a quiet history of processing. It never pulls the user back to Home.
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';

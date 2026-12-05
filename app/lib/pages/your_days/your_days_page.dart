@@ -1,3 +1,6 @@
+// Your days, opened from Home's calendar: a week of day cards and a month heat map whose day or
+// range selection opens recaps, chat scoped to those dates, or the conversations list.
+
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';

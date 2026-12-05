@@ -1,3 +1,6 @@
+// What Your days reads: recaps and conversation counts from existing endpoints, and the on-demand
+// recap write. It reports partial reads instead of passing an incomplete list off as the whole.
+
 import 'package:clock/clock.dart';
 
 import 'package:omi/backend/http/api/conversations.dart';
