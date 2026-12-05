@@ -35,7 +35,7 @@ const _liveChip = Key('conversation_when_live');
 const _finishedChip = Key('conversation_when');
 
 class _LocalCapture extends CaptureProvider {
-  _LocalCapture(this.start, this.recordingId)
+  _LocalCapture(this.start, this.recordingId, {this.windowStart})
       : super(
           externalActions: const NoopCaptureExternalActions(),
           inProgressConversationLoader: () async {},
@@ -43,12 +43,15 @@ class _LocalCapture extends CaptureProvider {
         );
 
   final DateTime start;
+  final DateTime? windowStart;
   final String recordingId;
 
   @override
   String? get liveCaptureSource => 'omi';
   @override
   DateTime? get liveCaptureStartedAt => start;
+  @override
+  DateTime? get liveWindowStartedAt => windowStart ?? start;
   @override
   String? get verifiedLiveServerRecordingId => recordingId;
 }
@@ -91,6 +94,7 @@ void main() {
     required bool live,
     bool takeScreenshots = false,
     bool startKnown = true,
+    bool rolled = false,
   }) async {
     final originalNow = LiveRunningLength.now;
     LiveRunningLength.now = tester.binding.clock.now;
@@ -104,9 +108,12 @@ void main() {
       hasSegments: true,
       startKnown: startKnown,
     );
+    // A rolled capture streamed through an earlier conversation's close 30s ago: the recording is
+    // older, but the conversation in progress began at that close.
     final capture = _LocalCapture(
-      now.subtract(const Duration(minutes: 2, seconds: 39)),
+      now.subtract(Duration(minutes: rolled ? 112 : 2, seconds: 39)),
       local ? 'synthetic-recording' : 'other-recording',
+      windowStart: rolled ? now.subtract(const Duration(seconds: 30)) : null,
     );
     final v3 = ConversationsV3Provider(
       uid: () => 'fixture-only',
@@ -177,9 +184,9 @@ void main() {
         expect(tester.widget<ConversationDetailChip>(find.byKey(_liveChip)).label, 'Live · $value');
       }
 
-      expectBoth(local || !startKnown ? '2m 39s' : '12s');
+      expectBoth(rolled ? '30s' : (local || !startKnown ? '2m 39s' : '12s'));
       await tester.pump(const Duration(seconds: 1));
-      expectBoth(local ? '2m 40s' : (startKnown ? '13s' : '2m 39s'));
+      expectBoth(rolled ? '31s' : (local ? '2m 40s' : (startKnown ? '13s' : '2m 39s')));
       if (takeScreenshots) {
         await show([row]);
         await writeSurfaceRender(tester, '003-mobile-ios-home-live-timer');
@@ -199,6 +206,9 @@ void main() {
 
   testWidgets('Home and detail tick from the verified local start with Experimental Design enabled',
       (tester) => exercise(tester, local: true, live: true, takeScreenshots: true));
+
+  testWidgets('a recording that streamed through an earlier close counts from that close, not its own start',
+      (tester) => exercise(tester, local: true, live: true, rolled: true));
 
   testWidgets('another device uses the same server start on both surfaces',
       (tester) => exercise(tester, local: false, live: true));

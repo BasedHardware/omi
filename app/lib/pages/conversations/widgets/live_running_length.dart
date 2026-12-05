@@ -33,7 +33,9 @@ class LiveRunningLength extends StatelessWidget {
         conversation;
     final localStart = context.select<CaptureProvider?, DateTime?>((capture) {
       if (capture == null || capture.liveCaptureSource == null) return null;
-      final start = capture.liveCaptureStartedAt;
+      // The window's start, not the recording's: one pendant recording carries every conversation it
+      // streams through, so its own start would count the earlier ones too.
+      final start = capture.liveWindowStartedAt;
       if (start == null) return null;
       final sources = live.v3?.recordingIds ?? const <String>[];
       final verified = capture.verifiedLiveServerRecordingId;
