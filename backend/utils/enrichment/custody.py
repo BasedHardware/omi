@@ -51,6 +51,7 @@ def mutate_with_privacy_fence(
     lease_owner: str | None = None,
     live_user_out: list[firestore.DocumentSnapshot] | None = None,
     live_generation_out: list[int] | None = None,
+    observed_version: list[datetime] | None = None,
     scanned: firestore.DocumentSnapshot | None = None,
 ) -> ResultT | GateResultT:
     """Apply the row update in the same transaction that authorizes it."""
@@ -66,7 +67,12 @@ def mutate_with_privacy_fence(
             live_user_out.clear()
         if live_generation_out is not None:
             live_generation_out.clear()
-        row = (snapshot if snapshot is not None else ref.get(transaction=transaction)).to_dict()
+        observed = snapshot if snapshot is not None else ref.get(transaction=transaction)
+        if observed_version is not None:
+            observed_version.clear()
+            if observed.update_time is not None:
+                observed_version.append(observed.update_time)
+        row = observed.to_dict()
         write_fence = {'option': firestore.LastUpdateOption(snapshot.update_time)} if snapshot is not None else {}
         # A superseded push has no authority over the current obligation.
         # The active wake and sweeper still check privacy before acting.

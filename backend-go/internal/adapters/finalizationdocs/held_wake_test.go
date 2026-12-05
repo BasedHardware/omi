@@ -8,16 +8,14 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestFoldedBindParksOnlyItsEnrolledWake(t *testing.T) {
 	const key = "sync_reprocess_outbox/21cddadd046eac66195effb2625e1846239523c030e00c581619976be210d8cb"
 	const token = "0123456789abcdef0123456789abcdef"
-	for _, enrolled := range []bool{true, false} {
-		name := "superseded"
-		if enrolled {
-			name = "enrolled"
-		}
+	for _, name := range []string{"legacy", "versioned", "changed_due", "superseded", "missing"} {
 		t.Run(name, func(t *testing.T) {
 			store, bench, req := setup(t)
 			store.SyncOnly = true
@@ -28,33 +26,74 @@ func TestFoldedBindParksOnlyItsEnrolledWake(t *testing.T) {
 				"status": "completed", "data_protection_level": "standard", "sync_content_revision": int64(1),
 				pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 			})
-			taskToken := token
-			if !enrolled {
-				taskToken = "fedcba9876543210fedcba9876543210"
-			}
-			put(t, bench, key, document{
+			wakeDoc := bench.Raw.Doc(key)
+			seen, err := wakeDoc.Set(t.Context(), document{
 				"uid": req.Ref.Owner, "conversation_id": req.Ref.ID, "sync_hold": true,
-				"task_token": taskToken, "due_at": float64(2000), "first_pending_at": 1000,
+				"task_token": token, "due_at": float64(2000), "first_pending_at": 1000,
 			})
+			if err != nil {
+				t.Fatal(err)
+			}
 			req.OutboxWake = token
+			if name != "legacy" {
+				req.OutboxSnapshot = finalization.OutboxSnapshot{UpdateTime: seen.UpdateTime, DueAt: 2000}
+			}
 			scope := queue.AdmittingForTest(t, req.Ref.Owner)
 			if _, err := store.AdmitFoldedSync(t.Context(), scope, req, func(finalization.Intent, bool) error {
 				return queue.ErrState
 			}); !errors.Is(err, queue.ErrState) {
 				t.Fatalf("refused reservation = %v", err)
 			}
-			if wake := read(t, bench, key); wake["task_token"] != taskToken || wake["dormant"] == true {
+			if wake := read(t, bench, key); wake["task_token"] != token || wake["dormant"] == true {
 				t.Fatalf("unbound pin retired its wake: %v", wake)
 			}
-			intent, err := store.AdmitFoldedSync(t.Context(), scope, req, acceptFoldedReservation)
+			due := float64(2000)
+			taskToken := token
+			switch name {
+			case "changed_due":
+				due = 3000
+			case "superseded":
+				taskToken = "fedcba9876543210fedcba9876543210"
+			}
+			if name == "missing" {
+				if _, err := wakeDoc.Delete(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			} else if name == "superseded" || name == "changed_due" {
+				put(t, bench, key, document{
+					"uid": req.Ref.Owner, "conversation_id": req.Ref.ID, "sync_hold": true,
+					"task_token": taskToken, "due_at": due, "first_pending_at": 1000,
+				})
+			}
+			reservations := 0
+			intent, err := store.AdmitFoldedSync(t.Context(), scope, req, func(in finalization.Intent, bound bool) error {
+				reservations++
+				if in != firstFoldedIntent(req.Ref) || bound {
+					t.Fatalf("reservation changed on retry: %v, bound=%v", in, bound)
+				}
+				return nil
+			})
 			if err != nil || intent != firstFoldedIntent(req.Ref) {
 				t.Fatalf("bind = %v, %v", intent, err)
 			}
+			wantReservations := 1
+			if name == "superseded" || name == "changed_due" || name == "missing" {
+				wantReservations = 2
+			}
+			if reservations != wantReservations {
+				t.Fatalf("reservations = %d, want %d", reservations, wantReservations)
+			}
+			if name == "missing" {
+				if _, err := wakeDoc.Get(t.Context()); status.Code(err) != codes.NotFound {
+					t.Fatalf("missing wake was recreated: %v", err)
+				}
+				return
+			}
 			wake := read(t, bench, key)
 			currentToken := field[string](wake, "task_token")
-			if enrolled {
+			if name != "superseded" {
 				if wake["dormant"] != true || wake["finalization_owner_parked"] != true ||
-					wake["due_at"] != float64(2000+ownershipProbeSeconds) || currentToken == token || len(currentToken) != 32 ||
+					wake["due_at"] != due+ownershipProbeSeconds || currentToken == token || len(currentToken) != 32 ||
 					wake["first_pending_at"] != int64(1000) {
 					t.Fatalf("bound wake = %v", wake)
 				}

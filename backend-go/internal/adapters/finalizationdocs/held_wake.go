@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -12,16 +13,21 @@ import (
 const ownershipProbeSeconds = 3600
 
 type heldWake struct {
-	ref   docstore.Ref
-	dueAt float64
+	ref     docstore.Ref
+	dueAt   float64
+	version time.Time
+}
+
+func heldWakeRef(ref finalization.Ref) (docstore.Ref, error) {
+	key := sha256.Sum256([]byte(ref.Owner + "\x00" + ref.ID))
+	return docstore.Doc("sync_reprocess_outbox", hex.EncodeToString(key[:]))
 }
 
 func readHeldWake(tx *docstore.Tx, ref finalization.Ref, token string) (heldWake, error) {
 	if token == "" {
 		return heldWake{}, nil
 	}
-	key := sha256.Sum256([]byte(ref.Owner + "\x00" + ref.ID))
-	path, err := docstore.Doc("sync_reprocess_outbox", hex.EncodeToString(key[:]))
+	path, err := heldWakeRef(ref)
 	if err != nil {
 		return heldWake{}, err
 	}
@@ -56,9 +62,9 @@ func (wake heldWake) park(tx *docstore.Tx) error {
 	if _, err := rand.Read(token[:]); err != nil {
 		return err
 	}
-	return tx.Update(wake.ref, document{
+	return tx.UpdateAtVersion(wake.ref, document{
 		"dormant": true, "finalization_owner_parked": true, "deferred_reason": "finalization_owned_elsewhere",
 		"due_at": wake.dueAt, "task_due_at": nil, "task_token": hex.EncodeToString(token[:]),
 		"owner": nil, "lease_until": 0, "summary_seen_by": nil,
-	})
+	}, wake.version)
 }

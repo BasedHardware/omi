@@ -707,6 +707,11 @@ def test_ready_hold_pins_with_the_claim_before_posting(outbox, monkeypatch, auth
         assert observed['task_token'] == original['task_token']
         assert observed == original
         assert args[-1]['source_revision'] == 1
+        wake = client.collection(reprocess.COLLECTION).document(key).get()
+        assert args[-1]['outbox_snapshot'] == {
+            'update_time': wake.update_time.isoformat(),
+            'due_at': original['due_at'],
+        }
         raise httpx.ReadTimeout('fixture lost the admission response')
 
     post = Mock(side_effect=lost_response)

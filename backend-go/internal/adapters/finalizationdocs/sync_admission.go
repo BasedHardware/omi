@@ -28,7 +28,9 @@ var ErrFoldedSize = errors.New("finalization documents: folded admission exceeds
 func (s Store) AdmitFoldedSync(ctx context.Context, a queue.Admitting, req finalization.AdmissionRequest, reserve func(finalization.Intent, bool) error) (finalization.Intent, error) {
 	ref := req.Ref
 	var reserved finalization.Intent
-	err := s.foldedAdmissionTxn(ctx, a, ref, "admission", func(tx *docstore.Tx, path docstore.Ref, row document, version time.Time) error {
+	var writeWithSnapshot bool
+	admit := func(tx *docstore.Tx, path docstore.Ref, row document, version time.Time) error {
+		writeWithSnapshot = false
 		intent := plannedSyncIntent(ref, row)
 		// An aborted attempt may already have reserved SQL. Do not switch
 		// to another input or bind after the original input becomes ineligible.
@@ -57,12 +59,33 @@ func (s Store) AdmitFoldedSync(ctx context.Context, a queue.Admitting, req final
 		if bind == nil {
 			return nil
 		}
-		return bind()
-	})
+		if err := bind(); err != nil {
+			return err
+		}
+		writeWithSnapshot = hasHeldWakeSnapshot(req)
+		return nil
+	}
+	err := s.foldedAdmissionTxn(ctx, a, ref, "admission", admit)
+	if writeWithSnapshot && wakeVersionConflict(err) {
+		// The commit was rejected atomically. Keep the SQL reservation tied
+		// to the same intent and recheck the source, authority and live wake.
+		req.OutboxSnapshot = finalization.OutboxSnapshot{}
+		err = s.foldedAdmissionTxn(ctx, a, ref, "admission", admit)
+	}
 	if err != nil {
 		return finalization.Intent{}, err
 	}
 	return reserved, nil
+}
+
+func hasHeldWakeSnapshot(req finalization.AdmissionRequest) bool {
+	return req.OutboxWake != "" && !req.OutboxSnapshot.UpdateTime.IsZero() &&
+		req.OutboxSnapshot.DueAt > 0 && !math.IsInf(req.OutboxSnapshot.DueAt, 0)
+}
+
+func wakeVersionConflict(err error) bool {
+	var call *docstore.CallError
+	return errors.Is(err, docstore.ErrMissing) || (errors.As(err, &call) && call.Code == "FailedPrecondition")
 }
 
 func (s Store) checkPendingBind(tx *docstore.Tx, req finalization.AdmissionRequest, intent finalization.Intent, path docstore.Ref, row document, version time.Time) (func() error, error) {
@@ -79,11 +102,11 @@ func (s Store) checkPendingBind(tx *docstore.Tx, req finalization.AdmissionReque
 	if !match {
 		return nil, releaseSyncPin(tx, intent, path, req.OutboxWake, purge)
 	}
-	return s.prepareSyncBind(tx, intent, path, row, version, req.OutboxWake)
+	return s.prepareSyncBind(tx, intent, path, row, version, req)
 }
 
 func (s Store) prepareSyncBind(tx *docstore.Tx, intent finalization.Intent, path docstore.Ref, row document,
-	version time.Time, wakeToken string,
+	version time.Time, req finalization.AdmissionRequest,
 ) (func() error, error) {
 	if s.StageSyncBind == nil {
 		return nil, finalization.ErrInvalid
@@ -92,7 +115,15 @@ func (s Store) prepareSyncBind(tx *docstore.Tx, intent finalization.Intent, path
 	if err := checkFoldedSize(row, patch); err != nil {
 		return nil, err
 	}
-	wake, err := readHeldWake(tx, intent.Ref, wakeToken)
+	var wake heldWake
+	var err error
+	if hasHeldWakeSnapshot(req) {
+		wake.ref, err = heldWakeRef(intent.Ref)
+		wake.dueAt = req.OutboxSnapshot.DueAt + ownershipProbeSeconds
+		wake.version = req.OutboxSnapshot.UpdateTime
+	} else {
+		wake, err = readHeldWake(tx, intent.Ref, req.OutboxWake)
+	}
 	if err != nil {
 		return nil, err
 	}

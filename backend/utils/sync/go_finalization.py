@@ -367,8 +367,12 @@ def admit_pending(uid: str, conversation_id: str, row: dict) -> bool:
         return False
     body = dict(owner=uid, conversation=conversation_id, pending_epoch=epoch, source_revision=revision)
     wake = row.get('outbox_wake')
+    snapshot = row.get('outbox_snapshot')
     try:
-        status = _post(*endpoint, dict(body, outbox_wake=wake) if wake else body)
+        wake_body = dict(body, outbox_wake=wake) if wake else body
+        status = _post(*endpoint, dict(wake_body, outbox_snapshot=snapshot) if snapshot else wake_body)
+        if snapshot and status == 400:
+            status = _post(*endpoint, wake_body)
         if wake and status == 400:
             # Older Workerd versions reject the optional field before binding.
             status = _post(*endpoint, body)

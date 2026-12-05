@@ -58,11 +58,12 @@ func (m *finalizationRuntime) registerSyncFinalizationControls(mux *http.ServeMu
 }
 
 type syncAdmissionRequest struct {
-	Owner          string `json:"owner"`
-	Conversation   string `json:"conversation"`
-	PendingEpoch   int64  `json:"pending_epoch,omitempty"`
-	SourceRevision int64  `json:"source_revision,omitempty"`
-	OutboxWake     string `json:"outbox_wake,omitempty"`
+	Owner          string                      `json:"owner"`
+	Conversation   string                      `json:"conversation"`
+	PendingEpoch   int64                       `json:"pending_epoch,omitempty"`
+	SourceRevision int64                       `json:"source_revision,omitempty"`
+	OutboxWake     string                      `json:"outbox_wake,omitempty"`
+	OutboxSnapshot finalization.OutboxSnapshot `json:"outbox_snapshot,omitzero"`
 }
 
 type syncAdmissionResponse struct {
@@ -141,7 +142,7 @@ func (h syncAdmissionEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	intent, err := h.family.Admit(ctx, finalization.AdmissionRequest{
 		Ref: finalization.Ref{Owner: req.Owner, ID: req.Conversation}, Trigger: rules.SyncUpdate,
 		RequiresDispatch: true, DispatchAvailable: true, PendingOwnerEpoch: req.PendingEpoch,
-		ExpectedSourceRevision: req.SourceRevision, OutboxWake: req.OutboxWake,
+		ExpectedSourceRevision: req.SourceRevision, OutboxWake: req.OutboxWake, OutboxSnapshot: req.OutboxSnapshot,
 	})
 	switch {
 	case errors.Is(err, queue.ErrErased), errors.Is(err, finalization.ErrStale), errors.Is(err, finalization.ErrSourceChanged):

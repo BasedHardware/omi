@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from datetime import datetime
 import json
+import math
 import re
 import uuid
 from typing import TYPE_CHECKING, Any, Callable, Literal, Mapping, overload
@@ -551,6 +552,7 @@ class FirestoreEnrichmentOutbox:
         held_go_pin = None
         live_user = [] if pin_ready_go else None
         live_generation = [] if pin_ready_go else None
+        observed_version: list[datetime] = []
 
         def claim(
             old,
@@ -664,6 +666,22 @@ class FirestoreEnrichmentOutbox:
                         # Workerd resolves this exact pin. A timeout can retry
                         # under the same wake without taking a Python lease.
                         pin['outbox_wake'] = wake_token
+                        due = old.get('due_at')
+                        if (
+                            observed_version
+                            and row_id == outbox.key(row['uid'], row['conversation_id'])
+                            and _ordinary_go_hold(old)
+                            and old.get(FIRST_WEEK_FORCED_POLICY_FIELD) is None
+                            and old.get('record_notes_producers') is None
+                            and old.get('owner') in (None, '')
+                            and type(due) in (int, float)
+                            and math.isfinite(due)
+                            and due > 0
+                        ):
+                            pin['outbox_snapshot'] = {
+                                'update_time': observed_version[0].isoformat(),
+                                'due_at': due,
+                            }
                         stamps.clear()
                         return old, StagedGoAdmission(row['uid'], row['conversation_id'], pin)
                     held_go_pin = pin
@@ -683,6 +701,7 @@ class FirestoreEnrichmentOutbox:
                 committed_version=committed_version,
                 live_user_out=live_user,
                 live_generation_out=live_generation,
+                observed_version=observed_version if pin_ready_go else None,
             )
         else:
             result = self._mutate(row_id, claim)

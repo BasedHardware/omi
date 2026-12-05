@@ -94,12 +94,19 @@ type AdmissionRequest struct {
 	PendingOwnerEpoch       int64
 	ExpectedSourceRevision  int64
 	OutboxWake              string
+	OutboxSnapshot          OutboxSnapshot
 	RecoveryCutoff          time.Time
 	QuietGeneration         int64
 	RequireExpiredLease     bool
 	BackfillRunID           string
 	ExpectedUpdateTime      time.Time
 	ExpectedSessionRevision string
+}
+
+// OutboxSnapshot describes the exact ordinary held wake read by the producer.
+type OutboxSnapshot struct {
+	UpdateTime time.Time `json:"update_time"`
+	DueAt      float64   `json:"due_at"`
 }
 
 // JobID is the stable Firestore id for a conversation's immutable revision. The
