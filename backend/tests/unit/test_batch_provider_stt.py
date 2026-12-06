@@ -2,6 +2,7 @@
 
 from utils.batch_pipeline import provider_stt_admission
 
+import hashlib
 import json
 import logging
 import time
@@ -1106,17 +1107,22 @@ async def test_active_legacy_owner_is_acknowledged_never_readmitted(dark_intake)
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('enabled', [True, False])
-@pytest.mark.parametrize('vendor_table,service', [(True, 'soniox'), (False, 'modulate')])
+@pytest.mark.parametrize(
+    'mode_name,vendor_table,service',
+    [('DRAINING', True, 'soniox'), ('DRAINING', False, 'modulate'), ('ON', True, 'modulate')],
+)
 async def test_guarded_sync_units_use_provider_before_gpu_admission(
-    dark_intake, monkeypatch, enabled, vendor_table, service
+    dark_intake, monkeypatch, enabled, mode_name, vendor_table, service
 ):
     from types import SimpleNamespace
 
     from utils.stt import batch_language
     from utils.batch_pipeline import route_selection
     from utils.batch_pipeline.vendor_route_contracts import AlwaysHealthy
+    from utils.sync.legacy_dark import LegacySyncMode
 
     intake, store = dark_intake.intake, dark_intake.store
+    dark_intake.mode['value'] = LegacySyncMode[mode_name]
     monkeypatch.setenv('BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED', str(enabled).lower())
     monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'true')
     monkeypatch.setenv('BATCH_VENDOR_ROUTING_ENABLED', 'true')
@@ -1133,7 +1139,10 @@ async def test_guarded_sync_units_use_provider_before_gpu_admission(
 
     def authorize(_store, _seed, *, snapshots):
         snapshots['user'] = dark_intake.user
-        snapshots['conversations'] = {'conv-1': {'language': 'en'}}
+        target = {'language': 'en'}
+        if mode_name == 'ON':
+            target['record_lane_owner'] = 'batch_sync_v1'
+        snapshots['conversations'] = {'conv-1': target}
         return SimpleNamespace(generation=0, level='standard')
 
     monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
@@ -1194,6 +1203,55 @@ async def test_guarded_sync_units_use_provider_before_gpu_admission(
     assert {result['words_provider'] for result in artifacts.results.values()} == {service}
     merge = OrderedMerge(store)
     assert [merge.commit_next(OWNER, now)['segment_id'] for _ in ids] == ids
+
+
+@pytest.mark.asyncio
+async def test_guarded_record_origin_upload_converts_pending_reservation(dark_intake, monkeypatch):
+    from types import SimpleNamespace
+
+    from utils.stt import batch_language
+
+    intake, store = dark_intake.intake, dark_intake.store
+    segment_id = hashlib.sha256(b'content:0').hexdigest()
+    store.rows['conversations', f'{OWNER}/conv-1'] = {'language': 'en'}
+    store.rows['jobs', segment_id] = {
+        'state': 'record_pending',
+        'owner_id': OWNER,
+        'conversation_id': 'conv-1',
+        'privacy_generation': 0,
+        'record_content_id': 'content',
+    }
+    monkeypatch.setenv('BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_LANGUAGE_INHERITANCE_ENABLED', 'false')
+    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GUARD_ENABLED', 'true')
+    monkeypatch.setattr(intake, 'resolve_batch_policy', lambda _: replace(POLICY, live_record_enabled=True))
+
+    def authorize(_store, _seed, *, snapshots):
+        snapshots['user'] = dark_intake.user
+        snapshots['conversations'] = {'conv-1': {'language': 'en'}}
+        return SimpleNamespace(generation=0, level='standard')
+
+    def classify(language, wav, **kwargs):
+        assert batch_language.would_probe(language)
+        return batch_language.LanguageDecision('ja', 0.99, 'audio_lid', 5)
+
+    outbox = Outbox()
+    outbox.wake = lambda row_id, token: dark_intake.woken.append((row_id, token))
+    monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
+    monkeypatch.setattr(batch_language, 'resolve_language', classify)
+    monkeypatch.setattr(intake, 'outbox_for', lambda _: outbox)
+    monkeypatch.setattr(
+        intake, 'admit', lambda *a, **k: batch_pipeline_intake.admit(*a, **{**k, 'require_artifacts': False})
+    )
+
+    response = await intake.accept_upload(**{**UPLOAD, 'source': 'desktop', 'conversation_id': 'conv-1'})
+    assert response.status_code == 202
+    row = job(store, segment_id)
+    assert row['state'] == PENDING and row['record_lane_owner'] == 'batch_live_v1'
+    assert row['record_origin'] and not row['projection_binding']['native_record']
+    assert not row['requires_compute_admission']
+    assert [entry[0] for entry in outbox.enqueued] == [segment_id]
+    assert [entry[0] for entry in dark_intake.woken] == [segment_id]
 
 
 @pytest.mark.asyncio
