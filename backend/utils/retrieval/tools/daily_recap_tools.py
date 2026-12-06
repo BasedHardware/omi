@@ -8,6 +8,7 @@ tokens. Days without a recap are listed so the model can fall back to conversati
 
 from __future__ import annotations
 
+import calendar
 import contextvars
 import logging
 import re
@@ -96,7 +97,7 @@ def _as_scope_bound(value: Optional[str], clock: DisplayClock, *, end: bool) -> 
         except ValueError:
             return None, f'Invalid date: {stripped}. Use YYYY-MM-DD.'
         moment = datetime.combine(day, time(23, 59, 59) if end else time(0, 0, 0), tzinfo=clock.tz)
-        return moment.isoformat(), None
+        return moment.isoformat(), None  # not-model-facing: aware scope bound for apply_chat_scope_dates
     try:
         parsed = datetime.fromisoformat(stripped.replace('Z', '+00:00'))
     except ValueError:
@@ -160,12 +161,17 @@ def resolve_recap_days(
     if (last - first).days + 1 > MAX_RECAP_RANGE_DAYS:
         capped_first = last - timedelta(days=MAX_RECAP_RANGE_DAYS - 1)
         notes.append(
-            f'[Range capped at {MAX_RECAP_RANGE_DAYS} days: showing {capped_first.isoformat()} to '
-            f'{last.isoformat()}. Days {first.isoformat()} to {(capped_first - timedelta(days=1)).isoformat()} '
+            f'[Range capped at {MAX_RECAP_RANGE_DAYS} days: showing {_ymd(capped_first)} to '
+            f'{_ymd(last)}. Days {_ymd(first)} to {_ymd(capped_first - timedelta(days=1))} '
             'were not read; call again with an earlier end_date for them.]'
         )
         first = capped_first
     return first, last, notes, None
+
+
+def _ymd(day: date) -> str:
+    """A local calendar day for the model; the result header names the user's zone."""
+    return day.isoformat()  # self-describing: a zone-free calendar date in the zone the header names
 
 
 def _clip(text: Optional[str], limit: int) -> str:
@@ -231,7 +237,7 @@ def _render_day(day: date, recap: DailySummaryResponse, *, compact: bool) -> str
     if counts:
         lines.append(counts)
     body = '\n'.join(lines) or '(empty recap)'
-    return f'### {day.strftime("%a")} {day.isoformat()}\n' + untrusted_block('daily_recap', body)
+    return f'### {calendar.day_abbr[day.weekday()]} {_ymd(day)}\n' + untrusted_block('daily_recap', body)
 
 
 def _latest_per_day(recaps: List[DailySummaryResponse], first: date, last: date) -> Dict[date, DailySummaryResponse]:
@@ -272,13 +278,13 @@ def render_recaps(
     days = [first + timedelta(days=offset) for offset in range((last - first).days + 1)]
     missing = [day for day in days if day not in by_day]
     header = [
-        f'Daily recaps for {first.isoformat()} to {last.isoformat()} (local dates, timezone {clock.name}): '
+        f'Daily recaps for {_ymd(first)} to {_ymd(last)} (local dates, timezone {clock.name}): '
         f'{len(days) - len(missing)} of {len(days)} days have a recap.',
         'A recap condenses one day of conversations. Recaps are not conversations: do not cite them with [n] '
         'numbers; cite only conversations returned by the conversation tools.',
     ]
     if missing:
-        listed = ', '.join(day.isoformat() for day in missing)
+        listed = ', '.join(_ymd(day) for day in missing)
         header.append(
             f'Missing recaps: {listed}. For those days use get_conversations_tool or search_conversations_tool '
             "with that day's start_date and end_date"
@@ -306,7 +312,7 @@ def render_recaps(
     if omitted:
         header.append(
             f'[Showing {len(blocks)} of {len(by_day)} recaps; the recaps for '
-            f'{", ".join(day.isoformat() for day in omitted)} were omitted, not absent. '
+            f'{", ".join(_ymd(day) for day in omitted)} were omitted, not absent. '
             'Request a narrower range for them.]'
         )
     return '\n'.join(header) + ('\n\n' + '\n\n'.join(blocks) if blocks else '')
@@ -373,8 +379,8 @@ def get_daily_recaps_tool(
         rows = daily_summaries_db.get_daily_summaries(
             str(uid),
             limit=day_count * _READ_SLACK_FACTOR,
-            start_date=first.isoformat(),
-            end_date=last.isoformat(),
+            start_date=first.isoformat(),  # not-model-facing: Firestore date filter
+            end_date=last.isoformat(),  # not-model-facing: Firestore date filter
         )
     except Exception as error:
         logger.error('get_daily_recaps_tool read failed error_type=%s', type(error).__name__)
