@@ -10,7 +10,7 @@ import 'package:omi/backend/http/api/speaker_labels.dart';
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/schema.dart';
-import 'package:omi/pages/conversation_capturing/page.dart';
+import 'package:omi/pages/episodes/live_episode_page.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/pages/conversation_detail/widgets/speaker_tag_outcome.dart';
@@ -27,7 +27,7 @@ import 'capture.dart';
 import '../../../test/helpers/reprocess_fakes.dart';
 
 const _transcript = 'lib/pages/conversation_detail/widgets/transcript_tab.dart (TranscriptWidgets)';
-const _live = 'lib/pages/conversation_capturing/page.dart (ConversationCapturingPage)';
+const _live = 'lib/pages/episodes/live_episode_page.dart (LiveEpisodePage)';
 
 Person _person(String id, String name, {String voice = 'learned'}) => Person(
       id: id,
@@ -65,6 +65,8 @@ Future<void> _pumpTranscript(
   AuditRun a,
   ServerConversation conversation, {
   SpeakerTagOutcomeController? outcome,
+  Map<String, bool>? voice,
+  bool summaryRefreshFails = false,
 }) async {
   final people = await a.tester.runAsync(_people);
   await a.pump(
@@ -78,11 +80,18 @@ Future<void> _pumpTranscript(
         create: (_) => ConversationDetailProvider(
           assignSpeaker: (_, __, {isUser, personId, speakerId}) async => true,
           rejectSpeaker: (_, __, ___, {personId, segmentIds}) async => ApiSuccess(conversation),
-          reprocess: conversationReprocess((_, {appId, requireSpeakerReceipt = false}) async => conversation),
+          reprocess: conversationReprocess(
+              (_, {appId, requireSpeakerReceipt = false}) async => summaryRefreshFails ? null : conversation),
           fetchConversation: (_) async => conversation,
         )..selectedDate = conversationLocalDayKey(conversation.createdAt),
       ),
       if (outcome != null) ChangeNotifierProvider<SpeakerTagOutcomeController>.value(value: outcome),
+      if (voice != null)
+        ...auditVoiceSettings(
+          ownVoice: voice['ownVoice'] ?? true,
+          cloudAudio: voice['cloudAudio'] ?? true,
+          rememberVoices: voice['rememberVoices'] ?? true,
+        ),
     ],
   );
 }
@@ -210,6 +219,29 @@ final speakerLabelScenarios = <AuditScenario>[
     },
   ),
   AuditScenario(
+    id: 'speaker-labels-summary-update',
+    title: 'After tagging: Update summary with new names',
+    page: 'lib/pages/conversation_detail/widgets/speaker_summary_action.dart (SpeakerSummaryAction)',
+    state: 'An unnamed speaker tagged as Maya; the automatic summary refresh did not go through, so the '
+        'summary update is offered as a button',
+    run: (a) async {
+      // Answered locally like the other tag scenarios; the real controller would poll the API.
+      final outcome = SpeakerTagOutcomeController(
+        fetchPerson: (id) async => ApiSuccess(_person(id, 'Maya Chen', voice: 'pending')),
+        fetchMatches: (_) async => const ApiSuccess([]),
+        pollInterval: const Duration(seconds: 30),
+      );
+      await _pumpTranscript(a, _unnamedConversation('summary'), outcome: outcome, summaryRefreshFails: true);
+      await _tagFirstSpeakerAsMaya(a);
+      await a.tester.pump(const Duration(seconds: 5));
+      await a.settle();
+      expect(find.byKey(const ValueKey('speaker-summary-refresh')), findsOneWidget);
+      await _scrollToTop(a);
+      await a.shot('The summary update is a button above the transcript');
+      outcome.dismiss();
+    },
+  ),
+  AuditScenario(
     id: 'speaker-labels-tag-outcome-more-speech',
     title: 'After tagging: voice not learned yet',
     page: _transcript,
@@ -228,13 +260,50 @@ final speakerLabelScenarios = <AuditScenario>[
     },
   ),
   AuditScenario(
+    id: 'speaker-labels-tag-outcome-cloud-off',
+    title: 'After tagging: voice not learned because cloud audio is off',
+    page: _transcript,
+    state: 'An unnamed speaker tagged as Maya; the server reports disabled; Remember voices is on, cloud audio off',
+    run: (a) async {
+      final outcome = SpeakerTagOutcomeController(
+        fetchPerson: (id) async => ApiSuccess(_person(id, 'Maya Chen', voice: 'disabled')),
+        fetchMatches: (_) async => const ApiSuccess([]),
+        pollInterval: const Duration(milliseconds: 100),
+      );
+      await _pumpTranscript(a, _unnamedConversation('outcome-cloud-off'),
+          outcome: outcome, voice: {'cloudAudio': false});
+      await _tagFirstSpeakerAsMaya(a);
+      expect(find.byKey(const Key('voice_blocker_cloudAudioOff')), findsOneWidget);
+      await a.shot('Tag a speaker with cloud audio off: the card names cloud audio, not the Remember voices switch');
+      outcome.dismiss();
+    },
+  ),
+  AuditScenario(
+    id: 'speaker-labels-tag-outcome-no-audio',
+    title: 'After tagging: voice not learned although every setting is on now',
+    page: _transcript,
+    state: 'An unnamed speaker tagged as Maya; the server reports disabled; every setting is on now',
+    run: (a) async {
+      final outcome = SpeakerTagOutcomeController(
+        fetchPerson: (id) async => ApiSuccess(_person(id, 'Maya Chen', voice: 'disabled')),
+        fetchMatches: (_) async => const ApiSuccess([]),
+        pollInterval: const Duration(milliseconds: 100),
+      );
+      await _pumpTranscript(a, _unnamedConversation('outcome-no-audio'), outcome: outcome, voice: const {});
+      await _tagFirstSpeakerAsMaya(a);
+      expect(find.byKey(const Key('voice_blocker_labelAgain')), findsOneWidget);
+      await a.shot('Tag a speaker whose label gave no voice sample: label them again, no switch to blame');
+      outcome.dismiss();
+    },
+  ),
+  AuditScenario(
     id: 'speaker-labels-carried-live',
     title: 'Live page: a label carried over from the last conversation',
     page: _live,
     state: 'The pendant records; Maya was labeled in the previous conversation of the same recording',
     run: (a) async {
       final people = await a.tester.runAsync(_people);
-      await a.pump(const ConversationCapturingPage(), scaffold: false, providers: [
+      await a.pump(const LiveEpisodePage(), scaffold: false, providers: [
         ChangeNotifierProvider<CaptureProvider>.value(value: _CarriedCaptureProvider()),
         ChangeNotifierProvider<PeopleProvider>.value(value: people!),
         ChangeNotifierProvider<DeviceProvider>.value(

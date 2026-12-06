@@ -10,10 +10,15 @@ and iMessage providers; no channel is enabled by default.
 extracts the existing `/v2/messages` implementation. `TurnOptions` holds app selection,
 platform, headers and optional analytics request context. Background callers need no
 FastAPI Request. Synchronous preparation runs on `db_executor`; the response iterator
-is consumed asynchronously while the caller owns the surface lease. `MobileReplySink`
-preserves the existing SSE wrapper. Channel sinks consume text and terminal frames.
+is consumed asynchronously. Channel workers hold their surface lease during consumption.
+`MobileReplySink` preserves the existing SSE framing. Channel sinks consume text and terminal frames.
 The service still owns session resolution, quota enforcement/accounting/release,
 `execute_chat_stream`, citation cleanup, answer persistence and terminal error framing.
+
+App chat accepts a replacement request as soon as the client sends it. App awareness
+checks access when the stream starts and records completed answers by message ID.
+The session transaction orders concurrent appends and fences duplicates. Channel
+workers continue to use per-surface leases for inbox processing and provider delivery.
 
 The flag-off mobile path retains existing document fields, prompt inputs, SSE bytes,
 quota behavior, cancellation, file handling and timezone synchronization. Executable
@@ -132,8 +137,10 @@ re-entry; recovery must reconcile a reply event whose external delivery was inte
 | `users/{uid}/messages/{id}` | Existing chat fields plus surface, channel_link_id, data_usage=`user_serving_only`; channel text is encrypted using existing per-user encryption. |
 | `users/{uid}/chat_sessions/{id}/channel_events/{sequence}` | Encrypted bounded awareness tail: id, kind, at, role, content; numeric sequence plus separate deterministic content-free fences. Re-entry evidence is hidden from message listing; this log is not shaped model context. |
 | `channel_capacity/{channel}` / `members/{uid}` | Initialized count of distinct linked users and each member's linked identity IDs; transactional seat admission and release. |
+| `channel_capacity/{channel}/lines/{address}` | Per-line `users` count and `starts`, a map of sha256(uid) to at and linked, kept for 24 hours. Content-free. |
+| `users/{uid}/channel_lines/{channel}` | The line assigned to this user, kept after unlink so a returning user keeps their conversation. Deleted with the account. |
 | `users/{uid}/channel_waitlist/{channel}` | Content-free waitlist with updated_at and expires_at; no proactive notification. |
-| `users/{uid}/channel_turn_leases/{surface_hash}` | token and created_at; fail-closed serialization. |
+| `users/{uid}/channel_turn_leases/{surface_hash}` | token and created_at for channel worker serialization. |
 
 Both proof types are authenticated-app minted, ten-minute, high-entropy, audience-bound
 and single-use in a Firestore transaction. The token supports app-to-channel deep links;
@@ -142,7 +149,9 @@ alone is never proof. Linking cannot transfer another uid's existing identity. T
 transaction reads everything before any write. App endpoints expose mint/list/unlink
 and per-link settings; OpenAPI and generated Dart wire models include those schemas.
 Mint returns `deep_link` and `address` from `OMI_MESSAGING_LINK_TARGETS` when that
-channel entry is configured, and nulls otherwise. `GET /v2/chat-sessions` includes
+channel entry is configured, and nulls otherwise. A channel entry with `lines` returns the
+line assigned to this user; when no line has room, mint answers like a full seat cap (409,
+waitlist). `GET /v2/chat-sessions` includes
 optional `channel`, `channel_link_id` and `surface`. Channel retrieval drops memories
 marked private and memories with a restricted sensitivity label while
 `keep_private_memories_in_app` is on. Insights is stored and not yet applied.
@@ -290,11 +299,6 @@ MESSAGING_TEST_FIRESTORE_HOST=127.0.0.1:18885 BACKEND_UNIT_TEST_FILE_LIST=/tmp/m
 rg 'passed|failed|ERROR' /tmp/messaging-emulator.log
 make preflight
 ```
-
-Enabled app turns acquire their surface lease before quota or persistence. A concurrent
-app request gets 409 before any write; channel contenders remain pending in the inbox.
-An app stream cancelled after admission retains its lease for ambiguous-work recovery,
-like channel workers. No such lease or new IO is added to flag-off mobile requests.
 
 ### Phone rendering and item navigation
 

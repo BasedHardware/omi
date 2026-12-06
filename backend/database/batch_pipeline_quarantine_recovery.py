@@ -1,83 +1,305 @@
 """Per-unit handoff; ordinary worker tokens and upload ownership never transfer."""
 
-from dataclasses import asdict
+import logging
+import math
 from typing import Any
 from uuid import uuid4
 
-from database.batch_pipeline_policy import load_stage_policy, stage_in_transaction, record_policy_observations
+from google.api_core.exceptions import FailedPrecondition
+
+from database.firestore_read_origin import read_origin
+from database.batch_pipeline_recovery_fence import RecoveryFence
+from database.batch_pipeline_legacy_period import record_period
+from database.batch_pipeline_policy import (
+    PROCESS_ENVIRONMENT,
+    load_stage_policy,
+    stage_in_transaction,
+    record_policy_observations,
+)
 from database.batch_pipeline_projection_protocol import ProjectionBlocked, normalized_binding
-from database.sync_ledger import batch_projection_ledger_owner_matches
-from utils.batch_pipeline.correctness_metrics import record as record_correctness
-from utils.batch_pipeline.contracts import WorkResult
-from utils.batch_pipeline.scheduler import owner_key
+from config.batch_language_recovery import MAX_AUDIO_SECONDS, SPEECH_FLOOR_SECONDS, below_speech_floor, language_guarded
+from config.batch_paid_attempt import attempted, renewed, retryable
+from utils.batch_pipeline.correctness_metrics import record as record_correctness, record_recovery_settlement
+from utils.batch_pipeline.contracts import (
+    WorkResult,
+    held_vad_census,
+    held_silence_allowed,
+    held_result_allowed,
+    worker_vad_speech,
+)
+from utils.batch_pipeline.scheduler import Scheduler, owner_key
+from utils.batch_pipeline.input_retention import (
+    held_input_leg,
+    input_expiring,
+    staged_at,
+    staged_enqueue,
+    TERMINAL_SECONDS,
+)
+from utils.batch_pipeline.held_terminal import RETAINED_DIGEST_CHANGED, retained_digest_changed_held
+from database.batch_pipeline_allowance_hold import OWNERS as ALLOWANCE_OWNERS, STATE as ALLOWANCE_HELD
+from config.batch_pipeline import batch_held_dead_letter_enabled, HELD_DEAD_LETTER_SECONDS
+from utils.observability.fallback import record_fallback
+
+# A receipt proves words existed, but deliberately contains no transcript.
+# Permit one replacement recognition only after the original intent's dwell.
+MISSING_RESULT_DWELL_SECONDS = 900
+MAX_MISSING_RESULT_RETRIES = 1
+logger = logging.getLogger(__name__)
 
 
-class RecoveryStore:
-    def __init__(self, store: Any):
-        self.store = store
+def has_words_receipt(marker):
+    receipts = marker.get('recognizers') or {}
+    if not isinstance(receipts, dict):
+        return False
+    return any(
+        isinstance(receipt, dict)
+        and receipt.get('provider') == provider
+        and receipt.get('outcome') == 'words'
+        and type(receipt.get('word_count')) is int
+        and receipt['word_count'] > 0
+        for provider, receipt in receipts.items()
+        if provider in {'modulate', 'soniox'}
+    )
 
-    def checked(
-        self,
-        tx,
-        segment_id,
-        *,
-        allow_completed_silence=False,
-        allow_completed_speech_redrive=False,
-        allow_completed_terminal=False,
-    ):
-        job = tx.get('jobs', segment_id)
-        if not job or not job.get('projection_binding'):
-            raise ProjectionBlocked('recovery intake binding required')
-        binding = normalized_binding(job['projection_binding'])
-        from utils.sync.capture import chunk_identity
 
-        ids = set(job.get('conversation_ids') or [])
-        ids.add(
-            chunk_identity(
-                binding.owner_id, binding.source, binding.client_device_id, binding.is_locked, job['capture_at']
-            )
+def has_speech_floor_intent(marker):
+    """A token-bound no-vendor floor close, kept separate from paid words receipts."""
+    intent = marker.get('no_vendor_call') if isinstance(marker, dict) else None
+    if not isinstance(intent, dict) or set(intent) != {'version', 'reason', 'vad_speech_seconds', 'floor_seconds'}:
+        return False
+    measured, floor = intent['vad_speech_seconds'], intent['floor_seconds']
+    return (
+        type(intent['version']) is int
+        and intent['version'] == 1
+        and intent['reason'] == 'speech_floor'
+        and type(measured) in {int, float}
+        and math.isfinite(measured)
+        and type(floor) in {int, float}
+        and math.isfinite(floor)
+        and 0 < floor <= 10
+        and 0 <= measured < floor
+        and not marker.get('recognizers')
+        and not marker.get('paid_attempt')
+        and not marker.get('paid_state')
+    )
+
+
+def speech_floor_intent_matches(marker, floor_limit_seconds, measured_seconds):
+    if not has_speech_floor_intent(marker):
+        return False
+    intent = marker['no_vendor_call']
+    return intent['floor_seconds'] == floor_limit_seconds and intent['vad_speech_seconds'] == measured_seconds
+
+
+def _entitled_for_allowance_release(owner_id: str) -> bool:
+    """Live batch-lane entitlement verification; transient or invalid usage fails closed."""
+    from config.support_credit import enabled as support_credit_enabled
+    from database._client import get_data_plane_firestore_client
+    from utils.stt_cap_dispatch import funded_allowance
+    from utils.subscription import TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
+    from utils.support_credit import read_credit
+
+    try:
+        credit = (
+            read_credit(owner_id, firestore_client=get_data_plane_firestore_client())
+            if support_credit_enabled()
+            else None
         )
-        ids.update(value for value in (job.get('conversation_id'), binding.target_conversation_id) if value)
-        tx.check_privacy(binding.owner_id, ids, binding.privacy_generation)
-        ledger = tx.get('content', f'{binding.owner_id}/{binding.content_id}')
-        if (
-            job.get('owner_id') != binding.owner_id
-            or job.get('privacy_generation') != binding.privacy_generation
-            or (job.get('recovery') and job['recovery'].get('privacy_generation') != binding.privacy_generation)
-            or segment_id not in binding.segment_ids
-            or ledger.get('dispatch_protocol') != 'batch_v1'
-            or ledger.get('batch_pipeline')
-            != {'protocol_version': 1, 'namespace': self.store.namespace, 'segment_ids': list(binding.segment_ids)}
-            or not (
-                batch_projection_ledger_owner_matches(ledger, binding.job_id, binding.run_token, binding.run_epoch)
-                or (
-                    allow_completed_silence
-                    and ledger.get('status') == 'completed'
-                    and ledger.get('job_id') == binding.job_id
-                    and job.get('silence_disposition', {}).get('state') == 'completed'
-                    and job.get('result', {}).get('outcome') == 'silence'
-                )
-                or (
-                    allow_completed_speech_redrive
-                    and ledger.get('status') == 'completed'
-                    and ledger.get('job_id') == binding.job_id
-                    and job.get('speech_redrive', {}).get('state') == 'completed'
-                    and job.get('result', {}).get('outcome') in {'success', 'no_recoverable_speech'}
-                )
-                or (
-                    allow_completed_terminal
-                    and ledger.get('status') == 'completed'
-                    and ledger.get('job_id') == binding.job_id
-                    and job.get('terminal_disposition', {}).get('state') == 'completed'
-                    and job.get('result', {}).get('outcome') == job['terminal_disposition'].get('outcome')
-                )
-            )
-        ):
-            raise ProjectionBlocked('recovery content owner lost')
-        return job, binding
+        allowance = funded_allowance(owner_id, lane='batch', support_credit=credit)
+    except Exception:
+        return False
+    if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
+        return False
+    return bool(allowance.managed)
+
+
+def _active_operator_intent(job: dict) -> bool:
+    return any(
+        isinstance(job.get(key), dict) and job[key].get('state') not in {'completed', 'failed_held'}
+        for key in ('silence_disposition', 'terminal_disposition', 'speech_redrive')
+    )
+
+
+def _allowance_staging_fences_ok(job: dict, existing: dict, now: float, *, allow_dead: bool) -> bool:
+    allowance_dead = allow_dead and input_expiring(job) and job.get('input_expiring_leg') == 'allowance'
+    if held_input_leg(job) != 'allowance' and not allowance_dead:
+        return False
+    if allow_dead and job.get('state') != 'dead' and held_input_leg(job) != 'allowance':
+        return False
+    if staged_enqueue(job) is None or job.get('result') or existing:
+        return False
+    if job.get('source_alias_of') or job.get('source_alias') or job.get('token'):
+        return False
+    lease = job.get('lease_until', 0)
+    if type(lease) not in (int, float) or not math.isfinite(lease) or lease > now:
+        return False
+    route = job.get('stt_route')
+    if route is not None and (not isinstance(route, dict) or route.get('stt_route') == 'provider'):
+        return False
+    return not _active_operator_intent(job)
+
+
+def _decrement_allowance_hold(tx: Any, hold: dict[str, Any] | None, owner_key_value: str) -> None:
+    if not hold:
+        return
+    hold['held_count'] = max(0, hold.get('held_count', 0) - 1)
+    hold['active'] = hold['held_count'] > 0
+    tx.put(ALLOWANCE_OWNERS, owner_key_value, hold)
+
+
+RECOVERY_WALK_CURSOR = 'quarantine_recovery_walk'
+RECOVERY_PARK_CURSOR = 'quarantine_recovery_park'
+
+
+def recovery_walk_cursor(store, key=RECOVERY_WALK_CURSOR):
+    return store.run(lambda tx: tx.get('control', key))
+
+
+def checkpoint_recovery_walk(store, previous, after, key=RECOVERY_WALK_CURSOR):
+    def commit(tx):
+        if tx.get('control', key) == previous:
+            tx.put('control', key, {'after': after, 'revision': previous.get('revision', 0) + 1})
+
+    store.run(commit)
+
+
+def held_recovery_can_prepare(job):
+    marker = job.get('recovery') or {}
+    if _active_operator_intent(job):
+        return False
+    settled = marker.get('settled_at')
+    redriven = job.get('held_requeued_at')
+    quarantined = job.get('quarantined_at')
+    if (
+        isinstance(settled, (int, float))
+        and isinstance(redriven, (int, float))
+        and isinstance(quarantined, (int, float))
+        and not any(isinstance(stamp, bool) for stamp in (settled, redriven, quarantined))
+    ):
+        # A fenced redrive created a later worker attempt. Its quarantine
+        # cannot reuse the settled recovery token from the previous episode.
+        if 0 < settled <= redriven <= quarantined:
+            return True
+    # Never replace a provider attempt solely because a row says "held".
+    return not any(
+        key in marker
+        for key in ('started_at', 'settled_at', 'recognizers', 'provider', 'paid_attempt', 'missing_result_history')
+    )
+
+
+class RecoveryStore(RecoveryFence):
+    # Serving workers resolve an unpinned part from their own env; operator
+    # subclasses replace this with explicit server settings or None (refuse).
+    server_flags: Any = PROCESS_ENVIRONMENT
+
+    def expire_held(self, segment_id, now):
+        if not batch_held_dead_letter_enabled():
+            return 'disabled'
+
+        def commit(tx):
+            job, _ = self.checked(tx, segment_id)
+            if expire_input_in_transaction(tx, job, now):
+                return 'expired'
+            return expire_held_in_transaction(tx, job, now)
+
+        return self.store.run(commit)
+
+    def park_quarantined(self, segment_id, now, *, before):
+        """Remove a dormant GPU hold from queues while its staged input is still recoverable."""
+
+        def commit(tx):
+            job, _ = self.checked(tx, segment_id)
+            quarantined_at = job.get('quarantined_at', 0)
+            staged = staged_enqueue(job)
+            if (
+                type(quarantined_at) not in (float, int)
+                or not 0 < quarantined_at < before
+                or staged is None
+                or now - staged >= TERMINAL_SECONDS
+                or not Scheduler.held_requeue_eligible(tx, job, now, allow_dead=False)
+            ):
+                return False
+            job.update(state='quarantine_parked', recovery_state='parked', quarantine_parked_at=now)
+            tx.put('jobs', segment_id, job)
+            return True
+
+        return self.store.run(commit)
+
+    def requeue_quarantined(self, segment_id, now, *, dead_before=None, expected_job=None):
+        """Operator and nightly entry: retain the content/privacy ownership CAS.
+
+        Emit only a committed, newly spent held re-drive. Staging-input repairs
+        (expected_job) do not consume grants or feed production paging.
+        """
+
+        def commit(tx):
+            job, _ = self.checked(tx, segment_id)
+            if expected_job is not None and job != expected_job:
+                return None
+            if dead_before is not None:
+                expired_at = job.get('held_expired_at')
+                if (
+                    job.get('state') != 'dead'
+                    or job.get('dead_letter_reason') != 'held_expired'
+                    or isinstance(expired_at, bool)
+                    or not isinstance(expired_at, (int, float))
+                    or not math.isfinite(expired_at)
+                    or expired_at >= dead_before
+                ):
+                    return None
+            if dead_before is not None and retained_digest_changed_held(job):
+                # A repeatedly disagreeing pinned source can never satisfy its
+                # manifest; nightly maintenance must not spend a requeue on it.
+                return None
+            return Scheduler.requeue_quarantined_in_transaction(tx, job, now, account=expected_job is None)
+
+        outcome = self.store.run(commit)
+        if outcome is not None and outcome.spent:
+            from utils.backlog_metrics import record_transition
+
+            record_transition('held_redrive_budget_spent')
+        return outcome is not None
+
+    def release_allowance_input(self, segment_id, now, *, expected_job=None, entitled=None):
+        """Release an allowance staging hold (pre-expiry or input_expiring terminal) only when entitled."""
+        if expected_job is not None:
+            candidate_uid = expected_job.get('owner_id')
+            if not isinstance(candidate_uid, str) or not candidate_uid:
+                return False
+        else:
+            _, binding = self.store.run(lambda tx: self.checked(tx, segment_id))
+            candidate_uid = binding.owner_id
+        allowed = (
+            bool(entitled(candidate_uid))
+            if callable(entitled)
+            else (bool(entitled) if entitled is not None else _entitled_for_allowance_release(candidate_uid))
+        )
+        if not allowed:
+            return False
+
+        def commit(tx):
+            job, binding = self.checked(tx, segment_id)
+            if expected_job is not None and job != expected_job:
+                return False
+            if binding.owner_id != candidate_uid:
+                return False
+            existing = tx.get('results', segment_id)
+            if not _allowance_staging_fences_ok(job, existing, now, allow_dead=True):
+                return False
+            previous_state = job.get('state')
+            hold = tx.get(ALLOWANCE_OWNERS, job['owner_key']) if previous_state == ALLOWANCE_HELD else None
+            if hold is not None:
+                _decrement_allowance_hold(tx, hold, job['owner_key'])
+            if previous_state == 'dead':
+                for key in ('dead_letter_reason', 'input_expiring_at', 'input_expiring_leg'):
+                    job.pop(key, None)
+            Scheduler.release_allowance_in_transaction(tx, job, now)
+            return True
+
+        return bool(self.store.run(commit))
 
     def prepare(self, segment_id, owner_id, now):
-        load_stage_policy(self.store, segment_id, 'recovery')
+        load_stage_policy(self.store, segment_id, 'recovery', server_flags=self.server_flags)
         # Generated outside the retryable transaction; a lost reply is reconciled
         # by rereading this same intent, never by issuing a second provider call.
         token = uuid4().hex
@@ -96,10 +318,12 @@ class RecoveryStore:
                 or result
             ):
                 return None
-            if job.get('recovery_state') == 'held' and not job.get('recovery'):
+            if job.get('recovery_state') == 'held' and held_recovery_can_prepare(job):
+                previous = job.get('recovery') or {}
+                job.pop('recovery_wake', None)
                 job['recovery'] = {
                     'token': token,
-                    'epoch': 1,
+                    'epoch': previous.get('epoch', 0) + 1,
                     'privacy_generation': binding.privacy_generation,
                     'prepared_at': now,
                 }
@@ -190,7 +414,21 @@ class RecoveryStore:
 
         return self.store.run(commit)
 
-    def start(self, segment_id, token, now, *, provider="legacy_sync"):
+    def start(
+        self,
+        segment_id,
+        token,
+        now,
+        *,
+        provider="legacy_sync",
+        operator_paid_attempt=False,
+        local_silence=False,
+        speech_floor_seconds=None,
+        speech_floor_limit_seconds=None,
+        legacy_usage_period=None,
+    ):
+        """``legacy_usage_period`` records a legacy funding decision (SCA-6157) with the intent."""
+
         def commit(tx):
             job, _ = self.checked(tx, segment_id)
             result = tx.get('results', segment_id)
@@ -207,27 +445,407 @@ class RecoveryStore:
             job['recovery_state'] = 'running'
             if provider not in {'legacy_sync', 'modulate'}:
                 raise ValueError('closed recovery provider required')
+            if local_silence:
+                if language_guarded(job) or job['recovery'].get('recognizers') or operator_paid_attempt:
+                    raise ValueError('unattempted local silence required')
+                # provider names the selected route, not an observed call. This
+                # token-bound decision skips STT entirely, even if storage or
+                # settle must later reconcile the deterministic result object.
+                job['recovery']['no_vendor_call'] = {
+                    'version': 1,
+                    'reason': 'strict_vad_silence',
+                    'vad_speech_seconds': 0,
+                }
+            if speech_floor_seconds is not None:
+                if (
+                    not isinstance(speech_floor_seconds, (int, float))
+                    or isinstance(speech_floor_seconds, bool)
+                    or not isinstance(speech_floor_limit_seconds, (int, float))
+                    or isinstance(speech_floor_limit_seconds, bool)
+                ):
+                    raise ValueError('speech-floor limit requires its measured VAD evidence')
+                floor_measure = float(speech_floor_seconds)
+                floor_limit = float(speech_floor_limit_seconds)
+                census = held_vad_census(job, floor_measure)
+                if (
+                    not math.isfinite(floor_limit)
+                    or floor_limit != SPEECH_FLOOR_SECONDS
+                    or local_silence
+                    or not below_speech_floor(floor_measure)
+                    or floor_measure >= floor_limit
+                    or census is None
+                    or not below_speech_floor(census)
+                    or census >= floor_limit
+                    or job['recovery'].get('recognizers')
+                    or operator_paid_attempt
+                ):
+                    raise ValueError('unattempted unit below the speech floor required')
+                # Below the floor there is no language to recognize: no vendor call, guarded or not.
+                job['recovery']['no_vendor_call'] = {
+                    'version': 1,
+                    'reason': 'speech_floor',
+                    'vad_speech_seconds': floor_measure,
+                    'floor_seconds': floor_limit,
+                }
+            elif speech_floor_limit_seconds is not None:
+                raise ValueError('speech-floor limit requires its measured VAD evidence')
             job['recovery']['provider'] = provider
             job['recovery']['started_at'] = now
+            if operator_paid_attempt:
+                attempted(job['recovery'], 'soniox', max_attempts=2)
+            record_period(job, legacy_usage_period)
             tx.put('jobs', segment_id, job)
             return True
 
         return self.store.run(commit)
 
-    def settle(self, segment_id, token, now, result_uri=None, *, outcome="success", failure=None):
+    def observe_vad(self, segment_id, token, seconds):
+        """A prepared intent can retain measured evidence without authorizing STT."""
+
+        def commit(tx):
+            job, _ = self.checked(tx, segment_id)
+            if (
+                job.get('state') != 'quarantined'
+                or job.get('recovery_state') != 'prepared'
+                or job.get('recovery', {}).get('token') != token
+                or job.get('result')
+            ):
+                return False
+            measured = held_vad_census(job, seconds)
+            if job.get('measured_held_vad_speech_seconds') != measured:
+                job['measured_held_vad_speech_seconds'] = measured
+                tx.put('jobs', segment_id, job)
+            return True
+
+        return self.store.run(commit)
+
+    def retry_missing_result(self, segment_id, token, now):
+        """Requeue a paid words or no-vendor floor intent once; fence every old writer.
+
+        Called only after an authorized artifact lookup found no result. This
+        transaction rechecks custody, privacy, ownership, dwell and the receipt.
+        It never calls a provider or reopens an explicit operator paid attempt.
+        """
+        next_token = uuid4().hex
+
+        def commit(tx):
+            job, _ = self.checked(tx, segment_id)
+            existing = tx.get('results', segment_id)
+            marker = job.get('recovery') or {}
+            if (
+                job.get('state') != 'quarantined'
+                or job.get('quarantine_reason') != 'worker_failed'
+                or job.get('recovery_state') != 'running'
+                or marker.get('token') != token
+                or now - marker.get('started_at', now) <= MISSING_RESULT_DWELL_SECONDS
+                or not (has_words_receipt(marker) or has_speech_floor_intent(marker))
+                or job.get('result')
+                or existing
+                or job.get('token')
+                or job.get('lease_until', 0) > now
+                or job.get('merge_pending') is not False
+                or job.get('speech_redrive')
+                or job.get('silence_disposition')
+                or job.get('terminal_disposition')
+            ):
+                return 'held'
+            retries = marker.get('missing_result_retries', 0)
+            if type(retries) is not int or not 0 <= retries < MAX_MISSING_RESULT_RETRIES or marker.get('paid_state'):
+                # Preserve custody and the words evidence, but stop spending.
+                # This is a local result failure, not an abandoned recognizer.
+                marker.update(settled_at=now, failure={'stage': 'payload_validation', 'reason': 'operation_failed'})
+                job['recovery_state'] = 'failed_held'
+                if batch_held_dead_letter_enabled():
+                    job['held_deadline_at'] = now + HELD_DEAD_LETTER_SECONDS
+                tx.put('jobs', segment_id, job)
+                return 'exhausted'
+            marker['missing_result_history'] = [
+                {key: marker[key] for key in ('token', 'started_at', 'recognizers', 'no_vendor_call') if key in marker}
+            ]
+            marker.update(token=next_token, prepared_at=now, missing_result_retries=retries + 1)
+            for key in ('started_at', 'settled_at', 'failure', 'recognizers', 'provider', 'no_vendor_call'):
+                marker.pop(key, None)
+            job['recovery_state'] = 'prepared'
+            tx.put('jobs', segment_id, job)
+            return 'requeued'
+
+        return self.store.run(commit)
+
+    def hold_duration_limit(self, segment_id, token, now, *, audio_uri, audio_seconds):
+        """Retain an impossible independent recovery without starting a paid intent."""
+        if not math.isfinite(audio_seconds) or not MAX_AUDIO_SECONDS < audio_seconds <= 7200:
+            return False
+
         def commit(tx):
             job, _ = self.checked(tx, segment_id)
             existing = tx.get('results', segment_id)
             if (
                 job.get('state') != 'quarantined'
-                or job.get('recovery_state') != 'running'
+                or job.get('quarantine_reason') != 'worker_failed'
+                or job.get('recovery_state') != 'prepared'
                 or job.get('recovery', {}).get('token') != token
+                or job.get('recovery', {}).get('started_at') is not None
+                or not language_guarded(job)
+                or job.get('audio_uri') != audio_uri
+                or not math.isfinite(job['duration_seconds'])
+                or abs(job['duration_seconds'] - audio_seconds) > 0.1
+                or job.get('result')
+                or existing
+                or job.get('token')
+                or job.get('lease_until', 0) > now
+                or job.get('merge_pending') is not False
+            ):
+                return False
+            job['recovery_state'] = 'failed_held'
+            if batch_held_dead_letter_enabled():
+                job['held_deadline_at'] = now + HELD_DEAD_LETTER_SECONDS
+            job['measured_held_vad_speech_seconds'] = held_vad_census(job, 0)
+            job['recovery'].update(
+                settled_at=now,
+                refusal={
+                    'reason': 'independent_duration_limit',
+                    'max_audio_seconds': MAX_AUDIO_SECONDS,
+                    'audio_seconds': audio_seconds,
+                },
+            )
+            tx.put('jobs', segment_id, job)
+            return True
+
+        return self.store.run(commit)
+
+    def hold_invalid_manifest(self, segment_id, token, now, *, audio_uri):
+        return self._hold_unrecoverable_input(
+            segment_id, token, now, audio_uri=audio_uri, reason='invalid_retained_manifest'
+        )
+
+    def hold_input_missing(self, segment_id, token, now, *, audio_uri):
+        return self._hold_unrecoverable_input(segment_id, token, now, audio_uri=audio_uri, reason='input_missing')
+
+    def hold_retained_digest_changed(self, segment_id, token, now, *, audio_uri):
+        return self._hold_unrecoverable_input(
+            segment_id, token, now, audio_uri=audio_uri, reason=RETAINED_DIGEST_CHANGED
+        )
+
+    def _hold_unrecoverable_input(self, segment_id, token, now, *, audio_uri, reason):
+        """Retain an unrecoverable input without starting a paid intent.
+
+        failed_held leaves the recovery candidate set, so neither a task retry nor
+        the sweep re-reads it. No input or unit data is deleted."""
+
+        def commit(tx):
+            job, _ = self.checked(tx, segment_id)
+            existing = tx.get('results', segment_id)
+            if (
+                job.get('state') != 'quarantined'
+                or job.get('quarantine_reason') != 'worker_failed'
+                or job.get('recovery_state') != 'prepared'
+                or job.get('recovery', {}).get('token') != token
+                or job.get('recovery', {}).get('started_at') is not None
+                or job.get('audio_uri') != audio_uri
+                or job.get('result')
+                or existing
+                or job.get('token')
+                or job.get('lease_until', 0) > now
+                or job.get('merge_pending') is not False
+            ):
+                return False
+            job['recovery_state'] = 'failed_held'
+            if batch_held_dead_letter_enabled():
+                job['held_deadline_at'] = now + HELD_DEAD_LETTER_SECONDS
+            job['recovery'].update(settled_at=now, refusal={'reason': reason})
+            tx.put('jobs', segment_id, job)
+            return True
+
+        return self.store.run(commit)
+
+    def start_duration_limited(
+        self,
+        segment_id,
+        token,
+        now,
+        *,
+        audio_uri,
+        audio_seconds,
+        operator_paid_attempt=False,
+        legacy_usage_period=None,
+    ):
+        """Operator take-over of a duration-limited intent: refusal -> running.
+
+        The exact mirror of hold_duration_limit: only the never-started guarded
+        intent that refusal settled, with no provider call, receipt or failure
+        spent. One fenced transition straight into the running take-over, so a
+        concurrent sweep cannot re-settle the refusal between reopen and start.
+        A spent intent never reopens."""
+        if not math.isfinite(audio_seconds) or not MAX_AUDIO_SECONDS < audio_seconds <= 7200:
+            return False
+
+        def commit(tx):
+            job, _ = self.checked(tx, segment_id)
+            existing = tx.get('results', segment_id)
+            recovery = job.get('recovery') or {}
+            if (
+                job.get('state') != 'quarantined'
+                or job.get('quarantine_reason') != 'worker_failed'
+                or job.get('recovery_state') != 'failed_held'
+                or recovery.get('token') != token
+                or recovery.get('started_at') is not None
+                or recovery.get('provider') is not None
+                or recovery.get('recognizers')
+                or recovery.get('failure') is not None
+                or recovery.get('refusal')
+                != {
+                    'reason': 'independent_duration_limit',
+                    'max_audio_seconds': MAX_AUDIO_SECONDS,
+                    'audio_seconds': audio_seconds,
+                }
+                or not language_guarded(job)
+                or job.get('audio_uri') != audio_uri
+                or not math.isfinite(job['duration_seconds'])
+                or abs(job['duration_seconds'] - audio_seconds) > 0.1
+                or job.get('result')
+                or existing
+                or job.get('token')
+                or job.get('lease_until', 0) > now
+                or job.get('merge_pending') is not False
+            ):
+                return False
+            recovery.pop('refusal', None)
+            recovery.pop('settled_at', None)
+            recovery.update(provider='modulate', started_at=now)
+            if operator_paid_attempt:
+                attempted(recovery, 'soniox', max_attempts=2)
+            job['recovery_state'] = 'running'
+            record_period(job, legacy_usage_period)
+            tx.put('jobs', segment_id, job)
+            return True
+
+        return self.store.run(commit)
+
+    def retry_paid_takeover(self, segment_id, token, now, *, legacy_usage_period=None):
+        """One explicit operator retry, with a new token fencing late writers."""
+        next_token = uuid4().hex
+
+        def commit(tx):
+            job, _ = self.checked(tx, segment_id)
+            existing = tx.get('results', segment_id)
+            marker = job.get('recovery') or {}
+            if (
+                marker.get('token') != token
+                or not retryable(marker, job.get('recovery_state'))
+                or not language_guarded(job)
+                or marker.get('epoch') != 1
+                or job.get('state') != 'quarantined'
+                or job.get('quarantine_reason') != 'worker_failed'
+                or job.get('result')
+                or existing
+                or job.get('token')
+                or job.get('lease_until', 0) > now
+                or job.get('merge_pending') is not False
+                or job.get('speech_redrive')
+                or job.get('silence_disposition')
+                or job.get('terminal_disposition')
+            ):
+                return None
+            job['recovery'] = renewed(marker, next_token)
+            job['recovery'].update(started_at=now)
+            attempted(job['recovery'], 'soniox')
+            job['recovery_state'] = 'running'
+            record_period(job, legacy_usage_period)
+            tx.put('jobs', segment_id, job)
+            return next_token
+
+        return self.store.run(commit)
+
+    def settle(
+        self,
+        segment_id,
+        token,
+        now,
+        result_uri=None,
+        *,
+        outcome="success",
+        failure=None,
+        measured_held_vad_speech_seconds=None,
+        independent_silence=False,
+        speech_floor_limit_seconds=None,
+        previous_token=None,
+    ):
+        def commit(tx):
+            job, _ = self.checked(tx, segment_id)
+            existing = tx.get('results', segment_id)
+            marker = job.get('recovery') or {}
+            previous_entry = next(
+                (
+                    entry
+                    for entry in marker.get('missing_result_history', [])
+                    if previous_token is not None and entry.get('token') == previous_token
+                ),
+                None,
+            )
+            intent_marker = previous_entry if previous_token is not None else marker
+            floor_intent = has_speech_floor_intent(intent_marker)
+            floor_result_matches = speech_floor_intent_matches(
+                intent_marker, speech_floor_limit_seconds, measured_held_vad_speech_seconds
+            )
+            previous_evidence = (
+                floor_result_matches
+                if speech_floor_limit_seconds is not None
+                else bool(previous_entry) and has_words_receipt(previous_entry) and not floor_intent
+            )
+            # A replacement may adopt its predecessor's late encrypted result
+            # without starting another paid intent. Paid words and a no-vendor
+            # floor close use distinct receipts. CAS against prepared keeps
+            # adoption and the replacement's start mutually exclusive.
+            previous_result = (
+                previous_token is not None
+                and job.get('recovery_state') == 'prepared'
+                and result_uri is not None
+                and failure is None
+                and previous_evidence
+            )
+            if (
+                job.get('state') != 'quarantined'
+                or (job.get('recovery_state') != 'running' and not previous_result)
+                or (previous_token is not None and not previous_result)
+                or marker.get('token') != token
                 or job.get('result')
                 or existing
             ):
                 return False, 0
+            # A receipt may arrive after the caller's artifact/read snapshot.
+            # Never let a stale abandon decision erase newly recorded words.
+            if failure == {'stage': 'provider', 'reason': 'abandoned_running'} and has_words_receipt(job['recovery']):
+                return False, 0
+            census = held_vad_census(job, measured_held_vad_speech_seconds)
+            floor_intent_matches = (
+                floor_result_matches
+                if previous_token is not None
+                else speech_floor_intent_matches(marker, speech_floor_limit_seconds, measured_held_vad_speech_seconds)
+            )
+            floor_context_valid = (
+                floor_intent_matches and outcome == 'no_recoverable_speech'
+                if speech_floor_limit_seconds is not None
+                else not has_speech_floor_intent(intent_marker)
+            )
+            if result_uri and (
+                not floor_context_valid
+                or not held_result_allowed(
+                    job,
+                    outcome,
+                    measured_held_vad_speech_seconds,
+                    independent=independent_silence,
+                    floor_limit_seconds=speech_floor_limit_seconds,
+                )
+            ):
+                if job.get('measured_held_vad_speech_seconds') != census:
+                    job['measured_held_vad_speech_seconds'] = census
+                    tx.put('jobs', segment_id, job)
+                return False, 0
+            job['measured_held_vad_speech_seconds'] = census
             if result_uri is None:
                 job.update(recovery_state='failed_held')
+                if batch_held_dead_letter_enabled():
+                    job['held_deadline_at'] = now + HELD_DEAD_LETTER_SECONDS
                 if failure:
                     from utils.batch_pipeline.recovery_disposition import STAGES, REASONS
 
@@ -237,7 +855,7 @@ class RecoveryStore:
             else:
                 owner = tx.get('owners', owner_key(job['owner_id']))
                 job.update(
-                    result=asdict(WorkResult(segment_id, result_uri, outcome)),
+                    result=WorkResult(segment_id, result_uri, outcome).to_dict(),
                     state='result_ready',
                     ready_at=now,
                     merge_pending=True,
@@ -247,9 +865,20 @@ class RecoveryStore:
                 tx.put('owners', owner_key(job['owner_id']), owner)
             job['recovery']['settled_at'] = now
             tx.put('jobs', segment_id, job)
+            # A retried transaction replaces the observation; only a commit reports it.
+            settled[:] = [(dict(job['recovery'].get('recognizers') or {}), census, language_guarded(job))]
             return True, job['duration_seconds'] if result_uri is not None else 0
 
+        settled: list = []
         changed, seconds = self.store.run(commit)
+        if changed and settled:
+            recognizers, census, guarded = settled[0]
+            record_recovery_settlement(
+                recognizers,
+                census,
+                guarded,
+                'failed_held' if result_uri is None else 'words' if outcome == 'success' else outcome,
+            )
         if changed and seconds:
             record_correctness(
                 'no_recoverable_speech' if outcome == 'no_recoverable_speech' else 'recovered', seconds=seconds
@@ -257,12 +886,132 @@ class RecoveryStore:
         return changed
 
 
+def expire_input_in_transaction(tx, job, now):
+    """Use the existing held scan and content/privacy CAS; never delete retained artifacts."""
+    from config.refactor_modes import batch_input_expiring_enabled
+    from utils.batch_pipeline.input_retention import held_input_leg, staged_enqueue, TERMINAL_SECONDS, REASON
+    from utils.batch_pipeline.held_terminal import assignment_held_without_recovery
+
+    if not batch_input_expiring_enabled():
+        return False
+    stamp = staged_enqueue(job)
+    leg = held_input_leg(job)
+    lease = job.get('lease_until', 0)
+    if (
+        stamp is None
+        or not leg
+        or not math.isfinite(now)
+        or now < stamp + TERMINAL_SECONDS
+        or job.get('token')
+        or type(lease) not in (int, float)
+        or not math.isfinite(lease)
+        or lease > now
+    ):
+        return False
+    hold = None
+    if leg == 'gpu':
+        if not Scheduler.held_requeue_eligible(tx, job, now, allow_dead=False):
+            return False
+    elif leg == 'assignment':
+        entry = tx.get('results', job['segment_id'])
+        receipts = [entry.get('projection') or {}, *(entry.get('projection_parts') or {}).values()]
+        if (
+            entry.get('projection_state') != 'quarantine_held'
+            or entry.get('owner_key') != owner_key(job['owner_id'])
+            or entry.get('segment_id') != job['segment_id']
+            or entry.get('projection_privacy_refusal')
+            or any(part.get('privacy_reason') for part in receipts)
+            or not any(
+                part.get('disposition') == 'ambiguous_generation'
+                and assignment_held_without_recovery(job, {**entry, 'projection': part})
+                for part in receipts
+            )
+        ):
+            return False
+    elif leg == 'allowance':
+        existing = tx.get('results', job['segment_id'])
+        if not _allowance_staging_fences_ok(job, existing, now, allow_dead=False):
+            return False
+        if job.get('state') == ALLOWANCE_HELD:
+            hold = tx.get(ALLOWANCE_OWNERS, job['owner_key'])
+    else:
+        return False
+    if leg == 'allowance' and hold:
+        _decrement_allowance_hold(tx, hold, job['owner_key'])
+    if leg == 'gpu':
+        binding = normalized_binding(job['projection_binding'])
+        if not (binding.native_record or binding.record_origin or binding.partial_record):
+            ledger_key = f'{binding.owner_id}/{binding.content_id}'
+            ledger = tx.get('content', ledger_key)
+            ledger['artifact_missing_units'] = sorted(
+                set(ledger.get('artifact_missing_units') or []) | {job['segment_id']}
+            )
+            tx.put('content', ledger_key, ledger)
+    job.update(
+        state='dead',
+        merge_pending=leg == 'gpu',
+        dead_letter_reason=REASON,
+        input_expiring_at=now,
+        input_expiring_leg=leg,
+    )
+    tx.put('jobs', job['segment_id'], job)
+    return True
+
+
+def expire_held_in_transaction(tx, job, now):
+    """CAS a dormant compute hold into a retained, reasoned dead letter.
+
+    No artifact IO, TTL or conversation write. Callers retain RecoveryStore.checked
+    and the store's commit-boundary privacy fence. Old rows get a full window.
+    """
+    if not batch_held_dead_letter_enabled():
+        return 'disabled'
+    if not Scheduler.held_requeue_eligible(tx, job, now, allow_dead=False):
+        return 'held'
+    deadline = job.get('held_deadline_at')
+    if deadline is None:
+        job['held_deadline_at'] = now + HELD_DEAD_LETTER_SECONDS
+        tx.put('jobs', job['segment_id'], job)
+        return 'stamped'
+    if isinstance(deadline, bool) or not isinstance(deadline, (int, float)) or not math.isfinite(deadline):
+        return 'held'  # Malformed metadata is not permission to expire custody.
+    if deadline > now:
+        return 'held'
+    # The pre-existing redrive_dead route requires merge_pending. Preserve that
+    # recovery contract even if this feature is disabled or its code reverted.
+    job.update(state='dead', merge_pending=True, dead_letter_reason='held_expired', held_expired_at=now)
+    tx.put('jobs', job['segment_id'], job)
+    return 'expired'
+
+
+def dead_held_candidates(client, namespace, limit=32, *, after_id=None):
+    """Only this reason is nightly redriven; historical dead stock is untouched."""
+    collection = client.collection(f'{namespace}_jobs')
+    query = collection.where('state', '==', 'dead').where('dead_letter_reason', '==', 'held_expired')
+    query = query.order_by('__name__')
+    if after_id is not None:
+        query = query.start_after({'__name__': collection.document(after_id)})
+    return [(doc.id, doc.to_dict() or {}) for doc in query.limit(max(1, min(limit, 64))).stream()]
+
+
+def held_expired_stock(client, namespace):
+    query = client.collection(f'{namespace}_jobs').where('state', '==', 'dead')
+    jobs = query.where('dead_letter_reason', '==', 'held_expired').count().get()[0][0].value
+    results = client.collection(f'{namespace}_results').where('projection_state', '==', 'quarantine_held')
+    return jobs + results.where('held_expired_reason', '==', 'held_expired').count().get()[0][0].value
+
+
+@read_origin('job:batch_pipeline_quarantine_recovery:recovery_candidates')
 def recovery_candidates(client, namespace: str, owner_id: str | None, limit: int = 10, *, after_id: str | None = None):
     """Only unattempted or reconcilable units; failed STT never hot-loops."""
     collection = client.collection(f'{namespace}_jobs')
     query = collection
     if owner_id is not None:
         query = query.where('owner_id', '==', owner_id)
+    # A quarantine-held projection also marks its committed job recovery_state=held
+    # for the held-partial scan; prepare() refuses those, so they must not fill the page.
+    # Equality-only filters: served by single-field index merging, no composite.
+    query = query.where('state', '==', 'quarantined')
     query = query.where('recovery_state', 'in', ['held', 'prepared', 'running'])
     if owner_id is None:
         # A document-reference cursor requires no extra document read.
@@ -272,8 +1021,148 @@ def recovery_candidates(client, namespace: str, owner_id: str | None, limit: int
     return [(doc.id, (doc.to_dict() or {})['owner_id']) for doc in query.limit(max(1, min(limit, 64))).stream()]
 
 
+@read_origin('job:batch_pipeline_quarantine_recovery:fresh_recovery_candidates')
+def fresh_recovery_candidates(
+    client,
+    namespace: str,
+    since: float,
+    limit: int = 64,
+    *,
+    after: dict | None = None,
+    catchup: bool = False,
+    before: float | None = None,
+    recovery_state: str = 'held',
+):
+    """Page fresh refusals by quarantine time; catch-up also reaches rows with only an admission clock."""
+    collection = client.collection(f'{namespace}_jobs')
+    clock = 'enqueued_at' if catchup else 'quarantined_at'
+    query = (
+        collection.where('state', '==', 'quarantined')
+        .where('recovery_state', '==', recovery_state)
+        .where(clock, '>=', since)
+    )
+    if before is not None:
+        query = query.where(clock, '<', before)
+    query = query.order_by(clock).order_by('__name__')
+    if after:
+        query = query.start_after({clock: after['at'], '__name__': collection.document(after['id'])})
+    fields = ('owner_id', 'enqueued_at') if catchup else ('owner_id', 'enqueued_at', 'quarantined_at')
+    rows = []
+    for doc in query.select(fields).limit(max(1, min(limit, 64))).stream():
+        job = doc.to_dict() or {}
+        rows.append((doc.id, job.get('owner_id'), job[clock], job.get('enqueued_at')))
+    return rows
+
+
+@read_origin('job:batch_pipeline_quarantine_recovery:held_candidates')
+def held_candidates(client, namespace: str, limit: int = 32, *, after_id: str | None = None):
+    """Held/failed_held units in document order for the partial scan; eligibility is rechecked per upload."""
+    collection = client.collection(f'{namespace}_jobs')
+    query = collection.where('recovery_state', 'in', ['held', 'failed_held']).order_by('__name__')
+    if after_id is not None:
+        # A document-reference cursor requires no extra document read.
+        query = query.start_after({'__name__': collection.document(after_id)})
+    return [(doc.id, doc.to_dict() or {}) for doc in query.limit(max(1, min(limit, 64))).stream()]
+
+
+@read_origin('job:batch_pipeline_quarantine_recovery:input_expiring_candidates')
+def input_expiring_candidates(client, namespace, now, *, after=None):
+    """Bounded indexed clock streams (128 snapshots each) across held/allowance staging inputs.
+
+    Legacy enqueue rows and stamped replacements have different expiry anchors.
+    Advance independent age cursors even over filtered/fenced rows: fresh
+    replacements in the legacy index must never pin its oldest prefix.
+    """
+    collection = client.collection(f'{namespace}_jobs')
+    cutoff = now - TERMINAL_SECONDS
+    streams = (
+        (
+            'enqueued_at',
+            'enqueued_at',
+            (('state', 'in', ['quarantined', 'committed']), ('recovery_state', 'in', ['held', 'failed_held'])),
+        ),
+        (
+            'audio_staged_at',
+            'audio_staged_at',
+            (('state', 'in', ['quarantined', 'committed']), ('recovery_state', 'in', ['held', 'failed_held'])),
+        ),
+        ('allowance_held_enqueued_at', 'enqueued_at', (('state', '==', ALLOWANCE_HELD),)),
+        ('allowance_held_audio_staged_at', 'audio_staged_at', (('state', '==', ALLOWANCE_HELD),)),
+        (
+            'allowance_retry_enqueued_at',
+            'enqueued_at',
+            (
+                ('state', '==', 'retry'),
+                ('compute_decision.outcome', '==', 'held'),
+                ('compute_decision.reason', '==', 'allowance_exhausted'),
+            ),
+        ),
+        (
+            'allowance_retry_audio_staged_at',
+            'audio_staged_at',
+            (
+                ('state', '==', 'retry'),
+                ('compute_decision.outcome', '==', 'held'),
+                ('compute_decision.reason', '==', 'allowance_exhausted'),
+            ),
+        ),
+    )
+    candidates, cursors, seen = [], {}, set()
+    for cursor_key, field, filters in streams:
+        query = collection
+        for filter_field, op, value in filters:
+            query = query.where(filter_field, op, value)
+        query = query.where(field, '<=', cutoff).order_by(field).order_by('__name__')
+        cursor = (after or {}).get(cursor_key)
+        if cursor:
+            query = query.start_after({field: cursor['at'], '__name__': collection.document(cursor['id'])})
+        try:
+            docs = list(query.limit(128).stream())
+        except FailedPrecondition as error:
+            message = str(error).lower()
+            if not cursor_key.startswith('allowance_') or not (
+                'requires an index' in message
+                or ('index' in message and ('not ready' in message or 'building' in message))
+            ):
+                raise
+            logger.warning(
+                'event=batch_input_expiring action=query outcome=degraded stream=%s reason=index_not_ready',
+                cursor_key,
+            )
+            record_fallback(
+                component='firestore_read',
+                from_mode='batch_input_expiring_allowance',
+                to_mode='none',
+                reason='unavailable',
+                outcome='degraded',
+                log=logger,
+            )
+            cursors[cursor_key] = cursor
+            continue
+        for doc in docs:
+            job = doc.to_dict() or {}
+            # Route by clock validity, not field presence. Malformed replacements
+            # retain the earlier enqueue protection, without duplicate candidates.
+            restaged = staged_at(job) is not None
+            if field == 'enqueued_at' and restaged:
+                continue
+            if field == 'audio_staged_at' and not restaged:
+                continue
+            try:
+                stamp, leg = staged_enqueue(job), held_input_leg(job)
+            except (TypeError, AttributeError):
+                continue  # Malformed eligibility metadata cannot pin the age cursor.
+            if stamp is not None and stamp <= cutoff and leg and doc.id not in seen:
+                seen.add(doc.id)
+                candidates.append((doc.id, job))
+        cursors[cursor_key] = {'at': docs[-1].to_dict()[field], 'id': docs[-1].id} if len(docs) == 128 else None
+    return sorted(candidates, key=lambda pair: (staged_enqueue(pair[1]), pair[0])), cursors
+
+
 def cancel_fenced_recovery(store, segment_id):
     """Revocation-only write, allowed after privacy rejects ordinary job writes."""
+    if hasattr(store, 'cancel_fenced_recovery'):
+        return store.cancel_fenced_recovery(segment_id)
     from google.cloud import firestore
     from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 
@@ -300,11 +1189,37 @@ def cancel_fenced_recovery(store, segment_id):
             return True
         return False
 
-    return cancel(store.client.transaction())
+    cancelled = cancel(store.client.transaction())
+    if cancelled:
+        from database.batch_pipeline_shadow_hook import mirror_refresh
+
+        mirror_refresh(store.namespace, [('jobs', segment_id)])  # A2 shadow: no-op unless shadow mode
+    return cancelled
+
+
+def silence_disposition_eligible(job, *, include_unattempted=True):
+    if job.get('state') not in {'quarantined', 'quarantine_parked'}:
+        return False
+    recovery_state = job.get('recovery_state')
+    intent = job.get('recovery') or {}
+    if recovery_state == 'failed_held' or (recovery_state == 'parked' and intent):
+        return bool(intent.get('settled_at'))
+    return (
+        include_unattempted
+        and recovery_state in {'held', 'parked'}
+        and not intent
+        and (job.get('worker_failure') or {}).get('reason') == 'empty_asr'
+    )
 
 
 class SilenceDispositionStore(RecoveryStore):
     """Explicit operator-only no-provider intent. The spent STT intent stays intact."""
+
+    def __init__(self, store: Any, *, server_flags):
+        """`server_flags` is the serving role's live settings for an unpinned unit,
+        or None to refuse it; never this process's environment."""
+        super().__init__(store)
+        self.server_flags = server_flags
 
     def prepare_silence(self, segment_id, owner_id, plan_digest, now):
         from config.batch_pipeline import empty_asr_disposition_enabled
@@ -317,7 +1232,9 @@ class SilenceDispositionStore(RecoveryStore):
         def commit(tx):
             observations.clear()
             job, binding = self.checked(tx, segment_id, allow_completed_silence=True)
-            policy = stage_in_transaction(tx, job, 'recovery', candidates=candidates, observations=observations)
+            policy = stage_in_transaction(
+                tx, job, 'recovery', candidates=candidates, observations=observations, server_flags=self.server_flags
+            )
             if not policy.recovery_enabled:
                 raise ProjectionBlocked('disposition disabled')
             existing = tx.get('results', segment_id)
@@ -326,12 +1243,12 @@ class SilenceDispositionStore(RecoveryStore):
                 raise ProjectionBlocked('disposition owner mismatch')
             if marker.get('plan_digest') == plan_digest and marker.get('state') == 'completed':
                 return job
+            if worker_vad_speech(job) is not None or not held_silence_allowed(job, 0):
+                raise ProjectionBlocked('held speech blocks no-provider silence')
             if (
                 binding.owner_id != owner_id
-                or job.get('state') != 'quarantined'
                 or job.get('quarantine_reason') != 'worker_failed'
-                or job.get('recovery_state') != 'failed_held'
-                or not job.get('recovery', {}).get('settled_at')
+                or not silence_disposition_eligible(job)
                 or job.get('speech_redrive')
                 or job.get('token')
                 or job.get('lease_until', 0) > now
@@ -360,7 +1277,9 @@ class SilenceDispositionStore(RecoveryStore):
         record_policy_observations(observations)
         return result
 
-    def complete_silence(self, segment_id, token, plan_digest, result_uri, now):
+    def complete_silence(
+        self, segment_id, token, plan_digest, result_uri, now, *, measured_held_vad_speech_seconds=None
+    ):
         from config.batch_pipeline import empty_asr_disposition_enabled
 
         if not empty_asr_disposition_enabled():
@@ -377,10 +1296,9 @@ class SilenceDispositionStore(RecoveryStore):
             ):
                 return False
             if marker.get('state') == 'completed':
-                return job.get('result') == asdict(WorkResult(segment_id, result_uri, 'silence'))
+                return WorkResult(segment_id, result_uri, 'silence').matches_persisted(job.get('result'))
             if (
-                job.get('state') != 'quarantined'
-                or job.get('recovery_state') != 'failed_held'
+                not silence_disposition_eligible(job)
                 or marker.get('state') != 'prepared'
                 or job.get('result')
                 or existing
@@ -389,7 +1307,14 @@ class SilenceDispositionStore(RecoveryStore):
                 or job.get('merge_pending') is not False
             ):
                 return False
+            census = held_vad_census(job, measured_held_vad_speech_seconds)
+            if worker_vad_speech(job) is not None or not held_silence_allowed(job, measured_held_vad_speech_seconds):
+                if job.get('measured_held_vad_speech_seconds') != census:
+                    job['measured_held_vad_speech_seconds'] = census
+                    tx.put('jobs', segment_id, job)
+                return False
             owner = tx.get('owners', owner_key(job['owner_id']))
+            job['measured_held_vad_speech_seconds'] = held_vad_census(job, measured_held_vad_speech_seconds)
             owner['revision'] = owner.get('revision', 0) + 1
             marker.update(state='completed', completed_at=now)
             job.update(
@@ -397,7 +1322,7 @@ class SilenceDispositionStore(RecoveryStore):
                 ready_at=now,
                 merge_pending=True,
                 recovery_state='recovered',
-                result=asdict(WorkResult(segment_id, result_uri, 'silence')),
+                result=WorkResult(segment_id, result_uri, 'silence').to_dict(),
             )
             tx.put('owners', owner_key(job['owner_id']), owner)
             tx.put('jobs', segment_id, job)

@@ -1,13 +1,18 @@
 """State-machine tests over an atomic snapshot store, not a Firestore emulator."""
 
 from copy import deepcopy
-from threading import RLock
+from dataclasses import replace
+from threading import Event, RLock, Thread, current_thread
+from unittest.mock import Mock
 
 import pytest
 
 from config.batch_pipeline import admit_or_legacy, enabled_for, priority_for, scheduler_control_key
+from database.batch_pipeline_shadow import pool_busy
+from tests.unit.fixtures.batch_shadow_metadata_query import metadata_client
+from testing.pipeline_sim.store import protected_page
 from utils.batch_pipeline.scheduler import owner_key
-from utils.batch_pipeline.contracts import Priority, WorkItem, WorkResult
+from utils.batch_pipeline.contracts import LeasedWork, Priority, WorkItem, WorkResult
 from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline.scheduler import Scheduler, LEASE_SECONDS
 
@@ -19,11 +24,17 @@ class MemoryTransaction:
     def get(self, table, key):
         return deepcopy(self.rows.get((table, key), {}))
 
+    def get_existing(self, table, key):
+        return deepcopy(self.rows.get((table, key)))
+
     def put(self, table, key, value):
         self.rows[(table, key)] = deepcopy(value)
 
     def patch(self, table, key, fields):
         self.rows[(table, key)].update(deepcopy(fields))
+
+    def protected_ready(self, owner_key, priority, now, *, after=None):
+        return protected_page(self.rows, 'ready', now, 8, owner_key=owner_key, priority=priority, after=after)
 
     def service_frontier(self, priority):
         return max(
@@ -42,6 +53,14 @@ class MemoryTransaction:
         ]
         return min(jobs, key=lambda v: (v['capture_at'], v['segment_id'])) if jobs else None
 
+    def pending_page(self, owner_key, limit):
+        jobs = [
+            v
+            for (table, _), v in self.rows.items()
+            if table == 'jobs' and v['owner_key'] == owner_key and v['merge_pending']
+        ]
+        return deepcopy(sorted(jobs, key=lambda v: (v['capture_at'], v['segment_id']))[:limit])
+
     def first_ready_pending(self, owner_key):
         jobs = [
             v
@@ -49,6 +68,24 @@ class MemoryTransaction:
             if table == 'jobs' and v['owner_key'] == owner_key and v['merge_pending'] and v['state'] == 'result_ready'
         ]
         return min(jobs, key=lambda v: (v['capture_at'], v['segment_id'])) if jobs else None
+
+    def fresh_first_pending(self, owner_key):
+        return self._fresh_first(owner_key, ready=False)
+
+    def fresh_first_ready_pending(self, owner_key):
+        return self._fresh_first(owner_key, ready=True)
+
+    def _fresh_first(self, owner_key, *, ready):
+        rows = [
+            row
+            for (table, _), row in self.rows.items()
+            if table == 'jobs'
+            and row.get('owner_key') == owner_key
+            and row.get('merge_pending')
+            and row.get('fresh_capture') is True
+            and (not ready or row.get('state') == 'result_ready')
+        ]
+        return deepcopy(min(rows, key=lambda row: (row['capture_at'], row['segment_id']))) if rows else None
 
     def ready_predecessor(self, owner_key, priority, segment_id):
         jobs = [
@@ -81,17 +118,57 @@ class MemoryStore:
             key for (table, key), v in self.rows.items() if table == 'jobs' and v['state'] == state and v[field] <= now
         ][:limit]
 
+    def protected_retries(self, now, limit, *, after=None):
+        return protected_page(self.rows, 'retry', now, min(100, limit), after=after)
+
+    def allowance_owners(self, now, limit):
+        rows = sorted(
+            (v['check_at'], key)
+            for (table, key), v in self.rows.items()
+            if table == 'allowance_holds' and v.get('active') and v['check_at'] <= now
+        )
+        return [key for _, key in rows[:limit]]
+
+    def allowance_page(self, owner_key, after, limit):
+        rows = sorted(
+            (v['capture_at'], key)
+            for (table, key), v in self.rows.items()
+            if table == 'jobs'
+            and v['state'] == 'allowance_held'
+            and (owner_key is None or v['owner_key'] == owner_key)
+            and (after is None or (v['capture_at'], key) > tuple(after))
+        )
+        return [key for _, key in rows[:limit]]
+
     def oldest(self, priority, *, ready_only):
+        from database.batch_pipeline_store import is_allowance_policy_hold
+
         jobs = [
             v['enqueued_at']
             for (table, _), v in self.rows.items()
             if table == 'jobs'
             and v['priority'] == priority
             and (v['state'] == 'ready' if ready_only else v['merge_pending'])
+            and (ready_only or not is_allowance_policy_hold(v))
         ]
         return min(jobs) if jobs else None
 
-    def control_candidate(self, priority, pool, now):
+    def acquire_pull_claim(self, shard, token, now, ttl):
+        with self.lock:
+            if self.rows.get(('pull_claims', shard), {}).get('expires_at', 0) > now:
+                return False
+            self.rows['pull_claims', shard] = {'token': token, 'expires_at': now + ttl}
+            return True
+
+    def control_candidate(self, priority, pool, now, *, worker_id='', exclude=()):
+        return next(
+            (key for key in self.control_candidates(priority, pool, now, worker_id=worker_id) if key not in exclude),
+            None,
+        )
+
+    def control_candidates(self, priority, pool, now, *, worker_id='', fanout=None):
+        import hashlib
+        from config.batch_pipeline import control_candidate_fanout
         from utils.batch_pipeline.control import field
 
         candidates = [
@@ -101,7 +178,11 @@ class MemoryStore:
             and v.get(field(priority, 'active'))
             and v[field(priority, pool + '_available_at')] <= now
         ]
-        return min(candidates)[2] if candidates else None
+        candidates.sort()
+        candidates = candidates[: control_candidate_fanout(fanout) if worker_id else 1]
+        if worker_id:
+            candidates.sort(key=lambda row: (row[0], hashlib.sha256(f'{worker_id}:{row[2]}'.encode()).digest()))
+        return [row[2] for row in candidates]
 
     def oldest_retry(self, priority):
         values = [
@@ -113,6 +194,23 @@ class MemoryStore:
 
     def quarantine_fenced(self, segment_id, now):
         raise AssertionError('privacy isolation must use real emulator transactions')
+
+    def cancel_fenced_recovery(self, segment_id):
+        raise AssertionError('privacy isolation must use real emulator transactions')
+
+    # Unit-test model of the privacy defer: rows marked privacy_fenced read as blocked.
+    def defer_privacy_blocked_record(self, segment_id, until, now):
+        with self.lock:
+            job = self.rows.get(('jobs', segment_id))
+            if (
+                not job
+                or job['state'] != 'record_pending'
+                or job['available_at'] > now
+                or not job.get('privacy_fenced')
+            ):
+                return False
+            job['available_at'] = float(until)
+            return True
 
     def longest_ready_pending(self, owner_key):
         jobs = [
@@ -126,6 +224,50 @@ class MemoryStore:
         ]
         return deepcopy(min(jobs, key=lambda v: (v['ready_at'], v['segment_id']))) if jobs else None
 
+    def fresh_pending(self, owner_key, limit):
+        jobs = [
+            v
+            for (table, _), v in self.rows.items()
+            if table == 'jobs' and v['owner_key'] == owner_key and v['merge_pending'] and v.get('fresh_capture') is True
+        ]
+        return deepcopy(sorted(jobs, key=lambda v: (v['capture_at'], v['segment_id']))[:limit])
+
+    def ready_pending(self, owner_key, limit, *, after=None):
+        jobs = [
+            v
+            for (table, _), v in self.rows.items()
+            if table == 'jobs'
+            and v['owner_key'] == owner_key
+            and v['merge_pending']
+            and v['state'] == 'result_ready'
+            and (after is None or (v['capture_at'], v['segment_id']) > tuple(after))
+        ]
+        return deepcopy(sorted(jobs, key=lambda v: (v['capture_at'], v['segment_id']))[:limit])
+
+    def ready_owners(
+        self, after_owner_key: str | None, limit: int, *, ceiling_owner_key: str | None = None, descending: bool = False
+    ) -> list[tuple[str, str | None]]:
+        owners = {
+            row['owner_key']: row.get('owner_id')
+            for (table, _), row in self.rows.items()
+            if table == 'jobs'
+            and row.get('state') == 'result_ready'
+            and row.get('merge_pending')
+            and (after_owner_key is None or row['owner_key'] > after_owner_key)
+            and (ceiling_owner_key is None or row['owner_key'] <= ceiling_owner_key)
+        }
+        return sorted(owners.items(), reverse=descending)[: max(1, min(limit, 100))]
+
+    def held_merge_owners(self, limit, *, after=None):
+        owners = []
+        for (table, key), row in sorted(self.rows.items()):
+            if table == 'merge_holds' and row.get('held') and (after is None or key > after) and len(owners) < limit:
+                pending = [
+                    v for (t, _), v in self.rows.items() if t == 'jobs' and v['owner_key'] == key and v['merge_pending']
+                ]
+                owners.append((key, pending[0]['owner_id'] if pending else None))
+        return owners
+
 
 def colliding_owner(owner):
     shard = scheduler_control_key(owner_key(owner))
@@ -136,14 +278,43 @@ def item(segment, owner='heavy', capture=1, duration=30, priority=Priority.DEEP,
     return WorkItem(segment, owner, capture, f'gs://synthetic/{segment}', duration, priority, unit_kind)
 
 
-def test_heavy_owner_does_not_starve_light_owner():
+@pytest.mark.parametrize('timing_store', [None, 'batch', 'sync'])
+def test_job_timing_store_is_optional_durable_and_immutable(timing_store):
+    store = MemoryStore()
+    queue = Scheduler(store)
+    work = replace(item('clock'), timing_store=timing_store)
+    assert queue.enqueue(work, 0)
+    row = store.rows['jobs', work.segment_id]
+    if timing_store is None:
+        assert 'timing_store' not in row
+    else:
+        assert row['timing_store'] == timing_store
+    assert not queue.enqueue(work, 0)
+    assert queue.pull(1)[0].item == work
+    if timing_store is None:
+        # Rows written before omission remain idempotent too.
+        store.rows['jobs', work.segment_id]['timing_store'] = None
+        assert not queue.enqueue(work, 0)
+    for other in {None, 'batch', 'sync'} - {timing_store}:
+        with pytest.raises(ValueError, match='different immutable work'):
+            queue.enqueue(replace(work, timing_store=other), 0)
+
+
+@pytest.mark.parametrize('multi_lease', [False, True])
+def test_heavy_owner_does_not_starve_light_owner(monkeypatch, multi_lease):
+    monkeypatch.setenv('BATCH_PULL_MULTI_LEASE_ENABLED', str(multi_lease).lower())
     queue = Scheduler(MemoryStore())
     for n in range(30):
         queue.enqueue(item(f'h{n}'), 0)
     queue.enqueue(item('light', owner='light'), 0)
     pulled = queue.pull(1, 3)
-    assert 'light' in [v.item.owner_id for v in pulled[:2]]
     assert len(pulled) == 3
+    if not multi_lease:
+        assert 'light' in [v.item.owner_id for v in pulled[:2]]
+        return
+    # One shard transaction may fill the batch, but the service it charged
+    # puts the light owner's shard first on the very next pull.
+    assert 'light' in [v.item.owner_id for v in pulled + queue.pull(1, 1)]
 
 
 def test_duration_deficit_round_robin():
@@ -195,6 +366,159 @@ def test_lease_expiry_backoff_and_stale_result_fencing():
     assert not queue.complete(WorkResult('a', 'gs://results/changed'), second.token, 999)
 
 
+def test_result_receipt_persists_and_optional_receipt_is_rolling_idempotent():
+    from utils.batch_pipeline.language_receipt import observation
+
+    store = MemoryStore()
+    queue = Scheduler(store)
+    queue.enqueue(item('receipt'), 0)
+    lease = queue.pull(0)[0]
+    receipt = observation('en', 'parakeet', [{'word': 'hello'}])
+    with_receipt = WorkResult('receipt', 'gs://results/receipt', language_receipt=receipt)
+    assert queue.complete(with_receipt, lease.token, 1)
+    assert store.rows['jobs', 'receipt']['result']['language_receipt'] == receipt
+    assert queue.complete(with_receipt, lease.token, 2)
+    changed = observation('en', 'parakeet', [{'word': 'Привет'}])
+    assert not queue.complete(WorkResult('receipt', 'gs://results/receipt', language_receipt=changed), lease.token, 3)
+
+    queue.enqueue(item('legacy'), 4)
+    legacy_lease = queue.pull(4)[0]
+    without_receipt = WorkResult('legacy', 'gs://results/legacy')
+    assert queue.complete(without_receipt, legacy_lease.token, 5)
+    assert 'language_receipt' not in store.rows['jobs', 'legacy']['result']
+    replay_with_receipt = WorkResult('legacy', 'gs://results/legacy', language_receipt=receipt)
+    assert queue.complete(replay_with_receipt, legacy_lease.token, 6)
+
+
+def test_admission_deferred_re_lease_records_relet_true_first_lease_false(monkeypatch):
+    monkeypatch.setenv("BATCH_ALLOWANCE_PARK_ENABLED", "off")
+    from prometheus_client import CollectorRegistry
+    from utils.batch_pipeline.metrics import QueueMetrics
+
+    registry = CollectorRegistry()
+    store = MemoryStore()
+    queue = Scheduler(store, metrics=QueueMetrics(registry))
+    queue.enqueue(item('held'), 0)
+    first = queue.pull(1)[0]
+    assert first.attempt == 1
+    assert queue.defer(
+        'held',
+        first.token,
+        2,
+        retry_after=60,
+        held_reason='allowance_exhausted',
+        admission_refused=True,
+    )
+    due = store.rows['jobs', 'held']['available_at']
+    assert queue.recover(due) == 1
+    second = queue.pull(due)[0]
+    # defer() refunded the attempt, so the re-lease is a relet only through
+    # the recorded refusal streak.
+    assert second.attempt == 1 and second.token != first.token
+    count = 'omi_batch_pipeline_owner_wait_seconds_count'
+    assert registry.get_sample_value(count, {'relet': 'false', 'priority': 'deep'}) == 1
+    assert registry.get_sample_value(count, {'relet': 'true', 'priority': 'deep'}) == 1
+
+
+def test_attempt_charged_re_lease_records_relet_true():
+    from prometheus_client import CollectorRegistry
+    from utils.batch_pipeline.metrics import QueueMetrics
+
+    registry = CollectorRegistry()
+    store = MemoryStore()
+    queue = Scheduler(store, metrics=QueueMetrics(registry))
+    queue.enqueue(item('a'), 0)
+    first = queue.pull(0)[0]
+    assert first.attempt == 1
+    assert queue.recover(181) == 1
+    assert queue.recover(186) == 1
+    second = queue.pull(186)[0]
+    assert second.attempt == 2
+    count = 'omi_batch_pipeline_owner_wait_seconds_count'
+    assert registry.get_sample_value(count, {'relet': 'false', 'priority': 'deep'}) == 1
+    assert registry.get_sample_value(count, {'relet': 'true', 'priority': 'deep'}) == 1
+
+
+@pytest.mark.parametrize('mode', ['off', 'shadow'])
+def test_due_retry_at_attempt_cap_can_still_be_dispatched(mode, monkeypatch):
+    # Shadow idle admission must follow this actual scheduler behavior, rather
+    # than treating an attempt count as an authoritative terminal state.
+    # This is the CAPTURE_RETRY_CAP_ENFORCED rollback; the enforcing default is
+    # the next test. Either way a due retry is still promoted: the cap applies
+    # only at lease expiry, so the shadow busy estimator stays correct.
+    monkeypatch.setenv('CAPTURE_RETRY_CAP_ENFORCED', 'false')
+    monkeypatch.setenv('CAPTURE_COVERAGE_MODE', mode)
+    store = MemoryStore()
+    queue = Scheduler(store)
+    queue.enqueue(item('at-cap'), 0)
+    lease = queue.pull(0)[0]
+    job = store.rows['jobs', 'at-cap']
+    job['attempt'] = job['policy_parts']['scheduler']['max_attempts']
+    cap = job['attempt']
+    assert queue.recover(LEASE_SECONDS + 1) == 1
+    retry = store.rows['jobs', 'at-cap']
+    assert retry['state'] == 'retry' and retry['attempt'] == cap
+    due = retry['available_at']
+    assert queue.recover(due) == 1
+    next_lease = queue.pull(due)[0]
+    assert next_lease.attempt == cap + 1
+    assert next_lease.token != lease.token
+
+
+@pytest.mark.parametrize('mode', ['off', 'shadow'])
+def test_enforced_cap_quarantines_at_cap_lease_expiry(mode, monkeypatch):
+    # CAPTURE_RETRY_CAP_ENFORCED=true (default off): the at-cap expiry is a
+    # retained hold. The unset default keeps retrying, as the test above shows.
+    monkeypatch.setenv('CAPTURE_RETRY_CAP_ENFORCED', 'true')
+    monkeypatch.setenv('CAPTURE_COVERAGE_MODE', mode)
+    store = MemoryStore()
+    queue = Scheduler(store)
+    queue.enqueue(item('at-cap'), 0)
+    queue.pull(0)
+    job = store.rows['jobs', 'at-cap']
+    job['attempt'] = job['policy_parts']['scheduler']['max_attempts']
+    assert queue.recover(LEASE_SECONDS + 1) == 1
+    held = store.rows['jobs', 'at-cap']
+    assert held['state'] == 'quarantined' and held['recovery_state'] == 'held'
+    assert held['quarantine_diagnostic'] == {
+        'exception_class': 'lease_expired',
+        'stage': 'scheduler',
+        'worker_reason': 'unknown',
+        'provider_error': 'unknown',
+        'artifact_kind': 'unknown',
+    }
+    assert held['audio_uri']
+
+
+def test_allowance_repark_is_idle_until_scheduler_takes_a_live_lease(monkeypatch):
+    monkeypatch.setenv("BATCH_ALLOWANCE_PARK_ENABLED", "off")
+    store = MemoryStore()
+    queue = Scheduler(store)
+    queue.enqueue(item('held-shadow-probe'), 0)
+    lease = queue.pull(0)[0]
+    assert queue.defer(
+        'held-shadow-probe',
+        lease.token,
+        1,
+        retry_after=3600,
+        held_reason='allowance_exhausted',
+        admission_refused=True,
+    )
+
+    def busy_at(now):
+        rows = [row for (table, key), row in store.rows.items() if table == 'jobs']
+        return pool_busy(metadata_client(rows), 'batch_pipeline_dev', now=now)
+
+    due = store.rows['jobs', 'held-shadow-probe']['available_at']
+    assert not busy_at(due)
+    assert queue.recover(due) == 1
+    assert store.rows['jobs', 'held-shadow-probe']['state'] == 'ready'
+    assert not busy_at(due)
+    next_lease = queue.pull(due)[0]
+    assert next_lease.token != lease.token
+    assert busy_at(due)  # Live leases retain priority during re-evaluation/dispatch.
+
+
 def test_failures_stop_at_default_ceiling_without_fabricating_result():
     store = MemoryStore()
     queue = Scheduler(store)
@@ -214,11 +538,68 @@ def test_failures_stop_at_default_ceiling_without_fabricating_result():
     assert job['state'] == 'quarantined' and not job['merge_pending']
     assert job['quarantine_reason'] == 'worker_failed' and job['recovery_state'] == 'held'
     assert 'retry_started_at' not in job and 'result' not in job
+    assert job['audio_uri'] == 'gs://synthetic/a'  # retained source for fenced operator recovery
     assert queue.recover(99999) == 0 and queue.pull(99999) == []
     assert not queue.redrive_dead('a', 99999)
     assert not queue.complete(WorkResult('a', 'gs://results/stale'), lease.token, 99999)
     assert OrderedMerge(store).commit_next('heavy', 99999) is None
     assert ('results', 'a') not in store.rows
+
+
+def test_contention_backoff_returns_prior_leases_and_suppresses_hot_repull(monkeypatch):
+    from database.firestore_transaction_retry import FirestoreContentionExhausted
+    from utils.batch_pipeline import scheduler as scheduler_module
+
+    now = [100.0]
+    monkeypatch.setattr(scheduler_module, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(scheduler_module.random, 'random', lambda: 0.0)
+    queue = Scheduler(MemoryStore())
+    lease = LeasedWork(item('leased'), 'synthetic-token', 1, 120.0)
+    pull_one = Mock(side_effect=[[lease], FirestoreContentionExhausted('bounded'), []])
+    monkeypatch.setattr(queue, '_pull_one', pull_one)
+
+    assert queue.pull(0, 2) == [lease]
+    assert queue._contention_backoff_until == 100.5
+    assert queue.pull(1) == []
+    assert pull_one.call_count == 2
+    now[0] = 100.5
+    assert queue.pull(1) == []
+    assert pull_one.call_count == 3
+    assert queue._contention_failures == 0
+
+
+def test_overlapping_pull_cannot_clear_a_newer_contention_backoff(monkeypatch):
+    from database.firestore_transaction_retry import FirestoreContentionExhausted
+    from utils.batch_pipeline import scheduler as scheduler_module
+
+    now = [100.0]
+    monkeypatch.setattr(scheduler_module, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(scheduler_module.random, 'random', lambda: 0.0)
+    queue = Scheduler(MemoryStore())
+    entered = Event()
+    finish = Event()
+
+    def pull_one(*_args, **_kwargs):
+        if current_thread().name == 'overlapping-pull':
+            entered.set()
+            assert finish.wait(timeout=5)
+            return None
+        raise FirestoreContentionExhausted('bounded')
+
+    monkeypatch.setattr(queue, '_pull_one', pull_one)
+    overlapping_pull = Thread(name='overlapping-pull', target=lambda: queue.pull(0))
+    overlapping_pull.start()
+    assert entered.wait(timeout=5)
+
+    assert queue.pull(1) == []
+    cooldown = queue._contention_backoff_until
+    assert cooldown == 100.5
+
+    finish.set()
+    overlapping_pull.join(timeout=5)
+    assert not overlapping_pull.is_alive()
+    assert queue._contention_backoff_until == cooldown
+    assert queue.pull(2) == []
 
 
 def test_out_of_order_completion_and_idempotent_ordered_commit():
@@ -283,7 +664,38 @@ def test_priority_respects_existing_lane():
         priority_for('unknown', 1)
 
 
-def test_expired_leases_never_terminal_state_ordered_head():
+def test_catch_up_inside_the_fresh_lane_leases_after_fresh_uploads(monkeypatch):
+    monkeypatch.delenv('BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED', raising=False)
+    assert priority_for('fresh', 600) == Priority.FRESH
+    assert priority_for('fresh', 601) == Priority.RECENT
+    assert priority_for('fresh', 5 * 3600) == Priority.RECENT
+    assert priority_for('fresh', float('nan')) == Priority.FRESH
+    monkeypatch.setenv('BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED', 'false')
+    assert priority_for('fresh', 5 * 3600) == Priority.FRESH
+
+
+def test_fresh_upload_leases_ahead_of_the_same_owners_catch_up_fifo(monkeypatch):
+    monkeypatch.delenv('BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED', raising=False)
+    queue = Scheduler(MemoryStore())
+    for n in range(20):
+        queue.enqueue(item(f'c{n}', priority=priority_for('fresh', 3600)), 0)
+    queue.enqueue(item('fresh', capture=2, priority=priority_for('fresh', 60)), 0)
+    assert queue.pull(1, 1)[0].item.segment_id == 'fresh'
+
+
+def test_admission_classifies_fresh_capture_by_capture_end():
+    store = MemoryStore()
+    queue = Scheduler(store)
+    queue.enqueue(item('fresh', capture=1000, duration=60), 1000 + 60 + 600)
+    queue.enqueue(item('catch_up', capture=1000, duration=60), 1000 + 60 + 601)
+    assert store.rows['jobs', 'fresh']['fresh_capture'] is True
+    assert store.rows['jobs', 'catch_up']['fresh_capture'] is False
+
+
+def test_expired_leases_never_terminal_state_ordered_head(monkeypatch):
+    # CAPTURE_RETRY_CAP_ENFORCED rollback. The enforcing default quarantines at
+    # the cap: test_enforced_cap_quarantines_at_cap_lease_expiry.
+    monkeypatch.setenv('CAPTURE_RETRY_CAP_ENFORCED', 'false')
     store = MemoryStore()
     queue = Scheduler(store)
     queue.enqueue(item('a'), 0)
@@ -365,34 +777,6 @@ def test_capacity_reserves_fresh_slots_and_rejects_stale_slack():
     assert queue.pull(31, capacity=PoolCapacity(31, 1))[0].item.segment_id == 'deep'
 
 
-def test_shared_live_requires_short_exclusive_slack_and_default_off_gate(monkeypatch):
-    from utils.batch_pipeline.capacity import PoolCapacity
-
-    queue = Scheduler(MemoryStore(), pool='live')
-    queue.enqueue(item('long', duration=3600), 0)
-    queue.enqueue(item('over-boundary', owner='over-boundary', duration=120.001, unit_kind='capture_span'), 0)
-    queue.enqueue(item('short', owner='short', duration=120, unit_kind='capture_span'), 0)
-    capacity = PoolCapacity(10, 1, shared_with_live=True, memory_headroom_bytes=8 * 1024**3, gpu_id='gpu-test')
-    monkeypatch.delenv('BATCH_PIPELINE_SHARED_LIVE_ENABLED', raising=False)
-    assert queue.pull(10, capacity=capacity) == []
-    monkeypatch.setenv('BATCH_PIPELINE_SHARED_LIVE_ENABLED', 'true')
-    assert queue.pull(10, capacity=capacity) == []  # admitted policy remains off
-    queue = Scheduler(MemoryStore(), pool='live')
-    queue.enqueue(item('short', owner='short', duration=120, unit_kind='capture_span'), 0)
-    assert [v.item.segment_id for v in queue.pull(10, 32, capacity=capacity)] == ['short']
-    assert queue.pull(10, capacity=capacity) == []
-    from dataclasses import replace
-
-    for unsafe in (
-        replace(capacity, live_queue_age_seconds=1),
-        replace(capacity, gpu_utilization=0.5),
-        replace(capacity, memory_headroom_bytes=0),
-        replace(capacity, available_slots=2),
-        replace(capacity, gpu_id=None),
-    ):
-        assert queue.pull(10, capacity=unsafe) == []
-
-
 def test_capacity_never_spends_reserved_fresh_slots_on_multiple_backfill_items():
     from utils.batch_pipeline.contracts import PoolCapacity
 
@@ -418,64 +802,71 @@ def test_per_pool_unit_ceiling_and_malformed_capacity_fail_closed():
         assert queue.pull(10, capacity=capacity) == []
 
 
-def test_shared_gpu_exclusivity_survives_completion_and_lease_expiry(monkeypatch):
+def test_frame_exact_hour_with_clock_noise_leases_at_hour_ceiling():
+    # Prod 2026-11-01: record units are end - start of epoch clocks, so a full
+    # hour admitted as 3600.0000005s parked four owners' FIFOs for up to 40h.
     from utils.batch_pipeline.contracts import PoolCapacity
 
-    monkeypatch.setenv('BATCH_PIPELINE_SHARED_LIVE_ENABLED', 'true')
-    store = MemoryStore()
-    first, second = Scheduler(store, pool='live'), Scheduler(store, pool='live')
-    for name in ('a', 'b', 'c'):
-        first.enqueue(item(name, owner=name, unit_kind='capture_span'), 0)
-
-    def capacity(now):
-        return PoolCapacity(now, 1, shared_with_live=True, memory_headroom_bytes=8 * 1024**3, gpu_id='same-gpu')
-
-    lease = first.pull(1, capacity=capacity(1))[0]
-    assert second.pull(1, capacity=capacity(1)) == []
-    name = lease.item.segment_id
-    assert first.heartbeat(name, lease.token, 60)
-    assert first.complete(WorkResult(name, f'gs://results/{name}'), lease.token, 61)
-    # Result completion alone cannot attest that asynchronous CUDA is idle.
-    assert second.pull(61, capacity=capacity(61)) == []
-    assert not first.acknowledge_gpu_idle('same-gpu', 'stale-token')
-    assert first.acknowledge_gpu_idle('same-gpu', lease.token)
-    assert first.acknowledge_gpu_idle('same-gpu', lease.token)
-    next_lease = second.pull(61, capacity=capacity(61))[0]
-    assert not first.acknowledge_gpu_idle('same-gpu', lease.token)
-    assert first.recover(182) == 1
-    # Expiry fences the old job, but never preempts/re-admits the physical GPU.
-    assert first.pull(182, capacity=capacity(182)) == []
-    assert second.acknowledge_gpu_idle('same-gpu', next_lease.token)
-    assert first.pull(182, capacity=capacity(182))[0].item.segment_id not in {name, next_lease.item.segment_id}
+    queue = Scheduler(MemoryStore())
+    queue.enqueue(item('hour', duration=3600 + 4.76837158203125e-07), 0)
+    queue.enqueue(item('later', duration=30, capture=2), 0)
+    capacity = PoolCapacity(10, 1, max_item_seconds=3600)
+    assert queue.pull(10, capacity=capacity)[0].item.segment_id == 'hour'
+    assert queue.pull(10, capacity=capacity)[0].item.segment_id == 'later'
 
 
-def test_conversation_kind_never_runs_on_live_pool_even_when_short(monkeypatch):
+def test_parked_heads_are_counted_by_bounded_reason(monkeypatch):
+    from dataclasses import replace
+    from prometheus_client import CollectorRegistry
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
     from utils.batch_pipeline.contracts import PoolCapacity
+    from utils.batch_pipeline.metrics import QueueMetrics
 
-    monkeypatch.setenv('BATCH_PIPELINE_SHARED_LIVE_ENABLED', 'true')
-    queue = Scheduler(MemoryStore(), pool='live')
-    queue.enqueue(item('short-conversation', duration=30), 0)
-    capacity = PoolCapacity(1, 1, shared_with_live=True, memory_headroom_bytes=8 * 1024**3, gpu_id='gpu-kind')
-    assert queue.pull(1, capacity=capacity) == []
-    assert queue.pull(1) == []
-    assert queue.pull(1, capacity=PoolCapacity(1, 1)) == []
-    assert Scheduler(queue.store).pull(1, capacity=capacity) == []
-    assert Scheduler(queue.store).pull(1)[0].item.unit_kind == 'conversation'
+    registry = CollectorRegistry()
+    queue = Scheduler(MemoryStore(), metrics=QueueMetrics(registry))
+    queue.enqueue(item('long', duration=3601), 0)
+    queue.enqueue(replace(item('fenced', owner=colliding_owner('heavy')), conversation_id='deleted'), 0)
+    check = MemoryTransaction.check_privacy
+
+    def privacy(tx, uid, conversation_ids=(), expected_generation=None):
+        if 'deleted' in conversation_ids:
+            raise BatchPrivacyBlocked('synthetic deletion')
+        return check(tx, uid, conversation_ids, expected_generation)
+
+    monkeypatch.setattr(MemoryTransaction, 'check_privacy', privacy)
+    assert queue.pull(10, capacity=PoolCapacity(10, 1, max_item_seconds=3600)) == []
+    scope = {'priority': 'deep', 'worker_release': 'unscoped', 'namespace': 'unscoped'}
+    sample = 'omi_batch_pipeline_head_parked_total'
+    assert registry.get_sample_value(sample, {**scope, 'reason': 'pool_duration'}) == 1
+    assert registry.get_sample_value(sample, {**scope, 'reason': 'privacy'}) == 1
 
 
-def test_shards_weight_service_by_active_owner_count_and_preserve_global_priority():
+@pytest.mark.parametrize('multi_lease', [False, True])
+def test_shards_weight_service_by_active_owner_count_and_preserve_global_priority(monkeypatch, multi_lease):
+    monkeypatch.setenv('BATCH_PULL_MULTI_LEASE_ENABLED', str(multi_lease).lower())
     store = MemoryStore()
     queue = Scheduler(store)
     other = colliding_owner('heavy')
     assert scheduler_control_key(owner_key('light')) != scheduler_control_key(owner_key('heavy'))
     for owner in ('heavy', other, 'light'):
-        for n in range(12):
+        for n in range(24):
             queue.enqueue(item(f'{owner}-{n}', owner=owner), 0)
     queue.enqueue(item('fresh-across-shards', owner='fresh', priority=Priority.FRESH), 0)
     assert queue.pull(1)[0].item.segment_id == 'fresh-across-shards'
-    pulled = queue.pull(1, 18)
-    counts = {uid: sum(v.item.owner_id == uid for v in pulled) for uid in ('heavy', other, 'light')}
-    assert set(counts.values()) == {6}
+    if not multi_lease:
+        pulled = queue.pull(1, 18)
+        counts = {uid: sum(v.item.owner_id == uid for v in pulled) for uid in ('heavy', other, 'light')}
+        assert set(counts.values()) == {6}
+    else:
+        # Each transaction leases up to the batch from one shard and charges
+        # service per lease, so per-owner shares drift by at most one batch
+        # and the owner-count weighting restores them on the next shard turn.
+        counts = {uid: 0 for uid in ('heavy', other, 'light')}
+        for _ in range(4):
+            for lease in queue.pull(1, 9):
+                counts[lease.item.owner_id] += 1
+            assert max(counts.values()) - min(counts.values()) <= 9
+        assert min(counts.values()) >= 9
     assert ('control', 'scheduler') not in store.rows
     assert len([key for table, key in store.rows if table == 'control']) >= 2
 
@@ -624,28 +1015,17 @@ def test_head_lookup_budget_is_shared_by_all_visited_owners(monkeypatch):
     assert len(calls) == 1
 
 
-@pytest.mark.parametrize(
-    'pool,kind,duration', [('batch', 'capture_span', 121), ('live', 'capture_span', 121), ('live', 'conversation', 10)]
-)
-def test_unleasable_merge_head_never_splices_ahead_of_eligible_fifo(monkeypatch, pool, kind, duration):
+def test_unleasable_merge_head_never_splices_ahead_of_eligible_fifo(monkeypatch):
     from dataclasses import replace
     from utils.batch_pipeline.contracts import PoolCapacity
 
     monkeypatch.setenv('BATCH_PIPELINE_HEAD_PRIORITY_ENABLED', 'true')
-    monkeypatch.setenv('BATCH_PIPELINE_SHARED_LIVE_ENABLED', 'true')
     store = MemoryStore()
-    queue = Scheduler(store, pool=pool)
+    queue = Scheduler(store)
     queue.enqueue(replace(item('fifo', capture=20, duration=10), unit_kind='capture_span'), 0)
-    queue.enqueue(replace(item('head', capture=10, duration=duration), unit_kind=kind), 0)
+    queue.enqueue(replace(item('head', capture=10, duration=121), unit_kind='capture_span'), 0)
     queue.enqueue(replace(item('tail', capture=30, duration=10), unit_kind='capture_span'), 0)
-    capacity = PoolCapacity(
-        1,
-        1,
-        max_item_seconds=120,
-        shared_with_live=pool == 'live',
-        memory_headroom_bytes=8 * 1024**3,
-        gpu_id='head-priority-gpu',
-    )
+    capacity = PoolCapacity(1, 1, max_item_seconds=120)
     lease = queue.pull(1, capacity=capacity)[0]
     assert lease.item.segment_id == 'fifo'
     key = f'{int(Priority.DEEP)}_{owner_key("heavy")}'
@@ -792,6 +1172,41 @@ def test_post_commit_telemetry_failure_never_drops_an_issued_lease(monkeypatch):
     assert all(store.rows['jobs', v.item.segment_id]['token'] == v.token for v in pulled)
 
 
+def test_packing_sample_runs_after_commit_and_cohort_completes_once(monkeypatch):
+    from prometheus_client import CollectorRegistry
+    from utils.batch_pipeline import scheduler as module
+    from utils.batch_pipeline.metrics import QueueMetrics
+
+    registry = CollectorRegistry()
+    metrics = QueueMetrics(registry)
+    store = MemoryStore()
+    queue = Scheduler(store, metrics=metrics)
+    sampled = []
+
+    def observe(sample_store, owner, segment, priority, attempt, when, ceiling, later):
+        assert sample_store.rows['jobs', segment]['state'] == 'leased'
+        sampled.append(segment)
+        raise RuntimeError('diagnostics unavailable')
+
+    monkeypatch.setattr(module, 'packing_sampled', lambda token, rate: rate > 0)
+    monkeypatch.setattr(metrics.packing, 'observe', observe)
+    monkeypatch.setenv('BATCH_PIPELINE_PACKING_SAMPLE_RATE', '0')
+    queue.enqueue(item('off'), 0)
+    assert queue.pull(1)[0].item.segment_id == 'off'
+    assert sampled == []
+    monkeypatch.setenv('BATCH_PIPELINE_PACKING_SAMPLE_RATE', '0.001')
+    queue.enqueue(item('on', capture=2), 2)
+    store.rows['jobs', 'on']['packing_observation'] = {'version': 1, 'entitlement': 'trial', 'age': '1h_to_6h'}
+    lease = queue.pull(3)[0]
+    assert lease.item.segment_id == 'on' and sampled == ['on']
+    assert 'packing_observation' not in lease.item.to_dict()
+    result = WorkResult('on', 'gs://results/on')
+    assert queue.complete(result, lease.token, 4)
+    assert queue.complete(result, lease.token, 5)
+    labels = {'event': 'completed', 'entitlement': 'trial', 'source_age': '1h_to_6h'}
+    assert registry.get_sample_value('omi_batch_pipeline_packing_cohort_units_total', labels) == 1
+
+
 def test_release_expires_lease_now_with_expiry_semantics_and_fences_stale_tokens():
     store = MemoryStore()
     queue = Scheduler(store)
@@ -812,3 +1227,137 @@ def test_release_expires_lease_now_with_expiry_semantics_and_fences_stale_tokens
     assert queue.complete(WorkResult('a', 'gs://results/a'), second.token, 8)
     assert not queue.release('a', second.token, 9)  # Published work is never released.
     assert store.rows['jobs', 'a']['state'] == 'result_ready'
+
+
+def _count_control_puts(monkeypatch):
+    puts = []
+    original = MemoryTransaction.put
+
+    def put(self, table, key, value):
+        if table == 'control':
+            puts.append(key)
+        return original(self, table, key, value)
+
+    monkeypatch.setattr(MemoryTransaction, 'put', put)
+    return puts
+
+
+def test_steady_state_admission_does_not_rewrite_its_control_shard(monkeypatch):
+    # Every admission and every pull wrote the same 64 shared shards; an identical rewrite
+    # only turned concurrent admissions and pulls into commit conflicts.
+    monkeypatch.delenv('BATCH_SKIP_UNCHANGED_CONTROL_WRITE_ENABLED', raising=False)
+    store = MemoryStore()
+    queue = Scheduler(store)
+    puts = _count_control_puts(monkeypatch)
+    shard = scheduler_control_key(owner_key('heavy'))
+
+    queue.enqueue(item('a', capture=1), now=10)
+    assert puts == [shard]  # joins the ring and activates the shard: a real change
+    before = deepcopy(store.rows['control', shard])
+
+    queue.enqueue(item('b', capture=2), now=11)
+    assert puts == [shard]  # already in the ring, shard active, no backoff to clear
+    assert store.rows['control', shard] == before
+    assert store.rows['jobs', 'b']['state'] == 'ready'
+    assert store.rows['jobs', 'a']['next'] == 'b'
+
+
+def test_admission_still_writes_control_when_the_shard_changes(monkeypatch):
+    monkeypatch.delenv('BATCH_SKIP_UNCHANGED_CONTROL_WRITE_ENABLED', raising=False)
+    store = MemoryStore()
+    queue = Scheduler(store)
+    puts = _count_control_puts(monkeypatch)
+    shard = scheduler_control_key(owner_key('heavy'))
+    queue.enqueue(item('a', capture=1), now=10)
+
+    # A second owner on the same shard joins its ring.
+    mate = colliding_owner('heavy')
+    queue.enqueue(item('m', owner=mate, capture=1), now=11)
+    assert puts == [shard, shard]
+    assert f"{int(Priority.DEEP)}_{owner_key(mate)}" in store.rows['control', shard]['rings'][str(int(Priority.DEEP))]
+
+    # A pull backoff on the shard is cleared by new work.
+    store.rows['control', shard][f'p{int(Priority.DEEP)}_batch_available_at'] = 1000.0
+    queue.enqueue(item('c', capture=3), now=12)
+    assert puts == [shard, shard, shard]
+    assert store.rows['control', shard][f'p{int(Priority.DEEP)}_batch_available_at'] == 12
+
+
+def test_control_write_kill_switch_restores_the_unconditional_write(monkeypatch):
+    monkeypatch.setenv('BATCH_SKIP_UNCHANGED_CONTROL_WRITE_ENABLED', 'false')
+    store = MemoryStore()
+    queue = Scheduler(store)
+    puts = _count_control_puts(monkeypatch)
+    queue.enqueue(item('a', capture=1), now=10)
+    queue.enqueue(item('b', capture=2), now=11)
+    assert len(puts) == 2
+
+
+def test_committed_queue_flow_counts_runnable_ownership_and_skips_blind_writes(monkeypatch):
+    from types import SimpleNamespace
+    from database import batch_pipeline_queue_flow as flow
+
+    events = []
+    monkeypatch.setattr(flow, 'record_queue_rows', lambda queue, event, count: events.append((queue, event, count)))
+    job, peer, blind = ('jobs', 'one'), ('jobs', 'two'), ('jobs', 'blind')
+    route = {'stt_route': {'stt_route': 'provider'}, 'fresh_capture': False}
+    view = SimpleNamespace(
+        cache={job: {'state': 'leased'}, peer: {'state': 'provider_running', **route}},
+        writes={job: {'state': 'allowance_held'}, blind: {'state': 'ready'}},
+        patches={peer: {'state': 'result_ready'}},
+        provider_admissions={'one'},
+    )
+    flow.observe_commit(view)
+    assert sorted(events) == sorted(
+        [
+            ('batch_jobs', 'parked', 1),
+            ('batch_allowance', 'parked', 1),
+            ('batch_backlog_release', 'in', 1),
+            ('provider_stt_outbox', 'in', 1),
+        ]
+    )
+    events.clear()
+    view.cache = {job: {'state': 'retry'}, peer: {'state': 'result_ready', **route}}
+    view.writes = {job: {'state': 'leased'}}
+    view.patches = {peer: {'state': 'committed'}}
+    view.provider_admissions.clear()
+    flow.observe_commit(view)
+    assert events == [('batch_backlog_release', 'done', 1)]
+
+
+def test_each_committed_row_measures_its_own_stage_admission(monkeypatch):
+    from types import SimpleNamespace
+    from database import batch_pipeline_queue_flow as flow
+
+    observations = []
+
+    def observe(queue, event, count=1, **age):
+        if event == 'done':
+            observations.append((queue, count, age))
+
+    monkeypatch.setattr(flow, 'record_queue_rows', observe)
+    cache = {
+        ('jobs', 'a'): {'state': 'leased', 'enqueued_at': 10, 'available_at': 90},
+        ('jobs', 'b'): {'state': 'retry', 'enqueued_at': 20, 'retry_started_at': 85},
+        ('jobs', 'c'): {'state': 'result_ready', 'ready_at': 55, 'enqueued_at': 3},
+        ('jobs', 'd'): {'state': 'result_ready', 'enqueued_at': 4},
+        ('results', 'e'): {'projection_state': 'persisted', 'committed_at': 60, 'projection_finish_due_at': 99},
+    }
+    view = SimpleNamespace(
+        cache=cache,
+        writes={},
+        provider_admissions=set(),
+        patches={
+            key: {'projection_state': 'erased'} if key[0] == 'results' else {'state': 'committed'} for key in cache
+        },
+    )
+    flow.observe_commit(view)
+    assert sorted(
+        (queue, count, age.get('accepted_at', 0), age.get('disposition', '')) for queue, count, age in observations
+    ) == [
+        ('batch_jobs', 1, 10, 'done'),
+        ('batch_jobs', 1, 20, 'done'),
+        ('batch_projection', 1, 60, 'deleted'),
+        ('batch_result_ready', 1, 0, ''),
+        ('batch_result_ready', 1, 55, 'released'),
+    ]

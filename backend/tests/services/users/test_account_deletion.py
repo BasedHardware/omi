@@ -94,6 +94,16 @@ def _default_to_no_legal_hold(monkeypatch):
     """
 
     monkeypatch.setattr(account_deletion, 'assert_account_deletion_permitted', MagicMock())
+    # Existing cases below exercise the immediate kill-switch path. Grace
+    # behavior is covered separately with the flag explicitly enabled.
+    monkeypatch.setenv('DIRECTORY_ROUTING_MODE', 'off')
+    for suffix in ('DSN', 'HOST', 'DATABASE', 'USER'):
+        monkeypatch.delenv(f'DIRECTORY_PG_{suffix}', raising=False)
+    monkeypatch.setattr(account_deletion, 'purge_owner_planes', lambda uid: {'status': 'noop'})
+    monkeypatch.setattr(account_deletion, 'purge_owner_lake_content', MagicMock())
+    monkeypatch.setattr(account_deletion, 'destroy_owner_lake_keys', MagicMock())
+    monkeypatch.setenv('ACCOUNT_DELETION_GRACE_ENABLED', 'false')
+    monkeypatch.setattr(account_deletion.deletion_grace_db, 'promote_grace_to_immediate', lambda _uid: None)
     monkeypatch.setattr(account_deletion, 'acquire_destructive_operation', MagicMock())
     monkeypatch.setattr(account_deletion, 'finish_destructive_operation', MagicMock())
     # A previously collected test may have imported the real users module
@@ -109,6 +119,7 @@ def _default_to_no_legal_hold(monkeypatch):
     monkeypatch.setattr(account_deletion.users_db, 'heartbeat_user_deletion_wipe', MagicMock())
     monkeypatch.setattr(account_deletion.users_db, 'mark_user_deletion_auth_deleted', MagicMock())
     monkeypatch.setattr(account_deletion.firebase_auth, 'get_user', MagicMock(return_value=SimpleNamespace(uid='uid1')))
+    monkeypatch.setattr(account_deletion.firebase_auth, 'revoke_refresh_tokens', MagicMock())
     monkeypatch.setattr(
         account_deletion.firebase_auth, 'UserNotFoundError', type('UserNotFoundError', (Exception,), {})
     )
@@ -263,6 +274,7 @@ def _configure_compute_cleanup(monkeypatch, client):
 
 @pytest.fixture(autouse=True)
 def _stub_new_external_cleanup_boundaries(monkeypatch):
+    monkeypatch.setattr(account_deletion.vector_db, 'delete_all_user_vector_copies', MagicMock())
     monkeypatch.setattr(account_deletion.vector_db, 'index', object())
     monkeypatch.setattr(account_deletion, 'get_conversation_ids', MagicMock(return_value=[]))
     monkeypatch.setattr(account_deletion, 'get_conversation_photos', MagicMock(return_value=[]))
@@ -965,7 +977,12 @@ def test_start_account_deletion_preserves_order_and_enqueues_background_wipe(mon
 
     result = account_deletion.start_account_deletion('uid1', reason='unused', reason_details='details')
 
-    assert result == {'status': 'ok', 'message': 'Account deletion started'}
+    assert result == {
+        'status': 'ok',
+        'message': 'Account deletion started',
+        'pending_deletion': False,
+        'wipe_at': None,
+    }
     assert calls == [
         ('wipe_intent', 'uid1'),
         ('feedback', 'uid1', 'unused', 'details'),
@@ -988,17 +1005,18 @@ def test_start_account_deletion_enqueues_cloud_task_when_enabled(monkeypatch):
 
     result = account_deletion.start_account_deletion('uid1')
 
-    assert result == {'status': 'ok', 'message': 'Account deletion started'}
+    assert result == {
+        'status': 'ok',
+        'message': 'Account deletion started',
+        'pending_deletion': False,
+        'wipe_at': None,
+    }
     enqueue.assert_called_once_with('job-1')
     submit.assert_not_called()
 
 
 def test_start_account_deletion_accepts_durable_intent_when_cloud_task_enqueue_fails(monkeypatch):
-    """A queue NotFound must leave every irreversible boundary untouched.
-
-    The persisted marker is deliberately retained as ``failed`` so the
-    reconciler can recover delivery later; queue dispatch is an acceleration.
-    """
+    """A queue NotFound retains the durable marker for reconciliation."""
     monkeypatch.setattr(
         account_deletion.users_db, 'mark_user_deletion_wipe_intent', MagicMock(return_value=_new_wipe_intent())
     )
@@ -1015,7 +1033,12 @@ def test_start_account_deletion_accepts_durable_intent_when_cloud_task_enqueue_f
 
     result = account_deletion.start_account_deletion('uid1')
 
-    assert result == {'status': 'ok', 'message': 'Account deletion started'}
+    assert result == {
+        'status': 'ok',
+        'message': 'Account deletion started',
+        'pending_deletion': False,
+        'wipe_at': None,
+    }
     account_deletion.users_db.mark_user_deletion_wipe_started.assert_not_called()
     account_deletion.users_db.mark_user_deletion_wipe_failed.assert_called_once_with('uid1')
     account_deletion.auth.delete_account.assert_not_called()
@@ -1068,13 +1091,13 @@ def test_start_account_deletion_blocks_when_subscription_lookup_fails(monkeypatc
     monkeypatch.setattr(account_deletion, 'submit_with_context', submit)
     monkeypatch.setattr(account_deletion.time, 'sleep', lambda *_: None)
 
-    result = account_deletion.start_account_deletion('uid1')
+    with pytest.raises(account_deletion.DeletionBillingError):
+        account_deletion.start_account_deletion('uid1')
 
-    assert result['status'] == 'ok'
     account_deletion.users_db.mark_user_deletion_billing_failed.assert_not_called()
     account_deletion.users_db.get_user_subscription.assert_not_called()
     account_deletion.auth.delete_account.assert_not_called()
-    submit.assert_called_once()
+    submit.assert_not_called()
 
 
 def test_start_account_deletion_blocks_when_stripe_cancel_returns_none(monkeypatch):
@@ -1098,7 +1121,7 @@ def test_start_account_deletion_blocks_when_stripe_cancel_returns_none(monkeypat
     assert result['status'] == 'ok'
     account_deletion.users_db.mark_user_deletion_billing_failed.assert_not_called()
     account_deletion.users_db.get_user_subscription.assert_not_called()
-    account_deletion.stripe_utils.cancel_subscription_for_account_deletion.assert_not_called()
+    account_deletion.stripe_utils.cancel_subscription_for_account_deletion.assert_called_once_with('sub_123')
     account_deletion.auth.delete_account.assert_not_called()
     submit.assert_called_once()
 
@@ -1149,8 +1172,8 @@ def test_start_account_deletion_raises_when_atomic_pending_intent_fails_before_a
     submit.assert_not_called()
 
 
-def test_start_account_deletion_never_calls_firebase_in_the_request_thread(monkeypatch):
-    """Firebase deletion belongs only to the claimed durable worker."""
+def test_start_account_deletion_never_deletes_firebase_in_the_request_thread(monkeypatch):
+    """Firebase Auth deletion belongs only to the claimed durable worker."""
     monkeypatch.setattr(account_deletion.users_db, 'get_existing_user_subscription', MagicMock(return_value=None))
     monkeypatch.setattr(
         account_deletion.users_db, 'mark_user_deletion_wipe_intent', MagicMock(return_value=_new_wipe_intent())
@@ -1207,7 +1230,12 @@ def test_start_account_deletion_joins_existing_wipe_without_dispatch(monkeypatch
 
     result = account_deletion.start_account_deletion('uid1')
 
-    assert result == {'status': 'ok', 'message': 'Account deletion started'}
+    assert result == {
+        'status': 'ok',
+        'message': 'Account deletion started',
+        'pending_deletion': False,
+        'wipe_at': None,
+    }
     mark_started.assert_not_called()
     enqueue.assert_not_called()
 
@@ -1225,12 +1253,276 @@ def test_start_account_deletion_does_not_dispatch_when_atomic_claim_loses(monkey
 
     result = account_deletion.start_account_deletion('uid1')
 
-    assert result == {'status': 'ok', 'message': 'Account deletion started'}
+    assert result == {
+        'status': 'ok',
+        'message': 'Account deletion started',
+        'pending_deletion': False,
+        'wipe_at': None,
+    }
     enqueue.assert_not_called()
 
 
-def test_background_wipe_user_data_preserves_order(monkeypatch):
+def test_start_account_deletion_uses_opted_in_grace_without_dispatch(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    monkeypatch.setenv('ACCOUNT_DELETION_GRACE_ENABLED', 'true')
+    monkeypatch.setenv('ACCOUNT_DELETION_GRACE_WINDOW_DAYS', '14')
+    monkeypatch.setattr(account_deletion, 'account_deletion_grace_window', lambda: timedelta(days=14))
+    monkeypatch.setattr(
+        account_deletion.deletion_grace_db,
+        'mark_user_deletion_grace_intent',
+        lambda uid, due: {
+            'wipe_job_id': 'grace-job',
+            'dispatch_claimed': True,
+            'mode': 'created',
+            'wipe_status': 'pending_deletion',
+            'wipe_due_at': due,
+        },
+    )
+    actions = MagicMock()
+    monkeypatch.setattr(account_deletion, '_run_immediate_deletion_steps', actions)
+    monkeypatch.setattr(
+        account_deletion.deletion_grace_db, 'mark_user_deletion_grace_actions_complete', MagicMock(return_value=True)
+    )
+    marker = {
+        'wipe_status': 'pending_deletion',
+        'wipe_due_at': datetime.now(timezone.utc) + timedelta(days=14),
+        'grace_actions_complete': True,
+    }
+    monkeypatch.setattr(account_deletion.deletion_marker_db, 'read_account_deletion_marker', lambda _uid: marker)
+    enqueue = MagicMock()
+    monkeypatch.setattr(account_deletion, 'enqueue_deletion_wipe', enqueue)
+    submit = MagicMock()
+    monkeypatch.setattr(account_deletion, 'submit_with_context', submit)
+
+    result = account_deletion.start_account_deletion('uid1', grace=True)
+
+    assert result['pending_deletion'] is True
+    assert result['wipe_at'] is not None
+    actions.assert_called_once_with('uid1')
+    enqueue.assert_not_called()
+    submit.assert_not_called()
+
+
+def test_start_account_deletion_erase_now_overrides_enabled_grace(monkeypatch):
+    monkeypatch.setenv('ACCOUNT_DELETION_GRACE_ENABLED', 'true')
+    monkeypatch.setattr(
+        account_deletion.users_db, 'mark_user_deletion_wipe_intent', MagicMock(return_value=_new_wipe_intent())
+    )
+    actions = MagicMock()
+    monkeypatch.setattr(account_deletion, '_run_immediate_deletion_steps', actions)
+    enqueue = MagicMock()
+    monkeypatch.setattr(account_deletion, 'enqueue_deletion_wipe', enqueue)
+
+    result = account_deletion.start_account_deletion('uid1', erase_now=True)
+
+    assert result['pending_deletion'] is False
+    assert result['wipe_at'] is None
+    actions.assert_called_once_with('uid1')
+    enqueue.assert_called_once_with('uid1', 'job-1')
+
+
+@pytest.mark.parametrize(('grace_enabled', 'grace_opt_in'), [('true', False), ('false', True)])
+def test_start_account_deletion_uses_immediate_path_without_opt_in_or_when_killed(
+    monkeypatch, grace_enabled, grace_opt_in
+):
+    monkeypatch.setenv('ACCOUNT_DELETION_GRACE_ENABLED', grace_enabled)
+    mark_wipe_intent = MagicMock(return_value=_new_wipe_intent())
+    monkeypatch.setattr(account_deletion.users_db, 'mark_user_deletion_wipe_intent', mark_wipe_intent)
+    mark_grace_intent = MagicMock()
+    monkeypatch.setattr(account_deletion.deletion_grace_db, 'mark_user_deletion_grace_intent', mark_grace_intent)
+    promote_grace = MagicMock(return_value=None)
+    monkeypatch.setattr(account_deletion.deletion_grace_db, 'promote_grace_to_immediate', promote_grace)
+    actions = MagicMock()
+    monkeypatch.setattr(account_deletion, '_run_immediate_deletion_steps', actions)
+    enqueue = MagicMock()
+    monkeypatch.setattr(account_deletion, 'enqueue_deletion_wipe', enqueue)
+
+    result = account_deletion.start_account_deletion('uid1', grace=grace_opt_in)
+
+    assert result['pending_deletion'] is False
+    assert result['wipe_at'] is None
+    mark_wipe_intent.assert_called_once_with('uid1')
+    mark_grace_intent.assert_not_called()
+    promote_grace.assert_called_once_with('uid1')
+    actions.assert_called_once_with('uid1')
+    enqueue.assert_called_once_with('uid1', 'job-1')
+
+
+def test_immediate_deletion_marker_cannot_be_restored(monkeypatch):
+    monkeypatch.setattr(
+        account_deletion.deletion_marker_db, 'read_account_deletion_marker', lambda _uid: {'wipe_status': 'pending'}
+    )
+    restore = MagicMock()
+    monkeypatch.setattr(account_deletion.deletion_grace_db, 'restore_user_deletion', restore)
+
+    result = account_deletion.restore_account_deletion('uid1')
+
+    assert result == {'status': 'not_pending', 'restored': False}
+    restore.assert_not_called()
+
+
+def test_erase_now_promotes_existing_grace_intent(monkeypatch):
+    monkeypatch.setenv('ACCOUNT_DELETION_GRACE_ENABLED', 'true')
+    promoted = _new_wipe_intent('grace-job')
+    promote = MagicMock(return_value=promoted)
+    monkeypatch.setattr(account_deletion.deletion_grace_db, 'promote_grace_to_immediate', promote)
+    mark_new_intent = MagicMock()
+    monkeypatch.setattr(account_deletion.users_db, 'mark_user_deletion_wipe_intent', mark_new_intent)
+    monkeypatch.setattr(account_deletion, '_run_immediate_deletion_steps', MagicMock())
+    enqueue = MagicMock()
+    monkeypatch.setattr(account_deletion, 'enqueue_deletion_wipe', enqueue)
+
+    result = account_deletion.start_account_deletion('uid1', erase_now=True)
+
+    assert result['pending_deletion'] is False
+    promote.assert_called_once_with('uid1')
+    mark_new_intent.assert_not_called()
+    enqueue.assert_called_once_with('uid1', 'grace-job')
+
+
+def test_grace_actions_failure_keeps_the_fence_and_does_not_dispatch(monkeypatch):
+    monkeypatch.setenv('ACCOUNT_DELETION_GRACE_ENABLED', 'true')
+    monkeypatch.setattr(
+        account_deletion.deletion_grace_db,
+        'mark_user_deletion_grace_intent',
+        MagicMock(
+            return_value={
+                'wipe_job_id': 'grace-job',
+                'dispatch_claimed': True,
+                'mode': 'created',
+                'wipe_status': 'pending_deletion',
+                'wipe_due_at': None,
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        account_deletion,
+        '_run_immediate_deletion_steps',
+        MagicMock(side_effect=RuntimeError('Stripe unavailable')),
+    )
+    mark_complete = MagicMock()
+    monkeypatch.setattr(account_deletion.deletion_grace_db, 'mark_user_deletion_grace_actions_complete', mark_complete)
+    enqueue = MagicMock()
+    monkeypatch.setattr(account_deletion, 'enqueue_deletion_wipe', enqueue)
+
+    with pytest.raises(RuntimeError, match='Stripe unavailable'):
+        account_deletion.start_account_deletion('uid1', grace=True)
+
+    mark_complete.assert_not_called()
+    enqueue.assert_not_called()
+
+
+@pytest.mark.parametrize(('due_delta', 'expected_requeued'), [(1, 0), (-1, 1)])
+def test_reconciler_retries_incomplete_grace_actions_and_waits_for_due_time(monkeypatch, due_delta, expected_requeued):
+    from datetime import datetime, timedelta, timezone
+
+    record = {
+        'uid': 'uid1',
+        'wipe_status': 'pending_deletion',
+        'wipe_job_id': 'grace-job',
+        'wipe_due_at': datetime.now(timezone.utc) + timedelta(seconds=due_delta),
+        'grace_actions_complete': False,
+    }
+    monkeypatch.setattr(account_deletion.users_db, 'get_pending_deletion_wipes', lambda **_kwargs: [record])
+    actions = MagicMock()
+    monkeypatch.setattr(account_deletion, '_run_immediate_deletion_steps', actions)
+    mark_complete = MagicMock(return_value=True)
+    monkeypatch.setattr(account_deletion.deletion_grace_db, 'mark_user_deletion_grace_actions_complete', mark_complete)
+    claim = MagicMock(return_value='uid1')
+    monkeypatch.setattr(account_deletion.users_db, 'claim_deletion_wipe', claim)
+    enqueue = MagicMock()
+    monkeypatch.setattr(account_deletion, 'enqueue_account_deletion_wipe', enqueue)
+
+    result = account_deletion.reconcile_pending_deletion_wipes()
+
+    actions.assert_called_once_with('uid1')
+    mark_complete.assert_called_once_with('uid1', 'grace-job')
+    assert result['requeued'] == expected_requeued
+    assert claim.call_count == expected_requeued
+    assert enqueue.call_count == expected_requeued
+
+
+def test_restore_grace_deletion_keeps_billing_cancelled_and_restores_access(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    marker = {
+        'wipe_status': 'pending_deletion',
+        'wipe_due_at': datetime.now(timezone.utc) + timedelta(days=2),
+        'grace_actions_complete': True,
+    }
+    monkeypatch.setattr(account_deletion.deletion_marker_db, 'read_account_deletion_marker', lambda _uid: marker)
+    restore = MagicMock(return_value='restored')
+    monkeypatch.setattr(account_deletion.deletion_grace_db, 'restore_user_deletion', restore)
+    enable_auth_user = MagicMock()
+    monkeypatch.setattr(account_deletion.firebase_auth, 'update_user', enable_auth_user)
+
+    result = account_deletion.restore_account_deletion('uid1')
+
+    assert result == {'status': 'restored', 'restored': True, 'billing_cancelled': True}
+    restore.assert_called_once_with('uid1')
+    enable_auth_user.assert_not_called()
+
+
+def test_account_deletion_status_includes_pending_deadline_and_loss_counts(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    monkeypatch.setenv('ACCOUNT_DELETION_GRACE_ENABLED', 'true')
+    monkeypatch.setenv('ACCOUNT_DELETION_GRACE_WINDOW_DAYS', '14')
+    wipe_at = datetime.now(timezone.utc) + timedelta(days=4)
+    monkeypatch.setattr(
+        account_deletion.deletion_marker_db,
+        'read_account_deletion_marker',
+        lambda _uid: {'wipe_status': 'pending_deletion', 'wipe_due_at': wipe_at},
+    )
+    monkeypatch.setattr(account_deletion, 'read_held_audio_summary', lambda _uid: {'count': 3, 'seconds': 120.5})
+    monkeypatch.setattr(
+        account_deletion.processing_backlog_db,
+        'read_processing_backlog_summary',
+        lambda _uid: {'count': 2, 'seconds': 50},
+    )
+
+    result = account_deletion.account_deletion_status('uid1')
+
+    assert result == {
+        'status': 'pending_deletion',
+        'pending_deletion': True,
+        'wipe_at': wipe_at,
+        'grace_period_days': 14,
+        'loss_summary': {
+            'held_recordings': 3,
+            'held_audio_seconds': 120,
+            'backlog_conversations': 2,
+            'backlog_seconds': 50,
+        },
+    }
+
+
+@pytest.mark.parametrize(('enabled', 'expected_days'), [(True, 14), (False, 0)])
+def test_account_deletion_status_reports_pre_delete_policy(monkeypatch, enabled, expected_days):
+    monkeypatch.setenv('ACCOUNT_DELETION_GRACE_ENABLED', str(enabled).lower())
+    monkeypatch.setenv('ACCOUNT_DELETION_GRACE_WINDOW_DAYS', '14')
+    monkeypatch.setattr(account_deletion.deletion_marker_db, 'read_account_deletion_marker', lambda _uid: {})
+    monkeypatch.setattr(account_deletion, 'read_held_audio_summary', lambda _uid: {})
+    monkeypatch.setattr(account_deletion.processing_backlog_db, 'read_processing_backlog_summary', lambda _uid: {})
+
+    result = account_deletion.account_deletion_status('uid1')
+
+    assert result['pending_deletion'] is False
+    assert result['wipe_at'] is None
+    assert result['grace_period_days'] == expected_days
+
+
+@pytest.mark.parametrize('routing_on', [False, True])
+def test_background_wipe_user_data_preserves_order(monkeypatch, routing_on):
     calls = []
+    monkeypatch.setenv('DIRECTORY_ROUTING_MODE', 'new_owners' if routing_on else 'off')
+
+    monkeypatch.setattr(account_deletion, 'purge_owner_lake_content', lambda uid: calls.append(('lake_prefix', uid)))
+    monkeypatch.setattr(account_deletion, 'destroy_owner_lake_keys', lambda uid: calls.append(('lake_keys', uid)))
+    if routing_on:
+        monkeypatch.setenv('DIRECTORY_PG_DSN', 'synthetic-configured-directory')
+        monkeypatch.setattr(account_deletion, 'purge_owner_planes', lambda uid: calls.append(('cell', uid)))
     monkeypatch.setattr(
         account_deletion.users_db, 'mark_user_deletion_wipe_running', lambda uid: calls.append(('running', uid))
     )
@@ -1250,6 +1542,7 @@ def test_background_wipe_user_data_preserves_order(monkeypatch):
             'recordings_deleted': 0,
         },
     )
+    monkeypatch.setattr(account_deletion, 'purge_user_conversation_index', lambda uid: calls.append(('typesense', uid)))
     monkeypatch.setattr(
         account_deletion.users_db,
         'delete_user_data',
@@ -1273,8 +1566,12 @@ def test_background_wipe_user_data_preserves_order(monkeypatch):
         ('auth', 'uid1'),
         ('twilio', 'uid1'),
         ('purge', 'uid1'),
+        *([('cell', 'uid1')] if routing_on else []),
+        ('lake_prefix', 'uid1'),
         ('firestore', 'uid1'),
+        ('typesense', 'uid1'),
         ('memory_registry', 'uid1'),
+        ('lake_keys', 'uid1'),
         ('wipe_done', 'uid1'),
     ]
 
@@ -1319,6 +1616,7 @@ def _stub_wipe_steps_after_billing(monkeypatch):
         ),
     )
     monkeypatch.setattr(account_deletion.users_db, 'delete_user_data', MagicMock(return_value={'status': 'ok'}))
+    monkeypatch.setattr(account_deletion, 'purge_user_conversation_index', MagicMock())
     monkeypatch.setattr(account_deletion.users_db, 'mark_user_deletion_wipe_completed', MagicMock(return_value=True))
     monkeypatch.setattr(account_deletion.users_db, 'mark_user_deletion_wipe_failed', MagicMock())
     monkeypatch.setattr(account_deletion.users_db, 'mark_user_deletion_billing_failed', MagicMock(return_value=True))
@@ -1352,9 +1650,7 @@ def test_background_wipe_proceeds_when_subscription_is_already_canceled(monkeypa
 
 
 def test_background_wipe_purges_conversation_typesense_index_after_firestore_wipe(monkeypatch):
-    """The post-wipe Typesense conversation purge is best-effort: it runs after
-    delete_user_data and can never change the wipe outcome while the Firebase
-    extension still owns production indexing."""
+    """Typesense owner purge runs after Firestore deletion and gates completion."""
     _stub_wipe_steps_after_billing(monkeypatch)
     monkeypatch.setattr(
         account_deletion.users_db,
@@ -1365,19 +1661,21 @@ def test_background_wipe_purges_conversation_typesense_index_after_firestore_wip
         account_deletion.stripe_utils, 'cancel_subscription_for_account_deletion', MagicMock(return_value=None)
     )
     monkeypatch.setattr(account_deletion.stripe_utils, 'is_subscription_terminal', MagicMock(return_value=True))
-
-    from utils.conversations import typesense_index
 
     purge = MagicMock(return_value=7)
-    with patch.object(typesense_index, 'purge_user_conversation_index', purge):
-        assert account_deletion.background_wipe_user_data('uid1') is True
+    calls = []
+    account_deletion.users_db.delete_user_data.side_effect = lambda uid: calls.append('firestore') or {'status': 'ok'}
+    purge.side_effect = lambda uid: calls.append('typesense') or 7
+    monkeypatch.setattr(account_deletion, 'purge_user_conversation_index', purge)
+    assert account_deletion.background_wipe_user_data('uid1') is True
 
     purge.assert_called_once_with('uid1')
+    assert calls == ['firestore', 'typesense']
     account_deletion.users_db.delete_user_data.assert_called_once_with('uid1')
     account_deletion.users_db.mark_user_deletion_wipe_failed.assert_not_called()
 
 
-def test_background_wipe_survives_conversation_typesense_purge_failure(monkeypatch):
+def test_background_wipe_retries_after_conversation_typesense_purge_failure(monkeypatch):
     _stub_wipe_steps_after_billing(monkeypatch)
     monkeypatch.setattr(
         account_deletion.users_db,
@@ -1389,13 +1687,14 @@ def test_background_wipe_survives_conversation_typesense_purge_failure(monkeypat
     )
     monkeypatch.setattr(account_deletion.stripe_utils, 'is_subscription_terminal', MagicMock(return_value=True))
 
-    from utils.conversations import typesense_index
-
-    with patch.object(typesense_index, 'purge_user_conversation_index', MagicMock(side_effect=Exception('down'))):
-        assert account_deletion.background_wipe_user_data('uid1') is True
+    purge = MagicMock(side_effect=Exception('down'))
+    monkeypatch.setattr(account_deletion, 'purge_user_conversation_index', purge)
+    assert account_deletion.background_wipe_user_data('uid1') is False
 
     account_deletion.users_db.delete_user_data.assert_called_once_with('uid1')
-    account_deletion.users_db.mark_user_deletion_wipe_failed.assert_not_called()
+    purge.assert_called_once_with('uid1')
+    account_deletion.users_db.mark_user_deletion_wipe_failed.assert_called_once_with('uid1')
+    account_deletion.users_db.mark_user_deletion_wipe_completed.assert_not_called()
 
 
 def test_background_wipe_parks_transient_billing_failure_before_auth(monkeypatch):
@@ -1524,12 +1823,18 @@ def test_billing_failure_on_retry_after_auth_deletion_stays_fenced(monkeypatch):
     account_deletion.users_db.mark_user_deletion_wipe_failed.assert_called_once_with('uid1')
 
 
+@pytest.fixture(scope='module')
+def real_stripe_utils():
+    """Load shared billing dependencies in setup, outside the per-call CPU budget."""
+    from utils import stripe as stripe_utils
+
+    return stripe_utils
+
+
 @pytest.mark.parametrize(
     'outcome', ['resource_missing', 'no such subscription', 'canceled', 'incomplete_expired', 'active']
 )
-def test_background_wipe_uses_immediate_idempotent_stripe_cancellation(monkeypatch, outcome):
-    from utils import stripe as real_stripe_utils
-
+def test_background_wipe_uses_immediate_idempotent_stripe_cancellation(monkeypatch, outcome, real_stripe_utils):
     _stub_wipe_steps_after_billing(monkeypatch)
     monkeypatch.setattr(
         account_deletion.users_db,
@@ -1841,6 +2146,7 @@ def test_background_wipe_emits_bounded_completion_telemetry(monkeypatch):
         ),
     )
     monkeypatch.setattr(account_deletion.users_db, 'delete_user_data', MagicMock(return_value={'status': 'ok'}))
+    monkeypatch.setattr(account_deletion, 'purge_user_conversation_index', MagicMock())
     monkeypatch.setattr(account_deletion.users_db, 'mark_user_deletion_wipe_completed', MagicMock())
 
     assert account_deletion.background_wipe_user_data('uid1') is True
@@ -1878,6 +2184,7 @@ def test_deletion_telemetry_never_uses_deleted_uid_as_distinct_id(monkeypatch):
         MagicMock(return_value={'required_failures': [], 'best_effort_failures': []}),
     )
     monkeypatch.setattr(account_deletion.users_db, 'delete_user_data', MagicMock(return_value={'status': 'ok'}))
+    monkeypatch.setattr(account_deletion, 'purge_user_conversation_index', MagicMock())
     monkeypatch.setattr(account_deletion.users_db, 'mark_user_deletion_wipe_completed', MagicMock())
 
     deleted_uid = 'firebase-user-to-wipe'
@@ -2200,6 +2507,8 @@ def test_worker_heartbeats_at_major_operation_boundaries(monkeypatch):
     assert account_deletion.background_wipe_user_data('uid1') is True
     for operation in ('billing', 'agent_vm', 'credentials', 'auth', 'derived', 'firestore'):
         assert calls[calls.index(operation) - 1] == 'heartbeat'
+    # Lake purge, Play billing records and Firestore each heartbeat.
+    assert calls[calls.index('derived') + 1 : calls.index('firestore')] == ['heartbeat'] * 3
     account_deletion.users_db.mark_user_deletion_auth_deleted.assert_called_once_with('uid1')
 
 
@@ -2271,3 +2580,303 @@ def test_worker_stops_at_boundary_after_run_lock_is_lost(monkeypatch):
     assert account_deletion.background_wipe_user_data('uid1', lease_lost=lost) is False
     agent_vm.assert_not_called()
     account_deletion.auth.delete_account.assert_not_called()
+
+
+def test_account_wipe_requires_all_retained_vector_copies_to_be_removed(monkeypatch):
+    purge = MagicMock(side_effect=RuntimeError('retained partition still contains data'))
+    monkeypatch.setattr(account_deletion.vector_db, 'delete_all_user_vector_copies', purge)
+
+    result = account_deletion.purge_derived_user_data('uid1')
+
+    purge.assert_called_once_with('uid1')
+    assert any(failure['operation'] == 'all_vector_copies' for failure in result['required_failures'])
+    assert result['best_effort_failures'] == []
+
+
+@pytest.mark.parametrize('routing_mode', ['off', 'new_owners'])
+def test_required_cell_purge_failure_retries_before_firestore(monkeypatch, routing_mode):
+    monkeypatch.setenv('DIRECTORY_ROUTING_MODE', routing_mode)
+    monkeypatch.setenv('DIRECTORY_PG_DSN', 'synthetic-configured-directory')
+    _stub_wipe_steps_after_billing(monkeypatch)
+    monkeypatch.setattr(account_deletion, 'purge_owner_planes', MagicMock(side_effect=RuntimeError('directory down')))
+    monkeypatch.setattr(account_deletion.users_db, 'delete_user_data', MagicMock())
+    monkeypatch.setattr(account_deletion.users_db, 'mark_user_deletion_wipe_failed', MagicMock())
+    monkeypatch.setattr(account_deletion.users_db, 'mark_user_deletion_wipe_completed', MagicMock())
+    assert account_deletion.background_wipe_user_data('uid1') is False
+    account_deletion.users_db.mark_user_deletion_wipe_failed.assert_called_once_with('uid1')
+    account_deletion.users_db.delete_user_data.assert_not_called()
+    account_deletion.users_db.mark_user_deletion_wipe_completed.assert_not_called()
+
+
+def test_off_wipe_never_enters_cell_step(monkeypatch):
+    _stub_wipe_steps_after_billing(monkeypatch)
+    monkeypatch.setenv('DIRECTORY_ROUTING_MODE', 'off')
+    events = []
+    monkeypatch.setattr(
+        account_deletion.users_db, 'heartbeat_user_deletion_wipe', lambda uid: events.append('heartbeat')
+    )
+    monkeypatch.setattr(account_deletion, 'purge_derived_user_data', lambda uid: events.append('derived') or {})
+    monkeypatch.setattr(
+        account_deletion.users_db, 'delete_user_data', lambda uid: events.append('firestore') or {'status': 'ok'}
+    )
+    purge = MagicMock(side_effect=AssertionError('off-mode cell wipe'))
+    monkeypatch.setattr(account_deletion, 'purge_owner_planes', purge)
+    assert account_deletion.background_wipe_user_data('uid1') is True
+    purge.assert_not_called()
+    # Lake purge, Play billing records and Firestore each heartbeat; the unconfigured cell is skipped.
+    assert events[events.index('derived') + 1 : events.index('firestore')] == ['heartbeat'] * 3
+
+
+@pytest.mark.parametrize('routing_mode', ['off', 'new_owners'])
+def test_configured_purge_precedes_firestore_in_every_mode(monkeypatch, routing_mode):
+    _stub_wipe_steps_after_billing(monkeypatch)
+    monkeypatch.setenv('DIRECTORY_ROUTING_MODE', routing_mode)
+    monkeypatch.setenv('DIRECTORY_PG_HOST', 'synthetic-binding')
+    events = []
+    monkeypatch.setattr(account_deletion, 'purge_owner_planes', lambda uid: events.append('cell'))
+    monkeypatch.setattr(
+        account_deletion.users_db, 'delete_user_data', lambda uid: events.append('firestore') or {'status': 'ok'}
+    )
+    assert account_deletion.background_wipe_user_data('uid1') is True
+    assert events == ['cell', 'firestore']
+
+
+@pytest.mark.parametrize('step', ['purge_owner_lake_content', 'destroy_owner_lake_keys'])
+def test_required_lake_step_failure_retries(monkeypatch, step):
+    from utils.other.object_lake import LakeFetchError
+
+    _stub_wipe_steps_after_billing(monkeypatch)
+    monkeypatch.setattr(account_deletion, step, MagicMock(side_effect=LakeFetchError('lake down')))
+    assert account_deletion.background_wipe_user_data('uid1') is False
+    account_deletion.users_db.mark_user_deletion_wipe_failed.assert_called_once_with('uid1')
+    account_deletion.users_db.mark_user_deletion_wipe_completed.assert_not_called()
+    if step == 'purge_owner_lake_content':
+        account_deletion.users_db.delete_user_data.assert_not_called()
+        account_deletion.destroy_owner_lake_keys.assert_not_called()
+
+
+@pytest.mark.parametrize('setting', [None, 'false'])
+def test_flag_off_admission_keeps_legacy_steps_without_a_setting_read(monkeypatch, setting):
+    monkeypatch.setenv('K_SERVICE', 'backend')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    if setting is None:
+        monkeypatch.delenv('GO_QUEUE_ERASE_REQUIRED', raising=False)
+    else:
+        monkeypatch.setenv('GO_QUEUE_ERASE_REQUIRED', setting)
+    failed_setting_store = MagicMock(side_effect=RuntimeError('Firestore setting unavailable'))
+    monkeypatch.setattr(account_deletion.go_erase_db, 'account_deletion_firestore_client', failed_setting_store)
+    monkeypatch.setattr(
+        account_deletion.users_db, 'mark_user_deletion_wipe_intent', MagicMock(return_value=_new_wipe_intent())
+    )
+    order = MagicMock()
+    monkeypatch.setattr(account_deletion, '_cancel_subscription_for_account_deletion', order.billing)
+    monkeypatch.setattr(account_deletion.firebase_auth, 'revoke_refresh_tokens', order.revoke)
+    monkeypatch.setattr(account_deletion, 'delete_account_credentials', order.credentials)
+    monkeypatch.setattr(account_deletion, 'enqueue_deletion_wipe', order.enqueue)
+
+    assert account_deletion.start_account_deletion('uid1')['status'] == 'ok'
+
+    assert [(call[0], call.args) for call in order.mock_calls] == [
+        ('billing', ('uid1',)),
+        ('revoke', ('uid1',)),
+        ('credentials', ('uid1',)),
+        ('enqueue', ('uid1', 'job-1')),
+    ]
+    failed_setting_store.assert_not_called()
+
+
+@pytest.mark.parametrize('grace', [False, True])
+def test_protected_admission_retains_credentials_during_workerd_outage(monkeypatch, grace):
+    from services.users.go_queue_erase import EraseUnavailable
+
+    _stub_wipe_steps_after_billing(monkeypatch)
+    monkeypatch.setenv('GO_QUEUE_ERASE_REQUIRED', 'true')
+    monkeypatch.setenv('ACCOUNT_DELETION_GRACE_ENABLED', 'true' if grace else 'false')
+    monkeypatch.setattr(
+        account_deletion.users_db, 'mark_user_deletion_wipe_intent', MagicMock(return_value=_new_wipe_intent())
+    )
+    monkeypatch.setattr(
+        account_deletion.deletion_grace_db,
+        'mark_user_deletion_grace_intent',
+        lambda uid, due: {
+            **_new_wipe_intent(),
+            'mode': 'created',
+            'wipe_status': 'pending_deletion',
+            'wipe_due_at': due,
+        },
+    )
+    monkeypatch.setattr(
+        account_deletion.deletion_grace_db, 'mark_user_deletion_grace_actions_complete', MagicMock(return_value=True)
+    )
+    monkeypatch.setattr(account_deletion.deletion_marker_db, 'read_account_deletion_marker', lambda _: None)
+    monkeypatch.setattr(account_deletion.deletion_marker_db, 'account_deletion_firestore_client', lambda: object())
+    monkeypatch.setattr(account_deletion, 'enqueue_deletion_wipe', MagicMock())
+    monkeypatch.setattr(account_deletion, 'renew_job_run_lock', MagicMock(return_value=True))
+    monkeypatch.setattr(account_deletion, 'assert_destructive_gate_still_ours', MagicMock())
+    monkeypatch.setattr(account_deletion, 'mark_remote_erasure', MagicMock())
+    credentials = MagicMock()
+    monkeypatch.setattr(account_deletion, 'delete_account_credentials', credentials)
+    barrier = MagicMock(side_effect=EraseUnavailable('workerd unavailable'))
+    monkeypatch.setattr(account_deletion, 'require_committed_erase', barrier)
+
+    result = account_deletion.start_account_deletion('uid1', grace=grace)
+
+    assert result['pending_deletion'] is grace
+    account_deletion.firebase_auth.revoke_refresh_tokens.assert_called_once_with('uid1')
+    credentials.assert_not_called()
+    barrier.assert_not_called()
+
+    # For grace admission this represents the later, due wipe.
+    assert not account_deletion.background_wipe_user_data('uid1', erase_claim=('job-1', 'token'))
+    barrier.assert_called_once()
+    credentials.assert_not_called()
+    account_deletion.users_db.mark_user_deletion_wipe_completed.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ('workerd_down', 'already_armed'),
+    [(False, False), (True, False), (True, True)],
+)
+def test_go_queue_erase_gates_data_wipe_after_billing(monkeypatch, workerd_down, already_armed):
+    _stub_wipe_steps_after_billing(monkeypatch)
+    seen = []
+    monkeypatch.setenv('GO_QUEUE_ERASE_REQUIRED', 'false' if already_armed else 'true')
+    if already_armed:
+        monkeypatch.setattr(account_deletion.users_db, 'mark_user_deletion_wipe_running', lambda *args, **kwargs: True)
+    monkeypatch.setattr(account_deletion, 'renew_job_run_lock', lambda _key, _token, *_ttl: True)
+    monkeypatch.setattr(account_deletion, 'assert_destructive_gate_still_ours', MagicMock())
+    mark_remote = MagicMock()
+    monkeypatch.setattr(account_deletion, 'mark_remote_erasure', mark_remote)
+    monkeypatch.setattr(account_deletion.deletion_marker_db, 'account_deletion_firestore_client', lambda: object())
+    monkeypatch.setattr(
+        account_deletion, '_cancel_subscription_for_account_deletion', lambda uid: seen.append('billing')
+    )
+    monkeypatch.setattr(account_deletion, 'delete_agent_vm_for_account', lambda uid: seen.append('agent_vm'))
+
+    def barrier(uid, job_id, token, owns_claim, remote_inflight):
+        assert (uid, job_id, token) == ('uid1', 'opaque-job-id', 'current-token')
+        owns_claim()
+        seen.append('erase')
+        if workerd_down:
+            remote_inflight(True)
+            raise RuntimeError('unknown remote outcome')
+
+    monkeypatch.setattr(account_deletion, 'require_committed_erase', barrier)
+    result = account_deletion.background_wipe_user_data('uid1', erase_claim=('opaque-job-id', 'current-token'))
+    assert result is (not workerd_down)
+    assert seen == (['billing', 'erase'] if workerd_down else ['billing', 'erase', 'agent_vm'])
+    if workerd_down:
+        assert mark_remote.call_args is not None
+        assert mark_remote.call_args.kwargs['inflight'] is True
+        account_deletion.finish_destructive_operation.assert_not_called()
+        account_deletion.auth.delete_account.assert_not_called()
+        account_deletion.users_db.delete_user_data.assert_not_called()
+        account_deletion.users_db.mark_user_deletion_wipe_completed.assert_not_called()
+
+
+def test_unarmed_flag_off_task_records_lake_failure_for_retry(monkeypatch):
+    _stub_wipe_steps_after_billing(monkeypatch)
+    monkeypatch.setenv('GO_QUEUE_ERASE_REQUIRED', 'false')
+    monkeypatch.setattr(account_deletion.users_db, 'mark_user_deletion_wipe_running', MagicMock(return_value=False))
+    renew = MagicMock(side_effect=RuntimeError('unexpected synchronous renewal'))
+    monkeypatch.setattr(account_deletion, 'renew_job_run_lock', renew)
+    require_erase = MagicMock()
+    monkeypatch.setattr(account_deletion, 'require_committed_erase', require_erase)
+    monkeypatch.setattr(
+        account_deletion, 'destroy_owner_lake_keys', MagicMock(side_effect=RuntimeError('final lake purge failed'))
+    )
+    assert not account_deletion.background_wipe_user_data('uid1')
+
+    renew.assert_not_called()
+    account_deletion.users_db.mark_user_deletion_wipe_running.assert_called_once_with('uid1')
+    require_erase.assert_not_called()
+    account_deletion.destroy_owner_lake_keys.assert_called_once_with('uid1')
+    account_deletion.users_db.mark_user_deletion_wipe_failed.assert_called_once_with('uid1')
+    account_deletion.users_db.mark_user_deletion_wipe_completed.assert_not_called()
+
+
+def test_required_go_erase_refuses_inline_dispatch_and_execution(monkeypatch):
+    monkeypatch.setenv('GO_QUEUE_ERASE_REQUIRED', 'true')
+    monkeypatch.setattr(account_deletion, 'is_account_deletion_dispatch_enabled', lambda: False)
+    submit = MagicMock()
+    monkeypatch.setattr(account_deletion, 'submit_with_context', submit)
+
+    with pytest.raises(RuntimeError, match='requires Cloud Tasks'):
+        account_deletion.enqueue_deletion_wipe('uid1', 'opaque-job-id')
+    with pytest.raises(RuntimeError, match='requires an authenticated wipe task'):
+        account_deletion.background_wipe_user_data('uid1')
+
+    submit.assert_not_called()
+    account_deletion.acquire_destructive_operation.assert_not_called()
+
+
+def test_billing_failure_does_not_arm_the_go_queue_barrier(monkeypatch):
+    _stub_wipe_steps_after_billing(monkeypatch)
+    monkeypatch.setenv('GO_QUEUE_ERASE_REQUIRED', 'true')
+    monkeypatch.setattr(account_deletion, 'renew_job_run_lock', lambda _key, _token, *_ttl: True)
+    monkeypatch.setattr(
+        account_deletion,
+        '_cancel_subscription_for_account_deletion',
+        MagicMock(side_effect=account_deletion.DeletionBillingError(None, RuntimeError('billing unavailable'))),
+    )
+    require = MagicMock()
+    monkeypatch.setattr(account_deletion, 'require_committed_erase', require)
+    monkeypatch.setattr(account_deletion.users_db, 'mark_user_deletion_billing_failed', MagicMock(return_value=True))
+    assert account_deletion.background_wipe_user_data('uid1', erase_claim=('opaque-job-id', 'current-token')) is False
+    require.assert_not_called()
+    account_deletion.users_db.mark_user_deletion_billing_failed.assert_called_once()
+
+
+def test_delayed_inline_wipe_stops_when_existing_heartbeat_finds_an_armed_marker(monkeypatch):
+    _stub_wipe_steps_after_billing(monkeypatch)
+    monkeypatch.setenv('GO_QUEUE_ERASE_REQUIRED', 'false')
+    monkeypatch.setattr(account_deletion, 'is_account_deletion_dispatch_enabled', lambda: False)
+    monkeypatch.setattr(account_deletion, 'assert_inline_account_deletion_permitted', lambda: None)
+    tasks = []
+    monkeypatch.setattr(account_deletion, 'submit_with_context', lambda _executor, fn, uid: tasks.append((fn, uid)))
+    account_deletion.enqueue_deletion_wipe('uid1', 'job')
+    monkeypatch.setattr(account_deletion.users_db, 'heartbeat_user_deletion_wipe', lambda _uid: False)
+
+    fn, uid = tasks.pop()
+    assert fn(uid) is False
+    account_deletion.auth.delete_account.assert_not_called()
+    account_deletion.users_db.delete_user_data.assert_not_called()
+    account_deletion.users_db.mark_user_deletion_wipe_failed.assert_not_called()
+    account_deletion.finish_destructive_operation.assert_not_called()
+
+
+def test_a_wipe_failing_at_the_play_records_step_names_it_in_failure_telemetry(monkeypatch):
+    """The Play-records step is never hidden behind best-effort failures the derived purge recorded earlier."""
+    emit = MagicMock()
+    monkeypatch.setattr(account_deletion, 'emit_posthog_event', emit)
+    monkeypatch.setattr(account_deletion.users_db, 'mark_user_deletion_wipe_running', MagicMock())
+    monkeypatch.setattr(account_deletion.users_db, 'get_existing_user_subscription', MagicMock(return_value=None))
+    monkeypatch.setattr(account_deletion.auth, 'delete_account', MagicMock())
+    monkeypatch.setattr(account_deletion, 'delete_user_caller_ids', MagicMock())
+    monkeypatch.setattr(
+        account_deletion,
+        'purge_derived_user_data',
+        MagicMock(
+            return_value={
+                'required_failures': [],
+                'best_effort_failures': [{'operation': 'speech_profile_audio', 'error': 'x'}],
+            }
+        ),
+    )
+
+    def refuse(uid, since):
+        raise account_deletion.play_publisher.PlayCancelPending(None, 'a' * 64)
+
+    monkeypatch.setattr(account_deletion.play_publisher, 'purge_account_records', refuse)
+    monkeypatch.setattr(account_deletion.users_db, 'delete_user_data', MagicMock(return_value={'status': 'ok'}))
+    monkeypatch.setattr(account_deletion.users_db, 'mark_user_deletion_wipe_failed', MagicMock())
+    monkeypatch.setattr(account_deletion.users_db, 'mark_user_deletion_wipe_completed', MagicMock())
+
+    assert account_deletion.background_wipe_user_data('uid1') is False
+
+    account_deletion.users_db.delete_user_data.assert_not_called()
+    account_deletion.users_db.mark_user_deletion_wipe_failed.assert_called_once_with('uid1')
+    distinct_id, event, props = emit.call_args.args
+    assert event == 'Account Deletion Wipe Failed'
+    assert props['failed_operations'] == ['speech_profile_audio', 'play_billing_records']
+    assert 'uid1' not in str(props)

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/capture/capture_stall_ledger.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/adapters/posthog_adapter.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -23,6 +24,131 @@ void main() {
     await DeviceHealthTelemetry.policySettled;
     AnalyticsManager.resetForTesting();
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  test('daily ring read disconnect counts preserve unknowns, day bounds and RSSI threshold', () {
+    final day = DateTime(2026, 11, 17);
+    final start = day.millisecondsSinceEpoch;
+    Map<String, dynamic> row(int rssi, {Object? active = true, int? at, String type = 'disconnect'}) => {
+          'timestamp': at ?? start,
+          'eventType': type,
+          'lastRssi': rssi,
+          if (active != null) 'ring_read_active': active,
+        };
+    final result = DeviceHealthTelemetry.rollup({
+      'disconnect_history_v2': [
+        for (final rssi in [-91, -90, -82, -80, -79, -75, -60, 0]) row(rssi),
+        row(-70, active: false),
+        row(-70, active: null),
+        row(-70, active: 'true'),
+        row(-70, at: start - 1),
+        row(-70, at: start + 86400000),
+        row(-70, type: 'fail_to_connect'),
+      ],
+    }, day);
+    expect(result['disconnects_during_ring_read'], 8);
+    expect(result['disconnects_with_ring_read_state'], 9);
+    expect(result['ring_read_disconnect_rssi_below_minus90'], 1);
+    expect(result['ring_read_disconnect_rssi_minus90_to_minus80'], 2);
+    expect(result['ring_read_disconnect_rssi_minus80_to_minus60'], 3);
+    expect(result['ring_read_disconnect_rssi_at_least_minus60'], 1);
+    expect(result['ring_read_disconnect_rssi_unknown'], 1);
+    final legacy = DeviceHealthTelemetry.rollup({
+      'disconnect_history_v2': [row(-70, active: null)]
+    }, day);
+    expect(legacy['disconnects_during_ring_read'], 0);
+    expect(legacy['disconnects_with_ring_read_state'], 0);
+  });
+
+  test('daily emitter carries the capture-stall day record only for evaluated, same-identity days', () async {
+    final epoch = AnalyticsManager.identityEpoch;
+    final dayOne = DateTime(2026, 11, 15);
+    final dayTwo = DateTime(2026, 11, 16);
+    SharedPreferences.setMockInitialValues({
+      'device_health_day_stall-device': '2026-11-13',
+      CaptureStallLedger.dayKey(dayOne): jsonEncode({
+        ...const CaptureStallDay(variant: CaptureStallDayVariant.shadow, deviceFired: true).toJson(),
+        'identity_epoch': epoch,
+      }),
+      // Another identity's row never reaches this account's event.
+      CaptureStallLedger.dayKey(DateTime(2026, 11, 14)): jsonEncode({
+        ...const CaptureStallDay(variant: CaptureStallDayVariant.shadow, phoneFired: true).toJson(),
+        'identity_epoch': epoch - 1,
+      }),
+    });
+    final emitted = <Map<String, dynamic>>[];
+    await DeviceHealthTelemetry.maybeEmit(
+      BtDevice.empty().copyWith(id: 'stall-device'),
+      now: DateTime(2026, 11, 17),
+      emissionContext: {},
+      loadDiagnostics: (_) async => jsonEncode({
+        'identity_epoch': epoch,
+        'battery_history_v2': [
+          for (final day in [DateTime(2026, 11, 14), dayOne, dayTwo])
+            {'identity_epoch': epoch, 'ts': day.millisecondsSinceEpoch, 'level': 80},
+        ],
+      }),
+      emit: (_, props) => emitted.add(props),
+    );
+    expect(emitted.map((e) => e['day']), ['2026-11-14', '2026-11-15', '2026-11-16']);
+    expect(emitted[0].keys.where((k) => k.startsWith('capture_stall_')), isEmpty);
+    expect(emitted[1]['capture_stall_variant'], 'shadow');
+    expect(emitted[1]['capture_stall_device_fired'], isTrue);
+    expect(emitted[1]['capture_stall_phone_fired'], isFalse);
+    expect(emitted[1].containsKey('capture_stall_shown'), isFalse);
+    expect(emitted[1]['capture_stall_phone_cleared_24h'], isFalse);
+    expect(emitted[1]['capture_stall_device_cleared_24h'], isFalse);
+    expect(emitted[2].keys.where((k) => k.startsWith('capture_stall_')), isEmpty, reason: 'never evaluated');
+  });
+
+  test('identity retirement drops the capture-stall ledger rows', () async {
+    SharedPreferences.setMockInitialValues({
+      CaptureStallLedger.clocksKey: '{}',
+      CaptureStallLedger.dayKey(DateTime(2026, 11, 15)): '{}',
+      'unrelated': 'kept',
+    });
+    await DeviceHealthTelemetry.syncPolicy(enabled: true, retire: true);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getKeys(), {'unrelated'});
+  });
+
+  test('daily emitter includes registered ring counters once and excludes foreign identity', () async {
+    final emitted = <Map<String, dynamic>>[];
+    final names = <String>[];
+    final start = DateTime(2026, 11, 16).millisecondsSinceEpoch;
+    final epoch = AnalyticsManager.identityEpoch;
+    Future<void> emit() => DeviceHealthTelemetry.maybeEmit(
+          BtDevice.empty().copyWith(id: 'ring-device-local-only'),
+          now: DateTime(2026, 11, 17),
+          emissionContext: {},
+          loadDiagnostics: (_) async => jsonEncode({
+            'identity_epoch': epoch,
+            'disconnect_history_v2': [
+              for (final owner in [epoch, epoch - 1])
+                {
+                  'identity_epoch': owner,
+                  'timestamp': start,
+                  'eventType': 'disconnect',
+                  'ring_read_active': true,
+                  'ring_read_age_ms': 4500,
+                  'lastRssi': -79,
+                },
+            ],
+          }),
+          emit: (name, props) {
+            names.add(name);
+            emitted.add(props);
+          },
+        );
+    await emit();
+    await emit();
+    expect(names, ['Mobile Device Health Daily']);
+    expect(emitted.single['disconnects_during_ring_read'], 1);
+    expect(emitted.single['disconnects_with_ring_read_state'], 1);
+    expect(emitted.single['ring_read_disconnect_rssi_minus80_to_minus60'], 1);
+    expect(emitted.single['rssi_at_disconnect_buckets'], {'<-75': 1});
+    expect(jsonEncode(emitted), isNot(contains('ring-device-local-only')));
+    expect(emitted.single.containsKey('ring_read_age_ms'), false); // Per-drop age stays local.
   });
 
   test('daily rollup clips connected duration and counts only that day', () {
@@ -214,7 +340,7 @@ void main() {
     expect(events.single['lost_audio_seconds'], 86400);
     expect(events.single['unresolved_outage_seconds'], 86400);
     expect(events.single['unresolved_outage_open'], isTrue);
-    expect(events.single['schema_version'], 2);
+    expect(events.single['schema_version'], 3);
   }, tags: ['depends_on_21152']);
 
   test('first recovered packet splits durable outage at midnight after process death', () async {
@@ -260,7 +386,7 @@ void main() {
     await drainDelivery();
     events.addAll(delivered);
     expect(events.map((e) => e['day']), ['2026-10-08', '2026-10-10']);
-    expect(events.first['schema_version'], 2);
+    expect(events.first['schema_version'], 3);
     expect(events.first['app_version'], 'old+1');
     expect(events.last['app_version'], 'new+2');
     expect(events.first['day_app_build'], ['old+1']);
@@ -570,6 +696,95 @@ void main() {
     expect(record['last_resolved_start'], start.millisecondsSinceEpoch);
   });
 
+  test('fractional outage_open_since and observed_at do not bill or widen a day', () {
+    final day = DateTime(2026, 10, 15);
+    final start = day.millisecondsSinceEpoch;
+    // observed_at truncation would extend the exposure window; a fractional
+    // open_since would bill an outage boundary the writers never wrote.
+    final rolled = DeviceHealthTelemetry.rollup({
+      'observed_at': start + 20 * 3600000 + 0.5,
+      'outage_open_since': start + 3600000 + 0.5,
+      'disconnect_history_v2': [
+        {'timestamp': start + 3600000, 'eventType': 'disconnect', 'connectionDurationMs': 60000},
+      ],
+    }, day);
+    // The fractional open is malformed: it contributes no lost audio.
+    expect(rolled['lost_audio_seconds'] ?? 0, 0);
+    // The integer disconnect row still counts its minute of connection.
+    final fraction = rolled['connected_time_fraction'] as num;
+    // 60s of a 24h day is ~0.00069; a truncated-but-fractional window would
+    // not reach it exactly, so require at least half the minute.
+    expect(fraction, greaterThanOrEqualTo(0.0003));
+  });
+
+  test('fractional native outage start is not imported as an outage', () async {
+    const id = 'fractional-native-start';
+    final start = DateTime(2026, 10, 15, 10);
+    final events = <Map<String, dynamic>>[];
+    await DeviceHealthTelemetry.maybeEmit(BtDevice.empty().copyWith(id: id),
+        now: DateTime(2026, 10, 16, 8),
+        emissionContext: {},
+        loadDiagnostics: (_) async => jsonEncode({
+              'observed_at': DateTime(2026, 10, 16).millisecondsSinceEpoch,
+              // Fractional native start: truncation would bill an outage the
+              // writers never recorded.
+              'audio_outage_started_at': start.millisecondsSinceEpoch + 0.5,
+            }),
+        emit: (_, props) => events.add(props));
+    // The malformed start proves nothing: no outage record is written at all.
+    expect((await SharedPreferences.getInstance()).getString(DeviceHealthTelemetry.outageKey(id)), isNull);
+  });
+
+  test('fractional audio_recovered history row is not imported as a resolution', () async {
+    const id = 'fractional-history-row';
+    final start = DateTime(2026, 10, 15, 10);
+    final resolved = DateTime(2026, 10, 15, 12);
+    final events = <Map<String, dynamic>>[];
+    await DeviceHealthTelemetry.maybeEmit(BtDevice.empty().copyWith(id: id),
+        now: DateTime(2026, 10, 16, 8),
+        emissionContext: {},
+        loadDiagnostics: (_) async => jsonEncode({
+              'observed_at': DateTime(2026, 10, 16).millisecondsSinceEpoch,
+              'audio_outage_started_at': start.millisecondsSinceEpoch,
+              'disconnect_history_v2': [
+                {
+                  'eventType': 'audio_recovered',
+                  'timestamp': start.millisecondsSinceEpoch + 0.5,
+                  'lostAudioResolvedAt': resolved.millisecondsSinceEpoch + 0.5,
+                }
+              ],
+            }),
+        emit: (_, props) => events.add(props));
+    // The malformed row proves nothing: the outage stays open.
+    expect(events.single['unresolved_outage_open'], isTrue);
+    final record =
+        jsonDecode((await SharedPreferences.getInstance()).getString(DeviceHealthTelemetry.outageKey(id))!) as Map;
+    expect(record['open_since'], start.millisecondsSinceEpoch);
+  });
+
+  test('fractional recovery stamp values never close an outage', () async {
+    const id = 'fractional-stamp';
+    final start = DateTime(2026, 10, 15, 10);
+    final resolved = DateTime(2026, 10, 15, 12);
+    final events = <Map<String, dynamic>>[];
+    await DeviceHealthTelemetry.maybeEmit(BtDevice.empty().copyWith(id: id),
+        now: DateTime(2026, 10, 16, 8),
+        emissionContext: {},
+        loadDiagnostics: (_) async => jsonEncode({
+              'observed_at': DateTime(2026, 10, 16).millisecondsSinceEpoch,
+              'audio_outage_started_at': start.millisecondsSinceEpoch,
+              // 0.5 fractions must not truncate into the outage's exact
+              // (start, at) pair: writers emit integer millis only.
+              'audio_outage_resolved_start': start.millisecondsSinceEpoch + 0.5,
+              'audio_outage_resolved_at': resolved.millisecondsSinceEpoch + 0.5,
+            }),
+        emit: (_, props) => events.add(props));
+    expect(events.single['unresolved_outage_open'], isTrue);
+    final record =
+        jsonDecode((await SharedPreferences.getInstance()).getString(DeviceHealthTelemetry.outageKey(id))!) as Map;
+    expect(record['open_since'], start.millisecondsSinceEpoch);
+  });
+
   test('replayed days before the retention horizon exclude the unknown prefix', () {
     final day = DateTime(2026, 10, 9);
     final start = day.millisecondsSinceEpoch;
@@ -601,6 +816,268 @@ void main() {
     expect(withoutPackets['connection_history_incomplete'], isTrue);
     expect(withoutPackets['lost_audio_seconds'], 30 * 60);
     expect(withoutPackets['unresolved_outage_open'], isTrue);
+  });
+
+  test('unbacked audio recovery is not imported and its persisted day is kept', () async {
+    const id = 'stale-false-recovery';
+    final falseDay = DateTime(2026, 10, 14, 10);
+    final backedDay = DateTime(2026, 10, 15, 12);
+    await DeviceHealthTelemetry.recordOutage(id, at: falseDay);
+    await DeviceHealthTelemetry.recordRecovery(id, at: falseDay.add(const Duration(hours: 2)));
+    await DeviceHealthTelemetry.recordOutage(id, at: backedDay);
+    await DeviceHealthTelemetry.recordRecovery(id, at: backedDay.add(const Duration(seconds: 60)));
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('device_health_day_$id', '2026-10-13');
+    final backedStart = backedDay.millisecondsSinceEpoch;
+    final falseStart = falseDay.millisecondsSinceEpoch;
+    final events = <Map<String, dynamic>>[];
+    await DeviceHealthTelemetry.maybeEmit(BtDevice.empty().copyWith(id: id),
+        now: DateTime(2026, 10, 16, 8),
+        emissionContext: {},
+        loadDiagnostics: (_) async => jsonEncode({
+              'observed_at': DateTime(2026, 10, 16).millisecondsSinceEpoch,
+              'disconnect_history_v2': [
+                {
+                  'timestamp': falseStart,
+                  'eventType': 'audio_recovered',
+                  'lostAudioResolvedAt': falseStart + 2 * 3600000,
+                },
+                {
+                  'timestamp': backedStart,
+                  'eventType': 'disconnect',
+                  'lostAudioResolvedAt': backedStart + 60000,
+                },
+              ],
+            }),
+        emit: (_, props) => events.add(props));
+    expect(events.map((e) => e['day']), ['2026-10-14', '2026-10-15']);
+    expect(events.first['lost_audio_seconds'], 2 * 3600);
+    expect(events.last['lost_audio_seconds'], 60);
+  });
+
+  test('standalone audio recovery backed by a native stamp is imported', () async {
+    const id = 'stamped-standalone-recovery';
+    final start = DateTime(2026, 10, 15, 12).millisecondsSinceEpoch;
+    final resolved = start + 60000;
+    final events = <Map<String, dynamic>>[];
+    await DeviceHealthTelemetry.maybeEmit(BtDevice.empty().copyWith(id: id),
+        now: DateTime(2026, 10, 16, 8),
+        emissionContext: {},
+        loadDiagnostics: (_) async => jsonEncode({
+              'observed_at': DateTime(2026, 10, 16).millisecondsSinceEpoch,
+              'disconnect_history_v2': [
+                {
+                  'timestamp': start,
+                  'eventType': 'audio_recovered',
+                  'lostAudioResolvedAt': resolved,
+                },
+              ],
+              'audio_outage_resolved_start': start,
+              'audio_outage_resolved_at': resolved,
+            }),
+        emit: (_, props) => events.add(props));
+    expect(events.single['lost_audio_seconds'], 60);
+    final record =
+        jsonDecode((await SharedPreferences.getInstance()).getString(DeviceHealthTelemetry.outageKey(id))!) as Map;
+    expect(record['last_resolved_start'], start);
+  });
+
+  test('audio recovery with neither disconnect nor stamp is dropped', () async {
+    const id = 'unproven-audio-recovered';
+    final start = DateTime(2026, 10, 15, 12).millisecondsSinceEpoch;
+    final events = <Map<String, dynamic>>[];
+    await DeviceHealthTelemetry.maybeEmit(BtDevice.empty().copyWith(id: id),
+        now: DateTime(2026, 10, 16, 8),
+        emissionContext: {},
+        loadDiagnostics: (_) async => jsonEncode({
+              'observed_at': DateTime(2026, 10, 16).millisecondsSinceEpoch,
+              'disconnect_history_v2': [
+                {
+                  'timestamp': start,
+                  'eventType': 'audio_recovered',
+                  'lostAudioResolvedAt': start + 2 * 3600000,
+                },
+              ],
+            }),
+        emit: (_, props) => events.add(props));
+    expect(events, isEmpty);
+    expect((await SharedPreferences.getInstance()).getString(DeviceHealthTelemetry.outageKey(id)), isNull);
+  });
+
+  test('a native stamp does not import a different standalone recovery', () async {
+    const id = 'stamp-mismatch';
+    final rowStart = DateTime(2026, 10, 15, 10).millisecondsSinceEpoch;
+    final stampStart = DateTime(2026, 10, 15, 14).millisecondsSinceEpoch;
+    final events = <Map<String, dynamic>>[];
+    await DeviceHealthTelemetry.maybeEmit(BtDevice.empty().copyWith(id: id),
+        now: DateTime(2026, 10, 16, 8),
+        emissionContext: {},
+        loadDiagnostics: (_) async => jsonEncode({
+              'observed_at': DateTime(2026, 10, 16).millisecondsSinceEpoch,
+              'disconnect_history_v2': [
+                {
+                  'timestamp': rowStart,
+                  'eventType': 'audio_recovered',
+                  'lostAudioResolvedAt': rowStart + 2 * 3600000,
+                },
+              ],
+              'audio_outage_resolved_start': stampStart,
+              'audio_outage_resolved_at': stampStart + 60000,
+            }),
+        emit: (_, props) => events.add(props));
+    expect(events.single['lost_audio_seconds'], 60);
+  });
+
+  test('every native recovery proof imports its standalone row', () async {
+    const id = 'two-standalone-proofs';
+    final first = DateTime(2026, 10, 15, 12).millisecondsSinceEpoch;
+    final second = DateTime(2026, 10, 15, 14).millisecondsSinceEpoch;
+    final events = <Map<String, dynamic>>[];
+    await DeviceHealthTelemetry.maybeEmit(BtDevice.empty().copyWith(id: id),
+        now: DateTime(2026, 10, 16, 8),
+        emissionContext: {},
+        loadDiagnostics: (_) async => jsonEncode({
+              'observed_at': DateTime(2026, 10, 16).millisecondsSinceEpoch,
+              'audio_outage_resolved_start': second,
+              'audio_outage_resolved_at': second + 120000,
+              'audio_outage_recovery_proofs': [
+                {'start': first, 'at': first + 60000},
+                {'start': second, 'at': second + 120000},
+              ],
+              'disconnect_history_v2': [
+                {'timestamp': first, 'eventType': 'audio_recovered', 'lostAudioResolvedAt': first + 60000},
+                {'timestamp': second, 'eventType': 'audio_recovered', 'lostAudioResolvedAt': second + 120000},
+              ],
+            }),
+        emit: (_, props) => events.add(props));
+    expect(events.single['lost_audio_seconds'], 180);
+  });
+
+  test('a mixed false and real recovery day is left intact', () async {
+    const id = 'mixed-recovery-day';
+    final falseStartAt = DateTime(2026, 10, 15, 10);
+    final falseStart = falseStartAt.millisecondsSinceEpoch;
+    final realStart = falseStart + 3 * 3600000;
+    await DeviceHealthTelemetry.recordOutage(id, at: falseStartAt);
+    await DeviceHealthTelemetry.recordRecovery(id, at: falseStartAt.add(const Duration(hours: 2)));
+    await DeviceHealthTelemetry.recordOutage(id, at: DateTime.fromMillisecondsSinceEpoch(realStart));
+    await DeviceHealthTelemetry.recordRecovery(id, at: DateTime.fromMillisecondsSinceEpoch(realStart + 60000));
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('device_health_day_$id', '2026-10-14');
+    final events = <Map<String, dynamic>>[];
+    await DeviceHealthTelemetry.maybeEmit(BtDevice.empty().copyWith(id: id),
+        now: DateTime(2026, 10, 16, 8),
+        emissionContext: {},
+        loadDiagnostics: (_) async => jsonEncode({
+              'observed_at': DateTime(2026, 10, 16).millisecondsSinceEpoch,
+              'disconnect_history_v2': [
+                {
+                  'timestamp': falseStart,
+                  'eventType': 'audio_recovered',
+                  'lostAudioResolvedAt': falseStart + 2 * 3600000,
+                },
+                {
+                  'timestamp': realStart,
+                  'eventType': 'disconnect',
+                  'lostAudioResolvedAt': realStart + 60000,
+                },
+              ],
+            }),
+        emit: (_, props) => events.add(props));
+    expect(events.single['lost_audio_seconds'], 7260);
+    final record =
+        jsonDecode((await SharedPreferences.getInstance()).getString(DeviceHealthTelemetry.outageKey(id))!) as Map;
+    expect((record['resolved_days'] as Map)[DateTime(2026, 10, 15).millisecondsSinceEpoch.toString()], 7260);
+  });
+
+  test('an aged-out native recovery does not delete the persisted day', () async {
+    const id = 'aged-out-native-recovery';
+    final observedAt = DateTime(2026, 10, 16, 8);
+    // Native history and recovery proofs expire after seven days. This recovery
+    // ended before that horizon; Dart still emits the calendar day.
+    const nativeRetentionMs = 7 * 24 * 3600 * 1000;
+    final horizon = observedAt.millisecondsSinceEpoch - nativeRetentionMs;
+    final resolvedAt = DateTime.fromMillisecondsSinceEpoch(horizon - 3600000);
+    final start = resolvedAt.subtract(const Duration(hours: 2));
+    expect(resolvedAt.millisecondsSinceEpoch, lessThan(horizon));
+    await DeviceHealthTelemetry.recordOutage(id, at: start);
+    await DeviceHealthTelemetry.recordRecovery(id, at: resolvedAt);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('device_health_day_$id', '2026-10-08');
+    final events = <Map<String, dynamic>>[];
+    await DeviceHealthTelemetry.maybeEmit(BtDevice.empty().copyWith(id: id),
+        now: observedAt,
+        emissionContext: {},
+        loadDiagnostics: (_) async => jsonEncode({
+              'observed_at': observedAt.millisecondsSinceEpoch,
+              'disconnect_history_v2': [],
+            }),
+        emit: (_, props) => events.add(props));
+    expect(events.single['day'], '2026-10-09');
+    expect(events.single['lost_audio_seconds'], 2 * 3600);
+    final record =
+        jsonDecode((await SharedPreferences.getInstance()).getString(DeviceHealthTelemetry.outageKey(id))!) as Map;
+    expect(
+        (record['resolved_days'] as Map).containsKey(DateTime(2026, 10, 9).millisecondsSinceEpoch.toString()), isTrue);
+  });
+
+  test('importing the same native proofs twice does not double count', () async {
+    const id = 'proofs-twice';
+    final first = DateTime(2026, 10, 15, 12).millisecondsSinceEpoch;
+    final second = DateTime(2026, 10, 15, 14).millisecondsSinceEpoch;
+    Future<String> load(_) async => jsonEncode({
+          'observed_at': DateTime(2026, 10, 16).millisecondsSinceEpoch,
+          'audio_outage_resolved_start': second,
+          'audio_outage_resolved_at': second + 120000,
+          'audio_outage_recovery_proofs': [
+            {'start': first, 'at': first + 60000},
+            {'start': second, 'at': second + 120000},
+          ],
+          'disconnect_history_v2': [
+            {'timestamp': first, 'eventType': 'audio_recovered', 'lostAudioResolvedAt': first + 60000},
+            {'timestamp': second, 'eventType': 'audio_recovered', 'lostAudioResolvedAt': second + 120000},
+          ],
+        });
+    final events = <Map<String, dynamic>>[];
+    await DeviceHealthTelemetry.maybeEmit(BtDevice.empty().copyWith(id: id),
+        now: DateTime(2026, 10, 16, 8),
+        emissionContext: {},
+        loadDiagnostics: load,
+        emit: (_, props) => events.add(props));
+    expect(events.single['lost_audio_seconds'], 180);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('device_health_day_$id', '2026-10-14');
+    events.clear();
+    await DeviceHealthTelemetry.maybeEmit(BtDevice.empty().copyWith(id: id),
+        now: DateTime(2026, 10, 16, 8),
+        emissionContext: {},
+        loadDiagnostics: load,
+        emit: (_, props) => events.add(props));
+    expect(events.single['lost_audio_seconds'], 180);
+    final record = jsonDecode(prefs.getString(DeviceHealthTelemetry.outageKey(id))!) as Map;
+    expect((record['resolved_days'] as Map)[DateTime(2026, 10, 15).millisecondsSinceEpoch.toString()], 180);
+  });
+
+  test('audio recovery backed by a disconnect is imported', () async {
+    const id = 'backed-audio-recovered';
+    final start = DateTime(2026, 10, 15, 12).millisecondsSinceEpoch;
+    final events = <Map<String, dynamic>>[];
+    await DeviceHealthTelemetry.maybeEmit(BtDevice.empty().copyWith(id: id),
+        now: DateTime(2026, 10, 16, 8),
+        emissionContext: {},
+        loadDiagnostics: (_) async => jsonEncode({
+              'observed_at': DateTime(2026, 10, 16).millisecondsSinceEpoch,
+              'disconnect_history_v2': [
+                {'timestamp': start, 'eventType': 'disconnect'},
+                {
+                  'timestamp': start + 1000,
+                  'eventType': 'audio_recovered',
+                  'lostAudioResolvedAt': start + 61000,
+                },
+              ],
+            }),
+        emit: (_, props) => events.add(props));
+    expect(events.single['lost_audio_seconds'], 60);
   });
 
   test('sign-out sends native retirement before subsequent recording', () async {

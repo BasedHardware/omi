@@ -11,6 +11,9 @@ enum OmiBleConnectionPolicy {
         min(60, pow(2, Double(min(max(attempt - 1, 0), 6))))
     }
 
+    static let savedScanWindow: TimeInterval = 5
+    static let savedScanRest: TimeInterval = 55
+
     enum ReadyRecoveryAction: Equatable {
         case connect
         case replayReady
@@ -87,5 +90,91 @@ struct OmiSavedReconnectTelemetry {
         guard !reported.contains(result), reported.count < 7 || result == "connected" else { return false }
         reported.insert(result)
         return true
+    }
+}
+
+/// CoreBluetooth relaunches the app in the background and iOS suspends it again
+/// within seconds, before Dart has started and asked for the saved pendant.
+/// Tracks which restored pendants still wait for Dart so the manager can hold
+/// one background task across that gap.
+struct OmiHeadlessAdoptionHold {
+    /// Shorter than the background-task allowance, so the hold ends itself.
+    static let limit: TimeInterval = 25
+    private(set) var waiting: Set<String> = []
+
+    /// True when the first pendant starts waiting: take the task.
+    mutating func wait(_ uuid: String) -> Bool {
+        waiting.insert(uuid).inserted && waiting.count == 1
+    }
+
+    /// True when Dart manages the last waiting pendant: release the task.
+    mutating func adopted(_ uuid: String) -> Bool {
+        waiting.remove(uuid) != nil && waiting.isEmpty
+    }
+
+    /// The pendants Dart never managed within the limit; non-empty means release the task.
+    mutating func expire() -> Set<String> {
+        defer { waiting.removeAll() }
+        return waiting
+    }
+}
+
+/// Native reconnect intent must be available before the Flutter engine starts.
+/// Capture authorization and recovery budgets deliberately do not enter this policy.
+struct OmiSavedReconnectIntent {
+    private static let savedKey = "ble_saved_reconnect_targets"
+    private static let blockedKey = "ble_manual_reconnect_blocks"
+    private(set) var saved: Set<String>
+    private(set) var blocked: Set<String>
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        saved = Set(defaults.stringArray(forKey: Self.savedKey) ?? [])
+        blocked = Set(defaults.stringArray(forKey: Self.blockedKey) ?? [])
+    }
+
+    mutating func configure(_ uuid: String, enabled: Bool) {
+        if enabled { saved.insert(uuid) } else { saved.remove(uuid) }
+        try? SafeDefaults.store(.array(saved.sorted().map { .string($0) }), forKey: Self.savedKey, in: defaults)
+    }
+
+    mutating func suppress(_ uuid: String) {
+        blocked.insert(uuid)
+        // Persist the block first: termination between writes cannot resurrect intent.
+        try? SafeDefaults.store(.array(blocked.sorted().map { .string($0) }), forKey: Self.blockedKey, in: defaults)
+        configure(uuid, enabled: false)
+    }
+
+    mutating func resume(_ uuid: String) {
+        blocked.remove(uuid)
+        try? SafeDefaults.store(.array(blocked.sorted().map { .string($0) }), forKey: Self.blockedKey, in: defaults)
+    }
+
+    /// A transport can be released by capture recovery. Only a prior explicit
+    /// intent disarm turns that release into durable user suppression.
+    mutating func releaseTransport(_ uuid: String) -> Bool {
+        let keepReconnect = saved.contains(uuid) && !blocked.contains(uuid)
+        if !keepReconnect { suppress(uuid) }
+        return keepReconnect
+    }
+
+    /// Process teardown is not a user disconnect. Keep saved OS requests eligible
+    /// for CoreBluetooth restoration; only unsaved/blocked owners are retired.
+    func terminationTargets(_ known: Set<String>) -> Set<String> {
+        known.subtracting(saved.subtracting(blocked))
+    }
+
+    enum Action { case waitForAdapter, suppressed, scan, connect, keepPending, connected }
+    func action(_ uuid: String, poweredOn: Bool, state: CBPeripheralState?) -> Action {
+        guard saved.contains(uuid), !blocked.contains(uuid) else { return .suppressed }
+        guard poweredOn else { return .waitForAdapter }
+        guard let state else { return .scan }
+        switch state {
+        case .connected: return .connected
+        case .connecting, .disconnecting: return .keepPending
+        case .disconnected: return .connect
+        @unknown default: return .keepPending
+        }
     }
 }

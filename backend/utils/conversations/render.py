@@ -13,7 +13,8 @@ from models.client_processing import PROJECTION_FAMILY_FIELDS
 from models.conversation import Conversation
 from models.note_claims import current_note_claims
 from models.transcript_segment import TranscriptSegment, strip_grouping_internal_fields
-from utils.conversations.summary_selection import select_primary_summary
+from utils.conversations.summary_selection import render_sections_markdown, select_primary_summary
+from utils.conversations.owner_attribution import speaker_role_projection
 from models.conversation_photo import ConversationPhoto
 from utils.conversations.transcript_for_llm import owner_safe_transcript_segments
 from utils.model_text import (
@@ -27,6 +28,8 @@ from utils.model_text import (
     generated,
     untrusted_block,
 )
+
+from utils.speakers.display import display_participants, developer_speaker_names
 
 logger = logging.getLogger(__name__)
 
@@ -74,13 +77,13 @@ def format_local_date(dt: datetime, display_tz: tzinfo) -> str:
 # ---------------------------------------------------------------------------
 
 
-def populate_speaker_names(uid: str, conversations: List[Dict[str, Any]]) -> None:
+def populate_speaker_names(uid: str, conversations: List[Dict[str, Any]], *, preserve_api_values: bool = False) -> None:
     """Add speaker_name to transcript segments based on person_id mappings.
 
     Mutates conversation dicts in-place. Works with both single conversations
     (pass as [conv]) and lists.
     """
-    user_name = get_user_name(uid, use_default=False) or 'User'
+    user_name = get_user_name(uid, use_default=False) or ('User' if preserve_api_values else 'You')
 
     all_person_ids: Set[str] = set()
     for conv in conversations:
@@ -95,15 +98,18 @@ def populate_speaker_names(uid: str, conversations: List[Dict[str, Any]]) -> Non
         people_map = {str(p['id']): str(p['name']) for p in people_data}
 
     for conv in conversations:
+        # Dense labels are assigned per conversation: the same diarization id in another
+        # conversation is a different voice, never the same "Speaker A".
         segments = cast(List[Dict[str, Any]], conv.get('transcript_segments') or [])
+        if preserve_api_values:
+            for seg, name in zip(segments, developer_speaker_names(segments, names=people_map, owner_name=user_name)):
+                seg['speaker_name'] = name
+            continue
+        display = display_participants(
+            segments, names=people_map, owner_name=user_name, resolution=conv.get('speaker_resolution')
+        )
         for seg in segments:
-            if seg.get('is_user'):
-                seg['speaker_name'] = user_name
-            elif seg.get('person_id') and str(seg['person_id']) in people_map:
-                seg['speaker_name'] = people_map[str(seg['person_id'])]
-            else:
-                speaker_id = seg.get('speaker_id')
-                seg['speaker_name'] = f"Speaker {speaker_id}" if speaker_id is not None else 'Unknown speaker'
+            seg['speaker_name'] = display.label(seg)
 
 
 def populate_folder_names(uid: str, conversations: List[Dict[str, Any]]) -> None:
@@ -122,7 +128,7 @@ def populate_folder_names(uid: str, conversations: List[Dict[str, Any]]) -> None
         return
 
     all_folders = folders_db.get_folders(uid)
-    folder_map: Dict[str, str] = {str(f['id']): str(f['name']) for f in all_folders}
+    folder_map: Dict[str, str] = {str(f.id): str(f.name) for f in all_folders}
 
     for conv in conversations:
         folder_id = conv.get('folder_id')
@@ -144,15 +150,97 @@ def _strip_match_scores(conv: Dict[str, Any]) -> Dict[str, Any]:
     """Voice calibration evidence stays inside backend persistence and processing."""
     conv.pop('speaker_match_scores', None)
     conv.pop('owner_recognition_diagnostics', None)
+    conv.pop('owner_identity_observation_sha256', None)
+    resolution = conv.get('speaker_resolution')
+    if isinstance(resolution, dict):
+        resolution.pop('input_membership_sha256', None)
     for segment in conv.get('transcript_segments') or []:
         if isinstance(segment, dict):
             segment.pop('speaker_match_scores', None)
+            segment.pop('speaker_word_seconds', None)
             strip_grouping_internal_fields(segment)
     return conv
 
 
+def present_generated_note_sections(conversation: dict[str, Any]) -> dict[str, Any]:
+    """Clean stored V3 note citations for detail reads without updating the record."""
+    if conversation.get('v3_derived') is not True or conversation.get('v3_notes_written') is not True:
+        return conversation
+    structured = conversation.get('structured')
+    if not isinstance(structured, dict):
+        return conversation
+    sections = structured.get('sections')
+    if not isinstance(sections, list) or not sections:
+        return conversation
+
+    # Generic renderers are also imported by callers outside the notes pipeline.
+    from utils.llm.meeting_notes_validation import repair_note_citations
+
+    transcript_ids = {
+        segment['id']
+        for segment in conversation.get('transcript_segments') or []
+        if isinstance(segment, dict) and isinstance(segment.get('id'), str) and segment['id']
+    }
+    projected_sections = []
+    changed = False
+    for section in sections:
+        body = section.get('body_markdown') if isinstance(section, dict) else None
+        if not isinstance(body, str):
+            projected_sections.append(section)
+            continue
+        clean, recovered = repair_note_citations(body, transcript_ids, uuid_parentheticals_only=True)
+        if clean == body:
+            projected_sections.append(section)
+            continue
+        changed = True
+        section = {**section, 'body_markdown': clean}
+        if recovered:
+            sources = section.get('source_segment_ids') or []
+            section['source_segment_ids'] = list(dict.fromkeys([*sources, *recovered]))
+        projected_sections.append(section)
+
+    if not changed:
+        return conversation
+
+    projected = {**structured, 'sections': projected_sections}
+    overview = structured.get('overview')
+    if isinstance(overview, str) and overview.strip() == render_sections_markdown(sections):
+        projected['overview'] = render_sections_markdown(projected_sections)
+    logger.info('event=conversation_note_uuid_citation_repaired surface=detail')
+    return {**conversation, 'structured': projected}
+
+
+def redact_legacy_live_recap_sections(conv: Dict[str, Any]) -> None:
+    """Hide verifiably generated legacy LIVE sections without changing its owner-editable overview."""
+    if (
+        conv.get('v3_derived') is not True
+        or conv.get('status') != 'in_progress'
+        or not conv.get('summary_covers_through')
+        or conv.get('v3_notes_written') is True
+        or conv.get('notes_written_at')
+    ):
+        return
+    structured = conv.get('structured')
+    if not isinstance(structured, dict):
+        return
+    sections = structured.get('sections')
+    if not isinstance(sections, list) or not any(
+        isinstance(section, dict) and section.get('body_markdown') for section in sections
+    ):
+        return
+    # The old on-open writer persisted these sections while the window was
+    # still open. User overview edits delete that sections projection.
+    conv['structured'] = dict(structured)
+    conv['structured'].pop('sections', None)
+    conv['structured'].pop('note_claims', None)
+
+
 def redact_conversation_for_list(conv: Dict[str, Any]) -> Dict[str, Any]:
     """Standard list-view redaction: strip detail fields, keep title/overview."""
+    # The authenticated detail route owns the live preview and its encrypted cache receipt.
+    conv.pop('live_summary', None)
+    conv.pop('v3_live_summary', None)
+    redact_legacy_live_recap_sections(conv)
     _strip_match_scores(conv)
     if not conv.get('is_locked', False):
         return _omit_list_note_claims(conv)
@@ -190,10 +278,19 @@ def redact_conversation_for_integration(conv: Dict[str, Any]) -> Dict[str, Any]:
     # Geolocation is private capture metadata and is not part of the public
     # integration contract. Strip it before either locked or unlocked data is
     # serialized into an integration response.
+    # The authenticated detail route owns the live preview and its encrypted cache receipt.
+    conv.pop('live_summary', None)
+    conv.pop('v3_live_summary', None)
+    redact_legacy_live_recap_sections(conv)
     _strip_match_scores(conv)
     conv.pop('geolocation', None)
     # Server-computed capture badge stays on app views, outside the integration contract.
     conv.pop('capture_coverage', None)
+    # Per-recording allowance/processing evidence is for the authenticated app views.
+    conv.pop('transcription_admission', None)
+    # First-party speaker-exclusion state is not part of the public integration
+    # contract either; stays on app views (same §capture_coverage precedent).
+    conv.pop('excluded_speakers', None)
     for field in PROJECTION_FAMILY_FIELDS:
         conv.pop(field, None)
     # Where the live receiver heard each segment is internal placement evidence, not transcript.
@@ -260,6 +357,12 @@ def conversations_to_string(
     user's timezone when this text is fed to the chat LLM so it reasons about times correctly.
     """
     result: List[str] = []
+    if conversations and speaker_role_projection(()) is not None:
+        result.append(
+            '[Attribution: titles, notes, tasks and events below are generated representations, not verbatim '
+            'speaker evidence. Preserve named subjects and uncertainty; an account-owned recording does not '
+            'mean its statements, experiences or commitments belong to the account owner.]'
+        )
     elapsed_timestamps_shown = False
     people_map: Dict[str, Person] = {p.id: p for p in people} if people else {}
     if clock is not None and tz is not None:

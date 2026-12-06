@@ -32,7 +32,10 @@ access lines. Parakeet, diarizer, and vad set `uvicorn.access` to WARNING:
 each has an internal HTTP load balancer that already logs the request.
 
 `configure_split_stream_logging` sends INFO/DEBUG to stdout and WARNING and
-above to stderr. Pusher, backend/listen, parakeet, diarizer, and vad call it.
+above to stderr. Parakeet and vad call it; backend/listen, pusher and
+llm-gateway get the same split from `omi_logging.configure_logging` in text
+mode (`structured-logging-rollout.md`), which also drops Cloud Run access
+lines and successful probe lines.
 Without that split, GKE stores Python INFO written to stderr as severity
 ERROR. NeMo does not use the root logger: `nemo_logger` has `propagate=False`
 and its own handlers. `quiet_repetitive_nemo_logs` drops only the per-batch
@@ -94,11 +97,16 @@ Billing export, daily:
 
 ```sql
 SELECT DATE(usage_start_time) d, sku.description, ROUND(SUM(usage.amount_in_pricing_units),1) gib, ROUND(SUM(cost),2) cost
-FROM `based-hardware.gcp_billing_export.gcp_billing_export_v1_01B287_9348DC_02D256`
+FROM `<GCP_BILLING_EXPORT_TABLE>`
 WHERE _PARTITIONTIME >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 10 DAY)
   AND (sku.description LIKE '%Log%' OR sku.description LIKE '%Telemetry%')
 GROUP BY 1, 2 ORDER BY 2, 1
 ```
+
+Replace `<GCP_BILLING_EXPORT_TABLE>` with the active billing export table. It is the
+`GCP_BILLING_TABLE` GitHub environment variable (`prod` for the admin dashboard,
+`cron` for the Firestore read reconcile, passed there as `FINOPS_GCP_BILLING_TABLE`),
+and `billing_export_table` in the private FinOps config bundle (`gcp_billing.json`).
 
 Spot check that an exclusion works by counting stored entries in a one-second
 window with `gcloud logging read ... --format='value(httpRequest.status)'`.

@@ -37,8 +37,6 @@ async def failover_stt_socket(self: Any) -> bool:
             return False
         if self.stt_socket is not None and not owner.live_stt_socket_is_dead(self.stt_socket):
             return True
-        if await self._reconnect_stt_socket_locked():
-            return True
         recovered = await self._rebuild_stt_socket_locked()
         self._stt_recovery_exhausted = not recovered
         return recovered
@@ -89,7 +87,7 @@ async def rebuild_stt_socket_locked(self: Any) -> bool:
     except owner.ProviderChainUnavailable as error:
         if owner.managed_chain_enabled(self.host):
             self.host.stt_service, self.host.stt_language, self.host.stt_model = previous_selection
-        hop.note_failure(None)
+        hop.note_never_dialed()
         await owner.terminate_live_stt_backoff(
             self.host.request.websocket,
             self.host.state,
@@ -121,7 +119,6 @@ async def rebuild_stt_socket_locked(self: Any) -> bool:
         replay,
         source=window_ring,
         provider=dead_provider or 'parakeet',
-        soniox=self._resilient_audio if self.host.stt_service == owner.STTService.soniox else None,
     )
     if rejected_sample is not None and window_ring is not None:
         # Accepted bytes have not necessarily produced text. The next
@@ -136,6 +133,7 @@ async def rebuild_stt_socket_locked(self: Any) -> bool:
     owner.record_live_stt_failover_accepted(provider=self.host.stt_service.value, platform=self._telemetry_platform())
     owner.logger.info(f'STT failover mid-session: {dead_provider} -> {self.host.stt_service.value}')
     if previous is not None:
+        owner.note_stream_close_intent(previous, owner.US_FAILOVER)
         try:
             previous.finish()
         except Exception:
@@ -236,8 +234,6 @@ async def flush_stt_buffer(self: Any, buffer: bytearray, *, force: bool = False)
             start_sample=self._stt_buffer_start_sample,
         )
         if sent:
-            if self._resilient_audio is not None and self.host.stt_service == owner.STTService.soniox:
-                self._resilient_audio.append(outbound_audio, outbound_start_sample)
             if (ring := self._window_ring()) is not None:
                 ring.append(outbound_audio, outbound_start_sample)
             self._capture('capture_outbound_stt', outbound_audio)

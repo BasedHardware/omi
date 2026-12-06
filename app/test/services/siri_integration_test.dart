@@ -344,43 +344,49 @@ void main() {
     expect(host.calls, 1, reason: 'cooldown must not pile up calls behind a wedged native operation');
   });
 
-  test('delete and newly locked memory submitted during cooldown reach Spotlight after cooldown', () async {
-    final host = _CooldownHost();
-    addTearDown(() => host.firstDelete.complete());
-    final siri = SiriIntegration.forTest(
-      host,
-      'owner-a',
-      nativeTimeout: const Duration(milliseconds: 20),
-      indexCooldown: const Duration(milliseconds: 80),
-    );
-    siri.queueDelete('memory', 'timed-out');
-    await siri.drainIndexForTest();
-    siri.queueDelete('memory', 'confirmed-delete');
-    siri.queueDeleteMany('task', ['confirmed-batch-delete']);
-    siri.queueUpsertMemories([
-      Memory(
-        id: 'newly-locked',
-        uid: 'owner-a',
-        content: 'Private',
-        category: MemoryCategory.manual,
-        createdAt: DateTime.now(),
-        updatedAt: DateTime.now(),
-        visibility: MemoryVisibility.private,
-        isLocked: true,
-      ),
-    ]);
-    await siri.drainIndexForTest();
-    expect(host.calls, 1);
-    await Future<void>.delayed(const Duration(milliseconds: 130));
-    await siri.drainIndexForTest();
-    expect(
-      host.deletions.where((call) => call.$1 == 'owner-a' && call.$2 == 'memory').expand((call) => call.$3),
-      containsAll(['confirmed-delete', 'newly-locked']),
-    );
-    expect(
-      host.deletions.where((call) => call.$1 == 'owner-a' && call.$2 == 'task').expand((call) => call.$3),
-      contains('confirmed-batch-delete'),
-    );
+  test('delete and newly locked memory submitted during cooldown reach Spotlight after cooldown', () {
+    fakeAsync((time) {
+      final host = _CooldownHost();
+      final date = DateTime.now();
+      final siri = SiriIntegration.forTest(
+        host,
+        'owner-a',
+        nativeTimeout: const Duration(milliseconds: 20),
+        indexCooldown: const Duration(milliseconds: 80),
+      );
+      siri.queueDelete('memory', 'timed-out');
+      time.flushMicrotasks();
+      time.elapse(const Duration(milliseconds: 20));
+      siri.queueDelete('memory', 'confirmed-delete');
+      siri.queueDeleteMany('task', ['confirmed-batch-delete']);
+      siri.queueUpsertMemories([
+        Memory(
+          id: 'newly-locked',
+          uid: 'owner-a',
+          content: 'Private',
+          category: MemoryCategory.manual,
+          createdAt: date,
+          updatedAt: date,
+          visibility: MemoryVisibility.private,
+          isLocked: true,
+        ),
+      ]);
+      time.flushMicrotasks();
+      expect(host.calls, 1);
+      // Advance timers and the cooldown clock together, without CI scheduling races.
+      time.elapse(const Duration(milliseconds: 130));
+      time.flushMicrotasks();
+      expect(
+        host.deletions.where((call) => call.$1 == 'owner-a' && call.$2 == 'memory').expand((call) => call.$3),
+        containsAll(['confirmed-delete', 'newly-locked']),
+      );
+      expect(
+        host.deletions.where((call) => call.$1 == 'owner-a' && call.$2 == 'task').expand((call) => call.$3),
+        contains('confirmed-batch-delete'),
+      );
+      host.firstDelete.complete();
+      time.flushMicrotasks();
+    });
   });
 
   test('latest authoritative reconciliation for each type survives cooldown', () {
@@ -442,106 +448,120 @@ void main() {
     });
   });
 
-  test('removal ledger cap requests an owner repair and fresh traversal', () async {
-    final host = _CooldownHost();
-    final siri = SiriIntegration.forTest(
-      host,
-      'owner-a',
-      taskPageFetcher: ({required limit, required offset, required completed}) async =>
-          const ApiSuccess(ActionItemsResponse(actionItems: [], hasMore: false)),
-      conversationPageFetcher: ({required limit, required offset, required startDate}) async =>
-          const ApiSuccess<List<ServerConversation>>([]),
-      memoryPageFetcher: ({required limit, required offset, cursor}) async => const GetMemoriesResult([], true),
-    );
-    siri.queueDeleteMany('memory', List.generate(257, (i) => 'private-$i'));
-    await siri.drainIndexForTest();
-    expect(host.repairs, 1);
-    await Future<void>.delayed(const Duration(milliseconds: 30));
-    await siri.drainIndexForTest();
-    expect(host.memoryReconciles, 1, reason: 'repair refills from a fresh complete snapshot');
-    expect(host.calls, 0, reason: 'an oversized id ledger is replaced by an owner index wipe');
+  test('removal ledger cap requests an owner repair and fresh traversal', () {
+    fakeAsync((time) {
+      final host = _CooldownHost();
+      final siri = SiriIntegration.forTest(
+        host,
+        'owner-a',
+        taskPageFetcher: ({required limit, required offset, required completed}) async =>
+            const ApiSuccess(ActionItemsResponse(actionItems: [], hasMore: false)),
+        conversationPageFetcher: ({required limit, required offset, required startDate}) async =>
+            const ApiSuccess<List<ServerConversation>>([]),
+        memoryPageFetcher: ({required limit, required offset, cursor}) async => const GetMemoriesResult([], true),
+      );
+      siri.queueDeleteMany('memory', List.generate(257, (i) => 'private-$i'));
+      time.flushMicrotasks();
+      expect(host.repairs, 1);
+      time.elapse(const Duration(milliseconds: 30));
+      time.flushMicrotasks();
+      expect(host.memoryReconciles, 1, reason: 'repair refills from a fresh complete snapshot');
+      expect(host.calls, 0, reason: 'an oversized id ledger is replaced by an owner index wipe');
+    });
   });
 
-  test('failed owner repair keeps the obligation and retries after cooldown', () async {
-    final host = _CooldownHost()..repairFailuresRemaining = 1;
-    final siri = SiriIntegration.forTest(
-      host,
-      'owner-a',
-      retryBase: const Duration(milliseconds: 20),
-      taskPageFetcher: ({required limit, required offset, required completed}) async =>
-          const ApiSuccess(ActionItemsResponse(actionItems: [], hasMore: false)),
-      conversationPageFetcher: ({required limit, required offset, required startDate}) async =>
-          const ApiSuccess<List<ServerConversation>>([]),
-      memoryPageFetcher: ({required limit, required offset, cursor}) async => const GetMemoriesResult([], true),
-    );
-    siri.queueDeleteMany('memory', List.generate(257, (i) => 'private-$i'));
-    await siri.drainIndexForTest();
-    expect(host.repairs, 1);
-    expect(host.memoryReconciles, 0);
-    await Future<void>.delayed(const Duration(milliseconds: 100));
-    await siri.drainIndexForTest();
-    expect(host.repairs, 2);
-    expect(host.memoryReconciles, 1);
+  test('failed owner repair keeps the obligation and retries after cooldown', () {
+    fakeAsync((time) {
+      final host = _CooldownHost()..repairFailuresRemaining = 1;
+      final siri = SiriIntegration.forTest(
+        host,
+        'owner-a',
+        retryBase: const Duration(milliseconds: 20),
+        taskPageFetcher: ({required limit, required offset, required completed}) async =>
+            const ApiSuccess(ActionItemsResponse(actionItems: [], hasMore: false)),
+        conversationPageFetcher: ({required limit, required offset, required startDate}) async =>
+            const ApiSuccess<List<ServerConversation>>([]),
+        memoryPageFetcher: ({required limit, required offset, cursor}) async => const GetMemoriesResult([], true),
+      );
+      siri.queueDeleteMany('memory', List.generate(257, (i) => 'private-$i'));
+      time.flushMicrotasks();
+      expect(host.repairs, 1);
+      expect(host.memoryReconciles, 0);
+      time.elapse(const Duration(milliseconds: 100));
+      time.flushMicrotasks();
+      expect(host.repairs, 2);
+      expect(host.memoryReconciles, 1);
+    });
   });
 
-  test('pending removals from the old account are discarded on account change', () async {
-    final host = _CooldownHost();
-    addTearDown(() => host.firstDelete.complete());
-    final siri = SiriIntegration.forTest(
-      host,
-      'owner-a',
-      nativeTimeout: const Duration(milliseconds: 20),
-      indexCooldown: const Duration(milliseconds: 80),
-      sessionConfig: (user, token, generation) => SiriSessionConfig(
-        uid: user.uid,
-        generation: generation,
-        baseUrl: 'http://127.0.0.1:8977',
-        profile: 'local_dev',
-        appVersion: 'test',
-        appBuild: '0',
-        deviceIdHash: 'test',
-        token: token.token,
-        tokenExpiresAtMs: token.expirationTime?.millisecondsSinceEpoch,
-      ),
-    );
-    siri.queueDelete('memory', 'timed-out');
-    await siri.drainIndexForTest();
-    siri.queueDelete('memory', 'old-private');
-    await siri.drainIndexForTest();
-    await siri.accountChanged(_RaceUser('owner-b'));
-    await Future<void>.delayed(const Duration(milliseconds: 130));
-    await siri.drainIndexForTest();
-    expect(host.deletions.where((call) => call.$3.contains('old-private')), isEmpty);
+  test('pending removals from the old account are discarded on account change', () {
+    fakeAsync((time) {
+      final host = _CooldownHost();
+      final siri = SiriIntegration.forTest(
+        host,
+        'owner-a',
+        nativeTimeout: const Duration(milliseconds: 20),
+        indexCooldown: const Duration(milliseconds: 80),
+        sessionConfig: (user, token, generation) => SiriSessionConfig(
+          uid: user.uid,
+          generation: generation,
+          baseUrl: 'http://127.0.0.1:8977',
+          profile: 'local_dev',
+          appVersion: 'test',
+          appBuild: '0',
+          deviceIdHash: 'test',
+          token: token.token,
+          tokenExpiresAtMs: token.expirationTime?.millisecondsSinceEpoch,
+        ),
+      );
+      siri.queueDelete('memory', 'timed-out');
+      time.flushMicrotasks();
+      time.elapse(const Duration(milliseconds: 20));
+      siri.queueDelete('memory', 'old-private');
+      time.flushMicrotasks();
+      unawaited(siri.accountChanged(_RaceUser('owner-b')));
+      time.flushMicrotasks();
+      time.elapse(const Duration(milliseconds: 130));
+      time.flushMicrotasks();
+      expect(host.deletions.where((call) => call.$3.contains('old-private')), isEmpty);
+      host.firstDelete.complete();
+      time.flushMicrotasks();
+    });
   });
 
-  test('same-owner session refresh retains pending removals', () async {
-    final host = _CooldownHost();
-    addTearDown(() => host.firstDelete.complete());
-    final siri = SiriIntegration.forTest(
-      host,
-      'owner-a',
-      nativeTimeout: const Duration(milliseconds: 20),
-      indexCooldown: const Duration(milliseconds: 80),
-      sessionConfig: (user, token, generation) => SiriSessionConfig(
-        uid: user.uid,
-        generation: generation,
-        baseUrl: 'http://127.0.0.1:8977',
-        profile: 'local_dev',
-        appVersion: 'test',
-        appBuild: '0',
-        deviceIdHash: 'test',
-        token: token.token,
-        tokenExpiresAtMs: token.expirationTime?.millisecondsSinceEpoch,
-      ),
-    );
-    siri.queueDelete('memory', 'timed-out');
-    await siri.drainIndexForTest();
-    siri.queueDelete('memory', 'still-private');
-    await siri.drainIndexForTest();
-    await siri.accountChanged(_RaceUser('owner-a'));
-    await Future<void>.delayed(const Duration(milliseconds: 130));
-    await siri.drainIndexForTest();
-    expect(host.deletions.where((call) => call.$3.contains('still-private')), isNotEmpty);
+  test('same-owner session refresh retains pending removals', () {
+    fakeAsync((time) {
+      final host = _CooldownHost();
+      final siri = SiriIntegration.forTest(
+        host,
+        'owner-a',
+        nativeTimeout: const Duration(milliseconds: 20),
+        indexCooldown: const Duration(milliseconds: 80),
+        sessionConfig: (user, token, generation) => SiriSessionConfig(
+          uid: user.uid,
+          generation: generation,
+          baseUrl: 'http://127.0.0.1:8977',
+          profile: 'local_dev',
+          appVersion: 'test',
+          appBuild: '0',
+          deviceIdHash: 'test',
+          token: token.token,
+          tokenExpiresAtMs: token.expirationTime?.millisecondsSinceEpoch,
+        ),
+      );
+      siri.queueDelete('memory', 'timed-out');
+      time.flushMicrotasks();
+      time.elapse(const Duration(milliseconds: 20));
+      siri.queueDelete('memory', 'still-private');
+      time.flushMicrotasks();
+      unawaited(siri.accountChanged(_RaceUser('owner-a')));
+      time.flushMicrotasks();
+      time.elapse(const Duration(milliseconds: 130));
+      time.flushMicrotasks();
+      expect(host.deletions.where((call) => call.$3.contains('still-private')), isNotEmpty);
+      host.firstDelete.complete();
+      time.flushMicrotasks();
+    });
   });
 
   test('iOS reindex callbacks do not bypass the owner-fenced Spotlight queue', () {
@@ -608,125 +628,70 @@ void main() {
     expect(host.publications, 1);
   });
 
-  test('Siri Start and Stop use conversation capture and finalize the phone session', () async {
-    final calls = <String>[];
-    String? source;
-    final siri = SiriIntegration.forTest(
-      RecordingSiriHost(),
-      'owner-capture',
-      listeningCapture: (
-        start: () async {
-          calls.add('streamRecording');
-          source = 'phone';
-        },
-        stop: () async {
-          calls.add('stopStreamRecording');
-          source = null;
-          return true;
-        },
-        source: () => source,
-        deviceConnected: () => false,
-        phoneBatchRecording: () => false,
-        deviceBatchRecording: () => false,
-        phonePaused: () => false,
-      ),
-    );
-
-    await siri.setListening(true);
-    await siri.setListening(false);
-    expect(calls, ['streamRecording', 'stopStreamRecording']);
-  });
-
-  test('Siri Start does not report success for paused phone stream or batch capture', () async {
-    for (final batch in [false, true]) {
-      var starts = 0;
-      final siri = SiriIntegration.forTest(
-        RecordingSiriHost(),
-        'owner-paused',
-        listeningCapture: (
-          start: () async {
-            starts++;
-          },
-          stop: () async => true,
-          source: () => 'phone',
-          deviceConnected: () => false,
-          phoneBatchRecording: () => batch,
-          deviceBatchRecording: () => false,
-          phonePaused: () => true,
-        ),
-      );
-      await expectLater(
-        siri.setListening(true),
-        throwsA(isA<PlatformException>().having((error) => error.code, 'code', 'capture_paused')),
-      );
-      expect(starts, 0);
-    }
-  });
-
-  test('Siri Start reports an already-streaming BLE device without opening phone capture', () async {
-    var phoneStarts = 0;
+  test('Siri listening requires a connected recording device', () async {
     final siri = SiriIntegration.forTest(
       RecordingSiriHost(),
       'owner-device',
       listeningCapture: (
-        start: () async {
-          phoneStarts++;
-        },
-        stop: () async => true,
-        source: () => 'omi',
-        deviceConnected: () => true,
-        phoneBatchRecording: () => false,
-        deviceBatchRecording: () => false,
-        phonePaused: () => false,
+        start: () async => fail('capture started without a connected device'),
+        stop: () async => fail('capture stopped without a connected device'),
+        listening: () => false,
+        deviceConnected: () => false,
       ),
     );
 
     await expectLater(
       siri.setListening(true),
-      throwsA(isA<PlatformException>().having((error) => error.code, 'code', 'device_already_listening')),
+      throwsA(isA<PlatformException>().having((error) => error.code, 'code', 'device_required')),
     );
-    expect(phoneStarts, 0);
   });
 
-  test('connected idle device does not block phone conversation capture', () async {
-    var phoneStarts = 0;
+  test('Siri starts and stops device listening only when needed', () async {
+    var listening = false;
+    var starts = 0;
+    var stops = 0;
+    var connected = true;
     final siri = SiriIntegration.forTest(
       RecordingSiriHost(),
       'owner-device',
       listeningCapture: (
         start: () async {
-          phoneStarts++;
+          listening = true;
+          starts++;
         },
-        stop: () async => true,
-        source: () => null,
-        deviceConnected: () => true,
-        phoneBatchRecording: () => false,
-        deviceBatchRecording: () => false,
-        phonePaused: () => false,
+        stop: () async {
+          listening = false;
+          stops++;
+        },
+        listening: () => listening,
+        deviceConnected: () => connected,
       ),
     );
 
     await siri.setListening(true);
-    expect(phoneStarts, 1);
+    await siri.setListening(true);
+    expect(starts, 1);
+    connected = false;
+    await siri.setListening(false);
+    await siri.setListening(false);
+    expect(stops, 1);
   });
 
-  test('Siri Stop reports nothing to stop with a typed listening outcome', () async {
+  test('Siri does not report success when the start leaves capture idle', () async {
     final siri = SiriIntegration.forTest(
       RecordingSiriHost(),
-      'owner-stop',
+      'owner-device',
       listeningCapture: (
         start: () async {},
-        stop: () async => true,
-        source: () => null,
-        deviceConnected: () => false,
-        phoneBatchRecording: () => false,
-        deviceBatchRecording: () => false,
-        phonePaused: () => false,
+        stop: () async => fail('capture was already idle'),
+        listening: () => false,
+        deviceConnected: () => true,
       ),
     );
+
     await expectLater(
-      siri.setListening(false),
-      throwsA(isA<PlatformException>().having((error) => error.code, 'code', 'nothing_to_stop')),
+      siri.setListening(true),
+      throwsA(isA<PlatformException>().having((error) => error.code, 'code', 'recording_off')),
     );
   });
 

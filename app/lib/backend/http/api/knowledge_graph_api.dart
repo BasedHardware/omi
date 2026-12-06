@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:omi/backend/http/shared.dart';
-import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/gen/misc_wire.g.dart' as wire;
 import 'package:omi/env/env.dart';
 import 'package:omi/services/auth_service.dart';
@@ -13,18 +12,17 @@ import 'package:omi/utils/memory_graph_identity.dart';
 class KnowledgeGraphApi {
   /// Short user-facing copy for a knowledge-graph HTTP failure.
   ///
-  /// [statusCode] and [body] are accepted so a regression that interpolates
-  /// them into the returned string is caught by tests. They belong in debug
-  /// logs only.
+  /// Tests supply [statusCode] and [body] to check that the returned message
+  /// stays generic.
   @visibleForTesting
   static String knowledgeGraphHttpUserMessage({required String action, int? statusCode, String? body}) {
     final _ = (statusCode, body);
     return "Couldn't $action knowledge graph";
   }
 
-  static Never _throwHttpFailure({required String action, int? statusCode, String? body}) {
-    Logger.debug('Failed to $action knowledge graph: status=$statusCode body=$body');
-    throw Exception(knowledgeGraphHttpUserMessage(action: action, statusCode: statusCode, body: body));
+  static Never _throwHttpFailure({required String action, int? statusCode}) {
+    Logger.debug('Failed to $action knowledge graph: status=$statusCode');
+    throw Exception(knowledgeGraphHttpUserMessage(action: action));
   }
 
   /// Preserve the compatibility/shared projection (including #12878) when it
@@ -35,7 +33,6 @@ class KnowledgeGraphApi {
     String? cursor,
     @visibleForTesting Future<http.Response?> Function(String url)? apiCaller,
     @visibleForTesting bool Function()? isCurrent,
-    @visibleForTesting String ownerGivenName = '',
   }) async {
     // Capture explicit endpoint URLs before awaiting: the request stays pinned
     // and the app-client schema inventory can see each public contract.
@@ -43,8 +40,6 @@ class KnowledgeGraphApi {
     final baseUrl = '${Env.apiBaseUrl}v1/knowledge-graph';
     final canonicalUrl = '${Env.apiBaseUrl}v1/knowledge-graph/canonical';
     final session = apiCaller == null ? AuthService.instance.captureSessionSnapshot() : null;
-    final ownerLabels =
-        memoryGraphKnownUserLabels(apiCaller == null ? SharedPreferencesUtil().givenName : ownerGivenName);
     bool current() =>
         Env.apiBaseUrl == origin &&
         (isCurrent?.call() ??
@@ -75,11 +70,11 @@ class KnowledgeGraphApi {
       // Recover a successfully read empty view, not a failed expensive read.
       // A gateway failure must not fan out into another graph request.
       if (compatibility == null || compatibility.statusCode != 200) {
-        _throwHttpFailure(action: 'load', statusCode: compatibility?.statusCode, body: compatibility?.body);
+        _throwHttpFailure(action: 'load', statusCode: compatibility?.statusCode);
       }
       legacy = wire.GeneratedKnowledgeGraphResponse.fromJson(jsonDecode(compatibility.body) as Map<String, dynamic>)
           .toJson();
-      if ((legacy['nodes'] as List).any((node) => !memoryGraphIsUserNode(node as Map, ownerLabels))) {
+      if ((legacy['nodes'] as List).any((node) => !memoryGraphIsUserNode(node as Map))) {
         return {
           ...legacy,
           '_backend_origin': baseUrl,
@@ -117,17 +112,42 @@ class KnowledgeGraphApi {
     }
     // The existing compatibility route serves legacy-only accounts. An empty
     // compatibility response during a canonical outage cannot prove emptiness.
-    if (cursor == null &&
-        legacy != null &&
-        (response?.statusCode == 404 ||
-            (response?.statusCode == 503 && response?.headers['x-omi-knowledge-graph-state'] == 'unestablished'))) {
+    final canonicalUnestablished =
+        response?.statusCode == 503 && response?.headers['x-omi-knowledge-graph-state'] == 'unestablished';
+    if (cursor == null && legacy != null && (response?.statusCode == 404 || canonicalUnestablished)) {
       return {
         ...legacy,
+        if (canonicalUnestablished) '_canonical_unestablished': true,
         '_backend_origin': baseUrl,
         '_owner_generation': session == null ? null : '${session.ownerUid}:${session.generation}'
       };
     }
-    _throwHttpFailure(action: 'load', statusCode: response?.statusCode, body: response?.body);
+    _throwHttpFailure(action: 'load', statusCode: response?.statusCode);
+  }
+
+  /// Optional onboarding warm-up. Only a successfully read empty legacy graph
+  /// with a missing canonical route may schedule a rebuild.
+  /// Read failures (including a replaced session) propagate to onboarding's
+  /// best-effort boundary. They are not evidence that legacy recovery is safe.
+  static Future<void> prebuildForOnboarding() async {
+    final current = await getKnowledgeGraph();
+    if (current['canonical'] == true) return;
+    if (current['_canonical_unestablished'] == true) return;
+    final nodes = current['nodes'] as List<dynamic>? ?? const [];
+    final hasGraph = nodes.any((node) => (node['id'] ?? '') != 'user-node');
+    if (hasGraph) return;
+
+    final rebuildResult = await rebuildKnowledgeGraph();
+    final status = rebuildResult['status'];
+    // 'canonical_up_to_date' is the synthetic client status returned on HTTP 409.
+    if (status == 'canonical_up_to_date') {
+      return;
+    }
+    await waitForGraphStability(
+      timeout: const Duration(seconds: 25),
+      interval: const Duration(seconds: 2),
+      stabilityChecks: 1,
+    );
   }
 
   /// Triggers a rebuild of the knowledge graph.
@@ -163,10 +183,11 @@ class KnowledgeGraphApi {
         status: 'canonical_up_to_date',
       ).toJson();
     }
-    _throwHttpFailure(action: 'rebuild', statusCode: response?.statusCode, body: response?.body);
+    _throwHttpFailure(action: 'rebuild', statusCode: response?.statusCode);
   }
 
-  /// Polls the graph endpoint until the node count stabilizes or timeout is reached.
+  /// Polls until the node count stabilizes, two consecutive reads are empty,
+  /// or the timeout is reached.
   /// Returns the final graph data.
   static Future<Map<String, dynamic>> waitForGraphStability({
     Duration timeout = const Duration(seconds: 45),
@@ -174,6 +195,7 @@ class KnowledgeGraphApi {
     int stabilityChecks = 2,
   }) async {
     int stableCount = 0;
+    int consecutiveEmptyReads = 0;
     int lastCount = -1;
     final stopwatch = Stopwatch()..start();
 
@@ -184,6 +206,8 @@ class KnowledgeGraphApi {
         final data = await getKnowledgeGraph();
         final nodes = data['nodes'] as List<dynamic>? ?? [];
         final count = nodes.length;
+        consecutiveEmptyReads = count == 0 ? consecutiveEmptyReads + 1 : 0;
+        if (consecutiveEmptyReads == 2) return data;
 
         // Reset stability count if node count changes
         if (count > 0 && count == lastCount) {
@@ -198,9 +222,9 @@ class KnowledgeGraphApi {
         if (stableCount >= stabilityChecks && count > 0) {
           return data;
         }
-      } catch (e) {
-        // Silently ignore temporary fetch errors during polling
-        print('Polling error: $e');
+      } catch (_) {
+        // A failed response breaks the run of empty reads.
+        consecutiveEmptyReads = 0;
       }
     }
 

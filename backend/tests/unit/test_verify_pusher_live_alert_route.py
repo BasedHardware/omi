@@ -23,6 +23,24 @@ def verifier() -> SimpleNamespace:
     return SimpleNamespace(**runpy.run_path(str(SCRIPT)))
 
 
+def test_batch_delivery_and_queue_safety_rules_use_the_existing_import_and_live_gate(verifier):
+    expected = {
+        'omi-batch-unit-unpublished-2h',
+        'omi-batch-timeliness-sample-stale',
+        'omi-batch-timeliness-scan-blind',
+        'omi-batch-queue-safety-blind',
+    }
+    imported = verifier.load_live_stt_import_rules(production=True)
+    gated = set(verifier.load_gated_uids(verifier.load_all_committed_rules()))
+    assert expected <= imported.keys()
+    assert expected <= gated
+    for uid in expected - {'omi-batch-timeliness-sample-stale', 'omi-batch-timeliness-scan-blind'}:
+        rule = imported[uid]
+        assert rule['labels']['tier'] == 'page'
+        assert rule['labels']['audience'] == 'human'
+        assert not rule['notification_settings'].get('mute_time_intervals')
+
+
 def _inputs(verifier: SimpleNamespace) -> tuple[dict, dict, dict, dict, list[dict]]:
     rules = copy.deepcopy(verifier._committed_rules())
     datasource = {"status": "OK", "message": "Data source is working"}
@@ -37,6 +55,10 @@ def _inputs(verifier: SimpleNamespace) -> tuple[dict, dict, dict, dict, list[dic
                 {"metric": {"__name__": name, "job": job}, "value": [1, "1"]}
                 for name in verifier.REQUIRED_METRICS
                 for job in verifier.REQUIRED_JOBS
+            ]
+            + [
+                {"metric": {"__name__": name, "job": "pusher-metrics"}, "value": [1, "1"]}
+                for name in verifier.PUSHER_RECEIVE_METRICS
             ]
         },
     }
@@ -60,7 +82,7 @@ def test_accepts_exact_active_rule_healthy_datasource_and_receiver(verifier: Sim
     ("mutation", "expected"),
     [
         ("rule", "does not match"),
-        ("paused", "unpaused"),
+        ("paused", "isPaused"),
         ("datasource", "health is not OK"),
         ("pusher", "scrape targets are not both healthy"),
         ("metrics", "telemetry sources are missing"),
@@ -200,6 +222,33 @@ def test_prepublish_does_not_deadlock_on_a_not_yet_deployed_metric_family(verifi
         )
         == []
     )
+
+
+@pytest.mark.parametrize(
+    'missing',
+    [
+        'omi_pusher_record_close_abandoned_outstanding',
+        'omi_pusher_record_close_outstanding_refusals_total',
+        'pusher_socket_frames_total',
+        'pusher_receive_work_stalls_total',
+        'pusher_receive_work_stalled_handlers',
+        'pusher_receive_work_duration_seconds_count',
+        'pusher_socket_closed_total',
+    ],
+)
+def test_postrollout_requires_every_receive_metric_from_pusher_not_listen(verifier, missing):
+    rules, datasource, up, telemetry, points = _inputs(verifier)
+    telemetry['data']['result'] = [
+        item for item in telemetry['data']['result'] if item['metric']['__name__'] != missing
+    ]
+    telemetry['data']['result'].append(
+        {'metric': {'__name__': missing, 'job': 'backend-listen-metrics'}, 'value': [1, '1']}
+    )
+    assert verifier.validate_live_route(rules, datasource, up, telemetry, points, phase='postrollout') == [
+        'live Prometheus pusher receive-work telemetry sources are missing or incomplete'
+    ]
+    assert verifier.validate_live_route(rules, datasource, up, telemetry, points, phase='prepublish') == []
+    assert missing in verifier.METRIC_COVERAGE_QUERY
 
 
 def test_serving_check_keeps_min_over_non_deleting_targets_and_does_not_use_max() -> None:
@@ -500,7 +549,7 @@ def test_gate_file_contains_every_pusher_finalization_uid(verifier: SimpleNamesp
 def test_live_stt_import_allowlist_matches_committed_rules(verifier: SimpleNamespace) -> None:
     rules = verifier.load_live_stt_import_rules()
     gated = verifier.load_gated_uids(verifier.load_all_committed_rules())
-    assert set(rules) == set(gated) | set(verifier.DATASOURCE_CANARY_UIDS)
+    assert set(rules) == (set(gated) | set(verifier.DATASOURCE_CANARY_UIDS)) - {verifier.REDIS_PAGER_UID}
     assert set(verifier.RULE_UIDS) <= set(rules)
     assert "omi-datasource-gmp" not in rules
     non_live_stt = set(gated) - set(verifier.LIVE_STT_IMPORT_UIDS)
@@ -532,6 +581,11 @@ def test_live_stt_import_upserts_only_allowlisted_rules_and_checks_telegram_rout
             return [{"uid": existing_uid}]
         if path == "/api/v1/provisioning/contact-points":
             return contact_points
+        if path.startswith(verifier.MUTE_TIMING_PATH + "/"):
+            return {
+                "name": path.rsplit("/", 1)[-1],
+                "time_intervals": [{"times": [{"begin_time": "00:00", "end_time": "24:00"}]}],
+            }
         uid = path.rsplit("/", 1)[-1]
         if uid in verifier.DATASOURCE_CANARY_UIDS:
             assert [key for key, _ in calls] == list(verifier.DATASOURCE_CANARY_UIDS)
@@ -564,6 +618,235 @@ def test_import_rejects_missing_verified_telegram_receiver(
     assert failures == ["verified Telegram alert receiver is missing or resolve notifications are disabled"]
 
 
+def test_committed_mute_timings_cover_every_referenced_interval(verifier: SimpleNamespace) -> None:
+    committed = verifier.load_committed_mute_timings()
+    for production in (True, False):
+        referenced = verifier._referenced_mute_timings(verifier.load_live_stt_import_rules(production=production))
+        assert referenced, "the import set is expected to reference at least omi-tier-silent"
+        assert set(referenced) <= set(committed)
+
+
+def test_import_creates_a_missing_referenced_mute_timing_before_writing_any_rule(
+    verifier: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rules = verifier.load_live_stt_import_rules(production=False)
+    name = verifier._referenced_mute_timings(rules)[0]
+    contact_points = [
+        {
+            "name": verifier.TELEGRAM_RECEIVER,
+            "type": "telegram",
+            "disableResolveMessage": False,
+            "settings": {"bottoken": "must-never-be-logged"},
+        }
+    ]
+    events: list[tuple[str, str]] = []
+
+    def fake_request(_url: str, path: str, _token: str, **_kwargs: object) -> object:
+        if path == verifier.ALERT_RULE_LIST_PATH:
+            return []
+        if path == "/api/v1/provisioning/contact-points":
+            return contact_points
+        if path == f"{verifier.MUTE_TIMING_PATH}/{name}":
+            # Still absent on the read-back after creation.
+            return None
+        raise AssertionError(f"unexpected Grafana read path: {path}")
+
+    def fake_create(_url: str, timing: dict[str, Any], _token: str) -> None:
+        events.append(("create", timing["name"]))
+
+    def fake_write(_url: str, uid: str, _rule: dict[str, Any], _token: str, *, exists: bool) -> None:
+        events.append(("rule", uid))
+
+    monkeypatch.setitem(verifier._run_live_stt_import.__globals__, "_request_json", fake_request)
+    monkeypatch.setitem(verifier._run_live_stt_import.__globals__, "_create_mute_timing", fake_create)
+    monkeypatch.setitem(verifier._run_live_stt_import.__globals__, "_write_rule", fake_write)
+    with pytest.raises(verifier.AlertRouteError, match="did not become readable after creation"):
+        verifier._run_live_stt_import("https://monitor.omiapi.com", "secret")
+    # Creation was attempted from the committed definition and no rule was written.
+    assert events == [("create", name)]
+
+
+def test_import_creates_a_missing_mute_timing_and_proceeds(
+    verifier: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rules = verifier.load_live_stt_import_rules(production=False)
+    name = verifier._referenced_mute_timings(rules)[0]
+    committed = verifier.load_committed_mute_timings()[name]
+    contact_points = [
+        {
+            "name": verifier.TELEGRAM_RECEIVER,
+            "type": "telegram",
+            "disableResolveMessage": False,
+            "settings": {"bottoken": "must-never-be-logged"},
+        }
+    ]
+    created: list[dict[str, Any]] = []
+    events: list[tuple[str, str]] = []
+
+    def fake_request(_url: str, path: str, _token: str, **_kwargs: object) -> object:
+        if path == verifier.ALERT_RULE_LIST_PATH:
+            return []
+        if path == "/api/v1/provisioning/contact-points":
+            return contact_points
+        if path == f"{verifier.MUTE_TIMING_PATH}/{name}":
+            return committed if created else None
+        raise AssertionError(f"unexpected Grafana read path: {path}")
+
+    def fake_create(_url: str, timing: dict[str, Any], _token: str) -> None:
+        created.append(timing)
+
+    def fake_write(_url: str, uid: str, _rule: dict[str, Any], _token: str, *, exists: bool) -> None:
+        events.append(("rule", uid))
+
+    monkeypatch.setitem(verifier._run_live_stt_import.__globals__, "_request_json", fake_request)
+    monkeypatch.setitem(verifier._run_live_stt_import.__globals__, "_create_mute_timing", fake_create)
+    monkeypatch.setitem(verifier._run_live_stt_import.__globals__, "_write_rule", fake_write)
+    assert verifier._run_live_stt_import("https://monitor.omiapi.com", "secret") == []
+    assert created == [committed]
+    assert {uid for kind, uid in events if kind == "rule"} == set(rules)
+    assert f"CREATED mute timing {name}" in capsys.readouterr().out
+
+
+def test_import_never_overwrites_an_existing_mute_timing(
+    verifier: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rules = verifier.load_live_stt_import_rules()
+    contact_points = [
+        {
+            "name": verifier.TELEGRAM_RECEIVER,
+            "type": "telegram",
+            "disableResolveMessage": False,
+            "settings": {"bottoken": "must-never-be-logged"},
+        }
+    ]
+
+    def fake_request(_url: str, path: str, _token: str, **_kwargs: object) -> object:
+        if path == verifier.ALERT_RULE_LIST_PATH:
+            return []
+        if path == "/api/v1/provisioning/contact-points":
+            return contact_points
+        if path.startswith(verifier.MUTE_TIMING_PATH + "/"):
+            return {
+                "name": path.rsplit("/", 1)[-1],
+                "time_intervals": [{"times": [{"begin_time": "00:00", "end_time": "24:00"}]}],
+            }
+        if path.startswith(verifier.ALERT_RULE_LIST_PATH + "/"):
+            return rules[path.rsplit("/", 1)[-1]]
+        raise AssertionError(f"unexpected Grafana read path: {path}")
+
+    def fail_create(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("an existing mute timing must never be rewritten")
+
+    monkeypatch.setitem(verifier._run_live_stt_import.__globals__, "_request_json", fake_request)
+    monkeypatch.setitem(verifier._run_live_stt_import.__globals__, "_create_mute_timing", fail_create)
+    monkeypatch.setitem(
+        verifier._run_live_stt_import.__globals__,
+        "_write_rule",
+        lambda _url, uid, _rule, _token, *, exists: None,
+    )
+    assert verifier._run_live_stt_import("https://monitor.omi.me", "secret") == []
+
+
+@pytest.mark.parametrize(
+    "narrowing",
+    [
+        pytest.param(
+            {
+                "weekdays": ["monday", "tuesday", "wednesday", "thursday", "friday"],
+                "times": [{"begin_time": "09:00", "end_time": "17:00"}],
+            },
+            id="business-hours",
+        ),
+        pytest.param({"months": ["january"]}, id="january-only"),
+        pytest.param({"years": ["2026"]}, id="single-year"),
+        pytest.param({"days_of_month": ["1", "2"]}, id="two-days-a-month"),
+    ],
+)
+def test_import_fails_closed_when_a_live_mute_timing_drifts_from_the_committed_window(
+    verifier: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, narrowing: dict[str, Any]
+) -> None:
+    """A narrower live mute window would let agent-tier rules page Telegram
+    outside the committed silence; the import names the drift instead of
+    trusting the existing timing blindly (review rounds 1 and 2 on #23612:
+    business hours, then the calendar selectors the signature must not
+    ignore)."""
+
+    rules = verifier.load_live_stt_import_rules()
+    name = verifier._referenced_mute_timings(rules)[0]
+    contact_points = [
+        {
+            "name": verifier.TELEGRAM_RECEIVER,
+            "type": "telegram",
+            "disableResolveMessage": False,
+            "settings": {"bottoken": "must-never-be-logged"},
+        }
+    ]
+    narrowed_timing = {"name": name, "time_intervals": [dict(narrowing, location="UTC")]}
+
+    def fake_request(_url: str, path: str, _token: str, **_kwargs: object) -> object:
+        if path == verifier.ALERT_RULE_LIST_PATH:
+            return []
+        if path == "/api/v1/provisioning/contact-points":
+            return contact_points
+        if path == f"{verifier.MUTE_TIMING_PATH}/{name}":
+            return narrowed_timing
+        raise AssertionError(f"unexpected Grafana read path: {path}")
+
+    monkeypatch.setitem(verifier._run_live_stt_import.__globals__, "_request_json", fake_request)
+    monkeypatch.setitem(
+        verifier._run_live_stt_import.__globals__,
+        "_create_mute_timing",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("a drifted timing must not be recreated")),
+    )
+    monkeypatch.setitem(
+        verifier._run_live_stt_import.__globals__,
+        "_write_rule",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("no rule may be written under a drifted timing")
+        ),
+    )
+    with pytest.raises(verifier.AlertRouteError, match="differs from the committed definition"):
+        verifier._run_live_stt_import("https://monitor.omi.me", "secret")
+
+
+def test_import_fails_closed_when_a_referenced_mute_timing_is_uncommitted(
+    verifier: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rules = verifier.load_live_stt_import_rules()
+    name = verifier._referenced_mute_timings(rules)[0]
+    contact_points = [
+        {
+            "name": verifier.TELEGRAM_RECEIVER,
+            "type": "telegram",
+            "disableResolveMessage": False,
+            "settings": {"bottoken": "must-never-be-logged"},
+        }
+    ]
+
+    monkeypatch.setitem(
+        verifier._run_live_stt_import.__globals__,
+        "_request_json",
+        lambda _url, path, _token, **_kwargs: ([] if path == verifier.ALERT_RULE_LIST_PATH else contact_points),
+    )
+    monkeypatch.setitem(
+        verifier._run_live_stt_import.__globals__,
+        "load_committed_mute_timings",
+        lambda: {key: value for key, value in verifier.load_committed_mute_timings().items() if key != name},
+    )
+    monkeypatch.setitem(
+        verifier._run_live_stt_import.__globals__,
+        "_write_rule",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("no rule may be written")),
+    )
+    with pytest.raises(verifier.AlertRouteError, match="no committed definition"):
+        verifier._run_live_stt_import("https://monitor.omi.me", "secret")
+
+
+# SCA-2116 (2026-11-14) retired the ruling699300 import pauses; no gated page
+# rule may land paused. Keep the pin empty so a new accidental pause is visible.
+APPROVED_PAUSED_GATED_UIDS: set[str] = set()
+
+
 def test_live_stt_fleet_scope_reports_only_the_import_allowlist(
     verifier: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -577,11 +860,16 @@ def test_live_stt_fleet_scope_reports_only_the_import_allowlist(
         "https://monitor.omi.me", "secret", 1, "gated", alert_set="live-stt"
     )
     assert failures == []
+    assert {uid for uid, rule in committed.items() if rule.get('isPaused') is True} == APPROVED_PAUSED_GATED_UIDS
     count = len(committed)
+    matching = count
     assert set(verifier.RULE_UIDS) <= set(committed)
-    assert report[0] == (f"FLEET committed={count} live={count} gated={count} matching={count} gated_matching={count}")
+    assert report[0] == (
+        f"FLEET committed={count} live={count} gated={count} matching={matching} gated_matching={matching}"
+    )
     assert "COMMITTED_BUT_ABSENT (0): -" in report
     assert "LIVE_BUT_UNCOMMITTED (0): -" in report
+    assert "PRESENT_BUT_PAUSED (0): -" in report
 
 
 @pytest.mark.parametrize(("exists", "method"), [(False, "POST"), (True, "PUT")])
@@ -697,6 +985,44 @@ def test_classify_present_but_paused(verifier: SimpleNamespace) -> None:
     assert coverage.live_and_matching == ()
 
 
+@pytest.mark.parametrize('committed_paused', [False, True])
+@pytest.mark.parametrize('live_paused', [False, True, None, 'true', 0, 1])
+def test_pause_state_must_match_committed_source(verifier, committed_paused, live_paused):
+    expected = _live_rule(next(iter(verifier._committed_rules().values())), isPaused=committed_paused)
+    uid = expected['uid']
+    live = _live_rule(expected, isPaused=live_paused)
+    if live_paused is None:
+        live.pop('isPaused')
+    matches = live_paused is committed_paused
+    errors = verifier.rule_definition_errors(uid, live, expected)
+    assert errors == ([] if matches else [f'live alert rule {uid} isPaused does not match the committed rule'])
+
+    coverage = verifier.classify_fleet_coverage({uid: expected}, {uid: live})
+    assert coverage.live_and_matching == ((uid,) if matches else ())
+    assert coverage.present_but_paused == ((uid,) if live_paused is not False else ())
+    assert coverage.present_but_divergent == (() if matches else (f'{uid} (isPaused)',))
+    report = verifier.format_fleet_report(coverage, committed_count=1, gated_uids=(uid,))
+    assert f'PRESENT_BUT_DIVERGENT ({0 if matches else 1}):' in ' '.join(report)
+    for fail_on in ('gated', 'all'):
+        failures = verifier.fleet_gate_failures(coverage, (uid,), fail_on)
+        assert failures == ([] if matches else [f'live alert rule {uid} (isPaused) does not match the committed rule'])
+
+
+def test_committed_pause_does_not_hide_other_definition_drift_or_absence(verifier):
+    expected = _live_rule(next(iter(verifier._committed_rules().values())), isPaused=True)
+    uid = expected['uid']
+    live = _live_rule(expected, title='wrong')
+    assert verifier.rule_definition_errors(uid, live, expected) == [
+        f'live alert rule {uid} title does not match the committed rule'
+    ]
+    coverage = verifier.classify_fleet_coverage({uid: expected}, {uid: live})
+    assert verifier.fleet_gate_failures(coverage, (uid,), 'gated') == [
+        f'live alert rule {uid} (title) does not match the committed rule'
+    ]
+    absent = verifier.classify_fleet_coverage({uid: expected}, {})
+    assert verifier.fleet_gate_failures(absent, (uid,), 'gated') == [f'live alert rule {uid} is absent from Grafana']
+
+
 def test_classify_present_but_divergent(verifier: SimpleNamespace) -> None:
     expected = next(iter(verifier._committed_rules().values()))
     live = _live_rule(expected, title="wrong", condition="wrong")
@@ -710,7 +1036,7 @@ def test_paused_and_divergent_rule_is_listed_in_both_buckets(verifier: SimpleNam
     live = _live_rule(expected, isPaused=True, title="wrong")
     coverage = verifier.classify_fleet_coverage({expected["uid"]: expected}, {expected["uid"]: live})
     assert coverage.present_but_paused == (expected["uid"],)
-    assert coverage.present_but_divergent == (f"{expected['uid']} (title)",)
+    assert coverage.present_but_divergent == (f"{expected['uid']} (title,isPaused)",)
 
 
 def test_fleet_fail_on_none_is_silent_when_ungated_rules_are_missing(verifier: SimpleNamespace) -> None:
@@ -872,14 +1198,14 @@ def redis_import_inputs(verifier: SimpleNamespace) -> tuple[dict[str, dict], str
     # setup, not the behavior under test; keep it out of the CPU-guarded call.
     from utils.observability.fallback import bucket_component
 
-    return verifier.load_live_stt_import_rules(), bucket_component("redis_cache")
+    return verifier.load_all_committed_rules(), bucket_component("redis_cache")
 
 
 def test_redis_import_rules_match_emitted_cache_write_labels(
     verifier: SimpleNamespace, redis_import_inputs: tuple[dict[str, dict], str]
 ) -> None:
     rules, redis_bucket = redis_import_inputs
-    for uid in verifier.REDIS_CACHE_IMPORT_UIDS:
+    for uid in (*verifier.REDIS_CACHE_IMPORT_UIDS, verifier.REDIS_PAGER_UID):
         expressions = [item.get("model", {}).get("expr", "") for item in rules[uid]["data"]]
         expression = next(expr for expr in expressions if "omi_fallback_total" in expr)
         assert f'component="{redis_bucket}"' in expression
@@ -888,8 +1214,8 @@ def test_redis_import_rules_match_emitted_cache_write_labels(
         assert 'auth_error|connection_error|timeout' in expression
 
 
-@pytest.mark.parametrize("uid", ["omi-redis-cache-conn-warn", "omi-redis-cache-conn-page"])
-def test_missing_redis_rule_fails_live_import_scope(verifier: SimpleNamespace, monkeypatch, uid) -> None:
+def test_missing_redis_warning_fails_live_import_scope(verifier: SimpleNamespace, monkeypatch) -> None:
+    uid = "omi-redis-cache-conn-warn"
     rules = verifier.load_live_stt_import_rules()
     monkeypatch.setitem(
         verifier._run_fleet_coverage.__globals__,
@@ -933,6 +1259,11 @@ def test_canary_readback_failure_prevents_business_keep_last_writes(verifier, mo
             return []
         if path.endswith('/contact-points'):
             return [{'name': verifier.TELEGRAM_RECEIVER, 'type': 'telegram'}]
+        if path.startswith(verifier.MUTE_TIMING_PATH + '/'):
+            return {
+                'name': path.rsplit('/', 1)[-1],
+                'time_intervals': [{'times': [{'begin_time': '00:00', 'end_time': '24:00'}]}],
+            }
         uid = path.rsplit('/', 1)[-1]
         return broken if uid == verifier.DATASOURCE_CANARY_UIDS[0] else rules[uid]
 
@@ -956,6 +1287,11 @@ def test_prod_import_reads_canaries_back_before_finalization_rules(verifier, mon
             return []
         if path.endswith('/contact-points'):
             return [{'name': verifier.TELEGRAM_RECEIVER, 'type': 'telegram'}]
+        if path.startswith(verifier.MUTE_TIMING_PATH + '/'):
+            return {
+                'name': path.rsplit('/', 1)[-1],
+                'time_intervals': [{'times': [{'begin_time': '00:00', 'end_time': '24:00'}]}],
+            }
         uid = path.rsplit('/', 1)[-1]
         events.append(('read', uid))
         return _with_grafana_assigned_query_defaults(rules[uid])
@@ -987,6 +1323,11 @@ def test_nondefault_canary_query_readback_stops_before_finalization_rules(verifi
             return []
         if path.endswith('/contact-points'):
             return [{'name': verifier.TELEGRAM_RECEIVER, 'type': 'telegram'}]
+        if path.startswith(verifier.MUTE_TIMING_PATH + '/'):
+            return {
+                'name': path.rsplit('/', 1)[-1],
+                'time_intervals': [{'times': [{'begin_time': '00:00', 'end_time': '24:00'}]}],
+            }
         uid = path.rsplit('/', 1)[-1]
         live = _with_grafana_assigned_query_defaults(rules[uid])
         if uid == verifier.DATASOURCE_CANARY_UIDS[0]:
@@ -1038,7 +1379,7 @@ def test_development_loader_restores_errors_without_mutating_sources(verifier, m
     monkeypatch.setitem(verifier.load_live_stt_import_rules.__globals__, 'load_all_committed_rules', lambda: canonical)
     development = verifier.load_live_stt_import_rules(production=False)
     gated = verifier.load_gated_uids(canonical)
-    assert set(development) == set(gated)
+    assert set(development) == set(gated) - {*verifier.PRODUCTION_ONLY_IMPORT_UIDS, verifier.REDIS_PAGER_UID}
     assert set(verifier.RULE_UIDS) <= set(development)
     assert set(verifier.DATASOURCE_CANARY_UIDS).isdisjoint(development)
     assert all(rule['execErrState'] != 'KeepLast' for rule in development.values())
@@ -1054,6 +1395,27 @@ def test_development_loader_restores_errors_without_mutating_sources(verifier, m
     assert any(rule['execErrState'] == 'KeepLast' for rule in production.values())
 
 
+def test_production_native_queries_never_cross_into_development(verifier):
+    production = verifier.load_live_stt_import_rules()
+    development = verifier.load_live_stt_import_rules(production=False)
+    for uid in verifier.PRODUCTION_ONLY_IMPORT_UIDS:
+        assert uid in production and uid not in development
+        node = production[uid]['data'][0]
+        model = node['model']
+        if 'promQLQuery' in model:
+            assert model['promQLQuery']['projectName'] == 'based-hardware'
+            assert model['timeSeriesList']['projectName'] == 'based-hardware'
+        else:
+            # Prometheus-shaped production-only rules read a datasource that only
+            # the production overlay creates (the GMP Cloud Run shadow).
+            assert node['datasourceUid'] == 'gmp-cloud-run'
+    # The production filter is a detached transformation, including when used
+    # by the read-back gate rather than the importer.
+    transformed = verifier._development_rules(production)
+    assert {uid: rule for uid, rule in transformed.items() if uid not in verifier.DATASOURCE_CANARY_UIDS} == development
+    assert set(verifier.PRODUCTION_ONLY_IMPORT_UIDS) <= set(production)
+
+
 @pytest.mark.parametrize('target', ['https://monitor.omiapi.com', 'https://custom.invalid'])
 def test_nonproduction_import_never_installs_or_reads_production_canaries(verifier, monkeypatch, target):
     writes = {}
@@ -1065,6 +1427,11 @@ def test_nonproduction_import_never_installs_or_reads_production_canaries(verifi
             return []
         if path.endswith('/contact-points'):
             return [{'name': verifier.TELEGRAM_RECEIVER, 'type': 'telegram'}]
+        if path.startswith(verifier.MUTE_TIMING_PATH + '/'):
+            return {
+                'name': path.rsplit('/', 1)[-1],
+                'time_intervals': [{'times': [{'begin_time': '00:00', 'end_time': '24:00'}]}],
+            }
         raise AssertionError('nonproduction must not read production canaries')
 
     monkeypatch.setitem(verifier._run_live_stt_import.__globals__, '_request_json', read)
@@ -1075,7 +1442,7 @@ def test_nonproduction_import_never_installs_or_reads_production_canaries(verifi
     )
     assert verifier._run_live_stt_import(target, 'dummy-token') == []
     gated = set(verifier.load_gated_uids(verifier.load_all_committed_rules()))
-    assert set(writes) == gated
+    assert set(writes) == gated - {*verifier.PRODUCTION_ONLY_IMPORT_UIDS, verifier.REDIS_PAGER_UID}
     assert set(verifier.RULE_UIDS) <= set(writes)
     assert all(rule['execErrState'] != 'KeepLast' for rule in writes.values())
     assert all(writes[uid]['execErrState'] == 'Error' for uid in verifier.RULE_UIDS)
@@ -1091,9 +1458,13 @@ def test_development_fleet_does_not_require_production_canaries(verifier, monkey
         'https://monitor.omiapi.com', 'dummy-token', 1, 'gated', alert_set='live-stt'
     )
     assert failures == []
+    assert {uid for uid, rule in development.items() if rule.get('isPaused') is True} == APPROVED_PAUSED_GATED_UIDS
     count = len(development)
+    matching = count
     assert set(verifier.RULE_UIDS) <= set(development)
-    assert report[0] == f'FLEET committed={count} live={count} gated={count} matching={count} gated_matching={count}'
+    assert (
+        report[0] == f'FLEET committed={count} live={count} gated={count} matching={matching} gated_matching={matching}'
+    )
 
 
 def test_development_fleet_rejects_unprotected_keep_last(verifier, monkeypatch):
@@ -1232,3 +1603,170 @@ def test_attempts_default_to_six_only_for_prepublish(verifier: SimpleNamespace) 
     assert verifier.resolve_attempts(None, mode="pusher", phase="postrollout") == 1
     assert verifier.resolve_attempts(None, mode="fleet", phase=None) == 1
     assert verifier.resolve_attempts(12, mode="pusher", phase="prepublish") == 12
+
+
+@pytest.mark.parametrize(
+    'uid,field,key,value',
+    [
+        ('omi-redis-cache-conn-page', 'labels', 'paging_target', 'other'),
+        ('omi-redis-cache-conn-page', 'notification_settings', 'receiver', 'Omi - Services Alerting (Telegram)'),
+        ('omi-redis-cache-conn-warn', 'notification_settings', 'receiver', 'Omi - Redis phone wake'),
+    ],
+)
+def test_import_source_rejects_wrong_pilot_target_or_receiver(verifier, monkeypatch, uid, field, key, value):
+    committed = verifier.load_all_committed_rules()
+    committed[uid][field][key] = value
+    monkeypatch.setitem(verifier.load_live_stt_import_rules.__globals__, 'load_all_committed_rules', lambda: committed)
+    with pytest.raises(verifier.AlertRouteError, match=uid):
+        verifier.load_live_stt_import_rules()
+
+
+@pytest.mark.parametrize(
+    'fault',
+    [
+        None,
+        'uid',
+        'type',
+        'url',
+        'custom-payload',
+        'unsigned',
+        'no-timestamp',
+        'resolved-disabled',
+        'extra-integration',
+        'shared-publisher',
+        'shared-publisher-alias',
+        'rule-target',
+        'other-rule',
+        'policy',
+    ],
+)
+def test_scoped_redis_readback_validates_only_pilot_rule_and_contact(verifier, monkeypatch, fault):
+    uid = verifier.REDIS_PAGER_UID
+    rule = verifier.load_all_committed_rules()[uid]
+    url = 'https://fixture.run.app/v1/publish/grafana-redis'
+    contact = {
+        'uid': 'omi-redis-phone-wake',
+        'name': 'Omi - Redis phone wake',
+        'type': 'webhook',
+        'disableResolveMessage': False,
+        'settings': {
+            'url': url,
+            'httpMethod': 'POST',
+            'hmacConfig': {
+                'header': 'X-Grafana-Alerting-Signature',
+                'timestampHeader': 'X-Grafana-Alerting-Timestamp',
+                'secret': '[REDACTED]',
+            },
+        },
+    }
+    contacts = [contact, {'name': verifier.TELEGRAM_RECEIVER, 'type': 'telegram'}]
+    if fault == 'uid':
+        contact['uid'] = 'unrelated-contact-uid'
+    elif fault == 'type':
+        contact['type'] = 'telegram'
+    elif fault == 'url':
+        contact['settings']['url'] = 'https://other.run.app/v1/publish/grafana-redis'
+    elif fault == 'custom-payload':
+        contact['settings']['payload'] = {'template': '{}'}
+    elif fault == 'unsigned':
+        contact['settings']['hmacConfig'].pop('secret')
+    elif fault == 'no-timestamp':
+        contact['settings']['hmacConfig'].pop('timestampHeader')
+    elif fault == 'resolved-disabled':
+        contact['disableResolveMessage'] = True
+    elif fault == 'extra-integration':
+        contacts.append(contact | {'type': 'telegram'})
+    elif fault in ('shared-publisher', 'shared-publisher-alias'):
+        duplicate_url = url.replace('fixture.run.app', 'other-fixture.run.app') if fault.endswith('-alias') else url
+        contacts.append(
+            {
+                'uid': 'alias',
+                'name': 'Alternate integration',
+                'type': 'webhook',
+                'settings': {'url': duplicate_url + '?other=1'},
+            }
+        )
+    elif fault == 'rule-target':
+        rule['labels']['paging_target'] = 'unrelated-target'
+    other = {'uid': 'other-rule', 'notification_settings': {'receiver': verifier.TELEGRAM_RECEIVER}}
+    policy = {'receiver': verifier.TELEGRAM_RECEIVER}
+    if fault == 'other-rule':
+        other['notification_settings']['receiver'] = contact['name']
+    if fault == 'policy':
+        policy['routes'] = [{'routes': [{'receiver': contact['name']}]}]
+    paths = []
+
+    def read(_base, path, _token, **_kwargs):
+        paths.append(path)
+        if path == verifier.CONTACT_POINTS_PATH:
+            return contacts
+        if path == verifier.ALERT_RULE_LIST_PATH:
+            return [rule, other]
+        assert path == verifier.POLICIES_PATH
+        return policy
+
+    monkeypatch.setitem(verifier._run_redis_pilot_readback.__globals__, '_request_json', read)
+    errors = verifier._run_redis_pilot_readback('https://monitor.omi.me', 'fixture', url, ('other-fixture.run.app',))
+    assert bool(errors) is (fault is not None)
+    assert len(paths) == (3 if fault in (None, 'rule-target', 'other-rule', 'policy') else 1)
+
+
+@pytest.mark.parametrize(
+    ("rule_fields", "expected"),
+    [
+        ({}, "Normal"),
+        ({"state": "firing"}, "Alerting"),
+        ({"state": "pending"}, "Pending"),
+        ({"state": "recovering"}, "Recovering"),
+        ({"health": "nodata"}, "NoData/UNKNOWN"),
+        ({"totals": {"nodata": 1}, "state": "firing"}, "NoData/UNKNOWN"),
+        ({"alerts": [{"state": "Normal (NoData, KeepLast)"}]}, "NoData/UNKNOWN"),
+        ({"alerts": [{"state": "Alerting (Error, KeepLast)"}]}, "Error"),
+        ({"health": "error"}, "Error"),
+        ({"totals": {"error": 1}}, "Error"),
+        ({"lastEvaluation": "0001-01-01T00:00:00Z"}, "NoData/UNKNOWN"),
+        ({"lastEvaluation": "2026-11-22T12:45:00Z"}, "NoData/UNKNOWN"),
+        ({"isPaused": True}, "NoData/UNKNOWN"),
+    ],
+)
+def test_batch_receipt_uses_evaluated_rule_state(verifier, rule_fields, expected):
+    from datetime import datetime, timezone
+
+    uid = verifier.BATCH_PAGER_UIDS[0]
+    rule = {
+        "uid": uid,
+        "isPaused": False,
+        "state": "inactive",
+        "health": "ok",
+        "lastEvaluation": "2026-11-22T12:59:30Z",
+        **rule_fields,
+    }
+    payload = {"status": "success", "data": {"groups": [{"interval": 60, "rules": [rule]}]}}
+    actual = verifier.batch_evaluated_states(payload, datetime(2026, 11, 22, 13, tzinfo=timezone.utc))
+    assert actual == {uid: expected}
+
+
+def test_batch_receipt_output_is_limited_to_the_batch_pager_uids(verifier, monkeypatch):
+    committed = verifier.load_all_committed_rules()
+    uids = verifier.load_gated_uids(committed)
+    coverage = verifier.classify_fleet_coverage(committed, committed)
+    calls = []
+
+    def request(url, path, token, **kwargs):
+        calls.append(path)
+        if path == verifier.CONTACT_POINTS_PATH:
+            return [{"name": verifier.TELEGRAM_RECEIVER, "type": "telegram", "settings": {"token": "PRIVATE"}}]
+        return {"status": "success", "data": {"groups": []}}
+
+    monkeypatch.setitem(verifier._batch_pager_receipt.__globals__, "_request_json", request)
+    lines, passed = verifier._batch_pager_receipt(
+        "https://monitor.omi.me", "TOKEN", committed, committed, coverage, uids
+    )
+    assert calls[0].split("?", 1)[0] == verifier.BATCH_RUNTIME_PATH
+    assert calls[1:] == [verifier.CONTACT_POINTS_PATH]
+    assert tuple(lines) == tuple(
+        f"{uid} definition={'paused' if committed[uid]['isPaused'] else 'matching'}"
+        " route=verified state=NoData/UNKNOWN"
+        for uid in verifier.BATCH_PAGER_UIDS
+    )
+    assert not passed

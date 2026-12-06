@@ -2,13 +2,13 @@ import asyncio
 import hashlib
 import json
 import math
-import os
 import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple, Union, cast
 from config.action_item_reminder_policy import should_schedule_action_item_reminder
 from firebase_admin import messaging, auth
 import database.notifications as notification_db
+from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.executors import db_executor, postprocess_executor, run_blocking
 from database.redis_db import (
     set_credit_limit_notification_sent,
@@ -225,7 +225,7 @@ def _collect_send_results(response: Any, tokens: List[str]) -> Tuple[int, List[s
                 invalid_tokens.append(tokens[idx])
                 logger.error(f'Invalid token removed - Error: {error_code}')
             else:
-                logger.error(f'FCM send failed: {result.exception}({error_code})')
+                logger.error('FCM send failed error_type=%s', type(result.exception).__name__[:64])
 
     return success_count, invalid_tokens
 
@@ -257,6 +257,13 @@ def _send_to_user(
     display_body: Optional[str] = None,
 ) -> int:
     """Send a message to all user's devices using batch send. Returns count of successful sends."""
+    try:
+        if account_deletion_blocks_user_work(user_id):
+            logger.info('notification suppressed reason=account_deletion')
+            return 0
+    except Exception as error:
+        logger.warning('notification suppressed reason=deletion_authority_unavailable type=%s', type(error).__name__)
+        return 0
     if tokens is None:
         tokens = notification_db.get_all_tokens(user_id)
     if not tokens:
@@ -292,7 +299,7 @@ def _send_to_user(
         return success_count
 
     except Exception as e:
-        logger.error(f'FCM batch send error: {e}')
+        logger.error('FCM batch send error_type=%s', type(e).__name__[:64])
         return 0
 
 
@@ -310,6 +317,13 @@ async def _send_to_user_async(
     display_body: Optional[str] = None,
 ) -> int:
     """Async boundary for the synchronous token store and Firebase Admin SDK."""
+    try:
+        if await run_blocking(db_executor, account_deletion_blocks_user_work, user_id):
+            logger.info('notification suppressed reason=account_deletion')
+            return 0
+    except Exception as error:
+        logger.warning('notification suppressed reason=deletion_authority_unavailable type=%s', type(error).__name__)
+        return 0
     if tokens is None:
         tokens = await run_blocking(db_executor, notification_db.get_all_tokens, user_id)
     if not tokens:
@@ -331,6 +345,7 @@ async def _send_to_user_async(
         for token in tokens
     ]
 
+    success_count = 0
     try:
         response = await run_blocking(postprocess_executor, _send_messages, messages)
         success_count, invalid_tokens = _collect_send_results(response, tokens)
@@ -342,8 +357,9 @@ async def _send_to_user_async(
         logger.info(f'FCM batch send: {success_count}/{len(tokens)} successful')
         return success_count
     except Exception as e:
-        logger.error(f'FCM batch send error: {e}')
-        return 0
+        logger.error('FCM batch send error_type=%s', type(e).__name__[:64])
+        # Token cleanup failure must not erase provider receipts already read.
+        return success_count
 
 
 def send_notification(
@@ -428,8 +444,8 @@ async def send_client_displayed_notification_async(
     body: str,
     data: Optional[Dict[str, Any]] = None,
     tokens: Optional[List[str]] = None,
-) -> None:
-    """Async client-displayed boundary for streaming chat so FCM does not block SSE (#4375)."""
+) -> int:
+    """Async chat push boundary; return provider-accepted count, not device display (#4375)."""
     logger.info(f'send_client_displayed_notification to user {user_id}')
     body = to_plain_text(body)
     payload = _stringify_fcm_data(data)
@@ -439,7 +455,7 @@ async def send_client_displayed_notification_async(
     if not payload.get('text'):
         payload['text'] = body
     tag = _generate_tag(f"{user_id}:{title}:{body}:{payload.get('id', '')}")
-    await _send_to_user_async(
+    return await _send_to_user_async(
         user_id,
         tag,
         notification=None,
@@ -640,10 +656,6 @@ def send_action_item_data_message(
     if not should_schedule_action_item_reminder(completed=completed, due_at=due_at, status=status, deleted=deleted):
         send_action_item_deletion_message(user_id=user_id, action_item_id=action_item_id)
         return
-    if os.getenv('COMMITMENT_FOLLOWUP_TASKS_QUEUE'):
-        from utils.commitment_followup_tasks import schedule_followup
-
-        schedule_followup(user_id, action_item_id, due_at)
     logger.info(f'send_action_item_data_message to user {user_id}')
     data = {
         'type': 'action_item_reminder',
@@ -840,10 +852,6 @@ def sync_action_item_reminder(
     # The shared admission predicate requires a due date; retain that narrowing
     # for the datetime/string transport below without duplicating its policy.
     assert due_at is not None
-    if os.getenv('COMMITMENT_FOLLOWUP_TASKS_QUEUE'):
-        from utils.commitment_followup_tasks import schedule_followup
-
-        schedule_followup(user_id, action_item_id, due_at)
     due_iso: str = due_at.isoformat() if isinstance(due_at, datetime) else due_at
     send_action_item_update_message(
         user_id=user_id, action_item_id=action_item_id, description=description or '', due_at=due_iso

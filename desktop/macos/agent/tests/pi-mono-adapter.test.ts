@@ -162,6 +162,24 @@ describe("PiMonoAdapter prompt correlation", () => {
     await expect(prompt).resolves.toMatchObject({ text: "done" });
   });
 
+  it("rejects a prompt that exceeds its total deadline", async () => {
+    const { adapter } = createAdapter({ promptTimeoutMs: 30 } as any);
+    seedSessions(adapter, "session-1");
+
+    const prompt = adapter.sendPrompt(
+      "session-1",
+      [{ type: "text", text: "hang forever" }],
+      [],
+      "act",
+      () => {},
+      async () => "",
+    );
+
+    await expect(prompt).rejects.toThrow(/exceeded its .*deadline/);
+    expect((adapter as any).activePromptGeneration).toBe(0);
+    expect((adapter as any).pendingRequests.size).toBe(0);
+  });
+
   it("routes current public web requests for both coordinator and leaf sessions", async () => {
     const { adapter } = createAdapter();
     seedSessions(adapter, "main", "leaf");
@@ -247,47 +265,6 @@ describe("PiMonoAdapter prompt correlation", () => {
     ]) {
       expect(routePromptForPublicWeb(message)).toBe(message);
     }
-  });
-
-  it("EXP-002 memory_v1 never routes a turn onto the public web", () => {
-    const previous = process.env.OMI_EXPERIMENT_VARIANT;
-    process.env.OMI_EXPERIMENT_VARIANT = "memory_v1";
-    try {
-      for (const message of [
-        "Search the web for the latest SwiftUI changes.",
-        "What is the current weather in NYC?",
-        "google it",
-      ]) {
-        expect(routePromptForPublicWeb(message)).toBe(message);
-      }
-    } finally {
-      if (previous === undefined) {
-        delete process.env.OMI_EXPERIMENT_VARIANT;
-      } else {
-        process.env.OMI_EXPERIMENT_VARIANT = previous;
-      }
-    }
-  });
-
-  it("EXP-002 control and un-armed turns keep the routing contract", () => {
-    const previous = process.env.OMI_EXPERIMENT_VARIANT;
-    process.env.OMI_EXPERIMENT_VARIANT = "control";
-    try {
-      // Main removed the phrase-gate prefix injection: public-web lookup is a
-      // real `web_search` tool, and the manufactured prefix made a capability
-      // claim without a tool call. Control and un-armed turns now pass the
-      // prompt through untouched — the arm must not resurrect it.
-      expect(routePromptForPublicWeb("Search the web for the latest SwiftUI changes.")).toBe(
-        "Search the web for the latest SwiftUI changes."
-      );
-    } finally {
-      if (previous === undefined) {
-        delete process.env.OMI_EXPERIMENT_VARIANT;
-      } else {
-        process.env.OMI_EXPERIMENT_VARIANT = previous;
-      }
-    }
-    expect(routePromptForPublicWeb("What did I do today?")).toBe("What did I do today?");
   });
 
   it("keeps the trusted query separate from appended untrusted tool context", () => {

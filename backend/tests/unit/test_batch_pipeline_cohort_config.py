@@ -45,11 +45,66 @@ def hosts(config):
     }
 
 
+def test_shadow_controls_match_the_batch_ladder_and_stay_prod_only(manifest, recovery_base_hosts):
+    # 2026-10-29 ladder ruling (David ~11Z): shadow 25 -> live 5 -> 25 -> 100, shadow stays on
+    # through the live rungs. Prod pins 25 in the manifest because the 11:13Z Cloud Run deploy
+    # reset the hand-applied values — manifest-pinned keys survive deploys, ops env does not.
+    # The paid recovery cap stays at the shared 200 base (lead ruling 12:15Z).
+    # 2026-11-28 (David, card:prod-shadows-settled-retire-the-dead): retired to 0 at batch 100.
+    expected = {'dev': ('0', '200'), 'prod': ('0', '200')}
+    for stage, config in manifest.items():
+        for service in SERVICES:
+            env = config['cloud_run']['services'][service]['env']
+            percent, recovery_cap = expected[stage]
+            assert env['BATCH_PIPELINE_SHADOW_PERCENT']['value'] == percent
+            assert env['BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR']['value'] == recovery_cap
+    # The pin is a prod-overlay override only: the shared base (dev, GKE charts, jobs, desktop)
+    # keeps shadow off and the paid recovery cap at its 200 default.
+    for service in SERVICES:
+        env = recovery_base_hosts[service]['env']
+        assert env['BATCH_PIPELINE_SHADOW_PERCENT']['value'] == '0'
+        assert env['BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR']['value'] == '200'
+
+
+def test_shadow_rung_matches_the_worker_charts_that_offer_its_capacity(manifest):
+    # Staging composes the prod overlay, so every worker release that offers shadow
+    # capacity must carry the same rung the manifest selects, or shadow work is
+    # recorded but never processed (review r1). The prod chart also mirrors the
+    # paid recovery cap (lead ruling 12:15Z); dev keeps the 0/200 chart defaults.
+    chart = ROOT / 'charts/batch-pipeline-worker'
+    defaults = yaml.load((chart / 'values.yaml').read_text(), Loader=yaml.CSafeLoader)
+    prod_env = hosts(manifest['prod'])['backend-sync']
+    percent = prod_env['BATCH_PIPELINE_SHADOW_PERCENT']['value']
+    cap = prod_env['BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR']['value']
+    for values_name in (
+        'prod_omi_batch-pipeline-worker_values.yaml',
+        'staging_omi_batch-pipeline-worker_values.yaml',
+    ):
+        values = yaml.load((chart / values_name).read_text(), Loader=yaml.CSafeLoader)
+        worker = {**defaults['worker'], **values['worker']}
+        assert str(worker['shadowPercent']) == percent, values_name
+        assert str(worker['shadowPaidRecoveryPerHour']) == cap, values_name
+        assert worker['shadowRecoveryApiUrl'], f'{values_name}: shadow work needs a recovery URL'
+
+
+def test_shadow_recovery_role_accepts_its_rendered_gpu_worker_identity(manifest):
+    for stage, config in manifest.items():
+        env = config['cloud_run']['services']['backend-integration']['env']
+        chart = yaml.load(
+            (ROOT / f'charts/batch-pipeline-worker/{stage}_omi_batch-pipeline-worker_values.yaml').read_text(),
+            Loader=yaml.CSafeLoader,
+        )
+        assert env['BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT']['value'] == chart['gcpServiceAccount']
+        assert env['BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE']['value'] == chart['worker']['shadowRecoveryApiUrl']
+        # The other GPU worker RPCs stay closed on the recovery-only role.
+        assert env['BATCH_PIPELINE_WORKER_AUDIENCE']['value'] == ''
+
+
 def test_batch_pipeline_admission_is_configured_without_uid_allowlists(manifest, listen_chart_envs):
     for stage, config in manifest.items():
         for env in hosts(config).values():
             assert env['BATCH_PIPELINE_ENABLED']['value'] in ('true', 'false')
-            assert env['BATCH_PIPELINE_PERCENT']['value'] == '0'
+            assert 'BATCH_PIPELINE_PERCENT' not in env
             if stage == 'prod':
                 assert 'BATCH_PIPELINE_UID_ALLOWLIST' not in env
                 assert env['BATCH_PIPELINE_ENABLED']['value'] == 'true'
@@ -57,12 +112,12 @@ def test_batch_pipeline_admission_is_configured_without_uid_allowlists(manifest,
                 allowlist = env.get('BATCH_PIPELINE_UID_ALLOWLIST')
                 assert allowlist is None or allowlist.get('value', '') == ''
             assert env['BATCH_PIPELINE_WORKER_ENABLED']['value'] == 'false'
-            assert env['BATCH_PIPELINE_SHARED_LIVE_ENABLED']['value'] == 'false'
             if stage == 'dev':
                 assert env['BATCH_PIPELINE_SERVING_ENABLED']['value'] == 'false'
                 assert env.get('BATCH_PIPELINE_UID_ALLOWLIST', {}).get('value', '') == ''
                 assert env['BATCH_PIPELINE_API_URL']['value'] == ''
     assert listen_chart_envs[0].get('BATCH_PIPELINE_UID_ALLOWLIST', '') == ''
+    assert all('BATCH_PIPELINE_PERCENT' not in env for env in listen_chart_envs)
     assert 'BATCH_PIPELINE_UID_ALLOWLIST' not in listen_chart_envs[1]
     assert listen_chart_envs[1]['BATCH_PIPELINE_ENABLED'] == 'true'
     prod_hosts = hosts(manifest['prod'])
@@ -86,19 +141,15 @@ def test_prod_sync_redrive_and_summary_deadline_manifest_fail_safe(manifest, mon
 
     for service in ('backend-sync', 'backend-sync-backfill', 'backend-integration'):
         env = prod_hosts[service]
-        assert env['FIRST_SUMMARY_DEADLINE_ENABLED']['value'] == 'true'
-        assert env['FIRST_SUMMARY_DEADLINE_PERCENT']['value'] == '100'
+        assert 'FIRST_SUMMARY_DEADLINE_ENABLED' not in env
+        assert 'FIRST_SUMMARY_DEADLINE_PERCENT' not in env
         assert 'FIRST_SUMMARY_UID_ALLOWLIST' not in env
-        monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_ENABLED', env['FIRST_SUMMARY_DEADLINE_ENABLED']['value'])
-        monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_PERCENT', env['FIRST_SUMMARY_DEADLINE_PERCENT']['value'])
         monkeypatch.delenv('FIRST_SUMMARY_UID_ALLOWLIST', raising=False)
-        assert summary_guarantee.enabled('any-user')
-        monkeypatch.setenv('FIRST_SUMMARY_UID_ALLOWLIST', 'canary-owner')
-        assert summary_guarantee.enabled('canary-owner')
-        assert summary_guarantee.enabled('any-user')
-        monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_ENABLED', 'false')
-        assert not summary_guarantee.enabled('canary-owner')
-        assert not summary_guarantee.enabled('any-user')
+        assert summary_guarantee.first_summary_pending({'uid': 'any-user'})
+        assert summary_guarantee.first_summary_pending({'uid': 'canary-owner'})
+        assert summary_guarantee.first_summary_pending({'uid': 'any-user'})
+        assert summary_guarantee.first_summary_pending({'uid': 'canary-owner'})
+        assert summary_guarantee.first_summary_pending({'uid': 'any-user'})
 
 
 def test_quarantine_recovery_uses_private_membership_only_on_prod_integration(
@@ -132,7 +183,10 @@ def test_only_always_cpu_integration_host_runs_projection_pump(manifest):
         assert active == (['backend-integration'] if stage == 'prod' else [])
     deploy = (ROOT.parent / '.github/actions/deploy-backend-stack/action.yml').read_text()
     integration = deploy.split('id: deploy-backend-integration', 1)[1].split('id: capture-backend-integration', 1)[0]
-    assert '--no-cpu-throttling' in integration and '--min-instances=3' in integration
+    # 2026-10-24 right-sizing: prod integration stays warm for the projection pump;
+    # the dev project (based-hardware-dev) idles at 0 (lead's live change).
+    integration_min = "--min-instances=${{ inputs.runtime_env == 'prod' && '3' || '0' }}"
+    assert '--no-cpu-throttling' in integration and integration_min in integration
 
 
 def test_policy_identity_storage_and_unit_ceiling_match_chart(manifest):
@@ -146,10 +200,12 @@ def test_policy_identity_storage_and_unit_ceiling_match_chart(manifest):
     for values in hosts(manifest['prod']).values():
         assert values['BUCKET_BATCH_PIPELINE']['value'] == worker['bucket']
         assert int(values['BATCH_PIPELINE_UNIT_SECONDS']['value']) == defaults['worker']['unitSeconds'] == 3600
-    # No CPU host other than the policy target accepts this worker identity.
+    # Normal worker RPCs remain restricted to the policy target. Integration
+    # accepts the same principal only under the separate shadow recovery audience.
     for name, values in hosts(manifest['prod']).items():
         if name != 'backend-sync':
-            assert values['BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT']['value'] == ''
+            expected = worker['gcpServiceAccount'] if name == 'backend-integration' else ''
+            assert values['BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT']['value'] == expected
             assert values['BATCH_PIPELINE_WORKER_AUDIENCE']['value'] == ''
 
 

@@ -1,6 +1,14 @@
 name: Desktop Backend Contracts
 
 on:
+  # Nightly calls run these same jobs against one immutable main snapshot.
+  workflow_call:
+    inputs:
+      nightly_main_sha:
+        description: Main SHA pinned by the unfiltered nightly caller
+        type: string
+        required: false
+        default: ''
   pull_request:
     paths:
       - ".github/workflows/desktop-backend-contracts.yml"
@@ -22,12 +30,68 @@ on:
       - "desktop/macos/Desktop/Sources/MainWindow/Pages/TasksPage.swift"
       - "desktop/macos/Desktop/Sources/MainWindow/Pages/MemoriesPage.swift"
       - "desktop/macos/Desktop/Sources/Rewind/Core/RewindArtifactGauntlet.swift"
+      # #26303: derived from the static import closure of backend/testing/contracts (as `affected` computes it).
+      - "backend/config/*.py"
+      - "backend/config/policy/**"
+      - "backend/database/*.py"
+      - "backend/database/cells/**"
+      - "backend/database/directory/**"
+      - "backend/database/jobstore/**"
+      - "backend/database/ports/**"
+      - "backend/omi_logging.py"
+      - "backend/routers/*.py"
+      - "backend/routers/listen/**"
+      - "backend/scripts/__init__.py"
+      - "backend/scripts/dart_model_groups.py"
+      - "backend/scripts/dart_schema_groups.py"
+      - "backend/scripts/generate_dart_models.py"
+      - "backend/scripts/generate_swift_openapi_types.py"
+      - "backend/scripts/generate_ts_openapi_types.py"
+      - "backend/services/*.py"
+      - "backend/testing/parity_pack_v0/**"
+      - "backend/utils/*.py"
+      - "backend/utils/account_cutover/**"
+      - "backend/utils/agent_capabilities/**"
+      - "backend/utils/batch_pipeline/**"
+      - "backend/utils/capture/**"
+      - "backend/utils/conversations/**"
+      - "backend/utils/enrichment/**"
+      - "backend/utils/home_feed/**"
+      - "backend/utils/llm/**"
+      - "backend/utils/llms/**"
+      - "backend/utils/mcp_server/**"
+      - "backend/utils/media/**"
+      - "backend/utils/memory/**"
+      - "backend/utils/messaging/**"
+      - "backend/utils/observability/**"
+      - "backend/utils/open_loops/**"
+      - "backend/utils/other/**"
+      - "backend/utils/retrieval/**"
+      - "backend/utils/rollout/**"
+      - "backend/utils/speaker_tag_prompts/**"
+      - "backend/utils/speakers/**"
+      - "backend/utils/stt/**"
+      - "backend/utils/sync/**"
+      - "backend/utils/task_intelligence/**"
+
+# Checks only read the repository; declare that instead of inheriting the
+# repository default token scope.
+permissions:
+  contents: read
+
+env:
+  # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
+  # retries instead of hanging 7-10 min until the TCP reset (#22890).
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
 
 jobs:
   desktop-core-e2e-t0:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.nightly_main_sha || github.sha }}
 
       - uses: actions/setup-python@v6
         with:
@@ -54,16 +118,18 @@ jobs:
       GOOGLE_CLOUD_PROJECT: omi-contract-tests
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.nightly_main_sha || github.sha }}
 
       - uses: actions/setup-python@v6
         with:
           python-version-file: backend/.python-version
 
-      - uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84
+      - uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
-          # Exact version resolves locally; an unset version means "latest",
-          # which fetches the astral-sh/versions manifest and has hard-failed
-          # CI on that network call. Matches backend/Dockerfile UV_VERSION.
+          # v7.4 resolves an exact version offline; 7.5 and later fetch the
+          # astral-sh/versions manifest on every install and hard-fail CI when
+          # that single request blips. Matches backend/Dockerfile UV_VERSION.
           version: "0.11.13"
           enable-cache: true
           cache-dependency-glob: backend/pylock*.toml

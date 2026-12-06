@@ -3,25 +3,36 @@ import json
 import logging
 import os
 
+from omi_logging import configure_logging
 from utils.env_loader import firebase_admin_options, load_backend_env
-from utils.logging_config import configure_split_stream_logging
 from utils.firebase_admin_runtime import (
     firebase_verify_only_credential,
     install_firebase_auth_mutation_guard,
     install_google_adc_guard,
 )
+from config.backend_sync_workers import staging_telemetry_enabled, worker_budget, worker_directory
 from config.chat_first_e2e_fixture import is_chat_first_e2e_harness_runtime
+from config.listen_quiet_finalization import enabled as quiet_finalization_enabled
 
 load_backend_env()  # No-op if no env files exist (production); stage + local overrides otherwise
 install_google_adc_guard()
 
-# INFO/DEBUG to stdout, WARNING+ to stderr, so GKE does not store routine lines as ERROR.
-configure_split_stream_logging(level=logging.INFO)
+# Text keeps the INFO-to-stdout / WARNING+-to-stderr split (so GKE does not store
+# routine lines as ERROR) and the textPayload that log metrics match, until each
+# service's consumers are admitted for JSON (docs/runbooks/structured-logging-rollout.md);
+# OMI_LOG_FORMAT=json opts a service in.
+# 'platform' is already the effective access policy on Cloud Run; it also stops
+# the per-request uvicorn access records on this entrypoint's only GKE
+# deployment (backend-listen), where they reached ~21M INFO lines/day
+# (~23 GiB/day billed) and duplicate the fronting LB's request records.
+configure_logging(os.getenv('K_SERVICE') or 'backend', default_format='text', access_policy='platform')
 logger = logging.getLogger(__name__)
 
 import firebase_admin
-from fastapi import FastAPI
+from anyio.to_thread import current_default_thread_limiter
+from fastapi import FastAPI, Request
 from starlette.middleware.cors import CORSMiddleware
+from starlette.responses import JSONResponse
 from starlette.staticfiles import StaticFiles
 
 from database.google_credentials import prepare_google_credentials
@@ -33,129 +44,42 @@ install_firebase_auth_mutation_guard()
 
 from utils.observability.sync_upload import SyncUploadMetricsMiddleware
 from utils.observability.external_lists import ExternalListMetricsMiddleware
-from routers import messaging
-from routers import (
-    fleet_telemetry,
-    budget_choice,
-    candidate_integration_sweep,
-    chat_receipts,
-    dream_cohort,
-    dream_report,
-    dream_sweep,
-    review,
-    proactivity,
-    chat,
-    firmware,
-    static_map,
-    transcribe,
-    omni_relay,
-    auto_model,
-    notifications,
-    speech_profile,
-    speaker_tag_prompts,
-    speaker_labels,
-    people,
-    agents,
-    users,
-    support,
-    trends,
-    sync,
-    batch_pipeline,
-    apps,
-    payment,
-    storefront,
-    integration,
-    conversations,
-    conversation_mutations,
-    memories,
-    api_key_management,
-    mcp,
-    mcp_sse,
-    oauth,
-    auth,
-    action_items,
-    account_cutover,
-    candidates,
-    chat_first,
-    chat_first_e2e,
-    daily_summary_e2e,
-    task_integrations,
-    integrations,
-    x_connector,
-    other,
-    developer,
-    developer_key,
-    updates,
-    calendar_meetings,
-    google_calendar,
-    calendar_onboarding,
-    imports,
-    knowledge_graph,
-    wrapped,
-    folders,
-    search,
-    goals,
-    workstreams,
-    announcements,
-    phone_calls,
-    agent_tools,
-    tools,
-    metrics,
-    fair_use_admin,
-    feedback_admin,
-    staged_tasks,
-    focus_sessions,
-    advice,
-    chat_sessions,
-    chat_generation,
-    desktop_agent_vm,
-    desktop_chat,
-    desktop_core,
-    desktop_prompts,
-    desktop_proxy,
-    desktop_task_gate,
-    desktop_realtime,
-    desktop_screen_crisp,
-    frame_requests,
-    retired_app_client_contracts,
-    referrals,
-    desktop_tts_updates,
-    scores,
-    stt,
-    tts,
-    memory_admin,
-    memory_product,
-    task_recommendations,
-    conversation_finalization,
-    pending_work,
-    commitment_followup,
-    public_shared_conversation_chat,
-    screen_frames,
-    csat,
-    email_preferences,
-    mobile_feedback,
-    device_diagnostics,
-    client_telemetry,
-)
+from utils.observability import listen_rollout
+
+# app_roles imports every router (the route table) in the original order.
+from app_roles import AppRole, mount_routers, role_from_env
+from config.batch_pipeline import projection_pump_enabled
+from config.process_role import ProcessRole, SERVING_ENV, startup_process_role
+from database.batch_account_authority import ErasedAccountMutationRefused
+from routers import messaging  # also used directly for the adapter runtime below
 from routers.listen.registry import proactive_message_dispatcher
 
+from utils import mcp_daily_rollup
 from utils.other.timeout import TimeoutMiddleware
 from utils.observability import log_langsmith_status
 from utils.subscription import validate_stripe_price_ids
+from services.monthly_usage_shadow import install_month_shadow
 from utils.http_client import close_all_clients
+from utils.device_signal_metrics import register_device_signal_metrics
 from utils.metrics import start_metrics_sidecar_server, stop_metrics_sidecar_server
 from utils.observability.sync_phases import shutdown_sync_metrics
 from utils.sync.cap_hold_lifecycle import flush_active
 from utils.executors import (
+    MonitoredThreadPoolExecutor,
     drain_background_tasks,
     log_executor_health,
     run_blocking,
     db_executor,
+    erasure_executor,
 )
 from utils.executors import start_background_task
 from utils.batch_pipeline.serving import start_serving_from_env, stop_serving
-from utils.cloud_tasks import validate_account_deletion_dispatch_configuration
+from utils.cloud_tasks import (
+    is_conversation_batch_purge_dispatch_configured,
+    validate_account_deletion_dispatch_configuration,
+)
 from utils.stt.streaming import validate_streaming_stt_env
+from utils.stt.soniox_usage import start_if_configured as start_soniox_usage_if_configured
 from utils.stt.live_health import health as live_stt_health
 from utils.stt.parakeet_window import batch_pressure
 from utils.llm.managed_spend_ledger import shutdown_managed_spend_ledger
@@ -164,7 +88,10 @@ from services.conversation_finalization import reconcile_listen_finalization_job
 from services.conversation_finalization import reconcile_stale_in_progress_conversations
 from services.conversation_finalization import reconcile_stale_processing_conversations
 from database.durable_queue_age import publish_all_queue_oldest_ready_ages
+from database.batch_privacy_dead_letter_stock import publish_dead_letter_stock
+from database.batch_privacy_late_sweeps import reconcile_batch_privacy_late_sweeps
 from services.users.account_deletion import reconcile_pending_deletion_wipes
+from utils.conversations.deletion_batch_purge import reconcile_conversation_batch_purges
 from utils.other.local_storage import local_storage_root_from_env
 
 # Log LangSmith tracing status at startup
@@ -195,6 +122,12 @@ else:
 # Bind private cohort resolution once at the serving composition root.
 configure_rollout_runtime()
 app = FastAPI()
+
+
+@app.exception_handler(ErasedAccountMutationRefused)
+async def erased_account_mutation_refused(_request: Request, _error: ErasedAccountMutationRefused) -> JSONResponse:
+    return JSONResponse(status_code=410, content={'detail': 'Account has been erased.'})
+
 
 _local_storage_root = local_storage_root_from_env()
 if _local_storage_root is not None:
@@ -231,119 +164,11 @@ app.add_middleware(
     ],
 )
 
-app.include_router(budget_choice.router)
-app.include_router(messaging.router)
-app.include_router(proactivity.router)
-app.include_router(dream_cohort.router)
-app.include_router(dream_report.router)
-app.include_router(dream_sweep.router)
-app.include_router(candidate_integration_sweep.router)
-app.include_router(transcribe.router)
-app.include_router(static_map.router)
-app.include_router(omni_relay.router)
-app.include_router(auto_model.router)
-app.include_router(conversations.router)
-app.include_router(conversation_mutations.router)
-app.include_router(public_shared_conversation_chat.router)
-app.include_router(action_items.router)
-app.include_router(account_cutover.router)
-app.include_router(candidates.router)
-app.include_router(chat_first.router)
-if is_chat_first_e2e_harness_runtime():
-    # The fixture router has its own runtime check as defense in depth.  It is
-    # intentionally absent from dev/prod route tables, not merely disabled.
-    app.include_router(chat_first_e2e.router)
-    # Same stage boundary, same defense in depth: the desktop memory-review flow
-    # needs a daily summary carrying `memories_learned`, which only the nightly
-    # job produces in a deployable environment.
-    app.include_router(daily_summary_e2e.router)
-app.include_router(task_integrations.router)
-app.include_router(integrations.router)
-app.include_router(x_connector.router)
-app.include_router(memories.router)
-app.include_router(chat.router)
-app.include_router(chat_receipts.router)
-app.include_router(speech_profile.router)
-app.include_router(speaker_tag_prompts.router)
-app.include_router(speaker_labels.router)
-app.include_router(people.router)
-app.include_router(notifications.router)
-app.include_router(integration.router)
-app.include_router(agents.router)
-app.include_router(users.router)
-app.include_router(support.router)
-app.include_router(referrals.router)
-app.include_router(csat.router)
-app.include_router(feedback_admin.router)
-app.include_router(email_preferences.router)
-app.include_router(mobile_feedback.router)
-app.include_router(device_diagnostics.router)
-app.include_router(desktop_prompts.router)
-app.include_router(conversation_finalization.router)
-app.include_router(pending_work.router)
-app.include_router(commitment_followup.router)
-app.include_router(trends.router)
-
-app.include_router(other.router)
-
-app.include_router(firmware.router)
-app.include_router(updates.router)
-app.include_router(sync.router)
-app.include_router(batch_pipeline.router)
-
-app.include_router(apps.router)
-app.include_router(calendar_meetings.router)
-app.include_router(google_calendar.router)
-app.include_router(calendar_onboarding.router)
-app.include_router(oauth.router)
-app.include_router(auth.router)
-
-app.include_router(payment.router)
-app.include_router(storefront.router)
-app.include_router(api_key_management.mcp_router)
-app.include_router(mcp.router)
-app.include_router(mcp_sse.router)
-app.include_router(api_key_management.developer_router)
-app.include_router(developer.router)
-app.include_router(developer_key.router)
-app.include_router(imports.router)
-app.include_router(wrapped.router)
-app.include_router(folders.router)
-app.include_router(search.router)
-app.include_router(knowledge_graph.router)
-app.include_router(goals.router)
-app.include_router(workstreams.router)
-app.include_router(announcements.router)
-app.include_router(phone_calls.router)
-app.include_router(agent_tools.router)
-app.include_router(tools.router)
-app.include_router(metrics.router)
-app.include_router(client_telemetry.router)
-app.include_router(fleet_telemetry.router)
-app.include_router(fair_use_admin.router)
-app.include_router(staged_tasks.router)
-app.include_router(focus_sessions.router)
-app.include_router(advice.router)
-app.include_router(chat_sessions.router)
-app.include_router(chat_generation.router)
-app.include_router(scores.router)
-app.include_router(stt.router)
-app.include_router(tts.router)
-app.include_router(memory_admin.router)
-app.include_router(memory_product.router)
-app.include_router(task_recommendations.router)
-app.include_router(desktop_core.router)
-app.include_router(desktop_agent_vm.router)
-app.include_router(desktop_chat.router)
-app.include_router(desktop_proxy.router)
-app.include_router(desktop_task_gate.router)
-app.include_router(desktop_realtime.router)
-app.include_router(desktop_screen_crisp.router)
-app.include_router(frame_requests.router)
-app.include_router(retired_app_client_contracts.router)
-app.include_router(desktop_tts_updates.router)
-app.include_router(screen_frames.router)
-app.include_router(review.router)
+# B8: OMI_ROLE selects the routers this process serves (default `all` = every router, today's order).
+# The route table and roles live in app_roles.py; the router imports above stay static so the image
+# source-closure and import-time checks still see every router. An unknown OMI_ROLE fails startup.
+OMI_APP_ROLE = role_from_env()
+mount_routers(app, OMI_APP_ROLE, include_harness=is_chat_first_e2e_harness_runtime())
 
 methods_timeout = {
     "GET": os.environ.get('HTTP_GET_TIMEOUT'),
@@ -357,15 +182,21 @@ methods_timeout = {
 paths_timeout = {
     "/v2/cap-hold-recovery/sweep": 1710,  # Await bounded redrive under Scheduler's 1740s deadline.
     "/v2/batch-pipeline/recover-quarantine": 1500,  # Await paid STT and durable settlement within the task request.
+    "/v2/pipeline-ledger/census": 60,  # Bounded owner window read; fail closed rather than hold the request.
     "/v2/sync-jobs/run": os.environ.get('HTTP_SYNC_JOBS_RUN_TIMEOUT', 1500),
-    "/v2/dream-agent/sweep": 150,  # Drain has its own 120s bound; Scheduler allows 180s.
+    "/v2/dream-agent/sweep": 150,  # Enabled Dream routes use the 1710s cap in TimeoutMiddleware.
     "/v2/candidate-integrations/sweep": 90,  # Sweep stops at 50s; Scheduler allows 120s.
+    "/v2/summary-auto-retry/sweep": 600,  # Two waves of 165 s reprocess budgets; Scheduler allows 600s.
     "/v2/dream-agent/canary": 90,
     "/v1/dream/runs": 90,
     "/v2/sync-backfill-sequencer/sweep": 150,  # Below Scheduler's 180s deadline.
     "/v2/audio-merge-jobs/run": os.environ.get('HTTP_AUDIO_MERGE_RUN_TIMEOUT', 600),
     "/v1/users/account-deletion-wipes/run": os.environ.get('HTTP_ACCOUNT_DELETION_WIPE_RUN_TIMEOUT', 1500),
+    # Same queue and dispatch deadline; a heavy owner's batch scan runs for minutes.
+    "/v1/conversations/deletion-batch-purges/run": os.environ.get('HTTP_ACCOUNT_DELETION_WIPE_RUN_TIMEOUT', 1500),
     "/v1/conversation-finalization-jobs/run": os.environ.get('HTTP_LISTEN_FINALIZATION_RUN_TIMEOUT', 1500),
+    # One v3 backfill step: a partition's outline pass, then notes until a 20-minute step deadline.
+    "/v1/conversations-v3/backfill": 1500,
     # STT proxy: 30s slot wait + 300s parakeet client budget (get_stt_proxy_client)
     # + headroom for auth and the multipart spool read; the default POST timeout
     # would cut long files off mid-transcription.
@@ -384,6 +215,18 @@ from database.firestore_tier_context import FirestoreTierMiddleware
 app.add_middleware(FirestoreTierMiddleware)
 app.add_middleware(SyncUploadMetricsMiddleware)
 app.add_middleware(ExternalListMetricsMiddleware)
+if listen_rollout.ENABLED:
+    app.add_middleware(listen_rollout.ListenRolloutMiddleware)
+
+# Compress buffered JSON responses for clients that send Accept-Encoding: gzip
+# (browsers, web admin, OkHttp); streaming endpoints are exempt so token/audio
+# chunk boundaries and first-byte latency survive. Registered before the
+# DesktopProxyDeadlineMiddleware so that one stays outermost (pinned by
+# test_desktop_proxy_lifetime.py).
+from utils.other.response_gzip import GatedGZipMiddleware
+
+app.add_middleware(GatedGZipMiddleware)
+
 app.add_middleware(DesktopProxyDeadlineMiddleware)
 
 
@@ -392,6 +235,10 @@ def _run_fsr_loop(loop_name, callback, interval_seconds):
     from database.firestore_read_origin import read_origin
     from database.durable_queue_age import withdraw_queue_oldest_ready_ages
     from utils.other.fsr_leader_lease import loop_lease
+    from config.process_role import is_projection_pump_process
+
+    if is_projection_pump_process():
+        return {}  # A projection pump never takes a reconciler lease (config/process_role.py).
 
     def attributed():
         with read_origin(f'job:{loop_name}'):
@@ -406,20 +253,85 @@ from utils.other.fsr_leader_lease import install_loop_lease_sigterm_handler
 
 install_loop_lease_sigterm_handler()
 
+# Live STT: deaths after SIGTERM are our rolling restart, not provider evidence.
+from utils.stt.pod_drain import install_drain_signal_marker
+
+install_drain_signal_marker()
+
 
 @app.on_event("startup")  # type: ignore[reportDeprecated]  # FastAPI on_event still functional; lifespan migration would change app wiring
 async def startup_event():
     from utils.messaging.adapters.runtime import start_adapters
+    from database.pinecone_partition_state import start_mutations, drain_mutations
+    from database.pinecone_mutation_lifecycle import install_shutdown_drain
 
-    app.state.messaging_runtime = await start_adapters(messaging.register_adapter)
-    start_metrics_sidecar_server()
+    # OMI_PROCESS_ROLE=projection_pump keeps only the pump's set; an unknown role fails here.
+    full = startup_process_role() is ProcessRole.ALL
+    directory = worker_directory()
+    if directory:
+        if not full or projection_pump_enabled() or os.environ.get(SERVING_ENV, '').strip().lower() == 'true':
+            raise RuntimeError('The backend-sync two-worker profile requires the batch pump and serving loops off')
+        # Starlette's sync work and asyncio.to_thread use independent pools.
+        limiter = current_default_thread_limiter()
+        limiter.total_tokens = worker_budget(int(limiter.total_tokens))
+        asyncio.get_running_loop().set_default_executor(
+            MonitoredThreadPoolExecutor(
+                name='event_loop_default', max_workers=min(32, (os.cpu_count() or 1) + 4), thread_name_prefix='asyncio'
+            )
+        )
+    if full:
+        start_mutations()
+        app.state.pinecone_restore_signal = install_shutdown_drain(drain_mutations)
+        app.state.messaging_runtime = await start_adapters(messaging.register_adapter)
+    register_device_signal_metrics()
+    install_month_shadow()
+    if directory:
+        # Keep the optional worker runtime out of the default app's import closure.
+        from utils.sync.worker_metrics import start_worker_metrics
+
+        app.state.sync_worker_metrics = await start_worker_metrics(directory)
+    else:
+        start_metrics_sidecar_server()
+    if listen_rollout.ENABLED:
+        start_background_task(listen_rollout.refresh_forever(), name='listen_rollout_accounting')
     start_background_task(refresh_stt_cap_cohort_forever(), name='stt_cap_cohort_refresh')
-    start_background_task(live_stt_health.refresh_forever(), name='live_stt_fleet_health')
-    batch_pressure.start_from_env()
+    if full:
+        start_background_task(live_stt_health.refresh_forever(), name='live_stt_fleet_health')
+        from utils.held_content_cohort import refresh_held_content_cohort_forever
+
+        start_background_task(refresh_held_content_cohort_forever(), name='held_content_cohort_refresh')
+        batch_pressure.start_from_env()
     app.state.batch_pipeline_serving = start_serving_from_env()
+    if full and not directory:
+        start_soniox_usage_if_configured(start_background_task)
     validate_account_deletion_dispatch_configuration()
     validate_streaming_stt_env()
     start_background_task(log_executor_health(), name='executor_health')
+    if not full:
+        return
+    if directory:
+        from utils.sync.worker_maintenance import run_instance_maintenance
+
+        def start_leader_duties() -> None:
+            start_soniox_usage_if_configured(start_background_task)
+            _start_maintenance()
+
+        start_background_task(run_instance_maintenance(directory, start_leader_duties), name='instance_maintenance')
+    else:
+        _start_maintenance()
+    start_background_task(proactive_message_dispatcher(), name='proactive_message_dispatcher')
+
+
+def _start_maintenance() -> None:
+    if staging_telemetry_enabled():
+        # Trial telemetry (SCA-6161): one bounded staging-tree walk per instance, in the leader
+        # process only, so a two-worker instance and a replaced worker never double count.
+        from utils.sync.staging_bytes import start_staging_sampler
+
+        start_staging_sampler()
+    if OMI_APP_ROLE in (AppRole.ALL, AppRole.API):
+        if mcp_daily_rollup.enabled():
+            start_background_task(mcp_daily_rollup.sweep_forever(), name='mcp_daily_rollup')
     # Drain account-deletion wipes orphaned by a previous deploy/restart. Offloaded
     # to db_executor so the blocking Firestore queries don't stall event-loop startup.
     start_background_task(
@@ -446,11 +358,19 @@ async def startup_event():
         name='startup_byok_abandonment_reconcile',
     )
     start_background_task(_periodic_listen_finalization_reconcile(), name='periodic_listen_finalization_reconcile')
-    start_background_task(_periodic_durable_queue_age_publish(), name='periodic_durable_queue_age_publish')
+    # Sole dispatcher of conversation batch-purge obligations (deletes only arm them).
     start_background_task(
-        proactive_message_dispatcher(),
-        name='proactive_message_dispatcher',
+        run_blocking(erasure_executor, _drain_conversation_batch_purges),
+        name='startup_conversation_batch_purge_reconcile',
     )
+    start_background_task(
+        _periodic_conversation_batch_purge_reconcile(), name='periodic_conversation_batch_purge_reconcile'
+    )
+    if is_conversation_batch_purge_dispatch_configured():
+        start_background_task(
+            _periodic_batch_privacy_dead_letter_stock(), name='periodic_batch_privacy_dead_letter_stock'
+        )
+    start_background_task(_periodic_durable_queue_age_publish(), name='periodic_durable_queue_age_publish')
 
 
 def _drain_pending_deletion_wipes():
@@ -499,6 +419,63 @@ async def _periodic_deletion_wipe_reconcile(interval_seconds: int | None = None)
                 logger.info(f"Periodic deletion-wipe reconciliation: {result}")
         except Exception as e:
             logger.error(f"Periodic deletion-wipe reconciliation failed: {e}")
+
+
+def _reconcile_batch_erasure():
+    result = reconcile_conversation_batch_purges()
+    if is_conversation_batch_purge_dispatch_configured():
+        reconcile_batch_privacy_late_sweeps()
+    return result
+
+
+def _drain_conversation_batch_purges():
+    """Best-effort dispatch of due batch-purge obligations right after a restart/deploy."""
+    try:
+        result = _run_fsr_loop(
+            'reconcile_conversation_batch_purges',
+            _reconcile_batch_erasure,
+            _conversation_batch_purge_reconcile_interval_seconds(),
+        )
+        if result.get('dispatched') or result.get('held_for_consumer'):
+            logger.info(f"Startup conversation batch-purge reconciliation: {result}")
+    except Exception as e:
+        logger.error(f"Startup conversation batch-purge reconciliation failed: {e}")
+
+
+def _conversation_batch_purge_reconcile_interval_seconds() -> int:
+    try:
+        seconds = int(os.getenv('CONVERSATION_BATCH_PURGE_RECONCILE_INTERVAL_SECONDS', '60'))
+    except ValueError:
+        seconds = 60
+    return max(1, seconds)
+
+
+async def _periodic_conversation_batch_purge_reconcile(interval_seconds: int | None = None):
+    """Dispatch due conversation batch-purge obligations (new, lost, exhausted, released holds)."""
+    if interval_seconds is None:
+        interval_seconds = _conversation_batch_purge_reconcile_interval_seconds()
+    from utils.other.fsr_leader_lease import poll_delay
+
+    while True:
+        await asyncio.sleep(poll_delay(interval_seconds))
+        try:
+            result = await run_blocking(
+                erasure_executor,
+                _run_fsr_loop,
+                'reconcile_conversation_batch_purges',
+                _reconcile_batch_erasure,
+                interval_seconds,
+            )
+            if any(result.get(key) for key in ('dispatched', 'queued', 'held_for_consumer', 'enqueue_failed')):
+                logger.info(f"Periodic conversation batch-purge reconciliation: {result}")
+        except Exception as e:
+            logger.error(f"Periodic conversation batch-purge reconciliation failed: {e}")
+
+
+async def _periodic_batch_privacy_dead_letter_stock():
+    while True:
+        await run_blocking(db_executor, publish_dead_letter_stock)
+        await asyncio.sleep(30)
 
 
 def _drain_listen_finalization_jobs():
@@ -557,12 +534,13 @@ def _drain_abandoned_byok_finalization_jobs():
         logger.error(f"Startup byok-abandonment reconciliation failed: {e}")
 
 
-def _listen_finalization_reconcile_interval_seconds() -> int:
+def _listen_finalization_reconcile_interval_seconds(*, quiet_checks: bool = True) -> int:
     """Periodic reconcile cadence; overridable for hermetic behavioral tests."""
+    default_seconds = 60 if quiet_checks and quiet_finalization_enabled() else 300
     try:
-        seconds = int(os.getenv('LISTEN_FINALIZATION_RECONCILE_INTERVAL_SECONDS', '300'))
+        seconds = int(os.getenv('LISTEN_FINALIZATION_RECONCILE_INTERVAL_SECONDS', str(default_seconds)))
     except ValueError:
-        seconds = 300
+        seconds = default_seconds
     return max(1, seconds)
 
 
@@ -641,7 +619,7 @@ async def _periodic_durable_queue_age_publish(interval_seconds: int | None = Non
     from utils.other.fsr_leader_lease import poll_delay, singleton_loops_enabled
 
     if interval_seconds is None:
-        interval_seconds = _listen_finalization_reconcile_interval_seconds()
+        interval_seconds = _listen_finalization_reconcile_interval_seconds(quiet_checks=False)
     while True:
         if singleton_loops_enabled():
             try:
@@ -661,7 +639,16 @@ async def _periodic_durable_queue_age_publish(interval_seconds: int | None = Non
 async def shutdown_event():
     # Keep the shutdown cleanup self-contained for isolated lifecycle callers.
     import logging
+
     from utils.executors import db_executor, run_blocking
+    from database.pinecone_partition_state import drain_mutations
+    from database.pinecone_mutation_lifecycle import drain_on_shutdown
+
+    # Run before other bounded drains consume the platform shutdown grace.
+    # Do not queue behind the same DB workers whose provider calls are draining.
+    await drain_on_shutdown(drain_mutations)
+    if restore_signal := getattr(app.state, 'pinecone_restore_signal', None):
+        restore_signal()
 
     runtime = getattr(app.state, 'messaging_runtime', None)
     if runtime:
@@ -694,10 +681,12 @@ async def shutdown_event():
     await shutdown_sync_metrics()
     await close_all_clients()
 
+    if worker_metrics := getattr(app.state, 'sync_worker_metrics', None):
+        worker_metrics.close()
+        await worker_metrics.wait_closed()
     stop_metrics_sidecar_server()
 
 
 paths = ['_temp', '_samples', '_segments', '_speech_profiles']
 for path in paths:
-    if not os.path.exists(path):
-        os.makedirs(path)
+    os.makedirs(path, exist_ok=True)

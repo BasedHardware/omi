@@ -20,6 +20,7 @@ import pytest
 import yaml
 
 from database import capture_groups as groups_db
+from database import capture_speech as speech_db
 from database import conversations as conversations_db
 from models.conversation import Conversation
 from tests.unit.fixtures import containment_long_pair as long_pair
@@ -75,6 +76,9 @@ def row(id, source, start=0, end=600, segments=None, **extra):
         'discarded': False,
         'started_at': T0 + timedelta(seconds=start),
         'finished_at': T0 + timedelta(seconds=end),
+        # The capture receipt proves the full recording, including silent tails.
+        'recorded_start': T0 + timedelta(seconds=start),
+        'recorded_end': T0 + timedelta(seconds=end),
         'created_at': T0,
         'structured': {},
         'transcript_segments': segments if segments is not None else [],
@@ -107,6 +111,8 @@ def seam(monkeypatch):
     store = StrictFirestore()
     monkeypatch.setattr(conversations_db, 'get_firestore_client', lambda: store)
     monkeypatch.setattr(groups_db, 'get_firestore_client', lambda: store)
+    # Keep the new coverage observer in default shadow against the same store.
+    monkeypatch.setattr(speech_db, 'get_firestore_client', lambda: store)
 
     def query(uid, *, status, finished_after, limit):
         rows = [
@@ -208,9 +214,10 @@ def test_off_mode_never_measures_or_logs(seam, monkeypatch, caplog):
     assert ('capture_group_joined', 'none') in seam['events']
 
 
-def test_mode_defaults_to_shadow_and_unknown_values_disable(monkeypatch):
+def test_mode_defaults_to_off_and_unknown_values_disable(monkeypatch):
+    # Retired 2026-11-28 (David, card:prod-shadows-settled-retire-the-dead): unset is off.
     monkeypatch.delenv(containment_module.MODE_ENV, raising=False)
-    assert containment_module.capture_group_containment_mode() == 'shadow'
+    assert containment_module.capture_group_containment_mode() == 'off'
     monkeypatch.setenv(containment_module.MODE_ENV, 'shaow')
     assert containment_module.capture_group_containment_mode() == 'off'
     monkeypatch.setenv(containment_module.MODE_ENV, '')
@@ -541,16 +548,16 @@ CLOUD_RUN_HOSTS = ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-
 SAFE_YAML_LOADER = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
 
 
-def test_composed_manifest_declares_shadow_on_all_six_hosts_per_environment():
+def test_composed_manifest_declares_off_on_all_six_hosts_per_environment():
     manifest = yaml.load((REPO / 'backend/deploy/runtime_env.yaml').read_text(), Loader=SAFE_YAML_LOADER)
     for env_name in ('dev', 'prod'):
         env = manifest['environments'][env_name]
         for host in GKE_HOSTS:
             entry = env['gke'][host]['env'][MODE_KEY]
-            assert entry == {'value': 'shadow', 'category': 'rollout'}, (env_name, host)
+            assert entry == {'value': 'off', 'category': 'rollout'}, (env_name, host)
         for host in CLOUD_RUN_HOSTS:
             entry = env['cloud_run']['services'][host]['env'][MODE_KEY]
-            assert entry == {'value': 'shadow', 'category': 'rollout'}, (env_name, host)
+            assert entry == {'value': 'off', 'category': 'rollout'}, (env_name, host)
 
 
 def test_gke_chart_values_match_the_composed_manifest():
@@ -562,7 +569,7 @@ def test_gke_chart_values_match_the_composed_manifest():
     ):
         values = yaml.load((REPO / 'backend/charts' / chart).read_text(), Loader=SAFE_YAML_LOADER)
         entries = {item['name']: item.get('value') for item in values['env']}
-        assert entries[MODE_KEY] == 'shadow', chart
+        assert entries[MODE_KEY] == 'off', chart
 
 
 def test_registry_and_classification_declare_the_mode():
@@ -570,7 +577,7 @@ def test_registry_and_classification_declare_the_mode():
     rows = [row for row in registry['flags'] if row.get('key') == MODE_KEY]
     assert len(rows) == 1
     assert rows[0]['lifecycle'] == 'rollout' and rows[0]['fail'] == 'closed'
-    assert rows[0]['surfaces'] == ['backend'] and rows[0]['decision'] == 'pending'
+    assert rows[0]['surfaces'] == ['backend'] and rows[0]['decision'] == 'kill' and rows[0]['terminal'] == 'off'
     classification = json.loads((REPO / 'config/deployment-setting-classification.json').read_text())
     assert MODE_KEY in classification['kinds']['config']
 
@@ -607,6 +614,8 @@ def _run_capture_flow(module, rows, last_id, monkeypatch, caplog):
     store = StrictFirestore()
     monkeypatch.setattr(conversations_db, 'get_firestore_client', lambda: store)
     monkeypatch.setattr(groups_db, 'get_firestore_client', lambda: store)
+    # Keep the new coverage observer in default shadow against the same store.
+    monkeypatch.setattr(speech_db, 'get_firestore_client', lambda: store)
 
     def query(uid, *, status, finished_after, limit):
         found = [
@@ -623,7 +632,12 @@ def _run_capture_flow(module, rows, last_id, monkeypatch, caplog):
     caplog.clear()
     with caplog.at_level(logging.INFO):
         module.link_duplicate_captures(UID, Conversation(**deepcopy(rows[last_id])))
-    return store, events, [record.message for record in caplog.records]
+    # Refactor shadow observations are additive telemetry, not serving output.
+    return (
+        store,
+        events,
+        [record.message for record in caplog.records if not record.message.startswith('event=refactor_shadow ')],
+    )
 
 
 def _snapshot(store):
@@ -704,7 +718,7 @@ def test_realistic_layout_joins_only_in_on_mode(seam, monkeypatch, caplog, mode,
         monkeypatch.delenv(containment_module.MODE_ENV, raising=False)
     else:
         monkeypatch.setenv(containment_module.MODE_ENV, mode)
-    if mode in ('off', 'typo'):
+    if mode in ('off', 'typo', 'unset'):
         detector = MagicMock(side_effect=AssertionError('detector must not run'))
         monkeypatch.setattr(policy, 'measure_capture_containment', detector)
     pendant, laptop = _layout_realistic_rows()
@@ -733,7 +747,7 @@ def test_realistic_layout_joins_only_in_on_mode(seam, monkeypatch, caplog, mode,
             assert {k: v for k, v in strip.items() if k != 'external_data'} == original
             assert seam['store'].rows[path(cid)]['transcript_segments'] == before[path(cid)]['transcript_segments']
             assert seam['store'].rows[path(cid)]['structured'] == before[path(cid)]['structured']
-    elif mode in ('shadow', 'unset'):
+    elif mode == 'shadow':
         assert all('capture_group' not in r for r in seam['store'].rows.values())
         assert ('capture_group_joined', 'none') in seam['events']
         assert len(lines) == 1

@@ -1,3 +1,4 @@
+import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -13,7 +14,7 @@ import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/review.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
-import 'package:omi/pages/activity/activity_bell_button.dart';
+import 'package:omi/pages/activity/activity_settings_row.dart';
 import 'package:omi/pages/activity/activity_page.dart';
 import 'package:omi/pages/activity/activity_seen.dart';
 import 'package:omi/pages/activity/needs_attention_section.dart';
@@ -28,7 +29,7 @@ import 'package:omi/ui/ui.dart';
 /// Capture problems (a stalled pendant link, a full phone disk, a stalled upload) live in
 /// Activity's Needs attention section and light the bell's warning dot, never a banner on Home.
 
-class _IdleSync extends ChangeNotifier implements SyncProvider {
+class _IdleSync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
   @override
   List<Wal> get allWals => const [];
   @override
@@ -402,14 +403,14 @@ void main() {
 
       _seedStorage(monitor);
       await tester.pumpWidget(pageApp(Scaffold(
-        body: Center(child: ActivityBellButton(seen: seen, pendingWork: store, captureMonitor: monitor)),
+        body: Center(child: ActivitySettingsRow(seen: seen, pendingWork: store, captureMonitor: monitor)),
       )));
-      expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsOneWidget);
+      expect(find.byKey(const ValueKey('activity_attention_dot')), findsOneWidget);
       expect(find.bySemanticsLabel('Activity, needs attention'), findsOneWidget);
 
       monitor.markCaptureAttentionSeen();
       await tester.pump();
-      expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);
+      expect(find.byKey(const ValueKey('activity_attention_dot')), findsNothing);
     });
 
     testWidgets('a stalled pendant link lights the warning dot until audio flows again', (tester) async {
@@ -420,9 +421,9 @@ void main() {
       final seen = ActivitySeen(read: () => stored, write: (v) => stored = v, owner: () => 'u');
 
       await tester.pumpWidget(pageApp(Scaffold(
-        body: Center(child: ActivityBellButton(seen: seen, pendingWork: store, captureMonitor: monitor)),
+        body: Center(child: ActivitySettingsRow(seen: seen, pendingWork: store, captureMonitor: monitor)),
       )));
-      expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);
+      expect(find.byKey(const ValueKey('activity_attention_dot')), findsNothing);
 
       for (var i = 0; i < 3; i++) {
         final handle = monitor.onCaptureSessionConnected(deviceId: 'dev-a', source: 'omi');
@@ -431,7 +432,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(monitor.acuteEpisode, isNotNull);
-      expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsOneWidget,
+      expect(find.byKey(const ValueKey('activity_attention_dot')), findsOneWidget,
           reason: 'Home has no banner, so the bell carries an acute stall');
 
       final handle = monitor.onCaptureSessionConnected(deviceId: 'dev-a', source: 'omi');
@@ -439,7 +440,7 @@ void main() {
       monitor.onCaptureSessionEnded(handle, binaryBytesSent: 64);
       await tester.pump();
       expect(monitor.acuteEpisode, isNull);
-      expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing,
+      expect(find.byKey(const ValueKey('activity_attention_dot')), findsNothing,
           reason: 'a resolved stall is no longer attention');
     });
   });
@@ -469,6 +470,62 @@ void main() {
       expect(find.byKey(const Key('activity_attention_upload_stalled')), findsOneWidget);
       expect(monitor.hasUnseenCaptureAttention.value, isFalse,
           reason: 'opening Activity marks the capture rows seen; a new episode re-lights the bell');
+    });
+  });
+
+  group('sync silence row (watchdog stall, #15501)', () {
+    void seedSyncSilence(CaptureWedgeMonitor monitor, {Duration silentFor = const Duration(hours: 26)}) =>
+        monitor.observeSyncSilence(stalled: true, since: DateTime.now().subtract(silentFor));
+
+    testWidgets('a sustained sync stall renders its row after the upload row', (tester) async {
+      final monitor = _monitor();
+      addTearDown(monitor.dispose);
+      seedSyncSilence(monitor);
+
+      await tester.pumpWidget(_app(const SizedBox(), monitor: monitor));
+      expect(find.byKey(const Key('activity_attention_sync_stalled')), findsOneWidget);
+      expect(find.text("Omi isn't syncing"), findsOneWidget);
+      expect(find.textContaining('No recordings synced for over'), findsOneWidget);
+      expect(find.byType(OmiButton), findsNothing, reason: 'a settings-style row: no button');
+      expect(find.byIcon(Icons.chevron_right), findsOneWidget, reason: 'the row opens Offline Sync');
+    });
+
+    testWidgets('the row is absent while the pipeline has recent activity', (tester) async {
+      final monitor = _monitor();
+      addTearDown(monitor.dispose);
+      monitor.observeSyncSilence(stalled: false, since: DateTime.now());
+
+      await tester.pumpWidget(_app(const SizedBox(), monitor: monitor));
+      expect(find.byKey(const Key('activity_attention_sync_stalled')), findsNothing);
+    });
+
+    testWidgets('tapping the sync stall row opens Offline Sync once', (tester) async {
+      final monitor = _monitor();
+      addTearDown(monitor.dispose);
+      seedSyncSilence(monitor);
+      final pushes = _PushCounter();
+
+      await tester.pumpWidget(_app(const SizedBox(), monitor: monitor, observer: pushes));
+      final baseline = pushes.count;
+
+      await tester.tap(find.text("Omi isn't syncing"));
+      expect(pushes.count - baseline, 1, reason: 'the row opens the Offline Sync entry exactly once');
+    });
+
+    testWidgets('an upload stall and a sync stall render together with one divider between them', (tester) async {
+      final monitor = _monitor();
+      addTearDown(monitor.dispose);
+      _seedUploadStall(monitor);
+      seedSyncSilence(monitor);
+
+      await tester.pumpWidget(_app(const SizedBox(), monitor: monitor));
+      expect(find.byKey(const Key('activity_attention_upload_stalled')), findsOneWidget);
+      expect(find.byKey(const Key('activity_attention_sync_stalled')), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.byKey(const Key('activity_attention_upload_stalled'))).dy,
+        lessThan(tester.getTopLeft(find.byKey(const Key('activity_attention_sync_stalled'))).dy),
+        reason: 'the broadest, slowest condition reads last',
+      );
     });
   });
 }

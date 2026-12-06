@@ -193,6 +193,11 @@ struct SettingsContentView: View {
   @AppStorage(DefaultsKey.meetingNoteScreenshotsEnabled.rawValue)
   var meetingNoteScreenshotsEnabled: Bool = true
 
+  @AppStorage(DefaultsKey.meetingMemoryBriefsEnabled.rawValue)
+  var meetingMemoryBriefsEnabled: Bool = false
+  @State var meetingBriefAccessRequestGeneration = 0
+  @State var meetingBriefCalendarAccessUnavailable = false
+
   // Guards against the read-on-appear (`loadMeetingNoteScreenshotsSetting`) reconciling
   // `meetingNoteScreenshotsEnabled` with the server's value from also being mistaken for a user
   // edit and PATCHed straight back — see the toggle's `onChange` in SettingsContentView+Rewind.swift.
@@ -254,11 +259,11 @@ struct SettingsContentView: View {
   @AppStorage("settingsShowProfileAndStats") var showProfileAndStats = false
 
   // AI User Profile
-  @State var aiProfileId: Int64?
   @State var aiProfileText: String?
   @State var aiProfileGeneratedAt: Date?
   @State var aiProfileDataSourcesUsed: Int = 0
   @State var isGeneratingAIProfile = false
+  @State var aiProfileError: String?
   @State var isEditingAIProfile = false
   @State var isConfirmingAIProfileDelete = false
   @State var isConfirmingNudgeReset = false

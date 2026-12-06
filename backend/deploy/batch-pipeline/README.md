@@ -9,6 +9,18 @@ the returned ACTIVE states before any cohort rollout. This uses Firestore Admin
 index manifest intentionally rejects `ttl=true`, so TTL has a separate manifest.
 No policy has been applied by this change.
 
+`account-privacy-receipt-retention.json` separately declares a 90-day replay
+window for the derived `account_operations` receipts. Preview it with
+`scripts/batch_pipeline_ttl.py --project PROJECT --policy deploy/batch-pipeline/account-privacy-receipt-retention.json`.
+The policy applies to `expires_at` on receipts. The owner row and durable epoch
+head keep their existing lifetime.
+
+`language-decision-retention.json` separately declares the seven-day TTL on
+`language_decisions`, the content-free sticky multilingual LID decision per
+conversation that sync intake reuses instead of probing again. Preview it with
+`scripts/batch_pipeline_ttl.py --project PROJECT --policy deploy/batch-pipeline/language-decision-retention.json`.
+Readers ignore an expired row, so the policy only reclaims storage.
+
 Encrypted staged audio/result objects are erased 24 hours after successful
 projection. `expire_completed_segment` arms cleanup only once the projection is
 ready; the maintenance pump drains `cleanup_completed_artifacts`. Receipt TTL is
@@ -21,7 +33,8 @@ off. A pre-upload artifact reference remains in the erasure outbox until its
 2-minute in-flight IO window closes; the maintenance sweep erases it again and
 removes the reference. Failed storage cleanup retains retry state. Hash-only
 privacy generations and deletion authorities have no TTL, so a stale result cannot
-reopen an account. GPU reservations require the hardware owner's idle receipt.
+reopen an account. The shared-live GPU reservation path is retired, so no
+reservation outlives a purge.
 
 Conversation erasure keeps only a content-free result ordering edge when a
 predecessor has not projected yet. Its state is `erased`, with no result, URI or

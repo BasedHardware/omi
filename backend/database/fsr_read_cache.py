@@ -126,9 +126,12 @@ def user_snapshot(uid, client, fields=None):
             key = (uid, ('user_snapshot', plane_id(client)))
             if key not in holder.values:
                 _event('request_read_dedupe', 'snapshot_miss')
-                holder.values[key] = (
-                    client.collection('users').document(uid).get(['subscription', 'byok', 'stripe_customer_id'])
-                )
+                from config.referral_campaign import GRANT_FIELD, campaign_enabled
+
+                projection = ['subscription', 'byok', 'stripe_customer_id']
+                if campaign_enabled():
+                    projection.append(GRANT_FIELD)
+                holder.values[key] = client.collection('users').document(uid).get(projection)
             else:
                 _event('request_read_dedupe', 'snapshot_hit')
             return holder.values[key]
@@ -166,6 +169,8 @@ def forget_request_reads(uid):
 # These are correctness limits, not merely tunable defaults.
 _CACHE_TTLS = {
     'deletion_marker_cache': ('FSR_DELETION_NEGATIVE_TTL_SECONDS', 30),
+    'legal_hold_fence_cache': ('FSR_LEGAL_HOLD_NEGATIVE_TTL_SECONDS', 30),
+    'tombstone_negative_cache': ('FSR_TOMBSTONE_NEGATIVE_TTL_SECONDS', 30),
     'subscription_cache': ('FSR_SUBSCRIPTION_TTL_SECONDS', 60),
     'usage_month_cache': ('FSR_USAGE_MONTH_TTL_SECONDS', 60),
     'serving_config_cache': ('FSR_SERVING_CONFIG_TTL_SECONDS', 300),
@@ -263,9 +268,22 @@ def _json_hook(value):
     return value
 
 
-def cached_read(family, uid, variant, fetch, *, seconds=60, cacheable=lambda value: True, validate=lambda value: True):
+def cached_read(
+    family,
+    uid,
+    variant,
+    fetch,
+    *,
+    seconds=60,
+    cacheable=lambda value: True,
+    validate=lambda value: True,
+    shadow=False,
+    on_hit=None,
+    metadata=None,
+    on_hit_with_metadata=None,
+):
     """CAS publication prevents a read started before a write from repopulating."""
-    if _bypass.get() or family in _fresh_families.get() or not lever_enabled(family, uid):
+    if _bypass.get() or family in _fresh_families.get() or (not shadow and not lever_enabled(family, uid)):
         return fetch()
     env_name, maximum = _CACHE_TTLS[family]
     seconds = min(max(1, seconds), ttl(env_name, maximum))
@@ -282,6 +300,13 @@ def cached_read(family, uid, variant, fetch, *, seconds=60, cacheable=lambda val
                 and validate(envelope['payload'])
             ):
                 _event(family, 'hit')
+                try:
+                    if on_hit is not None:
+                        on_hit(envelope['payload'])
+                    if on_hit_with_metadata is not None:
+                        on_hit_with_metadata(envelope['payload'], envelope.get('metadata'))
+                except Exception:
+                    pass  # Observation cannot turn a hit into a durable read.
                 return copy.deepcopy(envelope['payload'])
     except Exception:
         _failure(family, 'read')
@@ -296,7 +321,10 @@ def cached_read(family, uid, variant, fetch, *, seconds=60, cacheable=lambda val
     remaining_ms = int((seconds - (time.monotonic() - started)) * 1000)
     if remaining_ms > 0 and cacheable(value):
         try:
-            encoded = json.dumps({'generation': generation, 'payload': value}, default=_json_default)
+            envelope = {'generation': generation, 'payload': value}
+            if metadata:
+                envelope['metadata'] = metadata
+            encoded = json.dumps(envelope, default=_json_default)
             # Redis time anchors expiry before the durable read: neither client clock
             # skew nor delayed serialization/network publication can extend the bound.
             deadline_ms = int(observed_ms or 0) + int(seconds * 1000)

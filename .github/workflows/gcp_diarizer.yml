@@ -26,35 +26,271 @@ on:
         type: choice
         options:
           - diarizer
+          - diarizer-batch
           - batch-pipeline-worker
       release_version:
         description: 'Release version (optional)'
         required: false
         default: ''
+      image_digest:
+        description: 'batch-pipeline-worker only: deploy this already-built gcr.io digest (sha256:...) instead of rebuilding; its omi.release.tree label must equal the source tree'
+        required: false
+        default: ''
+      preserve_live_worker:
+        description: 'Prod batch-pipeline-worker only: CAS image-only update, preserving the entire live runtime spec; siblings are verified but never rolled'
+        required: false
+        default: false
+        type: boolean
+      worker_live_baseline:
+        description: 'Preserve-live only: admitted JSON from worker_image_only.py inventory (target identity/spec hash and all shared-image consumer bindings)'
+        required: false
+        default: ''
+      worker_rollback_receipt:
+        description: 'Preserve-live rollback only: saved safe receipt; requires its exact prior digest and full merged source SHA at or above f3902ec'
+        required: false
+        default: ''
+      break_glass_lock:
+        description: 'Break-glass: skip the shared prod-train lock (still serialized per target; the actor is recorded)'
+        required: false
+        default: false
+        type: boolean
+      worker_dry_run:
+        description: 'Preserve-live only, under the shared lock; never writes, builds or pushes. Without a rollback receipt: forward admission plus a no-op prior-image admission (inverse not verified). With worker_rollback_receipt: server dry-run of the real inverse CAS'
+        required: false
+        default: false
+        type: boolean
+      mode:
+        description: 'Production batch worker: publish an image, run a depth CAS, or rehearse the canonical env'
+        type: choice
+        default: standard
+        options:
+          - standard
+          - worker-depth-only
+          - worker-env-only
+          - publish-only
+      worker_env_baseline:
+        description: 'Worker env mode only: JSON from worker_env_only.py inventory'
+        type: string
+      depth_operation:
+        description: 'Worker depth mode only: server rehearsal (plan), or rehearse and roll (apply)'
+        type: choice
+        default: plan
+        options:
+          - plan
+          - apply
+      target_depth:
+        description: 'Worker depth mode only: target literal depth (3 or 4)'
+        type: string
+      expected_current_depth:
+        description: 'Worker depth mode only: live literal depth (3 or 4)'
+        type: string
+      expected_worker_digest:
+        description: 'Worker depth mode only: exact serving sha256 digest'
+        type: string
+      expected_worker_uid:
+        description: 'Worker depth mode only: live primary Deployment UID'
+        type: string
+      expected_worker_resource_version:
+        description: 'Worker depth mode only: live primary Deployment resourceVersion'
+        type: string
 
 # Serialize Helm writers per GPU service and environment.
+# B5 (named by David, 2026-10-19 fourth round #9): every prod deploy writer shares the
+# prod-train lock, so trains, config-trains and GPU/listen deploys never overlap and the
+# ramp controller can refuse while one runs (backend/scripts/prod_train_lock.py).
+# Break-glass keeps the pre-B5 per-target lock. Development groups are unchanged.
+# Per-surface prod locks (David, 2026-12-02, release delay audit): this workflow writes only its own GKE
+# release, so prod serializes on that release's lock (deploy-gke-<service>-prod), not prod-train. Queued in
+# prod-train, a batch run replaced a pending Listen deploy (run 46829709282, 2026-12-02T07:07Z). The ramp
+# controller still holds while any of these runs (backend/scripts/prod_train_lock.py reads every prod writer).
+# Publish-only builds and pushes an image and writes no prod surface, so it takes one group per source
+# commit and never displaces a pending batch deploy. break_glass_lock no longer changes the group.
 concurrency:
-  group: deploy-gke-${{ github.event.inputs.service || 'diarizer' }}-${{ github.event.inputs.environment }}
+  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'publish-only' && format('publish-batch-pipeline-worker-prod-{0}', github.event.inputs.branch) || format('deploy-gke-{0}-{1}', github.event.inputs.service || 'diarizer', github.event.inputs.environment) }}
   cancel-in-progress: false
 
 env:
+  # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
+  # retries instead of hanging 7-10 min until the TCP reset (#22890).
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
   SERVICE: ${{ github.event.inputs.service || 'diarizer' }}
   REGION: us-central1
 
 jobs:
+  worker-env-rehearsal:
+    if: inputs.mode == 'worker-env-only'
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Validate production rehearsal inputs
+        env:
+          DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+          SOURCE_REF: ${{ inputs.branch }}
+          BASELINE: ${{ inputs.worker_env_baseline }}
+          IMAGE_INPUTS: ${{ format('{0}{1}{2}{3}', inputs.image_digest, inputs.worker_live_baseline, inputs.worker_rollback_receipt, inputs.release_version) }}
+          DEPTH_INPUTS: ${{ format('{0}{1}{2}{3}{4}', inputs.target_depth, inputs.expected_current_depth, inputs.expected_worker_digest, inputs.expected_worker_uid, inputs.expected_worker_resource_version) }}
+          DEPTH_OPERATION: ${{ inputs.depth_operation }}
+          PRESERVE_LIVE: ${{ inputs.preserve_live_worker }}
+          IMAGE_DRY_RUN: ${{ inputs.worker_dry_run }}
+          BREAK_GLASS_LOCK: ${{ inputs.break_glass_lock }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main && "$SOURCE_REF" == main \
+             && "$DEPLOY_ENVIRONMENT" == prod && "$SERVICE" == batch-pipeline-worker \
+             && -n "$BASELINE" && -z "$IMAGE_INPUTS$DEPTH_INPUTS" && "$DEPTH_OPERATION" == plan \
+             && "$PRESERVE_LIVE" == false && "$IMAGE_DRY_RUN" == false && "$BREAK_GLASS_LOCK" == false ]] || {
+            echo "Worker env mode requires main, prod batch-pipeline-worker, an inventory and the batch lock" >&2
+            exit 1
+          }
+
+      - name: Checkout the triggering workflow's rehearsal controls
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            /.github/scripts/worker_env_only.py
+            /.github/scripts/worker_image_only.py
+          sparse-checkout-cone-mode: false
+
+      - name: Google Auth (prod WIF)
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+
+      - name: Get production GKE credentials
+        uses: google-github-actions/get-gke-credentials@v3
+        with:
+          project_id: based-hardware
+          location: us-central1
+          cluster_name: prod-omi-gke
+
+      - name: Rehearse forward and round-trip env patches
+        env:
+          BASELINE: ${{ inputs.worker_env_baseline }}
+        run: |
+          set -euo pipefail
+          umask 077
+          {
+            echo '### Batch canonical env server rehearsal'
+            echo 'Forward and round-trip admission only. Standalone inverse receipts require a fixture.'
+            echo 'Deployer: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com'
+            printf 'Workflow SHA: %s | Run: %s | Attempt: %s\n' "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            echo '```json'
+          } >> "$GITHUB_STEP_SUMMARY"
+          close_receipt() {
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          }
+          trap close_receipt EXIT
+          printf '%s' "$BASELINE" > "$RUNNER_TEMP/worker-env-baseline.json"
+          python3 .github/scripts/worker_env_only.py rehearse --baseline "$RUNNER_TEMP/worker-env-baseline.json" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
   deploy:
+    if: inputs.mode != 'worker-env-only'
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     permissions:
       contents: 'read'
       id-token: 'write'
 
     runs-on: ubuntu-latest
+    # Healthy runs take ~14 min (build ~12, verify ~4) on 50% rolls; a prod worker
+    # roll is one pod at a time (~25-30 min). The cap leaves room for the 95-minute
+    # verify backstop and still ends a wedged job with a verdict.
+    timeout-minutes: 125
     steps:
       - name: Validate Environment Input
+        env:
+          PRESERVE_LIVE: ${{ inputs.preserve_live_worker }}
+          LIVE_BASELINE: ${{ inputs.worker_live_baseline }}
+          ENV_BASELINE: ${{ inputs.worker_env_baseline }}
+          ROLLBACK_RECEIPT: ${{ inputs.worker_rollback_receipt }}
+          SOURCE_REF: ${{ inputs.branch }}
+          CANDIDATE_DIGEST: ${{ inputs.image_digest }}
+          BREAK_GLASS_LOCK: ${{ inputs.break_glass_lock }}
+          DRY_RUN: ${{ inputs.worker_dry_run }}
+          MODE: ${{ inputs.mode || 'standard' }}
+          DEPTH_OPERATION: ${{ inputs.depth_operation || 'plan' }}
+          TARGET_DEPTH: ${{ inputs.target_depth }}
+          EXPECTED_CURRENT_DEPTH: ${{ inputs.expected_current_depth }}
+          EXPECTED_WORKER_DIGEST: ${{ inputs.expected_worker_digest }}
+          EXPECTED_WORKER_UID: ${{ inputs.expected_worker_uid }}
+          EXPECTED_WORKER_RESOURCE_VERSION: ${{ inputs.expected_worker_resource_version }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
         run: |
+          [[ -z "$ENV_BASELINE" ]] || { echo "worker_env_baseline requires worker-env-only mode" >&2; exit 1; }
           if [[ "${{ github.event.inputs.environment }}" != "development" && "${{ github.event.inputs.environment }}" != "prod" ]]; then
             echo "Invalid environment: ${{ github.event.inputs.environment }}. Must be 'development' or 'prod'."
             exit 1
+          fi
+          if [[ "${MODE:-standard}" == worker-depth-only ]]; then
+            [[ "${{ inputs.environment }}" == prod && "$SERVICE" == batch-pipeline-worker \
+               && "$GITHUB_REF" == refs/heads/main && "$BREAK_GLASS_LOCK" != true ]] || {
+              echo "Worker depth mode requires the main workflow, prod batch-pipeline-worker and the shared lock" >&2
+              exit 1
+            }
+            [[ "$PRESERVE_LIVE" != true && "$DRY_RUN" != true \
+               && -z "$LIVE_BASELINE$ROLLBACK_RECEIPT$CANDIDATE_DIGEST$RELEASE_VERSION" ]] || {
+              echo "Worker depth mode cannot be combined with image deploy inputs" >&2
+              exit 1
+            }
+            [[ "$SOURCE_REF" =~ ^[0-9abcdef]{40}$ && "$DEPTH_OPERATION" =~ ^(plan|apply)$ \
+               && -n "$TARGET_DEPTH" && -n "$EXPECTED_CURRENT_DEPTH" && -n "$EXPECTED_WORKER_DIGEST" \
+               && -n "$EXPECTED_WORKER_UID" && -n "$EXPECTED_WORKER_RESOURCE_VERSION" ]] || {
+              echo "Worker depth mode requires a full reviewed branch SHA, operation and all five CAS inputs" >&2
+              exit 1
+            }
+            exit 0
+          fi
+          [[ "${MODE:-standard}" =~ ^(standard|publish-only)$ && "${DEPTH_OPERATION:-plan}" == plan \
+             && -z "$TARGET_DEPTH$EXPECTED_CURRENT_DEPTH$EXPECTED_WORKER_DIGEST$EXPECTED_WORKER_UID$EXPECTED_WORKER_RESOURCE_VERSION" ]] || {
+            echo "Worker depth inputs require worker-depth-only mode" >&2
+            exit 1
+          }
+          if [[ "$MODE" == publish-only ]]; then
+            [[ "${{ inputs.environment }}" == prod && "$SERVICE" == batch-pipeline-worker \
+               && "$GITHUB_REF" == refs/heads/main && "$BREAK_GLASS_LOCK" != true \
+               && "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]] || {
+              echo "Publish-only requires the main workflow, prod batch-pipeline-worker, a full source SHA and the shared lock" >&2
+              exit 1
+            }
+            [[ "$PRESERVE_LIVE" != true && "$DRY_RUN" != true \
+               && -z "$LIVE_BASELINE$ROLLBACK_RECEIPT$CANDIDATE_DIGEST$RELEASE_VERSION" ]] || {
+              echo "Publish-only cannot be combined with image deploy inputs" >&2
+              exit 1
+            }
+            exit 0
+          fi
+          if [[ "$PRESERVE_LIVE" == true ]]; then
+            [[ "${{ inputs.environment }}" == prod && "$SERVICE" == batch-pipeline-worker && -n "$LIVE_BASELINE" ]] || {
+              echo "preserve_live_worker requires prod, batch-pipeline-worker and an admitted inventory" >&2
+              exit 1
+            }
+          elif [[ -n "$LIVE_BASELINE" ]]; then
+            echo "worker_live_baseline requires preserve_live_worker" >&2
+            exit 1
+          fi
+          if [[ "$DRY_RUN" == true ]]; then
+            # A dry-run holds the shared prod-train lock and promotes an existing digest (no build or
+            # push). With a rollback receipt it rehearses the real inverse; the rollback checks below apply.
+            [[ "${{ inputs.environment }}" == prod && "$SERVICE" == batch-pipeline-worker && "$PRESERVE_LIVE" == true \
+               && -n "$LIVE_BASELINE" && "$BREAK_GLASS_LOCK" != true \
+               && "$CANDIDATE_DIGEST" =~ ^sha256:[abcdef0-9]{64}$ ]] || {
+              echo "worker_dry_run requires prod preserve-live batch-pipeline-worker, the shared lock and an explicit digest" >&2
+              exit 1
+            }
+          fi
+          if [[ -n "$ROLLBACK_RECEIPT" ]]; then
+            [[ "$PRESERVE_LIVE" == true && "$BREAK_GLASS_LOCK" != true && "$SOURCE_REF" =~ ^[abcdef0-9]{40}$ && "$CANDIDATE_DIGEST" =~ ^sha256:[abcdef0-9]{64}$ ]] || {
+              echo "Rollback requires preserve-live, the shared lock, a full merged source SHA and an explicit prior digest" >&2
+              exit 1
+            }
           fi
 
       # To workaround "no space left on device" issue of GitHub-hosted runner
@@ -72,6 +308,8 @@ jobs:
         env:
           DEPLOY_ENVIRONMENT: ${{ github.event.inputs.environment }}
           DEPLOY_REF: ${{ github.event.inputs.branch }}
+          PRESERVE_LIVE: ${{ inputs.preserve_live_worker }}
+          MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
           if [[ "$DEPLOY_ENVIRONMENT" == prod ]]; then
@@ -81,10 +319,51 @@ jobs:
               [[ "$DEPLOY_REF" =~ ^[0-9a-f]{40}$ ]] || { echo "Production source must be main or a full merged SHA" >&2; exit 1; }
               source_sha="$DEPLOY_REF"
             fi
+            if [[ "$MODE" == publish-only && "$(git cat-file -t "$source_sha")" != commit ]]; then
+              echo "Publish-only source must name a commit object" >&2
+              exit 1
+            fi
             git merge-base --is-ancestor "$source_sha" origin/main
+            if [[ "$PRESERVE_LIVE" == true ]]; then
+              # Apply the same immutable source floor to forward and reverse image moves.
+              git merge-base --is-ancestor f3902ec5435809d95ac7c15f6be7e9f056564d3d "$source_sha"
+            fi
             git checkout --detach "$source_sha"
           fi
           echo "short_sha=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+          echo "source_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout immutable Firestore gate controls
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .github/firestore-workflow
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: |
+            .github/actions/firestore-readiness
+            backend/scripts
+            backend/database
+
+      - name: Checkout immutable worker image-only control
+        if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .github/worker-workflow
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /.github/scripts/worker_image_only.py
+
+      - name: Verify serving Firestore indexes
+        uses: ./.github/firestore-workflow/.github/actions/firestore-readiness
+        with:
+          source_sha: ${{ steps.vars.outputs.source_sha }}
+          project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
+          database: ${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}
+          workload_identity_provider: ${{ github.event.inputs.environment == 'prod' && 'projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github' || 'projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github' }}
+          service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
 
       - name: Resolve deployment target
         id: target
@@ -97,12 +376,25 @@ jobs:
             echo "Invalid deployment environment variable: $DEPLOY_ENV"
             exit 1
           fi
+          values_overlay=""
           case "$SERVICE" in
             diarizer)
               image_name=diarizer
               dockerfile=backend/diarizer/Dockerfile
               chart=backend/charts/diarizer
               values_file="backend/charts/diarizer/${DEPLOY_ENV}_omi_diarizer_values.yaml"
+              ;;
+            # Separate batch release from the same chart and image: the batch overlay
+            # stacks on the base values exactly as the lead-only install documents it
+            # (backend/scripts/diarization_eval/batch_install.md); never install it
+            # over prod-omi-diarizer. release_name stays ${DEPLOY_ENV}-omi-${SERVICE},
+            # i.e. prod-omi-diarizer-batch / dev-omi-diarizer-batch.
+            diarizer-batch)
+              image_name=diarizer
+              dockerfile=backend/diarizer/Dockerfile
+              chart=backend/charts/diarizer
+              values_file="backend/charts/diarizer/${DEPLOY_ENV}_omi_diarizer_values.yaml"
+              values_overlay="backend/charts/diarizer/${DEPLOY_ENV}_omi_diarizer_batch_values.yaml"
               ;;
             batch-pipeline-worker)
               image_name=batch-pipeline-worker
@@ -119,10 +411,15 @@ jobs:
             echo "Deployment inputs are missing for $SERVICE in $DEPLOY_ENV"
             exit 1
           fi
+          if [[ -n "$values_overlay" && ! -f "$values_overlay" ]]; then
+            echo "Deployment overlay is missing for $SERVICE in $DEPLOY_ENV: $values_overlay"
+            exit 1
+          fi
           {
             echo "dockerfile=$dockerfile"
             echo "chart=$chart"
             echo "values_file=$values_file"
+            echo "values_overlay=$values_overlay"
             echo "release_name=${DEPLOY_ENV}-omi-${SERVICE}"
             echo "image_repository=gcr.io/${GCP_PROJECT_ID}/${image_name}"
           } >> "$GITHUB_OUTPUT"
@@ -150,81 +447,283 @@ jobs:
         uses: google-github-actions/setup-gcloud@v3
 
       - run: gcloud auth configure-docker
+        if: inputs.mode != 'worker-depth-only'
 
       - name: Build and Push Docker image
         id: build
+        if: inputs.mode != 'worker-depth-only' && github.event.inputs.image_digest == '' && inputs.worker_dry_run != true
         env:
           IMAGE_REPOSITORY: ${{ steps.target.outputs.image_repository }}
           DOCKERFILE: ${{ steps.target.outputs.dockerfile }}
+          MODE: ${{ inputs.mode }}
         run: |
           image="${IMAGE_REPOSITORY}:${{ steps.vars.outputs.short_sha }}"
-          docker build -t "$image" -f "$DOCKERFILE" .
+          # B7: every image names its source commit and tree, so a digest can be promoted by tree equality.
+          docker build -t "$image" -f "$DOCKERFILE" \
+            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+            --label "omi.release.tree=$(git rev-parse 'HEAD^{tree}')" .
           python3 backend/scripts/runtime_image_contracts.py smoke --dockerfile "$DOCKERFILE" --image "$image"
           docker push "$image"
-          if [[ "$SERVICE" == "batch-pipeline-worker" ]]; then
+          # diarizer-batch deploys by digest with the tag emptied, matching the
+          # batch install runbook; batch-pipeline-worker has always pinned its digest.
+          if [[ "$SERVICE" == "batch-pipeline-worker" || "$SERVICE" == "diarizer-batch" ]]; then
             image_digest="$(gcloud container images describe "$image" --format='value(image_summary.digest)')"
             if [[ ! "$image_digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
               echo "Registry did not return a valid image digest for $image"
               exit 1
             fi
             echo "image_digest=$image_digest" >> "$GITHUB_OUTPUT"
+            if [[ "$MODE" == publish-only ]]; then
+              {
+                echo "### Worker image published"
+                echo "${IMAGE_REPOSITORY}@${image_digest}"
+                echo "Source: $(git rev-parse HEAD)"
+                echo "Tree: $(git rev-parse 'HEAD^{tree}')"
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi
 
+      - name: Verify promoted worker digest
+        id: promote
+        if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && github.event.inputs.image_digest != ''
+        # Reachable in worker_dry_run mode, which holds prod-train: bound the registry read.
+        timeout-minutes: 5
+        env:
+          IMAGE_REPOSITORY: ${{ steps.target.outputs.image_repository }}
+          IMAGE_DIGEST: ${{ github.event.inputs.image_digest }}
+        run: |
+          set -euo pipefail
+          # Digest promotion skips the 4.7 GB rebuild: the image must already be in this
+          # environment's registry and carry the tree of the admitted source (contract (i)).
+          if [[ "$SERVICE" != "batch-pipeline-worker" ]]; then
+            echo "image_digest is supported only for batch-pipeline-worker" >&2
+            exit 1
+          fi
+          if [[ ! "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "image_digest must be sha256:<64 hex>" >&2
+            exit 1
+          fi
+          docker buildx imagetools inspect "${IMAGE_REPOSITORY}@${IMAGE_DIGEST}" \
+            --format '{{ json .Image.Config.Labels }}' > "$RUNNER_TEMP/worker-labels.json"
+          python3 backend/scripts/check_release_tree.py image \
+            --labels-json "$RUNNER_TEMP/worker-labels.json" --sha "$(git rev-parse HEAD)"
+          echo "image_digest=$IMAGE_DIGEST" >> "$GITHUB_OUTPUT"
+
       - name: Get GKE credentials
+        if: inputs.mode != 'publish-only'
         uses: google-github-actions/get-gke-credentials@v3
         with:
           cluster_name: ${{ vars.GKE_CLUSTER }}
           location: ${{ env.REGION }}
           project_id: ${{ vars.GCP_PROJECT_ID }}
 
+      - name: Rehearse or apply the production worker depth CAS
+        if: inputs.mode == 'worker-depth-only' && inputs.worker_dry_run != true
+        timeout-minutes: 95
+        env:
+          DEPLOY_ENV: ${{ vars.ENV }}
+          REVIEWED_SOURCE: ${{ steps.vars.outputs.source_sha }}
+          DEPTH_OPERATION: ${{ inputs.depth_operation }}
+          TARGET_DEPTH: ${{ inputs.target_depth }}
+          EXPECTED_CURRENT_DEPTH: ${{ inputs.expected_current_depth }}
+          EXPECTED_WORKER_DIGEST: ${{ inputs.expected_worker_digest }}
+          EXPECTED_WORKER_UID: ${{ inputs.expected_worker_uid }}
+          EXPECTED_WORKER_RESOURCE_VERSION: ${{ inputs.expected_worker_resource_version }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_ENV" == prod ]] || { echo "Worker depth mode requires the production GKE environment" >&2; exit 1; }
+          # Allow main to advance without changing the reviewed workflow or either control.
+          git diff --exit-code --quiet "$GITHUB_WORKFLOW_SHA" "$REVIEWED_SOURCE" -- \
+            .github/workflows/gcp_diarizer.yml .github/scripts/worker_depth_only.py .github/scripts/worker_image_only.py \
+            backend/scripts/deploy_status_report.py \
+            || { echo "The reviewed worker depth controls differ from the running workflow" >&2; exit 1; }
+          python3 .github/scripts/worker_depth_only.py "$DEPTH_OPERATION" \
+            --source "$REVIEWED_SOURCE" --current "$EXPECTED_CURRENT_DEPTH" --target "$TARGET_DEPTH" \
+            --digest "$EXPECTED_WORKER_DIGEST" --uid "$EXPECTED_WORKER_UID" --version "$EXPECTED_WORKER_RESOURCE_VERSION"
+
+      - name: Verify worker depth apply pod health
+        if: inputs.mode == 'worker-depth-only' && inputs.depth_operation == 'apply' && inputs.worker_dry_run != true
+        timeout-minutes: 3
+        run: timeout 120 python3 backend/scripts/deploy_status_report.py --env prod --include-gke --gke-service batch-pipeline-worker
+
       - name: Deploy Diarizer to GKE cluster using Helm
+        if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.preserve_live_worker != true && inputs.worker_dry_run != true
         env:
           DEPLOY_NAMESPACE: ${{ vars.ENV }}-omi-backend
           TARGET_CHART: ${{ steps.target.outputs.chart }}
           TARGET_VALUES: ${{ steps.target.outputs.values_file }}
+          TARGET_VALUES_OVERLAY: ${{ steps.target.outputs.values_overlay }}
           TARGET_RELEASE: ${{ steps.target.outputs.release_name }}
         run: |
           if [[ "$SERVICE" == "batch-pipeline-worker" ]]; then
             helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
-              -f "./$TARGET_VALUES" --set-string "image.digest=${{ steps.build.outputs.image_digest }}"
+              -f "./$TARGET_VALUES" --set-string "image.digest=${{ steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}"
+          elif [[ "$SERVICE" == "diarizer-batch" ]]; then
+            # Same invocation as the lead-only install (backend/scripts/diarization_eval/
+            # batch_install.md): base values with the batch overlay stacked on top, the
+            # published digest pinned and the tag explicitly emptied (the chart prefers
+            # a validated digest), atomic so a failed upgrade rolls the release back.
+            helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
+              -f "./$TARGET_VALUES" -f "./$TARGET_VALUES_OVERLAY" \
+              --set-string image.tag= --set-string "image.digest=${{ steps.build.outputs.image_digest }}" \
+              --atomic --wait --timeout 15m
           else
             helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
               -f "./$TARGET_VALUES" --set-string "image.tag=${{ steps.vars.outputs.short_sha }}"
           fi
 
+      # Uses workflow-owned controls even when the runtime source predates this mode.
+      # Default success() is intentional: never write after a failed source/index/image gate.
+      - name: Dry-run worker image preserving live runtime
+        if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run == true
+        env:
+          LIVE_BASELINE: ${{ inputs.worker_live_baseline }}
+          ROLLBACK_RECEIPT: ${{ inputs.worker_rollback_receipt }}
+          IMAGE_REPOSITORY: ${{ steps.target.outputs.image_repository }}
+          IMAGE_DIGEST: ${{ steps.promote.outputs.image_digest }}
+          # The helper refuses every API call other than a read or a server dry-run patch while set.
+          WORKER_IMAGE_ONLY_DRY_RUN: "1"
+        run: |
+          set -euo pipefail
+          umask 077
+          echo "$LIVE_BASELINE" > "$RUNNER_TEMP/worker-live-baseline.json"
+          rollback_args=()
+          if [[ -n "$ROLLBACK_RECEIPT" ]]; then
+            echo "$ROLLBACK_RECEIPT" > "$RUNNER_TEMP/worker-rollback-receipt.json"
+            rollback_args=(--rollback-receipt "$RUNNER_TEMP/worker-rollback-receipt.json")
+          fi
+          python3 .github/worker-workflow/.github/scripts/worker_image_only.py dry-run \
+            --baseline "$RUNNER_TEMP/worker-live-baseline.json" \
+            --image "${IMAGE_REPOSITORY}@${IMAGE_DIGEST}" \
+            "${rollback_args[@]}" \
+            --receipt "$RUNNER_TEMP/worker-dry-run-receipt.json" | tee "$RUNNER_TEMP/worker-dry-run.json"
+          {
+            echo '### Worker preserve-live dry-run receipt (no write)'
+            echo '```json'
+            cat "$RUNNER_TEMP/worker-dry-run.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Deploy worker image preserving live runtime
+        if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run != true
+        env:
+          LIVE_BASELINE: ${{ inputs.worker_live_baseline }}
+          ROLLBACK_RECEIPT: ${{ inputs.worker_rollback_receipt }}
+          IMAGE_REPOSITORY: ${{ steps.target.outputs.image_repository }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}
+        run: |
+          set -euo pipefail
+          umask 077
+          echo "$LIVE_BASELINE" > "$RUNNER_TEMP/worker-live-baseline.json"
+          rollback_args=()
+          if [[ -n "$ROLLBACK_RECEIPT" ]]; then
+            echo "$ROLLBACK_RECEIPT" > "$RUNNER_TEMP/worker-rollback-receipt.json"
+            rollback_args=(--rollback-receipt "$RUNNER_TEMP/worker-rollback-receipt.json")
+          fi
+          python3 .github/worker-workflow/.github/scripts/worker_image_only.py deploy \
+            --baseline "$RUNNER_TEMP/worker-live-baseline.json" \
+            --image "${IMAGE_REPOSITORY}@${IMAGE_DIGEST}" \
+            "${rollback_args[@]}" \
+            --receipt "$RUNNER_TEMP/worker-image-receipt.json" | tee "$RUNNER_TEMP/worker-image-diff.json"
+          {
+            echo '### Worker image-only diff and rollback identity'
+            echo '```json'
+            cat "$RUNNER_TEMP/worker-image-diff.json"
+            echo '```'
+            echo 'Shared-image siblings remain on the admitted bindings. Existing repair-flags reapply and release canary gates remain required.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Every call here is bounded so the step always ends with a verdict and the
+      # always() summary/notify steps run. The prod batch-pipeline-worker rolls one
+      # pod at a time with no surge (about 2-2.5 min per step, 12 steps), so its wait
+      # covers a serial roll plus slow drains. A lost runner (run 39456573983,
+      # 2026-10-20) still ends with no conclusion: re-run the job.
       - name: Verify rollout
+        if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.worker_dry_run != true
+        timeout-minutes: 95
         env:
           DEPLOY_NAMESPACE: ${{ vars.ENV }}-omi-backend
           DEPLOY_ENV: ${{ vars.ENV }}
           TARGET_RELEASE: ${{ steps.target.outputs.release_name }}
+          EXPECTED_DIGEST: ${{ steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}
+          PRESERVE_LIVE: ${{ inputs.preserve_live_worker }}
         run: |
           rollout_timeout=600s
           if [[ "$SERVICE" == "batch-pipeline-worker" ]]; then
-            rollout_timeout=1800s
+            rollout_timeout=5400s
+          elif [[ "$SERVICE" == "diarizer-batch" ]]; then
+            # Batch install runbook's rollout wait: one T4 replica on the dedicated pool.
+            rollout_timeout=900s
           fi
+          # Siblings start together; share the wait budget so two slow rollouts
+          # cannot overrun this step's 95-minute deadline before diagnostics.
+          rollout_deadline=$((SECONDS + ${rollout_timeout%s}))
           if ! kubectl -n "$DEPLOY_NAMESPACE" rollout status "deploy/$TARGET_RELEASE" --timeout="$rollout_timeout"; then
-            python3 backend/scripts/deploy_status_report.py --env "$DEPLOY_ENV" --include-gke --gke-service "$SERVICE" || true
+            timeout 120 python3 backend/scripts/deploy_status_report.py --env "$DEPLOY_ENV" --include-gke --gke-service "$SERVICE" || true
             exit 1
           fi
-          python3 backend/scripts/deploy_status_report.py --env "$DEPLOY_ENV" --include-gke --gke-service "$SERVICE"
+          if [[ -n "${EXPECTED_DIGEST:-}" ]]; then
+            image_path='{.spec.template.spec.containers[0].image}'
+            if [[ "$PRESERVE_LIVE" == true ]]; then
+              image_path='{.spec.template.spec.containers[?(@.name=="worker")].image}'
+            fi
+            deployed_image="$(kubectl -n "$DEPLOY_NAMESPACE" get "deploy/$TARGET_RELEASE" --request-timeout=30s \
+              -o "jsonpath=$image_path")"
+            if [[ "$deployed_image" != *"@$EXPECTED_DIGEST" ]]; then
+              echo "::error::deploy/$TARGET_RELEASE rolled out $deployed_image, not the expected digest $EXPECTED_DIGEST"
+              exit 1
+            fi
+            echo "deploy/$TARGET_RELEASE is ready on $EXPECTED_DIGEST"
+          fi
+          # The T4 stockout fallback keeps its operator-set replicas across upgrades;
+          # when it is serving, it must roll out the same digest too.
+          if [[ "$SERVICE" == "batch-pipeline-worker" ]]; then
+            fallback="$TARGET_RELEASE-t4"
+            fallback_replicas="$(kubectl -n "$DEPLOY_NAMESPACE" get "deploy/$fallback" --request-timeout=30s \
+              --ignore-not-found -o jsonpath='{.spec.replicas}')"
+            if [[ -n "$fallback_replicas" && "$fallback_replicas" != "0" ]]; then
+              fallback_remaining=$((rollout_deadline - SECONDS))
+              if (( fallback_remaining <= 0 )); then
+                echo "::error::rollout budget exhausted before verifying deploy/$fallback"
+                exit 1
+              fi
+              kubectl -n "$DEPLOY_NAMESPACE" rollout status "deploy/$fallback" --timeout="${fallback_remaining}s" || exit 1
+              if [[ -n "${EXPECTED_DIGEST:-}" ]]; then
+                fallback_image="$(kubectl -n "$DEPLOY_NAMESPACE" get "deploy/$fallback" --request-timeout=30s \
+                  -o jsonpath='{.spec.template.spec.containers[0].image}')"
+                if [[ "$fallback_image" != *"@$EXPECTED_DIGEST" ]]; then
+                  echo "::error::deploy/$fallback rolled out $fallback_image, not the expected digest $EXPECTED_DIGEST"
+                  exit 1
+                fi
+              fi
+              echo "deploy/$fallback ($fallback_replicas replicas) is ready"
+            fi
+          fi
+          timeout 120 python3 backend/scripts/deploy_status_report.py --env "$DEPLOY_ENV" --include-gke --gke-service "$SERVICE"
+
+      - name: Verify preserved worker runtime and sibling bindings
+        if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run != true
+        run: |
+          python3 .github/worker-workflow/.github/scripts/worker_image_only.py verify \
+            --receipt "$RUNNER_TEMP/worker-image-receipt.json"
 
       - name: Generate deployment summary
-        if: always() && github.event.inputs.environment == 'prod'
+        if: always() && github.event.inputs.environment == 'prod' && inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only'
         uses: BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc
         with:
           deployment_tag: ${{ steps.vars.outputs.short_sha || 'unadmitted' }}
           environment: ${{ github.event.inputs.environment }}
-          release_version: ${{ github.event.inputs.release_version }}
+          release_version: ${{ inputs.worker_dry_run == true && 'DRY-RUN (no write)' || github.event.inputs.release_version }}
           status: ${{ job.status }}
           service: ${{ env.SERVICE }}
 
       - name: Notify deployment status on Telegram
-        if: always() && github.event.inputs.environment == 'prod'
+        if: always() && github.event.inputs.environment == 'prod' && inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only'
         uses: BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc
         with:
           deployment_tag: ${{ steps.vars.outputs.short_sha || 'unadmitted' }}
           environment: ${{ github.event.inputs.environment }}
-          release_version: ${{ github.event.inputs.release_version }}
+          release_version: ${{ inputs.worker_dry_run == true && 'DRY-RUN (no write)' || github.event.inputs.release_version }}
           status: ${{ job.status }}
           telegram_bot_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           telegram_chat_id: ${{ secrets.TELEGRAM_CHAT_ID }}

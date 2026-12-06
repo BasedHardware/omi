@@ -23,6 +23,8 @@ def _field(item: Any, name: str) -> Any:
 
 
 def filter_extracted_items(uid: str, items: Sequence[Any]) -> list[Any]:
+    reminders = [item for item in items if _field(item, 'reminder_intent') is not None]
+    items = [item for item in items if _field(item, 'reminder_intent') is None]
     named = any(normalized_name(_field(item, 'owner_name')) not in UNKNOWN_OWNERS | OWNER_ALIASES for item in items)
     profile_name = get_user_full_name(uid) if named else None
     kept = []
@@ -38,13 +40,19 @@ def filter_extracted_items(uid: str, items: Sequence[Any]) -> list[Any]:
         if count:
             OMI_ACTION_ITEM_EXTRACTION_DROPPED_TOTAL.labels(reason=reason).inc(count)
             logger.info('event=action_item_extraction_dropped reason=%s count=%d', reason, count)
-    return kept
+    return reminders + kept
 
 
 def action_items_for_write(
     uid: str, conversation: Any, now: datetime, canonical_fields: Callable[[Any, Any], dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """Project only admitted extraction items to the shared initial/refresh write payload."""
+    from utils.conversations.media_consumers import is_excluded
+
+    if not conversation.id:
+        raise ValueError('extracted action items require conversation provenance')
+    if is_excluded(uid, conversation, consumer='action_items'):
+        return []
     return [
         {
             'description': action_item.description,
@@ -53,9 +61,10 @@ def action_items_for_write(
             'updated_at': action_item.updated_at or now,
             'due_at': action_item.due_at,
             'completed_at': action_item.completed_at,
-            'conversation_id': conversation.id,
             'is_locked': conversation.is_locked,
             **canonical_fields(action_item, conversation),
+            'conversation_id': conversation.id,
         }
         for action_item in filter_extracted_items(uid, conversation.structured.action_items)
+        if _field(action_item, 'reminder_intent') is None
     ]

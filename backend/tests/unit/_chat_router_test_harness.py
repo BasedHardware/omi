@@ -60,6 +60,35 @@ def load_real_module(name: str, path: Path):
     return module
 
 
+_REAL_OBSERVABILITY_MODULES = {}
+
+
+def _real_observability_module(name: str, marker: str):
+    """Load utils/observability/<name>.py once per process and serve it under the stub package.
+
+    These submodules register Prometheus series at import (reasons: omi_reason_total; the
+    speaker_evidence_erasure counters that utils.metrics imports), and cleanup() drops
+    harness-loaded modules, so a re-exec would duplicate the series. ``marker`` is an
+    attribute only the real module defines, so a stub left in sys.modules is not reused.
+    """
+    qualified = f'utils.observability.{name}'
+    loaded = sys.modules.get(qualified)
+    if loaded is not None and hasattr(loaded, marker):
+        _REAL_OBSERVABILITY_MODULES[name] = loaded
+    module = _REAL_OBSERVABILITY_MODULES.get(name)
+    if module is None:
+        spec = importlib.util.spec_from_file_location(qualified, BACKEND_DIR / 'utils' / 'observability' / f'{name}.py')
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[qualified] = module
+        spec.loader.exec_module(module)
+        _REAL_OBSERVABILITY_MODULES[name] = module
+    return module
+
+
+def _real_reasons_module():
+    return _real_observability_module('reasons', 'LiveSttReason')
+
+
 def cleanup(saved):
     for name in [k for k in sys.modules if k not in saved]:
         del sys.modules[name]
@@ -84,8 +113,17 @@ def wire_common_stubs(install) -> SimpleNamespace:
     handles a suite layers extra attributes onto.
     """
     sys.modules.pop('utils.chat_turn', None)
+    # These suites exercise chat responses, not the real billing observer.
+    allowance = install('utils.stt.allowance_session', ModuleType('utils.stt.allowance_session'))
+    allowance.operation = lambda *a, **kw: lambda endpoint: endpoint
+    allowance.current = SimpleNamespace(get=lambda: None)
+    # Keep the stub off the real messaging package shared with later tests.
+    install_package('utils.messaging', BACKEND_DIR / 'utils' / 'messaging')
     install('utils.messaging.app_awareness', ModuleType('utils.messaging.app_awareness'))
     load_real_module('models.chat', BACKEND_DIR / 'models' / 'chat.py')
+
+    deletion_marker = install('database.account_deletion_marker')
+    deletion_marker.account_deletion_blocks_user_work = MagicMock(return_value=False)
 
     notification_db = install('database.notifications')
     notification_db.get_user_time_zone = MagicMock(return_value=None)
@@ -118,6 +156,7 @@ def wire_common_stubs(install) -> SimpleNamespace:
     # registration (document.proto), so stub it like utils.feedback above.
     product_metrics = install('utils.product_metrics', ModuleType('utils.product_metrics'))
     product_metrics.extract_app_build = MagicMock(return_value='unknown')
+    product_metrics.release_build_band = MagicMock(return_value='unknown')
     product_metrics.record_product_event = MagicMock()
     redis_db = install('database.redis_db')
     redis_db.try_acquire_goal_extraction_lock = MagicMock(return_value=False)
@@ -127,6 +166,7 @@ def wire_common_stubs(install) -> SimpleNamespace:
     redis_db.r = MagicMock()
 
     executors = install('utils.executors', ModuleType('utils.executors'))
+    executors.get_executor_metrics = MagicMock(return_value=[])
     executors.critical_executor = MagicMock()
     executors.db_executor = MagicMock()
     executors.llm_executor = MagicMock()
@@ -172,6 +212,18 @@ def wire_common_stubs(install) -> SimpleNamespace:
     fallback_observability = install('utils.observability.fallback', ModuleType('utils.observability.fallback'))
     fallback_observability.record_fallback = MagicMock()
     observability.record_fallback = fallback_observability.record_fallback
+    # routers.chat -> utils.stt.provider_resilience -> utils.stt.live_reason imports the pure reason
+    # enums from utils.observability.reasons; serve the real module (reused if already loaded,
+    # since it registers a Prometheus counter) under the stub package.
+    reasons = _real_reasons_module()
+    sys.modules['utils.observability.reasons'] = reasons
+    observability.reasons = reasons
+    # routers.chat -> utils.stt.provider_resilience -> utils.metrics imports the
+    # speaker_evidence_erasure counters from utils.observability; the bare stub package has
+    # no __path__, so serve the real module (once per process) the same way.
+    evidence_erasure = _real_observability_module('speaker_evidence_erasure', 'SWEEP_STARTED')
+    sys.modules['utils.observability.speaker_evidence_erasure'] = evidence_erasure
+    observability.speaker_evidence_erasure = evidence_erasure
 
     journey_observability = install('utils.observability.journeys', ModuleType('utils.observability.journeys'))
 
@@ -186,11 +238,12 @@ def wire_common_stubs(install) -> SimpleNamespace:
             self.outcomes = []
             self.__class__.instances.append(self)
 
-        def finish(self, outcome):
+        def finish(self, outcome, *, failure_reason=None, error_type=None):
             if self.finished:
                 return
             self.finished = True
             self.outcomes.append(outcome)
+            self.failure_reasons = [*getattr(self, 'failure_reasons', []), failure_reason]
 
     class ClientJourneyAttempt:
         """Stream-aware spy for the client-segmented journey wired by the router."""
@@ -254,7 +307,6 @@ def wire_common_stubs(install) -> SimpleNamespace:
     rate_limit.RATE_LIMIT_SHADOW = False
     subscription = install('utils.subscription', ModuleType('utils.subscription'))
     subscription.enforce_chat_quota = MagicMock()
-    subscription.is_trial_paywalled = MagicMock(return_value=False)
 
     auth = install('utils.other.endpoints', ModuleType('utils.other.endpoints'))
 
@@ -271,6 +323,9 @@ def wire_common_stubs(install) -> SimpleNamespace:
     auth.timeit = lambda f: f
     storage = install('utils.other.storage', ModuleType('utils.other.storage'))
     storage.get_syncing_file_temporal_signed_url = MagicMock(return_value='https://example.test/audio.wav')
+    storage.get_syncing_file_temporal_signed_url_with_receipt = MagicMock(
+        return_value=('https://example.test/audio.wav', 'receipt')
+    )
     storage.schedule_syncing_temporal_file_deletion = MagicMock()
     chat_file = install('utils.other.chat_file', ModuleType('utils.other.chat_file'))
     chat_file.FileChatTool = MagicMock()

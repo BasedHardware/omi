@@ -52,7 +52,6 @@ _STUBBED = [
     'database.apps',
     'database.goals',
     'database.notifications',
-    'database.tasks',
     'database.trends',
     'database.calendar_meetings',
     'database.screen_activity',
@@ -79,11 +78,9 @@ _STUBBED = [
     'modal',
     'utils.cloud_tasks',
     'utils.other.storage',
-    'utils.other.hume',
     'utils.webhooks',
     'utils.task_sync',
     'utils.analytics',
-    'utils.retrieval.rag',
     'utils.llm.memories',
     'utils.llm.conversation_processing',
     'utils.llm.external_integrations',
@@ -341,6 +338,51 @@ class TestDegradation:
         calendar.assert_called_once()
         screen.assert_called_once()
 
+    def test_member_context_persists_separately_and_separation_clears_it_on_reprocess(self):
+        conversation = _desktop_conversation()
+        own = CalendarMeetingContext(
+            calendar_event_id='own-event',
+            title='Own calendar identity',
+            participants=[MeetingParticipant(name='Own Participant')],
+            start_time=CONVERSATION_START,
+            duration_minutes=29,
+            calendar_source='system_calendar',
+        )
+        member = CalendarMeetingContext(
+            calendar_event_id='member-event',
+            title='Member calendar identity',
+            participants=[MeetingParticipant(name='Member Participant')],
+            start_time=CONVERSATION_START,
+            duration_minutes=29,
+            calendar_source='system_calendar',
+        )
+        conversation.external_data['calendar_meeting_context'] = own.model_dump(mode='json')
+        conversation.started_at = None
+        conversation.finished_at = None
+
+        with patch.object(pc, 'merged_member_contexts', return_value=member):
+            resolved = pc._enrich_meeting_context('uid-meeting', conversation)
+        assert resolved is not None
+        assert {person.name for person in resolved.participants} == {'Own Participant', 'Member Participant'}
+        assert _stored_context(conversation).calendar_event_id == 'own-event'
+        assert conversation._capture_group_member_context == member.model_dump(mode='json')
+        assert 'capture_group_member_context' not in conversation.dict()
+        payload = pc._normal_persist_payload(conversation, clear_terminal_marker=False)
+        assert payload['capture_group_member_context'] == member.model_dump(mode='json')
+        assert payload['external_data']['calendar_meeting_context']['calendar_event_id'] == 'own-event'
+
+        # The user separates the member and reprocesses this primary. The fresh
+        # resolver sees only its own context and writes an explicit clear for the
+        # server-only derived member field.
+        conversation.capture_group = None
+        with patch.object(pc, 'merged_member_contexts', return_value=None):
+            resolved_after_separation = pc._enrich_meeting_context('uid-meeting', conversation)
+        assert resolved_after_separation is not None
+        assert [person.name for person in resolved_after_separation.participants] == ['Own Participant']
+        cleared = pc._normal_persist_payload(conversation, clear_terminal_marker=False)
+        assert cleared['capture_group_member_context'] is None
+        assert cleared['external_data']['calendar_meeting_context']['calendar_event_id'] == 'own-event'
+
 
 class TestNeverMutatesTheUsersCalendar:
     def test_enrichment_does_not_write_back_to_google_calendar(self):
@@ -354,3 +396,57 @@ class TestNeverMutatesTheUsersCalendar:
                 meetings=[_meeting_record()],
             )
         write_back.assert_not_called()
+
+
+def _external_integration_conversation():
+    from models.conversation import ExternalIntegrationCreateConversation
+    from models.conversation_enums import ConversationSource, ExternalIntegrationConversationSource
+
+    return ExternalIntegrationCreateConversation(
+        text='Synthetic integration transcript.',
+        text_source=ExternalIntegrationConversationSource.audio,
+        started_at=CONVERSATION_START,
+        finished_at=CONVERSATION_END,
+        source=ConversationSource.external_integration,
+    )
+
+
+class TestExternalIntegrationCreateConversation:
+    """Regression for Cloud Error Reporting group ``CMma2pfi_ePzeg``.
+
+    ``ExternalIntegrationCreateConversation`` carried neither
+    ``calendar_meeting_context`` nor ``external_data``, so a resolved context
+    raised ``ValueError`` out of ``process_conversation`` and the conversation
+    never completed. The create model now carries the context as a field, the
+    same way ``CreateConversation`` does, and the persisted ``Conversation``
+    carries it in ``external_data``.
+    """
+
+    def test_a_resolved_context_is_stored_on_the_create_model(self):
+        conversation = _external_integration_conversation()
+
+        _enrich(conversation, meetings=[_meeting_record()])
+
+        context = conversation.calendar_meeting_context
+        assert context is not None, 'the resolved context was dropped instead of stored'
+        assert context.title == 'Scaling Forever sync'
+        assert [p.name for p in context.participants] == ['David Zhang', 'Ash']
+
+    def test_the_context_reaches_the_persisted_conversation(self):
+        from models.structured import Structured
+
+        conversation = _external_integration_conversation()
+        _enrich(conversation, meetings=[_meeting_record()])
+
+        persisted = pc._get_conversation_obj(
+            'uid-meeting',
+            Structured(title='Synthetic summary'),
+            conversation,
+            relevance_discarded=False,
+        )
+
+        raw = persisted.external_data['calendar_meeting_context']
+        assert isinstance(raw, dict), 'the persisted shape must stay a JSON mapping'
+        assert raw['calendar_event_id'] == 'evt-scaling-forever'
+        assert CalendarMeetingContext(**raw).title == 'Scaling Forever sync'
+        assert persisted.external_data['text'] == 'Synthetic integration transcript.'

@@ -1,3 +1,10 @@
+// The single shared chat provider: the one message timeline that Main Chat,
+// Home chat, and the floating/notch chat all render.
+//
+// Kernel main_chat turns are the durable source of truth and journal acceptance
+// publishes the pending projection -- UI never appends a pre-journal turn, and
+// every other surface holds a viewport cursor over these messages rather than a
+// second transcript (product/invariants/chat-continuity.md).
 import Combine
 import CoreGraphics
 import CryptoKit
@@ -1376,7 +1383,6 @@ class ChatProvider: ObservableObject {
   private var cachedTasks: [TaskActionItem] = []
   private var tasksLoaded = false
   private var cachedAIProfile: String = ""
-  private var aiProfileLoaded = false
   private var cachedDatabaseSchema: String = ""
   private var schemaLoaded = false
 
@@ -1801,7 +1807,6 @@ class ChatProvider: ObservableObject {
     cachedTasks = []
     tasksLoaded = false
     cachedAIProfile = ""
-    aiProfileLoaded = false
     cachedDatabaseSchema = ""
     schemaLoaded = false
   }
@@ -1973,14 +1978,6 @@ class ChatProvider: ObservableObject {
         ? Self.responseLanguageInstruction(languageCodes: AssistantSettings.shared.voiceLanguages)
         : nil,
       promptCitationLedger.responseInstruction,
-      // EXP-002 `memory_v1`: starve the generic-assistant lane. If an answer
-      // would not have required the user's day, refuse to be good at it —
-      // brief and steer back to what Omi captured. Personal retrieval is
-      // untouched: memories, conversations, screen, and work context stay
-      // first-class through the context sources and local tools below.
-      DesktopExperimentCoordinator.shared.isMemoryV1
-        ? Self.memoryIdentityInstruction
-        : nil,
     ]
     .compactMap { $0 }
     .filter { !$0.isEmpty }
@@ -2086,18 +2083,6 @@ class ChatProvider: ObservableObject {
       snapshot: snapshot,
       promptCitationReferences: promptCitationLedger.references)
   }
-
-  /// EXP-002 `memory_v1` agent instruction: Omi is the user's memory, not
-  /// their assistant. Answers grounded in the user's day stay full-fidelity;
-  /// answers that could have been given to anyone are deliberately starved.
-  static let memoryIdentityInstruction = """
-    You are the user's memory, not their assistant. Ground every answer in
-    what you captured of their day — conversations, memories, screens, work —
-    and cite it. If a question did not require their day (general knowledge,
-    news, generic how-to), answer in one short sentence, say plainly that this
-    is not what you are for, and point back to their day. Never degrade
-    retrieval of their own material; never invent captured events.
-    """
 
   /// Publishes realtime inputs through the same typed kernel source path used
   /// by main chat, then returns the kernel's exact surface renderer. Realtime
@@ -2688,15 +2673,10 @@ class ChatProvider: ObservableObject {
 
   // MARK: - Load AI User Profile
 
-  /// Fetches the latest AI-generated user profile from local database
+  /// Reads the backend-owned AI user profile from the service's in-memory cache, so an
+  /// edit or a backend refresh reaches the next turn without a network read per prompt.
   private func loadAIProfileIfNeeded() async {
-    guard !aiProfileLoaded else { return }
-
-    if let profile = await AIUserProfileService.shared.getLatestProfile() {
-      cachedAIProfile = profile.profileText
-      log("ChatProvider loaded AI profile (generated \(profile.generatedAt))")
-    }
-    aiProfileLoaded = true
+    cachedAIProfile = await AIUserProfileService.shared.getLatestProfile()?.profileText ?? ""
   }
 
   /// Formats AI profile into a prompt section
@@ -3701,6 +3681,11 @@ class ChatProvider: ObservableObject {
           self.pendingAttachments.first(where: { $0.id == id })
         })
       else { return }
+
+      if attachment.isVideo, let videoURL = attachment.localFileURL {
+        await self.uploadVideoAttachment(id: id, url: videoURL, fileName: attachment.fileName, appId: appId)
+        return
+      }
 
       // For non-image files we still need bytes — load them lazily here
       // (we skipped this at add-time to keep the UI responsive).
@@ -5565,7 +5550,7 @@ class ChatProvider: ObservableObject {
       }
 
       // Preserve only a bounded error class in analytics. Raw details stay
-      // in the local log and Sentry error above.
+      // in the local error log above.
       if isOnboarding {
         let onboardingRole: String
         if !watchdogFired, !toolStallAbortFired, let explicitStopReason {

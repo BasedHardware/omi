@@ -98,19 +98,6 @@ export interface StripePayout {
   type: 'bank_account' | 'card' | 'fpx';
 }
 
-export interface PayoutsResponse {
-  payouts: StripePayout[];
-  hasMore: boolean;
-  totalCount: number;
-}
-
-export interface UserWithStripeAccount {
-  userId: string;
-  stripeAccountId: string;
-  appName: string;
-  userName: string;
-}
-
 export interface PayoutWithAppInfo {
   payout: StripePayout;
   appName: string;

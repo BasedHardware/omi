@@ -11,7 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 /// legacy 1200/600 figures. The backend env remains the source of truth; these
 /// strings are the only hardcoded fallbacks and are kept in sync here.
 void main() {
-  const keys = ['freeMinutesMonth', 'basicPlanDescription', 'premiumMinutesInfo', 'premiumMinutesMonth'];
+  const keys = ['basicPlanDescription', 'premiumMinutesInfo', 'premiumMinutesMonth'];
 
   // Known stale representations of the old 1200/600 allowance, across the
   // Latin / Bengali / Devanagari number scripts used by our locales.

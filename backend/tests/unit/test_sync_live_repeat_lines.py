@@ -1,0 +1,210 @@
+"""A safety WAL bound to its live row re-appends speech that live already transcribed.
+
+Timing and line breaks mirror a local-stack pendant capture (2026-11-28); the text is synthetic with the
+same word overlap. Live STT and sync STT segment the same 33 s differently, so the sync lines straddle,
+cut short or extend the live lines. The first tests drive the production assignment transaction and
+record what reaches the stored transcript (every sync line, by design of intake); the projection tests
+show what the v3 conversation holds once ``outline.stretches`` hides the repeat (``sync_repeats``).
+"""
+
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+T = 1000.0
+LIVE = [
+    (
+        0.00,
+        7.28,
+        "Hey hey how is it going? I'm going to do some reading and we're going to look at this garden plan for a while.",
+    ),
+    (
+        12.34,
+        22.46,
+        "The north bed is made to just Hold the tomatoes. It's not just the shade of the fence that makes this "
+        "some of the worst soil in the yard.",
+    ),
+    (24.79, 29.72, "It's also the clay that sits in the middle of the bed. Take the corner patch."),
+]
+SYNC = [
+    (0.39, 3.10, "Hey, hey, how is it going? I'm going to do some re"),
+    (2.99, 13.01, "Reading and we're going to look at this garden plan for a while. The north bed is mint."),
+    (
+        14.79,
+        22.09,
+        "Hold the tomatoes. It's not just the shade of the fence that makes this some of the worst soil in the yard.",
+    ),
+    (
+        25.32,
+        32.97,
+        "It's also the clay that sits in the middle of the bed. Take the corner patch. "
+        "Along the edge of the brick path",
+    ),
+]
+# Speech only the safety copy heard: the live stream had ended.
+ONLY_IN_COPY = 'Along the edge of the brick path'
+
+
+@pytest.fixture(scope='module', autouse=True)
+def dependencies():
+    from utils.sync import assignment
+    from database import conversations
+
+
+@pytest.fixture
+def cohort_from_env(monkeypatch):
+    """Firestore cohort field absent: membership falls back to the env allowlist, as in serving."""
+    from config import rollout_cohorts as policy
+
+    monkeypatch.setattr(
+        policy,
+        '_membership_resolver',
+        lambda uid, name, legacy_members=None, legacy_all=False: policy.legacy_membership(
+            uid, name, legacy_members=legacy_members, legacy_all=legacy_all
+        ),
+    )
+
+
+def row(cid, segments, **extra):
+    return dict(
+        id=cid,
+        source='omi',
+        client_device_id='synthetic-device',
+        status='in_progress',
+        discarded=False,
+        has_content=True,
+        started_at=datetime.fromtimestamp(T, timezone.utc),
+        finished_at=datetime.fromtimestamp(T + 35, timezone.utc),
+        recorded_start=datetime.fromtimestamp(T, timezone.utc),
+        recorded_end=datetime.fromtimestamp(T + 35, timezone.utc),
+        capture_evidence={'capture_root': 'capture-a', 'channel': 'mono', 'clock_epoch': '0'},
+        transcript_segments=segments,
+        **extra,
+    )
+
+
+def lines(spec, scope):
+    return [
+        dict(
+            id=f'{scope}-{index}',
+            start=start,
+            end=end,
+            text=text,
+            speaker='SPEAKER_0',
+            speaker_id=0,
+            is_user=False,
+            person_id=None,
+            speaker_id_scope=scope,
+        )
+        for index, (start, end, text) in enumerate(spec)
+    ]
+
+
+def append_safety_wal():
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+    from utils.sync.assignment import assign_in_transaction
+
+    store = StrictFirestore()
+    store.rows[('users', 'synthetic-account', 'conversations', 'live')] = row('live', lines(LIVE, 'socket:0'))
+    incoming = row('upload', lines(SYNC, 'sync:wal'), sync_content_revision=1)
+    incoming['_sync_lineage_eligible'] = True
+    merged, created, kept = assign_in_transaction(
+        store.transaction(),
+        store.collection('users').document('synthetic-account'),
+        incoming,
+        target_id='live',
+        decode=deepcopy,
+        encode=deepcopy,
+        invalidate=lambda _: None,
+    )
+    assert not created and merged['id'] == 'live' and merged['sync_live_target']
+    return merged, kept
+
+
+def projected(rows):
+    from utils.conversations.v3 import outline, sync_repeats
+
+    now = datetime.fromtimestamp(T, timezone.utc) + timedelta(hours=1)
+    hidden = sync_repeats.HIDDEN
+    return [line['text'] for group in outline.stretches(rows, now) for line in group['lines'] if not line.get(hidden)]
+
+
+@pytest.mark.parametrize(
+    'allowlist, fleet',
+    [
+        ('another-account', 'true'),  # production non-cohort user: fleet safety-WAL dedupe on
+        ('another-account', 'false'),  # code default
+        ('', 'false'),  # local stack: empty allowlist admits every uid, lineage dedupe on, no capture proof
+        ('synthetic-account', 'true'),  # production cohort member without capture proof
+    ],
+)
+def test_reworded_safety_wal_repeat_is_stored_and_hidden_by_the_projection(
+    monkeypatch, cohort_from_env, allowlist, fleet
+):
+    monkeypatch.setenv('SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST', allowlist)
+    monkeypatch.setenv('SYNC_SAFETY_WAL_DEDUPE_ENABLED', fleet)
+    monkeypatch.delenv('CONVERSATIONS_V3_SYNC_REPEAT_DEDUPE', raising=False)
+    from config.sync_live_dedupe import sync_live_dedupe_active_for
+
+    assert sync_live_dedupe_active_for('synthetic-account') == (allowlist in ('', 'synthetic-account'))
+    merged, kept = append_safety_wal()
+    stored = [segment['text'] for segment in merged['transcript_segments']]
+    # Intake keeps every sync line, so the 33 s capture is stored twice (stored data stays as it is).
+    assert len(kept) == len(SYNC)
+    assert len(stored) == len(LIVE) + len(SYNC)
+    assert LIVE[1][2] in stored and SYNC[2][2] in stored
+    # The v3 conversation shows it once: the live lines and the words only the copy holds.
+    assert projected([merged]) == [text for _, _, text in LIVE] + [ONLY_IN_COPY]
+
+
+def test_kill_switch_off_shows_the_bound_copy_again(monkeypatch, cohort_from_env):
+    monkeypatch.setenv('SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST', 'another-account')
+    monkeypatch.setenv('CONVERSATIONS_V3_SYNC_REPEAT_DEDUPE', 'off')
+    merged, _ = append_safety_wal()
+    assert len(projected([merged])) == len(LIVE) + len(SYNC)
+
+
+def test_unbound_safety_copy_row_is_hidden_the_same_way(monkeypatch):
+    """Whole-batch targeting found no live target: the copy is its own sync recording beside live."""
+    monkeypatch.delenv('CONVERSATIONS_V3_SYNC_REPEAT_DEDUPE', raising=False)
+    live = dict(row('live', lines(LIVE, 'socket:0')), status='completed')
+    copy = dict(row('copy', lines(SYNC, 'sync:wal')), status='completed')
+    assert projected([live, copy]) == [text for _, _, text in LIVE] + [ONLY_IN_COPY]
+    monkeypatch.setenv('CONVERSATIONS_V3_SYNC_REPEAT_DEDUPE', 'off')
+    assert len(projected([live, copy])) == len(LIVE) + len(SYNC)
+
+
+def test_capture_proof_removes_only_a_cleanly_contained_repeat():
+    """Best case for the cohort: every sync line capture-proven. Straddling and extending lines stay."""
+    from utils.sync.live_speech_dedupe import drop_covered_repeats
+
+    live = [dict(segment, timestamp=T + segment['start']) for segment in lines(LIVE, 'socket:0')]
+    sync = [dict(segment, timestamp=T + segment['start']) for segment in lines(SYNC, 'sync:wal')]
+    kept, report = drop_covered_repeats(
+        sync, live, live_origin=T, live_pinned=False, verified_capture_indices=frozenset(range(len(sync)))
+    )
+    assert [segment['text'] for segment in kept] == [SYNC[0][2], SYNC[1][2], SYNC[3][2]]
+    assert report['dropped_segments'] == 1
+
+
+def test_fuller_sync_line_never_replaces_a_truncated_live_line():
+    """Dedupe filters incoming sync lines only; a cut-off live line cannot cover the fuller sync line."""
+    from utils.sync.live_speech_dedupe import drop_covered_repeats
+
+    truncated = dict(lines(LIVE, 'socket:0')[2], end=28.9, text=LIVE[2][2].replace(' corner patch.', ''))
+    truncated['timestamp'] = T + truncated['start']
+    fuller = dict(lines(SYNC, 'sync:wal')[3], timestamp=T + SYNC[3][0])
+    kept, report = drop_covered_repeats(
+        [fuller], [truncated], live_origin=T, live_pinned=False, verified_capture_indices=frozenset({0})
+    )
+    assert kept == [fuller] and report['dropped_segments'] == 0
+
+
+def test_projection_keeps_the_words_a_truncated_live_line_missed(monkeypatch):
+    """The projection side of the same case: the cut-off live line's words hide, the rest of the copy stays."""
+    monkeypatch.delenv('CONVERSATIONS_V3_SYNC_REPEAT_DEDUPE', raising=False)
+    truncated = dict(lines(LIVE, 'socket:0')[2], end=28.9, text=LIVE[2][2].replace(' corner patch.', ''))
+    live = row('live', [truncated])
+    copy = row('copy', lines(SYNC[3:], 'sync:wal'))
+    assert projected([live, copy]) == [truncated['text'], 'corner patch. Along the edge of the brick path']

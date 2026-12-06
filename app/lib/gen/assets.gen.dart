@@ -11,6 +11,44 @@
 
 import 'package:flutter/widgets.dart';
 
+class $AssetsAgentLogosGen {
+  const $AssetsAgentLogosGen();
+
+  /// File path: assets/agent_logos/chatgpt.png
+  AssetGenImage get chatgpt =>
+      const AssetGenImage('assets/agent_logos/chatgpt.png');
+
+  /// File path: assets/agent_logos/claude.png
+  AssetGenImage get claude =>
+      const AssetGenImage('assets/agent_logos/claude.png');
+
+  /// File path: assets/agent_logos/grok_bot.png
+  AssetGenImage get grokBot =>
+      const AssetGenImage('assets/agent_logos/grok_bot.png');
+
+  /// File path: assets/agent_logos/hermes.png
+  AssetGenImage get hermes =>
+      const AssetGenImage('assets/agent_logos/hermes.png');
+
+  /// File path: assets/agent_logos/instinct.png
+  AssetGenImage get instinct =>
+      const AssetGenImage('assets/agent_logos/instinct.png');
+
+  /// File path: assets/agent_logos/muse.png
+  AssetGenImage get muse => const AssetGenImage('assets/agent_logos/muse.png');
+
+  /// File path: assets/agent_logos/omi.png
+  AssetGenImage get omi => const AssetGenImage('assets/agent_logos/omi.png');
+
+  /// File path: assets/agent_logos/openclaw.png
+  AssetGenImage get openclaw =>
+      const AssetGenImage('assets/agent_logos/openclaw.png');
+
+  /// List of all assets
+  List<AssetGenImage> get values =>
+      [chatgpt, claude, grokBot, hermes, instinct, muse, omi, openclaw];
+}
+
 class $AssetsCompetitorLogosGen {
   const $AssetsCompetitorLogosGen();
 
@@ -20,51 +58,6 @@ class $AssetsCompetitorLogosGen {
 
   /// List of all assets
   List<AssetGenImage> get values => [limitlessLogo];
-}
-
-class $AssetsFontsGen {
-  const $AssetsFontsGen();
-
-  /// File path: assets/fonts/SFPRODISPLAYBLACKITALIC.OTF
-  String get sfprodisplayblackitalic =>
-      'assets/fonts/SFPRODISPLAYBLACKITALIC.OTF';
-
-  /// File path: assets/fonts/SFPRODISPLAYBOLD.OTF
-  String get sfprodisplaybold => 'assets/fonts/SFPRODISPLAYBOLD.OTF';
-
-  /// File path: assets/fonts/SFPRODISPLAYHEAVYITALIC.OTF
-  String get sfprodisplayheavyitalic =>
-      'assets/fonts/SFPRODISPLAYHEAVYITALIC.OTF';
-
-  /// File path: assets/fonts/SFPRODISPLAYLIGHTITALIC.OTF
-  String get sfprodisplaylightitalic =>
-      'assets/fonts/SFPRODISPLAYLIGHTITALIC.OTF';
-
-  /// File path: assets/fonts/SFPRODISPLAYMEDIUM.OTF
-  String get sfprodisplaymedium => 'assets/fonts/SFPRODISPLAYMEDIUM.OTF';
-
-  /// File path: assets/fonts/SFPRODISPLAYREGULAR.OTF
-  String get sfprodisplayregular => 'assets/fonts/SFPRODISPLAYREGULAR.OTF';
-
-  /// File path: assets/fonts/SFPRODISPLAYSEMIBOLDITALIC.OTF
-  String get sfprodisplaysemibolditalic =>
-      'assets/fonts/SFPRODISPLAYSEMIBOLDITALIC.OTF';
-
-  /// File path: assets/fonts/SFPRODISPLAYTHINITALIC.OTF
-  String get sfprodisplaythinitalic =>
-      'assets/fonts/SFPRODISPLAYTHINITALIC.OTF';
-
-  /// List of all assets
-  List<String> get values => [
-        sfprodisplayblackitalic,
-        sfprodisplaybold,
-        sfprodisplayheavyitalic,
-        sfprodisplaylightitalic,
-        sfprodisplaymedium,
-        sfprodisplayregular,
-        sfprodisplaysemibolditalic,
-        sfprodisplaythinitalic
-      ];
 }
 
 class $AssetsImagesGen {
@@ -241,6 +234,10 @@ class $AssetsImagesGen {
   AssetGenImage get omiWithoutRopeGreenCharging =>
       const AssetGenImage('assets/images/omi-without-rope-green-charging.webp');
 
+  /// File path: assets/images/omi-without-rope-red.webp
+  AssetGenImage get omiWithoutRopeRed =>
+      const AssetGenImage('assets/images/omi-without-rope-red.webp');
+
   /// File path: assets/images/omi-without-rope-turned-off.webp
   AssetGenImage get omiWithoutRopeTurnedOff =>
       const AssetGenImage('assets/images/omi-without-rope-turned-off.webp');
@@ -385,6 +382,7 @@ class $AssetsImagesGen {
         omiWithRopeNoPadding,
         omiWithRope,
         omiWithoutRopeGreenCharging,
+        omiWithoutRopeRed,
         omiWithoutRopeTurnedOff,
         omiWithoutRope,
         onboardingBg1,
@@ -506,9 +504,9 @@ class $AssetsTestGen {
 }
 
 abstract final class Assets {
+  static const $AssetsAgentLogosGen agentLogos = $AssetsAgentLogosGen();
   static const $AssetsCompetitorLogosGen competitorLogos =
       $AssetsCompetitorLogosGen();
-  static const $AssetsFontsGen fonts = $AssetsFontsGen();
   static const $AssetsImagesGen images = $AssetsImagesGen();
   static const $AssetsIntegrationAppLogosGen integrationAppLogos =
       $AssetsIntegrationAppLogosGen();

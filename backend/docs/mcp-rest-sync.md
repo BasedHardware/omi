@@ -81,11 +81,30 @@ sent and clients must not retry:
   item leaves no row and is **not** emitted by the sync feed. Rows that
   persist with `deleted: true` (soft tombstones written by retirement
   flows) are emitted with `deleted: true` so clients can reconcile them.
-- **Conversations / memories**: both models persist soft-delete tombstone
-  rows (discarded/deleted markers), so deletes **are** recorded — but
-  their `updated_since` feeds are unsupported (400) and the plain list
-  cursors already skip tombstones. Clients must re-fetch or reconcile on
-  their own cadence; no deletes are silently claimed covered today.
+- **Conversations**: every user deletion writes a content-free tombstone
+  to `users/{uid}/deleted_conversations` with a real `deleted_at`. The
+  deletion feed serves them in `(deleted_at ASC, id ASC)` order, the same
+  keyset contract as the action-item feed:
+  `GET /v1/mcp/conversations/deleted?deleted_since=<ISO 8601 with offset>`
+  (body: array of `{id, deleted_at}`, paging in `X-Next-Cursor`) and the MCP
+  tool `get_deleted_conversations`. `deleted_since` is inclusive and
+  removal is idempotent. `deleted_at` is stamped when the delete is
+  requested, not when the tombstone commits, so resume from
+  `watermark − 60 seconds` and deduplicate by `id` (the action-item feed's
+  rule). Only a timestamp `deleted_at` is read; tombstones without one
+  predate the feed and are not listed. Edits are still not feedable (see
+  above).
+- **What the conversation feed does not list**: sources absorbed by a
+  user merge (`perform_merge_async`, `delete_merged_source`) are removed
+  without a tombstone, and a sync-merge donor whose tombstone write failed
+  (`delete_conversation_with_sync_sources` logs and continues) is removed
+  without one too. The feed is therefore a fast path, not the whole truth:
+  clients that keep copies also reconcile held ids on their own cadence
+  with `get_conversations_by_ids` (MCP; `not_found` lists ids that are
+  gone) or `GET /v1/mcp/conversations/{id}` (404).
+- **Memories**: historical memory deletes are hard deletes and deletion
+  receipts are deliberately non-enumerable, so there is no memory deletion
+  feed; clients must reconcile on their own cadence.
 
 ## Conversation detail bounds
 
@@ -95,3 +114,163 @@ characters. When output is clipped, the additive `truncated` field is
 `true`; `speaker_name` is populated on each segment, and `apps_results` is
 preserved. List/search responses stay lean: no transcript, no photos, and
 `apps_results` projected from the card field paths.
+
+## Verbatim transcripts in the list (`include_transcript`)
+
+`GET /v1/mcp/conversations?include_transcript=true` returns the same card page,
+newest first, with each card's transcript attached: `transcript_segments`
+(`speaker_name` populated) under the detail route's per-conversation bounds,
+and `truncated` when that transcript was clipped. With transcripts the page
+holds at most 100 cards and stops early once its transcripts reach 1,000,000
+characters; `X-Next-Cursor` then
+resumes at the first card not returned, so paging to the end covers every
+listed conversation. A locked card carries `transcript_error: "paid_plan_required"`
+and no transcript; a card deleted between the two reads carries
+`transcript_error: "not_found"`. Without the parameter the response is
+unchanged.
+
+The MCP tool `get_conversations` takes the same `include_transcript`, plus
+`format`, `max_segments` and `max_chars` per card; it pages within the tool's
+120000-character response budget and gives each clipped card a
+`transcript_next_cursor` for `get_conversation_by_id`.
+
+Sync recipe for clients that keep a verbatim copy: page the list with
+`include_transcript=true` from the newest card back to a few days before the
+newest card you already hold, dedupe by `id`, and apply the deletion feed
+below. The list holds only completed conversations ordered by `created_at`,
+so a long conversation, or audio the pendant syncs late, completes after
+newer cards and lands behind your watermark; the overlap window catches it.
+Completed conversations can still change (edits, reprocessing) without a
+feed, so also re-read held ids on your own cadence.
+
+Transcript documents are read in batches of 10 (REST) or 5 (MCP) as cards are
+admitted, so a page that stops early does not read the whole card page.
+
+## Read correctness and coverage (wave 2)
+
+Date-filtered MCP tools and REST conversation list/search, screen activity and
+summary routes accept optional `timezone`: an IANA name (for example
+`Asia/Ho_Chi_Minh`) or `profile` to resolve `time_zone` from the owner's profile.
+**Omitting it preserves UTC** for released clients that construct UTC day windows;
+this is the existing documented sync contract and is pinned by
+`test_mcp_search_date_utc.py`. New local-day callers should pass `profile`.
+Date-only bounds include the entire selected local end day, including DST
+transitions. Aware REST datetime bounds remain exact instants; explicit timezone
+interprets naive bounds locally. Returned timestamp fields use ISO 8601 offsets,
+except screen activity retains its released formatting unless timezone or timestamp_format=iso_offset is supplied. MCP keeps exact stored strings; REST keeps its existing datetime-model normalization without adding an offset.
+Daily-summary date labels identify stored recaps; timezone does not regenerate or
+rebucket their prose. `timezone` on the read response identifies the window used
+for recording counts and missing-day classification. Historic recap creation
+zones were not persisted and cannot be reconstructed reliably.
+
+`get_memories(updated_after=...)` queries persisted `updated_at` before applying
+the universal memory policies. Positive reviewed/manual and non-default category
+filters also use indexed candidate predicates when no timestamp predicate is
+present. Missing legacy booleans/categories retain their released defaults and
+are checked after hydration. Canonical lineage/privacy/eligibility and historical
+suppression are unchanged. Legacy records without `updated_at` remain outside
+an `updated_after` window; without that filter the created-only leg is included.
+New composite indexes are declared in the registry and generated manifest. While
+an index builds, the bounded single-field fallback retains the timestamp bound,
+rechecks every predicate, and emits fallback telemetry. A candidate set above
+5000 rows per store returns `memory_filter_window_exceeded`, never a successful
+partial empty page. Narrow the filter. Unfiltered `created_desc` and `manual_first`
+retain released bounded source-window semantics: one first batch (100 rows for a
+20-item request; at most 200), sorted within that newest-updated window. They
+never scan all stores or fail solely because an account exceeds 5000 memories.
+`scan_truncated=true`, `source_window_limit` and `coverage` explicitly identify
+unknown global ordering/exhaustion; `more_in_window` and offset cursors describe
+only the materialized window. The REST array reports `X-Scan-Truncated: true`.
+Use `updated_desc` with a cursor for larger exports.
+`scanned_count` on the indexed path counts deduplicated candidates before policy
+filtering (the default bounded path counts source rows after universal policy); `matched_count` counts eligible matches in the materialized filtered
+window.
+`more_in_window` counts known matches already scanned; keyset pages additionally
+return `more_in_window_known=false` when their continuation contains unexamined
+candidates. `has_more` on that path means that a resumable candidate cursor exists,
+not that another eligible match has already been proved.
+
+`get_conversations_by_ids` accepts 1–20 IDs and pages whole per-item details
+within a 120000-character serialized response budget. It preserves the requested
+transcript bounds instead of shrinking all transcripts to fit the batch.
+`omitted_ids`, `next_ids`, and `next_cursor` identify the remaining details.
+Resume with the same IDs/filters and cursor, or request `next_ids` directly.
+A single detail that exceeds the cap returns an actionable error; retry without
+rosters (`include_participants=false`), with fewer fields, or smaller transcript
+limits. `not_found` contains only missing IDs; short ID prefixes receive a full-ID
+hint. Each item contains `id` and one nested `conversation`; the duplicate flat
+card has been removed. Optional `fields` (array or comma-separated names;
+`id` retained) supports `structured.title`/`overview`/`category`/`emoji` and their
+short aliases. `discarded` is selectable. `summary_only=true` omits transcripts.
+Locked items retain their paid-plan error and never expose transcript content.
+Cards add nullable `source`, `is_call`, `call_platform`, `calendar_event_id` from
+stored source/calendar context (including `external_data.calendar_meeting_context`).
+Unknown call identity remains null. A linked calendar event alone does not prove
+a remote call. Action items add stored provenance or `manual`, `chat`, `unknown`
+when no conversation identity exists; no provenance is guessed from task prose.
+
+Screen `group_by=app|hour|day` aggregates the window server-side, independently
+of raw-page `limit`. A supplied group cursor is ignored with a `note`; groups have no next cursor. `coverage` reports a 5000-row
+bound, scanned count, first/last observations and `query_complete`; truncation
+is explicit. With no timezone, timestamp strings and `YYYY-MM-DD HH:00` hour labels retain the released format. Explicit `timezone` (including UTC) or `timestamp_format=iso_offset` opts into ISO offsets. Capture/sync completeness remains
+unknown. These are observation counts and bounded observation seconds, not
+proof of device usage duration. Raw mode remains cursor-paginated.
+
+Daily summary reads expose `status` and `generated_at`. With **both** date bounds,
+pagination counts calendar days, including stub rows: `no_recordings` (past day,
+zero non-discarded recordings), `not_generated` (past day with recordings),
+`failed` (persisted generation failure), or `pending` (generation marker or current/
+future date). Stub `generated_at` is null. Failures before a generation marker was
+persisted cannot be inferred historically and appear as `not_generated`.
+Without both bounds, the released list still pages stored summaries only.
+The generation schedule and automatic after-midnight regeneration are unchanged.
+
+Newly generated recaps derive `action_items`, `action_items_count` and
+`action_items_created` from **one created-in-window task read**. Historical recaps
+expose `action_items_coverage=legacy_conversation_subset` and preserve the old
+counter as `stored_action_items_created` when it differs; the payload counters
+always equal the array length. Memories deliberately have two meanings:
+`memories_created` counts stored creations (including rows ineligible for the
+review card); `memories_learned` is the existing at-most-three review selection
+from at most 600 newest-updated universal memories. `memories_learned_count` and
+`memories_learned_coverage` expose the actual selection and its bound. An empty
+review card is not evidence that no memories were stored. Legacy producers
+without a recorded review payload are labeled `not_recorded_by_legacy_producer`;
+existing legacy review selections have unknown coverage rather than a fabricated
+scan bound.
+
+`total_conversations` uses a Firestore aggregation over non-discarded recordings
+whose `started_at` falls in the local day, with no list limit; existing recaps'
+counts are corrected on read. `summarized_conversations` labels the producer's
+bounded prompt subset. Duration/highlights/locations still describe that subset.
+The count fallback scans at most 10000 projections and fails explicitly above
+that bound while its index is unavailable.
+
+New `watching_minutes` is the clipped union of consecutive capture intervals per
+device, capped at five minutes per gap and 1440 minutes per local day. Its unit is
+`minutes` and basis is `screen_observation_interval_union`; `watching_coverage`
+exposes the 5000-observation bound and unknown unsynced capture coverage. It is
+an **observation estimate**: stored desktop usage totals contain no intervals,
+so actual elapsed watching time across devices cannot be recovered from them.
+Their sum remains `reported_device_watching_minutes`. Historical values are
+clamped and explicitly labeled `legacy_device_counter_sum_clamped; interval
+union unavailable`, with unknown coverage; they are not claimed reconstructed.
+No historical documents are rewritten by these reads.
+
+Screen `complete_window` is false: a complete cloud query cannot establish
+complete device capture. `capture_completeness=unknown` and per-device observed
+bounds make that limit explicit. `synced_through` stays null until devices supply
+an acknowledged sync watermark; the latest observation is not one.
+
+Summary `covers_until` falls back to generation time as an upper bound, with
+`coverage_basis` labeling late-arrival uncertainty. `stored_memories_created`
+retains the storage count; `fetchable_memories_created=null` with an explicit
+status avoids claiming the count describes caller-visible memories. No extra
+account reads or historical rewrites are performed.
+
+Memory API `source_at` is the earliest known evidence capture time and
+`extracted_at` the earliest explicitly recorded extraction time. Legacy adapters
+may synthesize evidence `created_at` from capture time, so it cannot establish
+extraction time; those rows return null. Missing provenance
+returns null; `created_at` remains storage insertion time and `updated_at` remains
+the product edit time. KG extraction bookkeeping does not advance `updated_at`.

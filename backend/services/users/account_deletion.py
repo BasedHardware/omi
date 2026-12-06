@@ -1,27 +1,39 @@
 from __future__ import annotations
 
+from config import directory_routing
+from database.directory.wipe import purge_owner_planes
+
 from database.messaging import MessagingStore
 
 import asyncio
 import logging
 from threading import Event
 import time
-from typing import Any, Callable, Literal, TypedDict, cast
+from datetime import datetime, timezone
+from typing import Any, Callable, Literal, NotRequired, TypedDict, cast
 
 from firebase_admin import auth as firebase_auth
 
-from database import vector_db
+from database import speaker_evidence_verification, vector_db
 from database.sync_jobs import renew_job_run_lock
 from database import _client as database_client
 from database.legal_holds import (
     acquire_destructive_operation,
     assert_account_deletion_permitted,
+    assert_destructive_gate_still_ours,
     finish_destructive_operation,
+    mark_remote_erasure,
 )
 from database.dev_api_key import delete_dev_key, get_dev_keys_for_user
 from database.mcp_api_key import delete_mcp_key, get_mcp_keys_for_user
 from database.mcp_oauth import delete_user_oauth_credentials
+from database import account_deletion_grace as deletion_grace_db
+from database import account_deletion_marker as deletion_marker_db
+from database import account_deletion_policy
+from database.account_deletion_operational_holds import OperationalStorageHoldBlocked
+from database import go_queue_erase as go_erase_db
 from database import users as users_db
+from database import processing_backlog as processing_backlog_db
 from database.action_items import get_action_item_ids
 from database.conversations import get_conversation_ids, get_conversation_photos
 from database.screen_activity import get_screen_activity_ids
@@ -33,7 +45,7 @@ from database.vector_db import (
     delete_screen_activity_vectors,
     delete_transcript_chunk_vectors_batch,
 )
-from utils import stripe as stripe_utils
+from utils import play_publisher, stripe as stripe_utils
 from utils.cloud_tasks import (
     assert_inline_account_deletion_permitted,
     enqueue_account_deletion_wipe,
@@ -46,6 +58,7 @@ from utils.other import endpoints as auth
 from utils.memory.canonical_memory_adapter import purge_canonical_derived_user_data
 from utils.memory.memory_service import MemoryService
 from utils.memory.memory_system import delete_canonical_memory_maintenance_registry_entry
+from utils.other.lake_wipe import destroy_owner_lake_keys, purge_owner_lake_content
 from utils.other.storage import delete_all_conversation_recordings, delete_all_user_storage_objects
 from utils.retrieval.frame_request_storage import (
     delete_all_frame_request_pixels_for_user,
@@ -54,6 +67,13 @@ from utils.retrieval.frame_request_storage import (
 from utils.twilio_service import delete_user_caller_ids_strict as delete_user_caller_ids
 from utils.integration_telemetry import emit_posthog_event
 from services.users.agent_vm_account_cleanup import delete_agent_vm_for_account
+from services.users.go_queue_erase import go_queue_erase_required, require_committed_erase
+from config.account_deletion_grace import (
+    account_deletion_grace_enabled,
+    account_deletion_grace_window,
+    account_deletion_grace_window_days,
+)
+from utils.sync.cap_hold import read_held_audio_summary
 
 logger = logging.getLogger(__name__)
 
@@ -68,10 +88,13 @@ class PurgeResult(TypedDict):
     best_effort_failures: list[PurgeFailure]
     vectors_deleted: int
     recordings_deleted: int
+    operational_hold_blocked: NotRequired[bool]
 
 
 ACCOUNT_DELETION_WIPE_COMPLETED = 'Account Deletion Wipe Completed'
 ACCOUNT_DELETION_WIPE_FAILED = 'Account Deletion Wipe Failed'
+ACCOUNT_DELETION_WIPE_BLOCKED = 'Account Deletion Wipe Blocked'
+WipeOutcome = Literal[True, False, 'blocked_operational_hold']
 
 
 def _historical_memory_ids(uid: str) -> list[str]:
@@ -179,6 +202,12 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
         logger.error(f'delete_account purge screen activity vectors failed for {uid}: {sanitize(str(e))}')
 
     try:
+        vector_db.delete_all_user_vector_copies(uid)
+    except Exception as e:
+        record_failure('required_failures', 'all_vector_copies', e)
+        logger.error(f'delete_account purge all vector copies failed for {uid}: {sanitize(str(e))}')
+
+    try:
         result['recordings_deleted'] = delete_all_conversation_recordings(uid) or 0
     except Exception as e:
         record_failure('required_failures', 'conversation_recordings', e)
@@ -191,8 +220,11 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
         # the Firestore ID inventories below.
         delete_all_user_storage_objects(uid)
     except Exception as e:
-        record_failure('required_failures', 'owner_storage_objects', e)
-        logger.error(f'delete_account purge owner storage failed for {uid}: {sanitize(str(e))}')
+        record_failure('required_failures', account_deletion_policy.ACCOUNT_DELETION_HOLD_BLOCK_OPERATION, e)
+        if account_deletion_policy.PARK_OPERATIONAL_STORAGE_HOLD_WIPES and isinstance(e, OperationalStorageHoldBlocked):
+            result['operational_hold_blocked'] = True
+        else:
+            logger.error(f'delete_account purge owner storage failed for {uid}: {sanitize(str(e))}')
 
     try:
         # Firestore metadata is removed by the recursive user wipe below, but
@@ -280,7 +312,8 @@ _ACCOUNT_DELETION_TELEMETRY_DISTINCT_ID = 'omi-service:account-deletion'
 def _emit_deletion_telemetry(uid: str, event: str, properties: dict[str, object]) -> None:
     logger.info(
         'account_deletion_telemetry event=%s duration_seconds=%s vectors_deleted=%s recordings_deleted=%s '
-        'required_failure_count=%s best_effort_failure_count=%s failed_operations=%s retry_count=%s terminal=%s',
+        'required_failure_count=%s best_effort_failure_count=%s failed_operations=%s retry_count=%s terminal=%s '
+        'blocked_class=%s',
         event,
         properties.get('duration_seconds'),
         properties.get('vectors_deleted'),
@@ -290,6 +323,7 @@ def _emit_deletion_telemetry(uid: str, event: str, properties: dict[str, object]
         properties.get('failed_operations'),
         properties.get('retry_count'),
         properties.get('terminal'),
+        properties.get('blocked_class'),
     )
     # Drop any accidental uid-bearing keys; person processing is disabled so
     # completion/failure cannot recreate a profile for the deleted account.
@@ -307,20 +341,24 @@ class DeletionBillingError(RuntimeError):
 _DELETION_HEARTBEAT_INTERVAL_SECONDS = 60
 
 
-async def _renew_deletion_wipe_lease(uid: str, token: str, stop: asyncio.Event, lost: Event) -> None:
+async def _renew_deletion_wipe_lease(
+    uid: str, token: str, stop: asyncio.Event, lost: Event, short_erase_lease: bool
+) -> None:
+    lease_args = (go_erase_db.ERASE_LEASE_SECONDS,) if short_erase_lease else ()
+    marker_args = (True,) if short_erase_lease else ()
     while not stop.is_set():
         try:
-            if not await run_blocking(db_executor, renew_job_run_lock, f'account-deletion:{uid}', token):
+            if not await run_blocking(db_executor, renew_job_run_lock, f'account-deletion:{uid}', token, *lease_args):
                 lost.set()
                 return
             # Also heartbeat during a single long provider/Firestore operation.
-            await run_blocking(db_executor, users_db.heartbeat_user_deletion_wipe, uid)
+            await run_blocking(db_executor, users_db.heartbeat_user_deletion_wipe, uid, *marker_args)
         except Exception as error:
             # Keep the Firestore freshness fence on a Redis outage. A later
             # successful renewal or lost-token result resolves lease ownership.
             logger.error('delete_account lease heartbeat failed: %s', sanitize(str(error)))
             try:
-                await run_blocking(db_executor, users_db.heartbeat_user_deletion_wipe, uid)
+                await run_blocking(db_executor, users_db.heartbeat_user_deletion_wipe, uid, *marker_args)
             except Exception as heartbeat_error:
                 logger.error('delete_account marker heartbeat failed: %s', sanitize(str(heartbeat_error)))
         try:
@@ -329,17 +367,31 @@ async def _renew_deletion_wipe_lease(uid: str, token: str, stop: asyncio.Event, 
             pass
 
 
-async def run_deletion_wipe_with_lease(uid: str, retry_count: int, terminal: bool, token: str) -> bool:
+async def run_deletion_wipe_with_lease(
+    uid: str,
+    retry_count: int,
+    terminal: bool,
+    token: str,
+    wipe_job_id: str | None = None,
+) -> WipeOutcome:
     """Own renewal until the cleanup thread finishes, even if HTTP is cancelled."""
 
-    async def run() -> bool:
+    async def run() -> WipeOutcome:
         stop = asyncio.Event()
         lost = Event()
         heartbeat = start_background_task(
-            _renew_deletion_wipe_lease(uid, token, stop, lost), name='account-deletion-lease'
+            _renew_deletion_wipe_lease(uid, token, stop, lost, wipe_job_id is not None), name='account-deletion-lease'
         )
         try:
-            return await run_blocking(cleanup_executor, background_wipe_user_data, uid, retry_count, terminal, lost)
+            arguments = (uid, retry_count, terminal, lost)
+            if wipe_job_id is not None:
+                return await run_blocking(
+                    cleanup_executor,
+                    background_wipe_user_data,
+                    *arguments,
+                    erase_claim=(wipe_job_id, token),
+                )
+            return await run_blocking(cleanup_executor, background_wipe_user_data, *arguments)
         finally:
             stop.set()
             await heartbeat
@@ -348,19 +400,34 @@ async def run_deletion_wipe_with_lease(uid: str, retry_count: int, terminal: boo
     return await asyncio.shield(worker)
 
 
+class _ProtectedWipeRequired(RuntimeError):
+    """An unprotected executor encountered an armed deletion."""
+
+
 def background_wipe_user_data(
-    uid: str, retry_count: int = 0, terminal: bool = False, lease_lost: Event | None = None
-) -> bool:
+    uid: str,
+    retry_count: int = 0,
+    terminal: bool = False,
+    lease_lost: Event | None = None,
+    *,
+    erase_claim: tuple[str, str] | None = None,
+) -> WipeOutcome:
+    if erase_claim is None and go_queue_erase_required():
+        raise RuntimeError('Go queue erase requires an authenticated wipe task')
     started_at = time.monotonic()
     current_operation = 'wipe_running_marker'
     purge_result: object = {}
+    hold_blocked = False
     deletion_gate_token = f'account-deletion:{uid}'
     deletion_gate_acquired = False
+    preserve_erase_gate = False
+    marker_args = (True,) if erase_claim is not None else ()
 
     def heartbeat() -> None:
         if lease_lost is not None and lease_lost.is_set():
             raise RuntimeError('account deletion run-lock lost')
-        users_db.heartbeat_user_deletion_wipe(uid)
+        if users_db.heartbeat_user_deletion_wipe(uid, *marker_args) is False:
+            raise _ProtectedWipeRequired
 
     try:
         # Acquire the same transaction gate used by the server-owned legal-hold
@@ -377,14 +444,54 @@ def background_wipe_user_data(
         # genuinely orphaned ``pending`` marker (queued but never started)
         # from a wipe that is actively executing. Without this, a slow wipe
         # could be duplicate-claimed after the short ``pending`` stale window.
-        users_db.mark_user_deletion_wipe_running(uid)
+        if erase_claim is None:
+            users_db.mark_user_deletion_wipe_running(uid)
+        else:
+            job_id, token = erase_claim
+            if not renew_job_run_lock(deletion_gate_token, token, go_erase_db.ERASE_LEASE_SECONDS):
+                raise RuntimeError('account deletion wipe claim lost')
+            preserve_erase_gate = (
+                users_db.mark_user_deletion_wipe_running(uid, job_id, go_erase_db.claim_fingerprint(token)) is True
+            )
         # The durable marker and queue claim are the authority for every
         # irreversible step below. In particular, do not cancel billing or
         # remove Firebase Auth from the request thread: a queue NotFound must
         # leave an account usable and recoverable.
         current_operation = 'billing_subscription'
         heartbeat()
+        # A late checkout/webhook could have created a subscription after the
+        # grace admission check. Re-read Stripe at the irreversible boundary,
+        # even when admission recorded an earlier successful cancellation.
+        play_cancel_confirmed_since = datetime.now(timezone.utc)
         _cancel_subscription_for_account_deletion(uid)
+        if erase_claim is not None:
+            current_operation = 'go_queue_erase'
+            job_id, token = erase_claim
+
+            def owns_erase_claim() -> datetime:
+                expires = datetime.now(timezone.utc) + go_erase_db.ERASE_GRANT_DURATION
+                if not renew_job_run_lock(deletion_gate_token, token, go_erase_db.ERASE_LEASE_SECONDS):
+                    raise RuntimeError('Go queue erase wipe claim lost')
+                heartbeat()
+                assert_destructive_gate_still_ours(uid, 'account_deletion', token=deletion_gate_token)
+                return expires
+
+            def set_erase_inflight(inflight: bool) -> None:
+                nonlocal preserve_erase_gate
+                if inflight:
+                    preserve_erase_gate = True
+                mark_remote_erasure(
+                    uid,
+                    kind='account_deletion',
+                    token=deletion_gate_token,
+                    inflight=inflight,
+                    firestore_client=deletion_marker_db.account_deletion_firestore_client(),
+                    target='go_queue_erase',
+                )
+                if not inflight:
+                    preserve_erase_gate = False
+
+            require_committed_erase(uid, job_id, token, owns_erase_claim, set_erase_inflight)
         current_operation = 'agent_vm'
         heartbeat()
         delete_agent_vm_for_account(uid)
@@ -412,38 +519,56 @@ def background_wipe_user_data(
         current_operation = 'derived_data'
         heartbeat()
         purge_result = purge_derived_user_data(uid)
+        hold_blocked = purge_result.get('operational_hold_blocked') is True
         required_failures = _required_failures_from_purge_result(purge_result)
         if required_failures:
             failed_operations = ', '.join(failure['operation'] for failure in required_failures)
             raise RuntimeError(f'required derived purge failed: {failed_operations}')
+        if directory_routing.directory_configured():
+            current_operation = 'cell_directory_purge'
+            heartbeat()
+            purge_owner_planes(uid)
+        current_operation = 'lake_prefix_purge'
+        heartbeat()
+        purge_owner_lake_content(uid)
+        # Google Play purchase records (uid + purchase token) and the account map live outside users/{uid}.
+        # Only purchases whose cancel the billing step above confirmed in this run are deleted; anything
+        # else raises and keeps the wipe retryable.
+        current_operation = 'play_billing_records'
+        heartbeat()
+        play_publisher.purge_account_records(uid, play_cancel_confirmed_since)
         current_operation = 'firestore_user_data'
         heartbeat()
         wipe_result = users_db.delete_user_data(uid)
         if wipe_result.get('status') != 'ok':
             raise RuntimeError('authoritative Firestore user-data wipe did not complete')
-        # Best-effort Typesense conversation purge AFTER the wipe: while the
-        # Firebase extension still owns production indexing, account deletion
-        # must not fail closed on Typesense. The purge is userId-filter-based,
-        # so it stays executable (and retryable) even with the user document
-        # gone; a failure here never changes the wipe outcome.
+        # Typesense is a serving surface, so its owner purge is part of
+        # completion. The filter remains executable after Firestore deletion,
+        # and propagating failures leaves the durable wipe retryable.
         current_operation = 'conversation_typesense_purge'
         heartbeat()
-        try:
-            from utils.conversations.typesense_index import purge_user_conversation_index
-
-            purge_user_conversation_index(uid)
-        except Exception as purge_err:
-            logger.error(
-                f'delete_account post-wipe conversation typesense purge failed for {uid}: '
-                f'{sanitize(str(purge_err))}'
-            )
+        purge_user_conversation_index(uid)
         current_operation = 'memory_maintenance_registry'
         heartbeat()
         _delete_memory_maintenance_registry(uid)
+        current_operation = 'lake_key_destroy'
+        heartbeat()
+        destroy_owner_lake_keys(uid)
         logger.info('delete_account background wipe complete')
+    except _ProtectedWipeRequired:
+        logger.warning('account deletion deferred because its Go queue erase is armed')
+        return False
     except Exception as e:
-        logger.error(f'delete_account background wipe failed for {uid}: {sanitize(str(e))}')
-        if deletion_gate_acquired:
+        if erase_claim is not None:
+            try:
+                if not renew_job_run_lock(deletion_gate_token, erase_claim[1], go_erase_db.ERASE_LEASE_SECONDS):
+                    logger.warning('delete_account failure ignored after losing the run lock')
+                    return False
+            except Exception:
+                logger.error('delete_account could not confirm ownership to record wipe failure')
+                return False
+        gate_finished = False
+        if deletion_gate_acquired and not preserve_erase_gate:
             try:
                 finish_destructive_operation(
                     uid,
@@ -451,11 +576,34 @@ def background_wipe_user_data(
                     token=deletion_gate_token,
                     outcome='failed',
                 )
+                gate_finished = True
             except Exception as gate_err:
                 # An uncertain running gate intentionally remains fail-closed;
                 # never pretend a hold can be placed while deletion outcome is
                 # unknown.
                 logger.error(f'delete_account legal-hold gate finalization failed for {uid}: {sanitize(str(gate_err))}')
+        if hold_blocked and gate_finished:
+            try:
+                if not users_db.mark_user_deletion_wipe_hold_blocked(uid):
+                    return False
+            except Exception as persist_err:
+                logger.error(
+                    f'delete_account blocked wipe status persist failed for {uid}: {sanitize(str(persist_err))}'
+                )
+                return False
+            _emit_deletion_telemetry(
+                uid,
+                ACCOUNT_DELETION_WIPE_BLOCKED,
+                {
+                    'failed_operations': [account_deletion_policy.ACCOUNT_DELETION_HOLD_BLOCK_OPERATION],
+                    'blocked_class': account_deletion_policy.ACCOUNT_DELETION_HOLD_BLOCK_CLASS,
+                    'retry_count': max(0, retry_count),
+                    'terminal': True,
+                },
+            )
+            return account_deletion_policy.ACCOUNT_DELETION_HOLD_BLOCKED_STATUS
+
+        logger.error(f'delete_account background wipe failed for {uid}: {sanitize(str(e))}')
         # Billing can restore access only while Auth is confirmed present.
         # A post-Auth failure retains the existing fenced reconciliation path.
         billing_parked = False
@@ -481,9 +629,12 @@ def background_wipe_user_data(
             except Exception as persist_err:
                 logger.error(f'delete_account wipe status persist failed for {uid}: {sanitize(str(persist_err))}')
         required_failures, best_effort_failures = _purge_failures(purge_result)
-        failed_operations = [failure['operation'] for failure in required_failures + best_effort_failures] or [
-            current_operation
-        ]
+        failed_operations = [failure['operation'] for failure in required_failures + best_effort_failures]
+        # A later step's failure is named even when the derived purge already recorded best-effort failures
+        # (for example play_billing_records), so no failing step is hidden behind an earlier one.
+        if current_operation != 'derived_data' and current_operation not in failed_operations:
+            failed_operations.append(current_operation)
+        failed_operations = failed_operations or [current_operation]
         _emit_deletion_telemetry(
             uid,
             ACCOUNT_DELETION_WIPE_FAILED,
@@ -533,8 +684,13 @@ def background_wipe_user_data(
 def enqueue_deletion_wipe(uid: str, wipe_job_id: str):
     """Dispatch the account-deletion wipe using the configured durable mechanism."""
     if is_account_deletion_dispatch_enabled() is True:
-        enqueue_account_deletion_wipe(wipe_job_id)
+        if speaker_evidence_verification.enabled_for(uid) is True:
+            enqueue_account_deletion_wipe(wipe_job_id, verification_uid=uid)
+        else:
+            enqueue_account_deletion_wipe(wipe_job_id)
         return
+    if go_queue_erase_required():
+        raise RuntimeError('Go queue erase requires Cloud Tasks account deletion dispatch')
     # Inline dispatch is retained solely for deterministic local/dev/test
     # execution, and may never reach production data whatever the stage says.
     assert_inline_account_deletion_permitted()
@@ -576,7 +732,7 @@ def _retry_firestore_write(
     logger.critical(msg)
 
 
-def _cancel_subscription_for_account_deletion(uid: str) -> None:
+def _cancel_stripe_for_account_deletion(uid: str) -> None:
     subscription_id = None
     try:
         sub = users_db.get_existing_user_subscription(uid)
@@ -590,21 +746,105 @@ def _cancel_subscription_for_account_deletion(uid: str) -> None:
         raise DeletionBillingError(subscription_id, error) from error
 
 
-def start_account_deletion(uid: str, reason: str | None = None, reason_details: str | None = None) -> dict[str, str]:
+def _cancel_subscription_for_account_deletion(uid: str) -> None:
+    _cancel_stripe_for_account_deletion(uid)
+    # Google Play bills outside Stripe: stop it too, or the deleted account keeps being charged. A failure
+    # propagates like a Stripe failure: admission is not marked complete (the grace reconciler re-runs it
+    # every cycle) and the wipe retries it with backoff. It is never a parked billing failure.
+    play_publisher.cancel_for_account_deletion(uid)
+
+
+def purge_user_conversation_index(uid: str) -> None:
+    """Remove Typesense's owner documents; failures keep the wipe retryable."""
+    from utils.conversations.typesense_index import purge_user_conversation_index as purge
+
+    purge(uid, raise_on_failure=True)
+
+
+def _run_immediate_deletion_steps(uid: str) -> None:
+    """Run admission actions, leaving protected credential deletion to the wipe."""
+    failures: list[Exception] = []
+    try:
+        _cancel_subscription_for_account_deletion(uid)
+    except Exception as error:
+        failures.append(error)
+    try:
+        firebase_auth.revoke_refresh_tokens(uid)
+    except firebase_auth.UserNotFoundError:
+        logger.info('delete_account immediate revocation observed Firebase Auth user already absent')
+    except Exception as error:
+        failures.append(error)
+    if not go_queue_erase_required():
+        try:
+            delete_account_credentials(uid)
+        except Exception as error:
+            failures.append(error)
+    if failures:
+        raise failures[0]
+
+
+def _account_deletion_result(status: str, wipe_at: datetime | None = None) -> dict[str, Any]:
+    return {
+        'status': 'ok',
+        'message': 'Account deletion started',
+        'pending_deletion': status == 'pending_deletion',
+        'wipe_at': wipe_at if status == 'pending_deletion' else None,
+    }
+
+
+def _summary_count(value: Any) -> int:
+    try:
+        return max(0, int(float(value or 0)))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _deletion_due_at(value: Any) -> datetime | None:
+    if not isinstance(value, datetime):
+        return None
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+def start_account_deletion(
+    uid: str,
+    reason: str | None = None,
+    reason_details: str | None = None,
+    *,
+    grace: bool = False,
+    erase_now: bool = False,
+) -> dict[str, Any]:
     # Admission is also fenced before creating a durable deletion intent. This
     # keeps a newly-held account from entering the destructive queue at all;
     # the worker repeats the check because holds can change while queued.
     assert_account_deletion_permitted(uid)
-    # Persist the authoritative, actionable intent before dispatch. This state
-    # is enough for reconciliation to recover a failed queue handoff, while the
-    # Cloud Tasks handler claim fences all destructive work. If either write or
-    # dispatch fails, no Firebase Auth or billing mutation has happened.
-    wipe_intent = _retry_firestore_write(
-        lambda: users_db.mark_user_deletion_wipe_intent(uid),
-        uid=uid,
-        fail_msg='Failed to persist deletion-wipe intent',
-        on_failure='raise',
-    )
+    # Persist the authoritative intent before billing/session revocation. Grace
+    # markers are not dispatchable until the stored deadline and the immediate
+    # action receipt are both present. Immediate requests keep the established
+    # durable queue claim and worker as the destructive executor.
+    grace_window = account_deletion_grace_window()
+    use_grace = account_deletion_grace_enabled() and grace and not erase_now and grace_window.total_seconds() > 0
+    wipe_due_at: datetime | None = None
+    if use_grace:
+        wipe_due_at = datetime.now(timezone.utc) + grace_window
+        wipe_intent = _retry_firestore_write(
+            lambda: deletion_grace_db.mark_user_deletion_grace_intent(uid, wipe_due_at),
+            uid=uid,
+            fail_msg='Failed to persist deletion-grace intent',
+            on_failure='raise',
+        )
+    else:
+        promoted_intent = _retry_firestore_write(
+            lambda: deletion_grace_db.promote_grace_to_immediate(uid),
+            uid=uid,
+            fail_msg='Failed to promote deletion-grace intent',
+            on_failure='raise',
+        )
+        wipe_intent = promoted_intent or _retry_firestore_write(
+            lambda: users_db.mark_user_deletion_wipe_intent(uid),
+            uid=uid,
+            fail_msg='Failed to persist deletion-wipe intent',
+            on_failure='raise',
+        )
     wipe_job_id = wipe_intent.get('wipe_job_id') if isinstance(wipe_intent, dict) else None
     if not isinstance(wipe_job_id, str) or not wipe_job_id:
         raise RuntimeError('deletion-wipe intent did not persist a wipe_job_id')
@@ -613,10 +853,40 @@ def start_account_deletion(uid: str, reason: str | None = None, reason_details: 
             users_db.set_user_deletion_feedback(uid, reason, reason_details)
         except Exception as e:
             logger.info(f'delete_account feedback store failed: {sanitize(str(e))}')
+    if use_grace:
+        mode = wipe_intent.get('mode') if isinstance(wipe_intent, dict) else 'legacy'
+        status = wipe_intent.get('wipe_status') if isinstance(wipe_intent, dict) else 'pending_deletion'
+        joined_due_at = wipe_intent.get('wipe_due_at') if isinstance(wipe_intent, dict) else wipe_due_at
+        if mode == 'legacy':
+            logger.info('delete_account joined an existing immediate deletion intent')
+            return _account_deletion_result(str(status or 'pending'), joined_due_at)
+        if mode == 'created':
+            # The marker fences every capture path before any provider calls.
+            # Firebase Auth remains enabled so sign-in continues to resolve to
+            # this uid; all ordinary requests receive the pending-deletion
+            # fence while the status and restore routes remain available.
+            _run_immediate_deletion_steps(uid)
+            if deletion_grace_db.mark_user_deletion_grace_actions_complete(uid, wipe_job_id) is False:
+                marker = deletion_marker_db.read_account_deletion_marker(uid) or {}
+                if marker.get('wipe_status') != 'cancelled':
+                    raise RuntimeError('deletion grace immediate steps could not be committed')
+            status = (deletion_marker_db.read_account_deletion_marker(uid) or {}).get('wipe_status') or status
+            joined_due_at = (deletion_marker_db.read_account_deletion_marker(uid) or {}).get(
+                'wipe_due_at'
+            ) or joined_due_at
+        else:
+            logger.info('delete_account joined existing grace-window deletion intent')
+        return _account_deletion_result(str(status or 'pending_deletion'), joined_due_at)
+
     dispatch_claimed = wipe_intent.get('dispatch_claimed') is True if isinstance(wipe_intent, dict) else False
     if not dispatch_claimed:
         logger.info('delete_account joined existing durable deletion intent')
-        return {'status': 'ok', 'message': 'Account deletion started'}
+        return _account_deletion_result('pending')
+
+    # User asked for immediate erasure (or the grace kill switch is off).
+    # Keep billing/session revocation ahead of task dispatch, as in the grace
+    # path, while retaining the existing durable worker as the wipe owner.
+    _run_immediate_deletion_steps(uid)
 
     try:
         enqueue_deletion_wipe(uid, wipe_job_id)
@@ -632,18 +902,94 @@ def start_account_deletion(uid: str, reason: str | None = None, reason_details: 
         )
         # The actionable marker is committed. Queue dispatch is only an
         # acceleration path; reconciliation owns eventual completion.
-        return {'status': 'ok', 'message': 'Account deletion started'}
+        return _account_deletion_result('pending')
 
     logger.info('delete_account accepted durable deletion intent and queue acceleration')
-    return {'status': 'ok', 'message': 'Account deletion started'}
+    return _account_deletion_result('pending')
+
+
+def account_deletion_status(uid: str) -> dict[str, Any]:
+    """Owner-facing deletion state and metadata-only loss summary."""
+    marker = deletion_marker_db.read_account_deletion_marker(uid) or {}
+    status = marker.get('wipe_status')
+    wipe_at = marker.get('wipe_due_at') if status == 'pending_deletion' else None
+    held = read_held_audio_summary(uid) or {}
+    backlog = processing_backlog_db.read_processing_backlog_summary(uid) or {}
+    return {
+        'status': status,
+        'pending_deletion': status == 'pending_deletion',
+        'wipe_at': wipe_at,
+        'grace_period_days': account_deletion_grace_window_days() if account_deletion_grace_enabled() else 0,
+        'loss_summary': {
+            'held_recordings': _summary_count(held.get('count')),
+            'held_audio_seconds': _summary_count(held.get('seconds')),
+            'backlog_conversations': _summary_count(backlog.get('count')),
+            'backlog_seconds': _summary_count(backlog.get('seconds')),
+        },
+    }
+
+
+def restore_account_deletion(uid: str) -> dict[str, Any]:
+    """Restore the existing uid while the grace marker is still restorable."""
+    marker = deletion_marker_db.read_account_deletion_marker(uid) or {}
+    if marker.get('wipe_status') != 'pending_deletion':
+        return {'status': 'not_pending', 'restored': False}
+    if marker.get('grace_actions_complete') is not True:
+        _run_immediate_deletion_steps(uid)
+        deletion_grace_db.mark_user_deletion_grace_actions_complete(uid, str(marker.get('wipe_job_id') or ''))
+    outcome = deletion_grace_db.restore_user_deletion(uid)
+    return {
+        'status': outcome,
+        'restored': outcome == 'restored',
+        'billing_cancelled': outcome == 'restored',
+    }
+
+
+def _report_grace_actions_failure(uid: str, record: dict, error: Exception) -> None:
+    """Every failed grace admission retry is loud: alertable log plus deletion telemetry with attempts and age.
+
+    The wipe stays blocked (Google may still charge), but the due date is still evaluated so the marker
+    shows when the deletion is overdue instead of failing silently past its deadline.
+    """
+    now = datetime.now(timezone.utc)
+    previous = record.get('grace_actions_failed_attempts')
+    attempts = (previous if isinstance(previous, int) else 0) + 1
+    intent_at = _deletion_due_at(record.get('wipe_intent_at'))
+    age_seconds = int((now - intent_at).total_seconds()) if intent_at else None
+    due_at = _deletion_due_at(record.get('wipe_due_at'))
+    overdue = due_at is not None and due_at <= now
+    log = logger.critical if overdue else logger.error
+    log(
+        'delete_account grace immediate-action retry failed for %s: attempts=%s age_seconds=%s overdue=%s error=%s',
+        uid,
+        attempts,
+        age_seconds,
+        overdue,
+        sanitize(str(error)),
+    )
+    _emit_deletion_telemetry(
+        uid,
+        ACCOUNT_DELETION_WIPE_FAILED,
+        {
+            'failed_operations': ['grace_immediate_actions'],
+            'retry_count': attempts,
+            'age_seconds': age_seconds,
+            'overdue': overdue,
+            'terminal': False,
+        },
+    )
+    try:
+        deletion_grace_db.record_grace_actions_failure(uid, attempts, overdue)
+    except Exception as persist_error:
+        logger.error('delete_account grace failure persist failed for %s: %s', uid, sanitize(str(persist_error)))
 
 
 def reconcile_pending_deletion_wipes(limit: int = 100) -> dict[str, int]:
-    """Re-enqueue account-deletion wipes that were cancelled or failed.
+    """Retry incomplete grace admission actions and re-enqueue due wipes.
 
     Called by a periodic worker (cron, Cloud Scheduler, or startup hook) to drain
-    the ``wipe_status in ('pending', 'failed', 'retrying')`` backlog left behind
-    when a durable task enqueue or worker execution failed.
+    incomplete grace actions, retryable wipes, and blocked owner-storage wipes
+    with a new approval or an explicit operator retry.
 
     Also recovers stale legacy ``'deleting_auth'`` records. The worker owns
     Firebase Auth deletion, so the durable intent itself is sufficient recovery
@@ -671,6 +1017,26 @@ def reconcile_pending_deletion_wipes(limit: int = 100) -> dict[str, int]:
         if not uid:
             skipped += 1
             continue
+        if record.get('wipe_status') == 'pending_deletion':
+            if record.get('grace_actions_complete') is not True:
+                job_id = record.get('wipe_job_id')
+                if not isinstance(job_id, str) or not job_id:
+                    skipped += 1
+                    continue
+                try:
+                    _run_immediate_deletion_steps(uid)
+                    actions_completed = deletion_grace_db.mark_user_deletion_grace_actions_complete(uid, job_id)
+                except Exception as error:
+                    _report_grace_actions_failure(uid, record, error)
+                    skipped += 1
+                    continue
+                if actions_completed is not True:
+                    skipped += 1
+                    continue
+            due_at = _deletion_due_at(record.get('wipe_due_at'))
+            if due_at is None or due_at > datetime.now(timezone.utc):
+                skipped += 1
+                continue
         # ``deleting_auth`` is a legacy durable intent from the former
         # two-transaction admission path. The worker now owns Firebase Auth
         # deletion, so a stale legacy intent is safe to claim even when the

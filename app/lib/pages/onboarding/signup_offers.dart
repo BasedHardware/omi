@@ -1,0 +1,104 @@
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/experiments/onboarding_trial_paywall_placement.dart';
+
+/// The sign-up trial paywall and Pocket's 30-day downsell are offered once per onboarding run.
+/// Once the reader has left one, a relaunch (including the one iOS forces after a permission change
+/// in Settings) resumes at their step instead of offering it again. Where the run offers them (at
+/// sign-up, or after the Connect step) is kept the same way, so a relaunch never moves them. Kept
+/// per account next to the onboarding resume step and cleared with it when onboarding completes.
+abstract final class SignupOffers {
+  static String paywallKey(String uid) => 'onboarding/signupPaywall/$uid';
+  static String upsellKey(String uid) => 'onboarding/trialUpsell/$uid';
+  static String upsellPresentedKey(String uid) => 'onboarding/trialUpsellPresented/$uid';
+  static String placementKey(String uid) => 'onboarding/trialPaywallPlacement/$uid';
+
+  static const _closed = 'closed';
+  static const _purchased = 'purchased';
+
+  /// Enrolled runs only: the paywall was opened and has no answer yet.
+  static const _presented = 'presented';
+
+  /// The two arms of an enrolled run, as stored and as sent to analytics.
+  static const atSignup = OnboardingTrialPaywallPlacement.atSignup;
+  static const afterConnect = OnboardingTrialPaywallPlacement.afterConnect;
+
+  /// A run with no arm whose sign-up paywall was never answered: the only kind an arm can still be
+  /// assigned to.
+  static bool undecided(String uid) {
+    final prefs = SharedPreferencesUtil();
+    return uid.isNotEmpty && prefs.getString(placementKey(uid)).isEmpty && prefs.getString(paywallKey(uid)).isEmpty;
+  }
+
+  /// Keeps [arm] for the run when it is still [undecided]. Runs off the path to the first step,
+  /// while the reader is on the consent screen, and waits for the write so a relaunch finds it.
+  static Future<void> assign(String uid, String arm) async {
+    if (!undecided(uid) || (arm != afterConnect && arm != atSignup)) return;
+    await SharedPreferencesUtil().saveString(placementKey(uid), arm);
+  }
+
+  /// The arm an active rule assigned this run ([atSignup] or [afterConnect]), or null for a run
+  /// outside the experiment, which stores nothing. Reads only.
+  static String? assignedPlacement(String uid) {
+    final stored = uid.isEmpty ? '' : SharedPreferencesUtil().getString(placementKey(uid));
+    return stored == afterConnect || stored == atSignup ? stored : null;
+  }
+
+  /// Nothing is left to offer this run: the reader bought, or closed the paywall and answered the
+  /// downsell.
+  static bool settled(String uid) {
+    if (uid.isEmpty) return false;
+    final stored = SharedPreferencesUtil().getString(paywallKey(uid));
+    return stored == _purchased || (stored == _closed && SharedPreferencesUtil().getBool(upsellKey(uid)));
+  }
+
+  /// Enrolled runs, either arm: the paywall is about to open and count as an impression. True for
+  /// its first presentation, stored before it counts; false when the same presentation is coming
+  /// back after the app was killed on it; null when it could not be stored, and then it is not
+  /// shown. The arm is written again with it, so a stored presentation always has its arm.
+  static Future<bool?> claimPaywallPresentation(String uid, String arm) async {
+    if (uid.isEmpty) return null;
+    final prefs = SharedPreferencesUtil();
+    final stored = prefs.getString(paywallKey(uid));
+    if (stored == _presented) return false;
+    if (stored.isNotEmpty) return null;
+    if (!await prefs.saveString(placementKey(uid), arm)) return null;
+    return await prefs.saveString(paywallKey(uid), _presented) ? true : null;
+  }
+
+  /// Enrolled runs, either arm: the same boundary for the downsell sheet.
+  static Future<bool?> claimUpsellPresentation(String uid) async {
+    if (uid.isEmpty) return null;
+    final prefs = SharedPreferencesUtil();
+    if (prefs.getBool(upsellPresentedKey(uid))) return false;
+    return await prefs.saveBool(upsellPresentedKey(uid), true) ? true : null;
+  }
+
+  /// Shows the sign-up paywall through [open] unless this account already left it. [open] returns
+  /// whether the reader bought, or null when no paywall page was shown (nothing is stored then, so the
+  /// next launch decides again exactly as the first did). Returns whether the reader bought.
+  static Future<bool> paywall(String uid, Future<bool?> Function() open) async {
+    final stored = SharedPreferencesUtil().getString(paywallKey(uid));
+    if (uid.isNotEmpty && (stored == _closed || stored == _purchased)) return stored == _purchased;
+    final purchased = await open();
+    if (purchased == null) return false;
+    if (uid.isNotEmpty) await SharedPreferencesUtil().saveString(paywallKey(uid), purchased ? _purchased : _closed);
+    return purchased;
+  }
+
+  /// Shows the downsell through [open] unless this account already left it. [open] returns null when
+  /// no sheet was shown (offline, plans not loaded): nothing is stored then.
+  static Future<void> upsell(String uid, Future<bool?> Function() open) async {
+    if (uid.isNotEmpty && SharedPreferencesUtil().getBool(upsellKey(uid))) return;
+    final answer = await open();
+    if (answer != null && uid.isNotEmpty) await SharedPreferencesUtil().saveBool(upsellKey(uid), true);
+  }
+
+  static void clear(String uid) {
+    SharedPreferencesUtil().remove(paywallKey(uid));
+    SharedPreferencesUtil().remove(upsellKey(uid));
+    // A build that enrolls nobody leaves the experiment's keys alone, as before the experiment.
+    if (!OnboardingTrialPaywallPlacement.enrollmentEnabled) return;
+    SharedPreferencesUtil().remove(upsellPresentedKey(uid));
+    SharedPreferencesUtil().remove(placementKey(uid));
+  }
+}

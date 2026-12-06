@@ -1,10 +1,23 @@
 name: Desktop Swift CI
 
 on:
+  # Nightly calls run these same jobs against one immutable main snapshot.
+  workflow_call:
+    inputs:
+      nightly_main_sha:
+        description: Main SHA pinned by the unfiltered nightly caller
+        type: string
+        required: false
+        default: ''
   push:
     branches: main
   pull_request:
     branches: main
+  # Merge-queue groups reuse the PR path selection over base_sha..head_sha so a
+  # desktop change that breaks Swift CI when combined with its group never
+  # lands on main. Uncovered groups skip the jobs and the gate reports success.
+  merge_group:
+    types: [checks_requested]
   # A later backend/docs commit must not make the last path-selected Desktop
   # Swift verdict look current. Run against default-branch HEAD every day at an
   # off-round UTC minute; the selector treats this as a full health event.
@@ -25,9 +38,22 @@ permissions:
 
 concurrency:
   # Supersede stale revisions of the same PR, but never let a later main push
-  # cancel the exact-SHA evidence consumed by desktop release planning.
-  group: desktop-swift-${{ github.event.pull_request.number || github.sha }}
+  # cancel the exact-SHA evidence consumed by desktop release planning. Merge
+  # groups fall through to github.sha — the group's exact head SHA — so each
+  # group keeps an independent run that nothing cancels.
+  group: desktop-swift-${{ github.event.pull_request.number || github.sha }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Abort a stalled git HTTP transfer instead of hanging. Hosted-runner fetches
+  # from github.com intermittently stop receiving data for 7-10 minutes before
+  # the connection resets (Backend Hermetic E2E run 39435458398 spent 498 s in
+  # "Checkout code" and hit its 10-minute cap). With these set, git aborts any
+  # transfer that stays under 1 KB/s for 60 s, and actions/checkout retries the
+  # fetch (its built-in 3 attempts); a healthy depth-1 fetch takes ~20 s.
+  # Applies to every git network call in the workflow, including script steps.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
 
 jobs:
   changes:
@@ -35,22 +61,28 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       diff_base: ${{ steps.changed.outputs.diff_base }}
-      full_ci: ${{ steps.tier.outputs.full_ci }}
-      should_run: ${{ steps.changed.outputs.should_run }}
-      should_run_static: ${{ steps.changed.outputs.should_run_static }}
-      should_run_tests: ${{ steps.changed.outputs.should_run_tests }}
+      full_ci: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.tier.outputs.full_ci) }}
+      should_run: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.changed.outputs.should_run) }}
+      should_run_static: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.changed.outputs.should_run_static) }}
+      should_run_tests: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.changed.outputs.should_run_tests) }}
       should_test_compile: ${{ steps.changed.outputs.should_test_compile }}
       should_siri_advisory: ${{ steps.changed.outputs.should_siri_advisory }}
-      should_release_compile: ${{ steps.changed.outputs.should_release_compile }}
+      should_release_compile: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.changed.outputs.should_release_compile) }}
       should_release_test_compile: ${{ steps.changed.outputs.should_release_test_compile }}
-      should_notification_release_regression: ${{ steps.changed.outputs.should_notification_release_regression }}
+      should_notification_release_regression: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.changed.outputs.should_notification_release_regression) }}
       desktop_swift_changed_files: ${{ steps.changed.outputs.desktop_swift_changed_files }}
-      swift_test_effective_lane: ${{ steps.changed.outputs.swift_test_effective_lane }}
+      swift_test_effective_lane: ${{ inputs.nightly_main_sha != '' && 'full' || steps.changed.outputs.swift_test_effective_lane }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 0
+
+      - name: Inventory all nightly paths
+        if: inputs.nightly_main_sha != ''
+        shell: bash
+        run: git ls-files -- . ':!omi/**' ':!omiGlass/**' > /tmp/nightly-all-files.txt
 
       - name: Resolve current CI tier
         id: tier
@@ -64,6 +96,26 @@ jobs:
             # rather than the event-payload base.sha, which can be stale for a
             # queued run (FC-stale-event-payload-diff-base, #10785).
             DIFF_BASE="origin/${{ github.base_ref }}"
+          elif [ "${{ github.event_name }}" = "merge_group" ]; then
+            # Queue evidence must cover the group's exact queued delta, so the
+            # diff runs over merge_group.base_sha..head_sha. A group whose
+            # identity or diff cannot be resolved must fail the job rather than
+            # degrade into a HEAD^ guess that could pass a desktop break inside
+            # a green group (same contract as backend-unit-tests, #27126).
+            MERGE_GROUP_BASE_SHA="${{ github.event.merge_group.base_sha }}"
+            MERGE_GROUP_HEAD_SHA="${{ github.event.merge_group.head_sha }}"
+            if [[ ! "$MERGE_GROUP_BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$MERGE_GROUP_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::merge-group base/head must be full commit SHAs"
+              exit 1
+            fi
+            if [ "$(git rev-parse HEAD)" != "$MERGE_GROUP_HEAD_SHA" ]; then
+              echo "::error::checkout does not match the merge-group head SHA"
+              exit 1
+            fi
+            if ! git cat-file -e "${MERGE_GROUP_BASE_SHA}^{commit}" 2>/dev/null; then
+              git fetch --filter=blob:none --no-tags origin "$MERGE_GROUP_BASE_SHA"
+            fi
+            DIFF_BASE="$MERGE_GROUP_BASE_SHA"
           else
             DIFF_BASE="${{ github.event.before }}"
           fi
@@ -71,11 +123,15 @@ jobs:
             DIFF_BASE="$(git rev-parse HEAD^)"
           fi
 
-          FILES=$(scripts/changed-files "$DIFF_BASE"...HEAD)
+          if [ "${{ github.event_name }}" = "merge_group" ]; then
+            FILES=$(scripts/changed-files "$MERGE_GROUP_BASE_SHA" "$MERGE_GROUP_HEAD_SHA")
+          else
+            FILES=$(scripts/changed-files "$DIFF_BASE"...HEAD)
+          fi
           echo "$FILES"
           echo "diff_base=$DIFF_BASE" >> "$GITHUB_OUTPUT"
 
-          IMPACT_FILES=$(mktemp)
+          IMPACT_FILES=/tmp/desktop-impact-files.txt
           printf '%s\n' "$FILES" > "$IMPACT_FILES"
           python3 scripts/pre_push_ci_prediction.py \
             --changed-files "$IMPACT_FILES" \
@@ -92,7 +148,7 @@ jobs:
             --exclusive-platform \
             --base "$DIFF_BASE" \
             --skip-pr-body-checks \
-            --changed-files "$IMPACT_FILES" \
+            --changed-files "${{ inputs.nightly_main_sha != '' && '/tmp/nightly-all-files.txt' || '/tmp/desktop-impact-files.txt' }}" \
             --output json > /tmp/macos-manifest-selection.json
           SHOULD_RUN_STATIC=$(python3 - <<'PY'
           import json
@@ -160,13 +216,60 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # Hydrating a blob:none checkout asks the server for every blob in one
+        # on-demand pack, and that pack can come back corrupt (run 46986079365
+        # attempt 1 died here with "fatal: protocol error: bad pack header";
+        # Backend Unit Tests shard 8/8 hit the same object in the same minute).
+        # actions/checkout retries its own ref fetch, not this hydration, so the
+        # failure aborts the job before a single step runs. Keep the job alive
+        # and retry the hydration in the next step.
+        continue-on-error: true
         with:
+          ref: ${{ inputs.nightly_main_sha || github.sha }}
           # Static-check diffing needs full history; blob:none keeps that while
           # skipping the ~1.25 GB of blob download that made this checkout cost
           # a macOS-runner minute per run.
           fetch-depth: 0
           filter: blob:none
+
+      - name: Recover checkout from a corrupt object pack
+        # A corrupt pack is transient (the same commit checked out on the next
+        # attempt), so re-running the fetch and checkout is the recovery. Bounded
+        # at three attempts and verified against HEAD's diff status: a tree that
+        # is still incomplete fails the job instead of reaching the checks below.
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+        run: |
+          for attempt in 1 2 3; do
+            echo "::notice::checkout hydration attempt ${attempt}/3"
+            # The SHA is its own refspec: a pull_request checkout targets the
+            # synthetic merge commit, which no branch or tag carries, while a
+            # failed ref fetch leaves even an ordinary SHA absent.
+            if git -c protocol.version=2 fetch --no-tags --prune \
+                 --no-recurse-submodules --filter=blob:none origin \
+                 '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' "$TARGET_SHA" \
+               && git checkout --progress --force "$TARGET_SHA"; then
+              # --quiet exits 0 only for a clean tree; 1 (differences) and >1
+              # (errors) both retry rather than reading as complete.
+              if git diff --quiet HEAD --; then
+                exit 0
+              fi
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep 20
+            fi
+          done
+          echo "::error::checkout still fails after three attempts; see the git error above"
+          exit 1
+
+      - name: Inventory all nightly paths
+        if: inputs.nightly_main_sha != ''
+        shell: bash
+        run: git ls-files -- . ':!omi/**' ':!omiGlass/**' > /tmp/nightly-all-files.txt
 
       - name: Select and assert pinned Xcode 26.6
         run: desktop/macos/scripts/run-swift-ci.sh --select-toolchain
@@ -214,11 +317,11 @@ jobs:
 
       - name: Install uv for manifest checks
         if: ${{ always() && !cancelled() && needs.changes.outputs.should_run_static == 'true' }}
-        uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84
+        uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
-          # Exact version resolves locally; an unset version means "latest",
-          # which fetches the astral-sh/versions manifest and has hard-failed
-          # CI on that network call. Matches backend/Dockerfile UV_VERSION.
+          # v7.4 resolves an exact version offline; 7.5 and later fetch the
+          # astral-sh/versions manifest on every install and hard-fail CI when
+          # that single request blips. Matches backend/Dockerfile UV_VERSION.
           version: "0.11.13"
 
       - name: Run macOS-scoped manifest checks
@@ -234,6 +337,7 @@ jobs:
             MANIFEST_ARGS+=(--skip-changelog)
           fi
           python3 .github/scripts/run_checks.py \
+            ${{ inputs.nightly_main_sha != '' && '--changed-files /tmp/nightly-all-files.txt --skip-pr-body-checks --keep-going' || '' }} \
             --lane ci \
             --platform macos \
             --exclusive-platform \
@@ -487,12 +591,14 @@ jobs:
     # planner reporting "missing" instead of the truth.
     name: Desktop Swift Build & Tests
     needs: [changes, desktop-swift-verify, desktop-swift-release-compile]
-    if: ${{ always() && needs.changes.outputs.should_run == 'true' }}
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       - name: Require static contracts and Swift tests
         env:
           FULL_CI: ${{ needs.changes.outputs.full_ci }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          SHOULD_RUN: ${{ needs.changes.outputs.should_run }}
           VERIFY_RESULT: ${{ needs.desktop-swift-verify.result }}
           RELEASE_RESULT: ${{ needs.desktop-swift-release-compile.result }}
           STATIC_REQUIRED: ${{ needs.changes.outputs.should_run_static }}
@@ -500,6 +606,18 @@ jobs:
           COMPILE_REQUIRED: ${{ needs.changes.outputs.should_test_compile }}
           RELEASE_REQUIRED: ${{ needs.changes.outputs.should_release_compile }}
         run: |
+          if [ "$CHANGES_RESULT" != success ]; then
+            echo "Detect Desktop Swift Changes did not complete: $CHANGES_RESULT" >&2
+            exit 1
+          fi
+          if [ "$SHOULD_RUN" != true ] && [ "$SHOULD_RUN" != false ]; then
+            echo "Detect Desktop Swift Changes returned invalid should_run: '$SHOULD_RUN'" >&2
+            exit 1
+          fi
+          if [ "$SHOULD_RUN" = false ]; then
+            echo 'Desktop Swift Build & Tests: no desktop paths selected' | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if [ "$FULL_CI" != true ]; then
             if [ "$STATIC_REQUIRED" = true ] || [ "$TESTS_REQUIRED" = true ] || [ "$COMPILE_REQUIRED" = true ] || [ "$RELEASE_REQUIRED" = true ]; then
               notice='fork PR — a maintainer adds label ci:full, then Re-run all jobs'
@@ -557,7 +675,13 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 1
+
+      - name: Inventory all nightly paths
+        if: inputs.nightly_main_sha != ''
+        shell: bash
+        run: git ls-files -- . ':!omi/**' ':!omiGlass/**' > /tmp/nightly-all-files.txt
 
       - name: Select and assert pinned Xcode 26.6
         run: desktop/macos/scripts/run-swift-ci.sh --select-toolchain
@@ -633,7 +757,7 @@ jobs:
   post-merge-failure-issue:
     name: Post-merge Desktop Swift Release Compile failure issue
     needs: [changes, desktop-swift-release-compile]
-    if: ${{ always() && (github.event_name == 'push' || github.event_name == 'schedule') }}
+    if: ${{ always() && inputs.nightly_main_sha == '' && (github.event_name == 'push' || github.event_name == 'schedule') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -673,7 +797,7 @@ jobs:
   desktop-siri-xcode27-advisory:
     name: Desktop Siri Xcode 27 Advisory
     needs: changes
-    if: ${{ needs.changes.outputs.full_ci == 'true' && ((github.event_name == 'pull_request' && needs.changes.outputs.should_siri_advisory == 'true') || (github.event_name != 'pull_request' && (needs.changes.outputs.should_run_static == 'true' || needs.changes.outputs.should_run_tests == 'true'))) }}
+    if: ${{ needs.changes.outputs.full_ci == 'true' && ((github.event_name == 'pull_request' && needs.changes.outputs.should_siri_advisory == 'true') || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && (needs.changes.outputs.should_run_static == 'true' || needs.changes.outputs.should_run_tests == 'true'))) }}
     runs-on: xcode-27
     continue-on-error: true
     timeout-minutes: 60
@@ -681,7 +805,13 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 1
+      - name: Inventory all nightly paths
+        if: inputs.nightly_main_sha != ''
+        shell: bash
+        run: git ls-files -- . ':!omi/**' ':!omiGlass/**' > /tmp/nightly-all-files.txt
+
       - name: Select Xcode 27 release toolchain
         run: |
           echo "DEVELOPER_DIR=/Applications/Xcode_27.0.app/Contents/Developer" >> "$GITHUB_ENV"

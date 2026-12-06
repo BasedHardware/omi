@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'package:omi/utils/platform/platform_manager.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -10,15 +8,31 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/conversation_v3.dart';
+import 'package:omi/backend/schema/episode.dart';
+import 'package:omi/pages/episodes/episode_page.dart';
+import 'package:omi/providers/episode_provider.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart' show ConversationTab;
+import 'package:omi/widgets/row_press.dart';
 import 'package:omi/pages/conversations/conversation_action_analytics.dart';
+import 'package:omi/pages/conversation_detail/conversation_live_guard.dart';
 import 'package:omi/pages/conversations/conversation_actions.dart';
+import 'package:omi/pages/conversations/home_rows.dart';
+import 'package:clock/clock.dart';
+import 'package:omi/pages/conversations/home/home_model.dart' show homeTileState;
+import 'package:omi/pages/conversations/home/home_row_shell.dart';
+import 'package:omi/pages/conversations/home/home_swipe_delete.dart';
+import 'package:omi/pages/conversations/widgets/conversation_state_tile.dart';
+import 'package:omi/pages/conversations/widgets/live_running_length.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/pages/on_device/on_device_provenance_section.dart';
-import 'package:omi/pages/settings/usage_page.dart';
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
+import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/pages/held_audio/processing_backlog_view.dart';
 import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/providers/conversation_task_presence_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
@@ -28,19 +42,37 @@ import 'package:omi/utils/conversations/conversation_title.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/analytics/product_telemetry.dart';
+import 'package:omi/widgets/ambient_motion.dart';
 import 'package:omi/widgets/capture_sources.dart';
 import 'package:omi/widgets/extensions/string.dart';
+import 'package:omi/providers/transcription_pending_conversations.dart';
 
 /// The row title for a conversation (hub audit #21): its title, else its transcript text (legacy
 /// rows the server left untitled), a recording date/time when neither exists, and
 /// "Discarded · 12s" for a discarded one (its words go in [conversationSnippet]).
 String conversationRowTitle(BuildContext context, ServerConversation conversation) {
   final l10n = context.l10n;
-  if (conversation.discarded) {
+  if (conversation.isTranscriptionAllowanceHeld &&
+      (conversation.structured.title.trim().isEmpty || TranscriptionPendingConversations.replacesTitle(conversation))) {
+    return l10n.summaryTranscriptionPendingTitle;
+  }
+  // A row the server said is not transcribed keeps its own title and the status slot says why,
+  // unless the title is only the server's stand-in; then the status is the title.
+  if (conversation.homeStep == 'failed' &&
+      !conversation.isAdmittedForTranscription &&
+      !conversation.isTranscriptionAllowanceHeld) {
+    if (!TranscriptionPendingConversations.contains(conversation.id)) {
+      return l10n.summaryTemplateFailedTitle(l10n.omiAppName);
+    }
+    if (TranscriptionPendingConversations.replacesTitle(conversation)) return l10n.summaryTranscriptionPendingTitle;
+  }
+  // A noise clip revealed from Home's fold reads like any row, not as "Discarded".
+  if (conversation.discarded && !conversation.isFoldedNoise) {
     final seconds = conversation.getDurationInSeconds();
     if (seconds <= 0) return l10n.discardedConversation;
     return l10n.discardedConversationTitle(OmiDuration.compact(seconds, l10n));
   }
+  if (awaitsLiveTitle(conversation, title: conversation.structured.title.decodeString)) return l10n.listening;
   return conversationDisplayTitle(
     conversation,
     l10n,
@@ -53,7 +85,19 @@ String conversationRowTitle(BuildContext context, ServerConversation conversatio
 /// A plain-text preview of what was said: the transcript words without timestamps or speaker
 /// prefixes, newest last, trimmed to [maxChars] at a word boundary.
 String conversationSnippet(ServerConversation conversation, {int maxChars = 160}) {
-  final text = conversation.transcriptSegments.map((s) => s.text.trim()).where((t) => t.isNotEmpty).join(' ');
+  // Only collect the visible prefix plus one character to decide whether it
+  // needs an ellipsis. Hydrated/retained conversations can have hours of text;
+  // joining all of it for each scrolling row makes a short preview O(history).
+  final prefix = StringBuffer();
+  for (final segment in conversation.transcriptSegments) {
+    final words = segment.text.trim();
+    if (words.isEmpty) continue;
+    if (prefix.isNotEmpty) prefix.write(' ');
+    final remaining = maxChars + 1 - prefix.length;
+    if (remaining > 0) prefix.write(words.length > remaining ? words.substring(0, remaining) : words);
+    if (prefix.length > maxChars) break;
+  }
+  final text = prefix.toString();
   if (text.length <= maxChars) return text;
   final cut = text.substring(0, maxChars);
   final space = cut.lastIndexOf(' ');
@@ -67,16 +111,22 @@ class ConversationListItem extends StatefulWidget {
   final ServerConversation conversation;
 
   /// Optional reprocess override for tests.
-  final Future<ServerConversation?> Function(String conversationId)? reprocess;
+  final Future<ReprocessResult> Function(String conversationId)? reprocess;
 
   /// Whether the long-press menu offers Select (multi-select). Off where no selection bar is shown
   /// (the Home preview), so selection mode can never start without a way to act on it or leave.
   final bool allowSelection;
 
-  /// Drawn inside a [LockedConversationRun]: the run blurs the card under its one usage action,
-  /// so the row draws no padding or lock of its own but keeps its gestures (open, long-press menu,
-  /// swipe-to-delete, selection).
-  final bool inLockedRun;
+  /// Parent supplies outer spacing, while normal lock and row interactions remain intact.
+  final bool embedded;
+
+  /// Closed episode projection, drawn by the same conversation row widget.
+  final Episode? homeEpisode;
+  final bool openEpisodeFromSearch;
+  final bool fromHomeLiveSlot;
+
+  /// A filtered server page already proves canonical membership.
+  final bool? hasLinkedTasks;
 
   const ConversationListItem({
     super.key,
@@ -86,7 +136,11 @@ class ConversationListItem extends StatefulWidget {
     this.isFromOnboarding = false,
     this.reprocess,
     this.allowSelection = true,
-    this.inLockedRun = false,
+    this.embedded = false,
+    this.homeEpisode,
+    this.openEpisodeFromSearch = true,
+    this.fromHomeLiveSlot = false,
+    this.hasLinkedTasks,
   });
 
   @override
@@ -97,12 +151,38 @@ class _ConversationListItemState extends State<ConversationListItem> {
   Timer? _conversationNewStatusResetTimer;
   bool isNew = false;
   bool _reprocessing = false;
+  bool _hasLinkedTasks = false;
+  ({String id, DateTime end, int ageMs})? _cachedPassage;
 
-  int _visualSignature(ServerConversation conversation) => Object.hash(
+  void _observeCachedPassage() {
+    if (!widget.fromHomeLiveSlot) return;
+    final c = widget.conversation;
+    final start = c.startedAt;
+    final end = c.finishedAt;
+    final last = c.transcriptSegments.lastOrNull;
+    if (c.isLocked ||
+        start == null ||
+        end == null ||
+        last == null ||
+        last.id.isEmpty ||
+        !last.end.isFinite ||
+        last.end <= last.start ||
+        last.text.trim().isEmpty ||
+        (last.end - end.difference(start).inMicroseconds / Duration.microsecondsPerSecond).abs() > 0.05) {
+      _cachedPassage = null;
+      return;
+    }
+    if (_cachedPassage?.id == last.id && _cachedPassage?.end == end) return;
+    final age = clock.now().difference(end).inMilliseconds;
+    _cachedPassage = age < 0 ? null : (id: last.id, end: end, ageMs: age);
+  }
+
+  int _visualSignature(ServerConversation conversation) => Object.hashAll([
         conversation.structured.title,
         conversation.structured.emoji,
         conversation.structured.category,
         conversation.status,
+        conversation.homeStep,
         conversation.discarded,
         conversation.starred,
         conversation.folderId,
@@ -116,10 +196,48 @@ class _ConversationListItemState extends State<ConversationListItem> {
         conversation.summaryRetryable,
         conversation.isLocked,
         conversation.processingDeferred,
-      );
+        conversation.v3?.tileState,
+        conversation.v3?.titleLocked,
+        widget.homeEpisode?.members.length,
+        _hasLinkedTasks,
+      ]);
+
+  @override
+  void initState() {
+    super.initState();
+    _observeCachedPassage();
+    _offerAtCapIfLocked();
+    TranscriptionPendingConversations.ids.addListener(_onPendingChanged);
+  }
+
+  bool _pendingShown = false;
+
+  /// Title and retry area follow the not-transcribed set, including marks made on other surfaces.
+  void _onPendingChanged() {
+    final pending = TranscriptionPendingConversations.contains(widget.conversation.id);
+    if (pending != _pendingShown && mounted) setState(() {});
+  }
+
+  @override
+  void didUpdateWidget(covariant ConversationListItem oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _observeCachedPassage();
+    if (!oldWidget.conversation.isLocked) _offerAtCapIfLocked();
+  }
+
+  /// The free allowance locked a conversation the reader can see: the cap offer, once.
+  void _offerAtCapIfLocked() {
+    if (!widget.conversation.isLocked) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.conversation.isLocked || ModalRoute.of(context)?.isCurrent == false) return;
+      ValueMomentPaywall.offer(PaywallMoment.freeCap,
+          conversation: widget.conversation, usage: context.read<UsageProvider?>());
+    });
+  }
 
   @override
   void dispose() {
+    TranscriptionPendingConversations.ids.removeListener(_onPendingChanged);
     _conversationNewStatusResetTimer?.cancel();
     super.dispose();
   }
@@ -128,15 +246,20 @@ class _ConversationListItemState extends State<ConversationListItem> {
     if (_reprocessing || widget.conversation.id == '0') return;
     setState(() => _reprocessing = true);
     try {
-      final reprocess = widget.reprocess ?? (String id) async => (await reProcessConversationServer(id)).conversation;
-      final updated = await reprocess(widget.conversation.id);
+      final reprocess = widget.reprocess ?? reProcessConversationServer;
+      final result = await reprocess(widget.conversation.id);
       if (!mounted) return;
-      final provider = context.read<ConversationProvider>();
-      if (updated == null) {
-        AppSnackbar.showSnackbarError(context.l10n.somethingWentWrong);
-        return;
+      switch (result) {
+        case ReprocessSuccess(:final conversation):
+          context.read<ConversationProvider>().applyConversationReprocessResult(conversation);
+        // Not an error: the row shows the server's waiting state, or the not-transcribed status.
+        case ReprocessTranscriptionPending(conversation: final waiting?):
+          context.read<ConversationProvider>().applyConversationReprocessResult(waiting);
+        case ReprocessTranscriptionPending():
+          TranscriptionPendingConversations.mark(widget.conversation.id);
+        default:
+          AppSnackbar.showSnackbarError(context.l10n.somethingWentWrong);
       }
-      provider.applyConversationReprocessResult(updated);
     } catch (_) {
       if (!mounted) return;
       AppSnackbar.showSnackbarError(context.l10n.somethingWentWrong);
@@ -145,77 +268,72 @@ class _ConversationListItemState extends State<ConversationListItem> {
     }
   }
 
-  /// "Summary failed · Retry": shown only when the server says a reprocess can succeed.
-  Widget _buildSummaryRetry(BuildContext context) {
-    return Row(
-      children: [
-        Flexible(
-          child: Text(
-            context.l10n.conversationSummaryFailed,
-            key: const Key('conversation_summary_failed_indicator'),
-            style: OmiType.footnote.copyWith(color: OmiColors.textSecondary, fontWeight: FontWeight.w500),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-        GestureDetector(
-          onTap: () {}, // absorb so the card's open-on-tap does not fire
-          child: TextButton(
-            key: const Key('conversation_summary_retry_button'),
-            onPressed: _reprocessing ? null : _onReprocess,
-            style: TextButton.styleFrom(
-              foregroundColor: OmiColors.textPrimary,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              minimumSize: const Size(44, 44),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            child: _reprocessing ? const OmiSpinner(size: OmiSpinnerSize.small) : Text(context.l10n.retry),
-          ),
-        ),
-      ],
-    );
-  }
+  /// A row the server said is still awaiting transcription gets a plain waiting status and no retry.
+  Widget _buildTranscriptionPending(BuildContext context) => Text(
+        context.l10n.summaryTranscriptionPendingTitle,
+        key: const Key('conversation_transcription_pending_indicator'),
+        style: HomeRowShell.subtitleStyle,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      );
 
   Future<void> _open(BuildContext context, ConversationProvider provider) async {
     if (widget.conversation.isLocked) {
       if (!context.read<UsageProvider>().showSubscriptionUI) return;
-      routeToPage(context, const UsagePage());
+      openHeldAudioPlans(context);
       return;
+    }
+    if (widget.homeEpisode case final episode?) {
+      await routeToPage(context, EpisodePage(episode: episode));
+      return;
+    }
+    final episodes = context.read<EpisodeProvider?>();
+    if (widget.openEpisodeFromSearch && provider.previousQuery.isNotEmpty && episodes?.enabled == true) {
+      final episode = await episodes!.episodeFor(widget.conversation.id);
+      if (!context.mounted) return;
+      if (episode != null && !episode.live && episode.members.length >= 2) {
+        await routeToPage(context, EpisodePage(episode: episode));
+        return;
+      }
     }
     HapticFeedback.selectionClick();
     // The detail page seeds its provider from the supplied conversation
     // after its first frame. Notifying that provider before pushing the
     // route delayed visible navigation and rebuilt listeners behind it.
     final startingTitle = widget.conversation.structured.title;
+    // Freeze the target at the tap. Later polls can advance the live row while detail loads.
+    final homeSpeechEnd = widget.fromHomeLiveSlot ? widget.conversation.finishedAt : null;
 
     final searchQuery = provider.previousQuery;
     final hoursSinceConversation = DateTime.now().difference(widget.conversation.createdAt).inHours;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       provider.onConversationTap(widget.conversation.id);
-      unawaited(
-        SchedulerBinding.instance.scheduleTask<void>(() {
-          if (!mounted) return;
-          if (searchQuery.isNotEmpty) {
-            ProductTelemetry.instance.value(
-              ProductValue.searchResultOpened,
-              surface: ProductSurface.conversations,
-              objectId: RecordReference.fromId(widget.conversation.id),
-            );
-            PlatformManager.instance.analytics.conversationOpenedFromSearch(
-              conversation: widget.conversation,
-              searchQuery: searchQuery,
-              conversationIndexInResults: widget.conversationIdx,
-            );
-          } else {
-            PlatformManager.instance.analytics.conversationListItemClickedWithTimeDifference(
-              conversation: widget.conversation,
-              conversationIndex: widget.conversationIdx,
-              hoursSinceConversation: hoursSinceConversation,
-            );
-          }
-        }, Priority.idle),
-      );
+      // Off the navigation frame, but never SchedulerBinding.scheduleTask(Priority.idle): while
+      // any ticker runs (Home's live dot, a processing bar) the scheduler skips an idle task and
+      // re-arms a zero-delay timer every event-loop turn, spinning the UI isolate until the
+      // animation stops.
+      Timer.run(() {
+        if (!mounted) return;
+        if (searchQuery.isNotEmpty) {
+          ProductTelemetry.instance.value(
+            ProductValue.searchResultOpened,
+            surface: ProductSurface.conversations,
+            objectId: RecordReference.fromId(widget.conversation.id),
+          );
+          PlatformManager.instance.analytics.conversationOpenedFromSearch(
+            conversation: widget.conversation,
+            searchQuery: searchQuery,
+            conversationIndexInResults: widget.conversationIdx,
+          );
+        } else {
+          PlatformManager.instance.analytics.conversationListItemClickedWithTimeDifference(
+            conversation: widget.conversation,
+            conversationIndex: widget.conversationIdx,
+            hoursSinceConversation: hoursSinceConversation,
+          );
+        }
+      });
     });
 
     final seek = searchMomentSeekFromSnippets(snippets: widget.conversation.matchSnippets, searchQuery: searchQuery);
@@ -224,6 +342,8 @@ class _ConversationListItemState extends State<ConversationListItem> {
       context,
       ConversationDetailPage(
         conversation: widget.conversation,
+        homeSpeechEnd: homeSpeechEnd,
+        cachedHomePassage: _cachedPassage,
         isFromOnboarding: widget.isFromOnboarding,
         // Search matches explicitly open Transcript. Other rows
         // let detail choose Transcript for retained fragments that
@@ -295,6 +415,15 @@ class _ConversationListItemState extends State<ConversationListItem> {
 
   @override
   Widget build(BuildContext context) {
+    _pendingShown = TranscriptionPendingConversations.contains(widget.conversation.id);
+    bool? linked = widget.hasLinkedTasks;
+    if (!widget.conversation.isLocked && linked == null) {
+      context.read<ConversationTaskPresenceProvider?>()?.request(widget.conversation.id);
+      linked = context.select<ConversationTaskPresenceProvider?, bool?>(
+        (source) => source?.presence(widget.conversation.id),
+      );
+    }
+    _hasLinkedTasks = !widget.conversation.isLocked && linked == true;
     // Is new conversation
     DateTime memorizedAt = widget.conversation.createdAt;
     if (widget.conversation.finishedAt != null && widget.conversation.finishedAt!.isAfter(memorizedAt)) {
@@ -321,8 +450,14 @@ class _ConversationListItemState extends State<ConversationListItem> {
           visualSignature: _visualSignature(widget.conversation),
           isSelectionMode: provider.isSelectionModeActive,
           isSelected: provider.isConversationSelected(widget.conversation.id),
-          isMerging: provider.isConversationMerging(widget.conversation.id),
-          isEligible: provider.isConversationEligibleForMerge(widget.conversation.id),
+          // The row already has the conversation. The id-based helpers search
+          // the entire history, twice per mounted row on *every* notify, even
+          // when the selector correctly decides not to rebuild the content.
+          isMerging: provider.mergingConversationIds.contains(widget.conversation.id) ||
+              widget.conversation.status == ConversationStatus.merging,
+          isEligible: !widget.conversation.isLocked &&
+              !_isLive &&
+              !provider.mergingConversationIds.contains(widget.conversation.id),
         ),
         builder: (context, rowState, child) {
           final provider = context.read<ConversationProvider>();
@@ -349,7 +484,10 @@ class _ConversationListItemState extends State<ConversationListItem> {
 
           return GestureDetector(
             onTap: onTap,
-            onLongPress: isSelectionMode || isMerging ? null : () => _showActions(context, provider),
+            // The conversation in progress opens; it is not deleted or edited while capture writes it.
+            onLongPress: isSelectionMode || isMerging || _isLive || widget.homeEpisode != null
+                ? null
+                : () => _showActions(context, provider),
             child: Stack(
               children: [
                 Padding(
@@ -359,8 +497,8 @@ class _ConversationListItemState extends State<ConversationListItem> {
                     opacity: (isSelectionMode && !isEligible) ? 0.6 : 1.0,
                     child: Semantics(
                       selected: isSelectionMode ? isSelected : null,
-                      child: _SwipeDeleteRow(
-                        enabled: !isSelectionMode && !isMerging,
+                      child: HomeSwipeDelete(
+                        enabled: !isSelectionMode && !isMerging && !_isLive && widget.homeEpisode == null,
                         // One delete path (D5): confirm unless opted out, then Undo. The confirm
                         // pops from the row's delete button.
                         confirm: (anchor) async {
@@ -376,24 +514,27 @@ class _ConversationListItemState extends State<ConversationListItem> {
                           PlatformManager.instance.analytics.conversationSwipedToDelete(conversation);
                           unawaited(deleteConversationsWithUndo(context, [conversation]));
                         },
-                        child: AnimatedContainer(
-                          key: const ValueKey('conversation_card'),
-                          duration: const Duration(milliseconds: 200),
-                          width: double.maxFinite,
-                          decoration: BoxDecoration(
-                            color: isSelected
-                                ? OmiColors.surface3
-                                : (isSelectionMode && !isEligible)
-                                    ? OmiColors.surface2
-                                    : OmiColors.surface1,
-                            borderRadius: OmiRadius.xlAll,
-                            border: isSelected
-                                ? Border.all(color: OmiColors.accent, width: 2)
-                                : (isSelectionMode && !isEligible)
-                                    ? Border.all(color: OmiColors.border, width: 1)
-                                    : null,
+                        child: RowPress(
+                          enabled: !isSelectionMode && !isMerging,
+                          child: AnimatedContainer(
+                            key: const ValueKey('conversation_card'),
+                            duration: const Duration(milliseconds: 200),
+                            width: double.maxFinite,
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? OmiColors.surface3
+                                  : (isSelectionMode && !isEligible)
+                                      ? OmiColors.surface2
+                                      : OmiColors.surface1,
+                              borderRadius: OmiRadius.xlAll,
+                              border: isSelected
+                                  ? Border.all(color: OmiColors.accent, width: 2)
+                                  : (isSelectionMode && !isEligible)
+                                      ? Border.all(color: OmiColors.border, width: 1)
+                                      : null,
+                            ),
+                            child: ClipRRect(borderRadius: OmiRadius.xlAll, child: _buildCardContent(context, onTap)),
                           ),
-                          child: ClipRRect(borderRadius: OmiRadius.xlAll, child: _buildCardContent(context, onTap)),
                         ),
                       ),
                     ),
@@ -412,25 +553,22 @@ class _ConversationListItemState extends State<ConversationListItem> {
     );
   }
 
-  /// A row inside a [LockedConversationRun] takes its outer spacing from the run.
   EdgeInsets get _cardPadding {
-    if (widget.inLockedRun) return EdgeInsets.zero;
+    if (widget.embedded) return EdgeInsets.zero;
     final side = widget.isFromOnboarding ? 0.0 : 16.0;
     return EdgeInsets.only(top: 8, left: side, right: side);
   }
 
-  static TextStyle get _metaStyle => TextStyle(color: OmiColors.textTertiary, fontSize: 14);
+  static TextStyle get _metaStyle => HomeRowShell.subtitleStyle;
 
   Widget _buildCardContent(BuildContext context, Future<void> Function() onTap) {
     final content = Padding(
       padding: const EdgeInsetsDirectional.symmetric(horizontal: 14, vertical: 14),
       child: _buildMobileLayout(context),
     );
-    // A run frosts its rows together under one action.
-    if (!widget.conversation.isLocked || widget.inLockedRun) return content;
+    if (!widget.conversation.isLocked) return content;
     return OmiLockedPreview(
-      status: context.l10n.statusPending,
-      label: context.l10n.viewUsage,
+      label: context.l10n.upgrade,
       onPressed: onTap,
       child: content,
     );
@@ -440,26 +578,41 @@ class _ConversationListItemState extends State<ConversationListItem> {
   Widget _buildMetaRow(BuildContext context) {
     final duration = _getConversationDuration(context);
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          OmiDateFormat.of(context).time(widget.conversation.startedAt ?? widget.conversation.createdAt),
-          style: _metaStyle,
-          maxLines: 1,
+        Expanded(
+          child: Wrap(
+            spacing: OmiSpacing.xs,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              // "9:00 AM · 25m", with the same separator as every other Home subtitle. The conversation
+              // in progress shows its speech so far, through the same duration authority as its detail;
+              // counting from its start to now grew it through silence.
+              Text(
+                [
+                  OmiDateFormat.of(context).time(widget.conversation.startedAt ?? widget.conversation.createdAt),
+                  if (duration.isNotEmpty) duration,
+                ].join(' · '),
+                key: _isLive && duration.isNotEmpty ? const Key('conversation_row_live_length') : null,
+                style: _metaStyle,
+                maxLines: 1,
+              ),
+              if (_hasLinkedTasks)
+                Semantics(
+                  key: const ValueKey('conversation_has_tasks'),
+                  label: context.l10n.hasLinkedTasksLabel,
+                  excludeSemantics: true,
+                  child: Icon(Icons.checklist_rounded, size: 16, color: OmiColors.textSecondary),
+                ),
+              if (_captureSources.length > 1) CaptureSourceIcons(sources: _captureSources),
+              if (isNew) ConversationNewStatusIndicator(text: context.l10n.conversationNewIndicator),
+            ],
+          ),
         ),
-        if (duration.isNotEmpty) ...[Text(' • ', style: _metaStyle), Text(duration, style: _metaStyle, maxLines: 1)],
-        // One row stands for an event several devices recorded.
-        if (_captureSources.length > 1) ...[
-          Text(' • ', style: _metaStyle),
-          CaptureSourceIcons(sources: _captureSources),
-        ],
-        if (isNew) ...[
-          const SizedBox(width: OmiSpacing.xs),
-          ConversationNewStatusIndicator(text: context.l10n.conversationNewIndicator),
-        ],
-        const Spacer(),
         if (widget.conversation.starred)
           Padding(
-            padding: const EdgeInsets.only(right: 4.0),
+            padding: const EdgeInsetsDirectional.only(start: 4),
             child: Semantics(
               label: context.l10n.starred,
               child: const FaIcon(FontAwesomeIcons.solidStar, size: 12, color: Colors.amber),
@@ -470,86 +623,123 @@ class _ConversationListItemState extends State<ConversationListItem> {
   }
 
   Widget _buildMobileLayout(BuildContext context) {
-    final discarded = widget.conversation.discarded;
+    final discarded = widget.conversation.discarded && !widget.conversation.isFoldedNoise;
     final discardedSnippet =
         discarded || widget.conversation.processingDeferred ? conversationSnippet(widget.conversation) : '';
+    // A failed summary the server can redo: "Summary failed" is the row's status, and Try Again sits
+    // where every other Home row puts its action.
+    final failedRetry = !_pendingShown &&
+        !widget.conversation.isTranscriptionAllowanceHeld &&
+        !widget.conversation.isAdmittedForTranscription &&
+        (widget.conversation.showsSummaryRetry || isFailedConversation(widget.conversation)) &&
+        !TranscriptionPendingConversations.replacesTitle(widget.conversation);
+    // A row with only its title and status lines up with every other Home row (HomeRowShell): one
+    // tap target tall, centred. Extra lines (a snippet, a waiting note) keep the tile at the top.
+    final compact = discardedSnippet.isEmpty &&
+        _searchSnippetText() == null &&
+        !widget.conversation.processingDeferred &&
+        !_pendingShown;
     return Stack(
       children: [
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             // Emoji + Title row
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (!discarded)
-                  Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.mdAll),
-                    alignment: Alignment.center,
-                    child: Text(
-                      widget.conversation.structured.getEmoji(),
-                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w500),
-                    ),
-                  ),
-                if (!discarded) const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        conversationRowTitle(context, widget.conversation),
-                        style: Theme.of(context).textTheme.titleMedium,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      if (discardedSnippet.isNotEmpty) ...[
-                        const SizedBox(height: 4),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: HomeRowShell.contentExtent),
+              child: Row(
+                crossAxisAlignment: compact ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+                children: [
+                  if (!discarded) ConversationStateTile(conversation: widget.conversation),
+                  if (!discarded) const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                         Text(
-                          discardedSnippet,
-                          style: OmiType.footnote.copyWith(color: OmiColors.textSecondary, height: 1.35),
-                          maxLines: 2,
+                          conversationRowTitle(context, widget.conversation),
+                          style: Theme.of(context).textTheme.titleMedium,
+                          maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
-                      ],
-                      const SizedBox(height: 3),
-                      _buildMetaRow(context),
-                      if (widget.conversation.processingDeferred) const ProcessingDeferredMarker(),
-                      OnDeviceProvenanceChip(conversationId: widget.conversation.id),
-                      if (widget.conversation.showsSummaryRetry) ...[
-                        const SizedBox(height: 8),
-                        _buildSummaryRetry(context),
-                      ],
-                      if (_searchSnippetText() != null) ...[
-                        const SizedBox(height: 10),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.only(top: 2),
-                              child: Icon(Icons.graphic_eq, size: 14, color: OmiColors.textSecondary),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                _searchSnippetText()!,
-                                style: OmiType.footnote.copyWith(
-                                  color: OmiColors.textSecondary,
-                                  height: 1.35,
-                                  fontStyle: FontStyle.italic,
-                                ),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
+                        if (discardedSnippet.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            discardedSnippet,
+                            style: OmiType.footnote.copyWith(color: OmiColors.textSecondary, height: 1.35),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                        const SizedBox(height: 3),
+                        if (failedRetry)
+                          Text(
+                            context.l10n.conversationSummaryFailed,
+                            key: const Key('conversation_summary_failed_indicator'),
+                            style: HomeRowShell.subtitleStyle.copyWith(color: OmiColors.danger),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          )
+                        else
+                          _buildMetaOrStatus(context),
+                        if (widget.conversation.processingDeferred &&
+                            widget.conversation.homeStep != 'failed' &&
+                            !widget.conversation.isTranscriptionAllowanceHeld)
+                          const ProcessingDeferredMarker(),
+                        OnDeviceProvenanceChip(conversationId: widget.conversation.id),
+                        if (_pendingShown &&
+                            !widget.conversation.isTranscriptionAllowanceHeld &&
+                            !widget.conversation.isAdmittedForTranscription &&
+                            (widget.conversation.showsSummaryRetry || isFailedConversation(widget.conversation)) &&
+                            !TranscriptionPendingConversations.replacesTitle(widget.conversation)) ...[
+                          const SizedBox(height: 8),
+                          _buildTranscriptionPending(context),
+                        ],
+                        if (_searchSnippetText() != null) ...[
+                          const SizedBox(height: 10),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(top: 2),
+                                child: Icon(Icons.graphic_eq, size: 14, color: OmiColors.textSecondary),
                               ),
-                            ),
-                          ],
-                        ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  _searchSnippetText()!,
+                                  style: OmiType.footnote.copyWith(
+                                    color: OmiColors.textSecondary,
+                                    height: 1.35,
+                                    fontStyle: FontStyle.italic,
+                                  ),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
-              ],
+                  if (failedRetry) ...[
+                    const SizedBox(width: 8),
+                    Align(
+                      heightFactor: 1,
+                      child: GestureDetector(
+                        onTap: () {}, // absorb so the card's open-on-tap does not fire
+                        child: HomeRowAction(
+                          key: const Key('conversation_summary_retry_button'),
+                          label: context.l10n.retry,
+                          busy: _reprocessing,
+                          onPressed: _reprocessing ? null : _onReprocess,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
           ],
         ),
@@ -577,6 +767,60 @@ class _ConversationListItemState extends State<ConversationListItem> {
   }
 
   /// The same length the detail page shows (`OmiDuration.compact`, hub audit #15).
+  bool get _isLive => conversationIsLiveIn(context, widget.conversation);
+
+  /// A v3 row that is not done shows one quiet line where its time goes: "Listening · 11m",
+  /// "Transcribing…" or "Writing summary…". It cross-fades in place as the conversation moves on.
+  Widget _buildMetaOrStatus(BuildContext context) {
+    final state = homeTileState(widget.conversation);
+    final l10n = context.l10n;
+    // One subtitle style for every Home row and state, so a row never changes size as it moves on.
+    final style = HomeRowShell.subtitleStyle;
+    if (widget.conversation.isTranscriptionAllowanceHeld) {
+      // SCA-6157 C (contract v5): held audio processes free after its capture month closes.
+      final c = widget.conversation;
+      return Text(
+          heldRecordingStatus(l10n, OmiDateFormat.of(context).localeName, c.startedAt ?? c.createdAt, clock.now()),
+          style: style,
+          maxLines: 1);
+    }
+    final Widget child = switch (state) {
+      ConversationTileState.live => Builder(
+          key: const ValueKey('conversation_row_status_live'),
+          builder: (context) {
+            Widget line(BuildContext context, String duration) {
+              // Keyed like the meta row's live length: the row's one live length, found the same way.
+              // An untitled live row already reads "Listening" as its title: the line under it says Live.
+              if (awaitsLiveTitle(widget.conversation, title: widget.conversation.structured.title.decodeString)) {
+                return Text([l10n.live, if (duration.isNotEmpty) duration].join(' · '),
+                    key: const Key('conversation_row_live_length'), style: style, maxLines: 1);
+              }
+              return Text(duration.isEmpty ? l10n.listening : l10n.listeningWithDuration(duration),
+                  key: const Key('conversation_row_live_length'), style: style, maxLines: 1);
+            }
+
+            if (ExperimentalDesign.of(context)) {
+              return LiveRunningLength.forConversation(
+                context,
+                conversation: widget.conversation,
+                builder: (context, length) =>
+                    line(context, length.isEmpty ? _getConversationDuration(context) : length),
+              );
+            }
+            return line(context, _getConversationDuration(context));
+          }),
+      // Home never warns about a step that is still running: a slow step has nothing for the reader
+      // to do, and a rewrite of a conversation that already has notes is not late (David, 2026-12-02).
+      // A step that fails leaves Home for Activity, with Try Again.
+      ConversationTileState.transcribing => Text(l10n.homeStepTranscribing,
+          key: const ValueKey('conversation_row_status_transcribing'), style: style, maxLines: 1),
+      ConversationTileState.writing => Text(l10n.writingSummaryStatus,
+          key: const ValueKey('conversation_row_status_writing'), style: style, maxLines: 1),
+      _ => KeyedSubtree(key: const ValueKey('conversation_row_meta'), child: _buildMetaRow(context)),
+    };
+    return OmiCrossFade(child: child);
+  }
+
   String _getConversationDuration(BuildContext context) {
     int durationSeconds = widget.conversation.getDurationInSeconds();
     if (durationSeconds <= 0) return '';
@@ -584,313 +828,47 @@ class _ConversationListItemState extends State<ConversationListItem> {
   }
 }
 
-/// A conversation card that swipes open to a round red delete button (#20038).
-///
-/// A short swipe leaves the row open with the button showing; tapping it asks [confirm], whose menu
-/// pops from the button. A swipe past [_askAt] of the row's width opens the row and asks straight
-/// away, as the old swipe-to-delete did. Tapping the open card, swiping it back or scrolling the list
-/// closes it. Once [confirm] says yes, the card slides away and [onDeleted] runs.
-class _SwipeDeleteRow extends StatefulWidget {
-  const _SwipeDeleteRow({required this.enabled, required this.confirm, required this.onDeleted, required this.child});
+class ConversationNewStatusIndicator extends StatelessWidget {
+  final String text;
 
-  final bool enabled;
-
-  /// Asks to delete; [anchor] is the delete button's rect on screen.
-  final Future<bool> Function(Rect anchor) confirm;
-  final VoidCallback onDeleted;
-  final Widget child;
-
-  @override
-  State<_SwipeDeleteRow> createState() => _SwipeDeleteRowState();
-}
-
-class _SwipeDeleteRowState extends State<_SwipeDeleteRow> with SingleTickerProviderStateMixin {
-  static const double _button = 44;
-  static const double _inset = 16;
-
-  /// How far the card rests open: the button and the air on either side of it.
-  static const double _open = _button + 2 * _inset;
-
-  /// Past this share of the row's width, letting go asks straight away.
-  static const double _askAt = 0.4;
-
-  /// How far the card is pulled aside, in logical pixels.
-  late final AnimationController _offset = AnimationController.unbounded(vsync: this);
-  final GlobalKey _buttonKey = GlobalKey();
-  ValueListenable<bool>? _scrolling;
-  double _width = 0;
-  bool _asking = false;
-
-  bool get _rtl => Directionality.of(context) == TextDirection.rtl;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final scrolling = Scrollable.maybeOf(context)?.position.isScrollingNotifier;
-    if (scrolling != _scrolling) {
-      _scrolling?.removeListener(_onScroll);
-      _scrolling = scrolling?..addListener(_onScroll);
-    }
-  }
-
-  @override
-  void didUpdateWidget(_SwipeDeleteRow oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!widget.enabled && _offset.value != 0) _settle(0);
-  }
-
-  @override
-  void dispose() {
-    _scrolling?.removeListener(_onScroll);
-    _offset.dispose();
-    super.dispose();
-  }
-
-  void _onScroll() {
-    if (_scrolling!.value && !_asking && _offset.value > 0) _settle(0);
-  }
-
-  Future<void> _settle(double to) =>
-      _offset.animateTo(to, duration: OmiMotion.of(context).standard, curve: Curves.easeOutCubic);
-
-  void _onDragUpdate(DragUpdateDetails details) {
-    if (_asking) return;
-    final delta = _rtl ? details.primaryDelta! : -details.primaryDelta!;
-    _offset.value = (_offset.value + delta).clamp(0.0, _width);
-  }
-
-  void _onDragEnd(DragEndDetails details) {
-    if (_asking) return;
-    final velocity = _rtl ? details.primaryVelocity! : -details.primaryVelocity!;
-    if (_offset.value >= _width * _askAt) {
-      _settle(_open);
-      _ask();
-      return;
-    }
-    final open = velocity > 300 || (velocity > -300 && _offset.value > _open / 2);
-    _settle(open ? _open : 0);
-  }
-
-  Future<void> _ask() async {
-    final box = _buttonKey.currentContext?.findRenderObject() as RenderBox?;
-    if (_asking || box == null) return;
-    _asking = true;
-    final confirmed = await widget.confirm(box.localToGlobal(Offset.zero) & box.size);
-    if (!mounted) return;
-    _asking = false;
-    if (!confirmed) {
-      _settle(0);
-      return;
-    }
-    await _offset.animateTo(_width, duration: OmiMotion.of(context).quick, curve: Curves.easeIn);
-    if (!mounted) return;
-    widget.onDeleted();
-    // The list drops the row in the next frame; if it is still here after that, show it closed.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _offset.value = 0;
-    });
-  }
+  const ConversationNewStatusIndicator({super.key, required this.text});
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        _width = constraints.maxWidth;
-        return GestureDetector(
-          onHorizontalDragUpdate: widget.enabled ? _onDragUpdate : null,
-          onHorizontalDragEnd: widget.enabled ? _onDragEnd : null,
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: Padding(
-                    padding: const EdgeInsetsDirectional.only(end: _inset),
-                    child: AnimatedBuilder(
-                      animation: _offset,
-                      builder: (context, child) {
-                        final t = Curves.easeOut.transform((_offset.value / _open).clamp(0.0, 1.0));
-                        return Opacity(
-                          opacity: t,
-                          child: Transform.scale(scale: 0.6 + 0.4 * t, child: child),
-                        );
-                      },
-                      child: Semantics(
-                        button: true,
-                        label: context.l10n.delete,
-                        child: GestureDetector(
-                          key: _buttonKey,
-                          behavior: HitTestBehavior.opaque,
-                          onTap: _ask,
-                          child: Container(
-                            key: const ValueKey('conversation_swipe_delete'),
-                            width: _button,
-                            height: _button,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(color: OmiColors.danger, shape: BoxShape.circle),
-                            child: const FaIcon(FontAwesomeIcons.trashCan, size: 17, color: Colors.white),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              AnimatedBuilder(
-                animation: _offset,
-                builder: (context, child) => Transform.translate(
-                  offset: Offset(_rtl ? _offset.value : -_offset.value, 0),
-                  child: Stack(
-                    children: [
-                      child!,
-                      // While open, a tap on the card closes it instead of opening the conversation.
-                      if (_offset.value > 0)
-                        Positioned.fill(
-                          child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _settle(0)),
-                        ),
-                    ],
-                  ),
-                ),
-                child: widget.child,
-              ),
-            ],
-          ),
+    return AmbientMotion(
+      builder: (context, active, phase) {
+        return Opacity(
+          opacity: active && phase.isOdd ? 0.2 : 1,
+          child: Text(text),
         );
       },
     );
   }
 }
 
-class ConversationNewStatusIndicator extends StatefulWidget {
-  final String text;
-
-  const ConversationNewStatusIndicator({super.key, required this.text});
-
-  @override
-  State<ConversationNewStatusIndicator> createState() => _ConversationNewStatusIndicatorState();
-}
-
-class _ConversationNewStatusIndicatorState extends State<ConversationNewStatusIndicator>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _opacityAnim;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      duration: const Duration(milliseconds: 1000), // Blink every half second
-      vsync: this,
-    )..repeat(reverse: true);
-    _opacityAnim = Tween<double>(begin: 1.0, end: 0.2).animate(_controller);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return FadeTransition(opacity: _opacityAnim, child: Text(widget.text));
-  }
-}
-
 /// Animated merging indicator that pulses to show conversations are being merged
-class MergingIndicator extends StatefulWidget {
+class MergingIndicator extends StatelessWidget {
   const MergingIndicator({super.key});
 
   @override
-  State<MergingIndicator> createState() => _MergingIndicatorState();
-}
-
-class _MergingIndicatorState extends State<MergingIndicator> with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _opacityAnim;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(duration: const Duration(milliseconds: 1200), vsync: this)..repeat(reverse: true);
-    _opacityAnim = Tween<double>(
-      begin: 1.0,
-      end: 0.4,
-    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    return FadeTransition(
-      opacity: _opacityAnim,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.merge_rounded, color: Colors.white, size: 18),
-          const SizedBox(width: 8),
-          Text(
-            context.l10n.mergingStatus,
-            style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Two or more locked rows in a row on the free plan: one frosted card holding all of them, with a
-/// single usage action instead of one per row. A lone locked row stays a
-/// [ConversationListItem] with its own [OmiLockedPreview].
-class LockedConversationRun extends StatelessWidget {
-  const LockedConversationRun({super.key, required this.conversations, required this.date});
-
-  final List<ServerConversation> conversations;
-  final DateTime date;
-
-  Future<void> _openUsage(BuildContext context) async {
-    // Same as a lone locked row's action: while merging, a locked row can't be picked.
-    if (context.read<ConversationProvider>().isSelectionModeActive) {
-      HapticFeedback.lightImpact();
-      OmiFeedback.info(context, context.l10n.conversationCannotBeMerged);
-      return;
-    }
-    if (!context.read<UsageProvider>().showSubscriptionUI) return;
-    routeToPage(context, const UsagePage());
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 8, left: 16, right: 16),
-      child: OmiLockedPreview(
-        key: const Key('locked_conversation_run'),
-        // Each row keeps its own long-press menu, swipe-to-delete and selection handling.
-        interactive: true,
-        status: context.l10n.statusPending,
-        label: context.l10n.viewUsage,
-        onPressed: () => _openUsage(context),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final (index, conversation) in conversations.indexed) ...[
-              if (index > 0) const SizedBox(height: 8),
-              ConversationListItem(
-                key: ValueKey('locked_${conversation.id}'),
-                conversation: conversation,
-                date: date,
-                conversationIdx: -1,
-                inLockedRun: true,
+    return AmbientMotion(
+      builder: (context, active, phase) {
+        return Opacity(
+          opacity: active && phase.isOdd ? 0.4 : 1,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.merge_rounded, color: Colors.white, size: 18),
+              const SizedBox(width: 8),
+              Text(
+                context.l10n.mergingStatus,
+                style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
               ),
             ],
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }

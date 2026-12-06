@@ -2,10 +2,15 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:omi/backend/http/api/conversations.dart';
+import 'package:omi/backend/http/api/sync_upload_refusal.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
+import 'package:omi/services/wals/wal_coverage_waits.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 SyncRateLimiter get limiter => SyncRateLimiter.instance;
@@ -14,8 +19,135 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
+    limiter.clockForTesting = null;
     limiter.clear();
   });
+
+  test('dispatch holds double Retry-After to one hour and clear resets the backoff', () {
+    for (final seconds in [60, 120, 240, 480, 960, 1920, 3600, 3600]) {
+      limiter.markDispatchHoldLimited(retryAfterSeconds: 60);
+      expect(limiter.activeRetryAfterSeconds, inInclusiveRange(seconds - 1, seconds));
+    }
+
+    // Successful uploads call clear() on the account limiter.
+    limiter.clear();
+    limiter.markDispatchHoldLimited(retryAfterSeconds: 60);
+    expect(limiter.activeRetryAfterSeconds, inInclusiveRange(59, 60));
+  });
+
+  test('a hold right after the cooldown expires keeps growing the backoff', () {
+    // Real flow: the next upload only runs once the cooldown has expired, so a
+    // fence that is still held answers just after expiry.
+    var now = DateTime(2026, 10, 26);
+    limiter.clockForTesting = () => now;
+    for (final seconds in [60, 120, 240, 480]) {
+      limiter.markDispatchHoldLimited(retryAfterSeconds: 60);
+      expect(limiter.activeRetryAfterSeconds, seconds);
+      now = now.add(Duration(seconds: seconds + 1));
+    }
+  });
+
+  test('dispatch hold backoff resets after a quiet gap of twice the last cooldown', () {
+    var now = DateTime(2026, 10, 26);
+    limiter.clockForTesting = () => now;
+    limiter.markDispatchHoldLimited(retryAfterSeconds: 60);
+    now = now.add(const Duration(seconds: 61));
+    limiter.markDispatchHoldLimited(retryAfterSeconds: 60);
+    expect(limiter.activeRetryAfterSeconds, 120);
+
+    now = now.add(const Duration(seconds: 120 + 241));
+    limiter.markDispatchHoldLimited(retryAfterSeconds: 60);
+    expect(limiter.activeRetryAfterSeconds, 60);
+  });
+
+  test('successful upload resets the dispatch hold backoff', () async {
+    var now = DateTime(2026, 10, 26);
+    limiter.clockForTesting = () => now;
+    limiter.markDispatchHoldLimited(retryAfterSeconds: 60);
+    limiter.markDispatchHoldLimited(retryAfterSeconds: 60);
+    expect(limiter.dispatchHoldBackoffLevelForTesting, 2);
+    now = now.add(const Duration(seconds: 121));
+
+    final gate = SyncUploadGate(
+      limiter: limiter,
+      fairUseStatusLoader: () async => null,
+      uploader: (
+        files, {
+        onUploadProgress,
+        conversationId,
+        captureEvidence,
+        recordingSessionId,
+        audioStartSeconds,
+        audioEndSeconds,
+        claimLiveCapture = false,
+        geolocation,
+      }) async =>
+          UploadFilesResult.queued('job-after-hold'),
+    );
+
+    await gate.upload([]);
+
+    expect(limiter.dispatchHoldBackoffLevelForTesting, 0);
+    limiter.markDispatchHoldLimited(retryAfterSeconds: 60);
+    expect(limiter.activeRetryAfterSeconds, 60);
+  });
+
+  for (final on in [false, true]) {
+    test(
+        on
+            ? 'keep_cooldown_after_upload on: upload success preserves a receipt poll cooldown installed while sending'
+            : 'keep_cooldown_after_upload off (baseline): upload success clears a non-edge cooldown installed while sending',
+        () async {
+      ReliabilityExperiments.overrideForTesting(on ? {'keep_cooldown_after_upload'} : {});
+      addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+      final gate = SyncUploadGate(
+        limiter: limiter,
+        fairUseStatusLoader: () async => null,
+        uploader: (files,
+            {onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation}) async {
+          limiter.markLimited(retryAfterSeconds: 60, reason: RateLimitReason.backendBusy);
+          return UploadFilesResult.queued('accepted');
+        },
+      );
+      expect((await gate.upload([])).jobId, 'accepted');
+      expect(limiter.isLimited, on);
+      expect(limiter.reason, on ? RateLimitReason.backendBusy : isNull);
+      limiter.clear();
+    });
+
+    test(
+        'keep_cooldown_after_upload ${on ? 'on' : 'off (baseline)'}: an edge throttle installed while sending survives',
+        () async {
+      ReliabilityExperiments.overrideForTesting(on ? {'keep_cooldown_after_upload'} : {});
+      addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+      final gate = SyncUploadGate(
+        limiter: limiter,
+        fairUseStatusLoader: () async => null,
+        uploader: (files,
+            {onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation}) async {
+          limiter.markLimited(retryAfterSeconds: 60, reason: RateLimitReason.edgeThrottle);
+          return UploadFilesResult.queued('accepted');
+        },
+      );
+      expect((await gate.upload([])).jobId, 'accepted');
+      expect(limiter.reason, RateLimitReason.edgeThrottle);
+      limiter.clear();
+    });
+  }
 
   test('stale persisted fair-use cooldown self-heals before upload', () async {
     SharedPreferencesUtil().saveInt('syncRateLimitedUntilMs', DateTime.now().millisecondsSinceEpoch - 1000);
@@ -286,6 +418,104 @@ void main() {
     expect(limiter.reason, RateLimitReason.backendBusy);
   });
 
+  SyncUploadGate failingGate(SyncUploadHttpException error) => SyncUploadGate(
+        limiter: limiter,
+        fairUseStatusLoader: () async => null,
+        uploader: (files,
+            {onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation}) async {
+          throw error;
+        },
+      );
+
+  test('a recording-scoped 503 wait never pauses the account drain', () async {
+    final gate = failingGate(const SyncUploadHttpException(
+      503,
+      'Server is temporarily unavailable',
+      retryAfterSeconds: 30,
+      reasonCode: 'record_capture_pending',
+    ));
+
+    await Future.wait([
+      expectLater(gate.upload([], recordingGroup: 'waiting'), throwsA(isA<SyncUploadHttpException>())),
+      expectLater(gate.upload([], recordingGroup: 'waiting'), throwsA(isA<SyncRecordingWaitException>())),
+    ]);
+
+    expect(gate.isRecordingWaiting(recordingGroup: 'other'), isFalse);
+    expect(limiter.isLimited, isFalse);
+  });
+
+  test('single-file coverage recovery preserves the sibling recording wait', () async {
+    final prefs = SharedPreferencesUtil();
+    await prefs.saveString('uid', 'recovery-test-owner');
+    final now = DateTime.now();
+    final file = File('due.bin');
+    final waits = WalCoverageWaits(
+      () => now.subtract(const Duration(days: 2)),
+      prefs.getString,
+      prefs.saveString,
+    );
+    await waits.remember(
+        prefs.uid,
+        [
+          {'name': 'due.bin', 'sha256': 'a' * 64}
+        ],
+        'test',
+        null,
+        30);
+    final recordingWaits = RecordingWaitDeferrals(() => now);
+    await recordingWaits.defer({'group:shared'}, 90);
+    final gate = SyncUploadGate(
+      limiter: limiter,
+      fairUseStatusLoader: () async => null,
+      recordingWaits: recordingWaits,
+      uploader: (files,
+              {onUploadProgress,
+              conversationId,
+              captureEvidence,
+              recordingSessionId,
+              audioStartSeconds,
+              audioEndSeconds,
+              claimLiveCapture = false,
+              geolocation}) async =>
+          UploadFilesResult.queued('recovery-receipt'),
+    );
+
+    expect((await gate.upload([file], recordingGroup: 'shared')).jobId, 'recovery-receipt');
+    await expectLater(
+      gate.upload([File('sibling.bin')], recordingGroup: 'shared'),
+      throwsA(isA<SyncRecordingWaitException>()),
+    );
+  });
+
+  test('an unscoped 503 with Retry-After still pauses the account', () async {
+    final gate = failingGate(const SyncUploadHttpException(
+      503,
+      'Server is temporarily unavailable',
+      retryAfterSeconds: 30,
+    ));
+
+    await expectLater(gate.upload([]), throwsA(isA<SyncUploadHttpException>()));
+
+    expect(limiter.isLimited, isTrue);
+    expect(limiter.reason, RateLimitReason.backendBusy);
+  });
+
+  test('only the closed record_capture_pending body code is read from a 5xx', () {
+    expect(
+      syncUploadServerWaitReasonCode(http.Response('{"code":"record_capture_pending","detail":"x"}', 503)),
+      'record_capture_pending',
+    );
+    expect(syncUploadServerWaitReasonCode(http.Response('{"code":"sync_dispatch_unavailable"}', 503)), isNull);
+    expect(syncUploadServerWaitReasonCode(http.Response('Service Unavailable', 503)), isNull);
+  });
+
   test('one generic 429 closes admission and caps capacity backoff at 24 hours', () async {
     var uploads = 0;
     final gate = SyncUploadGate(
@@ -466,6 +696,14 @@ void main() {
     expect(RecordingUploadTelemetry.failureClass(const SyncUploadHttpException(503, 'server')), 'server');
   });
 
+  test('a connection dropped by a network switch is a network failure, not unknown', () {
+    final uri = Uri.parse('https://api.omi.me/v2/sync-local-files');
+    expect(
+        RecordingUploadTelemetry.failureClass(http.ClientException("Can't assign requested address", uri)), 'network');
+    expect(RecordingUploadTelemetry.failureClass(http.ClientException('Broken pipe', uri)), 'network');
+    expect(RecordingUploadTelemetry.failureClass(const SyncUploadHttpException(400, 'refused')), 'unknown');
+  });
+
   test('telemetry failure never changes an accepted upload', () async {
     final gate = SyncUploadGate(
       limiter: limiter,
@@ -497,5 +735,61 @@ void main() {
 
     expect(SharedPreferencesUtil().getInt('syncRateLimitedUntilMs'), 0);
     expect(SharedPreferencesUtil().getInt('syncBackfillLimitedUntilMs'), 0);
+  });
+
+  test('a 5xx with Retry-After installs the account cooldown instead of failing every batch', () async {
+    // Sync dispatch unavailable behind an account gate: the server scopes the
+    // pause via Retry-After on an otherwise-unscoped 503. The next upload must
+    // be refused client-side rather than re-sending the same doomed batch.
+    var uploads = 0;
+    final gate = SyncUploadGate(
+      limiter: limiter,
+      fairUseStatusLoader: () async => null,
+      uploader: (files,
+          {onUploadProgress,
+          conversationId,
+          captureEvidence,
+          recordingSessionId,
+          audioStartSeconds,
+          audioEndSeconds,
+          claimLiveCapture = false,
+          geolocation}) async {
+        uploads++;
+        throw const SyncUploadHttpException(503, 'Server is temporarily unavailable', retryAfterSeconds: 30);
+      },
+    );
+
+    await expectLater(gate.upload([]), throwsA(isA<SyncUploadHttpException>()));
+    expect(uploads, 1);
+    expect(limiter.isLimited, isTrue);
+    expect(limiter.reason, RateLimitReason.backendBusy);
+    expect(limiter.activeRetryAfterSeconds, lessThanOrEqualTo(30));
+
+    await expectLater(gate.upload([]), throwsA(isA<SyncRateLimitedException>()));
+    expect(uploads, 1, reason: 'the cooldown stops the drain before another body upload');
+  });
+
+  test('a 5xx without Retry-After does not install a cooldown', () async {
+    // Platform-generated 503s carry no pacing; the drain's own inter-batch
+    // pause covers them, and the limiter must stay clear so the next batch
+    // still gets a chance.
+    final gate = SyncUploadGate(
+      limiter: limiter,
+      fairUseStatusLoader: () async => null,
+      uploader: (files,
+              {onUploadProgress,
+              conversationId,
+              captureEvidence,
+              recordingSessionId,
+              audioStartSeconds,
+              audioEndSeconds,
+              claimLiveCapture = false,
+              geolocation}) async =>
+          throw const SyncUploadHttpException(503, 'Server is temporarily unavailable'),
+    );
+
+    await expectLater(gate.upload([]), throwsA(isA<SyncUploadHttpException>()));
+
+    expect(limiter.isLimited, isFalse);
   });
 }

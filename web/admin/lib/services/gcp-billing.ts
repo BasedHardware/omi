@@ -14,8 +14,10 @@ import { BigQuery } from "@google-cloud/bigquery";
 // Credentials: GCP_BILLING_SA_JSON (service-account JSON string) or ambient
 // ADC. The Firebase admin SA is NOT assumed to have BigQuery access.
 
-const DEFAULT_BILLING_TABLE =
-  "based-hardware.gcp_billing_export.gcp_billing_export_resource_v1_01B287_9348DC_02D256";
+// The billing-export table is deployment configuration (GCP_BILLING_TABLE,
+// set from the prod GitHub environment variable of the same name in
+// .github/workflows/gcp_admin.yml). Without it the GCP spend series is
+// unavailable rather than read from a hard-coded table.
 
 // Services whose spend is LLM inference (split by the LLM usage mix rather
 // than the general activity mix downstream).
@@ -28,6 +30,14 @@ export interface GcpDailyCost {
   llmNetUsd: number; // Vertex/Gemini portion of netUsd
   /** Net USD by GCP service for this day (one-time incident detection). */
   services?: Record<string, number>;
+  /** The prepaid Vertex reserved-capacity SKU (Provisioned Throughput), net.
+   * Already inside netUsd/llmNetUsd; carried separately so the variable-margin
+   * tile can exclude it (David 2026-10-23) without a second billing read. */
+  vertexReservedUsd?: number;
+  /** Net USD on the development project (`DEV_PROJECT_ID`) for the day, all
+   * services. Excluded from the variable margin (David 2026-11-02); the
+   * all-in stack keeps counting it and names it on its own line. */
+  devNetUsd?: number;
 }
 
 export interface GcpServiceCost {
@@ -42,6 +52,12 @@ export interface GcpBillingSnapshot {
   windowStart: string;
   windowEnd: string; // inclusive; always D-2 or older
 }
+
+/** The development GCP project. Its spend is not production cost: the variable
+ * margin excludes it and shows it on its own line. Override with
+ * OMI_TV_DEV_PROJECT_ID; the default is the dev project in infrastructure/opentofu. */
+export const DEV_PROJECT_ID =
+  process.env.OMI_TV_DEV_PROJECT_ID || "based-hardware-dev";
 
 let client: BigQuery | null = null;
 
@@ -69,7 +85,7 @@ export function getGcpBillingClient(): BigQuery | null {
 }
 
 export function billingTable(): string {
-  return process.env.GCP_BILLING_TABLE || DEFAULT_BILLING_TABLE;
+  return (process.env.GCP_BILLING_TABLE || "").trim();
 }
 
 // Exported for tests.
@@ -80,17 +96,29 @@ export function isLlmService(service: string): boolean {
 export async function fetchGcpBilling(
   days: number
 ): Promise<GcpBillingSnapshot | null> {
+  const table = billingTable();
+  if (!table) {
+    console.error("GCP billing unavailable: GCP_BILLING_TABLE is not set");
+    return null;
+  }
   const bq = getGcpBillingClient();
   if (!bq) return null;
 
-  // Inclusive end at D-2; start so the series still spans `days` days.
+  // Inclusive end at D-2; start so the series still spans `days` days. The
+  // reserved-capacity column matches the FinOps component classifier's SKU
+  // rule verbatim (backend/scripts/finops/gcp_component_classifier.sql), so
+  // the two never drift on what "prepaid Vertex reserved" means.
   const query = `
     SELECT
       FORMAT_DATE('%F', DATE(usage_start_time)) AS day,
       service.description AS service,
       ROUND(SUM(cost) + SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)), 2) AS net_usd,
-      ROUND(SUM(cost), 2) AS gross_usd
-    FROM \`${billingTable()}\`
+      ROUND(SUM(cost), 2) AS gross_usd,
+      ROUND(SUM(IF(sku.description LIKE 'Vertex AI: Provisioned Throughput%',
+                  cost + IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0), 0)), 2) AS reserved_usd,
+      ROUND(SUM(IF(project.id = @devProject,
+                  cost + IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0), 0)), 2) AS dev_net_usd
+    FROM \`${table}\`
     WHERE _PARTITIONTIME >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL @scanDays DAY)
       AND usage_start_time >= TIMESTAMP_SUB(TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), DAY), INTERVAL @windowDays DAY)
       AND usage_start_time < TIMESTAMP_SUB(TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), DAY), INTERVAL 1 DAY)
@@ -99,7 +127,11 @@ export async function fetchGcpBilling(
   try {
     const [rows] = await bq.query({
       query,
-      params: { scanDays: days + 7, windowDays: days + 1 },
+      params: {
+        scanDays: days + 7,
+        windowDays: days + 1,
+        devProject: DEV_PROJECT_ID,
+      },
       location: "US",
     });
 
@@ -110,18 +142,25 @@ export async function fetchGcpBilling(
       service: string;
       net_usd: number;
       gross_usd: number;
+      reserved_usd: number | null;
+      dev_net_usd: number | null;
     }[]) {
       const entry = dailyMap.get(row.day) ?? {
         date: row.day,
         netUsd: 0,
         grossUsd: 0,
         llmNetUsd: 0,
+        vertexReservedUsd: 0,
+        devNetUsd: 0,
       };
       entry.netUsd += row.net_usd;
       entry.services = entry.services ?? {};
       entry.services[row.service] =
         (entry.services[row.service] ?? 0) + row.net_usd;
       entry.grossUsd += row.gross_usd;
+      entry.vertexReservedUsd =
+        (entry.vertexReservedUsd ?? 0) + (row.reserved_usd ?? 0);
+      entry.devNetUsd = (entry.devNetUsd ?? 0) + (row.dev_net_usd ?? 0);
       const llm = isLlmService(row.service);
       if (llm) entry.llmNetUsd += row.net_usd;
       dailyMap.set(row.day, entry);
@@ -143,6 +182,8 @@ export async function fetchGcpBilling(
       d.netUsd = round(d.netUsd);
       d.grossUsd = round(d.grossUsd);
       d.llmNetUsd = round(d.llmNetUsd);
+      d.vertexReservedUsd = round(d.vertexReservedUsd ?? 0);
+      d.devNetUsd = round(d.devNetUsd ?? 0);
     }
     const services = Array.from(serviceMap.values())
       .map((s) => ({ ...s, netUsd: round(s.netUsd) }))

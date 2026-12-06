@@ -9,21 +9,36 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
-import 'package:omi/pages/conversations/auto_sync_page.dart';
-import 'package:omi/pages/conversations/sync_page.dart';
+import 'package:omi/pages/capture/connect.dart';
+import 'package:omi/pages/conversations/on_the_way_page.dart';
+import 'package:omi/pages/settings/device/device_catching_up_card.dart';
+import 'package:omi/services/pending_work/pending_work_store.dart';
+import 'package:omi/pages/conversations/sync_pending_work.dart';
 import 'package:omi/pages/home/firmware_update.dart';
 import 'package:omi/pages/home/omiglass_ota_update.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart';
 import 'package:omi/pages/settings/device/device_control_sheets.dart';
 import 'package:omi/pages/settings/device/device_info_groups.dart';
+import 'package:omi/pages/settings/device/device_live_sections.dart';
+import 'package:omi/pages/settings/device/heard_today.dart';
+import 'package:omi/pages/episodes/episode_presentation.dart';
+import 'package:omi/pages/episodes/live_episode_page.dart';
+import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/providers/episode_provider.dart';
 import 'package:omi/pages/settings/device/device_page_header.dart';
 import 'package:omi/pages/settings/device_diagnostics.dart';
+import 'package:omi/pages/settings/transcription_settings_page.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/wals/wal.dart';
+import 'package:omi/utils/sync/audio_pipeline_status.dart';
 import 'package:omi/services/devices.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/rayban_meta_connection.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/intercom.dart';
 import 'package:omi/utils/device.dart';
@@ -31,6 +46,7 @@ import 'package:omi/utils/error_message.dart';
 import 'package:omi/utils/firmware_update_build_policy.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
+import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/platform/platform_service.dart';
@@ -41,7 +57,10 @@ import 'package:omi/utils/platform/platform_service.dart';
 /// the home-screen quick action, and (through the `ConnectedDevice` alias in
 /// `pages/home/device.dart`) the header battery pill.
 class DeviceSettings extends StatefulWidget {
-  const DeviceSettings({super.key});
+  const DeviceSettings({super.key, this.pendingWork});
+
+  /// Defaults to the same shared server view used by Home and the bell.
+  final PendingWorkStore? pendingWork;
 
   @override
   State<DeviceSettings> createState() => _DeviceSettingsState();
@@ -61,6 +80,8 @@ class _DeviceSettingsState extends State<DeviceSettings> {
 
   CaptureProvider? _captureProvider;
 
+  PendingWorkStore get _pendingWork => widget.pendingWork ?? PendingWorkStore.instance;
+
   double _dimRatio = 100.0;
   bool _isDimRatioLoaded = false;
   bool? _hasDimmingFeature;
@@ -74,6 +95,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
   bool _isFindingDevice = false;
 
   bool _autoSyncOfflineRecordings = SharedPreferencesUtil().autoSyncOfflineRecordings;
+  bool _syncAlertsEnabled = SharedPreferencesUtil().syncAlertsEnabled;
   bool _omiButtonActionsEnabled = SharedPreferencesUtil().omiButtonActionsEnabled;
 
   Future<String>? _rayBanMetaCameraStatusFuture;
@@ -84,6 +106,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
+      unawaited(_pendingWork.refresh());
       // Register for streaming metrics right away, so an early unmount cannot race the
       // async device-info fetch below and leak the listener.
       _captureProvider = _maybeProvider<CaptureProvider>(context, listen: false);
@@ -289,14 +312,6 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     routeToPage(context, FirmwareUpdate(device: provider.pairedDevice, isRollback: true));
   }
 
-  void _openOfflineSync(DeviceProvider provider) {
-    if (!provider.isDeviceStorageSupport) {
-      showOmiAlert(context, title: context.l10n.v2Undetected, message: context.l10n.v2UndetectedMessage);
-      return;
-    }
-    routeToPage(context, provider.supportsMultiFileSync ? const AutoSyncPage() : const SyncPage());
-  }
-
   Future<void> _openChargingHelp(DeviceProvider provider) async {
     final deviceName = provider.pairedDevice?.name ?? 'DevKit1';
     if (PlatformService.isIntercomSupported) {
@@ -306,7 +321,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     final String url;
     if (deviceName == 'Omi DevKit 2') {
       url = 'https://www.omi.me/pages/charging-devkit2';
-    } else if (deviceName == 'Omi') {
+    } else if (DeviceUtils.isDefaultOmiName(deviceName)) {
       url = 'https://www.omi.me/pages/charging-omi';
     } else {
       url = 'https://www.omi.me/pages/charging';
@@ -317,11 +332,53 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     }
   }
 
+  /// Drops the link and stops reconnecting to it, but keeps the device set up and saved: for
+  /// someone moving between several devices. Undone by connecting again, so it asks nothing.
+  Future<void> _disconnectDevice(DeviceProvider provider) async {
+    final deviceId = provider.connectedDevice?.id ?? SharedPreferencesUtil().btDevice.id;
+    if (deviceId.isEmpty) return;
+    provider.markDisconnectIntentional(deviceId);
+    try {
+      await ServiceManager.instance().device.disconnectDevice(deviceId, userInitiated: true);
+    } catch (_) {} // omi-ux-allow: silent-catch -- reconnect is already disarmed; the page shows Disconnected
+    provider.setIsConnected(false);
+    provider.updateConnectingStatus(false);
+    if (!mounted) return;
+    OmiFeedback.info(context, context.l10n.disconnected);
+  }
+
+  /// The Connect page: every device set up for this app, nearby first, and Pair a New Device. Back
+  /// here, the (possibly different) device's info and its LED and mic controls are read again.
+  Future<void> _openConnect() async {
+    await routeToPage(context, ConnectDevicePage(onConnected: _leaveConnect));
+    if (!mounted) return;
+    final provider = context.read<DeviceProvider>();
+    if (!provider.isConnected) return;
+    setState(() {
+      _hasDimmingFeature = null;
+      _hasMicGainFeature = null;
+      _isDimRatioLoaded = false;
+      _isMicGainLoaded = false;
+    });
+    await provider.getDeviceInfo(forceRefresh: true);
+    if (!mounted) return;
+    await _loadDeviceFeatures();
+  }
+
+  void _leaveConnect() {
+    if (mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
+  }
+
   // Forget and unpair. Neither can be undone, so both confirm every time (ux-contract §4).
 
-  Future<void> _clearStoredDevice() async {
-    await SharedPreferencesUtil().btDeviceSet(BtDevice(id: '', name: '', type: DeviceType.omi, rssi: 0));
-    SharedPreferencesUtil().deviceName = '';
+  /// Forgets the active device and [deviceId] (the connected one, should it differ), in the saved
+  /// list as well: the pairing screen builds its rows from that list.
+  Future<void> _clearStoredDevice(String? deviceId) async {
+    final preferences = SharedPreferencesUtil();
+    for (final id in {preferences.btDevice.id, deviceId ?? ''}) {
+      await preferences.btDeviceForget(id);
+    }
+    preferences.deviceName = '';
   }
 
   void _leavePage() {
@@ -342,7 +399,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     // Read the id before the stored device is cleared.
     final deviceId = provider.connectedDevice?.id ?? SharedPreferencesUtil().btDevice.id;
     if (deviceId.isNotEmpty) provider.markDisconnectIntentional(deviceId);
-    await _clearStoredDevice();
+    await _clearStoredDevice(deviceId);
     // Fully tear down the connection, transport and native service.
     if (deviceId.isNotEmpty) {
       await ServiceManager.instance().device.forgetDevice(deviceId);
@@ -370,8 +427,8 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     );
     if (!confirmed) return;
 
-    await _clearStoredDevice();
     final device = provider.connectedDevice;
+    await _clearStoredDevice(device?.id);
     if (device != null) {
       provider.markDisconnectIntentional(device.id);
       final connection = await ServiceManager.instance().device.ensureConnection(device.id);
@@ -459,7 +516,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     final paired = provider.pairedDevice;
     final connected = provider.connectedDevice;
     final isRayBan = paired?.type == DeviceType.raybanMeta;
-    final pendingSeconds = _maybeProvider<SyncProvider>(context)?.missingWalsInSeconds ?? 0;
+    final pendingSeconds = context.select<SyncProvider?, int>((s) => s?.missingWalsInSeconds ?? 0);
     // getDeviceInfo() leaves pairedDevice as BtDevice.empty() (id '') when nothing is remembered;
     // native diagnostics are keyed by device id, so an empty id has no history to send.
     final diagnosticsId = (paired?.id.isNotEmpty ?? false) ? paired!.id : connected?.id;
@@ -469,8 +526,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
       children: [
         // The interactive tutorial teaches CV1 button behaviour. DevKit, Glass and Neo share
         // DeviceType.omi, so gate on the GATT model as well.
-        if (connected?.type == DeviceType.omi &&
-            DeviceUtils.isOmiCv1(modelNumber: paired?.modelNumber, deviceName: connected?.name))
+        if (provider.supportsInteractiveTutorial)
           OmiSettingsRow(
             leading: const FaIcon(FontAwesomeIcons.graduationCap),
             title: l10n.deviceTutorial,
@@ -512,7 +568,14 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           title: l10n.offlineSync,
           trailing: pendingSeconds > 0 ? _PendingSyncChip(seconds: pendingSeconds) : null,
           showChevron: true,
-          onTap: () => _openOfflineSync(provider),
+          onTap: () => openDeviceOfflineSync(context, provider),
+        ),
+        // Language is chosen in one place; the device page links to it.
+        OmiSettingsRow(
+          key: const Key('device_transcription_language'),
+          leading: const FaIcon(FontAwesomeIcons.language),
+          title: l10n.transcriptionLanguage,
+          onTap: () => routeToPage(context, const TranscriptionSettingsPage()),
         ),
         // Omi devices only: opt out of syncing offline recordings automatically on connect.
         if (paired?.type == DeviceType.omi)
@@ -524,6 +587,25 @@ class _DeviceSettingsState extends State<DeviceSettings> {
             onChanged: (value) {
               setState(() => _autoSyncOfflineRecordings = value);
               SharedPreferencesUtil().autoSyncOfflineRecordings = value;
+            },
+          ),
+        // Pendant stall alerts (#15501): the kill switch for the watchdog's
+        // out-of-app notification. On by default — silent multi-day loss is
+        // the failure it exists for. While stalled, the subtitle says so.
+        if (paired?.type == DeviceType.omi || paired?.type == DeviceType.friendPendant)
+          OmiSettingsRow.toggle(
+            key: const Key('sync_health_alerts_toggle'),
+            leading: const FaIcon(FontAwesomeIcons.bell),
+            title: l10n.syncHealthAlerts,
+            subtitle: provider.isSyncStalled
+                ? l10n.activityAttentionSyncStalledSubtitle(
+                    provider.syncHealth?.timeSinceLastSync?.inHours ?? SyncHealthWatchdog.stallThreshold.inHours,
+                  )
+                : l10n.syncHealthAlertsDescription,
+            value: _syncAlertsEnabled,
+            onChanged: (value) {
+              setState(() => _syncAlertsEnabled = value);
+              SharedPreferencesUtil().syncAlertsEnabled = value;
             },
           ),
         // Native diagnostics persist per device, so a disconnected pendant can still send its
@@ -547,6 +629,22 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     final l10n = context.l10n;
     return OmiSettingsGroup(
       children: [
+        // Disconnect keeps the device for later; Forget removes it from the app.
+        if (provider.isConnected)
+          OmiSettingsRow(
+            key: const Key('disconnect_device_button'),
+            leading: const FaIcon(FontAwesomeIcons.plug),
+            title: l10n.disconnectDevice,
+            showChevron: false,
+            onTap: () => _disconnectDevice(provider),
+          )
+        else
+          OmiSettingsRow(
+            key: const Key('connect_device_button'),
+            leading: const FaIcon(FontAwesomeIcons.bluetooth),
+            title: l10n.connectDevice,
+            onTap: _openConnect,
+          ),
         OmiSettingsRow(
           key: const Key('forget_device_button'),
           leading: const FaIcon(FontAwesomeIcons.linkSlash),
@@ -571,10 +669,19 @@ class _DeviceSettingsState extends State<DeviceSettings> {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<DeviceProvider>();
-    final capture = _maybeProvider<CaptureProvider>(context);
+    final capture = context.read<CaptureProvider?>();
+    // Audio metrics/transcript notifications must not rebuild the settings page.
+    final (deviceSource, devicePaused, canPause) = context.select<CaptureProvider?, (String?, bool, bool)>(
+      (c) => (c?.liveCaptureSource, c?.isPaused ?? false, c != null && EpisodePresentation.canPause(c)),
+    );
     final paired = provider.pairedDevice;
     final connected = provider.connectedDevice;
+    final showUnknownBattery = provider.isConnected &&
+        connected != null &&
+        DeviceConnectionFactory.resolveDeviceType(paired?.id == connected.id ? paired! : connected) == DeviceType.omi;
     const gap = SizedBox(height: OmiSpacing.xxl);
+
+    final deviceStreaming = capture != null && deviceSource != null && deviceSource != 'phone';
 
     return Scaffold(
       backgroundColor: OmiColors.surface0,
@@ -582,10 +689,26 @@ class _DeviceSettingsState extends State<DeviceSettings> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, 48),
         children: [
-          DevicePageHeader(pairedDevice: paired, connectedDevice: connected),
+          DevicePageHeader(
+            pairedDevice: paired,
+            connectedDevice: connected,
+            listening: connected != null && deviceStreaming && !devicePaused,
+            paused: connected != null && deviceStreaming && devicePaused,
+          ),
           const SizedBox(height: OmiSpacing.xl),
-          if (connected != null && provider.batteryLevel > 0) ...[
-            DeviceBatteryGroup(batteryLevel: provider.batteryLevel, isCharging: provider.isCharging),
+          _liveSections(
+            connected: connected != null,
+            batteryLevel: connected == null
+                ? -1
+                : showUnknownBattery
+                    ? provider.settingsBatteryLevel
+                    : provider.displayBatteryLevel,
+            isCharging: connected != null && provider.isCharging,
+            showUnknownBattery: showUnknownBattery,
+            batteryStuck: connected != null && provider.batteryReadingStuck,
+          ),
+          if (deviceStreaming && canPause) ...[
+            DeviceControlsGroup(paused: devicePaused, onToggle: () => _togglePause(capture)),
             gap,
           ],
           if (provider.isConnected)
@@ -602,13 +725,230 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           ),
           gap,
           _forgetGroup(provider),
-          if (connected != null && capture != null && capture.havingRecordingDevice) ...[
-            gap,
-            DeviceStreamingMetrics(bleReceiveKbps: capture.bleReceiveRateKbps, wsSendKbps: capture.wsSendRateKbps),
-          ],
+          if (connected != null)
+            Builder(builder: (context) {
+              final metrics = context.select<CaptureProvider?, (bool, double, double)>(
+                (c) => c == null || !c.havingRecordingDevice
+                    ? (false, 0, 0)
+                    : (true, c.bleReceiveRateKbps, c.wsSendRateKbps),
+              );
+              return metrics.$1
+                  ? Column(children: [
+                      gap,
+                      DeviceStreamingMetrics(bleReceiveKbps: metrics.$2, wsSendKbps: metrics.$3),
+                    ])
+                  : const SizedBox.shrink();
+            }),
         ],
       ),
     );
+  }
+}
+
+extension _DeviceLiveSections on _DeviceSettingsState {
+  Widget _liveSections({
+    required bool connected,
+    required int batteryLevel,
+    required bool isCharging,
+    required bool showUnknownBattery,
+    bool batteryStuck = false,
+  }) {
+    const gap = SizedBox(height: OmiSpacing.xxl);
+    return Builder(builder: (context) {
+      // One WAL pass per sync notification, shared by the stat row's tiles.
+      // Capture/episode updates subscribe below this builder and never rescan it;
+      // deviceCatchUpLocal memoizes on the WAL list identity, so a progress-only
+      // notify reuses the last snapshot instead of rescanning, and the server
+      // flag and status line select on their own.
+      final l10n = context.l10n;
+      final online = context.select<ConnectivityProvider?, bool>((c) => c?.isConnected ?? true);
+      // One inventory pass feeds both the tile amounts and the pipeline status.
+      final (local, pipeline) = context.select<SyncProvider?, (DeviceCatchUpLocal, AudioPipelineStatus)>((s) {
+        final rows = s?.derivedWals.pendingWork ?? const <Wal>[];
+        return (
+          deviceCatchUpLocal(rows, alreadyCollapsed: true),
+          s?.pipelineStatus(online: online, rows: rows) ?? AudioPipelineStatus.calm,
+        );
+      });
+      final serverProcessing = context.select<SyncProvider?, bool>((s) => s?.syncState.isProcessing ?? false);
+      // The status line reads sync state only; whether server jobs exist comes
+      // from the memoized snapshot, so a progress tick never rescans the inventory.
+      final syncStatus = context.select<SyncProvider?, String>((s) => s == null
+          ? ''
+          : SyncPendingWork.stageLabelFor(
+              s.syncState,
+              l10n,
+              rateLimited: s.isRateLimited,
+              rateLimitReason: s.isRateLimited ? s.rateLimitReason : null,
+              serverJobs: local.hasUploaded || s.syncState.isProcessing,
+            ));
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Catching up lives in the stat row, so the row stays while audio is still on its
+          // way even with the device disconnected.
+          ListenableBuilder(
+            listenable: _pendingWork,
+            builder: (context, _) {
+              final catchUp =
+                  _catchUp(context, local: local, serverProcessing: serverProcessing, syncStatus: syncStatus);
+              // On the Way stays reachable while anything is pending, server work included, but only
+              // pendant-to-phone transfer reads as Catching up.
+              final hasWork = catchUp != null || pipeline.state != AudioPipelineState.calm;
+              if (!connected && !hasWork) {
+                return const SizedBox.shrink();
+              }
+              return Column(children: [
+                Builder(
+                    builder: (context) => DeviceStatsRow(
+                          batteryLevel: batteryLevel,
+                          isCharging: isCharging,
+                          showUnknownBattery: showUnknownBattery,
+                          batteryStuck: batteryStuck,
+                          heardTodaySeconds: _heardTodaySeconds(context),
+                          onDeviceSeconds: local.onDeviceSeconds,
+                          pipeline: pipeline,
+                          onOpenCatchUp:
+                              hasWork ? () => routeToPage(context, OnTheWayPage(pendingWork: _pendingWork)) : null,
+                        )),
+                gap,
+              ]);
+            },
+          ),
+          Builder(builder: (context) {
+            final rightNow = _rightNow(context);
+            return rightNow.hasContent ? Column(children: [rightNow, gap]) : const SizedBox.shrink();
+          }),
+        ],
+      );
+    });
+  }
+
+  /// Speech heard today: transcript time inside today's local day across the
+  /// loaded conversations, plus the active live episode's own interval since
+  /// its start or anchor, merged so nothing is counted twice. A pendant that
+  /// streams without a break files its conversations under the session's start
+  /// day, so bucketing by that day hid today's speech.
+  int _heardTodaySeconds(BuildContext context) {
+    final liveEpisodeStart = _liveEpisodeStart(context);
+    return context.select<ConversationProvider?, int>((conversations) {
+      return heardTodaySpeechSeconds(
+        conversations: conversations == null
+            ? const []
+            : [
+                ...conversations.groupedConversations.values.expand((group) => group),
+                ...conversations.processingConversations,
+              ],
+        now: DateTime.now(),
+        liveEpisodeStart: liveEpisodeStart,
+      );
+    });
+  }
+
+  /// The active live episode's own start: the server episode's start, kept
+  /// stable by the shared anchor across reconnects and restarts. Null when no
+  /// episode is live. Never the capture session's origin
+  /// (`liveCaptureStartedAt`): a pendant that streams without a break never
+  /// resets it, so it would name the whole session as heard.
+  DateTime? _liveEpisodeStart(BuildContext context) {
+    final episodes = _maybeProvider<EpisodeProvider>(context, listen: false);
+    if (episodes == null || !episodes.enabled) return null;
+    final capture = _maybeProvider<CaptureProvider>(context, listen: false);
+    return context.select<EpisodeProvider, DateTime?>((e) => _anchoredLiveEpisodeStart(e, capture, DateTime.now()));
+  }
+
+  static DateTime? _anchoredLiveEpisodeStart(EpisodeProvider e, CaptureProvider? capture, DateTime now) {
+    final episode = e.live;
+    if (episode == null) return null;
+    if (capture == null) return episode.startedAt.isAfter(now) ? null : episode.startedAt;
+    final elapsed = EpisodePresentation.elapsed(episode, capture, now, anchor: e.liveAnchor);
+    return elapsed.inSeconds <= 0 ? null : now.subtract(elapsed);
+  }
+
+  /// Everything still on its way to becoming conversations, from the shared WAL snapshot plus
+  /// server work; null when nothing is.
+  DeviceCatchUpSummary? _catchUp(BuildContext context,
+      {required DeviceCatchUpLocal local, required bool serverProcessing, required String syncStatus}) {
+    final conversations = context.watch<ConversationProvider?>();
+    return DeviceCatchUpSummary.from(
+      local: local,
+      serverProcessing: serverProcessing,
+      // Local or phone-run work reads On the Way's own stage; server work the
+      // phone did not start has no local stage to report.
+      status: local.hasPending || serverProcessing ? syncStatus : context.l10n.processing,
+      pending: _pendingWork.pending,
+      conversations: conversations?.conversations ?? const [],
+      processing: conversations?.processingConversations ?? const [],
+    );
+  }
+
+  DeviceRightNowGroup _rightNow(BuildContext context) {
+    final capture = context.read<CaptureProvider?>();
+    // Only the visible source, its running length and its audio health depend on
+    // capture, not its transcript text, socket state, or BLE/network rate samples.
+    final (source, _, pendantFailed, pendantVerified, reconnecting) =
+        context.select<CaptureProvider?, (String?, DateTime?, bool, bool, bool)>(
+      (c) => (
+        c?.liveCaptureSource,
+        c?.liveCaptureStartedAt,
+        c?.pendantCaptureActionRequired ?? false,
+        c?.pendantCaptureVerified ?? true,
+        c?.pendantReconnectInFlight ?? false,
+      ),
+    );
+    final deviceStreaming = source != null && source != 'phone';
+    final episodes = _maybeProvider<EpisodeProvider>(context);
+    final live = episodes != null && episodes.enabled && deviceStreaming ? episodes.live : null;
+    final l10n = context.l10n;
+    // The pendant's own audio health names the row: a confirmed-subscription quiet
+    // is Listening with a running length, a wait shows no length, and an exhausted
+    // recovery is a failure with the one action that can fix it.
+    final noAudio = deviceStreaming && pendantFailed;
+    final connecting = deviceStreaming && !pendantFailed && !pendantVerified;
+    return DeviceRightNowGroup(
+      liveTitle: noAudio
+          ? l10n.captureNoAudioFromPendant
+          : live == null
+              ? null
+              : (live.title.isEmpty ? l10n.episodeListeningNow : live.title),
+      liveSubtitle: noAudio
+          ? l10n.captureNoAudioDetail
+          : connecting
+              ? l10n.captureConnecting
+              : null,
+      liveProblem: noAudio,
+      // No tap while a reconnect runs: the controller ignores one anyway, and the
+      // row saying nothing is quieter than a second teardown racing the first.
+      onFixProblem: noAudio && capture != null && !reconnecting
+          ? () {
+              OmiHaptics.medium();
+              final message = l10n.somethingWentWrong;
+              capture.reconnectRecordingPendant().catchError((Object error) {
+                AppSnackbar.showSnackbar(message);
+              });
+            }
+          : null,
+      liveLengthNow: live == null || capture == null || connecting
+          ? null
+          : (_) => EpisodePresentation.runningLength(
+              EpisodePresentation.elapsed(live, capture, episodes!.now(), anchor: episodes.liveAnchor), l10n),
+      onOpenLive: capture == null
+          ? null
+          : () => routeToPage(context, LiveEpisodePage(topConversationId: capture.topConversationId)),
+    );
+  }
+
+  Future<void> _togglePause(CaptureProvider capture) async {
+    try {
+      OmiHaptics.medium();
+      if (capture.isPaused) {
+        await capture.resumeCapture();
+      } else {
+        await capture.pauseCapture();
+      }
+    } catch (_) {
+      if (mounted) OmiFeedback.error(context, context.l10n.somethingWentWrong);
+    }
   }
 }
 

@@ -65,7 +65,6 @@ _STUBBED = [
     'database.apps',
     'database.goals',
     'database.notifications',
-    'database.tasks',
     'database.trends',
     'database.calendar_meetings',
     'database.screen_activity',
@@ -92,11 +91,9 @@ _STUBBED = [
     'modal',
     'utils.cloud_tasks',
     'utils.other.storage',
-    'utils.other.hume',
     'utils.webhooks',
     'utils.task_sync',
     'utils.analytics',
-    'utils.retrieval.rag',
     'utils.llm.memories',
     'utils.llm.conversation_processing',
     'utils.llm.external_integrations',
@@ -199,7 +196,9 @@ class TestReleaseProbeSkipsTheDiscardVerdict:
         """631d6ced's fixture loop could not make the keep line deterministic:
         the durable word count depends on STT yield and late flushes, so the
         gate itself must not run for the probe uid."""
-        conversation = _conversation([_segment('he began a confused complaint against the wizard', 0.0, 4.0)])
+        conversation = _conversation(
+            [_segment('he began a confused complaint against the wizard while everyone listened in silence', 0.0, 8.0)]
+        )
         gate = MagicMock(return_value=True)
 
         with (
@@ -219,7 +218,9 @@ class TestReleaseProbeSkipsTheDiscardVerdict:
 
     def test_regular_uid_still_receives_the_discard_verdict(self):
         # Speech the deterministic rules leave to the model.
-        conversation = _conversation([_segment('coming over there in a second', 0.0, 3.0)])
+        conversation = _conversation(
+            [_segment('coming over there in a second after we finish talking about the weather', 0.0, 8.0)]
+        )
         gate = MagicMock(return_value=True)
 
         with (
@@ -270,3 +271,9 @@ class TestReleaseProbeSkipsTheEmptyTitleFallback:
 
         assert result.discarded is True
         assert result.structured.title == ''
+
+
+@pytest.fixture(autouse=True)
+def _isolated_relevance_policy(monkeypatch):
+    # This legacy model/input fixture has no episode or neighbor database.
+    monkeypatch.setenv('CONVERSATION_OCCASION_RELEVANCE_ENABLED', 'false')

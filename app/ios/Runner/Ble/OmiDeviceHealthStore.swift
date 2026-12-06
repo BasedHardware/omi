@@ -4,7 +4,12 @@ import Foundation
 final class OmiDeviceHealthStore {
     private let defaults: UserDefaults
     private var live = Set<String>()
+    /// Bumps when the audio-outage keys may have changed. Packet accounting
+    /// reads those keys from UserDefaults only after a bump.
+    private(set) var outageRevision: Int = 0
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    private func bumpOutageRevision() { outageRevision &+= 1 }
     var enabled: Bool { defaults.bool(forKey: "ble_health_enabled") }
     var epoch: Int64 { Int64(defaults.integer(forKey: "ble_health_epoch")) }
     static var build: String {
@@ -12,6 +17,7 @@ final class OmiDeviceHealthStore {
         return "\(info["CFBundleShortVersionString"] as? String ?? "unknown")+\(info["CFBundleVersion"] as? String ?? "unknown")"
     }
     func setPolicy(enabled: Bool, epoch: Int64, retire: Bool) {
+        bumpOutageRevision()
         defaults.set(false, forKey: "ble_health_enabled")
         if retire || self.epoch != epoch {
             for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("ble_") || key.hasPrefix("battery_history_") {
@@ -23,6 +29,28 @@ final class OmiDeviceHealthStore {
         try? SafeDefaults.store(.bool(enabled), forKey: "ble_health_enabled", in: defaults)
         defaults.synchronize()
     }
+    // The reconnect event key is separate from the audio outage: the latter can
+    // predate this disconnect after a process restart and owns audio accounting.
+    func recordDisconnect(_ device: String, at: Int64) {
+        guard enabled else { return }
+        try? SafeDefaults.store(.int64(at), forKey: "ble_reconnect_event_\(device)", in: defaults)
+    }
+    func reconnectEvent(_ device: String) -> Int64? {
+        guard enabled else { return nil }
+        return defaults.object(forKey: "ble_reconnect_event_\(device)") as? Int64
+    }
+    func connectedBefore(_ device: String) -> Bool {
+        guard enabled else { return false }
+        return defaults.bool(forKey: "ble_ever_connected_\(device)") ||
+            defaults.object(forKey: "ble_session_\(device)") != nil ||
+            defaults.object(forKey: "ble_audio_outage_\(device)") != nil ||
+            defaults.integer(forKey: "ble_diagnostics_reconnect_count_\(device)") > 0
+    }
+    func recordConnected(_ device: String) {
+        guard enabled else { return }
+        try? SafeDefaults.store(.bool(true), forKey: "ble_ever_connected_\(device)", in: defaults)
+        defaults.removeObject(forKey: "ble_reconnect_event_\(device)")
+    }
     func openSince(_ device: String) -> Int64? {
         guard enabled else { return nil }
         if defaults.object(forKey: "ble_audio_outage_epoch_\(device)") as? Int64 == epoch,
@@ -33,6 +61,7 @@ final class OmiDeviceHealthStore {
     }
     func start(_ device: String, at: Int64) {
         guard enabled, !live.contains(device) else { return }
+        bumpOutageRevision()
         if let old = openSince(device) {
             try? SafeDefaults.store(.int64(epoch), forKey: "ble_audio_outage_epoch_\(device)", in: defaults)
             try? SafeDefaults.store(.int64(old), forKey: "ble_audio_outage_\(device)", in: defaults)
@@ -43,6 +72,7 @@ final class OmiDeviceHealthStore {
     }
     func end(_ device: String, at: Int64) {
         guard enabled else { return }
+        bumpOutageRevision()
         let start = openSince(device) ?? at
         try? SafeDefaults.store(.int64(epoch), forKey: "ble_audio_outage_epoch_\(device)", in: defaults)
         try? SafeDefaults.store(.int64(start), forKey: "ble_audio_outage_\(device)", in: defaults)

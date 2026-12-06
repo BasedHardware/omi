@@ -11,37 +11,87 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import functools
 import hashlib
 import json
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 DIGEST_RE = re.compile(r"^sha256:[a-f0-9]{64}$")
 SHA_RE = re.compile(r"^[a-f0-9]{40}$")
 SCHEMA_VERSION = 2
 RECEIPT_SCHEMA_VERSION = 1
 ROOT = Path(__file__).resolve().parents[2]
+# The composed runtime env registry carries every service's flags, so hashing
+# its bytes made any unrelated flag ruling invalidate every dev qualification.
+# The contract binds only the Pusher projection of it (see
+# pusher_runtime_env_projection); the YAML sources compose into this file and
+# CI keeps it in sync with them.
+RUNTIME_ENV_MANIFEST = ROOT / "backend/deploy/runtime_env.yaml"
+RUNTIME_ENV_ENVIRONMENTS = ("dev", "prod")
+RUNTIME_ENV_SCALAR_KEYS = ("gcp_project", "compute_project", "data_plane_project", "runtime_gcp_project", "region")
 CONTRACT_FILES = (
     ROOT / "backend/scripts/pusher_release_receipt.py",
     ROOT / "backend/scripts/pusher_semantic_probe.py",
     ROOT / "backend/scripts/pusher_prod_canary.py",
+    ROOT / "backend/scripts/listen_canary_routes.py",
+    ROOT / "backend/scripts/listen_canary_guard.py",
     ROOT / "backend/scripts/verify_pusher_live_alert_route.py",
     ROOT / "backend/scripts/runtime_env_capability_contracts.py",
     ROOT / "backend/scripts/runtime_env_validation/manifest.py",
     ROOT / "backend/scripts/validate-backend-runtime-env.py",
     ROOT / "backend/config/memory_rollout.py",
-    ROOT / "backend/deploy/runtime_env/_base.yaml",
-    ROOT / "backend/deploy/runtime_env/dev.overlay.yaml",
-    ROOT / "backend/deploy/runtime_env/prod.overlay.yaml",
-    ROOT / "backend/deploy/runtime_env.yaml",
     ROOT / "backend/scripts/verify_pusher_promotion_evidence.py",
     ROOT / "backend/testing/release_fixtures/transcription-release-probe.json",
     ROOT / "backend/testing/release_fixtures/transcription-release-probe.wav",
     ROOT / ".github/workflows/gcp_backend_pusher_auto_deploy.yml",
     ROOT / ".github/workflows/gcp_backend_pusher.yml",
+)
+
+
+# backend/scripts is deliberately conservative: deployment tools call shared
+# helpers and subprocesses. A partial import scan would miss those dependencies.
+# Runtime env is compared semantically through the shared Pusher projection.
+CONTROL_PATHS = (
+    "backend/scripts",
+    "backend/config/memory_rollout.py",
+    # Pure policy modules imported by the deployment validators/renderers.
+    "backend/config/prerecorded_stt.py",
+    "backend/config/stt_provider_policy.py",
+    "backend/config/live_stt_gpu_fleet.py",
+    "backend/config/plan_catalog_generated.py",
+    "backend/config/refactor_switches.py",
+    "backend/utils/pusher_storage_budget.py",
+    "backend/utils/metrics.py",
+    "backend/charts/pusher",
+    "backend/charts/monitoring/alerts",
+    "backend/charts/monitoring/live-alert-gate.json",
+    "backend/charts/monitoring/mute-timings.json",
+    "backend/charts/backend-listen/dev_omi_backend_listen_values.yaml",
+    "backend/charts/backend-listen/prod_omi_backend_listen_values.yaml",
+    "backend/charts/monitoring/kube-prometheus-stack/dev_omi_monitoring_values.yaml",
+    "backend/charts/monitoring/dashboards/gke/pusher.json",
+    "config/diarization-cohort-stages.json",
+    "backend/testing/release_fixtures",
+    ".github/scripts/verify_backend_release_admission.py",
+    # The canary inverse helper and its only first-party import. The canary job
+    # runs them from the workflow-control revision; admission keeps the runtime
+    # checkout's copies byte-identical so the receipt's producer is unambiguous.
+    ".github/scripts/pusher_canary_inverse.py",
+    ".github/scripts/pusher_image_rehearsal.py",
+    ".github/workflows/gcp_backend_pusher.yml",
+    ".github/workflows/gcp_backend_pusher_auto_deploy.yml",
+    ".github/workflows/release-eligibility.yml",
+    ".github/actions/release-eligibility",
+    ".github/actions/firestore-readiness",
+    ".github/actions/deployment-summary",
+    ".github/actions/deployment-notifier",
 )
 
 
@@ -64,9 +114,48 @@ def canonical_sha256(value: Any) -> str:
     return "sha256:" + hashlib.sha256(payload).hexdigest()
 
 
-def contract_fingerprint() -> str:
+def pusher_runtime_env_projection(manifest_path: Path = RUNTIME_ENV_MANIFEST) -> dict[str, Any]:
+    """Return the slice of the composed runtime env that Pusher deploys with.
+
+    That is the Pusher service block plus the shared backend ConfigMap, which
+    the prod job writes before Helm and the Pusher pod envFroms wholesale.
+    """
+
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    manifest = yaml.load(manifest_path.read_text(encoding="utf-8"), Loader=loader)  # noqa: S506 - safe loader
+    environments = manifest.get("environments") if isinstance(manifest, dict) else None
+    if not isinstance(environments, dict):
+        raise EvidenceError(f"{manifest_path}: missing environments mapping")
+    projection: dict[str, Any] = {"schema_version": manifest.get("schema_version")}
+    for name in RUNTIME_ENV_ENVIRONMENTS:
+        environment = environments.get(name)
+        gke = environment.get("gke") if isinstance(environment, dict) else None
+        if not isinstance(gke, dict) or not isinstance(gke.get("pusher"), dict):
+            raise EvidenceError(f"{manifest_path}: environments.{name}.gke.pusher is missing")
+        if not isinstance(gke.get("config_map"), dict):
+            raise EvidenceError(f"{manifest_path}: environments.{name}.gke.config_map is missing")
+        projection[name] = {
+            "pusher": gke["pusher"],
+            "config_map": gke["config_map"],
+            **{key: environment.get(key) for key in RUNTIME_ENV_SCALAR_KEYS},
+        }
+    return projection
+
+
+@functools.lru_cache(maxsize=4)
+def _pusher_runtime_env_sha256(manifest_path: Path) -> str:
+    # Cached as an immutable digest: the registry is large and validate() runs per phase.
+    return canonical_sha256(pusher_runtime_env_projection(manifest_path))
+
+
+def contract_fingerprint(manifest_path: Path = RUNTIME_ENV_MANIFEST) -> str:
     return canonical_sha256(
-        {str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest() for path in CONTRACT_FILES}
+        {
+            "files": {
+                str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest() for path in CONTRACT_FILES
+            },
+            "pusher_runtime_env": _pusher_runtime_env_sha256(manifest_path),
+        }
     )
 
 
@@ -181,6 +270,7 @@ def _validate_canary(
     qualification_deployment_receipt_sha256: Any,
     expected_canary_workflow_id: int,
     expected_canary_run_id: int,
+    expected_canary_workflow_sha: str,
 ) -> list[str]:
     errors: list[str] = []
     if not isinstance(canary, dict):
@@ -333,8 +423,14 @@ def _validate_canary(
         errors.append("production canary receipt run is not active or successfully completed")
     if canary_run.get("status") == "completed" and canary_run.get("conclusion") != "success":
         errors.append("production canary receipt run did not complete successfully")
-    if canary_run.get("head_sha") != source_sha:
-        errors.append("production canary receipt run source does not match the checked-out production source")
+    workflow_sha = expected_canary_workflow_sha or source_sha
+    if not isinstance(workflow_sha, str) or not SHA_RE.fullmatch(workflow_sha) or workflow_sha == "0" * 40:
+        errors.append("expected canary workflow source must be a full nonzero lowercase SHA")
+    if canary_run.get("head_sha") != workflow_sha:
+        if expected_canary_workflow_sha:
+            errors.append("production canary run does not match the trusted workflow source")
+        else:
+            errors.append("production canary receipt run source does not match the checked-out production source")
     return errors
 
 
@@ -401,11 +497,17 @@ def _verify_qualified_source_closure(
     qualified_sha: str,
     checked_out_sha: str,
     checkout_repository: Path,
+    image_repository: Any = "",
 ) -> list[str]:
     closure_script = ROOT / "backend/scripts/verify_pusher_source_closure.py"
+    command = [sys.executable, str(closure_script)]
+    # Plan B B3: a qualification naming the backend-pusher role image compares
+    # that image's closure (Dockerfile.roles pusher target), not the fat one.
+    if isinstance(image_repository, str) and image_repository:
+        command += ["--image-repository", image_repository]
     try:
         closure = subprocess.run(
-            [sys.executable, str(closure_script)],
+            command,
             capture_output=True,
             text=True,
             check=False,
@@ -462,12 +564,14 @@ def validate(
     run: dict[str, Any],
     *,
     expected_digest: str,
-    expected_repository: str,
+    expected_repository: str | tuple[str, ...] | list[str],
     expected_workflow_id: int,
     expected_run_id: int,
     expected_canary_workflow_id: int,
     expected_canary_run_id: int,
     expected_canary_source_sha: str = "",
+    expected_canary_workflow_sha: str = "",
+    expected_qualification_source_sha: str = "",
     canary_deployment_receipt: dict[str, Any] | None = None,
     canary_semantic_evidence: dict[str, Any] | None = None,
     final_deployment_receipt: dict[str, Any] | None = None,
@@ -479,6 +583,11 @@ def validate(
     """Return every missing immutable-promotion proof without exposing secrets."""
 
     errors: list[str] = []
+    # Plan B B3: the development qualification may name the fat ``pusher`` image
+    # or its ``backend-pusher`` role image; the receipt must name the same one.
+    admitted_repositories = (
+        (expected_repository,) if isinstance(expected_repository, str) else tuple(expected_repository)
+    )
     expected_fields = {
         "schema_version",
         "qualification_status",
@@ -515,14 +624,20 @@ def validate(
     if not DIGEST_RE.fullmatch(expected_digest):
         errors.append("requested production digest must be an exact sha256 digest")
 
-    if evidence.get("image_repository") != expected_repository:
-        errors.append("qualification evidence repository does not match the development Pusher registry")
+    qualified_repository = evidence.get("image_repository")
+    if qualified_repository not in admitted_repositories:
+        errors.append("qualification evidence repository is not an admitted development Pusher registry")
     if evidence.get("run_id") != expected_run_id:
         errors.append("qualification evidence run_id does not match the selected workflow run")
 
     source_sha = evidence.get("source_sha")
     if not isinstance(source_sha, str) or not SHA_RE.fullmatch(source_sha):
         errors.append("qualification evidence must contain a full lowercase source SHA")
+    if expected_qualification_source_sha:
+        if not SHA_RE.fullmatch(expected_qualification_source_sha) or expected_qualification_source_sha == "0" * 40:
+            errors.append("explicit qualification source must be a full nonzero lowercase SHA")
+        if source_sha != expected_qualification_source_sha:
+            errors.append("explicit release source does not match the development qualification source")
     if run.get("id") != expected_run_id:
         errors.append("selected workflow API result does not match the requested run id")
     if run.get("workflow_id") != expected_workflow_id:
@@ -555,7 +670,7 @@ def validate(
     if deployment_receipt.get("environment") != "development":
         errors.append("deployment receipt must describe development")
     receipt_image = deployment_receipt.get("image") if isinstance(deployment_receipt.get("image"), dict) else {}
-    if receipt_image != {"repository": expected_repository, "digest": expected_digest}:
+    if receipt_image != {"repository": qualified_repository, "digest": expected_digest}:
         errors.append("deployment receipt image does not match the exact qualified candidate")
     if deployment_receipt.get("source_sha") != source_sha or deployment_receipt.get("run_id") != expected_run_id:
         errors.append("deployment receipt source or run does not match qualification evidence")
@@ -607,7 +722,11 @@ def validate(
         ):
             errors.append("deployment receipt does not prove a fully ready live candidate identity")
     if evidence.get("contract_sha256") != contract_fingerprint():
-        errors.append("qualification evidence contract does not match the current promotion contract")
+        errors.append(
+            "qualification evidence contract does not match the current promotion contract; "
+            "a promotion script, workflow, or the Pusher runtime env changed since the dev qualification, "
+            "so select a dev qualification run from the current main"
+        )
     errors.extend(
         _validate_semantic_probe(
             evidence.get("semantic_probe"),
@@ -632,6 +751,7 @@ def validate(
                 qualification_deployment_receipt_sha256=receipt_sha256,
                 expected_canary_workflow_id=expected_canary_workflow_id,
                 expected_canary_run_id=expected_canary_run_id,
+                expected_canary_workflow_sha=expected_canary_workflow_sha,
             )
         )
     if require_final:
@@ -653,11 +773,83 @@ def validate(
         and SHA_RE.fullmatch(expected_canary_source_sha)
         and source_sha != expected_canary_source_sha
     ):
-        errors.extend(_verify_qualified_source_closure(source_sha, expected_canary_source_sha, checkout_repository))
+        errors.extend(
+            _verify_qualified_source_closure(
+                source_sha,
+                expected_canary_source_sha,
+                checkout_repository,
+                image_repository=evidence.get("image_repository"),
+            )
+        )
     return errors
 
 
+class SourceAdmissionError(ValueError):
+    """Source cannot run under the selected deployment controls."""
+
+
+def _git(repository: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", "-C", str(repository), *arguments], capture_output=True, text=True, check=False)
+
+
+def _runtime_policy(repository: Path, sha: str) -> dict:
+    manifest = _git(repository, "show", f"{sha}:backend/deploy/runtime_env.yaml")
+    if manifest.returncode:
+        raise SourceAdmissionError("could not read the Pusher runtime policy at the selected commit")
+    with tempfile.TemporaryDirectory(prefix="pusher-runtime-policy-") as directory:
+        path = Path(directory) / "runtime_env.yaml"
+        path.write_text(manifest.stdout, encoding="utf-8")
+        try:
+            return pusher_runtime_env_projection(path)
+        except (ValueError, TypeError, KeyError, AttributeError, yaml.YAMLError) as exc:
+            raise SourceAdmissionError("could not validate the Pusher runtime policy") from exc
+
+
+def admit_source(repository: Path, *, release_sha: str, workflow_sha: str) -> str:
+    """Return the runtime SHA; blank preserves the immutable main dispatch source."""
+    source_sha = release_sha or workflow_sha
+    for label, sha in (("workflow", workflow_sha), ("release", source_sha)):
+        if not SHA_RE.fullmatch(sha) or sha == "0" * 40:
+            raise SourceAdmissionError(f"{label} SHA must be a full nonzero lowercase commit SHA")
+        if _git(repository, "cat-file", "-t", sha).stdout.strip() != "commit":
+            raise SourceAdmissionError(f"{label} SHA is not a known commit")
+    head = _git(repository, "rev-parse", "HEAD")
+    if head.returncode or head.stdout.strip() != workflow_sha:
+        raise SourceAdmissionError("source admission must run from the immutable workflow-control checkout")
+    for older, newer in ((workflow_sha, "origin/main"), (source_sha, workflow_sha)):
+        if _git(repository, "merge-base", "--is-ancestor", older, newer).returncode:
+            raise SourceAdmissionError("release and workflow source must be merged ancestors of fresh origin/main")
+    for older, newer in ((source_sha, workflow_sha), (workflow_sha, "origin/main")):
+        compared = _git(repository, "diff", "--quiet", older, newer, "--", *CONTROL_PATHS)
+        if compared.returncode:
+            raise SourceAdmissionError(
+                "Pusher deployment controls changed or could not be compared; select a fresh source and qualification"
+            )
+    main_sha = _git(repository, "rev-parse", "origin/main").stdout.strip()
+    policies = {sha: _runtime_policy(repository, sha) for sha in {source_sha, workflow_sha, main_sha}}
+    if policies[source_sha] != policies[workflow_sha] or policies[workflow_sha] != policies[main_sha]:
+        raise SourceAdmissionError("Pusher runtime policy changed; select a fresh source and qualification")
+    return source_sha
+
+
+def _admit_source_main(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repository", type=Path, default=Path("."))
+    parser.add_argument("--release-sha", default="")
+    parser.add_argument("--workflow-sha", required=True)
+    args = parser.parse_args(arguments)
+    try:
+        source_sha = admit_source(args.repository, release_sha=args.release_sha, workflow_sha=args.workflow_sha)
+    except (OSError, SourceAdmissionError) as exc:
+        print(f"Pusher source admission failed: {exc}", file=sys.stderr)
+        return 1
+    print(source_sha)
+    return 0
+
+
 def main() -> int:
+    if sys.argv[1:2] == ["--admit-source"]:
+        return _admit_source_main(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence", type=Path, required=True)
     parser.add_argument("--deployment-receipt", type=Path, required=True)
@@ -670,12 +862,20 @@ def main() -> int:
     parser.add_argument("--expected-final-repository", default="")
     parser.add_argument("--run-json", type=Path, required=True)
     parser.add_argument("--expected-digest", required=True)
-    parser.add_argument("--expected-repository", required=True)
+    parser.add_argument(
+        "--expected-repository",
+        required=True,
+        help="admitted development registries, comma-separated (pusher, backend-pusher)",
+    )
     parser.add_argument("--expected-workflow-id", type=int, required=True)
     parser.add_argument("--expected-run-id", type=int, required=True)
     parser.add_argument("--expected-canary-workflow-id", type=int, default=0)
     parser.add_argument("--expected-canary-run-id", type=int, default=0)
     parser.add_argument("--expected-canary-source-sha", default="")
+    parser.add_argument(
+        "--expected-canary-workflow-sha", default="", help="trusted dispatch GITHUB_SHA, not runtime source"
+    )
+    parser.add_argument("--expected-qualification-source-sha", default="")
     args = parser.parse_args()
 
     try:
@@ -686,12 +886,14 @@ def main() -> int:
             load_json(args.canary_run_json) if args.canary_run_json else {},
             load_json(args.run_json),
             expected_digest=args.expected_digest,
-            expected_repository=args.expected_repository,
+            expected_repository=tuple(item for item in args.expected_repository.split(",") if item),
             expected_workflow_id=args.expected_workflow_id,
             expected_run_id=args.expected_run_id,
             expected_canary_workflow_id=args.expected_canary_workflow_id,
             expected_canary_run_id=args.expected_canary_run_id,
             expected_canary_source_sha=args.expected_canary_source_sha,
+            expected_canary_workflow_sha=args.expected_canary_workflow_sha,
+            expected_qualification_source_sha=args.expected_qualification_source_sha,
             canary_deployment_receipt=(
                 load_json(args.canary_deployment_receipt) if args.canary_deployment_receipt else None
             ),

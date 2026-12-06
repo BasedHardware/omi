@@ -1,3 +1,10 @@
+// Analytics fan-out: the typed event registry, adapter plumbing, and the
+// PostHog/telemetry gates deciding what leaves the device.
+//
+// Events go through the typed registry (registry/typed_events.dart) instead of
+// free-form properties, flags dual-read the Omi flag store with a PostHog
+// fallback, and session replay ships with all text and images masked --
+// privacy masking is enforced here, not left to call sites.
 export 'registry/typed_events.dart';
 
 import 'dart:async';
@@ -5,8 +12,11 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import 'package:omi/backend/http/api/flags.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -18,6 +28,7 @@ import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/device_health_telemetry.dart';
 import 'package:omi/utils/analytics/intercom.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
+import 'package:omi/services/experiments/reliability_flags.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/auth/sign_in_failure.dart';
@@ -32,7 +43,19 @@ import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/services/telemetry/client_telemetry_flags.dart';
 import 'package:omi/utils/analytics/background_checkpoint_store.dart';
 
+part 'analytics_flag_reader.dart';
+
 enum ProductErrorKind { flutterFramework, uncaughtDart, startup }
+
+/// Forwards only a real resume. An injected foreground override owns the tests, so a
+/// binding event must not flush a queue the test is holding.
+class _AnalyticsForegroundObserver with WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (AnalyticsManager._foregroundOverride != null) return;
+    if (state == AppLifecycleState.resumed) AnalyticsManager._onAnalyticsForeground();
+  }
+}
 
 class AnalyticsManager {
   static final AnalyticsManager _instance = AnalyticsManager._internal();
@@ -52,6 +75,17 @@ class AnalyticsManager {
   static bool _flushScheduled = false;
   static bool _flushInProgress = false;
   static Timer? _retryTimer;
+  static Timer? _backgroundFlushTimer;
+  static bool? _foregroundOverride;
+  static bool _analyticsLifecycleObserved = false;
+  static final WidgetsBindingObserver _analyticsLifecycleObserver = _AnalyticsForegroundObserver();
+
+  /// One safety delivery while the app stays backgrounded in profile/release. Debug and tests
+  /// hold the queue with no timer: a real [Timer] fails widget tests that pause the binding.
+  /// The phone's radio tail is about 12s, so a per-event flush during capture keeps it awake.
+  @visibleForTesting
+  static const Duration backgroundFlushDelay = Duration(minutes: 2);
+
   static int _droppedEvents = 0;
   static Map<String, Object> _globalEventProperties = {'app_platform': _mobilePlatformName};
 
@@ -59,6 +93,7 @@ class AnalyticsManager {
   static const Set<String> _captureWedgeFamilyEvents = {
     'Capture Wedge Detected',
     'Local WAL Stuck',
+    'Mobile Held WAL Backlog',
     'Recording Start Failed',
     'Capture Recovery Prompt Shown',
     'Capture Recovery Actioned',
@@ -87,6 +122,10 @@ class AnalyticsManager {
   static bool get trackingEnabled => _trackingEnabled;
   static final ValueNotifier<bool> _trackingConsent = ValueNotifier(true);
   static ValueListenable<bool> get trackingConsent => _trackingConsent;
+  static final ValueNotifier<String?> _settledIdentity = ValueNotifier(null);
+
+  /// The SDK distinct id once an identity settles; null while one settles or tracking is off.
+  static ValueListenable<String?> get settledIdentity => _settledIdentity;
   static String? get currentIdentity => _boundIdentity;
   static String get appBuild => _globalEventProperties['app_build']?.toString() ?? 'unknown';
   static bool get deviceHealthRecordingEnabled => _trackingEnabled && (!_identityKnown || _boundIdentity != null);
@@ -155,6 +194,7 @@ class AnalyticsManager {
   }
 
   static void _notifyIdentity(String? distinctId, bool enabled) {
+    _settledIdentity.value = enabled ? distinctId : null;
     identityChanged?.call(distinctId, enabled);
   }
 
@@ -235,7 +275,14 @@ class AnalyticsManager {
     if (_adapter == null && Env.posthogApiKey != null) {
       _adapter = PostHogAnalyticsAdapter(
         apiKey: Env.posthogApiKey!,
-        personPropertiesForFlags: () => {'\$email': _preferences.email},
+        omiFlags: () async => switch (await const OmiFlagsApi().getClientFlags()) {
+          ApiSuccess(:final data) => {
+              for (final f in data) f.key: (enabled: f.enabled, variant: f.variant, payloadJson: f.payloadJson),
+            },
+          // Failed refreshes keep this account's last Omi answers; missing keys use caller defaults.
+          ApiFailure() => null,
+        },
+        exposedFlags: ReliabilityFlags.keys.values.toSet(),
       );
     }
     final adapter = _adapter;
@@ -313,6 +360,19 @@ class AnalyticsManager {
   @visibleForTesting
   static Duration retryDelayForTesting(int attempts) => _retryDelayForAttempt(attempts);
 
+  /// `null` clears the override and follows the binding again. `false` holds delivery until
+  /// the next `true`, without dropping the queued events.
+  @visibleForTesting
+  static void debugSetForeground(bool? foreground) {
+    final wasForeground = _analyticsInForeground;
+    _foregroundOverride = foreground;
+    if (_analyticsInForeground == wasForeground) return;
+    if (_analyticsInForeground) _onAnalyticsForeground();
+  }
+
+  @visibleForTesting
+  static bool get debugBackgroundFlushArmed => _backgroundFlushTimer?.isActive ?? false;
+
   @visibleForTesting
   static void resetForTesting() {
     _adapter = null;
@@ -325,6 +385,13 @@ class AnalyticsManager {
     _flushInProgress = false;
     _retryTimer?.cancel();
     _retryTimer = null;
+    _backgroundFlushTimer?.cancel();
+    _backgroundFlushTimer = null;
+    _foregroundOverride = null;
+    if (_analyticsLifecycleObserved) {
+      WidgetsBinding.instance.removeObserver(_analyticsLifecycleObserver);
+      _analyticsLifecycleObserved = false;
+    }
     _droppedEvents = 0;
     _globalEventProperties = {'app_platform': _mobilePlatformName};
     _analyticsReady = false;
@@ -332,6 +399,7 @@ class AnalyticsManager {
     _trackingConsent.value = true;
     _clientAppNamespace = 'unknown';
     _settledDistinctId = null;
+    _settledIdentity.value = null;
     _identityEpoch++;
     _boundIdentity = null;
     _identityKnown = false;
@@ -386,6 +454,8 @@ class AnalyticsManager {
       'Calendar Enabled': _preferences.calendarEnabled,
       'Primary Language': _preferences.userPrimaryLanguage,
       'Authorized Storing Recordings': _preferences.permissionStoreRecordingsEnabled,
+      if (PlatformService.isIOS || PlatformService.isAndroid)
+        'auto_sync_offline_recordings': _preferences.autoSyncOfflineRecordings,
     });
   }
 
@@ -500,11 +570,12 @@ class AnalyticsManager {
     });
   }
 
-  void optOutTracking() {
+  Future<void> optOutTracking() async {
     _consentRevision++;
     _trackingEnabled = false;
+    final revokeTiming = _preferences.saveInt('chunk_diagnostics_revoked_at', DateTime.now().millisecondsSinceEpoch);
     _trackingConsent.value = false;
-    unawaited(_persistTrackingPreference(false));
+    final persistConsent = _persistTrackingPreference(false);
     _identityEpoch++;
     unawaited(_preferences.saveInt('device_health_identity_epoch', _identityEpoch));
     unawaited(DeviceHealthTelemetry.syncPolicy(enabled: false, retire: true));
@@ -521,6 +592,7 @@ class AnalyticsManager {
       } catch (_) {}
       unawaited(_clearPersonPropertyCache());
     });
+    await Future.wait([revokeTiming, persistConsent]);
   }
 
   void identify({String? authMethod, DateTime? userCreatedAt, String userRole = 'member'}) {
@@ -565,31 +637,28 @@ class AnalyticsManager {
     _setUserPropertiesBatch({'\$name': _preferences.fullName, '\$email': _preferences.email});
   }
 
-  /// One fenced read per flag value: no adapter/identity, tracking off or an identity switch mid-read → null.
-  Future<T?> _readFlag<T>(Future<T> Function(AnalyticsFeatureFlagAdapter adapter) read,
-      {Duration timeout = _initTimeout}) async {
-    final adapter = _adapter;
-    if (adapter == null || !adapter.isInitialized || !_trackingEnabled || _settledDistinctId == null) return null;
-    if (adapter is! AnalyticsFeatureFlagAdapter) return null;
-    final epoch = _identityEpoch;
-    final identity = _settledDistinctId;
-    try {
-      final value = await read(adapter as AnalyticsFeatureFlagAdapter).timeout(timeout);
-      if (epoch != _identityEpoch || !identical(identity, _settledDistinctId) || !_trackingEnabled) return null;
-      return value;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  /// Off-path refresh allows the adapter's four-second request to settle.
-  Future<bool> refreshBooleanFeatureFlag(String key) async =>
+  /// Off-path refresh updates the account's Omi flag snapshot.
+  /// Set [requireSuccessfulReload] when a cached answer cannot authorize the operation.
+  Future<bool> refreshBooleanFeatureFlag(String key, {bool requireSuccessfulReload = false}) async =>
       await _readFlag((a) async {
-        await a.reloadFeatureFlags();
+        final reloaded = await a.reloadFeatureFlags();
+        if (requireSuccessfulReload && !reloaded) return false;
         return a is AnalyticsBooleanFlagAdapter &&
             (a as AnalyticsBooleanFlagAdapter).isBooleanFeatureEnabledCached(key);
       }, timeout: const Duration(seconds: 6)) ??
       false;
+
+  /// Returns null while an authenticated flag answer is unavailable.
+  Future<bool?> resolvedBooleanFeatureFlag(String key, {required bool refresh}) => _readFlag<bool?>((adapter) async {
+        if (adapter is! AnalyticsBooleanFlagAdapter) return null;
+        final boolean = adapter as AnalyticsBooleanFlagAdapter;
+        if (refresh && await adapter.reloadFeatureFlags()) return boolean.isBooleanFeatureEnabledCached(key);
+        if (adapter is AnalyticsResolvedFlagAdapter &&
+            await (adapter as AnalyticsResolvedFlagAdapter).resolvedFeatureEnabled(key) != null) {
+          return boolean.isBooleanFeatureEnabledCached(key);
+        }
+        return null;
+      }, timeout: const Duration(seconds: 6));
 
   bool isBooleanFeatureEnabledCached(String key) {
     final adapter = _adapter;
@@ -605,7 +674,13 @@ class AnalyticsManager {
           : Future.value(false)) ??
       false;
 
-  Future<bool> isFeatureEnabled(String key) async => await _readFlag((a) => a.isFeatureEnabled(key)) ?? false;
+  Future<bool> isFeatureEnabled(String key, {bool fallback = false}) async =>
+      await _readFlag<bool?>((a) => fallback
+          ? (a is AnalyticsResolvedFlagAdapter
+              ? (a as AnalyticsResolvedFlagAdapter).resolvedFeatureEnabled(key)
+              : Future<bool?>.value(null))
+          : a.isFeatureEnabled(key)) ??
+      fallback;
   Future<Object?> getFeatureFlagPayload(String key) => _readFlag<Object?>((a) => a.getFeatureFlagPayload(key));
   Future<String?> getFeatureFlagVariant(String key) => _readFlag<String?>((a) => a.getFeatureFlagVariant(key));
 
@@ -615,19 +690,33 @@ class AnalyticsManager {
   final Set<String> _recordedFlagExposures = {};
 
   /// PostHog Experiments exposure (`$feature_flag_called`), once per identity/flag/arm; also sets `$feature/<key>`.
-  bool recordFeatureFlagExposure(String key, String variant) {
+  bool recordFeatureFlagExposure(String key, String variant, {DateTime? occurredAt}) {
     final identity = _settledDistinctId;
     if (identity == null || !_trackingEnabled) return false;
     if (!_recordedFlagExposures.add('$identity:$key:$variant')) return false;
     _adapter?.registerSuperProperties({'\$feature/$key': variant});
-    track(r'$feature_flag_called', properties: {r'$feature_flag': key, r'$feature_flag_response': variant});
+    _track(r'$feature_flag_called', {r'$feature_flag': key, r'$feature_flag_response': variant}, occurredAt);
     return true;
   }
 
-  void track(String eventName, {Map<String, dynamic>? properties}) =>
+  static bool get deviceSignalTrackingEnabled =>
+      ClientTelemetryFlags.migrationEnabled &&
+      PlatformService.isAnalyticsSupported &&
+      _trackingEnabled &&
+      (_consentRevision != 0 || _preferences.getBool('product_analytics_enabled', defaultValue: true));
+
+  static void mirrorDeviceSignal(String eventName, Map<String, dynamic>? properties) {
+    if (!deviceSignalTrackingEnabled) return;
+    ClientTelemetry.instance.observeDeviceSignal(eventName, properties);
+  }
+
+  void track(String eventName, {Map<String, dynamic>? properties}) => _track(eventName, properties);
+  void _track(String eventName, Map<String, dynamic>? properties, [DateTime? occurredAt]) =>
       PlatformService.executeIfSupported(PlatformService.isAnalyticsSupported, () {
         final adapter = _adapter;
-        if (adapter == null || !_trackingEnabled) return;
+        if (!_trackingEnabled) return;
+        mirrorDeviceSignal(eventName, properties);
+        if (adapter == null) return;
         final props = <String, Object>{};
         final ownedKeys = properties?.keys.toSet() ?? <String>{};
         if (properties != null) {
@@ -659,7 +748,7 @@ class AnalyticsManager {
             properties: props,
             ownedKeys: ownedKeys,
             eventId: const Uuid().v4(),
-            occurredAt: DateTime.now().toUtc(),
+            occurredAt: (occurredAt ?? DateTime.now()).toUtc(),
             identityEpoch: _identityEpoch,
           ),
         );
@@ -675,7 +764,57 @@ class AnalyticsManager {
     _scheduleFlush();
   }
 
+  static bool get _analyticsInForeground {
+    final override = _foregroundOverride;
+    if (override != null) return override;
+    final state = _bindingLifecycle();
+    return state == null || state == AppLifecycleState.resumed;
+  }
+
+  static AppLifecycleState? _bindingLifecycle() {
+    try {
+      return WidgetsBinding.instance.lifecycleState;
+    } on Object {
+      // No binding yet (early startup, a bare unit test): deliver, matching a visible app.
+      return null;
+    }
+  }
+
+  static void _ensureAnalyticsLifecycle() {
+    if (_analyticsLifecycleObserved) return;
+    try {
+      WidgetsBinding.instance.addObserver(_analyticsLifecycleObserver);
+      _analyticsLifecycleObserved = true;
+    } on Object {
+      // Delivery still follows [_analyticsInForeground] when there is no binding.
+    }
+  }
+
+  static void _onAnalyticsForeground() {
+    _backgroundFlushTimer?.cancel();
+    _backgroundFlushTimer = null;
+    if (_queuedEvents.isNotEmpty) _scheduleFlush();
+  }
+
+  static void _armBackgroundSafetyFlush() {
+    // flutter test runs in debug. A two-minute timer there is a pending-timer failure.
+    if (kDebugMode) return;
+    if (_backgroundFlushTimer?.isActive ?? false) return;
+    if (_queuedEvents.isEmpty) return;
+    _backgroundFlushTimer = Timer(backgroundFlushDelay, () {
+      _backgroundFlushTimer = null;
+      unawaited(_flushQueuedEvents());
+    });
+  }
+
   static void _scheduleFlush() {
+    _ensureAnalyticsLifecycle();
+    if (!_analyticsInForeground) {
+      _armBackgroundSafetyFlush();
+      return;
+    }
+    _backgroundFlushTimer?.cancel();
+    _backgroundFlushTimer = null;
     if (_flushScheduled || _flushInProgress || (_retryTimer?.isActive ?? false)) return;
     _flushScheduled = true;
     unawaited(
@@ -691,6 +830,8 @@ class AnalyticsManager {
     if (force) {
       _retryTimer?.cancel();
       _retryTimer = null;
+      _backgroundFlushTimer?.cancel();
+      _backgroundFlushTimer = null;
     } else if (_retryTimer?.isActive ?? false) {
       return;
     }
@@ -818,14 +959,8 @@ class AnalyticsManager {
     const TypedEvents().emit(SignInStarted(provider: value));
   }
 
-  void signInFailed(String provider, {Object? error, bool cancelled = false}) {
-    final value = signInFailedProvider(provider);
-    if (value == null) return;
-    const TypedEvents().emit(SignInFailed(
-      provider: value,
-      errorClass: cancelled || error == null ? SignInFailedErrorClass.cancelled : classifySignInFailure(error),
-    ));
-  }
+  void signInFailed(String provider, {Object? error, bool cancelled = false}) =>
+      signInFailureEvents(provider, error: error, cancelled: cancelled).forEach(const TypedEvents().emit);
 
   void onboardingPermissionResult({
     required OnboardingPermissionResultPermission permission,
@@ -1217,7 +1352,8 @@ class AnalyticsManager {
   }
 
   void deviceSessionEnded({required BtDevice device, required Duration duration, String? reason, int? hciReasonCode}) {
-    if (ClientTelemetryFlags.posthogRetirementEnabled) return;
+    // The migrated device_session family has no firmware/model dimensions.
+    // Retain this event until it can preserve fleet adoption measurements.
     final properties = <String, Object>{
       'duration_seconds': duration.inMilliseconds / Duration.millisecondsPerSecond,
       'reason': _knownDeviceValue(reason ?? ''),
@@ -1239,6 +1375,8 @@ class AnalyticsManager {
   /// the analytics channel; hashed identity is the join key.
   static Map<String, Object> _deviceConnectionEventProperties(BtDevice device) => {
         'type': device.type.name,
+        'firmware_revision': _knownDeviceValue(device.firmwareRevision),
+        'model': _knownDeviceValue(device.modelNumber),
         'device_vendor': device.type.analyticsVendor,
         'hardware_family': DeviceUtils.analyticsHardwareFamily(device),
         ..._deviceIdentityProperties(device),
@@ -1466,198 +1604,6 @@ class AnalyticsManager {
 
   void speechProfileContinued() => const TypedEvents().emit(const SpeechProfileContinued());
 
-  void guidedIntroStarted({
-    required String sessionId,
-    required String source,
-    required String variant,
-    required int promptCount,
-  }) =>
-      track(
-        'Guided Intro Started',
-        properties: {'session_id': sessionId, 'source': source, 'variant': variant, 'prompt_count': promptCount},
-      );
-
-  void guidedIntroPromptViewed({
-    required String sessionId,
-    required String source,
-    required String variant,
-    required int promptIndex,
-  }) =>
-      track(
-        'Guided Intro Prompt Viewed',
-        properties: {'session_id': sessionId, 'source': source, 'variant': variant, 'prompt_index': promptIndex},
-      );
-
-  void guidedIntroRecordingStarted({
-    required String sessionId,
-    required String source,
-    required String variant,
-    required int promptIndex,
-    required int attempt,
-  }) =>
-      track(
-        'Guided Intro Recording Started',
-        properties: {
-          'session_id': sessionId,
-          'source': source,
-          'variant': variant,
-          'prompt_index': promptIndex,
-          'attempt': attempt,
-        },
-      );
-
-  void guidedIntroRecordingFailed({
-    required String sessionId,
-    required String source,
-    required String variant,
-    required int promptIndex,
-    required String failureClass,
-  }) =>
-      track(
-        'Guided Intro Recording Failed',
-        properties: {
-          'session_id': sessionId,
-          'source': source,
-          'variant': variant,
-          'prompt_index': promptIndex,
-          'failure_class': failureClass,
-        },
-      );
-
-  void guidedIntroPromptCompleted({
-    required String sessionId,
-    required String source,
-    required String variant,
-    required int promptIndex,
-    required String result,
-    required int durationMs,
-    required bool transcriptPresent,
-  }) =>
-      track(
-        'Guided Intro Prompt Completed',
-        properties: {
-          'session_id': sessionId,
-          'source': source,
-          'variant': variant,
-          'prompt_index': promptIndex,
-          'result': result,
-          'duration_ms': durationMs,
-          'transcript_present': transcriptPresent,
-        },
-      );
-
-  void guidedIntroReviewShown({
-    required String sessionId,
-    required String source,
-    required String variant,
-    required int answerCount,
-    required bool goalPresent,
-    required int reviewAttempt,
-  }) =>
-      track(
-        'Guided Intro Review Shown',
-        properties: {
-          'session_id': sessionId,
-          'source': source,
-          'variant': variant,
-          'answer_count': answerCount,
-          'goal_present': goalPresent,
-          'review_attempt': reviewAttempt,
-        },
-      );
-
-  void guidedIntroSaveSubmitted({
-    required String sessionId,
-    required String source,
-    required String variant,
-    required int selectedAnswerCount,
-    required int selectedMemoryCount,
-    required bool goalSelected,
-    required bool voiceAttempted,
-    required int attempt,
-  }) =>
-      track(
-        'Guided Intro Save Submitted',
-        properties: {
-          'session_id': sessionId,
-          'source': source,
-          'variant': variant,
-          'selected_answer_count': selectedAnswerCount,
-          'selected_memory_count': selectedMemoryCount,
-          'goal_selected': goalSelected,
-          'voice_attempted': voiceAttempted,
-          'attempt': attempt,
-        },
-      );
-
-  void guidedIntroVoiceEnrollment({
-    required String sessionId,
-    required String source,
-    required String variant,
-    required String result,
-    required int durationMs,
-    required int attempt,
-  }) =>
-      track(
-        'Guided Intro Voice Enrollment',
-        properties: {
-          'session_id': sessionId,
-          'source': source,
-          'variant': variant,
-          'result': result,
-          'duration_ms': durationMs,
-          'attempt': attempt,
-        },
-      );
-
-  void guidedIntroContentSave({
-    required String sessionId,
-    required String source,
-    required String variant,
-    required int memoryAttempted,
-    required int memorySaved,
-    required int memoryFailed,
-    required String goalResult,
-    required int attempt,
-  }) =>
-      track(
-        'Guided Intro Content Save',
-        properties: {
-          'session_id': sessionId,
-          'source': source,
-          'variant': variant,
-          'memory_attempted': memoryAttempted,
-          'memory_saved': memorySaved,
-          'memory_failed': memoryFailed,
-          'goal_result': goalResult,
-          'attempt': attempt,
-        },
-      );
-
-  void guidedIntroCompleted({
-    required String sessionId,
-    required String source,
-    required String variant,
-    required String completionMode,
-    required String voiceResult,
-    required int memorySaved,
-    required String goalResult,
-    required int elapsedMs,
-  }) =>
-      track(
-        'Guided Intro Completed',
-        properties: {
-          'session_id': sessionId,
-          'source': source,
-          'variant': variant,
-          'completion_mode': completionMode,
-          'voice_result': voiceResult,
-          'memory_saved': memorySaved,
-          'goal_result': goalResult,
-          'elapsed_ms': elapsedMs,
-        },
-      );
-
   void showDiscardedMemoriesToggled(bool showDiscarded) =>
       const TypedEvents().emit(ShowDiscardedMemoriesToggled(showDiscarded: showDiscarded));
 
@@ -1861,6 +1807,51 @@ class AnalyticsManager {
         ),
       );
 
+  void checkoutOpened(
+          {required String plan,
+          required String billingInterval,
+          required String source,
+          required CheckoutOpenedProvider provider}) =>
+      const TypedEvents().emit(
+        CheckoutOpened(
+          provider: provider,
+          plan: _closedEnum(
+            CheckoutOpenedPlan.values,
+            _planWire(plan),
+            CheckoutOpenedPlan.unknown,
+            (value) => value.wireName,
+          ),
+          billingInterval: _closedEnum(
+            CheckoutOpenedBillingInterval.values,
+            _intervalWire(billingInterval),
+            CheckoutOpenedBillingInterval.unknown,
+            (value) => value.wireName,
+          ),
+          source: _closedEnum(
+            CheckoutOpenedSource.values,
+            source,
+            CheckoutOpenedSource.unknown,
+            (value) => value.wireName,
+          ),
+        ),
+      );
+
+  void allowanceBlockShown({
+    required AllowanceBlockShownSource source,
+    required String currentPlan,
+    required AllowanceBlockShownReason reason,
+  }) =>
+      const TypedEvents().emit(AllowanceBlockShown(
+        source: source,
+        currentPlan: _closedEnum(
+          AllowanceBlockShownCurrentPlan.values,
+          _planWire(currentPlan),
+          AllowanceBlockShownCurrentPlan.unknown,
+          (value) => value.wireName,
+        ),
+        reason: reason,
+      ));
+
   void upgradeSucceeded({required String previousPlan, required String newPlan, required String billingInterval}) {
     const TypedEvents().emit(
       SubscriptionPlanChanged(
@@ -1907,6 +1898,21 @@ class AnalyticsManager {
   }
 
   void upgradeCancelled() => const TypedEvents().emit(const UpgradeCancelled());
+
+  /// Google Play Billing purchase step, emitted next to the existing purchase events (Play path only).
+  void playBillingStage({required UpgradeBillingProviderStage stage, required String billingInterval}) =>
+      const TypedEvents().emit(
+        UpgradeBillingProvider(
+          provider: UpgradeBillingProviderProvider.play,
+          stage: stage,
+          billingInterval: _closedEnum(
+            UpgradeBillingProviderBillingInterval.values,
+            _intervalWire(billingInterval),
+            UpgradeBillingProviderBillingInterval.unknown,
+            (value) => value.wireName,
+          ),
+        ),
+      );
 
   /// Store-update prompt (`upgrade_alert.dart`), not the subscription paywall.
   void upgradeModalDismissed() => const TypedEvents().emit(const UpgradeModalDismissed());
@@ -2339,15 +2345,54 @@ class AnalyticsManager {
 
   // ---- AUDIO PLAYBACK TRACKING ----
 
+  /// Closed vocabulary of [audioPlaybackFailed] reasons: the bar's failure kinds plus the
+  /// `http_<status>` family. Anything else (free text, exception strings) reports `unknown`.
+  static const audioPlaybackFailureReasons = {
+    'pending_timeout',
+    'no_matching_sources',
+    'no_audio_files',
+    'transport',
+    'load_failed',
+    'stream_error',
+    'unmappable',
+    'unavailable',
+    'seek_failed',
+    'local_audio_missing',
+  };
+
+  static String audioPlaybackFailureReason(String reason) {
+    if (audioPlaybackFailureReasons.contains(reason)) return reason;
+    if (RegExp(r'^http_\d{3}$').hasMatch(reason)) return reason;
+    if (reason.startsWith('http_') && ApiProblemKind.values.any((kind) => reason == 'http_${kind.name}')) return reason;
+    return 'unknown';
+  }
+
   void audioPlaybackFailed({required String conversationId, required String reason}) {
     track(
       'Audio Playback Failed',
-      properties: {
-        'conversation_id': conversationId,
-        'reason': const {'pending_timeout', 'no_matching_sources'}.contains(reason) ? reason : 'unknown',
-      },
+      properties: {'conversation_id': conversationId, 'reason': audioPlaybackFailureReason(reason)},
     );
   }
+
+  /// A conversation's audio became playable. [loadMs] runs from the first play/seek intent to a
+  /// loaded player; [pollCount] is how many `/urls` answers were still pending; registry ints cannot
+  /// be omitted, so an unknown conversation age reports -1.
+  void conversationAudioReady({
+    required ConversationAudioReadySource source,
+    required ConversationAudioReadyLocalCoverage localCoverage,
+    required int loadMs,
+    required int pollCount,
+    required int conversationAgeHours,
+  }) =>
+      const TypedEvents().emit(
+        ConversationAudioReady(
+          source: source,
+          localCoverage: localCoverage,
+          loadMs: loadMs,
+          pollCount: pollCount,
+          conversationAgeHours: conversationAgeHours,
+        ),
+      );
 
   void audioPlaybackStarted({required String conversationId, int? durationSeconds}) {
     track(
@@ -2799,11 +2844,6 @@ class AnalyticsManager {
       properties: {'hour_24': hour, 'hour_12': hour12, 'period': period, 'display_time': '$hour12:00 $period'},
     );
     setUserProperty('Daily Summary Hour', hour);
-  }
-
-  /// Shape-only dimensions: no advice, source identities or arbitrary producer text.
-  void proactivityOutcome({required String action, required String channel, required String surface}) {
-    track('proactivity_v2_outcome', properties: {'action': action, 'channel': channel, 'surface': surface});
   }
 
   void dailySummaryDetailViewed({required String summaryId, required String date, String? source}) {

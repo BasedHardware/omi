@@ -53,6 +53,12 @@ _list_budget_path = _BACKEND / "utils" / "other" / "list_budget.py"
 _list_budget_spec = _importlib_util.spec_from_file_location("_omi_real_list_budget", str(_list_budget_path))
 list_budget_real = _importlib_util.module_from_spec(_list_budget_spec)
 _list_budget_spec.loader.exec_module(list_budget_real)
+_request_deadline_path = _BACKEND / "utils" / "other" / "request_deadline.py"
+_request_deadline_spec = _importlib_util.spec_from_file_location(
+    "_omi_real_request_deadline_events", str(_request_deadline_path)
+)
+request_deadline_real = _importlib_util.module_from_spec(_request_deadline_spec)
+_request_deadline_spec.loader.exec_module(request_deadline_real)
 
 
 def _pkg(name):
@@ -133,6 +139,30 @@ def router():
     setattr(request_validation, "NonNegativeOffset", int)
     setattr(request_validation, "PositiveLimit", int)
 
+    # utils.cloud_tasks imports the Google SDK at module scope, which cannot load
+    # under the faked "google" package below. The router only binds the durable
+    # dispatch flag from it; keep the env-unset inline default.
+    cloud_tasks = _pkg("utils.cloud_tasks")
+    cloud_tasks.is_listen_finalization_dispatch_enabled = MagicMock(return_value=False)
+
+    deletion_marker = ModuleType("database.account_deletion_marker")
+    deletion_marker.account_deletion_blocks_user_work = lambda _uid: False
+
+    v3_fence = ModuleType("database.conversations_v3_fence")
+    v3_fence.ProcessingPersistenceFenced = type("ProcessingPersistenceFenced", (RuntimeError,), {})
+
+    gateway_error_contract = ModuleType("utils.llm.gateway_error_contract")
+    gateway_error_contract.reprocess_not_completed_http_exception = lambda _error: HTTPException(status_code=503)
+    gateway_error_contract.reprocess_request_budget_http_exception = lambda **kwargs: HTTPException(status_code=503)
+
+    legal_holds = _pkg("database.legal_holds")
+    for error_name in (
+        "DestructiveGateTakeover",
+        "DestructiveOperationInProgress",
+        "LegalHoldAuthorityUnavailable",
+    ):
+        setattr(legal_holds, error_name, type(error_name, (RuntimeError,), {}))
+
     fakes = {
         # top-level third-party
         "ulid": _pkg("ulid"),
@@ -141,8 +171,12 @@ def router():
         # database (parent package faked; _client is the rich stub)
         "database": _pkg("database"),
         "database._client": client_mod,
+        "database.account_deletion_marker": deletion_marker,
+        "database.conversations_v3_fence": v3_fence,
+        "database.legal_holds": legal_holds,
         "database.conversations": _pkg("database.conversations"),
         "database.conversation_scan": _pkg("database.conversation_scan"),
+        "database.hidden_noise_counts": _pkg("database.hidden_noise_counts"),
         "database.screen_frames": _pkg("database.screen_frames"),
         "database.action_items": _pkg("database.action_items"),
         "database.memories": _pkg("database.memories"),
@@ -185,13 +219,19 @@ def router():
         # utils.* -- intermediate packages faked; ``utils`` itself stays real.
         "utils.other": _pkg("utils.other"),
         "utils.other.endpoints": endpoints,
+        "utils.other.account_gate_http": _pkg("utils.other.account_gate_http"),
         "utils.other.list_budget": list_budget_real,
+        "utils.other.request_deadline": request_deadline_real,
+        # These tests exercise event/speaker handlers, not list serving. Keep
+        # the new router collaborator inside this fixture's existing isolation.
+        "utils.cloud_tasks": cloud_tasks,
         "utils.other.storage": _pkg("utils.other.storage"),
         # utils.conversations.* is DERIVED, not listed: a new module in that package
         # must not break this suite at collection. See package_submodule_stubs.
         **package_submodule_stubs("utils.conversations"),
         "utils.llm": _pkg("utils.llm"),
         "utils.llm.conversation_processing": _pkg("utils.llm.conversation_processing"),
+        "utils.llm.gateway_error_contract": gateway_error_contract,
         "utils.speaker_identification": _pkg("utils.speaker_identification"),
         "utils.speaker_tag_prompts.service": _pkg("utils.speaker_tag_prompts.service"),
         "utils.subscription": _pkg("utils.subscription"),
@@ -206,6 +246,7 @@ def router():
         "utils.retrieval.tools": _pkg("utils.retrieval.tools"),
         "utils.retrieval.tools.calendar_tools": _pkg("utils.retrieval.tools.calendar_tools"),
         "utils.retrieval.tools.google_utils": _pkg("utils.retrieval.tools.google_utils"),
+        # Detail escalation is outside these bounds tests; keep its outbox behind a stubbed seam.
         "utils.request_validation": request_validation,
     }
 
@@ -572,6 +613,8 @@ class _FakeActionItem:
         self.completed = False
         self.created_at = None
         self.completed_at = None
+        # Unlinked row: the mirror keeps the legacy description-wide path.
+        self.target_task_id = None
 
     def model_dump(self):
         return {"description": self.description, "completed": self.completed}

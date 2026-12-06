@@ -24,10 +24,17 @@ class ProcessingTrigger(str, Enum):
     SYNC_UPDATE = 'sync_update'  # offline sync created or appended to it
     FIRST_OPEN = 'first_open'  # deferred enrichment when the user opens it
     BACKLOG_CHOICE = 'backlog_choice'  # authenticated explicit funded-backlog consent
+    FIRST_WEEK_FORCED_CLOSE = 'first_week_forced_close'  # bounded first-week spend override; summary only
     USER_REPROCESS = 'user_reprocess'  # the user asked to reprocess it
     MERGE = 'merge'  # the user merged conversations into it
     SMART_MERGE = 'smart_merge'  # a finished conversation was folded into this survivor
+    CAPTURE_GROUP = (
+        'capture_group'  # a capture-group member joined; the primary's notes must carry the group's meeting context
+    )
+    SCREEN_EVIDENCE = 'screen_evidence'  # late evidence refreshes notes on an already-kept row
     SERVER_RECOVERY = 'server_recovery'
+    SILENT_BACKFILL = 'silent_backfill'  # operator-approved historical summary, no derived work
+    HISTORICAL_OPEN = 'historical_open'  # the owner opened a historical-tier row: summary only
 
 
 class RelevancePolicy(str, Enum):
@@ -60,14 +67,48 @@ PROCESSING_MODES: Mapping[ProcessingTrigger, ProcessingMode] = MappingProxyType(
         ProcessingTrigger.SYNC_UPDATE: ProcessingMode(True, True, _ASSESS),
         ProcessingTrigger.FIRST_OPEN: ProcessingMode(True, False, _KEEP),
         ProcessingTrigger.BACKLOG_CHOICE: ProcessingMode(True, True, _KEEP),
+        ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE: ProcessingMode(True, True, _KEEP),
         ProcessingTrigger.USER_REPROCESS: ProcessingMode(True, True, _KEEP),
         ProcessingTrigger.MERGE: ProcessingMode(True, False, _KEEP),
         # Regenerates an existing, already-kept survivor over its longer transcript:
         # no created-side effects, and relevance must not hide the whole occasion.
         ProcessingTrigger.SMART_MERGE: ProcessingMode(True, True, _KEEP),
+        # Same contract for the capture-group primary: the transcript is unchanged,
+        # only the confirmed same-event members' meeting context is new, so the
+        # row the user sees must not be re-judged for relevance.
+        ProcessingTrigger.CAPTURE_GROUP: ProcessingMode(True, True, _KEEP),
         ProcessingTrigger.SERVER_RECOVERY: ProcessingMode(True, True, _KEEP),
+        ProcessingTrigger.SILENT_BACKFILL: ProcessingMode(True, True, _KEEP),
+        # The owner opened a historical-tier row (config/historical_tier.py): its
+        # one summary runs now, as a regeneration with no created-side effects.
+        ProcessingTrigger.HISTORICAL_OPEN: ProcessingMode(True, True, _KEEP),
+        # Late screen/calendar evidence refreshes notes on an already-kept row;
+        # it is a content refresh, never a re-judgement of the rendered row.
+        ProcessingTrigger.SCREEN_EVIDENCE: ProcessingMode(True, True, _KEEP),
     }
 )
+
+
+# Stored relevance_decision.trigger values that mean this row already went
+# through the sync reprocess path: a later WAL segment must not accept again.
+REPROCESS_TRIGGERS = frozenset(
+    {
+        ProcessingTrigger.SYNC_UPDATE.value,
+        ProcessingTrigger.BACKLOG_CHOICE.value,
+        ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE.value,
+    }
+)
+
+
+def reprocess_trigger(*, user_selected: bool = False, first_week_forced: bool = False) -> ProcessingTrigger:
+    """The trigger for a sync-path reprocess; a forced close outranks a backlog choice."""
+    if first_week_forced:
+        return ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE
+    return ProcessingTrigger.BACKLOG_CHOICE if user_selected else ProcessingTrigger.SYNC_UPDATE
+
+
+def is_recovery_trigger(trigger: ProcessingTrigger) -> bool:
+    return trigger in {ProcessingTrigger.SERVER_RECOVERY, ProcessingTrigger.SILENT_BACKFILL}
 
 
 def trigger_for_finalization_job(job: Mapping[str, object]) -> ProcessingTrigger:
@@ -77,6 +118,11 @@ def trigger_for_finalization_job(job: Mapping[str, object]) -> ProcessingTrigger
     ``force_process`` bit, which only the client finalize route ever set.
     """
     stored = job.get('processing_trigger')
+    policy = job.get('delivery_policy')
+    if policy is not None or stored == ProcessingTrigger.SILENT_BACKFILL.value:
+        if policy != 'silent_backfill_v1' or stored != ProcessingTrigger.SILENT_BACKFILL.value:
+            raise ValueError('invalid historical delivery policy')
+        return ProcessingTrigger.SILENT_BACKFILL
     if isinstance(stored, str):
         try:
             return ProcessingTrigger(stored)

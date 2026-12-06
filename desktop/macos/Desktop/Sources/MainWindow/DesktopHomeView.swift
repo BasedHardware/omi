@@ -1,3 +1,10 @@
+// The desktop home view and its capture-launch policy: restoring persisted
+// capture intent at launch, permission surfaces, and the entry tiles.
+//
+// PersistedCaptureLaunchPolicy reconciles stored intent with running services
+// because intent and runtime are stored independently -- a fresh launch and a
+// settings sync both need the same reconciliation instead of treating a
+// one-time readiness check as the source of truth.
 import AppKit
 import OmiTheme
 import SwiftUI
@@ -71,7 +78,6 @@ struct DesktopHomeView: View {
   @State private var showTryAskingPopup = false
   @State private var logoPulse = false
   @State private var lastActivationRefresh = Date.distantPast
-  @State private var didScheduleAgentVMProvisioning = false
   @State private var proactiveMonitoringStartGate = RetryableDelayedStartGate()
   @State private var isWaitingForScreenAnalysisKeys = false
   // Anchor for the proactive-monitoring warmup budget. Captured at view
@@ -85,8 +91,6 @@ struct DesktopHomeView: View {
   /// Server-authoritative capability for the one shell. It never decides which
   /// shell mounts — only whether the capability-gated kernel features engage.
   @State private var chatFirstCapability = ChatFirstCapabilitySample()
-  /// EXP-002 arm state; the body gate holds the shell until it resolves.
-  @ObservedObject private var desktopExperiment = DesktopExperimentCoordinator.shared
   /// App-scheme item links (`<scheme>://items?…`, `<scheme>://task/<id>`, …).
   /// Consumed only here, inside the signed-in shell.
   @ObservedObject private var itemLinks = ItemLinkPresenter.shared
@@ -229,8 +233,7 @@ struct DesktopHomeView: View {
         )
         await DesktopHomeSignedInStartup.loadDataIfAdmitted(
           loadAllData: { await viewModelContainer.loadAllData() },
-          scheduleConversationWarmup: scheduleConversationWarmup,
-          scheduleAgentVMProvisioning: scheduleAgentVMProvisioning
+          scheduleConversationWarmup: scheduleConversationWarmup
         )
       }
       // Refresh conversations when app becomes active (e.g. switching back from another app)
@@ -342,13 +345,6 @@ struct DesktopHomeView: View {
             .task(id: RuntimeOwnerIdentity.currentOwnerId() ?? "missing-owner") {
               await resolveChatFirstCapabilityIfNeeded()
             }
-            // EXP-002: enrollment (both arms, one server code path) resolves
-            // alongside the capability. `isMemoryV1` stays false (control)
-            // until it completes, so treatment UI never renders ahead of
-            // assignment.
-            .task(id: RuntimeOwnerIdentity.currentOwnerId() ?? "missing-owner") {
-              await resolveDesktopExperimentIfNeeded()
-            }
 
           if !viewModelContainer.isInitialLoadComplete {
             TransparentWindowStatusPanel {
@@ -446,9 +442,6 @@ struct DesktopHomeView: View {
     .onReceive(NotificationCenter.default.publisher(for: .runtimeOwnerDidChange)) { _ in
       reconcileOnboardingCompletionOwner()
       chatFirstCapability.ownerDidChange(to: RuntimeOwnerIdentity.currentOwnerId())
-      // EXP-002: the previous owner's arm must not leak into the next
-      // owner's chrome; the body gate re-resolves from pending.
-      DesktopExperimentCoordinator.shared.ownerDidChange()
       // The provider's owner-bound gate rejects the previous sample for this
       // owner; no replacement sample is persisted or inferred locally.
       reportAutomationState()
@@ -799,23 +792,8 @@ struct DesktopHomeView: View {
   private func resetSessionScopedStartupWarmups() {
     viewModelContainer.resetStartupState()
     didScheduleConversationWarmup = false
-    didScheduleAgentVMProvisioning = false
     proactiveMonitoringStartGate.finishAttempt()
     initialFileIndexingBackfill.releaseReservation()
-  }
-
-  private func scheduleAgentVMProvisioning() {
-    guard !didScheduleAgentVMProvisioning else { return }
-    didScheduleAgentVMProvisioning = true
-
-    let scheduled = viewModelContainer.scheduleSessionWarmup(
-      id: .agentVMProvisioning,
-      delay: StartupWarmupPolicy.agentVMProvisioningDelay,
-      onCancel: { didScheduleAgentVMProvisioning = false },
-      operation: {
-        await AgentVMService.shared.ensureProvisioned()
-      })
-    if !scheduled { didScheduleAgentVMProvisioning = false }
   }
 
   private func scheduleConversationWarmup() {
@@ -1087,20 +1065,6 @@ struct DesktopHomeView: View {
       "DesktopHomeView: chat-first capability resolved outcome=\(capabilityOutcome) "
         + "generation=\(projection.map { String($0.controlGeneration) } ?? "none")")
     reportAutomationState()
-  }
-
-  /// EXP-002: resolve the identity-experiment arm for this owner before the
-  /// main shell paints. Non-production bundles use the local environment
-  /// override (never enrolled); the Beta bundle enrolls server-side
-  /// (idempotent); every other channel paints control. Failures resolve
-  /// control — a treatment arm is never applied unconfirmed.
-  private func resolveDesktopExperimentIfNeeded() async {
-    guard DesktopExperimentCoordinator.shared.phase == .pending else { return }
-    if AppBuild.isNonProduction {
-      DesktopExperimentCoordinator.shared.resolveFromLaunchEnvironment()
-      return
-    }
-    await DesktopExperimentCoordinator.shared.resolveForCurrentOwner()
   }
 
   private func navigateAfterOnboarding() {

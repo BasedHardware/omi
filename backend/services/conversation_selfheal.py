@@ -8,8 +8,10 @@ only, ``nudge`` adds the wedge pushes, ``heal`` also admits at most
 logging the action preview each row would have produced, and never advances
 the persisted sweep cursor.
 
-The scan is a fixed ``status == 'in_progress'`` collection-group window of at
-most ``MAX_SCAN`` rows rotating on a Firestore CAS cursor. Every reported
+The optional job uses a ``status == 'in_progress'`` collection-group window;
+the candidate-query lever pushes its admission cutoff into that scan. The
+always-on fast reconciler retains the indexed content-bearing due window.
+Both scan at most ``MAX_SCAN`` rows rotating on a Firestore CAS cursor. Every reported
 count describes that scanned window, never the whole fleet.
 """
 
@@ -24,6 +26,7 @@ from typing import Any, Callable, Mapping
 
 import database.conversation_finalization_jobs as jobs_db
 import database.conversations as conversations_db
+from database.account_deletion_marker import account_deletion_blocks_user_work
 from services.capture_wedge import run_capture_wedge_check
 from utils.conversations import lifecycle
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -71,7 +74,12 @@ _ADMISSION_REFUSAL_REASONS = frozenset(
         'refused_has_job',
         'refused_no_finished_at',
         'refused_not_stale',
+        'refused_not_quiet',
+        'refused_active_recording_session',
+        'refused_account_deleting',
+        'refused_recording_lease_unknown',
         'refused_no_content',
+        f'refused_{jobs_db.SERVER_BATCH_ARCHIVE_UNREADY}',
         'refused_oversized_audio_files',
     }
 )
@@ -139,6 +147,16 @@ def _verify_pending_attempts(
         conversation_id = entry['conversation_id']
         job_id = entry['job_id']
         try:
+            if account_deletion_blocks_user_work(uid):
+                remaining.append(entry)
+                counters['skipped'] += 1
+                continue
+        except Exception as error:
+            counters['errors'] += 1
+            remaining.append(entry)
+            logger.error('selfheal deletion fence failed type=%s', type(error).__name__)
+            continue
+        try:
             job = job_reader(job_id, firestore_client=firestore_client)
         except Exception as error:
             counters['errors'] += 1
@@ -201,15 +219,18 @@ def _verify_pending_attempts(
             and recorded_ids <= current_ids
         )
         terminal_minimum = recovery_terminal_minimum_output(conversation)
+        # A zero-preview capture is handed to the batch pipeline, which writes its notes later.
+        batch_handoff = job.get('finalization_outcome') == 'server_batch_capture'
         valid_output = (
             structured_is_rich(conversation.get('structured'))
             or verified_recovery_discard(conversation.get('discarded'), conversation.get('relevance_decision'))
             or terminal_minimum
+            or batch_handoff
         )
         if preserved and valid_output:
             _log_action(
                 'verified',
-                reason='kept_minimum' if terminal_minimum else 'ok',
+                reason='kept_minimum' if terminal_minimum else 'batch_handoff' if batch_handoff else 'ok',
                 uid=uid,
                 conversation_id=conversation_id,
             )
@@ -325,6 +346,8 @@ def run_selfheal_tick(
     dry_run: bool | None = None,
     uid_allowlist: frozenset[str] | None = None,
     use_configured_uid_allowlist: bool = True,
+    stale_after: timedelta = STALE_AFTER,
+    content_due_scan: bool = False,
     scan_fn: Callable[..., dict[str, Any]] = jobs_db.scan_in_progress_conversations,
     cursor_getter: Callable[..., dict[str, Any]] = jobs_db.get_in_progress_content_sweep_cursor,
     cursor_advancer: Callable[..., bool] = jobs_db.advance_in_progress_content_sweep_cursor,
@@ -360,7 +383,7 @@ def run_selfheal_tick(
     exhausted = False
 
     if mode != 'off':
-        stale_cutoff = now - STALE_AFTER
+        stale_cutoff = now - stale_after
         page_cutoff = now - PAGE_AGE
         try:
             cursor = cursor_getter(firestore_client=firestore_client)
@@ -377,32 +400,56 @@ def run_selfheal_tick(
             scan = scan_fn(
                 page_size=PAGE_SIZE,
                 max_scan=MAX_SCAN,
+                finished_before=stale_cutoff,
                 resume_after_path=cursor.get('resume_after_path'),
                 firestore_client=firestore_client,
+                **({'content_due_before': stale_cutoff} if content_due_scan else {}),
             )
             counters['scanned'] = int(scan.get('scanned') or 0)
             exhausted = bool(scan.get('exhausted'))
+            resume_after_path = scan.get('resume_after_path')
             eligible: list[Mapping[str, Any]] = []
             for row in scan.get('rows') or []:
+                try:
+                    if account_deletion_blocks_user_work(row['uid']):
+                        counters['skipped'] += 1
+                        continue
+                except Exception as error:
+                    counters['errors'] += 1
+                    logger.error('selfheal deletion fence failed type=%s', type(error).__name__)
+                    continue
                 if (
                     _evaluate_row(row, now=now, stale_cutoff=stale_cutoff, page_cutoff=page_cutoff, counters=counters)
                     is None
                 ):
                     if len(eligible) < MAX_ELIGIBLE_PER_TICK:
                         eligible.append(row)
+                    elif content_due_scan or mode == 'heal':
+                        # Resume after the considered window instead of the
+                        # scan tail, so an eligible row behind the cap comes
+                        # first next tick. Later rows still feed the counters.
+                        resume_after_path = eligible[-1]['path']
+                        exhausted = False
             pending_before = len(pending)
-            pending = _act_on_eligible(
+            pending, deferred_at = _act_on_eligible(
                 eligible,
                 pending,
                 mode=mode,
                 dry_run=dry_run,
                 uid_allowlist=allowlist,
                 stale_cutoff=stale_cutoff,
+                require_expired_recording_lease=content_due_scan,
                 request_finalization_fn=request_finalization_fn,
                 firestore_client=firestore_client,
                 counters=counters,
                 now=now,
             )
+            if deferred_at is not None:
+                # Capacity deferred the rest: resume after the last row acted on.
+                resume_after_path = (
+                    eligible[deferred_at - 1]['path'] if deferred_at else cursor.get('resume_after_path')
+                )
+                exhausted = False
             if dry_run:
                 # A read-only preview must still page a real safety violation.
                 for entry, reason in verification_refusals:
@@ -411,7 +458,7 @@ def run_selfheal_tick(
                 try:
                     advanced = cursor_advancer(
                         int(cursor.get('generation') or 0),
-                        scan.get('resume_after_path'),
+                        resume_after_path,
                         pending_verifications=pending,
                         firestore_client=firestore_client,
                     )
@@ -494,24 +541,43 @@ def _act_on_eligible(
     dry_run: bool,
     uid_allowlist: frozenset[str] | None,
     stale_cutoff: datetime,
+    require_expired_recording_lease: bool = False,
     request_finalization_fn: Callable[..., dict[str, Any]],
     firestore_client: Any,
     counters: dict[str, Any],
     now: datetime,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], int | None]:
     """Admit eligible rows in heal mode; preview or skip them otherwise.
 
-    Returns the pending-verification list to persist on the sweep cursor.
+    Returns the pending-verification list to persist on the sweep cursor and
+    the index of the first row deferred by the admission or verification cap.
+    A refused row is acted on, so the cursor passes it.
     """
     if mode != 'heal':
         for row in eligible:
             _log_action('skipped', reason=f'mode_{mode}', uid=row['uid'], conversation_id=row['conversation_id'])
             counters['skipped'] += 1
-        return pending
+        return pending, None
 
     admitted = 0
-    for row in eligible:
+    deferred_at: int | None = None
+    for index, row in enumerate(eligible):
+        try:
+            if account_deletion_blocks_user_work(row['uid']):
+                _log_action(
+                    'skipped', reason='account_deleting', uid=row['uid'], conversation_id=row['conversation_id']
+                )
+                counters['skipped'] += 1
+                continue
+        except Exception as error:
+            counters['errors'] += 1
+            _log_action(
+                'skipped', reason='deletion_fence_unavailable', uid=row['uid'], conversation_id=row['conversation_id']
+            )
+            logger.error('selfheal deletion fence failed type=%s', type(error).__name__)
+            continue
         if admitted >= MAX_HEAL_ADMISSIONS_PER_TICK:
+            deferred_at = index if deferred_at is None else deferred_at
             _log_action(
                 'skipped',
                 reason='admission_cap',
@@ -533,6 +599,7 @@ def _act_on_eligible(
             )
             continue
         if len(pending) >= jobs_db.SELFHEAL_MAX_PENDING_VERIFICATIONS:
+            deferred_at = index if deferred_at is None else deferred_at
             _log_action(
                 'skipped',
                 reason='verification_capacity',
@@ -550,6 +617,7 @@ def _act_on_eligible(
                 require_cloud_tasks=True,
                 recovery_cutoff=stale_cutoff,
                 firestore_client=firestore_client,
+                **({'require_expired_recording_lease': True} if require_expired_recording_lease else {}),
             )
         except lifecycle.FinalizationDispatchUnavailable:
             _log_action(
@@ -606,4 +674,4 @@ def _act_on_eligible(
                 conversation_id=row['conversation_id'],
             )
             counters['skipped'] += 1
-    return pending
+    return pending, deferred_at

@@ -1,75 +1,241 @@
-"""Durable live/desktop admission, drained on the existing CPU reconciliation loop.
+"""Durable live/desktop admission, drained independently of reconciliation.
 
 Capture reserves its route in the existing conversation create. Finalization
 registers a privacy-fenced pending job before closing its own durable job. No
 Firestore reads are added to audio frames, provisional segments or pusher flush.
 """
 
+import asyncio
 from dataclasses import replace
 from collections.abc import Generator
 from typing import Any
 import hashlib
 import json
 import logging
+import math
 import os
+import random
+import threading
 import time
 
+from utils.conversations.v3.live import FINISH_RECORDING_FIELD
+from utils.conversations import phase_shadow
+
+from config.record_wal_storage import canonical_regional_bucket
 from config.policy import resolve_batch_policy
+from config.audio_archive import derived_audio_bucket
+from config.record_wal_duplicate import SOURCE_FIELD
+from config.record_audio import (
+    BARRIER_BLOCKERS,
+    BARRIER_NOT_CLOSED,
+    TOKEN_KINDS,
+    barrier_cause_metrics_enabled,
+    record_identity,
+    require_record_audio_barrier,
+)
+from config.record_partial import UNIT_SECONDS, UNIT_REFERENCES, INVENTORY_POLL_SECONDS
+from config.record_latency import record_seal_wake_preserved_enabled
+from config.record_drain import (
+    record_drain_batch,
+    record_drain_concurrency,
+    record_drain_lease_seconds,
+    record_drain_privacy_defer_seconds,
+    record_drain_idle_without_progress_enabled,
+    barrier_retry_delay,
+    failure_backs_off,
+    failure_retry_delay,
+    record_drain_barrier_backoff_enabled,
+    record_drain_failure_backoff_enabled,
+)
 from database.batch_pipeline_policy import load_job_policy
-from config.batch_pipeline import Priority, RecordOwnerContention, record_capture_eligible
-from database.conversations import claim_record_lane_owner
-from database.batch_pipeline_intake import admit
+from database.batch_ramp import ramp_admission_policy
+from config.batch_pipeline import (
+    Priority,
+    RecordOwnerContention,
+    record_capture_eligible,
+    batch_held_dead_letter_enabled,
+    RECORD_DEAD_LETTER_SECONDS,
+)
+from database.conversations import claim_record_lane_owner, is_soft_deleted
+from utils.batch_pipeline import live_receipt_overlap
+from utils.batch_pipeline.record_provider import admit_record_units, native_finish_route
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
+from database.batch_pipeline_shadow_hook import shadow_from_env
 from utils.batch_pipeline.artifact_policy import create_artifact_store
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.scheduler import owner_key
-from utils.batch_pipeline.source_audio import MAGIC, MAX_REFERENCES, read_reference
-from utils.executors import db_executor, storage_executor, sync_executor, run_blocking
+from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
+from utils.batch_pipeline.source_audio import (
+    MAGIC,
+    MAX_REFERENCES,
+    MAX_SOURCE_BYTES,
+    read_reference,
+    batch_timing_store,
+)
+from utils.batch_pipeline.record_barrier import validate_record_tail
+from utils.batch_pipeline.record_wal_source import attest
+from utils.batch_pipeline.record_language import authorize_record_language, prove_manifest
+from utils.batch_pipeline.language_receipt import admission as language_admission_receipt
+from utils.batch_pipeline.record_partial import drain_partial, record_failure as record_partial_failure
+from config.record_seal_rules import overlap_trim_enabled
+from config.record_seal_repair import fresh_enabled as fresh_seal_repair_enabled
+from utils.executors import db_executor, storage_executor, run_blocking, start_background_task
 from utils.other.local_storage import create_storage_client
 from utils.other.storage import list_audio_chunks, private_cloud_sync_bucket
 from utils.sync.stage import current_stage
+from config.server_batch import owned as server_batch_owned, has_audio as server_batch_has_audio
 
 logger = logging.getLogger(__name__)
 OWNER = 'batch_live_v1'
 UPLOAD_GRACE_SECONDS = 0
+# Literal admission refusals worth counting; any other text could carry a value
+# and is reported only as `other`.
+_RETRY_REASONS = frozenset(
+    {
+        'audio staging reservation missing or reclaimed',
+        'capture upload barrier changed during staging',
+        BARRIER_NOT_CLOSED,
+        'complete ordered sibling set must match immutable projection binding',
+        'conflicting retained audio overlap',
+        'existing segment cannot change its immutable intake binding',
+        'invalid encrypted audio frame',
+        'invalid retained audio size',
+        'native provider outbox factory required',
+        'partial continuation changed',
+        'partial continuation ownership changed',
+        'partial page unavailable',
+        'partial record barrier disabled',
+        'pending recording owner cannot change',
+        'record owner is immutable',
+        'record protocol cutover barrier closed',
+        'registered record target unavailable',
+        'retained audio reference is outside admitted source',
+        'retained audio source exceeds size budget',
+        'retained capture checksum mismatch',
+        'retained capture finish missing',
+        'retained capture not durable yet',
+        'retained capture reference budget exceeded',
+        'retained capture tail not durable yet',
+        'retained capture unit budget exceeded',
+        'retained source has no aligned audio',
+        'truncated encrypted audio length',
+        'unit has no capture end',
+        'work identity must match projection binding',
+    }
+)
 
 
-def record_identity(uid: str, conversation_id: str) -> tuple[str, str]:
-    content = hashlib.sha256(f'record-v1:{uid}:{conversation_id}'.encode()).hexdigest()
-    return content, hashlib.sha256(f'{content}:0'.encode()).hexdigest()
+def _observe_barrier_refusal(counter, error) -> None:
+    try:
+        blocker = getattr(error, 'barrier_blocker', None)
+        kind = getattr(error, 'barrier_token_kind', None)
+        counter.labels(
+            blocker if blocker in BARRIER_BLOCKERS else 'unknown',
+            kind if kind in TOKEN_KINDS else 'unknown',
+        ).inc()
+    except Exception:
+        pass  # Observability never changes a drain outcome.
+
+
+def _retry_reason(error: BaseException) -> str:
+    if not isinstance(error, ValueError):
+        return '-'
+    text = str(error)
+    return text.replace(' ', '_').replace('/', '_') if text in _RETRY_REASONS else 'other'
+
+
+BATCH_LEDGER_OWNERS = frozenset({OWNER, 'batch_sync_v1'})
+
+
+def observe_admitted(uid: str, conversation: dict, *, now=None) -> bool:
+    """Fail-open C1 admission: the capture entered the in-flight ledger.
+
+    The row is created at the durable admission that gives this capture a batch
+    owner, so the census gets a denominator row even when the capture never
+    reaches a later stage. A later repair that admits after the seal already
+    wrote ``sealed`` keeps that forward stage: the ledger is forward-only and
+    refuses the rewind. A reconnect or finalizer replay can only produce a
+    duplicate, a forward refusal, or an illegal-transition refusal; never a
+    second admission. A deleted capture gets no row, matching the seal's fence.
+    """
+    capture_id = conversation.get('id')
+    if not isinstance(capture_id, str) or not capture_id or conversation.get('deleted'):
+        return False
+    try:
+        from database import pipeline_ledger
+        from database._client import get_firestore_client
+
+        client = get_firestore_client()
+        owner_ref = client.collection('users').document(uid)
+        source_ref = owner_ref.collection('conversations').document(capture_id)
+        return pipeline_ledger.advance(
+            uid,
+            capture_id,
+            pipeline_ledger.CAPTURING,
+            now=time.time() if now is None else now,
+            source_ref=source_ref,
+            owner_ref=owner_ref,
+            firestore_client=client,
+        )
+    except Exception as error:  # The real admission is already authoritative.
+        logger.warning('event=batch_live_ledger outcome=error stage=capturing exception_type=%s', type(error).__name__)
+        return False
 
 
 def reserve_recording(uid: str, conversation: dict) -> str | None:
     """Cover captures already in progress at enablement, before legacy admission."""
     owner = conversation.get('record_lane_owner')
     if owner:
+        # A lane claimed on a streaming path is still an admission; the writer is
+        # idempotent, and a sealed or later row keeps its forward stage.
+        if owner in BATCH_LEDGER_OWNERS:
+            observe_admitted(uid, conversation)
         return owner
+    policy = resolve_batch_policy(uid)
     if conversation.get('status') not in {'in_progress', 'processing'} or not record_capture_eligible(
-        uid, conversation
+        uid, conversation, policy=policy
     ):
+        return None
+    if not ramp_admission_policy(uid, policy).live_record_enabled:
         return None
     revision = claim_record_lane_owner(uid, conversation['id'], OWNER, conversation.get('updated_at'))
     if revision is None:
         raise RecordOwnerContention('record route snapshot changed')
     conversation.update(record_lane_owner=OWNER, updated_at=revision)
+    observe_admitted(uid, conversation)
     return OWNER
 
 
-def register_recording(uid: str, conversation: dict, *, store=None, now=None) -> bool:
+def register_recording(
+    uid: str, conversation: dict, *, store=None, now=None, transaction=None, server_flags=None, restoring: bool = False
+) -> bool:
     if conversation.get('record_lane_owner') != OWNER:
         return False
-    if conversation.get('deleted') or conversation.get('discarded') or conversation.get('uses_custom_stt'):
+    if server_batch_owned(conversation) and not server_batch_has_audio(conversation):
+        return False
+    if conversation.get('deleted') or conversation.get('uses_custom_stt'):
+        return False
+    # Only explicit register-first restore may cross the discard fence. Use
+    # restore's tombstone predicate and also refuse a merged-away donor.
+    if restoring:
+        if is_soft_deleted(conversation) or conversation.get('sync_merged_into'):
+            return False
+    elif conversation.get('discarded'):
         return False
     if not conversation.get('private_cloud_sync_enabled'):
         return False
-    store = store or FirestoreStore(f'batch_pipeline_{current_stage()}')
+    if transaction is None:
+        store = store or shadow_from_env(FirestoreStore(f'batch_pipeline_{current_stage()}'))
     now = time.time() if now is None else now
     content, segment = record_identity(uid, conversation['id'])
     # The immutable native owner is main's earlier admission receipt. A later
     # cohort rollback cannot cancel it before finalization registers the unit.
     policy = replace(
-        resolve_batch_policy(uid), batch_enabled=True, live_admission_enabled=True, live_record_enabled=True
+        resolve_batch_policy(uid, flags=server_flags) if server_flags is not None else resolve_batch_policy(uid),
+        batch_enabled=True,
+        live_admission_enabled=True,
+        live_record_enabled=True,
     )
     snapshot = {
         key: conversation.get(key)
@@ -84,6 +250,8 @@ def register_recording(uid: str, conversation: dict, *, store=None, now=None) ->
             'data_protection_level',
         )
     }
+    if (conversation.get('external_data') or {}).get('server_batch_only') is True:
+        snapshot['server_batch_only'] = True
 
     def commit(tx):
         previous = tx.get('jobs', segment)
@@ -108,48 +276,114 @@ def register_recording(uid: str, conversation: dict, *, store=None, now=None) ->
                 'policy': policy.to_dict(),
                 'policy_source': 'admission',
                 'merge_pending': False,
+                **({'registration_origin': 'restore'} if restoring else {}),
             },
         )
         return True
 
+    # Operator seal backfill joins registration to the row's existing transaction.
+    # The caller owns flushing buffered writes after all privacy reads complete.
+    if transaction is not None:
+        return commit(transaction)
+    assert store is not None
     return store.run(commit)
 
 
-def _units(
-    uid, conversation_id, chunks, client, key
+def retained_record_units(
+    uid,
+    conversation_id,
+    chunks,
+    client,
+    key,
+    *,
+    diagnostics=None,
+    partial=False,
+    decoded_tail=None,
+    record_source_proof=False,
+    unit_seconds=3600,
 ) -> Generator[tuple[float, float, list[dict[str, Any]]], None, None]:
-    """Bounded one-hour units, preserving capture clocks and verified overlaps."""
-    allowed = {private_cloud_sync_bucket, os.getenv('BUCKET_AUDIO_DERIVED', '').strip()}
+    """Bounded units (one hour by default); earlier retained objects own overlapping frames."""
+    trim_divergent = overlap_trim_enabled()
+    unit_frames = (UNIT_SECONDS if partial else unit_seconds) * 16000
+    reference_limit = UNIT_REFERENCES if partial else MAX_REFERENCES
+    allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
     references, start, end, previous_pcm = [], None, None, b''
+    capture_origin = None
     for chunk in chunks:
         ref = {
             'path': chunk['path'],
             'bucket': chunk.get('bucket', private_cloud_sync_bucket),
             'generation': int(chunk['generation']),
-            'sample_rate': int((chunk.get('span') or {}).get('sample_rate', 16000)),
         }
-        # Metadata is tied to the same immutable object version used by readers.
-        blob = client.bucket(ref['bucket']).blob(ref['path'], generation=ref['generation'])
-        blob.reload(if_generation_match=ref['generation'], timeout=30, retry=None)
-        ref['metadata'] = blob.metadata or {}
-        if not chunk.get('span'):
-            ref['sample_rate'] = int(ref['metadata'].get('record_sample_rate', 16000))
-        pcm = read_reference(client, ref, uid, conversation_id, allowed, key)
+        if chunk.get('span'):
+            ref['sample_rate'] = int(chunk['span'].get('sample_rate', 16000))
+        if decoded_tail is not None and decoded_tail.get('chunk') is chunk:
+            ref, pcm = dict(decoded_tail['ref']), decoded_tail['pcm']
+        else:
+            pcm = read_reference(
+                client,
+                ref,
+                uid,
+                conversation_id,
+                allowed,
+                key,
+                source_metadata=True,
+                listed_source=chunk,
+                record_source_proof=record_source_proof,
+            )
+            if decoded_tail is not None and chunk is chunks[-1]:
+                decoded_tail.update(chunk=chunk, ref=dict(ref), pcm=pcm)
         if not pcm or len(pcm) % 2:
             raise ValueError('retained source has no aligned audio')
+        comparison_pcm = pcm
         source_digest = hashlib.sha256(pcm).hexdigest()
         source_skip = 0
+        raw_offset = chunk.get('raw_offset_samples')
+        if raw_offset is not None:
+            # A listed raw fragment selects its own samples from the unchanged
+            # pack. A gapped pack yields one fragment per contiguous run, so
+            # reading the whole pack for every fragment would duplicate audio
+            # and close the writer's gaps.
+            count = int((chunk.get('span') or {}).get('samples', 0))
+            if count <= 0:
+                raise ValueError('raw fragment has no sample span')
+            source_skip = int(raw_offset)
+            pcm = pcm[source_skip * 2 : (source_skip + count) * 2]
+            if len(pcm) != count * 2:
+                raise ValueError('raw fragment exceeds its source pack')
+            # The next overlap compares against this fragment's tail, not the
+            # whole pack the fragment was selected from.
+            comparison_pcm = pcm
         capture = float(chunk['timestamp'])
-        if end is not None and capture < end - 1 / 16000:
-            # Reject an ambiguous overlap rather than process it twice or drop it.
-            # Raw and PCM representations must prove the same overlapping bytes.
+        if capture_origin is None:
+            capture_origin = capture
+        # Quantize once to the capture's sample grid. Independent rounding of
+        # overlap lengths and manifest positions disagrees at half-frame ties.
+        capture = capture_origin + round((capture - capture_origin) * 16000) / 16000
+        # Resolve even a one-frame overlap: the manifest reader forbids
+        # overlapping slices, so the proof cannot let that frame through twice.
+        if end is not None and round((end - capture) * 16000) > 0:
             overlap = round((end - capture) * 16000) * 2
-            if overlap > len(previous_pcm) or pcm[:overlap] != previous_pcm[-overlap:]:
+            if overlap > len(previous_pcm):
                 raise ValueError('conflicting retained audio overlap')
-            source_skip = overlap // 2
+            # A contained object compares only the frames it actually carries.
+            prior_start = len(previous_pcm) - overlap
+            divergent = pcm[:overlap] != previous_pcm[prior_start : prior_start + min(overlap, len(pcm))]
+            if divergent and not trim_divergent:
+                raise ValueError('conflicting retained audio overlap')
+            # Preserve the old refusal for short contained objects when off.
+            if not trim_divergent and len(pcm) < overlap:
+                raise ValueError('conflicting retained audio overlap')
+            if divergent and diagnostics is not None:
+                diagnostics['trimmed_divergent_overlaps'] = diagnostics.get('trimmed_divergent_overlaps', 0) + 1
+            source_skip = source_skip + overlap // 2
             pcm, capture = pcm[overlap:], end
             if not pcm:
                 continue
+            # The next overlap may reach into this object's discarded prefix.
+            # Keep its full extent with earlier accepted bytes in that prefix,
+            # so both the size fence and divergence count use the accepted union.
+            comparison_pcm = previous_pcm[-overlap:] + pcm if trim_divergent else pcm
         if start is not None and end is not None and capture - end > 30:
             yield start, end - start, references
             references, start = [], None
@@ -158,13 +392,13 @@ def _units(
             if start is None:
                 start = capture + offset / 32000
             position = round((capture + offset / 32000 - start) * 16000)
-            if position >= 3600 * 16000:
+            if position >= unit_frames or partial and len(references) >= reference_limit:
                 if end is None:
                     raise ValueError('unit has no capture end')
                 yield start, end - start, references
                 references, start = [], None
                 continue
-            frames = min(len(pcm[offset:]) // 2, 3600 * 16000 - position)
+            frames = min((len(pcm) - offset) // 2, unit_frames - position)
             references.append(
                 {
                     **ref,
@@ -178,15 +412,204 @@ def _units(
                 raise ValueError('retained capture reference budget exceeded')
             offset += frames * 2
             end = capture + offset / 32000
-            if position + frames == 3600 * 16000:
+            if position + frames == unit_frames:
                 yield start, end - start, references
                 references, start = [], None
-        previous_pcm = pcm
+        previous_pcm = comparison_pcm
     if references and start is not None and end is not None:
         yield start, end - start, references
 
 
-async def admit_recording(store, pending, *, now=None):
+_FAST_FINISH_TASKS: set = set()
+# Conversations whose first-transcript pass this process already started. Admission can be
+# retried or re-run; one provider transcription per recording is enough.
+_FAST_FINISH_STARTED: dict[str, None] = {}
+_FAST_FINISH_STARTED_MAX = 4096
+# Bound whole passes, not provider requests. Each pass holds a storage thread as its coordinator and
+# up to its window of five-minute chunk buffers (9.6 MB each); its chunk requests run on the shared
+# fast-finish chunk pool, which caps provider requests for the process. Short and serial passes share
+# two slots (4 buffers each); a long pass (over 20 minutes of audio) takes its own single slot (12
+# buffers), so long recordings never hold a short Finish's slot: 20 buffers, about 192 MB, per process,
+# plus at most one buffer per pool worker for a request a stopped pass left running. With
+# CONVERSATIONS_V3_FAST_FINISH_CHUNKED=off every pass is serial and holds a whole recording of up to
+# 20 minutes instead, as before.
+_FAST_FINISH_SLOTS = threading.BoundedSemaphore(2)
+_FAST_FINISH_LONG_SLOTS = threading.BoundedSemaphore(1)
+# A short Finish waits this long for a slot (inside its deadline) instead of answering busy at once.
+_FAST_FINISH_SHORT_SLOT_WAIT_SECONDS = 10.0
+
+
+def _admitted_these_units(admitted, job_id) -> bool:
+    """The intake answered ``batch`` for this binding's own job (a same-job replay included)."""
+    return isinstance(admitted, dict) and admitted.get('outcome') == 'batch' and admitted.get('job_id') == job_id
+
+
+async def _manual_finish_admitted(
+    store, uid, conversation_id, current, units, client, key, privacy_generation=None
+) -> None:
+    """After a manually finished v3 recording is admitted: apply its cut, or start the first transcript.
+
+    A single batch unit projects as one transcript, so its cut is safe to store now. Several units
+    project one at a time; cutting on the first would lock a partial window, so those keep the
+    silence and lock timers unless the first-transcript pass writes every unit at once, and only
+    then does that pass store the cut. Never raises and never delays admission's result.
+    """
+    from config.server_batch import manual_end_marker_enabled
+    from database import conversations as conversations_db, conversations_v3
+    from utils.conversations.v3 import fast_finish, metrics as v3_metrics, triggers as v3_triggers
+    from utils.conversations.v3.policy import NATIVE_MANUAL_STOP
+
+    # One end-to-end budget for the pass, from here: slot wait and every provider request count.
+    deadline = time.monotonic() + fast_finish.PASS_DEADLINE_SECONDS
+    try:
+        if not current.get('recording') or not current.get('v3_manual_end_requested'):
+            return
+        if current.get(NATIVE_MANUAL_STOP):
+            v3_metrics.safe_metric(lambda: fast_finish.SKIPPED.labels('native_manual_stop').inc())
+            return
+        if not manual_end_marker_enabled():
+            v3_metrics.safe_metric(lambda: fast_finish.SKIPPED.labels('manual_end_marker_off').inc())
+            return
+        single = len(units) == 1
+        recording_finish = bool(current.get(FINISH_RECORDING_FIELD))
+        promoted = False
+        if single and not recording_finish:
+            # Stored before any detached work, so losing the process cannot lose a single-unit cut.
+            promoted = await run_blocking(
+                db_executor, conversations_v3.promote_manual_end, uid, conversation_id, firestore_client=store.client
+            )
+            v3_metrics.BATCH_MANUAL_END.labels('promoted' if promoted else 'not_promoted').inc()
+        # ``current`` is a raw row: its stored transcript is opaque here, so this only screens on
+        # clear fields. The pass decides on a decoded row.
+        if fast_finish.mode() == 'off':
+            skipped = 'mode_off'
+        else:
+            skipped = fast_finish.candidate_rejection(current)
+            if skipped is None and conversation_id in _FAST_FINISH_STARTED:
+                skipped = 'already_started'
+        if skipped is not None:
+            v3_metrics.safe_metric(lambda: fast_finish.SKIPPED.labels(skipped).inc())
+            if not single:
+                v3_metrics.BATCH_MANUAL_END.labels('multi_unit_deferred').inc()
+            return
+        _FAST_FINISH_STARTED[conversation_id] = None
+        while len(_FAST_FINISH_STARTED) > _FAST_FINISH_STARTED_MAX:
+            _FAST_FINISH_STARTED.pop(next(iter(_FAST_FINISH_STARTED)))
+        allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
+        # The manifest and attestation hold the same reference dicts; reading adds metadata to them.
+        copied = [(start, duration, [dict(ref) for ref in refs]) for start, duration, refs in units]
+
+        def read(ref):
+            # A chunked pass's reads end with its deadline: each reference's metadata and download
+            # timeouts are capped to what is left, and one that starts past it refuses at once. The
+            # serial kill-switch path keeps today's 30 s and 60 s timeouts.
+            budget = ArtifactReadBudget(deadline, MAX_SOURCE_BYTES, 1) if fast_finish.chunked_enabled() else None
+            return read_reference(
+                client, ref, uid, conversation_id, allowed, key, source_metadata=True, read_budget=budget
+            )
+
+        def refresh():
+            # Decoded: an empty stored transcript is not empty bytes. A transcript that cannot be
+            # decoded reads as empty, so it is reported as no row: the pass must not treat it as blank.
+            row = conversations_db.get_conversation(
+                uid, conversation_id, firestore_client=store.client, include_transcript_decode_status=True
+            )
+            return row if row and row.get('_recovery_transcript_decoded') is True else {}
+
+        def privacy():
+            # The batch privacy fence at the generation admission was granted under: the account's
+            # current sync authorization and an unchanged privacy generation. It raises when either
+            # no longer holds, and the pass treats any failure as a refusal.
+            store.run(lambda tx: tx.check_privacy(uid, (conversation_id,), privacy_generation))
+            return True
+
+        def fence(transaction):
+            # The same fence, read inside the transcript write's own transaction: an opt-out or a
+            # generation change during the last provider request still refuses publication.
+            # Read-only: no privacy-cache token is minted from inside a customer-data write.
+            from database._client import get_firestore_client
+            from database.batch_pipeline_privacy import assert_batch_write_allowed
+
+            assert_batch_write_allowed(
+                get_firestore_client(),
+                transaction,
+                uid,
+                conversation_ids=(conversation_id,),
+                expected_generation=privacy_generation,
+                allow_token_mint=False,
+            )
+
+        def cut():
+            # Sets the cut and wakes the builder again; the transcript write's own wake may have
+            # run before the cut existed.
+            v3_triggers.changed(uid, conversation_id, manual_end=True)
+
+        def run():
+            # The cohort read is synchronous on this thread. Owners outside the rollout stop here
+            # and never take one of the pass slots.
+            shape = fast_finish.pass_class(copied) if fast_finish.enabled(uid) else None
+            # Length, the long canary and its daily cap need only the units: a Finish they refuse is
+            # counted as such and never holds a slot, so it can neither wait for one nor read as busy.
+            refused = fast_finish.screen(uid, copied) if shape is not None else None
+            slots = _FAST_FINISH_LONG_SLOTS if shape == 'long' else _FAST_FINISH_SLOTS
+            # A short Finish may wait briefly, inside its deadline; a long one and the serial kill-switch
+            # path never wait, as before.
+            patience = min(_FAST_FINISH_SHORT_SLOT_WAIT_SECONDS, deadline - time.monotonic()) if shape == 'short' else 0
+            if shape is None:
+                outcome = 'not_enabled'
+            elif refused is not None:
+                outcome = refused
+                fast_finish.OUTCOMES.labels(refused).inc()
+            elif not (slots.acquire(timeout=patience) if patience > 0 else slots.acquire(blocking=False)):
+                outcome = 'busy'
+                fast_finish.OUTCOMES.labels('busy').inc()
+            else:
+                try:
+                    outcome = fast_finish.run(
+                        uid,
+                        conversation_id,
+                        # No row: the pass reads the decoded row itself, bounded by the deadline.
+                        None,
+                        copied,
+                        read,
+                        refresh=refresh,
+                        # Several units are cut only by a pass that wrote the whole transcript. A
+                        # promoted single unit already holds its cut, but still gets its own
+                        # manual-end wake after the write: the writer's plain wake shares the owner's
+                        # per-minute task name and is skipped when a reconcile already ran that minute.
+                        # Recording-scoped intent is consumed by the native completion transaction.
+                        cut=cut if not recording_finish and (not single or promoted) else None,
+                        privacy=privacy,
+                        fence=fence,
+                        deadline=deadline,
+                    )
+                finally:
+                    slots.release()
+            if outcome == 'written':
+                v3_metrics.BATCH_MANUAL_END.labels('fast_finish').inc()
+            elif not single:
+                v3_metrics.BATCH_MANUAL_END.labels('multi_unit_deferred').inc()
+
+        async def detached():
+            await run_blocking(storage_executor, run)
+
+        # Detached on purpose: admission must not wait for a provider call. Losing it at
+        # SIGKILL loses only the early transcript; the admitted batch job still delivers.
+        task = start_background_task(detached(), name='v3_fast_finish')
+        _FAST_FINISH_TASKS.add(task)
+        task.add_done_callback(_FAST_FINISH_TASKS.discard)
+    except Exception as error:
+        logger.warning('event=v3_manual_finish_admission outcome=error exception_type=%s', type(error).__name__)
+        try:
+            v3_metrics.BATCH_MANUAL_END.labels('error').inc()
+        except Exception:
+            pass
+
+
+async def admit_recording(store, pending, *, now=None, provider_outbox_factory=None):
+    from config.batch_pipeline import require_record_protocol_ready
+
+    require_record_protocol_ready()
     now = time.time() if now is None else now
     uid, conversation_id = pending['owner_id'], pending['conversation_id']
     row = pending['record_snapshot']
@@ -204,12 +627,31 @@ async def admit_recording(store, pending, *, now=None):
         )
 
     current = await run_blocking(db_executor, read_current)
-    if current.get('status') != 'completed' or not current.get('record_audio_closed'):
-        raise ValueError('capture upload/finalization barrier not closed')
+    try:
+        record_barrier = require_record_audio_barrier(current)
+    except ValueError:
+        phase_shadow.observe('batch_admission', current, False, now=now)
+        raise
+    phase_shadow.observe('batch_admission', current, True, now=now)
     client = await run_blocking(storage_executor, create_storage_client)
     bucket = os.getenv('BUCKET_BATCH_PIPELINE', '').strip()
     artifacts = create_artifact_store(store, client, bucket, os.getenv('ENCRYPTION_SECRET', '').encode())
-    chunks = await run_blocking(storage_executor, list_audio_chunks, uid, conversation_id, max_count=4096)
+    if current.get('record_audio_partial'):
+        return await drain_partial(
+            store,
+            pending,
+            current,
+            client,
+            artifacts,
+            retained_record_units,
+            now=now,
+            provider_outbox_factory=provider_outbox_factory,
+        )
+    # A failed raw-archive listing raises (drain retries in 60 s) rather than
+    # admitting a recording whose later packs are silently missing.
+    chunks = await run_blocking(
+        storage_executor, list_audio_chunks, uid, conversation_id, max_count=4096, require_archive=True
+    )
     if not chunks:
         raise ValueError('retained capture not durable yet')
     seed = WorkItem(
@@ -222,23 +664,44 @@ async def admit_recording(store, pending, *, now=None):
         conversation_id=conversation_id,
         privacy_generation=pending['privacy_generation'],
     )
-    protection = await run_blocking(db_executor, artifacts.authorize, seed)
-    iterator = _units(uid, conversation_id, chunks, client, artifacts.key_for_owner(uid))
+    protection, untrusted_pin = await authorize_record_language(store, artifacts, seed, row.get('language'))
+    # These read hints belong to the encrypted worker manifest. Keep the
+    # walker output for operator plans and partial continuations stable.
+    # The hint is snapshot-owned, like the binding; the fresh barrier owns Finish intent and duration.
+    finish_route = await run_blocking(
+        db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
+    )
+    iterator = retained_record_units(
+        uid,
+        conversation_id,
+        chunks,
+        client,
+        artifacts.key_for_owner(uid),
+        record_source_proof=True,
+        unit_seconds=300 if finish_route is not None else 3600,
+    )
     units = []
     try:
-        while unit := await run_blocking(sync_executor, next, iterator, None):
+        # Advancing the generator downloads retained objects. Keep that leaf
+        # I/O off the smaller sync pool used by serving and sync coordinators.
+        while unit := await run_blocking(storage_executor, next, iterator, None):
             units.append(unit)
             if len(units) > 128:
                 raise ValueError('retained capture unit budget exceeded')
     finally:
         iterator.close()
-    if not 1 <= len(units) <= 128:
-        raise ValueError('retained capture unit budget exceeded')
     # Never claim a successful record whose final recognized speech is missing
     # from the durable upload. The pending obligation has no TTL.
-    finish = row.get('finished_at')
-    if finish is not None and units[-1][0] + units[-1][1] + 0.1 < finish.timestamp():
-        raise ValueError('retained capture tail not durable yet')
+    validate_record_tail(units, row.get('finished_at'))
+    validate_record_tail(units, current.get('finished_at'))
+    from utils.batch_pipeline.language_receipt import auto_language_cohort
+
+    receipt_enabled = untrusted_pin or auto_language_cohort(
+        server_batch_only=row.get('server_batch_only') is True,
+        client_platform=row.get('client_platform'),
+        native_record=True,
+        language=row.get('language'),
+    )
     items = [
         WorkItem(
             hashlib.sha256(f'{content}:{i}'.encode()).hexdigest(),
@@ -250,6 +713,7 @@ async def admit_recording(store, pending, *, now=None):
             conversation_id=conversation_id,
             privacy_generation=pending['privacy_generation'],
             requires_compute_admission=True,
+            language_receipt_enabled=True if receipt_enabled else None,
         )
         for i, (start, duration, _) in enumerate(units)
     ]
@@ -270,7 +734,7 @@ async def admit_recording(store, pending, *, now=None):
         record_origin=True,
         native_record=True,
     )
-    staged = []
+    staged, language_receipts = [], {}
     for item, (_, _, refs) in zip(items, units):
         context = {
             'owner_id': uid,
@@ -283,6 +747,10 @@ async def admit_recording(store, pending, *, now=None):
             'client_device_id': binding.client_device_id,
             'client_platform': binding.client_platform,
             'conversation_id': conversation_id,
+            # Auto capture and untrusted pins get whole-unit proof below.
+            'stt_language': 'multi' if untrusted_pin else binding.language or '',
+            'stt_language_evidence': 'declared',
+            'stt_language_confidence': 1.0,
         }
         manifest = {
             'owner_id': uid,
@@ -291,20 +759,39 @@ async def admit_recording(store, pending, *, now=None):
             'references': refs,
             'context': context,
         }
+        if untrusted_pin or row.get('server_batch_only') is True:
+            manifest = await prove_manifest(store, artifacts, item, manifest)
+        if item.language_receipt_enabled:
+            language_receipts[item.segment_id] = language_admission_receipt(manifest['context'])
         uri = await run_blocking(
-            storage_executor, artifacts.stage_audio, item, MAGIC + json.dumps(manifest, separators=(',', ':')).encode()
+            storage_executor,
+            artifacts.stage_audio,
+            item,
+            MAGIC + json.dumps(manifest, separators=(',', ':')).encode(),
+            record_origin=True,
+            record_lane_owner=OWNER,
         )
-        staged.append(replace(item, audio_uri=uri))
-    return await run_blocking(
+        staged.append(replace(item, audio_uri=uri, timing_store=batch_timing_store(refs)))
+    source_attestation = attest(private_cloud_sync_bucket, uid, conversation_id, current, record_barrier, units, staged)
+    live_receipt_proof = None
+    if live_receipt_overlap.enabled() and live_receipt_overlap.live_candidate(current, binding):
+        staged, live_receipt_proof = await run_blocking(
+            storage_executor, live_receipt_overlap.prepare, store, artifacts, staged, binding, now, kind='live'
+        )
+    admitted = await run_blocking(
         db_executor,
-        admit,
+        admit_record_units,
         store,
         staged,
         binding,
         now,
         namespace=store.namespace,
         policy=policy,
+        provider_outbox_factory=provider_outbox_factory,
+        finish_route=finish_route,
         require_artifacts=True,
+        **({'live_receipt_proof': live_receipt_proof} if live_receipt_proof is not None else {}),
+        record_barrier=record_barrier,
         intake={
             'owner_id': uid,
             'owner_key': owner_key(uid),
@@ -314,29 +801,237 @@ async def admit_recording(store, pending, *, now=None):
             'total_files': len(chunks),
             'total_audio_seconds': sum(i.duration_seconds for i in staged),
             'lane': 'fresh',
+            **({SOURCE_FIELD: source_attestation} if source_attestation else {}),
             'record_ranges': [{'start': i.capture_at, 'end': i.capture_at + i.duration_seconds} for i in staged],
+            **({'language_receipts': language_receipts} if language_receipts else {}),
+            **({'server_batch_only': True} if row.get('server_batch_only') is True else {}),
         },
     )
+    # Only when this call's intake owns these units: the transaction can also answer busy or
+    # completed without admitting them, and a failed admission is retried.
+    if _admitted_these_units(admitted, binding.job_id):
+        await _manual_finish_admitted(
+            store,
+            uid,
+            conversation_id,
+            current,
+            units,
+            client,
+            artifacts.key_for_owner(uid),
+            privacy_generation=pending['privacy_generation'],
+        )
+    return admitted
 
 
-async def drain_recordings(store):
-    segments = await run_blocking(db_executor, store.due, 'record_pending', time.time(), 10)
-    for segment in segments:
+async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None) -> bool:
+    """Drain one bounded pass; return whether a full page warrants another."""
+    started = time.monotonic()
+    batch_size = record_drain_batch()
+    concurrency = record_drain_concurrency()
+    lease_seconds = record_drain_lease_seconds()
+    segments, partial_count = [], 0
+    privacy_blocked = False
+    # Rows this pass actually admitted. A full page of deferred/failed rows (for
+    # example captures still behind their upload barrier) made no progress, so
+    # rescanning at once only re-reads it (2026-11-07: store:due 4x in 30 min).
+    admitted = 0
+    # Every admission rewrites the owner's scheduler row, so two local workers
+    # admitting one owner only exhaust each other's contention retries. Leave
+    # the busy owner's other rows due for the next pass instead.
+    busy_owners = set()
+
+    async def drain_one(segment):
+        nonlocal privacy_blocked
         pending = await run_blocking(db_executor, store.run, lambda tx: tx.get('jobs', segment))
         if pending.get('state') != 'record_pending':
-            continue
+            return
+        owner = pending.get('owner_id')
+        if owner in busy_owners:
+            return
+        busy_owners.add(owner)
         try:
-            await admit_recording(store, pending)
-        except BatchPrivacyBlocked:
-            # Privacy cleanup owns erasure; an admission retry cannot bypass it.
-            continue
+            try:
+                lease = await run_blocking(db_executor, store.run, lambda tx: claim(tx, segment))
+            except BatchPrivacyBlocked:
+                # The claim write meets the same privacy fence as admission;
+                # erasure owns the row and this worker moves on. A fence-exempt
+                # available_at-only defer takes it off the oldest page, so the
+                # rows behind it are not starved; an undeferred row stays due.
+                privacy_blocked = not await defer_privacy_blocked(segment) or privacy_blocked
+                return
+            if lease is None:
+                return
+            await admit_and_defer(segment, pending, lease)
+        finally:
+            busy_owners.discard(owner)
+
+    async def defer_privacy_blocked(segment):
+        delay = record_drain_privacy_defer_seconds()
+        if not delay:
+            return False
+        now = time.time()
+        try:
+            return await run_blocking(db_executor, store.defer_privacy_blocked_record, segment, now + delay, now)
         except Exception as error:
-            logger.warning('event=batch_live_admission outcome=retry exception_type=%s', type(error).__name__)
+            logger.warning(
+                'event=batch_live_admission outcome=privacy_defer_failed exception_type=%s', type(error).__name__
+            )
+            return False
 
-            def defer(tx):
-                latest = tx.get('jobs', segment)
-                if latest.get('state') == 'record_pending':
-                    latest['available_at'] = time.time() + 60
-                    tx.put('jobs', segment, latest)
+    def claim(tx, segment):
+        # Every replica selects the same oldest page. Without a claim, each one
+        # repeated the same listing, download and staging for a row until the
+        # first finished, multiplying admission work by the replica count. A
+        # bounded lease moves the row out of other replicas' due pages; a
+        # crashed worker's row becomes due again when the lease ends.
+        latest = tx.get('jobs', segment)
+        now = time.time()
+        if latest.get('state') != 'record_pending' or latest.get('available_at', 0) > now:
+            return None
+        lease = now + lease_seconds
+        latest['available_at'] = lease
+        latest['record_intake_claimed_at'] = now
+        latest.pop('record_intake_retry_at', None)
+        tx.put('jobs', segment, latest)
+        return lease
 
-            await run_blocking(db_executor, store.run, defer)
+    async def admit_and_defer(segment, pending, lease):
+        nonlocal partial_count, privacy_blocked, admitted
+        partial_count += bool(pending.get('partial_coordinator'))
+        failed = barrier_open = not_ready = False
+        barrier_error = None
+        try:
+            if provider_outbox_factory is None:
+                await admit_recording(store, pending)
+            else:
+                await admit_recording(store, pending, provider_outbox_factory=provider_outbox_factory)
+        except BatchPrivacyBlocked as error:
+            # Privacy cleanup owns erasure; an admission retry cannot bypass it.
+            # These rows remain due, so a full page must keep the idle wait.
+            privacy_blocked = True
+            if pending.get('partial_coordinator'):
+                record_partial_failure(error, privacy=True, run=pending.get('partial_run'))
+            return
+        except Exception as error:
+            failed = True
+            barrier_open = isinstance(error, ValueError) and str(error) == BARRIER_NOT_CLOSED
+            not_ready = failure_backs_off(error)
+            barrier_error = error
+            if pending.get('partial_coordinator'):
+                record_partial_failure(error, run=pending.get('partial_run'))
+            logger.warning(
+                'event=batch_live_admission outcome=retry exception_type=%s reason=%s tables=%s record=%s',
+                type(error).__name__,
+                _retry_reason(error),
+                getattr(error, 'store_tables', 'n/a'),
+                # Same one-way key as the sync pending line (record content hash prefix), so the two join.
+                str(pending.get('record_content_id') or '-')[:16],
+            )
+
+        def defer(tx):
+            # Admission can return without moving the obligation (for example
+            # a partial capture waiting on inventory). Re-read after admission
+            # so a no-op cannot monopolize every immediately repeated pass,
+            # and never overwrite a concurrently admitted row.
+            latest = tx.get('jobs', segment)
+            if latest.get('state') != 'record_pending':
+                # The row left record_pending: it was admitted (by us or a peer). A
+                # peer's dead-letter is not an admission, so it is not progress.
+                return latest.get('state') != 'dead', False
+            now = time.time()
+            expired = False
+            if barrier_open and latest.get('available_at') == lease and batch_held_dead_letter_enabled():
+                deadline = latest.get('record_dead_letter_deadline_at')
+                if deadline is None:
+                    latest['record_dead_letter_deadline_at'] = now + RECORD_DEAD_LETTER_SECONDS
+                elif (
+                    not isinstance(deadline, bool)
+                    and isinstance(deadline, (int, float))
+                    and math.isfinite(deadline)
+                    and deadline <= now
+                ):
+                    latest.update(
+                        state='dead',
+                        merge_pending=False,
+                        dead_letter_reason='record_barrier_aged',
+                        record_dead_letter_at=now,
+                    )
+                    expired = True
+            delay = 60
+            enqueued = latest.get('enqueued_at')
+            age = (
+                max(0.0, now - enqueued)
+                if not isinstance(enqueued, bool) and isinstance(enqueued, (int, float)) and math.isfinite(enqueued)
+                else 0.0
+            )
+            if not failed and (latest.get('partial_run') or {}).get('complete'):
+                delay = INVENTORY_POLL_SECONDS
+            elif barrier_open and record_drain_barrier_backoff_enabled():
+                # The capture is not finalized yet: back off by how long it has waited.
+                delay = barrier_retry_delay(age)
+            elif not_ready and not barrier_open and record_drain_failure_backoff_enabled():
+                # A not-ready or deterministic refusal re-lists the conversation and
+                # re-downloads each pack's custody manifest on every attempt: at a
+                # flat 60 s that was ~1.1k manifests/s fleet-wide (2026-12-03,
+                # SCA-6215). Young rows keep the fast retry, the delay is capped at
+                # 15 min, transient failures stay at 60 s, and a seal wake still
+                # pulls a row forward.
+                delay = failure_retry_delay(age)
+            # Our own lease ends now; a later deferral written during
+            # admission (or another replica's newer lease) is kept.
+            current = latest.get('available_at', 0)
+            if record_seal_wake_preserved_enabled() and current != lease and current <= now:
+                # A seal committed a due-now wake after our barrier read.
+                # Its wake wins over this stale attempt's 60/900/3600s defer.
+                return False, expired
+            latest['available_at'] = max(0 if current == lease else current, now + delay)
+            if current == lease and fresh_seal_repair_enabled() and batch_held_dead_letter_enabled():
+                # Certify this exact value as a retry, not an active claim.
+                # Claiming changes available_at, so even an older replica that
+                # does not know this marker invalidates it automatically.
+                latest['record_intake_retry_at'] = latest['available_at']
+            tx.put('jobs', segment, latest)
+            return False, expired
+
+        # Progress means the row actually left record_pending; a normal return can be a
+        # no-op (an unchanged partial inventory poll), which must not count. The
+        # dead-letter verdict rides the same transaction but is not progress.
+        progressed, expired = await run_blocking(db_executor, store.run, defer)
+        if progressed:
+            admitted += 1
+        if expired and metrics is not None:
+            metrics.record_dead_letter.inc()
+        if barrier_open and metrics is not None and barrier_cause_metrics_enabled():
+            _observe_barrier_refusal(metrics.record_barrier_refusals, barrier_error)
+            if expired:
+                _observe_barrier_refusal(metrics.record_barrier_aged, barrier_error)
+
+    async def worker():
+        # next() has no await: each selected row belongs to one local worker.
+        for segment in remaining:
+            await drain_one(segment)
+
+    try:
+        segments = await run_blocking(db_executor, store.due, 'record_pending', time.time(), batch_size)
+        # Every replica selects the same oldest page; a per-replica order plus
+        # the per-row lease keeps replicas from admitting the same rows at once.
+        random.shuffle(segments)
+        remaining = iter(segments)
+        # Join every worker even on failure; a retry must not overlap unfinished
+        # work from this pass. Across replicas the existing intake/partial CAS
+        # still decides admission; the lease only hides a row, never expires it.
+        results = await asyncio.gather(
+            *(worker() for _ in range(min(concurrency, len(segments)))), return_exceptions=True
+        )
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
+        progressed = admitted > 0 or not record_drain_idle_without_progress_enabled()
+        return len(segments) == batch_size and not privacy_blocked and progressed
+    finally:
+        logger.info(
+            'event=batch_drain_pass row_count=%s partial_count=%s seconds=%.3f',
+            len(segments),
+            partial_count,
+            time.monotonic() - started,
+        )

@@ -1,5 +1,7 @@
 'use client';
 
+import { CHECKOUT_POPUP_BLOCKED, openCheckoutWindow } from '@/lib/checkoutWindow';
+
 import { useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from '@tschk/moonshine-next/navigation';
 import Image from '@tschk/moonshine-next/image';
@@ -36,6 +38,7 @@ import { DEFAULT_PLAN_FEATURES } from '@/lib/planFeatures';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Toggle } from './SettingsToggle';
 import { Card } from '@/components/settings/SettingsCard';
+import { RedeemCodeCard } from './RedeemCodeCard';
 import {
   SECTION_INFO,
   SIGNED_OUT_DESTINATION,
@@ -67,7 +70,7 @@ import { SUPPORTED_LANGUAGES } from '@/types/user';
 import { decodePlan, planDisplayName, planGrantsPaidCapability } from '@/types/user';
 import {
   RESUBSCRIBE_FIRST,
-  isPendingCancelConflict,
+  purchaseErrorMessage,
   renewalDateSeconds,
   yourPlanEndsOn,
   yourPlanWillRenewOn,
@@ -81,6 +84,7 @@ import type {
 } from '@/types/user';
 import {
   trackPaywallOpened,
+  trackCheckoutOpened,
   trackUpgradePlanSelected,
   trackUpgradeSucceeded,
 } from '@/lib/analytics/subscriptionFunnel';
@@ -965,6 +969,7 @@ export function UsageSectionContent({
     setIsLoading(true);
     setError(null);
 
+    let purchaseRoute: 'upgrade' | 'checkout' = 'checkout';
     try {
       const isCurrentPlan =
         selectedOption?.is_active ||
@@ -979,6 +984,7 @@ export function UsageSectionContent({
       const interval = selectedOption?.interval ?? selectedOption?.title ?? 'unknown';
       trackUpgradePlanSelected(tier, interval, 'usage_page');
       if (isPaid && !isCancelingSubscription && !isCurrentPlan) {
+        purchaseRoute = 'upgrade';
         const result = await upgradeSubscription(selectedPriceId);
         if (result?.status === 'success' || result?.scheduled_start) {
           trackUpgradeSucceeded(tier, interval);
@@ -987,9 +993,14 @@ export function UsageSectionContent({
           setError(result?.message || 'Failed to upgrade plan');
         }
       } else {
+        purchaseRoute = 'checkout';
         const result = await createCheckoutSession(selectedPriceId);
         if (result?.url) {
-          window.open(result.url, '_blank');
+          if (!openCheckoutWindow(result.url)) {
+            setError(CHECKOUT_POPUP_BLOCKED);
+            return;
+          }
+          trackCheckoutOpened(tier, interval, 'usage_page');
           const handleFocus = () => {
             onSubscriptionUpdate();
             window.removeEventListener('focus', handleFocus);
@@ -1013,11 +1024,7 @@ export function UsageSectionContent({
         }
       }
     } catch (err) {
-      setError(
-        isPendingCancelConflict(err)
-          ? RESUBSCRIBE_FIRST
-          : 'An error occurred. Please try again.',
-      );
+      setError(purchaseErrorMessage(err, purchaseRoute));
     } finally {
       setIsLoading(false);
     }
@@ -1048,7 +1055,8 @@ export function UsageSectionContent({
     setIsCanceling(true);
     try {
       const result = await cancelSubscription();
-      if (result?.status === 'success' || result?.cancel_at_period_end) {
+      // The endpoint answers a recorded cancellation with status "ok".
+      if (result?.status === 'ok') {
         onSubscriptionUpdate();
         setShowCancelConfirm(false);
       } else {
@@ -1488,6 +1496,9 @@ export function UsageSectionContent({
                 )}
               </div>
             </>
+          )}
+          {subscription?.stripe_subscription_id && !isCancelingSubscription && (
+            <RedeemCodeCard onRedeemed={onSubscriptionUpdate} />
           )}
         </div>
       ) : (

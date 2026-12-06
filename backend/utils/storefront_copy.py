@@ -5,7 +5,7 @@ from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
 from functools import lru_cache
 from pathlib import Path
 import json
-from typing import Any
+from typing import Any, Callable, Optional
 
 from babel import Locale as BabelLocale
 from babel.dates import format_skeleton
@@ -312,7 +312,7 @@ def money(amount_minor: int) -> str:
 def format_money(amount_minor: int, currency: str) -> str:
     """Format a minor-unit amount in its price currency.
 
-    USD uses a dollar sign. Other currencies keep a trailing ISO code.
+    USD uses an unambiguous US$ prefix. Other currencies keep a trailing ISO code.
     Thousands separators always apply. A whole major unit drops a trailing
     ``.00`` (or ``.000``); a non-zero fraction keeps the currency's decimals
     (``$499.90``). Zero-decimal currencies such as JPY are not divided by 100.
@@ -326,7 +326,7 @@ def format_money(amount_minor: int, currency: str) -> str:
     else:
         rendered = format(amount, f',.{exponent}f')
     if code.lower() == 'usd':
-        return f'${rendered}'
+        return f'US${rendered}'
     return f'{rendered} {code.upper()}'
 
 
@@ -369,6 +369,7 @@ def current_line(
     legacy: bool,
     locale: str | None = None,
     currency: str = 'usd',
+    price_label: str | None = None,
 ) -> tuple[str, str | None]:
     text = copy_for(locale)['current']
     note = text['legacy_note'] if legacy else None
@@ -379,13 +380,13 @@ def current_line(
     # Legacy keeps the previous "ends {date}" line; resubscribe is not offered.
     if cancel and not legacy and amount_minor is not None and interval in {'month', 'year'}:
         period = _period_word(interval, locale)
-        price = format_money(amount_minor, currency)
+        price = price_label if price_label is not None else format_money(amount_minor, currency)
         return text['cancel'].format(plan=plan_name_text, price=price, period=period), note
     if cancel and date:
         return text['cancel_ends'].format(plan=plan_name_text, date=date), note
     if amount_minor is not None and interval in {'month', 'year'}:
         period = _period_word(interval, locale)
-        price = format_money(amount_minor, currency)
+        price = price_label if price_label is not None else format_money(amount_minor, currency)
         if date:
             return text['paid'].format(plan=plan_name_text, price=price, period=period, date=date), note
         return text['paid_no_date'].format(plan=plan_name_text, price=price, period=period), note
@@ -409,15 +410,27 @@ def cta_label(*, action: str, tier_plan: str, current_plan: str, locale: str | N
         return labels['get_pro'] if current_plan == 'basic' else labels['upgrade_pro']
     if tier_plan == 'architect':
         return labels['get_architect'] if current_plan == 'basic' else labels['upgrade_architect']
+    # Omi Pro: the new-buyer single-plan offer sheet (build_single_plan_storefront)
+    # only ever shows this tier to a basic caller.
+    if tier_plan == 'unlimited_v2' and current_plan == 'basic':
+        return labels['get_unlimited']
     return None
 
 
-def monthly_headline(amount_minor: int, locale: str | None = None, currency: str = 'usd') -> str:
-    """Monthly price line. Free is "$0"; a paid month is "{amount}/month"."""
+def monthly_headline(
+    amount_minor: int,
+    locale: str | None = None,
+    currency: str = 'usd',
+    money: Optional[Callable[[int, str], str]] = None,
+) -> str:
+    """Monthly price line. Free is "$0"; a paid month is "{amount}/month".
+
+    ``money`` replaces format_money for a local-currency offer (utils.local_currency).
+    """
     text = copy_for(locale)['prices']
     if amount_minor == 0:
-        return text['headline_free']
-    return text['headline_month'].format(amount=format_money(amount_minor, currency))
+        return text['headline_free'] if money is None else money(0, currency)
+    return text['headline_month'].format(amount=(money or format_money)(amount_minor, currency))
 
 
 def render_price(
@@ -428,15 +441,17 @@ def render_price(
     currency: str,
     monthly_minor: int | None,
     locale: str | None = None,
+    money: Optional[Callable[[int, str], str]] = None,
 ) -> dict[str, Any]:
     text = copy_for(locale)['prices']
+    fmt = money or format_money
     if interval == 'year':
         # Half-up in minor units. USD cents: 19990 → 1666 → $16.66.
         # Zero-decimal currencies stay whole major units (no /100).
         equivalent_minor = int((Decimal(amount_minor) / Decimal(12)).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
-        headline = text['headline_year'].format(amount=format_money(equivalent_minor, currency))
+        headline = text['headline_year'].format(amount=fmt(equivalent_minor, currency))
         free = months_free(monthly_minor, amount_minor) if monthly_minor else None
-        annual = format_money(amount_minor, currency)
+        annual = fmt(amount_minor, currency)
         if free is not None:
             subline = text['subline_year'].format(amount=annual, free=months_free_phrase(free, locale))
         else:
@@ -457,7 +472,7 @@ def render_price(
         'interval': 'month',
         'amount_minor': amount_minor,
         'currency': currency,
-        'headline': monthly_headline(amount_minor, locale, currency=currency),
+        'headline': monthly_headline(amount_minor, locale, currency=currency, money=money),
         'subline': None,
         'renewal_line': text['renewal_month'] if amount_minor else None,
         'months_free': None,
@@ -550,9 +565,8 @@ def _meter_hours_line(text: dict[str, Any], *, shown: int, left: int, reset: str
 def chat_at_cap(plan_id: str, reset_at: int, locale: str | None = None) -> dict[str, Any]:
     """One backend-owned pause state shared by admission, quota and storefront."""
     text = copy_for(locale)['chat_at_cap']
-    upgrade = {'basic': ('plus', 'Plus'), 'plus': ('operator', 'Pro'), 'operator': ('architect', 'Architect')}.get(
-        plan_id
-    )
+    # Omi Pro is the only plan sold; Omi Pro and Architect have nothing to upgrade to.
+    upgrade = ('unlimited_v2', 'Omi Pro') if plan_id not in ('unlimited_v2', 'architect') else None
     return {
         'state': 'paused',
         'title': text['title'],

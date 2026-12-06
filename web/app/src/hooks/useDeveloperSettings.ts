@@ -14,6 +14,7 @@ import {
   getMcpApiKeys,
   createMcpApiKey,
   deleteMcpApiKey,
+  DataExportError,
   exportAllData,
   deleteKnowledgeGraph,
 } from '@/lib/api';
@@ -183,8 +184,12 @@ export function useDeveloperSettings() {
       URL.revokeObjectURL(url);
       showToast('Data exported successfully', 'success');
     } catch (error) {
-      console.error('Failed to export data:', error);
-      showToast('Failed to export data. Please try again.', 'error');
+      showToast(
+        error instanceof DataExportError
+          ? error.message
+          : 'Failed to export data. Please try again.',
+        'error',
+      );
     } finally {
       setIsExporting(false);
     }

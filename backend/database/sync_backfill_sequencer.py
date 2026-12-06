@@ -1,3 +1,8 @@
+# LIFECYCLE: one-time
+# DELETE-AFTER: https://github.com/BasedHardware/omi/issues/25578
+# RETIRING: legacy sync is dark in production (rollout_cohorts/_ramp legacy_sync=dark);
+# the batch pipeline serves every sync upload. Do not add behaviour or route work here.
+# Deletion is tracked in SCA-2965; tests/unit/test_sync_legacy_import_ratchet.py freezes it.
 """Durable per-UID dispatch ownership for accepted backfill sync jobs.
 
 Pending jobs are separate documents so a large account never grows a single
@@ -11,29 +16,32 @@ import logging
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 from google.cloud import firestore
+from google.cloud.firestore_v1 import FieldFilter
 from google.api_core.exceptions import NotFound
 from prometheus_client import Counter
 
 from database._client import get_firestore_client
-from database import sync_redrive
+from database import sync_redrive, sync_jobs
 from database.sync_ledger import is_valid_completed_sync_content_result
 from config.firestore_read_levers import lever_enabled
+from config import sync_backfill_worker as worker_policy
 from config.sync_owner_concurrency import backlog_threshold, preparation_width
+from utils.observability.queue_flow import record_queue_rows
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from utils.sync import stage as sync_stage
 from utils.sync.backfill_order import newest_first
+from utils.sync.retry_hygiene import dispatch_cap
 
 logger = logging.getLogger(__name__)
 OWNER_REPAIRED = Counter('sync_backfill_owner_repaired', 'Missing backfill owners recreated')
 
 COLLECTION = 'sync_backfill_sequencer'
 
-# Must match utils.cloud_tasks.SYNC_JOB_BUDGET_DEFERRALS_PAYLOAD_KEY (pinned by
-# test): the handler-budget chain count rides task payloads, and a lease-expiry
-# redrive re-dispatches the owner's original ``active_payload`` — without this
-# persisted copy the redrive would restart the chain at zero.
+# Match utils.cloud_tasks.SYNC_JOB_BUDGET_DEFERRALS_PAYLOAD_KEY so a lease-expiry
+# redrive keeps the handler-budget chain count in the owner's active_payload.
 BUDGET_DEFERRALS_PAYLOAD_KEY = 'budget_deferrals'
 PENDING_COLLECTION = 'sync_backfill_pending'
 LEASE_SECONDS = 30 * 60  # Running lease; queue wait is unbounded by the dispatch deadline.
@@ -49,11 +57,7 @@ def enabled() -> bool:
 
 
 def production_stage() -> bool:
-    """The legacy registry belongs exclusively to the production runtime.
-
-    The customer Firestore project is also mounted in dev, so the Firestore
-    project ID cannot identify the sequencer owner.
-    """
+    """Check runtime stage because dev also mounts production Firestore."""
     return sync_stage.production_stage()
 
 
@@ -75,7 +79,7 @@ def _pending_ref(client: Any, uid: str, job_id: str) -> Any:
 
 
 def _pending_for_uid(client: Any, uid: str) -> Any:
-    return client.collection(PENDING_COLLECTION).where('uid', '==', uid)
+    return client.collection(PENDING_COLLECTION).where(filter=FieldFilter('uid', '==', uid))
 
 
 def _data(snapshot: Any) -> dict[str, Any]:
@@ -191,6 +195,15 @@ def register_job(
     client = firestore_client or get_firestore_client()
     root = _root(client, uid)
     pending = _pending_ref(client, uid, job_id)
+    # Registration is the durable admission boundary. Never trust a supplied
+    # marker, migrate old jobs, or change batch admission to fill this fleet.
+    payload = dict(payload)
+    payload.pop('worker_eligible', None)
+    if worker_policy.selected(uid) and worker_policy.eligible_payload(payload) and enabled():
+        from utils.sync.legacy_dark import sequencer_registration_allowed
+
+        if sequencer_registration_allowed(uid=uid):
+            payload['worker_eligible'] = True
     accepted_at = now or _now()
     try:
         sort_at = (
@@ -224,6 +237,7 @@ def register_job(
 
     created = commit(client.transaction())
     if created:
+        record_queue_rows(PENDING_COLLECTION, 'in')
         logger.info('event=sync_uid_sequencer action=registered outcome=queued')
     return created
 
@@ -283,7 +297,7 @@ def due_pending(
     client = firestore_client or get_firestore_client()
     docs = (
         client.collection(PENDING_COLLECTION)
-        .where('reconcile_at', '<=', now or _now())
+        .where(filter=FieldFilter('reconcile_at', '<=', now or _now()))
         .limit(max(1, min(limit, 500)))
         .stream()
     )
@@ -369,7 +383,7 @@ def retire_expired(
     pending = _pending_ref(client, uid, job_id)
     current = now or _now()
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(transaction: Any) -> bool:
         owner = _data(root.get(transaction=transaction))
         if epoch is None:
@@ -379,7 +393,7 @@ def retire_expired(
                 return False
             job = _data(pending.get(transaction=transaction))
             payload = job.get('payload') or {}
-            accepted = job.get('accepted_at', current)
+            row, clock = job, 'accepted_at'
             if job.get('uid') != uid or job.get('job_id') != job_id:
                 return False
         else:
@@ -390,7 +404,7 @@ def retire_expired(
             ):
                 return False
             payload = owner.get('active_payload') or {}
-            accepted = owner.get('active_accepted_at', current)
+            row, clock = owner, 'active_accepted_at'
         content_id = payload.get('content_id')
         ledger = None
         claim = {}
@@ -420,7 +434,7 @@ def retire_expired(
                 or claim.get('ledger_run_epoch') is not None
             ):
                 return False
-            prepared = sync_redrive.prepare(transaction, client, uid, job_id, payload, accepted)
+            prepared = sync_redrive.prepare(transaction, client, uid, job_id, payload, row.get(clock, current))
         if claim.get('job_id') == job_id and not durable_completed:
             if (
                 claim.get('status') != 'processing'
@@ -442,6 +456,7 @@ def retire_expired(
             _release_owner(transaction, root, owner, current, has_pending=has_pending)
         if epoch is None:
             transaction.delete(pending)
+        stage_queue_rows(transaction, PENDING_COLLECTION, 'done', accepted_at=row.get(clock), disposition='retired')
         return True
 
     return commit(client.transaction())
@@ -486,6 +501,12 @@ def claim_next(
             'active_epoch': epoch,
             'dispatch_attempt': 0,
             'active_state': 'dispatching',
+            'worker_available': job['payload'].get('worker_eligible') is True,
+            'worker_fallback_at': (
+                int(current.timestamp()) + DISPATCH_RETRY_SECONDS
+                if job['payload'].get('worker_eligible') is True
+                else None
+            ),
             'active_accepted_at': job['accepted_at'],
             'active_since': current,
             'lease_expires_at': current + timedelta(seconds=LEASE_SECONDS),
@@ -501,6 +522,7 @@ def claim_next(
             'payload': job['payload'],
             'epoch': epoch,
             'accepted_at': job['accepted_at'],
+            'worker_fallback_at': active['worker_fallback_at'],
         }
 
     return commit(client.transaction())
@@ -508,8 +530,12 @@ def claim_next(
 
 def begin_job(
     uid: str, job_id: str, epoch: int, *, firestore_client: Any = None, now: Optional[datetime] = None
-) -> bool:
-    """A stale Cloud Task epoch can never enter the transcription pipeline."""
+) -> Optional[dict[str, Any]]:
+    """Fence the delivery, then return its prior job state in the same DB leaf.
+
+    Stale epochs perform no job read. The snapshot only carries retry history;
+    the handler must still re-read under its run lock and before completion.
+    """
     _require_production()
     client = firestore_client or get_firestore_client()
     root = _root(client, uid)
@@ -518,12 +544,17 @@ def begin_job(
     @firestore.transactional
     def commit(transaction: Any) -> bool:
         owner = _data(root.get(transaction=transaction))
-        if owner.get('active_job_id') != job_id or owner.get('active_epoch') != epoch:
+        if (
+            owner.get('active_job_id') != job_id
+            or owner.get('active_epoch') != epoch
+            or owner.get('worker_token') is not None
+        ):
             return False
         transaction.update(
             root,
             {
                 'active_state': 'running',
+                'worker_available': False,
                 'lease_expires_at': current + timedelta(seconds=LEASE_SECONDS),
                 'reconcile_at': current + timedelta(seconds=HEARTBEAT_SECONDS),
                 'updated_at': current,
@@ -532,13 +563,22 @@ def begin_job(
         return True
 
     try:
-        return commit(client.transaction())
+        began = commit(client.transaction())
     except NotFound:
-        return False
+        return None
+    if not began:
+        return None
+    return {'job': sync_jobs.get_sync_job(job_id)}
 
 
 def renew_job(
-    uid: str, job_id: str, epoch: int, *, firestore_client: Any = None, now: Optional[datetime] = None
+    uid: str,
+    job_id: str,
+    epoch: int,
+    *,
+    worker_token: Optional[str] = None,
+    firestore_client: Any = None,
+    now: Optional[datetime] = None,
 ) -> bool:
     _require_production()
     client = firestore_client or get_firestore_client()
@@ -548,7 +588,7 @@ def renew_job(
     @firestore.transactional
     def commit(transaction: Any) -> bool:
         owner = _data(root.get(transaction=transaction))
-        if owner.get('active_job_id') != job_id or owner.get('active_epoch') != epoch:
+        if not _execution_matches(owner, job_id, epoch, worker_token, current):
             return False
         transaction.update(
             root,
@@ -567,9 +607,131 @@ def renew_job(
 
 
 def finish_job(
-    uid: str, job_id: str, epoch: int, outcome: str, *, firestore_client: Any = None, now: Optional[datetime] = None
+    uid: str,
+    job_id: str,
+    epoch: int,
+    outcome: str,
+    *,
+    worker_token: Optional[str] = None,
+    firestore_client: Any = None,
+    now: Optional[datetime] = None,
 ) -> bool:
     """Only the current epoch releases the UID; duplicate completion is inert."""
+    _require_production()
+    client = firestore_client or get_firestore_client()
+    root = _root(client, uid)
+    current = now or _now()
+
+    @track_queue_transaction(firestore.transactional)
+    def commit(transaction: Any) -> bool:
+        owner = _data(root.get(transaction=transaction))
+        if not _execution_matches(owner, job_id, epoch, worker_token, current):
+            return False
+        has_pending = _has_pending(client, uid, transaction=transaction)
+        stage_queue_rows(transaction, PENDING_COLLECTION, 'done', accepted_at=owner.get('active_accepted_at'))
+        _release_owner(transaction, root, owner, current, has_pending=has_pending)
+        return True
+
+    released = commit(client.transaction())
+    if released:
+        logger.info('event=sync_uid_sequencer action=finished outcome=%s', outcome)
+    return released
+
+
+def _execution_matches(owner: dict, job_id: str, epoch: int, token: Optional[str], current: datetime) -> bool:
+    if owner.get('active_job_id') != job_id or owner.get('active_epoch') != epoch or owner.get('worker_token') != token:
+        return False
+    # An expired worker may not revive itself, even before the sweep advances
+    # the epoch. Preserve the legacy Cloud Tasks lease semantics unchanged.
+    return token is None or (
+        isinstance(owner.get('lease_expires_at'), datetime) and owner['lease_expires_at'] > current
+    )
+
+
+def worker_candidates(
+    *, limit: int = 100, after_uid: Optional[str] = None, firestore_client: Any = None
+) -> Iterator[dict[str, Any]]:
+    """Page available owners lazily, including past a filtered first page.
+
+    Cohort/legacy policy can change after admission, leaving available owners
+    that claim must skip. A fixed prefix would permanently hide later owners.
+    Stop fetching as soon as the caller claims one; never scan pending jobs.
+    """
+    _require_production()
+    client = firestore_client or get_firestore_client()
+    page_size = max(1, min(limit, 100))
+    query = (
+        client.collection(COLLECTION)
+        .where(filter=FieldFilter('worker_available', '==', True))
+        .order_by('__name__')
+        .limit(page_size)
+    )
+    if after_uid is not None:
+        query = query.start_after({'__name__': client.collection(COLLECTION).document(after_uid)})
+    while True:
+        docs = list(query.stream())
+        for doc in docs:
+            yield {'uid': doc.id, **_data(doc)}
+        if len(docs) < page_size:
+            return
+        query = query.start_after(docs[-1])
+
+
+def claim_worker(
+    uid: str, job_id: str, epoch: int, token: str, *, firestore_client: Any = None, now: Optional[datetime] = None
+) -> Optional[dict[str, Any]]:
+    """Only an unstarted dispatch reservation can choose the pull drive.
+
+    Cloud Tasks begin_job races this same document transaction. The winner
+    disables worker_available; the other drive cannot begin, renew or finish.
+    Redis's independent run token still gates every pipeline mutation.
+    """
+    _require_production()
+    if not token:
+        raise ValueError('worker token required')
+    client = firestore_client or get_firestore_client()
+    root = _root(client, uid)
+    current = now or _now()
+
+    @firestore.transactional
+    def commit(transaction: Any) -> Optional[dict[str, Any]]:
+        owner = _data(root.get(transaction=transaction))
+        payload = owner.get('active_payload') or {}
+        if (
+            not _execution_matches(owner, job_id, epoch, None, current)
+            or owner.get('active_state') != 'dispatching'
+            or owner.get('worker_available') is not True
+            or payload.get('worker_eligible') is not True
+            or payload.get('lane') != 'backfill'
+            or payload.get('ledger_fence_mode') != 'active'
+            or payload.get('uid') != uid
+            or payload.get('job_id') != job_id
+        ):
+            return None
+        transaction.update(
+            root,
+            {
+                'active_state': 'running',
+                'worker_available': False,
+                'worker_token': token,
+                'lease_expires_at': current + timedelta(seconds=LEASE_SECONDS),
+                'reconcile_at': current + timedelta(seconds=HEARTBEAT_SECONDS),
+                'updated_at': current,
+            },
+        )
+        return {**payload, 'sequencer_epoch': epoch}
+
+    return commit(client.transaction())
+
+
+def fail_worker(
+    uid: str, job_id: str, epoch: int, token: str, *, firestore_client: Any = None, now: Optional[datetime] = None
+) -> bool:
+    """A drained worker hands back to the sweep; never marks audio failed.
+
+    The caller must first prove the Redis run lock absent. Unknown/quiescing
+    executor leaves keep that lock and recover through the normal TTL path.
+    """
     _require_production()
     client = firestore_client or get_firestore_client()
     root = _root(client, uid)
@@ -578,16 +740,24 @@ def finish_job(
     @firestore.transactional
     def commit(transaction: Any) -> bool:
         owner = _data(root.get(transaction=transaction))
-        if owner.get('active_job_id') != job_id or owner.get('active_epoch') != epoch:
+        if not token or not _execution_matches(owner, job_id, epoch, token, current):
             return False
-        has_pending = _has_pending(client, uid, transaction=transaction)
-        _release_owner(transaction, root, owner, current, has_pending=has_pending)
+        transaction.update(
+            root,
+            {
+                'epoch': epoch + 1,
+                'active_epoch': epoch + 1,
+                'active_state': 'dispatching',
+                'worker_token': firestore.DELETE_FIELD,
+                'worker_available': False,
+                'dispatch_retry_at': current,
+                'reconcile_at': current,
+                'updated_at': current,
+            },
+        )
         return True
 
-    released = commit(client.transaction())
-    if released:
-        logger.info('event=sync_uid_sequencer action=finished outcome=%s', outcome)
-    return released
+    return commit(client.transaction())
 
 
 def get_owner(uid: str, *, firestore_client: Any = None) -> dict[str, Any]:
@@ -602,7 +772,10 @@ def due_owners(
     _require_production()
     client = firestore_client or get_firestore_client()
     docs = (
-        client.collection(COLLECTION).where('reconcile_at', '<=', now or _now()).limit(max(1, min(limit, 500))).stream()
+        client.collection(COLLECTION)
+        .where(filter=FieldFilter('reconcile_at', '<=', now or _now()))
+        .limit(max(1, min(limit, 500)))
+        .stream()
     )
     return [{'uid': doc.id, **_data(doc)} for doc in docs]
 
@@ -688,7 +861,7 @@ def finish_expired_job(
     root = _root(client, uid)
     current = now or _now()
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(transaction: Any) -> bool:
         owner = _data(root.get(transaction=transaction))
         if owner.get('active_job_id') != job_id or owner.get('active_epoch') != epoch:
@@ -698,6 +871,7 @@ def finish_expired_job(
         if not isinstance(deadline, datetime) or deadline > current:
             return False
         has_pending = _has_pending(client, uid, transaction=transaction)
+        stage_queue_rows(transaction, PENDING_COLLECTION, 'done', accepted_at=owner.get('active_accepted_at'))
         _release_owner(transaction, root, owner, current, has_pending=has_pending)
         return True
 
@@ -753,7 +927,7 @@ def owner_release_due(
 def redrive_job(
     uid: str, job_id: str, epoch: int, *, firestore_client: Any = None, now: Optional[datetime] = None
 ) -> Optional[dict[str, Any]]:
-    """Retry dispatch without fencing queued work; fence expired running work."""
+    """Retry queued dispatch within its cap; fence expired running work."""
     _require_production()
     client = firestore_client or get_firestore_client()
     root = _root(client, uid)
@@ -769,15 +943,14 @@ def redrive_job(
         deadline = owner.get(deadline_field)
         if not isinstance(deadline, datetime) or deadline > current:
             return None
-        # Queue latency is not evidence that a worker lost ownership. Preserve
-        # its epoch until delivery, even across repeated uncertain enqueues.
+        cap = dispatch_cap(uid, owner) if dispatching else None
+        if cap is not None and cap.reached and cap.serving:
+            return None  # The reconciler owns the fenced terminal handoff.
+        # refactor: superseded by retry_hygiene when CAPTURE_COVERAGE_MODE=serve
+        # Preserve epochs across uncertain enqueues: queue latency is not lost ownership.
         next_epoch = epoch if dispatching else epoch + 1
-        # Separate task identity from execution fencing. A fresh named attempt
-        # also recovers tasks deleted/exhausted before begin_job (name tombstones).
         dispatch_attempt = int(owner.get('dispatch_attempt') or 0) + 1 if dispatching else 0
-        # A budget-deferred job redrives from this original payload, which
-        # carries no chain count; re-attach the count persisted at deferral
-        # time so the replacement chain stays bounded across lease expiry.
+        # Restore the persisted budget chain count across lease expiry.
         payload = dict(owner['active_payload'])
         deferrals = owner.get('active_budget_deferrals')
         if isinstance(deferrals, int) and not isinstance(deferrals, bool) and deferrals > 0:
@@ -789,6 +962,8 @@ def redrive_job(
                 'active_epoch': next_epoch,
                 'dispatch_attempt': dispatch_attempt,
                 'active_state': 'dispatching',
+                'worker_token': firestore.DELETE_FIELD,
+                'worker_available': False,
                 'lease_expires_at': current + timedelta(seconds=LEASE_SECONDS),
                 'dispatch_retry_at': current + timedelta(seconds=DISPATCH_RETRY_SECONDS),
                 'reconcile_at': current + timedelta(seconds=HEARTBEAT_SECONDS),

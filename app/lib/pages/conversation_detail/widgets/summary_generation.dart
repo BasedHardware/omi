@@ -30,7 +30,8 @@ String? resolvedDefaultSummaryTemplateId(ConversationDetailProvider provider) {
   return id;
 }
 
-/// Starts a summary with [appId]'s template (null: Omi), remembering a template as last used.
+/// Starts a summary with [appId]'s template, remembering a template as last used. Null is Omi:
+/// the request forces Omi's own notes, so a server preferred template never runs in its place.
 Future<void> startSummary(ConversationDetailProvider provider, String? appId) async {
   if (provider.loadingReprocessConversation) return;
   if (appId != null) {
@@ -38,7 +39,7 @@ Future<void> startSummary(ConversationDetailProvider provider, String? appId) as
     if (app != null) provider.setSelectedAppForReprocessing(app);
     provider.trackLastUsedSummarizationApp(appId);
   }
-  await provider.reprocessConversation(appId: appId);
+  await provider.reprocessConversation(appId: appId, forceOmi: appId == null);
 }
 
 /// The Omi mark drawn on the primary pill, in the pill's label colour.
@@ -323,6 +324,22 @@ class SummaryFailureCard extends StatelessWidget {
           null,
           null,
         ),
+      SummaryFailureKind.providerAccount => (
+          l10n.summaryFailedTitle,
+          failure.providerAccountMessage(l10n),
+          l10n.ok,
+          () async => provider.dismissSummaryFailure(),
+          null,
+          null,
+        ),
+      SummaryFailureKind.transcriptionPending => (
+          l10n.summaryTranscriptionPendingTitle,
+          l10n.summaryTranscriptionPendingBody,
+          l10n.ok,
+          () async => provider.dismissSummaryFailure(),
+          null,
+          null,
+        ),
       SummaryFailureKind.generic => (
           l10n.summaryFailedTitle,
           l10n.summaryFailedBody,
@@ -333,7 +350,10 @@ class SummaryFailureCard extends StatelessWidget {
         ),
     };
     // Retrying is pointless while another reprocess runs; acknowledging never is.
-    final blocked = busy && failure.kind != SummaryFailureKind.rateLimited;
+    final blocked = busy &&
+        failure.kind != SummaryFailureKind.rateLimited &&
+        failure.kind != SummaryFailureKind.providerAccount &&
+        failure.kind != SummaryFailureKind.transcriptionPending;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: OmiSpacing.lg),

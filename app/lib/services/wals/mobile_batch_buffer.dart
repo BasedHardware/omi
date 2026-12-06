@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -6,7 +7,9 @@ import 'package:uuid/uuid.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/batch_ring_proof.dart';
 import 'package:omi/services/wals/wal_frame_encoder.dart';
+import 'package:omi/utils/off_ui_isolate.dart';
 
 /// A recoverable append journal in the EXISTING WAL wire format. All captured
 /// frames, including silence, are written before routing can suppress live send.
@@ -14,32 +17,266 @@ import 'package:omi/services/wals/wal_frame_encoder.dart';
 /// update was interrupted. Sealed files use the normal sync/retry/job pipeline.
 class MobileBatchBuffer {
   MobileBatchBuffer(
-      {required this.directory, required this.publish, this.maxBytes = 256 * 1024 * 1024, this.maxFiles = 4096});
+      {required this.directory,
+      required this.publish,
+      this.onSealed,
+      this.onPublishFailed,
+      this.maxBytes = 256 * 1024 * 1024,
+      this.maxFiles = 4096,
+      this.rescanMinInterval = defaultRescanMinInterval,
+      DateTime Function()? now,
+      RandomAccessFile Function(File)? openWriter})
+      : _now = now ?? DateTime.now,
+        _openWriter = openWriter ?? _openAppend;
+
+  static RandomAccessFile _openAppend(File file) => file.openSync(mode: FileMode.append);
+
+  static const defaultMaxFileSeconds = 60;
+  static const defaultRescanMinInterval = Duration(minutes: 2);
+
+  /// Longest file this buffer writes before sealing it. Applies from the next
+  /// frame, so an open file longer than a newly lowered cap seals at once.
+  int get maxFileSeconds => _maxFileSeconds;
+  int _maxFileSeconds = defaultMaxFileSeconds;
+  set maxFileSeconds(int seconds) {
+    if (seconds > 0 && seconds <= defaultMaxFileSeconds) _maxFileSeconds = seconds;
+  }
+
+  /// [maxFiles] counts files at the default length. A shorter cap writes
+  /// proportionally more files for the same audio, so the limit scales with it
+  /// and the buffer admits the same span of capture either way.
+  int get _fileLimit => maxFiles * defaultMaxFileSeconds ~/ _maxFileSeconds;
+
+  // One process-wide revision also covers observers recreated for the same
+  // directory. It invalidates disk snapshots, never supplies custody proof.
+  static int _journalRevision = 0;
+  static int get journalRevision => _journalRevision;
 
   final Directory directory;
   final Future<void> Function(Wal) publish;
+  final void Function(Wal)? onSealed;
+  final void Function(Wal)? onPublishFailed;
   final int maxBytes;
   final int maxFiles;
+  final Duration rescanMinInterval;
+  final DateTime Function() _now;
+  final RandomAccessFile Function(File) _openWriter;
   RandomAccessFile? _writer;
   Wal? _wal;
   File? _journal;
+  BatchLiveContext? _liveContext;
   int _bytes = 0;
   int _chunkFrames = 0;
   int _files = 0;
   Future<void> _pending = Future.value();
   bool failed = false;
+  final _deletedOwners = <String>{};
 
-  Future<void> initialize() async {
+  /// Fence new frames and queued publications before closing the active writer.
+  void blockDeletedOwner(String uid) {
+    if (uid.isNotEmpty) _deletedOwners.add(uid);
+  }
+
+  /// Read durable journals, including failed seals and prior processes. A
+  /// recovered journal may overlap the index: over-count until acceptance,
+  /// never discard evidence because an in-memory writer/list lost its WAL.
+  /// Unreadable metadata counts conservatively; a directory error propagates
+  /// so the reporter omits the marker instead of asserting zero. No writes.
+  /// With [ownerUid], a journal that names another account is not this
+  /// account's pending audio: it can never be uploaded from here, so counting
+  /// it would hold the recording open forever after an account switch.
+  Future<int> pendingJournalCount(String recordingSessionId,
+      {String? ownerUid, DateTime? through, DateTime? now, Map<String, int> acceptedFileBytes = const {}}) async {
+    var count = 0;
+    final throughSeconds = through?.millisecondsSinceEpoch;
+    final nowSeconds = (now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
+    await for (final entry in directory.list(followLinks: false)) {
+      if (!entry.path.endsWith('.batch-journal')) continue;
+      if (entry is! File) {
+        count++; // A link or unreadable entry cannot prove absence of audio.
+        continue;
+      }
+      final name = entry.uri.pathSegments.last;
+      final audioName = name.substring(0, name.length - '.batch-journal'.length);
+      try {
+        final acceptedBytes = acceptedFileBytes[audioName];
+        // Replay can expose an open journal before its writer seals. A later
+        // append is pending even if the server accepted an earlier prefix.
+        if (acceptedBytes != null &&
+            await File('${directory.path}/$audioName').length() == acceptedBytes &&
+            !await File('${directory.path}/$audioName.torn').exists()) {
+          continue;
+        }
+        final metadata = jsonDecode(await entry.readAsString());
+        if (metadata is! Map<String, dynamic> ||
+            metadata['owner_uid'] is! String ||
+            (metadata['owner_uid'] as String).isEmpty ||
+            metadata['recording_session_id'] is! String ||
+            (metadata['recording_session_id'] as String).isEmpty ||
+            metadata['timer_start'] is! int) {
+          count++; // Retained evidence cannot prove this recording has nothing left.
+          continue;
+        }
+        if (metadata['recording_session_id'] != recordingSessionId) continue;
+        if (ownerUid != null && ownerUid.isNotEmpty && metadata['owner_uid'] != ownerUid) continue;
+        final start = metadata['timer_start'] as int;
+        if (throughSeconds == null || start <= 0 || start <= throughSeconds ~/ 1000 || start > nowSeconds) count++;
+      } on FileSystemException {
+        count++;
+      } on FormatException {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  /// Initializes retained batch usage from [directory] (Documents, which holds
+  /// every WAL). The first scan stays synchronous so lane readiness (and
+  /// account-switch preservation) never waits on a worker.
+  ///
+  /// After the initial scan, [_files] and [_bytes] are maintained incrementally
+  /// as conservative upper bounds (writes increment them; external actors only
+  /// delete). Later calls skip full-directory rescans while usage is below half
+  /// of both budget limits or within [rescanMinInterval] of the last completed
+  /// rescan, and coalesce overlapping rescans so at most one worker enumerates
+  /// Documents at a time. A budget refusal refreshes inline once per
+  /// [rescanMinInterval] (or once during an in-flight rescan) via
+  /// [_refreshIfRefused] so skipped or throttled rescans never leave the buffer
+  /// permanently stuck at budget after external deletions.
+  Future<void> initialize({DateTime? now}) async {
+    final timestamp = now ?? _now();
+    if (!_scanned) {
+      await directory.create(recursive: true);
+      _setUsage(_retainedBatchAudioUsage(directory.path));
+      _scanned = true;
+      _lastRefusalRefreshAt = timestamp;
+      return;
+    }
+    final elapsed = _lastRescanCompletedAt == null ? null : timestamp.difference(_lastRescanCompletedAt!);
+    final throttled = elapsed != null && !elapsed.isNegative && elapsed < rescanMinInterval;
+    if (!_nearBudgetLimit || throttled) return;
+    await _runCoalescedRescan(timestamp);
+  }
+
+  bool _scanned = false;
+  int _pendingRescans = 0;
+  int _rescanGeneration = 0;
+  bool _inlineRefreshed = false;
+  DateTime? _lastRescanCompletedAt;
+  DateTime? _lastRefusalRefreshAt;
+  Future<void>? _activeRescan;
+  Future<void>? _queuedRescan;
+  DateTime? _queuedRescanTimestamp;
+  // Bumped by every count change other than a worker result.
+  int _usageVersion = 0;
+
+  bool get _nearBudgetLimit => _files * 2 >= _fileLimit || _bytes * 2 >= maxBytes;
+
+  Future<void> _runCoalescedRescan(DateTime timestamp) async {
+    _pendingRescans++;
+    _inlineRefreshed = false;
+    final generation = ++_rescanGeneration;
+    try {
+      final active = _activeRescan ?? _queuedRescan;
+      if (active == null) {
+        final run = _runWorkerScan(generation, timestamp);
+        _activeRescan = run;
+        try {
+          await run;
+        } finally {
+          if (identical(_activeRescan, run)) _activeRescan = null;
+        }
+        return;
+      }
+      _queuedRescanTimestamp = timestamp;
+      var queued = _queuedRescan;
+      if (queued == null) {
+        queued = active.catchError((Object _) {}).then((_) async {
+          _queuedRescan = null;
+          final trailing = _runWorkerScan(_rescanGeneration, _queuedRescanTimestamp!);
+          _activeRescan = trailing;
+          try {
+            await trailing;
+          } finally {
+            if (identical(_activeRescan, trailing)) _activeRescan = null;
+          }
+        });
+        _queuedRescan = queued;
+      }
+      await queued;
+    } finally {
+      _pendingRescans--;
+    }
+  }
+
+  Future<void> _runWorkerScan(int generation, DateTime timestamp) async {
     await directory.create(recursive: true);
-    _files = directory.listSync().whereType<File>().where((f) => _isRetainedBatchAudio(f.path)).length;
-    _bytes = directory.listSync().whereType<File>().where((f) => _isRetainedBatchAudio(f.path)).fold<int>(
-          0,
-          (sum, f) => sum + f.lengthSync(),
-        );
+    if (generation != _rescanGeneration) return;
+    final version = _usageVersion;
+    final path = directory.path;
+    final usage = await offUiIsolate(() => _retainedBatchAudioUsage(path),
+        size: 1, threshold: 0, debugName: 'mobile_batch_buffer_usage');
+    if (generation == _rescanGeneration) {
+      _lastRescanCompletedAt = timestamp;
+      _lastRefusalRefreshAt = timestamp;
+      if (_usageVersion == version) {
+        _files = usage.files;
+        _bytes = usage.bytes;
+      }
+    }
+  }
+
+  void _setUsage(({int files, int bytes}) usage) {
+    _files = usage.files;
+    _bytes = usage.bytes;
+    _usageVersion++;
+  }
+
+  /// A budget refusal while a re-scan is pending, or once [rescanMinInterval]
+  /// has elapsed since the last scan/refresh, may come from counts the uploader
+  /// has since shrunk: re-read them inline at most once per interval before
+  /// refusing so the buffer never stays permanently stuck at budget.
+  void _refreshIfRefused(bool Function() refused) {
+    final pendingRefresh = _pendingRescans > 0 && !_inlineRefreshed;
+    final timestamp = _now();
+    final elapsed = _lastRefusalRefreshAt == null ? null : timestamp.difference(_lastRefusalRefreshAt!);
+    final intervalRefresh = _scanned && (elapsed == null || elapsed.isNegative || elapsed >= rescanMinInterval);
+    if ((!pendingRefresh && !intervalRefresh) || !refused()) return;
+    if (_pendingRescans > 0) _inlineRefreshed = true;
+    _lastRefusalRefreshAt = timestamp;
+    try {
+      _setUsage(_retainedBatchAudioUsage(directory.path));
+    } on FileSystemException {
+      // A file the uploader deleted mid-scan, or no directory: keep the counts. The refusal
+      // leaves the audio on the caller's live/WAL path, and a later scan corrects them.
+    }
+  }
+
+  static ({int files, int bytes}) _retainedBatchAudioUsage(String path) {
+    var files = 0, bytes = 0;
+    final prefixEnd = path.endsWith('/') ? path.length : path.length + 1;
+    // omi-perf-allow: sync-file-io -- Cold-start inline (readiness contract) and bounded budget-refusal recovery (at most once per rescanMinInterval); background re-scans run in offUiIsolate.
+    for (final entry in Directory(path).listSync(followLinks: false)) {
+      if (entry is! File) continue;
+      final entryPath = entry.path;
+      final nameStart = entryPath.length > prefixEnd && entryPath.codeUnitAt(prefixEnd - 1) == 0x2F ? prefixEnd : null;
+      if (!_isRetainedBatchAudio(entryPath, nameStart)) continue;
+      try {
+        // omi-perf-allow: sync-file-io -- Same scan; only matching batch files are measured.
+        bytes += entry.lengthSync();
+        files++;
+      } on PathNotFoundException {
+        // Uploader deleted the file between listing and stat: no longer retained.
+      }
+    }
+    return (files: files, bytes: bytes);
   }
 
   /// Synchronous ownership boundary: true means these bytes belong ONLY to
   /// batch; false means the caller retains the ordinary live/WAL path.
+  /// [preserveAccountChangeFrames] is for the bounded account-change queue.
+  /// During a rescan, journal those frames without consulting stale counts or
+  /// enumerating Documents on the account cleanup path.
   bool append(
     List<int> payload, {
     required String uid,
@@ -47,26 +284,46 @@ class MobileBatchBuffer {
     required DateTime now,
     Geolocation? geolocation,
     String? recordingSessionId,
+    BatchLiveContext? liveContext,
+    int? Function()? observeLiveOrdinal,
+    bool microphone = false,
+    int? micSampleStart,
+    String? micEpoch,
+    bool preserveAccountChangeFrames = false,
   }) {
-    if (failed ||
-        (_writer == null && _files >= maxFiles) ||
-        uid.isEmpty ||
-        !codec.isOpusSupported() ||
-        _bytes + payload.length + 4 > maxBytes) {
-      return false;
+    final enforceBudget = !preserveAccountChangeFrames || _pendingRescans == 0;
+    bool fileLimitReached() => _files >= _fileLimit;
+    if (enforceBudget) {
+      bool overBudget() => (_writer == null && fileLimitReached()) || _bytes + payload.length + 4 > maxBytes;
+      _refreshIfRefused(overBudget);
+      if (overBudget()) return false;
     }
+    if (failed || uid.isEmpty || _deletedOwners.contains(uid) || !codec.isOpusSupported()) return false;
+    if (!batchRingProofEnabled) liveContext = null;
     var accepted = false;
+    _journalRevision++;
     try {
       if (_wal != null &&
-          (_wal!.ownerUid != uid || _wal!.codec != codec || _wal!.recordingSessionId != recordingSessionId)) {
+          (_wal!.ownerUid != uid ||
+              _wal!.codec != codec ||
+              (_wal!.deviceModel == 'Phone Microphone') != microphone ||
+              _wal!.micEpoch != micEpoch ||
+              (micSampleStart != null &&
+                  micSampleStart != (_wal!.micSampleStart ?? -1) + _chunkFrames * codec.getFrameSize()) ||
+              _wal!.recordingSessionId != recordingSessionId ||
+              _liveContext != liveContext)) {
         seal();
       }
       if (_writer == null) {
         // A codec/origin change can seal an existing writer above.
-        if (_files >= maxFiles) return false;
+        if (enforceBudget) {
+          _refreshIfRefused(fileLimitReached);
+          if (fileLimitReached()) return false;
+        }
         final token = const Uuid().v4().replaceAll('-', '');
         final start = now.microsecondsSinceEpoch / 1000000;
-        final name = 'audio_omimobilebatch${token}_${codec}_16000_1_fs${codec.getFrameSize()}_$start.bin';
+        final origin = microphone ? 'omimobilebatchphonemic' : 'omimobilebatch';
+        final name = 'audio_$origin${token}_${codec}_16000_1_fs${codec.getFrameSize()}_$start.bin';
         final wal = Wal(
           timerStart: start.floor(),
           seconds: 0,
@@ -76,18 +333,22 @@ class MobileBatchBuffer {
           storage: WalStorage.disk,
           status: WalStatus.miss,
           filePath: name,
-          device: 'omimobilebatch$token',
-          deviceModel: 'Omi',
+          device: '$origin$token',
+          micSampleStart: micSampleStart,
+          micEpoch: micEpoch,
+          deviceModel: microphone ? 'Phone Microphone' : 'Omi',
           ownerUid: uid,
           geolocation: geolocation,
           recordingSessionId: recordingSessionId,
         );
         _journal = File('${directory.path}/$name.batch-journal');
         _journal!.writeAsStringSync(jsonEncode(wal.toJson()), flush: true);
-        _writer = File('${directory.path}/$name').openSync(mode: FileMode.append);
+        _writer = _openWriter(File('${directory.path}/$name'));
         _files++;
+        _usageVersion++;
         _wal = wal;
         _chunkFrames = 0;
+        _liveContext = liveContext;
       }
       final bytes = encodeWalFrames([payload]);
       _writer!.writeFromSync(bytes);
@@ -95,12 +356,36 @@ class MobileBatchBuffer {
       // OS-visible writes survive process kill; periodic fsync also bounds
       // power-loss exposure to one second. Seal always fsyncs before publish.
       _bytes += bytes.length;
+      _usageVersion++;
       _chunkFrames++;
-      if (_chunkFrames % codec.getFramesPerSecond() == 0) _writer!.flushSync();
       _wal!.totalFrames = _chunkFrames;
       _wal!.seconds = (_chunkFrames / codec.getFramesPerSecond()).ceil();
       _wal!.storageTotalBytes += bytes.length;
-      if (_chunkFrames >= codec.getFramesPerSecond() * 60) seal();
+      if (liveContext != null) {
+        final ordinal = observeLiveOrdinal?.call();
+        final wal = _wal!;
+        if (_chunkFrames == 1 && ordinal != null) {
+          wal.liveRingId = liveContext.ringId;
+          wal.liveOrdinalStart = ordinal;
+          wal.liveOrdinalEnd = ordinal + 1;
+          wal.batchLiveSession = liveContext.sessionId;
+          wal.liveDeviceId = liveContext.deviceId;
+        } else if (ordinal != null && wal.liveOrdinalEnd == ordinal && wal.batchLiveSession == liveContext.sessionId) {
+          wal.liveOrdinalEnd = ordinal + 1;
+        } else {
+          // Do not bridge a missing, reordered or fragmented packet.
+          wal.liveRingId = null;
+          wal.liveOrdinalStart = null;
+          wal.liveOrdinalEnd = null;
+          wal.batchLiveSession = null;
+          wal.liveDeviceId = null;
+        }
+      }
+      if (_chunkFrames % codec.getFramesPerSecond() == 0) {
+        _writer!.flushSync();
+        if (liveContext != null) _checkpointJournal();
+      }
+      if (_chunkFrames >= codec.getFramesPerSecond() * _maxFileSeconds) seal();
       return true;
     } on FileSystemException {
       failed = true;
@@ -114,11 +399,40 @@ class MobileBatchBuffer {
     }
   }
 
+  void _checkpointJournal() {
+    final journal = _journal!;
+    // Freeze the exact fsynced prefix before the writer can append again.
+    // Serial async metadata I/O avoids blocking the UI isolate and precedes
+    // seal publication in the same queue. An interrupted snapshot keeps the
+    // previous conservative prefix; it never supplies reclaim authority.
+    final snapshot = _wal!.toJson();
+    final audio = File('${directory.path}/${_wal!.filePath}');
+    final prefixBytes = _wal!.storageTotalBytes;
+    _pending = _pending.then((_) async {
+      final tmp = File('${journal.path}.tmp');
+      snapshot['file_sha256'] = (await sha256.bind(audio.openRead(0, prefixBytes)).first).toString();
+      await tmp.writeAsString(jsonEncode(snapshot), flush: true);
+      await tmp.rename(journal.path);
+    }).catchError((Object _) {
+      failed = true;
+    });
+  }
+
+  final _pendingSeals = <Wal>[];
+
+  Iterable<Wal> get pendingSeals => _pendingSeals;
+
+  Wal? closingWal(String? recordingId) {
+    final candidate = _wal ?? (_pendingSeals.isEmpty ? null : _pendingSeals.last);
+    return candidate?.recordingSessionId == recordingId ? candidate : null;
+  }
+
   void seal() {
     final writer = _writer, wal = _wal, journal = _journal;
     if (writer == null || wal == null || journal == null) return;
     try {
       writer.flushSync();
+      if (_liveContext != null) _checkpointJournal();
       writer.closeSync();
     } on FileSystemException {
       failed = true;
@@ -133,13 +447,37 @@ class MobileBatchBuffer {
     _writer = null;
     _wal = null;
     _journal = null;
+    wal.sealedAtMs = _now().millisecondsSinceEpoch;
+    _pendingSeals.add(wal);
+    onSealed?.call(wal);
+    var published = false;
     _pending = _pending.then((_) async {
+      wal.fileSha256 = (await sha256.bind(File('${directory.path}/${wal.filePath}').openRead()).first).toString();
+      if (wal.mobileBatchHold != null) {
+        try {
+          final tmp = File('${journal.path}.tmp');
+          await tmp.writeAsString(jsonEncode(wal.toJson()), flush: true);
+          await tmp.rename(journal.path);
+        } on FileSystemException {
+          // The existing journal still protects the audio. The index can
+          // carry the hold stamp even if this optional checkpoint failed.
+        }
+      }
+      // An accepted deletion owns this journal. Leave its exact owner record for purge.
+      if (_deletedOwners.contains(wal.ownerUid)) {
+        onPublishFailed?.call(wal);
+        return;
+      }
       await publish(wal);
+      published = true;
       // publish persists the shared WAL index before removing the journal.
       if (await journal.exists()) await journal.delete();
     }).catchError((Object _) {
       // Keep journal + bytes for recovery, and return to the live path.
       failed = true;
+      if (!published) onPublishFailed?.call(wal);
+    }).whenComplete(() {
+      _pendingSeals.removeAt(0);
     });
   }
 
@@ -151,12 +489,57 @@ class MobileBatchBuffer {
   Future<void> get pending => _pending;
   bool get hasFrames => _writer != null;
 
-  // Torn originals are kept for recovery/export and share the same budget.
-  static bool _isRetainedBatchAudio(String path) =>
-      _isBatchAudio(path) || (path.endsWith('.torn') && _isBatchAudio(path.substring(0, path.length - 5)));
+  static const _batchAudioPrefix = 'audio_omimobilebatch';
 
-  static bool _isBatchAudio(String path) =>
-      path.split('/').last.startsWith('audio_omimobilebatch') && path.endsWith('.bin');
+  // Torn originals are kept for recovery/export and share the same budget.
+  static bool _isRetainedBatchAudio(String path, [int? nameStart]) {
+    final start = nameStart ?? (path.lastIndexOf('/') + 1);
+    return path.startsWith(_batchAudioPrefix, start) && (path.endsWith('.bin') || path.endsWith('.bin.torn'));
+  }
+
+  static bool _isBatchAudio(String path, [int? nameStart]) {
+    final start = nameStart ?? (path.lastIndexOf('/') + 1);
+    return path.startsWith(_batchAudioPrefix, start) && path.endsWith('.bin');
+  }
+
+  static final _batchDevice = RegExp(r'^omimobilebatch(?:phonemic)?[0-9a-f]{32}$');
+
+  /// Only an exact, owner-stamped batch journal authorizes removing its sibling files.
+  /// Remove the journal last so an interrupted purge can retry with the same proof.
+  static Future<int> purgeDeletedJournals(Directory directory, Set<String> owners,
+      {required bool Function(String) mayDelete, required Future<Set<String>> Function() protectedNames}) async {
+    if (owners.isEmpty || !await directory.exists()) return 0;
+    var removed = 0;
+    Set<String>? reserved;
+    const suffix = '.batch-journal';
+    await for (final entry in directory.list(followLinks: false)) {
+      if (entry is! File || !entry.path.endsWith(suffix)) continue;
+      final basename = entry.uri.pathSegments.last;
+      final name = basename.substring(0, basename.length - suffix.length);
+      if (!_isBatchAudio(name)) continue;
+      Object? metadata;
+      try {
+        metadata = jsonDecode(await entry.readAsString());
+      } on FormatException {
+        continue;
+      }
+      if (metadata is! Map || metadata['file_path'] != name || !owners.contains(metadata['owner_uid'])) continue;
+      final device = metadata['device'];
+      if (device is! String || !_batchDevice.hasMatch(device) || !name.startsWith('audio_${device}_')) continue;
+      reserved ??= await protectedNames();
+      if (reserved.contains(name.toLowerCase())) continue;
+      final audio = entry.path.substring(0, entry.path.length - suffix.length);
+      for (final path in [audio, '$audio.torn', '${entry.path}.tmp', entry.path]) {
+        final type = await FileSystemEntity.type(path, followLinks: false);
+        if (!mayDelete(name)) break;
+        if (type == FileSystemEntityType.notFound) continue;
+        if (type != FileSystemEntityType.file) break;
+        await File(path).delete();
+        if (path == entry.path) removed++;
+      }
+    }
+    return removed;
+  }
 
   /// Recover only unindexed journals. Never resurrect a completed/indexed WAL
   /// or cross ownership: the existing loader subsequently partitions by uid.
@@ -177,18 +560,27 @@ class MobileBatchBuffer {
         }
         final wal = Wal.fromJson(metadata);
         final name = wal.filePath;
-        if (name == null || name.contains('/') || !_isBatchAudio(name) || !wal.codec.isOpusSupported()) continue;
+        if (name == null ||
+            entry.uri.pathSegments.last != '$name.batch-journal' ||
+            !_isBatchAudio(name) ||
+            !wal.codec.isOpusSupported()) {
+          continue;
+        }
         if (known.contains(name)) continue;
         final audio = File('${directory.path}/$name');
         if (!await audio.exists()) continue;
         final bytes = await audio.readAsBytes();
         final header = ByteData.sublistView(bytes);
+        final claimedFrames = wal.totalFrames;
+        final claimedBytes = wal.storageTotalBytes;
+        var claimedPrefixBytes = 0;
         var offset = 0, frames = 0;
         while (offset + 4 <= bytes.length) {
           final length = header.getUint32(offset, Endian.little);
           if (length == 0 || length > 1275 || offset + 4 + length > bytes.length) break;
           offset += 4 + length;
           frames++;
+          if (frames == claimedFrames) claimedPrefixBytes = offset;
         }
         if (frames == 0) continue;
         if (offset != bytes.length) {
@@ -198,6 +590,35 @@ class MobileBatchBuffer {
           await repair.truncate(offset);
           await repair.close();
         }
+        // A snapshot can prove only its original complete prefix. Additional
+        // on-disk frames are recovered but never given inferred ordinals.
+        if (!batchRingProofEnabled ||
+            wal.fileSha256 == null ||
+            claimedBytes > bytes.length ||
+            sha256.convert(bytes.sublist(0, claimedBytes)).toString() != wal.fileSha256 ||
+            wal.batchLiveSession == null ||
+            wal.liveOrdinalStart == null ||
+            wal.liveOrdinalEnd == null ||
+            wal.liveOrdinalEnd! - wal.liveOrdinalStart! != claimedFrames ||
+            claimedFrames <= 0 ||
+            claimedFrames > frames ||
+            claimedPrefixBytes != claimedBytes) {
+          wal.liveRingId = null;
+          wal.liveOrdinalStart = null;
+          wal.liveOrdinalEnd = null;
+          wal.batchLiveSession = null;
+          wal.liveDeviceId = null;
+        }
+        // A process-kill-visible write is not yet durable custody. This fsync
+        // precedes admission of the recovered entry into the shared index.
+        final durable = await audio.open(mode: FileMode.append);
+        try {
+          await durable.flush();
+        } finally {
+          await durable.close();
+        }
+        wal.fileSha256 = sha256.convert(bytes.sublist(0, offset)).toString();
+        wal.recoveredBatchJournal = true;
         wal.totalFrames = frames;
         wal.seconds = (frames / wal.codec.getFramesPerSecond()).ceil();
         wal.storageTotalBytes = offset;

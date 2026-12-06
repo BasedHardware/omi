@@ -123,24 +123,23 @@ class TestSleepPatternRemoved:
         for rel in ('routers/sync.py', 'utils/chat.py'):
             assert 'time.sleep(480)' not in _read_source(rel), f'{rel} still parks threads as deletion timers'
 
-    def test_sync_uses_scheduler(self):
+    def test_sync_does_not_schedule_deletion_at_url_creation(self):
         pipeline_src = _read_source('utils/sync/pipeline.py')
-        assert 'schedule_syncing_temporal_file_deletion(path)' in pipeline_src
+        assert 'schedule_syncing_temporal_file_deletion' not in pipeline_src
 
-    def test_chat_cleanup_has_two_explicit_owners(self):
+    def test_chat_cleanup_is_owned_by_the_consumer_worker(self):
         source = _read_source('utils/chat.py')
 
-        # ``_prepare_voice_message_url`` is the single cleanup owner for every
-        # voice-message entry point. A direct caller-side schedule would
-        # double-schedule the same temporary object.
-        assert source.count('schedule_syncing_temporal_file_deletion(path)') == 1
+        # URL preparation cannot start the deletion clock. The single consumer
+        # worker schedules only its admitted generation after VAD/STT terminates.
+        assert source.count('schedule_syncing_temporal_file_deletion(cleanup_receipt)') == 1
 
         helper_source = source.split('def _prepare_voice_message_url(', 1)[1].split('\ndef ', 1)[0]
-        assert helper_source.count('schedule_syncing_temporal_file_deletion(path)') == 1
+        assert 'schedule_syncing_temporal_file_deletion' not in helper_source
 
         processing_source = source.split('def process_voice_message_segment(', 1)[1].split('\nasync def ', 1)[0]
         assert 'transcribe_voice_message_segment(path, uid, language)' in processing_source
-        assert 'schedule_syncing_temporal_file_deletion(path)' not in processing_source
+        assert 'schedule_syncing_temporal_file_deletion' not in processing_source
 
     def test_storage_defines_scheduler_with_480_default(self):
         src = _read_source('utils/other/storage.py')
@@ -149,4 +148,5 @@ class TestSleepPatternRemoved:
 
     def test_precache_sem_restored(self):
         # 4 → 2 was load-shedding while the pool was full of sleepers (#7526)
-        assert '_PRECACHE_FILE_SEM = threading.BoundedSemaphore(4)' in _read_source('utils/other/storage.py')
+        source = _read_source('utils/other/storage.py')
+        assert '_PRECACHE_FILE_SEM = threading.BoundedSemaphore(backend_sync_workers.worker_budget(4))' in source

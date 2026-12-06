@@ -6,6 +6,8 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
+import pathlib
 import subprocess
 import sys
 import time
@@ -14,7 +16,18 @@ import urllib.request
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-TABLE = "based-hardware.gcp_billing_export.gcp_billing_export_resource_v1_01B287_9348DC_02D256"
+FINOPS_DIR = pathlib.Path(__file__).resolve().parent / "finops"
+if str(FINOPS_DIR) not in sys.path:
+    sys.path.insert(0, str(FINOPS_DIR))
+
+import finops_config  # noqa: E402
+
+
+def billing_table() -> str:
+    """FINOPS_GCP_BILLING_TABLE, else the private config; never the predecessor table."""
+    return finops_config.checked_billing_export_table()
+
+
 PROJECT_ID = "based-hardware"
 # Services we ship that read Firestore. A ledger row from any of them,
 # including pusher, still sums into the scaled sample.
@@ -24,6 +37,9 @@ SHIPPED_SERVICES = frozenset(
         "backend-sync",
         "backend-sync-backfill",
         "backend-integration",
+        # SCA-3120/SCA-3318: required before the pump flag turns on, so a silent pump ledger
+        # makes the day incomplete instead of under-counting reads.
+        "backend-projection-pump",
         "desktop-backend",
         "backend-listen",
         "pusher",
@@ -43,13 +59,24 @@ REQUIRED_SERVICES = SHIPPED_SERVICES - COMPLETENESS_EXCLUDED
 # Always-on services that receive traffic through the end of a UTC day.
 # Idle or cron processes flush their own final snapshot and are not required
 # to emit again in the last minutes of the day.
-HOT_SERVICES = frozenset({"backend", "backend-listen", "pusher"}) - COMPLETENESS_EXCLUDED
+# The projection pump runs at fixed min instances and sweeps every tick, so a stale pump snapshot
+# means unaccounted reads (SCA-3120).
+HOT_SERVICES = frozenset({"backend", "backend-listen", "backend-projection-pump", "pusher"}) - COMPLETENESS_EXCLUDED
+# A service required only from its first full day of ledger snapshots, so the D-2 cron does not
+# score earlier days red. The pump's first full day is 2026-11-22 (no 11-20 rows; 11-21 from 15:40Z).
+REQUIRED_FROM = {"backend-projection-pump": "2026-11-22"}
+
+
+def _required_on(day: str, services: frozenset[str]) -> frozenset[str]:
+    return frozenset(s for s in services if day >= REQUIRED_FROM.get(s, ""))
+
+
 HOT_TAIL = dt.timedelta(minutes=15)
 COUNTERS = ("lookup", "not_found", "query")
 ERROR_BAR = {
     "sampling": "0 (p=1)",
     "tail": (
-        "bounded for backend and backend-listen when a snapshot exists in the last 15 minutes of the UTC day; "
+        "bounded for backend, backend-listen and backend-projection-pump when a snapshot exists in the last 15 minutes of the UTC day; "
         "pusher is a recorded completeness exclusion until a normal promotion serves a ledger SHA; otherwise unknown"
     ),
     "bias": "index-entry and other billing-model bias is not quantified; ±2% is an operational allowance, not proof bias is under 2%",
@@ -125,17 +152,16 @@ def reconcile(day: str, billed: float, records: Iterable[Mapping[str, Any]]) -> 
     billed = float(billed)
     residual = billed - instrumented
     residual_pct = residual / billed * 100 if billed else None
+    hot = _required_on(day, HOT_SERVICES)
     latest_hot: dict[str, dt.datetime | None] = {}
     for (service, _epoch), stamp in emitted.items():
-        if service not in HOT_SERVICES:
+        if service not in hot:
             continue
         previous = latest_hot.get(service)
         if stamp is not None and (previous is None or stamp > previous):
             latest_hot[service] = stamp
-    tail_ok = all(
-        (stamp := latest_hot.get(service)) is not None and stamp >= day_end - HOT_TAIL for service in HOT_SERVICES
-    )
-    complete = REQUIRED_SERVICES <= services and not unscoped and tail_ok and billed > 0
+    tail_ok = all((stamp := latest_hot.get(service)) is not None and stamp >= day_end - HOT_TAIL for service in hot)
+    complete = _required_on(day, REQUIRED_SERVICES) <= services and not unscoped and tail_ok and billed > 0
     if not complete:
         outcome = "incomplete"
     elif -0.02 <= residual / billed <= 0.02:
@@ -178,7 +204,7 @@ def fetch_day(day: str) -> tuple[float, list[dict[str, Any]]]:
     start = start_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     end = end_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     sql = f"""SELECT COALESCE(SUM(usage.amount), 0) AS billed
-FROM `{TABLE}`
+FROM `{billing_table()}`
 WHERE _PARTITIONTIME >= TIMESTAMP_SUB(TIMESTAMP('{start}'), INTERVAL 2 DAY)
   AND _PARTITIONTIME < TIMESTAMP_ADD(TIMESTAMP('{end}'), INTERVAL 2 DAY)
   AND usage_start_time >= TIMESTAMP('{start}') AND usage_start_time < TIMESTAMP('{end}')

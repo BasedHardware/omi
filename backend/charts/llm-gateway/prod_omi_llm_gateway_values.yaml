@@ -32,6 +32,9 @@ podAnnotations:
   prometheus.io/path: "/metrics"
 podLabels: {}
 
+podMonitoring:
+  enabled: true
+
 service:
   type: ClusterIP
   backendConfig: prod-llm-gateway-backend-config
@@ -54,11 +57,16 @@ ingress:
   tls: []
 
 env:
-  # Public client token for v2 cohort reads only; shared backend PostHog stays disabled.
-  - name: PROACTIVITY_V2_POSTHOG_TOKEN
-    value: "phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y"
-  - name: PROACTIVITY_V2_POSTHOG_HOST
-    value: "https://us.posthog.com"
+  # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
+  - name: FIRESTORE_DATABASE_ID
+    value: "omi-uc1"
+  # proactivity_v2 is served from the Omi flag store, so the gateway no longer reads PostHog.
+  - name: OMI_FLAGS_FIRESTORE_PROJECT
+    value: "based-hardware"
+  - name: OMI_FLAGS_FIRESTORE_DATABASE
+    value: "omi-flags"
+  - name: OMI_FLAGS_SOURCE
+    value: "omi"
   # Cohort admission uses a separate Redis connection from reservation evidence.
   - name: MENTOR_PIPELINE
     value: cohort
@@ -96,6 +104,9 @@ env:
         key: REDIS_DB_PASSWORD
   - name: REDIS_DB_PORT
     value: "13151"
+  # Retired order: skip desktop 2.5 inference/probes; 3.8 discovery stays automatic for Dream.
+  - name: OMI_VERTEX_RESERVATION_STATES
+    value: '{"gemini-2.5-flash":"inactive"}'
   - name: OMI_LLM_GATEWAY_PROD
     value: "true"
   - name: OMI_LLM_GATEWAY_SERVICE_TOKEN
@@ -103,6 +114,24 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: OMI_LLM_GATEWAY_SERVICE_TOKEN
+  - name: ENCRYPTION_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: ENCRYPTION_SECRET
+        optional: true
+  - name: LLM_GATEWAY_IDEMPOTENCY_ENCRYPTION_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-llm-gateway-idempotency-keys
+        key: LLM_GATEWAY_IDEMPOTENCY_ENCRYPTION_SECRET
+        optional: true
+  - name: LLM_GATEWAY_IDEMPOTENCY_SECONDARY_ENCRYPTION_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-llm-gateway-idempotency-keys
+        key: LLM_GATEWAY_IDEMPOTENCY_SECONDARY_ENCRYPTION_SECRET
+        optional: true
   - name: LLM_GATEWAY_ALLOWED_CALLERS
     value: "backend,omi-web,omi-admin-dashboard"
   - name: OPENAI_API_KEY
@@ -130,6 +159,10 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: METRICS_SECRET
+  - name: LLM_GATEWAY_IDEMPOTENCY_ENVIRONMENT
+    value: "prod"
+  - name: LLM_GATEWAY_IDEMPOTENCY_CUSTOMER_PROJECT
+    value: "based-hardware"
   - name: GOOGLE_CLOUD_PROJECT
     value: "based-hardware"
   - name: GCP_LOCATION

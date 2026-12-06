@@ -5,7 +5,7 @@ from typing import Any
 from uuid import uuid4
 
 from google.cloud import firestore
-from database._client import get_data_plane_firestore_client as get_firestore_client
+from database._client import get_data_plane_firestore_client as get_firestore_client, run_transactional
 from database.legal_holds import external_write_fence
 from utils.sync.live_cap_codec import MAX_OBJECT_BYTES
 
@@ -14,6 +14,10 @@ SLOT_BYTES = MAX_OBJECT_BYTES + 128  # Four authenticated fragment encryption fr
 BLOCK_BYTES = (BLOCK_GROUPS + 1) * SLOT_BYTES  # One active group may coexist with its composed source.
 MAX_MONTHLY_BYTES = 8 * 1024**3
 MAX_MONTHLY_GROUPS = 100_000
+
+
+class StorageQuotaExceeded(RuntimeError):
+    """A monthly held-audio reservation would exceed the configured quota."""
 
 
 @dataclass
@@ -50,11 +54,14 @@ def acquire(uid: str, month: str, identity: str | None = None) -> Capacity:
         row = (snapshot.to_dict() or {}) if snapshot.exists else {}
         size, groups = row.get('bytes', 0) + BLOCK_BYTES, row.get('chunks', 0) + BLOCK_GROUPS
         if size > MAX_MONTHLY_BYTES or groups > MAX_MONTHLY_GROUPS:
-            raise RuntimeError('live held audio storage capacity reached')
+            raise StorageQuotaExceeded('live held audio storage capacity reached')
         tx.set(quota, {'bytes': size, 'chunks': groups}, merge=True)
         tx.create(lease, {'groups': BLOCK_GROUPS, 'bytes': BLOCK_BYTES, 'closed': False})
 
-    commit(client.transaction())
+    # Idempotent on the reservation id: a deadline after commit sees the lease and
+    # does not add the block twice. Backoff stays off the event loop; acquire
+    # runs on the database executor and holds no session lock.
+    run_transactional(client, commit, transient=True)
     return Capacity(uid, month, identity)
 
 
@@ -83,4 +90,4 @@ def release(capacity: Capacity) -> None:
         tx.update(quota, {'bytes': max(0, row['bytes'] - refund_bytes), 'chunks': max(0, row['chunks'] - unused)})
         tx.update(lease, {'closed': True, 'groups': capacity.used})
 
-    commit(client.transaction())
+    run_transactional(client, commit, transient=True)

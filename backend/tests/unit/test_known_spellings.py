@@ -256,6 +256,31 @@ def test_external_text_memory_prompt_receives_hints_as_instructions(sources, mon
     assert rendered.count(block) == 1
 
 
+def test_external_text_extractor_checks_source_before_model_dispatch(sources, monkeypatch, llm_modules):
+    _, _, memories = llm_modules
+    monkeypatch.setattr(memories, '_get_language_instruction', lambda *args: 'Use English.')
+    model = MagicMock(return_value='{"facts":[]}')
+    llm = SimpleNamespace(invoke=model)
+
+    def fenced():
+        raise RuntimeError('source deletion fence')
+
+    with pytest.raises(RuntimeError, match='source deletion fence'):
+        memories.extract_memories_from_text(
+            'synthetic-owner',
+            'Zeff will ask Tala to review the draft.',
+            'audio',
+            user_name='Synthetic Owner',
+            memories_str='',
+            content_date='2026-10-01',
+            llm=llm,
+            strict=True,
+            before_model_call=fenced,
+        )
+
+    model.assert_not_called()
+
+
 @pytest.mark.parametrize(
     'signal',
     [
@@ -265,6 +290,7 @@ def test_external_text_memory_prompt_receives_hints_as_instructions(sources, mon
         {'label_evidence': {'card_picks': 1}},
         {'label_evidence': {'auto_confirmed': 1}},
         {'aliases': ['Old Synthetic Name']},
+        {'is_user_created': True},
     ],
 )
 def test_stored_user_evidence_admits_mononyms_and_unicode_names(signal):
@@ -295,6 +321,7 @@ def test_junk_names_are_rejected_even_with_stale_evidence(name, signal):
         {'label_evidence': {'card_picks': -1}},
         {'speech_samples': [None, '', '  ', 1]},
         {'speech_samples': 'synthetic/sample.wav'},
+        {'is_user_created': 'true'},
     ],
 )
 def test_unconfirmed_detections_and_guessed_metadata_are_not_authority(signal):
@@ -415,7 +442,9 @@ def test_reused_people_are_capped_and_do_not_leak_between_runs(monkeypatch):
         assert hints._people_spellings('synthetic-owner') == []
 
     fresh_run()
-    read.assert_called_once_with('synthetic-client', 'synthetic-owner', limit=200)
+    read.assert_called_once_with(
+        'synthetic-client', 'synthetic-owner', limit=200, memoize=True, memo_site='known_spellings'
+    )
 
 
 def test_trusted_people_spellings_is_public():

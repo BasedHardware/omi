@@ -41,6 +41,8 @@ from unittest.mock import MagicMock
 
 
 import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
@@ -75,6 +77,8 @@ from models.transcript_segment import TranscriptSegment
 from utils.conversations.projection_payload import PROVENANCE_LOG_MAX_CHARS
 
 
+from database import _client as firestore_client
+from tests.support.isolated_prometheus import isolated_prometheus
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
 
 
@@ -117,17 +121,6 @@ def _build_fakes() -> dict[str, ModuleType]:
         fakes[name] = mod
         return mod
 
-    database_pkg = ModuleType('database')
-    database_pkg.__path__ = [str(_BACKEND / 'database')]  # type: ignore[attr-defined]
-    add('database', database_pkg)
-
-    client_mod = ModuleType('database._client')
-    client_mod.db = MagicMock(name='db')
-    client_mod.get_firestore_client = lambda: client_mod.db
-    client_mod.get_data_plane_firestore_client = lambda: client_mod.db
-    client_mod.run_transactional = lambda client, operation: operation(client.transaction())
-    client_mod.document_id_from_seed = lambda seed: 'seed-id'
-    add('database._client', client_mod)
     tombstones = add('database.conversation_tombstones', AutoMockModule('database.conversation_tombstones'))
     tombstones.is_deleted = MagicMock(return_value=False)
 
@@ -170,7 +163,6 @@ def _build_fakes() -> dict[str, ModuleType]:
         'database.redis_db',
         'database.conversations',
         'database.notifications',
-        'database.tasks',
         'database.trends',
         'database.action_items',
         'database.folders',
@@ -198,8 +190,8 @@ def _build_fakes() -> dict[str, ModuleType]:
     for attr in (
         'get_app_result',
         'should_discard_conversation',
-        'get_suggested_apps_for_conversation',
         'get_conversation_notes',
+        'conversation_notes_steps',
     ):
         setattr(conv_proc, attr, MagicMock())
     conv_proc.validate_structured_source_segment_ids = lambda structured, _ids: structured
@@ -223,13 +215,13 @@ def _build_fakes() -> dict[str, ModuleType]:
     )
 
     subscription = add('utils.subscription', AutoMockModule('utils.subscription'))
-    subscription.is_trial_paywalled = MagicMock(return_value=False)
     subscription.should_skip_omi_paid_postprocessing = MagicMock(return_value=False)
     subscription.should_defer_desktop_processing = MagicMock(return_value=False)
     subscription.request_has_llm_byok_key = MagicMock(return_value=False)
 
     byok = ModuleType('utils.byok')
     byok.get_byok_key = lambda _provider: None
+    byok.get_byok_uid = lambda: None
     byok.has_validated_byok_keys = lambda: False
     add('utils.byok', byok)
 
@@ -246,8 +238,6 @@ def _build_fakes() -> dict[str, ModuleType]:
     add('utils.llm.chat', AutoMockModule('utils.llm.chat'))
     add('utils.llm.clients', AutoMockModule('utils.llm.clients'))
     add('utils.notifications', AutoMockModule('utils.notifications'))
-    add('utils.other.hume', AutoMockModule('utils.other.hume'))
-    add('utils.retrieval.rag', AutoMockModule('utils.retrieval.rag'))
     add('utils.webhooks', AutoMockModule('utils.webhooks'))
     add('utils.task_sync', AutoMockModule('utils.task_sync'))
     add('utils.other.storage', AutoMockModule('utils.other.storage'))
@@ -280,7 +270,8 @@ def _build_fakes() -> dict[str, ModuleType]:
     add('utils.memory.rejected_memory_feedback', AutoMockModule('utils.memory.rejected_memory_feedback'))
 
     task_intelligence = ModuleType('utils.task_intelligence')
-    task_intelligence.__path__ = []  # type: ignore[attr-defined]
+    # Keep pure policy modules importable while persistence adapters stay stubbed.
+    task_intelligence.__path__ = [str(_BACKEND / 'utils' / 'task_intelligence')]  # type: ignore[attr-defined]
     add('utils.task_intelligence', task_intelligence)
     capture = AutoMockModule('utils.task_intelligence.conversation_capture')
     capture.capture_enabled = MagicMock(return_value=False)
@@ -302,7 +293,8 @@ def _add_developer_fakes(fakes: dict[str, ModuleType]) -> None:
         return mod
 
     add('dependencies', AutoMockModule('dependencies'))
-    add('utils.other.endpoints', AutoMockModule('utils.other.endpoints'))
+    endpoints = add('utils.other.endpoints', AutoMockModule('utils.other.endpoints'))
+    endpoints.with_rate_limit = lambda dependency, _policy: dependency
     search = add('utils.conversations.search', AutoMockModule('utils.conversations.search'))
     search.ConversationSearchUnavailableError = type('ConversationSearchUnavailableError', (Exception,), {})
     add('utils.conversations.mcp_transcript_search', AutoMockModule('utils.conversations.mcp_transcript_search'))
@@ -316,7 +308,13 @@ def _add_developer_fakes(fakes: dict[str, ModuleType]) -> None:
 def stack():
     fakes = _build_fakes()
     _add_developer_fakes(fakes)
-    with stub_modules(fakes):
+    with pytest.MonkeyPatch.context() as patch, isolated_prometheus(), stub_modules(fakes):
+        client = MagicMock()
+        patch.setattr(firestore_client, '_firestore_client', client)
+        patch.setattr(firestore_client, '_customer_firestore_client', client)
+        patch.setattr(firestore_client, '_data_plane_firestore_client', client)
+        patch.setattr(firestore_client, 'run_transactional', lambda client, operation: operation(client.transaction()))
+        patch.setattr(firestore_client, 'document_id_from_seed', lambda seed: 'seed-id')
         pc = load_module_fresh(
             'utils.conversations.process_conversation',
             os.path.join(str(_BACKEND), 'utils', 'conversations', 'process_conversation.py'),
@@ -413,7 +411,6 @@ def _spy_managed_effects(monkeypatch, pc) -> dict[str, MagicMock]:
     monkeypatch.setattr(pc, 'should_defer_desktop_processing', spies['should_defer'])
     monkeypatch.setattr(pc, '_enrich_meeting_context', lambda *args, **kwargs: None)
     monkeypatch.setattr(pc, 'resolve_speakers_for_processing', lambda *args, **kwargs: False)
-    monkeypatch.setattr(pc, 'is_trial_paywalled', lambda *args, **kwargs: False)
     return spies
 
 
@@ -478,6 +475,17 @@ def _projection_dict(digest: str | None = None, *, title: str = PROJECTION_TITLE
 
 def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, default=str)
+
+
+def test_canonical_ingest_binding_also_refuses_mixed_unnamed_scopes(monkeypatch, stack):
+    pc, dev = stack
+    _enable_flag(monkeypatch, pc)
+    segments = [
+        TranscriptSegment(text='approved', speaker_id=0, speaker_id_scope='first', is_user=False, start=0, end=1),
+        TranscriptSegment(text='declined', speaker_id=0, speaker_id_scope='second', is_user=False, start=1, end=2),
+    ]
+    projection = _projection(transcript_sha256(segments))
+    assert dev._bind_projection_to_segments(projection, segments, projection, stored=False) is None
 
 
 def _stored_minimum(conversation_id: str) -> dict[str, Any]:
@@ -611,6 +619,7 @@ def test_paid_plan_generic_persist_omits_projection_keeps_it_in_memory(monkeypat
 
 
 def test_flag_off_deferred_persist_omits_projection_keeps_it_in_memory(monkeypatch, stack) -> None:
+    monkeypatch.setenv('CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED', 'off')
     pc, _dev = stack
     monkeypatch.setattr(pc.funded_processing, 'enabled', lambda uid, lane=None: False)
     spies = _spy_managed_effects(monkeypatch, pc)
@@ -1042,7 +1051,10 @@ def _race_store_harness(monkeypatch, stack, *, first_projection: Any, retry_titl
         retry = dev.CreateConversationFromTranscriptRequest.model_validate(
             _from_segments_raw_payload(_projection_dict(title=retry_title), client_session_id=session)
         )
-        store['b_response'] = dev._create_conversation_from_segments(_UID, retry)
+        with pytest.raises(HTTPException) as in_flight:
+            dev._create_conversation_from_segments(_UID, retry)
+        assert in_flight.value.status_code == 503
+        assert (in_flight.value.headers or {}).get('Retry-After') == '2'
         return True
 
     def fake_persist(_uid: str, payload: dict[str, Any], **_kwargs: Any) -> bool:
@@ -1065,7 +1077,22 @@ def _race_store_harness(monkeypatch, stack, *, first_projection: Any, retry_titl
     return store
 
 
-def test_late_projection_survives_older_processor_persist(monkeypatch, stack) -> None:
+@pytest.fixture
+def projection_replay_client(monkeypatch, stack):
+    _, dev = stack
+
+    async def run_inline(_executor, function, *args, **kwargs):
+        return function(*args, **kwargs)
+
+    monkeypatch.setattr(dev, 'run_blocking', run_inline)
+    app = FastAPI()
+    app.include_router(dev.router)
+    app.dependency_overrides[dev.get_current_user_uid] = lambda: _UID
+    with TestClient(app) as client:
+        yield client
+
+
+def test_late_projection_survives_older_processor_persist(monkeypatch, stack, projection_replay_client) -> None:
     pc, dev = stack
     _authorize(monkeypatch, pc, _basic_decision())
     store = _race_store_harness(monkeypatch, stack, first_projection=None, retry_title=PROJECTION_TITLE)
@@ -1073,11 +1100,19 @@ def test_late_projection_survives_older_processor_persist(monkeypatch, stack) ->
     response_a = dev._create_conversation_from_segments(_UID, store['first'])
 
     assert response_a.id == store['conv_id']
+    assert response_a.status == 'completed'
     assert store.get('b_ran') is True
-    assert store['b_response'].id == store['conv_id']
     assert store['update'].keys() == {'client_processing'}
     assert store['doc']['client_processing']['structure']['title'] == PROJECTION_TITLE
     assert _nested(store['doc'], 'structured', 'title') == _SEGMENT_TEXT
+
+    replay = projection_replay_client.post(
+        '/v1/conversations/from-segments', json=store['first'].model_dump(mode='json')
+    )
+
+    assert replay.status_code == 200, replay.text
+    assert replay.json()['id'] == store['conv_id']
+    assert replay.json()['status'] == 'completed'
     store['spies']['get_structured'].assert_not_called()
 
 
@@ -1091,8 +1126,8 @@ def test_stale_in_memory_projection_does_not_overwrite_later_ingest_write(monkey
     response_a = dev._create_conversation_from_segments(_UID, store['first'])
 
     assert response_a.id == store['conv_id']
+    assert response_a.status == 'completed'
     assert store.get('b_ran') is True
-    assert store['b_response'].id == store['conv_id']
     assert store['update'].keys() == {'client_processing'}
     assert store['doc']['client_processing']['structure']['title'] == PROJECTION_TITLE
     assert store['doc']['client_processing']['structure']['title'] != PROJECTION_TITLE_A
@@ -1109,8 +1144,8 @@ def test_basic_stale_projection_does_not_overwrite_later_ingest_write(monkeypatc
     response_a = dev._create_conversation_from_segments(_UID, store['first'])
 
     assert response_a.id == store['conv_id']
+    assert response_a.status == 'completed'
     assert store.get('b_ran') is True
-    assert store['b_response'].id == store['conv_id']
     assert store['update'].keys() == {'client_processing'}
     assert store['doc']['client_processing']['structure']['title'] == PROJECTION_TITLE
     assert store['doc']['client_processing']['structure']['title'] != PROJECTION_TITLE_A

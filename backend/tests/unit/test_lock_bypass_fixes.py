@@ -13,6 +13,13 @@ from types import ModuleType, SimpleNamespace
 from zoneinfo import ZoneInfo
 
 
+@pytest.fixture(autouse=True)
+def _calendar_day_recap_window(monkeypatch):
+    # These cases pin the calendar-day window and its backfill walk (the RECAP_WINDOW_MODE
+    # kill switch); test_recap_window and test_recap_window_cron cover the since-last default.
+    monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
+
+
 @pytest.fixture(scope='module', autouse=True)
 def _shaped_notes_enabled():
     """These suites exercise the notes writer, which is shaped-only after go-live."""
@@ -142,6 +149,7 @@ _stubs = [
     'google.cloud.tasks_v2',
     'google.cloud.firestore_v1',
     'google.cloud.firestore_v1.FieldFilter',
+    'google.cloud.firestore_v1.base_query',  # database.omi_flags (sync intake reads the tail-priority rule)
     'langchain_core',
     'langchain_core.callbacks',
     'langchain_core.language_models',

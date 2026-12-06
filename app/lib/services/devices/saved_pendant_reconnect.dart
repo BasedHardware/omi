@@ -17,15 +17,20 @@ void recordSavedReconnect(String trigger, int attempt, String result, int discon
     'result': result,
     'disconnected_ms': disconnectedMs,
   };
-  const TypedEvents().emit(SavedPendantReconnectObserved(
-    trigger: SavedPendantReconnectObservedTrigger.values.firstWhere((value) => value.wireName == trigger),
-    attempt: attempt,
-    result: SavedPendantReconnectObservedResult.values.firstWhere(
-      (value) => value.wireName == result.replaceAll(':', '_'),
-      orElse: () => SavedPendantReconnectObservedResult.failedConnection,
-    ),
-    disconnectedMs: disconnectedMs,
-  ));
+  // An unregistered trigger skips analytics; it must never throw on the reconnect path.
+  final typedTrigger =
+      SavedPendantReconnectObservedTrigger.values.where((value) => value.wireName == trigger).firstOrNull;
+  if (typedTrigger != null) {
+    const TypedEvents().emit(SavedPendantReconnectObserved(
+      trigger: typedTrigger,
+      attempt: attempt,
+      result: SavedPendantReconnectObservedResult.values.firstWhere(
+        (value) => value.wireName == result.replaceAll(':', '_'),
+        orElse: () => SavedPendantReconnectObservedResult.failedConnection,
+      ),
+      disconnectedMs: disconnectedMs,
+    ));
+  }
   unawaited(DebugLogManager.logEvent('saved_pendant_reconnect', properties));
 }
 
@@ -71,6 +76,8 @@ class SavedPendantReconnect {
   String? _ownedTarget;
   int? _runningGeneration;
   bool get _running => _runningGeneration == _generation;
+  // Completes when the running attempt ends, so a second request waits for its outcome.
+  Future<void>? _runningAttempt;
   bool _active = false;
   bool _killActive = false;
   bool get killed => _active ? _killActive : _cachedKilled();
@@ -225,15 +232,22 @@ class SavedPendantReconnect {
       return;
     }
     final id = _ownedTarget;
-    if (!_active || id == null || id != target() || _running) return;
+    if (!_active || id == null || id != target()) return;
+    // A request while an attempt runs (the reader's Connect during a launch or resume reconnect)
+    // joins that attempt instead of returning as if it had ended.
+    if (_running) {
+      await _runningAttempt;
+      return;
+    }
     // Kill mode ignores the new persisted user block, but preserves main's stale-bond guard.
     if (blocked(id)) {
       _emit(trigger, _attempt, 'skipped:user_or_pairing_block', _elapsed);
       return;
     }
-    if (connected(id)) return;
     final generation = _generation;
     _runningGeneration = generation;
+    final attempt = Completer<void>();
+    _runningAttempt = attempt.future;
     _timer?.cancel();
     bool current() => _active && generation == _generation && target() == id && !blocked(id);
     try {
@@ -241,11 +255,11 @@ class SavedPendantReconnect {
         await configure(id, false);
         if (!current()) return;
         _emit(trigger, _attempt, 'skipped:kill_switch', _elapsed);
-        if (trigger == 'launch') await connect(id, true);
+        if (trigger == 'launch' && !connected(id)) await connect(id, true);
         return;
       }
       await configure(id, true);
-      if (!current()) return;
+      if (!current() || connected(id)) return;
       _disconnectedAt ??= DateTime.now();
       if (_attempt == 0) _trigger = trigger;
       _attempt++;
@@ -265,6 +279,8 @@ class SavedPendantReconnect {
       if (current()) _emit(_trigger, _attempt, 'failed:$reason', _elapsed);
     } finally {
       if (_runningGeneration == generation) _runningGeneration = null;
+      if (identical(_runningAttempt, attempt.future)) _runningAttempt = null;
+      attempt.complete();
       if (current()) _schedule();
     }
   }

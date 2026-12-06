@@ -21,19 +21,22 @@ exposes `getRevision` so Flutter engine reconstruction retains the native revisi
 high-water mark. A process latch is not durable across OS process death; if
 storage fails, that error must remain visible to the caller.
 
-The ordinary device mute, Transcribe Later mute, phone pause and stop, and
-explicit resume use this authority. Reconnect, mode changes, file rotation, and
-session cleanup must not create an unmute intent. A manual file cut preserves
-mute. Automatic phone session restarts preserve policy; an explicit phone start
-can unmute. A user stop of a live phone recording mutes first (retiring its
-callbacks) and then restores the policy the recording started from, so stopping
-the phone never leaves the next source paused; Transcribe Later keeps its mute
-across stop.
+The ordinary device mute, phone pause and Stop, and explicit resume use this
+authority. An explicit phone Start can unmute. Stop retires its callbacks,
+seals accepted audio and restores the policy that preceded Start.
 
-Dart callbacks carry the admitted revision. Native BLE/phone batch writers check
-the same policy before admission and recheck the revision at a deferred write.
+Dart callbacks carry the admitted revision. The native BLE writer checks the
+same policy before admission and rechecks the revision at a deferred write.
 The Android native background live path applies the same gate. A callback from
 an older authorization cannot resume sending or writing after mute/unmute.
+
+On supported pendants, Device Diagnostics records the requested mute bit, the
+GATT readback when valid, and the phone timestamp of that readback. Compare
+the event's connection epoch and time with nearby ring samples and their
+decoded device capture timestamps. The export keeps the latest confirmed and
+unconfirmed readback per device for the current app process, even after ring
+activity fills the recent event log. A missing observation does not establish
+the pendant's state.
 
 The transition is conservative: absent canonical policy reads the OR of the two
 old mute preferences. Dart initialization persists that value before deleting
@@ -47,23 +50,19 @@ One source captures at a time: the pendant, the phone microphone, or an Omi
 phone call. `CaptureController` owns the switch, so no caller can mix two
 sources into one transcription socket.
 
-- An explicit phone start while a realtime pendant is streaming (or user-paused)
-  hands the pendant off: its Dart and native BLE streams close, its conversation
-  is processed if it has content, and it resumes by itself when the phone
-  recording stops, in the state it was in (live or paused). `finishCapture`
-  processes the phone conversation before that resume, so the processing request
-  cannot reach the pendant's next conversation.
-- A pendant that connects during a phone recording waits for it the same way,
-  and a pendant (dis)connecting never rolls the phone's capture session.
+- Home offers an explicit phone Start when the coordinator is free. A streaming
+  or paused pendant, a pendant awaiting reconnect, and an Omi call each retain
+  ownership. A pendant disconnect or the end of a call cannot start the mic.
+- Finish stops and seals the phone recording before it processes the conversation.
+  A returning pendant goes through ordinary coordinator admission.
 - An Omi call (connecting, ringing, active) pauses a streaming pendant without
   touching the policy or its conversation; the pendant resumes when the call
   ends. A pendant the user paused stays paused.
 - A phone pause mutes, releases the microphone and keeps the socket and the
   recording id; resume unmutes and restarts only the microphone, so the
   conversation continues.
-- Transcribe Later pendants write natively under this single policy and are not
-  handed off; phone and pendant capture in that mode is a known gap that needs a
-  per-source native gate.
+- The shared mobile batch journal retains the same upload-consent rules for
+  both sources, including existing files held for the user.
 
 ## Boundaries
 
@@ -117,6 +116,16 @@ ownership and pause state, ensures the missing transports, and re-arms the
 existing keepalive. A new scope re-fences the attempt and records demand again.
 Reconciliation never writes policy, mints a session, or adds a retry timer.
 Disposal or a newer paused/non-pendant state cancels admission.
+
+Only the OS-granted periodic window raises a scope (2026-10-20 incident: a
+pendant reconnect inside its own reconnect sync pass skipped capture for 4 h,
+and a connected, unsubscribed legacy pendant discards audio). A pendant start
+swallowed by a scope is replayed when the scope drops, every pass has a hard
+time limit (10 min when fenced), and foreground resume starts a connected idle
+pendant. Pendant audio that reaches the transport with no capture listener is
+persisted to the safety WAL unless the policy is muted or a caller stopped the
+pendant (`capture_live_recovery.dart`). Each skip, replay, orphan episode and
+pass timeout emits `Capture Recovery Observed`.
 
 The first successful charging observation inherits its connection's initial
 resume gate. A connection admitted only for sync observes without resuming;

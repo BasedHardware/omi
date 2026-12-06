@@ -10,9 +10,11 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/pages/settings/widgets/plans/plan_display_name.dart';
 import 'package:omi/pages/settings/settings_search_index.dart';
 import 'package:omi/providers/device_provider.dart';
+import 'package:omi/services/app_update/app_update_notice.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_service.dart';
+import 'package:omi/widgets/header_circle_button.dart';
 
 /// The Settings sheet: Account, then eight groups (Device, Recording & Transcription, Voice,
 /// Notifications & Display, Integrations, Privacy & Data, Help & About, Developer Settings), plus
@@ -114,15 +116,26 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
     return currentPlanDisplayName(context, usage.subscription);
   }
 
+  /// Free readers who can still start a trial get Pocket's Upgrade row above Plan & Usage.
+  bool _showUpgradeRow(UsageProvider usage) {
+    final subscription = usage.subscription;
+    if (subscription == null || subscription.subscription.plan.isPaid) return false;
+    if (subscription.trialEligible != true) return false;
+    return usage.showSubscriptionUI;
+  }
+
   Widget _buildSettings(BuildContext context) {
     final l10n = context.l10n;
-    final planValue = _planValue(context.watch<UsageProvider>());
+    final usage = context.watch<UsageProvider>();
+    final planValue = _planValue(usage);
+    final showUpgrade = _showUpgradeRow(usage);
     final prefs = SharedPreferencesUtil();
     final name = prefs.givenName;
     final email = prefs.email;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        const _UpdateRow(),
         OmiSettingsGroup(
           children: [
             _row(
@@ -138,6 +151,14 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
         // Plan, referrals and feedback stay one tap from the sheet (David, 2026-09-24).
         OmiSettingsGroup(
           children: [
+            if (showUpgrade)
+              _row(
+                SettingsDestination.upgrade,
+                key: 'settings_row_upgrade',
+                icon: FontAwesomeIcons.crown,
+                title: l10n.upgrade,
+                subtitle: l10n.settingsUpgradeTrialSubtitle(7),
+              ),
             _row(
               SettingsDestination.planAndUsage,
               key: 'settings_row_planAndUsage',
@@ -217,6 +238,13 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               key: 'settings_row_goals',
               icon: FontAwesomeIcons.bullseye,
               title: l10n.goals,
+            ),
+            // Identifying people is a first-class job (David, 2026-12-01): one tap, not two groups deep.
+            _row(
+              SettingsDestination.people,
+              key: 'settings_row_people',
+              icon: FontAwesomeIcons.users,
+              title: l10n.people,
             ),
           ],
         ),
@@ -338,6 +366,39 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Update Omi, first in Settings while a newer store version is out ([AppUpdateNotice]); opens the
+/// store listing. Nothing at all when there is no update.
+class _UpdateRow extends StatelessWidget {
+  const _UpdateRow();
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: AppUpdateNotice.instance,
+      builder: (context, _) {
+        final version = AppUpdateNotice.instance.version;
+        if (version == null) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(bottom: OmiSpacing.xl),
+          child: OmiSettingsGroup(
+            children: [
+              OmiSettingsRow(
+                key: const ValueKey('settings_row_update'),
+                leading: const Icon(Icons.system_update_rounded),
+                title: context.l10n.updateOmi,
+                subtitle: context.l10n.updateVersionReady(version),
+                trailing: const HeaderDot(),
+                showChevron: true,
+                onTap: AppUpdateNotice.instance.openStore,
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

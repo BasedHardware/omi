@@ -7,6 +7,7 @@ import time
 import hashlib
 import math
 
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 
 COLLECTION = 'processing_backlog_items'
@@ -99,6 +100,12 @@ def stage_transition(
         },
         merge=True,
     )
+    if row and not prior:
+        stage_queue_rows(tx, 'processing_backlog', 'parked')
+    elif prior and not row:
+        stage_queue_rows(
+            tx, 'processing_backlog', 'released', accepted_at=prior.get('queued_at'), disposition='released'
+        )
     if row:
         tx.set(ref, row)
     else:
@@ -114,7 +121,9 @@ def start(
     cutoff: float,
     request_key: str,
     automatic: bool = False,
-    begin: bool = True
+    begin: bool = True,
+    trial: bool = False,
+    priority_units: float = 0.0,
 ) -> dict:
     """Idempotent while active; every run is fenced to its chosen month and cutoff."""
     client = get_firestore_client()
@@ -124,7 +133,7 @@ def start(
         hashlib.sha256(request_key.encode()).hexdigest()
     )
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(tx):
         current = ref.get(transaction=tx).to_dict() or {}
         seen = receipt.get(transaction=tx)
@@ -133,12 +142,22 @@ def start(
         tx.create(receipt, {'period': period, 'created_at': time.time(), 'accepted': begin})
         if not begin:
             return current
+        # The per-account ledger: a second trial on any subscription grants nothing.
+        if trial and current.get('trial_granted_at'):
+            return current
+        ledger = {'trial_granted_at': time.time()} if trial else {}
         if current.get('state') == 'processing' and current.get('period') == period:
             if automatic:
                 # Upgrade intent may extend an earlier partial choice, without
                 # replacing the lease/cursors of work already in progress.
-                pending = {'period': period, 'remaining': remaining, 'cutoff': cutoff}
-                tx.update(ref, {'pending_upgrade': pending})
+                pending = {
+                    'period': period,
+                    'remaining': remaining,
+                    'cutoff': cutoff,
+                    'trial_grant': trial,
+                    'release_priority_units': priority_units,
+                }
+                tx.update(ref, {'pending_upgrade': pending, **ledger})
                 return {**current, 'pending_upgrade': pending}
             return current
         updates = {
@@ -149,14 +168,68 @@ def start(
             'remaining': remaining,
             'lease_until': 0,
             'automatic': automatic,
+            'trial_grant': trial,
+            'release_priority_units': priority_units,
+            **ledger,
             'pending_upgrade': {},
             'reserved': {},
             'scope_skipped': False,
             'cursor_audio': None,
             'cursor_text': None,
         }
+        if current.get('state') != 'processing':
+            stage_queue_rows(tx, 'processing_backlog_choices', 'in')
         tx.set(ref, updates, merge=True)
         return {**current, **updates}
+
+    with external_write_fence(uid, firestore_client=client):
+        result = commit(client.transaction())
+    _request_memo().forget_request_reads(uid)
+    return result
+
+
+def roll(uid: str, *, period: str, cutoff: float) -> dict | None:
+    """Carry an owner's own earlier-month choice into ``period``; never creates one.
+
+    The caller has just confirmed the owner's recovery spends no finite
+    allowance, or that this is a trial grant. A manual choice rolls with a new
+    cutoff. A trial grant keeps its remaining hours, cutoff and cursors. A
+    conversion intent never rolls. Each gets a new token (fencing out any worker
+    of the old month) and the new period. A reservation carries over to finish
+    under its source's idempotent claim and receipts.
+    """
+    client = get_firestore_client()
+    ref = summary_ref(uid)
+
+    @firestore.transactional
+    def commit(tx):
+        row = ref.get(transaction=tx).to_dict() or {}
+        previous = row.get('period')
+        if (
+            row.get('state') != 'processing'
+            or (row.get('automatic') and not row.get('trial_grant'))
+            or not isinstance(previous, str)
+            or previous >= period
+            or row.get('lease_until', 0) > time.time()
+        ):
+            return None
+        updates = {
+            'period': period,
+            'token': uuid4().hex,
+            'cutoff': cutoff,
+            'remaining': None,
+            'pending_upgrade': {},
+            'scope_skipped': False,
+            'cursor_audio': None,
+            'cursor_text': None,
+            'lease_until': 0,
+            'rolled_from': previous,
+        }
+        if row.get('trial_grant'):
+            for kept in ('cutoff', 'remaining', 'cursor_audio', 'cursor_text'):
+                updates[kept] = row.get(kept)
+        tx.update(ref, updates)
+        return {**row, **updates}
 
     with external_write_fence(uid, firestore_client=client):
         result = commit(client.transaction())
@@ -168,12 +241,15 @@ def claim(uid: str, token: str, period: str) -> str | None:
     client = get_firestore_client()
     ref = summary_ref(uid)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(tx):
         row = ref.get(transaction=tx).to_dict() or {}
         if row.get('state') != 'processing' or row.get('token') != token or row.get('period') != period:
+            if row.get('state') == 'processing':
+                stage_queue_rows(tx, 'processing_backlog_choices', 'noop')
             return None
         if row.get('lease_until', 0) > time.time():
+            stage_queue_rows(tx, 'processing_backlog_choices', 'noop')
             return None
         lease = uuid4().hex
         tx.update(ref, {'lease': lease, 'lease_until': time.time() + 1800})
@@ -322,7 +398,7 @@ def finish(uid: str, token: str, lease: str, period: str) -> bool:
     client = get_firestore_client()
     ref = summary_ref(uid)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(tx):
         row = ref.get(transaction=tx).to_dict() or {}
         if row.get('token') != token or row.get('lease') != lease or row.get('lease_until', 0) <= time.time():
@@ -343,6 +419,8 @@ def finish(uid: str, token: str, lease: str, period: str) -> bool:
                     'cutoff': pending['cutoff'],
                     'remaining': pending['remaining'],
                     'automatic': True,
+                    'trial_grant': bool(pending.get('trial_grant')),
+                    'release_priority_units': pending.get('release_priority_units', 0.0),
                     'pending_upgrade': {},
                     'reserved': {},
                     'scope_skipped': False,
@@ -357,6 +435,8 @@ def finish(uid: str, token: str, lease: str, period: str) -> bool:
             # same-month upgrade above. Only the transaction owns this rewind.
             tx.update(ref, {'cursor_audio': None, 'cursor_text': None, 'scope_skipped': False, 'lease_until': 0})
             return False
+        if row.get('state') == 'processing':
+            stage_queue_rows(tx, 'processing_backlog_choices', 'done')
         tx.update(ref, {'state': 'waiting_choice', 'pending_upgrade': {}, 'lease_until': 0})
         return False
 
@@ -370,7 +450,7 @@ def remove(uid: str, identity: str) -> None:
     client = get_firestore_client()
     staged = False
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(tx):
         nonlocal staged
         staged = stage_transition(tx, uid, identity, {}, {'processing_deferred': False})

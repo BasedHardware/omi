@@ -1,11 +1,9 @@
+import 'package:omi/services/wals/local_wal_sync.dart';
 import 'dart:async';
-import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
-import 'package:path_provider/path_provider.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/models/sync_state.dart';
@@ -13,6 +11,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/device_capture_clock.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 
 /// Offline storage sync for new multi-file firmware protocol (CMD_LIST_FILES 0x10,
@@ -23,6 +22,7 @@ import 'package:omi/services/wals/wal_interfaces.dart';
 class StorageSyncImpl implements StorageSync {
   List<Wal> _wals = [];
   BtDevice? _device;
+  int _attachmentGeneration = 0;
 
   StreamSubscription? _storageStream;
   Completer<bool>? _activeTransfer;
@@ -45,7 +45,21 @@ class StorageSyncImpl implements StorageSync {
   @override
   double get currentSpeedKBps => _currentSpeedKBps;
 
-  StorageSyncImpl(this.listener);
+  final Timer Function(Duration, void Function()) _transferTimer;
+  final DateTime Function() _clock;
+  // Restores the 5s any-packet first-data deadline and disables audio idle.
+  // Incomplete transfers still throw; custody and cleanup are never rolled back.
+  static const _audioLivenessOff = bool.fromEnvironment('OMI_STORAGE_AUDIO_LIVENESS_OFF');
+  // LittleFS 3.0.17–.19 can spend 500ms queueing + 15s reading, then retry
+  // BLE -ENOMEM without a time bound. There is no progress heartbeat. Use a
+  // conservative 60s DATA gap, not the ring protocol's 15s value.
+  // Firmware evidence: app/docs/offline-storage-liveness.md.
+  static const _audioIdleTimeout = Duration(seconds: 60);
+  static const _firstAudioTimeout = _audioLivenessOff ? Duration(seconds: 5) : _audioIdleTimeout;
+
+  StorageSyncImpl(this.listener, {Timer Function(Duration, void Function())? transferTimer, DateTime Function()? clock})
+      : _transferTimer = transferTimer ?? ((delay, callback) => Timer(delay, callback)),
+        _clock = clock ?? DateTime.now;
 
   @visibleForTesting
   set testWals(List<Wal> wals) => _wals = wals;
@@ -65,6 +79,10 @@ class StorageSyncImpl implements StorageSync {
 
   @override
   void setDevice(BtDevice? device) {
+    if (_device?.id != device?.id) {
+      _attachmentGeneration++;
+      _wals = [];
+    }
     _device = device;
   }
 
@@ -173,17 +191,20 @@ class StorageSyncImpl implements StorageSync {
   /// Discover files on device via BLE. Must be called BEFORE syncAll() to populate _wals.
   /// Sends STOP command and subscribes to data characteristic — never call during an active sync.
   Future<void> refreshWalsFromDevice() async {
-    if (_device == null) return;
+    final device = _device;
+    if (device == null) return;
+    final attachment = _attachmentGeneration;
     if (_isSyncing) {
       Logger.debug('StorageSync.refreshWalsFromDevice: skipping — sync in progress');
       return;
     }
 
     try {
-      var connection = await ServiceManager.instance().device.ensureConnection(_device!.id);
-      if (connection == null) return;
+      final connection = _testConnection ?? await ServiceManager.instance().device.ensureConnection(device.id);
+      if (connection == null || attachment != _attachmentGeneration) return;
 
       final status = await connection.getStorageFileStats();
+      if (attachment != _attachmentGeneration) return;
       Logger.debug('StorageSync.refreshWalsFromDevice: status=$status');
       if (status == null || status.fileCount == 0) {
         _wals = [];
@@ -197,7 +218,9 @@ class StorageSyncImpl implements StorageSync {
       // Retry up to 3 times (per PR #5905 pattern)
       List<StorageFileInfo> files = [];
       for (int attempt = 0; attempt < 3 && files.isEmpty; attempt++) {
+        if (attachment != _attachmentGeneration) return;
         files = await connection.listStorageFiles();
+        if (attachment != _attachmentGeneration) return;
         Logger.debug(
           'StorageSync.refreshWalsFromDevice: listFiles attempt ${attempt + 1} returned ${files.length} files',
         );
@@ -212,7 +235,8 @@ class StorageSyncImpl implements StorageSync {
       }
 
       BleAudioCodec codec = await connection.getAudioCodec();
-      var pd = await _device!.getDeviceInfo(connection);
+      final pd = await device.getDeviceInfo(connection);
+      if (attachment != _attachmentGeneration) return;
       String deviceModel = pd.modelNumber.isNotEmpty ? pd.modelNumber : "Omi";
 
       List<Wal> wals = [];
@@ -234,7 +258,7 @@ class StorageSyncImpl implements StorageSync {
             storageOffset: 0,
             storageTotalBytes: file.sizeBytes,
             fileNum: file.index,
-            device: _device!.id,
+            device: device.id,
             deviceModel: deviceModel,
             totalFrames: seconds * fps,
             syncedFrameOffset: 0,
@@ -255,44 +279,124 @@ class StorageSyncImpl implements StorageSync {
   @override
   Future deleteWal(Wal wal) async {
     if (wal.storage != WalStorage.sdcard || !_wals.any((w) => w.id == wal.id)) return;
-    if (wal.device == _device?.id) await _deleteWalsOnDevice([wal]);
+    if (_device != null && wal.device != _device!.id) {
+      // Not this device's recording (e.g. left by a device this phone no
+      // longer pairs with): drop the stale local row, nothing to delete.
+      _wals = _wals.where((w) => w.id != wal.id).toList();
+      listener.onWalUpdated();
+      if (wal.status != WalStatus.synced) throw StateError("Owning device is unavailable; only cached row removed");
+      return;
+    }
+    // A delete that was attempted drops the row whatever the reply said: the
+    // positional file index is potentially burned (FC-deleted-device-file-
+    // stays-addressable) and the next listing re-adds a file that survived.
+    // Only a delete that never reached the device — no connection — keeps the
+    // row, so it cannot resurrect as "new" on the next listing (#14688).
+    final outcome = await _deleteWalsOnDevice([wal]);
+    if (!outcome.attempted.contains(wal.id)) {
+      Logger.debug('StorageSync.deleteWal: delete of ${wal.id} never reached the device, keeping WAL');
+      listener.onWalUpdated();
+      return;
+    }
     _wals = _wals.where((w) => w.id != wal.id).toList();
     listener.onWalUpdated();
+    if (!outcome.confirmed.contains(wal.id)) throw StateError("Device deletion was not confirmed");
+  }
+
+  /// Cached rows of [status] recorded by a device other than the connected
+  /// one. setDevice swaps the device without clearing cached rows, and a
+  /// refresh that fails before listing keeps them, so after a pendant switch
+  /// these rows' file indexes name the NEW pendant's files. Deletes must
+  /// never see them; the rows drop locally instead (their audio still lives
+  /// on their own device and re-lists when that device reconnects).
+  Set<String> _previousDeviceWalIds(WalStatus status) {
+    final device = _device;
+    if (device == null) return const {};
+    return _wals.where((w) => w.status == status && w.device != device.id).map((w) => w.id).toSet();
   }
 
   @override
   Future<void> deleteAllSyncedWals() async {
-    final toDelete = _wals.where((w) => w.status == WalStatus.synced).toList();
-    await _deleteWalsOnDevice(toDelete);
-    _wals = _wals.where((w) => w.status != WalStatus.synced).toList();
+    // Stale previous-device rows get the same drop-only handling as the
+    // single-row path: sending their fileNums would delete the current
+    // pendant's files at those indexes (#14688). Only the status this clear
+    // covers drops; the other device's pending rows keep their local rows.
+    final stale = _previousDeviceWalIds(WalStatus.synced);
+    final toDelete = _wals.where((w) => w.status == WalStatus.synced && !stale.contains(w.id)).toList();
+    final outcome = await _deleteWalsOnDevice(toDelete);
+    _wals = _wals
+        .where((w) => !stale.contains(w.id) && (w.status != WalStatus.synced || !outcome.attempted.contains(w.id)))
+        .toList();
+    _logStaleRowsDropped('synced', stale.length);
+    _logNeverAttemptedClear('storage_synced_clear_kept', toDelete, outcome.attempted);
     listener.onWalUpdated();
+    if (!outcome.confirmed.containsAll(toDelete.map((w) => w.id))) {
+      throw StateError("Some device deletions were not confirmed");
+    }
   }
 
   @override
   Future<void> deleteAllPendingWals() async {
-    final toDelete = _wals.where((w) => w.status == WalStatus.miss).toList();
-    await _deleteWalsOnDevice(toDelete);
-    _wals = _wals.where((w) => w.status != WalStatus.miss).toList();
+    // Stale previous-device rows never reach the device delete (see
+    // deleteAllSyncedWals); they drop locally like the single-row path.
+    final stale = _previousDeviceWalIds(WalStatus.miss);
+    final toDelete = _wals.where((w) => w.status == WalStatus.miss && !stale.contains(w.id)).toList();
+    final outcome = await _deleteWalsOnDevice(toDelete);
+    // Attempted deletes drop their rows whatever the reply said (a positional
+    // index a delete may have removed is burned; the listing re-adds
+    // survivors). Rows the clear never attempted — no device, no connection —
+    // stay listed, so a clear run with the pendant away does not remove rows
+    // whose audio is still on the device and resurrect them as "new"
+    // recordings on the next scan (#14688).
+    _wals = _wals
+        .where((w) => !stale.contains(w.id) && (w.status != WalStatus.miss || !outcome.attempted.contains(w.id)))
+        .toList();
+    _logStaleRowsDropped('miss', stale.length);
+    _logNeverAttemptedClear('storage_pending_clear_kept', toDelete, outcome.attempted);
     listener.onWalUpdated();
+    if (stale.isNotEmpty || !outcome.confirmed.containsAll(toDelete.map((w) => w.id))) {
+      throw StateError("Some device deletions were not confirmed");
+    }
+  }
+
+  void _logStaleRowsDropped(String cleared, int count) {
+    if (count == 0) return;
+    DebugLogManager.logEvent('storage_clear_stale_rows_dropped', {'cleared': cleared, 'stale': count});
+  }
+
+  void _logNeverAttemptedClear(String event, List<Wal> intended, Set<String> attempted) {
+    final kept = intended.where((w) => !attempted.contains(w.id)).length;
+    if (kept == 0) return;
+    DebugLogManager.logEvent(event, {
+      'intended': intended.length,
+      'attempted': attempted.length,
+      'kept': kept,
+      'deviceConnected': _device != null,
+    });
   }
 
   /// Deletes files on the device via CMD_DELETE_FILE. Firmware re-indexes files
   /// after each delete (higher indices shift down by 1), so delete highest index
-  /// first to keep remaining fileNums valid.
-  Future<void> _deleteWalsOnDevice(List<Wal> wals) async {
-    if (wals.isEmpty || _device == null) return;
-    final connection = await ServiceManager.instance().device.ensureConnection(_device!.id);
+  /// first to keep remaining fileNums valid. Returns the ids whose delete was
+  /// sent to the device; a delete that never left the phone (no device, no
+  /// connection) attempts nothing and confirms nothing.
+  Future<({Set<String> attempted, Set<String> confirmed})> _deleteWalsOnDevice(List<Wal> wals) async {
+    final attempted = <String>{}, confirmed = <String>{};
+    if (wals.isEmpty || _device == null || _isSyncing) return (attempted: attempted, confirmed: confirmed);
+    final connection = _testConnection ?? await ServiceManager.instance().device.ensureConnection(_device!.id);
     if (connection == null) {
       Logger.debug('StorageSync._deleteWalsOnDevice: no connection, skipping firmware delete');
-      return;
+      return (attempted: attempted, confirmed: confirmed);
     }
     final targets = wals.where((w) => w.fileNum >= 0).toList()..sort((a, b) => b.fileNum.compareTo(a.fileNum));
     final deletedIds = targets.map((w) => w.id).toSet();
     for (final wal in targets) {
+      attempted.add(wal.id);
       try {
         final ok = await connection.deleteStorageFile(wal.fileNum);
         Logger.debug('StorageSync._deleteWalsOnDevice: deleted fileNum=${wal.fileNum} ok=$ok');
         if (ok) {
+          confirmed.add(wal.id);
           // Firmware shifts remaining indices down by 1 for any file above the deleted one.
           for (final other in _wals) {
             if (deletedIds.contains(other.id)) continue;
@@ -305,6 +409,7 @@ class StorageSyncImpl implements StorageSync {
         Logger.debug('StorageSync._deleteWalsOnDevice: failed fileNum=${wal.fileNum}: $e');
       }
     }
+    return (attempted: attempted, confirmed: confirmed);
   }
 
   @override
@@ -356,7 +461,8 @@ class StorageSyncImpl implements StorageSync {
         if (!complete) {
           Logger.debug('StorageSync: File ${wal.fileNum} incomplete, stopping download phase');
           listener.onWalUpdated();
-          break;
+          if (_isCancelled) break;
+          throw Exception('Device transfer incomplete; recording kept on device');
         }
 
         wal.status = WalStatus.synced;
@@ -375,11 +481,12 @@ class StorageSyncImpl implements StorageSync {
     } catch (e) {
       Logger.debug('StorageSync: Error during sync: $e');
       DebugLogManager.logError(e, null, 'StorageSync failed', {'device': _device?.id});
+      if (!_isCancelled) rethrow;
     } finally {
       _isSyncing = false;
     }
 
-    progress?.onWalSyncedProgress(1.0, speedKBps: _currentSpeedKBps);
+    if (!_isCancelled) progress?.onWalSyncedProgress(1.0, speedKBps: _currentSpeedKBps);
     return resp;
   }
 
@@ -482,12 +589,15 @@ class StorageSyncImpl implements StorageSync {
     Logger.debug(
       'StorageSync._syncSingleFile: fileNum=${wal.fileNum} size=${wal.storageTotalBytes} offset=${wal.storageOffset}',
     );
-    if (_device == null) return false;
+    final device = _device;
+    if (device == null || device.id != wal.device) return false;
+    final attachment = _attachmentGeneration;
 
-    var connection = _testConnection ?? await ServiceManager.instance().device.ensureConnection(_device!.id);
+    final connection = _testConnection ?? await ServiceManager.instance().device.ensureConnection(device.id);
     if (connection == null) throw Exception('Device not connected');
+    if (attachment != _attachmentGeneration) return false;
 
-    _activeSyncDeviceId = _device!.id;
+    _activeSyncDeviceId = device.id;
     _activeSyncConnection = connection;
     try {
       _activeSyncEpoch = connection.connectionEpoch;
@@ -505,7 +615,21 @@ class StorageSyncImpl implements StorageSync {
     bool hasError = false;
     bool hasParseGap = false;
     Timer? timeoutTimer;
+    Timer? audioIdleTimer;
     int packetCount = 0;
+
+    void audioReceived() {
+      firstDataReceived = true;
+      timeoutTimer?.cancel();
+      if (_audioLivenessOff) return;
+      audioIdleTimer?.cancel();
+      audioIdleTimer = _transferTimer(_audioIdleTimeout, () {
+        if (completer.isCompleted) return;
+        hasError = true;
+        Logger.debug('StorageSync: No audio data for file ${wal.fileNum} within ${_audioIdleTimeout.inSeconds}s');
+        completer.complete(false);
+      });
+    }
 
     // Throttle progress updates to every 200ms (per PR #5905)
     DateTime lastProgressUpdate = DateTime.now();
@@ -526,11 +650,7 @@ class StorageSyncImpl implements StorageSync {
 
         packetCount++;
 
-        if (!firstDataReceived) {
-          firstDataReceived = true;
-          timeoutTimer?.cancel();
-          Logger.debug('StorageSync: First data received for file ${wal.fileNum} (${value.length} bytes)');
-        }
+        if (_audioLivenessOff && !firstDataReceived) audioReceived();
 
         // Single byte = status/end signal (matching existing sdcard_wal_sync pattern)
         if (value.length == 1) {
@@ -566,6 +686,7 @@ class StorageSyncImpl implements StorageSync {
         }
 
         int packetAudioBytes = 0;
+        final framesBeforePacket = bytesData.length;
 
         // Data packet: [timestamp:4 BE][audio_data:440] per notification.
         // Firmware writes 440-byte blocks with packed [size:1][frame:size]... and zero padding.
@@ -594,6 +715,10 @@ class StorageSyncImpl implements StorageSync {
           packetAudioBytes = audioLen;
           offset += audioLen;
         }
+
+        // A control ACK, timestamp-only packet, padding or undecodable payload
+        // proves no audio progress. Only parsed DATA starts/renews liveness.
+        if (bytesData.length > framesBeforePacket) audioReceived();
 
         // Update speed and fire throttled progress
         if (packetAudioBytes > 0) {
@@ -643,23 +768,22 @@ class StorageSyncImpl implements StorageSync {
       }
     });
 
-    timeoutTimer = Timer(const Duration(seconds: 5), () {
+    timeoutTimer = _transferTimer(_firstAudioTimeout, () {
       if (!firstDataReceived && !completer.isCompleted) {
         hasError = true;
-        Logger.debug('StorageSync: No data received for file ${wal.fileNum} within 5s');
-        completer.completeError(TimeoutException('No data from device'));
+        Logger.debug(
+          'StorageSync: No audio data for file ${wal.fileNum} within ${_firstAudioTimeout.inSeconds}s',
+        );
+        completer.complete(false);
       }
     });
 
-    // Send CMD_READ_FILE: writeToStorage(fileIndex, command=0x11, offset=0)
-    await connection.writeToStorage(wal.fileNum, 0x11, offset);
-
-    Logger.debug(
-      'StorageSync: Waiting for file ${wal.fileNum} transfer (expecting ${wal.storageTotalBytes} bytes from offset $offset)...',
-    );
-
     bool endReached = false;
     try {
+      // Send CMD_READ_FILE: writeToStorage(fileIndex, command=0x11, offset=0).
+      // Command rejection/throws must settle the subscription and deadlines too.
+      final sent = await connection.writeToStorage(wal.fileNum, 0x11, offset);
+      if (!sent) throw StateError('Device read command refused');
       endReached = await completer.future.timeout(const Duration(minutes: 10));
     } on TimeoutException {
       Logger.debug(
@@ -668,7 +792,7 @@ class StorageSyncImpl implements StorageSync {
     } catch (e) {
       Logger.debug('StorageSync: File ${wal.fileNum} ERROR: $e. offset=$offset/${wal.storageTotalBytes}');
     } finally {
-      if (_isCancelled || !endReached) {
+      if (_isCancelled || !endReached || hasError) {
         try {
           await connection.stopStorageSync();
           Logger.debug('StorageSync: STOP sent on the source connection');
@@ -680,6 +804,7 @@ class StorageSyncImpl implements StorageSync {
       _storageStream = null;
       if (identical(_activeTransfer, completer)) _activeTransfer = null;
       timeoutTimer.cancel();
+      audioIdleTimer?.cancel();
       if (!endReached || hasError) wal.deviceDownloadFraction = null;
     }
 
@@ -698,21 +823,27 @@ class StorageSyncImpl implements StorageSync {
     var chunkSize = sdcardChunkSizeSecs * wal.codec.getFramesPerSecond();
     int totalFrames = bytesData.length;
     int accurateDuration = totalFrames ~/ wal.codec.getFramesPerSecond();
-    int timerStart =
-        wal.timerStart > 0 ? wal.timerStart : DateTime.now().millisecondsSinceEpoch ~/ 1000 - accurateDuration;
+    final captureClock = deviceFileCaptureClock(
+      deviceSeconds: wal.timerStart,
+      durationSeconds: accurateDuration,
+      nowSeconds: _clock().millisecondsSinceEpoch ~/ 1000,
+      existingRun: wal.clockRun,
+    );
+    int timerStart = captureClock.start;
+    final clockRun = captureClock.run;
     int bytesLeft = 0;
 
     try {
       while (bytesData.length - bytesLeft >= chunkSize) {
         var chunk = bytesData.sublist(bytesLeft, bytesLeft + chunkSize);
         bytesLeft += chunkSize;
-        await _writeChunkDurably(wal, chunk, timerStart, admittedGeneration);
+        await _writeChunkDurably(wal, chunk, timerStart, admittedGeneration, clockRun: clockRun);
         timerStart += chunk.length ~/ wal.codec.getFramesPerSecond();
       }
 
       if (bytesLeft < bytesData.length) {
         var chunk = bytesData.sublist(bytesLeft);
-        await _writeChunkDurably(wal, chunk, timerStart, admittedGeneration);
+        await _writeChunkDurably(wal, chunk, timerStart, admittedGeneration, clockRun: clockRun);
       }
     } catch (e) {
       Logger.debug('StorageSync: durable write failed for file ${wal.fileNum}: $e');
@@ -725,100 +856,18 @@ class StorageSyncImpl implements StorageSync {
     return transferComplete;
   }
 
-  /// Write opus frames to disk in WAL format: [frame_length_u32_le][frame_data]...
-  /// This format is compatible with /v2/sync-local-files backend endpoint.
-  /// Uses same ByteData conversion as SDCardWalSync._flushToDisk for consistency.
   int _storageFileSeq = 0;
 
-  Future<File> _flushToDisk(Wal wal, List<List<int>> frames, int timerStart) async {
-    final directory = await getApplicationDocumentsDirectory();
-    var fileName = wal.getFileNameByTimeStarts(timerStart);
-    if (await File('${directory.path}/$fileName').exists()) {
-      final dot = fileName.lastIndexOf('.');
-      final stem = dot > 0 ? fileName.substring(0, dot) : fileName;
-      final ext = dot > 0 ? fileName.substring(dot) : '';
-      do {
-        fileName = '${stem}_u${_storageFileSeq++}$ext';
-      } while (await File('${directory.path}/$fileName').exists());
-    }
-    String filePath = '${directory.path}/$fileName';
-
-    List<int> data = [];
-    for (int i = 0; i < frames.length; i++) {
-      var frame = frames[i];
-
-      final byteFrame = ByteData(frame.length);
-      for (int j = 0; j < frame.length; j++) {
-        byteFrame.setUint8(j, frame[j]);
-      }
-      data.addAll(Uint32List.fromList([frame.length]).buffer.asUint8List());
-      data.addAll(byteFrame.buffer.asUint8List());
-    }
-
-    final file = File(filePath);
-    await file.writeAsBytes(data, flush: true);
-
-    Logger.debug('StorageSync: Wrote ${data.length} bytes (${frames.length} frames) to $filePath');
-    return file;
-  }
-
-  /// Register a downloaded chunk with LocalWalSync so it gets uploaded to backend.
-  Future<void> _writeChunkDurably(Wal wal, List<List<int>> chunk, int timerStart, int admittedGeneration) async {
+  Future<void> _writeChunkDurably(Wal wal, List<List<int>> chunk, int timerStart, int admittedGeneration,
+      {String? clockRun}) async {
     final localSync = _localSync;
-    if (localSync == null) {
-      throw StateError('LocalWalSync unavailable; chunk cannot be proven durable');
-    }
-    var bytes = 0;
-    for (final f in chunk) {
-      bytes += 4 + f.length;
-    }
-    if (!await localSync.ensureStorageAdmission(bytes: bytes, admittedGeneration: admittedGeneration)) {
-      throw StateError('storage admission refused (cap/disk reserve)');
-    }
-    try {
-      var file = await _flushToDisk(wal, chunk, timerStart);
-      await _registerWithLocalSync(wal, file, timerStart, chunk.length, admittedGeneration);
-    } catch (e) {
-      localSync.releaseStorageAdmission(bytes);
-      rethrow;
-    }
-  }
-
-  Future<void> _registerWithLocalSync(
-    Wal wal,
-    File file,
-    int timerStart,
-    int frameCount,
-    int admittedGeneration,
-  ) async {
-    final localSync = _localSync;
-    if (localSync == null) {
-      throw StateError('LocalWalSync unavailable; chunk cannot be proven durable');
-    }
-
-    int fps = wal.codec.getFramesPerSecond();
-    int seconds = fps > 0 ? frameCount ~/ fps : 0;
-
-    Wal localWal = Wal(
-      codec: wal.codec,
-      channel: wal.channel,
-      sampleRate: wal.sampleRate,
-      timerStart: timerStart,
-      filePath: file.path.split('/').last,
-      storage: WalStorage.disk,
-      status: WalStatus.miss,
-      device: wal.device,
-      deviceModel: wal.deviceModel,
-      seconds: seconds,
-      totalFrames: frameCount,
-      syncedFrameOffset: 0,
-      originalStorage: WalStorage.sdcard,
-    );
-
-    await localSync.addExternalWal(localWal, admittedGeneration: admittedGeneration);
-    if (!await localSync.hasDurableWal(localWal, admittedGeneration: admittedGeneration)) {
-      throw StateError('WAL not durable after registration');
-    }
-    Logger.debug('StorageSync: Registered chunk (ts=$timerStart, ${seconds}s, $frameCount frames) with LocalWalSync');
+    if (localSync == null) throw StateError('LocalWalSync unavailable; chunk cannot be proven durable');
+    await localSync.persistDeviceChunk(
+        source: wal,
+        frames: chunk,
+        timerStart: timerStart,
+        admittedGeneration: admittedGeneration,
+        clockRun: clockRun,
+        nextCollisionSequence: () => _storageFileSeq++);
   }
 }

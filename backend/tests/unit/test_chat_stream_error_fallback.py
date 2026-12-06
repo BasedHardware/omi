@@ -72,7 +72,7 @@ def _make_client():
     notifications.send_notification = MagicMock()
     notifications.send_notification_async = AsyncMock()
     notifications.send_client_displayed_notification = MagicMock()
-    notifications.send_client_displayed_notification_async = AsyncMock()
+    notifications.send_client_displayed_notification_async = AsyncMock(return_value=1)
 
     fallback_obs = _install('utils.observability.fallback')
     fallback_obs.record_fallback = MagicMock()
@@ -194,12 +194,82 @@ def test_v2_messages_normal_answer_still_emits_single_done_frame(chat_environmen
         _cleanup(saved)
 
 
+def test_rejected_chat_session_allows_next_request(chat_environment, monkeypatch):
+    client, _, _, chat_db, _ = chat_environment
+    turn = sys.modules['utils.chat_turn']
+
+    async def answer(*args, **kwargs):
+        kwargs['callback_data']['answer'] = 'Recovered reply'
+        yield None
+
+    monkeypatch.setattr(turn, 'cohort_enabled', lambda uid: True)
+    monkeypatch.setattr(turn, 'execute_chat_stream', answer)
+
+    rejected = client.post(
+        '/v2/messages',
+        params={'chat_session_id': 'missing'},
+        json={'text': 'Rejected question'},
+        headers={'X-App-Platform': 'web'},
+    )
+    assert rejected.status_code == 404
+    assert rejected.json()['detail'] == 'Chat session not found'
+    chat_db.add_message.assert_not_called()
+
+    retry = client.post('/v2/messages', json={'text': 'Retry question'}, headers={'X-App-Platform': 'android'})
+    assert retry.status_code == 200
+    reply = _decode_done_frame(retry.text)
+    assert reply['text'] == 'Recovered reply'
+    ai_writes = [call.args[1] for call in chat_db.add_message.call_args_list if call.args[1]['sender'] == 'ai']
+    assert [message['id'] for message in ai_writes] == [reply['id']]
+
+
+def test_app_awareness_setup_error_releases_charged_chat_quota(chat_environment, monkeypatch):
+    from datetime import datetime, timezone
+
+    client, _, _, chat_db, _ = chat_environment
+    turn = sys.modules['utils.chat_turn']
+    llm_usage_db = sys.modules['database.llm_usage']
+    released = []
+
+    async def unavailable_prepare(*args, **kwargs):
+        raise RuntimeError('Firestore unavailable')
+
+    chat_db.get_chat_session_by_id.return_value = {
+        'id': 'sess-1',
+        'created_at': datetime.now(timezone.utc),
+        'app_id': None,
+        'message_ids': [],
+        'file_ids': [],
+    }
+    monkeypatch.setattr(chat_db, 'add_files_to_chat_session', MagicMock(), raising=False)
+    monkeypatch.setattr(chat_db, 'add_message_to_chat_session', MagicMock(), raising=False)
+    monkeypatch.setattr(turn, 'cohort_enabled', lambda uid: True)
+    monkeypatch.setattr(turn.app_awareness, 'prepare', unavailable_prepare, raising=False)
+    monkeypatch.setattr(
+        llm_usage_db,
+        'release_chat_quota_question',
+        lambda uid, idempotency_key: released.append((uid, idempotency_key)),
+        raising=False,
+    )
+
+    with pytest.raises(RuntimeError, match='Firestore unavailable'):
+        client.post(
+            '/v2/messages',
+            params={'chat_session_id': 'sess-1'},
+            json={'text': 'Question'},
+            headers={'X-App-Platform': 'ios'},
+        )
+
+    assert len(released) == 1
+    assert released[0][1].startswith('v2_messages:')
+
+
 def _collect_voice_frames(chat_utils):
     async def collect():
         return [
             chunk
             async for chunk in chat_utils.process_voice_message_segment_stream(
-                '/tmp/decoded.wav', 'test-uid', language='en'
+                '/tmp/decoded.wav', 'test-uid', language='en', register_answer=lambda *_: None
             )
         ]
 

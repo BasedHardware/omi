@@ -16,6 +16,8 @@ import pytest
 import utils.retrieval.tools.app_tools as app_tools
 from models.app import ChatTool
 
+pytestmark = pytest.mark.usefixtures('public_dns')
+
 PARAMETERS = {
     "properties": {
         "coin_ids": {"type": "string", "description": "coin ids"},

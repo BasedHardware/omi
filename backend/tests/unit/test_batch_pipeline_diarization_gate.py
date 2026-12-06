@@ -122,7 +122,7 @@ class _Words:
 
     def transcribe_batch(self, samples):
         self.calls.append([len(s) for s in samples])
-        return [[{'word': 'w', 'timestamp': list(self.clocks.pop(0))}] for _ in samples]
+        return [[{'word': 'word', 'timestamp': list(self.clocks.pop(0))}] for _ in samples]
 
 
 def _worker(vad_spans, clocks, *, diarize=None):
@@ -135,6 +135,7 @@ def _worker(vad_spans, clocks, *, diarize=None):
 
     words = _Words(clocks)
     worker = PipelineWorker(
+        language_of=lambda item: 'en',
         decode=lambda item: np.full(int(item.duration_seconds * SAMPLE_RATE), 0.01, dtype=np.float32),
         vad=lambda s: list(vad_spans),
         words_providers={'parakeet': words},
@@ -265,25 +266,6 @@ def test_short_single_skip_is_off_by_default():
     assert saved['a']['diarization'].get('outcome') != 'skipped_single'
 
 
-def test_short_single_utterance_skips_diarization_when_enabled(monkeypatch):
-    monkeypatch.setenv('BATCH_PIPELINE_SHORT_SPEECH_SINGLE_ENABLED', 'true')
-    before = _decisions('skipped_short')
-    worker, _, saved, diarized = _worker([(40.0, 41.2)], [(4.1, 4.6)])
-    worker.process_batch([_item(duration=60)])
-    assert diarized == []
-    assert saved['a']['diarization'] == {
-        'turns': [{'start': 0, 'end': 60.0, 'speaker': 'SPEAKER_00'}],
-        'outcome': 'skipped_single',
-        'single_evidence': 'short_speech',
-    }
-    assert _decisions('skipped_short') == before + 1
-
-    monkeypatch.setenv('BATCH_PIPELINE_SHORT_SPEECH_SINGLE_ENABLED', 'false')
-    worker, _, saved, diarized = _worker([(40.0, 41.2)], [(4.1, 4.6)])
-    worker.process_batch([_item(duration=60)])
-    assert len(diarized) == 1 and saved['a']['diarization'].get('outcome') != 'skipped_single'
-
-
 def test_two_separated_short_utterances_are_still_diarized(monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_SHORT_SPEECH_SINGLE_ENABLED', 'true')
     worker, _, saved, diarized = _worker([(10.0, 11.0), (40.0, 41.0)], [(2.1, 2.5), (2.1, 2.5)])
@@ -318,10 +300,111 @@ def test_speech_only_kill_switch_parses_false(monkeypatch, value):
     assert not diarize_speech_only_enabled()
 
 
-@pytest.mark.parametrize('value,enabled', [('true', True), (' TRUE ', True), ('1', False), ('yes', False), ('', False)])
-def test_short_single_enables_only_on_explicit_true(monkeypatch, value, enabled):
-    from config.batch_pipeline_gpu_skip import short_speech_single_enabled
+# --- per-unit diarization shape telemetry ----------------------------------------
 
-    assert not short_speech_single_enabled()
-    monkeypatch.setenv('BATCH_PIPELINE_SHORT_SPEECH_SINGLE_ENABLED', value)
-    assert short_speech_single_enabled() is enabled
+
+def test_record_unit_diarization_buckets_speakers_flight_and_turns():
+    from utils.batch_pipeline.gpu_skip_metrics import record_unit_diarization
+
+    before_on = _metric('omi_batch_pipeline_unit_speakers_total', {'speakers': '2', 'flight': 'on'})
+    before_off = _metric('omi_batch_pipeline_unit_speakers_total', {'speakers': '2', 'flight': 'off'})
+    before_outcome = _metric('omi_batch_pipeline_unit_diarization_outcome_total', {'outcome': 'diarized'})
+    before_turns = _metric('omi_batch_pipeline_unit_speaker_turns_count', {'flight': 'on'})
+    before_bucket = _metric('omi_batch_pipeline_unit_speaker_turns_bucket', {'le': '2.0', 'flight': 'on'})
+
+    record_unit_diarization(
+        'diarized',
+        [
+            {'start': 0.0, 'end': 2.0, 'speaker': 'SPEAKER_00'},
+            {'start': 2.0, 'end': 4.0, 'speaker': 'SPEAKER_01'},
+        ],
+        flight_batching=True,
+    )
+
+    assert _metric('omi_batch_pipeline_unit_speakers_total', {'speakers': '2', 'flight': 'on'}) == before_on + 1
+    assert _metric('omi_batch_pipeline_unit_speakers_total', {'speakers': '2', 'flight': 'off'}) == before_off
+    assert _metric('omi_batch_pipeline_unit_diarization_outcome_total', {'outcome': 'diarized'}) == before_outcome + 1
+    assert _metric('omi_batch_pipeline_unit_speaker_turns_count', {'flight': 'on'}) == before_turns + 1
+    assert _metric('omi_batch_pipeline_unit_speaker_turns_bucket', {'le': '2.0', 'flight': 'on'}) == before_bucket + 1
+
+
+def test_record_unit_diarization_caps_speaker_bucket_and_counts_silence():
+    from utils.batch_pipeline.gpu_skip_metrics import record_unit_diarization
+
+    before_zero = _metric('omi_batch_pipeline_unit_speakers_total', {'speakers': '0', 'flight': 'off'})
+    before_plus = _metric('omi_batch_pipeline_unit_speakers_total', {'speakers': '6_plus', 'flight': 'off'})
+    before_silence = _metric('omi_batch_pipeline_unit_diarization_outcome_total', {'outcome': 'silence'})
+
+    record_unit_diarization('silence', [], flight_batching=False)
+    record_unit_diarization(
+        'diarized',
+        [{'start': float(i), 'end': float(i) + 1, 'speaker': f'SPEAKER_0{i}'} for i in range(9)],
+        flight_batching=False,
+    )
+
+    assert _metric('omi_batch_pipeline_unit_speakers_total', {'speakers': '0', 'flight': 'off'}) == before_zero + 1
+    assert _metric('omi_batch_pipeline_unit_speakers_total', {'speakers': '6_plus', 'flight': 'off'}) == before_plus + 1
+    assert _metric('omi_batch_pipeline_unit_diarization_outcome_total', {'outcome': 'silence'}) == before_silence + 1
+
+
+def test_record_unit_diarization_rejects_open_outcome_tokens():
+    from utils.batch_pipeline.gpu_skip_metrics import record_unit_diarization
+
+    with pytest.raises(ValueError):
+        record_unit_diarization('bogus', [], flight_batching=False)
+
+
+def test_record_unit_diarization_swallows_observability_failures():
+    from utils.batch_pipeline.gpu_skip_metrics import record_unit_diarization
+
+    def exploding_turns():
+        raise RuntimeError('prometheus is down')
+        yield  # pragma: no cover
+
+    record_unit_diarization('diarized', exploding_turns(), flight_batching=False)
+
+
+def test_gpu_skip_counters_register_on_the_worker_explicit_registry():
+    from prometheus_client import CollectorRegistry, generate_latest
+
+    from utils.batch_pipeline import gpu_skip_metrics
+
+    registry = CollectorRegistry()
+    gpu_skip_metrics.register_on(registry)
+    body = generate_latest(registry).decode()
+    for name in (
+        'omi_batch_pipeline_unit_speakers_total',
+        'omi_batch_pipeline_unit_speaker_turns_bucket',
+        'omi_batch_pipeline_unit_diarization_outcome_total',
+        'omi_batch_pipeline_diarization_decisions_total',
+        'omi_batch_pipeline_diarization_audio_seconds_total',
+    ):
+        assert name in body
+
+
+def test_process_batch_counts_diarized_unit_speakers_and_turns():
+    before_speakers = _metric('omi_batch_pipeline_unit_speakers_total', {'speakers': '1', 'flight': 'off'})
+    before_outcome = _metric('omi_batch_pipeline_unit_diarization_outcome_total', {'outcome': 'diarized'})
+    before_turns = _metric('omi_batch_pipeline_unit_speaker_turns_count', {'flight': 'off'})
+
+    worker, _, saved, _ = _worker([(10, 14), (150, 156)], [(1.0, 1.5), (3.0, 3.4)])
+    worker.process_batch([_item()])
+
+    assert _metric('omi_batch_pipeline_unit_speakers_total', {'speakers': '1', 'flight': 'off'}) == before_speakers + 1
+    assert _metric('omi_batch_pipeline_unit_diarization_outcome_total', {'outcome': 'diarized'}) == before_outcome + 1
+    assert _metric('omi_batch_pipeline_unit_speaker_turns_count', {'flight': 'off'}) == before_turns + 1
+    assert _metric('omi_batch_pipeline_unit_speaker_turns_sum', {'flight': 'off'}) >= len(
+        saved['a']['diarization']['turns']
+    )
+
+
+def test_process_batch_counts_silence_unit_outcome():
+    before_outcome = _metric('omi_batch_pipeline_unit_diarization_outcome_total', {'outcome': 'silence'})
+    before_speakers = _metric('omi_batch_pipeline_unit_speakers_total', {'speakers': '0', 'flight': 'off'})
+
+    worker, _, _, _ = _worker([], [])
+    results = worker.process_batch([_item()])
+
+    assert results[0].outcome == 'silence'
+    assert _metric('omi_batch_pipeline_unit_diarization_outcome_total', {'outcome': 'silence'}) == before_outcome + 1
+    assert _metric('omi_batch_pipeline_unit_speakers_total', {'speakers': '0', 'flight': 'off'}) == before_speakers + 1

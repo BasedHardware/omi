@@ -9,9 +9,17 @@ import json
 from pathlib import Path
 import sys
 
+# These observability settings are policy-owned live reads, outside the snapshot.
+LIVE_OBSERVABILITY_ENV_KEYS = frozenset(
+    {
+        'BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED',
+        'BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT',
+    }
+)
 
-# The E1 boundary follows declared snapshot ownership, not the BATCH_PIPELINE_
-# namespace. Worker/process keys belong to E1b and must not block other teams.
+
+# The E1 boundary follows declared ownership. Worker/process keys belong to
+# E1b and must not block other teams.
 # Read declarations with AST so this check remains stdlib-only and import-pure.
 def protected_env_keys():
     directory = Path(__file__).resolve().parent
@@ -30,7 +38,7 @@ def protected_env_keys():
         if isinstance(node, ast.Assign)
         and any(isinstance(target, ast.Name) and target.id == 'KILL_SWITCHES' for target in node.targets)
     )
-    return frozenset(owned) | frozenset(live)
+    return frozenset(owned) | frozenset(live) | LIVE_OBSERVABILITY_ENV_KEYS
 
 
 def env_reads(source):
@@ -62,12 +70,9 @@ def env_reads(source):
                         constants[target.id] = node.value.value
     for node in ast.walk(tree):
         key = None
-        if (
-            isinstance(node, ast.Call)
-            and name(node.func) in {'os.getenv', 'os.environ.get', 'os.environ.__getitem__'}
-            and node.args
-        ):
-            key = node.args[0]
+        if isinstance(node, ast.Call) and name(node.func) in {'os.getenv', 'os.environ.get', 'os.environ.__getitem__'}:
+            # getenv(key=...) and environ.get(key=...) read the same name as the positional form.
+            key = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg == 'key'), None)
         elif isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load) and name(node.value) == 'os.environ':
             key = node.slice
         if isinstance(key, ast.Constant):
@@ -79,24 +84,26 @@ def env_reads(source):
 # Positive resolution edges: admission or a CAS owner may resolve; every other
 # imported resolver/getter call is rejected, regardless of its directory.
 RESOLUTION_EDGES = {
+    'database/batch_pipeline_shadow.py': {'pin_shadow_recovery'},  # Isolated first-writer shadow recovery CAS.
     'config/batch_pipeline.py': {'*'},  # Legacy/E1b facade; in-tree unit callers use parts.
     'config/batch_live_preview.py': {'*'},  # E2 pre-unit routing.
-    'database/batch_pipeline_policy.py': {'admission_fallback', 'stage_in_transaction'},
+    'database/batch_pipeline_policy.py': {'admission_fallback', 'stage_in_transaction', 'refresh_disabled_recovery'},
     'database/batch_pipeline_intake.py': {'admit'},
     'database/sync_jobs.py': {'create_sync_job', '_pin_legacy_job_policy'},
     'utils/batch_pipeline/intake.py': {'accept_upload'},
-    'utils/batch_pipeline/live.py': {'register_recording'},
+    'utils/batch_pipeline/live.py': {'register_recording', 'reserve_recording'},
+    'utils/conversations/lifecycle.py': {'_reserve_batch_live_capture'},
     'utils/batch_pipeline/live_upload.py': {'registered_record_response'},
     'utils/batch_pipeline/scheduler.py': {'enqueue_in_transaction'},
     'utils/conversations/transcription_shadow.py': {'_run_shadow', '_claim_shadow_owner'},
-    'utils/sync/reprocess.py': {'update', 'claim'},  # First-summary outbox CAS callbacks.
-    'routers/sync.py': {'sync_local_files_v2'},
+    # First-summary outbox CAS callbacks (moved from utils/sync/reprocess.py by C2; reprocess.py is an alias).
+    'utils/enrichment/outbox.py': {'update', 'stamp_claim_policy'},
+    'routers/sync.py': {'sync_local_files', 'sync_local_files_v2'},
     'routers/listen/policy.py': {'initialize_session_policy'},
 }
 SNAPSHOT_GETTERS = {
     'enabled_for',
     'live_record_enabled_for',
-    'shared_live_enabled',
     'max_worker_attempts',
     'authoritative_labels_enabled',
     'require_live_target_enabled',
@@ -194,11 +201,14 @@ def registry_violations(root: Path):
         for n in switches.body
         if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'KILL_SWITCHES' for t in n.targets)
     )
-    out = [
-        f'{key}: live switches require registry lifecycle ops_kill'
-        for key in keys
-        if rows.get(key, {}).get('lifecycle') != 'ops_kill'
-    ]
+    # The live-read helper also serves opt-in controls. Registry ops_kill means
+    # default on; default-off controls may instead be permanent knobs or ramps.
+    # Retain ops_kill for existing migration exceptions validated by the registry.
+    out = []
+    for key, default_on in keys.items():
+        allowed = {'ops_kill'} if default_on else {'ops_kill', 'config_switch', 'rollout'}
+        if rows.get(key, {}).get('lifecycle') not in allowed:
+            out.append(f"{key}: live switches require registry lifecycle {' or '.join(sorted(allowed))}")
     if 'nested' not in rows.get('BATCH_LIVE_STT_RETIRE_PERCENT', {}).get('notes', '').lower():
         out.append('BATCH_LIVE_STT_RETIRE_PERCENT: registry must declare the nested batch cohort')
     return out

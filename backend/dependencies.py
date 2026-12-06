@@ -1,3 +1,4 @@
+from config import directory_routing
 import logging
 from typing import Awaitable, Callable, List, Optional
 
@@ -16,6 +17,7 @@ from utils.api_key_families import (
 )
 from utils.executors import ExecutorSaturatedError, critical_executor, db_executor, run_blocking
 from utils.ladder_v1 import enforce_daily_cap
+from utils.mcp_key_telemetry import schedule_mcp_key_first_used
 from config import ladder_v1 as ladder_policy
 from utils.log_sanitizer import sanitize
 from utils.observability.api_keys import record_api_key_repairs
@@ -81,6 +83,8 @@ async def get_current_user_id(
     uid = decoded_token["uid"]
     await _enforce_account_deletion_access(uid)
     await _enforce_cutover_access(uid, request)
+    if not directory_routing.routing_off():
+        await run_blocking(db_executor, auth_endpoints._resolve_request_plane_or_503, uid, request=request)
     return uid
 
 
@@ -110,9 +114,12 @@ async def get_uid_from_mcp_api_key(
     user_data = auth_result.context
     if not user_data:
         raise HTTPException(status_code=401, detail=unknown_api_key_detail(MCP_FAMILY))
+    schedule_mcp_key_first_used(user_data)
     user_id = user_data["user_id"]
     await _enforce_account_deletion_access(user_id)
     await _enforce_cutover_access(user_id, request)
+    if not directory_routing.routing_off():
+        await run_blocking(db_executor, auth_endpoints._resolve_request_plane_or_503, user_id, request=request)
     await _enforce_ladder_api(user_id, response)
     await _check_api_key_rate_limit_async(
         prefix="mcp",
@@ -153,9 +160,14 @@ async def get_mcp_api_key_auth(
     user_data = auth_result.context
     if not user_data:
         raise HTTPException(status_code=401, detail=unknown_api_key_detail(MCP_FAMILY))
+    schedule_mcp_key_first_used(user_data)
 
     await _enforce_account_deletion_access(user_data["user_id"])
     await _enforce_cutover_access(user_data["user_id"], request)
+    if not directory_routing.routing_off():
+        await run_blocking(
+            db_executor, auth_endpoints._resolve_request_plane_or_503, user_data["user_id"], request=request
+        )
     await _enforce_ladder_api(user_data["user_id"], response)
 
     return ApiKeyAuth(
@@ -288,6 +300,10 @@ async def get_api_key_auth(
 
     await _enforce_account_deletion_access(user_data["user_id"])
     await _enforce_cutover_access(user_data["user_id"], request)
+    if not directory_routing.routing_off():
+        await run_blocking(
+            db_executor, auth_endpoints._resolve_request_plane_or_503, user_data["user_id"], request=request
+        )
     await _enforce_ladder_api(user_data["user_id"], response)
 
     return ApiKeyAuth(

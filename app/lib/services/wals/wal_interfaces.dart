@@ -17,7 +17,8 @@ export 'package:omi/backend/http/api/conversations.dart'
         SyncRateLimitKind,
         SyncUploadHttpException,
         SyncRecoveryWindowExceededException,
-        isPacedBackfillReasonCode;
+        SyncInvalidCaptureTimeException,
+        isPacedSyncAdmissionReasonCode;
 
 abstract class IWalSyncProgressListener {
   void onWalSyncedProgress(
@@ -88,6 +89,14 @@ abstract class LocalWalSync implements IWalSync {
   /// of local copies removed.
   Future<int> applySyncedCopyRetention();
 
+  /// Purges local recordings owned by [uid] when that account is deleted
+  /// from this phone. Returns the number of index rows and exact unindexed
+  /// receipt files removed.
+  Future<int> purgeAccountWals(String uid);
+
+  /// Re-admits parked/retired WALs belonging to the currently signed-in account.
+  Future<void> rehydrateForCurrentUser() async {}
+
   /// Ingest a pre-processed audio frame from an AudioSource.
   /// The frame contains headerless payload and a source-specific sync key.
   WalFrame onFrameCaptured(WalFrame frame, {String? captureRoot});
@@ -96,8 +105,10 @@ abstract class LocalWalSync implements IWalSync {
   /// Matches frames by sync key (source-agnostic).
   void markFrameSynced(FrameSyncKey key);
 
-  /// Notify WAL that the audio codec has changed (resets frame state).
-  Future onAudioCodecChanged(BleAudioCodec codec);
+  /// Seal the old source before switching codec and optional device metadata.
+  /// Supply deviceInfo when ingress can continue during the flush, so those
+  /// arrivals belong to the new source before asynchronous I/O yields.
+  Future onAudioCodecChanged(BleAudioCodec codec, {({String id, String model})? deviceInfo});
 
   /// Set device metadata for WAL file naming.
   void setDeviceInfo(String? deviceId, String? deviceModel);
@@ -111,6 +122,9 @@ abstract class LocalWalSync implements IWalSync {
 
   void releaseStorageAdmission(int bytes) {}
 }
+
+/// Bulk-delete progress: [done] of [total] recordings handled so far.
+typedef WalDeleteProgress = void Function(int done, int total);
 
 abstract class SDCardWalSync implements IWalSync {
   void setLocalSync(LocalWalSync localSync);
