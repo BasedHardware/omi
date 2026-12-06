@@ -265,6 +265,59 @@ class LivePreflightTest(unittest.TestCase):
         self.assertEqual(result[2]['requires'], fresh[:7])
         self.assertTrue(any(c[0] == 'kubectl' for c in self.calls))
 
+    def _stale_worker(self):
+        """Backend serves the fresh reader; the worker family still serves the old build."""
+        self.git('rm', 'backend/utils/reader.py')
+        self.write('backend/routers/reader.py', 'flag = "feature"\n')
+        self.update(
+            'backend/runtime_images.json',
+            {
+                'services': {
+                    'backend': {'platform': 'cloud-run', 'current_image': 'backend'},
+                    'batch-pipeline-worker': {'platform': 'gke', 'current_image': 'batch-pipeline-worker'},
+                }
+            },
+        )
+        self.assertTrue(self.check()[0])
+        stale = self.b
+        self.write('backend/diarizer/new_reader.py', 'flag = "feature"\n')
+        fresh = self.commit('new reader after operator last fetched')
+        self.git('update-ref', 'refs/heads/main', fresh)
+        self.evidence['pods']['items'][0]['spec']['containers'][0]['image'] = (
+            'gcr.io/based-hardware/batch-pipeline-worker:' + stale[:7]
+        )
+        self.serving = fresh
+
+    def test_reviewed_roster_exclusion_skips_only_the_named_runtimes(self):
+        self._stale_worker()
+        self.assertEqual(self.check()[1], 'not_live')
+        exclusions = {'feature': {'batch-pipeline-worker': 'never evaluates', 'record-seal-worker': 'never evaluates'}}
+        output = io.StringIO()
+        with patch.dict(lp.ROSTER_EXCLUSIONS, exclusions), redirect_stdout(output):
+            ok, token, _ = self.check()
+        self.assertTrue(ok, token)
+        self.assertIn(
+            'RAMP_PREFLIGHT NOTE roster_excluded key=feature runtime=batch-pipeline-worker', output.getvalue()
+        )
+        # Another key keeps the full roster.
+        with patch.dict(lp.ROSTER_EXCLUSIONS, {'other': exclusions['feature']}):
+            self.assertEqual(self.check()[1], 'not_live')
+
+    def test_stale_roster_exclusion_fails_closed(self):
+        output = io.StringIO()
+        with patch.dict(lp.ROSTER_EXCLUSIONS, {'feature': {'retired-runtime': 'gone'}}), redirect_stdout(output):
+            self.assertEqual(lp.report(self.check()), 4)
+        self.assertIn('UNREAD roster_exclusion reason=stale:retired-runtime', output.getvalue())
+
+    def test_speech_first_lid_exclusions_name_real_runtimes_and_keep_the_serving_loop(self):
+        inventory = json.loads((Path(lp.ROOT) / 'backend/runtime_images.json').read_text())
+        roster = {r['name'] for r in lp.runtime_roster(['backend/utils/batch_pipeline/record_language.py'], inventory)}
+        excluded = set(lp.ROSTER_EXCLUSIONS['speech_first_lid'])
+        self.assertLessEqual(excluded, roster)
+        # The batch serving loop evaluates the rule; it must never be excluded.
+        self.assertNotIn('backend-integration', excluded)
+        self.assertIn('backend-integration', roster - excluded)
+
     def test_fetch_failure_is_unread_and_bounded_before_any_evidence(self):
         for failure in ('exit', 'timeout', 'oserror'):
             with self.subTest(failure=failure):

@@ -52,6 +52,50 @@ RAMP_NAMES = frozenset(
 )
 
 
+# The roster is a coarse import-family mapping: any reader under config/ or utils/
+# pulls in every backend-image and worker runtime. A key may name runtimes that
+# provably never evaluate it and whose serving builds handle everything it writes.
+# Each exclusion needs reviewed call-path evidence; runtimes not listed stay in the
+# roster, and an exclusion naming a runtime the roster no longer has fails closed.
+# Delete an entry once the key is default-on or every excluded runtime is current.
+ROSTER_EXCLUSIONS: dict[str, dict[str, str]] = {
+    # Readers: record_language.speech_windows_only (admission drain) and
+    # QuarantineRecovery, both run only by the batch serving loop
+    # (utils/batch_pipeline/serving.py), enabled only on backend-integration.
+    # The floor writes outcome no_recoverable_speech, which every excluded build
+    # already handles; its floor fields are read only by
+    # database/batch_pipeline_quarantine_recovery.py on that loop (SCA-6889).
+    'speech_first_lid': {
+        'llm-gateway': (
+            'uvicorn llm_gateway.main:app mounts gateway routers only; '
+            'serving and recovery are outside its import closure'
+        ),
+        'pusher': (
+            'pusher.main mounts routers.pusher only; a floor close projects '
+            'transcript_segments [], so final_pass_batch never loads it'
+        ),
+        'record-seal-worker': (
+            'record_seal_worker -> record_seal_repair_job repair_one seals before admission; '
+            'never admits or recovers'
+        ),
+        'messaging-maintenance': (
+            'python -m utils.messaging.maintenance; serving and recovery are outside its import closure'
+        ),
+    },
+}
+
+
+def narrow_roster(key: str, roster: list[dict]) -> list[dict]:
+    """Drop the key's reviewed non-evaluating runtimes; fail closed on a stale name."""
+    excluded = ROSTER_EXCLUSIONS.get(key, {})
+    stale = sorted(set(excluded) - {runtime['name'] for runtime in roster})
+    if stale:
+        raise Unread('roster_exclusion', 'stale:' + ','.join(stale))
+    for name in sorted(excluded):
+        print(f'RAMP_PREFLIGHT NOTE roster_excluded key={key} runtime={name}')
+    return [runtime for runtime in roster if runtime['name'] not in excluded]
+
+
 class Unread(RuntimeError):
     def __init__(self, what: str, reason: str):
         self.what, self.reason = what, reason
@@ -632,7 +676,7 @@ class Prover:
         sites = self.git('grep', '-l', '-w', '-F', needle, self.ref, '--', 'backend/', empty_ok=True)
         paths = [line.split(':', 1)[1] for line in sites.splitlines()]
         inventory = self.source('backend/runtime_images.json')
-        roster = runtime_roster(paths, inventory)
+        roster = narrow_roster(key, runtime_roster(paths, inventory))
         if not roster:
             return False, 'key_unread', {'key': key}
         commits = []
