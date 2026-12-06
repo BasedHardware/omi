@@ -222,14 +222,22 @@ deterministic_attempts=deterministic_attempts+(CASE WHEN $7 THEN 1 ELSE 0 END)`,
 
 // hold yields the job and keeps every job of its tenant off the schedule for delay.
 //
-// The tenant is paused first. Releasing the job wakes the dispatchers, and one that woke
-// before the pause was recorded could claim another job of the same tenant.
+// The tenant is paused first, and only while this lease still owns the job.
+// Releasing the job wakes the dispatchers, and one that woke before the pause
+// was recorded could claim another job of the same tenant. A worker that has
+// already lost the lease matches zero rows and must not freeze the tenant.
 func (r *Run) hold(ctx context.Context, c Cause, delay time.Duration) error {
-	_, err := r.store.pool.Exec(ctx, `UPDATE queue_tenants
-SET check_after=greatest(check_after,clock_timestamp()+$2*interval '1 microsecond') WHERE uid=$1`,
-		r.lease.tenant, delay.Microseconds())
+	tag, err := r.store.pool.Exec(ctx, `UPDATE queue_tenants AS t
+SET check_after=greatest(t.check_after,clock_timestamp()+$2*interval '1 microsecond')
+WHERE t.uid=$1 AND EXISTS (
+ SELECT 1 FROM queue_jobs j
+ WHERE j.job_key=$3 AND j.lease_token=$4 AND j.state='leased' AND j.lease_until>clock_timestamp()
+)`, r.lease.tenant, delay.Microseconds(), r.lease.key, r.lease.token)
 	if err != nil {
 		return fmt.Errorf("hold tenant: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrLease
 	}
 	return r.wait(ctx, c, delay, waitRefund)
 }
@@ -363,20 +371,40 @@ func (r *Run) afterCrash(ctx context.Context) error {
 }
 
 func (s *Store) renewUntilDone(ctx context.Context, held lease, cancel context.CancelFunc, report func(error)) {
+	delay := s.cfg.Lease / 3
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-s.clock.After(s.cfg.Lease / 3):
+		case <-s.clock.After(delay):
 		}
-		if err := s.renew(ctx, held); err != nil {
-			if ctx.Err() == nil && !errors.Is(err, ErrLease) {
-				report(err)
-			}
+		err := s.renew(ctx, held)
+		if err == nil {
+			delay = s.cfg.Lease / 3
+			continue
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		// RowsAffected==0 is the only true lease loss. A lock timeout, statement
+		// timeout, or busy pool must not abandon a token that is still live.
+		if errors.Is(err, ErrLease) {
 			cancel()
 			return
 		}
+		report(err)
+		delay = s.renewRetryDelay()
 	}
+}
+
+// renewRetryDelay is short enough that a transport blip is retried before
+// lease_until, including the 600ms lease the worker tests use.
+func (s *Store) renewRetryDelay() time.Duration {
+	delay := min(50*time.Millisecond, s.cfg.Lease/10)
+	if delay < time.Millisecond {
+		return time.Millisecond
+	}
+	return delay
 }
 
 // Reconcile is the claim handed to Handler.Exhausted. It can read the job, save progress
