@@ -226,7 +226,7 @@ class AppSubscriptionDetails(BaseModel):
 
 class AppSubscriptionResponse(BaseModel):
     subscription: Optional[AppSubscriptionDetails] = None
-    has_cancellable_subscription: bool = False
+    has_cancellable_subscription: Optional[bool] = None
 
 
 class AppSubscriptionCancelResponse(BaseModel):

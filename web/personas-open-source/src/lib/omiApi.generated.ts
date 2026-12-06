@@ -566,7 +566,7 @@ export interface AppSubscriptionDetails {
 }
 
 export interface AppSubscriptionResponse {
-  has_cancellable_subscription?: boolean;
+  has_cancellable_subscription?: boolean | null;
   subscription?: AppSubscriptionDetails | null;
 }
 

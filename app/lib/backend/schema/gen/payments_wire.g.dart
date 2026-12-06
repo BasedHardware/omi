@@ -583,17 +583,17 @@ class GeneratedAppSubscriptionDetails {
 }
 
 class GeneratedAppSubscriptionResponse {
-  final bool hasCancellableSubscription;
+  final bool? hasCancellableSubscription;
   final GeneratedAppSubscriptionDetails? subscription;
 
   const GeneratedAppSubscriptionResponse({
-    this.hasCancellableSubscription = false,
+    this.hasCancellableSubscription,
     this.subscription,
   });
 
   factory GeneratedAppSubscriptionResponse.fromJson(Map<String, dynamic> json) {
     return GeneratedAppSubscriptionResponse(
-      hasCancellableSubscription: _required(_readFieldValue<bool>(_readField(json, const ["has_cancellable_subscription"]), "has_cancellable_subscription", _readBool, requiredField: false, nullable: false, defaultValue: false), "has_cancellable_subscription"),
+      hasCancellableSubscription: _readFieldValue<bool>(_readField(json, const ["has_cancellable_subscription"]), "has_cancellable_subscription", _readBool, requiredField: false, nullable: true),
       subscription: _readFieldValue<GeneratedAppSubscriptionDetails>(_readField(json, const ["subscription"]), "subscription", (value) => _readObject(value, GeneratedAppSubscriptionDetails.fromJson), requiredField: false, nullable: true),
     );
   }

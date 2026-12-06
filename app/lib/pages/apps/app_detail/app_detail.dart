@@ -158,6 +158,9 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
       if (mounted && read == _subscriptionRead && subscriptionResponse != null) {
         setState(() {
           _subscriptionData = subscriptionResponse;
+          if (subscriptionResponse['has_cancellable_subscription'] == true) {
+            _confirmedCancellation = null;
+          }
         });
       }
     }
@@ -180,6 +183,7 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
       setState(() {
         _confirmedCancellation = result;
         _cancellationUnconfirmed = false;
+        _subscriptionData = null;
         _subscriptionRead++;
       });
       PlatformManager.instance.analytics.appDetailSubscriptionCancelled(
@@ -199,10 +203,10 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
   }
 
   bool _hasActiveSubscription() {
-    if (_confirmedCancellation != null) return false;
     if (_cancellationUnconfirmed) return true;
     final hasCancellableSubscription = _subscriptionData?['has_cancellable_subscription'];
     if (hasCancellableSubscription is bool) return hasCancellableSubscription;
+    if (_confirmedCancellation != null) return false;
     if (_subscriptionData == null || _subscriptionData!['subscription'] == null) {
       return false;
     }

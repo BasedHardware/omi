@@ -16,6 +16,7 @@ import 'package:sqflite/sqflite.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/app.dart';
+import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
 import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
@@ -184,6 +185,173 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
   }
+
+  void mockAppDetailChannels(WidgetTester tester) {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const pathProvider = MethodChannel('plugins.flutter.io/path_provider');
+    messenger.setMockMethodCallHandler(pathProvider, (_) async => Directory.systemTemp.path);
+    addTearDown(() => messenger.setMockMethodCallHandler(pathProvider, null));
+    const sqlite = MethodChannel('com.tekartik.sqflite');
+    databaseFactory = databaseFactorySqflitePlugin;
+    messenger.setMockMethodCallHandler(sqlite, (call) async {
+      return switch (call.method) {
+        'getDatabasesPath' => Directory.systemTemp.path,
+        'openDatabase' => {'id': 1},
+        'query' => <Map<String, Object?>>[],
+        _ => null,
+      };
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(sqlite, null);
+      databaseFactory = null;
+    });
+  }
+
+  group('GeneratedAppSubscriptionResponse wire decoding (F1)', () {
+    test('preserves omitted has_cancellable_subscription as null for older backends', () {
+      final decoded = wire.GeneratedAppSubscriptionResponse.fromJson({
+        'subscription': {'status': 'active', 'cancel_at_period_end': false},
+      });
+      expect(decoded.hasCancellableSubscription, isNull);
+      expect(decoded.toJson()['has_cancellable_subscription'], isNull);
+    });
+
+    test('preserves explicit false and true has_cancellable_subscription values', () {
+      final explicitFalse = wire.GeneratedAppSubscriptionResponse.fromJson({
+        'has_cancellable_subscription': false,
+        'subscription': {'status': 'active', 'cancel_at_period_end': false},
+      });
+      expect(explicitFalse.hasCancellableSubscription, isFalse);
+      expect(explicitFalse.toJson()['has_cancellable_subscription'], isFalse);
+
+      final explicitTrue = wire.GeneratedAppSubscriptionResponse.fromJson({
+        'has_cancellable_subscription': true,
+        'subscription': {'status': 'canceled', 'cancel_at_period_end': false},
+      });
+      expect(explicitTrue.hasCancellableSubscription, isTrue);
+      expect(explicitTrue.toJson()['has_cancellable_subscription'], isTrue);
+    });
+  });
+
+  testWidgets('omitted has_cancellable_subscription from older backend keeps Cancel visible for active subscription',
+      (tester) async {
+    mockAppDetailChannels(tester);
+    final payload = wire.GeneratedAppSubscriptionResponse.fromJson({
+      'subscription': {'status': 'active', 'cancel_at_period_end': false},
+    }).toJson();
+    final gate = await pumpPaidApp(
+      tester,
+      userPaid: true,
+      loadSubscription: (_) async => payload,
+    );
+    gate.complete(_response());
+    await settle(tester);
+    final page = tester.element(find.byType(AppDetailPage));
+    expect(find.text(AppLocalizations.of(page).cancelSubscriptionButton), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('explicit has_cancellable_subscription false hides Cancel even when subscription row looks active',
+      (tester) async {
+    mockAppDetailChannels(tester);
+    final payload = wire.GeneratedAppSubscriptionResponse.fromJson({
+      'has_cancellable_subscription': false,
+      'subscription': {'status': 'active', 'cancel_at_period_end': false},
+    }).toJson();
+    final gate = await pumpPaidApp(
+      tester,
+      userPaid: true,
+      loadSubscription: (_) async => payload,
+    );
+    gate.complete(_response());
+    await settle(tester);
+    final page = tester.element(find.byType(AppDetailPage));
+    expect(find.text(AppLocalizations.of(page).cancelSubscriptionButton), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('post-cancel server read with has_cancellable_subscription true keeps Cancel visible for duplicate',
+      (tester) async {
+    mockAppDetailChannels(tester);
+    final end = DateTime(2030, 11, 3);
+    final endEpoch = end.millisecondsSinceEpoch ~/ 1000;
+    var readCount = 0;
+    final gate = await pumpPaidApp(
+      tester,
+      userPaid: true,
+      loadSubscription: (_) async {
+        readCount++;
+        if (readCount == 1) {
+          return wire.GeneratedAppSubscriptionResponse.fromJson({
+            'has_cancellable_subscription': true,
+            'subscription': {'status': 'active', 'cancel_at_period_end': false},
+          }).toJson();
+        }
+        if (readCount == 2) {
+          return wire.GeneratedAppSubscriptionResponse.fromJson({
+            'has_cancellable_subscription': true,
+            'subscription': {
+              'status': 'active',
+              'cancel_at_period_end': true,
+              'current_period_end': endEpoch,
+            },
+          }).toJson();
+        }
+        return wire.GeneratedAppSubscriptionResponse.fromJson({
+          'has_cancellable_subscription': false,
+          'subscription': {
+            'status': 'active',
+            'cancel_at_period_end': true,
+            'current_period_end': endEpoch,
+          },
+        }).toJson();
+      },
+      cancelBilling: (_) async => {
+        'status': 'success',
+        'cancel_at_period_end': true,
+        'current_period_end': endEpoch,
+      },
+    );
+    gate.complete(_response());
+    await settle(tester);
+
+    final page = tester.element(find.byType(AppDetailPage));
+    final l10n = AppLocalizations.of(page);
+    final cancel = find.text(l10n.cancelSubscriptionButton);
+    expect(cancel, findsOneWidget);
+
+    // First cancellation confirms one purchase, but post-cancel server read still reports another cancellable purchase.
+    await tester.ensureVisible(cancel);
+    await tester.tap(cancel);
+    await settle(tester);
+    await tester.tap(cancel.last);
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 4));
+
+    expect(cancel, findsOneWidget);
+    expect(find.byType(AppDetailNotice), findsNothing);
+
+    // Second cancellation confirms the remaining duplicate and post-cancel read reports none left.
+    await tester.ensureVisible(cancel);
+    await tester.tap(cancel);
+    await settle(tester);
+    await tester.tap(cancel.last);
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 4));
+
+    final date = MaterialLocalizations.of(page).formatMediumDate(end);
+    expect(cancel, findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(AppDetailNotice),
+        matching: find.text(l10n.endsOnDate(date)),
+      ),
+      findsOneWidget,
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('latest terminal subscription keeps cancellation action for a duplicate purchase', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
