@@ -849,13 +849,31 @@
       "budget_p50_minutes": 5,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0,
-      "if": null,
+      "expected_runs_per_day": 1,
+      "if": "github.event_name != 'workflow_dispatch' || github.event.inputs.verification_only != 'true'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder",
+      "rationale": "Deployment lane plus manual verification selection; one run/day planning bound",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "desktop_backend_auto_dev.yml/verify-serving": {
+      "budget_p50_minutes": 5,
+      "display_name": "verify-serving",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 1,
+      "if": "github.event_name == 'workflow_dispatch' && github.event.inputs.verification_only == 'true'",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "Manual-only serving readback; conservative 5-minute runner budget",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -867,13 +885,31 @@
       "budget_p50_minutes": 5,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0,
-      "if": null,
+      "expected_runs_per_day": 1,
+      "if": "github.event.inputs.verification_only != 'true'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder",
+      "rationale": "Deployment lane plus manual verification selection; one run/day planning bound",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "desktop_backend_prod.yml/verify-serving": {
+      "budget_p50_minutes": 5,
+      "display_name": "verify-serving",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 1,
+      "if": "github.event.inputs.verification_only == 'true'",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "Manual-only serving readback; conservative 5-minute runner budget",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -5092,7 +5128,7 @@
     "desktop_backend_auto_dev.yml": {
       "name": "Auto Deploy Desktop Backend to Development",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory",
+      "rationale": "Adds a protected manual verification-only mode; budget allows one run/day for each lane",
       "triggers": {
         "push": {
           "branches": [
@@ -5121,6 +5157,12 @@
               "description": "Build a zero-traffic candidate without running acceptance or changing traffic",
               "required": "false",
               "type": "boolean"
+            },
+            "verification_only": {
+              "default": "false",
+              "description": "Run only one authenticated GET against the current serving endpoint",
+              "required": "false",
+              "type": "boolean"
             }
           }
         }
@@ -5129,7 +5171,7 @@
     "desktop_backend_prod.yml": {
       "name": "Deploy Desktop Backend to Production",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory",
+      "rationale": "Adds a protected manual verification-only mode; budget allows one run/day for each lane",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -5144,20 +5186,29 @@
               "required": "false"
             },
             "confirm": {
-              "description": "Type deploy-desktop-backend-prod",
-              "required": "true"
+              "default": "",
+              "description": "Type deploy-desktop-backend-prod (deployment mode only)",
+              "required": "false"
             },
             "reason": {
-              "description": "Operator reason for this production deployment",
-              "required": "true"
+              "default": "",
+              "description": "Operator reason for this production deployment (deployment mode only)",
+              "required": "false"
             },
             "release_sha": {
-              "description": "Exact merged main SHA with a successful first-attempt Release Eligibility proof",
-              "required": "true"
+              "default": "",
+              "description": "Exact merged main SHA with a successful first-attempt Release Eligibility proof (deployment mode only)",
+              "required": "false"
             },
             "skip_eligibility_proof": {
               "default": "false",
               "description": "Break-glass: deploy a merged main SHA without Release Eligibility proof",
+              "required": "false",
+              "type": "boolean"
+            },
+            "verification_only": {
+              "default": "false",
+              "description": "Run only one authenticated GET against the current serving endpoint",
               "required": "false",
               "type": "boolean"
             }
