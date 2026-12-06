@@ -183,8 +183,13 @@ jobs:
           status=$?
           set -e
           if [[ "$TRAIN_MODE" == train ]]; then
-            if [[ -z "$APP_REVIEW_CONFIG_ENDPOINT" ]]; then unset APP_REVIEW_CONFIG_ENDPOINT; fi
-            python3 app/scripts/app_review_config_hook.py --receipt "$APP_REVIEW_CONFIG_SUBMISSION_RECEIPT"
+            PYTHONPATH=app/scripts python3 -c '
+          from pathlib import Path
+          from sys import argv
+          from mobile_daily_train import post_direct_review_receipts
+
+          raise SystemExit(post_direct_review_receipts(Path(argv[1])))
+          ' "$APP_REVIEW_CONFIG_SUBMISSION_RECEIPT"
           fi
           exit "$status"
       - name: Write the release summary
@@ -194,9 +199,21 @@ jobs:
             echo '### Mobile train'
             echo
             if [[ -f "$RUNNER_TEMP/mobile-train.log" ]]; then
-              echo '~~~text'
-              tail -n 120 "$RUNNER_TEMP/mobile-train.log"
-              echo '~~~'
+              PYTHONPATH=.github/scripts python3 - "$RUNNER_TEMP/mobile-train.log" <<'PYTHON'
+          from pathlib import Path
+          from sys import argv
+          from dispatch_mobile_daily_train import ANSI_RE, LOG_CREDENTIAL_RE
+
+          lines = [ANSI_RE.sub("", line) for line in Path(argv[1]).read_text(errors="replace").splitlines()]
+          if any("PRIVATE KEY-----" in line for line in lines):
+              print("Train log withheld because it contains key material.")
+          else:
+              print("```text")
+              for line in lines[-25:]:
+                  cleaned = LOG_CREDENTIAL_RE.sub(r"\1<redacted>", line)
+                  print(f"| {cleaned.replace('##[', '## [')[:2000]}")
+              print("```")
+          PYTHON
             else
               echo 'The release script did not start. See the failed step.'
             fi

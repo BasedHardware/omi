@@ -211,6 +211,33 @@ class StateFetchTests(unittest.TestCase):
             train.fetch_ios_state(asc)
 
 
+class DirectReviewReceiptTests(unittest.TestCase):
+    def test_rejects_endpoints_outside_the_trusted_origin(self):
+        for endpoint in (
+            "https://example.com/submissions",
+            "http://api.omi.me/submissions",
+            "https://api.omi.me.example.com/submissions",
+            "https://api.omi.me@example.com/submissions",
+            "https://[invalid",
+        ):
+            with self.subTest(endpoint=endpoint), patch.dict(
+                os.environ, {"APP_REVIEW_CONFIG_ENDPOINT": endpoint}
+            ), patch.object(train.review_config, "post_receipts") as post:
+                self.assertEqual(train.post_direct_review_receipts(Path("receipt.json")), 0)
+            post.assert_not_called()
+
+    def test_default_and_trusted_endpoint_use_a_redirect_blocking_opener(self):
+        for endpoint in ("", "https://api.omi.me/v2/internal/app-review-config/submissions"):
+            with self.subTest(endpoint=endpoint), patch.dict(
+                os.environ, {"APP_REVIEW_CONFIG_ENDPOINT": endpoint}
+            ), patch.object(train.review_config, "post_receipts", return_value=0) as post:
+                self.assertEqual(train.post_direct_review_receipts(Path("receipt.json")), 0)
+            self.assertEqual(post.call_args.kwargs["endpoint"], endpoint or train.review_config.DEFAULT_ENDPOINT)
+            opener = post.call_args.kwargs["opener"].__self__
+            redirect = next(h for h in opener.handlers if isinstance(h, train.urllib.request.HTTPRedirectHandler))
+            self.assertIsNone(redirect.redirect_request(None, None, 302, "", {}, "https://example.com"))
+
+
 class IOSBetaSoakTests(unittest.TestCase):
     build_id = "build-1334"
     group_id = "everyone"

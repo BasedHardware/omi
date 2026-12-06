@@ -51,6 +51,7 @@ from typing import Callable, Iterable, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import app_review_config_hook as review_config  # noqa: E402
 import mobile_release_health as release_health  # noqa: E402
 import mobile_store_promote as promote  # noqa: E402
 import mobile_testflight_canary as testflight  # noqa: E402
@@ -187,6 +188,25 @@ def _sampling_ready(build: str, *, platform: str, dry_run: bool) -> bool:
 
 def log(message: str) -> None:
     print(f"[mobile-daily-train] {message}", flush=True)
+
+
+class _NoReviewReceiptRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def post_direct_review_receipts(receipt_path: Path) -> int:
+    """Send submitted versions to the production review service from GitHub Actions."""
+    endpoint = os.environ.get("APP_REVIEW_CONFIG_ENDPOINT") or review_config.DEFAULT_ENDPOINT
+    try:
+        url = urllib.parse.urlsplit(endpoint)
+    except ValueError:
+        url = None
+    if url is None or url.scheme != "https" or url.netloc != "api.omi.me":
+        log("app review config hook: expected an https://api.omi.me endpoint. Receipt withheld.")
+        return 0
+    opener = urllib.request.build_opener(_NoReviewReceiptRedirect())
+    return review_config.post_receipts(receipt_path, endpoint=endpoint, opener=opener.open)
 
 
 def strict_version(value: object) -> str | None:

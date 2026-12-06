@@ -56,8 +56,9 @@ Set these secrets in the GitHub `release` environment before enabling the route.
 | `APP_REVIEW_CONFIG_SUBMISSION_TOKEN` (optional) | Authenticates store-submission receipts sent by the daily production train |
 
 Optional variables are `CRASHLYTICS_BQ_PROJECT` for the iOS Crashlytics BigQuery
-export and `APP_REVIEW_CONFIG_ENDPOINT` for the HTTPS receipt destination. An
-unset endpoint uses the app-review hook's default. Set `TRAIN_ANDROID_AUTO_SUBMIT`
+export and `APP_REVIEW_CONFIG_ENDPOINT` for the receipt destination on
+`https://api.omi.me`. An unset endpoint uses the app-review hook's default.
+The receipt sender rejects redirects. Set `TRAIN_ANDROID_AUTO_SUBMIT`
 to `false` to restore Play held mode on the direct route.
 
 Set the **repository variable** `MOBILE_CONTROL_PLANE_DIRECT_GHA` to `true`
@@ -448,25 +449,21 @@ listing only returns live versions):
   1.0.564 — Apple honors the endpoint for COMPLETE review submissions even
   though it refuses to cancel them, 409), so the version starts at day-1 1%
   exposure with the pause brake available, and the newer candidate can then
-  be submitted. As on submit, a duplicate-attach rejection is tolerated only
-  when the read-back confirms the phased resource exists. A paused live phased rollout defers the release (plain hold).
+  be submitted. This pending-release path tolerates a duplicate attach only
+  when the readback confirms the phased resource exists. A paused live phased
+  rollout defers the release.
   A pending version newer than every TestFlight build, or two pending
   versions, stops the train.
-- Submission: `builds submit-to-app-store` with
-  `--app-store-version-localizations` carrying the derived iOS notes for
-  every locale of the live version (a bare `--whats-new` covers only the
-  primary locale and Apple rejects the submission). The run ends only after
-  the new version reads `WAITING_FOR_REVIEW`, and the phased rollout is
-  attached to the new version (`POST appStoreVersionPhasedReleases`;
-  a duplicate-attach rejection is tolerated only when the read-back confirms
-  the resource exists). Under the self-driving posture the submission carries
-  `--release-type AFTER_APPROVAL --phased-release`
-  (`RELEASE_TYPE` / `PHASED_RELEASE` constants), so the version releases on
-  Apple's approval; pausing the phased rollout in App Store Connect is the
-  post-release brake, and the intraday ladder can complete it after the
-  12-hour window when health passes. (Historical MANUAL shape: a `PENDING_DEVELOPER_RELEASE` version
-  waited for a human console press; that posture is now only the rollback,
-  see `RELEASE_TYPE`.)
+- Submission uses App Store Connect REST. The train creates or updates the
+  editable App Store version, attaches the exact build, and sets What's New
+  for every live locale. For `AFTER_APPROVAL`, it verifies or creates the
+  phased rollout before it adds the version to a review submission and
+  confirms it with `submitted=true`. An attach failure holds confirmation
+  so the next run can read back the phase. A successful run verifies
+  `WAITING_FOR_REVIEW`. Operators can pause a live phased rollout in
+  App Store Connect. The watch can complete it after 12 hours if the current
+  health check passes.
+  `RELEASE_TYPE` and `PHASED_RELEASE` control the rollback to manual release.
 
 Android (Google Play): candidate = highest version code on the `internal` and
 `alpha` tracks whose release name version is newer than the live `production`
