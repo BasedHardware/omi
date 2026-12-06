@@ -9,7 +9,8 @@ is never set.
 - **Outline cohesion** (`CONVERSATIONS_V3_SURGICAL_COHESION`). The v3 outline keeps one continuous wear
   stretch as one conversation: changes of topic, people or activity become sections. Room TV, video, podcast,
   game or broadcast audio is classified as media and non-owner room talk as background. Outline clock times use
-  the owner's stored time zone (UTC fallback). Sit-down chapters of one stretch join across people inside the
+  the owner's stored time zone (UTC when none is stored; a failed read or an invalid zone name is counted through
+  `record_fallback`, `capture_timezone` -> `utc`). Sit-down chapters of one stretch join across people inside the
   2 h cap, and a shrunk finished card is judged on its own words.
 - **Settle older by default** (`CONVERSATIONS_V3_SETTLE_OLDER_DEFAULT`). Every owner gets the #26771
   older-stretch settlement: an offline WAL drain extends the open stretch instead of minting a card per file.
@@ -33,10 +34,13 @@ is never set.
   - A finished automatic card that is a hollow envelope (10 min or more, under 50 words) or carries an
     explicit placeholder title (anchored match, such as "Unclear speech fragments") under 60 words is hidden
     from Home at write time. A legacy card this rule hid shows again on its next automatic write once it no
-    longer qualifies, for example after a WAL append brings real speech. Other rules' hides are left alone.
+    longer qualifies, for example after a WAL append brings real speech. A user-curated card (photos, a user
+    title, a star, kept or restored, manually labelled owner speech) is never hidden by this rule, and one it hid
+    earlier shows again once it gains that authority. Other rules' hides are left alone.
 - **Daily synthesis** (`CONVERSATIONS_DAILY_SYNTHESIS_V2`). One call on the existing `daily_summary` model
   reads admitted episodes only: no clock anomalies over 4 h, and voice work as titles only. Over 80 episodes,
-  the newest are kept in time order. Reply episodes with ids the request never sent are dropped. An unusable
+  the newest are kept in time order. The owner's resolved name, when known, is a system line so owner facts and
+  named third parties stay apart (the unnamed-account placeholder adds no line). Reply episodes with ids the request never sent are dropped. An unusable
   reply, any provider error (timeout, 5xx, rate limit) or nothing admitted falls back to the legacy generator in
   the same request. Logs carry the exception type only.
 

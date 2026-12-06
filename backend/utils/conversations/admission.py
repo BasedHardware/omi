@@ -17,6 +17,8 @@ from datetime import datetime
 from typing import Any
 
 from config.conversations_v3 import quality_guards_enabled, r20261026_02_gate_enabled
+from utils.conversations.user_authority import protected_from_stored_media
+from utils.conversations.v3.word_floor import text_word_count
 
 PASSIVE_KINDS = frozenset({'media', 'background', 'bystander', 'noise'})
 PASSIVE_CONTENT_KINDS = frozenset({'media', 'noise'})
@@ -70,9 +72,7 @@ def excluded_by_r20261026_02(conversation: Any) -> bool:
 
 
 def _user_authority(conversation: Any) -> bool:
-    from utils.conversations.relevance_content import _protected_from_stored_media  # pyright: ignore
-
-    return _protected_from_stored_media(conversation)
+    return protected_from_stored_media(conversation)
 
 
 def admit_to_life_graph(conversation: Any) -> bool:
@@ -142,11 +142,19 @@ def _judgeable(conversation: Any) -> bool:
     )
 
 
-def processed_home_hide(conversation: Any) -> str | None:
-    """``home_hide_reason`` for a processed conversation (decoded transcript in memory), or None."""
-    from utils.conversations.v3.word_floor import text_word_count
+def _user_curated(conversation: Any) -> bool:
+    """Durable user authority the Home quality guard never overrides: the life-graph authority (kept or restored,
+    a user title, photos, manually labelled owner speech, as ``relevance_salience.finalize_salience`` keeps photos
+    and a user title on Home) or a star."""
+    return _field(conversation, 'starred') is True or _user_authority(conversation)
 
-    if not _judgeable(conversation):
+
+def processed_home_hide(conversation: Any) -> str | None:
+    """``home_hide_reason`` for a processed conversation (decoded transcript in memory), or None.
+
+    A user-curated card (photos, a user title, a star, kept) is never hollow or a fragment to Home: None, so a
+    card this rule hid earlier shows again once it gains that authority."""
+    if not _judgeable(conversation) or _user_curated(conversation):
         return None
     start, end = _field(conversation, 'started_at'), _field(conversation, 'finished_at')
     seconds = (end - start).total_seconds() if isinstance(start, datetime) and isinstance(end, datetime) else None

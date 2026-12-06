@@ -574,6 +574,7 @@ def generate_comprehensive_daily_summary(
             end=stats_end_date_utc,
             language_rule=language_rule,
             depth_rule=f'DETAIL LEVEL: {depth}. day_narrative: {overview_copy}',
+            owner_name=user_name,
         )
         if depth != 'deep'
         else None

@@ -26,6 +26,7 @@ from utils.conversations.v3 import metrics, pass_budget
 from utils.conversations.v3.outline import OUTLINE_CACHE_PREFIX
 from utils.llm.prompt_cache import EXPLICIT_CACHE_BREAKPOINT, EXPLICIT_CACHE_OPTIONS, prefix_cache_key
 from utils.summary_quality import valid_title
+from utils.conversations.admission import blocks_personal_extraction
 
 OUTLINE_DEADLINE_SECONDS = 60
 SUMMARY_REQUEST_TIMEOUT_SECONDS = 90
@@ -351,8 +352,6 @@ def short_tasks(uid, conversation):
 
     if foreground():
         return conversation.structured
-    from utils.conversations.admission import blocks_personal_extraction
-
     if blocks_personal_extraction(conversation, 'short_tasks'):
         # R-20261026-02 or a conclusive zero-owner card: no task call (ruling: R-20261026-02).
         return conversation.structured

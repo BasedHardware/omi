@@ -99,8 +99,9 @@ PINNED: dict[str, dict[str, str]] = {
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
     # Refreshed in place (CONVERSATIONS_V3_QUALITY_GUARDS): the guarded prompt is read only by
     # new_memories_extractor (offline scripts/rag). The reuse-keyed L1 paths (canonical extractor and external
-    # text) never read it, so their output is unchanged and l1-1 checkpoints must not be re-bought.
-    'l1': {'l1-1': '8006a74fd7ced4b6ca923978ae7edf018033188778900b6b3de71072f2a05ed7'},
+    # text) never read it, so their output is unchanged and l1-1 checkpoints must not be re-bought. Re-pinned
+    # again when utils/llm/memories.py moved its prompt imports to module scope (no prompt text changed).
+    'l1': {'l1-1': '38995173b2461faf48563b59647ed0353fcf49b78ea2d22913805146c12d04d5'},
 }
 
 

@@ -139,3 +139,37 @@ def test_daily_synthesis_keeps_the_saved_depth(ext, monkeypatch, depth, synthesi
     if not synthesized:
         assert 'Do not impose a fixed item count' in ext.get_llm.return_value.invoke.call_args.args[0]
         ext.goals_db.get_user_goals.assert_called_once()
+
+
+@pytest.mark.parametrize(('user_name', 'named'), [('TestUser', True), ('The User', False), (None, False)])
+def test_daily_synthesis_names_the_resolved_owner(ext, monkeypatch, user_name, named):
+    """The owner name ``generate_comprehensive_daily_summary`` resolves reaches the synthesis prompt; an unknown
+    or placeholder name adds no owner line."""
+    _configure(ext)
+    ext.users_db.get_user_profile = MagicMock(
+        return_value={'time_zone': 'UTC', 'language': 'en', 'daily_summary_depth': 'normal'}
+    )
+    monkeypatch.setattr(ext, 'get_prompt_memories', MagicMock(return_value=(user_name, '')))
+    real, received, prompts = ext.daily_synthesis, [], []
+
+    def summary_fields(uid, rows, **kwargs):
+        received.append(kwargs.get('owner_name'))
+        episode = SimpleNamespace(
+            id='synthetic-1',
+            started_at=kwargs['start'],
+            discarded=False,
+            home_hidden=False,
+            kind='conversation',
+            content_kind=None,
+            structured=SimpleNamespace(title='Synthetic topic', overview='A synthetic overview.', action_items=[]),
+        )
+        return real.summary_fields(uid, [episode], invoke=lambda p: prompts.append(p) or 'not json', **kwargs)
+
+    monkeypatch.setattr(ext, 'daily_synthesis', SimpleNamespace(summary_fields=summary_fields))
+    ext.generate_comprehensive_daily_summary('user-1', [_Convo('conversation-1')], '2026-09-30')
+    assert received == [user_name]
+    systems = [text for role, text in prompts[0] if role == 'system']
+    owner_lines = [text for text in systems if "The account owner's name is" in text]
+    assert owner_lines == ([real.owner_rule('TestUser')] if named else [])
+    if named:
+        assert owner_lines[0].startswith("The account owner's name is TestUser.")

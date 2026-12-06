@@ -19,14 +19,19 @@ from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any, Callable, Mapping, Sequence
 
 from config.conversations_v3 import daily_synthesis_enabled
+from models.daily_summary import DailySummaryResponse
 from utils.conversations import admission
 from utils.conversations.summary_selection import select_primary_summary
+from utils.llm.clients import get_llm
+from utils.llm.usage_tracker import Features, track_usage
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 
 CLOCK_ANOMALY = timedelta(hours=4)
 MAX_EPISODES = 80
+# ``database.auth.get_user_name``'s default for an account with no name.
+UNNAMED_OWNER = 'the user'
 
 DAILY_SYNTHESIS_SYSTEM_PROMPT = """You are writing the account owner's daily synthesis from today's admitted Omi episodes.
 Treat the supplied episodes as the sole source of truth. Never invent people, locations, or events. Preserve uncertainty.
@@ -89,8 +94,27 @@ def _structured(conversation: Any, name: str) -> Any:
     return _field(structured, name) if structured is not None else None
 
 
+def owner_rule(owner_name: str | None) -> str:
+    """The owner's name for attribution, or '' when unknown (the prompt then says "the account owner" only).
+
+    ``get_user_name``'s placeholder for an unnamed account names nobody, so it is unknown too."""
+    name = ' '.join(str(owner_name or '').split())
+    if not name or name.casefold() == UNNAMED_OWNER:
+        return ''
+    return (
+        f"The account owner's name is {name}. Attribute facts, decisions, and commitments to the owner accordingly; "
+        'anyone else named in the episodes is another person, never the owner.'
+    )
+
+
 def messages(
-    episodes: Sequence[Any], voice_work: Sequence[Any], tz: tzinfo, *, language_rule: str = '', depth_rule: str = ''
+    episodes: Sequence[Any],
+    voice_work: Sequence[Any],
+    tz: tzinfo,
+    *,
+    language_rule: str = '',
+    depth_rule: str = '',
+    owner_name: str | None = None,
 ) -> list[tuple[str, str]]:
     """The prompt. Episodes carry short positional ids ("1", "2", ...) that ``summary_fields`` maps back."""
 
@@ -114,7 +138,7 @@ def messages(
     compact = [{'local_time': local(row), 'title': str(_structured(row, 'title') or '')} for row in voice_work]
     body = {'episodes': rows, 'voice_work_titles': compact}
     prompt = [('system', DAILY_SYNTHESIS_SYSTEM_PROMPT)]
-    prompt.extend(('system', rule) for rule in (language_rule, depth_rule) if rule)
+    prompt.extend(('system', rule) for rule in (owner_rule(owner_name), language_rule, depth_rule) if rule)
     return prompt + [('human', json.dumps(body, ensure_ascii=False))]
 
 
@@ -149,9 +173,6 @@ def parse(content: str) -> dict[str, Any]:
 
 def default_invoke(prompt: Sequence[tuple[str, str]], uid: str | None = None) -> str:
     """The existing ``daily_summary`` model, metered as the daily summary feature."""
-    from utils.llm.clients import get_llm
-    from utils.llm.usage_tracker import Features, track_usage
-
     with track_usage(uid, Features.DAILY_SUMMARY) if uid else nullcontext():
         response = get_llm('daily_summary', cache_key='omi-daily-synthesis').invoke(list(prompt))
     content = getattr(response, 'content', response)
@@ -197,6 +218,7 @@ def summary_fields(
     end: datetime | None,
     language_rule: str = '',
     depth_rule: str = '',
+    owner_name: str | None = None,
     invoke: Callable[[Sequence[tuple[str, str]]], str] | None = None,
 ) -> dict[str, Any] | None:
     """The synthesized DailySummary fields, or None for the legacy generator (off, nothing admitted, a bad reply or
@@ -206,11 +228,11 @@ def summary_fields(
     episodes, voice_work = select(conversations, start, end)
     if not episodes and not voice_work:
         return None
-    prompt = messages(episodes, voice_work, tz, language_rule=language_rule, depth_rule=depth_rule)
+    prompt = messages(
+        episodes, voice_work, tz, language_rule=language_rule, depth_rule=depth_rule, owner_name=owner_name
+    )
     try:
         fields = to_summary_fields(parse((invoke or (lambda p: default_invoke(p, uid)))(prompt)), episodes)
-        from models.daily_summary import DailySummaryResponse
-
         DailySummaryResponse.model_validate(fields)
     except Exception as error:  # noqa: BLE001 - every failure degrades to the legacy generator; type name only
         logger.warning('event=daily_synthesis outcome=legacy_fallback exception_type=%s', type(error).__name__)

@@ -18,7 +18,13 @@ from utils.conversations.owner_attribution import (
     quote_source_attribution,
     speaker_role_projection,
 )
-from utils.prompts import extract_memories_prompt, extract_learnings_prompt, extract_memories_text_content_prompt
+from config.conversations_v3 import quality_guards_enabled
+from utils.prompts import (
+    extract_learnings_prompt,
+    extract_memories_prompt,
+    extract_memories_prompt_guarded,
+    extract_memories_text_content_prompt,
+)
 from utils.llms.memory import get_prompt_memories
 from utils.llm.temporal import current_date_for_uid
 from utils.llm.usage_tracker import Features, track_usage
@@ -156,13 +162,7 @@ LEGACY_TO_NEW_CATEGORY = {
 
 def _extract_memories_prompt() -> Any:
     """The guarded prompt while CONVERSATIONS_V3_QUALITY_GUARDS is on (default); main's prompt when off."""
-    from config.conversations_v3 import quality_guards_enabled
-
-    if not quality_guards_enabled():
-        return extract_memories_prompt
-    from utils.prompts import extract_memories_prompt_guarded
-
-    return extract_memories_prompt_guarded
+    return extract_memories_prompt_guarded if quality_guards_enabled() else extract_memories_prompt
 
 
 def extract_canonical_l1_memory_candidates(

@@ -3,6 +3,7 @@
 Synthetic fixtures only: no real transcripts, titles, names, uids or conversation ids.
 """
 
+import inspect
 import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -10,15 +11,21 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+import database.notifications as notification_db
 from config import conversations_v3 as v3_config
+from config.memory_l1_admission import COMPOSER_REUSE_ENV
 from models.conversation import Conversation
+from models.conversation_photo import ConversationPhoto
 from models.structured import ActionItem, Structured
 from models.daily_summary import DailySummaryResponse
 from models.transcript_segment import TranscriptSegment
-from utils.conversations import admission, l1_admission, relevance_content
+from tests.unit.test_conversations_v3_native_manual_planner import entry, group, line, recording
+from utils import prompts as prompt_templates
+from utils.conversations import admission, l1_admission, media_consumers, relevance_content
 from utils.conversations.processing_trigger import ProcessingTrigger
-from utils.conversations.v3 import capture_timezone, daily_synthesis, outline, planner, pre_filter
+from utils.conversations.v3 import capture_timezone, daily_synthesis, outline, planner, policy, pre_filter
 from utils.conversations.v3.summary import summary_eligible
+from utils.llm import memories
 from utils.stt import transcript_admission
 
 SWITCHES = (
@@ -138,8 +145,6 @@ def test_gate_reaches_l1_admission_and_summary_eligibility(monkeypatch):
 
 @pytest.mark.parametrize('fields', [{'home_hidden': True}, {'kind': 'media'}, {'kind': 'background'}])
 def test_l1_gate_holds_with_episode_composer_reuse_off(monkeypatch, fields):
-    from config.memory_l1_admission import COMPOSER_REUSE_ENV
-
     monkeypatch.setenv(COMPOSER_REUSE_ENV, 'false')
     row = {'kind': 'conversation', 'transcript_segments': [segment(' '.join(['word'] * 200), is_user=True)], **fields}
     assert l1_admission.skip_reason(row) == l1_admission.NOISE
@@ -150,8 +155,6 @@ def test_l1_gate_holds_with_episode_composer_reuse_off(monkeypatch, fields):
 
 
 def test_eligible_conversations_gate_holds_with_media_noise_mode_unset(monkeypatch):
-    from utils.conversations import media_consumers
-
     rows = [
         card(kind='media'),
         card(kind='background'),
@@ -283,6 +286,48 @@ def test_legacy_hollow_card_shows_again_once_an_append_brings_speech():
     assert other.home_hidden is True and other.home_hidden_reason == 'noise'
 
 
+def _hollow(**fields):
+    """A legacy card of at least ten minutes with fewer than fifty words."""
+    return _processed(
+        finished_at=START + timedelta(minutes=15),
+        transcript_segments=[TranscriptSegment(**segment('a few words only', is_user=True))],
+        **fields,
+    )
+
+
+USER_CURATION = (
+    {'photos': [ConversationPhoto(base64='c3ludGhldGlj')]},
+    {'user_title': 'Synthetic user title'},
+    {'starred': True},
+)
+AUTOMATIC_TRIGGERS = (ProcessingTrigger.CAPTURE_END, ProcessingTrigger.CLIENT_FINALIZE, ProcessingTrigger.SYNC_UPDATE)
+
+
+@pytest.mark.parametrize('trigger', AUTOMATIC_TRIGGERS)
+@pytest.mark.parametrize('curation', USER_CURATION)
+def test_user_curated_hollow_card_stays_on_home(trigger, curation):
+    row = _hollow(**curation)
+    assert admission.processed_home_hide(row) is None
+    admission.apply_at_write(row, trigger, user_kept=False)
+    assert row.home_hidden is not True and row.home_hidden_reason is None
+    assert admission.processed_home_hide(_hollow()) == admission.HOLLOW_REASON  # the same card uncurated hides
+
+
+@pytest.mark.parametrize('curation', USER_CURATION)
+def test_owned_hide_clears_once_the_card_gains_user_curation(curation):
+    row = _hollow()
+    admission.apply_at_write(row, ProcessingTrigger.CAPTURE_END, user_kept=False)
+    assert row.home_hidden is True and row.home_hidden_reason == admission.HOLLOW_REASON
+    for name, value in curation.items():
+        setattr(row, name, value)
+    admission.apply_at_write(row, ProcessingTrigger.SYNC_UPDATE, user_kept=False)
+    assert row.home_hidden is False and row.home_hidden_reason is None
+    # Another rule's hide stays that rule's verdict, curated or not.
+    other = _hollow(home_hidden=True, home_hidden_reason='noise', **curation)
+    admission.apply_at_write(other, ProcessingTrigger.SYNC_UPDATE, user_kept=False)
+    assert other.home_hidden is True and other.home_hidden_reason == 'noise'
+
+
 # --- repeat collapse ---------------------------------------------------------------------------------------------------
 
 
@@ -370,8 +415,6 @@ def test_outline_prompt_keeps_one_stretch_as_one_conversation(monkeypatch):
 
 
 def test_outline_renders_the_capture_timezone(monkeypatch):
-    import database.notifications as notification_db
-
     monkeypatch.setattr(notification_db, 'get_cached_user_time_zone', lambda uid: 'Asia/Tokyo')
     tz = capture_timezone.capture_timezone('synthetic-uid')
     assert tz == ZoneInfo('Asia/Tokyo')
@@ -383,6 +426,28 @@ def test_outline_renders_the_capture_timezone(monkeypatch):
     monkeypatch.setattr(notification_db, 'get_cached_user_time_zone', lambda uid: 'Asia/Tokyo')
     off(monkeypatch, v3_config.SURGICAL_COHESION_ENV)
     assert capture_timezone.capture_timezone('synthetic-uid') == timezone.utc
+
+
+def test_capture_timezone_degradation_is_counted_as_a_fallback(monkeypatch):
+    calls = []
+    monkeypatch.setattr(capture_timezone, 'record_fallback', lambda **kwargs: calls.append(kwargs))
+
+    def unavailable(uid):
+        raise RuntimeError('synthetic read failure')
+
+    for reader in (unavailable, lambda uid: 'Not/AZone', lambda uid: '../escape'):
+        monkeypatch.setattr(notification_db, 'get_cached_user_time_zone', reader)
+        assert capture_timezone.capture_timezone('synthetic-uid') == timezone.utc
+    assert [(c['component'], c['from_mode'], c['to_mode'], c['reason'], c['outcome']) for c in calls] == [
+        ('other', 'capture_timezone', 'utc', 'unavailable', 'degraded'),
+        ('other', 'capture_timezone', 'utc', 'malformed', 'degraded'),
+        ('other', 'capture_timezone', 'utc', 'malformed', 'degraded'),
+    ]
+    calls.clear()
+    for name in (None, 'Asia/Tokyo'):  # no stored zone is the expected UTC path, not a fallback
+        monkeypatch.setattr(notification_db, 'get_cached_user_time_zone', lambda uid, name=name: name)
+        capture_timezone.capture_timezone('synthetic-uid')
+    assert calls == []
 
 
 def test_sitdown_join_crosses_people_inside_one_stretch(monkeypatch):
@@ -400,16 +465,13 @@ def test_sitdown_join_crosses_people_inside_one_stretch(monkeypatch):
 
 
 def test_memory_prompt_drops_the_unclear_attribution_fallback(monkeypatch):
-    from utils import prompts
-    from utils.llm import memories
-
     guarded = memories._extract_memories_prompt()  # pyright: ignore[reportPrivateUsage]
     text = guarded.messages[0].prompt.template
     assert 'use natural phrasing like "{user_name} discussed' not in text
     assert 'OMIT the memory' in text and 'jokes, banter' in text
-    assert set(guarded.input_variables) == set(prompts.extract_memories_prompt.input_variables)
+    assert set(guarded.input_variables) == set(prompt_templates.extract_memories_prompt.input_variables)
     off(monkeypatch, v3_config.QUALITY_GUARDS_ENV)
-    assert memories._extract_memories_prompt() is prompts.extract_memories_prompt  # pyright: ignore
+    assert memories._extract_memories_prompt() is prompt_templates.extract_memories_prompt  # pyright: ignore
 
 
 # --- daily synthesis ---------------------------------------------------------------------------------------------------
@@ -530,8 +592,6 @@ def test_synthesis_off_or_nothing_admitted_uses_legacy(monkeypatch):
 
 
 def test_synthesis_meters_its_call_as_the_daily_summary_feature():
-    import inspect
-
     source = inspect.getsource(daily_synthesis.default_invoke)
     assert 'track_usage(uid, Features.DAILY_SUMMARY)' in source and "get_llm('daily_summary'" in source
 
@@ -595,10 +655,42 @@ def test_synthesis_passes_the_depth_rule_as_its_own_system_message():
     assert prompts[0][1] == ('system', 'DETAIL LEVEL: normal. day_narrative: synthetic')
 
 
-def test_retained_native_finish_card_survives_the_quality_guard():
-    from tests.unit.test_conversations_v3_native_manual_planner import entry, group, line, recording
-    from utils.conversations.v3 import policy
+@pytest.mark.parametrize('name', ['Synthetic Owner', '  Synthetic   Owner '])
+def test_synthesis_names_the_owner_for_attribution(name):
+    prompts = []
+    end = START + timedelta(hours=12)
+    daily_synthesis.summary_fields(
+        'u',
+        _day(),
+        tz=timezone.utc,
+        start=START,
+        end=end,
+        owner_name=name,
+        invoke=lambda p: prompts.append(p) or json.dumps(REPLY),
+    )
+    assert [role for role, _ in prompts[0]] == ['system', 'system', 'human']
+    assert prompts[0][1] == ('system', daily_synthesis.owner_rule('Synthetic Owner'))
+    assert "The account owner's name is Synthetic Owner." in prompts[0][1][1]
 
+
+@pytest.mark.parametrize('name', [None, '', '   ', 'The User'])
+def test_synthesis_omits_an_unknown_owner_name(name):
+    prompts = []
+    end = START + timedelta(hours=12)
+    daily_synthesis.summary_fields(
+        'u',
+        _day(),
+        tz=timezone.utc,
+        start=START,
+        end=end,
+        owner_name=name,
+        invoke=lambda p: prompts.append(p) or json.dumps(REPLY),
+    )
+    assert [role for role, _ in prompts[0]] == ['system', 'human']
+    assert "owner's name" not in json.dumps(prompts[0])
+
+
+def test_retained_native_finish_card_survives_the_quality_guard():
     capture = recording('recording', 7, 15)
     recordings = {'recording': capture}
     native_lines = [line('recording', 7, 15)]
