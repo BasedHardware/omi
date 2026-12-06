@@ -3262,6 +3262,7 @@ void main() {
         final pending = _conversation(OptimisticProcessingPlaceholder.id, home.liveStart, '',
             length: const Duration(minutes: 7), status: ConversationStatus.processing);
         v3.startManualFinish(pending, 'rec-1', liveConversationId: 'live-1', captureId: home.capture.activeRecordingId);
+        expect(v3.settleManualFinish(pending, null, alreadyClosed: true), isTrue);
         home.liveOpen = false;
         await v3.refresh();
         await tester.pump();
