@@ -181,7 +181,10 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
 
   /// Reads the gate once; when on, loads settings and checks the model. Safe to call from every
   /// surface's initState.
-  Future<void> ensureLoaded() => _loading ??= _load();
+  Future<void> ensureLoaded() async {
+    await (_loading ??= _load());
+    await _syncPhoneFirstCapability();
+  }
 
   Future<void> _load() async {
     if (!await _readGate()) {

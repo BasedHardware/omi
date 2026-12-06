@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import os
 from typing import cast
@@ -49,15 +50,14 @@ logger = logging.getLogger(__name__)
 # Realtime "omni" relay.
 #
 # The desktop floating bar connects here (authenticated, like /v4/listen) and we
-# pipe every frame, verbatim, to the chosen provider's realtime WebSocket. This
+# forward frames to the chosen provider's realtime WebSocket. This
 # exists because:
 #   1) Apple's WebSocket stacks (URLSessionWebSocketTask / Network.framework)
 #      cannot hold a direct connection to Gemini's Live endpoint (Google's
 #      frontend resets them); a server-side `websockets` client connects fine.
 #   2) Provider API keys stay server-side instead of shipping in the client.
 #
-# Protocol is provider-native and opaque to the relay — the desktop speaks raw
-# OpenAI Realtime / Gemini Live JSON; we just forward bytes both ways.
+# The desktop speaks provider-native OpenAI Realtime / Gemini Live JSON.
 
 # Leftover AI Studio Live websocket. Vertex Live is not wired here; this is
 # not the $1k/day Flash text bill. See backend/docs/vertex-pt-flash.md.
@@ -67,6 +67,31 @@ GEMINI_URL = (
 )
 OPENAI_URL = "wss://api.openai.com/v1/realtime?model={model}"
 OPENAI_DEFAULT_MODEL = DEFAULT_REALTIME_MODELS["openai"]
+_MANAGED_RELAY_MODELS = {
+    "openai": frozenset({OPENAI_DEFAULT_MODEL}),
+    "gemini": frozenset({DEFAULT_REALTIME_MODELS["gemini"], "gemini-2.5-flash-native-audio-preview-12-2025"}),
+}
+
+
+def _managed_relay_model(provider: str, requested: str | None) -> str | None:
+    if not requested:
+        return DEFAULT_REALTIME_MODELS[provider]
+    model = requested.removeprefix("models/")
+    return model if model in _MANAGED_RELAY_MODELS[provider] else None
+
+
+def _managed_gemini_setup(frame: str | bytes, model: str) -> str | None:
+    """Bind the initial Gemini setup to the relay's selected model."""
+    try:
+        payload = json.loads(frame)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(payload, dict) or payload.keys() != {"setup"} or not isinstance(payload["setup"], dict):
+        return None
+    payload["setup"]["model"] = f"models/{model}"
+    return json.dumps(payload, separators=(",", ":"))
+
+
 # Decision 8 (2026-08-29): a push-to-talk turn is one chat question on every
 # plan. The relay is the voice shell only — the desktop client sends the
 # transcript through desktop chat, and THAT request debits the question
@@ -217,8 +242,8 @@ def _upstream(provider: str, model: str | None) -> tuple[tuple[str, dict[str, st
         key = get_byok_key("openai") or os.getenv("OPENAI_API_KEY")
         if not key:
             return None, "no OpenAI key (BYOK or platform)"
-        # URL-encode the client-supplied model so it can't inject extra query params.
-        url = OPENAI_URL.format(model=quote(model or "gpt-realtime-2", safe=""))
+        # URL-encode the resolved model so it can't inject extra query params.
+        url = OPENAI_URL.format(model=quote(model or OPENAI_DEFAULT_MODEL, safe=""))
         return (url, {"Authorization": f"Bearer {key}"}), None
     return None, f"unsupported provider: {provider}"
 
@@ -343,7 +368,14 @@ async def _relay_session(
     enrolled = capped
     try:
 
+        # The provider credential determines the payer, independently of enrollment.
+        payer = "byok" if validated_byok.get(provider) else "omi"
         model = websocket.query_params.get("model")
+        if payer == "omi":
+            model = _managed_relay_model(provider, model)
+            if model is None:
+                await websocket.close(code=1008, reason="unsupported_model")
+                return
         upstream_cfg, err = _upstream(provider, model)
         if err:
             await websocket.close(code=1011, reason=err)
@@ -354,11 +386,6 @@ async def _relay_session(
         # becomes one `llm_gateway_attempts` row (best-effort, never on the audio
         # path's critical section). BYOK sessions are recorded as not Omi cost.
         session_id = str(uuid4())
-        # Who the provider bills is decided by the credential `_upstream` actually
-        # selects — a validated key for this provider — not by enrollment. An
-        # unenrolled user with a valid key still pays the provider directly, and
-        # the quota policy above is a separate question from the payer.
-        payer = "byok" if validated_byok.get(provider) else "omi"
         observer = RealtimeRelayObserver(
             provider, model=(model or OPENAI_DEFAULT_MODEL) if provider == "openai" else model
         )
@@ -450,16 +477,24 @@ async def _relay_session(
             ) as upstream:
 
                 async def client_to_upstream():
+                    needs_setup = provider == "gemini" and payer == "omi"
                     while True:
                         msg = await websocket.receive()
                         if msg.get("type") == "websocket.disconnect":
                             return
-                        if (text := msg.get("text")) is not None:
-                            await upstream.send(text)
-                            observer.observe_client_frame(text)
-                        elif (data := msg.get("bytes")) is not None:
-                            await upstream.send(data)
-                            observer.observe_client_frame(data)
+                        frame = msg.get("text")
+                        if frame is None:
+                            frame = msg.get("bytes")
+                        if frame is None:
+                            continue
+                        if needs_setup:
+                            frame = _managed_gemini_setup(frame, model or DEFAULT_REALTIME_MODELS["gemini"])
+                            if frame is None:
+                                raise QuotaStop("invalid_setup")
+                            needs_setup = False
+                        await upstream.send(frame)
+                        if payer == "byok":
+                            observer.observe_client_frame(frame)
 
                 async def upstream_to_client():
                     async for message in upstream:

@@ -95,7 +95,7 @@ def _funded_allowance(
         kwargs['subscription'] = subscription
     if support_credit is not _UNRESOLVED:
         kwargs['support_credit'] = support_credit
-    return resolve_transcription_allowance(uid, source=source, byok_active=False, omi_funded=True, **kwargs)
+    return resolve_transcription_allowance(uid, source=source, **kwargs)
 
 
 def funded_allowance(

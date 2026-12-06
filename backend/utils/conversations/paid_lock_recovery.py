@@ -25,7 +25,7 @@ def eligible(uid: str) -> bool:
             subscription = users_db.get_user_valid_subscription(uid, provision=False)
         if not subscription or subscription.status != SubscriptionStatus.active or not is_paid_plan(subscription.plan):
             return False
-        allowance = resolve_transcription_allowance(uid, subscription=subscription, byok_active=False)
+        allowance = resolve_transcription_allowance(uid, subscription=subscription)
         if allowance.reason in _UNKNOWN:
             raise RecoveryUnavailable('Allowance unavailable')
         return allowance.managed is True and allowance.reason in _AVAILABLE

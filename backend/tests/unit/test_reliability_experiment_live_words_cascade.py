@@ -29,6 +29,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from fakeredis import FakeAsyncRedis
 
 from config import reliability_experiments
 from database import conversations_v3_leases as leases
@@ -730,6 +731,7 @@ class Phone:
 
 @pytest.fixture
 def provider(monkeypatch):
+    monkeypatch.setattr(stream, 'get_async_redis_client', AsyncMock(return_value=FakeAsyncRedis()))
     monkeypatch.setattr(stream, 'RECEIVE_POLL_SECONDS', 0.02)
     stream._sessions.clear()
     raw = SimpleNamespace(send=Mock(return_value=True), finish=Mock(), is_connection_dead=False)

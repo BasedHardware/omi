@@ -83,8 +83,6 @@ def allowance(uid: str, *, subscription: Any = _UNSET, usage: Any = _UNSET, fire
                     uid,
                     subscription=subscription,
                     usage={**usage, 'transcription_seconds': used},
-                    byok_active=False,
-                    omi_funded=True,
                 )
             else:
                 from utils.stt_cap_dispatch import funded_allowance

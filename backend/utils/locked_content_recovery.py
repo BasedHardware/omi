@@ -91,7 +91,7 @@ def recover_locked_content(uid: str, *, now: datetime | None = None) -> None:
         # Only the ordinary plan allowance, successfully resolved, qualifies.
         def eligible() -> bool:
             _request_deadline_timeout_kwargs()
-            allowance = resolve_transcription_allowance(uid, byok_active=False)
+            allowance = resolve_transcription_allowance(uid)
             return allowance.managed and allowance.reason in {'plan_within_allowance', 'plan_unlimited'}
 
         if not eligible():

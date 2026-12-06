@@ -203,8 +203,10 @@ void main() {
 
     group('known out of minutes (David 2026-12-01)', () {
       Future<(LocalWalSyncImpl, Wal, List<int>)> drain({required bool outOfMinutes}) async {
+        SharedPreferencesUtil().uid = 'owner-a';
         PhoneFirst.update(active: true, capable: true);
-        await PhoneFirst.recordAllowance(freeOutOfMinutes: outOfMinutes, at: now);
+        await PhoneFirst.recordAllowance(
+            owner: PhoneFirst.captureAllowanceOwner()!, freeOutOfMinutes: outOfMinutes, at: now);
         final uploads = <int>[];
         final gate = SyncUploadGate(
             limiter: SyncRateLimiter.instance,

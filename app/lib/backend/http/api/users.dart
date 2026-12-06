@@ -724,11 +724,13 @@ Future<bool> setTranscriptionPreferences({bool? singleLanguageMode, List<String>
 }
 
 Future<UserSubscriptionResponse?> getUserSubscription() async {
+  final owner = PhoneFirst.captureAllowanceOwner();
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/me/subscription',
     headers: PhoneFirst.subscriptionHeaders(),
     method: 'GET',
     body: '',
+    canSend: owner == null ? null : () => owner == PhoneFirst.captureAllowanceOwner(),
   );
   if (response == null) return null;
   Logger.debug('getUserSubscription response: ${response.body}');

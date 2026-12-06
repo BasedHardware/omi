@@ -146,15 +146,13 @@ def test_free_and_paid_allowance_remain_identical_through_real_resolver(monkeypa
     monkeypatch.setattr(subscription.ladder_v1, 'budget_snapshot', lambda *a, **k: None)
     member = Subscription(plan=plan, status=SubscriptionStatus.active)
     monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{}')
-    before = subscription.resolve_transcription_allowance('u', subscription=member, byok_active=False)
+    before = subscription.resolve_transcription_allowance('u', subscription=member)
     monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"usage_month_total":100}')
-    after = subscription.resolve_transcription_allowance('u', subscription=member, byok_active=False)
+    after = subscription.resolve_transcription_allowance('u', subscription=member)
     assert after.as_dict() == before.as_dict()
     assert after.reason in {'plan_within_allowance', 'plan_allowance_exhausted'}
     reads = store.reads
-    probe = subscription.resolve_transcription_allowance(
-        'u', subscription=member, byok_active=False, ready_usage_only=True
-    )
+    probe = subscription.resolve_transcription_allowance('u', subscription=member, ready_usage_only=True)
     assert probe == after
     assert store.reads == reads + 1
 
