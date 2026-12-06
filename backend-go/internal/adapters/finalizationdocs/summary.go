@@ -63,7 +63,8 @@ func privateCloudAuthority(tx *docstore.Tx, ref finalization.Ref, row document) 
 	if err != nil || !found || restricted(user) || user["migration_status"] != nil {
 		return nil, false, err
 	}
-	if privateCloudFenceDenies(row, user) {
+	if field[string](row, "record_lane_owner") == "batch_live_v1" &&
+		(field[bool](row, "uses_custom_stt") || !field[bool](row, "private_cloud_sync_enabled") || user["private_cloud_sync_enabled"] == false) {
 		return nil, false, nil
 	}
 	privacyPath, err := docstore.Doc("batch_pipeline_privacy", fmt.Sprintf("%x", sha256.Sum256([]byte(ref.Owner))))
@@ -79,35 +80,6 @@ func privateCloudAuthority(tx *docstore.Tx, ref finalization.Ref, row document) 
 	}
 	deleted, err := tx.Get(tombstone, &marker)
 	return user, !deleted, err
-}
-
-// privateCloudFenceDenies applies the batch_live_v1 privacy fence.
-// Missing private_cloud_sync_enabled is enabled. Only an explicit false denies.
-// SummaryScan.admitSummaryCandidate already calls RepairSummary, so a row this
-// fence used to skip is admitted on the next scan tick. That tick is the
-// stranded-row backfill: it writes the existing summary-repair outbox row and
-// does not flip the user's flag.
-func privateCloudFenceDenies(row, user document) bool {
-	if field[string](row, "record_lane_owner") != "batch_live_v1" {
-		return false
-	}
-	if field[bool](row, "uses_custom_stt") {
-		return true
-	}
-	convPresent, convValue := explicitBool(row, "private_cloud_sync_enabled")
-	userPresent, userValue := explicitBool(user, "private_cloud_sync_enabled")
-	return !rules.PrivateCloudSyncEnabled(convPresent, convValue) || !rules.PrivateCloudSyncEnabled(userPresent, userValue)
-}
-
-// explicitBool reports whether key is stored as a bool. A missing key and a
-// non-bool are not an explicit false.
-func explicitBool(row document, key string) (present, value bool) {
-	raw, ok := row[key]
-	if !ok || raw == nil {
-		return false, false
-	}
-	value, ok = raw.(bool)
-	return ok, value
 }
 
 func restricted(row document) bool {

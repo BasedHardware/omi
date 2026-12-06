@@ -118,11 +118,8 @@ func TestBackfillSummarySecondsAndEarliest(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			row := document{}
-			if tc.raw != nil || tc.name == "zero float" || tc.name == "negative" {
+			if tc.raw != nil {
 				row["summary_due_at"] = tc.raw
-			}
-			if tc.name == "missing" {
-				row = document{}
 			}
 			if got := seconds(row, "summary_due_at"); !got.Equal(tc.want) {
 				t.Fatalf("seconds() = %v, want %v", got, tc.want)
