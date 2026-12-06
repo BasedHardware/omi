@@ -152,7 +152,7 @@ class WaitForBuildTests(unittest.TestCase):
         log = "\n".join(
             ["TRAIN SUMMARY: android=FAILED", "line too old for tail"]
             + [f"tail {i}" for i in range(24)]
-            + ["::error::AUTO_HALTED CODEMAGIC_API_TOKEN=secret-value"]
+            + ["::error::AUTO_HALTED CODEMAGIC_API_TOKEN=secret-value ##[warning]remote log"]
         )
         with (
             patch.dict(os.environ, {"CODEMAGIC_API_TOKEN": "the-token"}),
@@ -177,6 +177,8 @@ class WaitForBuildTests(unittest.TestCase):
         self.assertIn("tail 0", rendered)
         self.assertNotIn("line too old", rendered)
         self.assertNotIn("secret-value", rendered)
+        self.assertNotIn("##[", rendered)
+        self.assertIn("## [warning]remote log", rendered)
 
     def test_terminal_status_controls_result_even_if_log_is_unavailable(self):
         for status in ("finished", "failed", "canceled", "timeout", "skipped"):

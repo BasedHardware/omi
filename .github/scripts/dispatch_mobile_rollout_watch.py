@@ -78,7 +78,7 @@ def dispatch(
     )
     build_id = response.get("buildId")
     if not isinstance(build_id, str) or not build_id:
-        raise DispatchError(f"Codemagic did not return a buildId: {response}")
+        raise DispatchError("Codemagic did not return a buildId")
     return build_id
 
 

@@ -85,9 +85,9 @@ def _print_script_log(build: dict[str, Any], build_url: str, token: str, step_na
     print("Codemagic script log (train summaries and last 25 lines)")
     for index, line in enumerate(lines):
         if index >= len(lines) - 25 or line.lstrip().startswith("TRAIN SUMMARY:"):
-            # Prefix remote text to keep it inert in GitHub Actions logs.
+            # GitHub Actions also recognizes legacy commands anywhere in a line.
             cleaned = LOG_CREDENTIAL_RE.sub(r"\1<redacted>", line.replace(token, "<redacted>"))
-            print(f"| {cleaned[:2000]}")
+            print(f"| {cleaned.replace('##[', '## [')[:2000]}")
 
 
 def wait_for_build(build_id: str, token: str, *, step_name: str, timeout_minutes: int) -> int:
@@ -214,7 +214,7 @@ def dispatch(
     response = _api_post(BUILDS_API, token, payload)
     build_id = response.get("buildId")
     if not isinstance(build_id, str) or not build_id:
-        raise DispatchError(f"Codemagic did not return a buildId: {response}")
+        raise DispatchError("Codemagic did not return a buildId")
     return build_id
 
 
