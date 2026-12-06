@@ -74,6 +74,7 @@ async def test_owner_queued_under_all_is_removed_after_allowlist_switch_without_
     # Isolate discovery/query IO; keep the actual drain, pass and row deletion.
     candidates = Mock(side_effect=lambda **kwargs: [UID] if ('dream_due', UID) in admission.rows else [])
     monkeypatch.setattr(dream_scheduler, 'candidates', candidates)
+    monkeypatch.setattr(dream_agent, 'retry_sweep', AsyncMock())
     sleep = AsyncMock(side_effect=AssertionError('ineligible owner retried'))
     monkeypatch.setattr(dream_agent.asyncio, 'sleep', sleep)
 
