@@ -2852,7 +2852,6 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.assertIn("unverified review state", self.run_train())
         self.client.edits().tracks().update.assert_not_called()
 
-    @patch.dict(train.ANDROID_ROLLOUT_CEILINGS, {1698: Decimal("0.01")}, clear=True)
     def test_ceiling_blocks_eligible_hop_and_pending_stamp_on_both_entry_points(self):
         for advance_only in (False, True):
             for marker in (train.ANDROID_AUTO_ROLLOUT, train.ANDROID_AUTO_REVIEW):
@@ -2860,24 +2859,18 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
                 with self.subTest(advance_only=advance_only, marker=marker), redirect_stdout(io.StringIO()) as output:
                     self.production["releases"] = self.production["releases"][:1]
                     self.staged(name)
-                    self.production["releases"][-1]["versionCodes"] = ["1698"]
+                    self.production["releases"][-1].update(versionCodes=["1698"], userFraction=0.10)
                     self.lifecycle(name, train.PLAY_PUBLISHED, code=1698)
                     self.assertIn(
-                        "1698 @1% held (next fraction 10% exceeds ceiling 1%)",
+                        "1698 @10% held (next fraction 50% exceeds ceiling 10%)",
                         train.run_android(
                             dry_run=False, release_date="2026-10-06",
                             advance_only=advance_only, scoped_daily=not advance_only,
                         ),
                     )
-                    self.assertIn("Android rollout hold: code 1698 at 1.00%", output.getvalue())
+                    self.assertIn("Android rollout hold: code 1698 at 10.00%", output.getvalue())
         self.client.edits().tracks().update.assert_not_called()
         self.client.edits().commit.assert_not_called()
-
-    def test_authorized_1698_ceiling_allows_the_full_health_gated_ladder(self):
-        self.assertEqual(train.ANDROID_ROLLOUT_CEILINGS[1698], Decimal("1"))
-        for current, nxt in ((0.01, 0.10), (0.10, 0.50), (0.50, 1.0)):
-            self.assertIsNone(train._android_ceiling_hold("1698", current, nxt))
-        self.assertEqual(train._android_ceiling_hold("1699", 0.01, 0.10), "missing ceiling")
 
     def test_newer_code_missing_or_invalid_ceiling_holds_on_both_entry_points(self):
         name = STALE_RECEIPT_NAME.replace("1.0.554", "1.0.553") + train.ANDROID_AUTO_REVIEW
@@ -2998,7 +2991,7 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
             self.assertEqual(update.call_args.kwargs["body"]["releases"][0]["userFraction"], 0.10)
 
             for fraction in (0.10, 0.10 - 1e-10):
-                with self.subTest(fraction=fraction):
+                with self.subTest(fraction=fraction), patch.dict(train.ANDROID_ROLLOUT_CEILINGS, {1698: Decimal("1")}):
                     staged["userFraction"] = fraction
                     update.reset_mock()
                     gate.reset_mock()

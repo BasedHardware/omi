@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-before-finish-writing-summary.png",
+      "platform": "mobile-ios",
+      "description": "Before (main): right after End, Finishing up already says Writing summary, before the server has a conversation for it",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-finish-local-no-step.png",
+      "platform": "mobile-ios",
+      "description": "After: right after End, Finishing up claims no step (its length shows when the capture has one)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-finish-handed-to-transcribing.png",
+      "platform": "mobile-ios",
+      "description": "After: its conversation reaches the processing rows, takes the Finishing up row's place and says Transcribing; one row",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-finish-handed-row-writing.png",
+      "platform": "mobile-ios",
+      "description": "After: the list catches up while the notes are written: still one row, Writing summary",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

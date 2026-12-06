@@ -91,9 +91,9 @@ STAGED_ROLLOUT_FRACTION = promote.ANDROID_INITIAL_ROLLOUT_FRACTION
 STAGED_ROLLOUT_LADDER = (0.10, 0.50, 1.0)
 # Add a code or raise its cap only in a reviewed PR citing David's explicit
 # Multica authorization for that exact code and fraction.
-# 1698 (1.0.605) -> 1.0: David, 2026-12-05 (SCA-6956 RULING comment); every hop
-# needs the observation window and health gate; full sample floors apply at 10% and above.
-ANDROID_ROLLOUT_CEILINGS = {1698: Decimal("1")}
+# SCA-6956 (David, 2026-12-06, comment 01a24c58-3087-7f34-afe3-b6e03d6f3f7f):
+# Android 1.0.605 (1698) may advance to 10% after its observation and health checks.
+ANDROID_ROLLOUT_CEILINGS = {1698: Decimal("0.10")}
 # Apple's phased release starts at 1% and reaches 100% only on day 7, and its
 # schedule is not customizable. The train therefore releases to everyone once
 # the live rollout has been observable for this many hours: PATCH
