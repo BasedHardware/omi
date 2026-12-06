@@ -410,8 +410,7 @@ def run(args):
             for side in sides:
                 case.get(side, {}).pop('gateway_r7', None)
         write_json(args.output / 'observations.json', provenance | {'cases': observations})
-        if not args.matched_case040:
-            write_stock_observations(args.output / 'stock-observations.json', observations, candidate, CORPUS)
+        write_stock_observations(args.output / 'stock-observations.json', observations, candidate, CORPUS)
         print(
             f"Assignment {assignment['status']} ({len(assignment['cases'])} cases). "
             f"Gateway measurement {report['measurement_status']} ({len(report['cases'])} cases). "
@@ -449,7 +448,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--corpus', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
-    parser.add_argument('--matched-case040', action='store_true', help='run the paired case 040 seed diagnostic')
+    parser.add_argument(
+        '--matched-case040',
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help='start the unreadable fault from the same readable business row in both lanes',
+    )
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     return run(parser.parse_args())
 

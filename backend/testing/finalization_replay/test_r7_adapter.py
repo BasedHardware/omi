@@ -258,10 +258,15 @@ def test_gateway_report_preserves_metered_delta_when_attribution_is_incomplete()
     }
     python = {
         'gateway_r7': evidence,
+        'status': 'completed',
         'replay_entrypoints': ['python_fixture'],
         'firestore_read_sources': [{'count': 5, 'path': 'users/replay-one', 'call_site': 'database.users::read'}],
     }
-    go = {'gateway_r7': evidence | {'upstream_provider_calls': 2}, 'replay_entrypoints': ['go_fixture']}
+    go = {
+        'gateway_r7': evidence | {'upstream_provider_calls': 2},
+        'status': 'completed',
+        'replay_entrypoints': ['go_fixture'],
+    }
     report = gateway_report(
         [{'name': 'fixture', 'errors': {}, 'python': python, 'go': go, 'assignment': {'python': {}}}],
         {'default': {'python': ['python_fixture'], 'go': ['go_fixture']}, 'shortcuts': {}, 'overrides': {}, 'rule': ''},
@@ -271,6 +276,42 @@ def test_gateway_report_preserves_metered_delta_when_attribution_is_incomplete()
     assert report['complete_pairs'] == 1
     assert report['cases'][0]['errors'] == {'go': 'UnexplainedFirestoreRead'}
     assert report['cases'][0]['go_provider_call_increase'] == 1
+
+
+def test_gateway_report_gates_aggregate_operations_and_per_case_provider_calls():
+    evidence = {
+        'gateway_operations': {'reads': 0, 'writes': 0, 'deletes': 0},
+        'finalization_operations': {'reads': 0, 'writes': 0, 'deletes': 0},
+        'upstream_provider_calls': 1,
+        'accounting_drained': True,
+        'v2_notes_posts': 0,
+        'own_key_fixture': False,
+    }
+
+    def observation(writes, calls=1):
+        return {
+            'status': 'completed',
+            'gateway_r7': evidence | {
+                'finalization_operations': {'reads': 0, 'writes': writes, 'deletes': 0},
+                'upstream_provider_calls': calls,
+            },
+        }
+
+    cases = [
+        {'name': 'one', 'errors': {}, 'python': observation(2), 'go': observation(3), 'assignment': {'python': {}}},
+        {'name': 'two', 'errors': {}, 'python': observation(4), 'go': observation(2), 'assignment': {'python': {}}},
+    ]
+    contract = {'default': {'python': [], 'go': []}, 'shortcuts': {}, 'overrides': {}, 'rule': ''}
+    report = gateway_report(cases, contract)
+    assert report['operation_budget'] == {'status': 'pass', 'units': 2, 'python_total': 6, 'go_total': 5}
+    assert report['cases'][0]['go_operation_increase'] == 1
+    assert report['measurement_status'] == 'pass'
+
+    cases[0]['go'] = observation(5)
+    assert gateway_report(cases, contract)['operation_budget']['status'] == 'blocked'
+
+    cases[0]['go'] = observation(3, calls=0)
+    assert gateway_report(cases, contract)['measurement_status'] == 'blocked'
 
 
 def test_entrypoint_audit_requires_fresh_assignment_and_serving_refusal():

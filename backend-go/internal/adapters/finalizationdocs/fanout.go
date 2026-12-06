@@ -59,11 +59,6 @@ func (s Store) ApplyAndClaimFanout(ctx context.Context, g queue.Guarded, claim f
 			return queue.ErrLease
 		}
 		row := bound().row // withJob already checked the exact bound source.
-		if claim.Intent.FoldedSync() {
-			if authorityErr := checkSyncSettlementAuthority(tx, claim.Intent.Ref.Owner, row); authorityErr != nil {
-				return authorityErr
-			}
-		}
 		var applyErr error
 		homeReady, applyErr = apply(tx, row)
 		if applyErr != nil {
@@ -104,9 +99,6 @@ func (s Store) SettleEmptyDiscard(ctx context.Context, g queue.Guarded, claim fi
 		}
 		row := bound().row
 		revision = field[int64](row, "sync_content_revision")
-		if authorityErr := checkSyncSettlementAuthority(tx, claim.Intent.Ref.Owner, row); authorityErr != nil {
-			return authorityErr
-		}
 		if err := apply(tx, row); err != nil {
 			return err
 		}

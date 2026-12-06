@@ -4,6 +4,7 @@ from collections.abc import Callable
 from functools import cache
 import os
 from contextlib import nullcontext
+from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -90,10 +91,14 @@ def pin_authority(
     """Capture the protection choice and purge generation in the pin transaction."""
     from database.batch_pipeline_privacy import privacy_owner_key
 
+    read_started_at = datetime.now(timezone.utc)
     if user_snapshot is None:
         user_snapshot = client.collection('users').document(uid).get(transaction=transaction)
     if user_snapshot is None:
         return None
+    read_at = user_snapshot.read_time
+    if isinstance(read_at, datetime):
+        read_started_at = min(read_started_at, read_at)
     user = user_snapshot.to_dict() or {}
     if data_protection_denies(user):
         return None
@@ -105,7 +110,11 @@ def pin_authority(
         generation = privacy.get('generation', 0)
     if type(generation) is not int or generation < 0:
         return None
-    return {'generation': generation, 'protection': user.get('data_protection_level', 'enhanced')}
+    return {
+        'generation': generation,
+        'protection': user.get('data_protection_level', 'enhanced'),
+        'expires_at': read_started_at + timedelta(minutes=5),
+    }
 
 
 def eligible_new_source(row: dict) -> bool:
@@ -276,8 +285,8 @@ def callback_source(
             engine = None
         if engine == 'pending':
             # The claim already verified privacy for this source. Workerd
-            # checks the live pin before taking custody. A definitive refusal
-            # still needs a fresh read before Python can process anything.
+            # uses the stored pin and checks live erasure before taking custody.
+            # A definitive refusal still needs a fresh read before Python runs.
             release_for_python(uid, conversation_id, snapshot.to_dict())
             snapshot = None
     kwargs: dict[str, Any] = {'source_snapshot': snapshot} if snapshot is not None else {}
