@@ -20,8 +20,9 @@ import 'wal_index_snapshot_rows.dart';
 typedef WorkerIndexCommit = ({CustodyIndex? custody, RetirementBindings main, RetirementBindings? backup});
 
 /// What one index write did. [kind]: `snapshot` (the whole file, as always before the journal), `append` (one
-/// journal record), `adopt` (a journal started for the snapshot on disk, with its first record) or `checkpoint`
-/// (snapshot written and a new journal started). No names or row content.
+/// journal record), `adopt` (a journal started for the snapshot on disk, with its first record), `checkpoint`
+/// (snapshot written and a new journal started) or `unchanged` (the admitted rows were already the bytes on
+/// disk, so no snapshot was rewritten). No names or row content.
 typedef WalIndexWrite = ({String kind, int micros, int bytes, int rows, int total});
 
 typedef _WorkerArgs = ({
@@ -70,10 +71,47 @@ class _WorkerRows extends MapBase<int, Map<String, dynamic>> {
     return value is Uint8List ? value : utf8.encode(jsonEncode(value));
   }
 
+  bool matchesRow(int key, Map<String, dynamic> next) {
+    final existing = _values[key];
+    if (existing == null) return false;
+    if (existing is Uint8List) return listEquals(existing, utf8.encode(jsonEncode(next)));
+    return _jsonEqual(existing, next);
+  }
+
   @override
   Map<String, dynamic>? remove(Object? key) => _decode(_values.remove(key));
   @override
   void clear() => _values.clear();
+}
+
+bool _jsonEqual(Object? a, Object? b) {
+  if (identical(a, b)) return true;
+  if (a is Map && b is Map) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (!b.containsKey(entry.key) || !_jsonEqual(entry.value, b[entry.key])) return false;
+    }
+    return true;
+  }
+  if (a is List && b is List) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!_jsonEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (a is num && b is num) return a.runtimeType == b.runtimeType && a == b && a.isNegative == b.isNegative;
+  return a == b;
+}
+
+/// True when every changed token is already stored as the same canonical JSON.
+/// An empty delta is not a skip: callers use it to force a snapshot.
+bool _snapshotDeltaAlreadyStored(_WorkerRows rows, Map<int, Map<String, dynamic>> changed) {
+  if (changed.isEmpty) return false;
+  for (final entry in changed.entries) {
+    if (!rows.matchesRow(entry.key, entry.value)) return false;
+  }
+  return true;
 }
 
 // Batch native file I/O on large snapshots while keeping the existing 256 KiB
@@ -187,7 +225,7 @@ class WalIndexWorker {
         final pending = _pending.remove(id);
         final waited = _sentAt.remove(id);
         if (write != null) {
-          lastSaveJournaled = write.kind != 'snapshot';
+          lastSaveJournaled = write.kind != 'snapshot' && write.kind != 'unchanged';
           WalIndexSaveMeter.record(write, waitMicros: waited?.elapsedMicroseconds);
         }
         if (error == null) {
@@ -705,12 +743,39 @@ void _runIndexWorker(_WorkerArgs args) async {
         await lock.acquire();
         locked = true;
         final other = await readWalWriterVersion(path);
-        final foreign = other != seenOwner ||
+        var foreign = other != seenOwner ||
             (journalMode &&
                 snapshotId != null &&
                 (!await file.exists() ||
                     await file.length() != snapshotBytes ||
                     (journal != null && (!await journalFile.exists() || await journalFile.length() != journalLength))));
+        // Disk already holds these rows. Rewriting the snapshot would only
+        // advance its timestamp and hash the whole history again. Validate the
+        // on-disk snapshot matches [written] and no journal remains before
+        // skipping; foreign files, removals, journal cleanup, and carry still write.
+        if (!journalMode &&
+            !foreign &&
+            !rebase &&
+            carry.isEmpty &&
+            removed.isEmpty &&
+            journal == null &&
+            !journalOnDisk &&
+            written != null &&
+            _snapshotDeltaAlreadyStored(rows, changed)) {
+          if (await file.exists() && await _matchesSnapshot(file, written!)) {
+            if (seenOwner != null) events.send((seenOwner,));
+            events.send((
+              id,
+              null,
+              null,
+              (kind: 'unchanged', micros: watch.elapsedMicroseconds, bytes: 0, rows: 0, total: rows.length)
+            ));
+            continue;
+          }
+          // wals.json changed or disappeared without advancing .writer: fall
+          // through to the foreign reload/rebase and snapshot-write path.
+          foreign = true;
+        }
         final before = original ??
             (foreign || rebase
                 ? {
