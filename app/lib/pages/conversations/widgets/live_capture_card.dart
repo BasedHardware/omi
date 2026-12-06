@@ -10,8 +10,9 @@ import 'package:omi/widgets/capture_sources.dart';
 ///
 /// The listening pill ([compact]) is one line: a small source glyph, a live dot, the short
 /// [status], and the latest words. It does not show how long the pendant has been connected —
-/// that clock is not the conversation. A problem ([explanation] set) turns the dot and the status
-/// amber and replaces the preview with [detail]; tapping that text opens a sheet that explains it.
+/// that clock is not the conversation. A problem ([explanation] set) replaces the preview with
+/// [detail]; tapping that text opens a sheet that explains it. The dot stays the accent and the
+/// status neutral unless [urgent] (audio is being lost), which turns both amber.
 /// Trailing: Pause while live, Resume only when [paused]. A [note] sits under the line only when set.
 ///
 /// Calls and Transcribe Later keep the stacked card: a source circle, the status, and the elapsed

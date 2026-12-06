@@ -153,7 +153,7 @@ class DeveloperMcpSection extends StatelessWidget {
             style: switch (kind) {
               McpJsonToken.plain => null,
               McpJsonToken.key => TextStyle(color: OmiColors.textSecondary),
-              McpJsonToken.string => TextStyle(color: OmiColors.categorical[0]),
+              McpJsonToken.string => TextStyle(color: OmiColors.textPrimary),
             },
           ),
       ],

@@ -938,9 +938,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     return !failed && !remaining;
   }
 
-  /// Row subtitle (color, icon, label). Colors stay restrained: grey for
-  /// neutral/active, amber for auto-retry, red for failed/corrupted. Purple
-  /// is reserved for actions and the spinner — not body text.
+  /// Row subtitle (color, icon, label). Colors stay restrained: neutral for
+  /// active, waiting and auto-retry (the audio is safe), red for failed or
+  /// corrupted.
   (Color, FaIconData, String) _rowVisual(WalSyncDisplayState state, {String? rejectionReason}) {
     switch (state) {
       case WalSyncDisplayState.synced:

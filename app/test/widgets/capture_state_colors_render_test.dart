@@ -19,6 +19,7 @@ import 'package:omi/pages/conversations/capture_state_labels.dart';
 import 'package:omi/pages/conversations/home/home_live_rows.dart';
 import 'package:omi/pages/conversations/home/home_model.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
+import 'package:omi/pages/conversations/widgets/quiet_status_marks.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
@@ -114,8 +115,8 @@ void main() {
 
   for (final light in [true, false]) {
     final theme = light ? 'light' : 'dark';
-    testWidgets('live capture states use the accent, neutral and warning only ($theme)', (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    testWidgets('live capture states use the accent, neutral and warning only ($theme)',
+        variant: TargetPlatformVariant.only(TargetPlatform.iOS), (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -176,6 +177,23 @@ void main() {
       final lost = find.byKey(const Key('row_no_audio'));
       expect(tester.widget<HomeRowTile>(find.descendant(of: lost, matching: find.byType(HomeRowTile))).outline,
           OmiColors.warning);
+      // Listening and not transcribing both still record: the same quiet live mark, not a coloured dot.
+      for (final key in const ['row_listening', 'row_not_transcribing']) {
+        final rowFinder = find.byKey(Key(key));
+        expect(find.descendant(of: rowFinder, matching: find.byType(QuietLiveMark)), findsOneWidget, reason: key);
+        expect(
+            tester
+                .widgetList<Icon>(find.descendant(of: rowFinder, matching: find.byType(Icon)))
+                .where((i) => i.color == OmiColors.warning),
+            isEmpty,
+            reason: key);
+      }
+      // Lost audio: the dot itself turns amber.
+      expect(
+          tester
+              .widgetList<Icon>(find.descendant(of: lost, matching: find.byType(Icon)))
+              .where((i) => i.icon == Icons.circle && i.color == OmiColors.warning),
+          hasLength(1));
       // No live mark is red.
       final reds = tester
           .widgetList<Container>(find.byType(Container))
@@ -195,7 +213,6 @@ void main() {
           image.dispose();
         });
       }
-      debugDefaultTargetPlatformOverride = null;
     });
   }
 }
