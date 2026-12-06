@@ -209,10 +209,15 @@ def test_indexed_list_carries_clock_and_honors_transcript_receipt(monkeypatch, r
     row = capture(record_projection_revision=revision, updated_at=NOW, memory_id='capture')
     db = Db([row])
     monkeypatch.setattr(conversations, 'db', db)
+    monkeypatch.delenv(conversations.list_transcript.CERTIFIED_OWNERS_ENV, raising=False)
     monkeypatch.setattr(conversations, 'indexed_list_reads_enabled', lambda: True)
     rows = conversations.get_conversations_without_photos('u', list_fields_only=True)
     assert len(rows) == 1
-    assert 'transcript_segments' not in rows[0]
+    # The batch receipt governs transcription presentation. It does not
+    # certify a compact transcript row, so the full reader serves this capture.
+    assert rows[0]['transcript_segments'] == []
+    assert 'home_list_transcript_evidence' not in rows[0]
+    assert db.reads == 1
     assert rows[0]['home_transcription_deadline_at'] == row['home_transcription_deadline_at']
     wire = transcribing_hold.project(rows[0])
     assert wire['status'] == ('completed' if revision else 'processing')
@@ -345,6 +350,7 @@ def test_stale_processing_list_projection_preserves_stored_state(monkeypatch, in
     raw = capture(status='processing', finished_at=NOW - timedelta(hours=7), updated_at=NOW, memory_id='capture')
     db = Db([raw])
     monkeypatch.setattr(conversations, 'db', db)
+    monkeypatch.delenv(conversations.list_transcript.CERTIFIED_OWNERS_ENV, raising=False)
     monkeypatch.setattr(conversations, 'indexed_list_reads_enabled', lambda: indexed)
     rows = conversations.get_conversations_without_photos('u', list_fields_only=True)
     assert len(rows) == 1
