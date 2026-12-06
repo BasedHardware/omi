@@ -6,18 +6,18 @@ Self-driving posture (2026-10-14): releases proceed once the stores approve.
 iOS: the newest processed TestFlight build newer than the live App Store version
 is submitted for review with AFTER_APPROVAL and phased release after its exact
 Everyone (external TestFlight) beta soak and PostHog sampling are verified. The watch pauses on a
-confirmed health breach or an active phase on HOLD at or after 12 hours. Only
-operators resume. An approved version still pending release must pass the same
+confirmed health breach. A health HOLD skips the 12-hour jump and leaves Apple's
+native phased rollout active. Only operators resume a paused rollout. An approved version still pending release must pass the same
 admission gates before the worker attaches its phase and requests release.
 
 Android: the newest build on the Play internal/alpha tracks that is newer than the live
-production release is written to production as a staged rollout at 1% (haltable in Play
+production release is written to production as a staged rollout at 10% (haltable in Play
 Console). Advancement requires an explicit ceiling for the staged version code and moves
-at most one ladder hop per run (1% -> 10% -> 50% -> full). Every advancing action stamps a
+at most one ladder hop per run (10% -> 50% -> full). Every advancing action stamps a
 minute-precision gate receipt into the release name so a retry inside the observation
 window cannot hop twice. Automatic Android review requires a matching TRAIN_PIN_ANDROID
 and checks Play publication before starting each observation window. If Play requires a held
-edit, a fresh 1% submission can fall back to held mode and any blocked hop parks.
+edit, a fresh 10% submission can fall back to held mode and any blocked hop parks.
 TRAIN_ANDROID_AUTO_SUBMIT=false restores the legacy held train, including its guarded
 same-fraction supersede for a strictly newer gate-pinned candidate.
 
@@ -84,21 +84,15 @@ STATE_POLL_ATTEMPTS = 24
 # STAGED_ROLLOUT_FRACTION to None to restore the queue-for-human behavior.
 RELEASE_TYPE = "AFTER_APPROVAL"
 PHASED_RELEASE = True
-# Exposure profile agreed with the operator 2026-10-17: ~12 hours from first
-# exposure to 100% on both platforms. Apple's own schedule is fixed (1% day 1,
-# 100% day 7), so the IOS jump below is what delivers the 12-hour profile.
-STAGED_ROLLOUT_FRACTION = 0.01
-# Each gate-green run promotes the live staged release one hop (~4-hour audit
-# cadence -> 1% -> 10% -> 50% -> full in about 12 hours). A hop is skipped only
-# by HOLD, so a bad release can be halted in Play Console before the next hop;
-# a halted rollout always waits for a human. Setting STAGED_ROLLOUT_FRACTION to
-# None disables the ladder too (queue-for-human rollback parks any rollout
-# that is already in flight).
-STAGED_ROLLOUT_LADDER = (0.01, 0.10, 0.50, 1.0)
+# Android starts at 10% and advances one step per four-hour observation
+# window. A halted rollout always waits for a human. Setting the initial
+# fraction to None parks any in-flight rollout for the queue-for-human rollback.
+STAGED_ROLLOUT_FRACTION = promote.ANDROID_INITIAL_ROLLOUT_FRACTION
+STAGED_ROLLOUT_LADDER = (0.10, 0.50, 1.0)
 # Add a code or raise its cap only in a reviewed PR citing David's explicit
 # Multica authorization for that exact code and fraction.
 # 1698 (1.0.605) -> 1.0: David, 2026-12-05 (SCA-6956 RULING comment); every hop
-# still needs the health gate, Play Vitals >= 20 users and the observation window.
+# needs the observation window and health gate; full sample floors apply at 10% and above.
 ANDROID_ROLLOUT_CEILINGS = {1698: Decimal("1")}
 # Apple's phased release starts at 1% and reaches 100% only on day 7, and its
 # schedule is not customizable. The train therefore releases to everyone once
@@ -650,8 +644,8 @@ def ios_phased_release_action(
 ) -> tuple[str, str]:
     """Return (action, reason) for the live iOS phased rollout: complete | pause | hold | none.
 
-    A confirmed breach pauses immediately. A health HOLD pauses an active
-    rollout once its observation window has elapsed. Resumption is operator-owned.
+    A confirmed breach pauses immediately. A health HOLD at the jump window
+    leaves Apple's native phased rollout active. Resumption is operator-owned.
     """
     now = now or datetime.now(timezone.utc)
     try:
@@ -678,7 +672,7 @@ def ios_phased_release_action(
     if age_hours < IOS_PHASED_JUMP_HOURS:
         return "none", f"phased rollout is {age_hours:.1f}h old (< {IOS_PHASED_JUMP_HOURS:g}h observation window)"
     if verdict.should_hold:
-        return "pause", f"AUTO-PAUSE on health HOLD at {age_hours:.1f}h: {verdict.summary}"
+        return "hold", f"phased jump held at {age_hours:.1f}h: {verdict.summary}"
     return "complete", f"phased rollout is {age_hours:.1f}h old; releasing to everyone"
 
 
@@ -1474,7 +1468,7 @@ def run_ios(
             msg = f"AUTO_PAUSED: ios {state.live_version} phased rollout paused ({jump_reason})"
             log(msg)
             raise TrainError(msg)
-        if phased_action == "hold":
+        if phased_action == "hold" and advance_only:
             return f"ios=hold ({jump_reason})"
         if phased_action == "complete":
             if dry_run:
@@ -1874,6 +1868,20 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
         production = promote.play_track(client, edit_id, "production")
     except promote.PromotionError as exc:
         raise TrainError(str(exc)) from exc
+    staged = existing_production_staged(production)
+    current = None
+    codes = []
+    if staged is not None:
+        fraction = staged.get("userFraction")
+        current = float(fraction) if isinstance(fraction, (int, float)) else None
+        try:
+            codes = promote.release_codes(staged)
+        except promote.PromotionError:
+            pass
+        # Seed telemetry even when the rollout is parked. A PostHog failure
+        # is logged by the sync and must not stop the watch or the auto-brake.
+        if len(codes) == 1 and current is not None and 0 < current < 1:
+            _sync_canary_builds(codes, platform="android", dry_run=dry_run, preserve_existing=True)
     retained_base = ()
     if automatic_review:
         releases = _releases(production, "production")
@@ -1895,7 +1903,6 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
         except TrainError:
             promote.discard_play_edit(client, edit_id)
             raise
-    staged = existing_production_staged(production)
     if staged is None and not _sync_canary_builds([], platform="android", dry_run=dry_run):
         promote.discard_play_edit(client, edit_id)
         raise TrainError("PostHog could not verify pruning completed Android builds from canaryBuilds")
@@ -1912,12 +1919,6 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             else None
         )
         raw_codes = staged.get("versionCodes")
-        current = staged.get("userFraction")
-        current = float(current) if isinstance(current, (int, float)) else None
-        try:
-            codes = promote.release_codes(staged)
-        except promote.PromotionError:
-            codes = []
         if len(codes) != 1:
             fraction_text = f"{current:.2%}" if current is not None else "unknown"
             reason = f"codes {raw_codes!r} at {fraction_text}; ambiguous version codes"
@@ -1961,7 +1962,11 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
         # Evaluate auto-brake BEFORE ceiling hold and receipt stamping so even a
         # ceiling-capped rollout (e.g. 1698 at 1%) is halted immediately on a
         # confirmed Play Vitals or capture-health breach (F6).
-        hop_verdict = evaluate_rollout_health("android", build=codes[0], stage="hop")
+        # Existing sub-10% releases get the same thin-sample gate as new
+        # admissions to 10%. Subsequent hops require the full sample floors.
+        hop = next((step for step in STAGED_ROLLOUT_LADDER if step > current + 1e-9), None)
+        stage = "admit" if hop == STAGED_ROLLOUT_FRACTION else "hop"
+        hop_verdict = evaluate_rollout_health("android", build=codes[0], stage=stage)
         if hop_verdict.should_halt:
             try:
                 notes = _staged_release_notes(staged) or promote.require_notes(
@@ -2012,7 +2017,6 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             raise TrainError(msg)
         # A publication stamp also writes the staged release. Hold before that
         # write when the next ladder step has no authorization.
-        hop = next((step for step in STAGED_ROLLOUT_LADDER if step > current + 1e-9), None)
         ceiling_hold = _android_ceiling_hold(codes[0], current, hop if hop is not None else current)
         if ceiling_hold:
             promote.discard_play_edit(client, edit_id)
@@ -2264,14 +2268,13 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             return f"android=completed {staged_version} {codes[0]} 100%"
         if automatic_review:
             _observe_android_publication(client, next_name, codes, hop, staged_version, notes)
-        _sync_canary_builds([codes[0]], platform="android", dry_run=dry_run)
         log(f"Android production staged now {staged_version} {codes[0]} at {hop:.0%}")
         return f"android=staged {staged_version} {codes[0]} @{hop:.0%}"
     if advance_only:
         # The advance mode only moves a rollout that is already in flight.
         # Starting one from a candidate is the daily gate's audited job: with
         # no staged release, falling through would put an unaudited build at
-        # 1% of production (the watch passes no pin).
+        # production (the watch passes no candidate pin).
         waiting = f"; candidate {candidate.version} ({candidate.version_code}) waits for the gate" if candidate else ""
         log(f"Android live {live}; no staged rollout in flight{waiting}")
         return f"android=advance (no staged rollout in flight{waiting})"
@@ -2294,6 +2297,11 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             f"TRAIN_PIN_ANDROID {'none' if pin.is_none else f'{pin.version}/{pin.build}'} does not match the selected "
             f"candidate {candidate.version}/{candidate.version_code}; refusing to release an unaudited build"
         )
+    if STAGED_ROLLOUT_FRACTION is not None and int(candidate.version_code) in ANDROID_ROLLOUT_CEILINGS:
+        ceiling_hold = _android_ceiling_hold(candidate.version_code, 0, STAGED_ROLLOUT_FRACTION)
+        if ceiling_hold:
+            promote.discard_play_edit(client, edit_id)
+            return f"android=hold ({candidate.version_code}: {ceiling_hold})"
     if not _sampling_ready(candidate.version_code, platform="android", dry_run=dry_run):
         promote.discard_play_edit(client, edit_id)
         return f"android=hold (unverified PostHog sampling for {candidate.version_code})"
@@ -2315,7 +2323,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             return f"android=leave draft {candidate.version} ({candidate.version_code})"
         # A legacy queue-for-human train left the selected code sitting in
         # a Play draft. In staged posture the same code converts straight
-        # into the 1% rollout (the track PUT replaces the draft) instead
+        # into the staged rollout (the track PUT replaces the draft) instead
         # of being idempotently re-left for a human on every run.
         log(
             f"Android production draft already carries {candidate.version} ({candidate.version_code}); "

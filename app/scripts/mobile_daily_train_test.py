@@ -3,7 +3,7 @@
 
 The self-driving posture (2026-10-14): iOS submits AFTER_APPROVAL with the
 phased-release brake (pausable in App Store Connect), Android writes a staged
-production rollout at 5% (haltable in Play Console). An approved but
+production rollout at 10% (haltable in Play Console). An approved but
 unreleased iOS version blocks the train for a human: Apple refuses to cancel
 its COMPLETE review submission.
 """
@@ -391,27 +391,34 @@ class RunIOSTests(unittest.TestCase):
         health.assert_not_called()
         submit.assert_not_called()
 
-    def test_watch_pauses_on_ios_hold_and_a_later_clean_run_leaves_it_paused(self):
+    def test_watch_leaves_ios_active_on_hold_and_completes_after_health_recovers(self):
         phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
         verdict = train.release_health.HealthVerdict("ios", "1333", "hop", "hold", "thin sample", ())
 
-        def pause_phase(_):
-            phased["attributes"]["phasedReleaseState"] = "PAUSED"
-
         with patch.object(train, "ios_phased_release", return_value=phased), patch.object(
             train, "evaluate_rollout_health", return_value=verdict
-        ) as health, patch.object(train, "_pause_phased_release", side_effect=pause_phase) as pause, patch.object(
+        ) as health, patch.object(train, "_pause_phased_release") as pause, patch.object(
             train, "_complete_phased_release"
         ) as complete:
-            with self.assertRaisesRegex(train.TrainError, "AUTO_PAUSED:.*AUTO-PAUSE on health HOLD.*thin sample"):
-                train.run_ios(dry_run=False, release_date="2026-10-06", advance_only=True, asc=FakeASC(live_responses()))
-            health.reset_mock()
+            result = train.run_ios(dry_run=False, release_date="2026-10-06", advance_only=True, asc=FakeASC(live_responses()))
+            self.assertIn("ios=hold", result)
+            self.assertIn("thin sample", result)
+            pause.assert_not_called()
+            complete.assert_not_called()
+
             health.return_value = _green_health("ios", build="1333")
             result = train.run_ios(dry_run=False, release_date="2026-10-06", advance_only=True, asc=FakeASC(live_responses()))
-        self.assertIn("PAUSED", result)
-        pause.assert_called_once_with("live")
-        complete.assert_not_called()
-        health.assert_not_called()
+        self.assertIn("released to everyone", result)
+        pause.assert_not_called()
+        complete.assert_called_once_with("live")
+
+    def test_live_phase_health_hold_allows_a_daily_candidate_to_be_evaluated(self):
+        with patch.object(train, "ios_phased_release_action", return_value=("hold", "thin sample")), patch.object(
+            train, "ios_phased_release_paused", return_value=False
+        ), patch.object(train, "ios_build_beta_soak_ready", return_value=(False, "missing receipt")) as soak:
+            result = train.run_ios(dry_run=False, release_date="2026-10-06", asc=FakeASC(live_responses()))
+        self.assertIn("waiting-beta-soak", result)
+        soak.assert_called_once_with("b1334", dry_run=False)
 
     def test_dry_run_reads_everything_and_mutates_nothing(self):
         asc = FakeASC(live_responses())
@@ -1017,31 +1024,12 @@ class ReleaseNotesTests(unittest.TestCase):
         fake.collect.assert_not_called()
 
 
-class ExposureParityTests(unittest.TestCase):
-    """Android and iOS must reach full exposure on the same clock.
-
-    The two platforms ramp differently — Apple's phased release jumps once at
-    IOS_PHASED_JUMP_HOURS, Play takes a hop per ROLLOUT_HOP_MIN_HOURS — so the
-    parity is a numeric identity that nothing else in the train enforces. A
-    future edit to either constant would silently put Android on a different
-    schedule than iOS, which is exactly the drift an operator would only
-    notice days later in the store consoles.
-    """
-
-    def test_the_ladder_starts_at_the_staging_fraction_and_only_widens(self):
-        ladder = train.STAGED_ROLLOUT_LADDER
-        self.assertEqual(ladder[0], train.STAGED_ROLLOUT_FRACTION)
-        self.assertEqual(ladder[-1], 1.0)
-        self.assertEqual(list(ladder), sorted(ladder))
-        self.assertEqual(len(set(ladder)), len(ladder))
-
-    def test_android_reaches_full_exposure_on_the_ios_clock(self):
-        hops = len(train.STAGED_ROLLOUT_LADDER) - 1
-        self.assertEqual(
-            hops * train.ROLLOUT_HOP_MIN_HOURS,
-            train.IOS_PHASED_JUMP_HOURS,
-            "the Android ladder and the iOS phased jump must cover the same exposure window",
-        )
+class ReleaseExposureTests(unittest.TestCase):
+    def test_android_starts_at_ten_percent_and_takes_two_four_hour_hops(self):
+        self.assertEqual(train.STAGED_ROLLOUT_FRACTION, 0.10)
+        self.assertEqual(train.STAGED_ROLLOUT_LADDER, (0.10, 0.50, 1.0))
+        self.assertEqual(train.ROLLOUT_HOP_MIN_HOURS, 4)
+        self.assertEqual(train.IOS_PHASED_JUMP_HOURS, 12)
 
 
 class AndroidTests(unittest.TestCase):
@@ -1596,7 +1584,10 @@ class AndroidTests(unittest.TestCase):
             ), patch.object(train, "_sync_canary_builds", return_value=False) as sync:
                 with self.assertRaisesRegex(train.TrainError, "completed-build canary prune"):
                     train.run_android(dry_run=False, release_date="2026-10-06")
-        sync.assert_called_once_with([], platform="android", dry_run=False)
+        sync.assert_has_calls([
+            call(["1340"], platform="android", dry_run=False, preserve_existing=True),
+            call([], platform="android", dry_run=False),
+        ])
         client.edits().tracks().update.assert_called_once()
         client.edits().commit.assert_called_once()
 
@@ -2356,7 +2347,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
         self.assertEqual(action, "pause")
         self.assertIn("AUTO-PAUSE", reason)
 
-    def test_ios_phased_rollout_starts_pausing_for_health_hold_at_12_hours(self):
+    def test_ios_phased_rollout_holds_the_jump_on_health_hold_at_12_hours(self):
         phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
         hold_verdict = train.release_health.HealthVerdict("ios", "1360", "hop", "hold", "PostHog HTTP 503", ())
         with patch.object(train, "ios_phased_release", return_value=phased), patch.object(
@@ -2365,7 +2356,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
             before, _ = train.ios_phased_release_action("live-id", now=datetime(2026, 1, 1, 11, 59, tzinfo=timezone.utc))
             action, reason = train.ios_phased_release_action("live-id", now=datetime(2026, 1, 1, 12, tzinfo=timezone.utc))
         self.assertEqual(before, "none")
-        self.assertEqual(action, "pause")
+        self.assertEqual(action, "hold")
         self.assertIn("PostHog HTTP 503", reason)
 
     def test_promote_ios_beta_assigns_newest_build_and_is_idempotent(self):
@@ -2820,7 +2811,7 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         )
         releases = self.client.edits().tracks().update.call_args.kwargs["body"]["releases"]
         self.assertTrue(releases[0]["name"].endswith(train.ANDROID_AUTO_REVIEW))
-        self.assertEqual(releases[0]["userFraction"], 0.01)
+        self.assertEqual(releases[0]["userFraction"], 0.10)
         self.assertEqual(releases[1], self.production["releases"][0])
 
     def test_self_gated_admission_without_pin_submits_when_health_passes_and_blocks_on_breach(self):
@@ -2984,6 +2975,40 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
             packageName=promote.PACKAGE_NAME, editId="edit", changesInReviewBehavior="ERROR_IF_IN_REVIEW",
         )
 
+    def test_legacy_build_uses_thin_admission_then_requires_full_samples(self):
+        name = STALE_RECEIPT_NAME.replace("1.0.554", "1.0.605") + train.ANDROID_AUTO_ROLLOUT
+        self.staged(name)
+        staged = self.production["releases"][-1]
+        staged["versionCodes"] = ["1698"]
+        self.lifecycle(name, train.PLAY_PUBLISHED, 1698)
+
+        def health(platform, *, build, stage):
+            return train.release_health.HealthVerdict(
+                platform, build, stage, "proceed" if stage == "admit" else "hold", "thin sample", ()
+            )
+
+        with patch.object(train, "evaluate_rollout_health", side_effect=health) as gate, patch.object(
+            train, "_sync_canary_builds", return_value=False
+        ) as sync:
+            result = train.run_android(dry_run=False, release_date="2026-10-06", advance_only=True)
+            self.assertIn("1698 @10%", result)
+            gate.assert_called_once_with("android", build="1698", stage="admit")
+            sync.assert_called_once_with(["1698"], platform="android", dry_run=False, preserve_existing=True)
+            update = self.client.edits().tracks().update
+            self.assertEqual(update.call_args.kwargs["body"]["releases"][0]["userFraction"], 0.10)
+
+            for fraction in (0.10, 0.10 - 1e-10):
+                with self.subTest(fraction=fraction):
+                    staged["userFraction"] = fraction
+                    update.reset_mock()
+                    gate.reset_mock()
+                    sync.reset_mock()
+                    result = train.run_android(dry_run=False, release_date="2026-10-06", advance_only=True)
+                    self.assertIn("1698 @10% held on release health (thin sample)", result)
+                    gate.assert_called_once_with("android", build="1698", stage="hop")
+                    sync.assert_called_once_with(["1698"], platform="android", dry_run=False, preserve_existing=True)
+                    update.assert_not_called()
+
     def test_later_fraction_observes_a_full_window_after_delayed_publication(self):
         name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_REVIEW
         self.staged(name)
@@ -3005,7 +3030,7 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.assertIn("window 4h", self.run_train())
         update.assert_not_called()
 
-    def test_prompt_publication_completes_the_ladder_in_three_watches(self):
+    def test_prompt_publication_completes_the_ladder_in_two_watches(self):
         first_tick = datetime(2026, 10, 6, tzinfo=timezone.utc)
         now = first_tick
 
@@ -3039,9 +3064,9 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
             patch.object(train.time, "sleep", side_effect=wait),
             patch.object(promote, "open_play_edit", return_value="fresh-edit"),
         ):
-            self.assertIn("@1%", self.run_train())
+            self.assertIn("@10%", self.run_train())
             self.assertTrue(self.production["releases"][0]["name"].endswith(train.ANDROID_AUTO_ROLLOUT))
-            for step, percentage in enumerate((10, 50, 100), start=1):
+            for step, percentage in enumerate((50, 100), start=1):
                 now = first_tick + timedelta(hours=4 * step, seconds=-5)
                 result = train.run_android(dry_run=False, release_date="2026-10-06", advance_only=True)
                 self.assertIn(f"{percentage}%", result)
@@ -3077,7 +3102,7 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.client.edits().tracks().update.assert_not_called()
         self.client.edits().commit.assert_not_called()
 
-    def test_explicit_held_error_falls_back_at_one_percent(self):
+    def test_explicit_held_error_falls_back_at_ten_percent(self):
         error = RuntimeError("Set the query parameter changesNotSentForReview to true.")
         error.resp = Mock(status=400)
         self.client.edits().commit().execute.side_effect = [error, {}]
