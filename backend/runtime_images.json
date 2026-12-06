@@ -552,6 +552,8 @@
         "google.api_core.retry.Retry",
         "google.auth",
         "google.auth.credentials",
+        "google.auth.exceptions",
+        "google.auth.exceptions.GoogleAuthError",
         "google.auth.transport",
         "google.auth.transport.requests",
         "google.auth.transport.requests.AuthorizedSession",
