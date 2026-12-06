@@ -131,7 +131,7 @@ fi
   cd app
   "$FLUTTER" pub get
 )
-bash scripts/dev-harness/generate-app-env.sh
+FLUTTER_BIN="$FLUTTER" bash scripts/dev-harness/generate-app-env.sh
 
 elapsed=$((SECONDS - STARTED))
 echo "lane-bootstrap: done in ${elapsed}s"

@@ -17,10 +17,16 @@ if [[ -f "$APP/lib/env/dev_env.g.dart" && -f "$APP/lib/env/prod_env.g.dart" ]]; 
   exit 0
 fi
 
+FLUTTER_BIN="${FLUTTER_BIN:-$(command -v flutter 2>/dev/null || true)}"
+if [[ ! -x "$FLUTTER_BIN" ]]; then
+  echo "FAIL: no Flutter executable found. Install Flutter or pass its path in FLUTTER_BIN." >&2
+  exit 1
+fi
+
 echo "generate-app-env: running build_runner (no --delete-conflicting-outputs, no --build-filter)"
 (
   cd "$APP"
-  flutter pub run build_runner build
+  "$FLUTTER_BIN" pub run build_runner build
 )
 
 # If build_runner still unlinks a tracked file, put it back. gitignored envied
