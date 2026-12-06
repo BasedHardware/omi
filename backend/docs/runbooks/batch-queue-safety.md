@@ -98,19 +98,21 @@ a lost holder hands over within 60 seconds, excluding IO/runtime delays. A metri
 scrape can refresh earlier. Longer configured tick/reservation values can exceed
 that target; keep their combined effective cadence within 60 seconds.
 
-GPU workers retain per-pod sampling because the adapter gates each pod's
-GPU busy-time metric on sampler freshness. Electing a single worker would remove
-other healthy pods from that signal. Only process index 0 samples; its independent
-15-second loop now runs fleet queue queries every 60 seconds, including capacity
-counts. Timeliness, projection, lifecycle and local event gauges keep their prior
-schedules. Queue ages/counts stop exporting after 60 seconds without a successful
-sample, even when the refresh task stops; capacity retains its independent success
-clock. Failed and never-observed samples cannot become fresh zeroes. The adapter's
-existing `< 60` freshness filter still rejects cached stale scrapes; a delayed
-GPU query can briefly make its queue demand signal unavailable, retaining capacity.
-GPU busy-time instead uses the independent per-instance sampler heartbeat, still
-updated by the 15-second loop (plus IO); the adapter accepts the old queue clock
-as well for mixed-version fleets and rollback. Both clocks retain a 60s bound.
+GPU workers elect one `worker_queue_metrics` holder per store namespace with a
+30-second lease. Only process index 0 in each pod participates. Its independent
+15-second loop publishes the pod's sampler heartbeat for the GPU busy-time HPA
+signal. The holder samples queue age and ready capacity every 45 seconds plus IO,
+and also samples worker lifecycle gauges. It renews its lease during slow
+refreshes. Lease-store errors retain advisory fail-open behavior. Timeliness,
+projection and local event gauges keep their prior schedules.
+
+Queue ages and capped HPA counts stop exporting when the holder loses its lease
+or the last successful sample reaches 60 seconds. Capacity retains its independent
+success clock. Failed and never-observed samples cannot become fresh zeroes.
+With the SCA-6363 cap enabled, the same holder takes the uncapped dashboard count
+on the first refresh at least 300 seconds after its previous uncapped sample.
+The adapter still rejects stale queue data. For mixed-version fleets, it accepts
+the old queue clock as a fallback for the per-pod GPU busy-time heartbeat.
 
 The queue-age and over-SLA Grafana rules (`alerts/batch-timeliness.json`,
 `alerts/batch-queue-safety.json`) use `max`/any-instance semantics, as do the
@@ -119,9 +121,10 @@ found in the repository. The 2h timeliness sampler is unchanged. Its observed-at
 staleness rules remain independent of this queue sampler.
 
 Rollback: set `"batch_metrics_oldest_leader": 0` in the existing
-`FIRESTORE_READ_LEVERS` JSON map, preserving other entries. This bypasses election,
-GPU throttling and export expiry, restoring the prior per-instance behavior and
-existing adapter freshness checks. There is no new environment variable.
+`FIRESTORE_READ_LEVERS` JSON map, preserving other entries. Each pod then samples
+queue age and HPA capacity on its 15-second loop, and the pump lease controls
+the live-ready and uncapped dashboard counts. The adapter still checks freshness.
+There is no new environment variable.
 
 ## 2026-11-08 production import preparation
 
@@ -131,9 +134,10 @@ cadence at approximately 514s; the prior 120s arm was a false positive. This
 alert-only budget does not alter producer cadence or adapter freshness. Other
 query arms remain unchanged. Read back the 900s expression after import.
 
-`omi-batch-unit-unpublished-2h` lands paused for the known backlog. Its threshold
-and source freshness gates are unchanged. Unpause only after #24731/#24893
-drain work ships and both fresh sources stay below 7200s for 24h with no blind
-scan, via a separate owner-approved change. Missing/stale samples cannot prove
-recovery. Full import disposition and the five paused UIDs are in
-[the pipeline alert runbook](../../charts/monitoring/batch-projection/pipeline-alerts.md#production-import-disposition-lead2-ruling-699300-2026-11-08t1513z).
+`omi-batch-unit-unpublished-2h` was paused at the 2026-11-08 import for the
+known backlog. SCA-2116 enables the rule in source at page tier and sets its
+repeat to 24h. The December 1 counts-only replay estimates one notification
+for the observed sustained breach. The threshold and source freshness gates
+are unchanged. The rule's annotations carry the disposition and review date.
+The scoped production apply and the other four UIDs are covered in
+[the pipeline alert runbook](../../charts/monitoring/batch-projection/pipeline-alerts.md#sca-2116-five-page-alarm-disposition).

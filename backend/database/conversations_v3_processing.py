@@ -1,6 +1,7 @@
 """Conversation summary persistence and content-scoped retry fences."""
 
-from database import conversations_v3_leases as leases
+from database import conversations_v3_leases as leases, summary_auto_retry_arm
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.conversations_v3_fence import permits_native_source, wake_repairs
 from utils.conversations.v3.finish_stamp import (
     FINALIZATION_FINISH_OBSERVED_AT,
@@ -319,11 +320,13 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
                 **({policy.NATIVE_MANUAL_NOTES_VISIBILITY: visibility_receipt} if visibility_receipt else {}),
                 **({'v3_created_pending': True} if armed else {}),
                 **clearing,
+                **metrics.first_title_stamp(current, patch, datetime.now(timezone.utc)),
             },
         )
         return armed
 
-    armed = run_preloaded_transaction_with_contention_retry(client, persist)
+    with bump_conversation_epoch(uid, cid, writer=EpochWriter.V3_PROJECTION):
+        armed = run_preloaded_transaction_with_contention_retry(client, persist)
     wake_repairs(uid, repairs)
     if armed is _STALE_NATIVE_SOURCE:
         raise Conflict('summary_source_changed')
@@ -353,9 +356,16 @@ def settle_processing(
     word_floor_outcomes: tuple[bool, bool] | None = None,
     tail_words: int | None = None,
     memory_hash: str | None = None,
+    end_requested_at: datetime | None = None,
+    end_tapped_at: datetime | None = None,
     firestore_client=None,
 ):
     """Settle one processing attempt; `notes` marks a completed notes write (arms the created delivery).
+
+    ``end_requested_at`` is the arrival of the End request that ended this conversation
+    (utils/conversations/v3/end_requests.py), for every account. It is stamped once, in this same write, on
+    a row that does not carry it yet; nothing but measurement reads it. None writes nothing.
+    ``end_tapped_at`` is the tap instant that request carried, stamped only together with it.
 
     ``memory_hash`` is set when this pass left memory extraction out for its own stage
     (utils/conversations/v3/handoff.py): the settle then arms ``v3_memory_pending`` for the content the
@@ -484,6 +494,14 @@ def settle_processing(
                 **(memory_patch(memory_hash) if memory_hash and not skipped and not row.get('deleted') else {}),
                 # First settlement only: a late rewrite re-settles the same row and must not count again.
                 **({'v3_manual_end_home_counted': True} if manual_visibility is not None else {}),
+                **(
+                    {
+                        metrics.END_REQUESTED_FIELD: end_requested_at,
+                        **({metrics.END_TAPPED_FIELD: end_tapped_at} if end_tapped_at is not None else {}),
+                    }
+                    if end_requested_at is not None and not skipped and not row.get(metrics.END_REQUESTED_FIELD)
+                    else {}
+                ),
             },
         )
         first = None if row.get('v3_notes_written') else 'notes' if written else 'no_notes' if settled else None
@@ -1063,10 +1081,12 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
     fingerprint = processing_hash(row)
 
     repairs = []
+    failed_row = {}
 
     @firestore.transactional
     def begin(tx):
         repairs.clear()
+        failed_row.clear()
         current = ref.get(transaction=tx).to_dict() or {}
         lease = held.get(transaction=tx).to_dict() or {}
         if lease.get('token') != token or lease.get('until', datetime.min.replace(tzinfo=timezone.utc)) <= datetime.now(
@@ -1093,7 +1113,9 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             else 0
         )
         if attempts >= 2:
-            tx.update(ref, failure_patch(retryable=bool(row.get('transcript_segments')), reason='attempts_exhausted'))
+            exhausted = failure_patch(retryable=bool(row.get('transcript_segments')), reason='attempts_exhausted')
+            tx.update(ref, exhausted)
+            failed_row.update({'id': row['id'], 'backfilled': current.get('backfilled'), **exhausted})
             return 'failed' if not current.get('v3_process_failed') else 'terminal'
         patch = {
             'v3_process_fingerprint': fingerprint,
@@ -1112,10 +1134,12 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
         tx.update(ref, patch)
         return True
 
-    result = run_preloaded_transaction_with_contention_retry(client, begin)
+    with bump_conversation_epoch(uid, row['id'], writer=EpochWriter.V3_PROJECTION):
+        result = run_preloaded_transaction_with_contention_retry(client, begin)
     wake_repairs(uid, repairs)
     if result == 'failed':
         metrics.safe_metric(lambda: metrics.terminal_failure('attempts_exhausted'))
+        summary_auto_retry_arm.arm_after_commit(uid, failed_row, firestore_client=client)
     if result in ('failed', 'terminal'):
         return TERMINAL
     return result is True
@@ -1139,11 +1163,13 @@ def fail_processing(uid, cid, token, revision, *, content_hash=None, retryable=T
 
     settle_enabled = terminal_settled.serving(uid)
     failed_row = {}
+    armed_row = {}
     repairs = []
 
     @firestore.transactional
     def fail(tx):
         failed_row.clear()
+        armed_row.clear()
         repairs.clear()
         snapshot = ref.get(transaction=tx)
         row = snapshot.to_dict() or {}
@@ -1160,20 +1186,21 @@ def fail_processing(uid, cid, token, revision, *, content_hash=None, retryable=T
         if row.get('sync_content_revision') != revision:
             if not content_hash or processing_hash(store.decode_row(uid, snapshot)) != content_hash:
                 raise Conflict('processing_source_changed')
-        tx.update(
-            ref,
-            terminal_settled.stamp(
-                row, failure_patch(retryable=retryable), now=datetime.now(timezone.utc), enabled=settle_enabled
-            ),
-        )
+        patch = failure_patch(retryable=retryable)
+        tx.update(ref, terminal_settled.stamp(row, patch, now=datetime.now(timezone.utc), enabled=settle_enabled))
+        armed_row.update({'id': cid, 'backfilled': row.get('backfilled'), **patch})
         if not row.get('v3_notes_written'):
             failed_row.update(row)
         return not row.get('v3_process_failed')
 
-    changed = run_preloaded_transaction_with_contention_retry(client, fail)
+    with bump_conversation_epoch(uid, cid, writer=EpochWriter.V3_PROJECTION):
+        changed = run_preloaded_transaction_with_contention_retry(client, fail)
     wake_repairs(uid, repairs)
     if changed is _STALE_NATIVE_SOURCE:
         raise Conflict('processing_source_changed')
+    if changed and armed_row:
+        # A failed retry re-arms too; the sweep's per-input marker refuses a second attempt.
+        summary_auto_retry_arm.arm_after_commit(uid, armed_row, firestore_client=client)
     if changed:
         metrics.safe_metric(lambda: metrics.terminal_failure('processing'))
         if failed_row:

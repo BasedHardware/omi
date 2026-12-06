@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
@@ -14,6 +15,7 @@ import yaml
 
 from utils.llm.prompt_cache import EXPLICIT_CACHE_BREAKPOINT, EXPLICIT_CACHE_OPTIONS
 
+OUTLINE_LANE = 'omi:auto:conversation-v3-outline'
 POLICY_FILE = Path(__file__).resolve().parents[1] / 'config' / 'cache_policies.yaml'
 INTERNAL_POLICY = '_gateway_cache_policy'
 
@@ -82,10 +84,17 @@ def estimated_prefix_tokens(prefix: object, tools: object = None) -> int:
     return len(json.dumps([prefix, tools], ensure_ascii=False, separators=(',', ':'))) // 4
 
 
+def _outline_explicit_cache_enabled() -> bool:
+    """Kill switch: LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE=off returns the outline lane to implicit caching."""
+    return os.getenv('LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE', 'true').strip().lower() not in {'off', 'false', '0', 'no'}
+
+
 def apply_lane_cache_policy(request: dict[str, Any], *, lane: str, provider: str, model: str) -> None:
     from utils.llm.model_config import uses_explicit_cache_and_chat_sanitizer
 
     policy = lane_cache_policy(lane, provider=provider)
+    if lane == OUTLINE_LANE and policy == 'explicit' and not _outline_explicit_cache_enabled():
+        policy = 'implicit'
     seed = lane in {'omi:auto:dream-reasoning', 'omi:auto:chat-agent'} or 'session' in lane
     messages = request.get('messages', [])
     prefix, _ = split_prefix(messages, seed=seed)

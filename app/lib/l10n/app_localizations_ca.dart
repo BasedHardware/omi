@@ -9,6 +9,13 @@ class AppLocalizationsCa extends AppLocalizations {
   AppLocalizationsCa([String locale = 'ca']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Comparteix informes de fiabilitat de la gravació';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Envia les hores de gravació, l’estat de les pujades i el de l’aparell al suport d’Omi per investigar gravacions que falten. Els informes no inclouen àudio ni transcripcions.';
+
+  @override
   String get sessionExpiredSignInAgain => 'La sessió ha caducat — torna a iniciar la sessió.';
 
   @override
@@ -218,34 +225,34 @@ class AppLocalizationsCa extends AppLocalizations {
   String get tapSyncToStart => 'Toqueu Sincronitzar per començar';
 
   @override
-  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+  String get pendantStopQuestionTitle => 'Per què heu deixat de portar el penjoll?';
 
   @override
-  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+  String get pendantStopReasonUncomfortable => 'Incòmode de portar';
 
   @override
-  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+  String get pendantStopReasonHabit => 'Ho oblidava o no hi vaig agafar mai el costum';
 
   @override
-  String get pendantStopReasonCharging => 'Charging is a hassle';
+  String get pendantStopReasonCharging => 'Carregar-lo és una molèstia';
 
   @override
-  String get pendantStopReasonValue => 'Not useful enough';
+  String get pendantStopReasonValue => 'No és prou útil';
 
   @override
-  String get pendantStopReasonDevice => 'A device problem';
+  String get pendantStopReasonDevice => 'Un problema amb el dispositiu';
 
   @override
-  String get pendantStopReasonOther => 'Other';
+  String get pendantStopReasonOther => 'Altres';
 
   @override
-  String get pendantStopOptionalNote => 'Add a note (optional)';
+  String get pendantStopOptionalNote => 'Afegiu una nota (opcional)';
 
   @override
-  String get pendantStopSendNote => 'Send note';
+  String get pendantStopSendNote => 'Envia la nota';
 
   @override
-  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+  String get pendantStopQuestionThanks => 'Gràcies per compartir els vostres comentaris';
 
   @override
   String get pendantNotConnected => 'Penjoll no connectat. Connecteu-lo per sincronitzar.';
@@ -1463,9 +1470,6 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'Gratuït a Omi. Pagues directament al proveïdor de transcripció.';
-
-  @override
-  String get freeMinutesMonth => '300 minuts gratuïts/mes inclosos. Il·limitat amb ';
 
   @override
   String get omiUnlimited => 'Omi Il·limitat';
@@ -9228,8 +9232,10 @@ class AppLocalizationsCa extends AppLocalizations {
   String get syncCardThrottlePaused => 'La sincronització s\'ha pausat breument — es reprendrà automàticament';
 
   @override
-  String get syncCardBackendBusy =>
-      'Els servidors d\'Omi estan saturats — els enregistraments se sincronitzaran quan hi hagi capacitat disponible';
+  String get syncCardBackendBusy => 'Pujades en pausa de moment';
+
+  @override
+  String get syncCardPausedOnPhone => 'El teu àudio està desat en aquest telèfon.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'No s\'ha pogut determinar la versió actual del firmware';
@@ -12013,6 +12019,19 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Actualitza Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'La versió $version està llesta';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version està llest';
+  }
+
+  @override
   String get updateAvailableTitle => 'Actualització disponible';
 
   @override
@@ -13399,10 +13418,6 @@ class AppLocalizationsCa extends AppLocalizations {
   String get connectAnAgent => 'Connecta un agent';
 
   @override
-  String get connectAnAgentSubtitle =>
-      'Obtén una indicació de configuració per a Claude, ChatGPT, Codex o qualsevol agent';
-
-  @override
   String syncCardSyncingAmount(String amount) {
     return 'Sincronitzant $amount d\'àudio';
   }
@@ -13637,29 +13652,6 @@ class AppLocalizationsCa extends AppLocalizations {
   String get activityAttentionSemantics => 'Activitat, requereix atenció';
 
   @override
-  String get connectAgentHeadline => 'Fes servir la memòria d\'Omi a ChatGPT i als teus agents d\'IA';
-
-  @override
-  String get connectAgentIntro =>
-      'Connecta-ho una vegada. Després pregunta\'ls sobre les teves converses, records i tasques.';
-
-  @override
-  String get connectAgentOneTap => 'Amb un toc';
-
-  @override
-  String get connectAgentComputerAgents => 'Agents amb el seu propi ordinador';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'Copia una sola indicació. Omi crea una clau només per a aquell agent i l\'envia de manera segura.';
-
-  @override
-  String get connectAgentOtherAgent => 'Un altre agent';
-
-  @override
-  String get connectAgentKeyActive => 'Clau activa';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'Darrer ús: $time';
   }
@@ -13677,26 +13669,13 @@ class AppLocalizationsCa extends AppLocalizations {
   String get connectChatGptTitle => 'Connecta ChatGPT';
 
   @override
-  String get connectChatGptSubtitle =>
-      'Triga uns 30 segons. Ho aproves dins de ChatGPT i funciona al telèfon i a l\'ordinador.';
-
-  @override
   String get connectChatGptStepOpen => 'Obrim Omi a ChatGPT';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPT s\'obre directament a la pàgina de l\'aplicació Omi.';
 
   @override
   String get connectChatGptStepApprove => 'Toca «Connecta» i després inicia la sessió a Omi';
 
   @override
-  String get connectChatGptStepApproveBody => 'Fes servir el mateix compte que utilitzes aquí.';
-
-  @override
   String get connectChatGptStepReturn => 'Torna a Omi';
-
-  @override
-  String get connectChatGptStepReturnBody => 'Comprovem la connexió automàticament.';
 
   @override
   String get openChatGpt => 'Obre ChatGPT';
@@ -13734,25 +13713,9 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'Enganxa una sola indicació. $name configura Omi al seu propi ordinador.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle =>
-      'Enganxa una sola indicació. El teu agent configura Omi al seu propi ordinador.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return 'S\'ha creat la clau «$name»';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'La indicació conté un enllaç d\'un sol ús, no la clau. S\'obre una vegada i caduca en 1 hora. Pots revocar la clau aquí quan vulguis.';
-
-  @override
-  String get connectAgentPreparing => 'S\'està creant una clau i un enllaç segur…';
 
   @override
   String get connectAgentPrepareFailed => 'No s\'ha pogut crear la clau. Comprova la connexió i torna-ho a provar.';
@@ -13761,16 +13724,8 @@ class AppLocalizationsCa extends AppLocalizations {
   String get copyPrompt => 'Copia la indicació';
 
   @override
-  String get connectAgentNewLink => 'Ha caducat l\'enllaç? Crea\'n un de nou';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name està connectat';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$name té una clau d\'Omi. Revoca-la per tallar l\'accés. Pots tornar a connectar-lo quan vulguis.';
   }
 
   @override
@@ -13784,41 +13739,10 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'Pregunta sobre aquesta conversa';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'Obre ChatGPT amb la pregunta a punt. Busca la conversa a través d\'Omi, així que no cal enganxar la transcripció.';
-
-  @override
-  String get askYourQuestion => 'La teva pregunta';
-
-  @override
-  String get askSuggestFollowUp => 'Redacta un correu de seguiment a partir d\'aquesta conversa.';
-
-  @override
-  String get askSuggestCommitments => 'A què em vaig comprometre en aquesta conversa?';
-
-  @override
-  String get askSuggestDoc => 'Converteix aquesta conversa en un document breu.';
-
-  @override
-  String get askInChatGpt => 'Pregunta a ChatGPT';
-
-  @override
-  String get copyForAnyApp => 'Copia per a qualsevol app';
-
-  @override
-  String get askConnectChatGptFirst => 'Connecta ChatGPT una vegada per preguntar-li sobre les teves converses.';
-
-  @override
   String get reconnect => 'Torna a connectar';
 
   @override
   String get chatGptNeedsReconnect => 'Necessita més accés. Torna a connectar-ho per solucionar-ho.';
-
-  @override
-  String get connectAgentWaiting => 'Esperant que l\'agent utilitzi la seva clau';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -16282,28 +16206,13 @@ class AppLocalizationsCa extends AppLocalizations {
   String get connectClaudeTitle => 'Connecta Claude';
 
   @override
-  String get connectClaudeSubtitle =>
-      'Trigaràs aproximadament un minut. Afegeix Omi a Claude una sola vegada i funcionarà al mòbil i a l\'ordinador.';
-
-  @override
   String get connectClaudeStepCopy => 'Copiem l\'enllaç del servidor d\'Omi';
-
-  @override
-  String get connectClaudeStepCopyBody => 'L\'enllaç serà al porta-retalls quan s\'obri Claude.';
 
   @override
   String get connectClaudeStepAdd => 'Enganxa\'l en un connector personalitzat';
 
   @override
-  String get connectClaudeStepAddBody =>
-      'Claude obrirà el formulari «Afegeix un connector personalitzat». Anomena\'l Omi i enganxa-hi l\'enllaç.';
-
-  @override
   String get connectClaudeStepApprove => 'Toca «Afegeix» i després «Connecta», i inicia la sessió a Omi';
-
-  @override
-  String get connectClaudeStepApproveBody =>
-      'Fes servir el mateix compte que aquí i torna després. Comprovarem la connexió automàticament.';
 
   @override
   String get connectClaudeOpen => 'Copia l\'enllaç i obre Claude';
@@ -16318,33 +16227,9 @@ class AppLocalizationsCa extends AppLocalizations {
   String get disconnectClaudeMessage => 'Claude ja no podrà llegir els teus records, converses ni tasques d\'Omi.';
 
   @override
-  String get connectAiPromptTitle => 'Porta Omi a la IA que ja fas servir';
-
-  @override
-  String get connectAiPromptSubtitle =>
-      'Connecta-la una vegada i després pregunta sobre les teves converses, records i tasques.';
-
-  @override
-  String get connectAiPromptChatGptDetail => 'Un toc';
-
-  @override
-  String get connectAiPromptClaudeDetail => 'Un minut aproximadament';
-
-  @override
-  String get connectAiPromptNoAiTools => 'No faig servir eines d\'IA';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'Si Claude et demana un OAuth Client ID, introdueix $clientId i deixa el secret del client en blanc.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return 'Pots connectar-t\'hi en qualsevol moment a Configuració › $destination.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor i més';
 
   @override
   String get connectAiPromptGearHint =>
@@ -16693,4 +16578,346 @@ class AppLocalizationsCa extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Posa Omi al carregador per actualitzar-lo. La lectura de la bateria podria estar desactualitzada.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Encara s\'està connectant · manteniu-lo al costat del telèfon';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Toqueu per tornar-ho a provar';
+
+  @override
+  String get pairingStopConnecting => 'Aturar la connexió';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Fora d\'abast ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Enregistrat';
+
+  @override
+  String get recapRecordedExplainer => 'Veus enregistrades a les converses d\'aquest resum.';
+
+  @override
+  String get recapScreenTimeTitle => 'Temps de pantalla';
+
+  @override
+  String get recapScreenTimeExplainer => 'Des d\'Omi per a Mac. Les pauses de més de 5 minuts no es compten.';
+
+  @override
+  String get recapNoMemories => 'No hi ha records nous en aquest resum.';
+
+  @override
+  String get recapNoTasks => 'No hi ha tasques noves en aquest resum.';
+
+  @override
+  String get newOwnerOfferTitle => 'Abans que te\'n vagis';
+
+  @override
+  String get newOwnerOfferSubtitle =>
+      'Aconsegueix el primer any d\'Omi Pro a un preu exclusiu per a nous propietaris, només aquesta vegada.';
+
+  @override
+  String get newOwnerOfferPeriod => 'el primer any';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Després, $regular/any. Cancel·la quan vulguis.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'L\'oferta acaba el $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Aprofita l\'oferta';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Avui es cobra $price. Es renova a $regular/any si no el cancel·les a Configuració > Pla i ús.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'El primer any de Pro per $price fins al $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Últim dia del preu per a nous propietaris';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'L\'oferta de $price pel primer any de Pro acaba el $date';
+  }
+
+  @override
+  String get connectAgentAdd => 'Afegeix un agent';
+
+  @override
+  String get connectAgentAddTitle => 'Afegeix un agent';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, el meu assistent…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Introduïu un nom per a l\'agent.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Utilitzeu $max caràcters o menys.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Utilitzeu un nom sense «(Omi app)».';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'Ja heu connectat un agent anomenat $name. Obriu-lo des de la llista.';
+  }
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'La clau s\'ha copiat. Enganxeu-la només a la caixa de secrets del vostre agent i, després, netegeu el porta-retalls.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Copiar la clau directament?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Qualsevol persona amb aquesta clau pot llegir els vostres records i converses d\'Omi fins que la revoqueu. Enganxeu-la només a la caixa de secrets de $name, mai en un xat.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Copia la clau';
+
+  @override
+  String get connectAgentKeyWhat => 'Clau';
+
+  @override
+  String get connectAgentYourAgents => 'Altres agents';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'Desconnectar $name?';
+  }
+
+  @override
+  String get connectMuseStepPrompt => 'Enganxeu la indicació a Muse';
+
+  @override
+  String get connectMuseStepClientId => 'Introduïu l\'ID de client d\'Omi';
+
+  @override
+  String get connectMuseStepApprove => 'Obriu l\'enllaç i inicieu la sessió a Omi';
+
+  @override
+  String get connectMuseCopyClientId => 'Copia l\'ID de client';
+
+  @override
+  String get connectMuseClientIdWhat => 'ID de client';
+
+  @override
+  String get homeAgentCardTitle => 'Connectar a Omi les eines d\'IA que ja utilitzeu';
+
+  @override
+  String get onboardingAiToolsTitle => 'Quina IA utilitzeu?';
+
+  @override
+  String get onboardingAiToolsOther => 'Altres';
+
+  @override
+  String get connectAgentAgents => 'Agents';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Esperant connexió';
+
+  @override
+  String get connectAgentLinkOnce => 'L\'enllaç funciona només un cop i caduca al cap d\'1 hora.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Nou enllaç';
+
+  @override
+  String get onboardingAiToolsNone => 'No utilitzo eines d\'IA';
+
+  @override
+  String get onboardingAiToolsPick => 'Trieu-ne una per connectar-la a Omi.';
+
+  @override
+  String get deviceLinkNotConnected => 'No connectat';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'No connectat des de $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device no és a prop';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Apropeu-lo o comproveu que està carregat';
+
+  @override
+  String get connectAgentIntroTitle => 'Connecta Omi als teus agents d’IA';
+
+  @override
+  String get onboardingAiToolsMemoryTitle => 'Dona memòria a la teva IA';
+
+  @override
+  String get onboardingAgentExample1 => 'La Priya vol la factura de Halvorsen per dijous. En preparo un esborrany?';
+
+  @override
+  String get onboardingAgentExample2 => 'En Marcus vol parlar de preus dimarts a les 10. Envio una invitació?';
+
+  @override
+  String get onboardingAgentExample3 =>
+      'La Dana diu que cal arreglar els primers passos per renovar. Redacto la resposta?';
+
+  @override
+  String get onboardingAgentExample4 => 'La Lena diu que la trobada d’equip es farà a Asheville. Canvio la reserva?';
+
+  @override
+  String get onboardingAgentExample5 =>
+      'En Joon vol el qüestionari de seguretat abans de la trucada amb Acme. L’enceto?';
+
+  @override
+  String get onboardingAgentExample6 =>
+      'L’Ines diu que el consell vol xifres de baixes, no d’ingressos. Refaig l’informe?';
+
+  @override
+  String get onboardingAgentExample7 =>
+      'En Tom ha passat la reunió individual a dimecres i vol abans l’esborrany del full de ruta.';
+
+  @override
+  String get onboardingAgentExample8 => 'En Kenji vol només cinc candidats per entrevistar abans del 14. Faig la tria?';
+
+  @override
+  String get onboardingAgentExample9 =>
+      'Vas quedar amb en Ben que li diries el preu del pilot després. Redacto la resposta?';
+
+  @override
+  String get onboardingAgentExample10 =>
+      'L’equip de la Rosa vol el pla de migració per escrit abans de la revisió de dilluns.';
+
+  @override
+  String get onboardingAgentExample11 => 'Dissabte és l’aniversari de la Mia. Va parlar d’una jaqueta blava. La busco?';
+
+  @override
+  String get onboardingAgentExample12 => 'L’àvia fa 90 anys al juny. Et recordo que li truquis aquella setmana?';
+
+  @override
+  String get onboardingAgentExample13 => 'En Jonah vol un kit de robot vermell per l’aniversari. El busco?';
+
+  @override
+  String get onboardingAgentExample14 => 'La Keiko actua dijous a les 18 h. Et moc la trucada d’aquella hora?';
+
+  @override
+  String get onboardingAgentExample15 => 'La germana d’en Ravi ve divendres. Vols idees per a un sopar de quatre?';
+
+  @override
+  String get onboardingAgentExample16 => 'El vostre aniversari és el 14 i vas dir que la Maren vol un tocadiscs.';
+
+  @override
+  String get onboardingAgentExample17 => 'La Hana t’ha demanat la recepta de massa mare. La hi envio?';
+
+  @override
+  String get onboardingAgentExample18 => 'La teva mare fa 60 anys a l’abril. Començo a planificar el viatge a Kyoto?';
+
+  @override
+  String get onboardingAgentExample19 => 'Vas prometre a la Noor les fotos de l’Eid. Les hi envio ara?';
+
+  @override
+  String get onboardingAgentExample20 => 'En Dev aterra divendres a les 9.40. Vas dir que el recolliries. Ho apunto?';
+
+  @override
+  String get onboardingAgentExample21 => 'El lampista ve dimarts de 8 a 12. Et reservo el matí?';
+
+  @override
+  String get onboardingAgentExample22 => 'El mecànic diu que cal fer els frens abans del març: 640 \$. T’ho recordo?';
+
+  @override
+  String get onboardingAgentExample23 =>
+      'La Sra. Okafor diu que cal dur el formulari de l’excursió dilluns. T’ho recordo?';
+
+  @override
+  String get onboardingAgentExample24 => 'Et pugen el lloguer a 1.850 \$ l’1 de febrer. Comprovo la data de l’avís?';
+
+  @override
+  String get onboardingAgentExample25 => 'Vas dir que no et queden ous ni llet de civada. Ho afegeixo a la llista?';
+
+  @override
+  String get onboardingAgentExample26 => 'Et van dir que el passaport caduca al maig. Engego la renovació?';
+
+  @override
+  String get onboardingAgentExample27 => 'Ara el piano és dijous a les 16.15. Canvio l’hora de recollir la Maia?';
+
+  @override
+  String get onboardingAgentExample28 => 'El veterinari diu que toca vacunar en Biscuit el 3 de març. Demano hora?';
+
+  @override
+  String get onboardingAgentExample29 => 'L’oficina de permisos tanca a les 16 h els divendres. Hi vas dijous?';
+
+  @override
+  String get onboardingAgentExample30 => 'El comptable vol els rebuts per al 31 de gener. Creo una carpeta?';
+
+  @override
+  String get onboardingAgentExample31 => 'Vas dir que volies aprendre portuguès. Hi dediquem 10 minuts al dia?';
+
+  @override
+  String get onboardingAgentExample32 => 'Vas dir que el ramen de la Cinquena és el millor de la ciutat. L’he desat.';
+
+  @override
+  String get onboardingAgentExample33 =>
+      'Has parlat tres cops de la marató aquesta setmana. Vols un pla d’entrenament?';
+
+  @override
+  String get onboardingAgentExample34 =>
+      'Tres persones t’han recomanat el mateix llibre sobre Kyoto. Ja és a la llista.';
+
+  @override
+  String get onboardingAgentExample35 => 'Vas dir que tornaries la trucada al pare. Et reservo 20 minuts diumenge?';
+
+  @override
+  String get onboardingAgentExample36 =>
+      'He desat la idea que vas tenir tornant a casa: una minibiblioteca al vestíbul.';
+
+  @override
+  String get onboardingAgentExample37 => 'Dijous vols preguntar a la Maia per la feina. Et preparo unes notes?';
+
+  @override
+  String get onboardingAgentExample38 => 'El resum de la classe té tres idees clau i la teva pregunta. El vols?';
+
+  @override
+  String get onboardingAgentExample39 => 'Al sopar vas dir que Lisboa va ser el 2019 i no el 2018. Ho comprovo?';
+
+  @override
+  String get onboardingAgentExample40 => 'Passejant vas dir a la Jen que li enviaries la recepta. La hi envio ara?';
+
+  @override
+  String get onboardingAgentExample41 =>
+      'La teva filla ha preguntat tres cops per la Lluna. Vols una resposta senzilla?';
+
+  @override
+  String get onboardingAgentExample42 => 'Del contractista en vas dir «el de la furgoneta». En vols el número?';
+
+  @override
+  String get onboardingAgentExample43 => 'Al passadís vas dir «Revisem el pressupost dijous». Ho poso al calendari?';
+
+  @override
+  String get onboardingAgentExample44 => 'Dissabte pensaves córrer els 5 km. Encara hi vas? T’ho recordo a les 6.30?';
+
+  @override
+  String get onboardingAgentExample45 =>
+      'Vas dir a l’Ana que el viatge a Berlín s’anul·lava. Cancel·lo la prereserva de l’hotel?';
+
+  @override
+  String get onboardingAgentExample46 =>
+      'Vas dir que el restaurant tailandès tanca a les 22 h. Són les 21.40. Hi truco?';
+
+  @override
+  String get onboardingAgentExample47 => 'Vas dir que l’alfàbrega es marceix. Et recordo que la reguis?';
 }

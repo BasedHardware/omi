@@ -288,6 +288,21 @@ class BleBridge implements BleFlutterApi {
   }
 
   @override
+  void onCharacteristicValuesBatched(
+    String peripheralUuid,
+    String serviceUuid,
+    String characteristicUuid,
+    List<Uint8List> values,
+  ) {
+    final key = peripheralUuid.toUpperCase();
+    final owner = _peripheralOwners[key];
+    for (final value in values) {
+      if (!identical(_peripheralOwners[key], owner)) return;
+      onCharacteristicValueUpdated(peripheralUuid, serviceUuid, characteristicUuid, value);
+    }
+  }
+
+  @override
   void onStateRestored(List<String> peripheralUuids) {
     Logger.debug('BleBridge: State restored for ${peripheralUuids.length} peripherals');
     stateRestoredCallback?.call(peripheralUuids);

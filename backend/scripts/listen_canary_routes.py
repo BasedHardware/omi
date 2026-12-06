@@ -23,21 +23,12 @@ SECOND_SLOT = BACKEND_ROOT + 'custom-domains-api-omi-me-backend-listen-slot-b-49
 SHARES = (0, *(stage.share for stage in STAGES), 100)
 
 
-def plan(snapshot: dict, incumbent: str, expected_share: int, target_share: int) -> dict:
+def listen_rule(snapshot: dict, matchers: list[dict]) -> dict:
     if snapshot['name'] != URL_MAP or not isinstance(snapshot['fingerprint'], str) or not snapshot['fingerprint']:
         raise ValueError('expected a fingerprinted production Listen URL map')
-    if incumbent not in (INCUMBENT, SECOND_SLOT):
-        raise ValueError('unknown incumbent backend')
-    candidate = SECOND_SLOT if incumbent == INCUMBENT else INCUMBENT
-    if expected_share not in SHARES or target_share not in SHARES:
-        raise ValueError('share is outside the reviewed stage plan')
-    if target_share and SHARES.index(target_share) != SHARES.index(expected_share) + 1:
-        raise ValueError('a forward change must advance one stage')
-
     hosts = [rule for rule in snapshot['hostRules'] if HOST in rule['hosts']]
     if len(hosts) != 1 or hosts[0]['hosts'] != [HOST]:
         raise ValueError('expected a Listen host rule exclusive to api.omi.me')
-    matchers = deepcopy(snapshot['pathMatchers'])
     matched = [matcher for matcher in matchers if matcher['name'] == hosts[0]['pathMatcher']]
     if len(matched) != 1 or matched[0].get('routeRules'):
         raise ValueError('expected one path-rule matcher for the Listen host')
@@ -47,6 +38,19 @@ def plan(snapshot: dict, incumbent: str, expected_share: int, target_share: int)
     rule = rules[0]
     if rule.get('urlRedirect'):
         raise ValueError('Listen path unexpectedly redirects')
+    return rule
+
+
+def plan(snapshot: dict, incumbent: str, expected_share: int, target_share: int) -> dict:
+    if incumbent not in (INCUMBENT, SECOND_SLOT):
+        raise ValueError('unknown incumbent backend')
+    candidate = SECOND_SLOT if incumbent == INCUMBENT else INCUMBENT
+    if expected_share not in SHARES or target_share not in SHARES:
+        raise ValueError('share is outside the reviewed stage plan')
+    if target_share and SHARES.index(target_share) != SHARES.index(expected_share) + 1:
+        raise ValueError('a forward change must advance one stage')
+    matchers = deepcopy(snapshot['pathMatchers'])
+    rule = listen_rule(snapshot, matchers)
 
     def weights(share: int) -> list[dict]:
         return [
@@ -73,6 +77,16 @@ def plan(snapshot: dict, incumbent: str, expected_share: int, target_share: int)
         rule.pop('service', None)
         rule.setdefault('routeAction', {})['weightedBackendServices'] = weights(target_share)
     return {'fingerprint': snapshot['fingerprint'], 'pathMatchers': matchers}
+
+
+def active_backend(snapshot: dict) -> str:
+    """Resolve a stable Listen route after verifying every Listen path."""
+    rule = listen_rule(snapshot, snapshot['pathMatchers'])
+    backend = rule.get('service')
+    action = rule.get('routeAction', {})
+    if backend not in (INCUMBENT, SECOND_SLOT) or not isinstance(action, dict) or 'weightedBackendServices' in action:
+        raise ValueError('Listen route is split or does not match the reviewed rule')
+    return backend
 
 
 def main() -> int:

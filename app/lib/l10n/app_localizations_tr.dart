@@ -9,6 +9,13 @@ class AppLocalizationsTr extends AppLocalizations {
   AppLocalizationsTr([String locale = 'tr']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Kayıt güvenilirliği raporlarını paylaşın';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Eksik kayıtları araştırmak için kayıt zamanlarını, yükleme durumunu ve cihaz durumunu Omi desteğine gönderin. Raporlar ses veya konuşma dökümü içermez.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Oturumun süresi doldu — tekrar giriş yapın.';
 
   @override
@@ -218,34 +225,34 @@ class AppLocalizationsTr extends AppLocalizations {
   String get tapSyncToStart => 'Başlatmak için Senkronize Et\'e dokunun';
 
   @override
-  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+  String get pendantStopQuestionTitle => 'Kolyeyi takmayı neden bıraktınız?';
 
   @override
-  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+  String get pendantStopReasonUncomfortable => 'Takması rahatsız edici';
 
   @override
-  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+  String get pendantStopReasonHabit => 'Unuttum ya da hiç alışkanlık edinemedim';
 
   @override
-  String get pendantStopReasonCharging => 'Charging is a hassle';
+  String get pendantStopReasonCharging => 'Şarj etmek zahmetli';
 
   @override
-  String get pendantStopReasonValue => 'Not useful enough';
+  String get pendantStopReasonValue => 'Yeterince faydalı değil';
 
   @override
-  String get pendantStopReasonDevice => 'A device problem';
+  String get pendantStopReasonDevice => 'Cihazla ilgili bir sorun';
 
   @override
-  String get pendantStopReasonOther => 'Other';
+  String get pendantStopReasonOther => 'Diğer';
 
   @override
-  String get pendantStopOptionalNote => 'Add a note (optional)';
+  String get pendantStopOptionalNote => 'Not ekle (isteğe bağlı)';
 
   @override
-  String get pendantStopSendNote => 'Send note';
+  String get pendantStopSendNote => 'Notu gönder';
 
   @override
-  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+  String get pendantStopQuestionThanks => 'Geri bildiriminizi paylaştığınız için teşekkürler';
 
   @override
   String get pendantNotConnected => 'Kolye bağlı değil. Senkronize etmek için bağlayın.';
@@ -1458,9 +1465,6 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'Omi\'de ücretsiz. Transkripsiyon sağlayıcınıza doğrudan siz ödersiniz.';
-
-  @override
-  String get freeMinutesMonth => 'Ayda 300 ücretsiz dakika dahildir. ';
 
   @override
   String get omiUnlimited => 'Omi Sınırsız';
@@ -9189,7 +9193,10 @@ class AppLocalizationsTr extends AppLocalizations {
   String get syncCardThrottlePaused => 'Senkronizasyon kısa süreliğine duraklatıldı — otomatik olarak devam edecek';
 
   @override
-  String get syncCardBackendBusy => 'Omi sunucuları yoğun — kapasite boşaldığında kayıtlarınız eşitlenecek';
+  String get syncCardBackendBusy => 'Yüklemeler şimdilik duraklatıldı';
+
+  @override
+  String get syncCardPausedOnPhone => 'Sesiniz bu telefonda kayıtlı.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Mevcut donanım yazılımı sürümü belirlenemiyor';
@@ -11959,6 +11966,19 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Omi\'yi Güncelle';
+
+  @override
+  String updateVersionReady(String version) {
+    return '$version sürümü hazır';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version hazır';
+  }
+
+  @override
   String get updateAvailableTitle => 'Güncelleme mevcut';
 
   @override
@@ -13344,9 +13364,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get connectAnAgent => 'Bir Ajan Bağla';
 
   @override
-  String get connectAnAgentSubtitle => 'Claude, ChatGPT, Codex veya herhangi bir ajan için kurulum istemi alın';
-
-  @override
   String syncCardSyncingAmount(String amount) {
     return '$amount ses senkronize ediliyor';
   }
@@ -13581,28 +13598,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get activityAttentionSemantics => 'Etkinlik, ilgilenilmesi gerekiyor';
 
   @override
-  String get connectAgentHeadline => 'Omi hafızanı ChatGPT\'de ve yapay zeka ajanlarında kullan';
-
-  @override
-  String get connectAgentIntro => 'Bir kez bağlan. Ardından onlara konuşmalarını, anılarını ve görevlerini sor.';
-
-  @override
-  String get connectAgentOneTap => 'Tek Dokunuşla';
-
-  @override
-  String get connectAgentComputerAgents => 'Kendi Bilgisayarı Olan Ajanlar';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'Tek bir istem kopyala. Omi yalnızca o ajan için bir anahtar oluşturur ve güvenle gönderir.';
-
-  @override
-  String get connectAgentOtherAgent => 'Diğer Ajan';
-
-  @override
-  String get connectAgentKeyActive => 'Anahtar etkin';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'Son kullanım: $time';
   }
@@ -13620,26 +13615,13 @@ class AppLocalizationsTr extends AppLocalizations {
   String get connectChatGptTitle => 'ChatGPT\'yi Bağla';
 
   @override
-  String get connectChatGptSubtitle =>
-      'Yaklaşık 30 saniye sürer. ChatGPT içinde onaylarsın; telefonunda ve bilgisayarında çalışır.';
-
-  @override
   String get connectChatGptStepOpen => 'Omi\'yi ChatGPT\'de açıyoruz';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPT doğrudan Omi uygulama sayfasında açılır.';
 
   @override
   String get connectChatGptStepApprove => '\"Bağlan\" düğmesine dokun, ardından Omi\'de oturum aç';
 
   @override
-  String get connectChatGptStepApproveBody => 'Burada kullandığın hesabın aynısını kullan.';
-
-  @override
   String get connectChatGptStepReturn => 'Omi\'ye geri dön';
-
-  @override
-  String get connectChatGptStepReturnBody => 'Bağlantıyı otomatik olarak kontrol ederiz.';
 
   @override
   String get openChatGpt => 'ChatGPT\'yi Aç';
@@ -13677,24 +13659,9 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'Tek bir istem yapıştır. $name, Omi\'yi kendi bilgisayarında kurar.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle => 'Tek bir istem yapıştır. Ajanın, Omi\'yi kendi bilgisayarında kurar.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return '“$name” anahtarı oluşturuldu';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'İstemde anahtarın kendisi değil, tek kullanımlık bir bağlantı var. Yalnızca bir kez açılır ve 1 saat içinde sona erer. Anahtarı istediğin zaman buradan iptal edebilirsin.';
-
-  @override
-  String get connectAgentPreparing => 'Anahtar ve güvenli bağlantı oluşturuluyor…';
 
   @override
   String get connectAgentPrepareFailed => 'Anahtar oluşturulamadı. Bağlantını kontrol et ve tekrar dene.';
@@ -13703,16 +13670,8 @@ class AppLocalizationsTr extends AppLocalizations {
   String get copyPrompt => 'İstemi Kopyala';
 
   @override
-  String get connectAgentNewLink => 'Bağlantının Süresi mi Doldu? Yenisini Oluştur';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name Bağlı';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$name bir Omi anahtarına sahip. Erişimi kesmek için anahtarı iptal et. İstediğin zaman yeniden bağlanabilirsin.';
   }
 
   @override
@@ -13726,41 +13685,10 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'Bu Konuşma Hakkında Sor';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'ChatGPT\'yi sorun hazır halde açar. Konuşmayı Omi üzerinden bulur, böylece dökümü yapıştırman gerekmez.';
-
-  @override
-  String get askYourQuestion => 'Sorun';
-
-  @override
-  String get askSuggestFollowUp => 'Bu konuşmadan bir takip e-postası taslağı hazırla.';
-
-  @override
-  String get askSuggestCommitments => 'Bu konuşmada neye söz verdim?';
-
-  @override
-  String get askSuggestDoc => 'Bu konuşmayı kısa bir belgeye dönüştür.';
-
-  @override
-  String get askInChatGpt => 'ChatGPT\'ye Sor';
-
-  @override
-  String get copyForAnyApp => 'Herhangi Bir Uygulama İçin Kopyala';
-
-  @override
-  String get askConnectChatGptFirst => 'Konuşmaların hakkında sormak için ChatGPT\'yi bir kez bağla.';
-
-  @override
   String get reconnect => 'Yeniden bağlan';
 
   @override
   String get chatGptNeedsReconnect => 'Daha fazla erişim gerekiyor. Düzeltmek için yeniden bağlan.';
-
-  @override
-  String get connectAgentWaiting => 'Ajanın anahtarını kullanması bekleniyor';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -16209,28 +16137,13 @@ class AppLocalizationsTr extends AppLocalizations {
   String get connectClaudeTitle => 'Claude\'u bağla';
 
   @override
-  String get connectClaudeSubtitle =>
-      'Yaklaşık bir dakika sürer. Omi\'yi Claude\'a bir kez eklersiniz; telefonunuzda ve bilgisayarınızda çalışır.';
-
-  @override
   String get connectClaudeStepCopy => 'Omi sunucu bağlantısını kopyalıyoruz';
-
-  @override
-  String get connectClaudeStepCopyBody => 'Claude açıldığında bağlantı panonuzda olur.';
 
   @override
   String get connectClaudeStepAdd => 'Bağlantıyı özel bir bağlayıcıya yapıştırın';
 
   @override
-  String get connectClaudeStepAddBody =>
-      'Claude\'da “Add custom connector” formu açılır. Adını Omi koyup bağlantıyı yapıştırın.';
-
-  @override
   String get connectClaudeStepApprove => 'Add\'e, ardından Connect\'e dokunun ve Omi\'de oturum açın';
-
-  @override
-  String get connectClaudeStepApproveBody =>
-      'Burada kullandığınız hesabın aynısını kullanıp geri dönün. Bağlantıyı otomatik olarak kontrol ederiz.';
 
   @override
   String get connectClaudeOpen => 'Bağlantıyı Kopyala ve Claude\'u Aç';
@@ -16245,33 +16158,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get disconnectClaudeMessage => 'Claude artık Omi anılarınızı, konuşmalarınızı veya görevlerinizi okuyamaz.';
 
   @override
-  String get connectAiPromptTitle => 'Omi\'yi zaten kullandığınız yapay zekaya ekleyin';
-
-  @override
-  String get connectAiPromptSubtitle =>
-      'Bir kez bağlayın, ardından konuşmalarınız, anılarınız ve görevleriniz hakkında soru sorun.';
-
-  @override
-  String get connectAiPromptChatGptDetail => 'Tek dokunuş';
-
-  @override
-  String get connectAiPromptClaudeDetail => 'Yaklaşık bir dakika';
-
-  @override
-  String get connectAiPromptNoAiTools => 'Yapay Zeka Araçları Kullanmıyorum';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'Claude bir OAuth Client ID isterse $clientId değerini girin ve İstemci Gizli Anahtarı alanını boş bırakın.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return 'İstediğiniz zaman Ayarlar › $destination bölümünden bağlanabilirsiniz.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor ve daha fazlası';
 
   @override
   String get connectAiPromptGearHint =>
@@ -16620,4 +16509,338 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Güncellemek için Omi\'yi şarj cihazına takın. Pil göstergesi güncel olmayabilir.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Hâlâ bağlanıyor · telefonunuzun yanına koyun';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Tekrar denemek için dokunun';
+
+  @override
+  String get pairingStopConnecting => 'Bağlanmayı durdurun';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Yakında değil ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Kaydedildi';
+
+  @override
+  String get recapRecordedExplainer => 'Bu özetin görüşmelerinde kaydedilen konuşma.';
+
+  @override
+  String get recapScreenTimeTitle => 'Ekran süresi';
+
+  @override
+  String get recapScreenTimeExplainer => 'Mac için Omi\'den. 5 dakikadan uzun molalar sayılmaz.';
+
+  @override
+  String get recapNoMemories => 'Bu özette yeni anı yok.';
+
+  @override
+  String get recapNoTasks => 'Bu özette yeni görev yok.';
+
+  @override
+  String get newOwnerOfferTitle => 'Gitmeden önce';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Omi Pro\'nun ilk yılını yeni sahiplere özel, tek seferlik fiyatla al.';
+
+  @override
+  String get newOwnerOfferPeriod => 'ilk yıl için';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Sonrasında $regular/yıl. İstediğin zaman iptal et.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Teklif $date tarihinde bitiyor';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Teklifi al';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Bugün $price tahsil edilir. Ayarlar > Plan ve Kullanım bölümünden iptal etmezsen $regular/yıl fiyatla yenilenir.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro\'nun ilk yılı $price, $date tarihine kadar';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Yeni sahip fiyatının son günü';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Pro\'nun ilk yılı için $price fiyatı $date tarihinde bitiyor';
+  }
+
+  @override
+  String get connectAgentAdd => 'Ajan Ekle';
+
+  @override
+  String get connectAgentAddTitle => 'Ajan Ekle';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, asistanım…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Ajana bir ad girin.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return '$max karakter veya daha az kullanın.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => '“(Omi app)” içermeyen bir ad kullanın.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return '$name adında bir ajan zaten bağladınız. Bunun yerine listeden açın.';
+  }
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Anahtar kopyalandı. Yalnızca ajanınızın gizli kasasına yapıştırın, ardından panonuzu temizleyin.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Anahtarın kendisi mi kopyalansın?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Bu anahtara sahip olan herkes, siz onu iptal edene kadar Omi anılarını ve konuşmalarınızı okuyabilir. Yalnızca $name adlı ajanın gizli kasasına yapıştırın, asla bir sohbete yapıştırmayın.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Anahtarı kopyala';
+
+  @override
+  String get connectAgentKeyWhat => 'Anahtar';
+
+  @override
+  String get connectAgentYourAgents => 'Diğer Ajanlar';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return '$name bağlantısı kesilsin mi?';
+  }
+
+  @override
+  String get connectMuseStepPrompt => 'İstemi Muse\'a yapıştırın';
+
+  @override
+  String get connectMuseStepClientId => 'Omi\'nin istemci kimliğini girin';
+
+  @override
+  String get connectMuseStepApprove => 'Bağlantıyı açın ve Omi\'ye giriş yapın';
+
+  @override
+  String get connectMuseCopyClientId => 'İstemci kimliğini kopyala';
+
+  @override
+  String get connectMuseClientIdWhat => 'İstemci kimliği';
+
+  @override
+  String get homeAgentCardTitle => 'Zaten kullandığınız yapay zeka araçlarını Omi\'ye bağlayın';
+
+  @override
+  String get onboardingAiToolsTitle => 'Hangi yapay zekayı kullanıyorsunuz?';
+
+  @override
+  String get onboardingAiToolsOther => 'Diğer';
+
+  @override
+  String get connectAgentAgents => 'Ajanlar';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Bağlanmayı bekliyor';
+
+  @override
+  String get connectAgentLinkOnce => 'Bağlantı yalnızca bir kez çalışır ve 1 saat sonra sona erer.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Yeni Bağlantı';
+
+  @override
+  String get onboardingAiToolsNone => 'Yapay zeka araçları kullanmıyorum';
+
+  @override
+  String get onboardingAiToolsPick => 'Omi\'ye bağlamak için birini seçin.';
+
+  @override
+  String get deviceLinkNotConnected => 'Bağlı değil';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return '$time itibarıyla bağlı değil';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device yakında değil';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Yakınına getirin veya şarjlı olduğunu kontrol edin';
+
+  @override
+  String get connectAgentIntroTitle => 'Omi’yi yapay zekâ ajanlarına bağla';
+
+  @override
+  String get onboardingAiToolsMemoryTitle => 'Yapay zekânıza hafıza kazandırın';
+
+  @override
+  String get onboardingAgentExample1 => 'Priya, Halvorsen faturasını perşembeye istiyor. Taslağı hazırlayayım mı?';
+
+  @override
+  String get onboardingAgentExample2 => 'Marcus fiyat görüşmesini salı 10’da istiyor. Davet göndereyim mi?';
+
+  @override
+  String get onboardingAgentExample3 => 'Dana’ya göre yenileme, ilk kurulumdaki düzeltmeye bağlı. Yanıt yazayım mı?';
+
+  @override
+  String get onboardingAgentExample4 => 'Lena, ekip buluşması Asheville’e alındı dedi. Otele yeniden yer ayırtayım mı?';
+
+  @override
+  String get onboardingAgentExample5 => 'Joon’a Acme görüşmesinden önce güvenlik anketi lazım. Başlayayım mı?';
+
+  @override
+  String get onboardingAgentExample6 =>
+      'Ines, yönetim gelir değil müşteri kaybı verisi istiyor dedi. Raporu yenileyeyim mi?';
+
+  @override
+  String get onboardingAgentExample7 =>
+      'Tom, bire bir görüşmenizi çarşambaya aldı. Önce yol haritası taslağını istiyor.';
+
+  @override
+  String get onboardingAgentExample8 => 'Kenji, ayın 14’üne dek 5 mülakat adayı istiyor. Listeyi daraltayım mı?';
+
+  @override
+  String get onboardingAgentExample9 => 'Ben’e görüşme sonrası pilot fiyatını yazacaktınız. Taslak hazırlayayım mı?';
+
+  @override
+  String get onboardingAgentExample10 => 'Rosa’nın ekibine pazartesi incelemesinden önce yazılı geçiş planı lazım.';
+
+  @override
+  String get onboardingAgentExample11 => 'Mia’nın doğum günü cumartesi. Mavi bir ceketten bahsetti. Bulayım mı?';
+
+  @override
+  String get onboardingAgentExample12 => 'Büyükanneniz haziranda 90 oluyor. O hafta aramanızı hatırlatayım mı?';
+
+  @override
+  String get onboardingAgentExample13 => 'Jonah doğum günü için kırmızı robot seti istiyor. Bir tane bulayım mı?';
+
+  @override
+  String get onboardingAgentExample14 => 'Keiko’nun resitali perşembe 18.00’de. O saatteki aramanızı kaydırayım mı?';
+
+  @override
+  String get onboardingAgentExample15 => 'Ravi’nin kız kardeşi cuma geliyor. Dört kişilik yemek önerisi ister misiniz?';
+
+  @override
+  String get onboardingAgentExample16 => 'Yıl dönümünüz ayın 14’ünde. Maren’in pikap istediğini söylemiştiniz.';
+
+  @override
+  String get onboardingAgentExample17 => 'Hana ekşi maya tarifinizi istedi. Göndereyim mi?';
+
+  @override
+  String get onboardingAgentExample18 => 'Anneniz nisanda 60 oluyor. Kyoto gezisini planlamaya başlayayım mı?';
+
+  @override
+  String get onboardingAgentExample19 => 'Noor’a bayram fotoğraflarını gönderecektiniz. Şimdi paylaşayım mı?';
+
+  @override
+  String get onboardingAgentExample20 => 'Dev cuma 9.40’ta iniyor. Onu alacağınızı söylediniz. Takvime ekleyeyim mi?';
+
+  @override
+  String get onboardingAgentExample21 => 'Tesisatçı salı 8–12 arası gelecek. O sabahı takvimde ayırayım mı?';
+
+  @override
+  String get onboardingAgentExample22 => 'Tamirciye göre frenler 640 dolar ve marta dek yapılmalı. Hatırlatayım mı?';
+
+  @override
+  String get onboardingAgentExample23 => 'Okafor Hanım gezi formu pazartesiye yetişmeli dedi. Hatırlatayım mı?';
+
+  @override
+  String get onboardingAgentExample24 =>
+      'Ev sahibi kirayı 1 Şubat’ta 1.850 dolara çıkarıyor. Bildirim tarihine bakayım mı?';
+
+  @override
+  String get onboardingAgentExample25 =>
+      'Yumurta ve yulaf sütü kalmadığını söylediniz. İkisini de listeye ekleyeyim mi?';
+
+  @override
+  String get onboardingAgentExample26 => 'Görevli pasaportunuzun mayısta dolacağını söyledi. Yenilemeye başlayayım mı?';
+
+  @override
+  String get onboardingAgentExample27 => 'Piyano artık perşembeleri 16.15’te. Maya’yı alma saatini güncelleyeyim mi?';
+
+  @override
+  String get onboardingAgentExample28 => 'Veteriner, Biscuit’in aşısı 3 Mart’ta dedi. Randevu alayım mı?';
+
+  @override
+  String get onboardingAgentExample29 => 'Ruhsat ofisi cumaları 16.00’da kapanıyor. Perşembe gitseniz olur mu?';
+
+  @override
+  String get onboardingAgentExample30 => 'Muhasebeciniz fişleri 31 Ocak’a kadar istiyor. Klasör açayım mı?';
+
+  @override
+  String get onboardingAgentExample31 => 'Portekizce öğrenmek istediğinizi söylediniz. Günde 10 dakika ayırayım mı?';
+
+  @override
+  String get onboardingAgentExample32 => '5. Cadde’deki ramenciye şehrin en iyisi dediniz. Mekânı kaydettim.';
+
+  @override
+  String get onboardingAgentExample33 => 'Bu hafta maratonu üç kez andınız. Antrenman planı hazırlayayım mı?';
+
+  @override
+  String get onboardingAgentExample34 => 'Üç kişi aynı Kyoto kitabını önerdi. Okuma listenize ekledim.';
+
+  @override
+  String get onboardingAgentExample35 => 'Babanızı geri arayacaktınız. Pazar günü 20 dakika ayırayım mı?';
+
+  @override
+  String get onboardingAgentExample36 => 'Eve yürürken aklınıza gelen fikri kaydettim: lobiye küçük bir kitaplık.';
+
+  @override
+  String get onboardingAgentExample37 => 'Perşembe Maya’ya işi sormak istiyorsunuz. Hazırlık notları çıkarayım mı?';
+
+  @override
+  String get onboardingAgentExample38 => 'Ders özeti hazır: üç ana fikir ve sorduğunuz soru. Göndereyim mi?';
+
+  @override
+  String get onboardingAgentExample39 => 'Yemekte Lizbon 2018 değil, 2019’daydı dediniz. Kontrol edeyim mi?';
+
+  @override
+  String get onboardingAgentExample40 => 'Yürüyüşte Jen’e tarifi göndereceğinizi söylediniz. Şimdi göndereyim mi?';
+
+  @override
+  String get onboardingAgentExample41 => 'Kızınız Ay’ı üç kez sordu. Onun anlayacağı bir yanıt hazırlayayım mı?';
+
+  @override
+  String get onboardingAgentExample42 => 'Müteahhide “minibüslü adam” dediniz. Numarasını ister misiniz?';
+
+  @override
+  String get onboardingAgentExample43 => 'Koridorda “Perşembe bütçeye tekrar bakalım” dediniz. Takvime ekleyeyim mi?';
+
+  @override
+  String get onboardingAgentExample44 => 'Cumartesi 5 km koşacaktınız. Plan geçerli mi? 6.30’da hatırlatayım mı?';
+
+  @override
+  String get onboardingAgentExample45 =>
+      'Ana’ya Berlin gezisinin iptalini söylediniz. Otel rezervasyonunu iptal edeyim mi?';
+
+  @override
+  String get onboardingAgentExample46 =>
+      'Tay restoranı 22.00’de kapanıyor demiştiniz. Saat 21.40. Önceden arayayım mı?';
+
+  @override
+  String get onboardingAgentExample47 => 'Fesleğenin solduğunu söylediniz. Sulamayı hatırlatayım mı?';
 }

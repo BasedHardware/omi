@@ -25,7 +25,9 @@ class InteractiveDeviceOnboardingWrapper extends StatefulWidget {
   // and the tutorial stays reachable from device settings.
   final bool allowExit;
 
-  const InteractiveDeviceOnboardingWrapper({super.key, this.allowExit = false});
+  final String? source;
+
+  const InteractiveDeviceOnboardingWrapper({super.key, this.allowExit = false, this.source});
 
   @override
   State<InteractiveDeviceOnboardingWrapper> createState() => _InteractiveDeviceOnboardingWrapperState();
@@ -51,7 +53,7 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
       await _captureProvider!.suspendBatchModeForOnboarding();
       if (!mounted) return;
       _started = true;
-      AnalyticsManager().deviceOnboardingStarted(source: widget.allowExit ? 'settings' : 'auto');
+      AnalyticsManager().deviceOnboardingStarted(source: widget.source ?? (widget.allowExit ? 'settings' : 'auto'));
     });
   }
 

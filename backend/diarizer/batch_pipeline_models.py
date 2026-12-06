@@ -45,7 +45,7 @@ from diarizer.batch_pipeline_flight import (
     diarization_payload,
     install_shared_trunk,
 )
-from utils.batch_pipeline.audio import INTAKE_CONTEXT_VERSION, read_context
+from utils.batch_pipeline.audio import INTAKE_CONTEXT_VERSION, mask_pcm, read_context
 from utils.batch_pipeline import leaf_timings
 
 # NeMo label-looping CUDA graph modes; both replay the eager algorithm exactly.
@@ -243,7 +243,9 @@ class StagedAudio:
         for pending in (self._streams, self._languages):
             while len(pending) > self.MAX_PENDING:
                 pending.popitem(last=False)
-        return leaf_timings.call('decode', decode_pcm16_wav, body)
+        if not getattr(item, 'live_receipt_overlap_samples', ()):
+            return leaf_timings.call('decode', decode_pcm16_wav, body)
+        return leaf_timings.call('decode', decode_pcm16_wav, body, item.live_receipt_overlap_samples)
 
     def stream(self, item):
         stream = self._streams.pop(id(item), (None, None))[1]
@@ -357,7 +359,7 @@ def stt_language(
     return value
 
 
-def decode_pcm16_wav(body):
+def decode_pcm16_wav(body, overlap_samples=()):
     """Bounded canonical staging format; callers decrypt/fetch before this step."""
     with wave.open(io.BytesIO(body), 'rb') as handle:
         if (handle.getnchannels(), handle.getsampwidth(), handle.getframerate()) != (1, 2, 16000):
@@ -367,6 +369,7 @@ def decode_pcm16_wav(body):
         raw = handle.readframes(handle.getnframes())
         if len(raw) != handle.getnframes() * 2:
             raise ValueError('truncated staged WAV')
+    raw = mask_pcm(raw, overlap_samples)
     return np.frombuffer(raw, dtype='<i2').astype(np.float32) / 32768
 
 

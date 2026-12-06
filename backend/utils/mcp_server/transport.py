@@ -169,6 +169,7 @@ def _tool_call_analytics(
         client_name=request.client_name,
         in_batch=request.in_batch,
         write_operation=spec.write_operation if spec is not None else "none",
+        agent=auth_context.agent,
     )
 
 
@@ -369,6 +370,7 @@ def _handle_tool_call(
             if marker_client_name is not None
             else normalize_client_name(client_info_name({"params": params}), None)
         ),
+        agent=auth_context.agent,
     )
     _tool_call_analytics(
         auth_context,

@@ -794,7 +794,7 @@ SURFACE_WRITERS = {
     "gcp_parakeet.yml": {"": "deploy-gke-parakeet-prod"},
 }
 # Modes a surface writer declares; every one of them takes the surface lock.
-SURFACE_MODES = {"gcp_diarizer.yml": ("standard", "worker-depth-only")}
+SURFACE_MODES = {"gcp_diarizer.yml": ("standard", "worker-depth-only", "worker-env-only")}
 # Build-only lanes of a surface writer: (mode, service, group). They write no prod surface.
 SURFACE_BUILD_LANES = {
     "gcp_diarizer.yml": ("publish-only", "batch-pipeline-worker", "publish-batch-pipeline-worker-prod-BRANCH"),
@@ -865,6 +865,7 @@ BUILD_ONLY_LANES = {
 # Every other mode the workflow declares; each must keep prod-train.
 BUILD_ONLY_OTHER_MODES = {
     "gcp_backend.yml": ("deploy", "workerd-image-only", "workerd-install", "workerd-rollback",
+                        "workerd-install-batchshadow", "workerd-rollback-batchshadow",
                         "repair-traffic-only", "operator-qualify-publish", "recover-pump-cap",
                         "recover-split", "probe-app-icon"),
 }

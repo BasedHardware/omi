@@ -9,6 +9,13 @@ class AppLocalizationsLv extends AppLocalizations {
   AppLocalizationsLv([String locale = 'lv']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Kopīgot ierakstīšanas uzticamības pārskatus';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Nosūtiet ierakstīšanas laiku, augšupielādes statusu un ierīces stāvokli Omi atbalstam, lai palīdzētu izmeklēt pazudušus ierakstus. Pārskatos nav audio vai transkripciju.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Sesija ir beigusies — pierakstieties vēlreiz.';
 
   @override
@@ -218,34 +225,34 @@ class AppLocalizationsLv extends AppLocalizations {
   String get tapSyncToStart => 'Piespiediet Sinhronizēt, lai sāktu';
 
   @override
-  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+  String get pendantStopQuestionTitle => 'Kāpēc pārtraucāt nēsāt savu kulonu?';
 
   @override
-  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+  String get pendantStopReasonUncomfortable => 'Neērti nēsāt';
 
   @override
-  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+  String get pendantStopReasonHabit => 'Aizmirsu, vai arī ieradums tā arī neizveidojās';
 
   @override
-  String get pendantStopReasonCharging => 'Charging is a hassle';
+  String get pendantStopReasonCharging => 'Uzlāde ir apgrūtinoša';
 
   @override
-  String get pendantStopReasonValue => 'Not useful enough';
+  String get pendantStopReasonValue => 'Nepietiekami noderīgs';
 
   @override
-  String get pendantStopReasonDevice => 'A device problem';
+  String get pendantStopReasonDevice => 'Ierīces problēma';
 
   @override
-  String get pendantStopReasonOther => 'Other';
+  String get pendantStopReasonOther => 'Cits';
 
   @override
-  String get pendantStopOptionalNote => 'Add a note (optional)';
+  String get pendantStopOptionalNote => 'Pievienot piezīmi (neobligāti)';
 
   @override
-  String get pendantStopSendNote => 'Send note';
+  String get pendantStopSendNote => 'Nosūtīt piezīmi';
 
   @override
-  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+  String get pendantStopQuestionThanks => 'Paldies, ka dalījāties ar savu atsauksmi';
 
   @override
   String get pendantNotConnected => 'Kulons nav savienots. Savienojiet, lai sinhronizētu.';
@@ -1457,9 +1464,6 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'Omi ir bezmaksas. Transkribēšanas pakalpojumu sniedzējam maksājat tieši.';
-
-  @override
-  String get freeMinutesMonth => '300 bezmaksas minūtes/mēnesī iekļautas. Neierobežots ar ';
 
   @override
   String get omiUnlimited => 'Omi Neierobežots';
@@ -9203,8 +9207,10 @@ class AppLocalizationsLv extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinhronizācija īslaicīgi apturēta — tā atsāksies automātiski';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omi serveri ir noslogoti — jūsu ieraksti tiks sinhronizēti, tiklīdz atbrīvosies jauda';
+  String get syncCardBackendBusy => 'Augšupielādes pagaidām ir pauzētas';
+
+  @override
+  String get syncCardPausedOnPhone => 'Jūsu audio ir saglabāts šajā tālrunī.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nevar noteikt pašreizējo programmaparatūras versiju';
@@ -11978,6 +11984,19 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Atjaunināt Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return '$version versija ir gatava';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version ir gatavs';
+  }
+
+  @override
   String get updateAvailableTitle => 'Pieejams atjauninājums';
 
   @override
@@ -13363,9 +13382,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get connectAnAgent => 'Pievienot aģentu';
 
   @override
-  String get connectAnAgentSubtitle => 'Iegūstiet iestatīšanas uzvedni Claude, ChatGPT, Codex vai jebkuram aģentam';
-
-  @override
   String syncCardSyncingAmount(String amount) {
     return 'Sinhronizē $amount audio';
   }
@@ -13600,29 +13616,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get activityAttentionSemantics => 'Aktivitāte, pieprasa uzmanību';
 
   @override
-  String get connectAgentHeadline => 'Izmantojiet savu Omi atmiņu ChatGPT un savos MI aģentos';
-
-  @override
-  String get connectAgentIntro =>
-      'Savienojiet vienreiz. Pēc tam jautājiet tiem par savām sarunām, atmiņām un uzdevumiem.';
-
-  @override
-  String get connectAgentOneTap => 'Ar vienu pieskārienu';
-
-  @override
-  String get connectAgentComputerAgents => 'Aģenti ar savu datoru';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'Nokopējiet vienu uzvedni. Omi izveido atslēgu tikai šim aģentam un droši to nosūta.';
-
-  @override
-  String get connectAgentOtherAgent => 'Cits aģents';
-
-  @override
-  String get connectAgentKeyActive => 'Atslēga aktīva';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'Pēdējo reizi izmantota $time';
   }
@@ -13640,26 +13633,13 @@ class AppLocalizationsLv extends AppLocalizations {
   String get connectChatGptTitle => 'Savienot ChatGPT';
 
   @override
-  String get connectChatGptSubtitle =>
-      'Aizņem apmēram 30 sekundes. Jūs to apstiprināt ChatGPT, un tas darbojas gan tālrunī, gan datorā.';
-
-  @override
   String get connectChatGptStepOpen => 'Mēs atveram Omi ChatGPT';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPT atveras uzreiz Omi lietotnes lapā.';
 
   @override
   String get connectChatGptStepApprove => 'Pieskarieties “Savienot” un pēc tam pierakstieties Omi';
 
   @override
-  String get connectChatGptStepApproveBody => 'Izmantojiet to pašu kontu, ko izmantojat šeit.';
-
-  @override
   String get connectChatGptStepReturn => 'Atgriezieties Omi';
-
-  @override
-  String get connectChatGptStepReturnBody => 'Mēs savienojumu pārbaudām automātiski.';
 
   @override
   String get openChatGpt => 'Atvērt ChatGPT';
@@ -13697,24 +13677,9 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'Ielīmējiet vienu uzvedni. $name pats iestata Omi savā datorā.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle => 'Ielīmējiet vienu uzvedni. Jūsu aģents pats iestata Omi savā datorā.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return 'Atslēga “$name” izveidota';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'Uzvednē ir vienreizēja saite, nevis pati atslēga. Tā atveras vienu reizi un zaudē derīgumu pēc 1 stundas. Atslēgu šeit varat atsaukt jebkurā laikā.';
-
-  @override
-  String get connectAgentPreparing => 'Veido atslēgu un drošu saiti…';
 
   @override
   String get connectAgentPrepareFailed => 'Neizdevās izveidot atslēgu. Pārbaudiet savienojumu un mēģiniet vēlreiz.';
@@ -13723,16 +13688,8 @@ class AppLocalizationsLv extends AppLocalizations {
   String get copyPrompt => 'Kopēt uzvedni';
 
   @override
-  String get connectAgentNewLink => 'Saite beigusies? Izveidojiet jaunu';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name ir savienots';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$name ir Omi atslēga. Atsauciet to, lai pārtrauktu piekļuvi. Atkal savienot varat jebkurā laikā.';
   }
 
   @override
@@ -13746,41 +13703,10 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'Jautāt par šo sarunu';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'Atver ChatGPT ar jau sagatavotu jautājumu. Tas atrod sarunu caur Omi, tāpēc atšifrējums nav jāielīmē.';
-
-  @override
-  String get askYourQuestion => 'Jūsu jautājums';
-
-  @override
-  String get askSuggestFollowUp => 'Sagatavo turpinājuma e-pasta melnrakstu, balstoties uz šo sarunu.';
-
-  @override
-  String get askSuggestCommitments => 'Ko es apsolīju šajā sarunā?';
-
-  @override
-  String get askSuggestDoc => 'Pārvērt šo sarunu īsā dokumentā.';
-
-  @override
-  String get askInChatGpt => 'Jautāt ChatGPT';
-
-  @override
-  String get copyForAnyApp => 'Kopēt jebkurai lietotnei';
-
-  @override
-  String get askConnectChatGptFirst => 'Vienreiz savienojiet ChatGPT, lai varētu jautāt par savām sarunām.';
-
-  @override
   String get reconnect => 'Savienot vēlreiz';
 
   @override
   String get chatGptNeedsReconnect => 'Nepieciešama plašāka piekļuve. Savienojiet vēlreiz, lai labotu.';
-
-  @override
-  String get connectAgentWaiting => 'Gaida, kamēr aģents izmantos savu atslēgu';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -16233,28 +16159,13 @@ class AppLocalizationsLv extends AppLocalizations {
   String get connectClaudeTitle => 'Savienot Claude';
 
   @override
-  String get connectClaudeSubtitle =>
-      'Tas aizņem apmēram minūti. Pievienojiet Omi Claude vienu reizi, un tas darbosies gan tālrunī, gan datorā.';
-
-  @override
   String get connectClaudeStepCopy => 'Nokopēsim Omi servera saiti';
-
-  @override
-  String get connectClaudeStepCopyBody => 'Kad atvērsies Claude, saite jau būs starpliktuvē.';
 
   @override
   String get connectClaudeStepAdd => 'Ielīmējiet to pielāgotā savienotājā';
 
   @override
-  String get connectClaudeStepAddBody =>
-      'Claude atvērs pielāgota savienotāja pievienošanas veidlapu. Nosauciet to par Omi un ielīmējiet saiti.';
-
-  @override
   String get connectClaudeStepApprove => 'Pieskarieties pie “Pievienot”, tad “Savienot” un pierakstieties Omi';
-
-  @override
-  String get connectClaudeStepApproveBody =>
-      'Izmantojiet to pašu kontu, ko lietojat šeit, un pēc tam atgriezieties. Mēs automātiski pārbaudīsim savienojumu.';
 
   @override
   String get connectClaudeOpen => 'Kopēt saiti un atvērt Claude';
@@ -16269,33 +16180,9 @@ class AppLocalizationsLv extends AppLocalizations {
   String get disconnectClaudeMessage => 'Claude vairs nevarēs lasīt jūsu Omi atmiņas, sarunas vai uzdevumus.';
 
   @override
-  String get connectAiPromptTitle => 'Izmantojiet Omi kopā ar savu ierasto MI';
-
-  @override
-  String get connectAiPromptSubtitle =>
-      'Savienojiet vienreiz un pēc tam jautājiet par savām sarunām, atmiņām un uzdevumiem.';
-
-  @override
-  String get connectAiPromptChatGptDetail => 'Viens pieskāriens';
-
-  @override
-  String get connectAiPromptClaudeDetail => 'Apmēram minūte';
-
-  @override
-  String get connectAiPromptNoAiTools => 'Es neizmantoju MI rīkus';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'Ja Claude pieprasa OAuth klienta ID, ievadiet $clientId un atstājiet klienta noslēpumu tukšu.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return 'Varat izveidot savienojumu jebkurā laikā: Iestatījumi › $destination.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor un citi';
 
   @override
   String get connectAiPromptGearHint =>
@@ -16645,4 +16532,332 @@ class AppLocalizationsLv extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Lai atjauninātu, novietojiet Omi uz lādētāja. Akumulatora rādījums var būt novecojis.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Vēl savienojas · turiet to blakus tālrunim';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Pieskarieties, lai mēģinātu vēlreiz';
+
+  @override
+  String get pairingStopConnecting => 'Pārtraukt savienošanu';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Nav tuvumā ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Ierakstīts';
+
+  @override
+  String get recapRecordedExplainer => 'Šī kopsavilkuma sarunās ierakstītā runa.';
+
+  @override
+  String get recapScreenTimeTitle => 'Ekrāna laiks';
+
+  @override
+  String get recapScreenTimeExplainer => 'No „Omi for Mac“. Pauzes, kas pārsniedz 5 minūtes, netiek ieskaitītas.';
+
+  @override
+  String get recapNoMemories => 'Šajā kopsavilkumā nav jaunu atmiņu.';
+
+  @override
+  String get recapNoTasks => 'Šajā kopsavilkumā nav jaunu uzdevumu.';
+
+  @override
+  String get newOwnerOfferTitle => 'Pirms dodaties prom';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Saņemiet Omi Pro pirmo gadu par vienreizēju cenu jaunajiem īpašniekiem.';
+
+  @override
+  String get newOwnerOfferPeriod => 'pirmajā gadā';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Pēc tam $regular/gadā. Atcelt jebkurā laikā.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Piedāvājums beidzas $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Izmantot piedāvājumu';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Šodien tiek iekasēts maksājums $price. Atjaunojas par $regular/gadā, ja vien neatcelsiet sadaļā “Iestatījumi > Plāns un lietojums”.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro pirmais gads par $price līdz $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Jauno īpašnieku cenas pēdējā diena';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Pro pirmā gada cena $price ir spēkā līdz $date';
+  }
+
+  @override
+  String get connectAgentAdd => 'Pievienot aģentu';
+
+  @override
+  String get connectAgentAddTitle => 'Pievienot aģentu';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, mans palīgs…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Ievadiet aģenta nosaukumu.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Izmantojiet $max rakstzīmes vai mazāk.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Izmantojiet nosaukumu bez „(Omi app)“.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'Aģents ar nosaukumu $name jau ir pievienots. Tā vietā atveriet to no saraksta.';
+  }
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Atslēga nokopēta. Ielīmējiet to tikai aģienta noslēpumu seifā, pēc tam notīriet starpliktuvi.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Kopēt pašu atslēgu?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Ikviens, kam ir šī atslēga, var lasīt jūsu Omi atmiņas un sarunas, līdz jūs to atsaucat. Ielīmējiet to tikai $name noslēpumu seifā, nekad tērzēšanā.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Kopēt atslēgu';
+
+  @override
+  String get connectAgentKeyWhat => 'Atslēga';
+
+  @override
+  String get connectAgentYourAgents => 'Citi aģenti';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'Atvienot $name?';
+  }
+
+  @override
+  String get connectMuseStepPrompt => 'Ielīmējiet uzvedni Muse';
+
+  @override
+  String get connectMuseStepClientId => 'Ievadiet Omi klienta ID';
+
+  @override
+  String get connectMuseStepApprove => 'Atveriet saiti un pierakstieties Omi';
+
+  @override
+  String get connectMuseCopyClientId => 'Kopēt klienta ID';
+
+  @override
+  String get connectMuseClientIdWhat => 'Klienta ID';
+
+  @override
+  String get homeAgentCardTitle => 'Savienojiet jau izmantotos AI rīkus ar Omi';
+
+  @override
+  String get onboardingAiToolsTitle => 'Kuru MI lietojat?';
+
+  @override
+  String get onboardingAiToolsOther => 'Citi';
+
+  @override
+  String get connectAgentAgents => 'Aģenti';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Gaida savienojumu';
+
+  @override
+  String get connectAgentLinkOnce => 'Saite darbojas tikai vienu reizi un beidzas pēc 1 stundas.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Jauna saite';
+
+  @override
+  String get onboardingAiToolsNone => 'Neizmantoju AI rīkus';
+
+  @override
+  String get onboardingAiToolsPick => 'Izvēlieties vienu, lai to savienotu ar Omi.';
+
+  @override
+  String get deviceLinkNotConnected => 'Nav savienots';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Nav savienots kopš $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device nav tuvumā';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Paturiet to tuvāk vai pārbaudiet, vai tas ir uzlādēts';
+
+  @override
+  String get connectAgentIntroTitle => 'Savienojiet Omi ar saviem MI aģentiem';
+
+  @override
+  String get onboardingAiToolsMemoryTitle => 'Piešķiriet savam MI atmiņu';
+
+  @override
+  String get onboardingAgentExample1 => 'Prija lūdza Halvorsena rēķinu līdz ceturtdienai. Sagatavot?';
+
+  @override
+  String get onboardingAgentExample2 => 'Markuss grib apspriest cenas otrdien plkst. 10. Sūtīt uzaicinājumu?';
+
+  @override
+  String get onboardingAgentExample3 => 'Dana saka, ka līguma pagarināšanai jāuzlabo ievadprocess. Sagatavot atbildi?';
+
+  @override
+  String get onboardingAgentExample4 => 'Lena teica, ka izbraukums pārcelts uz Ešvilu. Pārrezervēt viesnīcu?';
+
+  @override
+  String get onboardingAgentExample5 => 'Džūnam pirms sarunas ar Acme vajag drošības anketu. Sākt to aizpildīt?';
+
+  @override
+  String get onboardingAgentExample6 => 'Valde grib klientu aizplūšanas datus, nevis ieņēmumus. Pārtaisīt pārskatu?';
+
+  @override
+  String get onboardingAgentExample7 => 'Toms pārcēla divsarunu uz trešdienu. Līdz tam viņš grib plāna uzmetumu.';
+
+  @override
+  String get onboardingAgentExample8 => 'Kendži līdz 14. datumam grib atlasīt 5 kandidātus intervijām. Atlasīt?';
+
+  @override
+  String get onboardingAgentExample9 => 'Solījāt Benam pēc zvana atbildēt par pilotprojekta cenu. Sagatavot atbildi?';
+
+  @override
+  String get onboardingAgentExample10 => 'Rosas komandai līdz pirmdienas apspriedei vajag rakstisku migrācijas plānu.';
+
+  @override
+  String get onboardingAgentExample11 => 'Miai sestdien ir dzimšanas diena. Viņa minēja zilu jaku. Sameklēt?';
+
+  @override
+  String get onboardingAgentExample12 => 'Vecmāmiņai jūnijā paliks 90. Atgādināt piezvanīt tajā nedēļā?';
+
+  @override
+  String get onboardingAgentExample13 => 'Jonass dzimšanas dienā grib sarkana robota komplektu. Sameklēt?';
+
+  @override
+  String get onboardingAgentExample14 => 'Keiko uzstājas ceturtdien plkst. 18. Pārcelt jūsu zvanu?';
+
+  @override
+  String get onboardingAgentExample15 => 'Ravi māsa ciemosies piektdien. Piedāvāt vakariņu idejas četrām personām?';
+
+  @override
+  String get onboardingAgentExample16 => 'Jūsu jubileja ir 14. datumā, un Marena grib plašu atskaņotāju.';
+
+  @override
+  String get onboardingAgentExample17 => 'Hana lūdza jūsu maizes ierauga recepti. Nosūtīt?';
+
+  @override
+  String get onboardingAgentExample18 => 'Mammai aprīlī paliks 60. Sākt plānot braucienu uz Kioto?';
+
+  @override
+  String get onboardingAgentExample19 => 'Solījāt Nurai Īda svētku bildes. Nosūtīt tagad?';
+
+  @override
+  String get onboardingAgentExample20 => 'Devs ielido piektdien 9.40. Solījāt viņu sagaidīt. Ielikt kalendārā?';
+
+  @override
+  String get onboardingAgentExample21 => 'Santehniķis nāks otrdien no 8 līdz 12. Rezervēt rītu?';
+
+  @override
+  String get onboardingAgentExample22 => 'Mehāniķis teica, ka bremžu maiņa līdz martam maksās 640 \$. Atgādināt?';
+
+  @override
+  String get onboardingAgentExample23 => 'Okaforas kundze teica, ka ekskursijas anketa jāiesniedz pirmdien. Atgādināt?';
+
+  @override
+  String get onboardingAgentExample24 => 'No 1. februāra īre būs 1 850 \$. Pārbaudīt paziņojuma datumu?';
+
+  @override
+  String get onboardingAgentExample25 => 'Teicāt, ka beigušās olas un auzu piens. Pievienot abus sarakstam?';
+
+  @override
+  String get onboardingAgentExample26 => 'Jūsu pases derīgums beidzas maijā. Sākt pases atjaunošanu?';
+
+  @override
+  String get onboardingAgentExample27 => 'Klavierstundas būs ceturtdienās 16.15. Mainīt Maijas savākšanas laiku?';
+
+  @override
+  String get onboardingAgentExample28 => 'Veterinārārsts teica, ka Biskvīts jāpotē 3. martā. Pieteikt vizīti?';
+
+  @override
+  String get onboardingAgentExample29 => 'Atļauju birojs piektdien slēdzas plkst. 16. Iet ceturtdien?';
+
+  @override
+  String get onboardingAgentExample30 => 'Grāmatvedis gaida čekus līdz 31. janvārim. Izveidot mapi?';
+
+  @override
+  String get onboardingAgentExample31 => 'Minējāt, ka gribat apgūt portugāļu valodu. Ieplānot 10 minūtes dienā?';
+
+  @override
+  String get onboardingAgentExample32 => 'Teicāt, ka 5. ielā ir labākā ramena vieta pilsētā. Saglabāju.';
+
+  @override
+  String get onboardingAgentExample33 => 'Šonedēļ trīsreiz minējāt maratonu. Sagatavot treniņu plānu?';
+
+  @override
+  String get onboardingAgentExample34 => 'Trīs cilvēki ieteica vienu grāmatu par Kioto. Tā ir jūsu lasāmsarakstā.';
+
+  @override
+  String get onboardingAgentExample35 => 'Solījāt atzvanīt tētim. Atvēlēt 20 minūtes svētdien?';
+
+  @override
+  String get onboardingAgentExample36 => 'Saglabāju jūsu ideju no mājupceļa – maza bibliotēka vestibilā.';
+
+  @override
+  String get onboardingAgentExample37 => 'Ceturtdien gribat pajautāt Maijai par darbu. Sagatavot piezīmes?';
+
+  @override
+  String get onboardingAgentExample38 => 'Lekcijas kopsavilkumā ir 3 galvenās domas un jūsu jautājums. Parādīt?';
+
+  @override
+  String get onboardingAgentExample39 => 'Vakariņās teicāt, ka Lisabonā bijāt 2019., nevis 2018. gadā. Pārbaudīt?';
+
+  @override
+  String get onboardingAgentExample40 => 'Pastaigā solījāt Dženai nosūtīt recepti. Nosūtīt tagad?';
+
+  @override
+  String get onboardingAgentExample41 => 'Meita trīsreiz jautāja par Mēnesi. Sagatavot bērnam saprotamu atbildi?';
+
+  @override
+  String get onboardingAgentExample42 => 'Meistaru nosaucāt par „to puisi ar busiņu”. Atrast viņa numuru?';
+
+  @override
+  String get onboardingAgentExample43 => 'Gaitenī teicāt „ceturtdien atgriezīsimies pie budžeta”. Ielikt kalendārā?';
+
+  @override
+  String get onboardingAgentExample44 => 'Sestdien plānojāt skriet 5 km. Vēl spēkā? Atgādināt plkst. 6.30?';
+
+  @override
+  String get onboardingAgentExample45 => 'Anai teicāt, ka brauciens uz Berlīni atcelts. Atcelt viesnīcas rezervāciju?';
+
+  @override
+  String get onboardingAgentExample46 => 'Taizemiešu restorāns slēdzas 22.00. Ir 21.40. Piezvanīt pirms došanās?';
+
+  @override
+  String get onboardingAgentExample47 => 'Teicāt, ka baziliks vīst. Atgādināt aplaistīt?';
 }

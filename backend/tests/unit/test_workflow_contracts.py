@@ -480,6 +480,10 @@ def test_deployment_inventory_and_selector_changes_select_coverage_guard(selecto
         selected, _ = selector.tests_for_changed_paths([path], all_tests)
         assert 'tests/unit/test_workflow_contracts.py' in selected
 
+    selected, _ = selector.tests_for_changed_paths(['backend/scripts/prepare_backend_unit_shards.sh'], all_tests)
+    assert 'tests/unit/test_workflow_contracts.py' in selected
+    assert 'tests/unit/test_backend_unit_sharding.py' in selected
+
 
 def test_backend_unit_ci_runner_stays_in_ci_while_pre_push_keeps_its_budget():
     """#9440: CI is full-suite authority; push latency must remain bounded."""
@@ -528,27 +532,38 @@ def test_expensive_pr_contracts_cancel_only_superseded_pull_request_runs():
 
 
 def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
-    """The suite is per-file pytest process bound; CI fans it out, guarded.
+    """The suite is per-file pytest process bound; CI sizes its guarded matrix.
 
     Measured 2026-09-10 (run 34430370667): 1126 files each in its own pytest
     session cost 19m18s of a 21m53s run while only two files exceeded 4.5s of
     test time, and sharing processes across files is blocked by dense
     sys.modules contamination (see the BACKEND_PYTEST_PARALLEL_SESSION
-    measurement in backend/test.sh). The workflow therefore runs the SAME
-    selection as eight parallel shard jobs whose weighted partitions cover
-    the sorted file list exactly (union = full selection), plus a concurrent
-    guardrails job, and publishes the verdict through a literal-named gate so
-    the required check surface never changes. Each shard carries a wall-clock
-    regression budget; duration drift fails the run instead of publishing
-    green.
+    measurement in backend/test.sh). Eligible PRs use weighted LPT to choose
+    the smallest shard count with a 20% cushion under the existing wall budget;
+    full-CI paths keep eight. The weighted partitions still cover the selected
+    file list exactly, and the literal-named gate preserves the required check.
     """
     repo = BACKEND_DIR.parent
     workflow = (repo / ".github/workflows/backend-unit-tests.yml").read_text(encoding="utf-8")
     runner = (BACKEND_DIR / "scripts/run-unit-ci.sh").read_text(encoding="utf-8")
 
-    assert "shard: [1, 2, 3, 4, 5, 6, 7, 8]" in workflow
-    assert "--shard 8/${{ matrix.shard }}" in workflow
-    assert "name: Backend unit shard ${{ matrix.shard }}/8" in workflow
+    assert "shard: ${{ fromJSON(needs.ci-tier.outputs.unit_shards) }}" in workflow
+    assert "max-parallel: 8" in workflow
+    assert "name: Backend unit shard ${{ matrix.shard }}/${{ needs.ci-tier.outputs.unit_shard_count }}" in workflow
+    assert "fetch-depth: 1" in workflow
+    assert "fetch-depth: 0" in workflow
+    assert "unit_history_required: ${{ steps.unit-shards.outputs.history_required }}" in workflow
+    assert "unit_artifact_attempt: ${{ github.run_attempt }}" in workflow
+    assert "name: backend-unit-changed-files-${{ github.run_id }}-${{ github.run_attempt }}" in workflow
+    assert (
+        "name: backend-unit-changed-files-${{ github.run_id }}-${{ needs.ci-tier.outputs.unit_artifact_attempt }}"
+        in workflow
+    )
+    assert "if: needs.ci-tier.outputs.unit_history_required == 'true'" in workflow
+    assert "if: needs.ci-tier.outputs.unit_history_required != 'true'" in workflow
+    assert "actions/upload-artifact@v7" in workflow
+    assert "actions/download-artifact@v8" in workflow
+    assert "BACKEND_UNIT_SHARD_TARGET_FRACTION: \"0.8\"" in workflow
     assert 'BACKEND_UNIT_STEP_BUDGET_SECONDS: "900"' in workflow
     assert "backend unit shard wall: ${elapsed}s" in workflow
     # The gate keeps the exact check name and fails closed on any shard or
@@ -563,13 +578,79 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
     assert '::notice title=Heavy CI deferred::' in workflow
     assert 'echo "Heavy CI deferred: $notice" >> "$GITHUB_STEP_SUMMARY"' in workflow
     assert 'guardrails_required=skipped' in workflow
-    # The runner deals the deterministic selection heaviest-first (measured
-    # weights) to the least loaded shard (PR #23767: round-robin left walls
-    # 433-754s); ties fall back to round-robin with one-based shard labels.
-    assert "backend_unit_shard_weights.tsv" in runner
+    # The shared planner deals the deterministic selection heaviest-first
+    # (measured weights) to the least loaded shard (PR #23767: round-robin left
+    # walls 433-754s); ties use file count, then one-based shard index.
+    sharding = (BACKEND_DIR / "scripts/backend_unit_sharding.py").read_text(encoding="utf-8")
+    prepare = (repo / "backend/scripts/prepare_backend_unit_shards.sh").read_text(encoding="utf-8")
+    assert "backend_unit_sharding.py" in runner
+    assert "backend_unit_shard_weights.tsv" in sharding
     assert (BACKEND_DIR / "scripts/backend_unit_shard_weights.tsv").is_file()
-    assert "key=lambda index: (load[index], count[index], index)" in runner
-    assert "assigned[path] = target + 1" in runner
+    assert "key=lambda index: (loads[index], counts[index], index)" in sharding
+    assert "assigned[path] = target" in sharding
+    assert 'if [[ "${FULL_CI:-false}" != true ]]' in prepare
+    assert 'target_met="$(python3 -c' in prepare
+
+
+@pytest.mark.parametrize(
+    ("full_ci", "changed_path", "expected_shard_count", "expected_history"),
+    [
+        ("false", "backend/tests/unit/test_backend_unit_sharding.py", 1, "false"),
+        ("false", "backend/tests/unit/test_audio_fleet_helm.py", 1, "true"),
+        ("false", "backend/tests/unit/test_capture_window_resolution_r4.py", 1, "true"),
+        ("true", "backend/tests/unit/test_backend_unit_sharding.py", 8, "true"),
+    ],
+)
+def test_backend_unit_tier_sizes_fork_selection_and_retains_full_ci(
+    tmp_path, full_ci, changed_path, expected_shard_count, expected_history
+):
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    backend_scripts = repo / "backend/scripts"
+    backend_scripts.mkdir(parents=True)
+    (repo / "backend/tests").mkdir(parents=True)
+    os.symlink(BACKEND_DIR / "tests/unit", repo / "backend/tests/unit")
+    changed_files = repo / "scripts/changed-files"
+    changed_files.write_text(
+        f"#!/usr/bin/env bash\nprintf '%s\\n' '{changed_path}'\n",
+        encoding="utf-8",
+    )
+    changed_files.chmod(0o755)
+    for name in (
+        "select_backend_unit_tests.py",
+        "backend_unit_sharding.py",
+        "backend_unit_shard_weights.tsv",
+        "needs-typecheck.sh",
+    ):
+        os.symlink(BACKEND_DIR / "scripts" / name, backend_scripts / name)
+
+    runner_temp = tmp_path / "runner"
+    output = tmp_path / "github-output"
+    result = subprocess.run(
+        ["bash", str(BACKEND_DIR / "scripts/prepare_backend_unit_shards.sh")],
+        cwd=repo,
+        env={
+            **os.environ,
+            "APPLIES": "true",
+            "BASE_REF": "main",
+            "BACKEND_UNIT_GRAPH_SELECTION": "1",
+            "FULL_CI": full_ci,
+            "GITHUB_OUTPUT": str(output),
+            "RUNNER_TEMP": str(runner_temp),
+            "UNIT_MODE": "pr",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    outputs = output.read_text(encoding="utf-8")
+    expected_shards = "[" + ",".join(str(index) for index in range(1, expected_shard_count + 1)) + "]"
+    assert f"shard_count={expected_shard_count}" in outputs
+    assert f"shards={expected_shards}" in outputs
+    assert f"history_required={expected_history}" in outputs
+    assert (runner_temp / "backend-unit-selection/changed-files.txt").read_text().strip() == (changed_path)
 
 
 def test_backend_test_runner_defaults_python_to_utf8():
@@ -630,7 +711,9 @@ def test_shared_change_detection_and_backend_isolation_are_ci_wired():
     swift_test_suites = (repo / "desktop/macos/scripts/swift-test-suites.sh").read_text(encoding="utf-8")
     pre_push = (repo / "scripts/pre-push").read_text(encoding="utf-8")
 
-    assert 'FILES=$(scripts/changed-files "$DIFF_BASE"...HEAD)' in detect_changes
+    assert 'DIFF_SPEC="$DIFF_BASE...HEAD"' in detect_changes
+    assert 'DIFF_SPEC="$DIFF_BASE..HEAD"' in detect_changes
+    assert 'FILES=$(scripts/changed-files "$DIFF_SPEC")' in detect_changes
     assert "has_backend_isolation_gate" in detect_changes
     assert "has_desktop_rust" not in desktop_checks
     assert "scan_import_time_side_effects.py" in manifest
@@ -707,8 +790,10 @@ def test_mobile_generated_files_only_run_for_codegen_or_localization_changes():
     assert asset_outputs["has_flutter_generated"] == "true"
 
     assert "needs.changes.outputs.has_flutter_generated == 'true'" in generated
-    assert "if: needs.changes.outputs.has_app_codegen == 'true'" in generated
-    assert "if: needs.changes.outputs.has_app_l10n == 'true'" in generated
+    assert "HAS_APP_CODEGEN: ${{ needs.changes.outputs.has_app_codegen }}" in generated
+    assert "HAS_APP_L10N: ${{ needs.changes.outputs.has_app_l10n }}" in generated
+    assert "steps.merge_group_scope.outputs.has_app_codegen == 'true'" in generated
+    assert "steps.merge_group_scope.outputs.has_app_l10n == 'true'" in generated
     assert 'fetch-depth: 1' in generated
     assert 'fetch-depth: 1' in android
     assert 'fetch-depth: 0' in changes
@@ -744,6 +829,69 @@ def test_backend_hermetic_fork_deferral_stays_neutral_and_requires_skipped_jobs(
     assert '[[ "$HERMETIC_E2E_RESULT" == "$required_result" ]]' in gate
     assert '[[ "$LISTEN_PUSHER_RESULT" == "$listen_required" ]]' in gate
     assert '[[ "$SYNC_CLOUD_TASKS_RESULT" == "$sync_required" ]]' in gate
+
+
+def test_backend_hermetic_merge_group_work_self_scopes_and_gate_fails_closed():
+    repo = BACKEND_DIR.parent
+    workflow_path = repo / ".github/workflows/backend-hermetic-e2e.yml"
+    workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
+    if "on" not in workflow and True in workflow:
+        workflow["on"] = workflow.pop(True)
+    jobs = workflow["jobs"]
+    assert jobs["scope"]["if"] == "github.event_name != 'merge_group'"
+
+    merge_group_jobs = (
+        "hermetic-e2e-merge-group",
+        "listen-pusher-stack-gauntlet-merge-group",
+        "sync-cloud-tasks-stack-gauntlet-merge-group",
+    )
+    for job_id in merge_group_jobs:
+        job = jobs[job_id]
+        assert job["if"] == "github.event_name == 'merge_group'"
+        assert "needs" not in job
+        checkout = next(i for i, step in enumerate(job["steps"]) if step.get("uses") == "actions/checkout@v7")
+        scope = next(i for i, step in enumerate(job["steps"]) if step.get("uses") == "./.github/actions/detect-changes")
+        assert scope == checkout + 1
+        assert job["steps"][scope]["with"]["backend_hermetic"] == "true"
+        assert job["steps"][scope].get("continue-on-error") is True
+        assert any(
+            "steps.merge_group_scope.outputs.applies != 'false'" in str(step.get("if", ""))
+            for step in job["steps"][scope + 1 :]
+        )
+
+    gate = jobs["merge-gate"]
+    assert set(merge_group_jobs) <= set(gate["needs"])
+    gate_text = (
+        workflow_path.read_text(encoding="utf-8")
+        .split("  merge-gate:\n", 1)[1]
+        .split("  post-merge-failure-issues:\n", 1)[0]
+    )
+    assert 'if [[ "$SCOPE_RESULT" != \'skipped\' ]]' in gate_text
+    assert 'if [[ "$scope_ready" != true ]]' in gate_text
+    assert 'if [[ "$result" != success ]]' in gate_text
+    assert 'if [[ "$selected" != true && "$selected" != false ]]' in gate_text
+    assert (
+        "steps.merge_group_scope.outputs.run_listen == 'true'"
+        in jobs["listen-pusher-stack-gauntlet-merge-group"]["outputs"]["scope_ready"]
+    )
+    assert (
+        "steps.merge_group_scope.outputs.run_sync == 'true'"
+        in jobs["sync-cloud-tasks-stack-gauntlet-merge-group"]["outputs"]["scope_ready"]
+    )
+
+    # PR jobs retain the shared scope dependency and applicability expression.
+    for job_id in ("hermetic-e2e", "listen-pusher-stack-gauntlet", "sync-cloud-tasks-stack-gauntlet"):
+        assert jobs[job_id]["needs"] == "scope"
+        assert "needs.scope.outputs.applies" in jobs[job_id]["if"]
+
+    pipeline_lab = jobs["pipeline-lab-scenarios"]
+    assert pipeline_lab["needs"] == "scope"
+    assert any(
+        step.get("uses") == "./.github/actions/detect-changes"
+        and step.get("if") == "github.event_name == 'merge_group'"
+        and step["with"]["backend_hermetic"] == "true"
+        for step in pipeline_lab["steps"]
+    )
 
 
 def test_python_cli_fork_deferral_uses_the_standard_notice():
@@ -877,14 +1025,20 @@ def test_mobile_far_timezone_suites_are_independent_parallel_jobs():
 
 def _mobile_eligibility_env(**overrides: str) -> dict[str, str]:
     env = {
+        "EVENT_NAME": "pull_request",
         "CHANGES_RESULT": "success",
         "DART_EXPECTED": "false",
         "FULL_CI": "true",
         "HAS_GENERATED": "false",
+        "GENERATED_EXPECTED": "false",
         "HAS_DART": "false",
         "HAS_JOURNEYS": "false",
+        "JOURNEYS_EXPECTED": "false",
         "HAS_ANDROID": "false",
+        "ANDROID_COMPILE_EXPECTED": "false",
+        "ANDROID_UNIT_EXPECTED": "false",
         "HAS_IOS": "false",
+        "IOS_EXPECTED": "false",
         "GENERATED_FILES_RESULT": "skipped",
         "ANALYZE_AND_TEST_RESULT": "skipped",
         "JOURNEYS_RESULT": "skipped",
@@ -912,7 +1066,7 @@ def test_mobile_release_eligibility_requires_both_far_timezone_suites(tmp_path):
         env["GITHUB_STEP_SUMMARY"] = str(case / "summary.md")
         return _run_step(run, env, {}, case)
 
-    # Both zones green on a full-CI push that selected the timezone jobs.
+    # Both zones green on a full-CI run that selected the timezone jobs.
     proc, _ = aggregate(
         "both-green",
         HAS_DART="true",
@@ -945,7 +1099,11 @@ def test_mobile_release_eligibility_requires_both_far_timezone_suites(tmp_path):
         env[zone] = result
         proc, _ = aggregate(f"{zone}-{result}", **env)
         assert proc.returncode == 1, (zone, result, proc.stdout)
-        assert "Required Dart far-timezone suite did not pass" in proc.stderr
+        required_job = {
+            "DART_TIMEZONE_KIRITIMATI_RESULT": "Dart Tests Pacific/Kiritimati",
+            "DART_TIMEZONE_PAGO_PAGO_RESULT": "Dart Tests Pacific/Pago_Pago",
+        }[zone]
+        assert f"Required {required_job} did not pass" in proc.stderr
 
     # A PR that did not select the timezone jobs keeps them skipped and stays
     # eligible; the requirement is scoped to the jobs' own selection.
@@ -988,7 +1146,10 @@ def test_mobile_ios_compile_check_is_path_gated_simulator_unsigned_and_secret_fr
     assert "has_app_ios_compile" in changes
     assert "has_app_ios_compile:" in detect_changes
     assert "timeout-minutes: 50" in ios
-    assert "fetch-depth: 0" in ios
+    assert "fetch-depth: ${{ github.event_name == 'merge_group' && '1' || '0' }}" in ios
+    assert 'BASE_SHA: ${{ needs.changes.outputs.diff_base }}' in ios
+    assert 'echo "BASE_SHA=${{ steps.merge_group_scope.outputs.diff_base }}"' in ios
+    assert '--exclusive-platform --base "$BASE_SHA"' in ios
     assert "run-swift-ci.sh --select-toolchain" in ios
     assert "Prove stable iOS compiler emits no Siri metadata" in ios
     assert "hashFiles('app/ios/Podfile.lock')" in ios
@@ -1017,9 +1178,13 @@ def test_mobile_ios_compile_check_is_path_gated_simulator_unsigned_and_secret_fr
     # Stacked PRs whose base is not main must still start this workflow.
     # `pull_request: branches: main` skipped the entire run for #14358.
     header = mobile_checks.split("jobs:", 1)[0]
-    assert "pull_request:" in header
-    assert "push:\n    branches: main" in header
-    assert "pull_request:\n    branches:" not in header
+    dispatcher = yaml.safe_load((BACKEND_DIR.parent / ".github/workflows/mobile-pr-checks.yml").read_text())
+    assert dispatcher[True]["pull_request"] is None
+    assert dispatcher["jobs"]["standard"]["uses"] == "./.github/workflows/mobile-app-checks.yml"
+    assert "pull_request:" not in header
+    assert "push:" not in header
+    assert "merge_group:" in header
+    assert "workflow_dispatch:" in header
 
 
 def test_installed_pre_push_hook_falls_back_for_older_worktrees():
@@ -1332,6 +1497,22 @@ def test_firestore_readiness_gate_covers_every_backend_image_shipment():
     policy = _workflow_policy()
     assert policy.repository_gate_violations(BACKEND_DIR.parent, validate_unrelated_workflows=False) == []
     assert policy._yaml_document.cache_info().hits > 0
+
+
+def test_mobile_priority_call_cannot_forward_deployment_credentials():
+    policy = _workflow_policy()
+    name = '.github/workflows/mobile-pr-checks.yml'
+    original = (BACKEND_DIR.parent / name).read_text()
+    call = 'uses: BasedHardware/omi/.github/workflows/mobile-app-checks.yml@main'
+    for changed in (
+        original.replace(call, call + '\n    secrets: inherit'),
+        original.replace('issues: write', 'id-token: write'),
+        original.replace(call, call.replace('@main', '@candidate')),
+    ):
+        assert any(
+            'cannot prove Firestore gate coverage' in error
+            for error in policy.workflow_gate_violations(changed, name=name)
+        )
 
 
 def test_firestore_notifications_forward_gate_cannot_be_bypassed():
@@ -2465,7 +2646,8 @@ def test_listen_dry_run_builds_the_helm_argv_from_one_full_reference(tmp_path, r
     env = {k: v for k, v in os.environ.items() if not k.startswith('BACKEND_LISTEN_')}
     env |= {'PATH': f"{bin_dir}{os.pathsep}{os.environ['PATH']}", 'RUNNER_TEMP': str(tmp_path)}
     env |= {'LISTEN_HELM_ENV_OVERRIDES_ARGV': str(overrides)} | resolved
-    proc = subprocess.run(['bash', '-c', rendered], cwd=BACKEND_DIR.parent, env=env, capture_output=True, text=True)
+    bash = shutil.which('bash', path=os.pathsep.join(('/opt/homebrew/bin', os.environ.get('PATH', '')))) or 'bash'
+    proc = subprocess.run([bash, '-c', rendered], cwd=BACKEND_DIR.parent, env=env, capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
     argv = (tmp_path / 'listen-deploy.argv').read_text(encoding='utf-8').splitlines()
     assert argv[-2:] == ['--set-string', pin]
@@ -2892,3 +3074,64 @@ def test_backend_traffic_repair_prod_dispatch_needs_a_requester(tmp_path):
 
     development = run_repair('development', '')
     assert development.returncode == 0, development.stderr
+
+
+DETECT_CHANGES_WORKFLOWS = ("backend-checks", "desktop-checks", "mobile-app-checks", "repo-checks", "web-checks")
+
+
+def _detect_job_sparse_paths(workflow: str) -> set[str]:
+    path = BACKEND_DIR.parent / ".github" / "workflows" / f"{workflow}.yml"
+    job = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["changes"]
+    checkout = next(step for step in job["steps"] if str(step.get("uses", "")).startswith("actions/checkout@"))
+    options = checkout.get("with", {})
+    assert options.get("sparse-checkout-cone-mode") is False, workflow
+    assert options.get("filter") == "blob:none", workflow
+    return {line.strip().lstrip("/") for line in str(options["sparse-checkout"]).splitlines() if line.strip()}
+
+
+def test_detect_changes_sparse_checkout_covers_every_file_the_action_loads():
+    """SCA-6656: detect jobs check out only what detection reads.
+
+    Static tripwire: the file closure is derived from the action's run script
+    and the prediction script's import-time loads, so adding a dependency
+    without widening the five sparse lists fails here instead of failing every
+    Detect Changes job in CI (panel review-20261204t032053-cf2e F1).
+    """
+    repo = BACKEND_DIR.parent
+    action = (repo / ".github/actions/detect-changes/action.yml").read_text(encoding="utf-8")
+    predictor = (repo / "scripts/pre_push_ci_prediction.py").read_text(encoding="utf-8")
+    required = {".github/actions/detect-changes/"}
+    required |= set(re.findall(r"(?<![\w./-])(scripts/[\w.-]+)", action))
+    required |= set(re.findall(r'REPO_ROOT / "([^"]+)"', predictor))
+    assert {"scripts/changed-files", "scripts/pre_push_ci_prediction.py"} <= required
+    for workflow in DETECT_CHANGES_WORKFLOWS:
+        missing = sorted(required - _detect_job_sparse_paths(workflow))
+        assert not missing, f"{workflow} Detect Changes sparse checkout omits {missing}"
+
+
+def test_detect_changes_reads_changed_files_from_head_in_a_sparse_worktree(tmp_path):
+    """A changed file outside the sparse set must classify as it does in a full checkout.
+
+    Before SCA-6656's fix the worktree read returned None for an absent file,
+    which _is_codegen_input treats as a deleted codegen input, so every plain
+    Dart change would wake Flutter Codegen.
+    """
+    resolver = _load_repo_script("pre_push_ci_prediction")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    dart = tmp_path / "app/lib/utils/date_formats.dart"
+    dart.parent.mkdir(parents=True)
+    dart.write_text("class DateFormats {}\n", encoding="utf-8")
+    (tmp_path / "keep.txt").write_text("x\n", encoding="utf-8")
+    subprocess.run([*git, "-C", str(tmp_path), "add", "-A"], check=True)
+    subprocess.run([*git, "-C", str(tmp_path), "commit", "-qm", "seed"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "sparse-checkout", "set", "--no-cone", "/keep.txt"], check=True)
+    assert not dart.exists()
+
+    read = resolver.current_text_reader(tmp_path)
+    assert read("app/lib/utils/date_formats.dart") == "class DateFormats {}\n"
+    plan = resolver.resolve_impact(["app/lib/utils/date_formats.dart"], read_text=read, read_base_text=read)
+    assert resolver.github_outputs(plan)["has_app_codegen"] == "false"
+
+    subprocess.run(["git", "-C", str(tmp_path), "sparse-checkout", "disable"], check=True)
+    assert resolver.current_text_reader(tmp_path) is resolver._default_read_text

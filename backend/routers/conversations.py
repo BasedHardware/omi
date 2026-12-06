@@ -211,6 +211,7 @@ from utils.conversations import beta_client_marker
 from models.conversation import ConversationsLiveResponse
 from utils.conversations.v3 import audio as v3_audio, client_capability as v3_client_capability, summary as v3_summary
 from utils.conversations.v3 import live as v3_live, manual_cuts as v3_manual_cuts, policy as v3_policy
+from utils.conversations.v3 import end_requests as v3_end_requests
 from utils.conversations.v3 import end_title as v3_end_title
 from utils.conversations.v3 import metrics as v3_metrics, summary_wake as v3_summary_wake
 from utils.conversations.v3 import end_answer as v3_end_answer
@@ -284,13 +285,16 @@ def get_live_conversation(
     return {'v3': True, 'conversation': compact}
 
 
+class _PaidLockRecoveryUnavailable(HTTPException):
+    def __init__(self):
+        super().__init__(status_code=503, detail="Saved conversation access could not be restored. Please retry.")
+
+
 def _heal_locked_conversations_if_eligible(uid: str, conversations: List[Dict[str, Any]]) -> None:
     try:
         paid_lock_recovery.heal_conversations(uid, conversations)
     except paid_lock_recovery.RecoveryUnavailable as error:
-        raise HTTPException(
-            status_code=503, detail="Saved conversation access could not be restored. Please retry."
-        ) from error
+        raise _PaidLockRecoveryUnavailable() from error
 
 
 def _get_valid_conversation_by_id(
@@ -733,7 +737,9 @@ async def end_conversation_with_checkpoint(
     lane: Optional[str] = Header(None, alias='X-Omi-End-Lane', include_in_schema=False),
     barrier: Optional[str] = Header(None, alias='X-Omi-End-Barrier', include_in_schema=False),
     response: Response = None,  # type: ignore[assignment]
+    tapped_at: Optional[str] = Header(None, alias=v3_end_requests.TAPPED_AT_HEADER, include_in_schema=False),
 ):
+    arrived_at = datetime.now(timezone.utc)  # before any wait below: the End request series start here
     checkpoint = None
     checkpoint_id = end_checkpoint.identifier(end_id)
     if checkpoint_id:
@@ -746,7 +752,9 @@ async def end_conversation_with_checkpoint(
         checkpoint = await end_checkpoint.wait(uid, checkpoint_id, lane)
     elif checkpoint_id and lane == 'pending':
         checkpoint = end_checkpoint.receipt('missing', None, None, 0)
-    return await run_in_threadpool(process_in_progress_conversation, request, uid, ended_at, response, checkpoint)
+    return await run_in_threadpool(
+        process_in_progress_conversation, request, uid, ended_at, response, checkpoint, arrived_at, tapped_at
+    )
 
 
 def process_in_progress_conversation(
@@ -755,7 +763,13 @@ def process_in_progress_conversation(
     ended_at: Optional[str] = None,
     response: Response = None,  # type: ignore[assignment]
     checkpoint: Optional[dict] = None,
+    arrived_at: Optional[datetime] = None,
+    tapped_at: Optional[str] = None,
 ):
+    # Every account, no experiment: when this End request arrived and the tap instant the app sent with it,
+    # stored for the End series (utils/conversations/v3/end_requests.py): one bounded database write before
+    # the rest of the End. Best effort; nothing below reads either.
+    v3_end_requests.note(uid, arrived_at, v3_end_requests.tap(uid, tapped_at, arrived_at))
     # Experiment end_open_conversation: End also cuts the owner's v3 conversation, at the End time the app
     # sent in this header (else now), and wakes the builder at once, so it closes whatever the listening
     # session's recording below is doing. Off: the header is ignored and nothing is written.
@@ -950,6 +964,9 @@ def finalize_conversation(
     "current in-progress" pointer, so desktop retry/rotation cannot accidentally
     finalize a newer recording.
     """
+    if http_request is not None:
+        # A client's own finalize request (the End route's inner call passes no request and noted already).
+        v3_end_requests.note(uid)
     conversation = _get_valid_conversation_by_id(uid, conversation_id, allow_recording=True)
     conversation = deserialize_conversation(conversation)
 
@@ -1562,6 +1579,7 @@ def get_conversations(
             page_offset,
             cursor=page_cursor,
             cursor_page=page,
+            list_route='conversations',
             **options,
             **read_options,
         )
@@ -1616,8 +1634,20 @@ def get_conversations(
 
     def finish_page():
         check_finish_deadline()
-        if not wall_budget or (not budget.truncated and budget.remaining_seconds > _LIST_PAGE_FINISH_SECONDS):
-            _heal_locked_conversations_if_eligible(uid, rows)
+        if not budget.truncated and (not wall_budget or budget.remaining_seconds > _LIST_PAGE_FINISH_SECONDS):
+            try:
+                _heal_locked_conversations_if_eligible(uid, rows)
+            except _PaidLockRecoveryUnavailable:
+                if os.getenv('CONVERSATIONS_LIST_LOCK_HEAL', 'on').strip().lower() == 'off':
+                    raise
+                record_fallback(
+                    component='conversation_finalization',
+                    from_mode='paid_lock_recovery',
+                    to_mode='deferred_heal',
+                    reason='dependency_unavailable',
+                    outcome='degraded',
+                    log=logger,
+                )
         check_finish_deadline()
         admissions = transcribing_hold.read_admissions(uid, rows, budget=budget)
         for row in rows:

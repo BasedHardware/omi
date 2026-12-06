@@ -57,6 +57,18 @@ def due_obligation(segment_id: str, row: dict[str, Any]) -> DueObligation | None
     return None
 
 
+def due_query(client: Any, namespace: str, now: float, limit: int, *, due_after: float | None = None) -> Any:
+    query = client.collection(f'{namespace}_results').where(KIND_FIELD, '==', KIND).where(DUE_FIELD, '<=', now)
+    if due_after is not None:
+        query = query.where(DUE_FIELD, '>', due_after)
+    return (
+        query.order_by(DUE_FIELD)
+        .order_by('__name__')
+        .select([KIND_FIELD, DUE_FIELD, 'log_sequence'])
+        .limit(max(1, min(limit, 200)))
+    )
+
+
 def holds_claim(row: dict, key: Obligation, token: str, now: float) -> bool:
     due = due_obligation(key.segment_id, row)
     return due is not None and due.key == key and row.get(TOKEN_FIELD) == token and due.due_at > now

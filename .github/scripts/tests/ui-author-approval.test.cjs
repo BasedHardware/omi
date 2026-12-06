@@ -113,6 +113,15 @@ test('merge-group resolver can create approval marker comments', () => {
   const [resolveJob] = workflow.split('\n  guard:\n');
   assert.match(resolveJob,/^      issues: write$/m);
 });
+test('comment requests skip bot authors and edits that touch no UI command', () => {
+  const workflow = readFileSync(join(__dirname,'../../workflows/ui-author-approval.yml'),'utf8');
+  const [resolveJob] = workflow.split('\n  guard:\n');
+  assert.match(resolveJob,/github\.event\.comment\.user\.type != 'Bot'/);
+  assert.match(resolveJob,/github\.event\.action != 'edited'/);
+  assert.match(resolveJob,/contains\(github\.event\.comment\.body, '-ui '\)/);
+  assert.match(resolveJob,/contains\(github\.event\.changes\.body\.from, '-ui '\)/);
+  assert.match(resolveJob,/github\.event_name == 'merge_group'/);
+});
 test('over 100 same-head requests coalesce on main and keep the latest decision', async () => {
   const workflow = readFileSync(join(__dirname,'../../workflows/ui-author-approval.yml'),'utf8');
   const [requestJob, workerJob] = workflow.split('\n  guard:\n');
@@ -361,6 +370,36 @@ test('request admission waits for a success write already in flight', async () =
     await Promise.all([running,request]);
   }
   assert.deepEqual(statuses.map(s => s.state),['pending','pending','success','pending','pending']);
+});
+test('the request job publishes success for exempt PRs without dispatching a worker', async () => {
+  for (const author of [peter,nik]) {
+    const f = fixture();
+    f.p.user = author;
+    f.context.payload.pull_request = {...f.p};
+    f.prs.push({...f.p,number:2,user:nik});
+    assert.equal(await run.requestEvaluation(f),1);
+    assert.deepEqual(f.statuses.map(({state,sha}) => [state,sha]),[['success',f.p.head.sha]]);
+    assert.equal(f.calls.length,0);
+  }
+});
+test('an exempt synchronize dispatches the old shared head and checks the new one inline', async () => {
+  const f = fixture();
+  const before = f.p.head.sha;
+  f.prs.push({...f.p,number:2});
+  f.p.user = peter;
+  f.p.head = {sha:'e'.repeat(40)};
+  f.context.payload = {action:'synchronize',before,pull_request:{...f.p}};
+  const dispatched = [];
+  f.github.rest.actions = {createWorkflowDispatch:async ({inputs}) => dispatched.push(inputs.head_sha)};
+  assert.equal(await run.requestEvaluation(f),2);
+  assert.deepEqual(dispatched,[before]);
+  assert.deepEqual(f.statuses.filter(s => s.sha === f.p.head.sha).map(s => s.state),['success']);
+  // The same exempt request now shares its current head with the gated PR.
+  f.prs[1].head = f.p.head;
+  f.context.payload = {issue:{number:1,pull_request:{}}};
+  await run.requestEvaluation(f);
+  assert.deepEqual(dispatched,[before,f.p.head.sha]);
+  assert.equal(f.statuses.at(-1).state,'pending');
 });
 test('the dispatched worker rejects invalid routing inputs before writing status', async () => {
   const {github, context, statuses} = fixture();

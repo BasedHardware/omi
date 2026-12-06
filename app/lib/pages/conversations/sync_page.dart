@@ -541,8 +541,9 @@ class _SyncPageState extends State<SyncPage> {
           break;
       }
     } else if (paused) {
+      // A pause, not a fault: primary text, which also reads at 4.5:1 on a light card.
       title = syncCooldownTitle(syncProvider.rateLimitReason, l);
-      titleColor = Colors.orangeAccent;
+      subtitle = syncCooldownHint(syncProvider.rateLimitReason, l, pending: pending);
     } else if (uploaded > 0) {
       // Audio length, never server jobs: "Processing 0/5914" was one job per 75 s file.
       final amounts = SyncPipelineAmounts.fromPending(pending);
@@ -600,12 +601,10 @@ class _SyncPageState extends State<SyncPage> {
                 Text(
                   title,
                   style: TextStyle(color: titleColor, fontSize: 15, fontWeight: FontWeight.w500, height: 1.25),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
                 ),
                 if (subtitle != null) ...[
                   const SizedBox(height: 3),
-                  Text(subtitle, style: TextStyle(color: Colors.grey.shade500, fontSize: 13)),
+                  Text(subtitle, style: TextStyle(color: OmiColors.textTertiary, fontSize: 13)),
                 ],
               ],
             ),

@@ -12,6 +12,11 @@ and the enrichment queue binding read. The sync lane on the intake row is untouc
 the first wait only: a unit that is held, deferred or retried rejoins at its admitted class
 (``scheduler._append``).
 
+The upload route measures that age from the start of the upload's oldest file, so one long file, or a file
+that ended seconds ago sent together with older ones, is past the bar as a whole. Of such an upload only the
+units whose own audio ended inside the bar join the fresh ring (``ended_inside_bar``); its older units are
+served as admitted.
+
 The promotion pauses while the fresh ring already holds a queue. That bounds what the experiment adds to the
 ring; it reserves nothing for the units that are fresh without it, which share the ring with the promoted ones
 and can wait behind them. The signal is the autoscaler's own count of admissible ready units
@@ -31,6 +36,7 @@ from prometheus_client import Counter
 
 from config import reliability_experiments
 from config.batch_pipeline import FRESH_CAPTURE_LAG_SECONDS, Priority
+from config.batch_ready_count_cap import above
 
 logger = logging.getLogger(__name__)
 T = TypeVar('T')
@@ -82,7 +88,9 @@ class Gate:
             paused = self._paused
         answer: bool | None = None
         try:
-            waiting = int(store.ready_for_capacity(int(Priority.FRESH), now))
+            # Capped strictly above ``limit`` (SCA-6363): both comparisons stay exact, and a capped answer
+            # (the true count is at least the cap) keeps the gate closed exactly as the full count would.
+            waiting = int(store.ready_for_capacity(int(Priority.FRESH), now, cap=count_cap(self.limit)))
             answer = waiting < (self.limit / 2 if paused else self.limit)
             if answer is paused:
                 logger.info('event=batch_fresh_class open=%s waiting=%d', answer, waiting)
@@ -95,6 +103,11 @@ class Gate:
                 if answer is not None:
                     self._paused = not answer
         return answer
+
+
+def count_cap(limit: float) -> int:
+    """The ready-count cap for a gate closing at ``limit`` and reopening under ``limit / 2``."""
+    return above(limit)
 
 
 _gate = Gate()
@@ -111,6 +124,38 @@ def qualifies(lane: str, recording_age_seconds: float | None, admitted: int) -> 
         and math.isfinite(age)
         and 0 <= age <= FRESH_CAPTURE_LAG_SECONDS
     )
+
+
+def past_the_bar(lane: str, recording_age_seconds: float | None, admitted: int) -> bool:
+    """A backfill-lane upload admitted as RECENT whose oldest audio began before the fresh bar."""
+    age = recording_age_seconds
+    return (
+        lane == 'backfill'
+        and int(admitted) == int(Priority.RECENT)
+        and isinstance(age, (int, float))
+        and not isinstance(age, bool)
+        and math.isfinite(age)
+        and age > FRESH_CAPTURE_LAG_SECONDS
+    )
+
+
+def ended_inside_bar(item: Any, now: Any) -> bool:
+    """The unit's own audio ended at most the fresh bar before ``now``, by a capture clock that is not
+    flagged untrusted. An end after ``now`` is a clock that proves no age."""
+    try:
+        lag = now - item.capture_at - item.duration_seconds
+        trusted = getattr(item, 'capture_time_trust', None) != 'untrusted'
+        return bool(trusted and math.isfinite(lag) and 0 <= lag <= FRESH_CAPTURE_LAG_SECONDS)
+    except (AttributeError, TypeError):
+        return False
+
+
+def _decide(store: Any, uid: str, now: float | None, gate: Gate | None) -> Priority | None:
+    if not reliability_experiments.enabled(EXPERIMENT, uid):
+        return None
+    answer = (gate or _gate).open(store, time.time() if now is None else now)
+    PROMOTIONS.labels('promoted' if answer else 'unavailable' if answer is None else 'paused').inc()
+    return Priority.FRESH if answer else None
 
 
 def service_priority(
@@ -131,11 +176,35 @@ def service_priority(
     try:
         if not qualifies(lane, recording_age_seconds, admitted):
             return None
-        if not reliability_experiments.enabled(EXPERIMENT, uid):
+        return _decide(store, uid, now, gate)
+    except Exception as error:
+        logger.warning('event=batch_fresh_class outcome=error exception_type=%s', type(error).__name__)
+        return None
+
+
+def fresh_unit_priority(
+    store: Any,
+    uid: str,
+    items: Any,
+    accepted_at: Any,
+    *,
+    lane: str,
+    recording_age_seconds: float | None,
+    admitted: int,
+    now: float | None = None,
+    gate: Gate | None = None,
+) -> Priority | None:
+    """The class to serve the units of an upload past the bar that themselves ended inside it, or None.
+
+    ``accepted_at`` is the clock admission enqueues the units with. An upload without such a unit reads
+    nothing. Blocking as ``service_priority``; never raises.
+    """
+    try:
+        if not past_the_bar(lane, recording_age_seconds, admitted):
             return None
-        answer = (gate or _gate).open(store, time.time() if now is None else now)
-        PROMOTIONS.labels('promoted' if answer else 'unavailable' if answer is None else 'paused').inc()
-        return Priority.FRESH if answer else None
+        if not any(ended_inside_bar(item, accepted_at) for item in items):
+            return None
+        return _decide(store, uid, now, gate)
     except Exception as error:
         logger.warning('event=batch_fresh_class outcome=error exception_type=%s', type(error).__name__)
         return None
@@ -151,12 +220,16 @@ def admit_served(
     ``(lane, recording_age_seconds, admitted, *rework)``: any truthy ``rework`` value leaves out work
     that is not a phone's own upload of new audio (a vendor-route upload, which has no GPU queue to be
     served in, an automatic release, a repair re-drive, and an upload that was held to be combined, whose
-    recorded age is from before the hold).
+    recorded age is from before the hold). An upload past the bar hands ``admit`` the class of its units
+    that ended inside it as ``fresh_unit_priority``; ``args`` begins with the clock ``admit`` enqueues with.
     """
     lane, age, admitted, *rework = served
-    service = (
-        None
-        if any(rework)
-        else service_priority(store, binding.owner_id, lane=lane, recording_age_seconds=age, admitted=admitted)
-    )
+    service = units = None
+    if not any(rework):
+        decision = {'lane': lane, 'recording_age_seconds': age, 'admitted': admitted}
+        service = service_priority(store, binding.owner_id, **decision)
+        if service is None:
+            units = fresh_unit_priority(store, binding.owner_id, items, args[0] if args else None, **decision)
+    if units is not None:
+        kwargs = {**kwargs, 'fresh_unit_priority': units}
     return admit(store, items, binding, *args, service_priority=service, **kwargs)

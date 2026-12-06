@@ -61,9 +61,9 @@ origin and other label coverage at comparable traffic.
 
 ### Billing readback
 
-On the November 18 transition day, production billing showed 1.324B samples
-at $71.48, down from 2.277B and $122.93 on November 16. The export totals across
-production and development were $75.08 and $124.96. Pusher had split by the
+On the November 18 transition day, production billed samples fell about 42%
+from November 16 (1.324B vs 2.277B); the dollar readback is kept in the private
+knowledge base, not this runbook. Pusher had split by the
 start of November 18 UTC. Listen joined by 08:00 UTC. Compare complete days on
 each cadence after export settles.
 
@@ -88,7 +88,7 @@ Billed SKU totals come from the billing export. Set `@before_day` and
 SELECT DATE(usage_start_time) AS day, usage.pricing_unit AS unit,
   SUM(usage.amount_in_pricing_units) AS billed_samples,
   ROUND(SUM(cost + IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) AS c), 0)), 2) AS net_usd
-FROM `based-hardware.gcp_billing_export.gcp_billing_export_resource_v1_01B287_9348DC_02D256`
+FROM `<GCP_BILLING_EXPORT_TABLE>`
 WHERE DATE(usage_start_time) IN (@before_day, @after_day)
   AND project.id = 'based-hardware'
   AND service.description = 'Cloud Monitoring'
@@ -96,11 +96,16 @@ WHERE DATE(usage_start_time) IN (@before_day, @after_day)
 GROUP BY 1, 2 ORDER BY 1, 2
 ```
 
+Replace `<GCP_BILLING_EXPORT_TABLE>` with the active billing export table. It is the
+`GCP_BILLING_TABLE` GitHub environment variable (`prod` for the admin dashboard,
+`cron` for the Firestore read reconcile, passed there as `FINOPS_GCP_BILLING_TABLE`),
+and `billing_export_table` in the private FinOps config bundle (`gcp_billing.json`).
+
 Over the full 60s window ending November 19 at 10:26 UTC, cluster attribution
 reported 1.172B samples across GKE and Cloud Run. Of these, 330.65M came from
 44 high-volume scalar families seen only on bulk targets in the GKE census.
 Halving their cadence projects about 165M fewer samples and $8.93/day in
-additional savings at the observed $0.054 per million billed samples. The
+additional savings at the observed settled rate per million billed samples. The
 model gives about 1.007B samples/day and $54.36/day overall, around $68.57
 below November 16 in production. This uses collection attribution as a billing proxy and
 excludes histogram and shared families from the projected reduction. Compare
@@ -191,9 +196,10 @@ compose has 44,600 raw exposition series: 192.67M fewer raw points but only abou
 28.37M fewer billed samples/day in the attribution model. Caller attribution and
 all privacy series save zero because their cadence stays 15s.
 
-KB billing records in `gcp-cost-efficiency/candidates/journal/2026-11-14-prometheus-settle-check-no-fire-queue-at-cap.md` record $123.15 / 2,281M and
-$118.95 / 2,203M settled pairs: `(123.15+118.95)/(2281+2203)` = **$0.053991/M**,
-rounded to $0.054/M. This replaces triage's baseline-delta $0.058/M estimate.
+Two settled billing days recorded in the private knowledge base give
+the settled per-million-samples rate (dollars over samples summed across both
+days), which replaces triage's earlier baseline-delta estimate. The figures are in
+the private knowledge base.
 The KB search found no list-price entry. Google's
 [pricing table](https://cloud.google.com/products/observability/pricing) verifies
 **$0.060/M for the first 0–50B/month**, with account-wide tiers thereafter.

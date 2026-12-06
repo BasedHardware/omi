@@ -134,11 +134,18 @@ class StripeBilling:
         return None
 
     def _payment_guard(self, customer: str, cutoff: int, now: int) -> str | None:
+        charges = list(self._list('charges', customer, **{'expand[]': 'data.balance_transaction'}))
+        refunded_charge_ids = {charge['id'] for charge in charges if self._fully_refunded_charge(charge)}
         for invoice in self._list('invoices', customer):
             paid = invoice['amount_paid']
             if type(paid) is not int or paid < 0:
                 raise EvidenceUnavailable()
             if not paid:
+                continue
+            # A full refund revokes the paid service period represented by this
+            # invoice. It must not preserve a stale Pro projection, while a
+            # partial or malformed refund remains protected by the normal guard.
+            if invoice.get('charge') in refunded_charge_ids:
                 continue
             paid_at = invoice['status_transitions']['paid_at']
             if type(paid_at) is not int or paid_at <= 0:
@@ -153,9 +160,11 @@ class StripeBilling:
                 return 'billing_unknown'
             if any(line['type'] == 'subscription' and line['period']['end'] >= now for line in lines['data']):
                 return 'paid_subscription'
-        for charge in self._list('charges', customer, **{'expand[]': 'data.balance_transaction'}):
+        for charge in charges:
             if charge['status'] == 'pending' or (charge['paid'] is True and charge['captured'] is False):
                 return 'pending_checkout'
+            if self._fully_refunded_charge(charge):
+                continue
             if charge['paid'] is True:
                 settlement = charge['balance_transaction']
                 if type(charge['created']) is not int or not isinstance(settlement, dict):
@@ -168,6 +177,12 @@ class StripeBilling:
         if any(self._list('checkout/sessions', customer, status='open')):
             return 'pending_checkout'
         return None
+
+    @staticmethod
+    def _fully_refunded_charge(charge: dict[str, Any]) -> bool:
+        """Only a positive, exactly fully-refunded charge can clear paid evidence."""
+        amount, refunded = charge.get('amount'), charge.get('amount_refunded')
+        return type(amount) is int and amount > 0 and type(refunded) is int and refunded == amount
 
 
 def register(actions: Any) -> None:

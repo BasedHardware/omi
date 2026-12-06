@@ -1,0 +1,6 @@
+SELECT toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')) AS period,
+    round(max(if(cohort_name = 'treatment', multiIf({variables.conversation_readiness} IN ('Record created', 'Record created (legacy)'), legacy_pct, {variables.conversation_readiness} = 'Transcript ready', 100.0 * transcript_count / nullIf(eligible, 0), 100.0 * combined_count / nullIf(eligible, 0)), NULL)), 1) AS with_flags,
+    round(max(if(cohort_name = 'control', multiIf({variables.conversation_readiness} IN ('Record created', 'Record created (legacy)'), legacy_pct, {variables.conversation_readiness} = 'Transcript ready', 100.0 * transcript_count / nullIf(eligible, 0), 100.0 * combined_count / nullIf(eligible, 0)), NULL)), 1) AS without_flags
+FROM (SELECT period_kind, start_epoch, cohort_name, audio_kind, eligible, legacy_pct, transcript_count, combined_count FROM conversation_readiness_periods WHERE period_kind IN ('hour','day') UNION ALL SELECT grain AS period_kind,start_epoch,cohort_name,audio_kind,v1 AS eligible,v5 AS legacy_pct,v3 AS transcript_count,v4 AS combined_count FROM conversation_readiness_calendar WHERE metric='readiness')
+WHERE period_kind = @@timeline_grain@@ AND audio_kind = 'all' AND cohort_name IN ('treatment', 'control') AND {filters(toDateTime(start_epoch) AS timestamp)}
+GROUP BY period ORDER BY period LIMIT 500

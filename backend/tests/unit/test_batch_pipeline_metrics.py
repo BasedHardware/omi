@@ -675,6 +675,8 @@ def test_worker_sampler_elects_queue_and_lifecycle_but_keeps_each_pod_heartbeat(
 
     monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
     monkeypatch.delenv('BATCH_PIPELINE_LEADER_LEASE_ENABLED', raising=False)
+    monkeypatch.setenv('BATCH_READY_COUNT_HPA_CAP', '5')
+    monkeypatch.setenv('BATCH_READY_COUNT_CAP_ENABLED', 'true')
     clock = [100.0]
     monkeypatch.setattr(module.time, 'monotonic', lambda: clock[0])
     emulator_host = '127.0.0.1:8080'
@@ -704,6 +706,7 @@ def test_worker_sampler_elects_queue_and_lifecycle_but_keeps_each_pod_heartbeat(
             namespace='ns',
             capacity_sampling=True,
             worker_sampler_leader=LeaderLease(store, WORKER_QUEUE_METRICS, ttl_seconds=30, clock=lambda: clock[0]),
+            uncapped_leader=Mock(is_current_holder=Mock(return_value=False)),
             oldest_min_refresh_seconds=45,
         )
         for registry in registries
@@ -713,12 +716,16 @@ def test_worker_sampler_elects_queue_and_lifecycle_but_keeps_each_pod_heartbeat(
         monkeypatch.setattr(sampler, 'refresh_projection', Mock())
 
     scope = {'worker_release': 'worker', 'namespace': 'ns'}
+    ready_labels = {**scope, 'priority': 'deep'}
 
     def assert_holder(holder, observed):
         for index, registry in enumerate(registries):
-            assert registry.get_sample_value(
-                'omi_batch_pipeline_admissible_ready_units', {**scope, 'priority': 'deep'}
-            ) == (7 if index == holder else None)
+            assert registry.get_sample_value('omi_batch_pipeline_admissible_ready_units', ready_labels) == (
+                5 if index == holder else None
+            )
+            assert registry.get_sample_value('omi_batch_pipeline_admissible_ready_units_uncapped', ready_labels) == (
+                7 if index == holder else None
+            )
             assert registry.get_sample_value('omi_record_seal_nojob_observed_at_seconds') == (
                 observed if index == holder else None
             )
@@ -753,9 +760,8 @@ def test_worker_sampler_elects_queue_and_lifecycle_but_keeps_each_pod_heartbeat(
     store.run.side_effect = RuntimeError('lease transaction unavailable')
     for sampler, registry in zip(samplers, registries):
         sampler.refresh(store, clock[0])
-        assert (
-            registry.get_sample_value('omi_batch_pipeline_admissible_ready_units', {**scope, 'priority': 'deep'}) == 7
-        )
+        assert registry.get_sample_value('omi_batch_pipeline_admissible_ready_units', ready_labels) == 5
+        assert registry.get_sample_value('omi_batch_pipeline_admissible_ready_units_uncapped', ready_labels) == 7
         assert registry.get_sample_value('omi_record_seal_nojob_observed_at_seconds') == 230
         assert registry.get_sample_value('omi_batch_record_pending_observed_at_seconds') == 230
     assert store.oldest.call_count == 24

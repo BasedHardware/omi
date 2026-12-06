@@ -350,6 +350,8 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             capacity_sampling=True,
             live_ready_leader=pump_leader,
             worker_sampler_leader=worker_sampler_lease,
+            # With queue election bypassed, the pump leader samples the uncapped count.
+            uncapped_leader=pump_leader,
             # Keep queue freshness inside the adapter's 60s window. Lease
             # checks and the per-pod heartbeat still run every 15s.
             oldest_min_refresh_seconds=3 * METRICS_SAMPLE_SECONDS,
