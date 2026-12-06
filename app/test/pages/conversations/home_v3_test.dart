@@ -3255,29 +3255,70 @@ void main() {
       });
     });
 
-    testWidgets('Finishing up opens its conversation when only the processing rows know it yet', (tester) async {
+    // SCA-6169: Finishing up claims no step of its own. The server's row for it takes its place as soon
+    // as Home shows it, from the processing rows before the list catches up, and says its own step.
+    testWidgets('Finishing up claims no step and hands off to its own processing row', (tester) async {
       await withClock(Clock.fixed(_now), () async {
         final home = await pumpGallery(tester, Brightness.dark, size: const Size(393, 852));
         final v3 = home.conversationsV3;
-        final pending = OptimisticProcessingPlaceholder.conversation(targetConversationId: 'p-1');
-        v3.startManualFinish(pending, 'rec-9', liveConversationId: 'p-1', captureId: home.capture.activeRecordingId);
+        final pending = OptimisticProcessingPlaceholder.conversation(targetConversationId: 'live-1');
+        v3.startManualFinish(pending, 'rec-1', liveConversationId: 'live-1', captureId: home.capture.activeRecordingId);
         home.liveOpen = false;
         await v3.refresh();
-        home.conversations.processingConversations = [
-          _conversation('p-1', home.liveStart, 'Launch checklist',
-              status: ConversationStatus.processing,
-              v3: const ConversationV3Fields(kind: 'conversation', tileState: ConversationTileState.transcribing)),
-        ];
-        home.conversations.ping();
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
         final finishing = find.byKey(const Key('home_finishing'));
+        final own = find.byKey(const ValueKey('live-1'));
+        Finder inFinish(String text) => find.descendant(of: finishing, matching: find.textContaining(text));
+        ServerConversation server(String id, String title, ConversationTileState state) =>
+            _conversation(id, home.liveStart, title,
+                status: ConversationStatus.processing,
+                v3: ConversationV3Fields(kind: 'conversation', tileState: state));
+        Future<void> show({List<ServerConversation> processing = const [], List<ServerConversation>? listed}) async {
+          home.conversations.processingConversations = processing;
+          if (listed != null) {
+            for (final c in listed) {
+              home.conversations.upsertConversation(c, preserveHomeStep: false);
+            }
+          }
+          home.conversations.ping();
+          await tester.pump();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+        }
+
+        // Local only: its length and no step, since the transcript may still be queued.
         expect(finishing, findsOneWidget);
-        final navigator = Navigator.of(tester.element(finishing));
-        await tester.tap(finishing);
+        expect(inFinish('Writing summary'), findsNothing);
+        expect(inFinish('Transcribing'), findsNothing);
+        await shoot(tester, '013-mobile-ios-finish-local-no-step');
+
+        // Another conversation's progress is not this Finish's: it stays, and claims nothing.
+        await show(processing: [server('other-1', 'Vendor call', ConversationTileState.writing)]);
+        expect(finishing, findsOneWidget);
+        expect(inFinish('Writing summary'), findsNothing);
+        expect(own, findsNothing);
+
+        // Its own conversation reaches the processing rows: that row takes its place and says its step.
+        await show(processing: [server('live-1', 'Launch checklist', ConversationTileState.transcribing)]);
+        expect(finishing, findsNothing, reason: 'the server row replaced it');
+        expect(own, findsOneWidget, reason: 'one row for this conversation');
+        expect(find.descendant(of: own, matching: find.textContaining('Transcribing')), findsOneWidget);
+        await shoot(tester, '014-mobile-ios-finish-handed-to-processing-row');
+
+        // The list catches up while it writes its notes: still one row, still no Finishing up.
+        final writing = server('live-1', 'Launch checklist', ConversationTileState.writing);
+        await show(processing: [writing], listed: [writing]);
+        expect(finishing, findsNothing);
+        expect(own, findsOneWidget);
+        expect(find.descendant(of: own, matching: find.textContaining('Writing summary')), findsOneWidget);
+        await shoot(tester, '015-mobile-ios-finish-handed-row-writing');
+
+        // Tapping that row opens the conversation.
+        final navigator = Navigator.of(tester.element(own));
+        await tester.tap(own);
         await tester.pump();
-        expect(find.text('Opens as soon as it\'s ready'), findsNothing);
-        expect(navigator.canPop(), isTrue, reason: 'it opened the conversation the processing rows hold');
+        expect(navigator.canPop(), isTrue);
         await _dispose(tester, home);
         debugDefaultTargetPlatformOverride = null;
       });

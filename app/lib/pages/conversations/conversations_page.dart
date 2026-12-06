@@ -774,7 +774,7 @@ class _ConversationsPageState extends State<ConversationsPage>
             convoProvider.memoriesToDelete.containsKey(live.id) ||
             SharedPreferencesUtil().isConversationDeleteConfirmed(live.id));
 
-    // The finish row after End, until the server's own row for it is listed or it settles.
+    // The finish row after End, until the server's own row for it is visible on Home or it settles.
     final manualFinish = v3?.finishRow;
     if (v3 != null && v3.takeHomeReconcile()) {
       // An accepted finish reached its deadline: read the list once, wherever the reader is.
@@ -792,7 +792,10 @@ class _ConversationsPageState extends State<ConversationsPage>
             .where((c) => !finishFeedback || c.id != OptimisticProcessingPlaceholder.id)
         : const <ServerConversation>[];
     final terminalFinish = manualFinish == null ? null : v3!.finishTerminalMatch(convoProvider.conversations);
-    final finishHandedOff = manualFinish != null && v3!.finishHasSuccessor(listedNow.where(listedOnHome));
+    // The server's row takes over as soon as Home shows it, from the list or the processing rows the
+    // list has not caught up with: it says its own step, and Finishing up… never sits beside it.
+    final finishHandedOff =
+        manualFinish != null && v3!.finishHasSuccessor([...listedNow, ...processing].where(listedOnHome));
     final finishSettled = finishHandedOff || terminalFinish != null;
     final showFinish = defaultView && manualFinish != null && !finishSettled;
     if (manualFinish != null && finishSettled) {
