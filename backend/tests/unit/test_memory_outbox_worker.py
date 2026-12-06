@@ -606,6 +606,211 @@ def test_account_deletion_fence_appearing_during_upsert_is_repaired_before_ack()
     assert db.docs[_event_path("delete-race-vector")]["side_effect_action"] == "vector_delete"
 
 
+@pytest.mark.parametrize("status", ["running", "completed"])
+def test_confirmed_wipe_during_late_projection_repairs_provider_without_recreating_outbox(status):
+    event_id = "late-after-wipe"
+    event = _event(event_id)
+    db = _db(event, items={"mem-1": _item()})
+    provider = set()
+
+    def late_upsert(item: MemoryItem, account_generation: int) -> bool:
+        db.docs[f"account_deletions/{UID}"] = {"wipe_status": status, "wipe_auth_deleted_at": NOW}
+        del db.docs[CONTROL_PATH]
+        del db.docs[_item_path(item.memory_id)]
+        del db.docs[_event_path(event_id)]
+        provider.add((item.uid, item.memory_id))
+        return True
+
+    def delete_projection(uid: str, memory_id: str, account_generation: int) -> bool:
+        provider.discard((uid, memory_id))
+        return True
+
+    result = run_canonical_memory_outbox_worker_tick(
+        db_client=db,
+        uid=UID,
+        config=_config(),
+        side_effects=CanonicalMemoryOutboxSideEffects(
+            projection_upsert=late_upsert,
+            projection_delete=delete_projection,
+            vector_upsert=lambda item, commit_id: pytest.fail("unexpected vector upsert"),
+            vector_delete=lambda uid, memory_id: pytest.fail("unexpected vector delete"),
+        ),
+        now=NOW,
+    )
+    assert provider == set()
+    assert set(db.docs) == {f"account_deletions/{UID}"}
+    assert result["ack_failed_count"] == 1
+    assert result["delivered_count"] == 0
+
+
+def test_deletion_grace_defers_ready_outbox_until_account_is_restored():
+    event_id = "restorable-outbox"
+    event = _event(event_id, attempt_count=1)
+    db = _db(event, items={"mem-1": _item()})
+    marker = f"account_deletions/{UID}"
+    db.docs[marker] = {"wipe_status": "pending_deletion"}
+    calls = []
+    config = _config()
+    side_effects = _recording_side_effects(calls)
+
+    result = run_canonical_memory_outbox_worker_tick(
+        db_client=db, uid=UID, config=config, side_effects=side_effects, now=NOW
+    )
+    assert result["leased_count"] == 0
+    assert db.docs[_event_path(event_id)] == event
+    assert calls == []
+
+    db.docs[marker] = {"wipe_status": "cancelled"}
+    result = run_canonical_memory_outbox_worker_tick(
+        db_client=db, uid=UID, config=config, side_effects=side_effects, now=NOW
+    )
+    assert result["delivered_count"] == 1
+    assert [call[0] for call in calls] == ["projection_upsert"]
+
+
+def test_grace_entering_during_provider_call_preserves_projection_and_attempt_budget():
+    event_id = "grace-during-delivery"
+    event = _event(event_id, attempt_count=1)
+    db = _db(event, items={"mem-1": _item()})
+    marker = f"account_deletions/{UID}"
+    provider = set()
+
+    def upsert_projection(item: MemoryItem, account_generation: int) -> bool:
+        provider.add((item.uid, item.memory_id))
+        db.docs[marker] = {"wipe_status": "pending_deletion"}
+        return True
+
+    def delete_projection(uid: str, memory_id: str, account_generation: int) -> bool:
+        provider.discard((uid, memory_id))
+        return True
+
+    result = run_canonical_memory_outbox_worker_tick(
+        db_client=db,
+        uid=UID,
+        config=_config(),
+        side_effects=CanonicalMemoryOutboxSideEffects(
+            projection_upsert=upsert_projection,
+            projection_delete=delete_projection,
+            vector_upsert=lambda item, commit_id: pytest.fail("unexpected vector upsert"),
+            vector_delete=lambda uid, memory_id: pytest.fail("unexpected vector delete"),
+        ),
+        now=NOW,
+    )
+    assert provider == {(UID, "mem-1")}
+    row = db.docs[_event_path(event_id)]
+    assert row["status"] == MemoryOutboxStatus.pending.value
+    assert row["lease_owner"] is None
+    assert row["attempt_count"] == 1
+    assert result["delivered_count"] == 0
+
+    db.docs[marker] = {"wipe_status": "cancelled"}
+    db.docs[_item_path("mem-1")] = _item(item_revision=8, content_hash="restored-newer")
+    calls = []
+    restored = run_canonical_memory_outbox_worker_tick(
+        db_client=db,
+        uid=UID,
+        config=_config(),
+        side_effects=_recording_side_effects(calls),
+        now=NOW + timedelta(minutes=1),
+    )
+    assert restored["delivered_count"] == 1
+    assert [call[0] for call in calls] == ["projection_upsert"]
+
+
+def test_grace_before_reclaimed_provider_attempt_keeps_repair_intent():
+    event_id = "grace-before-reclaimed-provider"
+    event = _event(event_id, status=MemoryOutboxStatus.processing, attempt_count=1)
+    event["lease_owner"] = "original"
+    event["lease_expires_at"] = NOW - timedelta(seconds=1)
+    db = _db(event, items={"mem-1": _item(item_revision=8, content_hash="newer-than-lease")})
+    marker = f"account_deletions/{UID}"
+    calls = []
+    side_effects = _recording_side_effects(calls)
+    from database import memory_outbox_worker
+
+    load_state = memory_outbox_worker._load_authoritative_projection_state
+
+    def load_during_grace(**kwargs):
+        db.docs[marker] = {"wipe_status": "pending_deletion"}
+        return load_state(**kwargs)
+
+    with patch.object(memory_outbox_worker, "_load_authoritative_projection_state", side_effect=load_during_grace):
+        result = run_canonical_memory_outbox_worker_tick(
+            db_client=db, uid=UID, config=_config(), side_effects=side_effects, now=NOW
+        )
+    assert result["deferred_for_deletion_grace_count"] == 1
+    assert calls == []
+    assert db.docs[_event_path(event_id)]["attempt_count"] == 1
+
+    db.docs[marker] = {"wipe_status": "cancelled"}
+    restored = run_canonical_memory_outbox_worker_tick(
+        db_client=db,
+        uid=UID,
+        config=_config(),
+        side_effects=side_effects,
+        now=NOW + timedelta(minutes=1),
+    )
+    assert restored["delivered_count"] == 1
+    assert [call[0] for call in calls] == ["projection_upsert"]
+
+
+def test_provider_refusal_after_grace_begins_does_not_use_an_attempt():
+    event_id = "grace-before-provider-write"
+    event = _event(event_id, attempt_count=4)
+    db = _db(event, items={"mem-1": _item()})
+
+    def refused_upsert(item: MemoryItem, account_generation: int) -> bool:
+        db.docs[f"account_deletions/{UID}"] = {"wipe_status": "pending_deletion"}
+        return False
+
+    result = run_canonical_memory_outbox_worker_tick(
+        db_client=db,
+        uid=UID,
+        config=_config(),
+        side_effects=CanonicalMemoryOutboxSideEffects(
+            projection_upsert=refused_upsert,
+            projection_delete=lambda uid, memory_id, generation: pytest.fail("unexpected projection delete"),
+            vector_upsert=lambda item, commit_id: pytest.fail("unexpected vector upsert"),
+            vector_delete=lambda uid, memory_id: pytest.fail("unexpected vector delete"),
+        ),
+        now=NOW,
+    )
+    assert result["deferred_for_deletion_grace_count"] == 1
+    assert db.docs[_event_path(event_id)]["status"] == MemoryOutboxStatus.pending.value
+    assert db.docs[_event_path(event_id)]["attempt_count"] == 4
+
+
+@pytest.mark.parametrize("configured", [False, True])
+@pytest.mark.parametrize("status", ["running", "completed"])
+def test_confirmed_wipe_projection_compensation_uses_only_configured_keyword_delete(configured, status):
+    db = _FakeFirestore({f"account_deletions/{UID}": {"wipe_status": status, "wipe_auth_deleted_at": NOW}})
+    side_effects = _canonical_outbox_side_effects(db_client=db)
+
+    with (
+        patch("utils.memory.short_term_promotion.typesense_configured", return_value=configured),
+        patch("utils.memory.short_term_promotion.delete_atom_keyword_doc", return_value=True) as keyword_delete,
+        patch("utils.memory.short_term_promotion._delete_atom_projection_and_citations") as graph_cleanup,
+    ):
+        assert side_effects.projection_delete(UID, "mem-1", 7) is configured
+        graph_cleanup.assert_not_called()
+        if configured:
+            keyword_delete.assert_called_once_with(UID, "mem-1", db_client=db)
+        else:
+            keyword_delete.assert_not_called()
+
+
+def test_restorable_marker_blocks_projection_delete_even_with_auth_timestamp():
+    db = _FakeFirestore({f"account_deletions/{UID}": {"wipe_status": "pending_deletion", "wipe_auth_deleted_at": NOW}})
+    side_effects = _canonical_outbox_side_effects(db_client=db)
+    with (
+        patch("utils.memory.short_term_promotion.delete_atom_keyword_doc") as keyword_delete,
+        patch("utils.memory.short_term_promotion._delete_atom_projection_and_citations") as graph_cleanup,
+    ):
+        assert side_effects.projection_delete(UID, "mem-1", 7) is False
+        keyword_delete.assert_not_called()
+        graph_cleanup.assert_not_called()
+
+
 def test_projection_sync_converges_keyword_graph_and_review_side_effects():
     create = _event("projection-create")
     db = _db(create, items={"mem-1": _item()})
