@@ -19,7 +19,7 @@ from utils.executors import db_executor, llm_executor, run_blocking
 from utils.messaging.receipt_presentation import app_receipt_text
 from utils.chat_citations import resolve_conversation_citations
 from fastapi import HTTPException
-from utils.closing_streaming_response import ClosingStreamingResponse
+from utils.closing_streaming_response import ClosingStreamingResponse, closing_async_stream
 import database.chat as chat_db
 import database.notifications as notification_db
 from utils.chat_session_target import resolve_chat_target
@@ -660,7 +660,7 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
                 device_tool_names=set(data.device_tools or ()),
                 shaped_invocation=True,
             )
-            async with aclosing(producer):
+            async with closing_async_stream(producer):
                 async for chunk in producer:
                     if chunk:
                         if chunk.startswith('error: '):

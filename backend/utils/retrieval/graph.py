@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import uuid
 import asyncio
-from contextlib import aclosing, nullcontext
+from contextlib import nullcontext
 from typing import List, Optional, AsyncGenerator, Tuple, Any, Dict, TYPE_CHECKING
+from utils.closing_streaming_response import closing_async_stream
 
 if TYPE_CHECKING:
     from models.conversation import Conversation
@@ -293,7 +294,7 @@ async def execute_chat_stream(
             device_tool_names=device_tool_names,
             shaped_invocation=shaped_invocation,
         )
-        async with aclosing(producer):
+        async with closing_async_stream(producer):
             async for chunk in producer:
                 yield chunk
 
