@@ -112,6 +112,7 @@ import {
 import { createAgentFallbackSupervisor } from "./runtime/agent-fallback.js";
 import {
   SWIFT_ADVERTISED_AGENT_CONTROL_TOOL_NAMES,
+  buildControlRunMcpServers,
   handleAgentControlToolCall,
   isAgentControlToolName,
   DEFAULT_LOCAL_OWNER_ID,
@@ -1701,6 +1702,15 @@ async function main(): Promise<void> {
   kernel.subscribe(createAgentFallbackSupervisor({
     planForRun: (runId) => kernel.agentFallbackPlanForRun(runId),
     spawn: (input) => kernel.spawnBackgroundAgent(input),
+    // Built when the retry fires, not now: the control context is assigned
+    // further down, and the servers belong to the retry's own request id.
+    buildMcpServers: (input) => agentControlToolContext
+      ? buildControlRunMcpServers(agentControlToolContext, {
+          ...input,
+          screenContext: true,
+          executionRole: "leaf",
+        })
+      : undefined,
     log: logErr,
   }));
   runtimeKernel = kernel;

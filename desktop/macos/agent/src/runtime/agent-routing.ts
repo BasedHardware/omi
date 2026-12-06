@@ -34,6 +34,19 @@ export interface AgentRouteRequest {
   /** Adapters registered and activated in this runtime, with capabilities. */
   readonly connected: readonly AdapterCandidate[];
   readonly requirements?: AgentTaskRequirements;
+  /**
+   * The agent the caller would use if the user named nobody: the caller's own
+   * session adapter, or the owner's default execution profile. An unnamed
+   * request runs on it; scoring only orders the fallbacks behind it, so a user
+   * who picked Hermes, OpenClaw or Omi AI keeps that agent.
+   */
+  readonly defaultAdapterId?: string;
+  /**
+   * Whether the caller may start this agent. Routing never proposes an agent
+   * the caller's own authority check would reject, so a request from a session
+   * pinned to one provider boundary is never routed outside it (INV-AGENT-*).
+   */
+  readonly isAllowed?: (adapterId: string) => boolean;
 }
 
 export interface AgentRouteSelected {
@@ -80,22 +93,56 @@ export interface AgentRouteUnavailable {
   readonly refusal?: string;
 }
 
+/**
+ * The user named an agent that is connected, but this caller may not start it,
+ * because the request comes from a session pinned to another provider boundary.
+ * Nothing runs: substituting would hand the task to an agent the user did not
+ * name, and honouring the name would cross the boundary.
+ */
+export interface AgentRouteNotAllowed {
+  readonly kind: "not_allowed";
+  readonly adapterId: MentionableAgentId;
+  readonly refusal: string;
+}
+
 export type AgentRoute =
   | AgentRouteSelected
   | AgentRouteInstallRequired
-  | AgentRouteUnavailable;
+  | AgentRouteUnavailable
+  | AgentRouteNotAllowed;
 
 /**
  * Decide which agent should run an utterance.
  *
  * - Named an agent that isn't connected → `install_required`.
+ * - Named a connected agent this caller may not start → `not_allowed`.
  * - Named a connected agent → it leads, the ranked remainder is its fallback.
- * - Named nobody → the best-scoring agent leads.
+ * - Named nobody → the caller's default leads; without one, the best-scoring.
  * - Nothing can do the job → `no_agent_available`.
  */
 export function routeAgentRequest(request: AgentRouteRequest): AgentRoute {
-  const { utterance, connected: allConnected, requirements = {} } = request;
+  const { utterance, connected: registered, requirements = {}, defaultAdapterId, isAllowed } = request;
   const requested = explicitProviderFrom(utterance);
+
+  // Only agents this caller may actually start are candidates at all.
+  const allConnected = isAllowed
+    ? registered.filter((candidate) => isAllowed(candidate.adapterId))
+    : registered;
+  if (
+    requested
+    && registered.some((candidate) => candidate.adapterId === requested)
+    && !allConnected.some((candidate) => candidate.adapterId === requested)
+  ) {
+    const name = agentDisplayName(requested);
+    const usable = allConnected.map((candidate) => agentDisplayName(candidate.adapterId as MentionableAgentId));
+    return {
+      kind: "not_allowed",
+      adapterId: requested,
+      refusal: usable.length
+        ? `${name} is connected, but this conversation can only start ${usable.join(", ")}, so nothing was started.`
+        : `${name} is connected, but this conversation can't start it, so nothing was started.`,
+    };
+  }
 
   // An agent the user ruled out is dropped before scoring, so it can be neither
   // selected nor fallen back to.
@@ -142,7 +189,8 @@ export function routeAgentRequest(request: AgentRouteRequest): AgentRoute {
     }
 
     // Connected, but it fails a hard requirement, so it was dropped from the
-    // chain. Route to what can actually do the job and report the substitution.
+    // chain. Route to what can actually do the job and report the substitution,
+    // preferring the caller's own default when it can.
     const skipped = scored.find((entry) => entry.adapterId === requested);
     if (rankedChain.length === 0) {
       const name = agentDisplayName(requested);
@@ -152,10 +200,11 @@ export function routeAgentRequest(request: AgentRouteRequest): AgentRoute {
         refusal: `${name} can't run this task (missing ${(skipped?.missing ?? []).join(", ") || "requirements"}), and no other connected agent can, so nothing was started.`,
       };
     }
+    const substitute = rankedChain.find((id) => id === defaultAdapterId) ?? rankedChain[0];
     return {
       kind: "route",
-      adapterId: rankedChain[0],
-      chain: rankedChain,
+      adapterId: substitute,
+      chain: [substitute, ...rankedChain.filter((id) => id !== substitute)],
       explicit: false,
       // The named agent cannot run this, so it must not be proposed to the
       // kernel as the requested provider.
@@ -166,8 +215,23 @@ export function routeAgentRequest(request: AgentRouteRequest): AgentRoute {
       },
       reasons: [
         `${requested} cannot run this task (${(skipped?.missing ?? []).join(", ") || "unmet requirements"})`,
-        `${rankedChain[0]} selected instead`,
+        `${substitute} selected instead`,
       ],
+    };
+  }
+
+  // Nobody named: the caller's default runs it, whatever it scores. Scoring
+  // only orders what to fall back to.
+  const defaultCandidate = connected.find((candidate) => candidate.adapterId === defaultAdapterId);
+  if (defaultCandidate) {
+    const leader = defaultCandidate.adapterId as ProductionAdapterId;
+    return {
+      kind: "route",
+      adapterId: leader,
+      chain: [leader, ...rankedChain.filter((id) => id !== leader)],
+      explicit: false,
+      explicitProvider: null,
+      reasons: [`${leader} is the caller's default agent`],
     };
   }
 

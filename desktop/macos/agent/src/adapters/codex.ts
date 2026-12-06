@@ -1,6 +1,7 @@
 // Codex — OpenAI's agent, driven through the official ACP bridge
 // (@agentclientprotocol/codex-acp). Suggested launch command is
-// `npx -y @agentclientprotocol/codex-acp`; the `-y` keeps the first npx fetch
+// `npx -y @agentclientprotocol/codex-acp@2.13.0`, pinned because it runs under `shell: true`
+// with the OpenAI key forwarded; the `-y` keeps the first npx fetch
 // non-interactive so a one-click connect cannot hang on a prompt.
 //
 // The bridge authenticates either through the codex CLI's own login or an

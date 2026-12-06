@@ -306,6 +306,15 @@ and therefore defaults generic delegation to the managed Omi adapter before the
 kernel mints a child session. A signed desktop UI selection remains explicit
 user control and follows the same provider-boundary rules.
 
+Spoken agent routing (`resolveAgentRoute`, used by `spawn_background_agent`)
+chooses only among adapters the caller's own top-level spawn check would admit;
+a caller inside a session may start only that session's adapter, and a named
+adapter outside that set is refused rather than substituted. An unnamed request
+runs on the caller's default. A cross-agent fallback retry
+(`agentFallbackPlanForRun`) is a fresh session, but it stays in the failed
+session's credential scope, so a local adapter's failure never re-sends the
+prompt and cwd to managed-cloud routing, nor the reverse.
+
 Guard surface:
 
 - `execution-policy.ts` is the shared resolver used by control tools and the
@@ -316,6 +325,10 @@ Guard surface:
   resumption.
 - `external-surface-authority.test.ts` verifies generic PTT delegation cannot
   select a local provider while an explicitly named provider is preserved.
+- `control-tools.test.ts` ("spawn_background_agent routing stays inside the
+  caller's authority") and `agent-fallback.test.ts` ("a retry is the same task,
+  on the same kind of agent") pin spoken routing and fallback retries to the
+  caller's boundary and the failed session's credential scope.
 
 ### Execution role owns agent-management authority
 

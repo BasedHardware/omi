@@ -17,6 +17,7 @@ import type {
 import { AgentRuntimeKernel, type DesktopAwarenessSnapshot, type ExecuteAgentRunInput } from "./kernel.js";
 import { AGENT_FALLBACK_CHAIN_KEY } from "./agent-fallback.js";
 import { agentSubstitutionNotice, sessionAgentExclusionNotice } from "./agent-routing.js";
+import { negatedAgentsFrom } from "./agent-mention.js";
 import { serializeArtifact } from "./artifact-serialization.js";
 import { defaultArtifactRoot, maybePruneExpiredToolOutputs, TOOL_OUTPUT_DIRECTORY_NAME } from "./artifact-storage.js";
 import { assertToolResultEnvelope, makeToolResultEnvelope, type ToolResultEnvelope } from "./tool-result-envelope.js";
@@ -40,6 +41,7 @@ import type {
 } from "./workstream-continuity.js";
 
 import {
+  credentialScopeForBoundary,
   executionRoleAllowsTool,
   LEAF_AGENT_CONTROL_TOOLS,
   providerBoundaryForAdapter,
@@ -1180,14 +1182,29 @@ export async function handleAgentControlToolCall(
         const ownerId = effectiveControlToolOwnerId(context, parsed.ownerId);
         const requestId = parsed.requestId ?? `background-${Date.now()}-${Math.random().toString(16).slice(2)}`;
         const spawnProfile = controlSpawnProfile(context, ownerId);
-        // When the caller names no adapter, the utterance gets a say before the
-        // surface default does — otherwise "use codex to fix this" silently ran
-        // on whatever the profile happened to point at. A named-but-unregistered
-        // agent answers with install guidance instead of spawning.
+        // When the caller names no adapter, a spoken agent name gets a say;
+        // otherwise "use codex to fix this" silently ran on whatever the
+        // profile pointed at. Without a name, the caller's own default runs it.
+        // Routing only ever considers agents this caller may start: the same
+        // authority check the spawn applies below, and, for a caller inside a
+        // session, that session's agent alone, because spawnBackgroundAgent
+        // pins a child to its owning session's adapter (INV-AGENT-*).
         const namedAdapterId = parsed.adapterId ?? parsed.defaultAdapterId;
+        const callerMayStart = (candidate: string): boolean => {
+          if (context.callerSessionId && candidate !== spawnProfile.adapterId) return false;
+          try {
+            assertAdapterAllowedForTopLevelLocalProviderSpawn(context, candidate);
+            return true;
+          } catch {
+            return false;
+          }
+        };
         const utteranceRoute = namedAdapterId
           ? null
-          : context.kernel.resolveAgentRoute(parsed.prompt, { needsTools: true });
+          : context.kernel.resolveAgentRoute(parsed.prompt, { needsTools: true }, {
+              defaultAdapterId: spawnProfile.adapterId,
+              isAllowed: callerMayStart,
+            });
         if (utteranceRoute?.kind === "install_required") {
           return stringifyToolResult({
             agentUnavailable: {
@@ -1195,6 +1212,14 @@ export async function handleAgentControlToolCall(
               message: utteranceRoute.guidance.message,
               commands: utteranceRoute.guidance.commands,
               docsUrl: utteranceRoute.guidance.docsUrl,
+            },
+          });
+        }
+        if (utteranceRoute?.kind === "not_allowed") {
+          return stringifyToolResult({
+            agentNotAllowed: {
+              adapterId: utteranceRoute.adapterId,
+              message: utteranceRoute.refusal,
             },
           });
         }
@@ -1207,18 +1232,33 @@ export async function handleAgentControlToolCall(
             },
           });
         }
+        // The route moves the task off the caller's default only when the user
+        // named an agent, or ruled the default out; otherwise the default runs
+        // it, even one this runtime does not list as a routing candidate.
+        const defaultRuledOut = (negatedAgentsFrom(parsed.prompt) as readonly string[]).includes(
+          spawnProfile.adapterId,
+        );
         const adapterId =
           namedAdapterId ??
-          (utteranceRoute?.kind === "route" ? utteranceRoute.adapterId : undefined) ??
-          spawnProfile.adapterId;
+          (utteranceRoute?.kind === "route"
+            && (utteranceRoute.explicit || utteranceRoute.requestedButIneligible || defaultRuledOut)
+            ? utteranceRoute.adapterId
+            : spawnProfile.adapterId);
         // The agents ranked behind this one ride along on the run's metadata.
         // A spawn returns before its adapter executes, so nothing here can see a
         // failure; the fallback supervisor reads this chain off the terminal
         // run event and retries on the next agent. A caller that named an
         // adapter explicitly gets no chain — its choice is not substituted.
+        // The chain never leaves the credential scope of the agent that runs
+        // first: a local agent never falls back to Omi cloud, nor the reverse.
+        const leadScope = credentialScopeForBoundary(providerBoundaryForAdapter(adapterId));
         const fallbackChain =
           !namedAdapterId && utteranceRoute?.kind === "route"
-            ? utteranceRoute.chain.slice(1)
+            ? utteranceRoute.chain.filter(
+                (candidate) =>
+                  candidate !== adapterId
+                  && credentialScopeForBoundary(providerBoundaryForAdapter(candidate)) === leadScope,
+              )
             : [];
         const agentSubstituted = utteranceRoute ? agentSubstitutionNotice(utteranceRoute, adapterId) : undefined;
         const cwd = parsed.cwd ?? spawnProfile.workingDirectory;
@@ -1307,11 +1347,17 @@ export async function handleAgentControlToolCall(
           : spawnProfile.adapterId;
         // Older/retrained coordinator models sometimes emit the provider name
         // (`codex` or `openai-codex`) through the legacy adapterId escape hatch.
-        // Codex is not a desktop runtime adapter: it is a provider target owned
-        // by the managed pi-mono boundary. Normalize that alias only for the
-        // exact kernel-authorized primary-model invocation which inherits an
-        // existing managed pi-mono run. Direct/signed control, unknown aliases,
-        // explicit providers and local boundaries continue to fail closed.
+        // Two different things share that name. `openai-codex` is a provider
+        // target inside the managed pi-mono boundary (Omi cloud running OpenAI's
+        // models). `codex` is also a local adapter (adapters/codex.ts: the
+        // user's own Codex CLI over ACP, local_user credential scope). From a
+        // managed pi-mono parent, either alias can only mean the managed
+        // provider, because a child may not leave its parent's boundary, so it
+        // normalizes to pi-mono for the exact kernel-authorized primary-model
+        // invocation which inherits an existing managed pi-mono run. Everywhere
+        // else `codex` is taken literally as the local adapter, and
+        // `openai-codex` (not an adapter) fails closed, as do direct/signed
+        // control, unknown aliases and explicit providers.
         const isAuthorizedManagedPiAlias = Boolean(
           (parsed.adapterId === "codex" || parsed.adapterId === "openai-codex")
           && !parsed.provider
@@ -1989,7 +2035,7 @@ export async function handleAgentControlToolCall(
   });
 }
 
-function buildControlRunMcpServers(
+export function buildControlRunMcpServers(
   context: AgentControlToolContext,
   input: {
     mode: "ask" | "act";

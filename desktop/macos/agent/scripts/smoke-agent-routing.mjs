@@ -164,12 +164,17 @@ check("a named, connected, tool-capable agent wins", () => {
 
 console.log(bold("\n  Criterion 2 — several connected, best first, the rest as fallback"));
 
-check("no agent named: selected by capability, with a fallback chain", () => {
+// With no agent named, spawn_background_agent passes the caller's default
+// (the owner's default profile, or Claude Code when none is set) and that
+// default runs the task; capability scoring only orders the fallbacks.
+check("no agent named: the caller's default runs it, the rest is the fallback order", () => {
   const eligible = connected.filter(canEdit);
   if (eligible.length === 0) return { skip: "no connected agent declares supportsTools" };
-  const route = kernel.resolveAgentRoute("fix the failing test", CODING_TASK);
+  const callerDefault = connected.includes("acp") ? "acp" : eligible[0];
+  const route = kernel.resolveAgentRoute("fix the failing test", CODING_TASK, { defaultAdapterId: callerDefault });
   must(route.kind === "route", `expected a route, got ${route.kind}`);
-  must(route.explicit === false, "expected an implicit, capability-driven selection");
+  must(route.explicit === false, "expected an implicit selection");
+  must(route.adapterId === callerDefault, `expected the caller's default ${callerDefault}, got ${route.adapterId}`);
   must(eligible.includes(route.adapterId), `${route.adapterId} is not tool-capable or not connected`);
   for (const id of route.chain) {
     must(connected.includes(id), `the chain names ${id}, which is not connected on this host`);

@@ -29,6 +29,12 @@ export interface AgentInstallGuide {
   readonly docsUrl: string;
   /** How to sign in afterwards. Omi does not automate these logins. */
   readonly authNote: string;
+  /**
+   * False when the Mac app has no way to connect this agent yet: nothing in
+   * Swift sets its adapter command, so installing it would still never connect
+   * it, and the guidance must not promise otherwise.
+   */
+  readonly connectableOnMac?: false;
 }
 
 /**
@@ -58,9 +64,14 @@ const AGENT_INSTALL_GUIDES: Partial<Record<MentionableAgentId, AgentInstallGuide
     adapterId: "codex",
     displayName: "Codex",
     installCommands: ["npm install -g @openai/codex"],
-    suggestedCommand: "npx -y @agentclientprotocol/codex-acp",
+    // Pinned: this runs under `shell: true` with OPENAI_API_KEY forwarded, so an
+    // unpinned npx fetch would run whatever was published most recently.
+    suggestedCommand: "npx -y @agentclientprotocol/codex-acp@2.13.0",
     docsUrl: "https://github.com/agentclientprotocol/codex-acp",
     authNote: "Sign in with `codex login`, or add your OpenAI API key in Settings → Agents.",
+    // The macOS app seeds OMI_HERMES_ADAPTER_COMMAND and
+    // OMI_OPENCLAW_ADAPTER_COMMAND, but not OMI_CODEX_ADAPTER_COMMAND.
+    connectableOnMac: false,
   },
 };
 
@@ -113,6 +124,16 @@ export function agentUnavailableGuidance(
       displayName,
       message: `${displayName} isn't available right now. Sign in and try again.`,
       commands: [],
+    };
+  }
+
+  if (guide.connectableOnMac === false) {
+    return {
+      adapterId,
+      displayName,
+      message: `${displayName} isn't connected, and Omi for Mac can't connect ${displayName} yet, so I can't route this to ${displayName} here.`,
+      commands: [],
+      docsUrl: guide.docsUrl,
     };
   }
 

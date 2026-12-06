@@ -112,12 +112,12 @@ describe("install guidance on the continuation path", () => {
     const { kernel } = harnessWith("acp", "hermes");
     const spawned = await spawn(kernel, "start the task", "continue-1");
 
-    const replied = await follow(kernel, spawned.session.sessionId, "now try it with codex");
+    const replied = await follow(kernel, spawned.session.sessionId, "now try it with openclaw");
 
     expect(replied.agentUnavailable).toBeDefined();
-    expect(replied.agentUnavailable.adapterId).toBe("codex");
-    expect(replied.agentUnavailable.commands).toEqual(["npm install -g @openai/codex"]);
-    expect(replied.agentUnavailable.message).toContain("npm install -g @openai/codex");
+    expect(replied.agentUnavailable.adapterId).toBe("openclaw");
+    expect(replied.agentUnavailable.commands).toEqual(["npm install -g openclaw@latest"]);
+    expect(replied.agentUnavailable.message).toContain("npm install -g openclaw@latest");
   });
 
   it("leaves an ordinary follow-up alone", async () => {

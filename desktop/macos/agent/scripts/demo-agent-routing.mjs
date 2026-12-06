@@ -44,7 +44,9 @@ let scenarioNumber = 0;
 function scenario(title, connected, utterance) {
   scenarioNumber += 1;
   const kernel = kernelWith(...connected);
-  const route = kernel.resolveAgentRoute(utterance, CODING_TASK);
+  // The caller's default, as spawn_background_agent passes it: Claude Code
+  // when the owner has not picked another agent.
+  const route = kernel.resolveAgentRoute(utterance, CODING_TASK, { defaultAdapterId: "acp" });
 
   console.log(`\n${bold(`${scenarioNumber}. ${title}`)}`);
   console.log(dim(`   connected: ${connected.join(", ")}`));
@@ -68,7 +70,7 @@ function scenario(title, connected, utterance) {
 
   console.log(
     `   ${green("→ runs on")} ${bold(route.adapterId)}` +
-      dim(route.explicit ? "  (named by the user)" : "  (selected by capability)"),
+      dim(route.explicit ? "  (named by the user)" : `  (${route.reasons[0] ?? "not named"})`),
   );
   console.log(dim(`     fallback order: ${route.chain.join(" → ")}`));
   if (route.requestedButIneligible) {
@@ -91,8 +93,10 @@ scenario("Named agent isn't installed", ["acp", "hermes"], "get codex to review 
 // ...and the same sentence once Codex is connected: it simply runs.
 scenario("Same request, Codex connected", ["acp", "codex"], "get codex to review this diff");
 
-// Test 2: several connected, pick the best and keep a fallback chain.
-scenario("No agent named — pick the best", ["acp", "hermes", "openclaw"], "fix the failing test");
+// Test 2: several connected. With no agent named the caller's default runs it
+// (here Claude Code, the default when none is set); the rest is the fallback
+// order, best first.
+scenario("No agent named: your default runs it", ["acp", "hermes", "openclaw"], "fix the failing test");
 
 // The capability matrix doing real work: OpenClaw declares supportsTools:false.
 scenario("Named agent can't do the job", ["acp", "openclaw"], "use openclaw to edit these files");

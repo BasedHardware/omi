@@ -6,10 +6,12 @@ import type {
   RuntimeAdapter,
 } from "../adapters/interface.js";
 import { adapterCapabilitiesFor, isProductionAdapterId } from "../adapters/interface.js";
-import { routeAgentRequest, type AgentRoute } from "./agent-routing.js";
+import { routeAgentRequest, type AgentRoute, type AgentRouteRequest } from "./agent-routing.js";
+import { credentialScopeForBoundary, providerBoundaryForAdapter } from "./execution-policy.js";
 import type { AdapterCandidate, AgentTaskRequirements } from "./adapter-scoring.js";
 import {
   AGENT_FALLBACK_CHAIN_KEY,
+  AGENT_FALLBACK_EXTERNAL_REF_KEY,
   AGENT_FALLBACK_FROM_KEY,
   type AgentFallbackPlan,
 } from "./agent-fallback.js";
@@ -479,11 +481,13 @@ export class AgentRuntimeKernel extends KernelSessions {
   resolveAgentRoute(
     utterance: string,
     requirements?: AgentTaskRequirements,
+    caller: Pick<AgentRouteRequest, "defaultAdapterId" | "isAllowed"> = {},
   ): AgentRoute {
     return routeAgentRequest({
       utterance,
       connected: this.connectedAdapterCandidates(),
       requirements,
+      ...caller,
     });
   }
 
@@ -517,21 +521,29 @@ export class AgentRuntimeKernel extends KernelSessions {
     // previously only implied by chains being built solely by
     // `resolveAgentRoute`: a hand-written `agentFallbackChain` cannot point the
     // retry at an arbitrary or unregistered provider.
-    const untried = chain.filter(
-      (id): id is string =>
-        typeof id === "string" && isProductionAdapterId(id) && this.registry.has(id),
-    );
-    if (untried.length === 0) return null;
-
-    const prompt = typeof input.prompt === "string" ? input.prompt : "";
-    if (!prompt) return null;
-
     let session: AgentSession;
     try {
       session = this.readSession(run.sessionId);
     } catch {
       return null;
     }
+
+    // A retry also stays inside the failed session's credential scope
+    // (INV-AGENT-*: never select outside the session's provider boundary). A
+    // local agent's failure must never re-send the prompt and cwd to Omi cloud,
+    // or a managed run's to a local agent, without the user choosing it.
+    const scope = credentialScopeForBoundary(session.providerBoundary);
+    const untried = chain.filter(
+      (id): id is string =>
+        typeof id === "string"
+        && isProductionAdapterId(id)
+        && this.registry.has(id)
+        && credentialScopeForBoundary(providerBoundaryForAdapter(id)) === scope,
+    );
+    if (untried.length === 0) return null;
+
+    const prompt = typeof input.prompt === "string" ? input.prompt : "";
+    if (!prompt) return null;
 
     const [nextAdapterId, ...remainingChain] = untried;
     // The session is pinned to the agent that ran, so its default adapter is
@@ -549,8 +561,18 @@ export class AgentRuntimeKernel extends KernelSessions {
       ...metadata,
       [AGENT_FALLBACK_CHAIN_KEY]: remainingChain,
       [AGENT_FALLBACK_FROM_KEY]: [...previouslyFailed, failedAdapterId],
+      // The pill stays with the failed run's session, which is pinned to the
+      // agent that failed; the retry links back to it instead.
+      ...(session.externalRefKind && session.externalRefId
+        ? { [AGENT_FALLBACK_EXTERNAL_REF_KEY]: { kind: session.externalRefKind, id: session.externalRefId } }
+        : metadata[AGENT_FALLBACK_EXTERNAL_REF_KEY] !== undefined
+          ? { [AGENT_FALLBACK_EXTERNAL_REF_KEY]: metadata[AGENT_FALLBACK_EXTERNAL_REF_KEY] }
+          : {}),
     };
 
+    // The retry is the same task, so it keeps how the failed run ran: its mode,
+    // the surface it was admitted for, and its title.
+    const admittedSurface = typeof input.surfaceKind === "string" ? input.surfaceKind : undefined;
     return {
       ownerId: session.ownerId,
       sessionId: run.sessionId,
@@ -559,6 +581,9 @@ export class AgentRuntimeKernel extends KernelSessions {
       requestId: run.requestId,
       prompt,
       cwd: run.cwd ?? undefined,
+      mode: run.mode,
+      surfaceKind: admittedSurface ?? session.surfaceKind,
+      title: session.title ?? undefined,
       failedAdapterId,
       nextAdapterId,
       remainingChain,

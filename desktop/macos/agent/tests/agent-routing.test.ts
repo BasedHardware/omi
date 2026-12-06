@@ -74,8 +74,7 @@ describe("agent routing", () => {
     expect(route.kind).toBe("install_required");
     if (route.kind !== "install_required") return;
     expect(route.adapterId).toBe("codex");
-    expect(route.guidance.commands).toEqual(["npm install -g @openai/codex"]);
-    expect(route.guidance.message).toContain("npm install -g @openai/codex");
+    expect(route.guidance.message).toContain("Omi for Mac can't connect Codex yet");
     expect(route.guidance.docsUrl).toBe("https://github.com/agentclientprotocol/codex-acp");
   });
 

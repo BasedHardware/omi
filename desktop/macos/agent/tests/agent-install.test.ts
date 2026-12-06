@@ -9,14 +9,28 @@ import {
 
 describe("agent install guidance", () => {
   it("answers a named-but-missing agent with something the user can act on", () => {
+    const guidance = agentUnavailableGuidance("openclaw");
+
+    expect(guidance.displayName).toBe("OpenClaw");
+    expect(guidance.message).toContain("isn't connected yet");
+    expect(guidance.message).toContain("npm install -g openclaw@latest");
+    expect(guidance.commands).toEqual(["npm install -g openclaw@latest"]);
+  });
+
+  it("does not promise a Codex connection the Mac app cannot make", () => {
+    // Nothing in Swift seeds OMI_CODEX_ADAPTER_COMMAND, so "install it, then ask
+    // me again" would send the user round in a circle.
     const guidance = agentUnavailableGuidance("codex");
 
     expect(guidance.displayName).toBe("Codex");
-    expect(guidance.message).toContain("isn't connected yet");
-    expect(guidance.message).toContain("npm install -g @openai/codex");
-    expect(guidance.message).toContain("codex login");
-    expect(guidance.commands).toEqual(["npm install -g @openai/codex"]);
+    expect(guidance.message).toContain("Omi for Mac can't connect Codex yet");
+    expect(guidance.message).not.toContain("ask me again");
+    expect(guidance.commands).toEqual([]);
     expect(guidance.docsUrl).toBe("https://github.com/agentclientprotocol/codex-acp");
+  });
+
+  it("pins the Codex bridge it suggests, because it runs under shell: true", () => {
+    expect(agentInstallGuide("codex")!.suggestedCommand).toMatch(/codex-acp@\d+\.\d+\.\d+$/);
   });
 
   it("never leaves the user at the dead end the kernel reject produces today", () => {

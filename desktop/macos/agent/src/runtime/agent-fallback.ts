@@ -28,6 +28,16 @@ export const AGENT_FALLBACK_CHAIN_KEY = "agentFallbackChain";
  */
 export const AGENT_FALLBACK_FROM_KEY = "agentFallbackFrom";
 
+/**
+ * Run-metadata key recording the surface ref (usually a pill) the failed task
+ * belonged to. The retry cannot rejoin that pill: the pill's session is pinned
+ * to the agent that failed, and a live session's adapter is immutable
+ * (INV-AGENT-*), so the kernel rejects another agent's run in it. The retry is
+ * its own session instead, and carries this link so a surface can show the two
+ * as one task.
+ */
+export const AGENT_FALLBACK_EXTERNAL_REF_KEY = "agentFallbackExternalRef";
+
 /** The one event that means an agent finished without doing the job. */
 const RUN_FAILED_EVENT = "run.failed";
 
@@ -48,6 +58,11 @@ export interface AgentFallbackPlan {
   readonly requestId: string;
   readonly prompt: string;
   readonly cwd?: string;
+  /** How the failed run ran; the retry keeps it rather than defaulting to act. */
+  readonly mode: "ask" | "act";
+  /** The surface the failed run was admitted for. */
+  readonly surfaceKind: string;
+  readonly title?: string;
   /** The agent that just failed. */
   readonly failedAdapterId: string;
   /** The agent to try now. */
@@ -66,8 +81,23 @@ export interface AgentFallbackSpawnInput {
   adapterId: string;
   defaultAdapterId: string;
   cwd?: string;
+  mode: "ask" | "act";
+  surfaceKind: string;
+  title?: string;
+  mcpServers?: Record<string, unknown>[];
   metadata: Record<string, unknown>;
   trustedUserSpawn: true;
+}
+
+/** What the daemon needs to build a run's MCP servers (screen context, Omi tools). */
+export interface AgentFallbackMcpServerInput {
+  ownerId: string;
+  clientId: string;
+  requestId: string;
+  adapterId: string;
+  mode: "ask" | "act";
+  cwd?: string;
+  surfaceKind: string;
 }
 
 export interface AgentFallbackSupervisorOptions {
@@ -75,6 +105,12 @@ export interface AgentFallbackSupervisorOptions {
   planForRun: (runId: string) => AgentFallbackPlan | null;
   /** Starts the retry. Rejections are logged, never thrown at the emitter. */
   spawn: (input: AgentFallbackSpawnInput) => Promise<unknown>;
+  /**
+   * Builds the retry's MCP servers. They are request-scoped (bound to the
+   * request id and adapter), so the failed run's servers cannot be reused: the
+   * retry gets its own, built for its own request id and agent.
+   */
+  buildMcpServers?: (input: AgentFallbackMcpServerInput) => Record<string, unknown>[] | undefined;
   log?: (message: string) => void;
 }
 
@@ -88,7 +124,7 @@ export interface AgentFallbackSupervisorOptions {
 export function createAgentFallbackSupervisor(
   options: AgentFallbackSupervisorOptions,
 ): (event: AgentEvent) => void {
-  const { planForRun, spawn, log } = options;
+  const { planForRun, spawn, buildMcpServers, log } = options;
   // A run reports terminal failure once, but a duplicate emit must not spawn
   // twice; ids are retained only while the process lives.
   const handledRunIds = new Set<string>();
@@ -116,14 +152,40 @@ export function createAgentFallbackSupervisor(
     log?.(
       `agent_fallback run=${plan.failedRunId} from=${plan.failedAdapterId} next=${plan.nextAdapterId} remaining=${plan.remainingChain.length}`,
     );
+    const requestId = fallbackRequestId(plan, attempt);
+    const surface = {
+      mode: plan.mode,
+      surfaceKind: plan.surfaceKind,
+      ...(plan.title !== undefined ? { title: plan.title } : {}),
+    };
+    let mcpServers: Record<string, unknown>[] | undefined;
+    try {
+      mcpServers = buildMcpServers?.({
+        ownerId: plan.ownerId,
+        clientId: plan.clientId,
+        requestId,
+        adapterId: plan.nextAdapterId,
+        mode: plan.mode,
+        cwd: plan.cwd,
+        surfaceKind: plan.surfaceKind,
+      });
+    } catch (error) {
+      // Subscribers run inside the kernel's emit path: never throw from here.
+      log?.(`agent_fallback_failed run=${plan.failedRunId} next=${plan.nextAdapterId} error=${
+        error instanceof Error ? error.message : String(error)
+      }`);
+      return;
+    }
     void spawn({
       ownerId: plan.ownerId,
       clientId: plan.clientId,
-      requestId: fallbackRequestId(plan, attempt),
+      requestId,
       prompt: plan.prompt,
       adapterId: plan.nextAdapterId,
       defaultAdapterId: plan.nextAdapterId,
       cwd: plan.cwd,
+      ...surface,
+      ...(mcpServers ? { mcpServers } : {}),
       metadata: plan.metadata,
       // The user already authorized this task; the retry is the daemon
       // re-dispatching it, and has no caller session of its own.

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   AGENT_FALLBACK_CHAIN_KEY,
+  AGENT_FALLBACK_EXTERNAL_REF_KEY,
   AGENT_FALLBACK_FROM_KEY,
   createAgentFallbackSupervisor,
   type AgentFallbackPlan,
@@ -60,6 +61,8 @@ function planFor(overrides: Partial<AgentFallbackPlan> = {}): AgentFallbackPlan 
     nextAdapterId: "hermes",
     remainingChain: ["codex"],
     metadata: { [AGENT_FALLBACK_CHAIN_KEY]: ["codex"] },
+    mode: "act",
+    surfaceKind: "floating_bar",
     ...overrides,
   };
 }
@@ -308,5 +311,82 @@ describe("the fallback chain survives on the run", () => {
   it("returns no plan for a run that does not exist", () => {
     const kernel = kernelWith("acp");
     expect(kernel.agentFallbackPlanForRun("run-does-not-exist")).toBeNull();
+  });
+});
+
+describe("a retry is the same task, on the same kind of agent", () => {
+  it("never falls back from a local agent to Omi cloud (INV-AGENT-*)", async () => {
+    // Before: pi-mono ranks right behind acp, so a local Claude failure re-sent
+    // the prompt and cwd to Omi cloud without the user choosing it.
+    const kernel = kernelWith("acp", "pi-mono", "hermes");
+    const spawned = await spawn(kernel, "fix the failing test", "scope-1");
+
+    const plan = kernel.agentFallbackPlanForRun(spawned.run.runId)!;
+
+    expect(plan.failedAdapterId).toBe("acp");
+    expect(plan.nextAdapterId).toBe("hermes");
+    expect(plan.remainingChain).not.toContain("pi-mono");
+  });
+
+  it("drops a hand-written chain that would cross into another credential scope", async () => {
+    const kernel = kernelWith("acp", "pi-mono");
+    const spawned = await spawn(kernel, "fix the failing test", "scope-2", {
+      adapterId: "acp",
+      metadata: { [AGENT_FALLBACK_CHAIN_KEY]: ["pi-mono"] },
+    });
+
+    expect(kernel.agentFallbackPlanForRun(spawned.run.runId)).toBeNull();
+  });
+
+  it("keeps the failed run's mode, surface and title, and links back to its pill", async () => {
+    const kernel = kernelWith("acp", "hermes");
+    const spawned = await spawn(kernel, "fix the failing test", "carry-1", { mode: "ask" });
+
+    const plan = kernel.agentFallbackPlanForRun(spawned.run.runId)!;
+
+    expect(plan).toMatchObject({ mode: "ask", surfaceKind: "floating_bar", title: "Fallback chain" });
+    expect(plan.metadata[AGENT_FALLBACK_EXTERNAL_REF_KEY]).toEqual({ kind: "pill", id: "pill-1" });
+  });
+
+  it("starts the retry with them and with MCP servers built for its own request", async () => {
+    // Before: the retry ran as act with no MCP servers (no screen context, no
+    // Omi tools) and no trace of its pill. The servers are request-scoped, so
+    // the failed run's cannot be reused; the retry must get its own. It cannot
+    // rejoin the pill's session, which is pinned to the agent that failed.
+    const kernel = kernelWith("acp", "hermes");
+    const spawned = await spawn(kernel, "fix the failing test", "carry-2", { mode: "ask" });
+    const built: Array<Record<string, unknown>> = [];
+    let retry: Promise<Awaited<ReturnType<AgentRuntimeKernel["spawnBackgroundAgent"]>>> | undefined;
+    let retryInput: AgentFallbackSpawnInput | undefined;
+    const handle = createAgentFallbackSupervisor({
+      planForRun: (runId) => kernel.agentFallbackPlanForRun(runId),
+      spawn: (input) => {
+        retryInput = input;
+        retry = kernel.spawnBackgroundAgent(input);
+        return retry;
+      },
+      buildMcpServers: (input) => {
+        built.push({ ...input });
+        return [{ name: "omi-tools", requestId: input.requestId, adapterId: input.adapterId }];
+      },
+    });
+
+    handle(runFailedEvent(spawned.run.runId));
+    const result = await retry!;
+
+    expect(built).toEqual([expect.objectContaining({
+      requestId: "carry-2-fallback-1",
+      adapterId: "hermes",
+      mode: "ask",
+    })]);
+    expect(retryInput!.mcpServers).toEqual([
+      { name: "omi-tools", requestId: "carry-2-fallback-1", adapterId: "hermes" },
+    ]);
+    expect(result.run.mode).toBe("ask");
+    expect(result.session).toMatchObject({ defaultAdapterId: "hermes", title: "Fallback chain" });
+    expect(JSON.parse(result.run.inputJson).metadata[AGENT_FALLBACK_EXTERNAL_REF_KEY]).toEqual({
+      kind: "pill",
+      id: "pill-1",
+    });
   });
 });

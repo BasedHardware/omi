@@ -66,7 +66,7 @@ describe("kernel resolves an utterance against its registered adapters", () => {
     expect(route.kind).toBe("install_required");
     if (route.kind !== "install_required") return;
     expect(route.adapterId).toBe("codex");
-    expect(route.guidance.commands).toEqual(["npm install -g @openai/codex"]);
+    expect(route.guidance.message).toContain("Omi for Mac can't connect Codex yet");
   });
 
   it("picks the best registered agent and keeps the rest as fallback", () => {
