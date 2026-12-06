@@ -126,6 +126,7 @@ async def persist_conversation_policy(host, conversation_id):
 
 async def initialize_session_policy(host):
     from utils.stt import streaming
+    from utils.stt.live_metrics import initialize_recovery_series
     from utils.stt.provider_resilience import STT_FALLBACK_LIVENESS_GRACE_SECONDS
 
     identity = host.client_conversation_id or host.recording_session_id
@@ -176,5 +177,7 @@ async def initialize_session_policy(host):
     host.state.listen_policy = policy
     host.state.policy_source = source
     host.recovery_enabled = policy.failover_recovery_enabled
+    if host.recovery_enabled:
+        initialize_recovery_series()
     record_source(source, policy)
     return policy

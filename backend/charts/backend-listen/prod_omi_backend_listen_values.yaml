@@ -738,8 +738,6 @@ env:
     value: "true"
   - name: MOBILE_STANDARD_BATCH_PERCENT
     value: "0"
-  - name: STT_FAILOVER_RECOVERY_ENABLED
-    value: "true"
   - name: STT_ROUTING_MODE
     value: "on"
   - name: STT_ROUTING_REDIS_TIMEOUT_SECONDS

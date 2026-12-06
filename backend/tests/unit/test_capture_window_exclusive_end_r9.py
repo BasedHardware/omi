@@ -23,10 +23,10 @@ pytestmark = pytest.mark.asyncio
 @pytest.mark.parametrize('first_capture,second_capture', [(0, 2), (0, 0), (1, 0)])
 @pytest.mark.parametrize('end', [1.0, 1.1])
 async def test_exclusive_prefix_end_does_not_include_unsent_gap(
-    monkeypatch, provider, enabled, mode, first_capture, second_capture, end
+    pin_stt_recovery, monkeypatch, provider, enabled, mode, first_capture, second_capture, end
 ):
     monkeypatch.setenv('LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS', str(enabled).lower())
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', 'true')
+    pin_stt_recovery(True)
     receiver, callback, epoch, _, processor, store = harness(monkeypatch, False, provider)
     emit = await parser(monkeypatch, provider, callback)
     transport = LocalTransport(emit)

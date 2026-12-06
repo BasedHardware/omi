@@ -2,11 +2,11 @@
 
 import logging
 import threading
+from functools import lru_cache
 from typing import Any, NamedTuple
 
 from prometheus_client import Counter, Gauge, Histogram
 
-from config.live_stt_recovery import recovery_enabled
 from utils.observability.demand_cohort import DEMAND_COHORTS, initialize_metric
 
 DEMAND_LANE_SECONDS = Counter(
@@ -379,8 +379,9 @@ def provider_family(name: object) -> str:
     return 'unknown'
 
 
-# Zero-fill recovery series only on pods running recovery, so flag-off scrapes match main.
-if recovery_enabled():
+@lru_cache(maxsize=1)
+def initialize_recovery_series() -> None:
+    """Zero-fill recovery series when Listen first admits a recovery session."""
     for _source in PROVIDER_FAMILIES:
         for _successor in PROVIDER_FAMILIES:
             REPLAY_WALL.labels(source=_source, successor=_successor)

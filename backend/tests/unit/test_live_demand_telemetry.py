@@ -163,8 +163,8 @@ def value(metric, **labels):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('recovery', ['false', 'true'])
 @pytest.mark.parametrize('provider', ['soniox', 'modulate'])
-async def test_actual_writes_replay_failure_controls_and_pinned_cohort(monkeypatch, provider, recovery):
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', recovery)
+async def test_actual_writes_replay_failure_controls_and_pinned_cohort(pin_stt_recovery, provider, recovery):
+    pin_stt_recovery(recovery == 'true')
     cohort = telemetry.DemandTelemetry('admitted')
     telemetry.current_demand.set(cohort)
     wire = SimpleNamespace(send=AsyncMock(), close=AsyncMock())
@@ -463,7 +463,7 @@ async def test_dark_real_runtime_bootstrap_audio_and_teardown_survive_optional_t
         assert telemetry.host_cohort(runtime) == 'ineligible'
 
 
-def test_metric_constructor_failure_does_not_change_demand_admission(monkeypatch):
+def test_metric_constructor_failure_does_not_change_demand_admission(pin_stt_recovery, monkeypatch):
     monkeypatch.setenv('STT_LIVE_DEMAND_ENABLED', 'true')
     monkeypatch.setenv('STT_LIVE_DEMAND_PERCENT', '100')
     monkeypatch.setattr(demand_routing, 'managed_chain_enabled', lambda _: True)
@@ -474,7 +474,7 @@ def test_metric_constructor_failure_does_not_change_demand_admission(monkeypatch
     monkeypatch.setattr(telemetry, 'DemandTelemetry', unavailable)
     h = host()
     del h.recovery_enabled
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', 'true')
+    pin_stt_recovery(True)
     assert demand_routing.capture_demand_admission(h) is None
     assert h._demand_cohort == 'admitted'
     assert demand_routing.attach_live_demand(SimpleNamespace(host=h)).eligible
@@ -493,8 +493,10 @@ def test_wire_meter_failure_cannot_change_successful_transport_result(monkeypatc
 @pytest.mark.asyncio
 @pytest.mark.parametrize('provider', ['soniox', 'modulate'])
 @pytest.mark.parametrize('failure', ['labels', 'mutation'])
-async def test_async_wire_metric_failure_keeps_successful_socket_alive(monkeypatch, provider, failure):
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', 'true')
+async def test_async_wire_metric_failure_keeps_successful_socket_alive(
+    pin_stt_recovery, monkeypatch, provider, failure
+):
+    pin_stt_recovery(True)
     telemetry.current_demand.set(telemetry.DemandTelemetry('admitted'))
     broken = _BrokenMetric(failure)
     monkeypatch.setattr(telemetry, 'WIRE_AUDIO', broken)

@@ -380,7 +380,7 @@ def resolve_listen_policy(
         window_allocation_parse_valid=window_parse_valid,
         window_allocated=bool(uid) and cohort_bucket(uid, 'parakeet-window', bits=64) < window,
         service_models=configured,
-        failover_recovery_enabled=enabled('STT_FAILOVER_RECOVERY_ENABLED'),
+        failover_recovery_enabled=env.get('OMI_ENV_STAGE', '').strip().lower() == 'prod',
         fallback_liveness_grace_seconds=grace,
         shed_connect_failures=shed,
         circuit_half_open_probes=int(probes),

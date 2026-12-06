@@ -67,11 +67,13 @@ async def test_old_generation_zero_settlements_stay_fenced_after_reset_and_idle_
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('recovery', ['true', 'false'])
-async def test_raw_connect_failure_captures_epoch_before_a_reset_during_handshake(monkeypatch, recovery):
+async def test_raw_connect_failure_captures_epoch_before_a_reset_during_handshake(
+    pin_stt_recovery, monkeypatch, recovery
+):
     monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
     monkeypatch.setenv('STT_ROUTING_MODE', 'on')
     monkeypatch.setenv('STT_ROUTING_ON_PERCENT', '100')
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', recovery)
+    pin_stt_recovery(recovery == 'true')
     monkeypatch.setenv('LISTEN_STT_SAME_TARGET_RETRY_ENABLED', 'false')
     monkeypatch.setattr(live_chain, 'fallback_socket_is_serving', AsyncMock(return_value=True))
     target = DEFAULT_TARGETS[1]

@@ -1,9 +1,4 @@
-"""STT_FAILOVER_RECOVERY_ENABLED: default-off inert gate for live STT failover recovery.
-
-OFF must reproduce pinned main behavior (legacy receivers, plain asyncio.Queue
-adapters, no recovery controller, no new metrics); ON retains the recovery
-state machine. Session mode is pinned once at construction and never re-read.
-"""
+"""Live STT recovery policy, owner pinning, and shared fallback behavior."""
 
 from __future__ import annotations
 
@@ -20,7 +15,8 @@ from config.live_stt_recovery import (
     recovery_enabled,
     session_recovery_enabled,
 )
-from routers.listen import legacy_recovery
+from config.policy.listen import ListenSessionPolicy, current_listen_policy
+from routers.listen import legacy_recovery, policy as policy_store
 from routers.listen import receiver as receiver_module
 from routers.listen.receiver import ListenReceiver
 from routers.listen.runtime import ListenSessionRuntime
@@ -52,8 +48,6 @@ from utils.stt.send_queue import AudioSendQueue
 from utils.stt.soniox import SafeSonioxSocket, SonioxRateLimitError
 from utils.stt.streaming import STTService, SafeModulateSocket
 from utils.stt.vad_gate import GatedSTTSocket
-
-ENV = 'STT_FAILOVER_RECOVERY_ENABLED'
 
 
 @pytest.fixture(autouse=True)
@@ -116,40 +110,22 @@ def _listen_host(**overrides):
     return host
 
 
-def _receiver(monkeypatch, flag):
-    if flag is None:
-        monkeypatch.delenv(ENV, raising=False)
-    else:
-        monkeypatch.setenv(ENV, flag)
-    return ListenReceiver(_listen_host(), [SimpleNamespace()], {0: 0})
+def _receiver(enabled):
+    return ListenReceiver(_listen_host(recovery_enabled=enabled), [SimpleNamespace()], {0: 0})
 
 
-@pytest.mark.parametrize('value', [None, 'false', '1', 'yes', 'TRUE!', 'on'])
-def test_flag_off_values(monkeypatch, value):
-    if value is None:
-        monkeypatch.delenv(ENV, raising=False)
-    else:
-        monkeypatch.setenv(ENV, value)
-    assert recovery_enabled() is False
-
-
-@pytest.mark.parametrize('value', ['true', 'TRUE'])
-def test_flag_true(monkeypatch, value):
-    monkeypatch.setenv(ENV, value)
-    assert recovery_enabled() is True
-
-
-def test_context_pin_overrides_env(monkeypatch):
-    monkeypatch.setenv(ENV, 'true')
-    token = current_recovery_enabled.set(False)
+def test_task_pin_precedes_listen_policy_and_owner_pin_precedes_task(pin_stt_recovery):
+    policy_token = current_listen_policy.set(ListenSessionPolicy(failover_recovery_enabled=True))
     try:
+        assert recovery_enabled() is True
+        pin_stt_recovery(False)
         assert recovery_enabled() is False
+        assert session_recovery_enabled(SimpleNamespace(recovery_enabled=True)) is True
     finally:
-        current_recovery_enabled.reset(token)
+        current_listen_policy.reset(policy_token)
 
 
-def test_session_helper_ignores_mock_truthiness(monkeypatch):
-    monkeypatch.delenv(ENV, raising=False)
+def test_session_helper_ignores_mock_truthiness():
     owner = MagicMock()
     owner.recovery_enabled = MagicMock()
     assert session_recovery_enabled(owner) is False
@@ -157,29 +133,29 @@ def test_session_helper_ignores_mock_truthiness(monkeypatch):
     assert session_recovery_enabled(SimpleNamespace(receiver=pinned)) is True
 
 
-def test_receiver_snapshot_off_survives_env_flip(monkeypatch):
-    receiver = _receiver(monkeypatch, 'false')
+def test_receiver_snapshot_off_survives_context_change(pin_stt_recovery):
+    receiver = _receiver(False)
     assert receiver.recovery_enabled is False
     assert receiver.recovery is None
     assert receiver._stt_recovery_exhausted is False
-    monkeypatch.setenv(ENV, 'true')
+    pin_stt_recovery(True)
     assert receiver.recovery_enabled is False
     assert receiver.recovery is None
     assert session_recovery_enabled(receiver) is False
-    successor = _receiver(monkeypatch, 'true')
+    successor = _receiver(True)
     assert successor.recovery_enabled is True
     assert isinstance(successor.recovery, LiveRecoveryController)
 
 
-def test_receiver_snapshot_on_survives_env_flip(monkeypatch):
-    receiver = _receiver(monkeypatch, 'true')
+def test_receiver_snapshot_on_survives_context_change(pin_stt_recovery):
+    receiver = _receiver(True)
     assert receiver.recovery_enabled is True
     assert receiver.recovery is not None
-    monkeypatch.delenv(ENV, raising=False)
+    pin_stt_recovery(None)
     assert receiver.recovery_enabled is True
     assert receiver.recovery is not None
     assert session_recovery_enabled(receiver) is True
-    new_receiver = _receiver(monkeypatch, None)
+    new_receiver = _receiver(None)
     assert new_receiver.recovery_enabled is False
     assert new_receiver.recovery is None
 
@@ -199,29 +175,36 @@ def _runtime_request():
     )
 
 
-def test_runtime_pin_survives_delayed_build(monkeypatch):
-    monkeypatch.setenv(ENV, 'true')
+@pytest.mark.anyio
+@pytest.mark.parametrize('stage, enabled', [('prod', True), ('dev', False)])
+async def test_listen_admission_pins_recovery_before_delayed_build(monkeypatch, stage, enabled):
+    async def load_policy(_uid, _identity, *, resolver):
+        return resolver(), 'resolved'
+
+    zero_fill = MagicMock()
+    monkeypatch.setattr(live_metrics, 'initialize_recovery_series', zero_fill)
+    monkeypatch.setattr(policy_store, 'load_listen_policy', load_policy)
+    monkeypatch.setenv('OMI_ENV_STAGE', stage)
     runtime = ListenSessionRuntime(_runtime_request())
-    assert runtime.recovery_enabled is True
-    monkeypatch.delenv(ENV, raising=False)
-    assert session_recovery_enabled(runtime) is True
+    runtime.client_conversation_id = 'conversation'
+
+    policy = await policy_store.initialize_session_policy(runtime)
+    assert policy.failover_recovery_enabled is enabled
+    assert zero_fill.call_count == int(enabled)
+    assert recovery_enabled() is False
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev' if enabled else 'prod')
+    assert session_recovery_enabled(runtime) is enabled
     runtime._build_components()
-    assert runtime.receiver.recovery_enabled is True
-    assert runtime.receiver.recovery is not None
-    monkeypatch.setenv(ENV, 'false')
-    runtime_off = ListenSessionRuntime(_runtime_request())
-    monkeypatch.setenv(ENV, 'true')
-    assert runtime_off.recovery_enabled is False
-    assert session_recovery_enabled(runtime_off) is False
-    runtime_off._build_components()
-    assert runtime_off.receiver.recovery_enabled is False
-    assert runtime_off.receiver.recovery is None
+    assert runtime.receiver.recovery_enabled is enabled
+    assert isinstance(runtime.receiver.recovery, LiveRecoveryController) is enabled
 
 
 @pytest.mark.anyio
-async def test_run_context_resets_on_cancellation(monkeypatch):
-    monkeypatch.setenv(ENV, 'true')
+async def test_run_context_resets_on_cancellation(pin_stt_recovery):
+    pin_stt_recovery(True)
     runtime = ListenSessionRuntime(_runtime_request())
+    pin_stt_recovery(None)
 
     async def boom():
         assert current_recovery_enabled.get() is True
@@ -234,8 +217,8 @@ async def test_run_context_resets_on_cancellation(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_off_raw_paid_queues_are_plain_asyncio(monkeypatch):
-    monkeypatch.delenv(ENV, raising=False)
+async def test_prod_push_to_talk_uses_plain_provider_queues(monkeypatch):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     loop = asyncio.get_running_loop()
     ws = AsyncMock()
     for cls in (SafeModulateSocket, SafeSonioxSocket):
@@ -252,8 +235,8 @@ async def test_off_raw_paid_queues_are_plain_asyncio(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_on_raw_paid_queues_use_send_queue_and_pacing(monkeypatch):
-    monkeypatch.setenv(ENV, 'true')
+async def test_on_raw_paid_queues_use_send_queue_and_pacing(pin_stt_recovery):
+    pin_stt_recovery(True)
     loop = asyncio.get_running_loop()
     ws = AsyncMock()
     for cls in (SafeModulateSocket, SafeSonioxSocket):
@@ -287,8 +270,7 @@ class _FakeModulateWS:
 
 
 @pytest.mark.anyio
-async def test_off_finalize_eos_send_order(monkeypatch):
-    monkeypatch.delenv(ENV, raising=False)
+async def test_off_finalize_eos_send_order():
     loop = asyncio.get_running_loop()
     ws = _FakeModulateWS()
     socket = SafeModulateSocket(ws, lambda _segments: None, loop)
@@ -303,8 +285,8 @@ async def test_off_finalize_eos_send_order(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_spawned_writer_inherits_pinned_off(monkeypatch):
-    monkeypatch.setenv(ENV, 'true')
+async def test_spawned_writer_inherits_pinned_off(pin_stt_recovery):
+    pin_stt_recovery(True)
     token = current_recovery_enabled.set(False)
     loop = asyncio.get_running_loop()
     try:
@@ -322,8 +304,8 @@ async def test_spawned_writer_inherits_pinned_off(monkeypatch):
 
 @pytest.mark.anyio
 async def test_off_429_records_failure_on_releases(monkeypatch):
-    """OFF: a 429 typed rejection keeps main's circuit semantics (record_failure)."""
-    monkeypatch.delenv(ENV, raising=False)
+    """Production push-to-talk records a typed 429 against the circuit."""
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     circuit = streaming._circuit_for_primary(STTService.modulate)
     recorded: list[bool] = []
     released: list[bool] = []
@@ -355,8 +337,8 @@ async def test_off_429_records_failure_on_releases(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_on_429_releases_probe(monkeypatch):
-    monkeypatch.setenv(ENV, 'true')
+async def test_on_429_releases_probe(pin_stt_recovery, monkeypatch):
+    pin_stt_recovery(True)
     circuit = streaming._circuit_for_primary(STTService.modulate)
     recorded: list[bool] = []
     released: list[bool] = []
@@ -387,27 +369,24 @@ async def test_on_429_releases_probe(monkeypatch):
     assert recorded == []
 
 
-def test_off_strict_capture_cap_135(monkeypatch):
-    monkeypatch.delenv(ENV, raising=False)
+def test_off_strict_capture_cap_135():
     ring = ResilientAudio(16000, ring_seconds=90, strict_replay=True, recovery_enabled=False)
     for _ in range(10):
         ring.reserve_replacement_headroom()
     assert ring.ring_seconds == 135
 
 
-def test_on_capture_cap_150(monkeypatch):
-    monkeypatch.setenv(ENV, 'true')
+def test_on_capture_cap_150():
     ring = ResilientAudio(16000, ring_seconds=90, strict_replay=True, recovery_enabled=True)
     for _ in range(10):
         ring.reserve_replacement_headroom()
     assert ring.ring_seconds == 150
 
 
-def test_pending_departing_exhausted_off_degraded_on(monkeypatch):
+def test_pending_departing_exhausted_off_degraded_on(pin_stt_recovery, monkeypatch):
     emitted: list[str] = []
     monkeypatch.setattr(live_failure, 'record_fallback', lambda **kw: emitted.append(kw['outcome']))
 
-    monkeypatch.delenv(ENV, raising=False)
     outcome = LiveLegOutcome('t', 'en', None, None, lambda *a: True)
     outcome.recovery_enabled = False
     pending = PendingLiveFailover(from_mode='a', to_mode='b', reason='x', source_outcome=outcome)
@@ -415,7 +394,7 @@ def test_pending_departing_exhausted_off_degraded_on(monkeypatch):
     pending.note_failure(None)
     assert emitted == ['exhausted']
 
-    monkeypatch.setenv(ENV, 'true')
+    pin_stt_recovery(True)
     emitted.clear()
     outcome = LiveLegOutcome('t', 'en', None, None, lambda *a: True)
     outcome.recovery_enabled = True
@@ -442,8 +421,7 @@ def test_managed_finishing_fence_same_both_modes():
     assert socket_is_finishing(managed_cleanup) is False
 
 
-def test_unmanaged_finishing_differs(monkeypatch):
-    monkeypatch.delenv(ENV, raising=False)
+def test_unmanaged_finishing_differs():
     off_socket = SimpleNamespace(leg_outcome=None, _finishing=True, _conn=None, raw=None, recovery_enabled=False)
     assert socket_is_finishing(off_socket) is True
     on_socket = SimpleNamespace(leg_outcome=None, _finishing=True, _conn=None, raw=None, recovery_enabled=True)
@@ -452,9 +430,8 @@ def test_unmanaged_finishing_differs(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_off_replay_emits_only_baseline_metrics(monkeypatch):
+async def test_off_replay_emits_only_baseline_metrics():
 
-    monkeypatch.delenv(ENV, raising=False)
     replay_audio = live_metrics.REPLAY_AUDIO.labels(source='soniox', successor='soniox')._value.get()
     replay_seconds = live_metrics.REPLAY_SECONDS.labels(provider='soniox')._value.get()
     ring = ResilientAudio(16000, recovery_enabled=False)
@@ -471,7 +448,7 @@ async def test_off_replay_emits_only_baseline_metrics(monkeypatch):
 
 
 def test_off_receiver_dispatch_uses_legacy(monkeypatch):
-    receiver = _receiver(monkeypatch, 'false')
+    receiver = _receiver(False)
     assert receiver.recovery is None
     dispatched: list[str] = []
 
@@ -484,28 +461,25 @@ def test_off_receiver_dispatch_uses_legacy(monkeypatch):
     assert dispatched == ['legacy']
 
 
-@pytest.mark.parametrize('value,expected', [(None, 135), ('false', 135), ('true', 150)])
-def test_default_pin_constructor_headroom(monkeypatch, value, expected):
-    if value is None:
-        monkeypatch.delenv(ENV, raising=False)
-    else:
-        monkeypatch.setenv(ENV, value)
+@pytest.mark.parametrize('value,expected', [(None, 135), (False, 135), (True, 150)])
+def test_default_pin_constructor_headroom(pin_stt_recovery, value, expected):
+    pin_stt_recovery(value)
     ring = ResilientAudio(16000, ring_seconds=90, strict_replay=True)
     for _ in range(10):
         ring.reserve_replacement_headroom()
     assert ring.ring_seconds == expected
 
 
-def test_default_pin_survives_env_flip(monkeypatch):
-    monkeypatch.delenv(ENV, raising=False)
+def test_default_pin_survives_context_change(pin_stt_recovery):
+    pin_stt_recovery(None)
     ring_off = ResilientAudio(16000, ring_seconds=90, strict_replay=True)
-    monkeypatch.setenv(ENV, 'true')
+    pin_stt_recovery(True)
     for _ in range(10):
         ring_off.reserve_replacement_headroom()
     assert ring_off._recovery_enabled is False
     assert ring_off.ring_seconds == 135
     ring_on = ResilientAudio(16000, ring_seconds=90, strict_replay=True)
-    monkeypatch.delenv(ENV, raising=False)
+    pin_stt_recovery(None)
     for _ in range(10):
         ring_on.reserve_replacement_headroom()
     assert ring_on._recovery_enabled is True
@@ -532,21 +506,21 @@ class _CapacitySocket:
 
 
 @pytest.mark.anyio
-async def test_gated_wait_capacity_pinned_both_directions(monkeypatch):
-    monkeypatch.delenv(ENV, raising=False)
+async def test_gated_wait_capacity_pinned_both_directions(pin_stt_recovery):
+    pin_stt_recovery(None)
     off_inner = _CapacitySocket()
     off_gated = GatedSTTSocket(off_inner)
-    monkeypatch.setenv(ENV, 'true')
+    pin_stt_recovery(True)
     assert await off_gated.wait_send_capacity(limit=5, timeout=1.0) is True
     assert off_inner.calls == []
 
     on_inner = _CapacitySocket()
     on_gated = GatedSTTSocket(on_inner)
-    monkeypatch.delenv(ENV, raising=False)
+    pin_stt_recovery(None)
     assert await on_gated.wait_send_capacity(limit=5, timeout=1.0) is True
     assert on_inner.calls == [(5, 1.0)]
 
-    monkeypatch.delenv(ENV, raising=False)
+    pin_stt_recovery(None)
     pinned_inner = _CapacitySocket(recovery=True)
     pinned_gated = GatedSTTSocket(pinned_inner)
     assert await pinned_gated.wait_send_capacity(limit=7, timeout=2.0) is True
@@ -584,8 +558,8 @@ class _FlagFakeSocket:
         self.finished = True
 
 
-def _soniox_failover_receiver(monkeypatch, flag):
-    receiver = _receiver(monkeypatch, flag)
+def _soniox_failover_receiver(monkeypatch, enabled):
+    receiver = _receiver(enabled)
     receiver.host.stt_service = STTService.soniox
     ring = ResilientAudio(16000, recovery_enabled=receiver.recovery_enabled)
     ring.append(bytes(3200), 0)
@@ -628,8 +602,7 @@ def _metric_totals():
 
 @pytest.mark.anyio
 async def test_off_receiver_failover_replay_emits_only_baseline_metrics(monkeypatch):
-    monkeypatch.delenv(ENV, raising=False)
-    receiver = _soniox_failover_receiver(monkeypatch, 'false')
+    receiver = _soniox_failover_receiver(monkeypatch, False)
     replacement = _FlagFakeSocket()
 
     async def _create(*_args, **_kwargs):
@@ -646,7 +619,7 @@ async def test_off_receiver_failover_replay_emits_only_baseline_metrics(monkeypa
 
 
 @pytest.mark.anyio
-async def test_create_stt_socket_context_pins_and_resets(monkeypatch):
+async def test_create_stt_socket_context_pins_and_resets(pin_stt_recovery, monkeypatch):
     observations: list[tuple[str, bool | None]] = []
     loop = asyncio.get_running_loop()
 
@@ -663,20 +636,20 @@ async def test_create_stt_socket_context_pins_and_resets(monkeypatch):
 
     monkeypatch.setattr(ListenReceiver, '_connect_stt_socket', fake_connect)
 
-    receiver_off = _receiver(monkeypatch, 'false')
-    monkeypatch.setenv(ENV, 'true')
+    receiver_off = _receiver(False)
+    pin_stt_recovery(True)
     socket = await receiver_off._create_stt_socket(None, 16000)
     assert observations[-3:] == [('entry', False), ('task', False), ('socket', False)]
     assert type(socket._send_queue) is asyncio.Queue
-    assert current_recovery_enabled.get() is None
+    assert current_recovery_enabled.get() is True
     socket._recv_task.cancel()
     socket._send_task.cancel()
     await asyncio.gather(socket._recv_task, socket._send_task, return_exceptions=True)
 
     observations.clear()
-    monkeypatch.delenv(ENV, raising=False)
-    receiver_on = _receiver(monkeypatch, 'true')
-    monkeypatch.delenv(ENV, raising=False)
+    pin_stt_recovery(None)
+    receiver_on = _receiver(True)
+    pin_stt_recovery(None)
     socket = await receiver_on._create_stt_socket(None, 16000)
     assert observations[-3:] == [('entry', True), ('task', True), ('socket', True)]
     assert isinstance(socket._send_queue, AudioSendQueue)
@@ -695,10 +668,9 @@ async def test_create_stt_socket_context_pins_and_resets(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_configured_chain_429_breaker_semantics(monkeypatch):
+async def test_configured_chain_429_breaker_semantics(pin_stt_recovery, monkeypatch):
     breaker_off = ProviderCircuitBreaker(failure_threshold=1, cooldown_seconds=30)
     monkeypatch.setattr(streaming, '_circuit_for_primary', lambda _service: breaker_off)
-    monkeypatch.delenv(ENV, raising=False)
 
     async def fail():
         raise SonioxRateLimitError('transient 429')
@@ -715,7 +687,7 @@ async def test_configured_chain_429_breaker_semantics(monkeypatch):
 
     breaker_on = ProviderCircuitBreaker(failure_threshold=1, cooldown_seconds=30)
     monkeypatch.setattr(streaming, '_circuit_for_primary', lambda _service: breaker_on)
-    monkeypatch.setenv(ENV, 'true')
+    pin_stt_recovery(True)
     with pytest.raises(LiveChainExhausted):
         await live_chain.connect_configured_chain(
             primary_service=STTService.soniox,
@@ -729,7 +701,6 @@ async def test_configured_chain_429_breaker_semantics(monkeypatch):
 
 @pytest.mark.anyio
 async def test_off_chain_429_walks_to_capable_provider_without_backoff(monkeypatch):
-    monkeypatch.delenv(ENV, raising=False)
 
     def _boom(*_args, **_kwargs):
         raise AssertionError('connect backoff acquire called while recovery disabled')
@@ -755,10 +726,9 @@ async def test_off_chain_429_walks_to_capable_provider_without_backoff(monkeypat
     assert _metric_totals()['connect_backoff'] == backoff_before
 
 
-def test_terminal_after_text_gated_by_pin(monkeypatch):
+def test_terminal_after_text_gated_by_pin():
     counter = live_metrics.LIVE_SESSION_TERMINAL_AFTER_TEXT.labels(provider='soniox', demand_cohort='ineligible')
     before = counter._value.get()
-    monkeypatch.delenv(ENV, raising=False)
     runtime_off = _runtime(delivered=True, terminal=True)
     runtime_off.recovery_enabled = False
     runtime_off.stt_service = STTService.soniox
@@ -773,7 +743,7 @@ def test_terminal_after_text_gated_by_pin(monkeypatch):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('enabled', [False, True])
-async def test_create_stt_socket_pins_missing_mode_once(monkeypatch, enabled):
+async def test_create_stt_socket_pins_missing_mode_once(pin_stt_recovery, monkeypatch, enabled):
     receiver = object.__new__(ListenReceiver)
     receiver.host = _listen_host()
     seen: list[bool | None] = []
@@ -784,22 +754,22 @@ async def test_create_stt_socket_pins_missing_mode_once(monkeypatch, enabled):
         return _FlagFakeSocket()
 
     monkeypatch.setattr(ListenReceiver, '_connect_stt_socket', fake_connect)
-    monkeypatch.setenv(ENV, 'true' if enabled else 'false')
+    pin_stt_recovery(enabled)
     first = await receiver._create_stt_socket(None, 16000)
     assert receiver.recovery_enabled is enabled
-    monkeypatch.setenv(ENV, 'false' if enabled else 'true')
+    pin_stt_recovery(not enabled)
     second = await receiver._create_stt_socket(None, 16000)
     assert receiver.recovery_enabled is enabled
     assert seen == [enabled, enabled]
     assert isinstance(first, _FlagFakeSocket) and isinstance(second, _FlagFakeSocket)
-    assert current_recovery_enabled.get() is None
+    assert current_recovery_enabled.get() is (not enabled)
     assert current_recovery.get() is None
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('pinned', [False, True])
-async def test_run_pins_missing_mode_from_receiver_and_resets(monkeypatch, pinned):
-    monkeypatch.setenv(ENV, 'false' if pinned else 'true')
+async def test_run_pins_missing_mode_from_receiver_and_resets(pin_stt_recovery, monkeypatch, pinned):
+    pin_stt_recovery(not pinned)
     runtime = object.__new__(ListenSessionRuntime)
     runtime.receiver = SimpleNamespace(recovery_enabled=pinned)
     runtime.request = SimpleNamespace(uid='uid')  # run() unregisters the session on every exit.
@@ -814,32 +784,29 @@ async def test_run_pins_missing_mode_from_receiver_and_resets(monkeypatch, pinne
         await runtime.run()
     assert runtime.recovery_enabled is pinned
     assert seen == [pinned]
-    assert current_recovery_enabled.get() is None
+    assert current_recovery_enabled.get() is (not pinned)
 
 
 _RECOVERY_SERIES_PROBE = (
     'from prometheus_client import REGISTRY\n'
-    'import utils.stt.live_metrics  # noqa: F401\n'
+    'import sys\n'
+    'from utils.stt.live_metrics import initialize_recovery_series\n'
+    'if sys.argv[1] == "on": initialize_recovery_series()\n'
     "print(sum(1 for m in REGISTRY.collect() if m.name == 'omi_stt_replay_wall_seconds' for _ in m.samples))\n"
 )
 
 
-@pytest.mark.parametrize('value, expect_series', [(None, False), ('false', False), ('true', True)])
-def test_recovery_series_zero_filled_only_when_flag_on(value, expect_series):
-    import os
+@pytest.mark.parametrize('enabled', [False, True])
+def test_recovery_series_zero_filled_on_initialization(enabled):
     import subprocess
     import sys
     from pathlib import Path
 
-    env = {k: v for k, v in os.environ.items() if k != 'STT_FAILOVER_RECOVERY_ENABLED'}
-    if value is not None:
-        env['STT_FAILOVER_RECOVERY_ENABLED'] = value
     out = subprocess.run(
-        [sys.executable, '-c', _RECOVERY_SERIES_PROBE],
+        [sys.executable, '-c', _RECOVERY_SERIES_PROBE, 'on' if enabled else 'off'],
         cwd=Path(__file__).resolve().parents[2],
-        env=env,
         capture_output=True,
         text=True,
         check=True,
     )
-    assert (int(out.stdout.strip()) > 0) is expect_series
+    assert (int(out.stdout.strip()) > 0) is enabled

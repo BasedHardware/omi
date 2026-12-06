@@ -21,8 +21,8 @@ from utils.stt.recovery_state import RecoveryState
 from utils.stt.resilient_stream import ResilientAudio
 
 
-async def demand_receiver(monkeypatch):
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', 'true')
+async def demand_receiver(pin_stt_recovery, monkeypatch):
+    pin_stt_recovery(True)
     monkeypatch.setenv('STT_LIVE_DEMAND_ENABLED', 'false')
     actual, base, raws, legs, observations = await setup_receiver(
         monkeypatch, ['soniox', 'parakeet-window'], source='soniox'
@@ -41,8 +41,8 @@ async def demand_receiver(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_vendor_window_vendor_reentry_and_old_callback_fence(monkeypatch):
-    actual, base, raws, legs, _ = await demand_receiver(monkeypatch)
+async def test_vendor_window_vendor_reentry_and_old_callback_fence(pin_stt_recovery, monkeypatch):
+    actual, base, raws, legs, _ = await demand_receiver(pin_stt_recovery, monkeypatch)
     initial = actual.stt_socket
     client = Client()
     monkeypatch.setattr(window, 'get_stt_client', lambda: client)
@@ -75,8 +75,8 @@ async def test_vendor_window_vendor_reentry_and_old_callback_fence(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('refusal', ['capacity', 'pressure'])
-async def test_refused_window_keeps_vendor_serving(monkeypatch, refusal):
-    actual, _, raws, _, _ = await demand_receiver(monkeypatch)
+async def test_refused_window_keeps_vendor_serving(pin_stt_recovery, monkeypatch, refusal):
+    actual, _, raws, _, _ = await demand_receiver(pin_stt_recovery, monkeypatch)
     initial = actual.stt_socket
     if refusal == 'capacity':
         monkeypatch.setattr(window.admission, 'available', lambda: False)
@@ -95,8 +95,8 @@ async def test_refused_window_keeps_vendor_serving(monkeypatch, refusal):
 
 
 @pytest.mark.asyncio
-async def test_window_to_vendor_replays_exact_capture_and_fences_duplicates(monkeypatch):
-    actual, base, raws, _, _ = await demand_receiver(monkeypatch)
+async def test_window_to_vendor_replays_exact_capture_and_fences_duplicates(pin_stt_recovery, monkeypatch):
+    actual, base, raws, _, _ = await demand_receiver(pin_stt_recovery, monkeypatch)
     try:
         assert await actual._switch_live_demand('parakeet')
         cheap = actual.stt_socket
@@ -118,8 +118,8 @@ async def test_window_to_vendor_replays_exact_capture_and_fences_duplicates(monk
 
 
 @pytest.mark.asyncio
-async def test_window_degradation_recovers_vendor_with_capture_preserved(monkeypatch):
-    actual, base, raws, _, _ = await demand_receiver(monkeypatch)
+async def test_window_degradation_recovers_vendor_with_capture_preserved(pin_stt_recovery, monkeypatch):
+    actual, base, raws, _, _ = await demand_receiver(pin_stt_recovery, monkeypatch)
     try:
         assert await actual._switch_live_demand('parakeet')
         cheap = actual.stt_socket
@@ -138,8 +138,8 @@ async def test_window_degradation_recovers_vendor_with_capture_preserved(monkeyp
 
 
 @pytest.mark.asyncio
-async def test_visible_report_during_dial_keeps_vendor(monkeypatch):
-    actual, _, raws, _, _ = await demand_receiver(monkeypatch)
+async def test_visible_report_during_dial_keeps_vendor(pin_stt_recovery, monkeypatch):
+    actual, _, raws, _, _ = await demand_receiver(pin_stt_recovery, monkeypatch)
     old = actual.stt_socket
     session = actual._managed_live_chain
     connect = session.connect
@@ -161,8 +161,8 @@ async def test_visible_report_during_dial_keeps_vendor(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_vendor_candidate_failure_keeps_window_and_audio(monkeypatch):
-    actual, _, raws, _, _ = await demand_receiver(monkeypatch)
+async def test_vendor_candidate_failure_keeps_window_and_audio(pin_stt_recovery, monkeypatch):
+    actual, _, raws, _, _ = await demand_receiver(pin_stt_recovery, monkeypatch)
     try:
         assert await actual._switch_live_demand('parakeet')
         cheap = actual.stt_socket
@@ -179,8 +179,8 @@ async def test_vendor_candidate_failure_keeps_window_and_audio(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('late_demand', ['other_client', 'consumer', 'rollback'])
-async def test_demand_rechecked_before_retiring_vendor(monkeypatch, late_demand):
-    actual, _, raws, _, _ = await demand_receiver(monkeypatch)
+async def test_demand_rechecked_before_retiring_vendor(pin_stt_recovery, monkeypatch, late_demand):
+    actual, _, raws, _, _ = await demand_receiver(pin_stt_recovery, monkeypatch)
     old = actual.stt_socket
     if late_demand == 'other_client':
         monkeypatch.setattr(actual.live_demand, 'publish', AsyncMock(return_value=True))
@@ -198,8 +198,8 @@ async def test_demand_rechecked_before_retiring_vendor(monkeypatch, late_demand)
 
 
 @pytest.mark.asyncio
-async def test_window_allocation_kill_retains_vendor(monkeypatch):
-    actual, _, raws, _, _ = await demand_receiver(monkeypatch)
+async def test_window_allocation_kill_retains_vendor(pin_stt_recovery, monkeypatch):
+    actual, _, raws, _, _ = await demand_receiver(pin_stt_recovery, monkeypatch)
     old = actual.stt_socket
     monkeypatch.setenv('PARAKEET_WINDOW_ALLOCATION_PERCENT', '0')
     try:
@@ -211,8 +211,8 @@ async def test_window_allocation_kill_retains_vendor(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_replay_failure_after_fence_recovers_vendor_without_losing_prefix(monkeypatch):
-    actual, _, raws, _, _ = await demand_receiver(monkeypatch)
+async def test_replay_failure_after_fence_recovers_vendor_without_losing_prefix(pin_stt_recovery, monkeypatch):
+    actual, _, raws, _, _ = await demand_receiver(pin_stt_recovery, monkeypatch)
     pcm = b'\x41\x01' * 3200
     actual._window_replay_audio.append(pcm, 0)
     pump = actual._pump_replacement
@@ -237,8 +237,8 @@ async def test_replay_failure_after_fence_recovers_vendor_without_losing_prefix(
 
 
 @pytest.mark.asyncio
-async def test_disconnect_during_fresh_demand_check_releases_candidate(monkeypatch):
-    actual, _, raws, _, _ = await demand_receiver(monkeypatch)
+async def test_disconnect_during_fresh_demand_check_releases_candidate(pin_stt_recovery, monkeypatch):
+    actual, _, raws, _, _ = await demand_receiver(pin_stt_recovery, monkeypatch)
     old = actual.stt_socket
     monkeypatch.setattr(actual.live_demand, 'can_admit_window', AsyncMock(side_effect=asyncio.CancelledError))
     try:
@@ -253,8 +253,8 @@ async def test_disconnect_during_fresh_demand_check_releases_candidate(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_live_capture_during_healthy_switch_does_not_wait_on_prefix(monkeypatch):
-    actual, _, raws, _, _ = await demand_receiver(monkeypatch)
+async def test_live_capture_during_healthy_switch_does_not_wait_on_prefix(pin_stt_recovery, monkeypatch):
+    actual, _, raws, _, _ = await demand_receiver(pin_stt_recovery, monkeypatch)
     prefix = b'\x51\x01' * 3200
     tail = b'\x52\x01' * 480
     actual.capture_timeline = CaptureTimeline(sample_rate=16000)
@@ -294,8 +294,8 @@ async def test_live_capture_during_healthy_switch_does_not_wait_on_prefix(monkey
 
 
 @pytest.mark.asyncio
-async def test_default_hidden_dwell_fits_quiet_capture_replay_budget(monkeypatch):
-    actual, _, raws, _, _ = await demand_receiver(monkeypatch)
+async def test_default_hidden_dwell_fits_quiet_capture_replay_budget(pin_stt_recovery, monkeypatch):
+    actual, _, raws, _, _ = await demand_receiver(pin_stt_recovery, monkeypatch)
     timer = VirtualClock()
     monkeypatch.setattr(replay_delivery, 'clock', lambda: timer.now)
     monkeypatch.setattr(replay_delivery, 'sleep', timer.sleep)
@@ -321,11 +321,13 @@ async def test_default_hidden_dwell_fits_quiet_capture_replay_budget(monkeypatch
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('unanswered_seconds, admitted', [(19.0, True), (19.5, False), (20.0, False)])
-async def test_handover_refuses_unanswered_capture_past_the_margined_budget(monkeypatch, unanswered_seconds, admitted):
+async def test_handover_refuses_unanswered_capture_past_the_margined_budget(
+    pin_stt_recovery, monkeypatch, unanswered_seconds, admitted
+):
     # A handover replays the whole unanswered ring uncut, so it refuses — and
     # keeps the healthy source — past the same wall-minus-margin the failure
     # path holds back; exactly-the-wall capture would miss the wall at 1x.
-    actual, _, raws, _, _ = await demand_receiver(monkeypatch)
+    actual, _, raws, _, _ = await demand_receiver(pin_stt_recovery, monkeypatch)
     timer = VirtualClock()
     monkeypatch.setattr(replay_delivery, 'clock', lambda: timer.now)
     monkeypatch.setattr(replay_delivery, 'sleep', timer.sleep)
@@ -352,8 +354,8 @@ async def test_handover_refuses_unanswered_capture_past_the_margined_budget(monk
 
 
 @pytest.mark.asyncio
-async def test_dead_cheap_candidate_during_fresh_check_pins_healthy_vendor(monkeypatch):
-    actual, _, raws, _, _ = await demand_receiver(monkeypatch)
+async def test_dead_cheap_candidate_during_fresh_check_pins_healthy_vendor(pin_stt_recovery, monkeypatch):
+    actual, _, raws, _, _ = await demand_receiver(pin_stt_recovery, monkeypatch)
     old = actual.stt_socket
     opened = []
     connect = actual._managed_live_chain.connect
@@ -381,8 +383,8 @@ async def test_dead_cheap_candidate_during_fresh_check_pins_healthy_vendor(monke
 
 
 @pytest.mark.asyncio
-async def test_previous_vendor_death_does_not_condemn_healthy_cheap_candidate(monkeypatch):
-    actual, _, raws, _, _ = await demand_receiver(monkeypatch)
+async def test_previous_vendor_death_does_not_condemn_healthy_cheap_candidate(pin_stt_recovery, monkeypatch):
+    actual, _, raws, _, _ = await demand_receiver(pin_stt_recovery, monkeypatch)
     old = actual.stt_socket
 
     async def previous_died():

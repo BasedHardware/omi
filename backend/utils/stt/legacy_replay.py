@@ -1,4 +1,4 @@
-"""Pinned pre-recovery replay/failover helpers (STT_FAILOVER_RECOVERY_ENABLED off).
+"""Legacy replay and failover helpers for callers without a recovery pin.
 
 These helpers preserve the legacy cross-provider replay path.
 """
