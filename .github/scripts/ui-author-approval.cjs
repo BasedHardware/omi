@@ -485,6 +485,141 @@ const covers = (approved, current) => current instanceof Map
   ? approved instanceof Map && [...current].every(([member, change]) => approved.get(member) === change)
   : approved === current;
 
+// Extract contiguous +/- edit ops from a unified patch (0-indexed base line numbers).
+// Returns null on EOF-newline markers or malformed hunks (fail closed).
+function parsePatchOps(patch) {
+  const ops = [];
+  let oldLine = -1, cur = null;
+  const flush = () => { if (cur) { ops.push(cur); cur = null; } };
+  for (const line of patch.split('\n')) {
+    const m = line.match(/^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@/);
+    if (m) { flush(); oldLine = Number(m[1]) - 1; continue; }
+    if (oldLine < 0) continue;
+    if (line.startsWith('\\')) return null;
+    if (line.startsWith(' ')) { flush(); oldLine++; continue; }
+    if (line.startsWith('-')) {
+      if (!cur) cur = {oldStart: oldLine, delLines: [], addLines: []};
+      cur.delLines.push(line.slice(1));
+      oldLine++;
+    } else if (line.startsWith('+')) {
+      if (!cur) cur = {oldStart: oldLine, delLines: [], addLines: []};
+      cur.addLines.push(line.slice(1));
+    } else {
+      return null;
+    }
+  }
+  flush();
+  return ops;
+}
+// Exact Myers line-index mapping from `a` to `b` (bounded edit distance; fails closed).
+function mapUnchangedLines(a, b) {
+  let prefix = 0;
+  const minLen = Math.min(a.length, b.length);
+  while (prefix < minLen && a[prefix] === b[prefix]) prefix++;
+  let suffix = 0;
+  while (suffix < minLen - prefix && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix++;
+  const map = new Int32Array(a.length).fill(-1);
+  for (let i = 0; i < prefix; i++) map[i] = i;
+  for (let i = 0; i < suffix; i++) map[a.length - 1 - i] = b.length - 1 - i;
+  const aMid = a.slice(prefix, a.length - suffix);
+  const bMid = b.slice(prefix, b.length - suffix);
+  const N = aMid.length, M = bMid.length;
+  if (N === 0 || M === 0) return map;
+  const MAX_D = Math.min(N + M, 1000);
+  const offset = MAX_D;
+  const v = new Int32Array(2 * MAX_D + 1);
+  const trace = [];
+  for (let d = 0; d <= MAX_D; d++) {
+    trace.push(v.subarray(offset - d, offset + d + 1).slice());
+    for (let k = -d; k <= d; k += 2) {
+      let x;
+      if (k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1])) x = v[offset + k + 1];
+      else x = v[offset + k - 1] + 1;
+      let y = x - k;
+      while (x < N && y < M && aMid[x] === bMid[y]) { x++; y++; }
+      v[offset + k] = x;
+      if (x >= N && y >= M) {
+        let cx = N, cy = M;
+        for (let step = d; step > 0; step--) {
+          const prev = trace[step];
+          const ck = cx - cy;
+          const prevK = (ck === -step || (ck !== step && prev[step + ck - 1] < prev[step + ck + 1])) ? ck + 1 : ck - 1;
+          const prevX = prev[step + prevK];
+          const prevY = prevX - prevK;
+          while (cx > prevX && cy > prevY) { cx--; cy--; map[prefix + cx] = prefix + cy; }
+          cx = prevX; cy = prevY;
+        }
+        return map;
+      }
+    }
+  }
+  return null;
+}
+// Prove that a code UI file's context-line drift across a merge/rebase from main
+// came strictly from disjoint main edits: every edit op from (mergeBase1 -> approved)
+// maps to untouched lines/boundaries in mergeBase2, and applying those exact ops to
+// mergeBase2 reproduces head byte-for-byte (e.g. #26700).
+function cleanMergeCarry(srcM1, patchBefore, srcM2, srcHead) {
+  if (srcM1 === null || srcM2 === null || srcHead === null) return false;
+  const ops = parsePatchOps(patchBefore);
+  if (!ops || !ops.length) return false;
+  const a = srcM1.split('\n'), b = srcM2.split('\n');
+  const map = mapUnchangedLines(a, b);
+  if (!map) return false;
+  const mappedOps = [];
+  for (const op of ops) {
+    let targetStart;
+    if (op.delLines.length > 0) {
+      for (let i = 0; i < op.delLines.length; i++) {
+        const m1Idx = op.oldStart + i;
+        if (m1Idx < 0 || m1Idx >= a.length || a[m1Idx] !== op.delLines[i]) return false;
+        const m2Idx = map[m1Idx];
+        if (m2Idx < 0) return false;
+        if (i === 0) targetStart = m2Idx;
+        else if (m2Idx !== targetStart + i) return false;
+      }
+      // Immediate neighboring boundary lines must also remain unchanged and contiguous,
+      // so a replacement cannot carry under a changed guard or surrounding statement (panel F1).
+      const prevIdx = op.oldStart - 1;
+      const afterIdx = op.oldStart + op.delLines.length;
+      if (prevIdx >= 0) {
+        if (map[prevIdx] !== targetStart - 1) return false;
+      } else if (targetStart !== 0) {
+        return false;
+      }
+      if (afterIdx < a.length) {
+        if (map[afterIdx] !== targetStart + op.delLines.length) return false;
+      } else if (targetStart + op.delLines.length !== b.length) {
+        return false;
+      }
+    } else {
+      const prevIdx = op.oldStart - 1, nextIdx = op.oldStart;
+      if (prevIdx >= 0 && nextIdx < a.length) {
+        if (map[prevIdx] < 0 || map[nextIdx] < 0 || map[nextIdx] !== map[prevIdx] + 1) return false;
+        targetStart = map[nextIdx];
+      } else if (prevIdx < 0) {
+        if (nextIdx >= a.length || map[nextIdx] !== 0) return false;
+        targetStart = 0;
+      } else {
+        if (prevIdx >= a.length || map[prevIdx] !== b.length - 1) return false;
+        targetStart = b.length;
+      }
+    }
+    mappedOps.push({targetStart, delCount: op.delLines.length, addLines: op.addLines});
+  }
+  mappedOps.sort((x, y) => x.targetStart - y.targetStart);
+  for (let i = 1; i < mappedOps.length; i++) {
+    if (mappedOps[i - 1].targetStart + mappedOps[i - 1].delCount > mappedOps[i].targetStart) return false;
+  }
+  const out = [...b];
+  for (let i = mappedOps.length - 1; i >= 0; i--) {
+    const op = mappedOps[i];
+    out.splice(op.targetStart, op.delCount, ...op.addLines);
+  }
+  return out.join('\n') === srcHead;
+}
+const patchEditSignature = patch => patch.split('\n').filter(line => /^[+-]/.test(line)).join('\n');
+
 // David 2026-11-28: the approved head's UI change equals the current head's,
 // each compared with the base branch from its merge base. Any unreadable
 // evidence, a missing patch, or a code UI file on one side only refuses the carry.
@@ -508,7 +643,27 @@ async function sameUIChange(github, repo, baseSha, approvedSha, headSha) {
         }
       }));
     }
-    for (const [path, key] of after) if (key === null || !covers(before.get(path), key)) return false;
+    for (const [path, key] of after) {
+      if (key === null) return false;
+      if (covers(before.get(path), key)) continue;
+      // When main moved between approved and head and changed a neighboring context
+      // line in a code UI file without touching the PR's own hunks, verify exact
+      // 3-way patch replay from immutable blobs before carrying.
+      const bf = beforeByPath.get(path), af = afterByPath.get(path);
+      if (beforeEv.mergeBase === afterEv.mergeBase || L10N_TABLE.test(path)
+          || !bf || !af || bf.status !== 'modified' || af.status !== 'modified'
+          || bf.previous_filename || af.previous_filename
+          || typeof bf.patch !== 'string' || typeof af.patch !== 'string'
+          || patchEditSignature(bf.patch) !== patchEditSignature(af.patch)) {
+        return false;
+      }
+      const [srcM1, srcM2, srcHead] = await Promise.all([
+        immutableSource(github, repo, path, beforeEv.mergeBase),
+        immutableSource(github, repo, path, afterEv.mergeBase),
+        immutableSource(github, repo, path, headSha),
+      ]);
+      if (!cleanMergeCarry(srcM1, bf.patch, srcM2, srcHead)) return false;
+    }
     for (const [path, key] of before) if (!after.has(path) && !(key instanceof Map)) return false;
     return true;
   } catch (error) {
