@@ -563,18 +563,9 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
         stream_exhausted = False
         streamed_terminal_error = False
         chat_tz = None
-        if data.time_zone:
-            chat_tz = await run_blocking(
-                db_executor, notification_db.sync_user_time_zone_from_client, uid, data.time_zone
-            )
         app_context = None
         app_store = None
-        if runtime is None and chat_session is not None and cohort_enabled(uid):
-            app_runtime, app_store = await app_awareness.prepare(uid, chat_session, principal)
-            if app_runtime is not None:
-                app_context = surface_runtime.set(app_runtime)
-        # Set usage context for streaming (can't use 'with' across yields)
-        usage_token = set_usage_context(uid, Features.CHAT)
+        usage_token = None
 
         async def emit_done_frame(response: str) -> str:
             """Persist a terminal answer. Typed stream errors stay failed for journey/fallback SLIs.
@@ -645,6 +636,16 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
             return f"done: {encoded_response}\n\n"
 
         try:
+            if data.time_zone:
+                chat_tz = await run_blocking(
+                    db_executor, notification_db.sync_user_time_zone_from_client, uid, data.time_zone
+                )
+            if runtime is None and chat_session is not None and cohort_enabled(uid):
+                app_runtime, app_store = await app_awareness.prepare(uid, chat_session, principal)
+                if app_runtime is not None:
+                    app_context = surface_runtime.set(app_runtime)
+            # Set usage context for streaming (can't use 'with' across yields)
+            usage_token = set_usage_context(uid, Features.CHAT)
             producer = execute_chat_stream(
                 uid,
                 messages,
@@ -719,7 +720,8 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
             await _release_chat_quota_question_best_effort(uid, idempotency_key=quota_idempotency_key)
             raise
         finally:
-            reset_usage_context(usage_token)
+            if usage_token is not None:
+                reset_usage_context(usage_token)
             if app_context is not None:
                 surface_runtime.reset(app_context)
             if not journey_attempt.finished:

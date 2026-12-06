@@ -223,6 +223,47 @@ def test_rejected_chat_session_allows_next_request(chat_environment, monkeypatch
     assert [message['id'] for message in ai_writes] == [reply['id']]
 
 
+def test_app_awareness_setup_error_releases_charged_chat_quota(chat_environment, monkeypatch):
+    from datetime import datetime, timezone
+
+    client, _, _, chat_db, _ = chat_environment
+    turn = sys.modules['utils.chat_turn']
+    llm_usage_db = sys.modules['database.llm_usage']
+    released = []
+
+    async def unavailable_prepare(*args, **kwargs):
+        raise RuntimeError('Firestore unavailable')
+
+    chat_db.get_chat_session_by_id.return_value = {
+        'id': 'sess-1',
+        'created_at': datetime.now(timezone.utc),
+        'app_id': None,
+        'message_ids': [],
+        'file_ids': [],
+    }
+    monkeypatch.setattr(chat_db, 'add_files_to_chat_session', MagicMock(), raising=False)
+    monkeypatch.setattr(chat_db, 'add_message_to_chat_session', MagicMock(), raising=False)
+    monkeypatch.setattr(turn, 'cohort_enabled', lambda uid: True)
+    monkeypatch.setattr(turn.app_awareness, 'prepare', unavailable_prepare, raising=False)
+    monkeypatch.setattr(
+        llm_usage_db,
+        'release_chat_quota_question',
+        lambda uid, idempotency_key: released.append((uid, idempotency_key)),
+        raising=False,
+    )
+
+    with pytest.raises(RuntimeError, match='Firestore unavailable'):
+        client.post(
+            '/v2/messages',
+            params={'chat_session_id': 'sess-1'},
+            json={'text': 'Question'},
+            headers={'X-App-Platform': 'ios'},
+        )
+
+    assert len(released) == 1
+    assert released[0][1].startswith('v2_messages:')
+
+
 def _collect_voice_frames(chat_utils):
     async def collect():
         return [
