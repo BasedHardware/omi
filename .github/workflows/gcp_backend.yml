@@ -149,7 +149,7 @@ on:
         required: false
         default: ''
       pump_release_disposition:
-        description: 'Existing projection pump only. Release comment UUID, serving revision, source SHA, digest-pinned image (space-separated).'
+        description: 'Existing projection pump only. Release comment UUID, serving revision, source SHA, digest-pinned image; append "cache-only <true|false> <guard-id> <revision-pattern> <admitted-sha> <image@sha256:digest>" for the SCA-6964 env-preserving activation (space-separated).'
         required: false
         default: ''
       pump_recovery_etag:
@@ -335,14 +335,57 @@ jobs:
               echo 'backend-projection-pump requires the reviewed workflow control SHA.' >&2
               exit 1
             fi
+            # SCA-6964: cache-only is the env-preserving activation path. It starts from
+            # the serving dark successor, so the named inverse disposition is required,
+            # the pump enable value is explicit, and the SCA-3318 guard must already be
+            # bound to this source and image by a predicate that names the generated
+            # candidate (its run id does not exist before dispatch). The activation
+            # binding rides the existing disposition input: 4 fields mean the full
+            # manifest deploy; 10 fields append
+            #   cache-only <true|false> <guard-id> <revision-pattern> <admitted-sha> <image@sha256:digest>
+            read -r -a disposition_fields <<< "$PUMP_RELEASE_DISPOSITION"
+            case ${#disposition_fields[@]} in
+              0|4)
+                ;;
+              10)
+                if [[ "${disposition_fields[4]}" != cache-only ]]; then
+                  echo 'Extended pump dispositions must name the cache-only scope.' >&2
+                  exit 1
+                fi
+                if [[ ! "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+                  echo 'cache-only requires the full admitted release_sha.' >&2
+                  exit 1
+                fi
+                if [[ "${disposition_fields[5]}" != true && "${disposition_fields[5]}" != false ]]; then
+                  echo 'cache-only pump enable value must be true or false.' >&2
+                  exit 1
+                fi
+                if [[ ! "${disposition_fields[6]}" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]{0,62}$ ||
+                      "${disposition_fields[8]}" != "$RELEASE_SHA" ||
+                      ! "${disposition_fields[9]}" =~ ^gcr\.io/based-hardware/backend@sha256:[0-9a-f]{64}$ ]]; then
+                  echo 'cache-only guard binding must name a guard, this exact admitted source and an immutable backend image.' >&2
+                  exit 1
+                fi
+                expected_guard_pattern="^backend-projection-pump-${RELEASE_SHA:0:7}-[0-9]+-[0-9]+\$"
+                if [[ "${disposition_fields[7]}" != "$expected_guard_pattern" ]]; then
+                  echo "cache-only guard revision pattern must be ${expected_guard_pattern}." >&2
+                  exit 1
+                fi
+                ;;
+              *)
+                echo 'pump_release_disposition has an unsupported field count.' >&2
+                exit 1
+                ;;
+            esac
             # Publish the actual inputs before the prod environment approval so the
             # approver can compare the recovery disposition with the Release order.
             {
               echo '### Projection pump approval inputs'
               echo '```json'
               jq -n --arg control "$WORKFLOW_CONTROL_SHA" --arg source "$RELEASE_SHA" \
-                --arg disposition "$PUMP_RELEASE_DISPOSITION" \
-                '{dispatch_control: $control, requested_source: $source, release_disposition: $disposition}'
+                --arg disposition "$PUMP_RELEASE_DISPOSITION" --arg fields "${#disposition_fields[@]}" \
+                '{dispatch_control: $control, requested_source: $source, release_disposition: $disposition,
+                  env_scope: (if $fields == "10" then "cache-only" else "manifest" end)}'
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           fi

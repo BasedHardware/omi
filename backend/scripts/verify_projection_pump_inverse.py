@@ -55,11 +55,18 @@ class ExpectedInverse:
     @classmethod
     def from_disposition(cls, value: str) -> ExpectedInverse:
         fields = value.split()
-        if len(fields) != 4 or not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', fields[0]):
+        # SCA-6964: the env-preserving activation appends the cache-only scope,
+        # enable value and SCA-3318 guard predicate (six more fields). The inverse
+        # proof binds the same first four fields either way.
+        if len(fields) not in (4, 10) or (len(fields) == 10 and fields[4] != 'cache-only'):
             raise ValueError(
                 'existing pump requires a recorded Release disposition: comment UUID, revision, SHA, image'
             )
-        return cls(*fields[1:], disposition=fields[0])
+        if not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', fields[0]):
+            raise ValueError(
+                'existing pump requires a recorded Release disposition: comment UUID, revision, SHA, image'
+            )
+        return cls(*fields[1:4], disposition=fields[0])
 
 
 def verify(

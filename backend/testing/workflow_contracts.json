@@ -746,6 +746,7 @@
         "backend/scripts/verify_backend_release_vector.py",
         "backend/scripts/verify_projection_pump_shape.py",
         "backend/scripts/verify_projection_pump_inverse.py",
+        "backend/scripts/verify_projection_pump_guard.py",
         "backend/scripts/verify_sync_ledger_fence_transition.py",
         "backend/scripts/verify-llm-gateway-serving.py",
         "backend/scripts/probe-llm-gateway-from-cloud-run.sh",
@@ -793,6 +794,8 @@
         "tests/unit/test_scheduler_reconcile.py",
         "tests/unit/test_verify_sync_ledger_fence_transition.py",
         "tests/unit/test_projection_pump_deploy_target.py",
+        "tests/unit/test_projection_pump_env_patch.py",
+        "tests/unit/test_projection_pump_guard.py",
         "tests/unit/test_cloud_run_gmp_projection_pump_profile.py"
       ],
       "checks": [],
