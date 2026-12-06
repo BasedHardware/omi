@@ -26,11 +26,12 @@ import 'power_gym_metrics.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  const rate = int.fromEnvironment('OMI_POWER_GYM_RATE', defaultValue: 100);
+  const seconds = int.fromEnvironment('OMI_POWER_GYM_SECONDS', defaultValue: 60);
+  const pcm = bool.fromEnvironment('OMI_POWER_GYM_PCM');
+  const warmup = int.fromEnvironment('OMI_POWER_GYM_WARMUP_SECONDS', defaultValue: 10);
+  const timeoutSeconds = (seconds + warmup + 60) < 100 ? 100 : (seconds + warmup + 60);
   test('compressed pendant pipeline', () async {
-    const rate = int.fromEnvironment('OMI_POWER_GYM_RATE', defaultValue: 100);
-    const seconds = int.fromEnvironment('OMI_POWER_GYM_SECONDS', defaultValue: 60);
-    const pcm = bool.fromEnvironment('OMI_POWER_GYM_PCM');
-    const warmup = int.fromEnvironment('OMI_POWER_GYM_WARMUP_SECONDS', defaultValue: 10);
     if (warmup > 0) {
       await runPendantBenchmark(packetsPerSecond: rate, seconds: warmup, pcm: pcm);
     }
@@ -43,7 +44,7 @@ void main() {
     );
     result['warmup_seconds'] = warmup;
     await observation.report('OMI_POWER_BENCH', result, out: const String.fromEnvironment('OMI_POWER_GYM_OUT'));
-  }, timeout: const Timeout(Duration(seconds: 100)));
+  }, timeout: const Timeout(Duration(seconds: timeoutSeconds)));
 }
 
 Future<Map<String, Object?>> runPendantBenchmark({

@@ -171,7 +171,8 @@ def run_bench(args):
                  f'--dart-define=OMI_POWER_GYM_WARMUP_SECONDS={args.warmup_seconds}',
                  f'--dart-define=OMI_POWER_GYM_PCM={str(args.codec == "pcm").lower()}',
                  'tool/perf/pendant_pipeline_bench.dart'])
-    result, profile = run_flutter(argv, args.out / 'bench.log', 'OMI_POWER_BENCH', args.observe, 300)
+    timeout = max(300, args.seconds + args.warmup_seconds + 180)
+    result, profile = run_flutter(argv, args.out / 'bench.log', 'OMI_POWER_BENCH', args.observe, timeout)
     if 'compute_calls' in result:
         profile['compute_calls'] = result['compute_calls']
         profile['compute_counter_source'] = result['compute_counter_source']
