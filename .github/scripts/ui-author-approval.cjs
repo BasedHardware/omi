@@ -549,7 +549,6 @@ function mapUnchangedLines(a, b) {
           while (cx > prevX && cy > prevY) { cx--; cy--; map[prefix + cx] = prefix + cy; }
           cx = prevX; cy = prevY;
         }
-        while (cx > 0 && cy > 0) { cx--; cy--; map[prefix + cx] = prefix + cy; }
         return map;
       }
     }
@@ -578,6 +577,20 @@ function cleanMergeCarry(srcM1, patchBefore, srcM2, srcHead) {
         if (m2Idx < 0) return false;
         if (i === 0) targetStart = m2Idx;
         else if (m2Idx !== targetStart + i) return false;
+      }
+      // Immediate neighboring boundary lines must also remain unchanged and contiguous,
+      // so a replacement cannot carry under a changed guard or surrounding statement (panel F1).
+      const prevIdx = op.oldStart - 1;
+      const afterIdx = op.oldStart + op.delLines.length;
+      if (prevIdx >= 0) {
+        if (map[prevIdx] !== targetStart - 1) return false;
+      } else if (targetStart !== 0) {
+        return false;
+      }
+      if (afterIdx < a.length) {
+        if (map[afterIdx] !== targetStart + op.delLines.length) return false;
+      } else if (targetStart + op.delLines.length !== b.length) {
+        return false;
       }
     } else {
       const prevIdx = op.oldStart - 1, nextIdx = op.oldStart;
@@ -1070,5 +1083,4 @@ module.exports.sameUIChange = sameUIChange;
 module.exports.swiftUI = swiftUI;
 module.exports.stripSwiftComments = stripSwiftComments;
 module.exports.dartPureAnalytics = dartPureAnalytics;
-module.exports.cleanMergeCarry = cleanMergeCarry;
 module.exports.withStatusLock = withStatusLock;

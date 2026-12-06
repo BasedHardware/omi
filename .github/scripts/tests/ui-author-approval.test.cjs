@@ -1104,7 +1104,7 @@ test('reordering the supported locales after approval requires approval again', 
     assert.equal(f.statuses.at(-1).state, expected);
   }
 });
-test('code UI hunks still carry only at the same place: identical lines under new context refuse', async () => {
+test('code UI hunks without a merge-base move still carry only at the same place: identical lines under new context refuse', async () => {
   const f = contentFixture({approvedFiles:[home('@@ -1,2 +1,3 @@\n header()\n+Text(a)')],
     headFiles:[home('@@ -1,2 +1,3 @@\n footer()\n+Text(a)')]});
   await run(f);
@@ -1417,4 +1417,77 @@ test('code UI files carry across neighboring context drift from main, and refuse
   assert.equal(await runCodeCarry(m1, m2Conflict, headConflict, patchAfterClean.replace('refresh()', 'refreshNow()')), 'failure');
   // Without a merge-base move, context drift still refuses carry.
   assert.equal(await runCodeCarry(m1, m2, headClean, patchAfterClean, true), 'failure');
+
+  // Replacement hunks + non-empty Myers middle window (edits at both start and end of file,
+  // plus a context line 2 lines above the replacement so exactKey misses and cleanMergeCarry runs):
+  // disjoint main drift carries; editing the deleted line or an adjacent guard refuses (panel F1-F3).
+  const rm1 = [
+    '// header v1',
+    'void render() {',
+    '  if (showBanner) {',
+    '    showOldBanner();',
+    '  }',
+    '}',
+    '// footer v1',
+  ].join('\n') + '\n';
+  const rm2Disjoint = rm1
+    .replace('// header v1', '// header v2\n// extra')
+    .replace('void render() {', 'void render(bool ok) {')
+    .replace('// footer v1', '// footer v2');
+  const rHeadDisjoint = rm2Disjoint.replace('showOldBanner();', 'showNewBanner();');
+  const rm2GuardChanged = rm1.replace('if (showBanner) {', 'if (showBanner && isPro) {');
+  const rHeadGuardChanged = rm2GuardChanged.replace('showOldBanner();', 'showNewBanner();');
+  const rm2DeletedChanged = rm1
+    .replace('void render() {', 'void render(bool ok) {')
+    .replace('showOldBanner();', 'showOtherBanner();');
+  const rHeadDeletedChanged = rm2DeletedChanged.replace('showOtherBanner();', 'showNewBanner();');
+
+  const rPatchBefore = [
+    '@@ -2,5 +2,5 @@',
+    ' void render() {',
+    '   if (showBanner) {',
+    '-    showOldBanner();',
+    '+    showNewBanner();',
+    '   }',
+    ' }',
+  ].join('\n');
+  const rPatchAfterDisjoint = [
+    '@@ -3,5 +3,5 @@',
+    ' void render(bool ok) {',
+    '   if (showBanner) {',
+    '-    showOldBanner();',
+    '+    showNewBanner();',
+    '   }',
+    ' }',
+  ].join('\n');
+  const rPatchAfterGuard = [
+    '@@ -2,5 +2,5 @@',
+    ' void render() {',
+    '   if (showBanner && isPro) {',
+    '-    showOldBanner();',
+    '+    showNewBanner();',
+    '   }',
+    ' }',
+  ].join('\n');
+  const runReplaceCarry = async (srcM1, srcM2, srcHead, afterPatch) => {
+    const f = contentFixture({
+      approvedFiles: [{filename: path, status: 'modified', patch: rPatchBefore}],
+      headFiles: [{filename: path, status: 'modified', patch: afterPatch}],
+    });
+    const base1 = '3'.repeat(40), base2 = '4'.repeat(40);
+    const origCompare = f.github.rest.repos.compareCommitsWithBasehead;
+    f.github.rest.repos.compareCommitsWithBasehead = async args => {
+      const res = await origCompare(args);
+      if (args.basehead.endsWith(f.approved)) res.data.merge_base_commit = {sha: base1};
+      if (args.basehead.endsWith(f.p.head.sha)) res.data.merge_base_commit = {sha: base2};
+      return res;
+    };
+    const blobs = {[base1]: srcM1, [base2]: srcM2, [f.p.head.sha]: srcHead};
+    f.github.rest.repos.getContent = async ({ref}) => enc(blobs[ref]);
+    await run(f);
+    return f.statuses.at(-1).state;
+  };
+  assert.equal(await runReplaceCarry(rm1, rm2Disjoint, rHeadDisjoint, rPatchAfterDisjoint), 'success');
+  assert.equal(await runReplaceCarry(rm1, rm2GuardChanged, rHeadGuardChanged, rPatchAfterGuard), 'failure');
+  assert.equal(await runReplaceCarry(rm1, rm2DeletedChanged, rHeadDeletedChanged, rPatchAfterDisjoint), 'failure');
 });
