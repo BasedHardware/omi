@@ -428,6 +428,7 @@ def test_canonical_cli_new_mode_dryrun_apply_and_same_plan_replay(
     module.main()
     plan = json.loads(capsys.readouterr().out)
     assert client.rows == before and cohort.stat().st_mode & 0o777 == 0o600
+    assert plan['legacy_period_switch'] == 'on'  # SCA-6157: the receipt names the resolved switch
     assert plan['provider'] == 'soniox' and plan['operation'] == 'ordinary-empty-independent-recovery-v2'
     assert plan['strict_vad'] == {'worker_vad_speech': 1}
     assert plan['maximum_additional_paid_calls'] == 2 and plan['total_recorded_audio_seconds'] == 5

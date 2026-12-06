@@ -24,6 +24,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from utils.rollout_cohorts import configure_rollout_runtime
+from config.batch_legacy_operator import OPERATOR_FIELD as LEGACY_SWITCH_FIELD, operator_switch
 
 OPERATION = 'strict-vad-held-disposition-v1'
 
@@ -210,6 +211,9 @@ def main():
         '--server-flags-file', help='Serving role env JSON for units with no stored policy; absent refuses them'
     )
     args = parser.parse_args()
+    # SCA-6157: no runtime manifest here, so the legacy-month switch must be explicit.
+    legacy_switch = operator_switch()
+    require(legacy_switch is not None, 'legacy_period_switch_required')
     logging.disable(logging.CRITICAL)
     require(not os.getenv('FIRESTORE_EMULATOR_HOST'), 'explicit_cloud_only')
     require(
@@ -311,6 +315,7 @@ def main():
         'unpinned_policy': 'server_flags' if server_flags else 'refuse',
         'paid_stt_calls': 0,
         'firestore_writes': 0,
+        LEGACY_SWITCH_FIELD: legacy_switch,
     }
     if args.apply:
         # Per-unit mutation consumes its persisted recovery owner part.

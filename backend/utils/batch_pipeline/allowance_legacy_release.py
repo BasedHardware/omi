@@ -27,7 +27,8 @@ import threading
 
 from database.batch_pipeline_allowance_hold import OWNERS, STATE, enabled as parking_enabled
 from database.batch_pipeline_allowance_migration import RateLimitStopped, RowRateLimiter
-from database.batch_pipeline_legacy_period import LEGACY_ENQUEUED_BEFORE, capture_period, enabled as legacy_enabled
+from config.batch_legacy_operator import operator_switch
+from database.batch_pipeline_legacy_period import LEGACY_ENQUEUED_BEFORE, capture_period
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.batch_pipeline.scheduler import Scheduler
 
@@ -53,6 +54,8 @@ def release_in_transaction(
     Scheduler.release_allowance_in_transaction(tx, job, now)
     if owner:
         owner['held_count'] = max(0, owner.get('held_count', 0) - 1)
+        if not owner['held_count']:
+            owner['active'] = False  # as the controller's finish: an emptied owner leaves the active walk
         tx.put(OWNERS, owner_key, owner)
     return True
 
@@ -145,11 +148,20 @@ class Releaser:
         return report
 
 
-def require_enabled() -> None:
+def require_enabled(*, apply: bool = True) -> str:
+    """The resolved legacy switch, which an operator must set explicitly (SCA-6157).
+
+    A dry run sizes the release while the services are dark, so it accepts ``off``; the
+    receipt shows the value. Apply requires ``on``.
+    """
+    switch = operator_switch()
+    if switch is None:
+        raise ValueError('legacy period switch must be set explicitly to on or off')
     if not parking_enabled():
         raise ValueError('parking switch is off')
-    if not legacy_enabled():
+    if apply and switch != 'on':
         raise ValueError('legacy period switch is off')
+    return switch
 
 
 # Projection fields the walk needs to pre-filter rows. The transaction rereads the row.

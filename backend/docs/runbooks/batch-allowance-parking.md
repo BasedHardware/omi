@@ -311,7 +311,7 @@ allowance check for every unit. It is read per decision on these roles:
 
 backend and backend-sync-backfill mount the same routers. The GPU workers, record-seal jobs and listen never call a reader. Operator scripts (speech redrive, projection repair, held disposition, terminal-empty, the release below) read their own process env.
 
-**Dark until activation:** the merge declares `off` on backend, backend-sync, backend-sync-backfill and backend-integration in `backend/deploy/runtime_env/_base.yaml`. Activation is one runtime-env change on those four roles, made by Release after the ramp plan in #26997, never by hand on one role. While dark, export `BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED=off` in an operator shell before running any of the scripts above.
+**Dark until activation:** the merge declares `off` on backend, backend-sync, backend-sync-backfill and backend-integration in `backend/deploy/runtime_env/_base.yaml`. Activation is one runtime-env change on those four roles, made by Release after the ramp plan in #26997, never by hand on one role. Operator scripts follow the [operator switch contract](#operator-switch-contract) below.
 
 | Allowance check site | Legacy handling |
 | --- | --- |
@@ -339,6 +339,39 @@ would be a separate usage repair.
 every reading role is pinned `off`. Activation then flips the four roles in one runtime-env change.
 Recorded stamps bill on any build that has this code, whatever the switch reads.
 
+### Operator switch contract
+
+Decision (SCA-6157 owner, 2026-12-02): an operator script bills exactly as the
+serving path would, so it runs with the value the services serve.
+
+**Rule:** set `BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED` in the operator shell to
+the value on the serving revisions of backend-integration and backend-sync:
+`off` while dark, `on` after activation. Read it from the env of the revision
+that serves traffic, or from the latest Release `READBACK:` on SCA-6157. If the
+two services serve different values, do not run.
+
+Every script checks the switch before any identity check or cloud read, in
+either mode. Only `on` and `off` pass. Unset, blank, `false`, `true`, `0`,
+`no` and any other value are refused. "Runs" below means the switch check
+passes; every other precondition still applies.
+
+| Script | Dry run, `off` | Dry run, `on` | Apply, `off` | Apply, `on` | Unset or ambiguous |
+| --- | --- | --- | --- | --- | --- |
+| `batch_pipeline_speech_redrive.py` | runs | runs | runs | runs | refused, `legacy_period_switch_required` |
+| `batch_pipeline_projection_repair.py` | runs | runs | runs | runs | refused, exit 2 |
+| `batch_pipeline_held_disposition.py` | runs | runs | runs | runs | refused, `legacy_period_switch_required` |
+| `batch_pipeline_terminal_empty.py` | runs | runs | runs | runs | refused, `legacy_period_switch_required` |
+| `batch_pipeline_allowance_legacy_release.py` | runs (sizes the release) | runs | refused, `switch is off` | runs | refused, `must be set explicitly` |
+
+**Release script:** apply requires `on`. Releasing legacy stock is its only
+purpose, and while dark admission would re-park every released row. Its dry run
+accepts `off`, so the release can be sized before activation.
+
+**Mismatch:** every receipt prints the value it ran under as
+`legacy_period_switch`. If that value differs from the serving value at the time
+of the run, the run is invalid: stop, and report it on SCA-6157 with the receipt
+and the serving value.
+
 ### One-time release of re-parked legacy rows
 
 Rows re-parked before the deploy stay in `allowance_held` with
@@ -362,22 +395,26 @@ counted as `fenced` and left for the controller's revoke path.
 Dry-run (default; counts only; ro-prod or prod-operator):
 
 ```sh
-python backend/scripts/batch_pipeline_allowance_legacy_release.py --stage prod --dry-run --max-owner-pages 1000
+BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED=off \
+  python backend/scripts/batch_pipeline_allowance_legacy_release.py --stage prod --dry-run --max-owner-pages 1000
 ```
 
 Apply (prod-operator, release owner, after the approval is on SCA-6157):
 
 ```sh
-python backend/scripts/batch_pipeline_allowance_legacy_release.py --stage prod --apply --confirm-approved-release \
+BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED=on \
+  python backend/scripts/batch_pipeline_allowance_legacy_release.py --stage prod --apply --confirm-approved-release \
   --max-owner-pages 1000 --concurrency 8 --max-rows-per-second 50   # rate required, <= 100
 ```
 
 Run one driver process only. The checkpoint
 (`<namespace>_migrations/allowance_legacy_release_v1`) advances only after a
 whole owner page succeeds. A failed page is not checkpointed, and a rerun
-resumes at that page; replay is a no-op. Stop on any error line, or when a pass
-releases more than the dry-run candidate count plus 10%. Done when a second pass
-releases 0 rows.
+resumes at that page; replay is a no-op. Once a pass completes, an apply rerun
+reads nothing and prints `"skipped": "checkpoint_complete"`. A second full pass
+(a full pass of reads) needs `--restart`. Stop on any error line, or when a pass
+releases more than the dry-run candidate count plus 10%. Done when a `--restart`
+pass releases 0 rows.
 
 Planning: at about 200k held rows (`omi_batch_allowance_held_units` about 196k on
 2026-12-01, not all legacy), 50 rows/s is about 70 minutes per pass, and about
