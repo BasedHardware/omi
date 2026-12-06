@@ -98,7 +98,8 @@ There are exactly two ways out, and they mean different things.
 | A removable **date** filter | `OmiDateFilterChip(start:, end:, onClear:)` — calendar glyph, localized date or `start – end`, ×; remove semantics `removeFilter` + the date | a raw `InputChip`, a filter with no way off |
 | A level (how sure Omi is, how close a voice is) | `OmiLevelMeter(level: 0–3, semanticsLabel:)` — three neutral steps; a newly filled step animates in (`OmiMotion.standard`) | a percentage, a coloured or traffic-light bar |
 | Loading indicator | `OmiSpinner` (small / regular / large) | `CircularProgressIndicator(` with a local colour and stroke (`raw-spinner`) |
-| Something happening live (Omi listening, a device syncing quietly) | `OmiLiveDot(live:)` — a small success-green dot that pulses while live and holds still otherwise (reduced motion: still); `OmiActivityRing(active:, child:)` — a thin spinning ring around a glyph, no text, hidden when idle | a local `AnimationController` pulse per page, a "Syncing…" label in a header |
+| Something happening live (Omi listening, work running quietly) | `OmiLiveDot(live:)` — a small success-green dot that pulses while live and holds still otherwise (reduced motion: still); `OmiActivityRing(active:, child:)` — a thin spinning ring around a glyph, no text, hidden when idle, and never around the pendant or another device's image | a local `AnimationController` pulse per page, a "Syncing…" label in a header |
+| A paired device's link state (Home header pill, phone mic sheet) | `DeviceGlyph(image:, size:, away:)` (`lib/pages/home/widgets/device_glyph.dart`) — the product image itself: full colour while connected, greyed and faded while away. Header pill labels are one line (`maxLines: 1`, `softWrap: false`) | a ring, a red slash or a badge on the device image (David, 2026-12-05) |
 | Locked card preview | `OmiLockedPreview(child:, label:, onPressed:)` — clips a child-only blur and a translucent surface beneath an `OmiButton.tertiary`; excludes the obscured content from touch and semantics | a dark strip with readable content overlapping its upgrade label |
 
 - Every tappable control is at least **44×44 pt** (48 dp on Android is fine), including the label
@@ -174,6 +175,7 @@ One policy, and never neither:
 | error | `OmiFeedback.error(context, msg, actionLabel: l10n.tryAgain, onAction:)` | 8 s, with close | a failure; offer Try Again when retrying can help |
 | undo | `final undone = await OmiFeedback.undo(context, msg, onUndo:, icon:)` | 5 s, no close | deferred deletes (§4) and other deferred commits (a voice-card answer, with its own `icon`); commit when it resolves `false` |
 | progress | `OmiFeedback.progress(context, msg)` | until replaced (≤ 1 min) | ongoing work, replaced by its result |
+| offer | `final taken = await OmiFeedback.offer(context, msg, actionLabel:, onAction:, icon:)` | 6 s, no close | an unrequested offer worth one tap now (a new app version, §14); repeats only on its owner's schedule (§14 for updates) |
 
 - Neutral surface with a small coloured status icon; never a red or green slab (white on red fails
   contrast). Floating, above the root screen's bottom controls (Home's chat bar, the sign-in buttons;
@@ -323,6 +325,10 @@ guidance.
   `PromptQueue.instance.blocked` and calls `pump()` when that changes.
 - A prompt is marked seen only on an explicit answer (a button or the close X), never on a stray
   barrier tap. Postpone is **Not Now**, and it postpones; it does not silence forever.
+- **App updates are quiet first.** A newer store version puts a dot on Home's Settings gear and an
+  **Update Omi** row at the top of Settings. After two days behind (or two versions), one `offer`
+  toast with Update, at most every three days. Only a required update gets a modal sheet. TestFlight
+  builds get none of this except a required update (`lib/widgets/upgrade_alert.dart`).
 
 ## 15. Permissions
 

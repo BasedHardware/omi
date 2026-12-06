@@ -186,3 +186,71 @@ renderer supports explicit env overrides; the soak manifest sets the proposed
 flag true. **They do not establish that the image recognizes it.** Coordinator
 must verify that implementation before merge-first deployment. Full enablement
 is a subsequent config PR aligned across chart and runtime overlay.
+
+## Off-peak instrumentation receipt
+
+Release pins the reviewed merge source and admitted digest, then uses the
+approved off-peak Listen Helm path with the existing production gates. Keep
+slot B at zero for the incumbent instrumentation roll. Record the dispatch
+and drain bounds, the Helm revision, and continuous readiness intervals for
+every serving pod, including the retiring revision. Retain the source records
+for the readiness intervals with the deployment evidence.
+
+From `backend/` with the read-only `OMI_PROMETHEUS_TOKEN`, run
+`python3 -m scripts.listen_rollout_receipt INPUT.json > receipt.json` once
+the final observation has had 150 seconds for settlement and another 120
+seconds for ingestion. The JSON input uses the following fields.
+
+- `run_url`, `control_sha`, `image_source_sha`, `image_digest` and
+  `helm_revision` from the approved roll.
+- `dispatch`, `drain_end`, `start` and `end` as ISO 8601 UTC timestamps.
+  Choose a stable 5–30 minute observation window aligned to UTC five-minute
+  boundaries. The same bounds apply to each arm.
+- `arms`, a map from serving slots to their pinned pod-template hashes. Supply
+  only slot A on the dark incumbent roll. Supply both slots for a simultaneous
+  parity reading.
+- `pods`, the complete rollout inventory from five minutes before dispatch
+  through the final scrape observation. Each entry contains `pod`, `backend`
+  (slot), `revision` (pod-template hash), `ready`, and an optional `retired`
+  timestamp. Include retiring pods through the end of their serving interval.
+- Optional `guard_stage` for an off-peak two-arm reading, with the pinned
+  `candidate` slot, `share` percentage and the release controller's independent
+  `capacity_healthy` boolean. Extract `guard_evidence` from a complete receipt
+  and pass it to `python3 -m scripts.listen_canary_guard`.
+
+The command exits 2 and emits a partial receipt when evidence is incomplete.
+Per-revision scrape counts use the dispatch-pinned inventory and verify fresh
+successful scrapes and fresh Redis snapshots at 15-second evaluation cadence.
+The stable-arm counters use sampled endpoint deltas. Existing STT and close
+families are included for comparison using Prometheus `increase` estimates.
+The session-branch rows join actual live provider dispatch and explicit
+STT initialization/terminal branches to the existing session outcome at the
+same session seam. `no_transcript` with an ordinary terminal branch still
+needs investigation. Its cause cannot be read out of a close code.
+
+The selected slot is assigned by the workload. Upgrade observations include
+ASGI refusals and exceptions before accept. Upgrade failures that stop at the
+load balancer before reaching a pod require independent load-balancer
+evidence. A capture resumes when the same authenticated capture ID sends
+decoded audio within 120 seconds of an observed end. Correlation uses a
+short-lived opaque key in Redis. The original slot and revision stay on the
+settled event. Missing capture identity and ambiguous ends remain
+unclassified. The SIGTERM drain marker plus a 1012 close identifies planned
+drain, with distinct outcomes for a resumed capture and a drain without a
+capture ID. The latter is unclassified for the fleet reconnect rate. The
+receipt contains aggregate counts only.
+
+The two-arm reconnect comparison uses reconnected plus ended as its eligible
+population. The 95% classifiability gate covers all ends per arm and includes
+planned drains without a capture ID among the unknowns. The fleet maximum
+evaluates five-minute windows at 15-second cadence from dispatch through drain,
+includes planned reconnects, and uses the same settlement offset for every
+window. Deduplicate the shared socket-end counters by taking the maximum per
+slot, revision and outcome across fresh exporters before differencing. Use
+the same cadence and offset for the subsequent peak comparison.
+
+On the first carrier install, a retiring revision without this instrumentation
+leaves the dispatch-through-drain maximum blank. Keep that receipt for
+readiness and stable incumbent evidence. A subsequent approved off-peak roll
+with both revisions instrumented can supply the comparable fleet maximum.
+The dark lane and protected permission gates remain governed by Release.

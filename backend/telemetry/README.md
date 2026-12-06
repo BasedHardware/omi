@@ -232,3 +232,28 @@ walk is budgeted to five seconds and 10,000 entries. Missing or incomplete sizes
 are omitted. An incomplete scan can retry on a foreground wake after an hour.
 A successful inventory has a separate delivery marker so a later hourly beacon
 can include it even after the half-day CPU and memory summary was sent. Deploy the accepting backend schema before piloting a mobile build.
+
+### Mobile recording resource release pilot
+
+The mobile flag `mobile-resource-release-samples` selects accounts for release
+measurements using the app's existing product analytics preference. An
+analytics opt-out stops sampling. Before each send, the app refreshes the
+authenticated flag and checks that the same analytics identity and consent are
+still current. Samples contain recording CPU time, sampled resident memory,
+unplugged battery change and transfer/WAL byte counts under that identity.
+
+For the first iOS run, select up to five active accounts with the WAL journal on
+and five with it off on the same instrumented build. Match device class and
+recording mode. The flag alone does not enable fleet snapshots or support
+reports. At most one release sample is attempted per observed process-hour.
+Group `Mobile Recording Resource Sample` by `observation_build` and
+`wal_journal_setting`. Compare on/off within each build and report people and
+observed hours for each arm. Exclude mixed journal settings. Normalize CPU and
+unplugged endpoint battery drop by the sum of durations with each metric
+present. Report the higher sampled endpoint RSS per interval in MiB. A missing
+reading supplies no coverage for its metric, and battery change covers the phone
+as a whole. Use the existing
+`Phone Battery Sample` app counters and iOS `MetricKit Daily Power` for
+app-attributed measurements. Keep native BLE/sync changes common to both arms
+and exclude MetricKit days spanning a journal switch. Older builds cannot supply
+these release events.

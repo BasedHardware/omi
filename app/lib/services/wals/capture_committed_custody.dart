@@ -27,14 +27,16 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
     final owner = _currentWalOwnerUid();
     bool current() => _isCurrent(generation) && owner == _currentWalOwnerUid();
     if (!current() || owner.isEmpty || owner == 'legacy' || _initialIndexAdmissionPending) return;
-    final candidates = _wals
-        .where((wal) =>
-            wal.ownerUid == owner &&
-            wal.storage == WalStorage.disk &&
-            _captureCommitEligible(wal) &&
-            captureEvidenceWalClaimable(wal) &&
-            (affected == null || affected(wal)))
-        .toList();
+    final candidates = [
+      for (final wal in _commitCandidateDiskWals())
+        if (wal.ownerUid == owner &&
+            !wal.isSyncing &&
+            !_isDiscardedRecording(wal) &&
+            wal.sourceFrameStart != null &&
+            (affected == null || affected(wal)) &&
+            captureEvidenceWalClaimable(wal))
+          wal,
+    ];
     if (candidates.isEmpty) return;
 
     final release = await ClientRefactorFlags.custodyRelease();

@@ -224,8 +224,12 @@ def _first_week_payment_context(state: PlayState) -> dict[str, Any]:
 
 def play_subscription(state: PlayState, now: Optional[int] = None) -> Subscription:
     """The Omi Pro row a Stripe subscription with the same period would store."""
+    # An offer ID can persist after conversion. Only the current free-trial phase confirms a trial.
+    trial = state.offer_phase == 'freeTrial' and state.state in (STATE_ACTIVE, STATE_CANCELED)
     return Subscription(
         plan=PLAY_PLAN,
+        trial_start=state.start if trial else None,
+        trial_end=state.expiry if trial else None,
         status=SubscriptionStatus.active,
         current_period_end=state.access_until(now if now is not None else int(time.time())),
         current_period_start=state.start,

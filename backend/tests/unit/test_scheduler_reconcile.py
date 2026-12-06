@@ -104,9 +104,11 @@ def test_manifest_declares_both_projects_and_frame_retention_jobs_without_retire
         "enrichment-maintenance",
         "error-class-alerts-sweep",
         "frame-request-retention-hourly",
+        "summary-auto-retry-sweep",
     }
     assert set(prod_jobs) == {
         "batch-stock-census",
+        "batch-stock-census-ages",
         "cap-hold-durable-redrive",
         "app-review-config-sweep-hourly",
         "candidate-integration-sweep",
@@ -125,6 +127,7 @@ def test_manifest_declares_both_projects_and_frame_retention_jobs_without_retire
         "omi-admin-stats-precompute",
         "omi-admin-wall-warm",
         "omi-tv-rollup-daily",
+        "summary-auto-retry-sweep",
     }
     # C4: prod is active (Plan C prod activation; it also sweeps the provider-stt outbox); dev stays planned.
     assert dev_jobs["enrichment-maintenance"]["lifecycle"] == "planned"

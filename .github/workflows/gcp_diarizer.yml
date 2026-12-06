@@ -60,13 +60,17 @@ on:
         default: false
         type: boolean
       mode:
-        description: 'Production batch worker: publish an image without deploying, or run a depth CAS'
+        description: 'Production batch worker: publish an image, run a depth CAS, or rehearse the canonical env'
         type: choice
         default: standard
         options:
           - standard
           - worker-depth-only
+          - worker-env-only
           - publish-only
+      worker_env_baseline:
+        description: 'Worker env mode only: JSON from worker_env_only.py inventory'
+        type: string
       depth_operation:
         description: 'Worker depth mode only: server rehearsal (plan), or rehearse and roll (apply)'
         type: choice
@@ -114,7 +118,82 @@ env:
   REGION: us-central1
 
 jobs:
+  worker-env-rehearsal:
+    if: inputs.mode == 'worker-env-only'
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Validate production rehearsal inputs
+        env:
+          DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+          SOURCE_REF: ${{ inputs.branch }}
+          BASELINE: ${{ inputs.worker_env_baseline }}
+          IMAGE_INPUTS: ${{ format('{0}{1}{2}{3}', inputs.image_digest, inputs.worker_live_baseline, inputs.worker_rollback_receipt, inputs.release_version) }}
+          DEPTH_INPUTS: ${{ format('{0}{1}{2}{3}{4}', inputs.target_depth, inputs.expected_current_depth, inputs.expected_worker_digest, inputs.expected_worker_uid, inputs.expected_worker_resource_version) }}
+          DEPTH_OPERATION: ${{ inputs.depth_operation }}
+          PRESERVE_LIVE: ${{ inputs.preserve_live_worker }}
+          IMAGE_DRY_RUN: ${{ inputs.worker_dry_run }}
+          BREAK_GLASS_LOCK: ${{ inputs.break_glass_lock }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main && "$SOURCE_REF" == main \
+             && "$DEPLOY_ENVIRONMENT" == prod && "$SERVICE" == batch-pipeline-worker \
+             && -n "$BASELINE" && -z "$IMAGE_INPUTS$DEPTH_INPUTS" && "$DEPTH_OPERATION" == plan \
+             && "$PRESERVE_LIVE" == false && "$IMAGE_DRY_RUN" == false && "$BREAK_GLASS_LOCK" == false ]] || {
+            echo "Worker env mode requires main, prod batch-pipeline-worker, an inventory and the batch lock" >&2
+            exit 1
+          }
+
+      - name: Checkout the triggering workflow's rehearsal controls
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            /.github/scripts/worker_env_only.py
+            /.github/scripts/worker_image_only.py
+          sparse-checkout-cone-mode: false
+
+      - name: Google Auth (prod WIF)
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+
+      - name: Get production GKE credentials
+        uses: google-github-actions/get-gke-credentials@v3
+        with:
+          project_id: based-hardware
+          location: us-central1
+          cluster_name: prod-omi-gke
+
+      - name: Rehearse forward and round-trip env patches
+        env:
+          BASELINE: ${{ inputs.worker_env_baseline }}
+        run: |
+          set -euo pipefail
+          umask 077
+          {
+            echo '### Batch canonical env server rehearsal'
+            echo 'Forward and round-trip admission only. Standalone inverse receipts require a fixture.'
+            echo 'Deployer: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com'
+            printf 'Workflow SHA: %s | Run: %s | Attempt: %s\n' "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            echo '```json'
+          } >> "$GITHUB_STEP_SUMMARY"
+          close_receipt() {
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          }
+          trap close_receipt EXIT
+          printf '%s' "$BASELINE" > "$RUNNER_TEMP/worker-env-baseline.json"
+          python3 .github/scripts/worker_env_only.py rehearse --baseline "$RUNNER_TEMP/worker-env-baseline.json" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
   deploy:
+    if: inputs.mode != 'worker-env-only'
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     permissions:
       contents: 'read'
@@ -130,6 +209,7 @@ jobs:
         env:
           PRESERVE_LIVE: ${{ inputs.preserve_live_worker }}
           LIVE_BASELINE: ${{ inputs.worker_live_baseline }}
+          ENV_BASELINE: ${{ inputs.worker_env_baseline }}
           ROLLBACK_RECEIPT: ${{ inputs.worker_rollback_receipt }}
           SOURCE_REF: ${{ inputs.branch }}
           CANDIDATE_DIGEST: ${{ inputs.image_digest }}
@@ -144,6 +224,7 @@ jobs:
           EXPECTED_WORKER_RESOURCE_VERSION: ${{ inputs.expected_worker_resource_version }}
           RELEASE_VERSION: ${{ inputs.release_version }}
         run: |
+          [[ -z "$ENV_BASELINE" ]] || { echo "worker_env_baseline requires worker-env-only mode" >&2; exit 1; }
           if [[ "${{ github.event.inputs.environment }}" != "development" && "${{ github.event.inputs.environment }}" != "prod" ]]; then
             echo "Invalid environment: ${{ github.event.inputs.environment }}. Must be 'development' or 'prod'."
             exit 1
@@ -280,6 +361,7 @@ jobs:
         with:
           source_sha: ${{ steps.vars.outputs.source_sha }}
           project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
+          database: ${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}
           workload_identity_provider: ${{ github.event.inputs.environment == 'prod' && 'projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github' || 'projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github' }}
           service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
 

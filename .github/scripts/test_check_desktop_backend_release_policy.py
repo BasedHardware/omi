@@ -315,7 +315,7 @@ class DesktopBackendReleasePolicyTests(unittest.TestCase):
                 self.assertTrue(any(f"{pinecone_key}=" in error for error in errors), errors)
 
         missing_removal = self.prod.replace(
-            "            --remove-secrets=PINECONE_API_KEY,PINECONE_HOST,/secrets/firebase/service-account.json\n",
+            "            --remove-secrets=PINECONE_API_KEY,PINECONE_HOST,AGENT_ANTHROPIC_API_KEY,AGENT_GEMINI_API_KEY,/secrets/firebase/service-account.json\n",
             "",
             1,
         )

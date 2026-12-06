@@ -215,8 +215,12 @@ def validate_against_live(
         if live_name != REGIONAL_BUCKET or location != "us-central1":
             errors.append("regional preflight requires the us-central1 derived bucket")
         ceiling = retention_contract["buckets"][bucket]["ceiling"]["soft_delete_seconds_max"]
-        if str(retention) != str(ceiling):
-            errors.append(f"regional preflight requires an explicit soft-delete duration of {ceiling} seconds")
+        try:
+            seconds = int(str(retention))
+        except ValueError:
+            seconds = None
+        if seconds is None or seconds < 0 or seconds > int(ceiling):
+            errors.append(f"regional preflight requires an explicit soft-delete duration of at most {ceiling} seconds")
     elif enabled is not True:
         errors.append("live bucket versioning must be enabled; it is the only undo for a mass-delete bug")
 

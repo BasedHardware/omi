@@ -34,6 +34,11 @@ concurrency:
   # pending SHA runs next — main always gets a complete run.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Checks only read the repository; declare that instead of inheriting the
+# repository default token scope.
+permissions:
+  contents: read
+
 env:
   # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
   # retries instead of hanging 7-10 min until the TCP reset (#22890).
@@ -62,6 +67,15 @@ jobs:
           # clone of this ~1.25GB repo take minutes.
           fetch-depth: 0
           filter: blob:none
+          # Detection reads the commit graph, the scripts below, and changed files from HEAD.
+          # A sparse blobless checkout skips hydrating the ~1 GB tree (SCA-6656).
+          sparse-checkout: |
+            /.github/actions/detect-changes/
+            /scripts/changed-files
+            /scripts/pre_push_ci_prediction.py
+            /.github/scripts/plan-desktop-release.py
+            /desktop/macos/scripts/desktop_flow_contract.py
+          sparse-checkout-cone-mode: false
 
       - name: Detect changed paths
         id: changes

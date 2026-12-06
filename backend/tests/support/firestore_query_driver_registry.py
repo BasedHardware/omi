@@ -164,8 +164,8 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
-    'database.conversation_list_bookmarks._fill_in_snapshot': '2ce5b2dd12637a72dff4b80dee2e7b7b4e2b41f9f40bc6374b1e2f8ba2ced49e',
-    'database.conversation_list_bookmarks.fill_offset_page': '5d4565519006b6778a13da3378e5ab85d4452025349e9c88232c1eab70e9006a',
+    'database.conversation_list_bookmarks._fill_in_snapshot': '50c842c5c69dc854070988d475e5af4cb7d6100829734092abbe80c760bba507',
+    'database.conversation_list_bookmarks.fill_offset_page': '418ffd0e97c467e4616d125c99c6831b5d95364a5ec9c500a30a5f048bcb3a7f',
     'database.conversation_list_bookmarks._shadow': '3edea4cca2261ba22b920920281c3b29b0944c46e2a1d29a2ab76786b5a331ae',
     'database.conversation_list_bookmarks.count_through': '9667645dbf5a01419eed9784db7d0a22e69667a6b039510d7ea8368d2de66f0b',
     'database.conversation_list_bookmarks.ids_through': 'f23e99920370f1283dce079c0f50cc04e2f1dea3913e3cc0eac9efc40d4c9d08',
@@ -178,11 +178,14 @@ BODY_DIGEST = {
     'utils.support.retention._select_conversations': 'f36920350f4e3a557e0e474e8801ae414c21ce67203e0627f7a39ba820243d16',
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
-    'database.conversations_v3.commit_projection': '62050756f55b08f93563380d9b0558d9094d4b703acfc61345f5751c59396dd3',
+    'database.conversations_v3.commit_projection': '8d233527d2c4f8f67b22ec23ed1436b07240cec555c2b53b98714bab994f8caf',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
-    'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': 'bd0c62aeb7bab5e86e3fdbb73bc9b6cb395a1218923110590d0a8fcaacabd5f6',
+    # Re-reviewed (SCA-6348): execution budget and reason filter reuse due_jobs; census in late_sweep_backlog.
+    'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': 'e9717726b19f23fbafa41d4a86b0e3248ac5978a142ce00030ef0aa9566b8b03',
+    'database.batch_privacy_late_sweeps._count': '1d0f2a0724be87826c3ced23fce12e569cf1a17c43ca51477bafd80dfd676d19',
+    'database.batch_privacy_late_sweeps._publish_backlog': '1978babe750f3a00173df5669bac7734854d37074b40cc7028d0f3bf2d785241',
     'database.batch_pipeline_conversation_purge_scans.run_job': 'fe5d30b77da198a7e0dc188115c8906fb6446925079a4e96339d36675a55faeb',
     'database.batch_pipeline_store.FirestoreStore.protected_retries': 'b55d2960c94057cb8df9b9cdd2e7728b6af63728bc0a2cb6f5bd333efed443a2',
     'database.batch_pipeline_store.FirestoreTransaction.protected_ready': 'c722019b927498cd74c6d5c4d3e52506c4e1318ef5ae74da4ddd17af978ae564',
@@ -255,7 +258,7 @@ BODY_DIGEST = {
     'database.batch_pipeline_store.FirestoreStore.ready_owners': 'b5d53e56900da07d2069cd1068218cb1515895a8dfd35f91dab9d06390cd02cf',
     'database.batch_pipeline_store.FirestoreStore.held_merge_owners': '55ac8d67e8e3e3fb689c9e9e086084a6acbcd7f5bb3b0b3f6186f5014cafc143',
     # Discovery schedules each unqueued eligible owner on the size-based cadence. Reads are unchanged.
-    'database.dream_scheduler.discover': '181a3b7a0aab77caaa4908b554df6eaac7a6781084d228c2316a5c9a07134839',
+    'database.dream_scheduler.discover': '75ed5ca88b62580c1c80b0ea7774afc89955538cbc36349c1f396e6f6d436193',
     'database.proactivity_producers.mentor_history_query': '716c4f332e0ff0cf6fda3bcea41f479ce3bb7eb2956c8bfe37c61e0baabbfdb3',
     'database.proactivity_producers.recent_mentor_query': 'dc28a1084121daa40a430764d1c638ec4fe090e66dff499e0bec152444035dee',
     'database.proactivity_producers.task_items_query': '9e98b929e35f9118cdb76076bb526e41a5383d94d0304f098d17a0a2a3bc3cb5',
@@ -268,8 +271,8 @@ BODY_DIGEST = {
     # Re-reviewed 2026-11-04: atomic blocked_byok_at metadata only; query ownership is unchanged.
     # Re-reviewed: the early user-finish admission judges the snapshot already held; no collection query
     # (cohort mode adds one cached point read of the owner's rollout_cohorts document).
-    'database.user_data_deletion.purge_user_subtree': '9bb7456a9bfd5d6f77f15cd53f67b717d7c0b797ee5338394d0d8ec51b19d10d',
-    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '9fad8023fbdcc5a82898573d30afabcf7829ed2b7a992e3c28d3753fa2154136',
+    'database.user_data_deletion.purge_user_subtree': 'c2b6e3855780fcd38056ddcce688246a3020c6f44f84ba3769a05f5d69bd3001',
+    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '32e9d1df9a003088ca0cd292b25195c2225223b515627ab40d5e637ba2c11257',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
     # Re-reviewed: positional .where converted to filter=FieldFilter — same field/op/value shape.
@@ -505,6 +508,36 @@ _add(
         neutrals={'limit': _LIMIT},
     )
 )
+# Late-sweep census (SCA-6348): exact single-field range counts and oldest rows, the parked-proof
+# count, and a bounded single-field equality scan of account_deleted intents. No composite index.
+_add(DriverEntry('database.batch_privacy_late_sweeps.late_sweep_backlog', base={'now': T0}))
+_add(
+    CoveredByEntry(
+        'database.batch_privacy_late_sweeps._count',
+        ('database.batch_privacy_late_sweeps.late_sweep_backlog',),
+        'Aggregates the census queries late_sweep_backlog builds; it adds no shape of its own.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.batch_privacy_late_sweeps._count'],
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.batch_privacy_late_sweeps._publish_backlog',
+        ('database.batch_privacy_late_sweeps.late_sweep_backlog',),
+        'Publishes gauges from the census; its only Firestore reads are late_sweep_backlog.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.batch_privacy_late_sweeps._publish_backlog'],
+    )
+)
+# Operator re-drive of parked proofs: single-field equality on the cause, bounded.
+_add(
+    DriverEntry(
+        'database.batch_privacy_late_sweeps.resolve_unresolved_proofs',
+        base={'cause': 'scope_history_ambiguous', 'decision': 'retry'},
+        neutrals={'limit': _LIMIT, 'dry_run': (True, 'reads the same rows; only skips the guarded updates')},
+        domains={'include_dead_letters': [False, True]},
+    )
+)
 # Play billing reconcile: one single-field ``next_check_at`` range, oldest first.
 _add(DriverEntry('database.play_subscriptions.due_for_reconcile', neutrals={'now': _NOW, 'limit': _LIMIT}))
 # Account deletion: single-field uid equality on the purchase and account-map collections.
@@ -615,10 +648,20 @@ _add(
 )
 
 _add(
+    DriverEntry(
+        'database.user_data_deletion.purge_keyed_notes_attempts',
+        base={'uid': UID},
+    )
+)
+
+_add(
     CoveredByEntry(
         'database.user_data_deletion.purge_user_subtree',
-        covered_by=('database.user_data_deletion.purge_finalization_jobs',),
-        reason='delegates the finalization jobs query to purge_finalization_jobs',
+        covered_by=(
+            'database.user_data_deletion.purge_finalization_jobs',
+            'database.user_data_deletion.purge_keyed_notes_attempts',
+        ),
+        reason='delegates the finalization jobs and keyed notes queries to the account sweep functions',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.user_data_deletion.purge_user_subtree'],
     )
@@ -637,6 +680,7 @@ _add(
         'database.processing_attention.list_items',
         base={'uid': UID},
         domains={'limit': [None, 100], 'start_after': [None, 'doc-1']},
+        neutrals={'hide_aged': (True, 'in-memory age filter after the same bounded active-item scan')},
     )
 )
 _add(
@@ -1238,7 +1282,7 @@ _add(
         covered_by=('database.conversation_finalization_jobs._conversation_has_finalization_content',),
         reason='orchestrator whose only collection query is the directly driven content probe; '
         'silent-backfill row/session/owner/privacy/job fences add transaction-bound direct document reads only; '
-        'reconnect expiry changes pure deadline arithmetic without adding any query',
+        'reconnect expiry changes deadline arithmetic and the protocol pin adds only a job payload field',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversation_finalization_jobs._create_or_get_finalization_intent_txn'],
     )
@@ -3837,7 +3881,11 @@ for entry in (
         'snapshot already read under the revision fence, in a row the batch writes anyway; no new query. '
         'SCA-6675 compares the planned landing and content revision with the same loaded source snapshot '
         'before the first automatic lock. A mismatch takes the existing source_changed retry. No new query. '
-        'Re-reviewed 2026-12-03: card receipts use the existing batch plan, retry counter and committed write set.',
+        'Re-reviewed 2026-12-03: card receipts use the existing batch plan, retry counter and committed write set. '
+        'SCA-6675 short neighbours come from the loaded derived rows. The final transaction checks their existing '
+        'revision, custody and tombstone by ID, then patches visibility by ID. Overflow reuses source pending wakes. '
+        'Re-reviewed 2026-12-05 (SCA-6950): after a committed failure transition the automatic summary retry arm '
+        'blind-merges one queue document by ID (users/{uid}/summary_auto_retry/{id}); no read and no new query.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),
@@ -4092,6 +4140,11 @@ def _messaging_session(client, combo, trial):
     client.documents['users/' + UID] = {'name': 'synthetic'}
 
 
+def _messaging_legacy_session(client, combo, trial):
+    _messaging_session(client, combo, trial)
+    client.documents['users/' + UID + '/chat_sessions/session'] = {'id': 'session'}
+
+
 def _messaging_claim(client, combo, trial):
     client.documents['channel_identities/link/inbox/job'] = {'status': 'pending', 'created_at': T0, 'payload': '{}'}
 
@@ -4113,8 +4166,8 @@ from database.messaging import MessagingStore
 _messaging_store = MessagingStore()
 for method, base, setup in (
     ('links', {'uid': UID}, None),
-    ('events', {'uid': UID, 'session_id': 'session'}, None),
-    ('migrate_event_fences', {'uid': UID, 'session_id': 'session'}, None),
+    ('events', {'uid': UID, 'session_id': 'session'}, _messaging_legacy_session),
+    ('migrate_event_fences', {'uid': UID, 'session_id': 'session'}, _messaging_legacy_session),
     (
         'append_event',
         {'uid': UID, 'session_id': 'session', 'event': {'id': 'new', 'at': '', 'content': 'synthetic'}},
@@ -4522,8 +4575,18 @@ _add(
 # W3 stuck-state census (SCA-2119): the exporter samples every registered stock.
 # Every entry is a domain member, so one driver iteration per stock proves its
 # count and oldest-age query shape is served by the generated manifest.
-from config.batch_census import ENTRIES as _CENSUS_ENTRIES
+from config.batch_census import ENTRIES as _CENSUS_ENTRIES, WAITING_CLOCKS as _WAITING_CLOCKS
 
+_add(
+    DriverEntry(
+        'database.batch_census_export.sample_waiting_ages',
+        domains={'entry': [entry for entry in _CENSUS_ENTRIES if entry.key in _WAITING_CLOCKS]},
+        neutrals={
+            'now': (1_700_000_000.0, 'fixed observation used only to resolve age thresholds'),
+            'timeout': (60.0, 'per-RPC budget'),
+        },
+    )
+)
 _add(
     DriverEntry(
         'database.batch_census_export.sample_entry',
@@ -4571,6 +4634,13 @@ _add(
         'database.cap_hold_redrive.discover',
         neutrals={'limit': _LIMIT},
         domains={'kind': ['choices', 'staging', 'cleanup', 'handoff']},
+    )
+)
+_add(
+    DriverEntry(
+        'database.summary_auto_retry.due_page',
+        base={'now': T0},
+        neutrals={'limit': _LIMIT},
     )
 )
 _add(
@@ -4961,3 +5031,20 @@ _add(
 
 for _composer_default_context_entry in composer_default_context_entries():
     _add(_composer_default_context_entry)
+
+
+for _entry in (
+    DriverEntry(
+        'database.raw_live_routes.committed_receipts',
+        base={'uid': UID, 'cid': 'conv-1'},
+        neutrals={
+            'limit': (64, 'inventory cap with one overflow sentinel'),
+            'timeout': (10, 'RPC deadline only, orthogonal to the query shape'),
+        },
+    ),
+    DriverEntry(
+        'database.raw_live_route_writes.delete_conversation_routes',
+        base={'uid': UID, 'cid': 'conv-1'},
+    ),
+):
+    _add(_entry)

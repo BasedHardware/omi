@@ -20,8 +20,9 @@ import 'wal_index_snapshot_rows.dart';
 typedef WorkerIndexCommit = ({CustodyIndex? custody, RetirementBindings main, RetirementBindings? backup});
 
 /// What one index write did. [kind]: `snapshot` (the whole file, as always before the journal), `append` (one
-/// journal record), `adopt` (a journal started for the snapshot on disk, with its first record) or `checkpoint`
-/// (snapshot written and a new journal started). No names or row content.
+/// journal record), `adopt` (a journal started for the snapshot on disk, with its first record), `checkpoint`
+/// (snapshot written and a new journal started) or `unchanged` (the admitted rows were already the bytes on
+/// disk, so no snapshot was rewritten). No names or row content.
 typedef WalIndexWrite = ({String kind, int micros, int bytes, int rows, int total});
 
 typedef _WorkerArgs = ({
@@ -38,16 +39,33 @@ typedef _WorkerArgs = ({
   int journalMaxBytes,
   String? fault,
 });
-typedef _Projection = ({CustodyIndexRow? custody, RetirementCandidate? receipt});
+typedef _MirrorSync = ({
+  bool full,
+  List<int>? tokens,
+  List<WalRowProjection>? rows,
+  Map<int, WalRowProjection>? upserted,
+  List<int>? removed,
+});
+
+typedef _MirrorCommit = ({_MirrorSync sync, bool isSnapshot, bool copyPreviousMain});
+
+final class _MirrorCheckpoint {
+  const _MirrorCheckpoint(this.sync);
+  final _MirrorSync sync;
+}
 
 typedef _Written = ({int length, int hash});
+
+final _snapshotClosingBytes = Uint8List.fromList(const [0x5d, 0x7d]);
 
 /// A large historical row is rarely read after startup. Keep its canonical UTF-8
 /// once instead of retaining another full object graph beside the foreground
 /// ledger. Snapshot folds can copy those bytes directly, including after restart.
 class _WorkerRows extends MapBase<int, Map<String, dynamic>> {
   final _values = <int, Object>{};
+  final _orderedTokens = <int>[];
   bool compact = false;
+  List<int> get orderedTokens => _orderedTokens;
   @override
   Iterable<int> get keys => _values.keys;
   @override
@@ -60,20 +78,81 @@ class _WorkerRows extends MapBase<int, Map<String, dynamic>> {
       value is Uint8List ? jsonDecode(utf8.decode(value)) as Map<String, dynamic> : value as Map<String, dynamic>?;
   @override
   void operator []=(int key, Map<String, dynamic> value) {
+    final existed = _values.containsKey(key);
     _values[key] = compact ? utf8.encode(jsonEncode(value)) : value;
+    if (!existed) insertSortedInt(_orderedTokens, key);
   }
 
-  void putPacked(int key, Uint8List encoded) => _values[key] = encoded;
+  void putPacked(int key, Uint8List encoded) {
+    final existed = _values.containsKey(key);
+    _values[key] = encoded;
+    if (!existed) insertSortedInt(_orderedTokens, key);
+  }
 
   Uint8List bytes(int key) {
     final value = _values[key]!;
     return value is Uint8List ? value : utf8.encode(jsonEncode(value));
   }
 
+  String encodedJson(int key) {
+    final value = _values[key]!;
+    return value is Uint8List ? utf8.decode(value) : jsonEncode(value);
+  }
+
+  bool matchesRow(int key, Map<String, dynamic> next) {
+    final existing = _values[key];
+    if (existing == null) return false;
+    if (existing is Uint8List) return listEquals(existing, utf8.encode(jsonEncode(next)));
+    return _jsonEqual(existing, next);
+  }
+
+  void removeToken(int key) {
+    if (_values.remove(key) != null) removeSortedInt(_orderedTokens, key);
+  }
+
   @override
-  Map<String, dynamic>? remove(Object? key) => _decode(_values.remove(key));
+  Map<String, dynamic>? remove(Object? key) {
+    final removed = _values.remove(key);
+    if (removed == null) return null;
+    removeSortedInt(_orderedTokens, key as int);
+    return _decode(removed);
+  }
+
   @override
-  void clear() => _values.clear();
+  void clear() {
+    _values.clear();
+    _orderedTokens.clear();
+  }
+}
+
+bool _jsonEqual(Object? a, Object? b) {
+  if (identical(a, b)) return true;
+  if (a is Map && b is Map) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (!b.containsKey(entry.key) || !_jsonEqual(entry.value, b[entry.key])) return false;
+    }
+    return true;
+  }
+  if (a is List && b is List) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!_jsonEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (a is num && b is num) return a.runtimeType == b.runtimeType && a == b && a.isNegative == b.isNegative;
+  return a == b;
+}
+
+/// True when every changed token is already stored as the same canonical JSON.
+/// An empty delta is not a skip: callers use it to force a snapshot.
+bool _snapshotDeltaAlreadyStored(_WorkerRows rows, Map<int, Map<String, dynamic>> changed) {
+  if (changed.isEmpty) return false;
+  for (final entry in changed.entries) {
+    if (!rows.matchesRow(entry.key, entry.value)) return false;
+  }
+  return true;
 }
 
 // Batch native file I/O on large snapshots while keeping the existing 256 KiB
@@ -112,7 +191,8 @@ Future<({_Written written, Map<int, (int, int)> spans})> _writeSnapshot(
     File tmp, int timestamp, List<int> order, _WorkerRows rows,
     {Uint8List? source, Map<int, (int, int)>? previousSpans}) async {
   final output = await tmp.open(mode: FileMode.write);
-  final buffer = Uint8List(rows.compact ? _largeSnapshotIoBytes : walSnapshotChunkBytes);
+  final largeIo = rows.compact || (source != null && source.length >= _largeSnapshotIoBytes);
+  final buffer = Uint8List(largeIo ? _largeSnapshotIoBytes : walSnapshotChunkBytes);
   final spans = <int, (int, int)>{};
   var filled = 0, length = 0, hash = 0;
   Future<void> flush() async {
@@ -122,10 +202,10 @@ Future<({_Written written, Map<int, (int, int)> spans})> _writeSnapshot(
     filled = 0;
   }
 
-  Future<void> overflow(Uint8List bytes) async {
-    var offset = 0;
-    while (offset < bytes.length) {
-      final take = min(buffer.length - filled, bytes.length - offset);
+  Future<void> overflow(Uint8List bytes, int start, int end) async {
+    var offset = start;
+    while (offset < end) {
+      final take = min(buffer.length - filled, end - offset);
       buffer.setRange(filled, filled + take, bytes, offset);
       filled += take;
       offset += take;
@@ -135,27 +215,45 @@ Future<({_Written written, Map<int, (int, int)> spans})> _writeSnapshot(
 
   try {
     final header = utf8.encode('{"version":1,"timestamp":$timestamp,"wals":[');
-    buffer.setAll(0, header);
+    buffer.setRange(0, header.length, header);
     length = filled = header.length;
-    for (final (index, token) in order.indexed) {
+    final compact = rows.compact;
+    final useSpans = !compact && source != null && previousSpans != null;
+    for (var index = 0; index < order.length; index++) {
+      final token = order[index];
       if (index > 0) {
         if (filled == buffer.length) await flush();
         buffer[filled++] = 0x2c;
         length++;
       }
-      final span = previousSpans?[token];
-      final bytes =
-          source == null || span == null ? rows.bytes(token) : Uint8List.sublistView(source, span.$1, span.$2);
-      if (!rows.compact) spans[token] = (length, length + bytes.length);
-      length += bytes.length;
-      if (filled + bytes.length <= buffer.length) {
-        buffer.setAll(filled, bytes);
-        filled += bytes.length;
+      final span = useSpans ? previousSpans[token] : null;
+      final Uint8List chunk;
+      final int start, end;
+      if (span != null) {
+        chunk = source!;
+        start = span.$1;
+        end = span.$2;
       } else {
-        await overflow(bytes);
+        chunk = rows.bytes(token);
+        start = 0;
+        end = chunk.length;
+      }
+      final byteLen = end - start;
+      if (!compact) spans[token] = (length, length + byteLen);
+      length += byteLen;
+      if (filled + byteLen <= buffer.length) {
+        buffer.setRange(filled, filled + byteLen, chunk, start);
+        filled += byteLen;
+      } else {
+        await overflow(chunk, start, end);
       }
     }
-    await overflow(Uint8List.fromList([0x5d, 0x7d]));
+    if (filled + 2 <= buffer.length) {
+      buffer[filled++] = 0x5d;
+      buffer[filled++] = 0x7d;
+    } else {
+      await overflow(_snapshotClosingBytes, 0, 2);
+    }
     if (filled > 0) await flush();
     await output.flush();
     return (written: (length: length + 2, hash: hash), spans: spans);
@@ -164,7 +262,7 @@ Future<({_Written written, Map<int, (int, int)> spans})> _writeSnapshot(
   }
 }
 
-_Projection _projectRow(Map<String, dynamic> row) {
+WalRowProjection _projectRow(Map<String, dynamic> row) {
   CustodyIndexRow? custody;
   try {
     custody = CustodyIndexRow.project(decodeWalIndexRow(row));
@@ -182,20 +280,26 @@ class WalIndexWorker {
       if (message is (SendPort, bool)) {
         needsRecoverySnapshot = message.$2;
         if (!_ready.isCompleted) _ready.complete(message.$1);
-      } else if (message is (int, String?, WorkerIndexCommit?, WalIndexWrite?)) {
-        final (id, error, commit, write) = message;
+      } else if (message is (int, String?, _MirrorCommit?, WalIndexWrite?)) {
+        final (id, error, mirrorCommit, write) = message;
         final pending = _pending.remove(id);
         final waited = _sentAt.remove(id);
         if (write != null) {
-          lastSaveJournaled = write.kind != 'snapshot';
+          lastSaveJournaled = write.kind != 'snapshot' && write.kind != 'unchanged';
           WalIndexSaveMeter.record(write, waitMicros: waited?.elapsedMicroseconds);
         }
         if (error == null) {
-          pending?.complete(commit);
+          pending?.complete(mirrorCommit == null ? null : _materializeCommit(mirrorCommit));
         } else {
           WalIndexSaveMeter.failed('save', error, waitMicros: waited?.elapsedMicroseconds);
           pending?.completeError(FileSystemException('WAL index worker: $error'));
         }
+      } else if (message is _MirrorCheckpoint) {
+        _applySync(message.sync);
+        final bindings = _mirror.bindingsSnapshot();
+        _snapshotBindings = bindings;
+        _backupBindings = bindings;
+        _previousMain = null;
       } else if (message is (String,)) {
         lastWriteVersion = message.$1;
       } else if (message is WalIndexWrite) {
@@ -214,10 +318,36 @@ class WalIndexWorker {
   final _ready = Completer<SendPort>();
   final _pending = <int, Completer<WorkerIndexCommit?>>{};
   final _sentAt = <int, Stopwatch>{};
+  final _mirror = WalProjectionMirror();
+  RetirementBindings? _previousMain;
+  RetirementBindings? _snapshotBindings;
+  RetirementBindings? _backupBindings;
   late final Isolate _isolate;
   late final SendPort _port;
   FileSystemException? _failure;
   var _nextRequest = 0;
+
+  void _applySync(_MirrorSync sync) {
+    if (sync.full) {
+      _mirror.reset(sync.tokens!, sync.rows!);
+    } else {
+      _mirror.applyDelta(sync.upserted!, sync.removed!);
+    }
+  }
+
+  WorkerIndexCommit _materializeCommit(_MirrorCommit update) {
+    _applySync(update.sync);
+    final custody = _mirror.custodySnapshot();
+    if (update.isSnapshot) {
+      final backup = update.copyPreviousMain ? _previousMain : null;
+      final main = _mirror.bindingsSnapshot();
+      _previousMain = main;
+      _snapshotBindings = main;
+      _backupBindings = backup;
+      return (custody: custody, main: main, backup: backup);
+    }
+    return (custody: custody, main: _snapshotBindings!, backup: _backupBindings);
+  }
 
   bool get isDead => _failure != null;
 
@@ -363,8 +493,12 @@ void _runIndexWorker(_WorkerArgs args) async {
     :journalMaxBytes,
     fault: faultSpec
   ) = args;
-  final projected = <int, _Projection>{};
-  RetirementBindings? previousMain;
+  final projected = <int, WalRowProjection>{};
+  var mirrorSynced = false;
+  final mirrorDirty = <int>{};
+  final mirrorRemoved = <int>{};
+  var hasPreviousMain = false;
+  var hasSnapshotBindings = false;
   final requests = ReceivePort();
   final rows = _WorkerRows();
   // Each save rewrites the whole index. The backup step already reads the
@@ -394,8 +528,6 @@ void _runIndexWorker(_WorkerArgs args) async {
   var checkpointDue = false;
   var checkpointNotBefore = 0;
   var lastTimestamp = 0;
-  // What the two snapshot files hold, for receipt retirement. They change only when a snapshot is written.
-  RetirementBindings? snapshotBindings, backupBindings;
 
   // Test-only: `crash:<point>` ends the isolate there, as a killed process would; `fail:<point>` throws a
   // disk-full error there. `#n` picks the n-th time the point is reached.
@@ -432,7 +564,10 @@ void _runIndexWorker(_WorkerArgs args) async {
     await closeJournal();
     snapshotId = null;
     snapshotTokens = null;
-    snapshotBindings = backupBindings = previousMain = null;
+    hasSnapshotBindings = hasPreviousMain = false;
+    mirrorSynced = false;
+    mirrorDirty.clear();
+    mirrorRemoved.clear();
     written = null;
     spans.clear();
     projected.clear();
@@ -589,7 +724,7 @@ void _runIndexWorker(_WorkerArgs args) async {
     final removed = <int>[];
     for (final token in tokens) {
       if (rows.containsKey(token)) {
-        changed[token] = jsonEncode(rows[token]);
+        changed[token] = rows.encodedJson(token);
       } else {
         removed.add(token);
       }
@@ -597,20 +732,37 @@ void _runIndexWorker(_WorkerArgs args) async {
     return walJournalRecordBody(journalRecords + 1, changed, removed);
   }
 
-  WorkerIndexCommit? journalCommit() {
-    final main = snapshotBindings;
-    if (!publish || main == null) return null;
-    final orderedTokens = rows.keys.toList()..sort();
-    final ordered = [for (final token in orderedTokens) projected[token] ??= _projectRow(rows[token]!)];
-    final custody =
-        ordered.any((row) => row.custody == null) ? null : CustodyIndex.fromRows(ordered.map((row) => row.custody!));
-    return (custody: custody, main: main, backup: backupBindings);
+  _MirrorSync takeMirrorSync([Map<int, Map<String, dynamic>>? freshRows]) {
+    if (!mirrorSynced) {
+      final orderedTokens = rows.orderedTokens;
+      final list = <WalRowProjection>[
+        for (final token in orderedTokens) projected[token] ??= _projectRow(freshRows?[token] ?? rows[token]!),
+      ];
+      mirrorSynced = true;
+      mirrorDirty.clear();
+      mirrorRemoved.clear();
+      return (
+        full: true,
+        tokens: List<int>.of(orderedTokens, growable: false),
+        rows: list,
+        upserted: null,
+        removed: null
+      );
+    }
+    final upserted = <int, WalRowProjection>{};
+    for (final token in mirrorDirty) {
+      upserted[token] = projected[token] ??= _projectRow(freshRows?[token] ?? rows[token]!);
+    }
+    final removedList = mirrorRemoved.isEmpty ? const <int>[] : mirrorRemoved.toList(growable: false);
+    mirrorDirty.clear();
+    mirrorRemoved.clear();
+    return (full: false, tokens: null, rows: null, upserted: upserted, removed: removedList);
   }
 
   // Publish backup, primary and matching journal in that order. The old
   // primary/journal pair is authoritative until the new backup is durable.
-  Future<int> checkpoint() async {
-    final orderedTokens = rows.keys.toList()..sort();
+  Future<int> checkpoint([Map<int, Map<String, dynamic>>? freshRows]) async {
+    final orderedTokens = rows.orderedTokens;
     var timestamp = DateTime.now().millisecondsSinceEpoch;
     if (timestamp <= lastTimestamp) timestamp = lastTimestamp + 1;
     lastTimestamp = timestamp;
@@ -632,7 +784,7 @@ void _runIndexWorker(_WorkerArgs args) async {
     fault('backup_tmp');
     await backupTmp.rename(backup.path);
     written = null;
-    previousMain = null;
+    hasPreviousMain = false;
     try {
       await tmp.rename(path);
     } catch (_) {
@@ -644,11 +796,12 @@ void _runIndexWorker(_WorkerArgs args) async {
     snapshotBytes = snapshot.written.length;
     written = snapshot.written;
     spans = snapshot.spans;
-    snapshotTokens = orderedTokens.isEmpty || orderedTokens.last == orderedTokens.length - 1 ? null : orderedTokens;
+    snapshotTokens =
+        orderedTokens.isEmpty || orderedTokens.last == orderedTokens.length - 1 ? null : List<int>.of(orderedTokens);
     carry.clear();
     checkpointDue = false;
     checkpointNotBefore = 0;
-    snapshotBindings = null;
+    hasSnapshotBindings = false;
     await closeJournal();
     fault('checkpoint_renamed');
     try {
@@ -659,9 +812,8 @@ void _runIndexWorker(_WorkerArgs args) async {
     }
     fault('checkpoint_journal');
     if (publish) {
-      final ordered = [for (final token in orderedTokens) projected[token] ??= _projectRow(rows[token]!)];
-      snapshotBindings = LiveWalReceipt.retirementBindings(ordered.map((row) => row.receipt));
-      backupBindings = snapshotBindings;
+      events.send(_MirrorCheckpoint(takeMirrorSync(freshRows)));
+      hasSnapshotBindings = true;
     }
     return snapshot.written.length;
   }
@@ -670,12 +822,16 @@ void _runIndexWorker(_WorkerArgs args) async {
   await for (final message in requests) {
     if (message is (int, bool)) {
       final (requestId, callerHoldsLock) = message;
-      WorkerIndexCommit? projection;
+      _MirrorCommit? projection;
       try {
         if (!callerHoldsLock) await lock.acquire();
         try {
-          if (journal != null && carry.isEmpty && await readWalWriterVersion(path) == seenOwner) {
-            projection = journalCommit();
+          if (journal != null &&
+              carry.isEmpty &&
+              publish &&
+              hasSnapshotBindings &&
+              await readWalWriterVersion(path) == seenOwner) {
+            projection = (sync: takeMirrorSync(), isSnapshot: false, copyPreviousMain: false);
           }
         } finally {
           if (!callerHoldsLock) await lock.release();
@@ -705,12 +861,39 @@ void _runIndexWorker(_WorkerArgs args) async {
         await lock.acquire();
         locked = true;
         final other = await readWalWriterVersion(path);
-        final foreign = other != seenOwner ||
+        var foreign = other != seenOwner ||
             (journalMode &&
                 snapshotId != null &&
                 (!await file.exists() ||
                     await file.length() != snapshotBytes ||
                     (journal != null && (!await journalFile.exists() || await journalFile.length() != journalLength))));
+        // Disk already holds these rows. Rewriting the snapshot would only
+        // advance its timestamp and hash the whole history again. Validate the
+        // on-disk snapshot matches [written] and no journal remains before
+        // skipping; foreign files, removals, journal cleanup, and carry still write.
+        if (!journalMode &&
+            !foreign &&
+            !rebase &&
+            carry.isEmpty &&
+            removed.isEmpty &&
+            journal == null &&
+            !journalOnDisk &&
+            written != null &&
+            _snapshotDeltaAlreadyStored(rows, changed)) {
+          if (await file.exists() && await _matchesSnapshot(file, written!)) {
+            if (seenOwner != null) events.send((seenOwner,));
+            events.send((
+              id,
+              null,
+              null,
+              (kind: 'unchanged', micros: watch.elapsedMicroseconds, bytes: 0, rows: 0, total: rows.length)
+            ));
+            continue;
+          }
+          // wals.json changed or disappeared without advancing .writer: fall
+          // through to the foreign reload/rebase and snapshot-write path.
+          foreign = true;
+        }
         final before = original ??
             (foreign || rebase
                 ? {
@@ -738,12 +921,22 @@ void _runIndexWorker(_WorkerArgs args) async {
         }
         admitted = true;
         rows.addAll(changed);
-        changed.keys.forEach(spans.remove);
-        changed.keys.forEach(projected.remove);
-        for (final token in removed) {
-          rows.remove(token);
+        for (final token in changed.keys) {
           spans.remove(token);
           projected.remove(token);
+          if (mirrorSynced) {
+            mirrorRemoved.remove(token);
+            mirrorDirty.add(token);
+          }
+        }
+        for (final token in removed) {
+          rows.removeToken(token);
+          spans.remove(token);
+          projected.remove(token);
+          if (mirrorSynced) {
+            mirrorDirty.remove(token);
+            mirrorRemoved.add(token);
+          }
         }
         if (journalMode) {
           final touched = {...changed.keys, ...removed, ...carry};
@@ -790,14 +983,14 @@ void _runIndexWorker(_WorkerArgs args) async {
             // Nothing on disk is known to match (first save of an empty index, a rebuilt worker, a failed
             // snapshot write): this commit is a checkpoint.
             kind = 'checkpoint';
-            bytes = await checkpoint();
+            bytes = await checkpoint(changed);
           }
           carry.clear();
           // Prime bindings cheaply on small snapshots. Large histories compact only at the normal caps.
           // Until then a projection reader falls back to the durable files.
           if (journal != null &&
               publish &&
-              snapshotBindings == null &&
+              !hasSnapshotBindings &&
               snapshotBytes <= WalIndexWorker.defaultJournalMaxBytes) {
             checkpointDue = true;
           }
@@ -811,7 +1004,7 @@ void _runIndexWorker(_WorkerArgs args) async {
         } else {
           // Best effort backup of the previous *durable* snapshot. Validation and
           // copying also stay on this isolate, including first save after restart.
-          RetirementBindings? copiedBindings;
+          var copyPreviousMain = false;
           var backupIoFailed = false;
           Uint8List? reusable;
           try {
@@ -833,7 +1026,7 @@ void _runIndexWorker(_WorkerArgs args) async {
                 await tmp.writeAsBytes(current);
               }
               await tmp.rename(backup.path);
-              if (ours) copiedBindings = previousMain;
+              if (ours) copyPreviousMain = hasPreviousMain;
             }
           } on FileSystemException catch (_) {
             // Write main as before; re-establish both projections from disk.
@@ -844,7 +1037,7 @@ void _runIndexWorker(_WorkerArgs args) async {
           // A live memory row can become durable after a later admitted disk row.
           // Tokens retain admission order; map insertion order would reorder ties
           // after restart and change the upload queue's stable tie-breaker.
-          final orderedTokens = rows.keys.toList()..sort();
+          final orderedTokens = rows.orderedTokens;
           // Byte-identical to utf8(jsonEncode({'version': 1, 'timestamp': ..., 'wals': [...]})):
           // UTF-8 of a concatenation is the concatenation of each part's UTF-8.
           final timestamp = max(lastTimestamp + 1, DateTime.now().millisecondsSinceEpoch);
@@ -858,8 +1051,9 @@ void _runIndexWorker(_WorkerArgs args) async {
           spans = snapshot.spans;
           snapshotBytes = snapshot.written.length;
           snapshotId = '$timestamp:$snapshotBytes:${orderedTokens.length}';
-          snapshotTokens =
-              orderedTokens.isEmpty || orderedTokens.last == orderedTokens.length - 1 ? null : orderedTokens;
+          snapshotTokens = orderedTokens.isEmpty || orderedTokens.last == orderedTokens.length - 1
+              ? null
+              : List<int>.of(orderedTokens);
           if (timestamp > lastTimestamp) lastTimestamp = timestamp;
           carry.clear();
           // The snapshot now holds every row, so a journal left by an earlier save is spent. A build
@@ -875,22 +1069,13 @@ void _runIndexWorker(_WorkerArgs args) async {
             }
           }
           checkpointDue = false;
-          WorkerIndexCommit? commit;
-          previousMain = null;
-          snapshotBindings = null;
-          backupBindings = null;
+          _MirrorCommit? commit;
+          hasPreviousMain = false;
+          hasSnapshotBindings = false;
           if (publish && !backupIoFailed) {
-            final ordered = [
-              for (final token in orderedTokens) projected[token] ??= _projectRow(rows[token]!),
-            ];
-            final main = LiveWalReceipt.retirementBindings(ordered.map((row) => row.receipt));
-            final custody = ordered.any((row) => row.custody == null)
-                ? null
-                : CustodyIndex.fromRows(ordered.map((row) => row.custody!));
-            commit = (custody: custody, main: main, backup: copiedBindings);
-            previousMain = main;
-            snapshotBindings = main;
-            backupBindings = copiedBindings;
+            commit = (sync: takeMirrorSync(changed), isSnapshot: true, copyPreviousMain: copyPreviousMain);
+            hasPreviousMain = true;
+            hasSnapshotBindings = true;
           }
           events.send((
             id,
@@ -921,7 +1106,7 @@ void _runIndexWorker(_WorkerArgs args) async {
           (checkpointDue || journalRecords >= journalMaxRecords || journalLength >= journalMaxBytes)) {
         final watch = Stopwatch()..start();
         try {
-          final bytes = await checkpoint();
+          final bytes = await checkpoint(changed);
           final WalIndexWrite write =
               (kind: 'checkpoint', micros: watch.elapsedMicroseconds, bytes: bytes, rows: 0, total: rows.length);
           events.send(write);

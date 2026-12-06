@@ -5,7 +5,7 @@
 #   mode=all      run the full suite (nightly, ci:full label, kill switch, or
 #                 any lookup failure; also workflow_dispatch and non-main pushes)
 #   mode=pr       pull request: changed files against the live base (unchanged)
-#   mode=merge_group  merge queue: changed files against merge_group.base_sha
+#                 and in-scope merge groups
 #   mode=main     push to main: changed files since the last main push run of
 #                 this workflow that succeeded, plus a rotating 1/8 slice of the
 #                 full suite, so the whole suite still runs every ~8 pushes and
@@ -126,17 +126,16 @@ for entry in group_entries:
     full_ci = full_ci or head_repo == repo
 
 full_ci = full_ci or ci_full
-mode = "all" if ci_full else "merge_group"
 group_pr_numbers = ",".join(map(str, reversed(numbers)))
-print(f"{mode}\t{str(full_ci).lower()}\t{group_pr_numbers}")
+print(f"{str(ci_full).lower()}\t{str(full_ci).lower()}\t{group_pr_numbers}")
 ' "$head" "$REPO" "$base" <<< "$queue")"; then
       emit all "" "" "merge-group PR identity could not be resolved; running full suite" "$base" true
     fi
-    IFS=$'\t' read -r group_mode group_full_ci pr_number <<< "$decision"
-    if [ "$group_mode" = all ]; then
+    IFS=$'\t' read -r group_ci_full group_full_ci pr_number <<< "$decision"
+    if [ "$group_ci_full" = true ]; then
       emit all "" "" "ci:full label in queued PR group #$pr_number" "$base" true
     fi
-    emit merge_group "" "" "queued PR group #$pr_number changed files from merge-group base" "$base" "$group_full_ci"
+    emit all "" "" "queued PR group #$pr_number touches backend/" "$base" "$group_full_ci"
     ;;
   pull_request)
     # A re-run keeps the original event payload, so read the current labels:

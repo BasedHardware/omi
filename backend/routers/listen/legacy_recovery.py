@@ -87,7 +87,7 @@ async def rebuild_stt_socket_locked(self: Any) -> bool:
     except owner.ProviderChainUnavailable as error:
         if owner.managed_chain_enabled(self.host):
             self.host.stt_service, self.host.stt_language, self.host.stt_model = previous_selection
-        hop.note_failure(None)
+        hop.note_never_dialed()
         await owner.terminate_live_stt_backoff(
             self.host.request.websocket,
             self.host.state,

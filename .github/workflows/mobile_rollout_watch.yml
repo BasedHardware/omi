@@ -1,34 +1,40 @@
 name: Mobile rollout watch
 
-# The intraday half of the self-driving lane. The operator release gate
-# (mobile_daily_train.yml) audits candidates and starts releases once a day;
-# this schedule advances the ALREADY-RELEASED rollouts between gate runs so a
-# release reaches full exposure about 12 hours after it started:
-#   iOS:     phased rollout jumps to 100% once its 12-hour observation window
-#            has passed (never while PAUSED in App Store Connect — that pause
-#            is the operator brake and holds the jump).
-#   Android: staged rollout hops 1% -> 10% -> 50% -> 100%, one hop per 4-hour
-#            observation window (never while HALTED in Play Console).
-# The advance mode never submits or stages a candidate — that stays the daily
-# gate's audited job — and it never bypasses store approval or the console
-# brakes. See .github/agent-docs/mobile-release-process.md.
-#
-# Each hop also waits on capture health (app/scripts/mobile_capture_health.py):
-# a build whose capture-loss wedge share is over 2x the store build it replaces,
-# or over 50 users a day, holds in place. A manual dispatch with
-# capture_health_override=<reason> lets that one run advance past the hold.
+# The intraday half of the self-driving mobile release conveyor (SCA-6956).
+# Runs every 4 hours to evaluate active production rollouts on iOS and Android
+# independently through the unified deterministic health gate
+# (`app/scripts/mobile_release_health.py`: Play Vitals crash/ANR + Crashlytics
+# BQ hook + reweighted PostHog capture health):
+#   - Confirmed regression breach -> immediately AUTO-HALT (Play) or
+#     AUTO-PAUSE (App Store Connect) and fail loudly for escalation.
+#   - Transient read error -> HOLD in place (never false-halt).
+#   - Healthy & observation window elapsed -> advance one step:
+#       iOS:     phased rollout jumps to 100% after its 12-hour window
+#                (never while PAUSED).
+#       Android: staged rollout hops 1% -> 10% -> 50% -> 100% per 4-hour
+#                window (never while HALTED).
+# Never submits or stages a new candidate — that stays `mobile_daily_train.yml`'s
+# Tue/Thu job.
 
 on:
   schedule:
     - cron: "0 1,5,9,13,17,21 * * *"
   workflow_dispatch:
     inputs:
+      platform:
+        description: "Platform to advance (both, ios, or android)"
+        type: choice
+        options:
+          - both
+          - ios
+          - android
+        default: both
+      dry_run:
+        description: Read store state and print the plan without mutating rollouts
+        type: boolean
+        default: false
       capture_health_override:
-        description: "Reason to advance past a capture-health HOLD for this run only; empty = no override"
-        type: string
-        default: ""
-      gate_freeze_override:
-        description: "Reason to advance although no daily train succeeded in the last 26h; empty = stay frozen"
+        description: "Reason to advance past a health HOLD for this run only; empty = no override"
         type: string
         default: ""
 
@@ -61,23 +67,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
+          TRAIN_PLATFORM: ${{ inputs.platform || 'both' }}
+          TRAIN_DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
           CAPTURE_HEALTH_OVERRIDE: ${{ inputs.capture_health_override }}
-          GATE_FREEZE_OVERRIDE: ${{ inputs.gate_freeze_override }}
           CODEMAGIC_APP_ID: ${{ vars.CODEMAGIC_APP_ID || '66c95e6ec76853c447b8bcbb' }}
         run: |
-          # Keep the summary and the step's exit status: a frozen ladder must
-          # fail the scheduled run (a green no-op is how a stalled ladder went
-          # unnoticed), and the reason must land in the step summary either way.
-          # GitHub runs `run:` blocks with `bash -e`, so errexit must be cleared
-          # explicitly: otherwise a failed dispatch exits here and the summary
-          # (including a recorded gate_freeze_override) is never written.
           set +e
           set -uo pipefail
           python3 .github/scripts/dispatch_mobile_rollout_watch.py \
             --app-id "$CODEMAGIC_APP_ID" \
-            --dry-run false \
-            --capture-health-override "$CAPTURE_HEALTH_OVERRIDE" \
-            --gate-freeze-override "$GATE_FREEZE_OVERRIDE" 2>&1 | tee "$RUNNER_TEMP/dispatch.txt"
+            --platform "$TRAIN_PLATFORM" \
+            --dry-run "$TRAIN_DRY_RUN" \
+            --capture-health-override "$CAPTURE_HEALTH_OVERRIDE" 2>&1 | tee "$RUNNER_TEMP/dispatch.txt"
           status=${PIPESTATUS[0]}
           {
             echo "### Mobile rollout advance"

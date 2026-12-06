@@ -17,6 +17,7 @@ SPEC = importlib.util.spec_from_file_location("backend_unit_scope", HERE / "back
 scope = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(scope)
 TEXT = WORKFLOW.read_text(encoding="utf-8")
+EMULATOR = WORKFLOW.with_name("backend-emulator-proofs.yml").read_text(encoding="utf-8")
 
 
 def gh(files, code=0):
@@ -28,7 +29,7 @@ class Scope(unittest.TestCase):
         return scope.decide(event, text, "BasedHardware/omi", pr, gh(files, code), merge_group_files=group_files)
 
     def test_reads_the_workflows_own_push_paths(self):
-        paths = scope.push_paths(TEXT)
+        paths = scope.workflow_paths(TEXT, "push")
         self.assertIn("backend/**", paths)
         self.assertIn(".github/workflows/**", paths)
         self.assertGreater(len(paths), 30)
@@ -60,7 +61,7 @@ class Scope(unittest.TestCase):
 
     def test_merge_group_scope_uses_changed_paths_and_cleanly_skips_noops(self):
         self.assertTrue(self.decide([], event="merge_group", group_files=["backend/routers/sync.py"])[0])
-        self.assertTrue(self.decide([], event="merge_group", group_files=[".github/workflows/new.yml"])[0])
+        self.assertFalse(self.decide([], event="merge_group", group_files=[".github/workflows/new.yml"])[0])
         applies, reason = self.decide([], event="merge_group", group_files=["README.md"])
         self.assertFalse(applies)
         self.assertIn("none of 1", reason)
@@ -68,7 +69,21 @@ class Scope(unittest.TestCase):
         self.assertFalse(applies)
         self.assertIn("no changed paths", reason)
         self.assertTrue(self.decide([], event="merge_group", group_files=None)[0])  # missing diff fails closed
-        self.assertTrue(self.decide([], event="merge_group", group_files=["README.md"] * scope.FILE_LIMIT)[0])
+        self.assertFalse(self.decide([], event="merge_group", group_files=["README.md"] * scope.FILE_LIMIT)[0])
+
+    def test_emulator_group_uses_existing_paths(self):
+        for paths, expected in (
+            (["firebase.json"], True),
+            (["backend/database/users.py", "archive/users.py"], True),
+            (["backend/utils/new_module.py"], True),
+            (["backend/unrelated/data.txt", "README.md"], False),
+            ([], False),
+            (None, True),
+        ):
+            with self.subTest(paths=paths):
+                applies, _ = scope.decide("merge_group", EMULATOR, "", "", merge_group_files=paths,
+                                          merge_group_filter="pull_request")
+                self.assertEqual(applies, expected)
 
     def test_merge_group_file_reader_preserves_unicode_and_newline_paths(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -82,6 +97,7 @@ class Scope(unittest.TestCase):
                 env=env, capture_output=True, text=True,
             )
             self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(len(output.read_text().splitlines()), 2)
             self.assertIn("applies=true\n", output.read_text())
 
     def test_changed_files_null_mode_preserves_special_names(self):
@@ -134,12 +150,14 @@ class Scope(unittest.TestCase):
             done = subprocess.run(["python3", str(HERE / "backend_unit_scope.py"), "--workflow", str(WORKFLOW)],
                                   env=env, capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(len(output.read_text().splitlines()), 2)
             self.assertIn("applies=true\n", output.read_text())
             output.unlink()
             env.update(EVENT_NAME="pull_request", REPO="o/r", PR_NUMBER="1", PATH=temp)   # no gh on PATH
             done = subprocess.run([os.sys.executable, str(HERE / "backend_unit_scope.py"), "--workflow", "/nonexistent"],
                                   env=env, capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(len(output.read_text().splitlines()), 2)
             self.assertIn("applies=true\n", output.read_text())
 
 

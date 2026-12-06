@@ -203,6 +203,32 @@ def test_x_connector_sync_import_smoke_supplies_its_required_nonproduction_confi
     }
 
 
+def test_x_connector_sync_dependency_probe_stays_within_reviewed_imports(contracts_module, checkout_graph, tmp_path):
+    contract = _contract(contracts_module, 'x-connector-sync-job')
+    _, dependency_trees = checkout_graph
+    modules = set(contracts_module.third_party_dependency_modules(contract, _trees=dependency_trees))
+
+    retired = {
+        'opuslib',
+        'opuslib.Decoder',
+        'fastapi.Query',
+        'fastapi.responses',
+        'fastapi.responses.JSONResponse',
+        'fastapi.responses.RedirectResponse',
+        'fastapi.responses.StreamingResponse',
+    }
+    assert modules.isdisjoint(retired)
+    assert contract.dependency_probe_expected_modules is not None
+    assert modules <= contract.dependency_probe_expected_modules
+
+    # A new target must fail even when the number of imports shrinks.
+    (tmp_path / 'x_connector_sync_job.py').write_text('from opuslib import Decoder\n', encoding='utf-8')
+    widened = replace(contract, entrypoint_source_root=tmp_path)
+    errors = contracts_module.dependency_probe_growth_errors([widened])
+    assert len(errors) == 1
+    assert 'newly reachable third-party modules: opuslib, opuslib.Decoder.' in errors[0]
+
+
 @pytest.mark.parametrize(
     'image_name',
     sorted(image['name'] for image in json.loads((BACKEND_DIR / 'runtime_images.json').read_text())['images']),
@@ -714,6 +740,7 @@ def test_pusher_lock_covers_mentor_v2_lazy_imports(pusher_lock_packages):
         'google.protobuf': 'protobuf',
         'google.cloud.exceptions': 'google-cloud-core',
         'google.cloud.firestore': 'google-cloud-firestore',
+        'google.cloud.firestore_admin_v1': 'google-cloud-firestore',
         'google.cloud.firestore_v1': 'google-cloud-firestore',
         'google.cloud.storage': 'google-cloud-storage',
         'google.cloud.tasks_v2': 'google-cloud-tasks',

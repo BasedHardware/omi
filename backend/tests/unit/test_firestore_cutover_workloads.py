@@ -86,7 +86,7 @@ def _gke_chart_workloads(environment: str) -> dict[str, dict[str, str]]:
     return found
 
 
-def _batch_worker_workloads(environment: str, setting: str | None) -> dict[str, dict[str, str]]:
+def _batch_worker_workloads(environment: str, setting: str | None, value: str = TARGET) -> dict[str, dict[str, str]]:
     helm = shutil.which('helm')
     if helm is None:
         pytest.skip('Helm unavailable; render check runs on the packaging host')
@@ -104,7 +104,7 @@ def _batch_worker_workloads(environment: str, setting: str | None) -> dict[str, 
         'image.digest=sha256:' + 'a' * 64,
     ]
     if setting:
-        arguments += ['--set-string', f'{setting}={TARGET}']
+        arguments += ['--set-string', f'{setting}={value}']
     result = subprocess.run(arguments, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     found = {}
@@ -128,8 +128,17 @@ def _messaging_job() -> dict[str, dict[str, str]]:
     return {'cloud_run/messaging-maintenance-job': env}
 
 
+def _configured_workloads(environment: str) -> dict[str, dict[str, str]]:
+    """Each workload's env exactly as the repository configures it."""
+    found = {**_runtime_env_workloads(environment), **_gke_chart_workloads(environment)}
+    if environment == 'prod':
+        found.update(_messaging_job())
+    found.update(_batch_worker_workloads(environment, None))
+    return found
+
+
 def _workloads(environment: str, switched: bool) -> dict[str, dict[str, str]]:
-    """Each workload's env, with the cutover setting from the PR's table applied when ``switched``."""
+    """Each workload's env with the cutover setting forced on (``switched``) or stripped back to (default)."""
     switch = PROD_SWITCH if environment == 'prod' else DEV_SWITCH
     found = {**_runtime_env_workloads(environment), **_gke_chart_workloads(environment)}
     if environment == 'prod':
@@ -137,9 +146,21 @@ def _workloads(environment: str, switched: bool) -> dict[str, dict[str, str]]:
     for env in found.values():
         if switched:
             env[switch] = TARGET
+        else:
+            env.pop(switch, None)
     chart_setting = 'firestoreDatabaseId' if environment == 'prod' else 'firestoreDataPlaneDatabaseId'
-    found.update(_batch_worker_workloads(environment, chart_setting if switched else None))
+    found.update(_batch_worker_workloads(environment, chart_setting, TARGET if switched else ''))
     return found
+
+
+@pytest.mark.parametrize('environment', ['prod', 'dev'])
+def test_every_workload_is_configured_on_the_listed_db(environment):
+    """SCA-6184 cutover: the repository config itself selects the listed database for every workload."""
+    switch = PROD_SWITCH if environment == 'prod' else DEV_SWITCH
+    other = DEV_SWITCH if environment == 'prod' else PROD_SWITCH
+    for name, env in _configured_workloads(environment).items():
+        assert env.get(switch) == TARGET, (environment, name)
+        assert other not in env, (environment, name)
 
 
 class _FakeClient:
@@ -292,3 +313,77 @@ def test_batch_worker_chart_refuses_the_prod_switch_in_dev():
         text=True,
     )
     assert result.returncode != 0 and 'firestoreDataPlaneDatabaseId' in result.stderr
+
+
+_DATABASE_VARIABLE = "${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}"
+
+
+def test_index_gates_and_reconcilers_follow_the_database_variable():
+    """SCA-6184: the readiness gates and index reconcilers check the database the runtimes use.
+
+    The prod-environment variable FIRESTORE_DATABASE_ID (also read by desktop promote and the FinOps
+    job) moves them together at the cutover; unset, they stay on (default).
+    """
+    workflows = BACKEND.parent / '.github' / 'workflows'
+    gates = 0
+    loader = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
+    for path in sorted(workflows.glob('*.yml')):
+        text = path.read_text()
+        if '/actions/firestore-readiness' not in text:  # parse only the gate workflows (CPU-time guard)
+            continue
+        for job in (yaml.load(text, Loader=loader).get('jobs') or {}).values():
+            for step in job.get('steps') or []:
+                if str(step.get('uses', '')).endswith('/actions/firestore-readiness'):
+                    gates += 1
+                    assert step['with'].get('database') == _DATABASE_VARIABLE, (path.name, step.get('name'))
+    assert gates >= 16
+    indexes = (workflows / 'gcp_firestore_indexes.yml').read_text()
+    project_args = indexes.count('--project "${{ vars.RUNTIME_GCP_PROJECT_ID }}"')
+    assert project_args and indexes.count(f'--database "{_DATABASE_VARIABLE}"') == project_args
+
+
+def test_reconcilers_fail_closed_when_prod_database_disagrees_with_manifest(monkeypatch):
+    """SCA-6184 (panel F2): prod index gates and reconcilers refuse '(default)' when manifest targets omi-uc1."""
+    from scripts import reconcile_firestore_field_exemptions as field_reconciler
+    from scripts import reconcile_firestore_indexes as index_reconciler
+
+    assert index_reconciler.expected_prod_manifest_database() == TARGET
+    index_reconciler.validate_database_against_prod_manifest('based-hardware', TARGET)
+    with pytest.raises(ValueError, match='does not match prod manifest'):
+        index_reconciler.validate_database_against_prod_manifest('based-hardware', '(default)')
+
+    # CLI entrypoints reject a mismatched --database before touching gcloud.
+    monkeypatch.setattr(
+        'sys.argv',
+        ['reconcile_firestore_indexes.py', '--project', 'based-hardware', '--database', '(default)', '--check-only'],
+    )
+    assert index_reconciler.main() == 1
+
+    monkeypatch.setattr(
+        'sys.argv',
+        [
+            'reconcile_firestore_field_exemptions.py',
+            '--project',
+            'based-hardware',
+            '--database',
+            '(default)',
+            '--check-only',
+        ],
+    )
+    assert field_reconciler.main() == 1
+
+
+def test_workflow_validator_rejects_hardcoded_default_database_in_readiness_gate():
+    """SCA-6184 (panel F2): workflow validation rejects omitted or hardcoded '(default)' readiness gate database."""
+    from scripts.runtime_env_validation import workflows as workflow_validator
+
+    loader = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
+    workflow_path = BACKEND.parent / '.github' / 'workflows' / 'gcp_backend.yml'
+    parsed = yaml.load(workflow_path.read_text(), Loader=loader)
+    steps = parsed['jobs']['firestore_readiness']['steps']
+    gate = next(s for s in steps if str(s.get('uses', '')).endswith('/actions/firestore-readiness'))
+    gate['with']['database'] = '(default)'
+    errors = workflow_validator._validate_firestore_readiness_workflow_contract(
+        str(workflow_path), parsed, workflow_root=BACKEND.parent
+    )
+    assert errors, 'expected validator to reject hardcoded (default) database on firestore-readiness'

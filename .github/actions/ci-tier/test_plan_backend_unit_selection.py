@@ -127,7 +127,7 @@ class PlanTests(unittest.TestCase):
             }
         )
 
-    def test_merge_group_uses_its_base_and_pr_full_ci_policy(self):
+    def test_in_scope_merge_group_runs_all_tests_and_keeps_pr_guardrail_policy(self):
         values, calls = self.plan(
             gh_stdout=self.merge_group_queue(),
             EVENT_NAME="merge_group",
@@ -135,7 +135,7 @@ class PlanTests(unittest.TestCase):
             MERGE_GROUP_HEAD_SHA=GROUP_HEAD,
             MERGE_GROUP_BASE_REF="refs/heads/main",
         )
-        self.assertEqual(values["mode"], "merge_group")
+        self.assertEqual(values["mode"], "all")
         self.assertEqual(values["group_base"], SHA)
         self.assertEqual(values["group_full_ci"], "true")  # internal PRs get the same full-ci tier as PR CI
         self.assertIn("queued PR group #456", values["reason"])
@@ -150,7 +150,7 @@ class PlanTests(unittest.TestCase):
             MERGE_GROUP_HEAD_SHA=GROUP_HEAD,
             MERGE_GROUP_BASE_REF="main",
         )
-        self.assertEqual(values["mode"], "merge_group")
+        self.assertEqual(values["mode"], "all")
         self.assertEqual(values["group_full_ci"], "false")
 
     def test_merge_group_includes_every_pr_from_its_base_commit_chain(self):

@@ -161,10 +161,11 @@ jobs:
         run: python3 .github/actions/ci-tier/backend_unit_scope.py --workflow .github/workflows/backend-unit-tests.yml
       # One plan per run so every shard consumes the same changed-path list.
       # Main pushes select from the diff since the last green main run plus
-      # a rotating 1/8 slice of the suite instead of --all every push. Merge
-      # groups use the base-to-head changed-file selection; ci:full on the
-      # exact queued PR selects all tests and its guardrails.
+      # a rotating 1/8 slice of the suite instead of --all every push. Backend
+      # merge groups run all shards. The queue lookup resolves guardrails,
+      # including ci:full on any PR in the exact group.
       - id: unit-plan
+        if: github.event_name != 'merge_group' || steps.scope.outputs.applies != 'false'
         name: Plan backend unit selection
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -179,13 +180,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/actions/ci-tier/plan_backend_unit_selection.sh
       - id: unit-shards
+        if: github.event_name != 'merge_group' || steps.scope.outputs.applies != 'false'
         name: Resolve changed files and backend unit shard count
         env:
           APPLIES: ${{ steps.scope.outputs.applies || 'true' }}
-          # resolve.sh treats non-PR events as full CI. A merge_group only
-          # uses full tests when the queue planner selected mode=all; otherwise
-          # keep the exact base-to-head test selection and use group_full_ci
-          # separately for guardrails.
+          # The group planner selects all tests independently of the
+          # full_ci tier that controls guardrails.
           FULL_CI: ${{ github.event_name == 'merge_group' && 'false' || steps.resolve.outputs.full_ci }}
           BASE_REF: ${{ github.base_ref }}
           UNIT_MODE: ${{ steps.unit-plan.outputs.mode }}
@@ -256,7 +256,13 @@ jobs:
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 0
-          filter: blob:none
+          # Unit contracts read across the repo. Keep their source tree and omit firmware and UI evidence.
+          sparse-checkout: |
+            /*
+            !/.agent-artifacts/
+            !/omi/
+            !/omiGlass/
+          sparse-checkout-cone-mode: false
 
       - name: Shallow checkout code
         if: needs.ci-tier.outputs.unit_history_required != 'true'
@@ -264,7 +270,13 @@ jobs:
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 1
-          filter: blob:none
+          # Unit contracts read across the repo. Keep their source tree and omit firmware and UI evidence.
+          sparse-checkout: |
+            /*
+            !/.agent-artifacts/
+            !/omi/
+            !/omiGlass/
+          sparse-checkout-cone-mode: false
 
       - name: Download backend unit changed-file list
         if: needs.ci-tier.outputs.unit_has_changed_files == 'true'

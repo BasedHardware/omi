@@ -1,0 +1,10 @@
+{
+ "provider": "modulate_provider",
+ "endpoint": "velma-2-stt-batch",
+ "source": "synthetic",
+ "body": {
+  "text": "",
+  "duration_ms": 30000,
+  "utterances": []
+ }
+}

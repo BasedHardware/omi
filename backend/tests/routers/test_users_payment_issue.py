@@ -34,9 +34,10 @@ def _client(
     platform='ios',
     billing_reason='subscription_cycle',
     price_id=OMI_PRO_MONTHLY,
+    plan=users_router.PlanType.basic,
 ):
     stored = users_router.Subscription(
-        plan=users_router.PlanType.basic,
+        plan=plan,
         status=users_router.SubscriptionStatus.active,
         stripe_subscription_id='sub_1',
         current_period_end=period_end,
@@ -217,3 +218,45 @@ def test_unpaid_yearly_renewal_keeps_the_row_without_the_monthly_offer(monkeypat
     body, _ = _client(monkeypatch, stripe_status='unpaid', price_id=NEO_YEARLY)
 
     assert body['payment_issue'] == {'status': 'unpaid', 'plan': 'unlimited'}
+
+
+@pytest.mark.parametrize(
+    'status,start,end,metadata,expect_trial',
+    [
+        ('trialing', NOW, NOW + 7 * 86400, {}, True),
+        ('active', NOW, NOW + 7 * 86400, {}, False),
+        ('canceled', NOW, NOW + 7 * 86400, {}, False),
+        ('trialing', None, NOW + 86400, {}, False),
+        ('trialing', NOW, NOW - 86400, {}, False),
+        ('trialing', NOW, NOW + 86400, {'prepaid_code_redemption': '1'}, False),
+        ('trialing', NOW, NOW + 86400, {'uid': 'wrong-owner'}, False),
+    ],
+)
+@pytest.mark.parametrize('platform', ['ios', 'android', 'web', None])
+def test_subscription_trial_dates_require_verified_mobile_billing_evidence(
+    monkeypatch, status, start, end, metadata, expect_trial, platform
+):
+    reads = []
+
+    def read(subscription_id):
+        reads.append(subscription_id)
+        return {
+            'id': subscription_id,
+            'items': {'data': [{'price': {'id': OMI_PRO_MONTHLY}}]},
+            'metadata': {'uid': 'fixture-user', **metadata},
+            'status': status,
+            'trial_start': start,
+            'trial_end': end,
+        }
+
+    monkeypatch.setattr(users_router.screen_vector_entitlements, 'read_stripe_subscription', read)
+    body, _ = _client(monkeypatch, plan=users_router.PlanType.unlimited_v2, platform=platform)
+    row = body['subscription']
+    assert row['plan'] == ('unlimited_v2' if platform else 'unlimited')
+    assert row['status'] == 'active'
+    if expect_trial and platform in ('ios', 'android'):
+        assert (row['trial_start'], row['trial_end']) == (start, end)
+    else:
+        assert 'trial_start' not in row and 'trial_end' not in row
+    # Every platform refreshes the billed price. Trial metadata reuses that same read.
+    assert reads == ['sub_1']

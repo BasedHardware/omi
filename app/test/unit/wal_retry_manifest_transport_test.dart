@@ -52,7 +52,10 @@ void main() {
       final size = await request.fold<int>(0, (total, bytes) => total + bytes.length);
       final r = request.response;
       r.headers.contentType = ContentType.json;
-      if (request.uri.path.endsWith('/sync-capture-manifest')) {
+      if (request.headers.value('X-Omi-Wal-Receipt') == 'lookup') {
+        calls.add('receipt');
+        r.statusCode = 204; // Older server does not recognize receipt recovery.
+      } else if (request.uri.path.endsWith('/sync-capture-manifest')) {
         calls.add('manifest');
         if (invite && request.headers.value('X-Omi-Wal-Retry') == handle) {
           r.headers.set('X-Omi-Wal-Retry', 'check');
