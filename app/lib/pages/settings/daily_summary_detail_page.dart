@@ -874,8 +874,8 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
     final day = parseRecapDate(summary.date);
     if (day == null) return;
     final (start, end) = dayDateBounds(day);
-    final fetch =
-        widget.dayConversationsFetcher ?? fetchDayConversations(ConversationApi(baseUrl: Env.apiBaseUrl ?? ''));
+    final fetch = widget.dayConversationsFetcher ??
+        fetchRecapBackgroundConversations(ConversationApi(baseUrl: Env.apiBaseUrl ?? ''));
     try {
       final result = await fetch(startDate: start, endDate: end);
       if (!mounted || !result.ok) return;
