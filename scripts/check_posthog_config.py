@@ -59,9 +59,54 @@ def debug_name(name):
     return any(t in DEBUG_TOKENS for t in tokens) or bool(tokens and tokens[-1] in DEBUG_SUFFIXES)
 
 
-def rule_kept(name):
+def parse_hog_markers(source):
+    """Parse `let markers := ['a', 'b', ...]` from a keep-list Hog file."""
+    match = re.search(r"^\s*let\s+markers\s*:=\s*\[([^\]]*)\]", source, re.MULTILINE)
+    if not match:
+        return None
+    items = re.findall(r"'([^']*)'", match.group(1))
+    return tuple(items) if items else None
+
+
+def parse_hog_canary_events(source):
+    """Parse the `name == '...'` event guards on a keep-list canaryBuilds branch."""
+    match = re.search(r"^\s*if\s*\(([^)\n]*)\)\s*and\s*not\s+empty\(trim\(inputs\.canaryBuilds\)\)", source, re.MULTILINE)
+    if not match:
+        match = re.search(r"^\s*if\s*\(\(([^)\n]*)\)\s*and\s*not\s+empty\(trim\(inputs\.canaryBuilds\)\)\)", source, re.MULTILINE)
+    if not match:
+        return None
+    items = re.findall(r"name\s*==\s*'([^']+)'", match.group(1))
+    return tuple(items) if items else None
+
+
+def _resolve_hog_path(fn, root=ROOT):
+    source = fn.get('hog_file')
+    if not isinstance(source, str) or not source:
+        return None
+    rel = Path(source)
+    if rel.is_absolute():
+        return None
+    path = (root / rel).resolve()
+    if not path.is_relative_to(root.resolve()) or not path.is_file():
+        return None
+    return path
+
+
+def keep_list_markers(doc, *, root=ROOT):
+    """Return markers from the active keep_list hog_file when present, else HOG_MARKERS."""
+    for fn in doc.get('functions', []):
+        if fn.get('kind') == 'keep_list' and fn.get('enabled', True) and 'hog_file' in fn:
+            path = _resolve_hog_path(fn, root)
+            if path is not None:
+                parsed = parse_hog_markers(path.read_text())
+                if parsed is not None:
+                    return parsed
+    return HOG_MARKERS
+
+
+def rule_kept(name, *, markers=HOG_MARKERS):
     """True when the keep-list hog source keeps the name without listing it."""
-    return (name.startswith('$') and name != '$rageclick') or any(m in name.lower() for m in HOG_MARKERS)
+    return (name.startswith('$') and name != '$rageclick') or any(m in name.lower() for m in markers)
 
 
 def stages(doc):
@@ -69,12 +114,13 @@ def stages(doc):
             if f.get('enabled', True) and f['kind'] != 'unmanaged']
 
 
-def effective(doc, name):
+def effective(doc, name, *, root=ROOT):
     """(effective pct, omi_sample_pct tag a reader sees, list of (stage id, pct)) for one event."""
+    markers = keep_list_markers(doc, root=root)
     pct, tag, applied = 100.0, None, []
     for f in stages(doc):
         if f['kind'] == 'keep_list':
-            if name in f['events'] or rule_kept(name):
+            if name in f['events'] or rule_kept(name, markers=markers):
                 continue
         elif name not in f['events']:
             continue
@@ -103,7 +149,7 @@ def flag_requests_per_day(doc):
     return value if isinstance(value, (int, float)) and value > 0 else 0  # validate() reports bad values
 
 
-def estimate(doc, with_planned=False, flags_per_day=None):
+def estimate(doc, with_planned=False, flags_per_day=None, *, root=ROOT):
     """Monthly cost. with_planned applies budget.planned savings (changes not yet made);
     flags_per_day overrides feature_flags.measured_requests_per_day."""
     budget = doc['budget']
@@ -122,7 +168,7 @@ def estimate(doc, with_planned=False, flags_per_day=None):
         est = entry.get('est_events_per_day')
         est = est if isinstance(est, (int, float)) and est > 0 else 0  # validate() reports bad values
         est = max(0, est - event_saving.get(name, 0))
-        stored = est * effective(doc, name)[0] / 100 * days
+        stored = est * effective(doc, name, root=root)[0] / 100 * days
         events += stored
         if entry.get('identified'):
             identified += stored
@@ -276,16 +322,43 @@ def hog_source_errors(doc, prior, *, root=ROOT):
         if source.is_absolute() or not path.is_relative_to(root.resolve()) or not path.is_file():
             errors.append(f'{fn_id}: hog_file must name an existing file relative to the repository')
             continue
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        raw_bytes = path.read_bytes()
+        text = raw_bytes.decode('utf-8')
+        digest = hashlib.sha256(raw_bytes).hexdigest()
         if fn.get('hog_sha256') != digest:
             errors.append(f'{fn_id}: hog_sha256 differs from {source}; review coverage and cost before updating the digest')
         basis = fn.get('hog_cost_basis')
         if not isinstance(basis, str) or not basis.strip():
             errors.append(f'{fn_id}: hog_cost_basis must record the measured coverage and cost impact or explain why there is no change')
-            continue
-        old = previous.get(fn_id, {})
-        if old.get('hog_sha256') != digest and str(old.get('hog_cost_basis', '')).strip() == basis.strip():
-            errors.append(f'{fn_id}: update hog_cost_basis for the new Hog source')
+        else:
+            old = previous.get(fn_id, {})
+            if old.get('hog_sha256') != digest and str(old.get('hog_cost_basis', '')).strip() == basis.strip():
+                errors.append(f'{fn_id}: update hog_cost_basis for the new Hog source')
+
+        # Enforce sampling and exemption semantics in the Hog source so edits
+        # cannot silently bypass posthog.json rates or keep-list markers.
+        kind = fn.get('kind')
+        if kind in ('keep_list', 'sample'):
+            if '(acc / maxAcc) <= (inputs.percentage / 100)' not in text:
+                errors.append(f'{fn_id}: {source} must preserve the inputs.percentage hash sampling gate')
+            if "tagged.properties['omi_sample_pct'] := inputs.percentage" not in text:
+                errors.append(f'{fn_id}: {source} must tag sampled events with omi_sample_pct := inputs.percentage')
+        if kind == 'keep_list':
+            markers = parse_hog_markers(text)
+            if markers is None:
+                errors.append(f'{fn_id}: {source} must declare parseable `let markers := [...]`')
+            elif markers != HOG_MARKERS:
+                errors.append(f'{fn_id}: {source} markers {markers!r} differ from HOG_MARKERS in scripts/check_posthog_config.py')
+        has_canary = 'inputs.canaryBuilds' in text
+        if has_canary and fn.get('hog_canary_exempt') is not True:
+            errors.append(f'{fn_id}: {source} uses inputs.canaryBuilds without hog_canary_exempt=true in {SOURCE}')
+        if not has_canary and fn.get('hog_canary_exempt') is True:
+            errors.append(f'{fn_id}: hog_canary_exempt=true declared but {source} does not reference inputs.canaryBuilds')
+        if kind == 'keep_list' and has_canary:
+            declared = tuple(fn.get('hog_canary_events') or ())
+            parsed_events = parse_hog_canary_events(text)
+            if not declared or parsed_events != declared:
+                errors.append(f'{fn_id}: {source} canaryBuilds events {parsed_events!r} differ from hog_canary_events {declared!r}')
     return errors
 
 

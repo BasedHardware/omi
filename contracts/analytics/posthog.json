@@ -142,6 +142,11 @@
    "hog_file": "contracts/analytics/posthog/keep-list.hog",
    "hog_sha256": "f69d47652a039a42569308ef1fb750fa099e281004b001fee49ef9ef84a91723",
    "hog_cost_basis": "2026-12-06 SCA-6956: exact live source readback. This capture changes no live keep-list, default sampling rate or canary exemption.",
+   "hog_canary_exempt": true,
+   "hog_canary_events": [
+    "Device Session Ended",
+    "Recording Started"
+   ],
    "name": "Keep-list sampling: listed events pass, rest 2% (contracts/analytics/posthog.json)",
    "execution_order": 5,
    "enabled": true,
@@ -407,6 +412,7 @@
    "hog_file": "contracts/analytics/posthog/mobile-health.hog",
    "hog_sha256": "80bece401b6bcb4b679b61b9b50aaafbc823d5c861249db0b041c3e7558ebded",
    "hog_cost_basis": "2026-12-06 SCA-6956: exact live source readback. The live 2% setting and canary exemption for the listed mobile capture events predate this capture.",
+   "hog_canary_exempt": true,
    "name": "Sample Capture Wedge Detected, Local WAL Stuck, Recording Start/Upload Failed at 2% (SCA-3665)",
    "execution_order": 9,
    "enabled": true,

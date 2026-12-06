@@ -162,6 +162,57 @@ class ApplyDiff(unittest.TestCase):
             config['functions'][0]['hog_cost_basis'] = 'Reviewed the drop and updated the affected event estimates'
             self.assertEqual(contract.hog_source_errors(config, prior, root=root), [])
 
+    def test_hog_source_semantics_enforced_in_estimate_and_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            keep_hog = root / 'keep-list.hog'
+            markers_literal = ', '.join(f"'{m}'" for m in (*contract.HOG_MARKERS, 'recording'))
+            keep_hog.write_text(
+                f"let markers := [{markers_literal}]\n"
+                "if ((name == 'Device Session Ended' or name == 'Recording Started') and not empty(trim(inputs.canaryBuilds))) {\n"
+                "  return event\n}\n"
+                "if ((acc / maxAcc) <= (inputs.percentage / 100)) {\n"
+                "  tagged.properties['omi_sample_pct'] := inputs.percentage\n"
+                "  return tagged\n}\n"
+            )
+            doc = {
+                'functions': [{
+                    'id': 'keep',
+                    'kind': 'keep_list',
+                    'enabled': True,
+                    'execution_order': 1,
+                    'pct': 2,
+                    'events': [],
+                    'hog_file': 'keep-list.hog',
+                    'hog_sha256': hashlib.sha256(keep_hog.read_bytes()).hexdigest(),
+                    'hog_cost_basis': 'Added recording marker',
+                    'hog_canary_exempt': True,
+                    'hog_canary_events': ['Device Session Ended', 'Recording Started'],
+                }],
+            }
+            # effective() reads markers directly from keep-list.hog so 'Recording Foo' becomes 100%
+            self.assertEqual(contract.effective(doc, 'Recording Foo', root=root)[0], 100.0)
+            # And hog_source_errors() rejects the drift against HOG_MARKERS
+            errors = contract.hog_source_errors(doc, None, root=root)
+            self.assertTrue(any('differ from HOG_MARKERS' in e for e in errors), errors)
+
+            # Undeclared canaryBuilds on a sample function is rejected
+            sample_hog = root / 'wal.hog'
+            sample_hog.write_text(
+                "if (not empty(trim(inputs.canaryBuilds))) { return event }\n"
+                "keep := (acc / maxAcc) <= (inputs.percentage / 100)\n"
+                "tagged.properties['omi_sample_pct'] := inputs.percentage\n"
+            )
+            sample_doc = {'functions': [{
+                'id': 'wal',
+                'kind': 'sample',
+                'hog_file': 'wal.hog',
+                'hog_sha256': hashlib.sha256(sample_hog.read_bytes()).hexdigest(),
+                'hog_cost_basis': 'Attempted canary bypass',
+            }]}
+            sample_errors = contract.hog_source_errors(sample_doc, None, root=root)
+            self.assertTrue(any('without hog_canary_exempt=true' in e for e in sample_errors), sample_errors)
+
     def test_apply_refreshes_dynamic_canary_builds_before_patching_inputs(self):
         config = copy.deepcopy(CONFIG)
         config['functions'][-1]['hog_file'] = 'sampling.hog'
