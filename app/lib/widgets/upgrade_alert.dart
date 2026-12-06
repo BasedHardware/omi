@@ -95,6 +95,7 @@ class MyUpgradeAlert extends UpgradeAlert {
 
 class MyUpgradeAlertState extends UpgradeAlertState {
   static const _toastId = 'update-toast';
+  static const _sheetId = 'upgrade-alert';
 
   UpgraderVersionInfo? _nudged;
 
@@ -103,8 +104,9 @@ class MyUpgradeAlertState extends UpgradeAlertState {
 
   @override
   void dispose() {
-    // The toast and the Settings row close over this alert's upgrader; a later Home makes its own.
+    // Queued prompts and the Settings row close over this alert; a later Home makes its own.
     PromptQueue.instance.remove(_toastId);
+    PromptQueue.instance.remove(_sheetId);
     AppUpdateNotice.instance.withdraw(_openStoreAction);
     super.dispose();
   }
@@ -169,7 +171,7 @@ class MyUpgradeAlertState extends UpgradeAlertState {
     // Only a required update reaches here ([MyUpgrader.shouldDisplayUpgrade]); it goes first in
     // the queue of startup prompts, but still never over a recording or a call.
     PromptQueue.instance.enqueue(
-      'upgrade-alert',
+      _sheetId,
       widget.upgrader.blocked() ? PromptPriority.critical : PromptPriority.normal,
       show: (promptContext) {
         // Stamp the alert time the way upgrader's own dialog does.
