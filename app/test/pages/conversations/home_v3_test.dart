@@ -3255,29 +3255,62 @@ void main() {
       });
     });
 
-    testWidgets('Finishing up opens its conversation when only the processing rows know it yet', (tester) async {
+    testWidgets('Finishing up hands off only to its own processing row', (tester) async {
       await withClock(Clock.fixed(_now), () async {
         final home = await pumpGallery(tester, Brightness.dark, size: const Size(393, 852));
         final v3 = home.conversationsV3;
-        final pending = OptimisticProcessingPlaceholder.conversation(targetConversationId: 'p-1');
-        v3.startManualFinish(pending, 'rec-9', liveConversationId: 'p-1', captureId: home.capture.activeRecordingId);
+        final pending = _conversation(OptimisticProcessingPlaceholder.id, home.liveStart, '',
+            length: const Duration(minutes: 7), status: ConversationStatus.processing);
+        v3.startManualFinish(pending, 'rec-1', liveConversationId: 'live-1', captureId: home.capture.activeRecordingId);
         home.liveOpen = false;
         await v3.refresh();
-        home.conversations.processingConversations = [
-          _conversation('p-1', home.liveStart, 'Launch checklist',
-              status: ConversationStatus.processing,
-              v3: const ConversationV3Fields(kind: 'conversation', tileState: ConversationTileState.transcribing)),
-        ];
-        home.conversations.ping();
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
+
         final finishing = find.byKey(const Key('home_finishing'));
-        expect(finishing, findsOneWidget);
-        final navigator = Navigator.of(tester.element(finishing));
-        await tester.tap(finishing);
-        await tester.pump();
-        expect(find.text('Opens as soon as it\'s ready'), findsNothing);
-        expect(navigator.canPop(), isTrue, reason: 'it opened the conversation the processing rows hold');
+        final successor = find.byKey(const ValueKey('live-1'));
+        Finder inRow(Finder row, String text) => find.descendant(of: row, matching: find.text(text));
+        void expectNeutralFinish() {
+          expect(finishing, findsOneWidget);
+          expect(inRow(finishing, '7m'), findsOneWidget);
+          expect(inRow(finishing, 'Transcribing…'), findsNothing);
+          expect(inRow(finishing, 'Writing summary…'), findsNothing);
+          expect(v3.finishRow, same(pending));
+        }
+
+        ServerConversation processing(String id, ConversationTileState tileState) =>
+            _conversation(id, home.liveStart, 'Launch checklist',
+                status: ConversationStatus.processing,
+                v3: ConversationV3Fields(kind: 'conversation', tileState: tileState));
+        Future<void> showProcessing(ServerConversation conversation) async {
+          home.conversations.processingConversations = [conversation];
+          home.conversations.ping();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+        }
+
+        expectNeutralFinish();
+        expect(successor, findsNothing);
+        await shoot(tester, 'sca-6169-mobile-ios-finish-local');
+
+        await showProcessing(processing('unrelated', ConversationTileState.writing));
+        expect(find.byKey(const ValueKey('unrelated')), findsOneWidget);
+        expectNeutralFinish();
+        await shoot(tester, 'sca-6169-mobile-ios-finish-unrelated-processing');
+
+        await showProcessing(processing('live-1', ConversationTileState.transcribing));
+        expect(finishing, findsNothing);
+        expect(successor, findsOneWidget);
+        expect(inRow(successor, 'Transcribing…'), findsOneWidget);
+        expect(v3.finishRow, isNull);
+        await shoot(tester, 'sca-6169-mobile-ios-finish-transcribing');
+
+        await showProcessing(processing('live-1', ConversationTileState.writing));
+        expect(finishing, findsNothing);
+        expect(successor, findsOneWidget);
+        expect(inRow(successor, 'Writing summary…'), findsOneWidget);
+        await shoot(tester, 'sca-6169-mobile-ios-finish-writing-summary');
+
         await _dispose(tester, home);
         debugDefaultTargetPlatformOverride = null;
       });

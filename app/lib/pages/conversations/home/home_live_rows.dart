@@ -235,7 +235,6 @@ class HomeFinishingRowView extends StatelessWidget {
     final l10n = context.l10n;
     final id = context.select<ConversationsV3Provider?, String?>((p) => p?.finishConversationId);
     final seconds = row.conversation.getDurationInSeconds();
-    final parts = [if (seconds > 0) OmiDuration.compact(seconds, l10n), l10n.writingSummaryStatus];
 
     void open() {
       // Wherever Home found its row: the list, or the processing rows the list has not caught up with.
@@ -257,7 +256,7 @@ class HomeFinishingRowView extends StatelessWidget {
       key: const Key('home_finishing_row'),
       tile: const HomeRowTile(child: QuietSpinner(size: OmiSpinnerSize.small)),
       title: l10n.episodeFinishingUp,
-      subtitle: parts.join(' · '),
+      subtitle: seconds > 0 ? OmiDuration.compact(seconds, l10n) : null,
       onTap: open,
     );
   }

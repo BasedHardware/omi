@@ -792,7 +792,10 @@ class _ConversationsPageState extends State<ConversationsPage>
             .where((c) => !finishFeedback || c.id != OptimisticProcessingPlaceholder.id)
         : const <ServerConversation>[];
     final terminalFinish = manualFinish == null ? null : v3!.finishTerminalMatch(convoProvider.conversations);
-    final finishHandedOff = manualFinish != null && v3!.finishHasSuccessor(listedNow.where(listedOnHome));
+    final listed = [...listedNow, ...processing];
+    final hiddenIds = convoProvider.memoriesToDelete.keys.toSet();
+    final finishHandedOff = manualFinish != null &&
+        v3!.finishHasSuccessor(listed.where((c) => listedOnHome(c) && !hiddenIds.contains(c.id)));
     final finishSettled = finishHandedOff || terminalFinish != null;
     final showFinish = defaultView && manualFinish != null && !finishSettled;
     if (manualFinish != null && finishSettled) {
@@ -813,7 +816,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     final now = clock.now();
     final model = buildHome(HomeInputs(
       now: now,
-      listed: [...listedNow, ...processing],
+      listed: listed,
       defaultView: defaultView,
       live: liveRemoved ? null : live,
       // The owner deleted the conversation in progress: nothing stands in for it.
@@ -825,7 +828,7 @@ class _ConversationsPageState extends State<ConversationsPage>
       saved: recordings.recordings,
       held: held,
       heldMore: heldMore,
-      hiddenIds: convoProvider.memoriesToDelete.keys.toSet(),
+      hiddenIds: hiddenIds,
     ));
 
     _announceRowsLeaving(
