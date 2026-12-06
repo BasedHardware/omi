@@ -6,6 +6,9 @@ Speakers: `SpeakerNames`/`DiarizationLabel` (`lib/ui/format/`); `EpisodePresenta
 
 ## Build Bootstrap
 
+### Toolchain pin
+`.fvmrc` pins the Flutter SDK (`3.44.5`, the same version `codemagic.yaml` and CI `flutter-version` use). `fvm install` + `fvm use` inside `app/` materializes the SDK at `.fvm/flutter_sdk` (gitignored); `setup.sh`, `test.sh`, the worktree bootstrap, and the pre-commit formatter prefer it over a bare `flutter` on `PATH`.
+
 ### Flavors
 - **dev**: Android `com.friend.ios.dev`, iOS `com.friend-app-with-wearable.ios12.development` — uses `.dev.env`, Firebase project `based-hardware-dev`
 - **prod**: Android `com.friend.ios`, iOS `com.friend-app-with-wearable.ios12` — uses `.env`, Firebase project `based-hardware-prod`
