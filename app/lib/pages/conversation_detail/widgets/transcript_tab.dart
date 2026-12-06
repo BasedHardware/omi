@@ -49,6 +49,7 @@ import 'package:omi/providers/review_provider.dart';
 /// The conversation detail's Transcript tab: the speaker-summary action, then the transcript (or
 /// the imported text of an external conversation), with segment editing and speaker naming.
 class TranscriptWidgets extends StatefulWidget {
+  final Key? transcriptKey;
   final String searchQuery;
   final int currentResultIndex;
   final VoidCallback? onTapWhenSearchEmpty;
@@ -58,6 +59,7 @@ class TranscriptWidgets extends StatefulWidget {
 
   const TranscriptWidgets({
     super.key,
+    this.transcriptKey,
     this.searchQuery = '',
     this.currentResultIndex = -1,
     this.onTapWhenSearchEmpty,
@@ -530,7 +532,6 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
                     ? context.l10n.speakerLabelLinesLabeled(provider.lastSpeakerAppliedCount)
                     : context.l10n.speakerRecordingCoverage('saved', provider.lastSpeakerAppliedCount));
           }
-          PlatformManager.instance.analytics.taggedSegment(resolvedId == 'user' ? 'User' : 'User Person');
           if (mounted && resolvedId != 'user' && provider.conversationOrNull?.id == conversationId) {
             if (provider.speakerLabelingSessionActive) {
               _deferredOutcome = (personId: resolvedId, personName: personName, linesLabeled: linesLabeled);
@@ -538,6 +539,8 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
               _outcome.follow(personId: resolvedId, personName: personName, linesLabeled: linesLabeled);
             }
           }
+          // Last: the outcome card above must not depend on analytics succeeding.
+          PlatformManager.instance.analytics.taggedSegment(resolvedId == 'user' ? 'User' : 'User Person');
         }
       }),
     );
@@ -702,6 +705,7 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
           photos,
           null,
           conversationId: conversation.id,
+          transcriptKey: widget.transcriptKey,
           horizontalMargin: false,
           topMargin: false,
           canDisplaySeconds: provider.canDisplaySeconds,

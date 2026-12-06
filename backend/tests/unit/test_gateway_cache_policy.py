@@ -16,6 +16,7 @@ def test_lane_defaults():
     assert lane_cache_policy('omi:auto:chat-agent') == 'explicit'
     assert lane_cache_policy('omi:auto:desktop-vertex-gemini-3-8-flash') == 'implicit'
     assert lane_cache_policy('omi:auto:conv-structure') == 'explicit'
+    assert lane_cache_policy('omi:auto:conversation-v3-outline') == 'explicit'
     assert lane_cache_policy('omi:auto:session-titles') == 'off'
     assert lane_cache_policy('omi:auto:unknown') == 'implicit'
 
@@ -57,6 +58,21 @@ def test_openai_default_prefix_and_owner_isolation():
     assert first['prompt_cache_key'] != other['prompt_cache_key']
     assert '_gateway_cache_policy' not in first
     assert 'prompt_cache_key' not in provider_cache_request(request, owner=None)
+
+
+@pytest.mark.parametrize('switch, mode', [(None, 'explicit'), ('on', 'explicit'), ('off', 'implicit')])
+def test_outline_explicit_cache_kill_switch(monkeypatch, switch, mode):
+    if switch is None:
+        monkeypatch.delenv('LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE', raising=False)
+    else:
+        monkeypatch.setenv('LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE', switch)
+    request = {
+        'messages': [{'role': 'system', 'content': 'static ' * 1500}, {'role': 'user', 'content': 'invented outline'}]
+    }
+    apply_lane_cache_policy(request, lane='omi:auto:conversation-v3-outline', provider='openai', model='gpt-6-luna')
+    assert request['_gateway_cache_policy']['mode'] == mode
+    assert ('prompt_cache_options' in request) is (mode == 'explicit')
+    assert ('prompt_cache_key' in request) is (mode == 'explicit')
 
 
 def test_marked_part_boundary_preserves_all_text():

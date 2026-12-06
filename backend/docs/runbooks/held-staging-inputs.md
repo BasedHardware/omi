@@ -7,6 +7,23 @@ This change does not alter or apply a bucket lifecycle. Audio is never deleted
 by dead-lettering. A terminal row does **not** preserve an object past its
 existing lifecycle; recover it or obtain the original client bundle before then.
 
+## Allowance holds: day 59 is a backstop
+
+David ruled on 2026-12-01 that cloud-held audio is not deleted. Instead the idle
+backlog lane (SCA-6157 D, #27016) drains held audio once its capture month closes,
+and promotes any hold that reaches day 45 straight to processing. The allowance
+leg's day-59 `input_expiring` terminal is therefore a backstop only. It records the
+loss explicitly, rather than leaving a row that silently claims custody of an
+object the bucket's 60-day lifecycle has already deleted. It should never fire
+while lane D is serving; any allowance-leg `input_expiring` row, or a
+`staged_input` age warning driven by allowance stock, means lane D is off or
+behind and is an incident to investigate.
+
+A unit that was quarantined and later requeued by the `held_expired` redrive keeps
+its `recovery_state`. If the allowance gate then parks it, it is still classified
+by its allowance hold, so it keeps the age warning, the terminal and operator
+release.
+
 `audio_staged_at` anchors the CURRENT staged object after exact-bundle repair
 replaces `audio_uri`. An absent or malformed replacement clock falls back to
 `enqueued_at`, the earlier creation
@@ -17,9 +34,10 @@ Quarantine, assignment, expiry and operator requeue do not reset object age. The
 ## Warning and retained terminal
 
 The existing timeliness exporter emits
-`omi_batch_held_oldest_age_seconds{leg="staged_input"}` for GPU worker quarantine
-and committed assignment holds across all epochs, using the current object
-anchor above. A fresh restage cannot mask an older legacy input; an incomplete
+`omi_batch_held_oldest_age_seconds{leg="staged_input"}` for GPU worker quarantine,
+committed assignment holds, `allowance_held`, and exhausted-allowance `retry`
+across all epochs, using the current object anchor above. A fresh restage cannot
+mask an older legacy input; an incomplete
 bounded age scan fails the sample rather than publishing a healthy age. The new
 warning `omi-batch-staged-input-age` fires above 51 days for 10 minutes. A sample
 must be younger than 900 seconds; absent/stale data is unknown, covered by the
@@ -39,23 +57,26 @@ existing sample-error/staleness path. No IDs or clock values become labels.
 
 The existing held dead-letter sweep checks these same inputs at age **>=59 days**
 and writes job `state=dead`, `dead_letter_reason=input_expiring`, plus its prior
-leg and transition time. It retains audio, result receipts, intent/attempt
-history, binding and privacy generation. It refuses active tokens/leases,
-open operator/paid intents, privacy refusals and lost content ownership.
-`record_pending`, allowance parking and uncommitted provider-STT states do not
-enter this path. A committed provider result can enter the assignment leg if its
-original assignment/result/privacy fences pass.
+leg (`gpu`, `assignment`, or `allowance`) and transition time (decrementing
+`allowance_holds.held_count` when leaving `allowance_held`). It retains audio,
+result receipts, intent/attempt history, binding and privacy generation. It
+refuses active tokens/leases, open operator/paid intents, privacy refusals and
+lost content ownership. `record_pending`, non-exhausted retries, and uncommitted
+provider-STT states do not enter this path. A committed provider result can enter
+the assignment leg if its original assignment/result/privacy fences pass.
 
 Before the ordinary held name-cursor page, **every serving maintenance tick** reads
 oldest-first cutoff pages for `enqueued_at` (legacy objects) and `audio_staged_at`
-(replacements), **128 rows per indexed query**, at most 256 candidates total.
+(replacements) across six indexed streams (held GPU/assignment, `allowance_held`,
+and exhausted-allowance `retry`), **128 rows per indexed query**, at most
+**768 candidates total**.
 The enqueue stream excludes only replacements with valid staging clocks;
 malformed replacements remain discoverable by admission age. The replacement
 stream admits only valid staging clocks, preventing duplicate candidates.
 The transaction rechecks the
 current object clock. Separate durable age cursors advance even over fresh
 restages, malformed rows and transaction refusals, so none can pin a prefix.
-Neither urgency cursor depends on the ordinary held name cursor. Crash replay
+None of the urgency cursors depend on the ordinary held name cursor. Crash replay
 and competing sweeps retain the existing idempotent transaction/checkpoint CAS.
 Urgency also runs while the ordinary pass's `next_at` is in the future. Such a
 tick checkpoints only `input_after`, preserving `next_at`, `held_after` and all
@@ -74,13 +95,17 @@ the initial wait; the previous 14h45m estimate omitted it. Meeting that budget
 requires successful ticks within 300 seconds and no more than the cited cohort
 per stream. Outages, transaction refusals or a growing backlog invalidate that
 assumption. The ordinary 300-second throttle, 32-row page and all timer settings
-are unchanged. Missing indexes fail urgency discovery rather than silently
-falling back to the slow name cursor.
+are unchanged. Missing GPU/assignment urgency indexes fail urgency discovery
+rather than silently falling back to the slow name cursor; missing or building
+`allowance_*` composite indexes isolate only the affected allowance stream
+(`outcome=degraded reason=index_not_ready`, recording `omi_fallback_total`) while
+preserving its cursor so pre-existing GPU/assignment expiry continues undisturbed.
 
 The legacy stream reuses `*_batch_timeliness_assignment_held`. Replacement
-streams require the new prod/dev `*_batch_staged_input_age` composite indexes
-on `(state, recovery_state, audio_staged_at, __name__)`. They are declared in
-`database/batch_pipeline_indexes.py` and the generated Firestore manifest.
+streams require the prod/dev `*_batch_staged_input_age` composite indexes
+on `(state, recovery_state, audio_staged_at, __name__)`, plus the allowance-hold
+and exhausted-allowance retry staging-input composites (`*_batch_staged_allowance_*`)
+declared in `database/batch_pipeline_indexes.py` and `firestore.indexes.json`.
 The repository index guard/deploy gate must establish them READY before this
 serving rollout. Follow the [index apply/deploy workflow](../../../.github/agent-docs/firestore-queries-and-indexes.md#apply-and-deploy)
 for production approval and READY verification. This lane does not create live
@@ -108,17 +133,26 @@ There is no automatic exit from `dead/input_expiring`: polling and nightly
 `held_expired` redrive cannot undo it. The existing operator GPU requeue restores
 the compute queue; the existing assignment release restores `committed/pending`
 only after its target is restorable and every original assignment/privacy fence
-passes. Both remain available with the new switch off. Manual release never
-resets a paid attempt budget or manufactures a restorable target.
+passes; and `RecoveryStore.release_allowance_input` (used via
+`redrive_staging_inputs.py --scope allowance`) releases pre-expiry or retained
+`allowance_held`/exhausted-`retry` inputs only after verifying exact staged
+object generation, privacy/erasure generation, content ledger ownership, and live
+funded-batch entitlement (decrementing `allowance_holds.held_count` when leaving
+`allowance_held`). All manual exits remain available with `BATCH_INPUT_EXPIRING_ENABLED`
+off and never bypass entitlement checks or manufacture a restorable target.
 
 ## Manual redrive (never scheduled)
 
 Run from the repository root with its own `backend/.venv`. This tool never reads
 audio. Dry-run makes only Firestore reads and prints aggregate counts and
 the plan SHA-256, never IDs, URIs, transcripts or exception bodies. It examines
-at most 128 rows per page, ordered by `enqueued_at`, then document name. It selects
-GPU/assignment staging holds (including retained `input_expiring` terminals)
-at age **>=51 days**. Other examined rows are skipped, not authorized for writes.
+at most 128 rows per page (`--scope held` globally oldest-first; `--scope allowance`
+per-stream across `allowance_held`, exhausted-allowance `retry`, and
+`dead/input_expiring`), ordered by `enqueued_at`, then document name. Default
+`--scope held` selects GPU/assignment staging holds (including retained `input_expiring`
+terminals) at age **>=51 days**; `--scope allowance` selects `allowance_held`,
+exhausted-allowance `retry`, and `dead/input_expiring` (`input_expiring_leg=allowance`)
+units at age **>=51 days**. Other examined rows are skipped, not authorized for writes.
 Apply first checks the exact generation pinned by each reviewed `audio_uri` using
 a metadata-only GCS GET with `if_generation_match`. Missing, mismatched, unpinned,
 permission-denied or otherwise unproven inputs are counted as
@@ -127,7 +161,9 @@ The check is repeated at apply time after digest approval and immediately before
 the existing snapshot-fenced mutation. It is not a lease preventing subsequent
 privacy/lifecycle deletion. No object contents, listing, deletion or new credentials
 are involved. Dry-run selection does not prove object existence.
-The existing `(state, recovery_state, enqueued_at, __name__)` index serves discovery.
+Discovery uses `(state, recovery_state, enqueued_at, __name__)` /
+`*_batch_timeliness_assignment_held` for `--scope held` and the `allowance_*`
+`enqueued_at` composites for `--scope allowance`.
 Missing indexes fail closed; no fallback or index deployment occurs here.
 
 Freeze the time for a page and keep the same arguments for dry-run and apply:

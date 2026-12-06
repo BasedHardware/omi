@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
+
+import 'package:clock/clock.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/held_audio/allowance_block_observation.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/http/api/conversations.dart';
@@ -10,6 +14,7 @@ import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/pages/chat/widgets/content_blocks/conversation_link_blocks.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/pages/conversations/widgets/live_capture_card.dart';
+import 'package:omi/pages/held_audio/held_audio_cards.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart';
 import 'package:omi/providers/sync_provider.dart';
@@ -31,7 +36,7 @@ import 'package:omi/widgets/freemium_switch_dialog.dart';
 /// full day (the watchdog's stall, the one the local notification also speaks for, #15501). The
 /// storage, upload and sync-stall rows open Offline Sync, which owns storage management and retry;
 /// the link row reconnects in place.
-class NeedsAttentionSection extends StatelessWidget {
+class NeedsAttentionSection extends StatefulWidget {
   const NeedsAttentionSection({
     super.key,
     required this.store,
@@ -72,19 +77,38 @@ class NeedsAttentionSection extends StatelessWidget {
       sync == null ? 0 : groupRecordingBlocks(SyncPendingWork.attention(sync)).length;
 
   @override
+  State<NeedsAttentionSection> createState() => _NeedsAttentionSectionState();
+}
+
+class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
+  AllowanceBlockPresentation? _heldAllowancePresentation;
+
+  @override
   Widget build(BuildContext context) {
-    final sync = syncProvider ?? context.watch<SyncProvider?>();
-    final monitor = captureMonitor ?? CaptureWedgeMonitor.instance;
+    final sync = widget.syncProvider ?? context.watch<SyncProvider?>();
+    final monitor = widget.captureMonitor ?? CaptureWedgeMonitor.instance;
+    final store = widget.store;
+    final failedConversations = widget.failedConversations;
+    final hasEligibleHeld = context.select<UsageProvider?, bool>(
+      (usage) => failedConversations.any((c) => _offersHeldRecordingUpgrade(c, usage, clock.now())),
+    );
+    if (hasEligibleHeld) {
+      _heldAllowancePresentation ??= AllowanceBlockPresentation();
+    } else {
+      _heldAllowancePresentation = null;
+    }
     return ListenableBuilder(
       listenable: Listenable.merge([store, monitor]),
       builder: (context, _) {
-        if (!hasContent(store, sync, monitor, failedConversations)) return const SizedBox.shrink();
+        if (!NeedsAttentionSection.hasContent(store, sync, monitor, failedConversations)) {
+          return const SizedBox.shrink();
+        }
         final l = context.l10n;
         final dates = OmiDateFormat.of(context);
-        final recordings = _recordingCount(sync);
+        final recordings = NeedsAttentionSection._recordingCount(sync);
         final storage = monitor.storageAtRisk;
         final upload = monitor.uploadStall;
-        final failingRecordings = _failingRecordings(sync);
+        final failingRecordings = NeedsAttentionSection._failingRecordings(sync);
         final syncSilence = monitor.syncSilence;
         final acute = monitor.acuteEpisode;
         final ingressFailure = acute?.trigger == CaptureWedgeMonitor.triggerIngressRecoveryFailed;
@@ -151,7 +175,7 @@ class NeedsAttentionSection extends StatelessWidget {
                       onRetry: item.canRetry ? () => store.retry(item) : null,
                       onTap: item.conversationId == null
                           ? null
-                          : () => (openConversation ?? _openConversation)(context, item.conversationId!),
+                          : () => (widget.openConversation ?? _openConversation)(context, item.conversationId!),
                     ),
                   ],
                   for (final (index, conversation) in failedConversations.indexed) ...[
@@ -160,8 +184,9 @@ class NeedsAttentionSection extends StatelessWidget {
                     _FailedConversationRow(
                       key: ValueKey('activity_failed_${conversation.id}'),
                       conversation: conversation,
-                      reprocess: reprocess,
-                      openConversation: openConversation ?? _openConversation,
+                      reprocess: widget.reprocess,
+                      heldPresentation: _heldAllowancePresentation,
+                      openConversation: widget.openConversation ?? _openConversation,
                     ),
                   ],
                   if (recordings > 0) ...[
@@ -274,11 +299,24 @@ class NeedsAttentionSection extends StatelessWidget {
   }
 }
 
+bool _offersHeldRecordingUpgrade(ServerConversation conversation, UsageProvider? usage, DateTime now) {
+  return usage?.hasAllowanceLeft != true &&
+      heldRecordingUpgradeLimitMinutes(conversation, usage) != null &&
+      !heldFreeProcessingStarted(conversation.startedAt ?? conversation.createdAt, now);
+}
+
 /// These failures are read projections, so retry uses the existing fenced
 /// conversation reprocess endpoint. Ledger-backed failures retain keyed retries.
 class _FailedConversationRow extends StatefulWidget {
-  const _FailedConversationRow({super.key, required this.conversation, required this.openConversation, this.reprocess});
+  const _FailedConversationRow({
+    super.key,
+    required this.conversation,
+    required this.openConversation,
+    this.reprocess,
+    this.heldPresentation,
+  });
   final ServerConversation conversation;
+  final AllowanceBlockPresentation? heldPresentation;
   final Future<void> Function(BuildContext, String) openConversation;
   final Future<ReprocessResult> Function(String)? reprocess;
 
@@ -330,32 +368,57 @@ class _FailedConversationRowState extends State<_FailedConversationRow> {
     final held = c.isTranscriptionAllowanceHeld;
     final admitted = c.isAdmittedForTranscription;
     final pending = TranscriptionPendingConversations.contains(c.id);
-    final upgradeMinutes = held ? heldRecordingUpgradeLimitMinutes(c, context.watch<UsageProvider?>()) : null;
+    final usage = held ? context.watch<UsageProvider?>() : null;
+    // SCA-6157 C: this month's minutes can process this conversation now.
+    // Contract v5: once its capture month has closed it processes free, so nothing is offered.
+    final now = clock.now();
+    final freeStarted = held && heldFreeProcessingStarted(at, now);
+    final canProcess = held && !freeStarted && (usage?.hasAllowanceLeft ?? false);
+    final canUpgrade = _offersHeldRecordingUpgrade(c, usage, now);
     final title = c.structured.title.trim();
     final hasTitle = !c.isLocked && title.isNotEmpty && !TranscriptionPendingConversations.replacesTitle(c);
     final status = switch ((held, admitted, pending)) {
-      (true, _, _) => upgradeMinutes == null ? l.waitingForTranscriptionAllowance : l.freeCapTitle(upgradeMinutes),
+      (true, _, _) => heldRecordingStatus(l, dates.localeName, at, now),
       (_, true, _) => l.homeStepTranscribing,
       (_, _, true) => l.summaryTranscriptionPendingTitle,
       _ => l.processingFailed,
     };
-    return _AttentionRow(
+    final row = _AttentionRow(
       key: held ? Key('activity_held_${c.id}') : null,
       title: hasTitle
           ? c.structured.title
           : held
               ? l.summaryTranscriptionPendingTitle
               : status,
-      subtitle: [if (hasTitle || held) status, dates.dayHeader(at), dates.time(at)].join(' · '),
+      subtitle: [
+        if (hasTitle || held) status,
+        dates.dayHeader(at),
+        dates.time(at),
+      ].join(' · '),
       busy: _busy,
       waiting: held,
-      retryLabel: upgradeMinutes != null ? l.upgrade : null,
-      onRetry: upgradeMinutes != null
-          ? () => FreemiumSwitchHandler.openHeldRecordingUpgrade(context, source: 'held_recording')
-          : held || admitted || pending
-              ? null
-              : _retry,
+      retryLabel: canProcess
+          ? l.processNow
+          : canUpgrade
+              ? l.upgrade
+              : null,
+      onRetry: canProcess
+          ? () => processHeldAudioWithMinutes(context, conversationId: c.id)
+          : canUpgrade
+              ? () => FreemiumSwitchHandler.openHeldRecordingUpgrade(context, source: 'held_recording')
+              : held || admitted || pending
+                  ? null
+                  : _retry,
       onTap: () => widget.openConversation(context, c.id),
+    );
+    if (!canUpgrade || widget.heldPresentation == null) {
+      return row;
+    }
+    return AllowanceBlockObservation(
+      subscription: usage?.subscription,
+      source: AllowanceBlockShownSource.heldRecording,
+      presentation: widget.heldPresentation,
+      child: row,
     );
   }
 }

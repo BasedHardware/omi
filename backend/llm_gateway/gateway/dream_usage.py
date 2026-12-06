@@ -5,6 +5,7 @@ from llm_gateway.gateway.accounting import CacheStatus
 DREAM_LANES = {'omi:auto:dream-reasoning', 'omi:auto:dream-verify'}
 KNOWN_ZERO = {
     'reserved_capacity_unavailable',
+    'provider_402_omi_paid',
     'provider_429_omi_paid',
     'provider_invalid_request',
     'capability_mismatch',

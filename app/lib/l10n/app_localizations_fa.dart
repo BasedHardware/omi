@@ -9,6 +9,13 @@ class AppLocalizationsFa extends AppLocalizations {
   AppLocalizationsFa([String locale = 'fa']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'اشتراک‌گذاری گزارش‌های قابلیت اطمینان ضبط';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'برای بررسی ضبط‌های ناپدیدشده، زمان ضبط، وضعیت بارگذاری و وضعیت دستگاه را برای پشتیبانی Omi بفرستید. گزارش‌ها شامل صدا یا متن پیاده‌شده نیستند.';
+
+  @override
   String get sessionExpiredSignInAgain => 'جلسه منقضی شد — دوباره وارد شوید.';
 
   @override
@@ -216,6 +223,36 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'برای شروع روی دکمه همگام‌سازی ضربه بزنید';
+
+  @override
+  String get pendantStopQuestionTitle => 'چرا استفاده از آویز را متوقف کردید؟';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'استفاده از آن ناراحت‌کننده است';
+
+  @override
+  String get pendantStopReasonHabit => 'فراموشش می‌کردم یا هرگز عادت نکردم';
+
+  @override
+  String get pendantStopReasonCharging => 'شارژ کردن آن دردسر دارد';
+
+  @override
+  String get pendantStopReasonValue => 'به اندازه کافی مفید نبود';
+
+  @override
+  String get pendantStopReasonDevice => 'وجود مشکل در دستگاه';
+
+  @override
+  String get pendantStopReasonOther => 'سایر';
+
+  @override
+  String get pendantStopOptionalNote => 'افزودن یادداشت (اختیاری)';
+
+  @override
+  String get pendantStopSendNote => 'ارسال یادداشت';
+
+  @override
+  String get pendantStopQuestionThanks => 'از اینکه بازخوردتان را با ما در میان گذاشتید، سپاسگزاریم';
 
   @override
   String get pendantNotConnected => 'پنجره متصل نیست. برای همگام‌سازی متصل کنید.';
@@ -1424,9 +1461,6 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'در Omi رایگان است. هزینه را مستقیماً به ارائه‌دهنده رونویسی می‌پردازید.';
-
-  @override
-  String get freeMinutesMonth => '300 دقیقه رایگان/ماه شامل است. نامحدود با ';
 
   @override
   String get omiUnlimited => 'Omi Unlimited';
@@ -9149,7 +9183,10 @@ class AppLocalizationsFa extends AppLocalizations {
   String get syncCardThrottlePaused => 'همگام‌سازی برای مدت کوتاهی متوقف شده — به‌طور خودکار از سر گرفته می‌شود';
 
   @override
-  String get syncCardBackendBusy => 'سرورهای Omi شلوغ هستند — ضبط‌های شما به‌محض آزاد شدن ظرفیت همگام‌سازی می‌شوند';
+  String get syncCardBackendBusy => 'بارگذاری فعلاً متوقف است';
+
+  @override
+  String get syncCardPausedOnPhone => 'صدای شما در این گوشی ذخیره شده است.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'تعیین نسخه فعلی سفت‌افزار امکان‌پذیر نیست';
@@ -11719,12 +11756,6 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'انتخاب افراد';
-
-  @override
-  String get cleanUpEllipsis => 'پاک‌سازی…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -11920,6 +11951,19 @@ class AppLocalizationsFa extends AppLocalizations {
   @override
   String siriShortcutsSearchHint(String searchPhrase) {
     return ' همچنین می‌توانید بگویید «$searchPhrase for what I did today».';
+  }
+
+  @override
+  String get updateOmi => 'بروزرسانی Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'نسخه $version آماده است';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version آماده است';
   }
 
   @override
@@ -13260,6 +13304,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get paywallTrialFeatureModels => 'جدیدترین مدل‌های هوش مصنوعی';
 
   @override
+  String get paywallTrialProofLabel => 'مردم چه می‌گویند';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -13300,9 +13347,6 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get connectAnAgent => 'اتصال یک ایجنت';
-
-  @override
-  String get connectAnAgentSubtitle => 'یک پرامپت راه‌اندازی برای Claude، ChatGPT، Codex یا هر ایجنتی بگیرید';
 
   @override
   String syncCardSyncingAmount(String amount) {
@@ -13352,7 +13396,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get syncDetailsAudioFiles => 'فایل‌های صوتی';
 
   @override
-  String get syncDetailsServerJobs => 'کارهای سرور (انجام‌شده / کل)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'فایل‌های بارگذاری‌شده در انتظار نتیجه';
 
   @override
   String get syncDetailsCopy => 'کپی جزئیات برای پشتیبانی';
@@ -13539,28 +13583,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get activityAttentionSemantics => 'فعالیت، نیاز به توجه';
 
   @override
-  String get connectAgentHeadline => 'از حافظهٔ Omi خود در ChatGPT و عامل‌های هوش مصنوعی‌تان استفاده کنید';
-
-  @override
-  String get connectAgentIntro => 'یک بار وصل شوید. سپس دربارهٔ گفتگوها، یادداشت‌ها و وظایف‌تان از آن‌ها بپرسید.';
-
-  @override
-  String get connectAgentOneTap => 'با یک ضربه';
-
-  @override
-  String get connectAgentComputerAgents => 'عامل‌هایی با رایانهٔ خودشان';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'یک پرامپت را کپی کنید. Omi کلیدی فقط برای همان عامل می‌سازد و آن را به‌صورت امن می‌فرستد.';
-
-  @override
-  String get connectAgentOtherAgent => 'عامل دیگر';
-
-  @override
-  String get connectAgentKeyActive => 'کلید فعال است';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'آخرین استفاده: $time';
   }
@@ -13578,26 +13600,13 @@ class AppLocalizationsFa extends AppLocalizations {
   String get connectChatGptTitle => 'اتصال ChatGPT';
 
   @override
-  String get connectChatGptSubtitle =>
-      'حدود ۳۰ ثانیه طول می‌کشد. آن را داخل ChatGPT تأیید می‌کنید و روی تلفن و رایانه‌تان کار می‌کند.';
-
-  @override
   String get connectChatGptStepOpen => 'Omi را در ChatGPT باز می‌کنیم';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPT مستقیماً در صفحهٔ برنامهٔ Omi باز می‌شود.';
 
   @override
   String get connectChatGptStepApprove => 'روی «اتصال» بزنید، سپس وارد Omi شوید';
 
   @override
-  String get connectChatGptStepApproveBody => 'از همان حسابی استفاده کنید که اینجا استفاده می‌کنید.';
-
-  @override
   String get connectChatGptStepReturn => 'به Omi برگردید';
-
-  @override
-  String get connectChatGptStepReturnBody => 'اتصال را به‌طور خودکار بررسی می‌کنیم.';
 
   @override
   String get openChatGpt => 'باز کردن ChatGPT';
@@ -13635,25 +13644,9 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'یک پرامپت را جای‌گذاری کنید. $name خودش Omi را روی رایانهٔ خودش راه‌اندازی می‌کند.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle =>
-      'یک پرامپت را جای‌گذاری کنید. عامل شما خودش Omi را روی رایانهٔ خودش راه‌اندازی می‌کند.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return 'کلید «$name» ساخته شد';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'پرامپت شامل یک پیوند یک‌بارمصرف است، نه خود کلید. فقط یک بار باز می‌شود و پس از ۱ ساعت منقضی می‌شود. هر زمان بخواهید می‌توانید کلید را از اینجا لغو کنید.';
-
-  @override
-  String get connectAgentPreparing => 'در حال ساخت کلید و پیوند امن…';
 
   @override
   String get connectAgentPrepareFailed => 'ساخت کلید ممکن نشد. اتصال خود را بررسی کنید و دوباره تلاش کنید.';
@@ -13662,16 +13655,8 @@ class AppLocalizationsFa extends AppLocalizations {
   String get copyPrompt => 'کپی پرامپت';
 
   @override
-  String get connectAgentNewLink => 'پیوند منقضی شده؟ یکی جدید بسازید';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name وصل است';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$name یک کلید Omi دارد. برای قطع دسترسی، آن را لغو کنید. هر زمان بخواهید می‌توانید دوباره وصل شوید.';
   }
 
   @override
@@ -13685,41 +13670,10 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'دربارهٔ این گفتگو بپرسید';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'ChatGPT را با پرسش آمادهٔ شما باز می‌کند. گفتگو را از طریق Omi پیدا می‌کند، پس لازم نیست متن پیاده‌شده را جای‌گذاری کنید.';
-
-  @override
-  String get askYourQuestion => 'پرسش شما';
-
-  @override
-  String get askSuggestFollowUp => 'از این گفتگو یک پیش‌نویس ایمیل پیگیری بنویس.';
-
-  @override
-  String get askSuggestCommitments => 'در این گفتگو به چه چیزهایی متعهد شدم؟';
-
-  @override
-  String get askSuggestDoc => 'این گفتگو را به یک سند کوتاه تبدیل کن.';
-
-  @override
-  String get askInChatGpt => 'از ChatGPT بپرسید';
-
-  @override
-  String get copyForAnyApp => 'کپی برای هر برنامه‌ای';
-
-  @override
-  String get askConnectChatGptFirst => 'یک بار ChatGPT را وصل کنید تا دربارهٔ گفتگوهایتان از آن بپرسید.';
-
-  @override
   String get reconnect => 'اتصال دوباره';
 
   @override
   String get chatGptNeedsReconnect => 'به دسترسی بیشتری نیاز دارد. برای رفع مشکل دوباره متصل شوید.';
-
-  @override
-  String get connectAgentWaiting => 'در انتظار استفاده عامل از کلیدش';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -15303,6 +15257,27 @@ class AppLocalizationsFa extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString دقیقه رایگان',
+      one: '$limitString دقیقه رایگان',
+    );
+    return '$usedString از $_temp0 استفاده شده';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'تمدید در $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return '$minutes دقیقهٔ این ماه را استفاده کرده‌اید';
   }
@@ -15651,6 +15626,24 @@ class AppLocalizationsFa extends AppLocalizations {
       'برخی ضبط‌ها هنوز روی دستگاه شما هستند. اجازه دهید همگام‌سازی آن‌ها به گوشی شما کامل شود، سپس بروزرسانی را شروع کنید.';
 
   @override
+  String get deleteFromServerTitle => 'همه‌جا حذف شود؟';
+
+  @override
+  String get deleteFromServerMessage =>
+      'این ضبط بارگذاری شده اما هنوز رونویسی نشده است. با حذف آن، نسخه روی سرورهای Omi نیز برای همیشه پاک می‌شود و هرگز رونویسی نخواهد شد. این کار قابل بازگشت نیست.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'قبلاً رونویسی شده است. برای حذف آن، گفتگوی مربوط را حذف کنید.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'پردازش این ضبط ادامه خواهد یافت. وقتی گفتگو ظاهر شد، می‌توانید آن را حذف کنید.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'حذف از اینجا نسخهٔ روی تلفن را پاک می‌کند. گفتگوهای ضبط‌هایی که قبلاً به متن تبدیل شده‌اند باقی می‌مانند.';
+
+  @override
   String get batteryRestartToRefresh => 'برای بازخوانی، Omi را دوباره راه‌اندازی کنید';
 
   @override
@@ -15691,17 +15684,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get storageNotUploadedTitle => 'هنوز آپلود نشده';
 
   @override
-  String get storageOnThisPhone => 'روی این گوشی';
-
-  @override
-  String get storageOnYourOmi => 'روی Omi شما';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'روی این گوشی $phone · روی Omi شما $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'با حذف، این فایل‌های صوتی برای همیشه از دست می‌روند.';
 
   @override
@@ -15714,11 +15696,6 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get storageFreeUpMessage => 'نسخهٔ روی گوشی از صداهای رونویسی‌شده را حذف می‌کند. گفتگوهای شما باقی می‌مانند.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'حذف $duration فایل صوتی؟';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16144,28 +16121,13 @@ class AppLocalizationsFa extends AppLocalizations {
   String get connectClaudeTitle => 'اتصال به Claude';
 
   @override
-  String get connectClaudeSubtitle =>
-      'حدود یک دقیقه زمان می‌برد. کافی است یک‌بار Omi را در Claude اضافه کنید تا روی گوشی و رایانه‌تان کار کند.';
-
-  @override
   String get connectClaudeStepCopy => 'پیوند سرور Omi را کپی می‌کنیم';
-
-  @override
-  String get connectClaudeStepCopyBody => 'وقتی Claude باز شود، پیوند در کلیپ‌بورد شماست.';
 
   @override
   String get connectClaudeStepAdd => 'آن را در یک اتصال‌دهنده سفارشی جای‌گذاری کنید';
 
   @override
-  String get connectClaudeStepAddBody =>
-      'Claude با صفحه «افزودن اتصال‌دهنده سفارشی» باز می‌شود. نام آن را Omi بگذارید و پیوند را جای‌گذاری کنید.';
-
-  @override
   String get connectClaudeStepApprove => 'روی «افزودن» و سپس «اتصال» بزنید و وارد Omi شوید';
-
-  @override
-  String get connectClaudeStepApproveBody =>
-      'از همان حسابی استفاده کنید که اینجا دارید و بعد برگردید. اتصال را خودکار بررسی می‌کنیم.';
 
   @override
   String get connectClaudeOpen => 'کپی پیوند و باز کردن Claude';
@@ -16180,32 +16142,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get disconnectClaudeMessage => 'Claude دیگر نمی‌تواند به خاطرات، گفتگوها یا وظایف Omi شما دسترسی داشته باشد.';
 
   @override
-  String get connectAiPromptTitle => 'Omi را به هوش مصنوعی‌ای بیاورید که همین حالا استفاده می‌کنید';
-
-  @override
-  String get connectAiPromptSubtitle => 'یک‌بار متصل شوید و بعد درباره گفتگوها، خاطرات و وظایفتان سؤال کنید.';
-
-  @override
-  String get connectAiPromptChatGptDetail => 'با یک ضربه';
-
-  @override
-  String get connectAiPromptClaudeDetail => 'حدود یک دقیقه';
-
-  @override
-  String get connectAiPromptNoAiTools => 'از ابزارهای هوش مصنوعی استفاده نمی‌کنم';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'اگر Claude شناسه کلاینت OAuth را خواست، $clientId را وارد کنید و فیلد رمز کلاینت را خالی بگذارید.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return 'هر زمان می‌توانید از مسیر تنظیمات › $destination متصل شوید.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code، Codex، Cursor و موارد دیگر';
 
   @override
   String get connectAiPromptGearHint => 'هر زمان می‌توانید ChatGPT، Claude یا ایجنت‌هایتان را در تنظیمات متصل کنید.';
@@ -16227,4 +16166,659 @@ class AppLocalizationsFa extends AppLocalizations {
   String paywallTrialFirstChargeOn(String date) {
     return 'اگر امروز شروع کنید، اولین پرداخت حدود $date';
   }
+
+  @override
+  String get storageDeleteFromPhone => 'حذف از این گوشی';
+
+  @override
+  String get storageDeleteFromOmi => 'حذف از Omi شما';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'حذف $duration از این گوشی؟';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'حذف $duration از Omi شما؟';
+  }
+
+  @override
+  String get pairingYourDevices => 'دستگاه‌های شما';
+
+  @override
+  String get pairingYourDevicesHint => 'روی دستگاهی که می‌خواهید وصل کنید بزنید.';
+
+  @override
+  String get pairingDeviceNearby => 'نزدیک';
+
+  @override
+  String get pairingDeviceNotNearby => 'نزدیک نیست';
+
+  @override
+  String get pairingDeviceChecking => 'در حال بررسی…';
+
+  @override
+  String get pairingDeviceCurrent => 'دستگاه فعلی';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'اتصال برقرار نشد';
+
+  @override
+  String get pairingDeviceOptions => 'گزینه‌های دستگاه';
+
+  @override
+  String get pairingRemoveDevice => 'حذف از Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'حذف این دستگاه ممکن نشد. دوباره تلاش کنید یا آن را از تنظیمات > Omi > لوازم جانبی حذف کنید.';
+
+  @override
+  String get pairingPairNewDevice => 'جفت‌سازی دستگاه جدید';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'در فهرست نیست؟ آن را روشن کنید، نزدیک تلفن نگه دارید و سپس به‌عنوان دستگاهی جدید جفت‌سازی کنید.';
+
+  @override
+  String get voiceSetupTitle => 'به Omi یاد بدهید صداها را تشخیص دهد';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total انجام‌شده';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'تشخیص صدا روشن است';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'صداهایی که Omi می‌شناسد: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'صدای شما';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi صدای شما را می‌شناسد';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'تا Omi شما را با شخص دیگری اشتباه نگیرد';
+
+  @override
+  String get voiceSetupCloudAudio => 'ذخیره‌سازی صدا در فضای ابری';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'ضبط‌ها ذخیره می‌شوند تا Omi بتواند از آن‌ها یاد بگیرد';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi هر صدا را از ضبط‌های ذخیره‌شده یاد می‌گیرد';
+
+  @override
+  String get voiceSetupRemember => 'به خاطر سپردن صداهایی که نام می‌برید';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi از صدای هر کسی که نام می‌برید نمونه کوتاهی نگه می‌دارد';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi وقتی نام کسی را می‌برید نمونه کوتاهی نگه می‌دارد';
+
+  @override
+  String get voiceSetupTurnOn => 'روشن کردن';
+
+  @override
+  String get voiceSetupTeach => 'آموزش به Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'آن را روشن کنید تا Omi دفعه بعد $name را بشناسد.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'ذخیره‌سازی صدا در فضای ابری خاموش است';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi صداها را از ضبط‌های ذخیره‌شده یاد می‌گیرد. ذخیره‌سازی صدا در فضای ابری را روشن کنید تا Omi بتواند $name را بشناسد.';
+  }
+
+  @override
+  String get voiceNotSaved => 'صدا ذخیره نشد';
+
+  @override
+  String get personVoiceSection => 'صدا';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi صدای $name را می‌شناسد';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi در حال یادگیری صدای $name است…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'هنوز نمونه صدایی نیست';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'در یک گفتگو به $name برچسب بزنید تا Omi نمونه کوتاهی از صدایش نگه دارد.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'حدود $seconds s گفتار واضح دیگر از $name کافی است.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi به نمونه صدای $name هم نیاز دارد. ابتدا تنظیم صدا را در بخش افراد کامل کنید.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi به نمونه صدای $name هم نیاز دارد. در یک گفتگو به او برچسب بزنید.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'حذف همه ممکن نشد: $deleted/$total حذف شدند. برای بقیه دوباره تلاش کنید.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi همین حالا در حال ضبط یک گفتگو است. آن را تمام کنید تا Omi مثل همیشه ذخیره‌اش کند و بعد به صدای شما گوش دهد.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'پایان گفتگو و آموزش';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'گفتگو تمام نشد. دوباره تلاش کنید.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'در یک گفتگو نام کسی را بگویید تا Omi یاد بگیرد صدای او را تشخیص دهد';
+
+  @override
+  String get storageOnThisPhone => 'روی این گوشی';
+
+  @override
+  String get storageOnYourOmi => 'روی Omi شما';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'روی این گوشی $phone · روی Omi شما $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'حذف $duration فایل صوتی؟';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration در تلفن شما';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'بیشتر از دقایق ابری این ماه است. تلفن شما هنگام شارژ، آن را رایگان رونویسی می‌کند.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'در حال رونویسی در این تلفن…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'آماده‌سازی رونویسی روی تلفن';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'برای راه‌اندازی رونویسی روی تلفن به Wi-Fi وصل شوید';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'این تلفن نمی‌تواند آن را رونویسی کند. از دقایق این ماه استفاده کنید یا ارتقا دهید.';
+
+  @override
+  String get processOnPhoneNow => 'همین حالا روی تلفن پردازش کنید';
+
+  @override
+  String get useThisMonthsMinutes => 'استفاده از دقایق این ماه';
+
+  @override
+  String get phoneKeptUploadStarted => 'در حال بارگذاری با دقایق این ماه';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration در انتظار';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'پردازش همین حالا از دقایق این ماه استفاده می‌کند؛ ابتدا جدیدترین‌ها.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'در حال پردازش';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'در حال پردازش $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'در حال پردازش $processed. $left در دقایق این ماه جا نشد.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'دقیقه‌ای برای این ماه باقی نمانده';
+
+  @override
+  String get heldProcessNothingWaiting => 'چیزی برای پردازش در انتظار نیست';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'در انتظار تمدید دقایق شما';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'پس از تمدید دقایق شما در $date، رایگان پردازش می‌شود';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'پس از $date رایگان پردازش می‌شود';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'پس از تمدید دقایق شما در $date، رایگان پردازش می‌شود. همین حالا با دقایق این ماه پردازش کنید یا ارتقا دهید.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'پس از $date رایگان پردازش می‌شود، یا برای پردازش همین حالا ارتقا دهید';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'فقط هنگام شارژ دانلود شود';
+
+  @override
+  String get onDeviceModelChoice => 'مدل';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'هر مدل زبان‌های متفاوتی را پوشش می‌دهد. فقط مدلی که استفاده می‌کنید دانلود می‌شود.';
+
+  @override
+  String get onDeviceModelAuto => 'خودکار';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'خودکار ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'مدل را بر اساس زبان رونویسی شما انتخاب می‌کند. مدل شما $model است.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '۲۵ زبان اروپایی، از جمله انگلیسی، اسپانیایی، فرانسوی، آلمانی، ایتالیایی، پرتغالی، لهستانی، هلندی، روسی و اوکراینی.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'چینی، کانتونی، ژاپنی، کره‌ای و انگلیسی.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'نزدیک به ۱۰۰ زبان. وقتی مدل‌های دیگر زبان شما را پوشش نمی‌دهند از این مدل استفاده کنید.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'نزدیک به ۱۰۰ زبان. کوچک‌تر و سریع‌تر است، اما دقت کمتری دارد.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'حافظه این تلفن کمتر از ۶ گیگابایت است، بنابراین به‌جای مدل‌های بزرگ‌تر از Whisper base استفاده می‌کند.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'مدل گفتار عوض شود؟';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'مدل فعلی از این تلفن حذف می‌شود و $model ($size) دانلود خواهد شد.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'تعویض';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'برای به‌روزرسانی، Omi را روی شارژر قرار دهید. ممکن است شارژ نمایش‌داده‌شده باتری به‌روز نباشد.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'همچنان در حال اتصال · آن را کنار گوشی خود نگه دارید';
+
+  @override
+  String get pairingDeviceTapToRetry => 'برای تلاش دوباره ضربه بزنید';
+
+  @override
+  String get pairingStopConnecting => 'توقف اتصال';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'نزدیک نیست ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'ضبط‌شده';
+
+  @override
+  String get recapRecordedExplainer => 'صدای ضبط‌شده در گفتگوهای این خلاصه.';
+
+  @override
+  String get recapScreenTimeTitle => 'زمان استفاده از صفحه‌نمایش';
+
+  @override
+  String get recapScreenTimeExplainer => 'از Omi برای Mac. وقفه‌های بیش از ۵ دقیقه محاسبه نمی‌شوند.';
+
+  @override
+  String get recapNoMemories => 'در این خلاصه خاطرهٔ جدیدی وجود ندارد.';
+
+  @override
+  String get recapNoTasks => 'وظیفه جدیدی در این خلاصه وجود ندارد.';
+
+  @override
+  String get newOwnerOfferTitle => 'پیش از رفتن';
+
+  @override
+  String get newOwnerOfferSubtitle => 'سال اول Omi Pro را با قیمت ویژه و یک‌باره مالکان جدید بگیرید.';
+
+  @override
+  String get newOwnerOfferPeriod => 'برای سال اول';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'سپس $regular/سال. هر زمان که بخواهید لغو کنید.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'پیشنهاد در $date تمام می‌شود';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'دریافت پیشنهاد';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'امروز $price پرداخت می‌شود. با قیمت $regular/سال تمدید می‌شود، مگر اینکه از تنظیمات، سپس طرح و استفاده لغو کنید.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'سال اول Pro با $price تا $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'آخرین روز قیمت ویژه مالکان جدید';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'قیمت $price برای سال اول Pro در $date تمام می‌شود';
+  }
+
+  @override
+  String get connectAgentAdd => 'افزودن ایجنت';
+
+  @override
+  String get connectAgentAddTitle => 'افزودن ایجنت';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code، Codex، دستیار من…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'یک نام برای ایجنت وارد کنید.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'از حداکثر $max کاراکتر استفاده کنید.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'نامی بدون «(Omi app)» استفاده کنید.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'قبلاً ایجنتی به نام $name متصل کرده‌اید. به‌جای آن، آن را از فهرست باز کنید.';
+  }
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'کلید کپی شد. آن را فقط در گاوصندوق اسرار ایجنت خودتان بچسبانید و سپس کلیپ‌بورد را پاک کنید.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'کپی کردن خودِ کلید؟';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'هرکس این کلید را داشته باشد، تا زمانی که آن را لغو نکنید می‌تواند یادداشت‌ها و گفتگوهای Omi شما را بخواند. آن را فقط در گاوصندوق اسرار $name بچسبانید، هرگز در گفتگو نه.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'کپی کلید';
+
+  @override
+  String get connectAgentKeyWhat => 'کلید';
+
+  @override
+  String get connectAgentYourAgents => 'ایجنت‌های دیگر';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'اتصال $name قطع شود؟';
+  }
+
+  @override
+  String get connectMuseStepPrompt => 'پرامپت را در Muse بچسبانید';
+
+  @override
+  String get connectMuseStepClientId => 'شناسه کلاینت Omi را وارد کنید';
+
+  @override
+  String get connectMuseStepApprove => 'لینک را باز کنید و وارد Omi شوید';
+
+  @override
+  String get connectMuseCopyClientId => 'کپی شناسه کلاینت';
+
+  @override
+  String get connectMuseClientIdWhat => 'شناسه کلاینت';
+
+  @override
+  String get homeAgentCardTitle => 'ابزارهای هوش مصنوعی که از قبل استفاده می‌کنید را به Omi وصل کنید';
+
+  @override
+  String get onboardingAiToolsTitle => 'از کدام هوش مصنوعی استفاده می‌کنید؟';
+
+  @override
+  String get onboardingAiToolsOther => 'سایر';
+
+  @override
+  String get connectAgentAgents => 'ایجنت‌ها';
+
+  @override
+  String get connectAgentWaitingToConnect => 'در انتظار اتصال';
+
+  @override
+  String get connectAgentLinkOnce => 'این پیوند فقط یک بار کار می‌کند و پس از ۱ ساعت منقضی می‌شود.';
+
+  @override
+  String get connectAgentNewLinkShort => 'پیوند جدید';
+
+  @override
+  String get onboardingAiToolsNone => 'از ابزارهای هوش مصنوعی استفاده نمی‌کنم';
+
+  @override
+  String get onboardingAiToolsPick => 'یکی را انتخاب کنید تا به Omi وصل شود.';
+
+  @override
+  String get deviceLinkNotConnected => 'متصل نیست';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'از $time متصل نیست';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device نزدیک نیست';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'آن را نزدیک بیاورید یا بررسی کنید که شارژ شده باشد';
+
+  @override
+  String get connectAgentIntroTitle => 'Omi را به عامل‌های هوش مصنوعی خود وصل کنید';
+
+  @override
+  String get onboardingAiToolsMemoryTitle => 'به هوش مصنوعی‌تان حافظه بدهید';
+
+  @override
+  String get onboardingAgentExample1 => 'پریا فاکتور هالورسن را تا پنجشنبه می‌خواهد. پیش‌نویسش را آماده کنم؟';
+
+  @override
+  String get onboardingAgentExample2 => 'مارکوس تماس دربارهٔ قیمت‌ها را سه‌شنبه ساعت ۱۰ می‌خواهد. دعوت بفرستم؟';
+
+  @override
+  String get onboardingAgentExample3 => 'دانا گفت تمدید به رفع مشکل ثبت‌نام بستگی دارد. پیش‌نویس جواب را بنویسم؟';
+
+  @override
+  String get onboardingAgentExample4 => 'لنا گفت گردهمایی تیم به اشویل منتقل شد. رزرو هتل را عوض کنم؟';
+
+  @override
+  String get onboardingAgentExample5 => 'جون فرم امنیتی را قبل از تماس با اکمی می‌خواهد. شروع کنم؟';
+
+  @override
+  String get onboardingAgentExample6 => 'اینس گفت هیئت‌مدیره آمار ریزش مشتری را می‌خواهد، نه درآمد. گزارش را عوض کنم؟';
+
+  @override
+  String get onboardingAgentExample7 =>
+      'تام جلسهٔ دونفره‌تان را به چهارشنبه انداخت و پیش‌نویس نقشهٔ راه را زودتر می‌خواهد.';
+
+  @override
+  String get onboardingAgentExample8 => 'کنجی تا ۱۴ام فقط پنج نفر برای مصاحبه می‌خواهد. فهرست را کوتاه کنم؟';
+
+  @override
+  String get onboardingAgentExample9 => 'به بن قول دادید بعد از تماس دربارهٔ قیمت طرح آزمایشی جواب بدهید. بنویسم؟';
+
+  @override
+  String get onboardingAgentExample10 => 'تیم رزا برنامهٔ مکتوب مهاجرت را قبل از جلسهٔ بررسی دوشنبه می‌خواهد.';
+
+  @override
+  String get onboardingAgentExample11 => 'تولد میا شنبه است و از یک کت آبی حرف زد. پیدایش کنم؟';
+
+  @override
+  String get onboardingAgentExample12 => 'مادربزرگ در ژوئن ۹۰ساله می‌شود. یادآوری بگذارم همان هفته به او زنگ بزنید؟';
+
+  @override
+  String get onboardingAgentExample13 => 'یونا برای تولدش کیت ربات قرمز می‌خواهد. یکی پیدا کنم؟';
+
+  @override
+  String get onboardingAgentExample14 => 'اجرای کیکو پنجشنبه ساعت ۶ است. تماس ساعت ۶ عصر را جابه‌جا کنم؟';
+
+  @override
+  String get onboardingAgentExample15 => 'خواهر راوی جمعه می‌آید. برای شام چهار نفر پیشنهاد بدهم؟';
+
+  @override
+  String get onboardingAgentExample16 => 'سالگردتان ۱۴ام است و گفتید مارن یک گرامافون می‌خواهد.';
+
+  @override
+  String get onboardingAgentExample17 => 'هانا دستور تهیهٔ خمیرمایهٔ طبیعی‌تان را خواست. بفرستم؟';
+
+  @override
+  String get onboardingAgentExample18 => 'مادرتان در آوریل ۶۰ساله می‌شود. برنامه‌ریزی سفر کیوتو را شروع کنم؟';
+
+  @override
+  String get onboardingAgentExample19 => 'به نور قول عکس‌های عید را دادید. همین حالا برایش بفرستم؟';
+
+  @override
+  String get onboardingAgentExample20 => 'پرواز دِو جمعه ساعت ۹:۴۰ می‌رسد. قرار بود دنبالش بروید. به تقویم اضافه کنم؟';
+
+  @override
+  String get onboardingAgentExample21 => 'لوله‌کش سه‌شنبه بین ۸ تا ۱۲ می‌آید. آن صبح را در تقویم رزرو کنم؟';
+
+  @override
+  String get onboardingAgentExample22 => 'مکانیک گفت ترمزها تا مارس باید عوض شوند، با هزینهٔ ۶۴۰ دلار. یادآوری بگذارم؟';
+
+  @override
+  String get onboardingAgentExample23 => 'خانم اوکافور گفت مهلت فرم اردو دوشنبه است. یادآوری بگذارم؟';
+
+  @override
+  String get onboardingAgentExample24 => 'صاحبخانه گفت اجاره از ۱ فوریه ۱٬۸۵۰ دلار می‌شود. تاریخ اطلاعیه را بررسی کنم؟';
+
+  @override
+  String get onboardingAgentExample25 => 'گفتید تخم‌مرغ و شیر جو دوسر تمام شده. هر دو را به فهرست اضافه کنم؟';
+
+  @override
+  String get onboardingAgentExample26 => 'کارمند گفت اعتبار گذرنامه‌تان در ماه مه تمام می‌شود. تمدید را شروع کنم؟';
+
+  @override
+  String get onboardingAgentExample27 => 'کلاس پیانو افتاد پنجشنبه‌ها ساعت ۴:۱۵. زمان دنبال مایا رفتن را عوض کنم؟';
+
+  @override
+  String get onboardingAgentExample28 => 'دامپزشک گفت موعد واکسن بیسکویت ۳ مارس است. وقت بگیرم؟';
+
+  @override
+  String get onboardingAgentExample29 => 'ادارهٔ مجوزها جمعه‌ها ساعت ۴ می‌بندد. پنجشنبه بروید؟';
+
+  @override
+  String get onboardingAgentExample30 => 'حسابدارتان رسیدها را تا ۳۱ ژانویه می‌خواهد. یک پوشه بسازم؟';
+
+  @override
+  String get onboardingAgentExample31 => 'گفتید می‌خواهید پرتغالی یاد بگیرید. روزی ۱۰ دقیقه وقت بگذارم؟';
+
+  @override
+  String get onboardingAgentExample32 => 'گفتید رامن‌فروشی خیابان پنجم بهترینِ شهر است. ذخیره‌اش کردم.';
+
+  @override
+  String get onboardingAgentExample33 => 'این هفته سه بار از ماراتن گفتید. برنامهٔ تمرینی آماده کنم؟';
+
+  @override
+  String get onboardingAgentExample34 => 'سه نفر همان کتاب دربارهٔ کیوتو را پیشنهاد کردند. به فهرست مطالعه اضافه شد.';
+
+  @override
+  String get onboardingAgentExample35 => 'گفتید به پدرتان زنگ می‌زنید. برای یکشنبه ۲۰ دقیقه در تقویم رزرو کنم؟';
+
+  @override
+  String get onboardingAgentExample36 => 'ایده‌ای را که در راه خانه گفتید ذخیره کردم: یک کتابخانهٔ کوچک در لابی.';
+
+  @override
+  String get onboardingAgentExample37 => 'می‌خواهید پنجشنبه از مایا دربارهٔ شغل بپرسید. چند نکته آماده کنم؟';
+
+  @override
+  String get onboardingAgentExample38 => 'خلاصهٔ سخنرانی آماده است: سه نکتهٔ اصلی و پرسش شما. بفرستم؟';
+
+  @override
+  String get onboardingAgentExample39 => 'سر شام گفتید سفر لیسبون سال ۲۰۱۹ بود، نه ۲۰۱۸. بررسی کنم؟';
+
+  @override
+  String get onboardingAgentExample40 => 'موقع پیاده‌روی به جن قول دادید دستور غذا را بفرستید. الان بفرستم؟';
+
+  @override
+  String get onboardingAgentExample41 => 'دخترتان سه بار دربارهٔ ماه پرسید. یک جواب ساده برایش آماده کنم؟';
+
+  @override
+  String get onboardingAgentExample42 => 'به پیمانکار گفتید «همان آقایی که ون داشت». شماره‌اش را می‌خواهید؟';
+
+  @override
+  String get onboardingAgentExample43 => 'در راهرو گفتید «پنجشنبه دوباره بودجه را بررسی کنیم». در تقویم بگذارم؟';
+
+  @override
+  String get onboardingAgentExample44 => 'قرار بود شنبه ۵ کیلومتر بدوید. هنوز سر جایش است؟ ساعت ۶:۳۰ یادآوری کنم؟';
+
+  @override
+  String get onboardingAgentExample45 => 'به آنا گفتید سفر برلین لغو شد. رزرو موقت هتل را لغو کنم؟';
+
+  @override
+  String get onboardingAgentExample46 => 'گفتید رستوران تایلندی ساعت ۱۰ می‌بندد. الان ۹:۴۰ است. زنگ بزنم؟';
+
+  @override
+  String get onboardingAgentExample47 => 'گفتید ریحان دارد پژمرده می‌شود. یادآوری کنم به آن آب بدهید؟';
 }

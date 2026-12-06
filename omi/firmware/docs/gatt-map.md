@@ -42,10 +42,11 @@ SAFE registers only `19B10040` with recovery characteristic `19B10042` and loade
 Zephyr's static services (DIS, SMP, configured BAS). Device telemetry `41` and all
 other application services, capture callbacks and workers are absent. A minimal
 connection callback invalidates only the recovery read cache. This avoids normal
-telemetry claiming initialized capture/battery/storage state. SAFE uses the default
-`CONFIG_BT_DEVICE_NAME`, without loading application settings, identities or bonds;
-normal mode retains the persisted name in the scan response. Both advertise the
-existing audio-service UUID, which alone does not establish capture availability.
+telemetry claiming initialized capture/battery/storage state. SAFE advertises the
+hardware-derived default `Omi XXXX` and publishes the full hardware ID in DIS.
+It skips loading application settings, identities and bonds. Normal mode uses
+the same default when no persisted name is present. Both advertise the existing
+audio-service UUID, which alone does not establish capture availability.
 
 ## Device telemetry (`19B10041`)
 

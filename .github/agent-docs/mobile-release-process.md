@@ -4,6 +4,54 @@ This is the repository-side contract for shipping the Flutter mobile app. It
 describes admission and evidence; it does not grant store credentials or
 replace the Codemagic/App Store Connect/Google Play owner runbooks.
 
+## Linear mobile release conveyor (SCA-6956)
+
+Steady-state mobile releases are driven deterministically by GitHub Actions +
+Codemagic with `omi-control-01` (Release Owner) acting as the read-only
+backstop:
+
+1. **Internal builds** (`mobile_internal_build.yml`): batched on `main` when
+   `app/**` changes -> TestFlight Internal (iOS) and Google Play `internal`
+   (Android, self-healing `changesNotSentForReview`).
+2. **Daily public beta** (`mobile_daily_train.yml`, 14:00 UTC). The worker
+   reads back the exact build's 100% exemption on all three PostHog sampling
+   functions before assigning it to TestFlight's external `Everyone` group
+   or retrying Beta App Review.
+3. **Twice-weekly production train** (`mobile_daily_train.yml`, Tue/Thu at
+   13:30 UTC). Android uses Play Vitals and PostHog before a staged 1% release.
+   iOS uses the Everyone soak and release-health checks before submission
+   with `AFTER_APPROVAL` and phased release.
+4. **4-hour rollout watch** (`mobile_rollout_watch.yml`). A confirmed health
+   breach triggers **AUTO-HALT** on Play or **AUTO-PAUSE** in App Store Connect.
+   On a health HOLD at or after 12 hours, the watch pauses the active iOS phase
+   to stop Apple's native progression. Only an operator resumes a paused phase.
+
+For iOS production admission, the exact App Store Connect build must currently
+belong to `Everyone` and be installable (`IN_BETA_TESTING`). All candidates,
+including pinned and approved builds, need 20 hours from the first durable UTC
+observation of both conditions. Known removal or ineligibility resets the
+record. Missing receipts, incomplete current readback, and unavailable
+storage hold production. Beta review submission and upload timestamps do not
+count toward the soak.
+
+Configure `TRAIN_IOS_BETA_SOAK_BUCKET` for Codemagic's `mobile-daily-train`
+workflow. Use a private Cloud Storage bucket with the worker's service account
+(`GCLOUD_SERVICE_ACCOUNT_CREDENTIALS` or `GOOGLE_APPLICATION_CREDENTIALS`)
+authorized to read, create, and replace objects under `ios-beta-soak/`.
+The worker stores only the first-observed UTC timestamp keyed by the App Store
+Connect app, group, and build IDs. It uses generation preconditions when writing
+and reading eligible receipts. The dry run reads evidence without recording it.
+
+The train reads back the exact build's PostHog exemption on all three functions
+before production admission. Missing credentials, a failed sync, or partial
+readback holds the release. Thin-sample admission requires verified sampling and
+the other admission gates to pass. Set `POSTHOG_PERSONAL_API_KEY` in the
+Codemagic environment for the train and watch and scope access to the release
+health queries and sampling functions.
+
+Retire the Hermes mobile release cron after live GitHub Actions, Codemagic, and
+`omi-control-01` coverage has been verified for the replacement release paths.
+
 ## Release identity
 
 Production mobile tags must use:
@@ -25,12 +73,21 @@ build.
 The release source must have both of these successful checks on the exact SHA:
 
 1. the first-attempt `Release Eligibility` push run on `main`;
-2. the `Mobile Release Eligibility` aggregate from `Mobile App Checks`.
+2. the first-attempt `Mobile Release Eligibility` aggregate from `Mobile App Checks`,
+   from a canonical `main` push, a `workflow_dispatch` on `main`, or a
+   `merge_group` run whose ref is `gh-readonly-queue/main/...` and whose head
+   repository is `BasedHardware/omi`.
 
 The aggregate deliberately treats conditionally inapplicable mobile jobs as
 `skipped`, while failures, cancellations, pending results, wrong repositories,
 wrong workflows, reruns, and wrong SHAs fail admission. The offline contract
 and fixture tests live in `.github/scripts/verify_mobile_release_admission.py`.
+The source SHA must also be an ancestor of current `main`. The merge-group run
+must be the first successful attempt on the exact source SHA; a later push of
+that same queued commit is not required. Android tags additionally require a
+successful exact-SHA **Android Emulator Acceptance** job. Manual re-minting on
+current `main` keeps the app-path coverage used for push admission; it cannot
+retroactively prove an older commit.
 
 ## Store and distribution behavior
 
@@ -108,14 +165,15 @@ newest distributed build is `held`, the dispatcher prints the reminder below.
 A normal-mode build reaches internal testers at once. A held one is committed
 but not installable until Send for review is pressed.
 
-The production writers stay explicit: they are not retried, because a held
-train hop is invisible to the API (see the ladder below).
+Manual promotion and the brake retain the held setting introduced on 2026-11-21.
+The daily train uses the guarded automatic path described below. Its only
+held fallback is for a fresh 1% submission after Play explicitly rejects
+automatic review submission. Exposure increases always use a single guarded commit.
 
-Production writers are in held mode (matching Play since 2026-11-21 16:53Z):
+For manual promotion and the brake,
 `mobile_store_promote.py`'s
 `CHANGES_NOT_SENT_FOR_REVIEW` is `True` (every commit carries
-`changesNotSentForReview=true`, the train parks the ladder, and the brake
-joins the held queue) and the `android-prod-internal` Play block sets
+`changesNotSentForReview=true`) and the `android-prod-internal` Play block sets
 `changes_not_sent_for_review: true`. `test_play_held_changes_flags_agree` pins
 those two together and pins `android-internal-auto` to the self-healing step.
 While a mode is held, the consequences below apply:
@@ -135,8 +193,8 @@ While a mode is held, the consequences below apply:
   Publishing overview for unrelated pending changes (listing edits, store
   listings, other apps' automated edits) before pressing, exactly as the
   brake's operator prerequisites require for its own commits.
-- The daily train parks the Android exposure ladder
-  (`mobile_daily_train.py` reads `CHANGES_NOT_SENT_FOR_REVIEW`): a held hop
+- With `TRAIN_ANDROID_AUTO_SUBMIT=false`, the daily train reverts to held mode
+  and parks the Android exposure ladder: a held hop
   is invisible to the API, so hopping blind could stack 10% -> 50% -> 100%
   as held changes and one press would then release full exposure with no
   observation windows. The train still stages a new candidate (the press
@@ -150,7 +208,7 @@ While a mode is held, the consequences below apply:
   userFraction (exposure never rises, a fresh gate receipt is stamped) and the
   operator still presses Send for review (summary
   `android=staged-superseded <old> -> <new> @<fraction> (held; send for
-  review in Console)`). The Play API cannot distinguish a held-pending
+  review in Console)`). The Play track edit endpoint cannot distinguish a held-pending
   commit from a live staged rollout — both read `inProgress` at the same
   fraction — so the gate receipt in the release name is the liveness proxy,
   and the limitation is accepted that a supersede may swap a cohort whose
@@ -171,16 +229,15 @@ While a mode is held, the consequences below apply:
   tool is still the path: `BRAKE_ACTION=stage` in
   `app/scripts/mobile_rollout_brake.md`.
 
-To flip the production writers when Play changes mode (one line plus its
-pinned tests): set `mobile_store_promote.py`'s `CHANGES_NOT_SENT_FOR_REVIEW`,
+To change the legacy manual promotion, tagged and brake lanes when Play changes
+mode, set `mobile_store_promote.py`'s `CHANGES_NOT_SENT_FOR_REVIEW`,
 set or drop `changes_not_sent_for_review` in the `android-prod-internal` Play
 block of `codemagic.yaml` to match (and regenerate the workflow-contract
 fixture digests), and update the tests that pin the mode
 (`test_check_release_process_guards.py`, `app/scripts/mobile_store_promote_test.py`,
 `app/scripts/mobile_daily_train_test.py`,
-`backend/tests/unit/test_mobile_rollout_brake.py`). Turning it off lets the
-train stage and ladder production automatically again; `android-internal-auto`
-needs no change.
+`backend/tests/unit/test_mobile_rollout_brake.py`). The guarded daily train
+and `android-internal-auto` choose their review mode separately.
 
 ## Release notes
 
@@ -222,10 +279,11 @@ tombstone prevents later sweeps from re-arming that version.
 
 `.github/workflows/mobile_daily_train.yml` (workflow_dispatch; the fixed 14:00
 UTC schedule was removed 2026-10-14 — dispatch is owned by the operator-side
-release gate, a daily agent cron that audits the candidate against the live
-baseline and only dispatches on a green verdict; manual dispatch with
-`dry_run` remains available) starts the Codemagic `mobile-daily-train` workflow
-on `main`, which runs `app/scripts/mobile_daily_train.py --platform both`.
+release gate, a daily agent cron that audits each candidate against its live
+baseline; manual dispatch with `dry_run` remains available) starts one
+Codemagic `mobile-daily-train` workflow on `main`. The gate sends
+`platform=ios`, `platform=android`, or `platform=both` based on which
+platforms clear. A failed shared prerequisite holds the dispatch.
 
 Self-driving release posture (since 2026-10-14, intraday exposure ladder since
 2026-10-17): the train no longer stops at a human queue point. iOS submissions
@@ -240,92 +298,99 @@ setting them to `MANUAL` / `False` / `None` restores the queue-for-a-human
 behavior. Nothing here releases without the store's own approval; the gate's
 evidence audit always runs first.
 
+The daily train attempts Android automatic review by default. Only an auditable
+`TRAIN_PIN_ANDROID=X.Y.Z/build` matching the selected Android candidate can
+start a new automated rollout. The commit uses `ERROR_IF_IN_REVIEW` so it
+cannot cancel an existing Play review. A fresh 1% edit can fall back to held
+mode on Play's explicit held-required error. Approval and exposure are verified
+through Play's release lifecycle API outside the edit, matching the release
+name, track and full set of version codes. The first published observation of each
+new fraction starts its observation window at that fraction. The train checks
+for publication briefly after committing a new fraction, so prompt publication
+can start the window in the same run. If Play takes longer, the next run
+that confirms publication starts the window. Each increase requires that
+receipt, a published lifecycle, and the existing capture-health check and
+time window. A watch that starts within 30 seconds of its next window waits
+until the window has fully elapsed.
+The train parks operator-owned and legacy staged releases. Set
+`TRAIN_ANDROID_AUTO_SUBMIT=false` for both the daily and advance Codemagic
+lanes to restore held mode.
+
 Intraday exposure ladder (the agreed ~12-hour profile, 2026-10-17): Apple's
 phased release is fixed at 1% on day 1 and 100% on day 7, and Play hops the
-ladder one step per advancing run. To reach full exposure in about 12 hours
-without widening early exposure, the train advances the already-released
+ladder one step per advancing run. The automatic Android ladder takes about
+12 hours from first observed publication when Play publishes later steps
+promptly. The train advances the already-released
 rollouts itself between gate runs (Codemagic `mobile-rollout-advance`,
 dispatched every 4 hours by `.github/workflows/mobile_rollout_watch.yml` via
 `dispatch_mobile_rollout_watch.py`; the train runs with
 `TRAIN_ADVANCE_ROLLOUTS=true` / `--advance-rollouts`, which never submits or
 stages a candidate):
 
-- iOS: when the live version's phased rollout (read via
-  `GET appStoreVersionPhasedRelease`, whose `startDate` is the timing anchor)
-  has been `ACTIVE` for `IOS_PHASED_JUMP_HOURS` (12h), the train sets it to
-  `COMPLETE` (`PATCH appStoreVersionPhasedReleases/{id}`) — Apple's "release to
-  everyone" — taking exposure from ~1% to 100%, and reads the state back. Only
-  `ACTIVE` jumps: `PAUSED` is the operator brake, and any other state holds;
-  unreadable state fails closed (holds).
+- On iOS, when the phase is `ACTIVE`, health passes, and the `startDate` is at
+  least 12 hours old, the worker can set it to `COMPLETE` and read the state
+  back. A health HOLD at or after 12 hours triggers a pause. A confirmed
+  breach triggers a pause at any active phase age. Only operators resume.
 - Android: the staged rollout hops one ladder step
   (`STAGED_ROLLOUT_LADDER`: 1% -> 10% -> 50% -> 100%) per
   `ROLLOUT_HOP_MIN_HOURS` (4h) window. A `halted` rollout always waits for a
   human.
-- Receipts make the windows real: every advancing Android action stamps a
-  minute-precision gate receipt into the Play release name
-  (`1.0.554 (gate 2026-10-17-1307)`; legacy date-only receipts still parse).
+- Publication observations stamp the time into the Play release name
+  (`1.0.554 (gate 2026-10-17-130710) (daily rollout)`).
+  Older minute-precision and date-only receipts still parse.
   A retry inside the window reads the receipt and holds position instead of
   hopping twice; receipts live in server-side Play state and survive
-  ephemeral build machines. A staged release with no receipt (renamed in
-  Play Console, or in flight from before receipts) is not hopped: the train
-  stamps a receipt at the current fraction and holds for the window.
+  ephemeral build machines. A train-owned release awaiting its first published
+  observation is stamped at the current fraction, and waits for the window.
+  Operator-owned or legacy staged releases remain parked in automatic mode.
 
-Audited-candidate pins: the operator release gate audits a specific
-platform/version/build before dispatching. Those identifiers travel with the
-dispatch as optional `pin_ios` / `pin_android` workflow inputs
-(`TRAIN_PIN_IOS` / `TRAIN_PIN_ANDROID`, `X.Y.Z/build`, or `none` — an audited
-no-candidate verdict) and the train fails closed — no submission, no rollout
-start — when the store no longer matches the audited verdict: a newer build
-that appeared in the audit→dispatch gap is unaudited and refused, and a
-pinned build that vanished fails closed too. The self-driving posture removed
-the old human queue's final interception point; the pin is its replacement.
-An unset pin leaves the platform unpinned (how the gate dispatches today);
-making pins mandatory belongs to the gate, which lives outside this repo.
+A scoped live dispatch needs one exact `X.Y.Z/build` pin in `pin_ios` or
+`pin_android` for each selected platform. The train checks the pin against
+the current store candidate before any release write on that platform. It
+parks on candidate drift and leaves an iOS approval outside the exact pin for
+the operator to resolve. The other selected platform can continue. The
+dispatcher passes an internal `skip` guard for an excluded platform. An
+older train rejects this pin before reaching store operations and may report
+a failed build. Leave `platform` empty for self-gated two-platform dispatch
+(runs the unified deterministic health gate in `app/scripts/mobile_release_health.py`
+directly; all iOS production candidates also require the exact-build
+20-hour Everyone soak). Explicit `pin_ios` / `pin_android` values remain
+supported for operator-pinned runs and fail closed on candidate drift.
 
-Gate receipts: see "Intraday exposure ladder" above — every advancing Android
-action stamps a minute-precision receipt into the Play release name so a
-retry inside an observation window cannot hop twice.
+Gate receipts: see "Intraday exposure ladder" above. Automatic Android
+observation stamps a second-precision receipt into the Play release name so a
+retry inside an observation window cannot hop twice. The legacy Android path
+continues to use minute-precision receipts.
 
-### Ladder liveness
+### Ladder liveness and automatic brakes (SCA-6956)
 
-`mobile_rollout_watch.yml` only advances exposure while a `mobile_daily_train`
-run on `main` succeeded within `GATE_RECEIPT_MAX_AGE` (26h). A red or silent
-gate therefore freezes every ladder hop on both platforms, and nothing else
-in the pipeline notices. On 2026-11-14 → 11-16 that happened for real: the
-external dispatcher was paused, no train ran, every watch run printed
-`LADDER FROZEN`, and Android sat at 10% on 1.0.587 for two days while each
-scheduled run reported success.
+`mobile_rollout_watch.yml` runs every 4 hours independently of the Tue/Thu
+production train (the legacy 26-hour cross-platform `LADDER FROZEN` coupling
+and `gate_freeze_override` input were retired under SCA-6956). On every tick,
+each active rollout is evaluated directly through `app/scripts/mobile_release_health.py`:
 
-Two properties now keep that from being invisible:
+- **Confirmed regression (`action="halt"`):** triggers immediate **AUTO-HALT**
+  (Play `status=halted`, evaluated even when capped by an Android rollout
+  ceiling or awaiting its first observation stamp) or **AUTO-PAUSE** (App Store
+  Connect `phasedReleaseState=PAUSED`), exiting non-zero so GitHub Actions and
+  the `omi-control-01` backstop in `omi-workspace` escalate immediately.
+- **Transient read error or thin hop sample (`action="hold"`):** the worker
+  holds the Android ladder step. At or after 12 hours it pauses an active
+  iOS phase and reports `AUTO_PAUSED` in Codemagic. Apple can continue native
+  progression while the phase is active. A later clean watch leaves a paused
+  phase untouched for the operator.
+- **Healthy & observation window elapsed (`action="proceed"`):** Android can
+  advance one ladder step and iOS can complete its active phase.
+- **Overrides:** `TRAIN_CAPTURE_HEALTH_OVERRIDE` bypasses only `capture_health`
+  holds (never Play Vitals or Crashlytics crash/ANR halts); `TRAIN_HEALTH_OVERRIDE`
+  is the explicit unified override.
 
-- **A frozen ladder fails the scheduled run.** The dispatcher exits non-zero
-  and emits a `::error::` annotation, so a stalled pipeline is a red run
-  instead of a green no-op. The step summary keeps the reason either way.
-- **The freeze says which failure it is.** The message names the last
-  *successful* run and the newest run with its conclusion, so "no dispatcher
-  at all" (`latest run: none`), "the train is failing" (`latest run: failure
-  at …`) and "the train is fine but stale" are distinguishable without reading
-  the workflow list by hand.
-
-Recovery, in order of preference:
-
-1. Get a green daily train dispatched (that is the normal path; the ladder
-   unfreezes as soon as the run succeeds and the next watch run hops).
-2. If the dispatcher is deliberately paused and the release owner has decided
-   the already-released rollouts should still move, dispatch the watch
-   manually with `gate_freeze_override=<reason>`. The reason is printed,
-   summarized, and emitted as a warning; the default stays frozen.
-
-Held-changes mode is the other half of the same problem. While
-`CHANGES_NOT_SENT_FOR_REVIEW` is on, `mobile_daily_train.py` parks the Android
-ladder instead of hopping: a held hop is invisible to the Play API, so hopping
-blind would stack held steps and one Send-for-review press would then release
-full exposure with no observation window. In that mode Android exposure only
-advances when an operator presses Send for review and moves the fraction in
-Play Console, so Android *cannot* track the iOS schedule automatically — iOS
-submits and ramps with no human step. Restoring platform parity therefore
-requires Play to accept automated review submission again; the flip procedure
-is in "Store and distribution behavior" above.
+With `TRAIN_ANDROID_AUTO_SUBMIT=false` and the legacy
+`CHANGES_NOT_SENT_FOR_REVIEW` setting enabled, the Android train parks the
+ladder. A held edit cannot establish live exposure from the track edit
+endpoint. The operator submits held changes and advances exposure in Play
+Console. For the default automatic mode, the train checks the release
+lifecycle before starting each observation window.
 
 Exposure parity is pinned by a test:
 `test_android_reaches_full_exposure_on_the_ios_clock` asserts that the Android
@@ -392,12 +457,14 @@ in flight, the intraday ladder promotes it one hop per observation window
 (1% -> 10% -> 50% -> completed), a HALTED rollout (`status: "halted"` or a missing
 `userFraction`) always waits for a human, and a newer internal build waits
 for the rollout to complete (Play allows only one staged release at a time).
+A guarded commit accepted by Play is a submission receipt. A published
+lifecycle read for that build is the exposure receipt.
 A legacy Play draft holding the selected code converts straight into the
 staged rollout. Setting `STAGED_ROLLOUT_FRACTION = None` restores the
 queue-for-human behavior: candidates are written as `draft` releases (a human
 presses Release in Play Console), and any rollout already in flight is parked
-for a human instead of being advanced further. While held-changes mode is on
-(see "Store and distribution behavior"), the staged write lands as a held
+for a human instead of being advanced further. With `TRAIN_ANDROID_AUTO_SUBMIT=false`
+and the legacy held setting enabled, the staged write lands as a held
 change: it goes live only after the human Play Console → Publishing overview
 → Send for review press, and the train parks the ladder — it never hops a
 rollout whose liveness it cannot read; the operator advances exposure in
@@ -423,6 +490,32 @@ queue-for-human train, and delete `app/changelog/releases/<version>.json` to
 drop a collected release. Store-side brakes (a paused iOS phased rollout, a
 halted Play rollout) and builds already uploaded to a store are unaffected by
 repo-side rollback.
+
+## TestFlight Everyone canary
+
+After the daily gate clears an exact iOS candidate, the App Store train
+submits that build on its normal schedule. It uses the App Store build
+attachment as the canary pin and requests TestFlight beta review if Apple
+requires it. After Apple permits external testing, the existing intraday
+watch can retry the exact audited pin, including while the public exposure
+ladder is frozen. Each write rechecks the current attachment and phased
+release brake. The watch also rechecks per-build capture health without
+using the rollout override. A newer upload alone has no canary authority.
+
+The Codemagic `IOS_TESTFLIGHT_CANARY` receipt records the version/build,
+App Store attachment, Everyone membership and external state seen in App
+Store Connect, plus `explicit_email_sent=false`. Expect `outcome=available`
+only when Apple reads back both membership and `IN_BETA_TESTING`. Beta
+review, tester participation and TestFlight API errors have no effect on
+the scheduled App Store admission. Investigate TestFlight permission
+errors using the existing Codemagic App Store Connect integration.
+
+For a specific release-blocking regression, exclude the iOS candidate in
+the daily gate and use the existing App Store Connect brake for any version
+already submitted or live. When the version is editable again, dispatch
+the newly audited exact iOS pin with `ios_replacement_reason` citing the
+regression or fix. The train logs both exact builds in `IOS_REPLACEMENT`
+and verifies the new submission through its regular App Store readback.
 
 ## Operator prerequisites
 

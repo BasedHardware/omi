@@ -48,7 +48,7 @@ CAPTURE_TO_TEXT = Histogram(
     'omi_batch_pipeline_capture_to_text_seconds',
     'End of captured audio to its transcript committed into a conversation, by rollout cohort',
     ['rollout'],
-    buckets=TEXT_BUCKETS,
+    buckets=(*TEXT_BUCKETS, 172800, 345600, 604800, 1209600, 2592000),
 )
 ARRIVALS = ('on_time', 'late', 'backlog')
 # The phone sends audio under 6 hours old newest first and older audio oldest first; the same bound splits here.

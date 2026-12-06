@@ -110,6 +110,13 @@ def scenario_lines(name: str, result: dict) -> list[str]:
             # A run that timed out may have written or closed nothing: say so, do not fail the report.
             last = lambda spans: f'{max(spans):.1f} s later' if spans else 'never'
             lines.append(f'  after "{label}": last unit written {last(written)}, last upload closed {last(closed)}')
+    if 'pace_seconds' in result:
+        # Scenario 7: the accounts whose failed closing attempt was retried in process, against the rest.
+        lines.append(
+            f"  scan pace {result['pace_seconds']:.0f} s (rule payload); written>closed, "
+            f"commit_wake accounts {_triple(cell(units, None, True), 'written_at', 'closed_at')}, "
+            f"other accounts {_triple(cell(units, None, False), 'written_at', 'closed_at')}"
+        )
     if origin is None:
         lines.append('  (no origin)')
     return lines

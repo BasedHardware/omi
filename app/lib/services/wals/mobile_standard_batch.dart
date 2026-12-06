@@ -84,6 +84,7 @@ class MobileStandardBatch {
     List<(List<int>, DateTime)> frames, {
     required BleAudioCodec codec,
     String? recordingSessionId,
+    bool microphone = false,
   }) {
     // Only the journal files are needed, not the VAD: works during warm-up.
     if (_closed || !_bufferReady || buffer.failed || frames.isEmpty) return false;
@@ -91,11 +92,23 @@ class MobileStandardBatch {
     var all = true;
     for (final (payload, capturedAt) in frames) {
       all = buffer.append(payload,
-              uid: ownerUid(), codec: codec, now: capturedAt, recordingSessionId: recordingSessionId) &&
+              uid: ownerUid(),
+              codec: codec,
+              now: capturedAt,
+              recordingSessionId: recordingSessionId,
+              microphone: microphone,
+              preserveAccountChangeFrames: true) &&
           all;
     }
     buffer.seal();
     return all;
+  }
+
+  /// Wait for all accepted journal frames to reach the on-disk index for manual Finish.
+  Future<void> finishRecording() async {
+    buffer.seal();
+    await buffer.pending;
+    if (buffer.failed) throw StateError('Recording batch is still waiting for durable storage');
   }
 
   /// Reliability experiment `end_open_conversation`: the person ended the conversation. Seal the speech
@@ -138,7 +151,7 @@ class MobileStandardBatch {
   Future<void> _initialize() async {
     _initializing = true;
     try {
-      await buffer.initialize();
+      await buffer.initialize(now: now());
       _bufferReady = true;
       final bytes = await freeDiskBytes();
       if (bytes == null || bytes < 512 * 1024 * 1024 || _closed) return;
@@ -161,7 +174,7 @@ class MobileStandardBatch {
     }
   }
 
-  bool _eligible(bool? sessionBatchOnly) =>
+  bool get eligible =>
       !_closed &&
       _ready &&
       _serverAllowed &&
@@ -170,26 +183,27 @@ class MobileStandardBatch {
       ownerUid() == _authorizedUid &&
       _authorizedAt != null &&
       now().difference(_authorizedAt!) < const Duration(minutes: 2) &&
-      // Under one_capture_transport the current connection decides, even with a legacy server grant.
-      (sessionBatchOnly ?? (_localPreview || !visibility.value.transcriptVisible));
+      // Ordinary Standard batch hands visible audio back to live STT. A
+      // local-preview session never does: the preview is on-device.
+      (_localPreview || !visibility.value.transcriptVisible);
 
   /// Called at the actual packet routing boundary, before ordinary safety WAL
   /// and WS delivery. A true return suppresses BOTH for exactly this packet.
-  /// A true [sessionBatchOnly] allows journaling across screen changes. False bypasses the
-  /// journal for live or unconfirmed sessions. Null uses the legacy preview and visibility rule.
   bool route(
     List<int> payload, {
     required BleAudioCodec codec,
     required bool realtimeConsumer,
-    bool? sessionBatchOnly,
     Geolocation? geolocation,
     String? recordingSessionId,
     int? windowRevision,
     String? deviceId,
     int? packetCounter,
     int? fragmentIndex,
+    bool microphone = false,
+    int? micSampleStart,
+    String? micEpoch,
   }) {
-    if (!_eligible(sessionBatchOnly) || realtimeConsumer || !codec.isOpusSupported()) {
+    if (!eligible || realtimeConsumer || !codec.isOpusSupported()) {
       buffer.seal();
       return false;
     }
@@ -207,6 +221,9 @@ class MobileStandardBatch {
         now: clock,
         geolocation: geolocation,
         recordingSessionId: recordingSessionId,
+        microphone: microphone,
+        micSampleStart: micSampleStart,
+        micEpoch: micEpoch,
         liveContext: context,
         observeLiveOrdinal:
             context == null ? null : () => custody.observeBatchFrame(context, packetCounter!, fragmentIndex!));

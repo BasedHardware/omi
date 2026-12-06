@@ -112,3 +112,80 @@ They run immediately after the entitlement write and before cache followups, but
 a crash between that write and emission can still omit a transition. Reconcile
 against authorized billing snapshots/exports before using churn for automated
 rollout decisions; missing events never prove retained payment.
+
+## Conversation text latency
+
+`scripts/product-telemetry/conversation_text_latency.py` is a second read-only
+command. It answers "how long after the last speech did a conversation have
+all its text, and when it missed five minutes, was that the device or the
+server?" from rows the pipeline already stores. It reads times, states and
+ids only (never transcript text, titles or audio), writes nothing to
+Firestore, PostHog or feature flags, and prints aggregates only.
+
+```bash
+python3 scripts/product-telemetry/conversation_text_latency.py report \
+  --project <gcp-project> --since 2026-12-02T00:00:00Z --until 2026-12-03T00:00:00Z \
+  --bucket hour --accounts cohort=cohort-ids.txt \
+  --output report.json --hogql report.hogql
+```
+
+It authenticates with `FIRESTORE_ACCESS_TOKEN`, or with
+`gcloud auth print-access-token` (`--gcloud-configuration` names a gcloud
+configuration).
+
+**Population.** Conversations that Home lists and that ended by themselves:
+`v3_derived`, `home_list_visible`, not `manual_end`, not discarded or deleted,
+not `in_progress`, kind not `media`/`background`. They are placed in a window
+by `finished_at` (the last speech). `--bucket` is `hour`, `day` or `total`;
+`--day-offset-hours` moves the start of the day.
+
+**Time.** Each conversation falls into one of `le_5m`, `5_30m`, `30m_2h`,
+`gt_2h` or `not_complete` by when its text was complete, counted from the last
+speech. "Complete" is the first instant its speech is covered by pieces whose
+text has been written into the conversation
+(`batch_pipeline_*_results.projection.persisted_at`). The same audio often
+arrives twice, as short phone files and as one long live-session recording, so
+a second copy that lands later does not move that instant. `not_complete`
+means part of the speech had no text when the report was read: recent windows
+are not settled, so the report states its read time.
+
+**Audio age.** `fresh`: every piece that first brought a part of the
+conversation reached the server within ten minutes of the end of its capture.
+`old`: at least one arrived later. `no_batch_audio`: the conversation has no
+batch piece (it was transcribed while streaming) and is timed by the row's own
+`v3_speech_landed_at`. `all` is the three together.
+
+**Cause of a miss.** The wait is split at the instant all the audio was on the
+server. More than five minutes before it is a `device` miss, more than five
+minutes after it a `server` miss, `both` when both hold; two shorter waits that
+add up are charged to the longer one.
+
+| Side | Cause | Meaning |
+|---|---|---|
+| device | `upload_queue` | while the last piece waited, the phone kept delivering other recent audio |
+| device | `older_audio_first` | audio more than ten minutes old went up first |
+| device | `phone_silent` | the phone delivered nothing during the wait |
+| device | `piece_closed_late` | the phone file kept recording long after the last speech |
+| device | `live_recording_closed_late` | the audio came only as a live-session recording, sent once it is sealed |
+| server | `refused_<reason>` | the recogniser refused a piece and its speech has no text |
+| server | `slow_queue_new_audio`, `fresh_queue_slow`, `slow_queue_late_audio` | the recognition queue, by the class the piece waited in |
+| server | `outside_service_slow` | the piece went to the outside recogniser and that was slow |
+| server | `waited_for_earlier_piece` | text was ready but waited for an earlier piece to be written first |
+| server | `write_into_conversation` | writing ready text into the conversation |
+| server | `waiting_for_recognition`, `text_not_written` | a piece still has no text at read time |
+
+`--accounts NAME=FILE` (repeatable) adds a segment for a list of account ids,
+one per line, next to `all`. `--hogql` writes a query over a literal table
+(one line per window, segment, audio age and measure, as a percentage) that a
+PostHog SQL insight can chart; the numbers are computed by this command, not
+by PostHog.
+
+**Limits.** A piece the recogniser found empty (`empty_asr`) is treated as
+holding no speech. A conversation captured partly through a live session and
+partly through phone files is judged by the phone-file part. Accounts that are
+not on v3 conversations have no listed `v3_derived` rows and are not counted.
+The per-account read uses the `owner_id` + `enqueued_at` index of the batch
+job collection and the collection-group index (`created_at`, `id`) of
+`conversations`.
+
+The [Churn factors dashboard](readiness/README.md) builds on this reader. Its manifest covers conversation readiness, batch-stage timing, paid churn and diagnostic screen openings.

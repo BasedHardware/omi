@@ -989,6 +989,14 @@ class SyncJobStatusResponse {
   });
 
   bool get isTerminal => status == 'completed' || status == 'partial_failure' || status == 'failed';
+
+  /// Phone-first (SCA-6157 C): the server kept nothing for this upload; the phone keeps the
+  /// recording and transcribes it on device.
+  bool get keptOnDevice => status == 'kept_on_device' || reasonCode == 'keep_on_device';
+
+  /// The server's last word on this job, which a receipt wait may return: a terminal status, or
+  /// `kept_on_device` (contract §2: the receipt answers it like a poll does).
+  bool get isSettled => isTerminal || keptOnDevice;
   bool get isSuccess => status == 'completed';
   bool get isPartialFailure => status == 'partial_failure';
 

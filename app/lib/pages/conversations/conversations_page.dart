@@ -30,6 +30,7 @@ import 'package:omi/pages/conversations/home/home_model.dart';
 import 'package:omi/pages/conversations/home/home_row_render_observer.dart';
 import 'package:omi/pages/conversations/home_rows.dart' show isFailedConversation;
 import 'package:omi/pages/conversations/home/home_prompt_slot.dart';
+import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/home_rows_health.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/pages/conversations/widgets/date_list_item.dart';
@@ -62,6 +63,8 @@ import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/widgets/home_bottom_bar.dart';
 import 'package:omi/widgets/shimmer_with_timeout.dart';
+import 'package:omi/pages/held_audio/allowance_block_observation.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 
 String _conversationDateRangeLabel(BuildContext context, DateTime start, DateTime? end) {
   final dates = OmiDateFormat.of(context);
@@ -406,7 +409,12 @@ class _ConversationsPageState extends State<ConversationsPage>
     _wasBackgrounded = lifecycle == AppLifecycleState.paused || lifecycle == AppLifecycleState.hidden;
     _scheduleDayRollover();
     _deadlineTicker = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (mounted && TickerMode.valuesOf(context).enabled) setState(() {});
+      if (!mounted || !TickerMode.valuesOf(context).enabled) return;
+      final life = WidgetsBinding.instance.lifecycleState;
+      if (life == AppLifecycleState.paused || life == AppLifecycleState.hidden || life == AppLifecycleState.detached) {
+        return;
+      }
+      setState(() {});
     });
     unawaited(_pendingWork.refresh());
     // v3 Home knows its mode from the first frame, so a cache this account wrote holds the skeleton
@@ -736,6 +744,8 @@ class _ConversationsPageState extends State<ConversationsPage>
 
   /// The conversations and recordings Home drew last build, so a row that leaves because it failed
   /// can say where it went.
+  AllowanceBlockPresentation? _heldAllowancePresentation;
+
   Set<String> _shownConversationIds = const {};
   Set<String> _shownSavedIds = const {};
 
@@ -786,12 +796,13 @@ class _ConversationsPageState extends State<ConversationsPage>
     final v3 = context.watch<ConversationsV3Provider?>();
     // Only what decides rows: the live row's own content listens for itself, so a capture tick does
     // not rebuild the whole list.
-    final (streaming, captureId, livePreview) =
-        context.select<CaptureProvider, (bool, String?, LivePreviewController?)>((c) => (
-              EpisodePresentation.streamingSource(c) != null,
+    final (source, captureId, livePreview) =
+        context.select<CaptureProvider, (String?, String?, LivePreviewController?)>((c) => (
+              EpisodePresentation.streamingSource(c),
               c.activeRecordingId,
               c.livePreview,
             ));
+    final streaming = source != null;
     // Under vendor_recognizer_on_opened_app the watched lines are the merged ones: the phone's own
     // recogniser's, and the vendor's where it returned nothing.
     if (ReliabilityExperiments.enabled('instant_live_text') ||
@@ -851,7 +862,8 @@ class _ConversationsPageState extends State<ConversationsPage>
       defaultView: defaultView,
       live: liveRemoved ? null : live,
       // The owner deleted the conversation in progress: nothing stands in for it.
-      streaming: streaming && !liveRemoved,
+      streaming: streaming && (!liveRemoved || source == 'phone'),
+      preferLocalCapture: source == 'phone',
       callActive: callActive,
       listeningSuppressed: v3?.suppressListeningAfterFinish(captureId) ?? false,
       finishing: showFinish ? manualFinish : null,
@@ -887,12 +899,21 @@ class _ConversationsPageState extends State<ConversationsPage>
 
     if (defaultView) HomeRowsHealth.note(model.rows.length);
 
+    if (allowanceExhaustionReason(usage) == null || !model.rows.any((row) => row is HomeLockedRow)) {
+      _heldAllowancePresentation = null;
+    } else {
+      _heldAllowancePresentation ??= AllowanceBlockPresentation();
+    }
+    final heldPresentation = _heldAllowancePresentation;
     // Flatten the model into list items: a header per day, then its rows.
+    final todayLead = <Widget>[];
     final items = <Widget>[];
+    var lockedToday = false;
     for (final (dayIndex, day) in model.days.indexed) {
       final isFirst = dayIndex == 0;
       final isToday = day.date == homeDay(now);
-      items.add(defaultView && !isToday
+      final todaySection = defaultView && isToday;
+      (todaySection ? todayLead : items).add(defaultView && !isToday
           ? DaySummaryHeader(
               key: ValueKey('date_${day.date.toIso8601String()}'),
               date: day.date,
@@ -901,7 +922,22 @@ class _ConversationsPageState extends State<ConversationsPage>
             )
           : DateListItem(key: ValueKey('date_${day.date.toIso8601String()}'), date: day.date, isFirst: isFirst));
       for (final row in day.rows) {
-        items.add(_rowWidget(row, day.date));
+        final child = _rowWidget(row, day.date);
+        if (todaySection && row is HomeLockedRow) lockedToday = true;
+        if (todaySection && (row is HomeLiveRow || row is HomeFinishingRow)) {
+          todayLead.add(child);
+          continue;
+        }
+        items.add(row is HomeLockedRow && heldPresentation != null
+            ? AllowanceBlockObservation(
+                key: child.key,
+                subscription: usage,
+                source: AllowanceBlockShownSource.heldAudio,
+                presentation: heldPresentation,
+                isVisible: () => mounted && _homeTabActive,
+                child: child,
+              )
+            : child);
       }
       items.add(const SizedBox(height: 10));
     }
@@ -995,8 +1031,19 @@ class _ConversationsPageState extends State<ConversationsPage>
           controller: _scrollController,
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
-            // At most one prompt: payment, then device, then voice profile, then Review.
-            if (defaultView) const SliverToBoxAdapter(child: HomePromptSlot()),
+            // Keep the one prompt under Today, after live/finishing and before saved conversations.
+            if (defaultView)
+              SliverToBoxAdapter(
+                child: Column(children: [
+                  ...todayLead,
+                  HomePromptHeading(
+                    key: const ValueKey('today_prompt'),
+                    heading: todayLead.isEmpty ? DateListItem(date: homeDay(now), isFirst: true) : null,
+                    child: lockedToday ? const HomePromptSlot(lockedToday: true) : const HomePromptSlot(),
+                  ),
+                ]),
+              ),
+            // The phone mic's explicit Start, only while nothing captures: the live row replaces it.
             // A live capture (or a finish) with nothing else listed yet still opens Today.
             if (!hasListRows && model.days.isNotEmpty) SliverList(delegate: SliverChildListDelegate([...items])),
             if (hasListRows && showTypedStatus && apiPhase != ApiViewPhase.empty)

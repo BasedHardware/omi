@@ -130,6 +130,12 @@ def is_staging(env: Mapping[str, str] | None = None) -> bool:
     return (env.get('OMI_DEPLOYMENT') or '').strip() == STAGING_DEPLOYMENT
 
 
+PROD_FIRESTORE_PROJECT = 'based-hardware'
+# Named production databases a prod process may select with FIRESTORE_DATABASE_ID. ``omi-uc1`` is the
+# us-central1 single-region target of the nam5 move (SCA-6184); ``(default)`` stays the nam5 database.
+PROD_NAMED_DATABASES = frozenset({'omi-uc1'})
+PROD_FIRESTORE_DATABASES = frozenset({'(default)'}) | PROD_NAMED_DATABASES
+
 PROD_JOBSTORE_NAMESPACE = 'batch_pipeline_prod'
 _PRODUCTION_MIRROR_CONTEXT = {
     'OMI_DEPLOYMENT': 'prod',
@@ -137,7 +143,6 @@ _PRODUCTION_MIRROR_CONTEXT = {
     'GOOGLE_CLOUD_PROJECT': 'based-hardware',
     'OMI_CUSTOMER_DATA_PROJECT': 'based-hardware',
     'OMI_FIRESTORE_DATA_PLANE_PROJECT': 'based-hardware',
-    'FIRESTORE_DATABASE_ID': '(default)',
 }
 _OWNER_KEY = re.compile(r'[0-9a-f]{64}')
 _MIRROR_SAMPLE_BPS = re.compile(r'(?:[1-9][0-9]{0,3}|10000)')
@@ -176,6 +181,7 @@ def jobstore_production_context_matches(env: Mapping[str, str] | None = None) ->
     env = os.environ if env is None else env
     return (
         all(env.get(name) == expected for name, expected in _PRODUCTION_MIRROR_CONTEXT.items())
+        and env.get('FIRESTORE_DATABASE_ID') in PROD_FIRESTORE_DATABASES
         and not any(env.get(name) and env[name] != 'based-hardware' for name in _OPTIONAL_PROJECT_ENV)
         and not env.get('FIRESTORE_EMULATOR_HOST')
     )
@@ -272,6 +278,9 @@ def staging_violations(env: Mapping[str, str]) -> list[tuple[str, str]]:
     # 2. Database, auth project and signer.
     if value('FIRESTORE_DATABASE_ID') != STAGING_DATABASE:
         violations.append(('database', 'FIRESTORE_DATABASE_ID'))
+    # Selects a production database for prod-project clients (dev's data plane); never in staging.
+    if value('OMI_FIRESTORE_DATA_PLANE_DATABASE_ID') not in ('', '(default)'):
+        violations.append(('database', 'OMI_FIRESTORE_DATA_PLANE_DATABASE_ID'))
     if value('FIREBASE_AUTH_PROJECT_ID') != STAGING_PROJECT:
         violations.append(('auth_project', 'FIREBASE_AUTH_PROJECT_ID'))
     signer = value('FIREBASE_SIGNER_SERVICE_ACCOUNT')

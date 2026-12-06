@@ -245,3 +245,216 @@ final class OmiRingReadDiagnostics {
         return fields
     }
 }
+
+/// The central, Pigeon handlers and timer callbacks all run on the main queue.
+final class OmiBleAudioBatches<Link: AnyObject> {
+    struct Stream: Hashable {
+        let service: String
+        let characteristic: String
+    }
+
+    private struct Batch {
+        let token: UUID
+        let cancel: () -> Void
+        var values: [Data]
+    }
+
+    private struct Connection {
+        let link: Link
+        var batches: [Stream: Batch] = [:]
+    }
+
+    private var connections: [String: Connection] = [:]
+    private let schedule: (TimeInterval, @escaping () -> Void) -> () -> Void
+    private let send: (String, Stream, [Data]) -> Void
+
+    init(schedule: @escaping (TimeInterval, @escaping () -> Void) -> () -> Void,
+         send: @escaping (String, Stream, [Data]) -> Void) {
+        self.schedule = schedule
+        self.send = send
+    }
+
+    func begin(_ uuid: String, link: Link) {
+        end(uuid)
+        connections[uuid] = Connection(link: link)
+    }
+
+    func append(_ uuid: String, link: Link, stream: Stream, value: Data) {
+        guard connections[uuid]?.link === link else { return }
+        if connections[uuid]?.batches[stream] == nil {
+            let token = UUID()
+            let cancel = schedule(0.2) { [weak self] in
+                guard let self, self.connections[uuid]?.batches[stream]?.token == token else { return }
+                self.flush(uuid, stream: stream)
+            }
+            connections[uuid]?.batches[stream] = Batch(token: token, cancel: cancel, values: [])
+        }
+        connections[uuid]?.batches[stream]?.values.append(value)
+        if connections[uuid]?.batches[stream]?.values.count == 12 {
+            flush(uuid, stream: stream)
+        }
+    }
+
+    func flush(_ uuid: String, stream: Stream) {
+        guard let batch = connections[uuid]?.batches.removeValue(forKey: stream) else { return }
+        deliver(uuid, stream, batch)
+    }
+
+    func flush(_ uuid: String) {
+        guard let streams = connections[uuid]?.batches.keys else { return }
+        for stream in streams { flush(uuid, stream: stream) }
+    }
+
+    func flushAll() {
+        for uuid in Array(connections.keys) { flush(uuid) }
+    }
+
+    func end(_ uuid: String) {
+        guard let connection = connections.removeValue(forKey: uuid) else { return }
+        for (stream, batch) in connection.batches { deliver(uuid, stream, batch) }
+    }
+
+    private func deliver(_ uuid: String, _ stream: Stream, _ batch: Batch) {
+        batch.cancel()
+        send(uuid, stream, batch.values)
+    }
+}
+
+extension OmiBleEnergyPolicy {
+    /// Capture health is a watchdog, not a sample clock. A one-second leeway
+    /// lets the kernel coalesce this tick with other main-run-loop timers.
+    /// Repair and reconnect deadlines are 10s and 45s, so the delay cannot
+    /// skip a decision window.
+    static let captureHealthTickInterval: TimeInterval = 5
+    static let captureHealthTickTolerance: TimeInterval = 1
+}
+
+/// Local midnight cached across audio notifications. `Calendar.current` on
+/// every pendant frame keeps a core awake for the whole recording.
+struct OmiLocalDayWindow: Equatable {
+    var start: Date
+    var end: Date
+    var startMs: Int64
+
+    static func covering(_ now: Date, cached: OmiLocalDayWindow?, calendar: Calendar = .current) -> OmiLocalDayWindow? {
+        if let cached, now >= cached.start, now < cached.end { return cached }
+        let start = calendar.startOfDay(for: now)
+        let value = start.timeIntervalSince1970 * 1000
+        guard value.isFinite, value >= -9_223_372_036_854_775_808.0,
+              value < 9_223_372_036_854_775_808.0 else { return nil }
+        let end = calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86_400)
+        return OmiLocalDayWindow(start: start, end: end, startMs: Int64(value))
+    }
+}
+
+/// Remembers one `openSince` result until the health store's outage revision
+/// changes. The steady-state recording path then does not touch UserDefaults
+/// on every audio notification. Clearing the key in-process is recorded here
+/// so the next frame does not rewrite disconnect history.
+struct OmiAudioOutageMemory {
+    private var revision = Int.min
+    private var start: Int64?
+
+    mutating func start(revision: Int, read: () -> Int64?) -> Int64? {
+        if self.revision == revision { return start }
+        let value = read()
+        self.revision = revision
+        self.start = value
+        return value
+    }
+
+    mutating func noteCleared(revision: Int) {
+        self.revision = revision
+        self.start = nil
+    }
+}
+
+/// A failed outage-history rewrite must not run again on the next audio frame.
+/// The first attempt is immediate; retries wait one second. Success clears the gate.
+struct OmiOutagePersistGate {
+    static let retryIntervalMs: Int64 = 1_000
+    private var notBeforeMs: [String: Int64] = [:]
+
+    mutating func allow(_ uuid: String, nowMs: Int64) -> Bool {
+        guard let gate = notBeforeMs[uuid] else { return true }
+        return nowMs >= gate
+    }
+
+    mutating func failed(_ uuid: String, nowMs: Int64) {
+        notBeforeMs[uuid] = nowMs + Self.retryIntervalMs
+    }
+
+    mutating func succeeded(_ uuid: String) {
+        notBeforeMs[uuid] = nil
+    }
+}
+
+enum OmiWidgetReloadPolicy {
+    static let batteryWidgetKind = "OmiBatteryWidget"
+
+    struct BatteryInfo: Equatable {
+        var deviceName: String
+        var batteryLevel: Int
+        var deviceType: String
+        var isConnected: Bool
+    }
+
+    static func batteryInfo(deviceName: String?, batteryLevel: Int?, deviceType: String?, isConnected: Bool?) -> BatteryInfo {
+        BatteryInfo(
+            deviceName: deviceName ?? "Omi",
+            batteryLevel: batteryLevel ?? -1,
+            deviceType: deviceType ?? "omi",
+            isConnected: isConnected ?? false
+        )
+    }
+
+    /// Missing stored battery means the widget has never been published.
+    static func storedBatteryInfo(_ defaults: UserDefaults) -> BatteryInfo? {
+        guard defaults.object(forKey: "widget_battery_level") != nil else { return nil }
+        return BatteryInfo(
+            deviceName: defaults.string(forKey: "widget_device_name") ?? "Omi",
+            batteryLevel: defaults.integer(forKey: "widget_battery_level"),
+            deviceType: defaults.string(forKey: "widget_device_type") ?? "omi",
+            isConnected: defaults.bool(forKey: "widget_is_connected")
+        )
+    }
+
+    static func shouldWrite(_ previous: BatteryInfo?, _ next: BatteryInfo) -> Bool {
+        previous != next
+    }
+
+    static func storedFlag(_ defaults: UserDefaults, key: String) -> Bool? {
+        guard defaults.object(forKey: key) != nil else { return nil }
+        return defaults.bool(forKey: key)
+    }
+
+    static func shouldWriteFlag(stored: Bool?, next: Bool) -> Bool { stored != next }
+
+    static func shouldWriteDocument(stored: String?, next: String?) -> Bool { stored != next }
+}
+
+enum WatchSessionWakePolicy {
+    /// Account-only context is what battery and device-info polls repeat.
+    /// A context that carries a command (`method`) is delivery, so it is sent
+    /// again. Identical account context is not: `updateApplicationContext`
+    /// still wakes the watch when the dictionary has not changed.
+    static func shouldPushContext(_ context: [String: Any], previous: [String: Any]?) -> Bool {
+        if context["method"] != nil { return true }
+        guard let previous else { return true }
+        return !NSDictionary(dictionary: context).isEqual(previous)
+    }
+
+    /// An activated session with no paired watch app must not queue
+    /// `transferUserInfo` or application context. Those transfers sit until
+    /// a watch appears and wake the phone to retry them.
+    static func shouldContactWatch(activated: Bool, paired: Bool, watchAppInstalled: Bool) -> Bool {
+        activated && paired && watchAppInstalled
+    }
+
+    static let watchInfoRequestMinimumInterval: TimeInterval = 30
+
+    static func shouldRequestWatchInfo(lastRequest: Date?, now: Date) -> Bool {
+        guard let lastRequest else { return true }
+        return now.timeIntervalSince(lastRequest) >= watchInfoRequestMinimumInterval
+    }
+}

@@ -276,7 +276,8 @@ void main() {
       final rows = [synced, miss, ring, refused, accepted, live];
 
       expect(storageClearTargets(rows, StorageClearScope.uploaded), [synced]);
-      expect(storageClearTargets(rows, StorageClearScope.notUploaded), [miss, ring]);
+      expect(storageClearTargets(rows, StorageClearScope.notUploadedPhone), [miss]);
+      expect(storageClearTargets(rows, StorageClearScope.notUploadedOmi), [ring]);
       expect(storageClearTargets(rows, StorageClearScope.all), [synced, miss, ring, refused]);
     });
 
@@ -290,6 +291,8 @@ void main() {
       expect(amounts.phonePendingSeconds, 600);
       expect(amounts.devicePendingSeconds, 7200);
       expect(amounts.pendingCount, 2);
+      expect(amounts.phonePendingCount, 1);
+      expect(amounts.devicePendingCount, 1);
 
       expect(amounts.unuploadedSeconds, 7800);
 
@@ -305,6 +308,7 @@ void main() {
       final reading = StorageAmounts.of([wal(WalStatus.miss, seconds: 600)], freshDeviceSeconds: 39600);
       expect(reading.devicePendingSeconds, 39600);
       expect(reading.pendingCount, 2);
+      expect(reading.devicePendingCount, 1);
     });
 
     test('a rebuilt ring row counts as left only beyond what the clear itself could record', () {

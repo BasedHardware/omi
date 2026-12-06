@@ -34,7 +34,7 @@ from database.batch_privacy_attempt import batch_privacy_attempt, with_batch_pri
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_shadow_hook import shadow_from_env
 from database.batch_pipeline_staging import reap
-from utils.batch_pipeline import commit_wake
+from utils.batch_pipeline import commit_wake, followup_push, projection_followup_recent
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.live import drain_recordings
 from utils.batch_pipeline.projection import HELD_PARTIAL_PAGE, Projector, Walk, error_type
@@ -114,6 +114,11 @@ class Serving:
         # A non-serving legacy /metrics process still runs idempotent maintenance,
         # but must not hold the lease used by the serving supervisor.
         self.legacy_metrics_leader = legacy_metrics_leader
+        # Rule batch_followup_recent_read: the follow-up scheduler's read of recent commits runs only
+        # where the last periodic pass held the maintenance lease (see ``reconcile``).
+        self.recent_lead = projection_followup_recent.RecentLead()
+        if projector is not None:
+            projector.followup_recent_lead = self.recent_lead
         self.held_dead_letter = HeldDeadLetter(store, metrics=metrics)
         self.projection_held_dead_letter = ProjectionHeldDeadLetter(store, metrics=metrics)
         self.merge = OrderedMerge(store, metrics=metrics)
@@ -196,6 +201,7 @@ class Serving:
         if self.projector:
             if walk.followups:
                 await self.projector.start_followups(walk.followups, discover=False)
+            await followup_push.flush(self.projector)
             if getattr(self.projector, 'owes_index', False) is True:
                 self.projector.schedule_index_flush(owner_id)
         return walk
@@ -225,11 +231,16 @@ class Serving:
         # Walk-owed follow-ups keep the drain scheduled until they are queued.
         owes = getattr(self.projector, 'owes_followups', False) is True
         if self.projector:
+            # The recent-commits read needs the scheduler's pass even when the sweep saw no async row.
+            # Only a periodic pass makes it: a request (POST /reconcile) never starts the read.
+            recent = periodic and not owner_only and self.recent_lead.current() and projection_followup_recent.rule_on()
             if owner_only:
                 if priority:
                     await self.projector.start_followups(priority, discover=False)
-            elif priority or self.projector.has_async_followups or owes:
-                await self.projector.start_followups(priority or ())
+            elif priority or self.projector.has_async_followups or owes or recent:
+                # The keyword is passed only when set, so a pass with the rule off calls as before.
+                await self.projector.start_followups(priority or (), **({'recent': True} if recent else {}))
+            await followup_push.flush(self.projector)
         # A recovery wake may leave a durable owner continuation, but it must
         # not consume the process-wide queue of owners discovered by a sweep.
         # The periodic maintenance owner starts those drains on its next pass.
@@ -318,7 +329,10 @@ class Serving:
         # maintenance on the separate lease so they cannot retain the
         # supervisor's expiry lease while omitting its tick.
         maintenance_leader = self._maintenance_leader(run_held_expiry=run_held_expiry)
-        if self._leads(periodic, leader=maintenance_leader):
+        leads = self._leads(periodic, leader=maintenance_leader)
+        if periodic:
+            self.recent_lead.note(leads and projection_followup_recent.elected(maintenance_leader), maintenance_leader)
+        if leads:
             maintenance_options = {}
             if maintenance_leader is not self.leader:
                 maintenance_options['maintenance_leader'] = maintenance_leader

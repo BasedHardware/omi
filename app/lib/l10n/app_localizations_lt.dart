@@ -9,6 +9,13 @@ class AppLocalizationsLt extends AppLocalizations {
   AppLocalizationsLt([String locale = 'lt']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Bendrinti įrašymo patikimumo ataskaitas';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Siųskite įrašymo laiką, įkėlimo būseną ir įrenginio būklę „Omi“ pagalbai, kad ji galėtų ištirti dingusius įrašus. Ataskaitose nėra garso ar išklotinių.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Seanso laikas baigėsi — prisijunkite dar kartą.';
 
   @override
@@ -215,6 +222,36 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'Paspauskite Sinchronizuoti, kad pradėtumėte';
+
+  @override
+  String get pendantStopQuestionTitle => 'Kodėl nustojote nešioti savo pakabuką?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Nepatogu nešioti';
+
+  @override
+  String get pendantStopReasonHabit => 'Pamiršdavau arba įprotis taip ir nesusidarė';
+
+  @override
+  String get pendantStopReasonCharging => 'Įkrovimas kelia per daug rūpesčių';
+
+  @override
+  String get pendantStopReasonValue => 'Nepakankamai naudingas';
+
+  @override
+  String get pendantStopReasonDevice => 'Įrenginio problema';
+
+  @override
+  String get pendantStopReasonOther => 'Kita';
+
+  @override
+  String get pendantStopOptionalNote => 'Pridėti pastabą (neprivaloma)';
+
+  @override
+  String get pendantStopSendNote => 'Siųsti pastabą';
+
+  @override
+  String get pendantStopQuestionThanks => 'Dėkojame, kad pasidalinote savo atsiliepimu';
 
   @override
   String get pendantNotConnected => 'Pakabukas neprijungtas. Prijunkite, kad sinchronizuotumėte.';
@@ -1422,9 +1459,6 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'Omi yra nemokama. Už transkribavimą mokate tiesiogiai savo teikėjui.';
-
-  @override
-  String get freeMinutesMonth => '300 nemokamų minučių per mėnesį įtraukta. Neribota su ';
 
   @override
   String get omiUnlimited => 'Omi Unlimited';
@@ -9160,7 +9194,10 @@ class AppLocalizationsLt extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinchronizavimas trumpam pristabdytas — jis bus tęsiamas automatiškai';
 
   @override
-  String get syncCardBackendBusy => 'Omi serveriai užimti — jūsų įrašai bus sinchronizuoti, kai atsilaisvins pajėgumai';
+  String get syncCardBackendBusy => 'Įkėlimai kol kas pristabdyti';
+
+  @override
+  String get syncCardPausedOnPhone => 'Jūsų garso įrašai išsaugoti šiame telefone.';
 
   @override
   String get unableToDetermineFirmwareVersion =>
@@ -11741,12 +11778,6 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Pasirinkti žmones';
-
-  @override
-  String get cleanUpEllipsis => 'Sutvarkyti…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -11942,6 +11973,19 @@ class AppLocalizationsLt extends AppLocalizations {
   @override
   String siriShortcutsSearchHint(String searchPhrase) {
     return ' Taip pat galite pasakyti „$searchPhrase for what I did today“.';
+  }
+
+  @override
+  String get updateOmi => 'Atnaujinti Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return '$version versija paruošta';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version paruošta';
   }
 
   @override
@@ -13285,6 +13329,9 @@ class AppLocalizationsLt extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Naujausi AI modeliai';
 
   @override
+  String get paywallTrialProofLabel => 'Ką sako žmonės';
+
+  @override
   String get paywallTrialFeatureAsk => 'Neribotas Ask Omi';
 
   @override
@@ -13325,9 +13372,6 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get connectAnAgent => 'Prijungti agentą';
-
-  @override
-  String get connectAnAgentSubtitle => 'Gaukite sąrankos užklausą Claude, ChatGPT, Codex ar bet kuriam agentui';
 
   @override
   String syncCardSyncingAmount(String amount) {
@@ -13377,7 +13421,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Garso failai';
 
   @override
-  String get syncDetailsServerJobs => 'Serverio užduotys (atlikta / iš viso)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Įkelti failai, kurių rezultatų dar laukiama';
 
   @override
   String get syncDetailsCopy => 'Kopijuoti informaciją palaikymo komandai';
@@ -13564,29 +13608,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get activityAttentionSemantics => 'Veikla, reikalauja dėmesio';
 
   @override
-  String get connectAgentHeadline => 'Naudokite savo Omi atmintį ChatGPT ir savo DI agentuose';
-
-  @override
-  String get connectAgentIntro =>
-      'Prijunkite vieną kartą. Tada klauskite jų apie savo pokalbius, prisiminimus ir užduotis.';
-
-  @override
-  String get connectAgentOneTap => 'Vienu palietimu';
-
-  @override
-  String get connectAgentComputerAgents => 'Agentai su savo kompiuteriu';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'Nukopijuokite vieną užklausą. Omi sukuria raktą tik tam agentui ir saugiai jį išsiunčia.';
-
-  @override
-  String get connectAgentOtherAgent => 'Kitas agentas';
-
-  @override
-  String get connectAgentKeyActive => 'Raktas aktyvus';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'Paskutinį kartą naudota $time';
   }
@@ -13604,26 +13625,13 @@ class AppLocalizationsLt extends AppLocalizations {
   String get connectChatGptTitle => 'Prijungti ChatGPT';
 
   @override
-  String get connectChatGptSubtitle =>
-      'Užtrunka apie 30 sekundžių. Patvirtinate tai ChatGPT, ir veikia jūsų telefone bei kompiuteryje.';
-
-  @override
   String get connectChatGptStepOpen => 'Atidarome Omi ChatGPT';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPT atsidaro tiesiai Omi programos puslapyje.';
 
   @override
   String get connectChatGptStepApprove => 'Palieskite „Prijungti“, tada prisijunkite prie Omi';
 
   @override
-  String get connectChatGptStepApproveBody => 'Naudokite tą pačią paskyrą, kurią naudojate čia.';
-
-  @override
   String get connectChatGptStepReturn => 'Grįžkite į Omi';
-
-  @override
-  String get connectChatGptStepReturnBody => 'Ryšį patikriname automatiškai.';
 
   @override
   String get openChatGpt => 'Atidaryti ChatGPT';
@@ -13661,25 +13669,9 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'Įklijuokite vieną užklausą. $name pats nustato Omi savo kompiuteryje.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle =>
-      'Įklijuokite vieną užklausą. Jūsų agentas pats nustato Omi savo kompiuteryje.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return 'Raktas „$name“ sukurtas';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'Užklausoje yra vienkartinė nuoroda, o ne pats raktas. Ji atsidaro vieną kartą ir nustoja galioti po 1 valandos. Raktą čia galite atšaukti bet kada.';
-
-  @override
-  String get connectAgentPreparing => 'Kuriamas raktas ir saugi nuoroda…';
 
   @override
   String get connectAgentPrepareFailed => 'Nepavyko sukurti rakto. Patikrinkite ryšį ir bandykite dar kartą.';
@@ -13688,16 +13680,8 @@ class AppLocalizationsLt extends AppLocalizations {
   String get copyPrompt => 'Kopijuoti užklausą';
 
   @override
-  String get connectAgentNewLink => 'Nuoroda nebegalioja? Sukurkite naują';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name prijungtas';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$name turi Omi raktą. Atšaukite jį, kad nutrauktumėte prieigą. Vėl prijungti galite bet kada.';
   }
 
   @override
@@ -13711,41 +13695,10 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'Klausti apie šį pokalbį';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'Atidaro ChatGPT su paruoštu klausimu. Pokalbį jis suranda per Omi, todėl nereikia įklijuoti nuorašo.';
-
-  @override
-  String get askYourQuestion => 'Jūsų klausimas';
-
-  @override
-  String get askSuggestFollowUp => 'Paruošk tolesnio laiško juodraštį pagal šį pokalbį.';
-
-  @override
-  String get askSuggestCommitments => 'Ką pažadėjau šiame pokalbyje?';
-
-  @override
-  String get askSuggestDoc => 'Paversk šį pokalbį trumpu dokumentu.';
-
-  @override
-  String get askInChatGpt => 'Klausti ChatGPT';
-
-  @override
-  String get copyForAnyApp => 'Kopijuoti bet kuriai programai';
-
-  @override
-  String get askConnectChatGptFirst => 'Vieną kartą prijunkite ChatGPT, kad galėtumėte jo klausti apie savo pokalbius.';
-
-  @override
   String get reconnect => 'Prisijungti iš naujo';
 
   @override
   String get chatGptNeedsReconnect => 'Reikia daugiau prieigos. Prisijunkite iš naujo, kad ištaisytumėte.';
-
-  @override
-  String get connectAgentWaiting => 'Laukiama, kol agentas panaudos savo raktą';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -15327,6 +15280,27 @@ class AppLocalizationsLt extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString nemokamų minučių',
+      one: '$limitString nemokamos minutės',
+    );
+    return 'Panaudota $usedString iš $_temp0';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Atsinaujina $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'Išnaudojote šio mėnesio $minutes min.';
   }
@@ -15676,6 +15650,24 @@ class AppLocalizationsLt extends AppLocalizations {
       'Kai kurie įrašai dar yra jūsų įrenginyje. Leiskite jiems užbaigti sinchronizavimą į telefoną, tada pradėkite atnaujinimą.';
 
   @override
+  String get deleteFromServerTitle => 'Ištrinti visur?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Šis įrašas įkeltas, bet dar nepaverstas tekstu. Jį ištrynus visam laikui ištrinama ir kopija Omi serveriuose, todėl jis niekada nebus paverstas tekstu. To negalima atšaukti.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Jau paverstas tekstu. Norėdami pašalinti, ištrinkite jo pokalbį.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Šis įrašas ir toliau bus apdorojamas. Galėsi ištrinti pokalbį, kai jis pasirodys.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Ištrynus čia, kopija pašalinama iš telefono. Jau transkribuotų įrašų pokalbiai išlieka.';
+
+  @override
   String get batteryRestartToRefresh => 'Paleiskite Omi iš naujo, kad atnaujintumėte';
 
   @override
@@ -15716,17 +15708,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get storageNotUploadedTitle => 'Dar neįkelta';
 
   @override
-  String get storageOnThisPhone => 'Šiame telefone';
-
-  @override
-  String get storageOnYourOmi => 'Jūsų Omi įrenginyje';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Šiame telefone $phone · Jūsų Omi įrenginyje $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Ištrynus, šis garsas prarandamas negrįžtamai.';
 
   @override
@@ -15739,11 +15720,6 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get storageFreeUpMessage => 'Pašalina šio telefono kopiją jau transkribuoto garso. Jūsų pokalbiai išlieka.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Ištrinti $duration garso?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16175,28 +16151,13 @@ class AppLocalizationsLt extends AppLocalizations {
   String get connectClaudeTitle => 'Prijungti Claude';
 
   @override
-  String get connectClaudeSubtitle =>
-      'Tai užtruks apie minutę. Pridėkite Omi prie Claude vieną kartą ir jis veiks telefone bei kompiuteryje.';
-
-  @override
   String get connectClaudeStepCopy => 'Nukopijuosime Omi serverio nuorodą';
-
-  @override
-  String get connectClaudeStepCopyBody => 'Kai atsidarys Claude, nuoroda jau bus iškarpinėje.';
 
   @override
   String get connectClaudeStepAdd => 'Įklijuokite ją į tinkintą jungtį';
 
   @override
-  String get connectClaudeStepAddBody =>
-      'Claude atidarys tinkintos jungties pridėjimo formą. Pavadinkite ją Omi ir įklijuokite nuorodą.';
-
-  @override
   String get connectClaudeStepApprove => 'Palieskite „Pridėti“, tada „Prisijungti“ ir prisijunkite prie Omi';
-
-  @override
-  String get connectClaudeStepApproveBody =>
-      'Naudokite tą pačią paskyrą kaip čia, tada grįžkite. Ryšį patikrinsime automatiškai.';
 
   @override
   String get connectClaudeOpen => 'Kopijuoti nuorodą ir atidaryti Claude';
@@ -16211,33 +16172,9 @@ class AppLocalizationsLt extends AppLocalizations {
   String get disconnectClaudeMessage => 'Claude nebegalės skaityti jūsų Omi prisiminimų, pokalbių ar užduočių.';
 
   @override
-  String get connectAiPromptTitle => 'Prijunkite Omi prie jau naudojamo DI';
-
-  @override
-  String get connectAiPromptSubtitle =>
-      'Prijunkite vieną kartą ir klauskite apie pokalbius, prisiminimus bei užduotis.';
-
-  @override
-  String get connectAiPromptChatGptDetail => 'Vienas palietimas';
-
-  @override
-  String get connectAiPromptClaudeDetail => 'Apie minutę';
-
-  @override
-  String get connectAiPromptNoAiTools => 'Nenaudoju DI įrankių';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'Jei Claude paprašys OAuth kliento ID, įveskite $clientId, o kliento paslaptį palikite tuščią.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return 'Prijungti galite bet kada: Nustatymai › $destination.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor ir kiti';
 
   @override
   String get connectAiPromptGearHint => 'Nustatymuose bet kada prijunkite ChatGPT, Claude ar savo agentus.';
@@ -16259,4 +16196,659 @@ class AppLocalizationsLt extends AppLocalizations {
   String paywallTrialFirstChargeOn(String date) {
     return 'Jei pradėsite šiandien, pirmas mokėjimas apie $date';
   }
+
+  @override
+  String get storageDeleteFromPhone => 'Ištrinti iš šio telefono';
+
+  @override
+  String get storageDeleteFromOmi => 'Ištrinti iš savo Omi';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Ištrinti $duration iš šio telefono?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Ištrinti $duration iš savo Omi?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Jūsų įrenginiai';
+
+  @override
+  String get pairingYourDevicesHint => 'Palieskite įrenginį, kurį norite prijungti.';
+
+  @override
+  String get pairingDeviceNearby => 'Netoliese';
+
+  @override
+  String get pairingDeviceNotNearby => 'Ne netoliese';
+
+  @override
+  String get pairingDeviceChecking => 'Tikrinama…';
+
+  @override
+  String get pairingDeviceCurrent => 'Dabartinis įrenginys';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Nepavyko prisijungti';
+
+  @override
+  String get pairingDeviceOptions => 'Įrenginio parinktys';
+
+  @override
+  String get pairingRemoveDevice => 'Pašalinti iš Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Nepavyko pašalinti šio įrenginio. Bandykite dar kartą arba pašalinkite jį skiltyje Nustatymai > Omi > Priedai.';
+
+  @override
+  String get pairingPairNewDevice => 'Susieti naują įrenginį';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Nerandate sąraše? Įjunkite įrenginį, laikykite jį šalia telefono ir susiekite kaip naują įrenginį.';
+
+  @override
+  String get voiceSetupTitle => 'Išmokykite Omi atpažinti balsus';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total atlikta';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Balso atpažinimas įjungtas';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Omi atpažįsta balsus: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Jūsų balsas';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi pažįsta jūsų balsą';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Kad Omi niekada nesupainiotų jūsų su kitu žmogumi';
+
+  @override
+  String get voiceSetupCloudAudio => 'Garso įrašai debesyje';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Įrašai išsaugomi, kad Omi galėtų iš jų mokytis';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi mokosi kiekvieno balso iš išsaugotų įrašų';
+
+  @override
+  String get voiceSetupRemember => 'Įsiminti įvardytų žmonių balsus';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi išsaugo trumpą kiekvieno jūsų įvardyto žmogaus balso pavyzdį';
+
+  @override
+  String get voiceSetupRememberTodo => 'Įvardijus žmogų, Omi išsaugo trumpą jo balso pavyzdį';
+
+  @override
+  String get voiceSetupTurnOn => 'Įjungti';
+
+  @override
+  String get voiceSetupTeach => 'Išmokyti Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Įjunkite, kad kitą kartą Omi atpažintų $name.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Garso įrašai debesyje išjungti';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi mokosi balsų iš išsaugotų įrašų. Įjunkite garso įrašus debesyje, kad Omi galėtų atpažinti $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Balsas neišsaugotas';
+
+  @override
+  String get personVoiceSection => 'Balsas';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi atpažįsta $name balsą';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi mokosi $name balso…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Balso pavyzdžio dar nėra';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Pažymėkite $name pokalbyje ir Omi išsaugos trumpą jo balso pavyzdį.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Dar apie $seconds s aiškios $name kalbos turėtų pakakti.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi reikia ir $name balso pavyzdžio. Pirmiausia užbaikite balso sąranką skiltyje „Žmonės“.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi reikia ir $name balso pavyzdžio. Pažymėkite šį žmogų pokalbyje.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Nepavyko ištrinti visų: $deleted/$total ištrinta. Bandykite dar kartą, kad ištrintumėte likusius.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi šiuo metu įrašo pokalbį. Užbaikite jį: Omi išsaugos kaip įprastai, tada klausysis jūsų balso.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Baigti pokalbį ir mokyti';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Nepavyko užbaigti pokalbio. Bandykite dar kartą.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Pokalbyje nurodykite žmogaus vardą, ir Omi išmoks atpažinti to žmogaus balsą';
+
+  @override
+  String get storageOnThisPhone => 'Šiame telefone';
+
+  @override
+  String get storageOnYourOmi => 'Jūsų Omi įrenginyje';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Šiame telefone $phone · Jūsų Omi įrenginyje $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Ištrinti $duration garso?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration telefone';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Viršytas šio mėnesio debesijos minučių limitas. Telefonas nemokamai transkribuos įrašą, kol krausis.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Šiame telefone vyksta transkribavimas…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Ruošiama transkribavimo telefone funkcija';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Prisijunkite prie „Wi-Fi“, kad nustatytumėte transkribavimą telefone';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Šis telefonas negali transkribuoti įrašo. Naudokite šio mėnesio minutes arba atnaujinkite planą.';
+
+  @override
+  String get processOnPhoneNow => 'Transkribuoti telefone dabar';
+
+  @override
+  String get useThisMonthsMinutes => 'Naudoti šio mėnesio minutes';
+
+  @override
+  String get phoneKeptUploadStarted => 'Įkeliama naudojant šio mėnesio minutes';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return 'Laukia $duration';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'Apdorojant dabar naudojamos šio mėnesio minutės, pradedant nuo naujausių įrašų.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Apdorojama';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Apdorojama $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Apdorojama $processed. $left netilpo į šio mėnesio minutes.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Šį mėnesį minučių nebeliko';
+
+  @override
+  String get heldProcessNothingWaiting => 'Nėra laukiančių įrašų, kuriuos būtų galima apdoroti';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Laukiama, kol atsinaujins minutės';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Nemokamai apdorojama, kai $date atnaujinamos jūsų minutės';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Nemokamai apdorojama po $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Nemokamai apdorojama, kai $date atnaujinamos jūsų minutės. Apdorokite dabar naudodami šio mėnesio minutes arba atnaujinkite planą.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Nemokamai apdorojama po $date, arba atnaujinkite planą ir apdorokite dabar';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'Atsisiųsti tik kraunant';
+
+  @override
+  String get onDeviceModelChoice => 'Modelis';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'Kiekvienas modelis palaiko skirtingas kalbas. Atsisiunčiamas tik jūsų naudojamas modelis.';
+
+  @override
+  String get onDeviceModelAuto => 'Automatinis';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Automatinis ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Parenka modelį pagal transkripcijos kalbą. Naudojate $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 Europos kalbos, įskaitant anglų, ispanų, prancūzų, vokiečių, italų, portugalų, lenkų, olandų, rusų ir ukrainiečių.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Kinų, kantoniečių, japonų, korėjiečių ir anglų kalbos.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody => 'Beveik 100 kalbų. Naudokite šį modelį, jei kiti nepalaiko jūsų kalbos.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Beveik 100 kalbų. Mažesnis ir greitesnis, bet ne toks tikslus.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Šiame telefone yra mažiau nei 6 GB atminties, todėl vietoj didesnių modelių naudojamas Whisper base.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Perjungti kalbos modelį?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Dabartinis modelis bus ištrintas iš šio telefono, o $model ($size) bus atsisiųstas.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Perjungti';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Norėdami atnaujinti, padėkite Omi ant įkroviklio. Baterijos rodmenys gali būti neaktualūs.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Vis jungiamasi · laikykite jį šalia telefono';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Palieskite, kad bandytumėte dar kartą';
+
+  @override
+  String get pairingStopConnecting => 'Stabdyti jungimąsi';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Nėra netoliese ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Įrašyta';
+
+  @override
+  String get recapRecordedExplainer => 'Šios santraukos pokalbiuose įrašyta kalba.';
+
+  @override
+  String get recapScreenTimeTitle => 'Ekrano laikas';
+
+  @override
+  String get recapScreenTimeExplainer => 'Iš „Omi for Mac“. Pertraukos, ilgesnės nei 5 minutės, neįskaičiuojamos.';
+
+  @override
+  String get recapNoMemories => 'Šioje santraukoje naujų prisiminimų nėra.';
+
+  @override
+  String get recapNoTasks => 'Šioje santraukoje naujų užduočių nėra.';
+
+  @override
+  String get newOwnerOfferTitle => 'Prieš išeidami';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Gaukite pirmuosius Omi Pro metus už vienkartinę kainą naujiems savininkams.';
+
+  @override
+  String get newOwnerOfferPeriod => 'už pirmuosius metus';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Vėliau $regular/metus. Atšaukite bet kada.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Pasiūlymas baigiasi $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Pasinaudoti pasiūlymu';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Šiandien nuskaičiuojama $price. Atnaujinama už $regular/metus, nebent atšauksite skiltyje „Nustatymai > Planas ir naudojimas“.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pirmieji Pro metai už $price iki $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Paskutinė naujo savininko kainos diena';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Pirmųjų Pro metų kaina $price galioja iki $date';
+  }
+
+  @override
+  String get connectAgentAdd => 'Pridėti agentą';
+
+  @override
+  String get connectAgentAddTitle => 'Pridėti agentą';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, mano asistentas…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Įveskite agento pavadinimą.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Naudokite ne daugiau kaip $max ženklų.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Naudokite pavadinimą be „(Omi app)“.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'Agentas, vardu $name, jau susietas. Vietoj to atverkite jį iš sąrašo.';
+  }
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Raktas nukopijuotas. Įklijuokite jį tik į agento slaptos informacijos saugyklą, tada išvalykite mainų sritį.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Kopijuoti patį raktą?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Šį raktą turintis bet kas gali skaityti jūsų Omi prisiminimus ir pokalbius, kol jį atšauksite. Įklijuokite jį tik į $name slaptos informacijos saugyklą, niekada – į pokalbį.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Kopijuoti raktą';
+
+  @override
+  String get connectAgentKeyWhat => 'Raktas';
+
+  @override
+  String get connectAgentYourAgents => 'Kiti agentai';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'Atjungti $name?';
+  }
+
+  @override
+  String get connectMuseStepPrompt => 'Įklijuokite užklausą į Muse';
+
+  @override
+  String get connectMuseStepClientId => 'Įveskite Omi kliento ID';
+
+  @override
+  String get connectMuseStepApprove => 'Atverkite nuorodą ir prisijunkite prie Omi';
+
+  @override
+  String get connectMuseCopyClientId => 'Kopijuoti kliento ID';
+
+  @override
+  String get connectMuseClientIdWhat => 'Kliento ID';
+
+  @override
+  String get homeAgentCardTitle => 'Prijunkite prie Omi DI įrankius, kuriuos jau naudojate';
+
+  @override
+  String get onboardingAiToolsTitle => 'Kurią DI naudojate?';
+
+  @override
+  String get onboardingAiToolsOther => 'Kita';
+
+  @override
+  String get connectAgentAgents => 'Agentai';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Laukiama prisijungimo';
+
+  @override
+  String get connectAgentLinkOnce => 'Nuoroda veikia tik vieną kartą ir galioja 1 valandą.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Nauja nuoroda';
+
+  @override
+  String get onboardingAiToolsNone => 'Nenaudoju DI įrankių';
+
+  @override
+  String get onboardingAiToolsPick => 'Pasirinkite vieną, kad prijungtumėte jį prie Omi.';
+
+  @override
+  String get deviceLinkNotConnected => 'Neprisijungęs';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Neprisijungęs nuo $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device nėra netoliese';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Padėkite arčiau arba patikrinkite, ar jis įkrautas';
+
+  @override
+  String get connectAgentIntroTitle => 'Prijunkite Omi prie savo DI agentų';
+
+  @override
+  String get onboardingAiToolsMemoryTitle => 'Suteikite savo DI atmintį';
+
+  @override
+  String get onboardingAgentExample1 => 'Prija prašo „Halvorsen“ sąskaitos iki ketvirtadienio. Parengti?';
+
+  @override
+  String get onboardingAgentExample2 => 'Markus nori aptarti kainas antradienį 10 val. Siųsti kvietimą?';
+
+  @override
+  String get onboardingAgentExample3 => 'Sutarties pratęsimas priklauso nuo įvedimo pataisos, sako Dana. Atsakyti?';
+
+  @override
+  String get onboardingAgentExample4 => 'Lena sakė, kad išvyka perkelta į Ašvilį. Pakeisti viešbučio rezervaciją?';
+
+  @override
+  String get onboardingAgentExample5 => 'Junui reikia saugumo anketos prieš pokalbį su „Acme“. Pradėti pildyti?';
+
+  @override
+  String get onboardingAgentExample6 => 'Valdybai reikia klientų nubyrėjimo, o ne pajamų duomenų. Perkurti suvestinę?';
+
+  @override
+  String get onboardingAgentExample7 => 'Tomas perkėlė jūsų pokalbį į trečiadienį. Iki tol prašo plano juodraščio.';
+
+  @override
+  String get onboardingAgentExample8 => 'Kendžis iki 14 d. nori atrinkti 5 kandidatus pokalbiui. Atrinkti?';
+
+  @override
+  String get onboardingAgentExample9 => 'Žadėjote Benui po pokalbio atsakyti dėl piloto kainos. Parengti atsakymą?';
+
+  @override
+  String get onboardingAgentExample10 => 'Rozos komandai iki pirmadienio peržiūros reikia rašytinio migracijos plano.';
+
+  @override
+  String get onboardingAgentExample11 => 'Mijos gimtadienis šeštadienį. Ji minėjo mėlyną striukę. Paieškoti?';
+
+  @override
+  String get onboardingAgentExample12 => 'Močiutei birželį sukaks 90. Priminti tą savaitę jai paskambinti?';
+
+  @override
+  String get onboardingAgentExample13 => 'Jonas gimtadieniui nori raudono roboto konstruktoriaus. Paieškoti?';
+
+  @override
+  String get onboardingAgentExample14 => 'Keiko koncertuoja ketvirtadienį 18 val. Perkelti jūsų skambutį?';
+
+  @override
+  String get onboardingAgentExample15 => 'Ravio sesuo atvyksta penktadienį. Pasiūlyti vakarienės idėjų keturiems?';
+
+  @override
+  String get onboardingAgentExample16 => 'Jūsų metinės 14 d., o Maren nori plokštelių grotuvo.';
+
+  @override
+  String get onboardingAgentExample17 => 'Hana prašė jūsų duonos raugo recepto. Nusiųsti?';
+
+  @override
+  String get onboardingAgentExample18 => 'Mamai balandį sukaks 60. Pradėti planuoti kelionę į Kiotą?';
+
+  @override
+  String get onboardingAgentExample19 => 'Žadėjote Nur atsiųsti Eid šventės nuotraukas. Pasidalyti dabar?';
+
+  @override
+  String get onboardingAgentExample20 => 'Devas atskrenda penktadienį 9.40. Žadėjote jį pasiimti. Įrašyti?';
+
+  @override
+  String get onboardingAgentExample21 => 'Santechnikas atvyks antradienį tarp 8 ir 12 val. Rezervuoti rytą?';
+
+  @override
+  String get onboardingAgentExample22 => 'Mechanikas sakė, kad stabdžiai kainuos 640 \$, keisti iki kovo. Priminti?';
+
+  @override
+  String get onboardingAgentExample23 =>
+      'Ponia Okafor sakė, kad išvykos anketą reikia atiduoti iki pirmadienio. Priminti?';
+
+  @override
+  String get onboardingAgentExample24 => 'Nuo vasario 1 d. nuoma padidės iki 1 850 \$. Patikrinti pranešimo datą?';
+
+  @override
+  String get onboardingAgentExample25 => 'Sakėte, kad baigėsi kiaušiniai ir avižų pienas. Įtraukti į sąrašą?';
+
+  @override
+  String get onboardingAgentExample26 => 'Jūsų pasas galioja iki gegužės. Pradėti paso keitimą?';
+
+  @override
+  String get onboardingAgentExample27 => 'Pianino pamokos ketvirtadieniais 16.15. Pakeisti Majos paėmimo laiką?';
+
+  @override
+  String get onboardingAgentExample28 => 'Veterinaras sakė, kad Biskvitą reikia skiepyti kovo 3 d. Užregistruoti?';
+
+  @override
+  String get onboardingAgentExample29 => 'Leidimų skyrius penktadienį užsidaro 16 val. Eiti ketvirtadienį?';
+
+  @override
+  String get onboardingAgentExample30 => 'Buhalteris prašo kvitų iki sausio 31 d. Sukurti aplanką?';
+
+  @override
+  String get onboardingAgentExample31 => 'Minėjote, kad norite mokytis portugalų kalbos. Skirti 10 min. per dieną?';
+
+  @override
+  String get onboardingAgentExample32 => 'Sakėte, kad 5-ojoje gatvėje geriausias rameno baras mieste. Išsaugojau.';
+
+  @override
+  String get onboardingAgentExample33 => 'Šią savaitę triskart minėjote maratoną. Parengti treniruočių planą?';
+
+  @override
+  String get onboardingAgentExample34 => 'Trise rekomendavo tą pačią knygą apie Kiotą. Įtraukiau į skaitinių sąrašą.';
+
+  @override
+  String get onboardingAgentExample35 => 'Žadėjote perskambinti tėčiui. Rezervuoti 20 min. sekmadienį?';
+
+  @override
+  String get onboardingAgentExample36 => 'Išsaugojau jūsų idėją iš kelio namo – maža biblioteka fojė.';
+
+  @override
+  String get onboardingAgentExample37 => 'Ketvirtadienį norite paklausti Majos apie darbą. Parengti užrašus?';
+
+  @override
+  String get onboardingAgentExample38 => 'Parengiau paskaitos santrauką su trimis mintimis ir jūsų klausimu. Parodyti?';
+
+  @override
+  String get onboardingAgentExample39 => 'Per vakarienę sakėte, kad į Lisaboną vykote 2019 m., ne 2018 m. Patikrinti?';
+
+  @override
+  String get onboardingAgentExample40 => 'Per pasivaikščiojimą žadėjote Jen atsiųsti receptą. Siųsti dabar?';
+
+  @override
+  String get onboardingAgentExample41 => 'Dukra triskart klausė apie Mėnulį. Parengti vaikui suprantamą atsakymą?';
+
+  @override
+  String get onboardingAgentExample42 => 'Meistrą pavadinote „tuo vyruku su furgonu“. Rasti jo numerį?';
+
+  @override
+  String get onboardingAgentExample43 =>
+      'Koridoriuje sakėte „grįžkime prie biudžeto ketvirtadienį“. Įrašyti į kalendorių?';
+
+  @override
+  String get onboardingAgentExample44 => 'Šeštadienį planavote bėgti 5 km. Dar bėgsite? Priminti 6.30?';
+
+  @override
+  String get onboardingAgentExample45 => 'Anai sakėte, kad kelionės į Berlyną nebus. Atšaukti viešbučio rezervaciją?';
+
+  @override
+  String get onboardingAgentExample46 => 'Tailando restoranas užsidaro 22 val. Dabar 21.40. Paskambinti iš anksto?';
+
+  @override
+  String get onboardingAgentExample47 => 'Sakėte, kad bazilikas vysta. Priminti palaistyti?';
 }

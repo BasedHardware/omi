@@ -1,0 +1,301 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/services/sockets/listen_client_state.dart';
+import 'package:omi/services/wals/mobile_batch_buffer.dart';
+import 'package:omi/services/wals/mobile_batch_vad.dart';
+import 'package:omi/services/wals/mobile_standard_batch.dart';
+import 'package:omi/services/wals/wal.dart';
+import 'package:omi/utils/off_ui_isolate.dart';
+
+class _NoopVad implements MobileBatchVad {
+  @override
+  Future<double> probability(List<int> opus) async => 0;
+
+  @override
+  Future<void> close() async {}
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory directory;
+  late DateTime clock;
+
+  setUp(() async {
+    directory = await Directory.systemTemp.createTemp('mobile_batch_buffer_scan_');
+    clock = DateTime.utc(2026, 12, 6, 6, 0, 0);
+    ListenClientState.instance.resetForTest();
+  });
+
+  tearDown(() async {
+    if (await directory.exists()) {
+      await directory.delete(recursive: true);
+    }
+  });
+
+  test('below-budget initialize calls skip redundant worker rescans', () async {
+    // Seed Documents with non-batch WALs plus a small number of retained batch files
+    // well below the 50% watermark.
+    for (var i = 0; i < 20; i++) {
+      File('${directory.path}/audio_omi_opus_16000_1_fs160_$i.bin').writeAsBytesSync(List.filled(64, i));
+    }
+    File('${directory.path}/audio_omimobilebatch_opus_16000_1_fs320_100.bin').writeAsBytesSync(List.filled(10, 1));
+
+    final buffer = MobileBatchBuffer(
+      directory: directory,
+      maxFiles: 10,
+      maxBytes: 1024,
+      now: () => clock,
+      publish: (_) async {},
+    );
+    addTearDown(buffer.close);
+
+    final workersBefore = offUiIsolateWorkerCompletions;
+    await buffer.initialize();
+    expect(offUiIsolateWorkerCompletions, workersBefore, reason: 'cold start scans inline');
+
+    // Repeated re-initializations well below 50% of maxFiles/maxBytes must not
+    // spawn background workers.
+    for (var i = 0; i < 5; i++) {
+      clock = clock.add(const Duration(minutes: 5));
+      await buffer.initialize();
+    }
+    expect(offUiIsolateWorkerCompletions, workersBefore,
+        reason: 'incremental upper-bound accounting avoids full directory rescans below watermark');
+
+    // Writes increment usage and stay well below budget; still no worker rescans.
+    expect(buffer.append([1, 2, 3], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue);
+    buffer.seal();
+    await buffer.pending;
+    await buffer.initialize();
+    expect(offUiIsolateWorkerCompletions, workersBefore);
+  });
+
+  test('MobileStandardBatch reauthorization retries below budget do not trigger worker rescans', () async {
+    final buffer = MobileBatchBuffer(
+      directory: directory,
+      maxFiles: 10,
+      maxBytes: 1024,
+      now: () => clock,
+      publish: (_) async {},
+    );
+    final lane = MobileStandardBatch(
+      buffer: buffer,
+      loadVad: () async => _NoopVad(),
+      freeDiskBytes: () async => 0, // Keeps _ready=false so every authorize() retries _initialize().
+      visibility: ListenClientState.instance,
+      ownerUid: () => 'u',
+      now: () => clock,
+    );
+    addTearDown(lane.close);
+
+    final workersBefore = offUiIsolateWorkerCompletions;
+    lane.authorize(true);
+    await lane.pendingInitialization;
+    expect(offUiIsolateWorkerCompletions, workersBefore);
+
+    for (var i = 0; i < 4; i++) {
+      clock = clock.add(const Duration(minutes: 1));
+      lane.authorize(true);
+      await lane.pendingInitialization;
+    }
+    expect(offUiIsolateWorkerCompletions, workersBefore,
+        reason: 'repeated reauthorization retries below budget must not enumerate Documents');
+  });
+
+  test('near-budget rescans are throttled by rescanMinInterval and resume once elapsed', () async {
+    final retained = File('${directory.path}/audio_omimobilebatch_opus_16000_1_fs320_100.bin')
+      ..writeAsBytesSync(List.filled(10, 1));
+    final buffer = MobileBatchBuffer(
+      directory: directory,
+      maxFiles: 1,
+      maxBytes: 100,
+      rescanMinInterval: const Duration(minutes: 2),
+      now: () => clock,
+      publish: (_) async {},
+    );
+    addTearDown(buffer.close);
+
+    final workersBefore = offUiIsolateWorkerCompletions;
+    await buffer.initialize();
+    expect(offUiIsolateWorkerCompletions, workersBefore);
+
+    // First rescan at capacity runs immediately on a worker.
+    await buffer.initialize();
+    expect(offUiIsolateWorkerCompletions, workersBefore + 1);
+
+    // Subsequent calls within rescanMinInterval are throttled (no new worker scan).
+    clock = clock.add(const Duration(seconds: 30));
+    await buffer.initialize();
+    clock = clock.add(const Duration(seconds: 89));
+    await buffer.initialize();
+    expect(offUiIsolateWorkerCompletions, workersBefore + 1,
+        reason: 'repeated near-budget initialize calls inside rescanMinInterval skip rescanning');
+
+    // Once the interval elapses, a fresh worker rescan picks up external deletions.
+    retained.deleteSync();
+    clock = clock.add(const Duration(seconds: 1));
+    await buffer.initialize();
+    expect(offUiIsolateWorkerCompletions, workersBefore + 2);
+    expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue);
+  });
+
+  test('backwards clock jump never leaves rescan throttle stuck', () async {
+    File('${directory.path}/audio_omimobilebatch_opus_16000_1_fs320_100.bin').writeAsBytesSync(List.filled(10, 1));
+    final buffer = MobileBatchBuffer(
+      directory: directory,
+      maxFiles: 1,
+      rescanMinInterval: const Duration(minutes: 5),
+      now: () => clock,
+      publish: (_) async {},
+    );
+    addTearDown(buffer.close);
+
+    final workersBefore = offUiIsolateWorkerCompletions;
+    await buffer.initialize();
+    await buffer.initialize();
+    expect(offUiIsolateWorkerCompletions, workersBefore + 1);
+
+    // Clock jumps backwards by an hour: elapsed is negative, so throttle does not lock out rescans.
+    clock = clock.subtract(const Duration(hours: 1));
+    await buffer.initialize();
+    expect(offUiIsolateWorkerCompletions, workersBefore + 2);
+  });
+
+  test('burst of concurrent near-budget initialize calls coalesces to at most two worker runs', () async {
+    final retained = File('${directory.path}/audio_omimobilebatch_opus_16000_1_fs320_100.bin')
+      ..writeAsBytesSync(List.filled(10, 1));
+    final buffer = MobileBatchBuffer(
+      directory: directory,
+      maxFiles: 1,
+      now: () => clock,
+      publish: (_) async {},
+    );
+    addTearDown(buffer.close);
+    await buffer.initialize();
+
+    final workersBefore = offUiIsolateWorkerCompletions;
+    final calls = <Future<void>>[buffer.initialize()];
+    retained.deleteSync();
+    for (var i = 0; i < 6; i++) {
+      calls.add(buffer.initialize());
+    }
+    await Future.wait(calls);
+
+    expect(offUiIsolateWorkerCompletions - workersBefore, lessThanOrEqualTo(2),
+        reason: 'overlapping burst coalesces instead of spawning one worker per call');
+    expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue,
+        reason: 'coalesced trailing scan observes the deletion');
+  });
+
+  test('budget refusal recovers after throttled initialize and external deletion with zero writes', () async {
+    final retained = File('${directory.path}/audio_omimobilebatch_opus_16000_1_fs320_100.bin')
+      ..writeAsBytesSync(List.filled(10, 1));
+    final buffer = MobileBatchBuffer(
+      directory: directory,
+      maxFiles: 1,
+      maxBytes: 100,
+      rescanMinInterval: const Duration(minutes: 2),
+      now: () => clock,
+      publish: (_) async {},
+    );
+    addTearDown(buffer.close);
+
+    // Cold-start scan sees 1 file (at capacity); first worker rescan completes at t=0.
+    await buffer.initialize();
+    await buffer.initialize();
+
+    // Retry inside rescanMinInterval is throttled and returns without scanning.
+    clock = clock.add(const Duration(seconds: 30));
+    await buffer.initialize();
+
+    // External uploader deletes the file with zero writes since the last scan and no further initialize().
+    retained.deleteSync();
+
+    // Inside rescanMinInterval, refusal remains bounded without running inline directory scans.
+    clock = clock.add(const Duration(seconds: 30));
+    expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse,
+        reason: 'inline refusal scan stays bounded inside rescanMinInterval');
+
+    // Once rescanMinInterval elapses, append refreshes inline once and recovers without needing initialize().
+    clock = clock.add(const Duration(seconds: 60));
+    expect(buffer.append([2], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue,
+        reason: 'bounded interval refusal refresh prevents permanent at-budget lockup');
+  });
+
+  test('budget refusal after writes is bounded to once per rescanMinInterval and recovers when elapsed', () async {
+    final published = <Wal>[];
+    final buffer = MobileBatchBuffer(
+      directory: directory,
+      maxFiles: 2,
+      maxBytes: 1024,
+      rescanMinInterval: const Duration(minutes: 2),
+      now: () => clock,
+      publish: (wal) async => published.add(wal),
+    );
+    addTearDown(buffer.close);
+    await buffer.initialize();
+
+    // Fill maxFiles=2 without any initialize() rescan in between.
+    expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue);
+    buffer.seal();
+    expect(buffer.append([2], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue);
+    buffer.seal();
+    await buffer.pending;
+
+    // While files remain on disk, budget limit is strictly enforced.
+    expect(buffer.append([3], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse);
+
+    // Delete the files externally WITHOUT calling initialize().
+    for (final wal in published) {
+      File('${directory.path}/${wal.filePath}').deleteSync();
+    }
+    // Within rescanMinInterval of cold start, refusal does not spam synchronous UI-isolate scans.
+    clock = clock.add(const Duration(seconds: 60));
+    expect(buffer.append([4], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse);
+
+    // Once rescanMinInterval elapses, a single bounded inline refresh recovers freed space.
+    clock = clock.add(const Duration(seconds: 60));
+    expect(buffer.append([5], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue,
+        reason: 'inline refusal refresh recovers capacity freed by external deletion once interval elapses');
+  });
+
+  test('cold-start scan counts only retained batch .bin and .bin.torn files', () async {
+    // Counted: 1 batch .bin (6 bytes) + 1 batch .bin.torn (4 bytes) = 2 files, 10 bytes.
+    File('${directory.path}/audio_omimobilebatch111_opus_16000_1_fs320_1.bin').writeAsBytesSync(List.filled(6, 1));
+    File('${directory.path}/audio_omimobilebatch222_opus_16000_1_fs320_2.bin.torn').writeAsBytesSync(List.filled(4, 2));
+    // Ignored: journals, non-batch WALs, malformed .torn without .bin, subdirectories.
+    File('${directory.path}/audio_omimobilebatch111_opus_16000_1_fs320_1.bin.batch-journal').writeAsStringSync('{}');
+    File('${directory.path}/audio_omimobilebatch_only.torn').writeAsBytesSync(List.filled(100, 3));
+    File('${directory.path}/audio_omi_opus_16000_1_fs160_3.bin').writeAsBytesSync(List.filled(100, 4));
+    File('${directory.path}/audio_phone_pcm16_16000_1_4.bin').writeAsBytesSync(List.filled(100, 5));
+    Directory('${directory.path}/audio_omimobilebatch_dir.bin').createSync();
+
+    // Budget of 2 files and 15 bytes: 2 retained files fill maxFiles=2.
+    final fileCapped = MobileBatchBuffer(
+      directory: directory,
+      maxFiles: 2,
+      maxBytes: 100,
+      publish: (_) async {},
+    );
+    addTearDown(fileCapped.close);
+    await fileCapped.initialize();
+    expect(fileCapped.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse,
+        reason: 'exactly 2 retained batch files fill maxFiles=2');
+
+    // Budget of 10 files and 15 bytes: 10 retained bytes leave room for one 5-byte frame, not two.
+    final byteCapped = MobileBatchBuffer(
+      directory: directory,
+      maxFiles: 10,
+      maxBytes: 15,
+      publish: (_) async {},
+    );
+    addTearDown(byteCapped.close);
+    await byteCapped.initialize();
+    expect(byteCapped.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue,
+        reason: '10 existing + 5 new = 15 <= maxBytes');
+    expect(byteCapped.append([2], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse,
+        reason: '15 + 5 = 20 > maxBytes');
+  });
+}

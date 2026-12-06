@@ -88,7 +88,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         1,
         'census publisher tick',
         'Replace with a stamped stock age counter',
-        'c847de7312f7c9597ab1d31b2ef02b6142679459ef9ca32b9c12ee45f560e209',
+        '7e18550445c6c42890ed44b7e003407c8fc922002ad471a4a395ee8bd8b3e3d1',
     ),
     'database.batch_pipeline_allowance_migration.apply_page': _legacy(
         'Legacy allowance migration checkpoints progress after successful fenced work',
@@ -96,6 +96,14 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'operator-paced one-off page',
         'Remove the migration after old retry stock is retired',
         'e35642c43b85be89615421ae50a40dc92ea4339e10489e6d4b17f2e1c0da414f',
+    ),
+    'utils.batch_pipeline.allowance_legacy_release.firestore_held_page': _legacy(
+        'SCA-6157 one-time legacy release walks each held owner once; the transaction fences every row',
+        100,
+        'operator-paced one-off owner walk',
+        'Delete the legacy release tool after the 2026-12 pass completes',
+        '715c9b47ddbe3ca8a7f639ae6e5acb12dd0e2f18d5ed89e87f77331f2c3ae9d3',
+        owner='omi-pipeline',
     ),
     'database.batch_pipeline_delivered_share.delivered_share_page': _legacy(
         'Fixed healthy-age audit cohort with explicit truncation',
@@ -141,13 +149,14 @@ EXCEPTIONS: dict[str, SelectorException] = {
     ),
     'database.batch_pipeline_quarantine_recovery.fresh_recovery_candidates': SelectorException(
         'Goal: Pipeline',
-        'Lately admitted quarantines with no recovery intent; the lower bound on admission time keeps older '
-        'stock out, and a handed-over unit leaves the page by its recovery_state',
+        'Fresh pages use the quarantine clock and catch-up uses the admission clock. The parking page selects aged '
+        'failed holds and checkpoints past rows that are fenced. Handoff and parking both remove rows from '
+        'their previous query state',
         64,
-        'recovery window pass (every 5 s on the leader) while BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS is set',
+        'paced recovery windows and failed-hold parking on the recovery leader',
         date(2026, 12, 18),
         'Retire with recovery_candidates when the due recovery inbox replaces both state scans',
-        '7e1cf3e3618b02fee71119a5e700855f78139a6810a6ba66f29d017c006c8710',
+        '67710a395e66d1428fca36a632a9b79b944ef189dbd716fbe5bb15b418d54db5',
     ),
     'database.batch_pipeline_quarantine_recovery.held_candidates': _legacy(
         'Legacy held candidate page lacks actionable deadline',
@@ -161,7 +170,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         128,
         'held input expiry pass per clock',
         'Qualify a stamped input expiry deadline',
-        '09da7b2912e046db6f0f12cd3a97f317827a24ec958d107bcc07a8d733a8eb9d',
+        'ce5a7c3e966669ffff824897515e0f37e8e5f70e87e3a4540a6c3a21acc0d0a4',
     ),
     'database.batch_pipeline_quarantine_recovery.recovery_candidates': _legacy(
         'Legacy quarantine state page precedes execution fences',
@@ -273,7 +282,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         25,
         'bounded protected pull or retry pass',
         'Select due owner head by protected service group',
-        'd3e4d37956edb6ef6553c0bcd4b9616925408271654e673e14d94e3edf5f876e',
+        '8853ffe761c0ce54277dab5cda058699a2b75dca31615b7d37c912d7d3bdfd53',
     ),
     'database.batch_pipeline_store.ready_owners': _legacy(
         'Durable compatibility cursor wraps at pass exhaustion',
@@ -281,6 +290,15 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'one row per owner during bounded drain discovery',
         'Consume the native owner due index',
         'f1baf1d323a037e2801c4d84e7366b3e0b451d41bfd507a43bccbf8a43e4e180',
+    ),
+    'database.batch_pipeline_store.recent_pending': SelectorException(
+        'Goal: Mobile UX',
+        'A Home read, not a worker selector: one owner, capture time bounded below, nothing is claimed or retried',
+        160,
+        'per first default Home page and per read of the row by id, from a phone on an account with pending_audio_card on',
+        date(2026, 12, 18),
+        'Retire with the pending_audio_card experiment, or read a per-owner waiting-audio marker instead',
+        '21871315ebcda251f2aed7d564184b7dd90874baa03b10f378fe9273ffeafb10',
     ),
     'database.batch_pipeline_store.ready_pending': _legacy(
         'Compatibility sibling scan uses capture order',
@@ -301,7 +319,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         20,
         'timeliness publisher refresh',
         'Publish versioned age samples',
-        'bb1b9b5e5078d9411d6e413d0e8f21d5fb69698dcfd61b2865c130ccca5b9a97',
+        'fe8a8aaa10e39fa28b10c41f042ce35790e550ebbe25e28cdc8e2f7a41b9c609',
     ),
     'database.batch_pipeline_store.timeliness_sample.<locals>.committed_walk': _legacy(
         'Bounded committed cohort samples projection debt',
@@ -336,7 +354,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         1,
         'elected cap-hold gauge tick',
         'Publish aged hold distribution from owner transitions',
-        '54e8d24f17d471a0a1093e1fb2ec04958085dcb58090105826e18f1ce022cbd0',
+        '9b73d3a7e7db01b46cc127fbd91b43cb0554335aef0f8f378491372f6e69983c',
     ),
     'database.cap_hold_redrive.page': _legacy(
         'Compatibility bounded state page rechecks owner in the handler',
@@ -399,7 +417,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         500,
         'provider wake backstop tick',
         'Select only actionable due provider wakes',
-        'daa2d24d76395e072f6d8b4f65b5d29e1932dfd441bf89927be0603a5c5401da',
+        '20d5b1983d7ab4d57b781082ac89ed7b9b6d07c04fdd885f1bfa535c1184ec8f',
     ),
     'database.outbox_provider_stt.FirestoreProviderSttOutbox.sweep_running': _legacy(
         'Old running jobs may lack an actionable deadline; paginate by their indexed enqueue age',
@@ -479,7 +497,7 @@ _SQL_PORTS = (
         'PostgresStore.protected_page_in',
         'protected_capture_page',
         100,
-        '2a75a103b0cec81d3fc6b370c037a9af4009fc922319b067db60bf75555801f6',
+        '03d7fd351cbbc852a9a258bfa4ac2c404b8a2a53bc31daadd313025921946417',
     ),
     ('PostgresStore.oldest', 'oldest', 501, 'ea3844ae53f999df384604161bd8ba1f873d8008587d8c8458fc55d8e14d820c'),
     (

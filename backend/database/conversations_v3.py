@@ -18,6 +18,8 @@ from itertools import islice
 from typing import Any
 
 from google.api_core.exceptions import DeadlineExceeded, InvalidArgument
+from database.conversation_queue_flow import stage_conversation_flow
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
@@ -28,6 +30,7 @@ from database.conversations_v3_projection_budget import (
     log_largest_write,
     partition_rows,
 )
+from database import conversations_v3_outline_cache as outline_cache_storage
 from database._client import firestore_failure_reason, get_firestore_client
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database import transcript_multipart, transcript_part_retirement, transcript_pointer
@@ -37,7 +40,7 @@ from database.transcript_pointer import (
     TranscriptShredded,
     run_preloaded_transaction_with_contention_retry,
 )
-from database import conversations as conversations, conversations_v3_leases as leases
+from database import conversations as conversations, conversations_v3_leases as leases, summary_auto_retry_arm
 from database.conversations_v3_row_codec import (
     CHECKED_ENCODING,
     DEFERRED_PARTS as _DEFERRED_PARTS,
@@ -49,7 +52,7 @@ from database.conversations_v3_row_codec import (
 from database import conversations_v3_commit_cost as commit_cost
 from database import conversations_v3_collisions as collisions
 from database.conversations_v3_finish_predecessors import attach as attach_finish_predecessors
-from database.conversations_v3_home_owners import attach as attach_home_owners
+from database.conversations_v3_home_owners import NeighbourUpdates, attach as attach_home_owners, validate_final_patches
 from database.conversations_v3_undo_removals import removal_ref
 from database import conversations_v3_write_equality as write_equality
 from database.recurring_voice_privacy import filter_processing_write
@@ -87,18 +90,27 @@ from utils.sync import capture_end
 from utils.conversations.v3.outline import (
     SETTLE_UNTIL,
     SUCCESSOR_HOLD,
+    SIBLING_BY_WINDOW,
     UNLOADED_PENDING_SIBLING,
     capture_span_without_transcript,
     device_sync_landing,
     instant,
+    settle_older_due,
     shifted,
+)
+from database.conversations_v3_source_fence import (
+    SOURCE_FENCE_FIELDS,
+    locking_sync_sources,
+    source_fence,
+    speech_moved,
+    sync_landing_changed,
 )
 from utils.conversations import terminal_settled
 from utils.conversations.v3 import (
-    SIBLING_SECONDS,
     Conflict,
     SiblingReads,
     UnlockedPage,
+    card_trace,
     metrics,
     policy,
     preview_wakes,
@@ -281,31 +293,6 @@ def _projection_transcript_bytes(row):
     return _encoded_bytes(row.get('transcript_segments') or [])
 
 
-# A source recording whose revision moved during a pass may still be committed against when only its
-# speech moved (appended segments, audio files, status, pending/manual-end markers). Any change to
-# these fields (deletion, merge, privacy, lock, claims, identity) keeps the strict source_changed fence.
-SOURCE_FENCE_FIELDS = (
-    'recording',
-    'deleted',
-    'discarded',
-    'deleted_spans',
-    'sync_merged_into',
-    'data_protection_level',
-    'is_locked',
-    'started_at',
-    'claims',
-    'v3_derived',
-)
-
-
-def source_fence(raw):
-    row = raw or {}
-    fields = SOURCE_FENCE_FIELDS
-    if policy.NATIVE_MANUAL_STOP in row or policy.NATIVE_MANUAL_READY in row:
-        fields += policy.NATIVE_MANUAL_SOURCE_FIELDS
-    return {key: row.get(key) for key in fields}
-
-
 def terminal_recording(row):
     return row.get('deleted') or row.get('discarded') or row.get('sync_merged_into')
 
@@ -341,22 +328,6 @@ def recording_input(uid, snapshot, *, skip_terminal=False):
     }
 
 
-def speech_moved(recording, current):
-    """Permit append races except on exact-input plans, including sealed silent Finish cards."""
-    fence = recording.get('_v3_fence')
-    return bool(
-        fence is not None
-        and current
-        and not recording.get('_v3_derive')
-        and not (recording.get('v3_manual_end') and not recording.get('transcript_segments'))
-        and not recording.get('_v3_rederive_live')
-        and not recording.get('deleted')
-        and not recording.get('sync_merged_into')
-        and current.get('recording')
-        and source_fence(current) == fence
-    )
-
-
 def speech_end(row):
     """Late text on a completed recording appends segments without moving finished_at."""
     end = row.get('finished_at') or row['started_at']
@@ -366,6 +337,63 @@ def speech_end(row):
         except (TypeError, ValueError):
             continue
     return end
+
+
+def id_free(uid, cid, *, firestore_client=None) -> bool:
+    """Whether no conversation holds the id ``cid``: none stored, deleted ones included, and no tombstone.
+
+    Two reads at most. For a row planned under an id of its own (utils/conversations/v3/end_record.py),
+    which the loaded closure does not name.
+    """
+    client = firestore_client or get_firestore_client()
+    if user_conversations(client, uid).document(cid).get().exists:
+        return False
+    tombstones = client.collection('users').document(uid).collection('deleted_conversations')
+    return not tombstones.document(cid).get().exists
+
+
+# What ``overlapping`` reads of each conversation: its time, whether it is still open, and the End that closed it.
+OVERLAP_FIELDS = ('started_at', 'finished_at', 'status', 'v3_unlocked', 'deleted', 'v3_manual_cut_at')
+OVERLAP_LIMIT = 32
+
+
+def overlapping(uid, left, right, *, firestore_client=None) -> list[dict] | None:
+    """The stored conversations whose time meets ``[left, right]``, as ``OVERLAP_FIELDS`` plus ``id``.
+
+    One query of the shape ``load`` asks for a recording's neighbours, with no transcript read. None when
+    more than ``OVERLAP_LIMIT`` rows meet the range: the answer is then not known to be complete. For
+    utils/conversations/v3/end_record.py, which must judge an End against the store and not only against
+    the rows its pass happened to load.
+    """
+    client = firestore_client or get_firestore_client()
+    snapshots = list(
+        user_conversations(client, uid)
+        .where(filter=FieldFilter('v3_derived', '==', True))
+        .where(filter=FieldFilter('finished_at', '>=', left))
+        .where(filter=FieldFilter('started_at', '<=', right))
+        .select(OVERLAP_FIELDS)
+        .limit(OVERLAP_LIMIT + 1)
+        .stream()
+    )
+    if len(snapshots) > OVERLAP_LIMIT:
+        return None
+    return [{**(doc.to_dict() or {}), 'id': doc.id} for doc in snapshots]
+
+
+def has_stored_end(uid, at, *, firestore_client=None) -> bool:
+    """A prior conversation already owns this End, even if its last speech was outside the neighbour window.
+
+    A deleted owner also reserves its End, so a later pass cannot recreate it under the live-word id.
+    """
+    client = firestore_client or get_firestore_client()
+    matches = (
+        user_conversations(client, uid)
+        .where(filter=FieldFilter('v3_manual_cut_at', '==', at))
+        .select([])
+        .limit(1)
+        .stream()
+    )
+    return next(iter(matches), None) is not None
 
 
 def adoptable(uid, ids, *, batched=False, firestore_client=None):
@@ -414,7 +442,16 @@ def save_outline(uid, token, fingerprint, entries, *, key='builder', preview=Non
         cache = json.loads(decrypt(row['outline_cache'], uid)) if row.get('outline_cache') else []
         cache = [c for c in cache if c.get('fingerprint') != fingerprint]
         cache.append({'fingerprint': fingerprint, 'entries': entries, **(preview or {})})
-        tx.update(ref, {'outline_cache': encrypt(json.dumps(cache[-128:], default=str), uid)})
+        cache = cache[-128:]
+        encoded = encrypt(json.dumps(cache, default=str), uid)
+        tx.update(
+            ref,
+            {
+                'outline_cache': outline_cache_storage.fit(
+                    uid, cache, encoded, row, f'users/{uid}/conversation_v3_leases/{key}'
+                )
+            },
+        )
 
     run_preloaded_transaction_with_contention_retry(client, save)
 
@@ -893,12 +930,13 @@ def _hold_for_pending_siblings(
     lock_delay,
     margin,
     skip_terminal,
+    by_window=False,
 ):
     """Keep a held device-sync file waiting while a pending sibling of its talk sits off the page.
 
     Pending order is ``v3_pending_since``, not capture order: on a full page, a held sync file's neighbouring file
     of the same talk can sit off the page, and its stretch would settle without it. Seeds are unplaced device-sync
-    files with a known device whose old speech landed within the lock delay, or that store a settlement deadline.
+    files with a known device whose old speech landed within the sync wait, or that store a settlement deadline.
     Each cluster reads pending captures that start within ``margin`` of its capture span (never ``finished_at``,
     which can be a late upload's arrival), on the existing ``conversations_v3_pending_capture_continuation`` index.
     Only one of its device's captures found there that the span reaches within the silence gap marks the cluster's
@@ -907,19 +945,24 @@ def _hold_for_pending_siblings(
     parse) marks nothing, so the stretch keeps main's plan; a failure also ends the lookup for the rest of the pass,
     every later load attempt included (``budget.failed``). It only reads capture metadata: it never decodes a
     sibling or adds it to the pass, and it never fails the pass.
+
+    ``by_window`` picks the seeds: main's (False, before the closure, on the pass's allowance, as on main) or the
+    ones only the sync window still holds (True: after the page's closure checks, on ``SiblingReads.widened``, where
+    a lookup that fails or cannot finish is also counted as a fallback).
     """
     if budget.failed:
         return
-    if budget.deadline is None:
-        budget.deadline = time.monotonic() + SIBLING_SECONDS
     try:
-        for device, c_start, c_end, members in _held_sync_clusters(recordings, now, silence_gap, lock_delay):
+        clusters = [c for c in _held_sync_clusters(recordings, now, silence_gap, lock_delay) if c[0] is by_window]
+        if budget.deadline is None and (clusters or not by_window):
+            budget.deadline = time.monotonic() + budget.seconds
+        for _, device, c_start, c_end, members in clusters:
             left, right = shifted(c_start, -margin), shifted(c_end, margin)
             if left is None or right is None:
                 continue  # a window it cannot place: no lookup, main's plan
-            if (
-                budget.left > 0
-                and _pending_sibling(
+            found = None
+            if budget.left > 0:
+                found = _pending_sibling(
                     coll,
                     recordings,
                     unreadable,
@@ -933,38 +976,41 @@ def _hold_for_pending_siblings(
                     lock_delay=lock_delay,
                     skip_terminal=skip_terminal,
                 )
-                is True
-            ):
+            if found is True:
                 for row in members:
-                    row[UNLOADED_PENDING_SIBLING] = True
+                    row[UNLOADED_PENDING_SIBLING] = SIBLING_BY_WINDOW if by_window else True
+            elif by_window and found is not False:
+                raise TimeoutError('the sync-window sibling allowance is spent')  # counted, then main's plan
     except Exception as error:  # an optional lookup: the pass goes on with main's plan
         budget.failed, budget.left = True, 0
-        logger.warning('event=v3_settle_siblings outcome=unread exception_type=%s', type(error).__name__)
+        outcome = 'window_unread' if by_window else 'unread'
+        logger.warning('event=v3_settle_siblings outcome=%s exception_type=%s', outcome, type(error).__name__)
         record_fallback(component='other', from_mode='load', to_mode='none', reason='other', outcome='degraded')
 
 
 def _held_sync_clusters(recordings, now, silence_gap, lock_delay):
-    """The held device-sync seeds on the page, clustered per device by capture time: ``(device, start, end, rows)``."""
+    """The held device-sync seeds on the page, clustered by capture time: ``(by_window, device, start, end, rows)``."""
     seeds = []
     for row in recordings.values():
         device = row.get('client_device_id')
         if row.get('claims') or not device_sync_landing(row) or not isinstance(device, str) or not device:
             continue
-        landed = instant(row.get('v3_speech_landed_at'))
         start, end = capture_span_without_transcript(row, lock_delay)
         if start is None or end is None:
             continue
-        if instant(row.get(policy.SETTLE_UNTIL_FIELD)) is not None or (
-            landed is not None and now - landed < lock_delay and landed - end >= lock_delay
-        ):
-            seeds.append((device, start, end, row))
+        due, late = settle_older_due([row], end, lock_delay)  # the plan's rule: a late landing waits the sync window
+        stored = instant(row.get(policy.SETTLE_UNTIL_FIELD)) is not None
+        if stored or (late and due is not None and now < due):
+            # ``by_window``: no stored wait and past main's lock delay after its landing, so a seed by the window alone.
+            by_window = bool(not stored and due and now >= due - policy.settle_older_wait(lock_delay) + lock_delay)
+            seeds.append((by_window, device, start, end, row))
     clusters = []
-    for device, start, end, row in sorted(seeds, key=lambda seed: (seed[0], seed[1], seed[3]['id'])):
-        # Joined as grouping joins speech: a gap strictly below the silence gap.
-        if clusters and clusters[-1][0] == device and start - clusters[-1][2] < silence_gap:
-            clusters[-1] = (device, clusters[-1][1], max(clusters[-1][2], end), [*clusters[-1][3], row])
+    for by_window, device, start, end, row in sorted(seeds, key=lambda seed: (*seed[:3], seed[4]['id'])):
+        # Joined as grouping joins speech: a gap strictly below the silence gap. Main's seeds first, among themselves.
+        if clusters and clusters[-1][:2] == (by_window, device) and start - clusters[-1][3] < silence_gap:
+            clusters[-1] = (by_window, device, clusters[-1][2], max(clusters[-1][3], end), [*clusters[-1][4], row])
         else:
-            clusters.append((device, start, end, [row]))
+            clusters.append((by_window, device, start, end, [row]))
     return clusters
 
 
@@ -1045,6 +1091,7 @@ def load(
     batch_gets=False,
     firestore_client=None,
     sibling_reads: SiblingReads | None = None,
+    settle_now: datetime | None = None,
 ):
     """Load the pass's recording rows, the conversations they feed and the stored outlines.
 
@@ -1097,7 +1144,7 @@ def load(
         else:
             pending = list(_oldest_pending(coll, pending_limit + len(quarantined)).stream()) if pending_limit else []
         pending = [doc for doc in pending if doc.id not in quarantined][:pending_limit]
-    recordings, unreadable = {}, {}
+    recordings, unreadable, hold_siblings = {}, {}, None
     for doc in pending:
         row = recording_input(uid, doc, skip_terminal=skip_terminal)
         if row and row.get('_v3_unreadable'):
@@ -1112,18 +1159,20 @@ def load(
         # Only for an owner the builder settles older stretches for (service.reconcile's switches).
         and settle_older_enabled(uid)
     ):
-        _hold_for_pending_siblings(
+        sibling_reads = sibling_reads or SiblingReads()
+        hold_siblings = functools.partial(
+            _hold_for_pending_siblings,
             coll,
-            recordings,
+            dict(recordings),  # the page: the closure's sources are no seeds
             unreadable,
             quarantined=quarantined,
-            budget=sibling_reads or SiblingReads(),
-            now=datetime.now(timezone.utc),
+            now=settle_now or datetime.now(timezone.utc),  # the pass's pre-read settlement clock, when it gives one
             silence_gap=silence_gap,
             lock_delay=lock_delay,
             margin=margin,
             skip_terminal=skip_terminal,
         )
+        hold_siblings(budget=sibling_reads)  # main's seeds, on main's allowance
     if recordings and not conversation_id:
         # Pending obligation order is not capture order (late sync can be older).
         latest = max(recordings.values(), key=lambda r: r['started_at'])
@@ -1349,6 +1398,13 @@ def load(
     _mark_successor_pending(coll, recordings, uid=uid, firestore_client=client)
     attach_finish_predecessors(coll, recordings, existing)
     attach_home_owners(client, coll, existing)
+    if hold_siblings and sibling_reads and not sibling_reads.failed:
+        # Only a page that passed its closure checks looks up the seeds the sync window alone holds, in a scope of its
+        # own: main's lookups keep their reads, their failure flag and their seconds for every later load attempt.
+        started = time.monotonic()
+        hold_siblings(budget=sibling_reads.widened(), by_window=True)
+        if sibling_reads.deadline is not None:
+            sibling_reads.deadline += time.monotonic() - started
     if unlocked_page is not None:
         unlocked_page.remaining = frozenset(
             set(state.get('unlocked_ids') or ()) - existing.keys() - set(ordered_unlocked)
@@ -1630,7 +1686,8 @@ def size_error(error):
 
 def fixed_write_bytes(recordings, rows, encrypted_cache):
     """Estimated bytes every batch writes besides its rows: each source's claim update and the lease."""
-    total = _encoded_bytes(encrypted_cache)
+    # The cached portion of the lease is bounded inside each transaction, after its other fields are known.
+    total = min(_encoded_bytes(encrypted_cache), outline_cache_storage.HARD_DOCUMENT_LIMIT)
     for rid, recording in recordings.items():
         spans = sum(
             len(row.get('_v3_claims', {}).get(rid) or [None]) for row in rows if rid in row.get('v3_recording_ids', [])
@@ -1650,7 +1707,7 @@ def mark_pending(uid, cid, *, manual_end=False, firestore_client=None):
 
     skip_unchanged = skip_unchanged_writes_enabled()
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def mark(tx):
         tries[0] += 1
         row = ref.get(transaction=tx).to_dict() or {}
@@ -1674,6 +1731,7 @@ def mark_pending(uid, cid, *, manual_end=False, firestore_client=None):
         if manual_end:
             update['v3_manual_end'] = True
         changed[0] = 'already_pending' if all(row.get(k) == v for k, v in update.items()) else 'armed'
+        stage_conversation_flow(tx, row, update)
         tx.update(ref, update)
         return True, 'written'
 
@@ -1698,7 +1756,7 @@ def promote_manual_end(uid, cid, *, firestore_client=None):
     client = firestore_client or get_firestore_client()
     ref = user_conversations(client, uid).document(cid)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def promote(tx):
         row = ref.get(transaction=tx).to_dict() or {}
         if (
@@ -1717,6 +1775,7 @@ def promote_manual_end(uid, cid, *, firestore_client=None):
             # Speech already landed, so its reconcile may have run without the cut. Leave the
             # recording pending: the sweep re-enqueues an owner whose pending is older than ten minutes.
             update.update(v3_pending=True, v3_pending_since=row.get('v3_pending_since') or datetime.now(timezone.utc))
+        stage_conversation_flow(tx, row, update)
         tx.update(ref, update)
         return True
 
@@ -1788,16 +1847,11 @@ def commit_projection(
     client = firestore_client or get_firestore_client()
     retire = dict(retire or {})
     settle = dict(settle or {})
-    if any(
-        existing.get(cid, {}).get(field)
-        for cid in remove
-        for field in (policy.NATIVE_MANUAL_BINDING, policy.NATIVE_MANUAL_NOTES_VISIBILITY, policy.NATIVE_MANUAL_SETTLED)
-    ):
-        raise Conflict('backfill_native_finish_unsupported')
-    if settle and (
-        key != 'builder' or remove or retire or not settle.keys() <= existing.keys() - {r['id'] for r in rows}
-    ):
-        raise Conflict('source_changed')
+    validate_final_patches(rows, existing, key, retire, remove, settle)
+    neighbours = NeighbourUpdates(
+        rows, existing, key=key, clear_pending=clear_pending, retire=retire, remove=remove, settle=settle
+    )
+    locking_sync = locking_sync_sources(key, rows, existing, recordings)
     moved = set()
     coll = user_conversations(client, uid)
     held = leases.lease_ref(client, uid, key)
@@ -1899,12 +1953,11 @@ def commit_projection(
     skip_unchanged = skip_unchanged_writes_enabled()
     written_only = key == 'builder' and experiment(TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY, uid)
     written_rows, skipped_rows = set(), set()
-    # What the current transaction attempt writes, kept by reference and sized only after a failure.
+    # Payloads are retained by reference for size-error attribution.
     staged = {}
-    # Bookkeeping only: which document, and whose write, costs this commit a try or the whole pass.
     watch = collisions.CommitWatch(key, {**recordings, **existing}, lead=SOURCE_FENCE_FIELDS)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(tx, batch_rows, batch_prepared, final):
         if guarded:
             # A locked-closure batch runs its body at most LOCKED_BATCH_EXECUTIONS times, whatever restarts it
@@ -1916,6 +1969,8 @@ def commit_projection(
                 metrics.safe_metric(lambda: logger.info('event=v3_locked_closure_executions outcome=capped'))
                 raise Conflict('v3_derived_budget')
         watch.begin()  # Counts the try: the retry runs this body again after a lock abort.
+        if watch.attempt > 1:
+            card_trace.record_batch(uid, batch_rows, existing, watch.attempt)
         observed = {}
         batch_moved = set()
         staged.clear()
@@ -1941,6 +1996,9 @@ def commit_projection(
             row = inputs[rid]
             current = snapshot.to_dict() or {} if snapshot.exists else None
             watch.saw(rid, snapshot, current)
+            if rid in locking_sync and sync_landing_changed(row, current or {}):
+                watch.raced(rid, row, snapshot, current)
+                raise Conflict('source_changed')
             if not snapshot.exists or snapshot.update_time != row['_v3_revision']:
                 if rid in existing or rid not in recordings or not speech_moved(row, current):
                     watch.raced(rid, row, snapshot, current)
@@ -1951,8 +2009,9 @@ def commit_projection(
         watch.phase('guards')
         absorbed = {cid: row['id'] for row in batch_rows for cid in row.get('_v3_absorbed', ())}
         touched = {*(row['id'] for row in batch_rows), *absorbed}
+        patches = retire or neighbours.fitted
         if final:
-            touched.update((*retire, *remove, *settle))
+            touched.update((*patches, *remove, *settle))
         if any(has_retained_custody(observed.get(cid)) for cid in touched):
             collisions.report(
                 collisions.RACED, collisions.CONVERSATION, None, writer='retained_custody', lane=key, phase='guards'
@@ -1966,7 +2025,7 @@ def commit_projection(
         if retired and merge_donors_have_tasks(uid, retired, firestore_client=client, transaction=tx):
             raise Conflict('rederive_live_donor_tasks')
         tombstones = client.collection('users').document(uid).collection('deleted_conversations')
-        patched = [*absorbed, *((retire.keys() | settle.keys()) if final else ())]
+        patched = [*absorbed, *((patches.keys() | settle.keys()) if final else ())]
 
         def refuse_deleted(ids):
             ids = list(dict.fromkeys(ids))
@@ -2052,6 +2111,8 @@ def commit_projection(
                 row = {**row, **retire[row['id']]}
             # Planned settles (failure patch, unavailable preview) close here; the planner row keeps any prior stamp.
             row = terminal_settled.stamp(observed.get(row['id']) or {}, dict(row), now=now, enabled=settle_enabled)
+            # Every account: when the row first got a valid title, set once by the write that brings it.
+            row.update(metrics.first_title_stamp(observed.get(row['id']) or {}, row, now))
             row.pop(transcript_part_retirement.PLANNED_FIELD, None)
             candidate = row.pop(transcript_multipart.STAGED_FIELD, None)
             if candidate is not None:
@@ -2087,7 +2148,10 @@ def commit_projection(
             if skip_unchanged and write_equality.or_write(write_equality.same_patch, current, patch):
                 if count_row:
                     skipped_patches.add(ref.id)
+                if current.get('v3_pending') is True and patch.get('v3_pending') is True:
+                    stage_queue_rows(tx, 'conversations_v3', 'noop')
                 return
+            stage_conversation_flow(tx, current, patch)
             tx.update(ref, patch)
             if count_row:
                 written.add(ref.id)
@@ -2115,13 +2179,14 @@ def commit_projection(
                 continue
             # Every staged row, after its stamps and lineage, within Firestore's hard limits before it is sent.
             if cid in retirement_updates:
-                marker, payload = retirement_updates[cid]
-                tx.set(marker, payload)
+                retirement_updates[cid].stage(tx)
                 prepared_row.pop(transcript_part_retirement.PLANNED_FIELD, None)
             guard_staged(row, f'users/{uid}/conversations/{cid}')
+            stage_conversation_flow(tx, observed.get(cid) or {}, row)
             tx.set(coll.document(cid), row)
             written.add(cid)
         for cid, survivor in absorbed.items():
+            stage_conversation_flow(tx, observed.get(cid) or {}, {'summary_due_at': None})
             tx.update(
                 coll.document(cid),
                 {
@@ -2148,7 +2213,7 @@ def commit_projection(
                 tx.delete(coll.document(cid))
                 written.add(cid)
             planned_ids = {r['id'] for r in batch_rows}
-            for cid, patch in retire.items():
+            for cid, patch in patches.items():
                 if cid not in planned_ids:
                     update_if_changed(coll.document(cid), observed.get(cid, {}), patch)
                 if cid in retired:
@@ -2261,6 +2326,13 @@ def commit_projection(
             write_equality.same_outline_cache, uid, lease.get('outline_cache'), encrypted_cache
         ):
             lease_update['outline_cache'] = lease['outline_cache']
+        lease_update['outline_cache'] = outline_cache_storage.fit(
+            uid,
+            cache,
+            lease_update['outline_cache'],
+            {**lease, **lease_update},
+            f'users/{uid}/conversation_v3_leases/{key}',
+        )
         staged['lease'] = (lease, lease_update)
         update_if_changed(held, lease, lease_update, count_row=False)
         return observed, batch_moved, batch_prepared, skipped_ids, written, skipped_ids | skipped_patches, deleting
@@ -2282,6 +2354,7 @@ def commit_projection(
             removals=bool(retired or remove),
             settle=bool(settle),
             replacing_claimants=replacing_claimants,
+            neighbours=neighbours,
         )
 
     heavy = _past_origin_bound(uid, existing, key=key)
@@ -2303,14 +2376,13 @@ def commit_projection(
         transcript_pointer.upload_deferred(deferred, prepared)
     else:
         prepared = [prepare(row) for row in rows]
-    # Every charged attempt's pointer batches are preloaded and run at most LOCKED_BATCH_EXECUTIONS times, inside the
-    # origin bound too (panel F2 on #26490): a listed owner's load is charged whether or not it passes the bound.
-    # Inline-only commits, and unlisted owners, keep main's path unchanged.
+    # Charge pointer preloads to the listed owner even inside the origin bound.
     guarded = heavy or (
         _locked_allowance(uid, key=key) != (0, 0)
         and any(isinstance(row.get('transcript_segments'), dict) for row in prepared)
     )
     batches = partition(prepared)
+    neighbours.keep_pending(deferred_wakes, rows, recordings, datetime.now(timezone.utc))
     if heavy and len(batches) > LOCKED_MAX_BATCHES:
         # Backstop, unreachable while the stand-ins bound the real pointers (a real pointer is never larger). If it
         # ever fires, this attempt's uploads already exist and stay for the lake's orphan janitor (SCA-4941).
@@ -2346,6 +2418,7 @@ def commit_projection(
             else:
                 result = execute()
             observed, batch_moved, committed_prepared, skipped_ids, written, skipped, deleting = result
+            card_trace.record_batch(uid, batch_rows, existing, watch.attempt, written=written, skipped=skipped_ids)
             report_written(batch_rows, written)
         except Conflict:
             raise
@@ -2372,6 +2445,7 @@ def commit_projection(
         for row, _encoded in batch:
             if failure_transitions[row['id']]:
                 metrics.safe_metric(lambda row=row: metrics.terminal_failure(row.get('v3_process_failure_reason')))
+                summary_auto_retry_arm.arm_after_commit(uid, row, firestore_client=client)
         if index != len(batches) - 1:
             # Read back only after our commit; any external race is checked
             # again by the next transaction's revision fence. Pending stays
@@ -3160,10 +3234,16 @@ def write_live_title_preview(uid, token, cid, revision, *, title=None, firestore
             tx.update(ref, {state: 'attempted'})
             return True
         if title and row.get(state) == 'attempted':
+            first = metrics.first_title_stamp(row, {'structured': {'title': title}}, datetime.now(timezone.utc))
             row['structured'] = {**(row.get('structured') or {}), 'title': title}
             tx.update(
                 ref,
-                {'structured': row['structured'], state: 'published', **stamp_home_display(uid, row, 'conversation')},
+                {
+                    'structured': row['structured'],
+                    state: 'published',
+                    **stamp_home_display(uid, row, 'conversation'),
+                    **first,
+                },
             )
             return True
         return False

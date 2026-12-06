@@ -37,25 +37,11 @@ class Alert:
     tier: str | None = None
 
 
-# Reviewed observability debt, independent of live rule state or failed assertions.
-# Lead2 ruling699300 (2026-11-08T15:13Z), PR #24938 explicitly pauses known
-# backlog pages until #24731/#24893 drain work ships and clean24h criteria hold.
-# These rows do NOT have active dwell-alert protection while paused. The strict
-# invariant still fails; strict xfail removal is required when an owner unpauses.
-# Criteria: backend/charts/monitoring/batch-projection/pipeline-alerts.md.
-IMPORT_PAUSED_DWELL_ROWS = {
-    'batch:record_pending': 'omi-record-pending-dwell',
-    'batch:ready': 'omi-batch-unit-unpublished-2h',
-    'batch:leased': 'omi-batch-unit-unpublished-2h',
-    'batch:retry': 'omi-batch-unit-unpublished-2h',
-    'batch:result_ready': 'omi-batch-unit-unpublished-2h',
-    'batch:vendor_held': 'omi-batch-unit-unpublished-2h',
-    'batch:quarantined': 'omi-batch-unit-unpublished-2h',
-    'batch_projection:pending': 'omi-batch-unit-unpublished-2h',
-    'batch_projection:persisted': 'omi-batch-unit-unpublished-2h',
-    'batch_projection:ready': 'omi-batch-unit-unpublished-2h',
-    'batch_projection:quarantine_held': 'omi-pipeline-held-row-age',
-}
+# SCA-2116 (2026-11-14) retired the 2026-11-08 import pauses: the five backlog
+# pages are active again with their thresholds unchanged, a 24h repeat cap so a
+# standing breach pages at most once a day, and a recorded owner and review date.
+# Their written dispositions live in the committed rules and in
+# backend/charts/monitoring/batch-projection/pipeline-alerts.md.
 
 
 @dataclass(frozen=True)
@@ -783,7 +769,7 @@ STATES = (
             metric='omi_batch_held_expired_units',
             alert=Alert('omi-batch-held-expired-volume', 'agent'),
             alert_required=True,
-            note='Reason held_expired is retained stock, never TTL/deletion; nightly UTC and private OIDC requeue. Reason input_expiring is retained at audio_staged_at (else legacy enqueued_at) + 29d for staging GPU/assignment holds under BATCH_INPUT_EXPIRING_ENABLED (default on); no nightly/poll exit. Only checked operator GPU requeue, target-restorable assignment release, or exact-bundle GPU re-upload exits it; the preterminal staged_input age warning fires above 21d. Record reason record_barrier_aged retains merge_pending=false, record_dead_letter_deadline_at and record_dead_letter_at; omi_batch_record_dead_letter_units and omi-batch-record-dead-letter-volume (agent); private OIDC requeue-record only.',
+            note='Reason held_expired is retained stock, never TTL/deletion; nightly UTC and private OIDC requeue. Reason input_expiring is retained at audio_staged_at (else legacy enqueued_at) + 59d for staging GPU, assignment, and allowance holds (including exhausted-allowance retry) under BATCH_INPUT_EXPIRING_ENABLED (default on); no nightly/poll exit. Only checked operator GPU requeue, target-restorable assignment release, entitlement-checked allowance release, or exact-bundle GPU re-upload exits it; the preterminal staged_input age warning fires above 51d. Record reason record_barrier_aged retains merge_pending=false, record_dead_letter_deadline_at and record_dead_letter_at; omi_batch_record_dead_letter_units and omi-batch-record-dead-letter-volume (agent); private OIDC requeue-record only.',
         ),
     )
     + tuple(

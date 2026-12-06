@@ -257,6 +257,11 @@ class LivePreviewController extends ChangeNotifier {
   List<LivePreviewLine> wordsUntil(DateTime endedAt) =>
       List.unmodifiable(LiveWordsCut.within(_mergedLines(), from: _cutAt, before: endedAt));
 
+  /// The same stretch as [wordsUntil], from the streaming recogniser alone: the words the End request
+  /// carries (`live_tail`). The phone's own recogniser's words stay on the screen and go nowhere.
+  List<LivePreviewLine> vendorWordsUntil(DateTime endedAt) =>
+      List.unmodifiable(LiveWordsCut.within(_vendorLines, from: _cutAt, before: endedAt));
+
   /// A conversation was ended at [endedAt] (the instant the End request carries): from now on [lines]
   /// holds only words spoken at or after it, split per word.
   void cutAtEnd(DateTime endedAt) {
@@ -555,9 +560,14 @@ class LivePreviewController extends ChangeNotifier {
   /// The packet is copied; capture's own bytes are never touched.
   void onPendantPacket(List<int> packet, BleAudioCodec codec) {
     if (!_feeding || packet.length <= 3) return;
+    onCaptureFrame(packet.sublist(3), codec);
+  }
+
+  void onCaptureFrame(List<int> payload, BleAudioCodec codec) {
+    if (!_feeding || payload.isEmpty) return;
     final isOpus = codec.isOpusSupported();
     if (!isOpus && codec != BleAudioCodec.pcm16) return;
-    _enqueue(_PreviewAudio(Uint8List.fromList(packet.sublist(3)), opus: isOpus, receivedAt: _now()));
+    _enqueue(_PreviewAudio(Uint8List.fromList(payload), opus: isOpus, receivedAt: _now()));
   }
 
   /// Phone-mic tap: PCM16 16 kHz mono.

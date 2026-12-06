@@ -9,11 +9,17 @@ enum StorageClearScope {
   /// Loses nothing, so it never stops a transfer.
   uploaded,
 
-  /// Audio not uploaded yet, on the phone or still on the pendant. Lost for good.
-  notUploaded,
+  /// Audio not uploaded yet that is on this phone (recorded by the phone, or
+  /// already read off the pendant). Lost for good.
+  notUploadedPhone,
 
-  /// Both, plus recordings that can no longer be uploaded.
-  all,
+  /// Audio not uploaded yet that is still on the pendant. Lost for good.
+  notUploadedOmi,
+
+  /// All of the above, plus recordings that can no longer be uploaded.
+  all;
+
+  bool get isNotUploaded => this == notUploadedPhone || this == notUploadedOmi;
 }
 
 enum StorageClearPhase { stopping, deleting, verifying }
@@ -61,7 +67,8 @@ class StorageAmounts {
     required this.uploadedCount,
     required this.phonePendingSeconds,
     required this.devicePendingSeconds,
-    required this.pendingCount,
+    required this.phonePendingCount,
+    required this.devicePendingCount,
     required this.allCount,
     required this.allSeconds,
     this.otherUnuploadedSeconds = 0,
@@ -70,7 +77,7 @@ class StorageAmounts {
 
   factory StorageAmounts.of(Iterable<Wal> wals, {int? freshDeviceSeconds}) {
     var uploadedSeconds = 0, uploadedCount = 0;
-    var phonePending = 0, devicePending = 0, pendingCount = 0, deviceRows = 0;
+    var phonePending = 0, devicePending = 0, phonePendingCount = 0, devicePendingCount = 0;
     var allCount = 0, allSeconds = 0, otherUnuploadedSeconds = 0, otherUnuploadedCount = 0;
     for (final wal in wals) {
       final scope = storageClearScopeOf(wal);
@@ -81,14 +88,12 @@ class StorageAmounts {
       if (scope == StorageClearScope.uploaded) {
         uploadedCount++;
         uploadedSeconds += seconds;
-      } else if (scope == StorageClearScope.notUploaded) {
-        pendingCount++;
-        if (isDeviceStoredWal(wal)) {
-          deviceRows++;
-          devicePending += seconds;
-        } else {
-          phonePending += seconds;
-        }
+      } else if (scope == StorageClearScope.notUploadedOmi) {
+        devicePendingCount++;
+        devicePending += seconds;
+      } else if (scope == StorageClearScope.notUploadedPhone) {
+        phonePendingCount++;
+        phonePending += seconds;
       } else if (wal.status != WalStatus.synced) {
         // Refused, out-of-window, corrupted or unsupported audio: only Delete
         // everything removes it, and it was never uploaded.
@@ -99,9 +104,9 @@ class StorageAmounts {
     // While the pendant is being read its virtual row can be unlisted; the
     // fresh INFO backlog is the same audio, so show it rather than nothing.
     final fresh = freshDeviceSeconds ?? 0;
-    if (deviceRows == 0 && fresh > 0) {
+    if (devicePendingCount == 0 && fresh > 0) {
       devicePending = fresh;
-      pendingCount++;
+      devicePendingCount++;
       allCount++;
       allSeconds += fresh;
     }
@@ -110,7 +115,8 @@ class StorageAmounts {
       uploadedCount: uploadedCount,
       phonePendingSeconds: phonePending,
       devicePendingSeconds: devicePending,
-      pendingCount: pendingCount,
+      phonePendingCount: phonePendingCount,
+      devicePendingCount: devicePendingCount,
       allCount: allCount,
       allSeconds: allSeconds,
       otherUnuploadedSeconds: otherUnuploadedSeconds,
@@ -122,7 +128,8 @@ class StorageAmounts {
   final int uploadedCount;
   final int phonePendingSeconds;
   final int devicePendingSeconds;
-  final int pendingCount;
+  final int phonePendingCount;
+  final int devicePendingCount;
   final int allCount;
   final int allSeconds;
 
@@ -132,6 +139,7 @@ class StorageAmounts {
   final int otherUnuploadedCount;
 
   int get pendingSeconds => phonePendingSeconds + devicePendingSeconds;
+  int get pendingCount => phonePendingCount + devicePendingCount;
 
   /// Everything Delete everything removes that is not already uploaded.
   int get unuploadedSeconds => pendingSeconds + otherUnuploadedSeconds;
@@ -151,7 +159,7 @@ StorageClearScope? storageClearScopeOf(Wal wal) {
       // on a device store goes with Delete everything.
       return isDeviceStoredWal(wal) ? StorageClearScope.all : StorageClearScope.uploaded;
     case WalStatus.miss:
-      return StorageClearScope.notUploaded;
+      return isDeviceStoredWal(wal) ? StorageClearScope.notUploadedOmi : StorageClearScope.notUploadedPhone;
     case WalStatus.corrupted:
     case WalStatus.outsideRecoveryWindow:
     case WalStatus.unsupportedAudio:

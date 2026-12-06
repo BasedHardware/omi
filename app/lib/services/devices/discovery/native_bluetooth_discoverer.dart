@@ -159,7 +159,11 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
 
   static BtDevice _peripheralToDevice(BlePeripheral p) {
     DeviceType type;
-    if (_isBee(p)) {
+    // The Omi service identifies the device even when the name contains
+    // another brand (for example, the short hardware ID in "Omi BEEF").
+    if (_isOmi(p)) {
+      type = DeviceType.omi;
+    } else if (_isBee(p)) {
       type = DeviceType.bee;
     } else if (_isPlaud(p)) {
       type = DeviceType.plaud;
@@ -169,8 +173,6 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
       type = DeviceType.friendPendant;
     } else if (_isLimitless(p)) {
       type = DeviceType.limitless;
-    } else if (_isOmi(p)) {
-      type = DeviceType.omi;
     } else {
       type = DeviceType.omi;
     }

@@ -9,6 +9,7 @@ from threading import Lock
 import uuid
 from time import monotonic, time as wall_time
 
+from utils.observability.queue_flow import record_queue_rows
 from database.batch_pipeline_store import Store, Transaction, pull_operation
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_recovery_fence import RecoveryFence
@@ -39,6 +40,7 @@ from utils.batch_pipeline.held_terminal import retained_digest_changed_held
 from utils.batch_pipeline.retry_policy import quarantine_job, expire_lease, observe_recovery
 from config.backlog_state_machine import MAX_HELD_REDRIVES, held_redrive_budget_enabled, held_redrive_counter_enabled
 from database import batch_pipeline_allowance_hold as allowance_hold
+from database.batch_pipeline_legacy_period import legacy_period
 from database.batch_pipeline_recovery_discovery import RecoveryCaller, RecoveryQuery
 
 QUANTUM_SECONDS = 30.0
@@ -1093,6 +1095,7 @@ class Scheduler:
             if state == 'quarantined':
                 record_correctness('failed', seconds=seconds)
             else:
+                record_queue_rows('batch_jobs', 'noop')
                 try:
                     logger.info('event=batch_retry reason=worker_failed outcome=deferred attempt=%d', attempt)
                 except Exception:
@@ -1259,7 +1262,7 @@ class Scheduler:
                     recover_page(query.primary('hint_ineligible'), query)
             elif protected:
                 size = max(1, min(limit, protected_share.RETRY_PAGE_SIZE))
-                reserved = max(1, size * protected_share.share_percent() // 100)
+                reserved = max(1, size * protected_share.retry_reserve_percent() // 100)
                 # Preserve at least one oldest-due discovery, even for limit=1.
                 ordinary = self.store.due(state, now, max(1, size - reserved))
                 with self._share_lock:
@@ -1279,8 +1282,16 @@ class Scheduler:
 
     @staticmethod
     def release_allowance_in_transaction(tx: Transaction, job: dict, now: float) -> None:
-        """Capture-ordered owner release rejoins DRR; current admission is still mandatory."""
+        """Capture-ordered owner release rejoins DRR; current admission is still mandatory.
+
+        Pre-rollover stock (SCA-6157) rejoins at DEEP at most, so released backlog never
+        outranks new or incident-window work. Like ``requeue_due_retry``, this only lowers
+        the service class; ``admitted_priority`` stays the row's identity.
+        """
         allowance_hold.restore_retry(job, now)
+        if legacy_period(job) is not None and job['priority'] < Priority.DEEP:
+            job.setdefault('admitted_priority', job['priority'])
+            job['priority'] = int(Priority.DEEP)
         job.update(state='ready', compute_decision={'outcome': 'unattempted'})
         control = read_control(tx, scheduler_control_key(job['owner_key']))
         _append(tx, control, job)
@@ -1319,7 +1330,8 @@ class Scheduler:
             and job.get('state') == 'dead'
             and job.get('dead_letter_reason') in {'held_expired', 'input_expiring'}
         )
-        state_ok = job.get('state') == 'quarantined' or held_dead
+        parked = allow_dead and job.get('state') == 'quarantine_parked' and job.get('recovery_state') == 'parked'
+        state_ok = job.get('state') == 'quarantined' or held_dead or parked
         lease_until = job.get('lease_until', 0)
         if (
             not state_ok
@@ -1327,7 +1339,7 @@ class Scheduler:
             # Provider-STT units do not belong to the GPU DRR ring. Their
             # vendor-attempt custody needs its own sanctioned re-drive path.
             or (job.get('stt_route') or {}).get('stt_route') == 'provider'
-            or job.get('recovery_state') not in {'held', 'failed_held'}
+            or (not parked and job.get('recovery_state') not in {'held', 'failed_held'})
             or job.get('result')
             # Expiry retains the legacy dead re-drive contract. Also accept
             # earlier held-expired rows written with merge_pending=False.
@@ -1363,6 +1375,14 @@ class Scheduler:
         control = read_control(tx, scheduler_control_key(job['owner_key']))
         owner = tx.get('owners', job['owner_key'])
         owner['revision'] = owner.get('revision', 0) + 1
+        if job.get('state') == 'quarantine_parked':
+            from utils.batch_pipeline.input_retention import staged_enqueue, TERMINAL_SECONDS
+
+            staged = staged_enqueue(job)
+            if staged is None or now - staged >= TERMINAL_SECONDS:
+                return None
+            job.pop('quarantine_parked_at', None)
+            job.pop('recovery_state', None)
         job.update(state='ready', available_at=now, merge_pending=True, token='', lease_until=0.0, held_requeued_at=now)
         spent = account_held_redrive(job, now) if account else False
         _append(tx, control, job)

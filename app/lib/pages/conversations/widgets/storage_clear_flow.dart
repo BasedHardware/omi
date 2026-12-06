@@ -30,8 +30,13 @@ Future<void> runStorageClear({
         l.storageFreeUpMessage,
         l.storageFreeUpSpace,
       ),
-    StorageClearScope.notUploaded => (
-        l.storageDeletePendingTitle(dur(amounts.pendingSeconds)),
+    StorageClearScope.notUploadedPhone => (
+        l.storageDeletePhoneTitle(dur(amounts.phonePendingSeconds)),
+        l.storageDeletePendingMessage,
+        l.delete,
+      ),
+    StorageClearScope.notUploadedOmi => (
+        l.storageDeleteOmiTitle(dur(amounts.devicePendingSeconds)),
         l.storageDeletePendingMessage,
         l.delete,
       ),

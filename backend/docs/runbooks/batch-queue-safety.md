@@ -74,7 +74,8 @@ Do not test notification delivery by notifying users.
 
 Rollback: restore the prior worker image and guard chart and restore the Grafana
 rule backup through the documented importer. Preserve the worker HPA
-min 12 / max 12 and baseline 12 (2026-12-01, superseding 6 of 2026-11-20; the ceiling matches the pool maximum); see
+min 12 and baseline 12 (2026-12-01, superseding 6 of 2026-11-20) and the HPA maximum in force
+(target 24, applied only once the pool's total maximum is 24; 12 until then, never above the pool maximum); see
 `batch-vendor-routing-capacity.md` for the node minimum and roll strategy.
 D4's conditional restore ("baseline/min 6 and max 12 if GPU queue depth or
 ready_units climbs back past 50k") is retired: the current bounds already meet
@@ -130,9 +131,10 @@ cadence at approximately 514s; the prior 120s arm was a false positive. This
 alert-only budget does not alter producer cadence or adapter freshness. Other
 query arms remain unchanged. Read back the 900s expression after import.
 
-`omi-batch-unit-unpublished-2h` lands paused for the known backlog. Its threshold
-and source freshness gates are unchanged. Unpause only after #24731/#24893
-drain work ships and both fresh sources stay below 7200s for 24h with no blind
-scan, via a separate owner-approved change. Missing/stale samples cannot prove
-recovery. Full import disposition and the five paused UIDs are in
-[the pipeline alert runbook](../../charts/monitoring/batch-projection/pipeline-alerts.md#production-import-disposition-lead2-ruling-699300-2026-11-08t1513z).
+`omi-batch-unit-unpublished-2h` was paused at the 2026-11-08 import for the
+known backlog. SCA-2116 enables the rule in source at page tier and sets its
+repeat to 24h. The December 1 counts-only replay estimates one notification
+for the observed sustained breach. The threshold and source freshness gates
+are unchanged. The rule's annotations carry the disposition and review date.
+The scoped production apply and the other four UIDs are covered in
+[the pipeline alert runbook](../../charts/monitoring/batch-projection/pipeline-alerts.md#sca-2116-five-page-alarm-disposition).

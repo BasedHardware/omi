@@ -80,6 +80,9 @@ CLOSED_HELPERS = frozenset(
         'utils.batch_pipeline.vendor_health._provider',  # VENDOR_SERVICES else 'unknown'
         'utils.stt.live_metrics.bounded_shape_outcome',  # SHAPE_OUTCOMES else 'error'
         'services.first_week_summary_closeout._bounded_outcome',  # fixed close-out outcomes else 'unknown'
+        'utils.observability.listen_epoch.bounded_reread_reason',  # REREAD_REASONS else 'other'
+        'utils.observability.listen_epoch.bounded_shadow_outcome',  # SHADOW_OUTCOMES else 'other'
+        'database.conversation_list_bookmarks.bounded_outcome',  # OUTCOMES else 'other'
     }
 )
 

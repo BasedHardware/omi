@@ -9,6 +9,13 @@ class AppLocalizationsBe extends AppLocalizations {
   AppLocalizationsBe([String locale = 'be']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Абагульваць справаздачы аб надзейнасці запісу';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Адпраўляйце час запісу, стан запампоўвання і прылады ў падтрымку Omi, каб дапамагчы знайсці прычыну знікнення запісаў. Справаздачы не ўключаюць аўдыя і расшыфроўкі.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Сеанс скончыўся — увайдзіце зноў.';
 
   @override
@@ -215,6 +222,36 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'Націсніце \"Сінхранізаваць\", каб пачаць';
+
+  @override
+  String get pendantStopQuestionTitle => 'Чаму вы перасталі насіць падвеску?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Нязручная для нашэння';
+
+  @override
+  String get pendantStopReasonHabit => 'Я забываў або так і не прывык';
+
+  @override
+  String get pendantStopReasonCharging => 'Зараджанне нязручнае';
+
+  @override
+  String get pendantStopReasonValue => 'Недастаткова карысная';
+
+  @override
+  String get pendantStopReasonDevice => 'Праблема з прыладай';
+
+  @override
+  String get pendantStopReasonOther => 'Іншае';
+
+  @override
+  String get pendantStopOptionalNote => 'Дадайце заўвагу (неабавязкова)';
+
+  @override
+  String get pendantStopSendNote => 'Даслаць заўвагу';
+
+  @override
+  String get pendantStopQuestionThanks => 'Дзякуй, што падзяліліся сваім водгукам';
 
   @override
   String get pendantNotConnected => 'Прывеска не падключана. Падключыцеся для сінхранізацыі.';
@@ -1425,9 +1462,6 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'У Omi гэта бясплатна. Вы плаціце свайму пастаўшчыку транскрыпцыі напрамую.';
-
-  @override
-  String get freeMinutesMonth => '300 свабодных мінут/месяц уключана. Неабмежавана з ';
 
   @override
   String get omiUnlimited => 'Omi Unlimited';
@@ -9177,7 +9211,10 @@ class AppLocalizationsBe extends AppLocalizations {
   String get syncCardThrottlePaused => 'Сінхранізацыя ненадоўга прыпынена — яна адновіцца аўтаматычна';
 
   @override
-  String get syncCardBackendBusy => 'Серверы Omi загружаныя — вашы запісы сінхранізуюцца, калі з\'явіцца магчымасць';
+  String get syncCardBackendBusy => 'Запампоўка пакуль прыпынена';
+
+  @override
+  String get syncCardPausedOnPhone => 'Ваша аўдыя захоўваецца на гэтым тэлефоне.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Не ўдалося вызначыць бягучую версію прашыўкі';
@@ -11754,12 +11791,6 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Выбраць людзей';
-
-  @override
-  String get cleanUpEllipsis => 'Ачысціць…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -11955,6 +11986,19 @@ class AppLocalizationsBe extends AppLocalizations {
   @override
   String siriShortcutsSearchHint(String searchPhrase) {
     return ' Также можно сказать «$searchPhrase for what I did today».';
+  }
+
+  @override
+  String get updateOmi => 'Абнавіць Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Версія $version гатовая';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version гатовы';
   }
 
   @override
@@ -13298,6 +13342,9 @@ class AppLocalizationsBe extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Найноўшыя мадэлі штучнага інтэлекту';
 
   @override
+  String get paywallTrialProofLabel => 'Што кажуць людзі';
+
+  @override
   String get paywallTrialFeatureAsk => 'Неабмежаваны Ask Omi';
 
   @override
@@ -13338,9 +13385,6 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get connectAnAgent => 'Падключыць агента';
-
-  @override
-  String get connectAnAgentSubtitle => 'Атрымайце падказку для наладкі Claude, ChatGPT, Codex або любога агента';
 
   @override
   String syncCardSyncingAmount(String amount) {
@@ -13390,7 +13434,7 @@ class AppLocalizationsBe extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Аўдыяфайлы';
 
   @override
-  String get syncDetailsServerJobs => 'Заданні сервера (гатова / усяго)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Адпраўленыя файлы ў чаканні вынікаў';
 
   @override
   String get syncDetailsCopy => 'Скапіяваць дэталі для падтрымкі';
@@ -13577,28 +13621,6 @@ class AppLocalizationsBe extends AppLocalizations {
   String get activityAttentionSemantics => 'Актыўнасць, патрабуе ўвагі';
 
   @override
-  String get connectAgentHeadline => 'Выкарыстоўвайце памяць Omi у ChatGPT і сваіх ІІ-агентах';
-
-  @override
-  String get connectAgentIntro => 'Падключыцеся адзін раз. Потым пытайцеся ў іх пра свае размовы, успаміны і задачы.';
-
-  @override
-  String get connectAgentOneTap => 'Адным націскам';
-
-  @override
-  String get connectAgentComputerAgents => 'Агенты з уласным камп\'ютарам';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'Скапіруйце адзін запыт. Omi стварае ключ спецыяльна для гэтага агента і бяспечна яго адпраўляе.';
-
-  @override
-  String get connectAgentOtherAgent => 'Іншы агент';
-
-  @override
-  String get connectAgentKeyActive => 'Ключ актыўны';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'Апошняе выкарыстанне: $time';
   }
@@ -13616,26 +13638,13 @@ class AppLocalizationsBe extends AppLocalizations {
   String get connectChatGptTitle => 'Падключыць ChatGPT';
 
   @override
-  String get connectChatGptSubtitle =>
-      'Займае каля 30 секунд. Вы пацвярджаеце гэта ў ChatGPT, і ўсё працуе на тэлефоне і камп\'ютары.';
-
-  @override
   String get connectChatGptStepOpen => 'Мы адкрываем Omi у ChatGPT';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPT адкрываецца адразу на старонцы праграмы Omi.';
 
   @override
   String get connectChatGptStepApprove => 'Націсніце «Падключыць», потым увайдзіце ў Omi';
 
   @override
-  String get connectChatGptStepApproveBody => 'Выкарыстоўвайце той жа ўліковы запіс, што і тут.';
-
-  @override
   String get connectChatGptStepReturn => 'Вярніцеся ў Omi';
-
-  @override
-  String get connectChatGptStepReturnBody => 'Мы аўтаматычна праверым падключэнне.';
 
   @override
   String get openChatGpt => 'Адкрыць ChatGPT';
@@ -13673,24 +13682,9 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'Устаўце адзін запыт. $name наладзіць Omi на сваім камп\'ютары.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle => 'Устаўце адзін запыт. Ваш агент наладзіць Omi на сваім камп\'ютары.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return 'Ключ «$name» створаны';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'Запыт змяшчае аднаразовую спасылку, а не сам ключ. Яна адкрываецца адзін раз і перастае дзейнічаць праз 1 гадзіну. Адклікаць ключ можна тут у любы час.';
-
-  @override
-  String get connectAgentPreparing => 'Ствараем ключ і бяспечную спасылку…';
 
   @override
   String get connectAgentPrepareFailed => 'Не ўдалося стварыць ключ. Праверце падключэнне і паспрабуйце яшчэ раз.';
@@ -13699,16 +13693,8 @@ class AppLocalizationsBe extends AppLocalizations {
   String get copyPrompt => 'Скапіраваць запыт';
 
   @override
-  String get connectAgentNewLink => 'Спасылка састарэла? Стварыце новую';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name падключаны';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$name мае ключ Omi. Адклічце яго, каб спыніць доступ. Падключыцца зноў можна ў любы час.';
   }
 
   @override
@@ -13722,41 +13708,10 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'Спытаць пра гэту размову';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'Адкрывае ChatGPT з гатовым пытаннем. Ён знойдзе размову праз Omi, таму расшыфроўку ўстаўляць не трэба.';
-
-  @override
-  String get askYourQuestion => 'Ваша пытанне';
-
-  @override
-  String get askSuggestFollowUp => 'Падрыхтуй ліст з вынікамі гэтай размовы.';
-
-  @override
-  String get askSuggestCommitments => 'Што я паабяцаў у гэтай размове?';
-
-  @override
-  String get askSuggestDoc => 'Ператвары гэту размову ў кароткі дакумент.';
-
-  @override
-  String get askInChatGpt => 'Спытаць у ChatGPT';
-
-  @override
-  String get copyForAnyApp => 'Скапіраваць для любой праграмы';
-
-  @override
-  String get askConnectChatGptFirst => 'Падключыце ChatGPT адзін раз, каб пытацца ў яго пра свае размовы.';
-
-  @override
   String get reconnect => 'Падключыць зноў';
 
   @override
   String get chatGptNeedsReconnect => 'Патрабуецца больш доступу. Падключыце зноў, каб выправіць.';
-
-  @override
-  String get connectAgentWaiting => 'Чакаем, пакуль агент выкарыстае свой ключ';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -15341,6 +15296,27 @@ class AppLocalizationsBe extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString бясплатных хвілін',
+      one: '$limitString бясплатнай хвіліны',
+    );
+    return 'Выкарыстана $usedString з $_temp0';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Скід: $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'Вы выкарысталі $minutes хвілін гэтага месяца';
   }
@@ -15688,6 +15664,24 @@ class AppLocalizationsBe extends AppLocalizations {
       'Некаторыя запісы ўсё яшчэ на вашай прыладзе. Дайце ім завяршыць сінхранізацыю на тэлефон, а потым пачніце абнаўленне.';
 
   @override
+  String get deleteFromServerTitle => 'Выдаліць усюды?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Гэты запіс загружаны, але яшчэ не расшыфраваны. Выдаленне таксама назаўсёды сатрэ копію на серверах Omi, таму ён ніколі не будзе расшыфраваны. Гэта нельга адмяніць.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Ужо расшыфравана. Выдаліце размову, каб прыбраць запіс.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Апрацоўка гэтага запісу працягнецца. Вы зможаце выдаліць размову, калі яна з’явіцца.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Выдаленне тут прыбірае копію з тэлефона. Размовы для ўжо транскрыбаваных запісаў застаюцца.';
+
+  @override
   String get batteryRestartToRefresh => 'Перазагрузіце Omi, каб абнавіць паказанне';
 
   @override
@@ -15728,17 +15722,6 @@ class AppLocalizationsBe extends AppLocalizations {
   String get storageNotUploadedTitle => 'Яшчэ не запампавана';
 
   @override
-  String get storageOnThisPhone => 'На гэтым тэлефоне';
-
-  @override
-  String get storageOnYourOmi => 'На вашым Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'На гэтым тэлефоне $phone · На вашым Omi $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Выдаленне згубіць гэта аўдыё назаўжды.';
 
   @override
@@ -15752,11 +15735,6 @@ class AppLocalizationsBe extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Выдаляе з гэтага тэлефона копію ўжо расшыфраванага аўдыё. Вашы размовы застаюцца.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Выдаліць $duration аўдыё?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16187,28 +16165,13 @@ class AppLocalizationsBe extends AppLocalizations {
   String get connectClaudeTitle => 'Падключыць Claude';
 
   @override
-  String get connectClaudeSubtitle =>
-      'Гэта зойме каля хвіліны. Дадайце Omi ў Claude адзін раз, і ён будзе працаваць на тэлефоне і камп’ютары.';
-
-  @override
   String get connectClaudeStepCopy => 'Скапіруем спасылку на сервер Omi';
-
-  @override
-  String get connectClaudeStepCopyBody => 'Спасылка будзе ў буферы абмену, калі адкрыецца Claude.';
 
   @override
   String get connectClaudeStepAdd => 'Устаўце яе ў карыстальніцкі канектар';
 
   @override
-  String get connectClaudeStepAddBody =>
-      'Claude адкрые форму «Дадаць карыстальніцкі канектар». Назавіце яго Omi і ўстаўце спасылку.';
-
-  @override
   String get connectClaudeStepApprove => 'Націсніце «Дадаць», потым «Падключыць» і ўвайдзіце ў Omi';
-
-  @override
-  String get connectClaudeStepApproveBody =>
-      'Выкарыстайце той жа ўліковы запіс, што і тут, а потым вярніцеся. Мы аўтаматычна праверым падключэнне.';
 
   @override
   String get connectClaudeOpen => 'Скапіяваць спасылку і адкрыць Claude';
@@ -16223,33 +16186,9 @@ class AppLocalizationsBe extends AppLocalizations {
   String get disconnectClaudeMessage => 'Claude больш не зможа чытаць вашы ўспаміны, размовы і задачы ў Omi.';
 
   @override
-  String get connectAiPromptTitle => 'Падключыце Omi да ШІ, якім вы ўжо карыстаецеся';
-
-  @override
-  String get connectAiPromptSubtitle =>
-      'Падключыце адзін раз, а потым задавайце пытанні пра размовы, успаміны і задачы.';
-
-  @override
-  String get connectAiPromptChatGptDetail => 'Адзін дотык';
-
-  @override
-  String get connectAiPromptClaudeDetail => 'Каля хвіліны';
-
-  @override
-  String get connectAiPromptNoAiTools => 'Я не карыстаюся інструментамі ШІ';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'Калі Claude запытае OAuth Client ID, увядзіце $clientId, а поле сакрэтнага ключа пакіньце пустым.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return 'Падключыцца можна ў любы час у «Наладах» › $destination.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor і іншыя';
 
   @override
   String get connectAiPromptGearHint => 'Падключыце ChatGPT, Claude або сваіх агентаў у любы час у наладах.';
@@ -16271,4 +16210,659 @@ class AppLocalizationsBe extends AppLocalizations {
   String paywallTrialFirstChargeOn(String date) {
     return 'Калі пачаць сёння, першае спісанне каля $date';
   }
+
+  @override
+  String get storageDeleteFromPhone => 'Выдаліць з гэтага тэлефона';
+
+  @override
+  String get storageDeleteFromOmi => 'Выдаліць з вашага Omi';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Выдаліць $duration з гэтага тэлефона?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Выдаліць $duration з вашага Omi?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Вашы прылады';
+
+  @override
+  String get pairingYourDevicesHint => 'Націсніце на прыладу, якую хочаце падключыць.';
+
+  @override
+  String get pairingDeviceNearby => 'Паблізу';
+
+  @override
+  String get pairingDeviceNotNearby => 'Не паблізу';
+
+  @override
+  String get pairingDeviceChecking => 'Праверка…';
+
+  @override
+  String get pairingDeviceCurrent => 'Бягучая прылада';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Не ўдалося падключыцца';
+
+  @override
+  String get pairingDeviceOptions => 'Параметры прылады';
+
+  @override
+  String get pairingRemoveDevice => 'Выдаліць з Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Не ўдалося выдаліць гэту прыладу. Паспрабуйце яшчэ раз або выдаліце яе ў Параметрах > Omi > Аксесуары.';
+
+  @override
+  String get pairingPairNewDevice => 'Спалучыць новую прыладу';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Не бачыце ў спісе? Уключыце яе, паднясіце бліжэй да тэлефона, а потым спалучыце як новую прыладу.';
+
+  @override
+  String get voiceSetupTitle => 'Навучыце Omi распазнаваць галасы';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return 'Выканана: $done/$total';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Распазнаванне голасу ўключана';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Галасы, якія распазнае Omi: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Ваш голас';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi ведае ваш голас';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Каб Omi не блытаў вас з кімсьці іншым';
+
+  @override
+  String get voiceSetupCloudAudio => 'Аўдыя ў воблаку';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Запісы захоўваюцца, каб Omi мог вучыцца на іх';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi вывучае кожны голас па захаваных запісах';
+
+  @override
+  String get voiceSetupRemember => 'Запамінаць названыя вамі галасы';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi захоўвае кароткі ўзор голасу кожнага названага вамі чалавека';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi захоўвае кароткі ўзор голасу, калі вы называеце чалавека';
+
+  @override
+  String get voiceSetupTurnOn => 'Уключыць';
+
+  @override
+  String get voiceSetupTeach => 'Навучыць Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Уключыце, каб Omi распазнаў $name наступным разам.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Аўдыя ў воблаку выключана';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi вывучае галасы па захаваных запісах. Уключыце аўдыя ў воблаку, каб Omi распазнаў $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Голас не захаваны';
+
+  @override
+  String get personVoiceSection => 'Голас';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi распазнае голас $name';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi вывучае голас $name…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Узору голасу пакуль няма';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Пазначце $name у размове, і Omi захавае кароткі ўзор голасу.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Яшчэ каля $seconds s выразнай гаворкі ад $name — і Omi вывучыць голас.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi таксама патрэбны ўзор голасу $name. Спачатку скончыце наладжванне голасу ў раздзеле «Людзі».';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi таксама патрэбны ўзор голасу $name. Пазначце гэтага чалавека ў размове.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Не ўдалося выдаліць усіх: выдалена $deleted/$total. Паспрабуйце яшчэ раз выдаліць астатніх.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi зараз запісвае размову. Завяршыце яе: Omi захавае запіс як звычайна, а потым пачне слухаць ваш голас.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Завяршыць размову і навучыць';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Не ўдалося завяршыць размову. Паспрабуйце яшчэ раз.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Назавіце кагосьці ў размове, і Omi вывучыць голас';
+
+  @override
+  String get storageOnThisPhone => 'На гэтым тэлефоне';
+
+  @override
+  String get storageOnYourOmi => 'На вашым Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'На гэтым тэлефоне $phone · На вашым Omi $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Выдаліць $duration аўдыё?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration на вашым тэлефоне';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Гэты запіс перавышае ваш ліміт хвілін у воблаку за гэты месяц. Тэлефон бясплатна расшыфруе яго падчас зарадкі.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Расшыфроўка на гэтым тэлефоне…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Падрыхтоўка расшыфроўкі на тэлефоне';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Падключыцеся да Wi-Fi, каб наладзіць расшыфроўку на тэлефоне';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Гэты тэлефон не можа расшыфраваць запіс. Выкарыстайце хвіліны гэтага месяца або абнавіце план.';
+
+  @override
+  String get processOnPhoneNow => 'Апрацаваць на тэлефоне зараз';
+
+  @override
+  String get useThisMonthsMinutes => 'Выкарыстаць хвіліны гэтага месяца';
+
+  @override
+  String get phoneKeptUploadStarted => 'Загрузка з выкарыстаннем хвілін гэтага месяца';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration чакае';
+  }
+
+  @override
+  String get cloudHeldAudioBody =>
+      'Апрацоўка зараз выкарыстоўвае хвіліны гэтага месяца, пачынаючы з самых новых запісаў.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Апрацоўваецца';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Апрацоўваецца $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Апрацоўваецца $processed. На $left не хапіла хвілін гэтага месяца.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'На гэты месяц хвілін не засталося';
+
+  @override
+  String get heldProcessNothingWaiting => 'Няма запісаў, якія чакаюць апрацоўкі';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Чакае абнаўлення вашых хвілін';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Бясплатная апрацоўка пачнецца пасля абнаўлення хвілін $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Бясплатная апрацоўка пачнецца пасля $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Бясплатная апрацоўка пачнецца пасля абнаўлення хвілін $date. Апрацуйце зараз за хвіліны гэтага месяца або абнавіце план.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Бясплатная апрацоўка пачнецца пасля $date, або абнавіце план, каб апрацаваць зараз';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'Спампоўваць толькі падчас зарадкі';
+
+  @override
+  String get onDeviceModelChoice => 'Мадэль';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'Кожная мадэль падтрымлівае розныя мовы. Спампоўваецца толькі тая, якой вы карыстаецеся.';
+
+  @override
+  String get onDeviceModelAuto => 'Аўтаматычна';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Аўтаматычна ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Выбірае мадэль для мовы транскрыпцыі. У вас выкарыстоўваецца $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 еўрапейскіх моў, у тым ліку англійская, іспанская, французская, нямецкая, італьянская, партугальская, польская, нідэрландская, руская і ўкраінская.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Кітайская, кантонская, японская, карэйская і англійская мовы.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Амаль 100 моў. Выкарыстоўвайце яе, калі іншыя мадэлі не падтрымліваюць вашу мову.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Амаль 100 моў. Меншая і хутчэйшая, але менш дакладная.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'У гэтым тэлефоне менш за 6 ГБ памяці, таму ён выкарыстоўвае Whisper base замест большых мадэляў.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Пераключыць мадэль распазнавання маўлення?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Бягучая мадэль будзе выдалена з гэтага тэлефона, а $model ($size) будзе спампавана.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Пераключыць';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Пакладзіце Omi на зарадную прыладу для абнаўлення. Паказанне батарэі можа быць неактуальным.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Усё яшчэ падключаем · трымаеце побач з тэлефонам';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Націсніце, каб паспрабаваць яшчэ раз';
+
+  @override
+  String get pairingStopConnecting => 'Спыніць падключэнне';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Не поблизу ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Запісана';
+
+  @override
+  String get recapRecordedExplainer => 'Маўленне, запісанае ў размовах гэтай зводкі.';
+
+  @override
+  String get recapScreenTimeTitle => 'Экранны час';
+
+  @override
+  String get recapScreenTimeExplainer => 'З Omi для Mac. Паўзы даўжэй за 5 хвілін не ўлічваюцца.';
+
+  @override
+  String get recapNoMemories => 'Няма новых успамінаў у гэтай зводцы.';
+
+  @override
+  String get recapNoTasks => 'Няма новых задач у гэтай зводцы.';
+
+  @override
+  String get newOwnerOfferTitle => 'Перш чым пайсці';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Атрымайце першы год Omi Pro па разовай цане для новых уладальнікаў.';
+
+  @override
+  String get newOwnerOfferPeriod => 'за першы год';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Потым $regular/год. Адмяняйце ў любы час.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Прапанова заканчваецца $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Атрымаць прапанову';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Сёння спісваецца $price. Падпіска падаўжаецца па $regular/год, калі вы не адменіце яе ў «Параметры > План і выкарыстанне».';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Першы год Pro за $price да $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Апошні дзень цаны для новых уладальнікаў';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Прапанова $price за першы год Pro заканчваецца $date';
+  }
+
+  @override
+  String get connectAgentAdd => 'Дадаць агента';
+
+  @override
+  String get connectAgentAddTitle => 'Дадаць агента';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, мой памочнік…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Увядзіце назву для агента.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Выкарыстоўвайце не больш за $max сімвалаў.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Выкарыстоўвайце назву без «(Omi app)».';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'Вы ўжо падключылі агента з назвай $name. Адкрыйце яго са спісу.';
+  }
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Ключ скапіраваны. Устаўце яго толькі ў сховішча сакрэтаў вашага агента, а потым ачысціце буфер абмену.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Скапіраваць сам ключ?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Усе, хто мае гэты ключ, могуць чытаць вашыя ўспаміны і размовы ў Omi, пакуль вы яго не адклічаеце. Устаўце яго толькі ў сховішча сакрэтаў $name, ніколі ў чат.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Скапіраваць ключ';
+
+  @override
+  String get connectAgentKeyWhat => 'Ключ';
+
+  @override
+  String get connectAgentYourAgents => 'Іншыя агенты';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'Адключыць $name?';
+  }
+
+  @override
+  String get connectMuseStepPrompt => 'Устаўце запыт у Muse';
+
+  @override
+  String get connectMuseStepClientId => 'Увядзіце ID кліента Omi';
+
+  @override
+  String get connectMuseStepApprove => 'Адкрыйце спасылку і ўвайдзіце ў Omi';
+
+  @override
+  String get connectMuseCopyClientId => 'Скапіраваць ID кліента';
+
+  @override
+  String get connectMuseClientIdWhat => 'ID кліента';
+
+  @override
+  String get homeAgentCardTitle => 'Падключыце да Omi AI-інструменты, якімі вы ўжо карыстаецеся';
+
+  @override
+  String get onboardingAiToolsTitle => 'Які ШІ вы выкарыстоўваеце?';
+
+  @override
+  String get onboardingAiToolsOther => 'Іншае';
+
+  @override
+  String get connectAgentAgents => 'Агенты';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Чакае падключэння';
+
+  @override
+  String get connectAgentLinkOnce => 'Спасылка працуе адзін раз і мінае праз 1 гадзіну.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Новая спасылка';
+
+  @override
+  String get onboardingAiToolsNone => 'Я не выкарыстоўваю інструменты AI';
+
+  @override
+  String get onboardingAiToolsPick => 'Абярыце адзін, каб падключыць яго да Omi.';
+
+  @override
+  String get deviceLinkNotConnected => 'Не падключана';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Не падключана з $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return 'Поблизу няма $device';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Паднясіце прыладу бліжэй або праверце, ці яна зараджана';
+
+  @override
+  String get connectAgentIntroTitle => 'Падключыце Omi да сваіх ШІ-агентаў';
+
+  @override
+  String get onboardingAiToolsMemoryTitle => 'Дайце свайму ШІ памяць';
+
+  @override
+  String get onboardingAgentExample1 => 'Прыя папрасіла рахунак для Хальворсена да чацвярга. Падрыхтаваць?';
+
+  @override
+  String get onboardingAgentExample2 => 'Маркус хоча абмеркаваць цэны ў аўторак а 10-й. Даслаць запрашэнне?';
+
+  @override
+  String get onboardingAgentExample3 => 'Дана: падаўжэнне залежыць ад выпраўлення адаптацыі. Падрыхтаваць адказ?';
+
+  @override
+  String get onboardingAgentExample4 => 'Лена сказала, што выезд перанеслі ў Эшвіл. Перабраніраваць гатэль?';
+
+  @override
+  String get onboardingAgentExample5 => 'Джуну патрэбна анкета па бяспецы да званка з Acme. Пачаць запаўняць?';
+
+  @override
+  String get onboardingAgentExample6 => 'Інэс: радзе патрэбны адток кліентаў, а не выручка. Перарабіць справаздачу?';
+
+  @override
+  String get onboardingAgentExample7 => 'Том перанёс вашу сустрэчу на сераду і папрасіў чарнавік плана загадзя.';
+
+  @override
+  String get onboardingAgentExample8 => 'Кэндзі хоча пяць кандыдатаў на сумоўі да 14-га. Скараціць спіс?';
+
+  @override
+  String get onboardingAgentExample9 => 'Вы абяцалі Бэну адказаць пра цану пілота пасля званка. Падрыхтаваць адказ?';
+
+  @override
+  String get onboardingAgentExample10 => 'Камандзе Розы патрэбны пісьмовы план міграцыі да абмеркавання ў панядзелак.';
+
+  @override
+  String get onboardingAgentExample11 => 'У Міі дзень нараджэння ў суботу. Яна згадвала сінюю куртку. Пашукаць?';
+
+  @override
+  String get onboardingAgentExample12 => 'У чэрвені бабулі споўніцца 90. Нагадаць патэлефанаваць ёй у той тыдзень?';
+
+  @override
+  String get onboardingAgentExample13 => 'Ёна хоча набор з чырвоным робатам на дзень нараджэння. Пашукаць?';
+
+  @override
+  String get onboardingAgentExample14 => 'Выступ Кэйко ў чацвер а 18:00. Перанесці ваш званок на іншы час?';
+
+  @override
+  String get onboardingAgentExample15 => 'Сястра Раві прыедзе ў пятніцу. Прапанаваць вячэру на чацвярых?';
+
+  @override
+  String get onboardingAgentExample16 => 'Ваша гадавіна 14-га. Вы згадвалі, што Марэн хоча прайгравальнік пласцінак.';
+
+  @override
+  String get onboardingAgentExample17 => 'Хана папрасіла ваш рэцэпт хлебнай закваскі. Даслаць?';
+
+  @override
+  String get onboardingAgentExample18 => 'У красавіку маме споўніцца 60. Пачаць планаваць паездку ў Кіёта?';
+
+  @override
+  String get onboardingAgentExample19 => 'Вы абяцалі Нур фота са свята Ід. Даслаць іх цяпер?';
+
+  @override
+  String get onboardingAgentExample20 => 'Дэў прылятае ў пятніцу а 9:40. Вы абяцалі яго сустрэць. Дадаць у каляндар?';
+
+  @override
+  String get onboardingAgentExample21 => 'Сантэхнік прыйдзе ў аўторак з 8 да 12. Заняць гэты час у календары?';
+
+  @override
+  String get onboardingAgentExample22 => 'Механік: рамонт тармазоў за 640 долараў патрэбны да сакавіка. Нагадаць?';
+
+  @override
+  String get onboardingAgentExample23 => 'Спадарыня Акафор: бланк на экскурсію трэба здаць да панядзелка. Нагадаць?';
+
+  @override
+  String get onboardingAgentExample24 => 'Гаспадар: з 1 лютага арэнда 1850 долараў. Праверыць дату паведамлення?';
+
+  @override
+  String get onboardingAgentExample25 => 'У вас скончыліся яйкі і аўсянае малако. Дадаць іх у спіс?';
+
+  @override
+  String get onboardingAgentExample26 => 'Супрацоўнік сказаў, што пашпарт дзейнічае да мая. Пачаць замену?';
+
+  @override
+  String get onboardingAgentExample27 => 'Фартэпіяна цяпер па чацвяргах а 16:15. Змяніць час, калі забіраць Маю?';
+
+  @override
+  String get onboardingAgentExample28 => 'Ветэрынар сказаў, што Бісквіту патрэбна прышчэпка 3 сакавіка. Запісаць?';
+
+  @override
+  String get onboardingAgentExample29 => 'Аддзел дазволаў у пятніцу зачыняецца а 16-й. Схадзіць у чацвер?';
+
+  @override
+  String get onboardingAgentExample30 => 'Бухгалтар просіць чэкі да 31 студзеня. Стварыць для іх папку?';
+
+  @override
+  String get onboardingAgentExample31 => 'Вы хацелі вывучыць партугальскую. Вылучыць па 10 хвілін штодня?';
+
+  @override
+  String get onboardingAgentExample32 => 'Вы назвалі рамэн на Пятай найлепшым у горадзе. Месца захавана.';
+
+  @override
+  String get onboardingAgentExample33 => 'Вы тройчы згадалі марафон на гэтым тыдні. Скласці план трэніровак?';
+
+  @override
+  String get onboardingAgentExample34 => 'Трое параілі адну і тую ж кнігу пра Кіёта. Яна ў вашым спісе для чытання.';
+
+  @override
+  String get onboardingAgentExample35 => 'Вы абяцалі ператэлефанаваць тату. Вылучыць 20 хвілін у нядзелю?';
+
+  @override
+  String get onboardingAgentExample36 => 'Захавалася ваша ідэя па дарозе дадому: міні-бібліятэка ў вестыбюлі.';
+
+  @override
+  String get onboardingAgentExample37 => 'Вы хочаце спытаць Маю пра працу ў чацвер. Падрыхтаваць нататкі?';
+
+  @override
+  String get onboardingAgentExample38 => 'У канспекце лекцыі тры асноўныя ідэі і ваша пытанне. Паказаць?';
+
+  @override
+  String get onboardingAgentExample39 => 'За вячэрай вы сказалі, што Лісабон быў у 2019-м, а не ў 2018-м. Праверыць?';
+
+  @override
+  String get onboardingAgentExample40 => 'На прагулцы вы абяцалі Джэн рэцэпт. Даслаць яго цяпер?';
+
+  @override
+  String get onboardingAgentExample41 => 'Дачка тройчы пыталася пра Месяц. Падрыхтаваць просты адказ для яе?';
+
+  @override
+  String get onboardingAgentExample42 => 'Вы назвалі падрадчыка «хлопцам з фургонам». Паказаць яго нумар?';
+
+  @override
+  String get onboardingAgentExample43 => 'У калідоры вы сказалі: «Вернемся да бюджэту ў чацвер». Дадаць у каляндар?';
+
+  @override
+  String get onboardingAgentExample44 => 'У суботу вы планавалі бегчы 5 км. План у сіле? Нагадаць а 6:30?';
+
+  @override
+  String get onboardingAgentExample45 => 'Вы сказалі Ане, што паездка ў Берлін адмяняецца. Скасаваць бронь гатэля?';
+
+  @override
+  String get onboardingAgentExample46 => 'Вы казалі, што тайскі рэстаран да 22:00. Цяпер 21:40. Патэлефанаваць?';
+
+  @override
+  String get onboardingAgentExample47 => 'Вы казалі, што базілік вяне. Нагадаць паліць?';
 }

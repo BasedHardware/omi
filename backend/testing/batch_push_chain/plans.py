@@ -21,8 +21,10 @@ class Timing:
     empty-lane back-off ceiling, BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS).
 
     ``stock_interval`` and ``followup_interval``: the pace of the two scans in a world where rule
-    batch_scan_pace is on. The product has one constant for both (``push_pace.SCAN_PACE_SECONDS``, 300 s);
-    a compressed world sets a shorter one on the instance directly.
+    batch_scan_pace is on. The product has one default for both (``push_pace.SCAN_PACE_SECONDS``, 300 s);
+    a compressed world names a shorter one on the rule's payload (``common.connect``). The product takes
+    ``interval_seconds`` from 10 to 900 s from that payload; a missing or invalid value, or one outside
+    those bounds, falls back to 300 s.
 
     ``serving_tick`` is the pause between serving passes (BATCH_PIPELINE_SERVING_TICK_SECONDS; the
     product clamps it to 10 s or more). ``tick``, when set, is a shorter pause put on the instance's loop
@@ -138,7 +140,10 @@ def account(owner: str, kind: str, timing: Timing, *, units: int, start: float, 
     ``slow``: pairs. The first of a pair fails once on the GPU and returns on the scheduler's own retry
     (5 s); the second is admitted ``FOLLOW_SECONDS`` after it, so it is ready while the first is away.
     ``held``: the first unit is refused once by a policy hold and returns after ``timing.hold``; the
-    second follows ``FOLLOW_SECONDS`` later and the rest ``spacing`` apart, all behind the held one.
+    second follows ``FOLLOW_SECONDS`` later and the rest ``spacing`` apart, all behind the held one. The
+    second names the first as ``behind``, so the worker admits it only once the head is parked: the class
+    exercises a skip that reads a head which cannot arrive, and on a loaded runner admission and the head's
+    first flight otherwise race, leaving the follower its head wait in one arm and not the other.
     """
     times, extras = [], []
     for index in range(units):
@@ -156,10 +161,19 @@ def account(owner: str, kind: str, timing: Timing, *, units: int, start: float, 
             at = start + index * spacing
         times.append(at)
         extras.append(extra)
-    return [
-        unit(owner, kind, times[index], -(units - index) * UNIT_SECONDS - 20.0, **extras[index])
-        for index in range(units)
-    ]
+    return _behind(
+        [
+            unit(owner, kind, times[index], -(units - index) * UNIT_SECONDS - 20.0, **extras[index])
+            for index in range(units)
+        ]
+    )
+
+
+def _behind(units: list) -> list:
+    """``held``: the follower is admitted only once the head is parked (see ``account``)."""
+    if len(units) > 1 and units[0].get('hold'):
+        units[1]['behind'] = units[0]['sid']
+    return units
 
 
 def arm_plan(run: str, timing: Timing) -> dict:

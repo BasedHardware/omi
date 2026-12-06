@@ -5,12 +5,14 @@ import android.content.Intent
 import android.content.ContextWrapper
 import android.content.ComponentName
 import android.content.pm.ServiceInfo
+import android.os.Looper
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.Before
 import org.junit.After
 import android.content.Context
 import java.time.Instant
+import java.util.concurrent.TimeUnit
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -31,6 +33,33 @@ class SyncTransferForegroundServiceTest {
     private fun preferences() = RuntimeEnvironment.getApplication().getSharedPreferences(
         SyncTransferForegroundService.TIMEOUT_PREFS, Context.MODE_PRIVATE
     )
+
+    @Test
+    fun `bulk progress extends the native wake lock but queued progress loses ownership on stop`() {
+        val context = RuntimeEnvironment.getApplication()
+        assertTrue(SyncTransferForegroundService.start(context))
+        val start = shadowOf(context).getNextStartedService()
+        val controller = Robolectric.buildService(SyncTransferForegroundService::class.java).create()
+        val service = controller.get()
+        service.onStartCommand(start, 0, 1)
+        val lock = ShadowPowerManager.getLatestWakeLock()
+        val mainLooper = shadowOf(Looper.getMainLooper())
+        assertTrue(lock.isHeld)
+
+        mainLooper.idleFor(60, TimeUnit.SECONDS)
+        SyncTransferForegroundService.onBleTransferProgress()
+        mainLooper.idle()
+        assertEquals(2, shadowOf(lock).timesHeld)
+
+        mainLooper.idleFor(60, TimeUnit.SECONDS)
+        SyncTransferForegroundService.onBleTransferProgress()
+        SyncTransferForegroundService.stop(context)
+        assertFalse(lock.isHeld)
+        mainLooper.idle()
+        assertEquals(2, shadowOf(lock).timesHeld)
+        assertFalse(lock.isHeld)
+        controller.destroy()
+    }
 
     @Test
     fun `absent timeout marker permits normal starts`() {

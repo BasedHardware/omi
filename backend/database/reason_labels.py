@@ -62,6 +62,8 @@ class ReasonFamily(StrEnum):
     HISTORICAL_SUMMARY_OPEN = 'historical_summary_open'
     PREVIEW_CUSTODY = 'preview_custody'
     MONTHLY_USAGE_SHADOW = 'monthly_usage_shadow'
+    SYNC_PLAYBACK_AUDIO_FILES = 'sync_playback_audio_files'
+    SUMMARY_AUTO_RETRY = 'summary_auto_retry'
 
 
 REASON_UNKNOWN_TOTAL = Counter(

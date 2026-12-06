@@ -49,6 +49,9 @@ OWNER_BACKLOG_EXCEPTIONS: dict[str, dict[str, str]] = {}
 REGISTRY_PATH = "config/feature-flags.yaml"
 BASELINE_PATH = "config/feature-flag-registry-baseline.json"
 RULINGS_PATH = "config/feature-flag-registry-rulings.json"
+# Pipeline flag budget (backend/docs/adr/0009-flag-budget-review-dates-reported.md): owned exceptions carry a
+# review_by date.
+BUDGET_PATH = "backend/config/flag_budget.json"
 # Allow the reviewed seed once, when the merge-base predates the baseline file.
 BASELINE_SEED_SHA256 = "7758f495bb0461a7060bf90cb091b260332d609ceda5ced922975ce7afcf1ea0"
 RETIRE_DECISIONS = {"graduate", "ship", "kill", "kill_after_readout"}
@@ -289,6 +292,34 @@ def check_owner_backlog(
                 warnings.append(f"WARNING: owner backlog exception expires {expires}: {message} ({reason})")
 
 
+def budget_deadlines(root: Path, current_date: date) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """Owned flag budget rows whose ``review_by`` is at most three days ahead, and those already past it.
+
+    Reported only (``FLAG_BUDGET_DUE_SOON`` / ``FLAG_BUDGET_PAST_DUE``), never an error: the date lapses at
+    midnight UTC on every branch at once, so failing on it turned main and all open PRs red for changes that did
+    not touch the row. ``backend/tests/unit/test_flag_budget.py`` owns the schema and the budget arithmetic.
+    """
+    path = root / BUDGET_PATH
+    if not path.is_file():
+        return [], []
+    names = json.loads(path.read_text(encoding="utf-8")).get("names", {})
+    soon: list[dict[str, str]] = []
+    past: list[dict[str, str]] = []
+    for name, entry in sorted(names.items()):
+        if "seeded" in entry or "replaces" in entry:
+            continue  # a budget slot, not a dated exception
+        try:
+            review_by = date.fromisoformat(entry.get("review_by", ""))
+        except (TypeError, ValueError):
+            continue
+        row = {"name": name, "owner": str(entry.get("owner", "")).strip(), "review_by": str(review_by)}
+        if review_by < current_date:
+            past.append(row)
+        elif review_by <= current_date + timedelta(days=3):
+            soon.append(row)
+    return soon, past
+
+
 def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -> tuple[list[str], list[str]]:
     current_date = as_of or datetime.now(timezone.utc).date()
     registry_path = root / REGISTRY_PATH
@@ -471,6 +502,11 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
                         }
                     )
                 )
+    budget_soon, budget_past = budget_deadlines(root, current_date)
+    for row in budget_soon:
+        print("FLAG_BUDGET_DUE_SOON " + json.dumps(row))
+    for row in budget_past:
+        print("FLAG_BUDGET_PAST_DUE " + json.dumps(row))
     if baseline_path.is_file():
         print(f"FLAG_BASELINE_DEBT n={len(baseline)} past_due={len(baseline_overdue)}")
     print(f"FLAG_OVERDUE_COUNT n={len(in_grace_rows - beyond_grace_rows)}")

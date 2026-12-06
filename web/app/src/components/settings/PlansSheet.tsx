@@ -33,6 +33,7 @@ import {
 } from '@/lib/cancelPending';
 import {
   trackPaywallOpened,
+  trackCheckoutOpened,
   trackUpgradePlanSelected,
   trackUpgradeSucceeded,
 } from '@/lib/analytics/subscriptionFunnel';
@@ -205,6 +206,7 @@ export function PlansSheet({
             setError(CHECKOUT_POPUP_BLOCKED);
             return;
           }
+          trackCheckoutOpened(tier, interval, 'web_plans');
           onOpenChange(false);
           // Listen for window focus to refresh subscription
           const handleFocus = () => {

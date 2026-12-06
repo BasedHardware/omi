@@ -9,6 +9,13 @@ class AppLocalizationsHu extends AppLocalizations {
   AppLocalizationsHu([String locale = 'hu']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Felvételmegbízhatósági jelentések megosztása';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'A hiányzó felvételek kivizsgálásához küldje el a rögzítés idejét, a feltöltés és a készülék állapotát az Omi ügyfélszolgálatának. A jelentések nem tartalmaznak hangot vagy átiratot.';
+
+  @override
   String get sessionExpiredSignInAgain => 'A munkamenet lejárt — jelentkezz be újra.';
 
   @override
@@ -217,6 +224,36 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'Érintsd meg a Szinkronizálást az indításhoz';
+
+  @override
+  String get pendantStopQuestionTitle => 'Miért hagytad abba a medál viselését?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Kényelmetlen viselni';
+
+  @override
+  String get pendantStopReasonHabit => 'Elfelejtettem, vagy sosem vált szokássá';
+
+  @override
+  String get pendantStopReasonCharging => 'A töltés macerás';
+
+  @override
+  String get pendantStopReasonValue => 'Nem elég hasznos';
+
+  @override
+  String get pendantStopReasonDevice => 'Probléma az eszközzel';
+
+  @override
+  String get pendantStopReasonOther => 'Egyéb';
+
+  @override
+  String get pendantStopOptionalNote => 'Megjegyzés hozzáadása (nem kötelező)';
+
+  @override
+  String get pendantStopSendNote => 'Megjegyzés elküldése';
+
+  @override
+  String get pendantStopQuestionThanks => 'Köszönjük, hogy megosztottad a visszajelzésedet';
 
   @override
   String get pendantNotConnected => 'A medál nincs csatlakoztatva. Csatlakoztasd a szinkronizáláshoz.';
@@ -1435,9 +1472,6 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'Az Omi-ban ingyenes. Az átíró szolgáltatódnak közvetlenül fizetsz.';
-
-  @override
-  String get freeMinutesMonth => '300 ingyenes perc/hónap tartalmazza. Korlátlan a következővel: ';
 
   @override
   String get omiUnlimited => 'Omi Unlimited';
@@ -9187,8 +9221,10 @@ class AppLocalizationsHu extends AppLocalizations {
   String get syncCardThrottlePaused => 'A szinkronizálás rövid időre szünetel — automatikusan folytatódik';
 
   @override
-  String get syncCardBackendBusy =>
-      'Az Omi szerverei leterheltek — a felvételeid szinkronizálódnak, amint felszabadul a kapacitás';
+  String get syncCardBackendBusy => 'A feltöltések egyelőre szünetelnek';
+
+  @override
+  String get syncCardPausedOnPhone => 'A hanganyagod ezen a telefonon van mentve.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'A jelenlegi firmware verziója nem határozható meg';
@@ -11769,12 +11805,6 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Személyek kiválasztása';
-
-  @override
-  String get cleanUpEllipsis => 'Takarítás…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -11969,6 +11999,19 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String siriShortcutsSearchHint(String searchPhrase) {
     return ' Elmondhatja azt is: „$searchPhrase for what I did today”.';
+  }
+
+  @override
+  String get updateOmi => 'Omi frissítése';
+
+  @override
+  String updateVersionReady(String version) {
+    return '$version verzió készen áll';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version készen áll';
   }
 
   @override
@@ -13313,6 +13356,9 @@ class AppLocalizationsHu extends AppLocalizations {
   String get paywallTrialFeatureModels => 'A legújabb AI modellek';
 
   @override
+  String get paywallTrialProofLabel => 'Mit mondanak mások';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -13353,9 +13399,6 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get connectAnAgent => 'Ügynök csatlakoztatása';
-
-  @override
-  String get connectAnAgentSubtitle => 'Beállítási prompt Claude-hoz, ChatGPT-hez, Codexhez vagy bármely ügynökhöz';
 
   @override
   String syncCardSyncingAmount(String amount) {
@@ -13405,7 +13448,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Hangfájlok';
 
   @override
-  String get syncDetailsServerJobs => 'Szerverfeladatok (kész / összes)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Eredményre váró feltöltött fájlok';
 
   @override
   String get syncDetailsCopy => 'Részletek másolása az ügyfélszolgálatnak';
@@ -13592,29 +13635,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get activityAttentionSemantics => 'Tevékenység, figyelmet igényel';
 
   @override
-  String get connectAgentHeadline => 'Használd az Omi-memóriádat a ChatGPT-ben és az AI-ügynökeidben';
-
-  @override
-  String get connectAgentIntro =>
-      'Csatlakoztasd egyszer. Utána kérdezd őket a beszélgetéseidről, emlékeidről és feladataidról.';
-
-  @override
-  String get connectAgentOneTap => 'Egy koppintással';
-
-  @override
-  String get connectAgentComputerAgents => 'Saját számítógéppel rendelkező ügynökök';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'Másolj ki egy promptot. Az Omi csak annak az ügynöknek készít kulcsot, és biztonságosan elküldi.';
-
-  @override
-  String get connectAgentOtherAgent => 'Másik ügynök';
-
-  @override
-  String get connectAgentKeyActive => 'Kulcs aktív';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'Utoljára használva: $time';
   }
@@ -13632,26 +13652,13 @@ class AppLocalizationsHu extends AppLocalizations {
   String get connectChatGptTitle => 'ChatGPT csatlakoztatása';
 
   @override
-  String get connectChatGptSubtitle =>
-      'Körülbelül 30 másodperc. A ChatGPT-ben hagyod jóvá, és a telefonodon és a számítógépeden is működik.';
-
-  @override
   String get connectChatGptStepOpen => 'Megnyitjuk az Omit a ChatGPT-ben';
-
-  @override
-  String get connectChatGptStepOpenBody => 'A ChatGPT közvetlenül az Omi alkalmazás oldalán nyílik meg.';
 
   @override
   String get connectChatGptStepApprove => 'Koppints a „Csatlakozás” gombra, majd jelentkezz be az Omiba';
 
   @override
-  String get connectChatGptStepApproveBody => 'Ugyanazt a fiókot használd, mint itt.';
-
-  @override
   String get connectChatGptStepReturn => 'Térj vissza az Omiba';
-
-  @override
-  String get connectChatGptStepReturnBody => 'A kapcsolatot automatikusan ellenőrizzük.';
 
   @override
   String get openChatGpt => 'ChatGPT megnyitása';
@@ -13690,25 +13697,9 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'Illessz be egy promptot. A(z) $name beállítja az Omit a saját számítógépén.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle =>
-      'Illessz be egy promptot. Az ügynököd beállítja az Omit a saját számítógépén.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return '„$name” kulcs létrehozva';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'A prompt egy egyszer használatos linket tartalmaz, nem magát a kulcsot. Csak egyszer nyílik meg, és 1 óra múlva lejár. A kulcsot itt bármikor visszavonhatod.';
-
-  @override
-  String get connectAgentPreparing => 'Kulcs és biztonságos link készítése…';
 
   @override
   String get connectAgentPrepareFailed =>
@@ -13718,16 +13709,8 @@ class AppLocalizationsHu extends AppLocalizations {
   String get copyPrompt => 'Prompt másolása';
 
   @override
-  String get connectAgentNewLink => 'Lejárt a link? Készíts újat';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name csatlakoztatva';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return 'A(z) $name Omi-kulccsal rendelkezik. Vond vissza a hozzáférés megszüntetéséhez. Bármikor újra csatlakoztathatod.';
   }
 
   @override
@@ -13741,41 +13724,10 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'Kérdezz erről a beszélgetésről';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'Megnyitja a ChatGPT-t a kész kérdéseddel. A beszélgetést az Omin keresztül keresi meg, így nem kell beillesztened az átiratot.';
-
-  @override
-  String get askYourQuestion => 'A kérdésed';
-
-  @override
-  String get askSuggestFollowUp => 'Írj egy követő e-mail-tervezetet ebből a beszélgetésből.';
-
-  @override
-  String get askSuggestCommitments => 'Mit vállaltam ebben a beszélgetésben?';
-
-  @override
-  String get askSuggestDoc => 'Készíts ebből a beszélgetésből egy rövid dokumentumot.';
-
-  @override
-  String get askInChatGpt => 'Kérdezd a ChatGPT-t';
-
-  @override
-  String get copyForAnyApp => 'Másolás bármely alkalmazáshoz';
-
-  @override
-  String get askConnectChatGptFirst => 'Csatlakoztasd egyszer a ChatGPT-t, hogy a beszélgetéseidről kérdezhesd.';
-
-  @override
   String get reconnect => 'Újracsatlakozás';
 
   @override
   String get chatGptNeedsReconnect => 'Több hozzáférésre van szükség. Csatlakoztasd újra a javításhoz.';
-
-  @override
-  String get connectAgentWaiting => 'Várakozás, hogy az ügynök használja a kulcsát';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -15363,6 +15315,27 @@ class AppLocalizationsHu extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString ingyenes perc',
+      one: '$limitString ingyenes perc',
+    );
+    return '$usedString/$_temp0 felhasználva';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Újraindul: $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'Felhasználtad a havi $minutes percet';
   }
@@ -15710,6 +15683,24 @@ class AppLocalizationsHu extends AppLocalizations {
       'Néhány felvétel még az eszközödön van. Várd meg, amíg a telefonodra szinkronizálásuk befejeződik, majd indítsd el a frissítést.';
 
   @override
+  String get deleteFromServerTitle => 'Törlés mindenhonnan?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Ez a felvétel fel van töltve, de még nincs átírva. A törlés az Omi szerverein lévő példányt is véglegesen eltávolítja, így soha nem lesz átírva. Ez nem vonható vissza.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Már át lett írva. Az eltávolításhoz töröld a beszélgetését.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'A felvétel feldolgozása folytatódik. A beszélgetést törölheted, miután megjelent.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Az itteni törlés eltávolítja a másolatot a telefonról. A már átírt felvételekhez tartozó beszélgetések megmaradnak.';
+
+  @override
   String get batteryRestartToRefresh => 'Indítsa újra az Omit a frissítéshez';
 
   @override
@@ -15750,17 +15741,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get storageNotUploadedTitle => 'Még nincs feltöltve';
 
   @override
-  String get storageOnThisPhone => 'Ezen a telefonon';
-
-  @override
-  String get storageOnYourOmi => 'Az Omi eszközödön';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Ezen a telefonon $phone · Az Omi eszközödön $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'A törlés véglegesen eltávolítja ezt a hanganyagot.';
 
   @override
@@ -15774,11 +15754,6 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Törli a már átírt hanganyag ezen a telefonon tárolt másolatát. A beszélgetéseid megmaradnak.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration hanganyag törlése?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16208,28 +16183,13 @@ class AppLocalizationsHu extends AppLocalizations {
   String get connectClaudeTitle => 'Claude csatlakoztatása';
 
   @override
-  String get connectClaudeSubtitle =>
-      'Körülbelül egy percet vesz igénybe. Add hozzá egyszer az Omit a Claude-hoz, és működni fog a telefonodon és a számítógépeden.';
-
-  @override
   String get connectClaudeStepCopy => 'Lemásoljuk az Omi szerverhivatkozását';
-
-  @override
-  String get connectClaudeStepCopyBody => 'A Claude megnyitásakor a vágólapon lesz.';
 
   @override
   String get connectClaudeStepAdd => 'Illeszd be egy egyéni csatlakozóba';
 
   @override
-  String get connectClaudeStepAddBody =>
-      'A Claude megnyitja az „Egyéni csatlakozó hozzáadása” űrlapot. Nevezd el Ominak, majd illeszd be a hivatkozást.';
-
-  @override
   String get connectClaudeStepApprove => 'Koppints a Hozzáadás, majd a Csatlakozás gombra, és jelentkezz be az Omiba';
-
-  @override
-  String get connectClaudeStepApproveBody =>
-      'Használd ugyanazt a fiókot, mint itt az Omiban, majd térj vissza. A kapcsolatot automatikusan ellenőrizzük.';
 
   @override
   String get connectClaudeOpen => 'Hivatkozás másolása és Claude megnyitása';
@@ -16245,33 +16205,9 @@ class AppLocalizationsHu extends AppLocalizations {
       'A Claude ezután nem fér hozzá az Omi-emlékeidhez, beszélgetéseidhez és feladataidhoz.';
 
   @override
-  String get connectAiPromptTitle => 'Vidd be az Omit a már használt MI-be';
-
-  @override
-  String get connectAiPromptSubtitle =>
-      'Csatlakozz egyszer, aztán kérdezz a beszélgetéseidről, emlékeidről és feladataidról.';
-
-  @override
-  String get connectAiPromptChatGptDetail => 'Egy koppintás';
-
-  @override
-  String get connectAiPromptClaudeDetail => 'Kb. egy perc';
-
-  @override
-  String get connectAiPromptNoAiTools => 'Nem használok MI-eszközöket';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'Ha a Claude OAuth Client ID-t kér, add meg ezt: $clientId, a Client Secret mezőt pedig hagyd üresen.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return 'Bármikor csatlakozhatsz a Beállítások › $destination menüpontban.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor és még sok más';
 
   @override
   String get connectAiPromptGearHint =>
@@ -16294,4 +16230,662 @@ class AppLocalizationsHu extends AppLocalizations {
   String paywallTrialFirstChargeOn(String date) {
     return 'Ha ma kezded, az első terhelés kb. $date';
   }
+
+  @override
+  String get storageDeleteFromPhone => 'Törlés erről a telefonról';
+
+  @override
+  String get storageDeleteFromOmi => 'Törlés az Omi eszközödről';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return '$duration törlése erről a telefonról?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return '$duration törlése az Omi eszközödről?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Eszközeid';
+
+  @override
+  String get pairingYourDevicesHint => 'Koppints arra az eszközre, amelyet csatlakoztatni szeretnél.';
+
+  @override
+  String get pairingDeviceNearby => 'Közelben';
+
+  @override
+  String get pairingDeviceNotNearby => 'Nincs a közelben';
+
+  @override
+  String get pairingDeviceChecking => 'Ellenőrzés…';
+
+  @override
+  String get pairingDeviceCurrent => 'Jelenlegi eszköz';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Nem sikerült csatlakozni';
+
+  @override
+  String get pairingDeviceOptions => 'További eszközlehetőségek';
+
+  @override
+  String get pairingRemoveDevice => 'Eltávolítás az Omiból';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Nem sikerült eltávolítani ezt az eszközt. Próbáld újra, vagy távolítsd el itt: Beállítások > Omi > Kiegészítők.';
+
+  @override
+  String get pairingPairNewDevice => 'Új eszköz párosítása';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Nincs a listában? Kapcsold be, tartsd közel a telefonhoz, majd párosítsd új eszközként.';
+
+  @override
+  String get voiceSetupTitle => 'Tanítsd meg Ominek a hangok felismerését';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total kész';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'A hangfelismerés be van kapcsolva';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Az Omi által felismert hangok: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'A hangod';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi felismeri a hangodat';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Így Omi nem téveszt össze senki mással';
+
+  @override
+  String get voiceSetupCloudAudio => 'Felhőbeli hang';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'A felvételek mentésre kerülnek, hogy Omi tanulhasson belőlük';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi a mentett felvételekből tanulja meg az egyes hangokat';
+
+  @override
+  String get voiceSetupRemember => 'Jegyezd meg azoknak a hangját, akiket megnevezel';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi rövid hangmintát őriz meg minden megnevezett személyről';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi rövid hangmintát őriz meg, amikor megnevezel valakit';
+
+  @override
+  String get voiceSetupTurnOn => 'Bekapcsolás';
+
+  @override
+  String get voiceSetupTeach => 'Tanítsd Omit';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Kapcsold be, hogy Omi legközelebb felismerje $name hangját.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'A felhőbeli hang ki van kapcsolva';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi a mentett felvételekből tanulja meg a hangokat. Kapcsold be a felhőbeli hangot, hogy felismerje $name hangját.';
+  }
+
+  @override
+  String get voiceNotSaved => 'A hang nem lett mentve';
+
+  @override
+  String get personVoiceSection => 'Hang';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi felismeri $name hangját';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi éppen $name hangját tanulja…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Még nincs hangminta';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Jelöld meg a $name nevű személyt egy beszélgetésben, és Omi megőriz róla egy rövid hangmintát.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Még körülbelül $seconds s tiszta beszéd $name részéről elég lesz.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Ominak $name hangmintájára is szüksége van. Előbb fejezd be a hang beállítását a Személyek oldalon.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Ominak $name hangmintájára is szüksége van. Nevezd meg egy beszélgetésben.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Nem sikerült mindenkit törölni: $deleted/$total törölve. Próbáld újra a többivel.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi éppen egy beszélgetést rögzít. Fejezd be, és Omi a szokásos módon menti, majd figyelni kezdi a hangodat.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Beszélgetés befejezése és tanítás';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Nem sikerült befejezni a beszélgetést. Próbáld újra.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Nevezz meg valakit egy beszélgetésben, és Omi megtanulja felismerni a hangját';
+
+  @override
+  String get storageOnThisPhone => 'Ezen a telefonon';
+
+  @override
+  String get storageOnYourOmi => 'Az Omi eszközödön';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Ezen a telefonon $phone · Az Omi eszközödön $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '$duration hanganyag törlése?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration a telefonodon';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Túllépi az e havi felhőperceket. A telefonod töltés közben ingyen leírja a felvételt.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Átírás ezen a telefonon…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Telefonos átírás előkészítése';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Csatlakozz Wi-Fi-hez a telefonos átírás beállításához';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Ez a telefon nem tudja átírni. Használd fel az e havi perceket, vagy válts magasabb csomagra.';
+
+  @override
+  String get processOnPhoneNow => 'Átírás most a telefonon';
+
+  @override
+  String get useThisMonthsMinutes => 'E havi percek felhasználása';
+
+  @override
+  String get phoneKeptUploadStarted => 'Feltöltés e havi percekkel';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration várakozik';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'Az azonnali feldolgozás e havi perceket használ, a legújabb felvételekkel kezdve.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Feldolgozás';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return '$duration feldolgozása';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return '$processed feldolgozása. $left nem fért bele az e havi percekbe.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Nem maradt több perc erre a hónapra';
+
+  @override
+  String get heldProcessNothingWaiting => 'Nincs feldolgozásra váró felvétel';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'A perceid megújulására vár';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'A perceid megújulása után, $date dátumától ingyen dolgozzuk fel';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return '$date után ingyen dolgozzuk fel';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'A perceid megújulása után, $date dátumától ingyen dolgozzuk fel. Feldolgozhatod most e havi percekkel, vagy magasabb csomagra válthatsz.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return '$date után ingyen dolgozzuk fel, vagy válts magasabb csomagra az azonnali feldolgozáshoz';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'Letöltés csak töltés közben';
+
+  @override
+  String get onDeviceModelChoice => 'Modell';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'A modellek különböző nyelveket támogatnak. Csak a használt modell töltődik le.';
+
+  @override
+  String get onDeviceModelAuto => 'Automatikus';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Automatikus ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'A modellt a leiratozás nyelve alapján választja ki. Nálad a $model modell van használatban.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 európai nyelv, köztük az angol, a spanyol, a francia, a német, az olasz, a portugál, a lengyel, a holland, az orosz és az ukrán.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Kínai, kantoni, japán, koreai és angol.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Közel 100 nyelv. Akkor használd, ha a többi modell nem támogatja a nyelvedet.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Közel 100 nyelv. Kisebb és gyorsabb, de kevésbé pontos.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Ezen a telefonon kevesebb mint 6 GB memória van, ezért a nagyobb modellek helyett a Whisper base modellt használja.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Beszédmodell váltása?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'A jelenlegi modell törlődik erről a telefonról, és letöltődik a(z) $model ($size) modell.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Váltás';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'A frissítéshez helyezze az Omi eszközt a töltőjére. Az akkumulátor kijelzett értéke elavult lehet.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Még csatlakozik · tartsd a telefonod közelében';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Koppints az újrapróbáláshoz';
+
+  @override
+  String get pairingStopConnecting => 'Csatlakozás leállítása';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Nincs a közelben ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Rögzítve';
+
+  @override
+  String get recapRecordedExplainer => 'Az összefoglaló beszélgetéseiben rögzített beszéd.';
+
+  @override
+  String get recapScreenTimeTitle => 'Képernyőidő';
+
+  @override
+  String get recapScreenTimeExplainer => 'Az Omi for Macből. Az 5 percnél hosszabb szünetek nem számítanak bele.';
+
+  @override
+  String get recapNoMemories => 'Nincsenek új emlékek ebben az összefoglalóban.';
+
+  @override
+  String get recapNoTasks => 'Nincsenek új feladatok ebben az összefoglalóban.';
+
+  @override
+  String get newOwnerOfferTitle => 'Mielőtt elmész';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Szerezd meg az Omi Pro első évét egyszeri, új tulajdonosoknak szóló áron.';
+
+  @override
+  String get newOwnerOfferPeriod => 'az első évre';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Utána $regular/év. Bármikor lemondható.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Az ajánlat vége: $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Kérem az ajánlatot';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Ma $price kerül terhelésre. Megújul $regular/év áron, hacsak nem mondod le: Beállítások > Előfizetés és használat.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'A Pro első éve $price áron, eddig: $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Utolsó nap az új tulajdonosi áron';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'A Pro első éve $price áron, az ajánlat vége: $date';
+  }
+
+  @override
+  String get connectAgentAdd => 'Ügynök hozzáadása';
+
+  @override
+  String get connectAgentAddTitle => 'Ügynök hozzáadása';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, a segédem…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Adj meg egy nevet az ügynöknek.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Használj legfeljebb $max karaktert.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Olyan nevet használj, amelynek nem része a „(Omi app)”.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'Már csatlakoztattál egy $name nevű ügynököt. Inkább nyisd meg a listáról.';
+  }
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Kulcs másolva. Csak az ügynöked titkos széfjébe illeszd be, majd töröld a vágólap tartalmát.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Maga a kulcs másolása?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Bárki, aki birtokolja ezt a kulcsot, elolvashatja az Omi-emlékeidet és a beszélgetéseidet, amíg vissza nem vonod. Csak a(z) $name titkos széfjébe illeszd be, soha ne chatbe.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Kulcs másolása';
+
+  @override
+  String get connectAgentKeyWhat => 'Kulcs';
+
+  @override
+  String get connectAgentYourAgents => 'Egyéb ügynökök';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'Kapcsolatbontás: $name?';
+  }
+
+  @override
+  String get connectMuseStepPrompt => 'Illeszd be a promptot a Muse-ba';
+
+  @override
+  String get connectMuseStepClientId => 'Add meg az Omi ügyfélazonosítóját';
+
+  @override
+  String get connectMuseStepApprove => 'Nyisd meg a linket és jelentkezz be az Omiba';
+
+  @override
+  String get connectMuseCopyClientId => 'Ügyfélazonosító másolása';
+
+  @override
+  String get connectMuseClientIdWhat => 'Ügyfélazonosító';
+
+  @override
+  String get homeAgentCardTitle => 'Csatlakoztasd a már használt AI-eszközeidet az Omihoz';
+
+  @override
+  String get onboardingAiToolsTitle => 'Melyik MI-t használod?';
+
+  @override
+  String get onboardingAiToolsOther => 'Egyéb';
+
+  @override
+  String get connectAgentAgents => 'Ügynökök';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Kapcsolódásra vár';
+
+  @override
+  String get connectAgentLinkOnce => 'A link csak egyszer működik, és 1 óra múlva lejár.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Új link';
+
+  @override
+  String get onboardingAiToolsNone => 'Nem használok AI-eszközöket';
+
+  @override
+  String get onboardingAiToolsPick => 'Válassz egyet, hogy csatlakoztasd az Omihoz.';
+
+  @override
+  String get deviceLinkNotConnected => 'Nincs csatlakoztatva';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return '$time óta nincs csatlakoztatva';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device nincs a közelben';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Hozd közelebb, vagy ellenőrizd, hogy fel van-e töltve';
+
+  @override
+  String get connectAgentIntroTitle => 'Kapcsold össze az Omit az AI-ügynökeiddel';
+
+  @override
+  String get onboardingAiToolsMemoryTitle => 'Adj memóriát az AI-dnak';
+
+  @override
+  String get onboardingAgentExample1 => 'Priya csütörtökig kéri a Halvorsen-számlát. Előkészítsem?';
+
+  @override
+  String get onboardingAgentExample2 => 'Marcus kedd 10-re kéri az árazási hívást. Küldjek meghívót?';
+
+  @override
+  String get onboardingAgentExample3 => 'Dana szerint a hosszabbítás a bevezetés javításán múlik. Írjak választ?';
+
+  @override
+  String get onboardingAgentExample4 => 'Lena szerint Asheville-ben lesz a csapatprogram. Átfoglaljam a szállást?';
+
+  @override
+  String get onboardingAgentExample5 => 'Joonnak az Acme-hívás előtt kell a biztonsági kérdőív. Nekilássak?';
+
+  @override
+  String get onboardingAgentExample6 =>
+      'Ines szerint a vezetőség bevétel helyett lemorzsolódási adatokat kér. Átdolgozzam?';
+
+  @override
+  String get onboardingAgentExample7 => 'Tom szerdára tette a négyszemköztit. Előtte kéri az ütemterv vázlatát.';
+
+  @override
+  String get onboardingAgentExample8 => 'Kenji 14-éig öt jelöltre szűkítené az interjúlistát. Állítsam össze?';
+
+  @override
+  String get onboardingAgentExample9 => 'A hívás utánra ígértél választ Bennek a próba árazásáról. Írjak vázlatot?';
+
+  @override
+  String get onboardingAgentExample10 => 'Rosa csapata a hétfői egyeztetés előtt írásban kéri az átállási tervet.';
+
+  @override
+  String get onboardingAgentExample11 => 'Mia szülinapja szombaton lesz. Említett egy kék dzsekit. Megkeressem?';
+
+  @override
+  String get onboardingAgentExample12 => 'A nagyi júniusban lesz 90. Emlékeztesselek, hogy azon a héten felhívd?';
+
+  @override
+  String get onboardingAgentExample13 => 'Jonah a piros robotépítő készletet kéri szülinapjára. Keressek egyet?';
+
+  @override
+  String get onboardingAgentExample14 => 'Keiko fellépése csütörtökön 18-kor lesz. Áttegyem a 18 órás hívásod?';
+
+  @override
+  String get onboardingAgentExample15 => 'Ravi testvére pénteken jön. Adjak vacsoraötleteket négy főre?';
+
+  @override
+  String get onboardingAgentExample16 => '14-én lesz az évfordulótok. Mondtad, hogy Maren lemezjátszót szeretne.';
+
+  @override
+  String get onboardingAgentExample17 => 'Hana elkérte a kovászod receptjét. Elküldjem neki?';
+
+  @override
+  String get onboardingAgentExample18 => 'Anyukád áprilisban lesz 60. Elkezdjem tervezni a kiotói utat?';
+
+  @override
+  String get onboardingAgentExample19 => 'Megígérted Noornak az íd ünnepi fotókat. Megosszam őket most?';
+
+  @override
+  String get onboardingAgentExample20 => 'Dev pénteken 9:40-kor száll le. Mondtad, hogy érte mész. Beírjam?';
+
+  @override
+  String get onboardingAgentExample21 => 'A vízszerelő kedden 8 és 12 között jön. Foglaljam le a délelőttöt?';
+
+  @override
+  String get onboardingAgentExample22 => 'A szerelő szerint a fék márciusig esedékes, 640 dollárért. Emlékeztesselek?';
+
+  @override
+  String get onboardingAgentExample23 =>
+      'Okafor tanárnő szerint hétfőig kell leadni a kirándulási lapot. Emlékeztesselek?';
+
+  @override
+  String get onboardingAgentExample24 => 'A bérbeadó febr. 1-től 1850 dollárt kér. Megnézzem az értesítés dátumát?';
+
+  @override
+  String get onboardingAgentExample25 => 'Mondtad, hogy elfogyott a tojás és a zabtej. Felírjam mindkettőt?';
+
+  @override
+  String get onboardingAgentExample26 => 'Az ügyintéző szerint májusban lejár az útleveled. Indítsam a megújítást?';
+
+  @override
+  String get onboardingAgentExample27 =>
+      'A zongoraóra csütörtökönként 16:15-re kerül. Igazítsam hozzá, mikor mész Mayáért?';
+
+  @override
+  String get onboardingAgentExample28 =>
+      'Az állatorvos szerint Biscuit oltása márc. 3-án esedékes. Foglaljak időpontot?';
+
+  @override
+  String get onboardingAgentExample29 => 'Az engedélyiroda péntekenként 16-kor zár. Inkább csütörtökön mennél?';
+
+  @override
+  String get onboardingAgentExample30 => 'A könyvelőd jan. 31-ig kéri a bizonylatokat. Hozzak létre nekik mappát?';
+
+  @override
+  String get onboardingAgentExample31 => 'Mondtad, hogy portugálul tanulnál. Szánjunk rá napi 10 percet?';
+
+  @override
+  String get onboardingAgentExample32 => 'A Fifth Avenue-i ramenéttermet tartod a legjobbnak a városban. Elmentettem.';
+
+  @override
+  String get onboardingAgentExample33 => 'Ezen a héten háromszor említetted a maratont. Készítsek edzéstervet?';
+
+  @override
+  String get onboardingAgentExample34 => 'Hárman ajánlották ugyanazt a könyvet Kiotóról. Az olvasólistádra tettem.';
+
+  @override
+  String get onboardingAgentExample35 => 'Mondtad, hogy visszahívod apukádat. Foglaljak rá vasárnap 20 percet?';
+
+  @override
+  String get onboardingAgentExample36 => 'Elmentettem a hazafelé kitalált ötletedet egy kis könyvtárról az előtérben.';
+
+  @override
+  String get onboardingAgentExample37 => 'Csütörtökön kérdeznéd Mayát az állásról. Írjak hozzá jegyzetet?';
+
+  @override
+  String get onboardingAgentExample38 => 'Az előadásból kiemeltem három fő gondolatot és a kérdésedet. Küldjem?';
+
+  @override
+  String get onboardingAgentExample39 => 'Vacsoránál azt mondtad, Lisszabon 2019-ben volt, nem 2018-ban. Utánanézzek?';
+
+  @override
+  String get onboardingAgentExample40 => 'Séta közben megígérted Jennek a receptet. Elküldjem most?';
+
+  @override
+  String get onboardingAgentExample41 => 'A lányod háromszor kérdezett a Holdról. Írjak neki egyszerű választ?';
+
+  @override
+  String get onboardingAgentExample42 => 'A kivitelezőt úgy hívtad: „a furgonos fickó”. Kéred a számát?';
+
+  @override
+  String get onboardingAgentExample43 => 'A folyosón mondtad: „Csütörtökön nézzük át újra a keretet.” Beírjam?';
+
+  @override
+  String get onboardingAgentExample44 => 'Úgy volt, szombaton futsz 5 km-t. Még áll? Emlékeztesselek 6:30-kor?';
+
+  @override
+  String get onboardingAgentExample45 => 'Anának mondtad, hogy elmarad a berlini út. Lemondjam a szállásfoglalást?';
+
+  @override
+  String get onboardingAgentExample46 => 'Mondtad, hogy 10-kor zár a thai étterem. 9:40 van. Odaszóljak?';
+
+  @override
+  String get onboardingAgentExample47 => 'Mondtad, hogy hervad a bazsalikom. Emlékeztesselek a locsolásra?';
 }

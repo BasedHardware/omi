@@ -188,6 +188,7 @@ def entries():
                 'pending_page': (None, 'rows the terminal scan read with this same pending query; adds no query shape'),
                 'batch_gets': (False, 'batches indexed point reads of source rows; adds no query shape'),
                 'sibling_reads': (None, 'the pass allowance of held-sibling reads; adds no query shape'),
+                'settle_now': (None, 'the clock the held-sibling seed check reads; adds no query shape'),
             },
             setup=_pending_source,
             patchers=(_decode,),
@@ -216,6 +217,7 @@ def entries():
                 'margin': timedelta(minutes=20),
                 'skip_terminal': False,
             },
+            neutrals={'by_window': (False, 'picks which held seeds get this same sibling query; adds no query shape')},
             patchers=(_decode,),
         ),
         DriverEntry(
@@ -383,6 +385,24 @@ def entries():
         DriverEntry('database.conversations_v3_manual_cuts.clear_tail', base={'uid': SHAPE_UID, 'at': FROZEN_NOW}),
         DriverEntry(
             'database.conversations_v3_manual_cuts.clear_tails_before', base={'uid': SHAPE_UID, 'before': FROZEN_NOW}
+        ),
+        # The recent Ends that carry live words and recording attributes (end_open_conversation): the
+        # same single-field range read on the cut time as ``load``.
+        DriverEntry(
+            'database.conversations_v3_manual_cuts.recent_with_words', base={'uid': SHAPE_UID, 'since': FROZEN_NOW}
+        ),
+        # The conversations around such an End, asked of the store before its conversation is written
+        # (end_open_conversation): the neighbour shape ``load`` asks for a recording, a few fields of each row.
+        DriverEntry(
+            'database.conversations_v3.overlapping',
+            base={'uid': SHAPE_UID, 'left': FROZEN_NOW, 'right': FROZEN_LATER},
+        ),
+        DriverEntry('database.conversations_v3.has_stored_end', base={'uid': SHAPE_UID, 'at': FROZEN_NOW}),
+        # The End request that ended a conversation (every account, measurement only): one single-field
+        # range read on the arrival, one row.
+        DriverEntry(
+            'database.conversations_v3_end_requests.first_between',
+            base={'uid': SHAPE_UID, 'low': FROZEN_NOW, 'high': FROZEN_LATER},
         ),
         DriverEntry(
             'utils.conversations.v3.service.has_pending',

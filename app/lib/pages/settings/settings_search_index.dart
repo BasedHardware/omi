@@ -14,6 +14,7 @@ enum SettingsDestination {
   notificationsGroup,
   privacyGroup,
   helpGroup,
+  activity,
   notifications,
   planAndUsage,
 
@@ -182,6 +183,12 @@ final List<SettingsSearchEntry> settingsSearchEntries = [
   ),
 
   // Notifications & Display group
+  SettingsSearchEntry(
+    'activity',
+    (l) => l.activity,
+    SettingsDestination.activity,
+    'lib/pages/activity/activity_settings_row.dart',
+  ),
   SettingsSearchEntry('notifications', (l) => l.notifications, SettingsDestination.notifications, _groups),
   SettingsSearchEntry(
     'conversationDisplay',

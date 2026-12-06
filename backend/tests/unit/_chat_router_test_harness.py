@@ -117,6 +117,8 @@ def wire_common_stubs(install) -> SimpleNamespace:
     allowance = install('utils.stt.allowance_session', ModuleType('utils.stt.allowance_session'))
     allowance.operation = lambda *a, **kw: lambda endpoint: endpoint
     allowance.current = SimpleNamespace(get=lambda: None)
+    # Keep the stub off the real messaging package shared with later tests.
+    install_package('utils.messaging', BACKEND_DIR / 'utils' / 'messaging')
     install('utils.messaging.app_awareness', ModuleType('utils.messaging.app_awareness'))
     load_real_module('models.chat', BACKEND_DIR / 'models' / 'chat.py')
 
@@ -164,6 +166,7 @@ def wire_common_stubs(install) -> SimpleNamespace:
     redis_db.r = MagicMock()
 
     executors = install('utils.executors', ModuleType('utils.executors'))
+    executors.get_executor_metrics = MagicMock(return_value=[])
     executors.critical_executor = MagicMock()
     executors.db_executor = MagicMock()
     executors.llm_executor = MagicMock()
