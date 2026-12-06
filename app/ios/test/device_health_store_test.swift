@@ -17,9 +17,11 @@ struct DeviceHealthStoreTest {
         precondition(restarted.openSince("device") == 1000)
         restarted.start("device", at: 12000)
         precondition(restarted.openSince("device") == 1000)
+        let revisionBeforeEnd = restarted.outageRevision
         defaults.removeObject(forKey: "ble_audio_outage_device")
         precondition(restarted.openSince("device") == nil)
         restarted.end("device", at: 15000)
+        precondition(restarted.outageRevision != revisionBeforeEnd)
         restarted.recordDisconnect("device", at: 15000)
         precondition(OmiDeviceHealthStore(defaults: defaults).reconnectEvent("device") == 15000)
         // Audio outage accounting may retain a different, older start.
