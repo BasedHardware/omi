@@ -1046,9 +1046,9 @@ checks:
     reason: "weekly audit must skip unused jobs, detect over-budget p50, and update one tracking issue"
   - id: backend-unit-scope-contract
     command: ["python3", ".github/actions/ci-tier/test_backend_unit_scope.py"]
-    triggers: [".github/actions/ci-tier/backend_unit_scope.py", ".github/actions/ci-tier/test_backend_unit_scope.py", ".github/workflows/backend-unit-tests.yml", ".github/checks-manifest.yaml"]
+    triggers: [".github/actions/ci-tier/backend_unit_scope.py", ".github/actions/ci-tier/test_backend_unit_scope.py", ".github/workflows/backend-unit-tests.yml", ".github/workflows/backend-emulator-proofs.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "the Backend unit suite check reports on every pull request so it can be required; out of scope is decided from the workflow's own push paths and any doubt runs the suite"
+    reason: "the Backend unit suite check reports on every pull request and merge group so it can be required; PR scope uses the workflow's push paths, queue scope uses exact NUL-delimited paths, and unresolved diffs or queue labels fail closed"
   - id: backend-hermetic-scope-fixtures
     command: ["backend/test.sh", "tests/unit/test_listen_pusher_stack_ci_wiring.py::test_targeted_scope_fetch_preserves_shallow_checkout_diff"]
     triggers: [".github/actions/detect-changes/action.yml", "backend/tests/unit/test_listen_pusher_stack_ci_wiring.py", ".github/checks-manifest.yaml"]
@@ -1058,7 +1058,7 @@ checks:
     command: ["python3", ".github/actions/ci-tier/test_plan_backend_unit_selection.py"]
     triggers: [".github/actions/ci-tier/plan_backend_unit_selection.sh", ".github/actions/ci-tier/test_plan_backend_unit_selection.py", ".github/workflows/backend-unit-tests.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "one plan per run: nightly and ci:full run everything, main diffs from the last green main run with a rotating slice, and every lookup failure falls back to the full suite"
+    reason: "one plan per run: nightly and ci:full run everything, merge groups select from base-to-head paths and queued PR labels, main diffs from the last green main run with a rotating slice, and uncertain group identity or queue pagination fails closed to the full suite"
   - id: ci-tier-contract
     command: ["python3", ".github/actions/ci-tier/test_resolve.py"]
     triggers: [".github/actions/ci-tier/**", ".github/workflows/backend-hermetic-e2e.yml", ".github/workflows/backend-unit-tests.yml", ".github/workflows/desktop-swift-ci.yml", ".github/workflows/mobile-app-checks.yml", ".github/workflows/python-cli-ci.yml", ".github/checks-manifest.yaml"]
