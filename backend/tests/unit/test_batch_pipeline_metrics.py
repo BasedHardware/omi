@@ -1,6 +1,7 @@
 from dataclasses import replace
 import math
 from pathlib import Path
+from types import SimpleNamespace
 
 from prometheus_client import CollectorRegistry
 from unittest.mock import Mock
@@ -664,6 +665,114 @@ def test_elected_queue_sampler_follower_reads_nothing_and_hands_over(monkeypatch
     assert _deep_oldest_age(registries[0]) is None
     assert _deep_oldest_age(registries[1]) == 0
     assert registries[1].get_sample_value('omi_batch_pipeline_admissible_ready_units', labels) == 0
+
+
+def test_worker_sampler_elects_queue_and_lifecycle_but_keeps_each_pod_heartbeat(monkeypatch):
+    from database import lifecycle_metrics_queries
+    from database.batch_pipeline_store import FirestoreStore
+    from utils.batch_pipeline import metrics as module
+    from utils.batch_pipeline.leader import LeaderLease, WORKER_QUEUE_METRICS
+
+    monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
+    monkeypatch.delenv('BATCH_PIPELINE_LEADER_LEASE_ENABLED', raising=False)
+    monkeypatch.setenv('BATCH_READY_COUNT_HPA_CAP', '5')
+    monkeypatch.setenv('BATCH_READY_COUNT_CAP_ENABLED', 'true')
+    clock = [100.0]
+    monkeypatch.setattr(module.time, 'monotonic', lambda: clock[0])
+    emulator_host = '127.0.0.1:8080'
+    monkeypatch.setenv('FIRESTORE_EMULATOR_HOST', emulator_host)
+    store = FirestoreStore(
+        'batch_pipeline_test_worker_metrics', firestore_client=SimpleNamespace(_emulator_host=emulator_host)
+    )
+    lease_store = MemoryStore()
+    monkeypatch.setattr(store, 'run', Mock(wraps=lease_store.run))
+    for name, value in (('oldest', None), ('oldest_retry', None), ('ready_for_capacity', 7)):
+        monkeypatch.setattr(store, name, Mock(return_value=value))
+    for name in ('nojob', 'record_pending', 'provider_stage'):
+        monkeypatch.setattr(lifecycle_metrics_queries, name, Mock(return_value={'test': (1, 1, False)}))
+    lifecycle_metrics_queries.provider_stage.return_value = {'provider_pending': (1, 2)}
+    monkeypatch.setattr(lifecycle_metrics_queries, 'vendor_held', Mock(return_value=({}, 0, False)))
+    monkeypatch.setattr(
+        module,
+        'sample_live_ready',
+        Mock(return_value=SimpleNamespace(units=8, oldest_age_seconds=9, unmeasured_units=0)),
+    )
+
+    registries = [CollectorRegistry(), CollectorRegistry()]
+    samplers = [
+        QueueMetrics(
+            registry,
+            worker_release='worker',
+            namespace='ns',
+            capacity_sampling=True,
+            worker_sampler_leader=LeaderLease(store, WORKER_QUEUE_METRICS, ttl_seconds=30, clock=lambda: clock[0]),
+            uncapped_leader=Mock(is_current_holder=Mock(return_value=False)),
+            oldest_min_refresh_seconds=45,
+        )
+        for registry in registries
+    ]
+    for sampler in samplers:
+        monkeypatch.setattr(sampler, 'refresh_timeliness', Mock())
+        monkeypatch.setattr(sampler, 'refresh_projection', Mock())
+
+    scope = {'worker_release': 'worker', 'namespace': 'ns'}
+    ready_labels = {**scope, 'priority': 'deep'}
+
+    def assert_holder(holder, observed):
+        for index, registry in enumerate(registries):
+            assert registry.get_sample_value('omi_batch_pipeline_admissible_ready_units', ready_labels) == (
+                5 if index == holder else None
+            )
+            assert registry.get_sample_value('omi_batch_pipeline_admissible_ready_units_uncapped', ready_labels) == (
+                7 if index == holder else None
+            )
+            assert registry.get_sample_value('omi_record_seal_nojob_observed_at_seconds') == (
+                observed if index == holder else None
+            )
+            assert registry.get_sample_value('omi_batch_record_pending_observed_at_seconds') == (
+                observed if index == holder else None
+            )
+
+    for now in (100.0, 115.0, 130.0):
+        clock[0] = now
+        for index, sampler in enumerate(samplers):
+            sampler.refresh(store, now)
+            assert registries[index].get_sample_value('omi_batch_pipeline_sampler_observed_at_seconds', scope) == now
+    assert_holder(0, 100)
+    assert store.oldest.call_count == 6
+    assert store.oldest_retry.call_count == store.ready_for_capacity.call_count == 3
+    lifecycle_metrics_queries.provider_stage.assert_called_once()
+    module.sample_live_ready.assert_called_once()
+    assert all(sampler.refresh_timeliness.call_count == 3 for sampler in samplers)
+    assert all(sampler.refresh_projection.call_count == 3 for sampler in samplers)
+
+    clock[0] = 160.0  # The first sampler stalls and its lease lapses.
+    assert_holder(None, None)
+    samplers[1].refresh(store, clock[0])
+    assert_holder(1, 160)
+    assert store.oldest.call_count == 12
+    assert store.oldest_retry.call_count == store.ready_for_capacity.call_count == 6
+    assert lifecycle_metrics_queries.provider_stage.call_count == 2
+    assert lifecycle_metrics_queries.nojob.call_count == lifecycle_metrics_queries.record_pending.call_count == 2
+    assert module.sample_live_ready.call_count == 2
+
+    clock[0] = 230.0  # Both cached tokens have expired and only lease transactions fail.
+    store.run.side_effect = RuntimeError('lease transaction unavailable')
+    for sampler, registry in zip(samplers, registries):
+        sampler.refresh(store, clock[0])
+        assert registry.get_sample_value('omi_batch_pipeline_admissible_ready_units', ready_labels) == 5
+        assert registry.get_sample_value('omi_batch_pipeline_admissible_ready_units_uncapped', ready_labels) == 7
+        assert registry.get_sample_value('omi_record_seal_nojob_observed_at_seconds') == 230
+        assert registry.get_sample_value('omi_batch_record_pending_observed_at_seconds') == 230
+    assert store.oldest.call_count == 24
+    assert module.sample_live_ready.call_count == 4
+
+    clock[0] = 245.0
+    store.run.side_effect = None
+    for sampler in samplers:
+        sampler.refresh(store, clock[0])
+    assert_holder(0, 230)
+    assert store.oldest.call_count == 24
 
 
 def test_lever_zero_restores_queries_on_every_instance_and_old_freshness(monkeypatch):
