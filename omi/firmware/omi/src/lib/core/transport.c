@@ -39,12 +39,14 @@
 #endif
 #include "capture_mute.h"
 #include "capture_mute_gatt.h"
+#include "link_tx_fsm.h"
 #include "power_control_gatt.h"
 #include "rtc.h"
 #include "sd_card.h"
 #include "settings.h"
 #include "storage.h"
 #include "unit_id.h"
+#include "wdog_supervisor_zephyr.h"
 LOG_MODULE_REGISTER(transport, CONFIG_LOG_DEFAULT_LEVEL);
 
 #ifdef CONFIG_OMI_ENABLE_RFSW_CTRL
@@ -204,6 +206,11 @@ static void power_off_thread_fn(void *p1, void *p2, void *p3)
 /* Recovery must not start a backlog application worker before mode selection. */
 K_THREAD_DEFINE(power_off_thread, 2048, power_off_thread_fn, NULL, NULL, NULL, 5, 0, SYS_FOREVER_MS);
 /* End BLE power-off worker. */
+
+void transport_request_power_off(void)
+{
+    (void) power_control_schedule_off();
+}
 
 //
 // Service and Characteristic
@@ -1066,7 +1073,8 @@ void broadcast_battery_level(struct k_work *work_item)
 {
     (void) work_item;
     uint16_t battery_millivolt;
-    uint32_t next_refresh_interval = (is_connected && current_connection != NULL)
+    struct bt_conn *conn = get_current_connection_ref();
+    uint32_t next_refresh_interval = (is_connected && conn != NULL)
                                          ? BATTERY_REFRESH_INTERVAL_CONNECTED
                                          : BATTERY_REFRESH_INTERVAL_DISCONNECTED;
 
@@ -1082,13 +1090,13 @@ void broadcast_battery_level(struct k_work *work_item)
 
         LOG_PRINTK("Battery at %d mV (capacity %d%%)\n", battery_millivolt, battery_percentage);
 
-        if (is_connected && current_connection != NULL) {
+        if (is_connected && conn != NULL) {
             /* Report battery even during an SD sync. It's 1 byte at most every few
              * seconds and AUDIO_TX_RESERVED_SLOTS keeps TX buffers free for
              * non-audio notifications, so it can't starve the sync/audio stream.
              * The old storage_transfer_active() early-return meant the app never
              * got a battery update for the whole (often long) duration of a sync. */
-            (void) notify_charging_status(current_connection, false);
+            (void) notify_charging_status(conn, false);
         }
         // Keep the readable BAS byte current even when there is no connection.
         int err = bt_bas_set_battery_level(battery_percentage);
@@ -1102,10 +1110,19 @@ void broadcast_battery_level(struct k_work *work_item)
         bool charging = battery.charge_pin == 1U;
         if (battery_critical_should_shutdown(&battery_critical, battery_millivolt, charging)) {
             LOG_WRN("Battery critical level reached (%d mV). Initiating shutdown.", battery_millivolt);
-            turnoff_all();
+            if (conn != NULL) {
+                bt_conn_unref(conn);
+                conn = NULL;
+            }
+            transport_request_power_off();
+            return;
         }
     } else {
         LOG_ERR("Failed to read battery level");
+    }
+
+    if (conn != NULL) {
+        bt_conn_unref(conn);
     }
 
     k_work_reschedule(&battery_work, K_MSEC(next_refresh_interval));
@@ -1116,8 +1133,70 @@ void broadcast_battery_level(struct k_work *work_item)
 // Connection Callbacks
 //
 
+// Number of BLE TX slots reserved for non-audio notifications (battery, status, diagnostics).
+// Audio and storage sync are throttled so these ACL TX buffers stay free.
+#define AUDIO_TX_RESERVED_SLOTS 2
+
+static struct omi_link_tx_fsm link_tx_fsm;
+static struct k_spinlock link_tx_lock;
+static K_SEM_DEFINE(audio_tx_wake_sem, 0, 1);
+
+static void link_tx_wake_all(void)
+{
+    /* k_sem_reset() wakes every pending thread with -EAGAIN without losing
+     * wait-queue nodes (unlike k_sem_init(), which orphans waiters). */
+    k_sem_reset(&audio_tx_wake_sem);
+}
+
+/* CONFIG_BT_MAX_CONN=1: a link we decline to track must be torn down, or it
+ * holds the only connection slot with no current_connection and advertising
+ * never resumes. Zephyr's connected callback lends `conn` for the duration of
+ * the call (the stack holds its own reference and releases it after dispatch),
+ * so nothing here unrefs it; an unref on these paths would over-release the
+ * stack's reference. Only HCI buffer exhaustion is transient, so only that is
+ * retried, briefly, inline. */
+static void reject_link(struct bt_conn *conn, const char *why)
+{
+    int rc = bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+    for (int attempt = 1; attempt < 5 && (rc == -ENOBUFS || rc == -ENOMEM || rc == -EAGAIN); attempt++) {
+        k_sleep(K_MSEC(20));
+        rc = bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+    }
+    if (rc == 0 || rc == -ENOTCONN) {
+        LOG_WRN("Dropping link (%s)", why);
+    } else {
+        LOG_ERR("Could not drop link (%s), disconnect rc %d", why, rc);
+    }
+}
+
+/* transport_off() can stop the link FSM after _transport_connected() was
+ * accepted but before it published current_connection. Then transport_off()
+ * saw no connection to release, and no disconnected callback will clear it:
+ * release it here so a dead link is never left published. */
+static void unpublish_connection(struct bt_conn *conn)
+{
+    struct bt_conn *stale = NULL;
+    k_spinlock_key_t key = k_spin_lock(&connection_lock);
+    if (current_connection == conn) {
+        stale = current_connection;
+        current_connection = NULL;
+    }
+    k_spin_unlock(&connection_lock, key);
+    if (stale) {
+#ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
+        storage_connection_changed();
+#endif
+        bt_conn_unref(stale);
+    }
+}
+
 static void _transport_connected(struct bt_conn *conn, uint8_t err)
 {
+    if (err != 0U) {
+        LOG_ERR("Connection failed (err %u)", err);
+        return;
+    }
+
     diagnostics_reset_read_cache(conn);
     atomic_set(&conn_param_requests[bt_conn_index(conn)], 0);
 
@@ -1126,30 +1205,62 @@ static void _transport_connected(struct bt_conn *conn, uint8_t err)
     storage_is_on = true;
 #endif
 
-    err = bt_conn_get_info(conn, &info);
-    if (err) {
-        LOG_ERR("Failed to get connection info (err %d)", err);
-        bt_conn_unref(conn);
+    int info_err = bt_conn_get_info(conn, &info);
+    if (info_err) {
+        LOG_ERR("Failed to get connection info (err %d)", info_err);
+        reject_link(conn, "no conn info");
         return;
+    }
+
+    uint32_t conn_gen = 0U;
+    {
+        k_spinlock_key_t key = k_spin_lock(&link_tx_lock);
+        bool accepted = omi_link_tx_fsm_on_connected(&link_tx_fsm, 0U, &conn_gen);
+        k_spin_unlock(&link_tx_lock, key);
+        if (!accepted) {
+            LOG_WRN("Rejecting connected callback in state %d", (int) link_tx_fsm.state);
+            reject_link(conn, "link FSM not accepting");
+            return;
+        }
     }
 
     LOG_INF("bluetooth activated");
     struct bt_conn *new_conn = bt_conn_ref(conn);
+    struct bt_conn *setup_conn = bt_conn_ref(conn);
+    bool published;
     {
-        k_spinlock_key_t key = k_spin_lock(&connection_lock);
-        current_connection = new_conn;
-#ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
-        storage_connection_changed();
-#endif
-        k_spin_unlock(&connection_lock, key);
+        /* Publish only while this generation is still open, atomically with
+         * the check (lock order: link_tx_lock, then connection_lock). Either
+         * transport_off() stopped the FSM first and we never publish, or we
+         * publish first and transport_off() finds and releases the link. */
+        k_spinlock_key_t tx_key = k_spin_lock(&link_tx_lock);
+        published = link_tx_fsm.generation == conn_gen && omi_link_tx_is_open(&link_tx_fsm);
+        if (published) {
+            k_spinlock_key_t key = k_spin_lock(&connection_lock);
+            current_connection = new_conn;
+            k_spin_unlock(&connection_lock, key);
+        }
+        k_spin_unlock(&link_tx_lock, tx_key);
     }
-    uint16_t mtu = bt_gatt_get_mtu(conn);
+#ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
+    if (published) {
+        /* Gives a semaphore: never under a spinlock (storage.c). */
+        storage_connection_changed();
+    }
+#endif
+    if (!published) {
+        bt_conn_unref(new_conn);
+        reject_link(setup_conn, "stopped before publish");
+        bt_conn_unref(setup_conn);
+        return;
+    }
+    uint16_t mtu = bt_gatt_get_mtu(setup_conn);
     current_mtu = mtu;
 
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
-    /* Kick the SD remount immediately (it may be off from offline AAD sleep) so
-     * it is mounted well before the app fires its one-shot sync command. */
-    sd_request_power(true);
+    /* Notify SD power FSM immediately so a sleeping card remounts before the
+     * app fires its sync command and cannot race into idle power-off. */
+    sd_notify_ble_state(true);
 #endif
 
     LOG_INF("Transport connected");
@@ -1165,46 +1276,61 @@ static void _transport_connected(struct bt_conn *conn, uint8_t err)
     mtu_recheck_attempts = 0;
 
     // Request aggressive connection params for higher BLE sync throughput.
-    update_conn_params(current_connection);
+    update_conn_params(setup_conn);
 
     // Delay a bit before PHY request to avoid early HCI race on some phones.
     k_sleep(K_MSEC(300));
 
+    bool still_current;
+    {
+        k_spinlock_key_t key = k_spin_lock(&link_tx_lock);
+        still_current = (link_tx_fsm.generation == conn_gen && omi_link_tx_is_open(&link_tx_fsm));
+        k_spin_unlock(&link_tx_lock, key);
+    }
+    if (!still_current) {
+        /* A newer generation or a closed gate. If this link is somehow still
+         * up, drop it; on an already-gone link this is a harmless -ENOTCONN. */
+        unpublish_connection(setup_conn);
+        reject_link(setup_conn, "superseded during setup");
+        bt_conn_unref(setup_conn);
+        return;
+    }
+
     // Initiate PHY, Data Length, and MTU updates
-    update_phy(current_connection);
+    update_phy(setup_conn);
 
     // Add a delay before data length and MTU updates as per Nordic example
     k_sleep(K_MSEC(1000));
-    update_data_length(current_connection);
-    update_mtu(current_connection);
+    {
+        k_spinlock_key_t key = k_spin_lock(&link_tx_lock);
+        still_current = omi_link_tx_fsm_on_ready(&link_tx_fsm, conn_gen);
+        k_spin_unlock(&link_tx_lock, key);
+    }
+    if (!still_current) {
+        /* A newer generation or a closed gate. If this link is somehow still
+         * up, drop it; on an already-gone link this is a harmless -ENOTCONN. */
+        unpublish_connection(setup_conn);
+        reject_link(setup_conn, "superseded during setup");
+        bt_conn_unref(setup_conn);
+        return;
+    }
+
+    update_data_length(setup_conn);
+    update_mtu(setup_conn);
     schedule_mtu_recheck();
 
     is_connected = true;
 
     if (IS_ENABLED(CONFIG_SHELL_BT_NUS)) {
-        shell_bt_nus_enable(conn);
+        shell_bt_nus_enable(setup_conn);
     }
 
-    // Notify SD module about BLE connection (flush current file)
-#ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
-    sd_notify_ble_state(true);
-    /* SD power-on was already requested at the top of this handler. */
-#endif
+    bt_conn_unref(setup_conn);
 }
-
-// Number of BLE TX slots reserved for non-audio notifications (battery, status, diagnostics).
-// Audio is throttled so these slots are always available.
-#define AUDIO_TX_RESERVED_SLOTS 2
-
-// Semaphore that caps concurrent in-flight audio notifications to
-// (CONFIG_BT_CONN_TX_MAX - AUDIO_TX_RESERVED_SLOTS), preserving
-// AUDIO_TX_RESERVED_SLOTS buffers for battery/diagnostic/status notifs.
-K_SEM_DEFINE(audio_tx_sem,
-             CONFIG_BT_CONN_TX_MAX - AUDIO_TX_RESERVED_SLOTS,
-             CONFIG_BT_CONN_TX_MAX - AUDIO_TX_RESERVED_SLOTS);
 
 static void _transport_disconnected(struct bt_conn *conn, uint8_t err)
 {
+    ARG_UNUSED(err);
     diagnostics_reset_read_cache(conn);
     atomic_set(&conn_param_requests[bt_conn_index(conn)], 0);
 
@@ -1213,11 +1339,20 @@ static void _transport_disconnected(struct bt_conn *conn, uint8_t err)
 
     is_connected = false;
 
+    /* Close the bulk TX permit gate and wake any waiting pusher/storage threads
+     * immediately so they release their bt_conn_ref and Zephyr can resume adv. */
+    {
+        k_spinlock_key_t key = k_spin_lock(&link_tx_lock);
+        (void) omi_link_tx_fsm_on_disconnected(&link_tx_fsm);
+        k_spin_unlock(&link_tx_lock, key);
+    }
+    link_tx_wake_all();
+
     if (IS_ENABLED(CONFIG_SHELL_BT_NUS)) {
         shell_bt_nus_disable();
     }
 
-    // Stop auto-sync and save current sync offset
+    // Stop auto-sync and notify SD power FSM (flushes live batch + powers off if mic asleep)
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
     sd_notify_ble_state(false);
     storage_is_on = false;
@@ -1237,23 +1372,10 @@ static void _transport_disconnected(struct bt_conn *conn, uint8_t err)
         bt_conn_unref(old_conn);
     }
 
-#ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
-    /* No phone left to sync: if the mic is idle in AAD sleep, drop SD power again
-     * (it was kept on for the connection). */
-    if (mic_in_aad_sleep()) {
-        sd_request_power(false);
-    }
-#endif
-
     LOG_INF("Transport disconnected");
     current_mtu = 0;
     charging_status_last_notified = -1;
 
-    // Reset the audio TX throttle semaphore so the pusher thread is not
-    // left blocked forever if it was waiting for a slot when the connection dropped.
-    k_sem_init(&audio_tx_sem,
-               CONFIG_BT_CONN_TX_MAX - AUDIO_TX_RESERVED_SLOTS,
-               CONFIG_BT_CONN_TX_MAX - AUDIO_TX_RESERVED_SLOTS);
     /* Start the retry window after callback cleanup, just before host resume. */
     advertising_name_disconnected();
 }
@@ -1420,7 +1542,7 @@ static void mtu_recheck_work_handler(struct k_work *work)
 {
     ARG_UNUSED(work);
 
-    struct bt_conn *conn = current_connection;
+    struct bt_conn *conn = get_current_connection_ref();
     if (!conn) {
         mtu_recheck_attempts = 0;
         return;
@@ -1431,12 +1553,14 @@ static void mtu_recheck_work_handler(struct k_work *work)
     if (mtu > 23) {
         LOG_INF("MTU recheck success: negotiated MTU is now %u (payload %u)", mtu, mtu - 3);
         mtu_recheck_attempts = 0;
+        bt_conn_unref(conn);
         return;
     }
 
     mtu_recheck_attempts++;
     LOG_WRN("MTU still %u, re-requesting exchange (%u/%u)", mtu, mtu_recheck_attempts, MTU_RECHECK_MAX_ATTEMPTS);
     update_mtu(conn);
+    bt_conn_unref(conn);
 
     if (mtu_recheck_attempts < MTU_RECHECK_MAX_ATTEMPTS) {
         schedule_mtu_recheck();
@@ -1598,27 +1722,82 @@ static bool read_from_tx_queue()
 //
 
 // Called by the BT stack when an audio notification has been sent and its
-// TX buffer returned to the pool. Releases the throttle semaphore slot.
+// TX buffer returned to the pool. Releases the generation-tagged permit.
 static void on_audio_tx_done(struct bt_conn *conn, void *user_data)
 {
     ARG_UNUSED(conn);
-    ARG_UNUSED(user_data);
-    k_sem_give(&audio_tx_sem);
+    transport_bulk_tx_release_gen((uint32_t) (uintptr_t) user_data);
 }
 
-// Shared TX-slot reservation. The storage-sync path takes/releases the same
-// semaphore as the audio pusher, so audio + sync together never consume the
-// last AUDIO_TX_RESERVED_SLOTS buffers -> they stay free for short control
-// notifications (battery/charging/status), which were otherwise starved (-ENOMEM)
-// during a sync.
+// Shared TX-slot reservation backed by link_tx_fsm. Caps combined live audio +
+// storage sync in-flight count strictly below MIN(BT_CONN_TX_MAX, BT_BUF_ACL_TX_COUNT)
+// minus AUDIO_TX_RESERVED_SLOTS so control notifications are never starved, and
+// immediately unblocks waiters with -ECONNRESET on disconnect or stop.
+int transport_bulk_tx_acquire_gen(k_timeout_t timeout, uint32_t *out_gen)
+{
+    bool forever = K_TIMEOUT_EQ(timeout, K_FOREVER);
+    bool no_wait = K_TIMEOUT_EQ(timeout, K_NO_WAIT);
+    int64_t deadline = (!forever && !no_wait) ? (k_uptime_get() + k_ticks_to_ms_ceil64(timeout.ticks)) : 0;
+
+    for (;;) {
+        int res;
+        uint32_t gen = 0U;
+        {
+            k_spinlock_key_t key = k_spin_lock(&link_tx_lock);
+            res = omi_link_tx_try_acquire(&link_tx_fsm, &gen);
+            k_spin_unlock(&link_tx_lock, key);
+        }
+        if (res == 0) {
+            if (out_gen) {
+                *out_gen = gen;
+            }
+            return 0;
+        }
+        if (res != -EAGAIN || no_wait) {
+            return res;
+        }
+
+        k_timeout_t wait;
+        if (forever) {
+            wait = K_MSEC(50);
+        } else {
+            int64_t rem = deadline - k_uptime_get();
+            if (rem <= 0) {
+                return -EAGAIN;
+            }
+            wait = K_MSEC((rem > 50) ? 50 : (int32_t) rem);
+        }
+        (void) k_sem_take(&audio_tx_wake_sem, wait);
+    }
+}
+
+void transport_bulk_tx_release_gen(uint32_t token_gen)
+{
+    bool freed;
+    {
+        k_spinlock_key_t key = k_spin_lock(&link_tx_lock);
+        freed = omi_link_tx_release(&link_tx_fsm, token_gen);
+        k_spin_unlock(&link_tx_lock, key);
+    }
+    if (freed) {
+        k_sem_give(&audio_tx_wake_sem);
+    }
+}
+
 int transport_bulk_tx_acquire(k_timeout_t timeout)
 {
-    return k_sem_take(&audio_tx_sem, timeout);
+    return transport_bulk_tx_acquire_gen(timeout, NULL);
 }
 
 void transport_bulk_tx_release(void)
 {
-    k_sem_give(&audio_tx_sem);
+    uint32_t gen;
+    {
+        k_spinlock_key_t key = k_spin_lock(&link_tx_lock);
+        gen = link_tx_fsm.generation;
+        k_spin_unlock(&link_tx_lock, key);
+    }
+    transport_bulk_tx_release_gen(gen);
 }
 
 // Thread
@@ -1645,13 +1824,19 @@ static bool push_to_gatt(struct bt_conn *conn)
     const int max_retries = 3;
 
     while (offset < tx_buffer_size) {
+        uint16_t mtu = current_mtu;
+        if (mtu <= ATT_NOTIFICATION_HEADER_SIZE + NET_BUFFER_HEADER_SIZE) {
+            return false;
+        }
         uint32_t packet_size =
-            MIN(current_mtu - ATT_NOTIFICATION_HEADER_SIZE - NET_BUFFER_HEADER_SIZE, tx_buffer_size - offset);
+            MIN((uint32_t) (mtu - ATT_NOTIFICATION_HEADER_SIZE - NET_BUFFER_HEADER_SIZE), tx_buffer_size - offset);
 
-        // Block until a throttle slot is available. This preserves every audio
-        // packet while still guaranteeing AUDIO_TX_RESERVED_SLOTS remain free
-        // for battery/diagnostic/status notifications at all times.
-        k_sem_take(&audio_tx_sem, K_FOREVER);
+        // Wait for a bulk TX permit; returns -ECONNRESET immediately if the
+        // link drops so pusher never hangs holding a bt_conn reference.
+        uint32_t tx_gen = 0U;
+        if (transport_bulk_tx_acquire_gen(K_FOREVER, &tx_gen) != 0) {
+            return false;
+        }
 
         uint32_t id = packet_next_index++;
         pusher_temp_data[0] = id & 0xFF;
@@ -1666,13 +1851,13 @@ static bool push_to_gatt(struct bt_conn *conn)
         while (retry_count < max_retries) {
             // Try send notification with completion callback to release the throttle slot.
             // bt_gatt_notify_cb only invokes the callback when it returns 0 (success),
-            // so there is no risk of double-releasing the semaphore in the error path below.
+            // so there is no risk of double-releasing the permit in the error path below.
             struct bt_gatt_notify_params params = {
                 .attr = &audio_service.attrs[1],
                 .data = pusher_temp_data,
                 .len = packet_size + NET_BUFFER_HEADER_SIZE,
                 .func = on_audio_tx_done,
-                .user_data = NULL,
+                .user_data = (void *) (uintptr_t) tx_gen,
             };
             int err = bt_gatt_notify_cb(conn, &params);
 #ifdef CONFIG_OMI_ENABLE_MONITOR
@@ -1682,7 +1867,11 @@ static bool push_to_gatt(struct bt_conn *conn)
             // Log failure
             if (err) {
                 LOG_DBG("bt_gatt_notify_cb failed (err %d)", err);
-                LOG_DBG("MTU: %d, packet_size: %d", current_mtu, packet_size + NET_BUFFER_HEADER_SIZE);
+                LOG_DBG("MTU: %d, packet_size: %d", mtu, packet_size + NET_BUFFER_HEADER_SIZE);
+                if (err == -ENOTCONN || err == -EINVAL) {
+                    retry_count = max_retries;
+                    break;
+                }
                 k_sleep(K_MSEC(1));
                 retry_count++;
                 continue;
@@ -1697,7 +1886,7 @@ static bool push_to_gatt(struct bt_conn *conn)
             LOG_ERR("Failed to send packet after %d retries", max_retries);
             // bt_gatt_notify_cb never succeeded so its callback will never fire;
             // release the throttle slot manually.
-            k_sem_give(&audio_tx_sem);
+            transport_bulk_tx_release_gen(tx_gen);
             return false;
         }
     }
@@ -1821,11 +2010,27 @@ void test_pusher(void)
 
 #define STORAGE_PACK_IDLE_FLUSH_MS 1000
 
+static atomic_t storage_pack_flush_req = ATOMIC_INIT(0);
+static K_SEM_DEFINE(storage_pack_flushed_sem, 0, 1);
+
+void transport_flush_storage_pack(void)
+{
+#ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
+    k_sem_reset(&storage_pack_flushed_sem);
+    atomic_set(&storage_pack_flush_req, 1);
+    k_sem_give(&tx_queue_sem);
+    (void) k_sem_take(&storage_pack_flushed_sem, K_MSEC(500));
+#endif
+}
+
 void pusher(void)
 {
     k_msleep(500);
+    omi_wdog_supervisor_register(OMI_WDOG_SUBSYS_PUSHER, 20000U);
     while (!atomic_get(&pusher_stop_flag)) {
+        omi_wdog_supervisor_beat(OMI_WDOG_SUBSYS_PUSHER);
         k_sem_take(&tx_queue_sem, K_MSEC(200));
+        omi_wdog_supervisor_beat(OMI_WDOG_SUBSYS_PUSHER);
         if (atomic_get(&pusher_stop_flag)) {
             break;
         }
@@ -1838,6 +2043,7 @@ void pusher(void)
 #endif
 
         while (read_from_tx_queue()) {
+            omi_wdog_supervisor_beat(OMI_WDOG_SUBSYS_PUSHER);
             struct bt_conn *conn = get_current_connection_ref();
             bool is_subscribed = false;
             if (conn && current_mtu >= MINIMAL_PACKET_SIZE) {
@@ -1878,6 +2084,7 @@ void pusher(void)
                 } else if (session_before != 0U) {
                     write_to_storage(0U, packet_next_index);
                 } else if (!sent) {
+                    storage_pack_init();
                     live_pack.invalidate_next = true;
                 }
             } else {
@@ -1885,6 +2092,7 @@ void pusher(void)
                     storage_full_warned = false;
                     write_to_storage(0U, packet_next_index);
                 } else {
+                    storage_pack_init();
                     live_pack.invalidate_next = true;
                     atomic_inc(&omi_live_persist_frames_dropped);
                     if (!storage_full_warned) {
@@ -1903,6 +2111,15 @@ void pusher(void)
                 bt_conn_unref(conn);
             }
         }
+
+#ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
+        if (atomic_cas(&storage_pack_flush_req, 1, 0)) {
+            if (live_pack_ready && live_pack.offset > 0U) {
+                storage_pack_drain();
+            }
+            k_sem_give(&storage_pack_flushed_sem);
+        }
+#endif
     }
 
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
@@ -1918,7 +2135,9 @@ void pusher(void)
         }
         bool persist_tail = (drain_session != 0U) || !drain_subscribed;
         while (persist_tail && read_from_tx_queue()) {
-            write_to_storage(0U, packet_next_index);
+            if (capture_mute_should_capture()) {
+                write_to_storage(0U, packet_next_index);
+            }
         }
     }
     if (live_pack_ready) {
@@ -1929,6 +2148,22 @@ void pusher(void)
 
 int transport_off()
 {
+    /* Close the bulk TX gate first so pusher wakes from any pending TX wait
+     * cleanly before joining, and never gets aborted holding a bt_conn ref. */
+    {
+        k_spinlock_key_t key = k_spin_lock(&link_tx_lock);
+        omi_link_tx_fsm_on_stop(&link_tx_fsm);
+        k_spin_unlock(&link_tx_lock, key);
+    }
+    link_tx_wake_all();
+
+    /* Cancel periodic / retry work items before tearing down BLE. */
+#ifdef CONFIG_OMI_ENABLE_BATTERY
+    (void) k_work_cancel_delayable(&battery_work);
+#endif
+    (void) k_work_cancel_delayable(&mtu_recheck_work);
+    (void) k_work_cancel_delayable(&adv_name_update_work);
+
     // Stop pusher thread when transport is turned off
     atomic_set(&pusher_stop_flag, 1);
     k_sem_give(&tx_queue_sem);
@@ -1961,6 +2196,7 @@ int transport_off()
     if (err) {
         LOG_ERR("Failed to stop Bluetooth advertising %d", err);
     }
+    advertising_started = false;
 
     // Disable Bluetooth
     err = bt_disable();
@@ -2032,6 +2268,15 @@ int transport_start()
     omi_boot_identity_prepare();
     int err = 0;
 
+    atomic_set(&pusher_stop_flag, 0);
+    {
+        uint8_t bulk_cap =
+            omi_link_tx_compute_capacity(CONFIG_BT_CONN_TX_MAX, CONFIG_BT_BUF_ACL_TX_COUNT, AUDIO_TX_RESERVED_SLOTS);
+        k_spinlock_key_t key = k_spin_lock(&link_tx_lock);
+        omi_link_tx_fsm_init(&link_tx_fsm, bulk_cap);
+        k_spin_unlock(&link_tx_lock, key);
+    }
+
     k_thread_start(power_off_thread);
 
     // Pull the nfsw control high
@@ -2092,11 +2337,9 @@ int transport_start()
         register_accel_service(current_connection);
     }
 #endif
-    //  Enable button
+    // Register button GATT service (button_init and activate_button_work run in main.c)
 #ifdef CONFIG_OMI_ENABLE_BUTTON
-    button_init();
     register_button_service();
-    activate_button_work();
 #endif
 
 // Initialize and register Haptic service if enabled
@@ -2138,18 +2381,15 @@ int transport_start()
         // Non-fatal: continue with pusher and ring buffer so offline recording works
     } else {
         advertising_started = true;
+        {
+            k_spinlock_key_t key = k_spin_lock(&link_tx_lock);
+            (void) omi_link_tx_fsm_on_adv_started(&link_tx_fsm);
+            k_spin_unlock(&link_tx_lock, key);
+        }
         LOG_INF("Advertising successfully started");
     }
 
 #ifdef CONFIG_OMI_ENABLE_BATTERY
-    int battErr = 0;
-    battErr |= battery_charge_start();
-    if (battErr) {
-        LOG_ERR("Battery init failed (err %d)", battErr);
-    } else {
-        LOG_INF("Battery initialized");
-    }
-
     k_work_schedule(&battery_work, K_MSEC(3000));
 #endif
 

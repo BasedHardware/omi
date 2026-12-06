@@ -188,8 +188,10 @@ static int sdhc_spi_wait_unbusy(const struct device *dev, int timeout_ms, int in
     struct sdhc_spi_data *data = dev->data;
     int ret;
     uint8_t response;
+    int64_t deadline = (timeout_ms > 0) ? (k_uptime_get() + timeout_ms) : k_uptime_get();
+    uint32_t sleep_ms = k_ticks_to_ms_floor32(interval_ticks);
 
-    while (timeout_ms > 0) {
+    while (true) {
         ret = sdhc_spi_rx(config->spi_dev, data->spi_cfg, &response, 1);
         if (ret) {
             return ret;
@@ -197,8 +199,14 @@ static int sdhc_spi_wait_unbusy(const struct device *dev, int timeout_ms, int in
         if (response == 0xFF) {
             return 0;
         }
-        k_msleep(k_ticks_to_ms_floor32(interval_ticks));
-        timeout_ms -= k_ticks_to_ms_floor32(interval_ticks);
+        if (k_uptime_get() >= deadline) {
+            break;
+        }
+        if (sleep_ms > 0U) {
+            k_msleep(sleep_ms);
+        } else {
+            k_yield();
+        }
     }
     return -ETIMEDOUT;
 }
@@ -321,6 +329,9 @@ static int sdhc_spi_response_get(const struct device *dev, struct sdhc_command *
             response--;
             /* Periodically check busy line */
             ret = sdhc_spi_wait_unbusy(dev, SPI_R1B_TIMEOUT_MS, 1000);
+            if (ret) {
+                return ret;
+            }
         }
         break;
     case SD_SPI_RSP_TYPE_R2:
