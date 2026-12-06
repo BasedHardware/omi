@@ -16804,16 +16804,157 @@ class AppLocalizationsTl extends AppLocalizations {
   String get connectAgentIntroTitle => 'Ikonekta ang Omi sa mga AI agent mo';
 
   @override
-  String get connectAgentExampleNotifications => 'Mga halimbawang notification';
+  String get onboardingAiToolsMemoryTitle => 'Bigyan ng memorya ang AI mo';
 
   @override
-  String get connectAgentPricingExample =>
-      'Nagtanong si Alex tungkol sa presyo noong magkausap kayo. Gusto mo bang padalhan ko siya ng follow-up?';
+  String get onboardingAgentExample1 => 'Kailangan ni Priya ang invoice ng Halvorsen sa Huwebes. Gawa ako ng draft?';
 
   @override
-  String get connectAgentGiftExample =>
-      'Nabanggit mo ang Steam Deck para kay Sam. Gusto mo bang ihambing ko ang mga modelo?';
+  String get onboardingAgentExample2 => 'Gusto ni Marcus ng call sa presyo sa Martes, alas-10. Magpadala ng invite?';
 
   @override
-  String get connectAgentChoose => 'Pumili ng agent';
+  String get onboardingAgentExample3 =>
+      'Sabi ni Dana, sa pag-ayos ng onboarding nakasalalay ang renewal. Gawa ng sagot?';
+
+  @override
+  String get onboardingAgentExample4 => 'Sabi ni Lena, sa Asheville na ang offsite. I-rebook ko ang hotel?';
+
+  @override
+  String get onboardingAgentExample5 => 'Kailangan ni Joon ang security form bago ang call sa Acme. Simulan ko na?';
+
+  @override
+  String get onboardingAgentExample6 => 'Sabi ni Ines, churn ang gusto ng board, hindi kita. Baguhin ang report?';
+
+  @override
+  String get onboardingAgentExample7 =>
+      'Nilipat ni Tom sa Miyerkules ang 1:1 ninyo. Hinihingi muna niya ang roadmap draft.';
+
+  @override
+  String get onboardingAgentExample8 => 'Gusto ni Kenji ng 5 sa listahan ng interview bago mag-14. Pumili na ako?';
+
+  @override
+  String get onboardingAgentExample9 =>
+      'Nangako kang sagutin si Ben sa presyo ng pilot pagkatapos ng call. Gawa ng draft?';
+
+  @override
+  String get onboardingAgentExample10 =>
+      'Kailangan ng team ni Rosa ang nakasulat na migration plan bago ang review sa Lunes.';
+
+  @override
+  String get onboardingAgentExample11 => 'Birthday ni Mia sa Sabado. Nabanggit niya ang asul na jacket. Hanapin ko?';
+
+  @override
+  String get onboardingAgentExample12 => 'Mag-90 si Lola sa Hunyo. Paalalahanan kitang tawagan siya sa linggong iyon?';
+
+  @override
+  String get onboardingAgentExample13 => 'Gusto ni Jonah ng pulang robot kit para sa birthday niya. Hanapan ko siya?';
+
+  @override
+  String get onboardingAgentExample14 => 'Recital ni Keiko sa Huwebes, alas-6. Ilipat ko ang call mo ng 6 PM?';
+
+  @override
+  String get onboardingAgentExample15 =>
+      'Bibisita sa Biyernes ang kapatid na babae ni Ravi. Mga ideya sa hapunan para sa apat?';
+
+  @override
+  String get onboardingAgentExample16 => 'Anniversary ninyo sa ika-14. Sabi mo, gusto ni Maren ng record player.';
+
+  @override
+  String get onboardingAgentExample17 => 'Hiningi ni Hana ang recipe mo sa sourdough starter. Ipadala ko?';
+
+  @override
+  String get onboardingAgentExample18 => 'Mag-60 si Mama mo sa Abril. Simulan ko ang plano sa pagbiyahe sa Kyoto?';
+
+  @override
+  String get onboardingAgentExample19 => 'Nangako kang ibigay kay Noor ang mga litrato ng Eid. I-share ko na?';
+
+  @override
+  String get onboardingAgentExample20 => 'Lalapag si Dev ng 9:40 sa Biyernes. Sabi mo susunduin mo siya. I-add ko?';
+
+  @override
+  String get onboardingAgentExample21 => 'Darating ang tubero sa Martes, 8–12. Ireserba ko ang umagang iyon?';
+
+  @override
+  String get onboardingAgentExample22 => 'Sabi ng mekaniko, \$640 ang preno at dapat maayos na sa Marso. I-remind ka?';
+
+  @override
+  String get onboardingAgentExample23 => 'Sabi ni Ms. Okafor, sa Lunes ang deadline ng field trip form. I-remind ka?';
+
+  @override
+  String get onboardingAgentExample24 =>
+      '\$1,850 na raw ang renta mula Peb. 1 sabi ng landlord. Tingnan ko ang petsa ng abiso?';
+
+  @override
+  String get onboardingAgentExample25 => 'Sabi mo ubos na ang itlog at oat milk. Ilagay ko pareho sa listahan?';
+
+  @override
+  String get onboardingAgentExample26 => 'Sabi ng clerk, sa Mayo mag-e-expire ang passport mo. Simulan ko ang renewal?';
+
+  @override
+  String get onboardingAgentExample27 => 'Piano tuwing Huwebes, 4:15 na. Baguhin ko ang oras ng pagsundo kay Maya?';
+
+  @override
+  String get onboardingAgentExample28 => 'Sabi ng vet, bakuna ni Biscuit sa Mar. 3. Magpa-book ako?';
+
+  @override
+  String get onboardingAgentExample29 => 'Hanggang alas-4 ang permit office tuwing Biyernes. Huwebes na lang?';
+
+  @override
+  String get onboardingAgentExample30 =>
+      'Hinihingi ng accountant mo ang mga resibo bago mag-Ene. 31. Gawa ako ng folder?';
+
+  @override
+  String get onboardingAgentExample31 => 'Sabi mo gusto mong matuto ng Portuguese. Maglaan ng 10 minuto bawat araw?';
+
+  @override
+  String get onboardingAgentExample32 => 'Sabi mo pinakamasarap sa bayan ang ramen sa 5th. Na-save ko na ang lugar.';
+
+  @override
+  String get onboardingAgentExample33 =>
+      'Tatlong beses mong nabanggit ang marathon ngayong linggo. Gawa ng training plan?';
+
+  @override
+  String get onboardingAgentExample34 =>
+      'Tatlo ang nagrekomenda ng parehong libro tungkol sa Kyoto. Nasa reading list mo na.';
+
+  @override
+  String get onboardingAgentExample35 => 'Sabi mo tatawagan mo ulit si Papa. Maglaan ako ng 20 minuto sa Linggo?';
+
+  @override
+  String get onboardingAgentExample36 => 'Na-save ko ang ideya mo habang naglalakad pauwi: munting library sa lobby.';
+
+  @override
+  String get onboardingAgentExample37 => 'Tatanungin mo si Maya sa Huwebes tungkol sa trabaho. Gawa ako ng notes?';
+
+  @override
+  String get onboardingAgentExample38 => 'Buod ng lecture mo: 3 pangunahing ideya at ang tanong mo. Gusto mo?';
+
+  @override
+  String get onboardingAgentExample39 => 'Sabi mo sa hapunan, 2019 ang Lisbon, hindi 2018. Kumpirmahin ko?';
+
+  @override
+  String get onboardingAgentExample40 => 'Habang naglalakad, sabi mo kay Jen ipapadala mo ang recipe. Ipadala ko na?';
+
+  @override
+  String get onboardingAgentExample41 =>
+      '3 beses nagtanong ang anak mong babae tungkol sa buwan. Gawa ng sagot na pambata?';
+
+  @override
+  String get onboardingAgentExample42 => 'Tinawag mong “lalaking may van” ang contractor. Gusto mo ang numero niya?';
+
+  @override
+  String get onboardingAgentExample43 => 'Sabi mo sa hallway, “Balikan natin ang budget sa Huwebes.” I-calendar ko?';
+
+  @override
+  String get onboardingAgentExample44 => 'Sabi mo tatakbo ka ng 5K sa Sabado. Tuloy pa? I-remind ka ng 6:30?';
+
+  @override
+  String get onboardingAgentExample45 =>
+      'Sabi mo kay Ana, kanselado ang Berlin trip. I-cancel ko ang reserba sa hotel?';
+
+  @override
+  String get onboardingAgentExample46 => 'Sabi mo hanggang alas-10 ang Thai resto. 9:40 na. Tawagan ko muna?';
+
+  @override
+  String get onboardingAgentExample47 => 'Sabi mo nalalanta ang basil. I-remind kitang diligan ito?';
 }

@@ -16720,14 +16720,151 @@ class AppLocalizationsPl extends AppLocalizations {
   String get connectAgentIntroTitle => 'Połącz Omi ze swoimi agentami AI';
 
   @override
-  String get connectAgentExampleNotifications => 'Przykładowe powiadomienia';
+  String get onboardingAiToolsMemoryTitle => 'Daj swojej AI pamięć';
 
   @override
-  String get connectAgentPricingExample => 'Alex pytał o ceny podczas rozmowy. Napisać do niego w tej sprawie?';
+  String get onboardingAgentExample1 => 'Priya prosi o fakturę dla Halvorsena do czwartku. Przygotować szkic?';
 
   @override
-  String get connectAgentGiftExample => 'W rozmowie padł pomysł na Steam Deck dla Sama. Porównać modele?';
+  String get onboardingAgentExample2 => 'Marcus chce omówić ceny we wtorek o 10. Wysłać zaproszenie?';
 
   @override
-  String get connectAgentChoose => 'Wybierz agenta';
+  String get onboardingAgentExample3 => 'Według Dany odnowienie zależy od poprawy wdrożenia. Ułożyć odpowiedź?';
+
+  @override
+  String get onboardingAgentExample4 => 'Lena mówi, że wyjazd przeniesiono do Asheville. Zmienić rezerwację hotelu?';
+
+  @override
+  String get onboardingAgentExample5 => 'Joon chce ankietę bezpieczeństwa przed rozmową z Acme. Zacząć ją wypełniać?';
+
+  @override
+  String get onboardingAgentExample6 =>
+      'Ines mówi, że zarząd chce danych o odpływie klientów, a nie o przychodach. Zmienić raport?';
+
+  @override
+  String get onboardingAgentExample7 => 'Tom przeniósł spotkanie 1:1 na środę. Najpierw chce szkic planu rozwoju.';
+
+  @override
+  String get onboardingAgentExample8 => 'Kenji chce do 14. skrócić listę do pięciu kandydatów. Wybrać ich?';
+
+  @override
+  String get onboardingAgentExample9 => 'Ben czeka na obiecaną po rozmowie odpowiedź o cenie pilotażu. Napisać szkic?';
+
+  @override
+  String get onboardingAgentExample10 => 'Zespół Rosy chce plan migracji na piśmie przed poniedziałkowym przeglądem.';
+
+  @override
+  String get onboardingAgentExample11 => 'Mia ma urodziny w sobotę. Wspomniała o niebieskiej kurtce. Poszukać jej?';
+
+  @override
+  String get onboardingAgentExample12 => 'Babcia kończy 90 lat w czerwcu. Przypomnieć o telefonie w tamtym tygodniu?';
+
+  @override
+  String get onboardingAgentExample13 => 'Jonah chce na urodziny zestaw do budowy czerwonego robota. Poszukać go?';
+
+  @override
+  String get onboardingAgentExample14 => 'Keiko występuje w czwartek o 18. Przełożyć Twoją rozmowę o tej porze?';
+
+  @override
+  String get onboardingAgentExample15 =>
+      'Siostra Raviego przyjeżdża w piątek. Podsunąć pomysły na kolację dla czworga?';
+
+  @override
+  String get onboardingAgentExample16 => 'Wasza rocznica wypada 14., a Maren marzy o gramofonie.';
+
+  @override
+  String get onboardingAgentExample17 => 'Hana prosi o Twój przepis na zakwas chlebowy. Wysłać go?';
+
+  @override
+  String get onboardingAgentExample18 => 'Twoja mama kończy 60 lat w kwietniu. Zacząć planować wyjazd do Kioto?';
+
+  @override
+  String get onboardingAgentExample19 => 'Noor czeka na obiecane zdjęcia z Eid. Udostępnić je teraz?';
+
+  @override
+  String get onboardingAgentExample20 => 'Dev ląduje w piątek o 9:40. Masz go odebrać. Dodać do kalendarza?';
+
+  @override
+  String get onboardingAgentExample21 => 'Hydraulik przyjdzie we wtorek między 8 a 12. Zarezerwować ten czas?';
+
+  @override
+  String get onboardingAgentExample22 =>
+      'Według mechanika hamulce to 640 USD, naprawa do marca. Ustawić przypomnienie?';
+
+  @override
+  String get onboardingAgentExample23 => 'Pani Okafor prosi o formularz na wycieczkę do poniedziałku. Przypomnieć?';
+
+  @override
+  String get onboardingAgentExample24 => 'Od 1 lutego czynsz wzrośnie do 1850 USD. Sprawdzić datę zawiadomienia?';
+
+  @override
+  String get onboardingAgentExample25 => 'Brakuje Ci jajek i mleka owsianego. Dodać oba do listy zakupów?';
+
+  @override
+  String get onboardingAgentExample26 => 'W urzędzie mówią, że paszport traci ważność w maju. Zacząć wyrabiać nowy?';
+
+  @override
+  String get onboardingAgentExample27 => 'Pianino od teraz w czwartki o 16:15. Zmienić godzinę odbioru Mai?';
+
+  @override
+  String get onboardingAgentExample28 => 'Szczepienie Biscuita wypada 3 marca. Umówić wizytę u weterynarza?';
+
+  @override
+  String get onboardingAgentExample29 => 'Urząd ds. pozwoleń zamyka się w piątki o 16. Pójść w czwartek?';
+
+  @override
+  String get onboardingAgentExample30 => 'Księgowość prosi o paragony do 31 stycznia. Utworzyć folder?';
+
+  @override
+  String get onboardingAgentExample31 => 'Chcesz się uczyć portugalskiego. Zaplanować 10 minut dziennie?';
+
+  @override
+  String get onboardingAgentExample32 =>
+      'Lokal przy Piątej Alei, który według Ciebie ma najlepszy ramen w mieście, jest już zapisany.';
+
+  @override
+  String get onboardingAgentExample33 => 'Maraton padł trzy razy w tym tygodniu. Ułożyć plan treningowy?';
+
+  @override
+  String get onboardingAgentExample34 => 'Trzy osoby poleciły tę samą książkę o Kioto. Jest na Twojej liście lektur.';
+
+  @override
+  String get onboardingAgentExample35 => 'Masz oddzwonić do taty. Zarezerwować 20 minut w niedzielę?';
+
+  @override
+  String get onboardingAgentExample36 => 'Mam zapisany Twój pomysł z drogi do domu na biblioteczkę w holu.';
+
+  @override
+  String get onboardingAgentExample37 => 'W czwartek chcesz zapytać Maję o pracę. Przygotować notatki do rozmowy?';
+
+  @override
+  String get onboardingAgentExample38 => 'Mam skrót wykładu z trzema głównymi tezami i Twoim pytaniem. Pokazać?';
+
+  @override
+  String get onboardingAgentExample39 => 'Przy kolacji padł rok 2019, a nie 2018. Sprawdzić datę wyjazdu do Lizbony?';
+
+  @override
+  String get onboardingAgentExample40 => 'Jen czeka na przepis obiecany na spacerze. Wysłać go teraz?';
+
+  @override
+  String get onboardingAgentExample41 => 'Córka trzy razy pytała o Księżyc. Ułożyć odpowiedź w prostych słowach?';
+
+  @override
+  String get onboardingAgentExample42 => 'Ten wykonawca to „facet z furgonetką”. Pokazać jego numer?';
+
+  @override
+  String get onboardingAgentExample43 => 'Na korytarzu padło „wróćmy do budżetu w czwartek”. Dodać do kalendarza?';
+
+  @override
+  String get onboardingAgentExample44 => 'Bieg na 5 km w sobotę nadal aktualny? Przypomnieć o 6:30?';
+
+  @override
+  String get onboardingAgentExample45 =>
+      'Powiedziałeś Anie, że wyjazd do Berlina jest odwołany. Anulować rezerwację hotelu?';
+
+  @override
+  String get onboardingAgentExample46 => 'Tajska knajpka zamyka się o 22. Jest 21:40. Zadzwonić wcześniej?';
+
+  @override
+  String get onboardingAgentExample47 => 'Bazylia więdnie. Przypomnieć o podlewaniu?';
 }

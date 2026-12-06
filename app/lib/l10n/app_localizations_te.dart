@@ -16733,14 +16733,146 @@ class AppLocalizationsTe extends AppLocalizations {
   String get connectAgentIntroTitle => 'మీ AI ఏజెంట్లకు Omiని కనెక్ట్ చేయండి';
 
   @override
-  String get connectAgentExampleNotifications => 'నోటిఫికేషన్ల ఉదాహరణలు';
+  String get onboardingAiToolsMemoryTitle => 'మీ AIకి జ్ఞాపకశక్తిని ఇవ్వండి';
 
   @override
-  String get connectAgentPricingExample => 'కాల్‌లో అలెక్స్ ధరల గురించి అడిగారు. దాని గురించి ఆయనకు మెసేజ్ పంపనా?';
+  String get onboardingAgentExample1 => 'హాల్వోర్సెన్ బిల్లు గురువారానికల్లా కావాలన్నారు ప్రియ. తయారు చేయనా?';
 
   @override
-  String get connectAgentGiftExample => 'సామ్ కోసం Steam Deck గురించి చెప్పారు. మోడళ్లను పోల్చి చూడనా?';
+  String get onboardingAgentExample2 => 'మంగళవారం 10కి ధరలపై మాట్లాడాలన్నారు మార్కస్. ఆహ్వానం పంపనా?';
 
   @override
-  String get connectAgentChoose => 'ఏజెంట్‌ను ఎంచుకోండి';
+  String get onboardingAgentExample3 => 'ఆన్‌బోర్డింగ్ సరిచేస్తేనే రెన్యూవల్ అంటున్నారు డానా. జవాబు రాయనా?';
+
+  @override
+  String get onboardingAgentExample4 => 'టీమ్ సమావేశం ఆష్‌విల్‌కి మారిందన్నారు లీనా. హోటల్ బుకింగ్ మార్చనా?';
+
+  @override
+  String get onboardingAgentExample5 => 'యాక్మీ కాల్‌కి ముందు జూన్‌కి సెక్యూరిటీ ఫారం కావాలి. నింపడం మొదలుపెట్టనా?';
+
+  @override
+  String get onboardingAgentExample6 => 'బోర్డుకి ఆదాయం కాదు, ఎంతమంది కస్టమర్లు వెళ్లారో కావాలట. రిపోర్టు మార్చనా?';
+
+  @override
+  String get onboardingAgentExample7 => 'టామ్ మీ ముఖాముఖిని బుధవారానికి మార్చారు. ముందే ప్లాన్ ముసాయిదా అడిగారు.';
+
+  @override
+  String get onboardingAgentExample8 => '14లోపు ఇంటర్వ్యూ జాబితాలో ఐదుగురే ఉండాలన్నారు కెంజీ. ఎంపిక చేయనా?';
+
+  @override
+  String get onboardingAgentExample9 => 'కాల్ తర్వాత పైలట్ ధరపై బెన్‌కి జవాబు ఇస్తానన్నారు. ముసాయిదా రాయనా?';
+
+  @override
+  String get onboardingAgentExample10 => 'సోమవారం సమీక్షకు ముందే రోసా టీమ్‌కి మైగ్రేషన్ ప్లాన్ రాతపూర్వకంగా కావాలి.';
+
+  @override
+  String get onboardingAgentExample11 => 'మియా పుట్టినరోజు శనివారం. తను చెప్పిన నీలి జాకెట్ వెతకనా?';
+
+  @override
+  String get onboardingAgentExample12 => 'జూన్‌లో బామ్మకు 90 ఏళ్లు. ఆ వారం ఫోన్ చేయమని గుర్తుచేయనా?';
+
+  @override
+  String get onboardingAgentExample13 => 'జోనాకు పుట్టినరోజుకి ఎర్ర రోబో కిట్ కావాలట. వెతకనా?';
+
+  @override
+  String get onboardingAgentExample14 => 'కైకో ప్రదర్శన గురువారం సాయంత్రం 6కి. అప్పుడున్న మీ కాల్‌ను మార్చనా?';
+
+  @override
+  String get onboardingAgentExample15 => 'రవి సోదరి శుక్రవారం వస్తున్నారు. నలుగురికి రాత్రి భోజనం ఐడియాలు కావాలా?';
+
+  @override
+  String get onboardingAgentExample16 => 'మీ వార్షికోత్సవం 14న. మారెన్‌కి రికార్డ్ ప్లేయర్ కావాలన్నారు.';
+
+  @override
+  String get onboardingAgentExample17 => 'హానా మీ సవర్‌డో స్టార్టర్ రెసిపీ అడిగారు. పంపనా?';
+
+  @override
+  String get onboardingAgentExample18 => 'ఏప్రిల్‌లో అమ్మకు 60 ఏళ్లు. క్యోటో ప్రయాణం ప్లాన్ చేయడం మొదలుపెట్టనా?';
+
+  @override
+  String get onboardingAgentExample19 => 'నూర్‌కి ఈద్ ఫొటోలు పంపుతానన్నారు. ఇప్పుడే షేర్ చేయనా?';
+
+  @override
+  String get onboardingAgentExample20 => 'దేవ్ శుక్రవారం 9:40కి దిగుతారు. మీరు పికప్ చేసేది క్యాలెండర్‌లో పెట్టనా?';
+
+  @override
+  String get onboardingAgentExample21 => 'ప్లంబర్ మంగళవారం 8 నుంచి 12 మధ్య వస్తారు. ఆ ఉదయం ఖాళీగా ఉంచనా?';
+
+  @override
+  String get onboardingAgentExample22 => 'మార్చిలోపు బ్రేకులు బాగుచేయాలట. ఖర్చు \$640. గుర్తుచేయనా?';
+
+  @override
+  String get onboardingAgentExample23 => 'విహారయాత్ర ఫారం సోమవారంలోపు ఇవ్వాలన్నారు ఓకాఫోర్ గారు. గుర్తుచేయనా?';
+
+  @override
+  String get onboardingAgentExample24 => 'ఫిబ్రవరి 1 నుంచి అద్దె \$1,850. నోటీసు తేదీ చూడనా?';
+
+  @override
+  String get onboardingAgentExample25 => 'గుడ్లు, ఓట్ పాలు అయిపోయాయన్నారు. రెండూ జాబితాలో చేర్చనా?';
+
+  @override
+  String get onboardingAgentExample26 => 'మీ పాస్‌పోర్ట్ గడువు మేలో ముగుస్తుందట. రెన్యూవల్ మొదలుపెట్టనా?';
+
+  @override
+  String get onboardingAgentExample27 => 'పియానో క్లాస్ ఇక గురువారం 4:15కి. మాయా పికప్ సమయం మార్చనా?';
+
+  @override
+  String get onboardingAgentExample28 => 'బిస్కట్‌కి మార్చి 3న టీకా వేయాలని వెట్ చెప్పారు. అపాయింట్‌మెంట్ బుక్ చేయనా?';
+
+  @override
+  String get onboardingAgentExample29 => 'పర్మిట్ ఆఫీసు శుక్రవారాల్లో 4కే మూసేస్తారు. గురువారం వెళ్తారా?';
+
+  @override
+  String get onboardingAgentExample30 => 'జనవరి 31లోపు అకౌంటెంట్‌కి రసీదులు కావాలి. ఫోల్డర్ సృష్టించనా?';
+
+  @override
+  String get onboardingAgentExample31 => 'పోర్చుగీస్ నేర్చుకోవాలన్నారు. రోజూ 10 నిమిషాలు కేటాయించనా?';
+
+  @override
+  String get onboardingAgentExample32 => '5వ వీధిలోని రామెన్ ఊళ్లోనే బెస్ట్ అన్నారు. ఆ చోటును సేవ్ చేశాను.';
+
+  @override
+  String get onboardingAgentExample33 => 'ఈ వారం మారథాన్ గురించి మూడుసార్లు చెప్పారు. ట్రైనింగ్ ప్లాన్ కావాలా?';
+
+  @override
+  String get onboardingAgentExample34 => 'ముగ్గురూ క్యోటోపై ఒకే పుస్తకాన్ని సూచించారు. మీ చదువు జాబితాలో చేర్చాను.';
+
+  @override
+  String get onboardingAgentExample35 => 'నాన్నకు తిరిగి కాల్ చేస్తానన్నారు. ఆదివారం 20 నిమిషాలు కేటాయించనా?';
+
+  @override
+  String get onboardingAgentExample36 => 'ఇంటికి నడుస్తూ చెప్పిన ఐడియా సేవ్ చేశాను: లాబీలో చిన్న లైబ్రరీ.';
+
+  @override
+  String get onboardingAgentExample37 => 'గురువారం ఉద్యోగం గురించి మాయాను అడగాలన్నారు. నోట్స్ సిద్ధం చేయనా?';
+
+  @override
+  String get onboardingAgentExample38 => 'లెక్చర్ సారాంశంలో మూడు ప్రధాన అంశాలు, మీ ప్రశ్న ఉన్నాయి. కావాలా?';
+
+  @override
+  String get onboardingAgentExample39 => 'భోజనం దగ్గర లిస్బన్ ట్రిప్ 2018లో కాదు, 2019లో అన్నారు. చెక్ చేయనా?';
+
+  @override
+  String get onboardingAgentExample40 => 'నడుస్తూ జెన్‌కి రెసిపీ పంపుతానన్నారు. ఇప్పుడే పంపనా?';
+
+  @override
+  String get onboardingAgentExample41 => 'మీ పాప చంద్రుడి గురించి మూడుసార్లు అడిగింది. తనకు అర్థమయ్యే జవాబు కావాలా?';
+
+  @override
+  String get onboardingAgentExample42 => 'కాంట్రాక్టర్‌ని “వ్యాన్ ఉన్నాయన” అన్నారు. ఆయన నంబర్ కావాలా?';
+
+  @override
+  String get onboardingAgentExample43 => 'హాలులో “గురువారం బడ్జెట్ మళ్లీ చూద్దాం” అన్నారు. క్యాలెండర్‌లో పెట్టనా?';
+
+  @override
+  String get onboardingAgentExample44 => 'శనివారం 5 కి.మీ. పరుగెత్తాలన్న ప్లాన్ ఉందా? 6:30కి గుర్తుచేయనా?';
+
+  @override
+  String get onboardingAgentExample45 => 'బెర్లిన్ ప్రయాణం రద్దని ఆనాకి చెప్పారు. తాత్కాలిక హోటల్ బుకింగ్ రద్దు చేయనా?';
+
+  @override
+  String get onboardingAgentExample46 => 'థాయ్ రెస్టారెంట్ రాత్రి 10కి మూస్తుందన్నారు. ఇప్పుడే 9:40. ముందే ఫోన్ చేయనా?';
+
+  @override
+  String get onboardingAgentExample47 => 'బేసిల్ మొక్క వాడుతోందన్నారు. నీళ్లు పోయమని గుర్తుచేయనా?';
 }

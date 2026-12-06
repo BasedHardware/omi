@@ -16427,14 +16427,146 @@ class AppLocalizationsKo extends AppLocalizations {
   String get connectAgentIntroTitle => 'Omi를 내 AI 에이전트에 연결하기';
 
   @override
-  String get connectAgentExampleNotifications => '알림 예시';
+  String get onboardingAiToolsMemoryTitle => '내 AI에 기억을 더하세요';
 
   @override
-  String get connectAgentPricingExample => '통화 중에 알렉스가 가격을 물어봤어요. 관련 내용을 메시지로 보내 드릴까요?';
+  String get onboardingAgentExample1 => '프리야가 목요일까지 할보르센 청구서를 달래요. 초안을 만들까요?';
 
   @override
-  String get connectAgentGiftExample => '샘에게 줄 Steam Deck을 말씀하셨죠. 모델별로 비교해 드릴까요?';
+  String get onboardingAgentExample2 => '마커스가 화요일 10시에 가격을 논의하자고 해요. 초대를 보낼까요?';
 
   @override
-  String get connectAgentChoose => '에이전트 선택';
+  String get onboardingAgentExample3 => '데이나는 온보딩을 개선해야 계약을 갱신한대요. 답장 초안을 쓸까요?';
+
+  @override
+  String get onboardingAgentExample4 => '레나가 워크숍 장소가 애슈빌로 바뀌었대요. 호텔을 다시 예약할까요?';
+
+  @override
+  String get onboardingAgentExample5 => '준은 애크미와 통화하기 전에 보안 설문지가 필요해요. 작성할까요?';
+
+  @override
+  String get onboardingAgentExample6 => '이네스 말로는 이사회가 매출 대신 고객 이탈 수치를 원한대요. 자료를 다시 만들까요?';
+
+  @override
+  String get onboardingAgentExample7 => '톰이 1:1 미팅을 수요일로 옮겼어요. 그 전에 로드맵 초안이 필요하대요.';
+
+  @override
+  String get onboardingAgentExample8 => '켄지가 14일까지 면접 후보를 5명으로 줄여 달래요. 추려 볼까요?';
+
+  @override
+  String get onboardingAgentExample9 => '통화 뒤에 벤에게 시범 도입 가격을 답해 주기로 했어요. 답장 초안을 쓸까요?';
+
+  @override
+  String get onboardingAgentExample10 => '로사 팀은 월요일 검토 전에 마이그레이션 계획서가 필요해요.';
+
+  @override
+  String get onboardingAgentExample11 => '미아 생일은 토요일이에요. 미아가 말한 파란 재킷을 찾아볼까요?';
+
+  @override
+  String get onboardingAgentExample12 => '할머니가 6월에 90세가 되세요. 그 주에 전화하도록 알려 드릴까요?';
+
+  @override
+  String get onboardingAgentExample13 => '조나가 생일 선물로 빨간 로봇 조립 키트를 원한대요. 찾아볼까요?';
+
+  @override
+  String get onboardingAgentExample14 => '게이코 발표회는 목요일 저녁 6시예요. 같은 시간에 잡힌 통화를 옮길까요?';
+
+  @override
+  String get onboardingAgentExample15 => '라비의 자매가 금요일에 와요. 네 명이 먹을 저녁 메뉴를 추천할까요?';
+
+  @override
+  String get onboardingAgentExample16 => '기념일은 14일이에요. 마렌이 턴테이블을 갖고 싶다고 했죠.';
+
+  @override
+  String get onboardingAgentExample17 => '하나가 사워도우 발효종 만드는 법을 물었어요. 보내 드릴까요?';
+
+  @override
+  String get onboardingAgentExample18 => '어머니가 4월에 예순이 되세요. 교토 여행 계획을 짜 볼까요?';
+
+  @override
+  String get onboardingAgentExample19 => '누르에게 이드 때 찍은 사진을 보내 주기로 했어요. 지금 공유할까요?';
+
+  @override
+  String get onboardingAgentExample20 => '데브가 금요일 9시 40분에 도착해요. 데리러 가는 일정을 추가할까요?';
+
+  @override
+  String get onboardingAgentExample21 => '배관공이 화요일 8시에서 12시 사이에 와요. 그날 오전을 비워 둘까요?';
+
+  @override
+  String get onboardingAgentExample22 => '정비사가 3월까지 브레이크를 교체해야 하고 640달러가 든대요. 알림을 설정할까요?';
+
+  @override
+  String get onboardingAgentExample23 => '오카포르 선생님이 월요일까지 현장학습 신청서를 내래요. 알려 드릴까요?';
+
+  @override
+  String get onboardingAgentExample24 => '집주인이 2월 1일부터 월세를 1,850달러로 올린대요. 통보 날짜를 확인할까요?';
+
+  @override
+  String get onboardingAgentExample25 => '달걀과 귀리 우유가 떨어졌다고 했어요. 둘 다 목록에 추가할까요?';
+
+  @override
+  String get onboardingAgentExample26 => '담당자가 여권이 5월에 만료된대요. 갱신 절차를 시작할까요?';
+
+  @override
+  String get onboardingAgentExample27 => '피아노 수업이 매주 목요일 오후 4시 15분으로 바뀌어요. 마야 픽업 시간도 옮길까요?';
+
+  @override
+  String get onboardingAgentExample28 => '수의사가 비스킷의 예방 접종은 3월 3일이래요. 예약할까요?';
+
+  @override
+  String get onboardingAgentExample29 => '허가 사무소는 금요일마다 오후 4시에 닫아요. 목요일에 갈까요?';
+
+  @override
+  String get onboardingAgentExample30 => '회계사가 1월 31일까지 영수증을 달래요. 모아 둘 폴더를 만들까요?';
+
+  @override
+  String get onboardingAgentExample31 => '포르투갈어를 배우고 싶다고 했어요. 매일 10분씩 시간을 잡을까요?';
+
+  @override
+  String get onboardingAgentExample32 => '5번가 라멘집이 동네에서 제일 맛있다고 했죠. 저장해 뒀어요.';
+
+  @override
+  String get onboardingAgentExample33 => '이번 주에 마라톤 얘기를 세 번 했어요. 훈련 계획을 짜 볼까요?';
+
+  @override
+  String get onboardingAgentExample34 => '세 사람이 교토에 관한 같은 책을 추천했어요. 읽을 책 목록에 추가했어요.';
+
+  @override
+  String get onboardingAgentExample35 => '아버지께 다시 전화하기로 했어요. 일요일에 20분을 비워 둘까요?';
+
+  @override
+  String get onboardingAgentExample36 => '걸어서 집에 오다 떠올린 로비의 작은 도서관 아이디어를 저장했어요.';
+
+  @override
+  String get onboardingAgentExample37 => '목요일에 마야에게 일자리 얘기를 물어볼 거라고 했어요. 물어볼 내용을 정리할까요?';
+
+  @override
+  String get onboardingAgentExample38 => '강의의 핵심 세 가지와 직접 한 질문을 정리했어요. 볼까요?';
+
+  @override
+  String get onboardingAgentExample39 => '저녁에 리스본에 간 해가 2018년이 아니라 2019년이라고 했죠. 확인해 볼까요?';
+
+  @override
+  String get onboardingAgentExample40 => '산책 중에 젠에게 레시피를 보내 주기로 했어요. 지금 보낼까요?';
+
+  @override
+  String get onboardingAgentExample41 => '따님이 달에 대해 세 번 물었어요. 아이가 이해하기 쉽게 답을 만들어 볼까요?';
+
+  @override
+  String get onboardingAgentExample42 => '시공업자를 “밴 타는 분”이라고 불렀죠. 전화번호를 찾아 드릴까요?';
+
+  @override
+  String get onboardingAgentExample43 => '복도에서 “목요일에 예산을 다시 보자”고 했어요. 캘린더에 추가할까요?';
+
+  @override
+  String get onboardingAgentExample44 => '토요일 5km 달리기, 예정대로 뛸까요? 6시 30분에 알려 드릴까요?';
+
+  @override
+  String get onboardingAgentExample45 => '아나에게 베를린 여행이 취소됐다고 했어요. 호텔 가예약을 취소할까요?';
+
+  @override
+  String get onboardingAgentExample46 => '태국 식당이 10시에 닫는다고 했죠. 지금 9시 40분인데 미리 전화할까요?';
+
+  @override
+  String get onboardingAgentExample47 => '바질이 시들고 있다고 했어요. 물 줄 때를 알려 드릴까요?';
 }

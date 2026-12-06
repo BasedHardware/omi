@@ -16705,14 +16705,146 @@ class AppLocalizationsLv extends AppLocalizations {
   String get connectAgentIntroTitle => 'Savienojiet Omi ar saviem MI aģentiem';
 
   @override
-  String get connectAgentExampleNotifications => 'Paziņojumu piemēri';
+  String get onboardingAiToolsMemoryTitle => 'Piešķiriet savam MI atmiņu';
 
   @override
-  String get connectAgentPricingExample => 'Sarunas laikā Alekss jautāja par cenām. Vai uzrakstīt viņam par to?';
+  String get onboardingAgentExample1 => 'Prija lūdza Halvorsena rēķinu līdz ceturtdienai. Sagatavot?';
 
   @override
-  String get connectAgentGiftExample => 'Jūs minējāt Steam Deck kā dāvanu Semam. Vai salīdzināt modeļus?';
+  String get onboardingAgentExample2 => 'Markuss grib apspriest cenas otrdien plkst. 10. Sūtīt uzaicinājumu?';
 
   @override
-  String get connectAgentChoose => 'Izvēlēties aģentu';
+  String get onboardingAgentExample3 => 'Dana saka, ka līguma pagarināšanai jāuzlabo ievadprocess. Sagatavot atbildi?';
+
+  @override
+  String get onboardingAgentExample4 => 'Lena teica, ka izbraukums pārcelts uz Ešvilu. Pārrezervēt viesnīcu?';
+
+  @override
+  String get onboardingAgentExample5 => 'Džūnam pirms sarunas ar Acme vajag drošības anketu. Sākt to aizpildīt?';
+
+  @override
+  String get onboardingAgentExample6 => 'Valde grib klientu aizplūšanas datus, nevis ieņēmumus. Pārtaisīt pārskatu?';
+
+  @override
+  String get onboardingAgentExample7 => 'Toms pārcēla divsarunu uz trešdienu. Līdz tam viņš grib plāna uzmetumu.';
+
+  @override
+  String get onboardingAgentExample8 => 'Kendži līdz 14. datumam grib atlasīt 5 kandidātus intervijām. Atlasīt?';
+
+  @override
+  String get onboardingAgentExample9 => 'Solījāt Benam pēc zvana atbildēt par pilotprojekta cenu. Sagatavot atbildi?';
+
+  @override
+  String get onboardingAgentExample10 => 'Rosas komandai līdz pirmdienas apspriedei vajag rakstisku migrācijas plānu.';
+
+  @override
+  String get onboardingAgentExample11 => 'Miai sestdien ir dzimšanas diena. Viņa minēja zilu jaku. Sameklēt?';
+
+  @override
+  String get onboardingAgentExample12 => 'Vecmāmiņai jūnijā paliks 90. Atgādināt piezvanīt tajā nedēļā?';
+
+  @override
+  String get onboardingAgentExample13 => 'Jonass dzimšanas dienā grib sarkana robota komplektu. Sameklēt?';
+
+  @override
+  String get onboardingAgentExample14 => 'Keiko uzstājas ceturtdien plkst. 18. Pārcelt jūsu zvanu?';
+
+  @override
+  String get onboardingAgentExample15 => 'Ravi māsa ciemosies piektdien. Piedāvāt vakariņu idejas četrām personām?';
+
+  @override
+  String get onboardingAgentExample16 => 'Jūsu jubileja ir 14. datumā, un Marena grib plašu atskaņotāju.';
+
+  @override
+  String get onboardingAgentExample17 => 'Hana lūdza jūsu maizes ierauga recepti. Nosūtīt?';
+
+  @override
+  String get onboardingAgentExample18 => 'Mammai aprīlī paliks 60. Sākt plānot braucienu uz Kioto?';
+
+  @override
+  String get onboardingAgentExample19 => 'Solījāt Nurai Īda svētku bildes. Nosūtīt tagad?';
+
+  @override
+  String get onboardingAgentExample20 => 'Devs ielido piektdien 9.40. Solījāt viņu sagaidīt. Ielikt kalendārā?';
+
+  @override
+  String get onboardingAgentExample21 => 'Santehniķis nāks otrdien no 8 līdz 12. Rezervēt rītu?';
+
+  @override
+  String get onboardingAgentExample22 => 'Mehāniķis teica, ka bremžu maiņa līdz martam maksās 640 \$. Atgādināt?';
+
+  @override
+  String get onboardingAgentExample23 => 'Okaforas kundze teica, ka ekskursijas anketa jāiesniedz pirmdien. Atgādināt?';
+
+  @override
+  String get onboardingAgentExample24 => 'No 1. februāra īre būs 1 850 \$. Pārbaudīt paziņojuma datumu?';
+
+  @override
+  String get onboardingAgentExample25 => 'Teicāt, ka beigušās olas un auzu piens. Pievienot abus sarakstam?';
+
+  @override
+  String get onboardingAgentExample26 => 'Jūsu pases derīgums beidzas maijā. Sākt pases atjaunošanu?';
+
+  @override
+  String get onboardingAgentExample27 => 'Klavierstundas būs ceturtdienās 16.15. Mainīt Maijas savākšanas laiku?';
+
+  @override
+  String get onboardingAgentExample28 => 'Veterinārārsts teica, ka Biskvīts jāpotē 3. martā. Pieteikt vizīti?';
+
+  @override
+  String get onboardingAgentExample29 => 'Atļauju birojs piektdien slēdzas plkst. 16. Iet ceturtdien?';
+
+  @override
+  String get onboardingAgentExample30 => 'Grāmatvedis gaida čekus līdz 31. janvārim. Izveidot mapi?';
+
+  @override
+  String get onboardingAgentExample31 => 'Minējāt, ka gribat apgūt portugāļu valodu. Ieplānot 10 minūtes dienā?';
+
+  @override
+  String get onboardingAgentExample32 => 'Teicāt, ka 5. ielā ir labākā ramena vieta pilsētā. Saglabāju.';
+
+  @override
+  String get onboardingAgentExample33 => 'Šonedēļ trīsreiz minējāt maratonu. Sagatavot treniņu plānu?';
+
+  @override
+  String get onboardingAgentExample34 => 'Trīs cilvēki ieteica vienu grāmatu par Kioto. Tā ir jūsu lasāmsarakstā.';
+
+  @override
+  String get onboardingAgentExample35 => 'Solījāt atzvanīt tētim. Atvēlēt 20 minūtes svētdien?';
+
+  @override
+  String get onboardingAgentExample36 => 'Saglabāju jūsu ideju no mājupceļa – maza bibliotēka vestibilā.';
+
+  @override
+  String get onboardingAgentExample37 => 'Ceturtdien gribat pajautāt Maijai par darbu. Sagatavot piezīmes?';
+
+  @override
+  String get onboardingAgentExample38 => 'Lekcijas kopsavilkumā ir 3 galvenās domas un jūsu jautājums. Parādīt?';
+
+  @override
+  String get onboardingAgentExample39 => 'Vakariņās teicāt, ka Lisabonā bijāt 2019., nevis 2018. gadā. Pārbaudīt?';
+
+  @override
+  String get onboardingAgentExample40 => 'Pastaigā solījāt Dženai nosūtīt recepti. Nosūtīt tagad?';
+
+  @override
+  String get onboardingAgentExample41 => 'Meita trīsreiz jautāja par Mēnesi. Sagatavot bērnam saprotamu atbildi?';
+
+  @override
+  String get onboardingAgentExample42 => 'Meistaru nosaucāt par „to puisi ar busiņu”. Atrast viņa numuru?';
+
+  @override
+  String get onboardingAgentExample43 => 'Gaitenī teicāt „ceturtdien atgriezīsimies pie budžeta”. Ielikt kalendārā?';
+
+  @override
+  String get onboardingAgentExample44 => 'Sestdien plānojāt skriet 5 km. Vēl spēkā? Atgādināt plkst. 6.30?';
+
+  @override
+  String get onboardingAgentExample45 => 'Anai teicāt, ka brauciens uz Berlīni atcelts. Atcelt viesnīcas rezervāciju?';
+
+  @override
+  String get onboardingAgentExample46 => 'Taizemiešu restorāns slēdzas 22.00. Ir 21.40. Piezvanīt pirms došanās?';
+
+  @override
+  String get onboardingAgentExample47 => 'Teicāt, ka baziliks vīst. Atgādināt aplaistīt?';
 }

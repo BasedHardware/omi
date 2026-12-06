@@ -16693,15 +16693,152 @@ class AppLocalizationsBs extends AppLocalizations {
   String get connectAgentIntroTitle => 'Povežite Omi sa svojim AI agentima';
 
   @override
-  String get connectAgentExampleNotifications => 'Primjeri obavijesti';
+  String get onboardingAiToolsMemoryTitle => 'Dajte svom AI asistentu pamćenje';
 
   @override
-  String get connectAgentPricingExample =>
-      'Alex je tokom poziva pitao za cijene. Želite li da mu se javim u vezi s tim?';
+  String get onboardingAgentExample1 => 'Prija je tražila račun za Halvorsen do četvrtka. Da ga pripremim?';
 
   @override
-  String get connectAgentGiftExample => 'Spomenuli ste Steam Deck za Sama. Želite li da uporedim modele?';
+  String get onboardingAgentExample2 => 'Markus želi razgovor o cijenama u utorak u 10. Da pošaljem pozivnicu?';
 
   @override
-  String get connectAgentChoose => 'Odaberite agenta';
+  String get onboardingAgentExample3 => 'Dana kaže da obnova ovisi o popravci uvodnih koraka. Da sastavim odgovor?';
+
+  @override
+  String get onboardingAgentExample4 => 'Lena kaže da je susret ekipe premješten u Asheville. Da promijenim hotel?';
+
+  @override
+  String get onboardingAgentExample5 =>
+      'Junu treba sigurnosni upitnik prije poziva s Acmeom. Da ga počnem popunjavati?';
+
+  @override
+  String get onboardingAgentExample6 =>
+      'Ines: odbor želi broj izgubljenih klijenata, ne prihode. Da doradim izvještaj?';
+
+  @override
+  String get onboardingAgentExample7 => 'Tom je pomjerio vaš sastanak nasamo na srijedu i želi nacrt plana prije toga.';
+
+  @override
+  String get onboardingAgentExample8 => 'Kenji želi pet kandidata za intervju do 14. Da skratim spisak?';
+
+  @override
+  String get onboardingAgentExample9 => 'Obećali ste Benu odgovor o cijeni pilota poslije poziva. Da ga sastavim?';
+
+  @override
+  String get onboardingAgentExample10 => 'Rosinoj ekipi treba pisani plan migracije prije pregleda u ponedjeljak.';
+
+  @override
+  String get onboardingAgentExample11 => 'Miji je rođendan u subotu. Spomenula je plavu jaknu. Da je potražim?';
+
+  @override
+  String get onboardingAgentExample12 => 'Baka u junu puni 90. Da vas podsjetim da je nazovete te sedmice?';
+
+  @override
+  String get onboardingAgentExample13 => 'Jona za rođendan želi set za slaganje crvenog robota. Da ga potražim?';
+
+  @override
+  String get onboardingAgentExample14 => 'Keiko nastupa u četvrtak u 18 h. Da pomjerim vaš poziv u tom terminu?';
+
+  @override
+  String get onboardingAgentExample15 => 'Ravijeva sestra stiže u petak. Želite ideje za večeru za četvero?';
+
+  @override
+  String get onboardingAgentExample16 => 'Godišnjica vam je 14. Rekli ste da Maren želi gramofon.';
+
+  @override
+  String get onboardingAgentExample17 =>
+      'Hana je tražila vaš recept za starter od kiselog tijesta. Da joj ga pošaljem?';
+
+  @override
+  String get onboardingAgentExample18 => 'Mama vam u aprilu puni 60. Da počnem planirati put u Kyoto?';
+
+  @override
+  String get onboardingAgentExample19 => 'Obećali ste Nur slike s Bajrama. Da ih odmah pošaljem?';
+
+  @override
+  String get onboardingAgentExample20 => 'Dev slijeće u petak u 9:40. Rekli ste da ćete ga pokupiti. Da to upišem?';
+
+  @override
+  String get onboardingAgentExample21 => 'Vodoinstalater dolazi u utorak od 8 do 12. Da vam rezervišem jutro?';
+
+  @override
+  String get onboardingAgentExample22 => 'Mehaničar kaže: popravka kočnica do marta, 640 dolara. Da vas podsjetim?';
+
+  @override
+  String get onboardingAgentExample23 =>
+      'Gđa Okafor kaže da je rok za obrazac za izlet u ponedjeljak. Da vas podsjetim?';
+
+  @override
+  String get onboardingAgentExample24 =>
+      'Stanodavac kaže da je kirija od 1. februara 1.850 \$. Da provjerim datum obavijesti?';
+
+  @override
+  String get onboardingAgentExample25 => 'Rekli ste da nema više jaja ni zobenog mlijeka. Da ih dodam na spisak?';
+
+  @override
+  String get onboardingAgentExample26 => 'Službenik kaže da vam pasoš ističe u maju. Da pokrenem obnovu?';
+
+  @override
+  String get onboardingAgentExample27 => 'Klavir je sad četvrtkom u 16:15. Da pomjerim termine za odlazak po Maju?';
+
+  @override
+  String get onboardingAgentExample28 => 'Veterinar kaže da Biskvit treba vakcinu 3. marta. Da zakažem termin?';
+
+  @override
+  String get onboardingAgentExample29 => 'Ured za dozvole petkom zatvara u 16 h. Da odete u četvrtak?';
+
+  @override
+  String get onboardingAgentExample30 => 'Računovođa traži račune do 31. januara. Da napravim folder?';
+
+  @override
+  String get onboardingAgentExample31 => 'Spomenuli ste da želite učiti portugalski. Da odvojimo 10 minuta dnevno?';
+
+  @override
+  String get onboardingAgentExample32 => 'Rekli ste da je ramen na Petoj najbolji u gradu. Sačuvao sam mjesto.';
+
+  @override
+  String get onboardingAgentExample33 => 'Spomenuli ste maraton tri puta ove sedmice. Želite plan treninga?';
+
+  @override
+  String get onboardingAgentExample34 => 'Troje je preporučilo istu knjigu o Kyotu. Sad je na vašem spisku za čitanje.';
+
+  @override
+  String get onboardingAgentExample35 => 'Rekli ste da ćete nazvati tatu. Da odvojim 20 minuta u nedjelju?';
+
+  @override
+  String get onboardingAgentExample36 => 'Sačuvao sam vašu ideju na putu kući: mala biblioteka u predvorju.';
+
+  @override
+  String get onboardingAgentExample37 => 'U četvrtak želite pitati Maju za posao. Da pripremim bilješke?';
+
+  @override
+  String get onboardingAgentExample38 => 'Sažetak predavanja ima tri glavne ideje i vaše pitanje. Da ga pokažem?';
+
+  @override
+  String get onboardingAgentExample39 => 'Za večerom ste rekli da je Lisabon bio 2019, ne 2018. Da provjerim?';
+
+  @override
+  String get onboardingAgentExample40 => 'U šetnji ste obećali Jen poslati recept. Da ga pošaljem sada?';
+
+  @override
+  String get onboardingAgentExample41 => 'Kćerka vas je triput pitala o Mjesecu. Da pripremim odgovor za nju?';
+
+  @override
+  String get onboardingAgentExample42 => 'Majstora ste nazvali „onaj s kombijem“. Želite njegov broj?';
+
+  @override
+  String get onboardingAgentExample43 => 'U hodniku ste rekli: „Vratimo se budžetu u četvrtak.“ Da to upišem?';
+
+  @override
+  String get onboardingAgentExample44 => 'Planirali ste trčati 5 km u subotu. Još važi? Da vas podsjetim u 6:30?';
+
+  @override
+  String get onboardingAgentExample45 =>
+      'Rekli ste Ani da se ne ide u Berlin. Da otkažem privremenu rezervaciju hotela?';
+
+  @override
+  String get onboardingAgentExample46 => 'Rekli ste da tajlandski restoran zatvara u 22 h. Sad je 21:40. Da nazovem?';
+
+  @override
+  String get onboardingAgentExample47 => 'Rekli ste da bosiljak vene. Da vas podsjetim da ga zalijete?';
 }

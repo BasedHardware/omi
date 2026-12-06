@@ -16678,15 +16678,152 @@ class AppLocalizationsSv extends AppLocalizations {
   String get connectAgentIntroTitle => 'Anslut Omi till dina AI-agenter';
 
   @override
-  String get connectAgentExampleNotifications => 'Exempel på notiser';
+  String get onboardingAiToolsMemoryTitle => 'Ge din AI ett minne';
 
   @override
-  String get connectAgentPricingExample =>
-      'Alex frågade om priser under ditt samtal. Ska jag följa upp med ett meddelande?';
+  String get onboardingAgentExample1 => 'Priya vill ha fakturan till Halvorsen senast torsdag. Ska jag skriva den?';
 
   @override
-  String get connectAgentGiftExample => 'Du nämnde en Steam Deck till Sam. Ska jag jämföra modellerna?';
+  String get onboardingAgentExample2 => 'Marcus vill prata priser på tisdag kl. 10. Ska jag skicka en inbjudan?';
 
   @override
-  String get connectAgentChoose => 'Välj en agent';
+  String get onboardingAgentExample3 => 'Dana säger att förlängningen hänger på att introduktionen fixas. Skriva svar?';
+
+  @override
+  String get onboardingAgentExample4 => 'Lena sa att teamträffen flyttats till Asheville. Ska jag boka om hotellet?';
+
+  @override
+  String get onboardingAgentExample5 => 'Joon behöver säkerhetsformuläret före Acme-samtalet. Ska jag börja fylla i?';
+
+  @override
+  String get onboardingAgentExample6 =>
+      'Ines sa att styrelsen vill se kundbortfall, inte intäkter. Ska jag göra om rapporten?';
+
+  @override
+  String get onboardingAgentExample7 => 'Tom flyttade ert enskilda möte till onsdag och vill ha ett planutkast innan.';
+
+  @override
+  String get onboardingAgentExample8 =>
+      'Kenji vill ha fem namn på intervjulistan senast den 14:e. Ska jag välja ut dem?';
+
+  @override
+  String get onboardingAgentExample9 => 'Du lovade Ben svar om pilotpriset efter samtalet. Ska jag skriva ett utkast?';
+
+  @override
+  String get onboardingAgentExample10 => 'Rosas team behöver en skriftlig migreringsplan före måndagens genomgång.';
+
+  @override
+  String get onboardingAgentExample11 => 'Mia fyller år på lördag och nämnde en blå jacka. Ska jag leta upp den?';
+
+  @override
+  String get onboardingAgentExample12 => 'Mormor fyller 90 i juni. Vill du bli påmind om att ringa henne den veckan?';
+
+  @override
+  String get onboardingAgentExample13 =>
+      'Jonah önskar sig den röda robotbyggsatsen i födelsedagspresent. Ska jag leta efter den?';
+
+  @override
+  String get onboardingAgentExample14 => 'Keiko uppträder på torsdag kl. 18. Ska jag flytta ditt samtal då?';
+
+  @override
+  String get onboardingAgentExample15 => 'Ravis syster kommer på fredag. Vill du ha middagstips för fyra?';
+
+  @override
+  String get onboardingAgentExample16 => 'Ni har årsdag den 14:e, och du sa att Maren vill ha en skivspelare.';
+
+  @override
+  String get onboardingAgentExample17 => 'Hana bad om ditt recept på surdegsstart. Ska jag skicka det?';
+
+  @override
+  String get onboardingAgentExample18 => 'Din mamma fyller 60 i april. Ska jag börja planera en resa till Kyoto?';
+
+  @override
+  String get onboardingAgentExample19 => 'Du lovade Noor bilderna från eid. Ska jag dela dem nu?';
+
+  @override
+  String get onboardingAgentExample20 => 'Dev landar kl. 9.40 på fredag. Ska jag lägga in att du hämtar honom?';
+
+  @override
+  String get onboardingAgentExample21 => 'Rörmokaren kommer på tisdag mellan 8 och 12. Ska jag boka upp förmiddagen?';
+
+  @override
+  String get onboardingAgentExample22 => 'Enligt verkstan måste bromsarna fixas senast i mars för 640 \$. Påminnelse?';
+
+  @override
+  String get onboardingAgentExample23 =>
+      'Fröken Okafor sa att utflyktsblanketten ska in på måndag. Vill du ha en påminnelse?';
+
+  @override
+  String get onboardingAgentExample24 => 'Hyran höjs till 1 850 \$ den 1 feb. Ska jag kolla datumet på beskedet?';
+
+  @override
+  String get onboardingAgentExample25 => 'Du sa att äggen och havremjölken är slut. Ska jag skriva upp båda?';
+
+  @override
+  String get onboardingAgentExample26 => 'Handläggaren sa att ditt pass går ut i maj. Ska jag påbörja förnyelsen?';
+
+  @override
+  String get onboardingAgentExample27 => 'Pianot flyttas till torsdagar 16.15. Ska jag ändra Mayas hämtningstider?';
+
+  @override
+  String get onboardingAgentExample28 => 'Biscuit ska vaccineras den 3 mars. Ska jag boka en tid?';
+
+  @override
+  String get onboardingAgentExample29 => 'Tillståndskontoret stänger kl. 16 på fredagar. Gå på torsdag i stället?';
+
+  @override
+  String get onboardingAgentExample30 => 'Din revisor vill ha kvittona senast 31 januari. Ska jag skapa en mapp?';
+
+  @override
+  String get onboardingAgentExample31 => 'Du ville lära dig portugisiska. Ska jag avsätta 10 minuter om dagen?';
+
+  @override
+  String get onboardingAgentExample32 => 'Du sa att ramenstället på Femte gatan är bäst i stan. Jag har sparat det.';
+
+  @override
+  String get onboardingAgentExample33 =>
+      'Du har nämnt maratonloppet tre gånger den här veckan. Vill du ha ett träningsprogram?';
+
+  @override
+  String get onboardingAgentExample34 => 'Tre personer tipsade om samma bok om Kyoto. Den finns på din läslista.';
+
+  @override
+  String get onboardingAgentExample35 =>
+      'Du sa att du skulle ringa tillbaka till pappa. Ska jag boka 20 min på söndag?';
+
+  @override
+  String get onboardingAgentExample36 => 'Jag sparade idén från promenaden hem: ett litet bibliotek i entrén.';
+
+  @override
+  String get onboardingAgentExample37 => 'Du vill fråga Maya om jobbet på torsdag. Vill du ha stödanteckningar?';
+
+  @override
+  String get onboardingAgentExample38 => 'Föreläsningen i korthet: tre huvudidéer och din fråga. Vill du ha den?';
+
+  @override
+  String get onboardingAgentExample39 => 'Vid middagen sa du att Lissabon var 2019, inte 2018. Ska jag kolla?';
+
+  @override
+  String get onboardingAgentExample40 => 'På promenaden lovade du Jen att skicka receptet. Ska jag skicka det nu?';
+
+  @override
+  String get onboardingAgentExample41 => 'Din dotter frågade om månen tre gånger. Vill du ha ett svar som passar barn?';
+
+  @override
+  String get onboardingAgentExample42 => 'Du kallade hantverkaren ”han med skåpbilen”. Vill du ha hans nummer?';
+
+  @override
+  String get onboardingAgentExample43 => 'I korridoren sa du ”vi tar budgeten på torsdag”. Lägga in det i kalendern?';
+
+  @override
+  String get onboardingAgentExample44 => 'Du skulle springa 5 km på lördag. Gäller det än? Vill du bli påmind 6.30?';
+
+  @override
+  String get onboardingAgentExample45 => 'Du sa till Ana att Berlinresan är inställd. Ska jag släppa hotellbokningen?';
+
+  @override
+  String get onboardingAgentExample46 => 'Du sa att thaistället stänger kl. 22. Klockan är 21.40. Ska jag ringa dit?';
+
+  @override
+  String get onboardingAgentExample47 => 'Du sa att basilikan slokar. Vill du ha en påminnelse om att vattna?';
 }

@@ -16541,14 +16541,146 @@ class AppLocalizationsHe extends AppLocalizations {
   String get connectAgentIntroTitle => 'חיבור Omi לסוכני ה-AI שלך';
 
   @override
-  String get connectAgentExampleNotifications => 'התראות לדוגמה';
+  String get onboardingAiToolsMemoryTitle => 'תן ל-AI שלך זיכרון';
 
   @override
-  String get connectAgentPricingExample => 'אלכס שאל על המחירים בשיחה שלך. לשלוח לו הודעת המשך?';
+  String get onboardingAgentExample1 => 'פריה ביקשה את החשבונית של הלוורסן עד יום חמישי. להכין טיוטה?';
 
   @override
-  String get connectAgentGiftExample => 'הזכרת Steam Deck בשביל סם. להשוות בין הדגמים?';
+  String get onboardingAgentExample2 => 'מרקוס רוצה שיחה על המחיר ביום שלישי ב-10:00. לשלוח הזמנה?';
 
   @override
-  String get connectAgentChoose => 'בחר סוכן';
+  String get onboardingAgentExample3 => 'דנה אמרה שהחידוש תלוי בתיקון תהליך ההצטרפות. להכין טיוטת תשובה?';
+
+  @override
+  String get onboardingAgentExample4 => 'לנה אמרה שהמפגש של הצוות עבר לאשוויל. לשנות את ההזמנה במלון?';
+
+  @override
+  String get onboardingAgentExample5 => 'ג׳ון צריך את שאלון האבטחה לפני השיחה עם אקמי. להתחיל למלא?';
+
+  @override
+  String get onboardingAgentExample6 => 'אינס אמרה שהדירקטוריון רוצה נתוני נטישה, לא הכנסות. לעדכן את הדוח?';
+
+  @override
+  String get onboardingAgentExample7 => 'טום העביר את הפגישה האישית שלכם לרביעי וביקש טיוטת מפת דרכים לפני כן.';
+
+  @override
+  String get onboardingAgentExample8 => 'קנג׳י רוצה לצמצם את רשימת המרואיינים לחמישה עד ה-14 בחודש. לסנן?';
+
+  @override
+  String get onboardingAgentExample9 => 'הבטחת לבן תשובה על מחיר הפיילוט אחרי השיחה. להכין טיוטה?';
+
+  @override
+  String get onboardingAgentExample10 => 'הצוות של רוזה צריך את תוכנית המעבר בכתב לפני הסקירה ביום שני.';
+
+  @override
+  String get onboardingAgentExample11 => 'יום ההולדת של מיה בשבת והיא הזכירה ז׳קט כחול. לחפש אותו?';
+
+  @override
+  String get onboardingAgentExample12 => 'סבתא חוגגת 90 ביוני. להזכיר לך להתקשר אליה באותו שבוע?';
+
+  @override
+  String get onboardingAgentExample13 => 'ג׳ונה רוצה ערכה להרכבת רובוט אדום ליום ההולדת. לחפש אחת?';
+
+  @override
+  String get onboardingAgentExample14 => 'ההופעה של קייקו בחמישי ב-18:00. להזיז את השיחה שלך באותה שעה?';
+
+  @override
+  String get onboardingAgentExample15 => 'אחותו של ראווי מגיעה בשישי. להציע רעיונות לארוחת ערב לארבעה?';
+
+  @override
+  String get onboardingAgentExample16 => 'יום השנה שלכם ב-14 בחודש. אמרת שמארן רוצה פטיפון.';
+
+  @override
+  String get onboardingAgentExample17 => 'האנה ביקשה את המתכון שלך להכנת מחמצת. לשלוח לה?';
+
+  @override
+  String get onboardingAgentExample18 => 'אמא שלך חוגגת 60 באפריל. להתחיל לתכנן טיול לקיוטו?';
+
+  @override
+  String get onboardingAgentExample19 => 'הבטחת לנור את התמונות מהעיד. לשלוח אותן עכשיו?';
+
+  @override
+  String get onboardingAgentExample20 => 'דב נוחת בשישי ב-9:40 והבטחת לאסוף אותו. להוסיף ליומן?';
+
+  @override
+  String get onboardingAgentExample21 => 'האינסטלטור מגיע בשלישי בין 8:00 ל-12:00. לשריין את הבוקר ביומן?';
+
+  @override
+  String get onboardingAgentExample22 => 'המוסכניק אמר שצריך לטפל בבלמים עד מרץ, בעלות של 640 דולר. להגדיר תזכורת?';
+
+  @override
+  String get onboardingAgentExample23 => 'גברת אוקאפור אמרה שצריך להגיש את טופס הטיול עד יום שני. להזכיר לך?';
+
+  @override
+  String get onboardingAgentExample24 => 'בעל הדירה אמר ששכר הדירה יעלה ל-1,850 דולר ב-1 בפברואר. לבדוק מתי הודיע?';
+
+  @override
+  String get onboardingAgentExample25 => 'אמרת שנגמרו הביצים וחלב שיבולת השועל. להוסיף את שניהם לרשימה?';
+
+  @override
+  String get onboardingAgentExample26 => 'הפקיד אמר שתוקף הדרכון שלך פג במאי. להתחיל בחידוש?';
+
+  @override
+  String get onboardingAgentExample27 => 'שיעור הפסנתר עובר לימי חמישי ב-16:15. לעדכן את שעות האיסוף של מאיה?';
+
+  @override
+  String get onboardingAgentExample28 => 'הווטרינר אמר שביסקוויט צריך חיסון ב-3 במרץ. לקבוע תור?';
+
+  @override
+  String get onboardingAgentExample29 => 'משרד ההיתרים נסגר בימי שישי ב-16:00. ללכת ביום חמישי?';
+
+  @override
+  String get onboardingAgentExample30 => 'רואה החשבון שלך ביקש קבלות עד 31 בינואר. לפתוח תיקייה?';
+
+  @override
+  String get onboardingAgentExample31 => 'אמרת שבא לך ללמוד פורטוגזית. לשריין 10 דקות ביום?';
+
+  @override
+  String get onboardingAgentExample32 => 'אמרת שהראמן בשדרה החמישית הכי טוב בעיר. שמרתי את המקום.';
+
+  @override
+  String get onboardingAgentExample33 => 'הזכרת את המרתון שלוש פעמים השבוע. להכין תוכנית אימונים?';
+
+  @override
+  String get onboardingAgentExample34 => 'שלושה אנשים המליצו על אותו ספר על קיוטו. הוא ברשימת הקריאה שלך.';
+
+  @override
+  String get onboardingAgentExample35 => 'אמרת שתתקשר לאבא שלך בחזרה. לשריין 20 דקות לשיחה ביום ראשון?';
+
+  @override
+  String get onboardingAgentExample36 => 'שמרתי את הרעיון מהדרך הביתה: ספרייה קטנה בלובי.';
+
+  @override
+  String get onboardingAgentExample37 => 'רצית לשאול את מאיה על המשרה בחמישי. להכין נקודות לשיחה?';
+
+  @override
+  String get onboardingAgentExample38 => 'סיכום ההרצאה כולל שלושה רעיונות עיקריים ואת השאלה שלך. לשלוח?';
+
+  @override
+  String get onboardingAgentExample39 => 'בארוחת הערב אמרת שליסבון הייתה ב-2019, לא ב-2018. לבדוק?';
+
+  @override
+  String get onboardingAgentExample40 => 'בהליכה הבטחת לג׳ן לשלוח לה את המתכון. לשלוח עכשיו?';
+
+  @override
+  String get onboardingAgentExample41 => 'הבת שלך שאלה שלוש פעמים על הירח. להכין תשובה שמתאימה לילדים?';
+
+  @override
+  String get onboardingAgentExample42 => 'קראת לקבלן ״הבחור עם הוואן״. להציג את המספר שלו?';
+
+  @override
+  String get onboardingAgentExample43 => 'במסדרון אמרת ״נחזור לדבר על התקציב בחמישי״. להוסיף ליומן?';
+
+  @override
+  String get onboardingAgentExample44 => 'אמרת שתרוץ 5 ק״מ בשבת. עדיין בתכנון? להזכיר ב-6:30?';
+
+  @override
+  String get onboardingAgentExample45 => 'אמרת לאנה שהנסיעה לברלין בוטלה. לבטל את השמירה הזמנית של החדר?';
+
+  @override
+  String get onboardingAgentExample46 => 'אמרת שהתאילנדית נסגרת ב-22:00. עכשיו 21:40. להתקשר אליהם?';
+
+  @override
+  String get onboardingAgentExample47 => 'אמרת שהבזיליקום נובל. להזכיר לך להשקות?';
 }

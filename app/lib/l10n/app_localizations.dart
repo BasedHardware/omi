@@ -29295,29 +29295,293 @@ abstract class AppLocalizations {
   /// **'Connect Omi to your AI agents'**
   String get connectAgentIntroTitle;
 
-  /// Heading above two illustrative, non-interactive notifications.
+  /// Title of the onboarding step that asks which AI app the person uses, above example notifications and a grid of AI app icons. Means: connect your AI to Omi so it remembers what happened in your day.
   ///
   /// In en, this message translates to:
-  /// **'Example notifications'**
-  String get connectAgentExampleNotifications;
+  /// **'Give your AI a memory'**
+  String get onboardingAiToolsMemoryTitle;
 
-  /// Example notification from Claude offering to follow up on a client call about pricing.
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
   ///
   /// In en, this message translates to:
-  /// **'Alex asked for pricing on your call. Want me to send him a follow-up?'**
-  String get connectAgentPricingExample;
+  /// **'Priya asked for the Halvorsen invoice by Thursday. Want me to draft it?'**
+  String get onboardingAgentExample1;
 
-  /// Example notification from Muse offering to compare Steam Deck models for a gift. Steam Deck is a product name.
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
   ///
   /// In en, this message translates to:
-  /// **'You mentioned a Steam Deck for Sam. Want me to compare models?'**
-  String get connectAgentGiftExample;
+  /// **'Marcus wants the pricing call on Tuesday at 10. Send an invite?'**
+  String get onboardingAgentExample2;
 
-  /// Button opening the agent selection page in onboarding.
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
   ///
   /// In en, this message translates to:
-  /// **'Choose an agent'**
-  String get connectAgentChoose;
+  /// **'Dana said the renewal hinges on the onboarding fix. Want a reply drafted?'**
+  String get onboardingAgentExample3;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'Lena said the offsite moved to Asheville. Want me to rebook the hotel?'**
+  String get onboardingAgentExample4;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'Joon needs the security questionnaire before the Acme call. Start it?'**
+  String get onboardingAgentExample5;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'Ines said the board wants churn numbers, not revenue. Redo the cut?'**
+  String get onboardingAgentExample6;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'Tom moved your 1:1 to Wednesday and asked for the roadmap draft first.'**
+  String get onboardingAgentExample7;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'Kenji wants the interview list down to five by the 14th. Shortlist it?'**
+  String get onboardingAgentExample8;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'You promised Ben a reply on pilot pricing after the call. Want a draft?'**
+  String get onboardingAgentExample9;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'Rosa’s team needs the migration plan in writing before Monday’s review.'**
+  String get onboardingAgentExample10;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'Mia’s birthday is Saturday, and she mentioned a blue jacket. Find it?'**
+  String get onboardingAgentExample11;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'Grandma’s 90th is in June. Want a reminder to call her that week?'**
+  String get onboardingAgentExample12;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'Jonah wants the red robot kit for his birthday. Want me to hunt one down?'**
+  String get onboardingAgentExample13;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'Keiko’s recital is Thursday at 6. Should I move your 6 PM call?'**
+  String get onboardingAgentExample14;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'Ravi’s sister visits Friday. Want dinner ideas for four?'**
+  String get onboardingAgentExample15;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'Your anniversary is the 14th, and you said Maren wants a record player.'**
+  String get onboardingAgentExample16;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'Hana asked for your sourdough starter recipe. Want me to send it?'**
+  String get onboardingAgentExample17;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'Your mom turns 60 in April. Want me to start a Kyoto trip plan?'**
+  String get onboardingAgentExample18;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'You promised Noor the Eid photos. Want me to share them now?'**
+  String get onboardingAgentExample19;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'Dev lands at 9:40 Friday, and you said you’d pick him up. Add it?'**
+  String get onboardingAgentExample20;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'The plumber comes Tuesday, 8 to 12. Want that morning blocked?'**
+  String get onboardingAgentExample21;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'The mechanic said the brakes are \$640 and due by March. Add a reminder?'**
+  String get onboardingAgentExample22;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'Ms. Okafor said the field trip form is due Monday. Want a reminder?'**
+  String get onboardingAgentExample23;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'Your landlord said rent goes to \$1,850 on Feb 1. Check the notice date?'**
+  String get onboardingAgentExample24;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'You said you’re out of eggs and oat milk. Add both to the list?'**
+  String get onboardingAgentExample25;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'The clerk said your passport expires in May. Start the renewal?'**
+  String get onboardingAgentExample26;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'Piano moves to Thursdays at 4:15. Want me to shift Maya’s pickups?'**
+  String get onboardingAgentExample27;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'The vet said Biscuit’s vaccine is due March 3. Should I book it?'**
+  String get onboardingAgentExample28;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'The permit office closes at 4 on Fridays. Go Thursday instead?'**
+  String get onboardingAgentExample29;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'Your accountant wants receipts by January 31. Want me to start a folder?'**
+  String get onboardingAgentExample30;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'You mentioned wanting to learn Portuguese. Want 10 minutes a day?'**
+  String get onboardingAgentExample31;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'You said the ramen place on 5th was the best in town. I saved it.'**
+  String get onboardingAgentExample32;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'You’ve mentioned the marathon three times this week. Want a training plan?'**
+  String get onboardingAgentExample33;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'Three people recommended the same Kyoto book. It’s on your reading list.'**
+  String get onboardingAgentExample34;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'You said you’d call your dad back. Want me to block 20 minutes Sunday?'**
+  String get onboardingAgentExample35;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'I saved your idea from the walk home: a tiny library for the lobby.'**
+  String get onboardingAgentExample36;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'You want to ask Maya about the job on Thursday. Want prep notes?'**
+  String get onboardingAgentExample37;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'Your lecture recap: three big ideas, plus the question you asked. Want it?'**
+  String get onboardingAgentExample38;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'At dinner you said Lisbon was 2019, not 2018. Want me to settle it?'**
+  String get onboardingAgentExample39;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'On your walk you told Jen you’d send her the recipe. Send it now?'**
+  String get onboardingAgentExample40;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'Your daughter asked three times about the moon. Want a kid-sized answer?'**
+  String get onboardingAgentExample41;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'You called the contractor “the guy with the van.” Want his number?'**
+  String get onboardingAgentExample42;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'In the hallway you said “let’s revisit the budget Thursday.” Calendar it?'**
+  String get onboardingAgentExample43;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'You said you’d run the 5k Saturday. Still on? Want a 6:30 reminder?'**
+  String get onboardingAgentExample44;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'You told Ana the Berlin trip was off. Want me to release the hotel hold?'**
+  String get onboardingAgentExample45;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'You said the Thai place closes at ten. It’s 9:40. Want me to call ahead?'**
+  String get onboardingAgentExample46;
+
+  /// An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language.
+  ///
+  /// In en, this message translates to:
+  /// **'You said the basil was wilting. Want a watering reminder?'**
+  String get onboardingAgentExample47;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

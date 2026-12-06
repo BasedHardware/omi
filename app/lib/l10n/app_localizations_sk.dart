@@ -16669,14 +16669,147 @@ class AppLocalizationsSk extends AppLocalizations {
   String get connectAgentIntroTitle => 'Prepojte Omi so svojimi AI agentmi';
 
   @override
-  String get connectAgentExampleNotifications => 'Príklady upozornení';
+  String get onboardingAiToolsMemoryTitle => 'Dajte svojej AI pamäť';
 
   @override
-  String get connectAgentPricingExample => 'Alex sa počas hovoru pýtal na ceny. Mám mu o tom napísať?';
+  String get onboardingAgentExample1 => 'Priya chce faktúru pre Halvorsena do štvrtka. Pripraviť návrh?';
 
   @override
-  String get connectAgentGiftExample => 'Spomínali ste Steam Deck pre Sama. Mám porovnať modely?';
+  String get onboardingAgentExample2 => 'Marcus chce prebrať ceny v utorok o 10:00. Poslať pozvánku?';
 
   @override
-  String get connectAgentChoose => 'Vybrať agenta';
+  String get onboardingAgentExample3 => 'Podľa Dany závisí predĺženie od opravy onboardingu. Pripraviť odpoveď?';
+
+  @override
+  String get onboardingAgentExample4 => 'Lena vraví, že výjazd presunuli do Asheville. Zmeniť rezerváciu hotela?';
+
+  @override
+  String get onboardingAgentExample5 => 'Joon chce bezpečnostný dotazník pred hovorom s Acme. Začať ho vypĺňať?';
+
+  @override
+  String get onboardingAgentExample6 => 'Ines vraví, že rada chce údaje o odchode zákazníkov, nie tržby. Prepracovať?';
+
+  @override
+  String get onboardingAgentExample7 => 'Tom presunul stretnutie 1:1 na stredu a vopred chce návrh plánu rozvoja.';
+
+  @override
+  String get onboardingAgentExample8 => 'Kenji chce do 14. zúžiť zoznam na päť uchádzačov. Vybrať ich?';
+
+  @override
+  String get onboardingAgentExample9 => 'Ben po hovore čaká na sľúbenú odpoveď o cene pilotu. Pripraviť návrh?';
+
+  @override
+  String get onboardingAgentExample10 => 'Rosin tím chce písomný plán migrácie pred pondelkovou kontrolou.';
+
+  @override
+  String get onboardingAgentExample11 => 'Mia má v sobotu narodeniny. Spomínala modrú bundu. Pohľadať ju?';
+
+  @override
+  String get onboardingAgentExample12 => 'Babka má v júni 90. Pripomenúť vám, aby ste jej v tom týždni zavolali?';
+
+  @override
+  String get onboardingAgentExample13 => 'Jonah chce na narodeniny stavebnicu červeného robota. Pohľadať ju?';
+
+  @override
+  String get onboardingAgentExample14 => 'Keiko vystupuje vo štvrtok o 18:00. Presunúť váš hovor v tom čase?';
+
+  @override
+  String get onboardingAgentExample15 => 'Raviho sestra príde v piatok. Chcete tipy na večeru pre štyroch?';
+
+  @override
+  String get onboardingAgentExample16 => 'Výročie máte 14. a vraveli ste, že Maren chce gramofón.';
+
+  @override
+  String get onboardingAgentExample17 => 'Hana si vypýtala váš recept na chlebový kvások. Poslať jej ho?';
+
+  @override
+  String get onboardingAgentExample18 => 'Vaša mama má v apríli 60. Začať plánovať výlet do Kjóta?';
+
+  @override
+  String get onboardingAgentExample19 => 'Sľúbili ste Noor fotky zo sviatku Eid. Zdieľať ich teraz?';
+
+  @override
+  String get onboardingAgentExample20 =>
+      'Dev pristane v piatok o 9:40. Sľúbili ste, že ho vyzdvihnete. Pridať do kalendára?';
+
+  @override
+  String get onboardingAgentExample21 => 'Inštalatér príde v utorok medzi 8:00 a 12:00. Vyhradiť dopoludnie?';
+
+  @override
+  String get onboardingAgentExample22 => 'Podľa mechanika treba brzdy opraviť do marca za 640 USD. Pripomenúť?';
+
+  @override
+  String get onboardingAgentExample23 => 'Pani Okaforová chce formulár na výlet do pondelka. Pripomenúť?';
+
+  @override
+  String get onboardingAgentExample24 => 'Od 1. februára stúpne nájom na 1 850 USD. Skontrolovať dátum oznámenia?';
+
+  @override
+  String get onboardingAgentExample25 => 'Minuli sa vám vajcia a ovsené mlieko. Pridať oboje na nákupný zoznam?';
+
+  @override
+  String get onboardingAgentExample26 => 'Na úrade vraveli, že vám v máji vyprší pas. Začať vybavovať nový?';
+
+  @override
+  String get onboardingAgentExample27 => 'Klavír bude vo štvrtky o 16:15. Posunúť čas vyzdvihnutia Maye?';
+
+  @override
+  String get onboardingAgentExample28 => 'Podľa veterinára má Biscuit ísť na očkovanie 3. marca. Objednať ho?';
+
+  @override
+  String get onboardingAgentExample29 => 'Úrad pre povolenia v piatok zatvára o 16:00. Ísť vo štvrtok?';
+
+  @override
+  String get onboardingAgentExample30 => 'Účtovníctvo chce bločky do 31. januára. Vytvoriť priečinok?';
+
+  @override
+  String get onboardingAgentExample31 => 'Spomínali ste, že sa chcete učiť po portugalsky. Vyhradiť 10 minút denne?';
+
+  @override
+  String get onboardingAgentExample32 => 'Podnik na Piatej avenue s podľa vás najlepším ramenom v meste je uložený.';
+
+  @override
+  String get onboardingAgentExample33 => 'Maratón ste tento týždeň spomenuli trikrát. Pripraviť tréningový plán?';
+
+  @override
+  String get onboardingAgentExample34 => 'Traja odporučili tú istú knihu o Kjóte. Máte ju v zozname na čítanie.';
+
+  @override
+  String get onboardingAgentExample35 => 'Chceli ste otcovi zavolať späť. Vyhradiť na to v nedeľu 20 minút?';
+
+  @override
+  String get onboardingAgentExample36 => 'Váš nápad z cesty domov na malú knižnicu vo vestibule je uložený.';
+
+  @override
+  String get onboardingAgentExample37 => 'Vo štvrtok sa chcete Maye spýtať na prácu. Pripraviť poznámky na rozhovor?';
+
+  @override
+  String get onboardingAgentExample38 => 'V zhrnutí prednášky sú tri hlavné myšlienky aj vaša otázka. Zobraziť ho?';
+
+  @override
+  String get onboardingAgentExample39 => 'Pri večeri ste vraveli, že Lisabon bol v roku 2019, nie 2018. Overiť to?';
+
+  @override
+  String get onboardingAgentExample40 => 'Na prechádzke ste Jen sľúbili recept. Poslať jej ho teraz?';
+
+  @override
+  String get onboardingAgentExample41 => 'Dcéra sa trikrát pýtala na Mesiac. Pripraviť odpoveď, ktorej porozumie?';
+
+  @override
+  String get onboardingAgentExample42 => 'Majstra ste nazvali „chlapík s dodávkou“. Chcete jeho číslo?';
+
+  @override
+  String get onboardingAgentExample43 => 'Na chodbe ste vraveli „vráťme sa vo štvrtok k rozpočtu“. Dať do kalendára?';
+
+  @override
+  String get onboardingAgentExample44 => 'Stále platí sobotný beh na 5 km? Pripomenúť vám ho o 6:30?';
+
+  @override
+  String get onboardingAgentExample45 => 'Ane ste povedali, že cesta do Berlína padla. Zrušiť rezerváciu hotela?';
+
+  @override
+  String get onboardingAgentExample46 => 'Vraveli ste, že thajská reštaurácia zatvára o 22:00. Je 21:40. Zavolať tam?';
+
+  @override
+  String get onboardingAgentExample47 => 'Vraveli ste, že bazalka vädne. Pripomenúť vám, aby ste ju poliali?';
 }

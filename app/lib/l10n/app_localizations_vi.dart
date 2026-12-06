@@ -16672,16 +16672,146 @@ class AppLocalizationsVi extends AppLocalizations {
   String get connectAgentIntroTitle => 'Kết nối Omi với các agent AI của bạn';
 
   @override
-  String get connectAgentExampleNotifications => 'Thông báo ví dụ';
+  String get onboardingAiToolsMemoryTitle => 'Thêm bộ nhớ cho AI của bạn';
 
   @override
-  String get connectAgentPricingExample =>
-      'Alex đã hỏi về giá trong cuộc gọi. Bạn muốn tôi nhắn lại cho anh ấy về việc này không?';
+  String get onboardingAgentExample1 => 'Priya cần hóa đơn Halvorsen trước hạn thứ Năm. Soạn nháp nhé?';
 
   @override
-  String get connectAgentGiftExample =>
-      'Bạn có nhắc đến một chiếc Steam Deck cho Sam. Bạn muốn tôi so sánh các mẫu không?';
+  String get onboardingAgentExample2 => 'Marcus muốn gọi bàn giá lúc 10 giờ thứ Ba. Gửi lời mời nhé?';
 
   @override
-  String get connectAgentChoose => 'Chọn agent';
+  String get onboardingAgentExample3 => 'Dana nói phải sửa khâu làm quen thì mới gia hạn. Soạn hồi đáp nhé?';
+
+  @override
+  String get onboardingAgentExample4 => 'Lena nói buổi họp nhóm dời sang Asheville. Đặt lại khách sạn nhé?';
+
+  @override
+  String get onboardingAgentExample5 => 'Joon cần bảng hỏi bảo mật trước cuộc gọi với Acme. Bắt đầu điền nhé?';
+
+  @override
+  String get onboardingAgentExample6 => 'Ines nói ban quản trị cần số khách rời bỏ, không phải doanh thu. Làm lại nhé?';
+
+  @override
+  String get onboardingAgentExample7 => 'Tom dời buổi 1:1 sang thứ Tư và muốn xem bản nháp lộ trình trước.';
+
+  @override
+  String get onboardingAgentExample8 => 'Kenji muốn còn 5 ứng viên phỏng vấn chậm nhất ngày 14. Lọc danh sách nhé?';
+
+  @override
+  String get onboardingAgentExample9 => 'Bạn hứa báo giá gói thí điểm cho Ben sau cuộc gọi. Soạn nháp nhé?';
+
+  @override
+  String get onboardingAgentExample10 => 'Nhóm Rosa cần bản kế hoạch chuyển đổi trước buổi rà soát thứ Hai.';
+
+  @override
+  String get onboardingAgentExample11 => 'Sinh nhật Mia vào thứ Bảy. Mia có nhắc đến áo khoác xanh dương. Tìm nhé?';
+
+  @override
+  String get onboardingAgentExample12 => 'Bà tròn 90 tuổi vào tháng 6. Nhắc bạn gọi cho bà vào tuần đó nhé?';
+
+  @override
+  String get onboardingAgentExample13 => 'Jonah muốn bộ lắp robot đỏ làm quà sinh nhật. Tìm giúp bạn nhé?';
+
+  @override
+  String get onboardingAgentExample14 => 'Keiko diễn lúc 18 giờ thứ Năm. Dời cuộc gọi 18 giờ của bạn nhé?';
+
+  @override
+  String get onboardingAgentExample15 => 'Chị em gái của Ravi đến chơi thứ Sáu. Gợi ý bữa tối cho bốn người nhé?';
+
+  @override
+  String get onboardingAgentExample16 => 'Ngày kỷ niệm của bạn là ngày 14. Bạn nói Maren thích một chiếc máy hát đĩa.';
+
+  @override
+  String get onboardingAgentExample17 => 'Hana hỏi công thức làm men chua của bạn. Gửi cho Hana nhé?';
+
+  @override
+  String get onboardingAgentExample18 => 'Mẹ bạn tròn 60 tuổi vào tháng 4. Lên kế hoạch đi Kyoto nhé?';
+
+  @override
+  String get onboardingAgentExample19 => 'Bạn hứa gửi Noor ảnh lễ Eid. Chia sẻ ngay nhé?';
+
+  @override
+  String get onboardingAgentExample20 => 'Dev hạ cánh lúc 9:40 thứ Sáu. Bạn nói sẽ đón Dev. Thêm vào lịch nhé?';
+
+  @override
+  String get onboardingAgentExample21 => 'Thợ ống nước đến thứ Ba, từ 8 đến 12 giờ. Giữ trống buổi sáng nhé?';
+
+  @override
+  String get onboardingAgentExample22 => 'Thợ nói cần sửa phanh chậm nhất tháng 3, hết 640 USD. Đặt lời nhắc nhé?';
+
+  @override
+  String get onboardingAgentExample23 => 'Cô Okafor nói thứ Hai là hạn nộp đơn đi dã ngoại. Đặt lời nhắc nhé?';
+
+  @override
+  String get onboardingAgentExample24 => 'Chủ nhà nói tiền thuê lên 1.850 USD từ 1/2. Kiểm tra ngày thông báo nhé?';
+
+  @override
+  String get onboardingAgentExample25 => 'Bạn nói đã hết trứng và sữa yến mạch. Thêm cả hai vào danh sách nhé?';
+
+  @override
+  String get onboardingAgentExample26 => 'Nhân viên nói hộ chiếu hết hạn vào tháng 5. Bắt đầu làm thủ tục cấp lại nhé?';
+
+  @override
+  String get onboardingAgentExample27 => 'Lớp piano chuyển sang 4:15 chiều thứ Năm hằng tuần. Đổi giờ đón Maya nhé?';
+
+  @override
+  String get onboardingAgentExample28 => 'Bác sĩ thú y nói Biscuit đến hạn tiêm ngày 3/3. Đặt lịch nhé?';
+
+  @override
+  String get onboardingAgentExample29 => 'Nơi cấp phép đóng cửa lúc 4 giờ chiều thứ Sáu. Đi thứ Năm nhé?';
+
+  @override
+  String get onboardingAgentExample30 => 'Kế toán cần hóa đơn chậm nhất ngày 31/1. Tạo thư mục nhé?';
+
+  @override
+  String get onboardingAgentExample31 => 'Bạn nói muốn học tiếng Bồ Đào Nha. Dành 10 phút mỗi ngày nhé?';
+
+  @override
+  String get onboardingAgentExample32 => 'Bạn bảo quán ramen trên phố số 5 ngon nhất thành phố. Đã lưu lại.';
+
+  @override
+  String get onboardingAgentExample33 => 'Tuần này bạn nhắc đến marathon ba lần. Lên lịch tập nhé?';
+
+  @override
+  String get onboardingAgentExample34 => 'Ba người cùng giới thiệu một cuốn sách về Kyoto. Đã thêm vào danh sách đọc.';
+
+  @override
+  String get onboardingAgentExample35 => 'Bạn nói sẽ gọi lại cho bố. Dành 20 phút vào Chủ nhật nhé?';
+
+  @override
+  String get onboardingAgentExample36 => 'Đã lưu ý tưởng bạn nghĩ ra trên đường đi bộ về: thư viện nhỏ ở sảnh.';
+
+  @override
+  String get onboardingAgentExample37 => 'Bạn muốn hỏi Maya về công việc vào thứ Năm. Soạn ghi chú chuẩn bị nhé?';
+
+  @override
+  String get onboardingAgentExample38 => 'Tóm tắt bài giảng có 3 ý chính và câu hỏi của bạn. Xem nhé?';
+
+  @override
+  String get onboardingAgentExample39 => 'Lúc ăn tối, bạn nói đi Lisbon năm 2019 chứ không phải 2018. Kiểm tra nhé?';
+
+  @override
+  String get onboardingAgentExample40 => 'Lúc đi bộ, bạn bảo Jen sẽ gửi công thức. Gửi ngay nhé?';
+
+  @override
+  String get onboardingAgentExample41 => 'Con gái bạn hỏi ba lần về Mặt Trăng. Soạn câu trả lời dễ hiểu cho bé nhé?';
+
+  @override
+  String get onboardingAgentExample42 => 'Bạn gọi nhà thầu là “anh đi xe van”. Xem số điện thoại của anh ấy nhé?';
+
+  @override
+  String get onboardingAgentExample43 => 'Ngoài hành lang, bạn nói “Thứ Năm bàn lại ngân sách nhé”. Thêm vào lịch?';
+
+  @override
+  String get onboardingAgentExample44 => 'Bạn nói thứ Bảy sẽ chạy 5 km. Vẫn chạy chứ? Đặt nhắc lúc 6:30 nhé?';
+
+  @override
+  String get onboardingAgentExample45 => 'Bạn nói với Ana là hủy chuyến Berlin. Bỏ giữ chỗ khách sạn nhé?';
+
+  @override
+  String get onboardingAgentExample46 => 'Bạn nói quán Thái đóng lúc 10 giờ tối. Giờ là 9:40. Gọi trước nhé?';
+
+  @override
+  String get onboardingAgentExample47 => 'Bạn nói cây húng quế đang héo. Đặt lời nhắc tưới cây nhé?';
 }

@@ -16661,15 +16661,146 @@ class AppLocalizationsBn extends AppLocalizations {
   String get connectAgentIntroTitle => 'আপনার AI এজেন্টগুলোর সঙ্গে Omi যুক্ত করুন';
 
   @override
-  String get connectAgentExampleNotifications => 'বিজ্ঞপ্তির উদাহরণ';
+  String get onboardingAiToolsMemoryTitle => 'আপনার এআইকে স্মৃতি দিন';
 
   @override
-  String get connectAgentPricingExample =>
-      'কলে অ্যালেক্স দাম জানতে চেয়েছিলেন। আমি কি তাঁকে এ নিয়ে একটি বার্তা পাঠাব?';
+  String get onboardingAgentExample1 => 'প্রিয়া বৃহস্পতিবারের মধ্যে হালভারসেনের বিল চেয়েছেন। খসড়া বানাব?';
 
   @override
-  String get connectAgentGiftExample => 'আপনি স্যামের জন্য Steam Deck-এর কথা বলেছিলেন। আমি কি মডেলগুলোর তুলনা করব?';
+  String get onboardingAgentExample2 => 'মার্কাস মঙ্গলবার ১০টায় দাম নিয়ে কথা বলতে চান। আমন্ত্রণ পাঠাব?';
 
   @override
-  String get connectAgentChoose => 'একজন এজেন্ট বেছে নিন';
+  String get onboardingAgentExample3 => 'ডানা বললেন, শুরুর ধাপ ঠিক হলেই নবায়ন হবে। উত্তরের খসড়া বানাব?';
+
+  @override
+  String get onboardingAgentExample4 => 'লেনা বললেন, দলের আয়োজন অ্যাশভিলে সরেছে। হোটেল বুকিং বদলাব?';
+
+  @override
+  String get onboardingAgentExample5 => 'অ্যাকমির কলের আগে জুনের নিরাপত্তা প্রশ্নপত্র চাই। পূরণ শুরু করব?';
+
+  @override
+  String get onboardingAgentExample6 => 'ইনেস বললেন, বোর্ড আয় নয়, কত গ্রাহক চলে গেছেন তা জানতে চায়। হিসাবটা বদলাব?';
+
+  @override
+  String get onboardingAgentExample7 => 'টম আপনাদের দুজনের মিটিং বুধবারে সরিয়ে আগেই রোডম্যাপের খসড়া চেয়েছেন।';
+
+  @override
+  String get onboardingAgentExample8 => 'কেনজি ১৪ তারিখের মধ্যে সাক্ষাৎকারের জন্য পাঁচজন চান। তালিকা ছোট করব?';
+
+  @override
+  String get onboardingAgentExample9 => 'কলের পর পাইলটের দাম নিয়ে বেনকে উত্তর দেবেন বলেছিলেন। খসড়া বানাব?';
+
+  @override
+  String get onboardingAgentExample10 => 'সোমবারের পর্যালোচনার আগে রোজার দলের লিখিত মাইগ্রেশন পরিকল্পনা চাই।';
+
+  @override
+  String get onboardingAgentExample11 => 'শনিবার মিয়ার জন্মদিন। ও নীল জ্যাকেটের কথা বলেছিল। খুঁজে দেখব?';
+
+  @override
+  String get onboardingAgentExample12 => 'দাদির ৯০ হবে জুনে। ওই সপ্তাহে তাঁকে ফোন করার কথা মনে করিয়ে দেব?';
+
+  @override
+  String get onboardingAgentExample13 => 'জোনাহ জন্মদিনে লাল রোবট বানানোর কিট চায়। খুঁজে দেখব?';
+
+  @override
+  String get onboardingAgentExample14 => 'বৃহস্পতিবার সন্ধ্যা ৬টায় কেইকোর পরিবেশনা। আপনার কলটা সরাব?';
+
+  @override
+  String get onboardingAgentExample15 => 'রবির বোন শুক্রবার আসছেন। চারজনের রাতের খাবারের আইডিয়া দেব?';
+
+  @override
+  String get onboardingAgentExample16 => 'আপনাদের বার্ষিকী ১৪ তারিখে। বলেছিলেন, মারেন একটা রেকর্ড প্লেয়ার চান।';
+
+  @override
+  String get onboardingAgentExample17 => 'হানা আপনার সাওয়ারডো স্টার্টারের রেসিপি চেয়েছেন। পাঠাব?';
+
+  @override
+  String get onboardingAgentExample18 => 'এপ্রিলে আপনার মায়ের ৬০ হবে। কিয়োটো ভ্রমণের পরিকল্পনা শুরু করব?';
+
+  @override
+  String get onboardingAgentExample19 => 'নূরকে ঈদের ছবি দেবেন বলেছিলেন। এখনই পাঠাব?';
+
+  @override
+  String get onboardingAgentExample20 => 'দেব শুক্রবার ৯:৪০-এ নামবে। ওকে আনতে যাবেন বলেছিলেন। ক্যালেন্ডারে রাখব?';
+
+  @override
+  String get onboardingAgentExample21 => 'মঙ্গলবার সকাল ৮টা থেকে ১২টার মধ্যে মিস্ত্রি আসবেন। সময়টা ফাঁকা রাখব?';
+
+  @override
+  String get onboardingAgentExample22 => 'মেকানিক বললেন, মার্চের মধ্যে ব্রেক সারাতে হবে, খরচ \$৬৪০। মনে করিয়ে দেব?';
+
+  @override
+  String get onboardingAgentExample23 => 'মিস ওকাফর বললেন, স্কুলের ভ্রমণের ফর্ম সোমবারের মধ্যে দিতে হবে। মনে করাব?';
+
+  @override
+  String get onboardingAgentExample24 => 'বাড়িওয়ালা বললেন, ১ ফেব্রুয়ারি থেকে ভাড়া \$১,৮৫০। নোটিশের তারিখ দেখব?';
+
+  @override
+  String get onboardingAgentExample25 => 'বলেছিলেন, ডিম আর ওটের দুধ ফুরিয়েছে। দুটোই তালিকায় যোগ করব?';
+
+  @override
+  String get onboardingAgentExample26 => 'কর্মী বললেন, মে মাসে আপনার পাসপোর্টের মেয়াদ শেষ। নবায়ন শুরু করব?';
+
+  @override
+  String get onboardingAgentExample27 => 'পিয়ানো ক্লাস এখন বৃহস্পতিবার ৪:১৫-এ। মায়াকে আনার সময় বদলাব?';
+
+  @override
+  String get onboardingAgentExample28 => 'পশুচিকিৎসক বললেন, বিস্কিটের টিকা ৩ মার্চ। সময় ঠিক করব?';
+
+  @override
+  String get onboardingAgentExample29 => 'শুক্রবার অনুমতির অফিস ৪টায় বন্ধ হয়। বৃহস্পতিবার যাবেন?';
+
+  @override
+  String get onboardingAgentExample30 => 'হিসাবরক্ষক ৩১ জানুয়ারির মধ্যে রসিদ চেয়েছেন। ফোল্ডার বানাব?';
+
+  @override
+  String get onboardingAgentExample31 => 'পর্তুগিজ শিখতে চেয়েছিলেন। রোজ ১০ মিনিট রাখব?';
+
+  @override
+  String get onboardingAgentExample32 => 'বলেছিলেন, ৫ম অ্যাভিনিউর রামেন শহরের সেরা। জায়গাটা সেভ করেছি।';
+
+  @override
+  String get onboardingAgentExample33 => 'এই সপ্তাহে তিনবার ম্যারাথনের কথা বলেছেন। অনুশীলনের পরিকল্পনা করব?';
+
+  @override
+  String get onboardingAgentExample34 => 'তিনজনই কিয়োটো নিয়ে একই বই বলেছেন। পড়ার তালিকায় যোগ করেছি।';
+
+  @override
+  String get onboardingAgentExample35 => 'বাবাকে আবার ফোন করবেন বলেছিলেন। রবিবার ২০ মিনিট রাখব?';
+
+  @override
+  String get onboardingAgentExample36 => 'ফেরার পথে বলা আইডিয়াটা সেভ করেছি: লবিতে ছোট একটা লাইব্রেরি।';
+
+  @override
+  String get onboardingAgentExample37 => 'বৃহস্পতিবার মায়াকে চাকরির কথা জিজ্ঞেস করবেন। প্রস্তুতির নোট বানাব?';
+
+  @override
+  String get onboardingAgentExample38 => 'লেকচারের সারাংশে তিনটি মূল কথা আর আপনার প্রশ্ন আছে। দেখাব?';
+
+  @override
+  String get onboardingAgentExample39 => 'খাওয়ার সময় বলেছিলেন, লিসবন ভ্রমণ ২০১৮-তে নয়, ২০১৯-এ। যাচাই করব?';
+
+  @override
+  String get onboardingAgentExample40 => 'হাঁটার সময় জেনকে রেসিপি পাঠাবেন বলেছিলেন। এখনই পাঠাব?';
+
+  @override
+  String get onboardingAgentExample41 => 'আপনার মেয়ে চাঁদ নিয়ে তিনবার জানতে চেয়েছে। ওর জন্য সহজ উত্তর বানাব?';
+
+  @override
+  String get onboardingAgentExample42 => 'ঠিকাদারকে “ভ্যানওয়ালা লোকটা” বলেছিলেন। তাঁর নম্বর দেব?';
+
+  @override
+  String get onboardingAgentExample43 => 'করিডরে বলেছিলেন, “বৃহস্পতিবার বাজেটটা আবার দেখি।” ক্যালেন্ডারে রাখব?';
+
+  @override
+  String get onboardingAgentExample44 => 'শনিবার ৫ কিমি দৌড়াবেন বলেছিলেন। এখনও যাবেন? ৬:৩০-এ মনে করিয়ে দেব?';
+
+  @override
+  String get onboardingAgentExample45 => 'আনাকে বলেছিলেন, বার্লিন যাওয়া হচ্ছে না। হোটেলের অস্থায়ী বুকিং ছেড়ে দেব?';
+
+  @override
+  String get onboardingAgentExample46 => 'বলেছিলেন, থাই রেস্তোরাঁ ১০টায় বন্ধ হয়। এখন ৯:৪০। আগেই ফোন করব?';
+
+  @override
+  String get onboardingAgentExample47 => 'বলেছিলেন, বেসিল গাছটা নেতিয়ে পড়ছে। পানি দেওয়ার কথা মনে করিয়ে দেব?';
 }

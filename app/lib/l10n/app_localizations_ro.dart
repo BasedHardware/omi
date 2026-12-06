@@ -16743,15 +16743,151 @@ class AppLocalizationsRo extends AppLocalizations {
   String get connectAgentIntroTitle => 'Conectează Omi la agenții tăi AI';
 
   @override
-  String get connectAgentExampleNotifications => 'Exemple de notificări';
+  String get onboardingAiToolsMemoryTitle => 'Dă-i asistentului tău AI o memorie';
 
   @override
-  String get connectAgentPricingExample =>
-      'Alex a întrebat despre prețuri în timpul apelului. Vrei să-i trimit un mesaj pe tema asta?';
+  String get onboardingAgentExample1 => 'Priya vrea factura pentru Halvorsen până joi. O pregătesc?';
 
   @override
-  String get connectAgentGiftExample => 'Ai menționat un Steam Deck pentru Sam. Vrei să compar modelele?';
+  String get onboardingAgentExample2 => 'Marcus vrea să discutați prețurile marți la 10. Trimit invitația?';
 
   @override
-  String get connectAgentChoose => 'Alege un agent';
+  String get onboardingAgentExample3 =>
+      'Dana zice că reînnoirea depinde de remedierea onboardingului. Compun un răspuns?';
+
+  @override
+  String get onboardingAgentExample4 => 'Lena zice că întâlnirea s-a mutat la Asheville. Schimb rezervarea la hotel?';
+
+  @override
+  String get onboardingAgentExample5 => 'Joon vrea chestionarul de securitate înainte de apelul cu Acme. Îl încep?';
+
+  @override
+  String get onboardingAgentExample6 => 'Ines zice că boardul vrea date despre clienții pierduți, nu venituri. Refac?';
+
+  @override
+  String get onboardingAgentExample7 => 'Tom a mutat întâlnirea 1:1 pe miercuri. Vrea întâi o schiță a planului.';
+
+  @override
+  String get onboardingAgentExample8 => 'Kenji vrea doar 5 pe lista de interviuri până pe 14. Îi selectez?';
+
+  @override
+  String get onboardingAgentExample9 => 'I-ai promis lui Ben un răspuns despre prețul pilotului după apel. Îl schițez?';
+
+  @override
+  String get onboardingAgentExample10 => 'Echipa Rosei vrea planul de migrare în scris înainte de evaluarea de luni.';
+
+  @override
+  String get onboardingAgentExample11 => 'Ziua Miei e sâmbătă. A pomenit de o geacă albastră. O caut?';
+
+  @override
+  String get onboardingAgentExample12 => 'Bunica face 90 de ani în iunie. Îți amintesc s-o suni în săptămâna aceea?';
+
+  @override
+  String get onboardingAgentExample13 => 'Jonah vrea de ziua lui kitul de construit robotul roșu. Îl caut?';
+
+  @override
+  String get onboardingAgentExample14 => 'Keiko are recital joi la 18:00. Mut apelul tău de la aceeași oră?';
+
+  @override
+  String get onboardingAgentExample15 => 'Sora lui Ravi vine vineri. Vrei idei de cină pentru patru?';
+
+  @override
+  String get onboardingAgentExample16 => 'Aniversarea voastră e pe 14 și ai zis că Maren vrea un pick-up.';
+
+  @override
+  String get onboardingAgentExample17 => 'Hana ți-a cerut rețeta de maia. Vrei să i-o trimit?';
+
+  @override
+  String get onboardingAgentExample18 => 'Mama ta face 60 de ani în aprilie. Încep să planific o excursie la Kyoto?';
+
+  @override
+  String get onboardingAgentExample19 => 'I-ai promis lui Noor pozele de Eid. Le trimit acum?';
+
+  @override
+  String get onboardingAgentExample20 =>
+      'Dev aterizează vineri la 9:40 și ai zis că-l iei de la aeroport. Adaug în calendar?';
+
+  @override
+  String get onboardingAgentExample21 => 'Instalatorul vine marți între 8 și 12. Îți blochez dimineața în calendar?';
+
+  @override
+  String get onboardingAgentExample22 => 'Frânele costă 640 USD și trebuie reparate până în martie. Pun un memento?';
+
+  @override
+  String get onboardingAgentExample23 => 'Dna Okafor a cerut formularul pentru excursie până luni. Îți amintesc?';
+
+  @override
+  String get onboardingAgentExample24 => 'Chiria crește la 1.850 USD de la 1 feb. Verific data notificării?';
+
+  @override
+  String get onboardingAgentExample25 => 'Nu mai ai ouă și lapte de ovăz. Le adaug pe amândouă pe listă?';
+
+  @override
+  String get onboardingAgentExample26 => 'Ți s-a spus că pașaportul expiră în mai. Încep demersurile pentru unul nou?';
+
+  @override
+  String get onboardingAgentExample27 => 'Pianul se mută joia la 16:15. Schimb ora la care o iei pe Maya?';
+
+  @override
+  String get onboardingAgentExample28 => 'Veterinarul zice că Biscuit trebuie vaccinat pe 3 martie. Fac programarea?';
+
+  @override
+  String get onboardingAgentExample29 => 'Biroul de autorizații închide vinerea la 16:00. Mergi joi?';
+
+  @override
+  String get onboardingAgentExample30 => 'Contabilul vrea chitanțele până pe 31 ianuarie. Creez un dosar?';
+
+  @override
+  String get onboardingAgentExample31 => 'Ai zis că vrei să înveți portugheză. Rezerv 10 minute pe zi?';
+
+  @override
+  String get onboardingAgentExample32 => 'Am salvat localul de pe Fifth Avenue cu cel mai bun ramen, după tine.';
+
+  @override
+  String get onboardingAgentExample33 =>
+      'Ai pomenit maratonul de trei ori săptămâna asta. Vrei un plan de antrenament?';
+
+  @override
+  String get onboardingAgentExample34 =>
+      'Trei persoane au recomandat aceeași carte despre Kyoto. E pe lista ta de lectură.';
+
+  @override
+  String get onboardingAgentExample35 => 'Ai zis că-l suni înapoi pe tata. Îți rezerv 20 de minute duminică?';
+
+  @override
+  String get onboardingAgentExample36 => 'Am salvat ideea de pe drumul spre casă cu mica bibliotecă din hol.';
+
+  @override
+  String get onboardingAgentExample37 => 'Joi vrei s-o întrebi pe Maya de job. Îți pregătesc câteva notițe?';
+
+  @override
+  String get onboardingAgentExample38 => 'Am rezumat cursul în trei idei și am inclus întrebarea ta. Vrei să-l vezi?';
+
+  @override
+  String get onboardingAgentExample39 => 'La cină ai zis că ați fost la Lisabona în 2019, nu în 2018. Verific?';
+
+  @override
+  String get onboardingAgentExample40 => 'La plimbare, i-ai promis lui Jen rețeta. O trimit acum?';
+
+  @override
+  String get onboardingAgentExample41 =>
+      'Fiica ta a întrebat de trei ori despre Lună. Îi pregătesc un răspuns pe înțelesul ei?';
+
+  @override
+  String get onboardingAgentExample42 => 'I-ai zis meșterului „tipul cu duba”. Vrei numărul lui?';
+
+  @override
+  String get onboardingAgentExample43 => 'Pe hol ai zis „hai să reluăm discuția despre buget joi”. Pun în calendar?';
+
+  @override
+  String get onboardingAgentExample44 => 'Mai alergi cei 5 km sâmbătă? Îți pun un memento la 6:30?';
+
+  @override
+  String get onboardingAgentExample45 => 'I-ai zis Anei că nu mai mergeți la Berlin. Anulez rezervarea la hotel?';
+
+  @override
+  String get onboardingAgentExample46 => 'Ai zis că localul thailandez închide la 22:00. E 21:40. Sun în avans?';
+
+  @override
+  String get onboardingAgentExample47 => 'Ai zis că busuiocul se ofilește. Îți amintesc să-l uzi?';
 }
