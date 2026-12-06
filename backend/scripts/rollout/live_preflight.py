@@ -128,12 +128,13 @@ def narrow_roster(key: str, roster: list[dict], reading_sites: list[str]) -> lis
 
 
 # The introducing-commit search must find the reader change, not the gate's own
-# files: a key name in the gate, its tests or its runbook would make a later gate
+# files: a key name in the gate, its tests, its docs or the pipeline-lab harness would make a later gate
 # commit the "reader" and refuse every runtime that does not serve it yet.
 GATE_SEARCH_EXCLUDES = (
     ':(exclude)backend/scripts/rollout',
     ':(exclude)backend/tests',
     ':(exclude)backend/docs',
+    ':(exclude)backend/testing/pipeline_lab',
 )
 
 

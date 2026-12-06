@@ -350,6 +350,8 @@ class LivePreflightTest(unittest.TestCase):
         # must not become the introducing reader: every runtime serving the reader passes.
         self.write('backend/scripts/rollout/gate_probe.py', 'KEY = "feature"\n')
         self.write('backend/docs/gate_probe.md', 'feature\n')
+        self.write('backend/tests/unit/gate_probe.py', 'KEY = "feature"\n')
+        self.write('backend/testing/pipeline_lab/README.md', 'feature\n')
         gate = self.commit('gate names the key')
         self.git('update-ref', 'refs/heads/main', gate)
         self.git('fetch', '--quiet', 'origin', 'main')
