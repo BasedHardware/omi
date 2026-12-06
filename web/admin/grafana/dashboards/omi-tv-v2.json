@@ -72,6 +72,53 @@
       },
       {
         "type": "query",
+        "name": "costLabel",
+        "label": "costLabel",
+        "datasource": {
+          "type": "yesoreyeram-infinity-datasource",
+          "uid": "omi-admin-api"
+        },
+        "query": {
+          "queryType": "infinity",
+          "infinityQuery": {
+            "refId": "variable",
+            "datasource": {
+              "type": "yesoreyeram-infinity-datasource",
+              "uid": "omi-admin-api"
+            },
+            "type": "json",
+            "source": "url",
+            "format": "table",
+            "parser": "backend",
+            "url": "http://127.0.0.1:8899/api/omi/stats/wall/series/health",
+            "url_options": {
+              "method": "GET"
+            },
+            "root_selector": "$sift(frames, function($v, $k){$k = $keys($$.frames)[0]}).{\"text\": $exists($$.frames.costSource) ? \"Fixed cloud\" : \"All-in/day\"}",
+            "columns": [
+              {
+                "selector": "text",
+                "text": "text",
+                "type": "string"
+              }
+            ]
+          },
+          "query": "",
+          "refId": "variable"
+        },
+        "definition": "Health cost stat label for the serving cost model",
+        "hide": 2,
+        "skipUrlSync": true,
+        "refresh": 2,
+        "includeAll": false,
+        "multi": false,
+        "sort": 0,
+        "regex": "",
+        "options": [],
+        "current": {}
+      },
+      {
+        "type": "query",
         "name": "healthHelp",
         "label": "healthHelp",
         "datasource": {
@@ -5669,7 +5716,7 @@
             "properties": [
               {
                 "id": "displayName",
-                "value": "Fixed cloud"
+                "value": "${costLabel}"
               },
               {
                 "id": "unit",

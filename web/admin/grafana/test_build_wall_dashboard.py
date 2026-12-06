@@ -199,7 +199,11 @@ class WallV2Contract(unittest.TestCase):
         from build_wall_dashboard import help_selector, help_texts
         board = load("omi-tv-v2")
         variables = {v["name"]: v for v in board["templating"]["list"]}
-        self.assertEqual(set(variables), {*help_texts(), "costTitle"})
+        self.assertEqual(set(variables), {*help_texts(), "costTitle", "costLabel"})
+        self.assertEqual(
+            variables["costLabel"]["query"]["infinityQuery"]["root_selector"],
+            help_selector("Fixed cloud", "All-in/day"),
+        )
         for name, (ledger, legacy) in help_texts().items():
             v = variables[name]
             # Hidden, out of the kiosk URL, re-read with the board's time range.

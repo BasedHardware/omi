@@ -117,9 +117,10 @@ export function ledgerGroup(
   if (cls === "memo" || cls === "crosscheck") return null;
   if (l.line.startsWith("gcp:"))
     return cls === "variable" ? "gcpUsage" : "gcpFixed";
-  // SaaS & infra is a fixed group: a saas_* line flagged variable follows its
-  // flags (Other variable) so variable cost never stacks inside a fixed group.
-  const known = l.line.startsWith("saas_") ? "saasInfra" : LINE_GROUP[l.line];
+  // Under Option A, saasInfra carries only non-GCP infra (infra_non_gcp);
+  // any fixed saas_* line on an unbackfilled day falls back to otherFixed so
+  // the Non-GCP infra stack never silently absorbs SaaS spend.
+  const known = LINE_GROUP[l.line];
   if (known && VARIABLE.has(known) === (cls === "variable")) return known;
   return cls === "variable" ? "otherVariable" : "otherFixed";
 }
@@ -260,8 +261,8 @@ export function ledgerAllInByDay(ledger: LedgerHistory | undefined) {
 
 /** Option A Prod Fixed Cloud USD/day per renderable day (gap days absent, never 0).
  * Reads `margin_daily.fixed_cloud_usd`. When the explicit column is absent on an
- * older view, sums only fixed non-SaaS lines (based-hardware fixed GCP +
- * infra_non_gcp), never counting `saas_*` toward the Prod Fixed Cloud guardrail. */
+ * older view, sums only permitted fixed cloud lines (`gcp:*` and `infra_non_gcp`),
+ * and omits the day (unavailable, never $0) when none are present. */
 export function ledgerFixedCloudByDay(ledger: LedgerHistory | undefined) {
   ledger = usableLedger(ledger);
   const lines = linesByDay(ledger);
@@ -273,14 +274,16 @@ export function ledgerFixedCloudByDay(ledger: LedgerHistory | undefined) {
       out.set(m.day, m.fixedCloudUsd);
       continue;
     }
-    const nonSaasFixed = dayLines.reduce(
-      (sum, l) =>
-        lineClass(l) === "fixed" && !l.line.startsWith("saas_")
-          ? sum + l.usd
-          : sum,
-      0
+    const permitted = dayLines.filter(
+      (l) =>
+        lineClass(l) === "fixed" &&
+        (l.line.startsWith("gcp:") || l.line === "infra_non_gcp")
     );
-    out.set(m.day, nonSaasFixed);
+    if (permitted.length === 0) continue;
+    out.set(
+      m.day,
+      permitted.reduce((sum, l) => sum + l.usd, 0)
+    );
   }
   return out;
 }

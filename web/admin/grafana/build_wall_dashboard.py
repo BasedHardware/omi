@@ -434,6 +434,8 @@ def columns():
         [("headline", "fixedCloud", "Fixed cloud", "currencyUSD", 0),
          ("uptime", "headline", "Uptime", "percent", 1)],
     )
+    # Mode-aware displayName: "Fixed cloud" in ledger mode, "All-in/day" in legacy rollback mode.
+    health_stat["fieldConfig"]["overrides"][0]["properties"][0] = {"id": "displayName", "value": "${costLabel}"}
     health_stat["fieldConfig"]["overrides"][0]["properties"].extend([
         {"id": "color", "value": {"mode": "thresholds"}},
         {"id": "thresholds", "value": {"mode": "absolute", "steps": [
@@ -897,6 +899,15 @@ def funnel_row():
     return [(11, funnel), (7, weekly), (6, platforms)]
 
 
+def cost_label_variable():
+    """Mode-aware Health cost stat label: 'Fixed cloud' in ledger mode, 'All-in/day' in legacy rollback."""
+    return health_text_variable(
+        "costLabel",
+        help_selector("Fixed cloud", "All-in/day"),
+        "Health cost stat label for the serving cost model",
+    )
+
+
 def build_wall_board():
     panels = []
     for name, items in columns().items():
@@ -916,7 +927,8 @@ def build_wall_board():
         assert y == WALL_H, (name, y)  # every column fills the TV exactly, no scroll
     return _board("omi-tv-v2", "Omi TV · v3", panels,
                   "Growth → Activation → Retention → Revenue → Health. Stats above native charts; v2 metric definitions via /api/omi/stats/wall/series. Every chart's latest point is the stat above it. The data-through day is the line under Health.",
-                  [cost_title_variable(), *[help_variable(name, *texts) for name, texts in help_texts().items()]])
+                  [cost_title_variable(), cost_label_variable(),
+                   *[help_variable(name, *texts) for name, texts in help_texts().items()]])
 
 
 def build_funnel_board():
