@@ -173,11 +173,23 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
         # All application metrics referenced by a GMP page retain 15s resolution.
         from scripts.alert_backtest import metric_names
 
+        # Long-window warnings may read the 120s scrape: each window holds at least 30 samples.
+        # omi_fallback_total has ~69k live series (2026-12-03), so a 15s scrape would cost
+        # tens of dollars a day; the GMP shadow matched in-cluster decisions at 120s.
+        bulk_resolution_ok = {'omi-stt-fallback-leg-dead', 'omi-owner-identified-share-drop'}
         rules = json.loads((ROOT / 'backend/charts/monitoring/alert-rules.json').read_text())
         recorded = queue_recording_names()
         for rule in rules:
             for node in rule['data']:
                 if node.get('datasourceUid') != 'gmp-cloud-run':
+                    continue
+                if rule['uid'] in bulk_resolution_ok:
+                    windows = re.findall(r'\[(\d+)([mhd])[:\]]', node['model']['expr'])
+                    assert windows, rule['uid']
+                    assert all(int(n) * {'m': 60, 'h': 3600, 'd': 86400}[u] >= 3600 for n, u in windows), (
+                        rule['uid'],
+                        windows,
+                    )
                     continue
                 for name in metric_names(node.get('model', {}).get('expr', '')) - recorded:
                     if name.startswith(('omi_', 'privacy_')) and 'cluster="__run__"' not in node['model']['expr']:

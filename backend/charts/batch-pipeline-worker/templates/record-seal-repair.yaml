@@ -97,6 +97,7 @@ spec:
               ports:
                 - {name: metrics, containerPort: 9090}
               env:
+                - {name: RECORD_PROJECTION_STANDALONE, value: {{ .Values.recordProjectionRebuild.enabled | quote }}}
                 - {name: FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED, value: {{ .Values.firstWeekSummaryGuaranteeEnabled | quote }}}
                 - {name: PUSHER_PROJECTION_DEBT_DURABLE_ENABLED, value: {{ .Values.recordSealRepair.projectionDebtDurableEnabled | quote }}}
                 - {name: RECORD_SEAL_REPAIR_JOBS, value: {{ .Values.recordSealRepair.jobsDiscovery | quote }}}
@@ -126,6 +127,7 @@ spec:
                 - {name: OMI_FIRESTORE_DATA_PLANE_DATABASE_ID, value: {{ .Values.firestoreDataPlaneDatabaseId | quote }}}
 {{- end }}
                 - {name: BUCKET_BATCH_PIPELINE, value: {{ .Values.bucket | quote }}}
+{{- include "batch-pipeline-worker.canonicalAudioEnv" . | nindent 16 }}
                 - {name: BATCH_PIPELINE_ENABLED, value: "false"}
                 - {name: BATCH_PIPELINE_WORKER_ENABLED, value: "false"}
                 - {name: HOME, value: /tmp}

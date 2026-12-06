@@ -113,6 +113,13 @@ def entries():
             patchers=(_projection_debt_on,),
         ),
         DriverEntry(
+            'utils.record_projection_rebuild.run_sweep',
+            neutrals={
+                'budget': (SimpleNamespace(timeout=lambda: 10), 'RPC deadline only'),
+                'report': ({}, 'aggregate output accumulator only'),
+            },
+        ),
+        DriverEntry(
             'database.record_seal_worker.pending_page',
             domains={'namespace': namespaces, 'after': [None, (datetime(2026, 10, 1, tzinfo=timezone.utc), 'pending')]},
             neutrals={
@@ -339,8 +346,13 @@ def entries():
         DriverEntry(
             'database.batch_pipeline_quarantine_recovery.fresh_recovery_candidates',
             domains={'namespace': namespaces, 'after': [None, {'at': 1.0, 'id': 'held-09'}]},
+            profiles=(
+                CallerProfile('fresh', {'catchup': [False], 'before': [None], 'recovery_state': ['held']}),
+                CallerProfile('catchup', {'catchup': [True], 'before': [None], 'recovery_state': ['held']}),
+                CallerProfile('parking', {'catchup': [False], 'before': [10.0], 'recovery_state': ['failed_held']}),
+            ),
             neutrals={
-                'since': (1.0, 'admission-time lower bound operand only'),
+                'since': (1.0, 'quarantine-time lower bound operand only'),
                 'limit': (10, 'bounded page size'),
             },
         ),

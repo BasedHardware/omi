@@ -25,7 +25,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from itertools import chain
 from config import audio_archive, backend_sync_workers
-from config.record_wal_storage import private_archive_bucket
+from config.record_wal_storage import canonical_regional_bucket, private_archive_bucket
 from utils.other.audio_singleflight import coalesce_rebuild
 from utils.other.playback_cache import write_once, cached_manifest
 from utils.other.playback_identity import playback_manifest_recovery_enabled
@@ -112,7 +112,6 @@ OPUS_SAMPLE_RATE = audio_opus.OPUS_SAMPLE_RATE
 OPUS_CHANNELS = audio_opus.OPUS_CHANNELS
 OPUS_FRAME_DURATION_MS = audio_opus.OPUS_FRAME_DURATION_MS
 OPUS_FRAME_SIZE = audio_opus.OPUS_FRAME_SIZE
-opuslib = audio_opus.opuslib
 
 # Valid private cloud sync extensions (longest first for correct matching)
 
@@ -286,6 +285,10 @@ def delete_all_user_storage_objects(uid: str) -> int:
                 audio_packs.owner_prefix(p, uid)
                 for p in (audio_packs.SOURCE_PREFIX, audio_packs.PACK_PREFIX, audio_packs.INDEX_PREFIX)
             ),
+        ),
+        (
+            canonical_regional_bucket(),
+            tuple(f'{prefix}/{uid}/' for prefix in ('record-wal', 'raw-live', 'audio-outbox')),
         ),
         (syncing_local_bucket, (f'syncing/{uid}/', f'/tmp/{uid}_')),
         (
@@ -1331,6 +1334,10 @@ def count_retained_raw_conversation_objects(uid: str, conversation_id: str) -> i
         listing_kwargs = {'versions': True} if _uses_real_gcs_bucket(bucket) else {}
         for prefix in ('chunks', 'audio', 'raw-live'):
             count += sum(1 for _ in bucket.list_blobs(prefix=f'{prefix}/{uid}/{conversation_id}/', **listing_kwargs))
+    if regional := canonical_regional_bucket():
+        bucket = _get_storage_client().bucket(regional)
+        listing_kwargs = {'versions': True} if _uses_real_gcs_bucket(bucket) else {}
+        count += sum(1 for _ in bucket.list_blobs(prefix=f'raw-live/{uid}/{conversation_id}/', **listing_kwargs))
     return count
 
 
@@ -1376,6 +1383,20 @@ def delete_conversation_audio_files(uid: str, conversation_id: str, *, merged_in
         invalidate_pack_index(bucket, uid, conversation_id)
     if blocked:
         raise StoragePrefixPurgeBlocked(blocked, unverified=unverified)
+    regional = canonical_regional_bucket()
+    if regional and regional not in bucket_names:
+        bucket = _get_storage_client().bucket(regional)
+        for prefix in ('record-wal', 'raw-live', 'audio-outbox'):
+            delete_owner_bucket_prefix(
+                bucket,
+                f'{prefix}/{uid}/{conversation_id}/',
+                real_gcs=_uses_real_gcs_bucket(bucket),
+                tolerate_object_races=False,
+            )
+        from database.raw_live_route_writes import delete_conversation_routes
+
+        delete_conversation_routes(uid, conversation_id)
+        invalidate_pack_index(get_private_cloud_sync_bucket(), uid, conversation_id)
 
 
 @object_get_reader(Reader.PLAYBACK_MEDIA)
@@ -1556,7 +1577,11 @@ def download_audio_chunks_and_merge(
             path,
             uid,
             sample_rate,
-            download_kwargs={'if_generation_match': entry['generation']} if strict_sources else None,
+            download_kwargs=(
+                {'if_generation_match': entry['generation']}
+                if strict_sources or (entry.get('bucket') and path.startswith(f'raw-live/{uid}/'))
+                else None
+            ),
             raw_memo=raw_memo,
         )
 
@@ -2652,9 +2677,11 @@ def archive_capture_bytes(
     *,
     data_protection_level: Optional[str] = None,
     manifest_identity: Optional[str] = None,
+    bucket: Any = None,
 ) -> str:
     """Shared canonical writer: plaintext identity, owner fencing, unchanged payload."""
-    bucket = _get_storage_client().bucket(private_cloud_sync_bucket)
+    if bucket is None:
+        bucket = get_private_cloud_sync_bucket()
     protection = data_protection_level or users_db.get_data_protection_level(uid)
     digest = hashlib.sha256(raw).hexdigest()
     encrypted = protection == 'enhanced'
@@ -2730,6 +2757,10 @@ def archive_record_wal_bytes(uid, conversation_id, raw, entry, protection):
         'codec': entry['codec'],
         'encrypted': str(protection == 'enhanced').lower(),
     }
+    destination = entry.get('archive_bucket')
+    if destination and destination not in (private_cloud_sync_bucket, canonical_regional_bucket()):
+        raise ValueError('WAL route is no longer configured')
+    bucket = _get_storage_client().bucket(destination or private_cloud_sync_bucket)
     path = archive_capture_bytes(
         uid,
         raw,
@@ -2737,8 +2768,8 @@ def archive_record_wal_bytes(uid, conversation_id, raw, entry, protection):
         f"{conversation_id}/{entry['file_id']}",
         expected,
         data_protection_level=protection,
+        bucket=bucket,
     )
-    bucket = _get_storage_client().bucket(private_cloud_sync_bucket)
     blob = bucket.blob(path)
     blob.reload(timeout=10, retry=None)
     generation = int(blob.generation or 0)
@@ -2765,18 +2796,26 @@ def archive_record_wal_bytes(uid, conversation_id, raw, entry, protection):
         'generation': str(generation),
         'stored_size': len(stored),
         'crc32c': checksum,
-        'uri': f'gs://{private_cloud_sync_bucket}/{path}#{generation}',
+        'uri': f'gs://{destination or private_cloud_sync_bucket}/{path}#{generation}',
     }
 
 
 def delete_record_wal_original(uid, receipt):
-    prefix = f'gs://{private_cloud_sync_bucket}/record-wal/{uid}/'
-    if not receipt['uri'].startswith(prefix):
-        raise ValueError('WAL erasure owner mismatch')
-    path = receipt['uri'].split('/', 3)[3].split('#', 1)[0]
-    blob = _get_storage_client().bucket(private_cloud_sync_bucket).blob(path)
+    bucket_name, _, address = receipt['uri'].removeprefix('gs://').partition('/')
+    path, _, generation = address.partition('#')
+    if (
+        not receipt['uri'].startswith('gs://')
+        or not bucket_name
+        or bucket_name not in (private_cloud_sync_bucket, canonical_regional_bucket())
+        or not path.startswith(f'record-wal/{uid}/')
+        or any(part in {'', '.', '..'} for part in path.split('/'))
+        or generation != str(receipt['generation'])
+        or int(generation) <= 0
+    ):
+        raise ValueError('WAL erasure owner or generation mismatch')
+    blob = _get_storage_client().bucket(bucket_name).blob(path, generation=int(generation))
     try:
-        blob.delete(if_generation_match=int(receipt['generation']), timeout=10, retry=None)
+        blob.delete(if_generation_match=int(generation), timeout=10, retry=None)
     except NotFound:
         pass
 

@@ -88,7 +88,6 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 			logger.Warn("could not close finalization adapters")
 		}
 	}()
-	handlers := workerdHandlers(maintenance.family)
 	var sessionLog *sessionRuntime
 	if key := os.Getenv("GO_BATCH_SESSION_EDGE_KEY"); key != "" {
 		sessionLog, err = openSessionRuntime(ctx, startup, cfg, store, registry, os.LookupEnv, key, logger)
@@ -109,7 +108,12 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 	}
 	defer closeErase()
 
-	workers, err := queue.Start(ctx, store, handlers, func(err error) {
+	// The signal context tells serve when to shut down. It must not be the
+	// parent passed to Start: that would cancel in-flight handlers before Drain
+	// can let them finish for SHUTDOWN_SECONDS.
+	workerCtx, cancelWorkers := workerParent(ctx)
+	defer cancelWorkers()
+	workers, err := queue.Start(workerCtx, store, workerdHandlers(maintenance.family), func(err error) {
 		reportQueueError(logger, "worker", err)
 	})
 	if err != nil {
@@ -122,6 +126,13 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 	return serve(ctx, cfg, store, workers, registry, func(ctx context.Context) {
 		runWorkerMaintenance(ctx, logger, &maintenance, sessionLog)
 	}, maintenance.finalizationStatusHandler(cfg), eraseServer)
+}
+
+// workerParent stays live when the signal context is cancelled. Drain cancels
+// handler contexts itself, after the grace, and only then refunds leases.
+// Values from the signal context are kept; its cancellation is not.
+func workerParent(signal context.Context) (context.Context, context.CancelFunc) {
+	return context.WithCancel(context.WithoutCancel(signal))
 }
 
 func runWorkerMaintenance(ctx context.Context, logger *slog.Logger, maintenance *finalizationRuntime, session *sessionRuntime) {

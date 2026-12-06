@@ -530,3 +530,23 @@ def test_a_scenario_route_expectation_names_one_of_the_routing_values():
     for bad in ('', 3):
         with pytest.raises(ScenarioError, match=r'expect\[0\]\.route_reason: a route reason'):
             parse_scenario(_route_scenario(route_reason=bad))
+
+
+def test_modulate_prices_default_configured_missing_and_invalid(monkeypatch, tmp_path):
+    from testing.pipeline_lab.cassette import adapters
+
+    monkeypatch.delenv('FINOPS_CONFIG_DIR', raising=False)
+    assert adapters._load_modulate_prices() == adapters._DEFAULT_MODULATE_PRICES
+
+    monkeypatch.setenv('FINOPS_CONFIG_DIR', str(tmp_path))
+    with pytest.raises(FileNotFoundError):
+        adapters._load_modulate_prices()
+
+    prices = {'batch_stt': {'micro_usd_per_hour': 20000}, 'lid': {'micro_usd_per_hour': 5000}}
+    (tmp_path / 'modulate_prices.json').write_text(json.dumps(prices))
+    assert adapters._load_modulate_prices() == prices
+
+    for bad in ({'batch_stt': {'micro_usd_per_hour': 0}, 'lid': {'micro_usd_per_hour': 1}}, {'lid': {}}, []):
+        (tmp_path / 'modulate_prices.json').write_text(json.dumps(bad))
+        with pytest.raises(ValueError):
+            adapters._load_modulate_prices()

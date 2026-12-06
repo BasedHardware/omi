@@ -548,12 +548,10 @@ environment_shared:
         LIVE_PRIVACY_LEASE: {value: 'shadow', category: ops_kill}
         LIVE_PRIVACY_LEASE_SERVE_PERCENT: {value: '0', category: rollout}
         LIVE_PRIVACY_LEASE_TOMBSTONES: {value: 'false', category: rollout}
-        DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
         CONVERSATION_TERMINAL_FAMILY_MODE: {value: 'on', category: ops_kill}
         BPP_FENCE_PRECONDITION_EXEMPT: {value: 'true', category: ops_kill}
         LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
         PUSHER_CREATOR_FILTER_FIRST: {value: 'true', category: ops_kill}
-        BATCH_READY_COUNT_CAP_ENABLED: {value: 'true', category: ops_kill}
         PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
         HOSTED_LID_API_URL: {value: '', category: service_discovery}
         RECORD_SEAL_OVERLAP_TRIM_ENABLED: {value: 'true', category: ops_kill}
@@ -1196,6 +1194,9 @@ environment_shared:
             category: rollout
           PROMETHEUS_SIDECAR_PORT:
             value: '9090'
+            category: telemetry
+          CLIENT_TELEMETRY_DEVICE_SIGNALS_EXPORT:
+            value: 'off'
             category: telemetry
           LLM_GATEWAY_ACCOUNTING_ENABLED:
             value: 'true'
@@ -2739,148 +2740,148 @@ firestore_read_lever_policy:
     base/gke/backend-listen:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     base/gke/pusher:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     base/desktop_backend:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     base/cloud_run/services/backend:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     base/cloud_run/services/backend-sync:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     base/cloud_run/services/backend-sync-backfill:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     base/cloud_run/services/backend-integration:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     base/cloud_run/jobs/notifications-job:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     base/cloud_run/jobs/x-connector-sync-job:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     base/cloud_run/jobs/frame-request-retention-job:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     base/cloud_run/jobs/day3-reengagement-email-job:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     runtime/dev/gke/backend-listen:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     runtime/dev/gke/pusher:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     runtime/dev/desktop_backend:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     runtime/dev/cloud_run/services/backend:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     runtime/dev/cloud_run/services/backend-sync:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     runtime/dev/cloud_run/services/backend-sync-backfill:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     runtime/dev/cloud_run/services/backend-integration:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     runtime/dev/cloud_run/jobs/notifications-job:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     runtime/dev/cloud_run/jobs/x-connector-sync-job:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     runtime/dev/cloud_run/jobs/frame-request-retention-job:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     runtime/dev/cloud_run/jobs/day3-reengagement-email-job:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     overlay/prod/cloud_run/services/backend-sync-backfill:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
       privacy_checks_shadow:
         value: 10
         # Margin-40 panel F3: retain excluded backfill/worker shadow scope; no rollout expansion.
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     runtime/prod/gke/backend-listen:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     runtime/prod/gke/pusher:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     runtime/prod/desktop_backend:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     runtime/prod/cloud_run/services/backend-sync-backfill:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
       privacy_checks_shadow:
         value: 10
         # Margin-40 panel F3: retain excluded backfill/worker shadow scope; no rollout expansion.
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     runtime/prod/cloud_run/jobs/notifications-job:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     runtime/prod/cloud_run/jobs/x-connector-sync-job:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     runtime/prod/cloud_run/jobs/frame-request-retention-job:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     runtime/prod/cloud_run/jobs/day3-reengagement-email-job:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     chart/dev/backend-listen:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     chart/prod/backend-listen:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     chart/dev/pusher:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'
     chart/prod/pusher:
       lifecycle_record_pending_head:
         value: 5
-        expires: '2026-12-08'
+        expires: '2026-12-12'

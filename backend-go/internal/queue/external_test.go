@@ -37,12 +37,16 @@ func TestExternalClaimChargesAndReclaims(t *testing.T) {
 		t.Fatal(renewErr)
 	}
 	due(t, ctx, s, first.Key)
-	assertStaleExternal(t, ctx, s, first)
+	if renewErr := s.RenewExternal(ctx, first.Key, first.Token); renewErr != nil {
+		t.Fatalf("renew lapsed claim before takeover: %v", renewErr)
+	}
+	due(t, ctx, s, first.Key)
 	second := leaseExternal(t, ctx, s)
 	if second.Key != first.Key || second.Token <= first.Token || second.Attempts != 2 {
 		t.Fatalf("reclaimed lease = %+v", second)
 	}
 	assertStaleExternal(t, ctx, s, first)
+	due(t, ctx, s, second.Key)
 	if settleErr := s.SettleExternal(ctx, second.Key, second.Token, DoneAt("late", []byte(`{"receipt":true}`))); settleErr != nil {
 		t.Fatal(settleErr)
 	}

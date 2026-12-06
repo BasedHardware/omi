@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pgtest"
 )
 
 // Wait for the competing backend to actually reach the lock we hold.
@@ -130,5 +131,35 @@ func TestTenantScopeTakesTwoClientStatements(t *testing.T) {
 	}
 	if trace.calls != 2 {
 		t.Fatalf("admission barrier and unlock took %d client statements, want 2", trace.calls)
+	}
+}
+
+func TestLostLeaseCannotPauseTenant(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	url := pgtest.New(t)
+	s := openStore(t, url, testConfig(), testKinds())
+	peer := openStore(t, url, testConfig(), testKinds())
+	enqueue(t, ctx, s, demo("job", "tenant"))
+	old := claim(t, ctx, s)
+	due(t, ctx, s, old.job.Key)
+	stolen, err := tryClaim(ctx, peer)
+	if err != nil || stolen.job.Key != old.job.Key || stolen.job.Token == old.lease.token {
+		t.Fatalf("steal: %+v %v", stolen, err)
+	}
+	if holdErr := old.hold(ctx, "accountdeleting", time.Hour); !errors.Is(holdErr, ErrLease) {
+		t.Fatalf("lost lease hold: %v", holdErr)
+	}
+	var paused bool
+	if scanErr := s.pool.QueryRow(ctx, "SELECT check_after > clock_timestamp() FROM queue_tenants WHERE uid=$1", "tenant").Scan(&paused); scanErr != nil {
+		t.Fatal(scanErr)
+	}
+	if paused {
+		t.Fatal("lost lease moved check_after into the future")
+	}
+	enqueue(t, ctx, s, demo("sibling", "tenant"))
+	next, err := tryClaim(ctx, peer)
+	if err != nil || next.job.Key != "sibling" {
+		t.Fatalf("sibling hidden by stale hold: %+v %v", next, err)
 	}
 }

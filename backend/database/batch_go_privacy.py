@@ -99,28 +99,27 @@ def deletion_fields(exists: bool, data: dict) -> dict:
 
 
 def _send(target: tuple[str, str], body: dict) -> None:
-    import requests
     from google.auth.transport.requests import Request as GoogleRequest
     from google.oauth2.id_token import fetch_id_token
 
     url, audience = target
-    with requests.Session() as session:
-        request = GoogleRequest(session)
+    request = GoogleRequest()
+    with request.session as session:
 
         def auth_request(url, method='GET', body=None, headers=None, timeout=None, **kwargs):
             return request(url, method, body, headers, timeout=2, **kwargs)
 
         token = fetch_id_token(auth_request, audience)
-    with requests.post(
-        url,
-        json={'version': 1, **body},
-        headers={'Authorization': f'Bearer {token}'},
-        allow_redirects=False,
-        timeout=(1, 2),
-        stream=True,
-    ) as response:
-        if response.status_code != 204:
-            raise RuntimeError('privacy notice rejected')
+        with session.post(
+            url,
+            json={'version': 1, **body},
+            headers={'Authorization': f'Bearer {token}'},
+            allow_redirects=False,
+            timeout=(1, 2),
+            stream=True,
+        ) as response:
+            if response.status_code != 204:
+                raise RuntimeError('privacy notice rejected')
 
 
 def push_owner_privacy(client, uid: str) -> None:

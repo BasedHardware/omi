@@ -53,6 +53,8 @@ class AppDetailPage extends StatefulWidget {
   final bool preventAutoOpenHomePage;
   final Future<(bool, String)> Function(String) enableApp;
   final Future<Map<String, dynamic>?> Function(String) appDetailsLoader;
+  final Future<Map<String, dynamic>?> Function(String) subscriptionLoader;
+  final Future<Map<String, dynamic>?> Function(String) cancelAppBilling;
   final Future<ApiResult<AppSetupStatus>> Function(String?) setupChecker;
   final void Function(BuildContext context, App app) openAppHome;
   final Future<bool> Function(Uri)? launchSetupUrl;
@@ -63,6 +65,8 @@ class AppDetailPage extends StatefulWidget {
     this.preventAutoOpenHomePage = false,
     this.enableApp = enableAppServer,
     this.appDetailsLoader = getAppDetailsServer,
+    this.subscriptionLoader = getAppSubscription,
+    this.cancelAppBilling = cancelAppSubscription,
     this.setupChecker = getAppSetupStatus,
     this.openAppHome = _routeToAppHome,
     this.launchSetupUrl,
@@ -89,6 +93,9 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
   bool chatButtonLoading = false;
   bool _reEnabling = false;
   Map<String, dynamic>? _subscriptionData;
+  Map<String, dynamic>? _confirmedCancellation;
+  bool _cancellationUnconfirmed = false;
+  int _subscriptionRead = 0;
   bool _isCancelingSubscription = false;
   Timer? _paymentCheckTimer;
   Timer? _openHomeTimer;
@@ -146,10 +153,14 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
   @override
   Future<void> _loadSubscriptionData() async {
     if (widget.app.isPaid) {
-      final subscriptionResponse = await getAppSubscription(widget.app.id);
-      if (mounted) {
+      final read = ++_subscriptionRead;
+      final subscriptionResponse = await widget.subscriptionLoader(widget.app.id);
+      if (mounted && read == _subscriptionRead && subscriptionResponse != null) {
         setState(() {
           _subscriptionData = subscriptionResponse;
+          if (subscriptionResponse['has_cancellable_subscription'] == true) {
+            _confirmedCancellation = null;
+          }
         });
       }
     }
@@ -159,20 +170,29 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
     setState(() => _isCancelingSubscription = true);
 
     try {
-      final result = await cancelAppSubscription(widget.app.id);
-      if (result != null && result['status'] == 'success') {
-        // Track subscription cancellation
-        PlatformManager.instance.analytics.appDetailSubscriptionCancelled(
-          appId: widget.app.id,
-          appName: widget.app.name,
-        );
-
+      final result = await widget.cancelAppBilling(widget.app.id);
+      if (!mounted) return;
+      final scheduled = result?['cancel_at_period_end'];
+      if (result == null || result['status'] != 'success' || scheduled is! bool) {
+        setState(() => _cancellationUnconfirmed = true);
+        OmiFeedback.error(context, context.l10n.failedToCancelSubscription);
         await _loadSubscriptionData();
-
-        if (mounted) OmiFeedback.confirm(context, context.l10n.subscriptionCancelledSuccessfully);
-      } else {
-        if (mounted) OmiFeedback.error(context, context.l10n.failedToCancelSubscription);
+        return;
       }
+
+      setState(() {
+        _confirmedCancellation = result;
+        _cancellationUnconfirmed = false;
+        _subscriptionData = null;
+        _subscriptionRead++;
+      });
+      PlatformManager.instance.analytics.appDetailSubscriptionCancelled(
+        appId: widget.app.id,
+        appName: widget.app.name,
+      );
+      final l10n = context.l10n;
+      OmiFeedback.confirm(context, scheduled ? l10n.subscriptionCancelledSuccessfully : l10n.cancelled);
+      await _loadSubscriptionData();
     } catch (e) {
       if (mounted) OmiFeedback.error(context, context.l10n.errorWithMessage(readableError(e)));
     } finally {
@@ -183,11 +203,35 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
   }
 
   bool _hasActiveSubscription() {
+    if (_cancellationUnconfirmed) return true;
+    final hasCancellableSubscription = _subscriptionData?['has_cancellable_subscription'];
+    if (hasCancellableSubscription is bool) return hasCancellableSubscription;
+    if (_confirmedCancellation != null) return false;
     if (_subscriptionData == null || _subscriptionData!['subscription'] == null) {
       return false;
     }
     final subscription = _subscriptionData!['subscription'];
     return subscription['status'] == 'active' && subscription['cancel_at_period_end'] == false;
+  }
+
+  String? _subscriptionEndingLabel(BuildContext context, AppLocalizations l10n) {
+    if (_cancellationUnconfirmed) return null;
+    if (_confirmedCancellation == null && _subscriptionData?['has_cancellable_subscription'] == true) {
+      return null;
+    }
+    final current = _confirmedCancellation ?? _subscriptionData?['subscription'] as Map?;
+    if (current == null) return null;
+    final status = current['status'];
+    if (status == 'canceled' ||
+        status == 'incomplete_expired' ||
+        _confirmedCancellation?['cancel_at_period_end'] == false) {
+      return l10n.cancelled;
+    }
+    if (current['cancel_at_period_end'] != true) return null;
+    final end = current['current_period_end'];
+    if (end is! int) return l10n.subscriptionSetToCancel;
+    final date = DateTime.fromMillisecondsSinceEpoch(end * 1000);
+    return l10n.endsOnDate(MaterialLocalizations.of(context).formatMediumDate(date));
   }
 
   @override
@@ -351,7 +395,13 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
       if (!mounted || generation != _paymentCheckGeneration) return;
       if (confirmed) {
         _stopPaymentCheck();
-        app.isUserPaid = true;
+        setState(() {
+          app.isUserPaid = true;
+          _confirmedCancellation = null;
+          _cancellationUnconfirmed = false;
+          _subscriptionRead++;
+        });
+        unawaited(_loadSubscriptionData());
         if (!_purchaseCompleted) {
           _purchaseCompleted = true;
           PlatformManager.instance.analytics.appPurchaseCompleted(appId);
@@ -476,6 +526,8 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
                     ],
                   ),
                   const SizedBox(height: 16),
+                  if ((app.isPaid ? _subscriptionEndingLabel(context, l10n) : null) case final String label)
+                    AppDetailNotice(icon: FontAwesomeIcons.clock, text: label),
                   if (!isLoading && !app.private && app.isPaid && _hasActiveSubscription() && !appProvider.isAppOwner)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, OmiSpacing.md, OmiSpacing.lg, 0),

@@ -88,7 +88,7 @@ from utils.batch_pipeline.intake_support import (
 )
 from utils.batch_pipeline.owner_cancel import cancelled_status
 from database.outbox import Outbox, OutboxKind, outbox_for
-from utils.batch_pipeline import fresh_class, go_engine, gpu_overflow
+from utils.batch_pipeline import fresh_class, go_engine, gpu_overflow, live_receipt_overlap
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
 from utils.batch_pipeline.route_selection import select_route
 from utils.sync import lanes, legacy_dark
@@ -214,8 +214,10 @@ def _terminally_held(job: dict) -> bool:
     Its encrypted artifacts stay server-side for a reviewed operator redrive, so
     a re-upload can neither change the outcome nor add a recovery path.
     """
-    return (job.get('state') == 'quarantined' and job.get('recovery_state') == 'failed_held') or (
-        job.get('state') == 'dead' and job.get('dead_letter_reason') == 'held_expired'
+    return (
+        job.get('state') == 'quarantine_parked'
+        or (job.get('state') == 'quarantined' and job.get('recovery_state') == 'failed_held')
+        or (job.get('state') == 'dead' and job.get('dead_letter_reason') == 'held_expired')
     )
 
 
@@ -694,7 +696,12 @@ async def _upload_languages(
         # while legacy drains or is dark) is not capability proof without single-language mode.
         inherited = None
         language = input_language = 'multi'
-    if mode is LegacySyncMode.ON and language_guard_enabled() and language_class(input_language) == 'unsupported':
+    if (
+        mode is LegacySyncMode.ON
+        and target.get('record_lane_owner') != 'batch_sync_v1'
+        and language_guard_enabled()
+        and language_class(input_language) == 'unsupported'
+    ):
         # Main's prerecorded language guard; with legacy draining or dark the C8
         # provider-STT route below serves unsupported speech instead of legacy.
         record_route('intake', input_language, 'multilingual')
@@ -1017,6 +1024,7 @@ async def accept_upload(
             store=store,
             priority=int(seed.priority),
             sync_predecessor=sync_predecessor and lane == lanes.SyncLane.FRESH.value,
+            batch_owned=target.get('record_lane_owner') == 'batch_sync_v1',
         )
         route_guarded_units = not provider and guarded_unit_provider_enabled()
         # Contract (c): admission records the route it actually takes. A unit that
@@ -1032,6 +1040,7 @@ async def accept_upload(
         # 'multi' languages.
         if (
             mode is LegacySyncMode.ON
+            and not provider
             and policy.live_record_enabled
             and (route.stt_route == 'provider' or language in {'', 'multi'})
         ):
@@ -1288,6 +1297,25 @@ async def accept_upload(
         )
         intake_refusal = await _probe_upload_allowance(store, uid, policy, lane, items, source_aliases)
         accepted_at = time.time()
+        live_receipt_proof = None
+        if (
+            live_receipt_overlap.enabled()
+            and client_platform == 'ios'
+            and client_device_id
+            and upload_capture_trust(intake_context) == 'untrusted'
+            and not (intake_context or {}).get('capture_source_conversation_id')
+            and not (conversation_id or decode is not None or repair_job_id or _coalescing_group or source_aliases)
+        ):
+            items, live_receipt_proof = await run_blocking(
+                storage_executor,
+                live_receipt_overlap.prepare,
+                store,
+                artifacts,
+                items,
+                binding,
+                accepted_at,
+                kind='receipt',
+            )
         packing_observations = packing.observations(
             subscription=user.get('subscription'),
             protection=context,
@@ -1354,6 +1382,7 @@ async def accept_upload(
             coalescing_group=_coalescing_group,
             source_aliases=source_aliases,
             packing_observations=packing_observations,
+            **({'live_receipt_proof': live_receipt_proof} if live_receipt_proof is not None else {}),
             intake_refusal=intake_refusal,
             tail_capture_received_at=(
                 tail_capture_received_at

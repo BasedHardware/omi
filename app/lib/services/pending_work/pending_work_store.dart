@@ -140,7 +140,7 @@ class PendingWorkStore extends ChangeNotifier {
   int _session = 0;
   int _attentionRevision = 0;
 
-  /// Lights Home's bell next to new recaps. Server read state, so the phone and the Mac agree.
+  /// Lights the Activity row next to new recaps. Server read state, so the phone and the Mac agree.
   final ValueNotifier<bool> hasUnseenAttention = ValueNotifier(false);
 
   /// v3 conversations that failed and that Activity has shown, so the bell's attention dot lights

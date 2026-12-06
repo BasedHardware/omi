@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-free-cap-sheet-trial-vs-plans.png",
+      "platform": "mobile-ios",
+      "description": "Free-cap sheet, light, main vs this change for a trial-eligible and a not trial-eligible owner, each next to the paywall Upgrade opens: 7 days free, then US$269.91/year on the trial paywall; US$269.91/year on the plans sheet.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-free-cap-sheet-dark-xxxl.png",
+      "platform": "mobile-ios",
+      "description": "Dark mode and the largest text size, main vs this change (trial and no trial): the offer line sits under Upgrade in full-contrast text.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-free-cap-sheet-no-price.png",
+      "platform": "mobile-ios",
+      "description": "Prices failed to load (Stripe stub stopped): no line and no gap under Upgrade, in light, dark and the largest text size.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-free-cap-sheet-locales.png",
+      "platform": "mobile-ios",
+      "description": "German (also at the largest text size), Japanese and Spanish: the trial offer line from the existing billingTrialPrice string.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}
