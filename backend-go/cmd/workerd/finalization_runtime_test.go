@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -194,5 +195,27 @@ func TestSyncFinalizationReferenceRequiresPrivateOriginAndKeyedGateway(t *testin
 	env["WORKER_SYNC_FINALIZATION_REFERENCE_ORIGIN"] = "http://backend.fixture.test"
 	if _, err := readConfig(envLookup(env), false); err == nil {
 		t.Fatal("accepted plaintext sync reference")
+	}
+}
+
+func TestRunMaintenanceRecoversTickPanic(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	continued := make(chan struct{})
+	var calls int
+	go runMaintenance(ctx, 5*time.Millisecond, func() {
+		calls++
+		if calls == 1 {
+			panic("maintenance tick")
+		}
+		if calls == 2 {
+			close(continued)
+		}
+	})
+	select {
+	case <-continued:
+	case <-time.After(time.Second):
+		t.Fatal("a panicked maintenance tick killed the loop")
 	}
 }
