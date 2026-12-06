@@ -45,7 +45,7 @@ func (s Store) Migrate(ctx context.Context) error {
 
 // Ready checks that the session privacy schema is available.
 func (s Store) Ready(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `SELECT purge_staging,staging_purge_at FROM
+	_, err := s.pool.Exec(ctx, `SELECT purge_staging,staging_purge_at,staging_purge_if_refused_at FROM
 		session_owner_privacy,session_privacy_refresh,session_privacy_purges,session_chunks LIMIT 0`)
 	return err
 }
@@ -111,14 +111,18 @@ func (s Store) Apply(ctx context.Context, notice Notice) error {
 		} else {
 			_, err = tx.Exec(ctx, "DELETE FROM session_privacy_purges WHERE uid=$1 AND conversation_id=''", notice.UID)
 		}
+		if err == nil && !notice.Refused {
+			_, err = tx.Exec(ctx, `UPDATE session_chunks SET staging_purge_if_refused_at=NULL
+				WHERE uid=$1 AND staging_purge_if_refused_at IS NOT NULL`, notice.UID)
+		}
 		return err
 	})
 }
 
 func fenceChunks(ctx context.Context, tx pgx.Tx, uid string, purgeStaging bool) error {
-	// A non-deleting refusal retires the outstanding chunks at commit. Keep
-	// their receipts so a restore or upload retry cannot restage the audio.
-	// Authorized calls may already be paid and can still write late results.
+	// A policy refusal retires outstanding chunks while preserving receipts.
+	// Remember the lease of a paid reservation fenced by a notice that lacks
+	// the policy reason, so a later projection can safely schedule cleanup.
 	_, err := tx.Exec(ctx, `WITH fenced AS (
 		UPDATE session_chunks SET
 			state=CASE WHEN $2 OR authorized_at IS NOT NULL THEN 'failed' ELSE 'pending' END,
@@ -128,11 +132,18 @@ func fenceChunks(ctx context.Context, tx pgx.Tx, uid string, purgeStaging bool) 
 				CASE WHEN authorized_at IS NOT NULL THEN
 					GREATEST(statement_timestamp(), LEAST(lease_until,statement_timestamp()+interval '15 minutes'))
 				ELSE statement_timestamp() END END,
+			staging_purge_if_refused_at=CASE WHEN NOT $2 AND authorized_at IS NOT NULL AND object_uri IS NOT NULL THEN
+				GREATEST(statement_timestamp(), LEAST(lease_until,statement_timestamp()+interval '15 minutes')) END,
 			reservation=CASE WHEN authorized_at IS NOT NULL THEN reservation END,
 			reserved_at=CASE WHEN authorized_at IS NOT NULL THEN reserved_at END
 		WHERE uid=$1 AND (state='reserved' OR ($2 AND state='pending')) RETURNING uid,paid
 	)
 	INSERT INTO owner_usage(uid,paid_calls) SELECT uid,count(*) FROM fenced WHERE paid GROUP BY uid
 	ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+excluded.paid_calls`, uid, purgeStaging)
+	if err == nil && purgeStaging {
+		_, err = tx.Exec(ctx, `UPDATE session_chunks
+			SET staging_purge_at=staging_purge_if_refused_at,staging_purge_if_refused_at=NULL
+			WHERE uid=$1 AND staging_purge_if_refused_at IS NOT NULL`, uid)
+	}
 	return err
 }

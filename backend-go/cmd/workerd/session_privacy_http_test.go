@@ -178,6 +178,7 @@ func TestWorkerPurgesRefusedStaging(t *testing.T) {
 		if granted, err := s.Authorize(ctx, a, paid.Chunk.Key, paid.Reservation()); err != nil || !granted {
 			t.Fatalf("initial grant = %t, %v", granted, err)
 		}
+		notice(a.Tenant(), refused, "refused", false)
 		notice(a.Tenant(), refused, "refused", true)
 		notice(a.Tenant(), refused, "refused", true)
 		notice(a.Tenant(), "2026-12-05T01:59:59Z", "allowed", false)

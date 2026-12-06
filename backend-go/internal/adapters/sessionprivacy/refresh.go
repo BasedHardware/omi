@@ -15,8 +15,8 @@ import (
 
 const privacyCollection = "batch_pipeline_privacy"
 
-// Refresh reads one projected privacy document per active owner. The database
-// gives one replica each interval even when several workerd pods are running.
+// Refresh reads one projection per owner with active work or deferred staging cleanup.
+// The database gives one replica each interval even when several workerd pods are running.
 func (s Store) Refresh(ctx context.Context, docs *docstore.Store) error {
 	var claimed bool
 	err := s.pool.QueryRow(ctx, `WITH claim AS (
@@ -28,6 +28,8 @@ func (s Store) Refresh(ctx context.Context, docs *docstore.Store) error {
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT DISTINCT uid FROM session_chunks WHERE state IN ('pending','reserved')
+		UNION
+		SELECT uid FROM session_chunks WHERE staging_purge_if_refused_at IS NOT NULL
 		UNION
 		SELECT uid FROM sessions WHERE deleted_at IS NULL AND
 		  (dirty_since IS NOT NULL OR conversation_id IS NULL)`)
