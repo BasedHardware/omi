@@ -138,6 +138,7 @@ def get_storefront(
     subscription = users_db.get_user_valid_subscription(uid, provision=False)
     if subscription is None:
         subscription = subscription_utils.get_default_basic_subscription()
+    subscription = subscription_utils.with_served_cancel_flag(subscription)
     # Omi Pro is the only plan sold: a buyer with no current paid subscription
     # gets a single-tier Omi Pro sheet on every platform (the ladder sheet has
     # no Omi Pro card). NEW_BUYER_SINGLE_PLAN_ENABLED=false restores the ladder.
