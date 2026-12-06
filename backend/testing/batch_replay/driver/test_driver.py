@@ -4,7 +4,7 @@ import sys
 import pytest
 
 from testing.batch_replay.driver.candidate import run_candidate
-from testing.batch_replay.driver.compare import aa_differences, firestore_budget_overages
+from testing.batch_replay.driver.compare import aa_differences, firestore_measurements
 from testing.batch_replay.driver.main import cases_for
 from testing.batch_replay.emit.records import Emitter, decision
 
@@ -13,7 +13,7 @@ def test_smoke_tier_pins():
     assert len(cases_for('S')) >= 12
 
 
-def test_firestore_budget_compares_shared_inputs_and_requires_counts():
+def test_firestore_measurements_exclude_harness_and_require_counts():
     python = {
         'kind': 'counting_simulator',
         'stages': {
@@ -22,12 +22,14 @@ def test_firestore_budget_compares_shared_inputs_and_requires_counts():
             'harness': {'reads': 100, 'writes': 100},
         },
     }
-    assert firestore_budget_overages(python, {'firestore': {'reads': 21, 'writes': 0}}) == []
-    assert firestore_budget_overages(python, {'firestore': {'reads': 22, 'writes': 1}}) == ['reads', 'writes']
+    assert firestore_measurements(python, {'firestore': {'reads': 22, 'writes': 1}}) == (
+        {'reads': 20, 'writes': 0},
+        {'reads': 22, 'writes': 1},
+    )
     with pytest.raises(KeyError, match='writes'):
-        firestore_budget_overages(python, {'firestore': {'reads': 0}})
+        firestore_measurements(python, {'firestore': {'reads': 0}})
     with pytest.raises(ValueError, match='invalid Firestore count'):
-        firestore_budget_overages(python, {'firestore': {'reads': -1, 'writes': 0}})
+        firestore_measurements(python, {'firestore': {'reads': -1, 'writes': 0}})
 
 
 def test_aa_compares_strict_payload_and_checks_lease_binding():

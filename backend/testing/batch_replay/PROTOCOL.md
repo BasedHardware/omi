@@ -7,8 +7,9 @@ same pinned inputs against a candidate with
 For quiet final-state qualification, the driver checks both outcome equivalence
 and the Firestore budget. It compares read and write counts separately against
 105% of the Python reference on the same prepared inputs, without harness
-overhead. Missing cost evidence prevents a passing qualification. The
-standalone Go command compares outcomes and does not qualify costs on its own.
+overhead. The driver passes these counters in both final snapshots and invokes
+the Go comparator with `-require-firestore-budget`. Missing cost evidence
+prevents a passing qualification.
 
 The driver starts a fresh candidate for each case with
 `--listen 127.0.0.1:0`. The process binds only loopback and prints exactly
