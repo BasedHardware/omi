@@ -181,6 +181,7 @@ class OmiBleManager private constructor(private val application: Application) {
     private var isProcessingCommand = false
 
     private val rssiTimers = mutableMapOf<String, Runnable>()
+    private val uuidText = UuidTextCache()
     private val rssiKeepAliveInterval = 10_000L
     private var diagnosticsRssiAddress: String? = null
     @Volatile
@@ -1108,13 +1109,14 @@ class OmiBleManager private constructor(private val application: Application) {
         }
 
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
-            val identityEpoch = DeviceHealthPersistence.epoch(application)
             if (connectedGatts[gatt.device.address.uppercase()] !== gatt) return
             val address = gatt.device.address.uppercase()
-            val serviceUuid = characteristic.service.uuid.toString().lowercase()
-            val charUuid = characteristic.uuid.toString().lowercase()
+            val serviceUuid = uuidText.lower(characteristic.service.uuid)
+            val charUuid = uuidText.lower(characteristic.uuid)
             if (charUuid == OMI_AUDIO && value.isNotEmpty()) {
-                recordAudioNotification(address, gatt, identityEpoch, SystemClock.elapsedRealtime())
+                // Epoch is captured here, before the persistence lock, so a callback
+                // that blocks across identity retirement cannot record into the next one.
+                recordAudioNotification(address, gatt, DeviceHealthPersistence.epoch(application), SystemClock.elapsedRealtime())
             }
 
             if (characteristic.uuid == BATTERY_LEVEL_CHAR_UUID && value.isNotEmpty()) {
