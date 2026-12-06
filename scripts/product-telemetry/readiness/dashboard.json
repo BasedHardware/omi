@@ -127,7 +127,7 @@
         "x": 0,
         "y": 18
       },
-      "body": "## Choose what “ready” means\n\n[Card and transcript](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Card%20and%20transcript%22%7D)　•　[Transcript ready](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Transcript%20ready%22%7D)　•　[Record created](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Record%20created%22%7D)\n\nSelect a definition here or use **Conversation readiness** in the toolbar. The seven speed charts follow your choice. The two charts above show all three measures separately for fresh and old audio. Conversations without enough information to classify their audio are excluded from both charts. The checkpoint table and deadline breakdown always explain **Card and transcript**.\n\nThe time charts below show fixed percentile lines. Record creation uses Firestore’s creation timestamp.\n\nThe clock starts at the last recorded speech. Firestore can create the record before or after the server stores the transcript. **Card and transcript** requires both. The app displays the card on Home separately.\n\nSpeed data through **@@cutoff_label@@**. The latest day is partial. Firestore snapshots are refreshed manually."
+      "body": "## Choose what “ready” means\n\n[Card and transcript](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Card%20and%20transcript%22%7D)　•　[Transcript ready](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Transcript%20ready%22%7D)　•　[Record created](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Record%20created%22%7D)\n\nSelect a definition here or use **Conversation readiness** in the toolbar. The six speed charts follow your choice. The two charts above show all three measures separately for fresh and old audio. Conversations without enough information to classify their audio are excluded from both charts. The checkpoint table and deadline breakdown always explain **Card and transcript**.\n\nThe time charts below show fixed percentile lines. Record creation uses Firestore’s creation timestamp.\n\nThe clock starts at the last recorded speech. Firestore can create the record before or after the server stores the transcript. **Card and transcript** requires both. The app displays the card on Home separately.\n\nSpeed data through **@@cutoff_label@@**. The latest day is partial. Firestore snapshots are refreshed manually."
     },
     {
       "layout": {
@@ -568,27 +568,9 @@
     {
       "layout": {
         "h": 5,
-        "w": 12,
-        "x": 0,
-        "y": 113
-      },
-      "name": "Readiness by audio age",
-      "description": "The default view shows the latest 48 hours. Fresh audio reached the server within 10 minutes of capture. Record creation covers all audio and has no audio-age split. Snapshot covers @@coverage@@. Boundary periods are partial.",
-      "sql": "readiness-by-hour-and-audio-age",
-      "selector": true,
-      "visual": "readiness-by-hour-and-audio-age",
-      "timeline": true,
-      "filters": {},
-      "parameters": {
-        "default_grain": "hour"
-      }
-    },
-    {
-      "layout": {
-        "h": 5,
         "w": 6,
         "x": 0,
-        "y": 118
+        "y": 113
       },
       "name": "Readiness by rollout group",
       "description": "All audio, in New York time. Compare the reliability-flag rollout group with its matched control. Each line uses the selected definition within its own group. Snapshot covers @@coverage@@. Boundary periods are partial.",
@@ -603,7 +585,7 @@
         "h": 5,
         "w": 6,
         "x": 6,
-        "y": 118
+        "y": 113
       },
       "name": "Readiness at the five-minute deadline",
       "description": "All audio. Transcript mode also shows how long late transcripts took. Record and combined modes split each window into ready and missed.",
@@ -616,7 +598,7 @@
         "h": 6,
         "w": 12,
         "x": 0,
-        "y": 123
+        "y": 118
       },
       "name": "Which deadline did we miss?",
       "description": "Percentage points of the selected metric missed for each reason. Transcript misses use one observed reason per conversation. Combined adds records that arrived late despite an on-time transcript. Record creation only identifies a missed creation deadline.",
@@ -627,7 +609,7 @@
     {
       "layout": {
         "x": 0,
-        "y": 129,
+        "y": 124,
         "w": 12,
         "h": 2
       },
@@ -636,7 +618,7 @@
     {
       "layout": {
         "x": 0,
-        "y": 131,
+        "y": 126,
         "w": 6,
         "h": 5
       },
@@ -654,7 +636,7 @@
     {
       "layout": {
         "x": 6,
-        "y": 131,
+        "y": 126,
         "w": 6,
         "h": 5
       },
@@ -672,7 +654,7 @@
     {
       "layout": {
         "x": 0,
-        "y": 136,
+        "y": 131,
         "w": 6,
         "h": 5
       },
@@ -690,7 +672,7 @@
     {
       "layout": {
         "x": 6,
-        "y": 136,
+        "y": 131,
         "w": 6,
         "h": 5
       },
@@ -708,7 +690,7 @@
     {
       "layout": {
         "x": 0,
-        "y": 141,
+        "y": 136,
         "w": 6,
         "h": 5
       },
@@ -726,7 +708,7 @@
     {
       "layout": {
         "x": 6,
-        "y": 141,
+        "y": 136,
         "w": 6,
         "h": 5
       },
@@ -744,7 +726,7 @@
     {
       "layout": {
         "x": 0,
-        "y": 146,
+        "y": 141,
         "w": 12,
         "h": 8
       },
@@ -756,7 +738,7 @@
     {
       "layout": {
         "x": 0,
-        "y": 154,
+        "y": 149,
         "w": 12,
         "h": 2
       },
@@ -766,7 +748,7 @@
     {
       "layout": {
         "x": 0,
-        "y": 156,
+        "y": 151,
         "w": 3,
         "h": 5
       },
@@ -779,7 +761,7 @@
     {
       "layout": {
         "x": 3,
-        "y": 156,
+        "y": 151,
         "w": 3,
         "h": 5
       },
@@ -792,7 +774,7 @@
     {
       "layout": {
         "x": 6,
-        "y": 156,
+        "y": 151,
         "w": 3,
         "h": 5
       },
@@ -805,7 +787,7 @@
     {
       "layout": {
         "x": 9,
-        "y": 156,
+        "y": 151,
         "w": 3,
         "h": 5
       },
