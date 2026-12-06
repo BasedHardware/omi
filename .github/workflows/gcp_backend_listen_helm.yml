@@ -657,7 +657,7 @@ jobs:
             .github/actions/firestore-readiness
             backend/scripts
             backend/database
-            backend/deploy/runtime_env.yaml
+            backend/deploy
         if: ${{ env.BACKEND_LISTEN_SOURCE_SHA != '' }}
 
       - name: Verify serving Firestore indexes

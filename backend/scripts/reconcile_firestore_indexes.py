@@ -1266,7 +1266,7 @@ def expected_prod_manifest_database(runtime_env_path: Path | None = None) -> str
     path = runtime_env_path or DEFAULT_RUNTIME_ENV_PATH
     if not path.is_file():
         raise FileNotFoundError(
-            f'Prod runtime manifest {path} is missing; include backend/deploy/runtime_env.yaml '
+            f'Prod runtime manifest {path} is missing; include backend/deploy '
             f'in sparse checkouts before running prod Firestore index gates or reconcilers'
         )
     text = path.read_text(encoding='utf-8')

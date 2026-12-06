@@ -347,11 +347,19 @@ def test_index_gates_and_reconcilers_follow_the_database_variable():
                     ]
                     assert checkout_steps, (path.name, step.get('name'), 'missing .github/firestore-workflow checkout')
                     sparse = str((checkout_steps[-1].get('with') or {}).get('sparse-checkout', ''))
-                    assert 'backend/deploy/runtime_env.yaml' in sparse.splitlines(), (
+                    cone_mode = (checkout_steps[-1].get('with') or {}).get('sparse-checkout-cone-mode', True)
+                    entries = [line.strip() for line in sparse.splitlines() if line.strip()]
+                    assert 'backend/deploy' in entries, (
                         path.name,
                         step.get('name'),
-                        'sparse-checkout missing backend/deploy/runtime_env.yaml',
+                        'sparse-checkout missing cone-compatible backend/deploy directory',
                     )
+                    if cone_mode is not False:
+                        assert all(not entry.endswith(('.yaml', '.yml', '.py', '.json')) for entry in entries), (
+                            path.name,
+                            step.get('name'),
+                            'cone-mode sparse-checkout entries must be directories, not file paths',
+                        )
     assert gates >= 16
     indexes = (workflows / 'gcp_firestore_indexes.yml').read_text()
     project_args = indexes.count('--project "${{ vars.RUNTIME_GCP_PROJECT_ID }}"')
@@ -364,7 +372,7 @@ def test_reconcilers_fail_closed_when_prod_database_disagrees_with_manifest(monk
     from scripts import reconcile_firestore_indexes as index_reconciler
 
     assert index_reconciler.expected_prod_manifest_database() == TARGET
-    with pytest.raises(FileNotFoundError, match='backend/deploy/runtime_env.yaml'):
+    with pytest.raises(FileNotFoundError, match='backend/deploy'):
         index_reconciler.expected_prod_manifest_database(tmp_path / 'missing-runtime-env.yaml')
     index_reconciler.validate_database_against_prod_manifest('based-hardware', TARGET)
     with pytest.raises(ValueError, match='does not match prod manifest'):
