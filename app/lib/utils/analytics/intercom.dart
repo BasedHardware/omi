@@ -84,10 +84,12 @@ class IntercomManager {
     );
   }
 
+  /// Empty values go as null: the SDK sends "" as a real value, which would erase a known email or name.
   Future updateUser(String? email, String? name, String? uid) async {
+    String? orNull(String? value) => value == null || value.isEmpty ? null : value;
     return PlatformService.executeIfSupportedAsync(
       _isIntercomEnabled,
-      () => intercom.updateUser(email: email, name: name, userId: uid),
+      () => intercom.updateUser(email: orNull(email), name: orNull(name), userId: orNull(uid)),
     );
   }
 

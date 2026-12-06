@@ -1,6 +1,7 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_core_platform_interface/test.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
@@ -199,6 +200,7 @@ void main() {
       'settings_row_goals',
       'settings_row_people',
       'settings_group_help',
+      'settings_row_contact_support', // where Intercom is supported (the host test is)
       'settings_row_feedback', // where Intercom is supported (the host test is)
       'settings_group_developer',
     ]);
@@ -219,6 +221,7 @@ void main() {
       en.goals,
       en.people,
       en.helpAndAbout,
+      en.contactSupportAction,
       en.feedbackBug,
       en.developerSettings,
     ]);
@@ -268,6 +271,8 @@ void main() {
       SettingsDestination.planAndUsage: 'settings_row_planAndUsage',
       SettingsDestination.referral: 'settings_row_referral',
       SettingsDestination.feedback: 'settings_row_feedback', // where Intercom is supported (the host test is)
+      // Contact Support joined the sheet (2026-12-05): the one in-app door to a support conversation.
+      SettingsDestination.contactSupport: 'settings_row_contact_support',
       SettingsDestination.voice: 'settings_group_voice',
       // Memories and Goals moved onto the sheet when they left the Home tabs (2026-09-29).
       SettingsDestination.memories: 'settings_row_memories',
@@ -381,6 +386,30 @@ void main() {
         [en.activity, en.notifications, en.conversationDisplay, en.appearance]);
     expect(pageTitles['settings_page_privacy'], [en.dataProtection, en.exportAllData, en.importData]);
     expect(pageTitles['settings_page_help'], [en.helpCenter, en.whatsNew]);
+  });
+
+  testWidgets('Contact Support on the sheet opens the Intercom messenger, also from search', (tester) async {
+    const intercom = MethodChannel('maido.io/intercom');
+    final calls = <String>[];
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(intercom, (call) async {
+      calls.add(call.method);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(intercom, null));
+
+    await pumpSheet(tester);
+    await tester.tap(find.byKey(const ValueKey('settings_row_contact_support')));
+    await tester.pumpAndSettle();
+    expect(calls, ['displayMessenger']);
+
+    await tester.tap(find.bySemanticsLabel(en.search));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), en.contactSupportAction);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(OmiSettingsRow, en.contactSupportAction));
+    await tester.pumpAndSettle();
+    expect(calls, ['displayMessenger', 'displayMessenger']);
   });
 
   testWidgets('search still finds a moved row and opens the page that holds it', (tester) async {
