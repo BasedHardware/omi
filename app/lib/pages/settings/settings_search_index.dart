@@ -14,7 +14,6 @@ enum SettingsDestination {
   notificationsGroup,
   privacyGroup,
   helpGroup,
-  activity,
   notifications,
   planAndUsage,
 
@@ -32,6 +31,9 @@ enum SettingsDestination {
   voice,
   voiceProfile,
   people,
+
+  /// What Omi changed on its own and its processing history.
+  activityLog,
   deleteAccount,
   transcription,
   conversationDisplay,
@@ -183,12 +185,6 @@ final List<SettingsSearchEntry> settingsSearchEntries = [
   ),
 
   // Notifications & Display group
-  SettingsSearchEntry(
-    'activity',
-    (l) => l.activity,
-    SettingsDestination.activity,
-    'lib/pages/activity/activity_settings_row.dart',
-  ),
   SettingsSearchEntry('notifications', (l) => l.notifications, SettingsDestination.notifications, _groups),
   SettingsSearchEntry(
     'conversationDisplay',
@@ -238,6 +234,7 @@ final List<SettingsSearchEntry> settingsSearchEntries = [
   // Memories and Goals (on the sheet)
   SettingsSearchEntry('memories', (l) => l.memories, SettingsDestination.memories, _drawer),
   SettingsSearchEntry('goals', (l) => l.goals, SettingsDestination.goals, _drawer),
+  SettingsSearchEntry('activityLogTitle', (l) => l.activityLogTitle, SettingsDestination.activityLog, _drawer),
 
   // Developer Settings (opens the page directly)
   SettingsSearchEntry('developerSettings', (l) => l.developerSettings, SettingsDestination.developer, _drawer),

@@ -104,12 +104,10 @@ and `billing_export_table` in the private FinOps config bundle (`gcp_billing.jso
 Over the full 60s window ending November 19 at 10:26 UTC, cluster attribution
 reported 1.172B samples across GKE and Cloud Run. Of these, 330.65M came from
 44 high-volume scalar families seen only on bulk targets in the GKE census.
-Halving their cadence projects about 165M fewer samples and $8.93/day in
-additional savings at the observed settled rate per million billed samples. The
-model gives about 1.007B samples/day and $54.36/day overall, around $68.57
-below November 16 in production. This uses collection attribution as a billing proxy and
-excludes histogram and shared families from the projected reduction. Compare
-the gathered samples and billing export before claiming savings.
+Halving their cadence projects about 165M fewer samples. The projection uses
+collection attribution as a billing proxy and excludes histogram and shared
+families. Compare gathered samples and the settled billing export before claiming
+savings.
 
 ## Initial 60s split
 
@@ -203,16 +201,11 @@ the private knowledge base.
 The KB search found no list-price entry. Google's
 [pricing table](https://cloud.google.com/products/observability/pricing) verifies
 **$0.060/M for the first 0–50B/month**, with account-wide tiers thereafter.
-The observed net rate is 90% of that first-tier list rate; the exact discount and
-marginal monthly tier were not independently established. Google's
-[billing explanation](https://docs.cloud.google.com/stackdriver/docs/observability/pricing-optimize-and-monitor)
-explains why empty histogram buckets must not be priced as full samples.
-
-The conservative current-count estimate is **$59.8/day**; the latest-hour
-attribution model is **$61.2/day**. This targets about $60/day and roughly half
-the prior sample bill, but does not prove a hard $60 floor under changing pod
-counts. A lower monthly marginal tier would lower the dollars further.
-**No saving is claimed until a settled billing day.**
+Use the effective rate and marginal tier from the settled billing export.
+Google's [billing explanation](https://docs.cloud.google.com/stackdriver/docs/observability/pricing-optimize-and-monitor)
+explains why empty histogram buckets must not be priced as full samples. Compare
+the current-count and latest-hour attribution models, then verify any savings
+against a settled billing day.
 
 ### Release-owner apply and rollback
 

@@ -40,24 +40,33 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
     if (candidates.isEmpty) return;
 
     final release = await ClientRefactorFlags.custodyRelease();
+    if (!current()) return;
+    final identities = [
+      for (final wal in candidates) CaptureCommittedJournal.releaseIdentity(owner, wal),
+    ];
+    final decisions = await captureCommits.evaluateBatch(
+      owner,
+      candidates,
+      shadow: !release,
+      shouldContinue: current,
+    );
+    if (!current() || decisions.length != candidates.length) return;
     final verified = <Wal, Object>{};
     var agreeCovered = 0, agreePending = 0, disagree = 0, unknown = 0;
-    for (final wal in candidates) {
-      if (!current()) return;
-      final identity = CaptureCommittedJournal.releaseIdentity(owner, wal);
-      final decision = await captureCommits.evaluate(owner, wal, shadow: !release);
+    for (var i = 0; i < candidates.length; i++) {
+      final decision = decisions[i];
       if (decision.audited == null) {
         unknown++;
       } else if (decision.covered != decision.audited) {
         disagree++;
       } else if (decision.covered) {
         agreeCovered++;
-        if (release && identity != null) verified[wal] = identity;
+        final identity = identities[i];
+        if (release && identity != null) verified[candidates[i]] = identity;
       } else {
         agreePending++;
       }
     }
-    if (!current()) return;
     // Immediately recheck membership and eligibility. In particular an uploader
     // may have reserved a row while the manifest digests were being checked.
     verified.removeWhere((wal, identity) =>

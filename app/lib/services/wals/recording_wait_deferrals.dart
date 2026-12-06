@@ -42,6 +42,11 @@ class RecordingWaitDeferrals {
     return _storageKeys[key] = sha256.convert(utf8.encode(key)).toString();
   }
 
+  bool get hasActiveWaits {
+    _loadOwner();
+    return _waits.isNotEmpty && _now().millisecondsSinceEpoch < _maxDeadlineMs;
+  }
+
   bool isWaiting(String? key) {
     if (key == null) return false;
     _loadOwner();

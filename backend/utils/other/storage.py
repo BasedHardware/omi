@@ -2498,32 +2498,31 @@ def get_app_thumbnail_url(thumbnail_id: str) -> str:
 # **********************************
 # ************* CHAT FILES **************
 # **********************************
+CHAT_FILES_CACHE_PREFIX = 'chat_files'
+
+
+def get_chat_files_bucket(bucket_name: Optional[str] = None) -> Any:
+    return _get_storage_client().bucket(bucket_name or chat_files_bucket)
+
+
 def upload_multi_chat_files(files_name: List[str], uid: str) -> Dict[str, str]:
-    """
-    Upload multiple files to Google Cloud Storage in the chat files bucket.
-
-    Args:
-        files_name: List of file paths to upload
-        uid: User ID to use as part of the storage path
-
-    Returns:
-        dict: A dictionary mapping original filenames to their Google Cloud Storage URLs
-    """
+    """Upload chat file thumbnails to private GCS storage, returning `{source_path: '{uid}/{name}'}`."""
     bucket = _get_storage_client().bucket(chat_files_bucket)
     dictFiles: Dict[str, str] = {}
     with owner_storage_write_gate(uid, bucket):
         for name in files_name:
             try:
                 source_path = Path(name)
-                blob_name = source_path.name
-                blob = bucket.blob(f'{uid}/{blob_name}')
-                blob.cache_control = 'public, no-cache'
+                blob_path = f'{uid}/{source_path.name}'
+                blob = bucket.blob(blob_path)
+                blob.cache_control = 'private, max-age=3600'
                 blob.upload_from_filename(str(source_path))
-                try:
-                    blob.make_public()
-                except Exception as e:
-                    logger.warning(f"Could not make blob public (may need bucket-level IAM): {e}")
-                dictFiles[name] = _blob_public_url(blob, chat_files_bucket, f'{uid}/{blob_name}')
+                if chat_files_bucket:
+                    try:
+                        delete_cached_signed_url(f'{CHAT_FILES_CACHE_PREFIX}/{chat_files_bucket}/{blob_path}')
+                    except Exception as e:
+                        logger.warning('chat_files signed URL cache eviction failed: %s', type(e).__name__)
+                dictFiles[name] = blob_path
             except Exception as e:
                 logger.error("Failed to upload {} due to exception: {}".format(name, e))
     return dictFiles

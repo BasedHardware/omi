@@ -16,12 +16,10 @@ recordings saved on this phone, held audio and pending deletes. The page turns e
 | Saved recording | `RecordingListItem` | A recording from this phone while it is being sent or the server is processing it. |
 | Locked | `HomeLockedRowView` | A day's conversations and held audio over the plan's limit, as one row with their count and Unlock. |
 
-Today holds at most one prompt after Live or Finishing and before saved conversations: payment, then firmware, then voice profile,
-then the device guide, new-owner reminder, free minutes running out, then Review (`HomePromptSlot`). When none of those applies,
-the slot can show Connect an Agent (`HomeAgentCard`), followed by "No recordings in 5 days" (`QuietPayerRow`) if the agent card is hidden.
-A visible prompt can open Today when there are no recordings today. An empty slot leaves no heading.
-
-The voice and device guide use the same dismissible setup row. Answering or closing voice setup frees the row for “How to Use Your Omi” when a supported pendant is connected. The guide appears during the first 72 hours of a confirmed trial, at most once per day, or once after more than 30 days away. Opening or closing it retires that reminder on this phone.
+One prompt sits above the list at most: payment, then recordings at risk on this phone, then voice profile,
+then free minutes running out, then Review (`HomePromptSlot`). When none of those applies,
+the slot may hold the quiet-payer row ("No recordings in 5 days", `QuietPayerRow`), which
+decides for itself.
 
 The free-minutes row (`FreeMinutesRow`, "150 of 300 free minutes used") shows to a free Omi
 owner at 50% and again at 70% of the month's cloud minutes. It is a plain row on the page, not a
@@ -62,17 +60,45 @@ reader leaves, or that fails, closes the plans sheet back to Home
   "Uploaded") however long it takes, and never shows a warning (David, 2026-12-02): a slow step
   gives the reader nothing to do, and a rewrite that starts when late audio lands is not late.
   The same rows on the day, episode and tasks lists follow this rule too. Server work has no
-  client timeout; a step that fails leaves Home for Activity.
-- Home holds what is capturing, in progress, done or locked. Anything that needs the reader
-  is in Activity instead (`ActivityPage`):
-  - **Needs attention** lists a failed conversation with Try Again (`NeedsAttentionSection`).
-  - **On this phone** lists recordings kept only on this phone, waiting to be transcribed or
-    that could not be sent, in the same rows Home uses, with Transcribe all
-    (`OnThisPhoneSection`).
-- The Activity row in Settings → Notifications & Display shows a warning dot until Activity has shown a failed
-  conversation. The dot also stays lit while a recording exists only on this phone (it may be the only copy).
+  client timeout; a step that fails leaves Home for the Activity log.
+- Home holds what is capturing, in progress, done or locked. Home has no bell (David,
+  2026-12-05). The history lives in Settings › Activity log (`ActivityLogPage`): **Changes Omi
+  made** (Dream's passes, batched, with Review and Undo) and a quiet **Processing history**
+  (failed conversations with Try Again, capture problems, recordings kept only on this phone
+  with Transcribe all, older processing). A failed conversation is also listed, with Try Again,
+  on its Day page.
+- A conversation whose summary failed stays on Home as a plain row (time and length, no red
+  "Summary failed", no Retry; David, 2026-12-06). Its Try Again is in the Activity log's
+  Processing history and on its Day page, both labelled "Summary failed".
+- Home's gear carries one dot (`SettingsAttentionBuilder`, David, 2026-12-06). It is orange when
+  something in Settings needs the reader: a failed conversation or summary the Activity log has not
+  shown yet, or recordings kept only on this phone. The Activity log row in Settings carries the
+  same orange dot. It is the accent colour for news: an app update (the Update Omi row) or a
+  firmware update for the paired device (the firmware row, first in Settings; firmware is no longer
+  a Home prompt). Audio waiting on the server never lights it.
+- Recordings kept only on this phone are normal and stay off Home, except for one row in the
+  prompt slot (`PhoneOnlyAlertCard`, a `HomeRowShell` with a chevron) when waiting has become a
+  problem: a send failed and trying again can help, the oldest recording that can still be sent
+  is 45 to 59 days old, or storage paused recording. Never while one is sending or processing or
+  on-device transcription works through them. A failed send and paused recording are problems:
+  no swipe, no ×, the row stays until fixed. Old audio alone swipes away; that, or Remind Me in 3
+  Days in its sheet, hides it for 3 days unless a new trigger appears, and never past the day
+  before the oldest recording's 60-day limit. Recordings 60 days old or older never show on Home
+  and never count in the row; its sheet and the Activity log list them as "Too old to
+  transcribe" with Save and Delete (no Transcribe or Try Again). Save shares WAV files through the
+  system share sheet (one per recording, or Save All in one sheet) and never changes custody.
+  Nothing is deleted on its own. Recordings made before 2026-10-22 (the WAL custody migration
+  turned that backlog into held recordings; `phoneOnlyAgingBacklogCutoff`) never bring back the
+  old-audio row or count in it; they are listed and failed-send and storage rows apply as usual.
+- The calendar opens Your days (`YourDaysPage`): Week day cards and a Month heat map whose day or
+  range opens recaps, chat scoped to those dates (a run of days opens with "Summarize this week" or
+  "Summarize these days" typed), or Home filtered to them. A finished day's count comes from its
+  recap; conversations are listed only for today and recap-less days, one bounded call per day
+  (`YourDaysSource`). The last answer (recap previews and counts, never transcripts) is kept per
+  account on the phone and drawn at once while it refreshes. Swipe or the arrows change the week
+  or month; a page that fits only pulls down to refresh.
 - A row that fails while Home is on screen leaves with one toast, "Couldn't finish …", whose
-  View opens Activity.
+  View opens the Activity log.
 - Live, Finishing up…, saved recordings and locked rows show only in Home's own view: no
   search, filter or selection. Showing short or discarded conversations widens the list;
   it is not a filter.
@@ -96,8 +122,7 @@ hiding and the offline-sync "adding from your Omi" label only ran with episodes 
 v3 suppresses episodes, so neither had run since v3 reached every account.
 
 The opt-in Daily Recaps row on Home and its Developer Settings toggle are gone; recaps are
-on Activity (`ActivityPage`). `HomeDailyRecaps` stays only because Activity and the frozen
-visual-audit compat suites import it.
+reached from Your days and their notifications.
 
 Coverage: `test/unit/home_model_test.dart` (the model), `test/pages/conversations/home_v3_test.dart`
 (the page, including the `Home rows render` evidence group, written when

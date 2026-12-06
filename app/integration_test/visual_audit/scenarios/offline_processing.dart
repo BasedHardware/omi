@@ -10,12 +10,10 @@ import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart' show BtDevice, BleAudioCodec;
 import 'package:omi/backend/schema/conversation.dart';
-import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/backend/schema/review.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/models/sync_state.dart';
-import 'package:omi/pages/activity/activity_page.dart';
-import 'package:omi/pages/activity/activity_seen.dart';
+import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
 import 'package:omi/pages/settings/device_settings.dart';
 import 'package:omi/providers/capture_provider.dart';
@@ -62,7 +60,6 @@ class _SyncAuditProvider extends ChangeNotifier with WalDerivedSyncViews impleme
 }
 
 final _now = DateTime.now();
-final _today = DateTime(_now.year, _now.month, _now.day);
 DateTime _at(int daysAgo, int hour, int minute) => DateTime(_now.year, _now.month, _now.day - daysAgo, hour, minute);
 
 Wal _wal(DateTime start, int minutes, WalStatus status,
@@ -85,27 +82,6 @@ ServerConversation _convo(String id, String title, String emoji, DateTime at, in
       structured: Structured(title, 'Overview', emoji: emoji, category: 'work'),
       status: ConversationStatus.completed,
     );
-
-final _recaps = [
-  DailySummary(
-    id: 'r1',
-    date: _today.subtract(const Duration(days: 1)).toIso8601String().substring(0, 10),
-    createdAt: _at(0, 4, 10),
-    headline: 'Dashboard Clarity Amid Paperwork',
-    overview: 'A day of dashboards and forms.',
-    dayEmoji: '📊',
-    stats: DayStats(totalConversations: 6, actionItemsCount: 2),
-  ),
-  DailySummary(
-    id: 'r2',
-    date: _today.subtract(const Duration(days: 2)).toIso8601String().substring(0, 10),
-    createdAt: _at(1, 4, 5),
-    headline: 'Wind-Down Paperwork and Hardware Reality',
-    overview: '',
-    dayEmoji: '🔧',
-    stats: DayStats(totalConversations: 4, actionItemsCount: 1),
-  ),
-];
 
 final _todayItems = [
   _convo('h1', 'Trying Something and Discussing Its QR Code', '🍽️', _at(0, 13, 37), 3),
@@ -144,12 +120,6 @@ Future<void> _runHome(
       ChangeNotifierProvider<SyncProvider>.value(value: sync),
     ],
   );
-}
-
-/// An in-memory bell state: last visit yesterday, so this morning's recap is new.
-ActivitySeen _seenYesterday() {
-  var stored = _at(1, 20, 0).millisecondsSinceEpoch;
-  return ActivitySeen(read: () => stored, write: (v) => stored = v);
 }
 
 final _changes = ReviewChangesPage(
@@ -548,37 +518,33 @@ final offlineProcessingScenarios = <AuditScenario>[
   ),
   AuditScenario(
     id: 'activity',
-    title: 'Activity',
-    page: 'lib/pages/activity/activity_page.dart (ActivityPage)',
-    state: 'Two recaps (one new since yesterday’s visit) and three changes Omi made on its own',
+    title: 'Activity log',
+    page: 'lib/pages/activity/activity_log_page.dart (ActivityLogPage)',
+    state: 'Three changes Omi made on its own, in Settings › Activity log',
     run: (a) async {
       await a.pump(
-        ActivityPage(
-          seen: _seenYesterday(),
-          loadRecaps: () async => (items: _recaps, ok: true),
+        ActivityLogPage(
           loadChanges: ({cursor}) async => ApiSuccess(_changes),
           probeDreamReport: () async => false,
         ),
         scaffold: false,
       );
-      expect(find.text('Activity'), findsOneWidget);
-      expect(find.byKey(const Key('activity_new_dot')), findsOneWidget);
-      await a.shot('Open Activity');
+      expect(find.text('Activity log'), findsOneWidget);
+      expect(find.byKey(const Key('activity_log_changes')), findsOneWidget);
+      await a.shot('Settings › Activity log');
     },
   ),
   AuditScenario(
     id: 'activity-uploads-failing',
-    title: 'Activity: uploads failing',
-    page: 'lib/pages/activity/activity_page.dart (ActivityPage)',
-    state: '56 recordings on the phone and every upload fails with a server error; two recaps',
+    title: 'Activity log: uploads failing',
+    page: 'lib/pages/activity/activity_log_page.dart (ActivityLogPage)',
+    state: '56 recordings on the phone and every upload fails with a server error',
     run: (a) async {
       final sync = _SyncAuditProvider(failing: true, wals: [
         for (var i = 0; i < 56; i++) _wal(_at(0, 8, i), 1, WalStatus.miss),
       ]);
       await a.pump(
-        ActivityPage(
-          seen: _seenYesterday(),
-          loadRecaps: () async => (items: _recaps, ok: true),
+        ActivityLogPage(
           loadChanges: ({cursor}) async => ApiSuccess(_changes),
           probeDreamReport: () async => false,
         ),
@@ -586,7 +552,7 @@ final offlineProcessingScenarios = <AuditScenario>[
         providers: [ChangeNotifierProvider<SyncProvider>.value(value: sync)],
       );
       expect(find.text("Uploads aren't going through"), findsOneWidget);
-      await a.shot('Activity lists failing uploads');
+      await a.shot('Failing uploads are listed in the Activity log, not on Home');
     },
   ),
   AuditScenario(

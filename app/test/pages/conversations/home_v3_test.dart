@@ -32,9 +32,8 @@ import 'package:omi/backend/schema/folder.dart';
 import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/review.dart' show ReviewChangesPage;
-import 'package:omi/pages/activity/activity_page.dart';
+import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/conversations/home/home_prompt_slot.dart';
-import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
@@ -56,6 +55,7 @@ import 'package:omi/pages/conversations/widgets/empty_conversations.dart';
 import 'package:omi/pages/conversations/home/home_live_rows.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/home/home_model.dart';
+import 'package:omi/pages/conversations/home/home_locked_row.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/pages/conversations/widgets/conversation_state_tile.dart';
@@ -88,13 +88,14 @@ import 'package:omi/services/conversation_summary_stream.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/services/wals/wal.dart' show Wal;
 import 'package:omi/services/wals/wal_interfaces.dart';
-import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart' show ConversationTab;
 
 import '../../helpers/sfpro_font_fixtures.dart';
+import '../../helpers/transcription_hold_wire.dart';
+import '../../support/recording_analytics.dart';
 
 // v3 Home (recordings and conversations), on the hermetic fixture of perf/scroll_home_notify_test.dart.
 
@@ -354,41 +355,6 @@ class _LiveCapture extends CaptureProvider {
   }
 }
 
-class _RecordingAdapter implements AnalyticsAdapter {
-  final events = <String>[];
-  bool initialized = false;
-
-  @override
-  bool get isInitialized => initialized;
-
-  @override
-  Future<void> init() async => initialized = true;
-
-  @override
-  void identify({required String userId, Map<String, Object>? userProperties}) {}
-
-  @override
-  void alias({required String newUserId}) {}
-
-  @override
-  void track({required String eventName, Map<String, Object>? properties}) => events.add(eventName);
-
-  @override
-  void setInteractionContext({String? screenName, required String target}) {}
-
-  @override
-  void registerSuperProperties(Map<String, Object> properties) {}
-
-  @override
-  void enable() {}
-
-  @override
-  void disable() {}
-
-  @override
-  void reset() {}
-}
-
 final _now = DateTime(2026, 11, 16, 12, 30);
 
 ServerConversation _conversation(String id, DateTime start, String title,
@@ -396,10 +362,12 @@ ServerConversation _conversation(String id, DateTime start, String title,
         ConversationStatus status = ConversationStatus.completed,
         Duration length = const Duration(minutes: 25),
         DateTime? lastSpeech,
-        List<TranscriptSegment> segments = const []}) =>
+        List<TranscriptSegment> segments = const [],
+        bool summaryRetryable = false}) =>
     ServerConversation(
       id: id,
       status: status,
+      summaryRetryable: summaryRetryable,
       speakerResolution: const ConversationSpeakers(status: 'resolved', participantSpeakerIds: [0]),
       createdAt: start,
       startedAt: start,
@@ -821,6 +789,8 @@ void _galleryRows(_Home home) {
       _conversation('g-failed', DateTime(2026, 11, 16, 10, 0), 'Vendor call',
           v3: const ConversationV3Fields(kind: 'conversation', tileState: ConversationTileState.failed)),
       _conversation('g-done', DateTime(2026, 11, 16, 9, 0), 'Standup', v3: _done),
+      // Its summary failed: a plain row on Home; Try Again is in the Activity log (David, 2026-12-06).
+      _conversation('g-summary-failed', DateTime(2026, 11, 16, 8, 45), 'Weekly 1:1', v3: _done, summaryRetryable: true),
       locked('g-locked-1', DateTime(2026, 11, 16, 8, 10)),
       locked('g-locked-2', DateTime(2026, 11, 16, 7, 30)),
       _conversation('g-yesterday', DateTime(2026, 11, 15, 15, 0), 'Design review', v3: _done),
@@ -837,6 +807,7 @@ final _gallerySaved = [
 ];
 
 void main() {
+  late RecordingAnalytics analytics;
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() async {
     AnalyticsManager.resetForTesting();
@@ -845,7 +816,8 @@ void main() {
     await SharedPreferencesUtil.init();
     PlatformManager.initializeForLocalHarness();
     VisibilityDetectorController.instance.updateInterval = Duration.zero;
-    AnalyticsManager.configure(_RecordingAdapter());
+    analytics = RecordingAnalytics();
+    AnalyticsManager.configure(analytics.adapter);
     await AnalyticsManager.init();
   });
   tearDown(() {
@@ -3258,6 +3230,8 @@ void main() {
           expect(find.text('2 recordings waiting'), findsOneWidget);
           // Anything that needs the reader is in Activity (SCA-5226).
           expect(find.text('Vendor call'), findsNothing);
+          expect(find.text('Weekly 1:1'), findsOneWidget, reason: 'a failed summary stays on Home as a plain row');
+          expect(find.text('Summary failed'), findsNothing, reason: 'its Try Again is in the Activity log');
           expect(
               find.byWidgetPredicate((w) => w is RecordingListItem && w.recording.id != 's-processing'), findsNothing);
           expect(find.byWidgetPredicate((w) => w is RecordingListItem && w.recording.id == 's-processing'),
@@ -3280,8 +3254,7 @@ void main() {
       });
     }
 
-    testWidgets('Activity holds what needs the reader: the failed conversation and recordings on this phone',
-        (tester) async {
+    testWidgets('the Activity log holds the failed conversation and recordings on this phone', (tester) async {
       await withClock(Clock.fixed(_now), () async {
         final home = await pumpGallery(tester, Brightness.dark, size: const Size(393, 852));
         final store = PendingWorkStore(
@@ -3289,10 +3262,9 @@ void main() {
           loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
         );
         unawaited(Navigator.of(tester.element(find.byType(ConversationsPage))).push(MaterialPageRoute<void>(
-            builder: (_) => ActivityPage(
+            builder: (_) => ActivityLogPage(
                   pendingWork: store,
                   probeDreamReport: () async => false,
-                  loadRecaps: () async => (items: <DailySummary>[], ok: true),
                   loadChanges: ({cursor}) async => const ApiSuccess(ReviewChangesPage(changes: [])),
                 ))));
         for (var i = 0; i < 6; i++) {
@@ -3569,6 +3541,43 @@ void main() {
       });
     });
   });
+
+  for (final showPlans in [true, false]) {
+    testWidgets('Home held-audio row emits only when it offers Unlock (plans=$showPlans)', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        final startedAt = _now.subtract(const Duration(hours: 2)).millisecondsSinceEpoch ~/ 1000;
+        final usage = UsageProvider()
+          ..debugSetSubscription(allowanceSubscription(showSubscriptionUi: showPlans, heldAudio: {
+            'state': 'paused',
+            'seconds': 500,
+            'count': 2,
+            'reset_at': startedAt + 100000,
+            'retain_live': true,
+            'recordings': [
+              {'id': 'held-1', 'started_at': startedAt, 'seconds': 300},
+              {'id': 'held-2', 'started_at': startedAt - 600, 'seconds': 200},
+            ],
+          }));
+        addTearDown(usage.dispose);
+        final home = await _pumpHome(tester, v3: true, usage: usage);
+        final row = find.byType(HomeLockedRowView);
+        expect(row, findsOneWidget);
+        await tester.ensureVisible(row);
+        await tester.pump();
+        expect(find.descendant(of: row, matching: find.text('Unlock')), showPlans ? findsOneWidget : findsNothing);
+        if (showPlans) {
+          analytics.expectSingle('Allowance Block Shown', {
+            'source': 'held_audio',
+            'current_plan': 'basic',
+            'reason': 'plan_allowance_exhausted',
+          });
+        } else {
+          expect(analytics.propertiesOf('Allowance Block Shown'), isEmpty);
+        }
+        await _dispose(tester, home);
+      });
+    });
+  }
 
   group('prompt slot yields to a locked row only when it is today\'s', () {
     ServerConversation locked(String id, DateTime at) => ServerConversation(

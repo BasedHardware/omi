@@ -84,8 +84,14 @@ WITH latest AS (
     CAST(ROUND(CAST(all_in_usd AS NUMERIC) * 100) AS INT64) AS all_in_cents,
     variable_margin_pct, all_in_margin_pct,
     variable_usd_7d, all_in_usd_7d, revenue_day_usd_7d,
-    variable_margin_pct_7d, all_in_margin_pct_7d
-  FROM \`based-hardware.omi_finops.margin_daily\`
+    variable_margin_pct_7d, all_in_margin_pct_7d,
+    -- Option A fields (reader-first safe against older margin_daily view revisions).
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.fixed_cloud_usd') AS FLOAT64) AS fixed_cloud_usd,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.fixed_cloud_usd_7d') AS FLOAT64) AS fixed_cloud_usd_7d,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.trial_credit_usd_day') AS FLOAT64) AS trial_credit_usd_day,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.trial_adjusted_variable_margin_pct') AS FLOAT64) AS trial_adjusted_variable_margin_pct,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.trial_adjusted_variable_margin_pct_7d') AS FLOAT64) AS trial_adjusted_variable_margin_pct_7d
+  FROM \`based-hardware.omi_finops.margin_daily\` AS m
   WHERE ${WINDOW}
 ), matched_plans AS (
   SELECT FORMAT_DATE('%F', p.date) AS day, p.segment, p.component, p.usd, p.run_id
@@ -104,7 +110,9 @@ SELECT TO_JSON_STRING(STRUCT(
           variable_usd, all_in_usd, memo_usd, mrr_usd, revenue_day_usd,
           variable_cents, all_in_cents, variable_margin_pct, all_in_margin_pct,
           variable_usd_7d, all_in_usd_7d, revenue_day_usd_7d,
-          variable_margin_pct_7d, all_in_margin_pct_7d
+          variable_margin_pct_7d, all_in_margin_pct_7d,
+          fixed_cloud_usd, fixed_cloud_usd_7d, trial_credit_usd_day,
+          trial_adjusted_variable_margin_pct, trial_adjusted_variable_margin_pct_7d
         FROM margin ORDER BY day) AS margin,
   ARRAY(SELECT AS STRUCT day, segment, component, usd, run_id
         FROM matched_plans ORDER BY day, segment, component) AS plans,
@@ -148,6 +156,11 @@ export interface LedgerMarginDay {
   revenueDayUsd7d: number | null;
   variableMarginPct7d: number | null;
   allInMarginPct7d: number | null;
+  fixedCloudUsd?: number | null;
+  fixedCloudUsd7d?: number | null;
+  trialCreditUsdDay?: number | null;
+  trialAdjustedVariableMarginPct?: number | null;
+  trialAdjustedVariableMarginPct7d?: number | null;
 }
 
 export interface LedgerPlanCost {
@@ -232,6 +245,15 @@ export function parseMarginDaily(rows: Raw[]): LedgerMarginDay[] {
         revenueDayUsd7d: num(r.revenue_day_usd_7d),
         variableMarginPct7d: num(r.variable_margin_pct_7d),
         allInMarginPct7d: num(r.all_in_margin_pct_7d),
+        fixedCloudUsd: num(r.fixed_cloud_usd),
+        fixedCloudUsd7d: num(r.fixed_cloud_usd_7d),
+        trialCreditUsdDay: num(r.trial_credit_usd_day),
+        trialAdjustedVariableMarginPct: num(
+          r.trial_adjusted_variable_margin_pct
+        ),
+        trialAdjustedVariableMarginPct7d: num(
+          r.trial_adjusted_variable_margin_pct_7d
+        ),
       },
     ];
   });
