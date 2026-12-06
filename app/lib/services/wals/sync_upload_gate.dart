@@ -86,8 +86,12 @@ class SyncUploadGate {
   final Mutex _uploadMutex = Mutex();
   Future<bool>? _reconciliation;
 
-  bool isRecordingWaiting({String? recordingGroup, String? filePath}) =>
-      _recordingWaits.isWaiting(RecordingWaitDeferrals.key(recordingGroup: recordingGroup, filePath: filePath));
+  bool get hasActiveRecordingWaits => _recordingWaits.hasActiveWaits;
+
+  bool isRecordingWaiting({String? recordingGroup, String? filePath}) {
+    if (!_recordingWaits.hasActiveWaits) return false;
+    return _recordingWaits.isWaiting(RecordingWaitDeferrals.key(recordingGroup: recordingGroup, filePath: filePath));
+  }
 
   static String _defaultAttemptId() => const Uuid().v4();
 

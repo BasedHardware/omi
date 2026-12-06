@@ -67,8 +67,31 @@ class WalCoverageWaits {
     return remainingMs > 0 && remainingMs <= const Duration(minutes: 90).inMilliseconds;
   }
 
+  static final _emptyIndex = _CoverageIndex(const {}, const {});
+
+  /// Zero-allocation basename matching `Uri.file(filePath).pathSegments.last`
+  /// for POSIX and Windows paths (spaces, `%`, relative paths, trailing
+  /// separators, `.` / `..`), without allocating a `Uri` or `List<String>`.
+  static String basename(String filePath) {
+    final len = filePath.length;
+    if (len == 0) return '';
+    var start = 0;
+    for (var i = len - 1; i >= 0; i--) {
+      final c = filePath.codeUnitAt(i);
+      if (c == 0x2F || c == 0x5C) {
+        start = i + 1;
+        break;
+      }
+    }
+    if (start == len) return '';
+    final segLen = len - start;
+    if (segLen == 1 && filePath.codeUnitAt(start) == 0x2E) return '';
+    if (segLen == 2 && filePath.codeUnitAt(start) == 0x2E && filePath.codeUnitAt(start + 1) == 0x2E) return '';
+    return start == 0 ? filePath : filePath.substring(start);
+  }
+
   _CoverageIndex _load(String owner) {
-    if (owner.isEmpty) return _CoverageIndex({}, {});
+    if (owner.isEmpty) return _emptyIndex;
     final key = _ownerKey(owner);
     final raw = _read(key);
     if (_cachedKey == key && _cachedRaw == raw && _cachedIndex != null) return _cachedIndex!;
@@ -115,11 +138,20 @@ class WalCoverageWaits {
   static int _nextRecovery(Map<dynamic, dynamic> value) =>
       value['nextRecovery'] is int ? value['nextRecovery'] as int : 0;
 
+  bool hasAnyTracked(String owner) => owner.isNotEmpty && _load(owner).files.isNotEmpty;
+
   bool hasTrackedName(String owner, String name) {
     if (owner.isEmpty) return false;
     final files = _load(owner).files;
     if (files.isEmpty) return false;
     return files.containsKey(_nameKey(name));
+  }
+
+  bool hasTrackedFilePath(String owner, String? filePath) {
+    if (filePath == null || filePath.isEmpty || owner.isEmpty) return false;
+    final files = _load(owner).files;
+    if (files.isEmpty) return false;
+    return files.containsKey(_nameKey(basename(filePath)));
   }
 
   bool recoveryDue(String owner, String name) {
@@ -130,10 +162,30 @@ class WalCoverageWaits {
     return wait != null && _nowMs >= recoveryAt(name, wait.firstMs);
   }
 
+  bool recoveryDueForFilePath(String owner, String? filePath) {
+    if (filePath == null || filePath.isEmpty || owner.isEmpty) return false;
+    final files = _load(owner).files;
+    if (files.isEmpty) return false;
+    final name = basename(filePath);
+    final wait = files[_nameKey(name)]?.wait;
+    return wait != null && _nowMs >= recoveryAt(name, wait.firstMs);
+  }
+
   bool isPaced(String owner, String name) {
     if (owner.isEmpty) return false;
     final files = _load(owner).files;
     if (files.isEmpty) return false;
+    return _isPacedIn(files, name);
+  }
+
+  bool isPacedFilePath(String owner, String? filePath) {
+    if (filePath == null || filePath.isEmpty || owner.isEmpty) return false;
+    final files = _load(owner).files;
+    if (files.isEmpty) return false;
+    return _isPacedIn(files, basename(filePath));
+  }
+
+  bool _isPacedIn(Map<String, ({String id, CoverageWait wait})> files, String name) {
     final wait = files[_nameKey(name)]?.wait;
     if (wait == null) return false;
     final now = _nowMs;
