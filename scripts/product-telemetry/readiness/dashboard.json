@@ -439,6 +439,54 @@
         "x": 0,
         "y": 82
       },
+      "name": "Manually ended · time to each batch checkpoint · median",
+      "description": "Median minutes from last recorded speech to each checkpoint, only for conversations a person closed with End. Same calculation and clock as the batch checkpoint chart, which covers conversations that ended by themselves. Each stage counts conversations with matched batch audio and a timestamp for that stage. No upper time limit. Data through @@cutoff_label@@.",
+      "sql": "manual-end-batch-checkpoints",
+      "parameters": {
+        "stat": "p50_seconds"
+      },
+      "visual": "time-to-each-batch-checkpoint-median",
+      "timeline": true
+    },
+    {
+      "layout": {
+        "h": 6,
+        "w": 4,
+        "x": 4,
+        "y": 82
+      },
+      "name": "Manually ended · time to each batch checkpoint · P90",
+      "description": "P90 minutes from last recorded speech to each checkpoint, only for conversations a person closed with End. Same calculation and clock as the batch checkpoint chart, which covers conversations that ended by themselves. Each stage counts conversations with matched batch audio and a timestamp for that stage. No upper time limit. Data through @@cutoff_label@@.",
+      "sql": "manual-end-batch-checkpoints",
+      "parameters": {
+        "stat": "p90_seconds"
+      },
+      "visual": "time-to-each-batch-checkpoint-median",
+      "timeline": true
+    },
+    {
+      "layout": {
+        "h": 6,
+        "w": 4,
+        "x": 8,
+        "y": 82
+      },
+      "name": "Manually ended · time to each batch checkpoint · P99",
+      "description": "P99 minutes from last recorded speech to each checkpoint, only for conversations a person closed with End. Same calculation and clock as the batch checkpoint chart, which covers conversations that ended by themselves. Each stage counts conversations with matched batch audio and a timestamp for that stage. No upper time limit. Data through @@cutoff_label@@.",
+      "sql": "manual-end-batch-checkpoints",
+      "parameters": {
+        "stat": "p99_seconds"
+      },
+      "visual": "time-to-each-batch-checkpoint-median",
+      "timeline": true
+    },
+    {
+      "layout": {
+        "h": 6,
+        "w": 4,
+        "x": 0,
+        "y": 88
+      },
       "name": "After End · time to each stage · median",
       "description": "Median minutes from the End request reaching the server to each stage, for conversations a person closed with End. Conversation ready is the later of the card and the stored transcript; post-processing is delivery to apps and integrations. History starts Dec 3, 2026. The latest period lacks its slowest Ends. Data through @@cutoff_label@@.",
       "sql": "after-end-time-to-each-stage",
@@ -453,7 +501,7 @@
         "h": 6,
         "w": 4,
         "x": 4,
-        "y": 82
+        "y": 88
       },
       "name": "After End · time to each stage · P90",
       "description": "P90 minutes from the End request reaching the server to each stage, for conversations a person closed with End. Conversation ready is the later of the card and the stored transcript; post-processing is delivery to apps and integrations. History starts Dec 3, 2026. The latest period lacks its slowest Ends. Data through @@cutoff_label@@.",
@@ -469,7 +517,7 @@
         "h": 6,
         "w": 4,
         "x": 8,
-        "y": 82
+        "y": 88
       },
       "name": "After End · time to each stage · P99",
       "description": "P99 minutes from the End request reaching the server to each stage, for conversations a person closed with End. Conversation ready is the later of the card and the stored transcript; post-processing is delivery to apps and integrations. History starts Dec 3, 2026. The latest period lacks its slowest Ends. Data through @@cutoff_label@@.",
@@ -485,7 +533,7 @@
         "h": 6,
         "w": 6,
         "x": 0,
-        "y": 88
+        "y": 94
       },
       "name": "After End · conversation ready (card and transcript)",
       "description": "Minutes from the End request reaching the server until the card exists and its transcript is stored, for conversations a person closed with End. Each line is a fixed statistic, log scale; already stored at End counts as zero. Only Ends with a stored End time are timed. The latest period lacks its slowest Ends until a later refresh. Data through @@cutoff_label@@.",
@@ -501,7 +549,7 @@
         "h": 6,
         "w": 6,
         "x": 6,
-        "y": 88
+        "y": 94
       },
       "name": "After End · title",
       "description": "Minutes from the End request reaching the server until the conversation has its first valid title, for conversations a person closed with End. Each line is a fixed statistic, log scale; already titled at End counts as zero. Only Ends with a stored End time are timed. The latest period lacks its slowest Ends until a later refresh. Data through @@cutoff_label@@.",
@@ -517,7 +565,7 @@
         "h": 6,
         "w": 6,
         "x": 0,
-        "y": 94
+        "y": 100
       },
       "name": "After End · summary",
       "description": "Minutes from the End request reaching the server until the summary is stored, for conversations a person closed with End. Each line is a fixed statistic, log scale. Only Ends with a stored End time are timed. The latest period lacks its slowest Ends until a later refresh. Data through @@cutoff_label@@.",
@@ -533,7 +581,7 @@
         "h": 6,
         "w": 6,
         "x": 6,
-        "y": 94
+        "y": 100
       },
       "name": "After End · post-processing (apps and integrations)",
       "description": "Minutes from the End request reaching the server until the finished conversation is delivered to the person's apps and integrations, the last step the row records. Each line is a fixed statistic, log scale. Only Ends with a stored End time are timed. The latest period lacks its slowest Ends until a later refresh. Data through @@cutoff_label@@.",
@@ -549,7 +597,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 100
+        "y": 106
       },
       "name": "Where time goes before five-minute readiness",
       "description": "Each rate uses the path and denominator on its row. Unknown timing stays in the denominator. Batch and fallback transcript counts add to metric 2. Record creation and transcript can happen in either order. The final all-paths row equals metric 3. Today and trailing seven days end at the dashboard snapshot cutoff.",
@@ -561,7 +609,7 @@
         "h": 5,
         "w": 12,
         "x": 0,
-        "y": 108
+        "y": 114
       },
       "body": "### Where we still need timing\n\n**Capture and upload.** Link the device’s last speech, file seal and first upload attempt to the server’s existing upload-arrival timestamp. Count eligible capture windows even when they never produce a Home record.\n\n**Batch and live transcription.** Link the first worker lease and result to each audio piece to separate queue wait from processing. For live audio, link the last required frame received, final words returned and transcript written.\n\n**Conversation builder.** Link the first eligible wake and first pass to the existing record-creation timestamp using stable capture, recording and conversation IDs. Track intentional settling separately from queue time.\n\nUse the original event time and deduplicate retries. The Home render is a separate client-side measure."
     },
@@ -570,7 +618,7 @@
         "h": 5,
         "w": 6,
         "x": 0,
-        "y": 113
+        "y": 119
       },
       "name": "Readiness by rollout group",
       "description": "All audio, in New York time. Compare the reliability-flag rollout group with its matched control. Each line uses the selected definition within its own group. Snapshot covers @@coverage@@. Boundary periods are partial.",
@@ -585,7 +633,7 @@
         "h": 5,
         "w": 6,
         "x": 6,
-        "y": 113
+        "y": 119
       },
       "name": "Readiness at the five-minute deadline",
       "description": "All audio. Transcript mode also shows how long late transcripts took. Record and combined modes split each window into ready and missed.",
@@ -598,7 +646,7 @@
         "h": 6,
         "w": 12,
         "x": 0,
-        "y": 118
+        "y": 124
       },
       "name": "Which deadline did we miss?",
       "description": "Percentage points of the selected metric missed for each reason. Transcript misses use one observed reason per conversation. Combined adds records that arrived late despite an on-time transcript. Record creation only identifies a missed creation deadline.",
@@ -609,7 +657,7 @@
     {
       "layout": {
         "x": 0,
-        "y": 124,
+        "y": 130,
         "w": 12,
         "h": 2
       },
@@ -618,7 +666,7 @@
     {
       "layout": {
         "x": 0,
-        "y": 126,
+        "y": 132,
         "w": 6,
         "h": 5
       },
@@ -636,7 +684,7 @@
     {
       "layout": {
         "x": 6,
-        "y": 126,
+        "y": 132,
         "w": 6,
         "h": 5
       },
@@ -654,7 +702,7 @@
     {
       "layout": {
         "x": 0,
-        "y": 131,
+        "y": 137,
         "w": 6,
         "h": 5
       },
@@ -672,7 +720,7 @@
     {
       "layout": {
         "x": 6,
-        "y": 131,
+        "y": 137,
         "w": 6,
         "h": 5
       },
@@ -690,7 +738,7 @@
     {
       "layout": {
         "x": 0,
-        "y": 136,
+        "y": 142,
         "w": 6,
         "h": 5
       },
@@ -708,7 +756,7 @@
     {
       "layout": {
         "x": 6,
-        "y": 136,
+        "y": 142,
         "w": 6,
         "h": 5
       },
@@ -726,7 +774,7 @@
     {
       "layout": {
         "x": 0,
-        "y": 141,
+        "y": 147,
         "w": 12,
         "h": 8
       },
@@ -738,7 +786,7 @@
     {
       "layout": {
         "x": 0,
-        "y": 149,
+        "y": 155,
         "w": 12,
         "h": 2
       },
@@ -748,7 +796,7 @@
     {
       "layout": {
         "x": 0,
-        "y": 151,
+        "y": 157,
         "w": 3,
         "h": 5
       },
@@ -761,7 +809,7 @@
     {
       "layout": {
         "x": 3,
-        "y": 151,
+        "y": 157,
         "w": 3,
         "h": 5
       },
@@ -774,7 +822,7 @@
     {
       "layout": {
         "x": 6,
-        "y": 151,
+        "y": 157,
         "w": 3,
         "h": 5
       },
@@ -787,7 +835,7 @@
     {
       "layout": {
         "x": 9,
-        "y": 151,
+        "y": 157,
         "w": 3,
         "h": 5
       },
