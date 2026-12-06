@@ -523,7 +523,11 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
     checker_input="$status_dir/checker-files.txt"
     : > "$checker_input"
     for test_path in "${selected_tests[@]}"; do
-      printf '%s\n' "${test_path%%::*}" >> "$checker_input"
+      normalized="${test_path%%::*}"
+      if [[ "$normalized" == /* ]] && rel_norm="$(backend_relative_path "$normalized" 2>/dev/null)"; then
+        normalized="$rel_norm"
+      fi
+      printf '%s\n' "$normalized" >> "$checker_input"
     done
 
     if [[ -f "$checker_script" ]]; then
@@ -542,6 +546,9 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
           entry="${entry#"${entry%%[![:space:]]*}"}"
           entry="${entry%"${entry##*[![:space:]]}"}"
           [[ -n "$entry" ]] || continue
+          if [[ "$entry" == /* ]] && rel_entry="$(backend_relative_path "$entry" 2>/dev/null)"; then
+            entry="$rel_entry"
+          fi
           entry="${entry#./}"
           entry="${entry#backend/}"
           isolate_entries+="$entry"$'\n'
@@ -554,9 +561,15 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
 
     for test_path in "${selected_tests[@]}"; do
       normalized="${test_path%%::*}"
+      if [[ "$normalized" == /* ]] && rel_norm="$(backend_relative_path "$normalized" 2>/dev/null)"; then
+        normalized="$rel_norm"
+      fi
       normalized="${normalized#./}"
       normalized="${normalized#backend/}"
-      if [[ "$isolate_everything" == "1" || "$isolate_entries" == *$'\n'"$normalized"$'\n'* ]]; then
+      # Files outside backend/tests/ (e.g. testing/e2e/* with its own conftest, or
+      # external absolute paths) are not policed by the unit-test stub checker and
+      # always run in per-file isolation.
+      if [[ "$isolate_everything" == "1" || "$normalized" != tests/* || "$isolate_entries" == *$'\n'"$normalized"$'\n'* ]]; then
         isolated_tests+=("$test_path")
       else
         batched_tests+=("$test_path")
@@ -667,11 +680,22 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
 
   # GNU timeout is available on CI; keep macOS/Bash 3 hosts without it on
   # the existing execution path. Include Python so the array is never empty
-  # (empty array expansion under set -u fails on Bash 3).
+  # (empty array expansion under set -u fails on Bash 3). Chunks execute up to
+  # batch_chunk_size files in one process, so they carry their own budget
+  # (default 3x file_budget, matching CI's 900s shard step ceiling).
   file_budget="${BACKEND_UNIT_FILE_BUDGET_SECONDS:-300}"
+  if [[ -n "${BACKEND_UNIT_CHUNK_BUDGET_SECONDS:-}" ]]; then
+    chunk_budget="$BACKEND_UNIT_CHUNK_BUDGET_SECONDS"
+  elif [[ "$file_budget" =~ ^[0-9]+$ ]]; then
+    chunk_budget=$((file_budget * 3))
+  else
+    chunk_budget="$file_budget"
+  fi
   runner=("$PYTHON_BIN")
+  chunk_runner=("$PYTHON_BIN")
   if command -v timeout >/dev/null 2>&1; then
     runner=(timeout --signal=TERM --kill-after=30s "${file_budget}s" "$PYTHON_BIN")
+    chunk_runner=(timeout --signal=TERM --kill-after=30s "${chunk_budget}s" "$PYTHON_BIN")
   fi
 
   httpserver_fixture_pattern='(^|[^[:alnum:]_])httpserver'
@@ -759,12 +783,12 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
         fi
         chunk_started=$SECONDS
         set +e
-        "${runner[@]}" -m pytest "${chunk_pytest_args[@]}" "${chunk_files[@]}" 2>&1 | tee "$chunk_log"
+        "${chunk_runner[@]}" -m pytest "${chunk_pytest_args[@]}" "${chunk_files[@]}" 2>&1 | tee "$chunk_log"
         status="${PIPESTATUS[0]}"
         set -e
         echo "BACKEND-UNIT-CHUNK-WALL $((SECONDS - chunk_started))s chunk-$chunk_num ($chunk_len files)"
         if [[ "$status" -eq 124 ]]; then
-          echo "::error title=Backend unit chunk timed out::chunk $chunk_num ($chunk_len file(s)) exceeded ${file_budget}s (TERM, then KILL) and was terminated"
+          echo "::error title=Backend unit chunk timed out::chunk $chunk_num ($chunk_len file(s)) exceeded ${chunk_budget}s (TERM, then KILL) and was terminated"
         fi
         # Exit 5 means "collected nothing", which legitimately means every test was
         # deselected by the marker. Guard against crashed/aborted runs exiting 5.
@@ -821,7 +845,16 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
         grep -E '^(FAILED|ERROR|BACKEND-UNIT-FAILED-FILE) ' "$chunk_log" 2>/dev/null |
           awk '{print $2}' | sed 's/::.*$//' | grep -E '\.py$' | sort -u || true
       )"
-      if [[ -n "$chunk_failed_files" ]]; then
+      if [[ "$status" -eq 124 ]]; then
+        batch_unattributed=1
+        echo "Backend unit chunk $chunk_num timed out after ${chunk_budget}s (status 124)."
+        if [[ -f "$chunk_file_list" ]]; then
+          while IFS= read -r chunk_member; do
+            [[ -n "$chunk_member" ]] || continue
+            failed_test_paths+=("$chunk_member")
+          done < "$chunk_file_list"
+        fi
+      elif [[ -n "$chunk_failed_files" ]]; then
         while IFS= read -r chunk_failed_path; do
           [[ -n "$chunk_failed_path" ]] || continue
           echo "::error title=Backend unit file failed::$chunk_failed_path failed in chunk $chunk_num"

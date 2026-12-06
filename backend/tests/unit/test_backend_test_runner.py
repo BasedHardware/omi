@@ -670,6 +670,93 @@ def test_shipped_checker_isolates_direct_and_helper_offenders(tmp_path):
     assert "Partition: 2 file(s) in 1 chunk(s) of up to 20, 2 file(s) in per-file isolation." in result.stdout
 
 
+def test_absolute_offender_and_non_unit_paths_are_isolated(tmp_path):
+    """Absolute paths in BACKEND_UNIT_TEST_FILE_LIST and non-tests/ paths must not fail open into chunks."""
+    abs_offender = (BACKEND_DIR / "tests/unit/test_tools_router.py").resolve()
+    abs_clean = (BACKEND_DIR / "tests/unit/test_goals_sort_missing_created_at.py").resolve()
+    selected_tests = tmp_path / "selected-tests.txt"
+    selected_tests.write_text(
+        f"{abs_offender}\n"
+        f"{abs_clean}\n"
+        "testing/e2e/test_canonical_memory_pipeline.py\n"
+        "tests/unit/test_goals_id_fallback.py\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    invocation_log = tmp_path / "invocations.txt"
+
+    result = subprocess.run(
+        bash_command(TEST_RUNNER, cwd=BACKEND_DIR),
+        cwd=BACKEND_DIR,
+        env=os.environ
+        | {
+            "PYTHON": bash_path(_recording_python(tmp_path, real_checker=True), cwd=BACKEND_DIR),
+            "BACKEND_UNIT_TEST_FILE_LIST": bash_path(selected_tests, cwd=BACKEND_DIR),
+            "BACKEND_PYTEST_WORKERS": "2",
+            "BACKEND_PYTEST_PARALLEL_SESSION": "1",
+            "INVOCATION_LOG": bash_path(invocation_log, cwd=BACKEND_DIR),
+        },
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+
+    assert result.returncode == 0, result.stderr
+    invocations = invocation_log.read_text(encoding="utf-8").splitlines()
+    # 1 isolated absolute offender + 1 isolated testing/e2e file + 1 chunk of 2 clean files = 3 invocations.
+    assert len(invocations) == 3, invocations
+    for isolated in (str(abs_offender), "testing/e2e/test_canonical_memory_pipeline.py"):
+        matches = [line for line in invocations if isolated in line]
+        assert len(matches) == 1, (isolated, invocations)
+        assert "test_goals_id_fallback.py" not in matches[0]
+    batched = [line for line in invocations if "test_goals_id_fallback.py" in line]
+    assert len(batched) == 1
+    assert str(abs_clean) in batched[0]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Unix timeout chunk budget probe")
+def test_chunk_budget_is_independent_of_file_budget_and_reports_timeout_cleanly(tmp_path):
+    import shutil
+
+    if shutil.which("timeout") is None:
+        pytest.skip("GNU timeout is unavailable")
+    selected = tmp_path / "selected.txt"
+    selected.write_text("tests/unit/test_clean_a.py\ntests/unit/test_clean_b.py\n", encoding="utf-8", newline="\n")
+    fake_python = tmp_path / "fake-python"
+    _write_executable(
+        fake_python,
+        "#!/bin/bash\n"
+        'if [[ "${1:-}" == *check_module_stub_pollution.py ]]; then exit 0; fi\n'
+        'if [[ "${1:-}" == "-c" ]]; then exit 0; fi\n'
+        'if [[ "${1:-}" == "-m" && "${2:-}" == "pytest" ]]; then exec sleep 2; fi\n'
+        "exit 0\n",
+    )
+    subprocess.run([str(fake_python), "-c", "probe"], check=True, capture_output=True, timeout=5)
+    result = subprocess.run(
+        ["/bin/bash", str(TEST_RUNNER)],
+        cwd=BACKEND_DIR,
+        env=os.environ
+        | {
+            "PYTHON": str(fake_python),
+            "BACKEND_UNIT_TEST_FILE_LIST": str(selected),
+            "BACKEND_PYTEST_WORKERS": "1",
+            "BACKEND_PYTEST_PARALLEL_SESSION": "1",
+            "BACKEND_UNIT_FILE_BUDGET_SECONDS": "10",
+            "BACKEND_UNIT_CHUNK_BUDGET_SECONDS": "0.1",
+        },
+        text=True,
+        capture_output=True,
+        timeout=10,
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Backend unit chunk timed out::chunk 1 (2 file(s)) exceeded 0.1s" in result.stdout
+    assert "Backend unit chunk 1 timed out after 0.1s (status 124)." in result.stdout
+    assert "BACKEND_PYTEST_PARALLEL_SESSION=0" in result.stdout
+    assert "echo tests/unit/test_clean_a.py >> /tmp/omi-backend-unit-failures.txt" in result.stdout
+    assert "echo tests/unit/test_clean_b.py >> /tmp/omi-backend-unit-failures.txt" in result.stdout
+
+
 @pytest.mark.skipif(os.name == 'nt', reason='Unix timeout and Bash 3 fallback probes')
 @pytest.mark.parametrize('with_timeout', [True, False])
 def test_file_budget_bounds_hang_and_preserves_no_timeout_fallback(tmp_path, with_timeout):

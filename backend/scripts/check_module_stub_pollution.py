@@ -566,6 +566,59 @@ def _is_sys_meta_path_mutation(tree: ast.Module, sys_aliases: set[str]) -> list[
     return lines
 
 
+def _stmt_imports_app_main(node: ast.stmt) -> bool:
+    """True if a module-scope statement imports FastAPI ``main`` eagerly."""
+    if isinstance(node, ast.Import):
+        return any(alias.name == "main" or alias.name.startswith("main.") for alias in node.names)
+    if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module is not None:
+        return node.module == "main" or node.module.startswith("main.")
+    return False
+
+
+def _is_sys_modules_iterable(node: ast.AST, sys_aliases: set[str], modules_aliases: set[str]) -> bool:
+    if _is_sys_modules_expr(node, sys_aliases, modules_aliases):
+        return True
+    if isinstance(node, ast.Call):
+        if (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("keys", "items", "values")
+            and _is_sys_modules_expr(node.func.value, sys_aliases, modules_aliases)
+        ):
+            return True
+        if (
+            isinstance(node.func, ast.Name)
+            and node.func.id in ("list", "set", "tuple", "frozenset")
+            and len(node.args) == 1
+            and _is_sys_modules_iterable(node.args[0], sys_aliases, modules_aliases)
+        ):
+            return True
+    return False
+
+
+def _sys_modules_clean_slate_read_lines(
+    tree: ast.Module, sys_aliases: set[str], modules_aliases: set[str]
+) -> list[int]:
+    """Line numbers of tests asserting absence in or enumerating ``sys.modules``.
+
+    Lazy-import tests checking ``'mod' not in sys.modules`` or scanning
+    ``sys.modules`` for unloaded modules fail if an earlier file in a shared
+    chunk legitimately imported that module.
+    """
+    lines: list[int] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare):
+            for op, comp in zip(node.ops, node.comparators):
+                if isinstance(op, ast.NotIn) and _is_sys_modules_expr(comp, sys_aliases, modules_aliases):
+                    lines.append(node.lineno)
+        elif isinstance(node, (ast.For, ast.AsyncFor)):
+            if _is_sys_modules_iterable(node.iter, sys_aliases, modules_aliases):
+                lines.append(node.lineno)
+        elif isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            if any(_is_sys_modules_iterable(gen.iter, sys_aliases, modules_aliases) for gen in node.generators):
+                lines.append(node.lineno)
+    return sorted(set(lines))
+
+
 def _function_scope_direct_sys_modules_lines(
     tree: ast.Module, sys_aliases: set[str], modules_aliases: set[str]
 ) -> list[int]:
@@ -625,7 +678,11 @@ def _import_time_offender_lines(
     writers = _functions_that_write_sys_modules(tree, imported_funcs=imported_funcs, module_aliases=module_aliases)
     all_local_mutators = writers | imported_funcs
     for node in _iter_module_level_stmts(tree.body):
-        if _stmt_writes_sys_modules(node, sys_aliases, modules_aliases) or _stmt_mutates_isolate_env(node):
+        if (
+            _stmt_writes_sys_modules(node, sys_aliases, modules_aliases)
+            or _stmt_mutates_isolate_env(node)
+            or _stmt_imports_app_main(node)
+        ):
             lines.append(node.lineno)
             continue
         if all_local_mutators or module_aliases:
@@ -701,6 +758,7 @@ def main(argv: list[str] | None = None) -> int:
             return rc
 
     # Determine files to scan.
+    repo_root_resolved = REPO_ROOT.resolve()
     if args.files:
         listed = Path(args.files).read_text(encoding="utf-8").splitlines()
         files: list[Path] = []
@@ -708,11 +766,15 @@ def main(argv: list[str] | None = None) -> int:
             raw = raw.strip()
             if not raw:
                 continue
-            # Accept repo-relative (backend/tests/...) or backend-relative (tests/...) paths.
+            # Accept absolute, repo-relative (backend/tests/...), or backend-relative (tests/...) paths.
             cleaned = raw.split("::", 1)[0]
-            p = REPO_ROOT / cleaned
-            if not p.exists():
-                p = root / cleaned
+            candidate = Path(cleaned)
+            if candidate.is_absolute():
+                p = candidate
+            else:
+                p = REPO_ROOT / cleaned
+                if not p.exists():
+                    p = root / cleaned
             if p.suffix == ".py" and p.exists():
                 files.append(p)
     else:
@@ -723,7 +785,7 @@ def main(argv: list[str] | None = None) -> int:
     helper_cache: dict[Path, tuple[bool, set[str]]] = {}
     for path in files:
         try:
-            rel = path.resolve().relative_to(REPO_ROOT).as_posix()
+            rel = path.resolve().relative_to(repo_root_resolved).as_posix()
         except ValueError:
             continue
         # Only police files under backend/tests.
@@ -742,12 +804,16 @@ def main(argv: list[str] | None = None) -> int:
             continue
         if args.print_isolate_set:
             sys_aliases, modules_aliases = _collect_sys_aliases(tree)
-            if _import_time_offender_lines(
-                tree,
-                current_path=path.resolve(),
-                backend_root=root,
-                helper_cache=helper_cache,
-            ) or _function_scope_direct_sys_modules_lines(tree, sys_aliases, modules_aliases):
+            if (
+                _import_time_offender_lines(
+                    tree,
+                    current_path=path.resolve(),
+                    backend_root=root,
+                    helper_cache=helper_cache,
+                )
+                or _function_scope_direct_sys_modules_lines(tree, sys_aliases, modules_aliases)
+                or _sys_modules_clean_slate_read_lines(tree, sys_aliases, modules_aliases)
+            ):
                 printed = rel[len("backend/") :] if rel.startswith("backend/") else rel
                 print(printed)
         else:

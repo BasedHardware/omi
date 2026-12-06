@@ -95,7 +95,7 @@ def _is_real_package(module: ModuleType) -> bool:
         return False
     try:
         entries = list(pkg_path)
-    except TypeError:
+    except (TypeError, KeyError, AttributeError):
         return False
     return bool(entries) and any(isinstance(entry, str) and Path(entry).is_dir() for entry in entries)
 

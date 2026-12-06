@@ -47,16 +47,16 @@ done
 # A rotating full-suite slice only widens a changed-files selection.
 [ -z "$rotation_spec" ] || [ "$mode" = "--changed-files" ] || usage
 
-# Sharding: the suite's cost is per-file pytest process startup (measured
-# 2026-09-10, run 34430370667: 1126 files, one session each, 19m18s of a
-# 21m53s run, while only two files exceeded 4.5s of test time), and sharing
-# one pytest process across files is blocked by dense sys.modules
-# contamination (see the BACKEND_PYTEST_PARALLEL_SESSION measurement in
-# test.sh). CI therefore fans the SAME selection out to N parallel jobs;
-# each shard computes the same deterministic partition of the sorted file
-# list, so the union of the shards is exactly the full selection and every
-# file keeps its own process. Files are dealt heaviest-first to the least
-# loaded shard using measured per-file WALL weights
+# Sharding: the suite's historical bottleneck was per-file pytest process startup
+# (measured 2026-09-10, run 34430370667: 1126 files, one session each, 19m18s of a
+# 21m53s run, while only two files exceeded 4.5s of test time). test.sh now uses
+# scripts/check_module_stub_pollution.py --print-isolate-set to isolate mutating
+# offenders into their own processes and runs the clean complement in bounded
+# chunks (BACKEND_PYTEST_BATCH_CHUNK, default 20; BACKEND_PYTEST_PARALLEL_SESSION=0
+# restores per-file isolation). CI fans the SAME selection out to N parallel jobs;
+# each shard computes the same deterministic partition of the sorted file list, so
+# the union of the shards is exactly the full selection. Files are dealt
+# heaviest-first to the least loaded shard using measured per-file WALL weights
 # (backend_unit_shard_weights.tsv; unlisted files weigh DEFAULT_WEIGHT);
 # each shard's slice keeps that deal order, so test.sh's worker slots run a
 # longest-processing-time schedule instead of launching heavy files late in

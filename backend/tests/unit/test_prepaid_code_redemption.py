@@ -172,7 +172,7 @@ def _assert_no_card_subscription(sub, months):
     assert sub['proration_behavior'] == 'none'
     assert 'default_payment_method' not in sub and 'trial_period_days' not in sub
     assert sub['metadata']['uid'] == UID and sub['metadata']['redeemed_promotion_code_id'] == 'promo_1'
-    expected_end = redemption.add_months(NOW, months) - redemption.END_MARGIN_SECONDS
+    expected_end = redemption.add_months(int(time.time()), months) - redemption.END_MARGIN_SECONDS
     assert abs(sub['cancel_at'] - expected_end) <= 5
 
 

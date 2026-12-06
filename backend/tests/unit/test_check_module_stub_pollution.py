@@ -127,3 +127,42 @@ def test_print_isolate_set_is_quiet_enough_for_wc(tmp_path, monkeypatch, capsys)
     assert code == 0
     assert "Checked" not in captured.out
     assert captured.err == ""
+
+
+def test_top_level_import_main_and_clean_slate_sys_modules_probes_are_isolated(tmp_path, monkeypatch, capsys):
+    checker = _load()
+    root = tmp_path / "repo"
+    tests = root / "backend" / "tests" / "unit"
+    tests.mkdir(parents=True)
+    (tests / "test_imports_main.py").write_text("import main\ndef test_ok():\n    assert main\n", encoding="utf-8")
+    (tests / "test_not_in_modules.py").write_text(
+        "import sys\ndef test_lazy():\n    assert 'firebase_admin' not in sys.modules\n",
+        encoding="utf-8",
+    )
+    (tests / "test_scans_modules.py").write_text(
+        "import sys\ndef test_scan():\n    assert not {n for n in sys.modules if n.startswith('foo')}\n",
+        encoding="utf-8",
+    )
+    (tests / "test_clean.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+    file_list = tmp_path / "abs-files.txt"
+    file_list.write_text(
+        "\n".join(
+            str(tests / name)
+            for name in (
+                "test_imports_main.py",
+                "test_not_in_modules.py",
+                "test_scans_modules.py",
+                "test_clean.py",
+            )
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(checker, "REPO_ROOT", root)
+    code = checker.main(["--print-isolate-set", "--root", str(root / "backend"), "--files", str(file_list)])
+    printed = [line for line in capsys.readouterr().out.splitlines() if line.strip()]
+    assert code == 0
+    assert "tests/unit/test_imports_main.py" in printed
+    assert "tests/unit/test_not_in_modules.py" in printed
+    assert "tests/unit/test_scans_modules.py" in printed
+    assert "tests/unit/test_clean.py" not in printed

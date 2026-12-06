@@ -94,3 +94,22 @@ def test_restore_snapshot_preserves_callable_shadowing_submodule():
     finally:
         sys.modules.pop(sub_name, None)
         sys.modules.pop(pkg_name, None)
+
+
+def test_restore_snapshot_handles_broken_namespace_path_keyerror():
+    """Namespace packages whose parent was popped raise KeyError on list(__path__)."""
+    from testing.import_isolation import restore_sys_modules_snapshot
+
+    class _BrokenNamespacePath:
+        def __iter__(self):
+            raise KeyError("google.cloud")
+
+    ns_name = "_omi_broken_ns_pkg"
+    ns_mod = ModuleType(ns_name)
+    ns_mod.__path__ = _BrokenNamespacePath()  # type: ignore[attr-defined]
+    try:
+        with restore_sys_modules_snapshot():
+            sys.modules[ns_name] = ns_mod
+        assert ns_name not in sys.modules
+    finally:
+        sys.modules.pop(ns_name, None)

@@ -37,11 +37,7 @@ class ProtobufCollectionGuard:
         self._pinned: dict[str, tuple[int, str]] = {}
         self._last_collected: str | None = None
 
-    def reset(self) -> None:
-        self._pinned.clear()
-        self._last_collected = None
-
-    def snapshot(self, origin: str = "<sessionstart>") -> None:
+    def snapshot(self, origin: str = "<conftest>") -> None:
         for name in GUARDED_PROTOBUF_MODULES:
             if name in self._pinned:
                 continue
@@ -65,14 +61,8 @@ class ProtobufCollectionGuard:
     def before_collect(self, module_path: Path | str) -> None:
         path_str = str(module_path)
         self.check(next_path=path_str)
-        self.snapshot(origin=self._last_collected or "<sessionstart>")
+        self.snapshot(origin=self._last_collected or "<conftest>")
         self._last_collected = path_str
-
-    def after_collect(self, module_path: Path | str) -> None:
-        path_str = str(module_path)
-        self._last_collected = path_str
-        self.check()
-        self.snapshot(origin=path_str)
 
 
 _guard = ProtobufCollectionGuard()
@@ -82,17 +72,6 @@ def snapshot_guarded_protobuf_modules(origin: str = "<conftest>") -> None:
     _guard.snapshot(origin=origin)
 
 
-def pytest_sessionstart(session: Any) -> None:  # noqa: ARG001
-    _guard.reset()
-    _guard.snapshot(origin="<sessionstart>")
-
-
 def pytest_pycollect_makemodule(module_path: Any, parent: Any) -> None:  # noqa: ARG001
     _guard.before_collect(module_path)
     return None
-
-
-def pytest_collectreport(report: Any) -> None:
-    nodeid = getattr(report, "nodeid", "")
-    if nodeid and nodeid.endswith(".py"):
-        _guard.after_collect(nodeid)

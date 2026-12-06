@@ -32,7 +32,6 @@ import pytest
 
 from testing.import_isolation import restore_sys_modules_snapshot
 from testing.protobuf_collection_guard import (  # noqa: F401
-    pytest_collectreport,
     pytest_pycollect_makemodule,
     snapshot_guarded_protobuf_modules,
 )
