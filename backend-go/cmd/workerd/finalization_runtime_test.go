@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
+
+	"google.golang.org/api/option"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -217,5 +221,40 @@ func TestRunMaintenanceRecoversTickPanic(t *testing.T) {
 	case <-continued:
 	case <-time.After(time.Second):
 		t.Fatal("a panicked maintenance tick killed the loop")
+	}
+}
+
+func TestObjectLakeHTTPClientPreservesGoogleTransportAndBounds(t *testing.T) {
+	t.Parallel()
+	base := objectLakeTransport()
+	if base.Proxy != nil || base.TLSHandshakeTimeout != 10*time.Second || base.ResponseHeaderTimeout != 15*time.Second {
+		t.Fatalf("unexpected transport bounds: %+v", base)
+	}
+	var gotKey string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotKey = r.URL.Query().Get("key")
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	client, err := objectLakeHTTPClient(t.Context(), option.WithAPIKey("fixture-key"))
+	if err != nil {
+		t.Fatalf("objectLakeHTTPClient: %v", err)
+	}
+	if client.Timeout != 30*time.Second {
+		t.Fatalf("Timeout = %s, want 30s", client.Timeout)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	if closeErr := resp.Body.Close(); closeErr != nil {
+		t.Fatalf("close body: %v", closeErr)
+	}
+	if gotKey != "fixture-key" {
+		t.Fatalf("key query param = %q, want google transport wrapper to attach credentials/options", gotKey)
 	}
 }
