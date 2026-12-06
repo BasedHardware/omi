@@ -1,6 +1,7 @@
-/// When the update prompt shows. Not Now snoozes it for upgrader's durationUntilAlertAgain instead
-/// of bringing it back on every launch, and a TestFlight install gets no App Store prompt unless
-/// the update is required.
+/// How a newer store version is surfaced. Quiet first: a dot on the Settings gear and an Update
+/// Omi row ([AppUpdateNotice]). After two days behind, or two versions, one toast with Update, at
+/// most every three days. Only a required update gets the modal sheet. A TestFlight install gets
+/// none of it except a required update.
 library;
 
 import 'package:flutter/material.dart';
@@ -12,6 +13,8 @@ import 'package:version/version.dart';
 
 import 'package:omi/app_globals.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/services/app_update/app_update_notice.dart';
+import 'package:omi/ui/prompts/prompt_queue.dart';
 import 'package:omi/widgets/upgrade_alert.dart';
 
 const _installed = '1.0.604';
@@ -20,9 +23,10 @@ PackageInfo _packageInfo() =>
     PackageInfo(appName: 'Omi', packageName: 'com.example.omi', version: _installed, buildNumber: '1688');
 
 class _FakeStore extends UpgraderStore {
-  _FakeStore(this.storeVersion);
+  _FakeStore(this.storeVersion, {this.minVersion});
 
   final String storeVersion;
+  final String? minVersion;
 
   @override
   Future<UpgraderVersionInfo> getVersionInfo({
@@ -31,7 +35,11 @@ class _FakeStore extends UpgraderStore {
     required String? country,
     required String? language,
   }) async =>
-      UpgraderVersionInfo(appStoreVersion: Version.parse(storeVersion), installedVersion: installedVersion);
+      UpgraderVersionInfo(
+        appStoreVersion: Version.parse(storeVersion),
+        installedVersion: installedVersion,
+        minAppVersion: minVersion == null ? null : Version.parse(minVersion!),
+      );
 }
 
 /// An upgrader that has loaded its saved prefs and sees [storeVersion] in the store.
@@ -49,76 +57,117 @@ Future<MyUpgrader> _upgrader({String storeVersion = '1.0.605', bool testFlight =
 }
 
 void main() {
-  setUp(() => SharedPreferences.setMockInitialValues({}));
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    AppUpdateNotice.instance.clear();
+    PromptQueue.instance.reset();
+  });
 
   group('MyUpgrader', () {
-    test('a newer store version prompts an App Store install; the same version does not', () async {
-      expect((await _upgrader()).shouldDisplayUpgrade(), isTrue);
-      expect((await _upgrader(storeVersion: _installed)).shouldDisplayUpgrade(), isFalse);
+    test('the modal sheet is only for a required update, TestFlight included', () async {
+      expect((await _upgrader()).shouldDisplayUpgrade(), isFalse);
+      expect((await _upgrader(minVersion: '1.0.605')).shouldDisplayUpgrade(), isTrue);
+      expect((await _upgrader(testFlight: true, minVersion: '1.0.605')).shouldDisplayUpgrade(), isTrue);
     });
 
-    test('once shown, it stays quiet across launches until the snooze runs out', () async {
-      final first = await _upgrader();
-      await first.saveLastAlerted();
+    test('a fresh update is quiet; two days behind it earns the toast', () async {
+      final now = DateTime(2026, 12, 5, 12);
+      expect(await (await _upgrader()).nudge(now: now), UpdateNudge.quiet);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(MyUpgrader.behindSinceKey), isNotNull);
 
-      final nextLaunch = await _upgrader();
-      expect(nextLaunch.isTooSoon(), isTrue);
-      expect(nextLaunch.shouldDisplayUpgrade(), isFalse);
+      final dayLater = now.add(const Duration(days: 1));
+      expect(await (await _upgrader()).nudge(now: dayLater), UpdateNudge.quiet);
+      final twoDaysLater = now.add(MyUpgrader.staleAfter);
+      expect(await (await _upgrader()).nudge(now: twoDaysLater), UpdateNudge.toast);
+    });
+
+    test('two versions behind earns the toast at once', () async {
+      expect(await (await _upgrader(storeVersion: '1.0.606')).nudge(), UpdateNudge.toast);
+      expect(await (await _upgrader(storeVersion: '1.1.0')).nudge(), UpdateNudge.toast);
+    });
+
+    test('after a toast, the next launches stay quiet until the snooze runs out', () async {
+      final first = await _upgrader(storeVersion: '1.0.606');
+      await first.saveLastAlerted();
+      expect(await (await _upgrader(storeVersion: '1.0.606')).nudge(), UpdateNudge.quiet);
 
       final fourDaysAgo = DateTime.now().subtract(const Duration(days: 4));
       SharedPreferences.setMockInitialValues({'lastTimeAlerted': fourDaysAgo.toString()});
-      expect((await _upgrader()).shouldDisplayUpgrade(), isTrue);
+      expect(await (await _upgrader(storeVersion: '1.0.606')).nudge(), UpdateNudge.toast);
     });
 
-    test('TestFlight gets no App Store prompt, even with a newer store version', () async {
-      expect((await _upgrader(testFlight: true)).shouldDisplayUpgrade(), isFalse);
+    test('TestFlight gets nothing; up to date gets nothing and forgets when it fell behind', () async {
+      expect(await (await _upgrader(testFlight: true, storeVersion: '1.0.606')).nudge(), UpdateNudge.none);
+
+      await (await _upgrader()).nudge();
+      expect(await (await _upgrader(storeVersion: _installed)).nudge(), UpdateNudge.none);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(MyUpgrader.behindSinceKey), isNull);
     });
 
-    test('a required update still shows on TestFlight, snoozed or not', () async {
-      final required = await _upgrader(testFlight: true, minVersion: '1.0.605');
-      expect(required.blocked(), isTrue);
-      expect(required.shouldDisplayUpgrade(), isTrue);
-
-      await required.saveLastAlerted();
-      expect((await _upgrader(testFlight: true, minVersion: '1.0.605')).shouldDisplayUpgrade(), isTrue);
+    test('a required update is quiet too, never a toast on top of its sheet', () async {
+      expect(await (await _upgrader(storeVersion: '1.0.606', minVersion: '1.0.606')).nudge(), UpdateNudge.quiet);
     });
   });
 
-  testWidgets('showing the queued sheet stamps the alert time, so the next launch stays quiet', (tester) async {
-    final upgrader = MyUpgrader(
-      isTestFlight: () => false,
-      upgraderOS: MockUpgraderOS(ios: true),
-      storeController: UpgraderStoreController(oniOS: () => _FakeStore('1.0.605')),
-    );
-    addTearDown(upgrader.dispose);
-    upgrader.updateState(upgrader.state.copyWith(packageInfo: _packageInfo()));
-
-    // The alert wraps the page below the root navigator, as Home has it.
-    await tester.pumpWidget(MaterialApp(
-      navigatorKey: globalNavigatorKey,
-      theme: ThemeData(useMaterial3: false, brightness: Brightness.dark, platform: TargetPlatform.iOS),
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: Scaffold(body: MyUpgradeAlert(upgrader: upgrader, child: const SizedBox.expand())),
-    ));
-    // The alert's initState starts initialize(): prefs, then the (fake) store lookup. Let that IO
-    // run in real time, then let the queue present the sheet.
-    for (var i = 0; i < 10; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
-      await tester.pump();
+  group('on Home', () {
+    Future<MyUpgrader> pumpHome(WidgetTester tester, _FakeStore store) async {
+      final upgrader = MyUpgrader(
+        isTestFlight: () => false,
+        upgraderOS: MockUpgraderOS(ios: true),
+        storeController: UpgraderStoreController(oniOS: () => store),
+      );
+      addTearDown(upgrader.dispose);
+      upgrader.updateState(upgrader.state.copyWith(packageInfo: _packageInfo()));
+      // The alert wraps the page below the root navigator, as Home has it.
+      await tester.pumpWidget(MaterialApp(
+        navigatorKey: globalNavigatorKey,
+        theme: ThemeData(useMaterial3: false, brightness: Brightness.dark, platform: TargetPlatform.iOS),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(body: MyUpgradeAlert(upgrader: upgrader, child: const SizedBox.expand())),
+      ));
+      // initialize() (prefs, then the fake store lookup) and upgrader's deferred dialog timer run
+      // off the fake clock: give them real time, then let the queue present.
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump();
+      }
+      for (var i = 0; i < 3; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+      return upgrader;
     }
-    // upgrader defers the dialog with a zero timer that is registered outside the fake clock, so
-    // give it real time too; then let the sheet animate in.
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
-    await tester.pump();
-    await tester.pump(const Duration(seconds: 1));
 
-    expect(find.byKey(const ValueKey('update_now')), findsOneWidget);
-    final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString('lastTimeAlerted'), isNotNull);
+    testWidgets('a fresh update: no sheet, no toast, just the quiet notice', (tester) async {
+      await pumpHome(tester, _FakeStore('1.0.605'));
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(AppUpdateNotice.instance.version, '1.0.605');
+    });
 
-    await tester.tap(find.byKey(const ValueKey('update_not_now')));
-    await tester.pump(const Duration(seconds: 1));
-    expect((await _upgrader()).shouldDisplayUpgrade(), isFalse, reason: 'Not Now holds on the next launch');
+    testWidgets('two versions behind: one toast with Update, and the snooze is stamped', (tester) async {
+      await pumpHome(tester, _FakeStore('1.0.606'));
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.text('Omi 1.0.606 is ready'), findsOneWidget);
+      expect(find.widgetWithText(SnackBarAction, 'Update'), findsOneWidget);
+      expect(AppUpdateNotice.instance.version, '1.0.606');
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('lastTimeAlerted'), isNotNull);
+
+      await tester.pump(const Duration(seconds: 7));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(SnackBar), findsNothing, reason: 'the offer times out on its own');
+    });
+
+    testWidgets('a required update still gets the sheet, with no Not Now', (tester) async {
+      await pumpHome(tester, _FakeStore('1.0.606', minVersion: '1.0.606'));
+      expect(find.text('Update required'), findsOneWidget);
+      expect(find.byKey(const ValueKey('update_not_now')), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+    });
   });
 }

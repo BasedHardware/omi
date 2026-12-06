@@ -92,6 +92,7 @@ import 'package:omi/widgets/shimmer_with_timeout.dart';
 import 'package:omi/widgets/upgrade_alert.dart';
 import 'package:omi/widgets/home_bottom_bar.dart';
 import 'package:omi/widgets/calendar_date_picker_sheet.dart';
+import 'package:omi/services/app_update/app_update_notice.dart';
 import 'package:omi/widgets/header_circle_button.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
@@ -1225,16 +1226,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
               icon: Icon(Icons.search, size: 20, color: OmiColors.textSecondary),
               onTap: () => unawaited(_openSearch()),
             ),
-            // Settings button - always visible
-            HeaderCircleButton(
-              key: _settingsButtonKey,
-              color: fill,
-              semanticLabel: context.l10n.settings,
-              icon: FaIcon(FontAwesomeIcons.gear, size: 16, color: OmiColors.textSecondary),
-              onTap: () {
-                OmiHaptics.selection();
-                PlatformManager.instance.analytics.pageOpened('Settings');
-                unawaited(_openSettings());
+            // Settings button - always visible; a dot when a store update waits in Settings.
+            ListenableBuilder(
+              listenable: AppUpdateNotice.instance,
+              builder: (context, _) {
+                final update = AppUpdateNotice.instance.available;
+                return HeaderCircleButton(
+                  key: _settingsButtonKey,
+                  color: fill,
+                  semanticLabel:
+                      update ? '${context.l10n.settings}, ${context.l10n.updateAvailableTitle}' : context.l10n.settings,
+                  showDot: update,
+                  icon: FaIcon(FontAwesomeIcons.gear, size: 16, color: OmiColors.textSecondary),
+                  onTap: () {
+                    OmiHaptics.selection();
+                    PlatformManager.instance.analytics.pageOpened('Settings');
+                    unawaited(_openSettings());
+                  },
+                );
               },
             ),
           ]),
