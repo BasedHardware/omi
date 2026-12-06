@@ -5,7 +5,7 @@ The Omi App is a Flutter-based mobile application that serves as the companion a
 ## Home processing placement
 
 Processing rows appear on Home only on the user's current local day. Older pending
-recordings appear under Processing in Activity (the Home bell); tapping a row opens
+recordings appear under Processing in Activity (Settings → Notifications & Display); tapping a row opens
 its conversation. Finished recordings return to their recorded day on Home and leave
 the pending list. Search and folder results retain their exact matches.
 

@@ -38,6 +38,9 @@ class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
   bool get hasRememberedDevice => paired?.id.isNotEmpty ?? false;
 
   @override
+  bool get supportsInteractiveTutorial => connected && lastDevice != null;
+
+  @override
   BtDevice? get connectedDevice => lastDevice;
 
   @override

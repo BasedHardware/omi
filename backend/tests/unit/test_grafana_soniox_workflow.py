@@ -21,23 +21,29 @@ def test_soniox_scope_is_prod_gated_and_skips_every_dashboard_write():
     job = workflow['jobs']['provision']
     steps = job['steps']
 
-    assert inputs['alert_scope']['options'] == ['all', 'soniox-alert']
+    assert inputs['alert_scope']['options'] == ['all', 'soniox-alert', 'sca-2116-page-alarms']
     assert inputs['alert_scope']['default'] == 'all'
     assert inputs['alert_operation']['options'] == ['apply', 'restore']
     assert job['environment'] == "${{ matrix.environment == 'prod' && 'prod' || 'development' }}"
     assert job['concurrency']['group'] == 'grafana-alert-provisioning-${{ matrix.environment }}'
 
-    assert step_by_name(steps, 'Provision dashboards')['if'] == "inputs.alert_scope != 'soniox-alert'"
+    assert (
+        step_by_name(steps, 'Provision dashboards')['if']
+        == "github.event_name != 'workflow_dispatch' || inputs.alert_scope == 'all'"
+    )
     # A Soniox dispatch owns no dashboard, and a scoped census dispatch owns no
     # Business board (SCA-2119); both exclusions must hold together.
     business_if = step_by_name(steps, 'Provision private Business board (prod only)')['if']
     assert business_if.startswith("matrix.environment == 'prod'")
-    assert "inputs.alert_scope != 'soniox-alert'" in business_if
-    assert "(github.event_name != 'workflow_dispatch' || github.event.inputs.scope == 'full')" in business_if
+    assert "inputs.alert_scope == 'all'" in business_if
+    assert (
+        "(github.event_name != 'workflow_dispatch' || (inputs.alert_scope == 'all' && inputs.scope == 'full'))"
+        in business_if
+    )
 
     full_apply = step_by_name(steps, 'Apply production alert definitions and check drift')
     soniox_apply = step_by_name(steps, 'Apply only the Soniox daily-hours alert')
-    assert "inputs.alert_scope != 'soniox-alert'" in full_apply['if']
+    assert "inputs.alert_scope == 'all'" in full_apply['if']
     assert "inputs.alert_scope == 'soniox-alert'" in soniox_apply['if']
     assert "inputs.alert_operation == 'apply'" in soniox_apply['if']
     assert '--soniox-alert-only' in soniox_apply['run']
@@ -117,3 +123,37 @@ def test_scoped_dispatch_wiring_is_pinned():
         'scope_args=(--scope "$MONITORING_SCOPE")'
         in step_by_name(steps, 'Apply production alert definitions and check drift')['run']
     )
+
+
+def test_page_alarms_use_the_protected_job_and_upload_before_any_write():
+    workflow = load_workflow()
+    job = workflow['jobs']['provision']
+    assert job['if'] == "github.ref == 'refs/heads/main'"
+    assert job['environment'] == "${{ matrix.environment == 'prod' && 'prod' || 'development' }}"
+    assert job['concurrency']['group'] == 'grafana-alert-provisioning-${{ matrix.environment }}'
+    steps = job['steps']
+    capture = step_by_name(steps, 'Capture the SCA-2116 page-alarm preimage')
+    preserve = step_by_name(steps, 'Preserve SCA-2116 preimage before any rule write')
+    apply = step_by_name(steps, 'Apply only the five SCA-2116 page alarms')
+    origin = step_by_name(steps, 'Verify the SCA-2116 backup came from a completed main dispatch')
+    download = step_by_name(steps, 'Download the selected SCA-2116 apply backup')
+    restore = step_by_name(steps, 'Restore only the five SCA-2116 page alarms')
+    condition = (
+        "github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' "
+        "&& inputs.alert_scope == 'sca-2116-page-alarms' && inputs.alert_operation == "
+    )
+    assert capture['if'] == preserve['if'] == apply['if'] == condition + "'apply'"
+    assert origin['if'] == download['if'] == restore['if'] == condition + "'restore'"
+    assert steps.index(origin) < steps.index(download) < steps.index(restore)
+    assert '.head_sha == $sha' in origin['run']
+    assert '.head_branch == "main"' in origin['run']
+    assert steps.index(capture) < steps.index(preserve) < steps.index(apply)
+    assert 'provision_page_alarms.py prepare' in capture['run']
+    assert 'provision_page_alarms.py apply' in apply['run']
+    assert preserve['uses'].startswith('actions/upload-artifact@')
+    assert preserve['with']['name'] == 'sca-2116-page-alarms-${{ github.run_id }}'
+    assert preserve['with']['if-no-files-found'] == 'error'
+    assert download['with']['run-id'] == '${{ inputs.source_run_id }}'
+    assert download['with']['name'] == 'sca-2116-page-alarms-${{ inputs.source_run_id }}'
+    assert 'provision_page_alarms.py restore' in restore['run']
+    assert 'backend/scripts/provision_page_alarms.py' not in workflow['on']['push']['paths']

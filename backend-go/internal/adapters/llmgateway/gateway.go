@@ -150,6 +150,7 @@ func New(cfg Config, c clock.Clock) (Replayable, error) {
 				MaxIdleConnsPerHost:   idle,
 				IdleConnTimeout:       90 * time.Second,
 				TLSHandshakeTimeout:   10 * time.Second,
+				ResponseHeaderTimeout: 30 * time.Second,
 				ExpectContinueTimeout: time.Second,
 			},
 			CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -217,6 +218,9 @@ func (c *client) Recover(ctx context.Context, g queue.Guarded, step string) (str
 }
 
 func (c *client) LookupNotesV2(ctx context.Context, caller LiveCaller, key string) (string, error) {
+	if err := caller.Err(); err != nil {
+		return "", err
+	}
 	if !validNotesV2Key(key) {
 		return "", classify(CauseRejected, 0, 0)
 	}

@@ -599,6 +599,11 @@
       "owner": "pinecone2 / batch rollout lead",
       "review_by": "2026-12-05"
     },
+    "BATCH_IOS_LIVE_RECEIPT_OVERLAP_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-15",
+      "reason": "Default-off admission switch for SCA-6860 with a reader-first rollout."
+    },
     "BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED": {
       "owner": "Goal: Pipeline",
       "review_by": "2027-01-15",

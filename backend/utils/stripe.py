@@ -338,10 +338,21 @@ def create_subscription_checkout_session(
         return None
 
 
-def cancel_subscription(subscription_id: str) -> stripe.Subscription | None:
-    """Schedule cancellation, returning None if Stripe reports it already canceled."""
+class CancellationUnconfirmed(Exception):
+    """Stripe did not prove that this subscription has stopped renewing."""
+
+
+def cancellation_confirmed(subscription) -> bool:
+    status = subscription.get('status')
+    return bool(status) and (
+        status in TERMINAL_SUBSCRIPTION_STATUSES or subscription.get('cancel_at_period_end') is True
+    )
+
+
+def cancel_subscription(subscription_id: str) -> stripe.Subscription:
+    """Schedule cancellation or reread Stripe when the subscription ends during the update."""
     try:
-        return stripe.Subscription.modify(
+        subscription = stripe.Subscription.modify(
             subscription_id,
             cancel_at_period_end=True,
         )
@@ -349,8 +360,12 @@ def cancel_subscription(subscription_id: str) -> stripe.Subscription | None:
         if (error.user_message or '').rstrip('.') == (
             'A canceled subscription can only update its cancellation_details and metadata'
         ):
-            return None
-        raise
+            subscription = stripe.Subscription.retrieve(subscription_id)
+        else:
+            raise
+    if not cancellation_confirmed(subscription):
+        raise CancellationUnconfirmed
+    return subscription
 
 
 # Stripe statuses in which a subscription can no longer bill the customer. Stripe rejects

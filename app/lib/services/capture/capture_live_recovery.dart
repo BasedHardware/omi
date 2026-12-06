@@ -221,7 +221,8 @@ extension _CaptureLiveRecovery on CaptureController {
     if (persistable) {
       final source = state.orphanSource ??=
           BleDeviceSource(codec: codec, deviceId: deviceId, deviceModel: _activeSource?.deviceModel ?? 'Omi');
-      for (final frame in source.processBytes(List<int>.from(packet))) {
+      final owned = BleDeviceSource.ownPacket(packet);
+      for (final frame in source.processBytes(owned)) {
         phone.onFrameCaptured(frame, captureRoot: _captureEvidenceRoot);
       }
       CaptureContinuityMonitor.instance.onFrameInCustody();

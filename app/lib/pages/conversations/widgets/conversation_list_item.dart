@@ -42,6 +42,7 @@ import 'package:omi/utils/conversations/conversation_title.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/analytics/product_telemetry.dart';
+import 'package:omi/widgets/ambient_motion.dart';
 import 'package:omi/widgets/capture_sources.dart';
 import 'package:omi/widgets/extensions/string.dart';
 import 'package:omi/providers/transcription_pending_conversations.dart';
@@ -827,85 +828,47 @@ class _ConversationListItemState extends State<ConversationListItem> {
   }
 }
 
-class ConversationNewStatusIndicator extends StatefulWidget {
+class ConversationNewStatusIndicator extends StatelessWidget {
   final String text;
 
   const ConversationNewStatusIndicator({super.key, required this.text});
 
   @override
-  State<ConversationNewStatusIndicator> createState() => _ConversationNewStatusIndicatorState();
-}
-
-class _ConversationNewStatusIndicatorState extends State<ConversationNewStatusIndicator>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _opacityAnim;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      duration: const Duration(milliseconds: 1000), // Blink every half second
-      vsync: this,
-    )..repeat(reverse: true);
-    _opacityAnim = Tween<double>(begin: 1.0, end: 0.2).animate(_controller);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    return FadeTransition(opacity: _opacityAnim, child: Text(widget.text));
+    return AmbientMotion(
+      builder: (context, active, phase) {
+        return Opacity(
+          opacity: active && phase.isOdd ? 0.2 : 1,
+          child: Text(text),
+        );
+      },
+    );
   }
 }
 
 /// Animated merging indicator that pulses to show conversations are being merged
-class MergingIndicator extends StatefulWidget {
+class MergingIndicator extends StatelessWidget {
   const MergingIndicator({super.key});
 
   @override
-  State<MergingIndicator> createState() => _MergingIndicatorState();
-}
-
-class _MergingIndicatorState extends State<MergingIndicator> with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _opacityAnim;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(duration: const Duration(milliseconds: 1200), vsync: this)..repeat(reverse: true);
-    _opacityAnim = Tween<double>(
-      begin: 1.0,
-      end: 0.4,
-    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    return FadeTransition(
-      opacity: _opacityAnim,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.merge_rounded, color: Colors.white, size: 18),
-          const SizedBox(width: 8),
-          Text(
-            context.l10n.mergingStatus,
-            style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
+    return AmbientMotion(
+      builder: (context, active, phase) {
+        return Opacity(
+          opacity: active && phase.isOdd ? 0.4 : 1,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.merge_rounded, color: Colors.white, size: 18),
+              const SizedBox(width: 8),
+              Text(
+                context.l10n.mergingStatus,
+                style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

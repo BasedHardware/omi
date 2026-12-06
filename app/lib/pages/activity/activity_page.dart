@@ -43,7 +43,7 @@ Future<({List<DailySummary> items, bool ok})> _loadActivityRecaps() => getDailyS
 /// with a way back to the full record. Review questions stay in Review.
 ///
 /// Opening or leaving the page marks everything seen. A dot marks what arrived since the last visit,
-/// and only for the delight items that light Home's bell.
+/// and only for the delight items that light the Activity row.
 ///
 /// Work that could not finish sits above the feed in a Needs attention section; showing it marks it
 /// seen on every device. Recordings kept only on this phone (waiting to be transcribed, or that

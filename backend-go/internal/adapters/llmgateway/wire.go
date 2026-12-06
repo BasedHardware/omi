@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"unicode"
@@ -232,7 +234,10 @@ func (c *client) send(caller LiveCaller, req *http.Request, key string, lookup, 
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return "", classify(CauseTransient, 0, 0)
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(req.Context().Err(), context.Canceled) {
+			return "", err
+		}
+		return "", classifyTransport(err)
 	}
 	text, err := c.read(resp, key, lookup, v2)
 	if closeErr := resp.Body.Close(); closeErr != nil && err == nil {
@@ -273,4 +278,16 @@ func (c *client) read(resp *http.Response, key string, lookup, v2 bool) (string,
 		return "", classify(CauseRejected, resp.StatusCode, 0)
 	}
 	return choice.Message.Content, nil
+}
+
+// classifyTransport keeps a redacted timeout-versus-other bit. Dial text can
+// contain a destination address, so it never enters the error string.
+func classifyTransport(err error) error {
+	kind := "other"
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		kind = "timeout"
+	}
+	fault := &CallError{Cause: CauseTransient, Transport: kind}
+	return queue.Classify(fault, queue.Retry(CauseTransient, 0))
 }

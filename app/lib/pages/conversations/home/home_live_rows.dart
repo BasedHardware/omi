@@ -13,6 +13,7 @@ import 'package:omi/pages/conversations/home/home_model.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/pages/conversations/widgets/live_capture_card.dart';
+import 'package:omi/pages/conversations/widgets/quiet_status_marks.dart';
 import 'package:omi/pages/episodes/episode_presentation.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
 import 'package:omi/pages/phone_calls/active_call_page.dart';
@@ -27,6 +28,34 @@ import 'package:omi/ui/components/local_stt_recovery_notice.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
+
+/// What the capture row paints. Transcript edits and a new device object do not
+/// belong here: they were rebuilding this row on every segment notify.
+typedef HomeCaptureRowSnapshot = ({
+  CaptureDisplayState state,
+  String? source,
+  bool verified,
+  bool admitted,
+  LivePreviewController? preview,
+  DeviceType? deviceType,
+  bool socketReady,
+  bool segmentsEmpty,
+  bool photosEmpty,
+});
+
+/// Fields the capture row reads. Stable when segments change but stay empty or
+/// stay non-empty, and when only [CaptureProvider.segmentsPhotosVersion] bumps.
+HomeCaptureRowSnapshot homeCaptureRowSnapshot(CaptureProvider capture) => (
+      state: EpisodePresentation.displayState(capture),
+      source: capture.liveCaptureSource,
+      verified: capture.pendantCaptureVerified,
+      admitted: capture.liveWordsShown,
+      preview: capture.livePreview,
+      deviceType: capture.recordingDevice?.type,
+      socketReady: capture.transcriptServiceReady,
+      segmentsEmpty: capture.segments.isEmpty,
+      photosEmpty: capture.photos.isEmpty,
+    );
 
 /// The one live row, first in Today while anything captures.
 class HomeLiveRowView extends StatelessWidget {
@@ -74,20 +103,13 @@ class _CaptureRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final (state, source, verified, admitted, preview, device, socketReady, _) = context.select<CaptureProvider,
-        (CaptureDisplayState, String?, bool, bool, LivePreviewController?, BtDevice?, bool, int)>(
-      (capture) => (
-        EpisodePresentation.displayState(capture),
-        capture.liveCaptureSource,
-        capture.pendantCaptureVerified,
-        capture.liveWordsShown,
-        capture.livePreview,
-        capture.recordingDevice,
-        capture.transcriptServiceReady,
-        // Rebuilds the row when final text or photos arrive.
-        capture.segmentsPhotosVersion,
-      ),
-    );
+    final snap = context.select<CaptureProvider, HomeCaptureRowSnapshot>(homeCaptureRowSnapshot);
+    final state = snap.state;
+    final source = snap.source;
+    final verified = snap.verified;
+    final admitted = snap.admitted;
+    final preview = snap.preview;
+    final socketReady = snap.socketReady;
     final capture = context.read<CaptureProvider>();
     final micTaken = state == CaptureDisplayState.paused && capture.isCallActive;
     final copy = captureCardCopy(l10n, state, micTaken: micTaken, socketDown: !socketReady);
@@ -97,12 +119,12 @@ class _CaptureRow extends StatelessWidget {
 
     final canShowPreview = source != null &&
         source != 'phone' &&
-        device?.type == DeviceType.omi &&
+        snap.deviceType == DeviceType.omi &&
         verified &&
         admitted &&
         listening &&
-        capture.segments.isEmpty &&
-        capture.photos.isEmpty;
+        snap.segmentsEmpty &&
+        snap.photosEmpty;
 
     Widget subtitle() {
       if (!listening) {
@@ -145,12 +167,12 @@ class _CaptureRow extends StatelessWidget {
     final Widget dot = switch (state) {
       CaptureDisplayState.reconnecting ||
       CaptureDisplayState.connecting =>
-        const OmiSpinner(size: OmiSpinnerSize.small),
+        const QuietSpinner(size: OmiSpinnerSize.small),
       _ when copy.warning || noAudio => Icon(Icons.circle, size: 10, color: OmiColors.warning),
       CaptureDisplayState.paused ||
       CaptureDisplayState.muted =>
         Icon(Icons.circle, size: 10, color: OmiColors.textTertiary),
-      _ => const OmiBreathingDot(),
+      _ => const QuietLiveMark(),
     };
 
     return CaptureStateAnnouncement(
@@ -212,8 +234,10 @@ class HomeFinishingRowView extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final id = context.select<ConversationsV3Provider?, String?>((p) => p?.finishConversationId);
+    // Only its length: until the server's row is visible this phone does not know the step (the
+    // transcript may still be queued), and once it is, that row takes this one's place and says it.
     final seconds = row.conversation.getDurationInSeconds();
-    final parts = [if (seconds > 0) OmiDuration.compact(seconds, l10n), l10n.writingSummaryStatus];
+    final length = seconds > 0 ? OmiDuration.compact(seconds, l10n) : null;
 
     void open() {
       // Wherever Home found its row: the list, or the processing rows the list has not caught up with.
@@ -233,9 +257,9 @@ class HomeFinishingRowView extends StatelessWidget {
 
     return HomeRowShell(
       key: const Key('home_finishing_row'),
-      tile: const HomeRowTile(child: OmiSpinner(size: OmiSpinnerSize.small)),
+      tile: const HomeRowTile(child: QuietSpinner(size: OmiSpinnerSize.small)),
       title: l10n.episodeFinishingUp,
-      subtitle: parts.join(' · '),
+      subtitle: length,
       onTap: open,
     );
   }

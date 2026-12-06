@@ -11,15 +11,17 @@ recordings saved on this phone, held audio and pending deletes. The page turns e
 | Row | Widget | Shown when |
 | --- | --- | --- |
 | Live | `HomeLiveRowView` | Anything is capturing. At most one, first in Today. The server's conversation in progress is drawn as its own `ConversationListItem` (live tile, "Listening" until titled, its length, no snippet); a call, Transcribe Later or a capture the server has not named yet get their own row. |
-| Finishing up… | `HomeFinishingRowView` | After End, until the server's row for it is listed or the finish settles. Follows the live row. Tapping opens the conversation once it exists, and says it will otherwise. |
+| Finishing up… | `HomeFinishingRowView` | After End, until the server's row for it is on Home (listed, or in the processing rows the list has not caught up with) or the finish settles. Follows the live row. Shows only the length and claims no step: the server's row, once there, says its own step in its place. Tapping says it opens when ready. |
 | Conversation | `ConversationListItem` | A listed conversation that is done, transcribing or writing. |
 | Saved recording | `RecordingListItem` | A recording from this phone while it is being sent or the server is processing it. |
 | Locked | `HomeLockedRowView` | A day's conversations and held audio over the plan's limit, as one row with their count and Unlock. |
 
-One prompt sits above the list at most: payment, then firmware, then voice profile,
-then free minutes running out, then Review (`HomePromptSlot`). When none of those applies,
-the slot may hold the quiet-payer row ("No recordings in 5 days", `QuietPayerRow`), which
-decides for itself.
+Today holds at most one prompt after Live or Finishing and before saved conversations: payment, then firmware, then voice profile,
+then the device guide, new-owner reminder, free minutes running out, then Review (`HomePromptSlot`). When none of those applies,
+the slot can show Connect an Agent (`HomeAgentCard`), followed by "No recordings in 5 days" (`QuietPayerRow`) if the agent card is hidden.
+A visible prompt can open Today when there are no recordings today. An empty slot leaves no heading.
+
+The voice and device guide use the same dismissible setup row. Answering or closing voice setup frees the row for “How to Use Your Omi” when a supported pendant is connected. The guide appears during the first 72 hours of a confirmed trial, at most once per day, or once after more than 30 days away. Opening or closing it retires that reminder on this phone.
 
 The free-minutes row (`FreeMinutesRow`, "150 of 300 free minutes used") shows to a free Omi
 owner at 50% and again at 70% of the month's cloud minutes. It is a plain row on the page, not a
@@ -67,8 +69,8 @@ reader leaves, or that fails, closes the plans sheet back to Home
   - **On this phone** lists recordings kept only on this phone, waiting to be transcribed or
     that could not be sent, in the same rows Home uses, with Transcribe all
     (`OnThisPhoneSection`).
-- The bell's warning dot lights for a failed conversation until Activity has shown it, and
-  for as long as any recording is only on this phone (it may be the only copy).
+- The Activity row in Settings → Notifications & Display shows a warning dot until Activity has shown a failed
+  conversation. The dot also stays lit while a recording exists only on this phone (it may be the only copy).
 - A row that fails while Home is on screen leaves with one toast, "Couldn't finish …", whose
   View opens Activity.
 - Live, Finishing up…, saved recordings and locked rows show only in Home's own view: no

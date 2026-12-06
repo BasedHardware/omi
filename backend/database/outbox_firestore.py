@@ -33,6 +33,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.base_document import DocumentSnapshot
 from google.cloud.firestore_v1.document import DocumentReference
 
+from database.enrichment_outbox_schema import summary_receipt_fields
 from database.outbox import Claim, EnqueueResult, Outbox, OutboxKind, Outcome, SweepCounts
 from config.record_latency import record_notes_eager_enabled
 from config.summary_guarantee import FIRST_WEEK_FORCED_POLICY_FIELD, first_week_enabled
@@ -195,22 +196,7 @@ def _document_id(row: Mapping[str, Any]) -> str:
 
 
 def _summary_receipt(row: dict[str, Any], *, now: float) -> dict[str, Any]:
-    settled = {
-        **row,
-        'summary_seen': True,
-        'expires_at': _outbox().first_summary_receipt_expiry(now),
-        'dormant': True,
-        'due_at': None,
-        'lease_until': 0,
-        'uid': None,
-        'conversation_id': None,
-        'language': None,
-        'dispatch': None,
-        'summary_repair': False,
-        'summary_expected_revision': None,
-    }
-    if 'record_notes_producers' in settled:
-        settled['record_notes_producers'] = {}
+    settled = {**row, **summary_receipt_fields(row, now)}
     if 'wake_check_after' in row:
         # Both settlement paths update in place. A detached receipt has no wake to throttle.
         settled['wake_check_after'] = firestore.DELETE_FIELD

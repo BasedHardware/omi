@@ -10,6 +10,7 @@ immediate build for an allowlisted author who needs their own change on a device
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import subprocess
@@ -60,12 +61,13 @@ def decide_dispatch(
     return False, f"unsupported event {event}"
 
 
-def _api_get(url: str, token: str) -> dict[str, Any]:
-    request = urllib.request.Request(url, headers={"x-auth-token": token})
+def _api_get(url: str, token: str, *, timeout: float = 30) -> dict[str, Any]:
+    request = urllib.request.Request(url)
+    request.add_unredirected_header("x-auth-token", token)
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             payload = json.loads(response.read().decode())
-    except (urllib.error.URLError, json.JSONDecodeError) as error:
+    except (OSError, ValueError, http.client.HTTPException) as error:
         raise DispatchError(f"Codemagic API read failed: {error}") from error
     if not isinstance(payload, dict):
         raise DispatchError("Codemagic API read returned a malformed object")
@@ -82,7 +84,7 @@ def _api_post(url: str, token: str, payload: dict[str, Any]) -> dict[str, Any]:
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             result = json.loads(response.read().decode())
-    except (urllib.error.URLError, json.JSONDecodeError) as error:
+    except (OSError, ValueError, http.client.HTTPException) as error:
         raise DispatchError(f"Codemagic API dispatch failed: {error}") from error
     if not isinstance(result, dict):
         raise DispatchError("Codemagic API dispatch returned a malformed object")

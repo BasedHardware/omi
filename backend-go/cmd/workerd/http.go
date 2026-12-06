@@ -80,19 +80,26 @@ func serve(ctx context.Context, cfg config, store *queue.Store, workers *queue.W
 	case serveErr = <-ended:
 	}
 	cancel()
-	// Workers.Stop cancels active handlers and returns claims that never launched.
-	// A queue drain API is needed to preserve active handlers until a grace deadline
-	// and release their leases safely at that deadline.
+	// lifetime is the signal context (or already cancelled by it). Drain must
+	// not see that context: a cancelled parent returns immediately and
+	// releaseClaims races a handler still inside Guard. Handlers keep running
+	// until stopTimeout, then Drain cancels them and refunds leases still held.
+	grace, endGrace := context.WithTimeout(context.WithoutCancel(ctx), cfg.stopTimeout)
+	drainErr := workers.Drain(grace)
+	endGrace()
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
+		// Drain already called stop. Stop waits for handler goroutines so the
+		// store is not closed under them. A handler that ignores cancel cannot
+		// block past the join deadline below.
 		workers.Stop()
 		maintenanceGroup.Wait()
 		store.Close()
 	}()
-	shutdown, end := context.WithTimeout(context.WithoutCancel(ctx), cfg.stopTimeout)
-	defer end()
-	return errors.Join(serveErr, stopServers(shutdown, stopped, servers...))
+	join, endJoin := context.WithTimeout(context.WithoutCancel(ctx), cfg.stopTimeout)
+	defer endJoin()
+	return errors.Join(serveErr, drainErr, stopServers(join, stopped, servers...))
 }
 
 func stopServers(ctx context.Context, stopped <-chan struct{}, servers ...*http.Server) error {

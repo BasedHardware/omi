@@ -41,11 +41,8 @@ class SyncReconciler {
   @visibleForTesting
   static int idleDelaySeconds(int idleStreak) {
     final secs = _backoffSecs[idleStreak.clamp(0, _backoffSecs.length - 1)];
-    // Experiment receipt_finished_note: the once-a-minute status poll of a waiting job needs a
-    // pass at least that often. Off: the idle backoff grows to two minutes.
-    if (secs > ReceiptWaiter.backstop.inSeconds &&
-        ReliabilityExperiments.enabled('receipt_long_poll') &&
-        ReliabilityExperiments.enabled('receipt_finished_note')) {
+    // A missed completion note needs a foreground pass at least once a minute.
+    if (secs > ReceiptWaiter.backstop.inSeconds && ReliabilityExperiments.enabled('receipt_long_poll')) {
       return ReceiptWaiter.backstop.inSeconds;
     }
     return secs;

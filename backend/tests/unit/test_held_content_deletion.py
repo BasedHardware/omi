@@ -133,6 +133,7 @@ def test_account_wipe_enumerates_custody_and_choice_subcollections_even_without_
     user = Mock()
     user.get.return_value.exists = root_exists
     user.collections.return_value = subcollections
+    user.collection.return_value.list_documents.side_effect = lambda: iter(())
     client = Mock()
     client.collection.return_value.document.return_value = user
     monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda uid: None)
@@ -146,11 +147,8 @@ def test_account_wipe_enumerates_custody_and_choice_subcollections_even_without_
         'purge_finalization_jobs',
         lambda uid, client: retirements.append((uid, client)),
     )
-    erase_enrichment = Mock()
-    monkeypatch.setattr(user_data_deletion, 'purge_enrichment_outbox', erase_enrichment)
     assert user_data_deletion.purge_user_subtree('synthetic', client, recursive)['status'] == 'ok'
     assert retirements == [('synthetic', client)]
-    erase_enrichment.assert_called_once_with('synthetic', client)
     assert [call.args[0].id for call in recursive.call_args_list] == names
     assert all(call.kwargs == {'client': client} for call in recursive.call_args_list)
     assert user.delete.call_count == int(root_exists)

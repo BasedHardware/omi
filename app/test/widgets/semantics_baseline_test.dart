@@ -615,6 +615,9 @@ class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
   bool get isSyncStalled => false; // The watchdog's stall (#15501) is not under test here.
 
   @override
+  bool get supportsInteractiveTutorial => false;
+
+  @override
   BtDevice? get connectedDevice => null;
 
   @override

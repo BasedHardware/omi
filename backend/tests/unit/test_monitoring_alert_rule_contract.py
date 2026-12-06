@@ -1365,7 +1365,7 @@ EXTERNAL_ALERT_METRICS = {
 # counters are now declared by utils/observability/reasons.py (#22422), so none pend.
 PENDING_BACKEND_ALERT_METRICS = {}
 
-_METRIC_DECLARATION = re.compile(r"(?:Counter|Gauge|Histogram)\(\s*['\"]([a-zA-Z0-9_:]+)['\"]")
+_METRIC_DECLARATION = re.compile(r"(?:Counter|Gauge|Histogram|GaugeMetricFamily)\(\s*['\"]([a-zA-Z0-9_:]+)['\"]")
 _PROMQL_KEYWORDS = frozenset(
     {
         "sum",
@@ -2153,7 +2153,7 @@ def test_lifecycle_pages_use_new_cohorts_freshness_and_imported_blind_companions
             assert page['for'] == pending
             assert page['noDataState'] == 'OK'
             assert page['labels']['tier'] == ('agent' if prefix == 'omi_finalization_byok' else 'page')
-            assert page['isPaused'] == (prefix != 'omi_finalization_byok')
+            assert page['isPaused'] is False
             if prefix != 'omi_finalization_byok':
                 assert '2026-11-04T09:27Z' in page['annotations']['scope']
             assert page['notification_settings']['mute_time_intervals'] == (

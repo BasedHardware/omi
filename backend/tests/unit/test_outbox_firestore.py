@@ -9,6 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 import database.outbox_firestore as outbox_firestore_module
+from database.enrichment_outbox_schema import RECEIPT_OWNER_FIELD, receipt_owner_key
 from database.outbox import Claim, Outcome
 from database.outbox_firestore import ENRICHMENT_OUTBOX as outbox, firestore_outbox
 from database.outbox import OutboxKind
@@ -194,6 +195,7 @@ def test_record_summary_keeps_a_dormant_receipt(rows):
     assert outbox.ack(claim, 'processed', now=11)
     receipt = state_rows[KEY]
     assert receipt['dormant'] and receipt['summary_seen'] and receipt['uid'] is None
+    assert receipt[RECEIPT_OWNER_FIELD] == receipt_owner_key('u')
     assert 'summary_seen_by' not in receipt
 
 

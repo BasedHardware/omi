@@ -1,6 +1,8 @@
 // Home's capture surfaces where the app really draws them: the live card at the top of Home, the
 // floating Ask Omi bar, the device chip in the header, the sheets they open, and the live page.
 // The frame mirrors HomePage's layout; its Ask Omi bar is HomePage._buildChatBar's widget.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -15,7 +17,6 @@ import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/backend/schema/review.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/backend/http/api_result.dart';
-import 'package:omi/pages/activity/activity_bell_button.dart';
 import 'package:omi/pages/activity/activity_page.dart';
 import 'package:omi/pages/activity/activity_seen.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
@@ -23,6 +24,7 @@ import 'package:omi/pages/home/home_content.dart';
 import 'package:omi/pages/home/widgets/battery_info_widget.dart';
 import 'package:omi/pages/home/widgets/home_tab_switcher.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/services/app_update/app_update_notice.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/capture/home_row_telemetry.dart';
 import 'package:omi/services/sockets/local_stt_failure.dart';
@@ -32,9 +34,11 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/enums.dart';
 import 'package:omi/widgets/home_bottom_bar.dart';
 import 'package:omi/widgets/header_circle_button.dart';
+import 'package:omi/widgets/upgrade_alert.dart';
 
 import '../fakes.dart';
 import '../harness.dart';
@@ -207,10 +211,7 @@ final auditPendant = BtDevice(id: 'd1', name: 'Omi Device', type: DeviceType.omi
 /// Mirrors HomePage's layout: the header, the Home | Tasks switcher, Home, and the floating
 /// Ask Omi row.
 class HomeFrame extends StatelessWidget {
-  const HomeFrame({super.key, this.tasks, this.activitySeen});
-
-  /// The bell's state; null uses the app's.
-  final ActivitySeen? activitySeen;
+  const HomeFrame({super.key, this.tasks});
 
   /// The Tasks page to show instead of Home (Tasks selected in the switcher; no chat bar there).
   final Widget? tasks;
@@ -241,11 +242,15 @@ class HomeFrame extends StatelessWidget {
               onTap: () {},
               icon: Icon(Icons.search, size: 20, color: OmiColors.textSecondary),
             ),
-            ActivityBellButton(seen: activitySeen),
-            HeaderCircleButton(
-              semanticLabel: 'Settings',
-              onTap: () {},
-              icon: FaIcon(FontAwesomeIcons.gear, size: 16, color: OmiColors.textSecondary),
+            // As HomePage: a dot on the gear while a store update waits in Settings.
+            ListenableBuilder(
+              listenable: AppUpdateNotice.instance,
+              builder: (context, _) => HeaderCircleButton(
+                semanticLabel: 'Settings',
+                showDot: AppUpdateNotice.instance.available,
+                onTap: () {},
+                icon: FaIcon(FontAwesomeIcons.gear, size: 16, color: OmiColors.textSecondary),
+              ),
             ),
           ]),
         ]),
@@ -299,7 +304,12 @@ Future<void> _runHome(
 }
 
 /// Home's list: five conversations, with the live row in [live]'s state.
-Future<void> _runFeed(AuditRun a, {AuditLive live = AuditLive.idle}) async {
+Future<void> _runFeed(
+  AuditRun a, {
+  AuditLive live = AuditLive.idle,
+  String? action,
+  Future<void> Function(BuildContext home)? then,
+}) async {
   final now = DateTime.now();
   ServerConversation convo(String id, String title, String emoji, DateTime at, int minutes) => ServerConversation(
         id: id,
@@ -332,8 +342,20 @@ Future<void> _runFeed(AuditRun a, {AuditLive live = AuditLive.idle}) async {
     ChangeNotifierProvider<CaptureProvider>.value(value: AuditCaptureProvider(live)),
     ChangeNotifierProvider<ConversationProvider>.value(value: conversations),
   ]);
-  await a.shot(live == AuditLive.idle ? 'Open the app: Home' : 'Open the app while recording');
+  if (then != null) {
+    await then(a.tester.element(find.byType(HomeContentPage)));
+    await a.settle();
+  }
+  await a.shot(action ?? (live == AuditLive.idle ? 'Open the app: Home' : 'Open the app while recording'));
 }
+
+/// Offers [version] on [AppUpdateNotice] for one scenario, as Home's update check does.
+void _offerUpdate(String version) {
+  AppUpdateNotice.instance.offer(version, openStore: () {});
+  addTearDown(AppUpdateNotice.instance.clear);
+}
+
+const _updateNotes = '• Faster sync for long recordings\n• Fixes for Bluetooth reconnects';
 
 Future<void> _runLivePage(AuditRun a, AuditLive live) async {
   await a.pump(const LiveEpisodePage(), scaffold: false, providers: [
@@ -421,6 +443,75 @@ final captureScenarios = <AuditScenario>[
     run: (a) => _runFeed(a, live: AuditLive.pendant),
   ),
   AuditScenario(
+    id: 'home-update-quiet',
+    title: 'Home with an update waiting: a dot on the Settings gear',
+    page: _home,
+    state: 'Installed 1.0.604, store 1.0.605, behind for less than two days; five conversations',
+    run: (a) async {
+      _offerUpdate('1.0.605');
+      await _runFeed(a, action: 'Open the app with a store update waiting');
+      expect(find.byKey(const ValueKey('header_dot')), findsOneWidget);
+    },
+  ),
+  AuditScenario(
+    id: 'home-update-toast',
+    title: 'Home, two days behind: one toast with Update',
+    page: _home,
+    state: 'Installed 1.0.604, store 1.0.606 (two versions behind); the offer toast is up',
+    run: (a) async {
+      _offerUpdate('1.0.606');
+      // As HomePage.initState: toasts float above the Ask Omi bar while Home is showing.
+      addTearDown(OmiFeedback.claimBottomClearance((ctx) => homeChatBarClearance(ctx) - homeBottomInset(ctx)));
+      await _runFeed(
+        a,
+        action: 'Open the app two versions behind',
+        then: (home) async {
+          unawaited(OmiFeedback.offer(home, home.l10n.updateReadyToast('1.0.606'),
+              icon: Icons.system_update_rounded, actionLabel: home.l10n.update, onAction: () {}));
+        },
+      );
+      expect(find.text('Omi 1.0.606 is ready'), findsOneWidget);
+      // Let the offer time out so no timer outlives the scenario.
+      await a.tester.pump(OmiFeedbackTiming.offer + const Duration(seconds: 1));
+      await a.settle();
+    },
+  ),
+  AuditScenario(
+    id: 'home-update-required',
+    title: 'Home, below the minimum version: the blocking sheet',
+    page: _home,
+    state: 'The store requires a newer version than the installed 1.0.604',
+    run: (a) async {
+      _offerUpdate('1.0.606');
+      await _runFeed(
+        a,
+        action: 'Open the app on a version that is no longer supported',
+        then: (home) async {
+          unawaited(showUpdatePrompt(home, required: true, onUpdate: () {}, onLater: () {}));
+        },
+      );
+      expect(find.text('Update required'), findsOneWidget);
+    },
+  ),
+  AuditScenario(
+    id: 'home-update-optional-sheet',
+    title: 'Before this change: the optional update sheet at launch',
+    page: _home,
+    state: 'Installed 1.0.604, store 1.0.605; the sheet every launch used to show (no longer shown for an '
+        'optional update)',
+    run: (a) async {
+      await _runFeed(
+        a,
+        action: 'Open the app with a store update waiting (old behavior)',
+        then: (home) async {
+          unawaited(
+              showUpdatePrompt(home, required: false, releaseNotes: _updateNotes, onUpdate: () {}, onLater: () {}));
+        },
+      );
+      expect(find.text('Update available'), findsOneWidget);
+    },
+  ),
+  AuditScenario(
     id: 'home-header',
     title: 'Home, nothing recording, pendant connected',
     page: _home,
@@ -445,8 +536,7 @@ final captureScenarios = <AuditScenario>[
     id: 'home-capture-link-stall',
     title: 'Pendant recording, link stalled',
     page: _home,
-    state: 'The pendant streams, but the BLE link stalled: Home shows no banner; the bell\'s amber '
-        'dot is the only signal, and Activity lists the stall',
+    state: 'The pendant streams, but the BLE link stalled: Home shows no banner; Activity in Settings lists the stall',
     run: (a) {
       _seedVisibleWedgeEpisode();
       return _runHome(a, AuditLive.pendant, pendantConnected: true);
@@ -518,7 +608,7 @@ final captureScenarios = <AuditScenario>[
       expect(find.byKey(const Key('activity_attention_capture_link')), findsOneWidget);
       expect(find.byKey(const Key('activity_attention_storage')), findsOneWidget);
       expect(find.byKey(const Key('activity_attention_upload_stalled')), findsOneWidget);
-      await a.shot('Open the bell: capture problems sit under Needs attention');
+      await a.shot('Open Activity: capture problems sit under Needs attention');
     },
   ),
   AuditScenario(
@@ -557,7 +647,7 @@ final captureScenarios = <AuditScenario>[
       expect(find.text("Omi isn't syncing"), findsOneWidget);
       // The only capture problem: no other attention row shares the section.
       expect(find.byKey(const Key('activity_attention_upload_stalled')), findsNothing);
-      await a.shot('Open the bell: the sustained sync stall sits under Needs attention');
+      await a.shot('Open Activity: the sustained sync stall sits under Needs attention');
     },
   ),
   AuditScenario(

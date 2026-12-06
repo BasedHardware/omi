@@ -98,10 +98,21 @@ func finished(t *testing.T, ctx context.Context, s *Store, key string) func() bo
 	}
 }
 
+// TestWorkersRenewTheLeaseWhileTheHandlerSavesProgress proves the heartbeat keeps a claim
+// alive while the handler runs longer than its lease and saves progress between renewals.
+//
+// The claims are taken once and driven directly. A second claimer is entitled to take over
+// a lease that lapsed, so with dispatchers running this test would measure how long the
+// machine stalls instead of the heartbeat: a stall longer than the lease (a busy shared CI
+// runner) then fails it with a claim that was legitimately reclaimed. The dispatcher path,
+// including drain, is covered by TestDrainLetsRunningHandlerSaveAndFinish.
 func TestWorkersRenewTheLeaseWhileTheHandlerSavesProgress(t *testing.T) {
 	t.Parallel()
 	ctx, s := workerStoreWithLease(t, 3*time.Second)
 	const jobs, saves = 12, 8
+	// done is closed once the test has seen every claim renewed; the handlers hold until
+	// then, so no handler can finish before its renewal is observed.
+	done := make(chan struct{})
 	handler := funcHandler{work: func(ctx context.Context, r *Run) Outcome {
 		// Longer than the lease: only the heartbeat keeps this claim alive. Each pass reads
 		// the job and saves, while the heartbeat goroutine renews concurrently.
@@ -119,22 +130,67 @@ func TestWorkersRenewTheLeaseWhileTheHandlerSavesProgress(t *testing.T) {
 				return Abort()
 			}
 		}
-		return Done()
+		select {
+		case <-done:
+			return Done()
+		case <-ctx.Done():
+			return Abort()
+		}
 	}}
-	_, seen := run(t, ctx, s, handler)
 	for i := range jobs {
 		enqueue(t, ctx, s, demo(fmt.Sprint(i), fmt.Sprint("tenant-", i%3)))
 	}
-	for i := range jobs {
-		key := fmt.Sprint(i)
-		eventually(t, ctx, "job "+key+" finishes", finished(t, ctx, s, key))
-		j, err := s.Get(ctx, key)
-		if err != nil || *j.Outcome != TerminalSuccess || j.Attempts != 1 || j.Step != "late" {
-			t.Errorf("job %s: %+v %v: it must finish in its first claim, kept alive by renewals", key, j, err)
+	runs := make([]*Run, 0, jobs)
+	for range jobs {
+		r, err := tryClaim(ctx, s)
+		if errors.Is(err, ErrAbsent) {
+			t.Fatalf("only %d of %d jobs were claimable", len(runs), jobs)
 		}
+		if err != nil {
+			t.Fatalf("claim: %v", err)
+		}
+		runs = append(runs, r)
 	}
-	if errs := seen.all(); len(errs) != 0 {
-		t.Errorf("unexpected reports: %v", errs)
+	deadline := make(map[string]time.Time, jobs)
+	for _, r := range runs {
+		var at time.Time
+		if err := s.pool.QueryRow(ctx, "SELECT lease_until FROM queue_jobs WHERE job_key=$1", r.lease.key).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		deadline[r.lease.key] = at
+	}
+	var wg sync.WaitGroup
+	for _, r := range runs {
+		wg.Go(func() { r.execute(ctx, handler, func(err error) { t.Error(err) }) })
+	}
+	// The handlers outlive their lease, so only the heartbeat can move the deadline. Without
+	// this observation a job would still complete if the heartbeat never ran at all: nothing
+	// reclaims the claim because this test starts no dispatcher.
+	observe, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	eventually(t, observe, "every running claim's deadline advances", func() bool {
+		for key, at := range deadline {
+			var advanced bool
+			if err := s.pool.QueryRow(ctx, "SELECT coalesce(lease_until > $2, false) FROM queue_jobs WHERE job_key=$1", key, at).Scan(&advanced); err != nil {
+				t.Fatal(err)
+			}
+			if !advanced {
+				return false
+			}
+		}
+		return true
+	})
+	close(done)
+	wg.Wait()
+	for _, r := range runs {
+		key := r.Job().Key
+		j, err := s.Get(ctx, key)
+		if err != nil {
+			t.Fatalf("get job %s: %v", key, err)
+		}
+		if j.Outcome == nil || *j.Outcome != TerminalSuccess || j.Attempts != 1 || j.Step != "late" {
+			t.Errorf("job %s: %+v: it must finish in its first claim, kept alive by renewals", key, j)
+		}
 	}
 }
 

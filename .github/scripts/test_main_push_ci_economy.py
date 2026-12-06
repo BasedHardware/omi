@@ -22,9 +22,10 @@ Two workflows keep deliberate exceptions and are asserted as such:
 
 Workflows that also trigger on schedule, manual dispatch, or the merge queue
 (backend-hermetic-e2e, backend-unit-tests) guard the ref collapse with
-``github.event_name == 'push'`` so those events keep per-run groups: sharing
-the push group would let a cron or dispatch evict the newest pending push
-run, and a cancelled push check fails ``scripts/pre_push_ci_verified.py``.
+``github.event_name == 'push'`` so those events do not share the main-push
+group. Backend unit merge groups use their exact head SHA so groups stay
+independent of each other and main pushes. A cancelled push check fails
+``scripts/pre_push_ci_verified.py``.
 
 Every workflow in COLLAPSE_WORKFLOW_GROUPS also isolates its nightly
 ``workflow_call`` runs (unique ``nightly-{run_id}``) from the push group.
@@ -57,7 +58,7 @@ COLLAPSE_WORKFLOW_GROUPS = {
 # ref group and the other events keep per-run groups.
 COLLAPSE_PUSH_GUARDED_WORKFLOW_GROUPS = {
     "backend-hermetic-e2e.yml": "backend-hermetic-e2e-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref) || format('run-{0}', github.run_id) }}-" + NIGHTLY_SUFFIX,
-    "backend-unit-tests.yml": "backend-unit-tests-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref) || format('run-{0}', github.run_id) }}-" + NIGHTLY_SUFFIX,
+    "backend-unit-tests.yml": "backend-unit-tests-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'merge_group' && format('merge-group-{0}', github.event.merge_group.head_sha)) || (github.event_name == 'push' && github.ref) || format('run-{0}', github.run_id) }}-" + NIGHTLY_SUFFIX,
 }
 
 # Workflows whose push-event runs are consumed as per-SHA release evidence;
@@ -179,6 +180,16 @@ class MainPushCICollapseContractTests(unittest.TestCase):
                     "same group evicts the newest pending push run and leaves a cancelled push check"
                 ))
                 self.assertIn("|| format('run-{0}', github.run_id)", group, f"{name}: non-push events must keep per-run groups")
+
+    def test_backend_merge_groups_are_keyed_by_head_and_never_cancel_pushes(self):
+        doc = load_workflow("backend-unit-tests.yml")
+        concurrency = doc["concurrency"]
+        self.assertIn(
+            "github.event_name == 'merge_group' && format('merge-group-{0}', github.event.merge_group.head_sha)",
+            concurrency["group"],
+        )
+        self.assertEqual(PR_CANCEL, concurrency["cancel-in-progress"])
+        self.assertIn("github.event_name == 'push' && github.ref", concurrency["group"])
 
     def test_path_filtered_workflows_mirror_their_internal_filters(self):
         for name, minimum in PUSH_PATH_MIRRORS.items():

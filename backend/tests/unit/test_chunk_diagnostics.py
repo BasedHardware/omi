@@ -5,6 +5,8 @@ from unittest.mock import Mock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import PermissionDenied
+from google.cloud import firestore_admin_v1
 
 from database import chunk_diagnostics as store
 from routers import device_diagnostics as route
@@ -13,6 +15,10 @@ from routers import device_diagnostics as route
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.setenv('MOBILE_CHUNK_DIAGNOSTICS_ENABLED', 'true')
+    rule = route.omi_flags.FlagRule(
+        key='mobile-private-chunk-diagnostics', active=True, allow_uids=frozenset({'owner'}), surfaces=('mobile',)
+    )
+    monkeypatch.setattr(route.omi_flags, 'snapshot', lambda: route.omi_flags.Snapshot(1, {rule.key: rule}))
     app = FastAPI()
     app.include_router(route.router)
     app.dependency_overrides[route.chunk_upload_uid] = lambda: 'owner'
@@ -91,6 +97,35 @@ def test_upload_disabled_by_default(client, monkeypatch):
     save.assert_not_called()
 
 
+def test_upload_needs_server_enrollment(client, monkeypatch):
+    monkeypatch.setattr(route.omi_flags, 'snapshot', lambda: route.omi_flags.EMPTY)
+    save = Mock()
+    monkeypatch.setattr(store, 'save_page', save)
+    assert client.post('/v1/mobile/chunk-diagnostics', json=page()).status_code == 403
+    save.assert_not_called()
+
+
+@pytest.mark.parametrize('state', ['STATE_UNSPECIFIED', 'CREATING', 'READ_DENIED'])
+def test_upload_waits_for_active_retention(client, monkeypatch, state):
+    db = Mock(_database_string='projects/data-plane/databases/named')
+    schema = Mock()
+    if state == 'READ_DENIED':
+        schema.get_field.side_effect = PermissionDenied('field read denied')
+    else:
+        schema.get_field.return_value = firestore_admin_v1.Field(ttl_config={'state': state})
+    monkeypatch.setattr(store, 'get_data_plane_firestore_client', lambda: db)
+    monkeypatch.setattr(store, '_schema_client', lambda: schema)
+    assert client.post('/v1/mobile/chunk-diagnostics', json=page()).status_code == 503
+    schema.get_field.assert_called_once_with(
+        request={
+            'name': 'projects/data-plane/databases/named/collectionGroups/mobile_chunk_diagnostics/fields/expires_at'
+        },
+        timeout=2,
+        retry=None,
+    )
+    db.collection.assert_not_called()
+
+
 def test_named_support_only(client, monkeypatch):
     monkeypatch.setenv('ADMIN_KEY', 'test-key')
     lookup = Mock(return_value={'report': None, 'next': None})
@@ -140,6 +175,9 @@ def test_firestore_page_replay_lookup_pagination_and_expiry(monkeypatch):
     if not os.environ.get('FIRESTORE_EMULATOR_HOST', '').startswith(('127.0.0.1:', 'localhost:', '[::1]:')):
         pytest.skip('requires loopback Firestore emulator')
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    schema = Mock()
+    schema.get_field.return_value = firestore_admin_v1.Field(ttl_config={'state': 'ACTIVE'})
+    monkeypatch.setattr(store, '_schema_client', lambda: schema)
     db = firestore.Client(project='demo-chunk-diagnostics')
     monkeypatch.setattr(store, 'get_data_plane_firestore_client', lambda: db)
     uid = uuid4().hex

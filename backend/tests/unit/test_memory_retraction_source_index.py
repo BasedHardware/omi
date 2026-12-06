@@ -338,7 +338,8 @@ def test_account_wipe_drops_a_late_index_document(monkeypatch):
         get=lambda: SimpleNamespace(exists=False),
         collections=lambda: [],
         collection=lambda name: SimpleNamespace(
-            document=lambda doc: SimpleNamespace(delete=lambda: deleted.append((name, doc)))
+            document=lambda doc: SimpleNamespace(delete=lambda: deleted.append((name, doc))),
+            list_documents=lambda: iter(()),
         ),
     )
     client = SimpleNamespace(collection=lambda name: SimpleNamespace(document=lambda uid: user_ref))
@@ -348,7 +349,6 @@ def test_account_wipe_drops_a_late_index_document(monkeypatch):
         'purge_finalization_jobs',
         lambda uid, client: retirements.append((uid, client)),
     )
-    monkeypatch.setattr(user_data_deletion, 'purge_enrichment_outbox', lambda uid, client: None)
     user_data_deletion.purge_user_subtree(UID, client, lambda *a, **k: None)
     assert retirements == [(UID, client)]
     assert ('memory_state', msi.DOC) in deleted
@@ -384,7 +384,8 @@ def test_account_wipe_erases_head_recreated_after_state_collection(monkeypatch, 
             SimpleNamespace(id='conversations'),
         ],
         collection=lambda name: SimpleNamespace(
-            document=lambda doc: SimpleNamespace(delete=lambda: delete_document(name, doc))
+            document=lambda doc: SimpleNamespace(delete=lambda: delete_document(name, doc)),
+            list_documents=lambda: iter(()),
         ),
         delete=lambda: events.append('root'),
     )
@@ -405,7 +406,6 @@ def test_account_wipe_erases_head_recreated_after_state_collection(monkeypatch, 
         'purge_finalization_jobs',
         lambda uid, client: retirements.append((uid, client)),
     )
-    monkeypatch.setattr(user_data_deletion, 'purge_enrichment_outbox', lambda uid, client: None)
     assert user_data_deletion.purge_user_subtree(UID, client, erase)['status'] == 'ok'
     assert retirements == [(UID, client)]
     assert not rows

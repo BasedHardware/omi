@@ -1104,7 +1104,7 @@ test('reordering the supported locales after approval requires approval again', 
     assert.equal(f.statuses.at(-1).state, expected);
   }
 });
-test('code UI hunks still carry only at the same place: identical lines under new context refuse', async () => {
+test('code UI hunks without a merge-base move still carry only at the same place: identical lines under new context refuse', async () => {
   const f = contentFixture({approvedFiles:[home('@@ -1,2 +1,3 @@\n header()\n+Text(a)')],
     headFiles:[home('@@ -1,2 +1,3 @@\n footer()\n+Text(a)')]});
   await run(f);
@@ -1173,4 +1173,321 @@ test('a string-table carry binds each change to its key or method', async () => 
     assert.equal(f.statuses.at(-1).state,state,label);
     if (state === 'failure') assert.equal(f.statuses.at(-1).description,'Waiting for Nik or David approval on affected same-head PRs',label);
   }
+});
+
+test('Swift comments and plain non-UI data structs do not trigger UI gating', () => {
+  const {stripSwiftComments} = require('../ui-author-approval.cjs');
+  // Doc comments mentioning views or AppKit panels stay out, while real calls stay gated.
+  for (const source of [
+    'import AppKit\n/// User selects a file (NSOpenPanel or drag-drop)\nstruct ChatAttachment {}',
+    'import AppKit\n/* Nested /* NSWindow */ comment */\nstruct Service { func run() { _ = NSWorkspace.shared } }',
+    'import AppKit\nstruct CallAudioBrowserWindow { let bundleID: String; let title: String }',
+    'import SwiftUI\nenum ChatSystemPromptStyle: String { case concise }\nfinal class Store: ObservableObject {}',
+    'import SwiftUI\nenum RewindTrackWindow { case short, long }\nfinal class Model: ObservableObject {}',
+    'import SwiftUI\n/// View model for managing Sparkle auto-updates\nfinal class UpdaterViewModel: ObservableObject {}',
+  ]) assert.equal(swiftUI(source), false, source);
+
+  // Real UI extensions, AppKit panels/menus, SwiftUI views/factories and malformed comments stay gated.
+  for (const source of [
+    'import AppKit\nextension FloatingControlBarWindow { func refresh() {} }',
+    'import SwiftUI\nextension SettingsContentView { func update() {} }',
+    'import AppKit\nfunc pick() { let p = NSOpenPanel(); _ = p }',
+    'import AppKit\nfunc make() -> NSMenuItem { NSMenuItem() }',
+    'import SwiftUI\nextension View { func tagId(_ s: String) -> some View { self } }',
+    'import SwiftUI\nfunc make() -> AnyView { AnyView(CustomPreview()) }',
+    'import SwiftUI\nlet list = ForEach(items, id: \\.self) { item in CustomRow(item) }',
+    'import AppKit\n/* unclosed comment\nstruct Broken { let x = NSOpenPanel() }',
+    'import SwiftUI\nlet s = "/* not a comment */\n"; extension View { func x() -> some View { self } }',
+    // Nested quotes inside string interpolation containing "//" must not swallow trailing UI code (panel F3).
+    'import SwiftUI\nlet u = "\\(ok ? "https://a" : "https://b")"; let t = Text("hi")',
+    'import SwiftUI\nlet u = #"\\#(ok ? "https://a" : "https://b")"#; let t = Text("hi")',
+  ]) assert.equal(swiftUI(source), true, source);
+
+  // Raw and multiline strings preserve comment-like tokens inside literals.
+  assert.ok(stripSwiftComments('let a = #"// kept"#\n// dropped').includes('// kept'));
+  assert.ok(!stripSwiftComments('let a = #"// kept"#\n// dropped').includes('dropped'));
+});
+
+test('pure Dart analytics/telemetry files under app/lib/pages/ need no approval; UI refs stay gated', async () => {
+  const pure = "import 'package:omi/utils/analytics/registry/events.g.dart';\nexport 'package:omi/utils/analytics/registry/events.g.dart' show Foo;\nvoid trackFoo() {}\n";
+  const withFlutter = "import 'package:flutter/material.dart';\nvoid trackFoo(BuildContext c) {}\n";
+  const withRelative = "import './widget.dart';\nvoid trackFoo() {}\n";
+  const filename = 'app/lib/pages/conversations/conversation_action_analytics.dart';
+  const runCase = async (baseSrc, headSrc, extra = {}) => {
+    const f = fixture();
+    f.github.rest.repos.compareCommitsWithBasehead = async () => ({
+      data: {files: [{filename, status: 'modified', patch: '@@ -1 +1 @@\n-a\n+b', ...extra}], commits: [], total_commits: 0},
+    });
+    f.github.rest.repos.getContent = async ({ref}) => {
+      const src = ref === f.p.base.sha ? baseSrc : headSrc;
+      if (src === null) { const err = new Error('404'); err.status = 404; throw err; }
+      return {data: {encoding: 'base64', size: Buffer.byteLength(src), content: Buffer.from(src).toString('base64')}};
+    };
+    await run(f);
+    return f.statuses.at(-1).state;
+  };
+  assert.equal(await runCase(pure, pure), 'success');
+  assert.equal(await runCase(pure, withFlutter), 'failure');
+  assert.equal(await runCase(withFlutter, pure), 'failure');
+  assert.equal(await runCase(pure, withRelative), 'failure');
+  // Renames from another UI file stay gated.
+  assert.equal(await runCase(pure, pure, {status: 'renamed', previous_filename: 'app/lib/pages/home/page.dart'}), 'failure');
+  // Web admin stays gated (not excluded).
+  assert.equal(decision({...pr, user: actor}, [{filename: 'web/admin/app/dashboard/page.tsx'}], [], []).allowed, false);
+});
+
+test('generated Dart string tables carry across blank-line shifts after merges from main (#27532)', async () => {
+  const dartOut = patch => ({filename: 'app/lib/l10n/app_localizations_th.dart', status: 'modified', patch});
+  const before = dartOut([
+    '@@ -16790,4 +16790,12 @@ class AppLocalizationsTh extends AppLocalizations {',
+    '   @override',
+    "   String get prev => 'a';",
+    '+',
+    '+  @override',
+    "+  String get updateOmi => 'อัปเดต Omi';",
+    '+',
+    '+  @override',
+    "+  String get updateReady => 'พร้อมแล้ว';",
+    ' }',
+  ].join('\n'));
+  const after = dartOut([
+    '@@ -11894,6 +11894,14 @@ class AppLocalizationsTh extends AppLocalizations {',
+    ' ',
+    '+  @override',
+    "+  String get updateOmi => 'อัปเดต Omi';",
+    '+',
+    '+  @override',
+    "+  String get updateReady => 'พร้อมแล้ว';",
+    '+',
+    '   @override',
+    "   String get updateAvailable => 'มีอัปเดต';",
+  ].join('\n'));
+  const f = contentFixture({approvedFiles: [before], headFiles: [after]});
+  await run(f);
+  assert.equal(f.statuses.at(-1).state, 'success');
+});
+
+test('truncated Compare API patches on l10n tables carry via immutable source diff (#27514)', async () => {
+  const enc = s => ({data: {encoding: 'base64', size: Buffer.byteLength(s), content: Buffer.from(s).toString('base64')}});
+  const arbBase1 = JSON.stringify({keep: 'K', oldKey: 'Old'});
+  const arbHead1 = JSON.stringify({keep: 'K', newKey: 'New'});
+  // After merging main, main added `fromMain` so both base and head now contain it.
+  const arbBase2 = JSON.stringify({keep: 'K', oldKey: 'Old', fromMain: 'M'});
+  const arbHead2 = JSON.stringify({keep: 'K', newKey: 'New', fromMain: 'M'});
+  const dartBase1 = "class AppLocalizationsZh {\n  @override\n  String get keep => 'K';\n\n  @override\n  String get oldKey => 'Old';\n}\n";
+  const dartHead1 = "class AppLocalizationsZh {\n  @override\n  String get keep => 'K';\n\n  @override\n  String get newKey => 'New';\n}\n";
+  const dartBase2 = "class AppLocalizationsZh {\n  @override\n  String get keep => 'K';\n\n  @override\n  String get oldKey => 'Old';\n\n  @override\n  String get fromMain => 'M';\n}\n";
+  const dartHead2 = "class AppLocalizationsZh {\n  @override\n  String get keep => 'K';\n\n  @override\n  String get fromMain => 'M';\n\n  @override\n  String get newKey => 'New';\n}\n";
+  const dartEdited = dartHead2.replace("'New'", "'Changed'");
+
+  const runTruncated = async (sources, {arbStatus = 'modified', dartStatus = 'modified', extraFiles = []} = {}) => {
+    const f = contentFixture({
+      approvedFiles: [
+        {filename: 'app/lib/l10n/app_zh.arb', status: arbStatus},
+        {filename: 'app/lib/l10n/app_localizations_zh.dart', status: dartStatus},
+        ...extraFiles,
+      ],
+      headFiles: [
+        {filename: 'app/lib/l10n/app_zh.arb', status: arbStatus},
+        {filename: 'app/lib/l10n/app_localizations_zh.dart', status: dartStatus},
+        ...extraFiles,
+      ],
+    });
+    const base1 = '1'.repeat(40), base2 = '2'.repeat(40);
+    const origCompare = f.github.rest.repos.compareCommitsWithBasehead;
+    f.github.rest.repos.compareCommitsWithBasehead = async args => {
+      const res = await origCompare(args);
+      if (args.basehead.endsWith(f.approved)) res.data.merge_base_commit = {sha: base1};
+      if (args.basehead.endsWith(f.p.head.sha)) res.data.merge_base_commit = {sha: base2};
+      return res;
+    };
+    f.github.rest.repos.getContent = async ({path, ref}) => {
+      const key = `${ref}:${path}`;
+      if (!(key in sources)) { const err = new Error('404'); err.status = 404; throw err; }
+      return enc(sources[key]);
+    };
+    await run(f);
+    return f.statuses.at(-1).state;
+  };
+
+  const base1 = '1'.repeat(40), base2 = '2'.repeat(40);
+  const fRef = contentFixture({approvedFiles: [], headFiles: []});
+  const okSources = {
+    [`${base1}:app/lib/l10n/app_zh.arb`]: arbBase1,
+    [`${fRef.approved}:app/lib/l10n/app_zh.arb`]: arbHead1,
+    [`${base2}:app/lib/l10n/app_zh.arb`]: arbBase2,
+    [`${fRef.p.head.sha}:app/lib/l10n/app_zh.arb`]: arbHead2,
+    [`${base1}:app/lib/l10n/app_localizations_zh.dart`]: dartBase1,
+    [`${fRef.approved}:app/lib/l10n/app_localizations_zh.dart`]: dartHead1,
+    [`${base2}:app/lib/l10n/app_localizations_zh.dart`]: dartBase2,
+    [`${fRef.p.head.sha}:app/lib/l10n/app_localizations_zh.dart`]: dartHead2,
+  };
+  assert.equal(await runTruncated(okSources), 'success');
+
+  // An actual edit to a truncated string table refuses carry.
+  assert.equal(await runTruncated({
+    ...okSources,
+    [`${fRef.p.head.sha}:app/lib/l10n/app_localizations_zh.dart`]: dartEdited,
+  }), 'failure');
+
+  // Invalid JSON in a truncated .arb fails closed.
+  assert.equal(await runTruncated({
+    ...okSources,
+    [`${fRef.p.head.sha}:app/lib/l10n/app_zh.arb`]: '{broken',
+  }), 'failure');
+
+  // A truncated non-l10n code UI file still refuses carry.
+  assert.equal(await runTruncated(okSources, {
+    extraFiles: [{filename: 'app/lib/pages/home/page.dart', status: 'modified'}],
+  }), 'failure');
+});
+
+test('code UI files carry across neighboring context drift from main, and refuse moved or edited hunks (#26700)', async () => {
+  const enc = s => ({data: {encoding: 'base64', size: Buffer.byteLength(s), content: Buffer.from(s).toString('base64')}});
+  const path = 'app/lib/pages/conversations/conversations_page.dart';
+  const m1 = [
+    'void init() {',
+    '  if (mounted) setState(() {});',
+    '  });',
+    '  unawaited(refresh());',
+    '  postFrame();',
+    '}',
+    'void other() {',
+    '  otherBody();',
+    '}',
+  ].join('\n') + '\n';
+  const m2 = m1.replace('  if (mounted) setState(() {});', '  if (!mounted) return;\n  setState(() {});');
+  const headClean = m2.replace('  unawaited(refresh());\n', '  unawaited(refresh());\n  _cacheReadPending = true;\n');
+  const headEdited = m2.replace('  unawaited(refresh());\n', '  unawaited(refresh());\n  _cacheReadPending = false;\n');
+  const headMoved = m2.replace('  otherBody();\n', '  otherBody();\n  _cacheReadPending = true;\n');
+  // Conflict: main edited the exact boundary line right above the insertion.
+  const m2Conflict = m1.replace('  unawaited(refresh());', '  unawaited(refreshNow());');
+  const headConflict = m2Conflict.replace('  unawaited(refreshNow());\n', '  unawaited(refreshNow());\n  _cacheReadPending = true;\n');
+
+  const patchBefore = [
+    '@@ -2,5 +2,6 @@ void init() {',
+    '   if (mounted) setState(() {});',
+    '   });',
+    '   unawaited(refresh());',
+    '+  _cacheReadPending = true;',
+    '   postFrame();',
+    ' }',
+  ].join('\n');
+  const patchAfterClean = [
+    '@@ -3,5 +3,6 @@ void init() {',
+    '   setState(() {});',
+    '   });',
+    '   unawaited(refresh());',
+    '+  _cacheReadPending = true;',
+    '   postFrame();',
+    ' }',
+  ].join('\n');
+  const patchAfterMoved = [
+    '@@ -7,4 +7,5 @@ void other() {',
+    '   otherBody();',
+    '+  _cacheReadPending = true;',
+    ' }',
+  ].join('\n');
+
+  const runCodeCarry = async (srcM1, srcM2, srcHead, afterPatch, sameBase = false) => {
+    const f = contentFixture({
+      approvedFiles: [{filename: path, status: 'modified', patch: patchBefore}],
+      headFiles: [{filename: path, status: 'modified', patch: afterPatch}],
+    });
+    const base1 = '1'.repeat(40), base2 = sameBase ? base1 : '2'.repeat(40);
+    const origCompare = f.github.rest.repos.compareCommitsWithBasehead;
+    f.github.rest.repos.compareCommitsWithBasehead = async args => {
+      const res = await origCompare(args);
+      if (args.basehead.endsWith(f.approved)) res.data.merge_base_commit = {sha: base1};
+      if (args.basehead.endsWith(f.p.head.sha)) res.data.merge_base_commit = {sha: base2};
+      return res;
+    };
+    const blobs = {[base1]: srcM1, [base2]: srcM2, [f.p.head.sha]: srcHead};
+    f.github.rest.repos.getContent = async ({ref}) => {
+      if (!(ref in blobs)) { const err = new Error('404'); err.status = 404; throw err; }
+      return enc(blobs[ref]);
+    };
+    await run(f);
+    return f.statuses.at(-1).state;
+  };
+
+  assert.equal(await runCodeCarry(m1, m2, headClean, patchAfterClean), 'success');
+  assert.equal(await runCodeCarry(m1, m2, headEdited, patchAfterClean.replace('true', 'false')), 'failure');
+  assert.equal(await runCodeCarry(m1, m2, headMoved, patchAfterMoved), 'failure');
+  assert.equal(await runCodeCarry(m1, m2Conflict, headConflict, patchAfterClean.replace('refresh()', 'refreshNow()')), 'failure');
+  // Without a merge-base move, context drift still refuses carry.
+  assert.equal(await runCodeCarry(m1, m2, headClean, patchAfterClean, true), 'failure');
+
+  // Replacement hunks + non-empty Myers middle window (edits at both start and end of file,
+  // plus a context line 2 lines above the replacement so exactKey misses and cleanMergeCarry runs):
+  // disjoint main drift carries; editing the deleted line or an adjacent guard refuses (panel F1-F3).
+  const rm1 = [
+    '// header v1',
+    'void render() {',
+    '  if (showBanner) {',
+    '    showOldBanner();',
+    '  }',
+    '}',
+    '// footer v1',
+  ].join('\n') + '\n';
+  const rm2Disjoint = rm1
+    .replace('// header v1', '// header v2\n// extra')
+    .replace('void render() {', 'void render(bool ok) {')
+    .replace('// footer v1', '// footer v2');
+  const rHeadDisjoint = rm2Disjoint.replace('showOldBanner();', 'showNewBanner();');
+  const rm2GuardChanged = rm1.replace('if (showBanner) {', 'if (showBanner && isPro) {');
+  const rHeadGuardChanged = rm2GuardChanged.replace('showOldBanner();', 'showNewBanner();');
+  const rm2DeletedChanged = rm1
+    .replace('void render() {', 'void render(bool ok) {')
+    .replace('showOldBanner();', 'showOtherBanner();');
+  const rHeadDeletedChanged = rm2DeletedChanged.replace('showOtherBanner();', 'showNewBanner();');
+
+  const rPatchBefore = [
+    '@@ -2,5 +2,5 @@',
+    ' void render() {',
+    '   if (showBanner) {',
+    '-    showOldBanner();',
+    '+    showNewBanner();',
+    '   }',
+    ' }',
+  ].join('\n');
+  const rPatchAfterDisjoint = [
+    '@@ -3,5 +3,5 @@',
+    ' void render(bool ok) {',
+    '   if (showBanner) {',
+    '-    showOldBanner();',
+    '+    showNewBanner();',
+    '   }',
+    ' }',
+  ].join('\n');
+  const rPatchAfterGuard = [
+    '@@ -2,5 +2,5 @@',
+    ' void render() {',
+    '   if (showBanner && isPro) {',
+    '-    showOldBanner();',
+    '+    showNewBanner();',
+    '   }',
+    ' }',
+  ].join('\n');
+  const runReplaceCarry = async (srcM1, srcM2, srcHead, afterPatch) => {
+    const f = contentFixture({
+      approvedFiles: [{filename: path, status: 'modified', patch: rPatchBefore}],
+      headFiles: [{filename: path, status: 'modified', patch: afterPatch}],
+    });
+    const base1 = '3'.repeat(40), base2 = '4'.repeat(40);
+    const origCompare = f.github.rest.repos.compareCommitsWithBasehead;
+    f.github.rest.repos.compareCommitsWithBasehead = async args => {
+      const res = await origCompare(args);
+      if (args.basehead.endsWith(f.approved)) res.data.merge_base_commit = {sha: base1};
+      if (args.basehead.endsWith(f.p.head.sha)) res.data.merge_base_commit = {sha: base2};
+      return res;
+    };
+    const blobs = {[base1]: srcM1, [base2]: srcM2, [f.p.head.sha]: srcHead};
+    f.github.rest.repos.getContent = async ({ref}) => enc(blobs[ref]);
+    await run(f);
+    return f.statuses.at(-1).state;
+  };
+  assert.equal(await runReplaceCarry(rm1, rm2Disjoint, rHeadDisjoint, rPatchAfterDisjoint), 'success');
+  assert.equal(await runReplaceCarry(rm1, rm2GuardChanged, rHeadGuardChanged, rPatchAfterGuard), 'failure');
+  assert.equal(await runReplaceCarry(rm1, rm2DeletedChanged, rHeadDeletedChanged, rPatchAfterDisjoint), 'failure');
 });
