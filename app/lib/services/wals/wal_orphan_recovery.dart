@@ -54,14 +54,15 @@ bool _orphanCloudConfigKnown(Object? value) {
 
 /// How often the orphan census may run while live audio streams (15 minutes otherwise).
 const orphanRecoveryStreamingInterval = Duration(hours: 2);
+const _orphanRecoveryWakePrefKey = 'lastOrphanRecoveryWakeMs';
 
 bool _liveCaptureStreaming(DateTime now, DateTime? lastLiveFrame) =>
     lastLiveFrame != null && now.difference(lastLiveFrame) < const Duration(minutes: 1);
 
 /// The census touches every file. While capture is active, keep the existing
 /// two-hour interval even when a worker paces directory and framing reads.
-/// A live capture that has never been scanned is not due: the sync anchors
-/// [lastRun] on that wake so a recording that lasts two hours still gets one.
+/// A live capture that has never been scanned is not due: the sync persists
+/// [lastRun] on that wake so process restarts never reset the two-hour clock.
 @visibleForTesting
 bool orphanRecoveryDue({required DateTime now, DateTime? lastRun, DateTime? lastLiveFrame}) {
   final streaming = _liveCaptureStreaming(now, lastLiveFrame);
@@ -73,21 +74,37 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
   /// Opaque, read-only derived framing for diagnostics; never export the cache.
   OrphanAudioFrameCache get orphanFrameCache => _orphanFrameCache;
 
+  DateTime? _effectiveOrphanRecoveryWake() {
+    if (_lastOrphanRecoveryWake != null) return _lastOrphanRecoveryWake;
+    final storedMs = SharedPreferencesUtil().getInt(_orphanRecoveryWakePrefKey, defaultValue: 0);
+    if (storedMs <= 0) return null;
+    final stored = DateTime.fromMillisecondsSinceEpoch(storedMs);
+    if (stored.isAfter(_now())) return null;
+    return _lastOrphanRecoveryWake = stored;
+  }
+
+  void _recordOrphanRecoveryWake(DateTime at) {
+    _lastOrphanRecoveryWake = at;
+    unawaited(SharedPreferencesUtil().saveInt(_orphanRecoveryWakePrefKey, at.millisecondsSinceEpoch));
+  }
+
   bool get _orphanForeground =>
       (_flushingTimer?.isActive ?? false) &&
       (_orphanForegroundOverride?.call() ?? WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
 
   void _maybeRecoverOrphanAudio() {
     if (!_orphanForeground || _headlessIndexLoad || _initialIndexAdmissionPending || !_walReady.isCompleted) return;
+    final now = _now();
     if (!orphanRecoveryDueNow) {
-      // Anchor the two-hour clock without a directory walk. Orphans are old
-      // unreferenced files; live frames never depend on this census.
-      if (_lastOrphanRecoveryWake == null && _liveCaptureStreaming(_now(), _lastLiveFrameAt)) {
-        _lastOrphanRecoveryWake = _now();
+      // Anchor the two-hour clock durably without a directory walk. Orphans are
+      // old unreferenced files; live frames never depend on this census, and
+      // persisting the anchor ensures restarts cannot starve adoption/reclaim.
+      if (_effectiveOrphanRecoveryWake() == null && _liveCaptureStreaming(now, _lastLiveFrameAt)) {
+        _recordOrphanRecoveryWake(now);
       }
       return;
     }
-    _lastOrphanRecoveryWake = _now();
+    _recordOrphanRecoveryWake(now);
     unawaited(recoverOrphanAudio().then((census) => reclaimOrphanAudio(reuseCensus: census)));
   }
 

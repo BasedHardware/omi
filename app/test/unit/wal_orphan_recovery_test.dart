@@ -4430,6 +4430,69 @@ void main() {
     expect(scans, 1, reason: 'a two-hour stream still gets one census');
   });
 
+  test('streaming anchor persists across process restarts so short-lived sessions cannot starve census', () async {
+    var seconds = now, scans = 0;
+    final timers1 = <_RecoveryTimer>[];
+    final sync1 = await ledger(
+      clock: () => DateTime.fromMillisecondsSinceEpoch(seconds * 1000),
+      periodic: (_, callback) {
+        final timer = _RecoveryTimer(callback);
+        timers1.add(timer);
+        return timer;
+      },
+      scan: () {
+        scans++;
+        return census();
+      },
+    );
+    // Process 1 anchors on first streaming wake and dies before two hours.
+    sync1.onFrameCaptured(WalFrame(payload: const [0xAA], syncKey: FrameSyncKey([1])));
+    sync1.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    timers1[2].fire();
+    await pumpEventQueue(times: 50);
+    expect(scans, 0);
+
+    // Process 2 starts 30m later while streaming: keeps the persisted anchor (no reset).
+    seconds += 30 * 60;
+    final timers2 = <_RecoveryTimer>[];
+    final sync2 = await ledger(
+      clock: () => DateTime.fromMillisecondsSinceEpoch(seconds * 1000),
+      periodic: (_, callback) {
+        final timer = _RecoveryTimer(callback);
+        timers2.add(timer);
+        return timer;
+      },
+      scan: () {
+        scans++;
+        return census();
+      },
+    );
+    sync2.onFrameCaptured(WalFrame(payload: const [0xBB], syncKey: FrameSyncKey([2])));
+    sync2.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    timers2[2].fire();
+    await pumpEventQueue(times: 50);
+    expect(scans, 0, reason: 'still inside two-hour window from persisted anchor');
+
+    // Process 3 starts 2h after Process 1's anchor while streaming: census is now due.
+    seconds += 90 * 60;
+    final done = Completer<void>();
+    final sync3 = await ledger(
+      clock: () => DateTime.fromMillisecondsSinceEpoch(seconds * 1000),
+      scan: () {
+        scans++;
+        return census();
+      },
+      onEvent: (_) {
+        if (!done.isCompleted) done.complete();
+      },
+    );
+    sync3.onFrameCaptured(WalFrame(payload: const [0xCC], syncKey: FrameSyncKey([3])));
+    expect(sync3.orphanRecoveryDueNow, isTrue);
+    sync3.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await done.future.timeout(const Duration(seconds: 30));
+    expect(scans, 1, reason: 'persisted anchor must not reset on restart');
+  });
+
   test('reclaim does not walk again when the recovery census has nothing to delete', () async {
     var scans = 0;
     final sync = await ledger(

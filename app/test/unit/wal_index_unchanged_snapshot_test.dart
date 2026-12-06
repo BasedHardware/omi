@@ -71,4 +71,77 @@ void main() {
     expect(utf8.decode(removed), isNot(contains('audio_device_opus_16000_1_fs160_1.bin')));
     expect(File('${dir.path}/wals.journal').existsSync(), isFalse);
   });
+
+  test('external wals.json replacement without advancing .writer bypasses unchanged shortcut', () async {
+    final worker = await WalFileManager.createIndexWorker();
+    addTearDown(worker.close);
+    final original = Wal(
+      codec: BleAudioCodec.opus,
+      timerStart: 1,
+      seconds: 1,
+      totalFrames: 1,
+      status: WalStatus.miss,
+      storage: WalStorage.disk,
+      device: 'device',
+      filePath: 'audio_device_opus_16000_1_fs160_1.bin',
+    );
+    final index = File('${dir.path}/wals.json');
+    await worker.apply({0: original.toJson()}, []);
+
+    // Another writer modifies wals.json without touching .writer.
+    final foreignRow = Wal(
+      codec: BleAudioCodec.opus,
+      timerStart: 1,
+      seconds: 99,
+      totalFrames: 1,
+      status: WalStatus.synced,
+      storage: WalStorage.disk,
+      device: 'device',
+      filePath: 'audio_device_opus_16000_1_fs160_1.bin',
+    );
+    await index.writeAsString(jsonEncode({
+      'version': 1,
+      'timestamp': 9999999999999,
+      'wals': [foreignRow.toJson()],
+    }));
+
+    final writes = <Map<String, Object?>>[];
+    WalIndexSaveMeter.sinkForTesting = (_, fields) => writes.add(fields);
+    await worker.apply({0: original.toJson()}, []);
+    expect(writes.last['kind'], 'snapshot', reason: 'foreign on-disk snapshot must not ack unchanged');
+    final decoded = jsonDecode(await index.readAsString()) as Map<String, dynamic>;
+    final wals = decoded['wals'] as List;
+    expect((wals.single as Map<String, dynamic>)['seconds'], 99, reason: 'foreign edit is preserved via rebase');
+  });
+
+  test('non-journal identical apply folds and removes leftover wals.journal', () async {
+    final worker = await WalFileManager.createIndexWorker();
+    addTearDown(worker.close);
+    final wal = Wal(
+      codec: BleAudioCodec.opus,
+      timerStart: 1,
+      seconds: 1,
+      totalFrames: 1,
+      status: WalStatus.miss,
+      storage: WalStorage.disk,
+      device: 'device',
+      filePath: 'audio_device_opus_16000_1_fs160_1.bin',
+    );
+    final journalFile = File('${dir.path}/wals.journal');
+    await worker.apply({0: wal.toJson()}, [], journal: true);
+    wal.seconds = 2;
+    await worker.apply({0: wal.toJson()}, [], journal: true);
+    expect(journalFile.existsSync(), isTrue);
+
+    // Journal kill-switch turns off; an identical non-journal apply must still
+    // write the full snapshot and remove the leftover journal.
+    final writes = <Map<String, Object?>>[];
+    WalIndexSaveMeter.sinkForTesting = (_, fields) => writes.add(fields);
+    await worker.apply({0: wal.toJson()}, [], journal: false);
+    expect(writes.last['kind'], 'snapshot');
+    expect(journalFile.existsSync(), isFalse);
+    final decoded = jsonDecode(await File('${dir.path}/wals.json').readAsString()) as Map<String, dynamic>;
+    final wals = decoded['wals'] as List;
+    expect((wals.single as Map<String, dynamic>)['seconds'], 2);
+  });
 }
