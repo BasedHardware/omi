@@ -136,6 +136,34 @@ def test_gate_reaches_l1_admission_and_summary_eligibility(monkeypatch):
     assert summary_eligible(row) is True
 
 
+@pytest.mark.parametrize('fields', [{'home_hidden': True}, {'kind': 'media'}, {'kind': 'background'}])
+def test_l1_gate_holds_with_episode_composer_reuse_off(monkeypatch, fields):
+    from config.memory_l1_admission import COMPOSER_REUSE_ENV
+
+    monkeypatch.setenv(COMPOSER_REUSE_ENV, 'false')
+    row = {'kind': 'conversation', 'transcript_segments': [segment(' '.join(['word'] * 200), is_user=True)], **fields}
+    assert l1_admission.skip_reason(row) == l1_admission.NOISE
+    assert l1_admission.skip_reason({**row, 'starred': True}) is None  # a curated card still extracts
+    assert l1_admission.skip_reason({**row, 'home_hidden': False, 'kind': 'conversation'}) is None
+    off(monkeypatch, v3_config.R20261026_02_GATE_ENV)
+    assert l1_admission.skip_reason(row) is None
+
+
+def test_eligible_conversations_gate_holds_with_media_noise_mode_unset(monkeypatch):
+    from utils.conversations import media_consumers
+
+    rows = [
+        card(kind='media'),
+        card(kind='background'),
+        card(home_hidden=True),
+        card(content_kind='noise'),
+        card(kind='conversation', home_hidden=False),
+    ]
+    assert media_consumers.eligible_conversations('synthetic-uid', rows) == rows[-1:]
+    off(monkeypatch, v3_config.R20261026_02_GATE_ENV)
+    assert media_consumers.eligible_conversations('synthetic-uid', rows) == rows
+
+
 # --- zero-owner guard -----------------------------------------------------------------------------------------------
 
 
@@ -197,6 +225,13 @@ def test_write_strips_tasks_from_blocked_cards_and_keeps_admitted_ones():
         ('Unintelligible audio', 40, 2, False, admission.FRAGMENT_TITLE_REASON),
         ('Background chatter', 40, 2, False, admission.FRAGMENT_TITLE_REASON),
         ('Nearby Room talk', 40, 2, False, admission.FRAGMENT_TITLE_REASON),
+        ('Fragmentary Background Speech', 40, 2, False, admission.FRAGMENT_TITLE_REASON),
+        ('Unclear Speech Fragments', 40, 2, False, admission.FRAGMENT_TITLE_REASON),
+        ('Unclear', 40, 2, False, admission.FRAGMENT_TITLE_REASON),
+        ('Background check timeline', 40, 2, False, None),
+        ('Background music licensing', 40, 2, False, None),
+        ('Unclear requirements for the launch', 40, 2, False, None),
+        ('Nearby room booking', 40, 2, False, None),
         ('Unclear room audio', 60, 2, False, None),
         ('Unclear room audio', 40, 2, True, None),
         ('Synthetic planning', 40, 2, False, None),
@@ -231,6 +266,23 @@ def test_processed_write_hides_legacy_hollow_rows_on_automatic_triggers_only():
         assert not row.home_hidden
 
 
+def test_legacy_hollow_card_shows_again_once_an_append_brings_speech():
+    row = _processed(
+        finished_at=START + timedelta(minutes=15),
+        transcript_segments=[TranscriptSegment(**segment('a few words only', is_user=True))],
+    )
+    admission.apply_at_write(row, ProcessingTrigger.CAPTURE_END, user_kept=False)
+    assert row.home_hidden is True and row.home_hidden_reason == admission.HOLLOW_REASON
+    # A later WAL append lands real speech; the next automatic write reprocesses the same card.
+    row.transcript_segments.append(TranscriptSegment(**segment(' '.join(['word'] * 80), is_user=True, sid='s2')))
+    admission.apply_at_write(row, ProcessingTrigger.SYNC_UPDATE, user_kept=False)
+    assert row.home_hidden is False and row.home_hidden_reason is None
+    # Another rule's hide is never cleared or relabelled by this one.
+    other = _processed(home_hidden=True, home_hidden_reason='noise')
+    admission.apply_at_write(other, ProcessingTrigger.SYNC_UPDATE, user_kept=False)
+    assert other.home_hidden is True and other.home_hidden_reason == 'noise'
+
+
 # --- repeat collapse ---------------------------------------------------------------------------------------------------
 
 
@@ -255,9 +307,29 @@ def test_repeat_collapse_across_segments_never_touches_owner_speech():
     assert pre_filter.collapse_segments(identified) == (identified, 0)
 
 
+def test_stt_admission_never_drops_unresolved_ascii_loops(monkeypatch):
+    # Sync sets is_user False on every word before diarization: an unresolved segment may be the owner speaking.
+    monkeypatch.setenv(relevance_content.FLAG, 'off')
+    unresolved = segment('Thanks for watching today. Thanks for watching today. Thanks for watching today.')
+    assert transcript_admission.hallucination_rule(unresolved) is None
+    assert transcript_admission.filter_admission('', [unresolved], origin='sync') == ([unresolved], [])
+    unknown = TranscriptSegment(**unresolved)  # the model's default identity status is unknown
+    assert transcript_admission.admit_segments('', [unknown], origin='sync') == [unknown]
+    run = [segment('Thanks for watching today.', sid=f'r{i}') for i in range(4)]
+    for index, row in enumerate(run):
+        row.update(start=float(index), end=float(index) + 1.0)
+    assert transcript_admission.admit_segments('', run, origin='sync') == run
+    not_owner = [{**row, 'speaker_identity_status': 'not_user'} for row in run]
+    assert len(transcript_admission.admit_segments('', not_owner, origin='sync')) < len(not_owner)
+    # The v3 card's post-diarization collapse still keeps one copy of a non-owner loop.
+    assert [s['id'] for s in pre_filter.collapse_segments(not_owner)[0]] == ['r0']
+
+
 def test_stt_admission_drops_ascii_loops_on_non_owner_speech(monkeypatch):
     monkeypatch.setenv(relevance_content.FLAG, 'off')
-    looped = segment('Thanks for watching today. Thanks for watching today. Thanks for watching today.')
+    looped = segment(
+        'Thanks for watching today. Thanks for watching today. Thanks for watching today.', status='not_user'
+    )
     assert transcript_admission.hallucination_rule(looped) == 'repeated_sentence'
     admitted, receipts = transcript_admission.filter_admission('', [looped], origin='live')
     assert admitted == [] and receipts[0].dropped
@@ -411,7 +483,9 @@ def test_synthesis_reads_only_admitted_episodes_and_validates_against_the_respon
     assert 'synthetic-' not in human[1]  # positional ids only
     assert fields['headline'] == REPLY['headline']
     assert fields['overview'].endswith('Dictated two synthetic notes.')
-    assert [h['conversation_ids'] for h in fields['highlights']] == [['synthetic-1'], ['synthetic-2'], []]
+    # The invented episode 9 names nothing that happened: it is omitted, never shown as an unlinked highlight.
+    assert [h['conversation_ids'] for h in fields['highlights']] == [['synthetic-1'], ['synthetic-2']]
+    assert 'Invented' not in json.dumps(fields)
     assert [d['decision'] for d in fields['decisions_made']] == ['Chose the synthetic plan']
     record = {'id': 'x', 'date': '2026-01-05', 'created_at': START.isoformat(), **fields}
     assert DailySummaryResponse.model_validate(record).headline == REPLY['headline']
@@ -424,6 +498,24 @@ def test_synthesis_falls_back_to_legacy_on_an_unusable_reply(reply):
         daily_synthesis.summary_fields('u', _day(), tz=timezone.utc, start=START, end=end, invoke=lambda p: reply)
         is None
     )
+
+
+@pytest.mark.parametrize('error', [TimeoutError('synthetic'), RuntimeError('synthetic 503'), ConnectionError()])
+def test_synthesis_falls_back_to_legacy_on_a_provider_error(error, caplog):
+    def invoke(prompt):
+        raise error
+
+    end = START + timedelta(hours=12)
+    assert daily_synthesis.summary_fields('u', _day(), tz=timezone.utc, start=START, end=end, invoke=invoke) is None
+    assert f'exception_type={type(error).__name__}' in caplog.text and 'synthetic' not in caplog.text
+
+
+def test_synthesis_keeps_the_newest_episodes_in_time_order():
+    day = [_episode(number, minutes=number) for number in range(85, 0, -1)]
+    end = START + timedelta(hours=12)
+    episodes, _ = daily_synthesis.select(day, START, end)
+    assert len(episodes) == daily_synthesis.MAX_EPISODES == 80
+    assert [row.id for row in episodes] == [f'synthetic-{number}' for number in range(6, 86)]
 
 
 def test_synthesis_off_or_nothing_admitted_uses_legacy(monkeypatch):

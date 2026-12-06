@@ -82,11 +82,13 @@ def owner_word_count(segments: Sequence[Any] | None) -> int | None:
 
 def skip_reason(conversation: Any) -> str | None:
     """The reason to skip this conversation's L1 call, or None to extract."""
-    if not noise_skip_enabled():
+    curated = _curated(conversation)
+    # R-20261026-02 is a privacy gate with its own kill switch: EPISODE_COMPOSER_REUSE never reopens it.
+    if excluded_by_r20261026_02(conversation) and not curated:
+        return NOISE
+    if not noise_skip_enabled() or curated:
         return None
-    if _curated(conversation):
-        return None
-    if is_server_minimum(conversation) or excluded_by_r20261026_02(conversation, consumer='memories'):
+    if is_server_minimum(conversation):
         return NOISE
     if _value(_field(conversation, 'content_kind')) in ('media', 'noise'):
         return NOISE

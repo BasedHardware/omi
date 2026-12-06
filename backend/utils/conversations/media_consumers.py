@@ -10,6 +10,11 @@ def _policy():
 
 
 def is_excluded(uid, conversation, *, consumer):
+    # R-20261026-02 (and, for personal consumers, the zero-owner guard) hold whatever MEDIA_NOISE_MODE says.
+    from utils.conversations.admission import blocks_personal_extraction
+
+    if blocks_personal_extraction(conversation, consumer):
+        return True
     if not shadow_or_serve('MEDIA_NOISE_MODE'):
         return False
     try:

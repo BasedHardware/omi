@@ -53,7 +53,7 @@ def hallucination_rule(segment: Any) -> str | None:
         return None
     sentences = [s.strip().casefold() for s in _SENTENCES.split(text) if s.strip()]
     if len(sentences) >= 3 and len(set(sentences)) == 1 and len(sentences[0]) >= 6:
-        if any(c.isalpha() and not c.isascii() for c in sentences[0]) or _any_script_loop(sentences[0]):
+        if any(c.isalpha() and not c.isascii() for c in sentences[0]) or _any_script_loop(sentences[0], segment):
             return 'repeated_sentence'
     return None
 
@@ -64,12 +64,22 @@ def _quality_guards() -> bool:
     return quality_guards_enabled()
 
 
-def _any_script_loop(sentence: str) -> bool:
-    """A repeat loop in any script (ASCII too): at least three words, while the quality guards are on."""
+def _positively_not_owner(segment: Any) -> bool:
+    """A speaker identity decision that says "not the owner". ``is_user`` False alone decides nothing: sync sets it
+    on every word before diarization runs, so an unresolved segment may be the owner's own speech."""
+    from utils.conversations.admission import NON_OWNER_STATUSES
+
+    return str(value(segment, 'speaker_identity_status', '') or '') in NON_OWNER_STATUSES
+
+
+def _any_script_loop(sentence: str, segment: Any) -> bool:
+    """A repeat loop in any script (ASCII too): at least three words, on a segment positively not the owner's,
+    while the quality guards are on. Unresolved speech keeps main's rule (non-ASCII loops only); the v3 card's
+    post-diarization repeat collapse (``v3.pre_filter``) covers the rest."""
     from utils.conversations.v3.pre_filter import REPEAT_MIN_WORDS
     from utils.conversations.v3.word_floor import text_word_count
 
-    return text_word_count(sentence) >= REPEAT_MIN_WORDS and _quality_guards()
+    return text_word_count(sentence) >= REPEAT_MIN_WORDS and _positively_not_owner(segment) and _quality_guards()
 
 
 @dataclass
@@ -89,7 +99,7 @@ class AdmissionState:
             not value(segment, 'is_user', False)
             and len(sentences) == 1
             and len(sentences[0]) >= 6
-            and (any(c.isalpha() and not c.isascii() for c in text) or _any_script_loop(sentences[0]))
+            and (any(c.isalpha() and not c.isascii() for c in text) or _any_script_loop(sentences[0], segment))
             and isinstance(start, (int, float))
             and isinstance(end, (int, float))
             and math.isfinite(start)

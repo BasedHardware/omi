@@ -50,7 +50,7 @@ def summary_eligible(row):
         # The silent manual Finish row (v3/silent_finish.py): terminal, no speech, empty-state title. Other terminal
         # rows (budget-waiting, recovery minimum) keep their transcript and their existing eligibility.
         return False
-    if row.get('v3_derived') and excluded_by_r20261026_02(row, consumer='summary'):
+    if row.get('v3_derived') and excluded_by_r20261026_02(row):
         return False  # ruling: R-20261026-02
     return not row.get('v3_derived') or (
         row.get('kind') not in {'media', 'background'}

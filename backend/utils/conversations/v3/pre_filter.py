@@ -75,10 +75,11 @@ def collapse_segments(
             run_key, run_len = None, 0
             continue
         text = str(_get(segment, 'text', '') or '')
-        collapsed, inner = collapse_text(text)
+        collapsed, inner = collapse_text(text) if isinstance(segment, Mapping) else (text, 0)
         if inner:
+            # Only a mapping row (the planner's projection) is rewritten; other rows keep their text uncounted.
             removed += inner
-            segment = {**segment, 'text': collapsed} if isinstance(segment, Mapping) else segment
+            segment = {**segment, 'text': collapsed}
         key = _norm(collapsed)
         if key and key == run_key and text_word_count(key) >= REPEAT_MIN_WORDS:
             run_len += 1

@@ -4,8 +4,8 @@ The daily summary reads only episodes that pass ``admission.admit_to_life_graph`
 bystander and noise cards never arrive), drops clock-skewed anomalies (a start more than four hours outside the
 summary window), feeds voice work as compact titles only, and runs ``DAILY_SYNTHESIS_SYSTEM_PROMPT`` once on the
 existing ``daily_summary`` model: no extra hop. ``summary_fields`` maps the reply onto the stored DailySummary
-shape and validates it against ``DailySummaryResponse``; None (off, nothing admitted, or an unusable reply) sends
-the caller to the legacy generator.
+shape and validates it against ``DailySummaryResponse``; None (off, nothing admitted, an unusable reply or a
+provider error) sends the caller to the legacy generator. Over ``MAX_EPISODES``, the newest episodes are kept.
 """
 
 from __future__ import annotations
@@ -16,8 +16,6 @@ import re
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any, Callable, Mapping, Sequence
-
-from pydantic import ValidationError
 
 from config.conversations_v3 import daily_synthesis_enabled
 from utils.conversations import admission
@@ -74,7 +72,8 @@ def select(conversations: Sequence[Any], start: datetime | None, end: datetime |
             continue
         (voice_work if _field(conversation, 'kind') == 'voice_work' else episodes).append(conversation)
     order = lambda row: _utc(_field(row, 'started_at')) or datetime.min.replace(tzinfo=timezone.utc)
-    return sorted(episodes, key=order)[:MAX_EPISODES], sorted(voice_work, key=order)[:MAX_EPISODES]
+    # The newest MAX_EPISODES, still in time order (as ``daily_summary_budget`` keeps them).
+    return sorted(episodes, key=order)[-MAX_EPISODES:], sorted(voice_work, key=order)[-MAX_EPISODES:]
 
 
 def _structured(conversation: Any, name: str) -> Any:
@@ -152,7 +151,9 @@ def default_invoke(prompt: Sequence[tuple[str, str]], uid: str | None = None) ->
 
 
 def to_summary_fields(synthesis: Mapping[str, Any], episodes: Sequence[Any]) -> dict[str, Any]:
-    """The DailySummary fields this synthesis fills (headline, overview, highlights, decisions)."""
+    """The DailySummary fields this synthesis fills (headline, overview, highlights, decisions).
+
+    An episode whose id is not one of the supplied positional ids is omitted: it names nothing that happened."""
     ids = {str(number): str(_field(row, 'id') or '') for number, row in enumerate(episodes, 1)}
     overview = synthesis['day_narrative']
     if synthesis.get('voice_work_summary'):
@@ -166,9 +167,10 @@ def to_summary_fields(synthesis: Mapping[str, Any], episodes: Sequence[Any]) -> 
                 'topic': item['title'] or item['local_time'],
                 'emoji': '💡',
                 'summary': item['one_liner'],
-                'conversation_ids': [ids[item['id']]] if ids.get(item['id']) else [],
+                'conversation_ids': [ids[item['id']]],
             }
             for item in synthesis['episodes']
+            if ids.get(item['id'])
         ],
         'decisions_made': [
             {'decision': fact, 'conversation_id': None} for fact in synthesis['key_decisions_and_facts']
@@ -188,7 +190,8 @@ def summary_fields(
     language_rule: str = '',
     invoke: Callable[[Sequence[tuple[str, str]]], str] | None = None,
 ) -> dict[str, Any] | None:
-    """The synthesized DailySummary fields, or None for the legacy generator (off, nothing admitted, bad reply)."""
+    """The synthesized DailySummary fields, or None for the legacy generator (off, nothing admitted, a bad reply or
+    any provider error: timeout, 5xx, rate limit)."""
     if not daily_synthesis_enabled():
         return None
     episodes, voice_work = select(conversations, start, end)
@@ -200,7 +203,7 @@ def summary_fields(
         from models.daily_summary import DailySummaryResponse
 
         DailySummaryResponse.model_validate(fields)
-    except (ValueError, KeyError, TypeError, ValidationError) as error:
+    except Exception as error:  # noqa: BLE001 - every failure degrades to the legacy generator; type name only
         logger.warning('event=daily_synthesis outcome=legacy_fallback exception_type=%s', type(error).__name__)
         return None
     logger.info('event=daily_synthesis outcome=served episodes=%d voice_work=%d', len(episodes), len(voice_work))

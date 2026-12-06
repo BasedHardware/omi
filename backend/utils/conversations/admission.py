@@ -31,9 +31,20 @@ FRAGMENT_TITLE_REASON = 'fragment_title'
 HOLLOW_MIN_SECONDS = 600
 HOLLOW_MAX_WORDS = 50
 FRAGMENT_MAX_WORDS = 60
-# Generic placeholder titles the outline and notes give a card with nothing to say.
+# Home hide reasons this rule owns: a later automatic write that no longer finds the card hollow or a fragment
+# (a WAL append brought real speech) shows it again. Other rules' hide reasons are never touched.
+OWNED_HIDE_REASONS = frozenset({HOLLOW_REASON, FRAGMENT_TITLE_REASON})
+# Generic placeholder titles the outline and notes give a card with nothing to say. Anchored at both ends: a real
+# title that merely starts with one of these words ("Background check timeline") never matches.
 _FRAGMENT_TITLE = re.compile(
-    r'^\s*(?:brief\s+unclear|unclear|fragmentary|unintelligible|background|nearby\s+room)\b', re.IGNORECASE
+    r'^\s*(?:'
+    r'(?:brief\s+)?(?:unclear|fragmentary|unintelligible|indistinct|mixed\s+background|background|nearby\s+room)'
+    r'(?:\s+(?:room|background|nearby))?'
+    r'\s+(?:speech|audio|fragments?|conversation|chatter|talk|playback|remarks?|noise|discussion|exchange)'
+    r'(?:\s+fragments?)?'
+    r'|unclear|fragmentary|unintelligible'
+    r')\s*[.!]?\s*$',
+    re.IGNORECASE,
 )
 
 
@@ -42,7 +53,7 @@ def _field(row: Any, name: str, default: Any = None) -> Any:
     return getattr(value, 'value', value)
 
 
-def excluded_by_r20261026_02(conversation: Any, *, consumer: str | None = None) -> bool:
+def excluded_by_r20261026_02(conversation: Any) -> bool:
     """True when this card stays out of the life graph (always False while the gate is off).
 
     Current user authority (kept or restored, a user title, photos, manually labelled owner speech) outranks a
@@ -93,7 +104,7 @@ def owner_absence_conclusive(segments: Any) -> bool:
 
 def blocks_personal_extraction(conversation: Any, consumer: str) -> bool:
     """Memories / action items / short tasks: R-20261026-02 plus a conclusive zero-owner card."""
-    if excluded_by_r20261026_02(conversation, consumer=consumer):
+    if excluded_by_r20261026_02(conversation):
         return True
     if consumer not in PERSONAL_CONSUMERS or not quality_guards_enabled() or conversation is None:
         return False
@@ -103,7 +114,7 @@ def blocks_personal_extraction(conversation: Any, consumer: str) -> bool:
 
 
 def fragment_title(title: Any) -> bool:
-    return bool(title) and _FRAGMENT_TITLE.match(str(title)) is not None
+    return bool(title) and _FRAGMENT_TITLE.fullmatch(str(title)) is not None
 
 
 def home_hide_reason(*, title: Any, words: int, seconds: float | None, manual_end: bool) -> str | None:
@@ -122,17 +133,24 @@ def home_hide_reason(*, title: Any, words: int, seconds: float | None, manual_en
     return None
 
 
+def _judgeable(conversation: Any) -> bool:
+    """A processed, kept conversation whose transcript is decoded in memory: never judge an undecoded one."""
+    return (
+        conversation is not None
+        and not _field(conversation, 'discarded')
+        and isinstance(_field(conversation, 'transcript_segments'), (list, tuple))
+    )
+
+
 def processed_home_hide(conversation: Any) -> str | None:
     """``home_hide_reason`` for a processed conversation (decoded transcript in memory), or None."""
     from utils.conversations.v3.word_floor import text_word_count
 
-    if conversation is None or _field(conversation, 'home_hidden') is True or _field(conversation, 'discarded'):
+    if not _judgeable(conversation):
         return None
     start, end = _field(conversation, 'started_at'), _field(conversation, 'finished_at')
     seconds = (end - start).total_seconds() if isinstance(start, datetime) and isinstance(end, datetime) else None
     segments = _field(conversation, 'transcript_segments')
-    if not isinstance(segments, (list, tuple)):
-        return None  # never judge an undecoded transcript
     words = sum(text_word_count(str(_field(segment, 'text', '') or '')) for segment in segments)
     structured = _field(conversation, 'structured')
     title = _field(structured, 'title') if structured is not None else None
@@ -146,16 +164,22 @@ _AUTOMATIC_TRIGGERS = frozenset({'capture_end', 'client_finalize', 'sync_update'
 
 
 def apply_at_write(conversation: Any, trigger: Any, *, user_kept: bool) -> None:
-    """Processed-conversation write: hide a legacy (non-v3) hollow or fragment card from Home, then strip notes
-    tasks from any card the gate keeps out of the life graph, so the card agrees with the action-item store.
+    """Processed-conversation write: hide a legacy (non-v3) hollow or fragment card from Home, or show it again
+    once a later write (a WAL append with real speech) no longer finds it so, then strip notes tasks from any card
+    the gate keeps out of the life graph, so the card agrees with the action-item store.
 
+    Only this rule's own hide reasons are set or cleared; a card another rule hid keeps that rule's verdict.
     v3 cards get their Home hide from the planner (``planner.build``), which owns their visibility.
     """
     automatic = str(getattr(trigger, 'value', trigger)) in _AUTOMATIC_TRIGGERS
-    if automatic and not user_kept and not _field(conversation, 'v3_derived'):
+    if automatic and not user_kept and not _field(conversation, 'v3_derived') and _judgeable(conversation):
         reason = processed_home_hide(conversation)
-        if reason is not None:
+        hidden = _field(conversation, 'home_hidden') is True
+        owned = _field(conversation, 'home_hidden_reason') in OWNED_HIDE_REASONS
+        if reason is not None and (not hidden or owned):
             conversation.home_hidden, conversation.home_hidden_reason = True, reason
+        elif reason is None and hidden and owned:
+            conversation.home_hidden, conversation.home_hidden_reason = False, None
     structured = _field(conversation, 'structured')
     if structured is not None and structured.action_items and blocks_personal_extraction(conversation, 'action_items'):
         structured.action_items = []
