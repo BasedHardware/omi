@@ -3717,7 +3717,7 @@
     "siriShortcutsSetupHint": "शॉर्टकट → Siri में Omi चालू करें। “{askPhrase}” या “{questionPhrase}” कहकर अपना प्रश्न पूछें।",
     "siriShortcutsSearchHint": " आप “{searchPhrase} for what I did today” भी कह सकते हैं।",
     "updateOmi": "Omi अपडेट करें",
-    "updateVersionReady": "वर्शन {version} तैयार है",
+    "updateVersionReady": "संस्करण {version} तैयार है",
     "updateReadyToast": "Omi {version} तैयार है",
     "updateAvailableTitle": "अपडेट उपलब्ध है",
     "updateAvailableMessage": "Omi का नया संस्करण तैयार है, सुधारों और बेहतरियों के साथ।",

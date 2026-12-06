@@ -171,6 +171,29 @@ void main() {
       expect(find.byType(SnackBar), findsNothing, reason: 'the offer times out on its own');
     });
 
+    testWidgets('Home going away (sign-out) drops its queued toast and its offer', (tester) async {
+      // Hold the queue, as during a recording, so the toast is still waiting when Home goes.
+      PromptQueue.instance.blocked = () => true;
+      await pumpHome(tester, _FakeStore('1.0.606'));
+      expect(PromptQueue.instance.pendingIds, contains('update-toast'));
+      expect(AppUpdateNotice.instance.available, isTrue);
+
+      await tester.pumpWidget(const SizedBox());
+      expect(PromptQueue.instance.pendingIds, isNot(contains('update-toast')));
+      expect(AppUpdateNotice.instance.available, isFalse);
+    });
+
+    test('an old alert going away keeps the offer a newer alert made', () {
+      void oldOpen() {}
+      void newOpen() {}
+      AppUpdateNotice.instance.offer('1.0.605', openStore: oldOpen);
+      AppUpdateNotice.instance.offer('1.0.605', openStore: newOpen);
+      AppUpdateNotice.instance.withdraw(oldOpen);
+      expect(AppUpdateNotice.instance.available, isTrue);
+      AppUpdateNotice.instance.withdraw(newOpen);
+      expect(AppUpdateNotice.instance.available, isFalse);
+    });
+
     testWidgets('a required update still gets the sheet, with no Not Now', (tester) async {
       await pumpHome(tester, _FakeStore('1.0.606', minVersion: '1.0.606'));
       expect(find.text('Update required'), findsOneWidget);

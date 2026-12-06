@@ -11943,7 +11943,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String updateVersionReady(String version) {
-    return 'वर्शन $version तैयार है';
+    return 'संस्करण $version तैयार है';
   }
 
   @override
