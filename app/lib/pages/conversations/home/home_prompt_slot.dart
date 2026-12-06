@@ -1,5 +1,6 @@
-// Home shows one prompt. After payment and firmware come voice setup, the device guide,
-// the new-owner offer, free minutes and Review. Connect an Agent and the quiet-payer row fill an empty slot.
+// Home shows one prompt. After payment, recordings at risk on this phone and firmware come voice
+// setup, the device guide, the new-owner offer, free minutes and Review. Connect an Agent and the
+// quiet-payer row fill an empty slot.
 
 import 'dart:async';
 
@@ -23,6 +24,7 @@ import 'package:omi/pages/home/widgets/free_minutes_row.dart';
 import 'package:omi/pages/home/widgets/home_agent_card.dart';
 import 'package:omi/pages/home/widgets/new_owner_offer_row.dart';
 import 'package:omi/pages/home/widgets/payment_issue_row.dart';
+import 'package:omi/pages/home/widgets/phone_only_alert.dart';
 import 'package:omi/pages/home/widgets/quiet_payer_row.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/review/widgets/review_entry_card.dart';
@@ -33,11 +35,12 @@ import 'package:omi/providers/review_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 
 /// What can ask for the reader's attention in Today, most important first.
-enum HomePrompt { payment, firmware, voiceProfile, deviceGuide, newOwnerOffer, freeMinutes, review }
+enum HomePrompt { payment, phoneOnly, firmware, voiceProfile, deviceGuide, newOwnerOffer, freeMinutes, review }
 
 /// The one prompt Home shows, or null. Pure, so the order is tested without widgets.
 HomePrompt? homePrompt({
   required bool paymentIssue,
+  bool phoneOnlyAlert = false,
   required bool firmwareUpdate,
   required bool voiceProfileMissing,
   bool deviceGuideDue = false,
@@ -46,6 +49,9 @@ HomePrompt? homePrompt({
   required bool reviewWaiting,
 }) {
   if (paymentIssue) return HomePrompt.payment;
+  // Audio that exists only on this phone and is at risk (a failed send, near the 60-day limit, or a
+  // full phone pausing recording): it can be lost, so it goes before every other prompt.
+  if (phoneOnlyAlert) return HomePrompt.phoneOnly;
   if (firmwareUpdate) return HomePrompt.firmware;
   if (voiceProfileMissing) return HomePrompt.voiceProfile;
   if (deviceGuideDue) return HomePrompt.deviceGuide;
@@ -159,6 +165,12 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
 
   @override
   Widget build(BuildContext context) {
+    // The phone-only card also follows the capture monitor, on-device transcription and its snooze.
+    return ListenableBuilder(listenable: phoneOnlyAlertListenable, builder: (context, _) => _buildSlot(context));
+  }
+
+  Widget _buildSlot(BuildContext context) {
+    final phoneOnly = currentPhoneOnlyAlert(context);
     final payment = context
         .select<UsageProvider?, bool>((u) => u?.showSubscriptionUI == true && u?.subscription?.paymentIssue != null);
     final (firmware, deviceReady, tutorialReady) = context.select<DeviceProvider?, (bool, bool, bool)>((d) => (
@@ -190,6 +202,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
     final homeActive = context.select<HomeProvider?, bool>((h) => h == null || h.selectedIndex == HomeProvider.homeTab);
     final prompt = homePrompt(
       paymentIssue: payment,
+      phoneOnlyAlert: phoneOnly != null,
       firmwareUpdate: firmware,
       voiceProfileMissing: voiceMissing,
       deviceGuideDue: guide != null,
@@ -209,6 +222,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
 
     return switch (prompt) {
       HomePrompt.payment => const PaymentIssueRow(),
+      HomePrompt.phoneOnly => PhoneOnlyAlertCard(alert: phoneOnly!),
       HomePrompt.firmware => const UpdateFirmwareCardWidget(),
       HomePrompt.voiceProfile => HomePromptCardRow(
           key: const ValueKey('home-voice-setup'),

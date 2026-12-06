@@ -16669,6 +16669,267 @@ class AppLocalizationsVi extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'Đưa thiết bị lại gần hoặc kiểm tra xem đã sạc chưa';
 
   @override
+  String get yourDaysTitle => 'Các ngày của bạn';
+
+  @override
+  String get yourDaysPreviousWeek => 'Tuần trước';
+
+  @override
+  String get yourDaysNextWeek => 'Tuần sau';
+
+  @override
+  String get yourDaysPreviousMonth => 'Tháng trước';
+
+  @override
+  String get yourDaysNextMonth => 'Tháng sau';
+
+  @override
+  String get yourDaysLoadFailed => 'Không thể tải các ngày của bạn';
+
+  @override
+  String get yourDaysCountsPartial => 'Một số cuộc trò chuyện có thể bị thiếu trong các số liệu này';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Hỏi về tuần này';
+
+  @override
+  String get yourDaysTodaySoFar => 'Hôm nay từ đầu đến giờ';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'tóm tắt tối nay lúc $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Chưa có tóm tắt';
+
+  @override
+  String get yourDaysWriteRecap => 'Viết tóm tắt';
+
+  @override
+  String get yourDaysWriting => 'Đang viết…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Không có bản ghi âm nào';
+
+  @override
+  String get yourDaysLight => 'Ít';
+
+  @override
+  String get yourDaysBusy => 'Nhiều';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ngày',
+      one: '1 ngày',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Tóm tắt những ngày này';
+
+  @override
+  String get yourDaysAsk => 'Hỏi về chúng';
+
+  @override
+  String get yourDaysSeeConversations => 'Xem các cuộc trò chuyện';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Tóm tắt các ngày của tôi ($range): điều gì đã xảy ra, tôi đã quyết định gì và điều gì còn bỏ ngỏ.';
+  }
+
+  @override
+  String get activityLogTitle => 'Nhật ký hoạt động';
+
+  @override
+  String get activityLogChangesTitle => 'Các thay đổi Omi đã thực hiện';
+
+  @override
+  String get activityLogHistoryTitle => 'Lịch sử xử lý';
+
+  @override
+  String get activityLogHistoryEmpty => 'Không có gì để hiển thị';
+
+  @override
+  String get activityLogAllChanges => 'Tất cả thay đổi';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Đã dọn dẹp $count người',
+      one: 'Đã dọn dẹp 1 người',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Đã cập nhật $count kỷ niệm',
+      one: 'Đã cập nhật 1 kỷ niệm',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Đã cập nhật $count nhiệm vụ',
+      one: 'Đã cập nhật 1 nhiệm vụ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Đã sửa $count lỗi chính tả',
+      one: 'Đã sửa 1 lỗi chính tả',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Đã cập nhật $count cuộc trò chuyện',
+      one: 'Đã cập nhật 1 cuộc trò chuyện',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Đã thực hiện $count thay đổi',
+      one: 'Đã thực hiện 1 thay đổi',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Bản ghi âm · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream đã dọn dẹp $count người',
+      one: 'Dream đã dọn dẹp 1 người',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream đã thực hiện $count thay đổi',
+      one: 'Dream đã thực hiện 1 thay đổi',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count bản ghi âm chỉ còn trên điện thoại này',
+      one: '1 bản ghi âm chỉ còn trên điện thoại này',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'Gửi trước $date';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Chạm để thử lại';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Đã tạm dừng ghi âm';
+
+  @override
+  String get phoneOnlySheetTitle => 'Chỉ có trên điện thoại này';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi có thể phiên âm âm thanh cũ đến 60 ngày.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Còn $count ngày',
+      one: 'Còn 1 ngày',
+      zero: 'Ngày cuối',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Phiên âm tất cả';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'Phiên âm cả hai';
+
+  @override
+  String get phoneOnlyRemindLater => 'Nhắc tôi sau 3 ngày';
+
+  @override
+  String get phoneOnlySaveAudio => 'Lưu âm thanh';
+
+  @override
+  String get phoneOnlySaveAll => 'Lưu tất cả';
+
+  @override
+  String get phoneOnlySaveFailed => 'Không thể lưu âm thanh.';
+
+  @override
+  String get phoneOnlyTooOld => 'Quá cũ để phiên âm';
+
+  @override
+  String get yourDaysAskWeekDraft => 'Tóm tắt tuần này';
+
+  @override
+  String get yourDaysAskDaysDraft => 'Tóm tắt những ngày này';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+$count nữa',
+      one: '+1 nữa',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'Kết nối Omi với các agent AI của bạn';
 
   @override

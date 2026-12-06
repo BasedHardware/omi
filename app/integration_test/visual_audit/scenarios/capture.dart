@@ -9,14 +9,12 @@ import 'package:provider/provider.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
-import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/backend/schema/review.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/backend/http/api_result.dart';
-import 'package:omi/pages/activity/activity_page.dart';
-import 'package:omi/pages/activity/activity_seen.dart';
+import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
 import 'package:omi/pages/home/home_content.dart';
 import 'package:omi/pages/home/widgets/battery_info_widget.dart';
@@ -197,8 +195,6 @@ class _CallInProgress extends ChangeNotifier implements PhoneCallProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-Future<({List<DailySummary> items, bool ok})> _noRecaps() async => (items: const <DailySummary>[], ok: true);
-
 final auditPendant = BtDevice(id: 'd1', name: 'Omi Device', type: DeviceType.omi, rssi: -40);
 
 /// Home as HomePage lays it out: header (device chip, settings), content, the tab bar, and the
@@ -228,7 +224,7 @@ class HomeFrame extends StatelessWidget {
           ),
           Row(children: [
             HeaderCircleButton(
-              semanticLabel: 'Filter by date',
+              semanticLabel: 'Your days',
               onTap: () {},
               icon: FaIcon(FontAwesomeIcons.calendar, size: 16, color: OmiColors.textSecondary),
             ),
@@ -485,22 +481,18 @@ final captureScenarios = <AuditScenario>[
   ),
   AuditScenario(
     id: 'activity-capture-attention',
-    title: 'Activity: capture problems under Needs attention',
-    page: 'lib/pages/activity/activity_page.dart (ActivityPage)',
+    title: 'Activity log: capture problems under Processing history',
+    page: 'lib/pages/activity/activity_log_page.dart (ActivityLogPage)',
     state: 'The pendant stopped sending audio, phone storage is full with three recordings blocked, '
         'and an upload stalled three hours with five recordings (47 minutes of audio) waiting; no '
         'recaps, changes, or server attention',
     run: (a) async {
       final monitor = _seededCaptureAttention();
       addTearDown(monitor.dispose);
-      var stored = DateTime.now().subtract(const Duration(days: 1)).millisecondsSinceEpoch;
-      final seen = ActivitySeen(read: () => stored, write: (v) => stored = v);
       await a.pump(
-        ActivityPage(
-          seen: seen,
+        ActivityLogPage(
           captureWedgeMonitor: monitor,
           probeDreamReport: () async => false,
-          loadRecaps: _noRecaps,
           loadChanges: ({cursor}) async => const ApiSuccess(ReviewChangesPage(changes: [])),
         ),
         scaffold: false,
@@ -512,13 +504,13 @@ final captureScenarios = <AuditScenario>[
       expect(find.byKey(const Key('activity_attention_capture_link')), findsOneWidget);
       expect(find.byKey(const Key('activity_attention_storage')), findsOneWidget);
       expect(find.byKey(const Key('activity_attention_upload_stalled')), findsOneWidget);
-      await a.shot('Open Activity: capture problems sit under Needs attention');
+      await a.shot('Settings › Activity log: capture problems sit under Processing history');
     },
   ),
   AuditScenario(
     id: 'activity-sync-stall',
-    title: 'Activity: a full day of sync silence',
-    page: 'lib/pages/activity/activity_page.dart (ActivityPage)',
+    title: 'Activity log: a full day of sync silence',
+    page: 'lib/pages/activity/activity_log_page.dart (ActivityLogPage)',
     state: 'The sync watchdog declared a stall: no BLE audio, no WAL accepted, no batch finalized '
         'for 26 hours; no other capture problem, recaps, changes, or server attention',
     run: (a) async {
@@ -535,14 +527,10 @@ final captureScenarios = <AuditScenario>[
         stalled: true,
         since: DateTime.now().subtract(const Duration(hours: 26)),
       );
-      var stored = DateTime.now().subtract(const Duration(days: 1)).millisecondsSinceEpoch;
-      final seen = ActivitySeen(read: () => stored, write: (v) => stored = v);
       await a.pump(
-        ActivityPage(
-          seen: seen,
+        ActivityLogPage(
           captureWedgeMonitor: monitor,
           probeDreamReport: () async => false,
-          loadRecaps: _noRecaps,
           loadChanges: ({cursor}) async => const ApiSuccess(ReviewChangesPage(changes: [])),
         ),
         scaffold: false,
@@ -551,7 +539,7 @@ final captureScenarios = <AuditScenario>[
       expect(find.text("Omi isn't syncing"), findsOneWidget);
       // The only capture problem: no other attention row shares the section.
       expect(find.byKey(const Key('activity_attention_upload_stalled')), findsNothing);
-      await a.shot('Open Activity: the sustained sync stall sits under Needs attention');
+      await a.shot('Settings › Activity log: the sustained sync stall sits under Processing history');
     },
   ),
   AuditScenario(

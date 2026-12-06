@@ -57,7 +57,6 @@ import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
-import 'package:omi/pages/conversations/day_conversations_page.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
@@ -91,7 +90,7 @@ import 'package:omi/widgets/freemium_switch_dialog.dart';
 import 'package:omi/widgets/shimmer_with_timeout.dart';
 import 'package:omi/widgets/upgrade_alert.dart';
 import 'package:omi/widgets/home_bottom_bar.dart';
-import 'package:omi/widgets/calendar_date_picker_sheet.dart';
+import 'package:omi/pages/your_days/your_days_page.dart';
 import 'package:omi/widgets/header_circle_button.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
@@ -1158,20 +1157,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     );
   }
 
+  /// The calendar button opens Your days: the week's recaps and the month's heat map. A run of days
+  /// chosen there filters this list, as the old date picker did.
   Future<void> _openCalendar(BuildContext context) async {
     final provider = context.read<ConversationProvider>();
-    await showConversationDateRangePicker(
+    await routeToPage(
       context,
-      initialStartDate: provider.selectedStartDate,
-      initialEndDate: provider.selectedEndDate,
-      onSelected: (start, end) {
-        if (start.year == end.year && start.month == end.month && start.day == end.day) {
-          routeToPage(context, DayConversationsPage(date: start));
-        } else {
-          unawaited(provider.filterConversationsByDateRange(start, end));
-        }
-      },
-      onClear: provider.clearDateFilter,
+      YourDaysPage(onShowRange: (start, end) => unawaited(provider.filterConversationsByDateRange(start, end))),
     );
   }
 
@@ -1210,7 +1202,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
               HeaderCircleButton(
                 color: fill,
                 key: const ValueKey('home_calendar_button'),
-                semanticLabel: context.l10n.filterByDate,
+                semanticLabel: context.l10n.yourDaysTitle,
                 icon: FaIcon(FontAwesomeIcons.calendar, size: 16, color: OmiColors.textSecondary),
                 onTap: () {
                   OmiHaptics.selection();

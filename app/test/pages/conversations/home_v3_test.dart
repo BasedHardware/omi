@@ -31,8 +31,7 @@ import 'package:omi/backend/schema/folder.dart';
 import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/review.dart' show ReviewChangesPage;
-import 'package:omi/pages/activity/activity_page.dart';
-import 'package:omi/backend/schema/daily_summary.dart';
+import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
@@ -3201,8 +3200,7 @@ void main() {
       });
     }
 
-    testWidgets('Activity holds what needs the reader: the failed conversation and recordings on this phone',
-        (tester) async {
+    testWidgets('the Activity log holds the failed conversation and recordings on this phone', (tester) async {
       await withClock(Clock.fixed(_now), () async {
         final home = await pumpGallery(tester, Brightness.dark, size: const Size(393, 852));
         final store = PendingWorkStore(
@@ -3210,10 +3208,9 @@ void main() {
           loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
         );
         unawaited(Navigator.of(tester.element(find.byType(ConversationsPage))).push(MaterialPageRoute<void>(
-            builder: (_) => ActivityPage(
+            builder: (_) => ActivityLogPage(
                   pendingWork: store,
                   probeDreamReport: () async => false,
-                  loadRecaps: () async => (items: <DailySummary>[], ok: true),
                   loadChanges: ({cursor}) async => const ApiSuccess(ReviewChangesPage(changes: [])),
                 ))));
         for (var i = 0; i < 6; i++) {

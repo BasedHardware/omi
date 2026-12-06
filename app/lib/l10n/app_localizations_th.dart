@@ -16584,6 +16584,267 @@ class AppLocalizationsTh extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'นำอุปกรณ์มาใกล้ตัว หรือตรวจสอบว่าชาร์จแบตเตอรี่ไว้แล้ว';
 
   @override
+  String get yourDaysTitle => 'วันของคุณ';
+
+  @override
+  String get yourDaysPreviousWeek => 'สัปดาห์ก่อนหน้า';
+
+  @override
+  String get yourDaysNextWeek => 'สัปดาห์ถัดไป';
+
+  @override
+  String get yourDaysPreviousMonth => 'เดือนก่อนหน้า';
+
+  @override
+  String get yourDaysNextMonth => 'เดือนถัดไป';
+
+  @override
+  String get yourDaysLoadFailed => 'โหลดวันของคุณไม่สำเร็จ';
+
+  @override
+  String get yourDaysCountsPartial => 'บทสนทนาบางรายการอาจไม่ได้อยู่ในจำนวนนี้';
+
+  @override
+  String get yourDaysAskAboutWeek => 'ถามเกี่ยวกับสัปดาห์นี้';
+
+  @override
+  String get yourDaysTodaySoFar => 'วันนี้จนถึงตอนนี้';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'สรุปคืนนี้เวลา $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'ยังไม่มีสรุป';
+
+  @override
+  String get yourDaysWriteRecap => 'เขียนสรุป';
+
+  @override
+  String get yourDaysWriting => 'กำลังเขียน…';
+
+  @override
+  String get yourDaysNothingRecorded => 'ไม่มีการบันทึก';
+
+  @override
+  String get yourDaysLight => 'น้อย';
+
+  @override
+  String get yourDaysBusy => 'มาก';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count วัน',
+      one: '1 วัน',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'สรุปวันเหล่านี้';
+
+  @override
+  String get yourDaysAsk => 'ถามเกี่ยวกับวันเหล่านี้';
+
+  @override
+  String get yourDaysSeeConversations => 'ดูบทสนทนา';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'สรุปวันของฉัน ($range): เกิดอะไรขึ้น ฉันตัดสินใจอะไรบ้าง และอะไรที่ยังค้างอยู่';
+  }
+
+  @override
+  String get activityLogTitle => 'บันทึกกิจกรรม';
+
+  @override
+  String get activityLogChangesTitle => 'สิ่งที่ Omi เปลี่ยนแปลง';
+
+  @override
+  String get activityLogHistoryTitle => 'ประวัติการประมวลผล';
+
+  @override
+  String get activityLogHistoryEmpty => 'ไม่มีอะไรให้แสดง';
+
+  @override
+  String get activityLogAllChanges => 'การเปลี่ยนแปลงทั้งหมด';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'จัดระเบียบบุคคล $count คน',
+      one: 'จัดระเบียบบุคคล 1 คน',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'อัปเดตความทรงจำ $count รายการ',
+      one: 'อัปเดตความทรงจำ 1 รายการ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'อัปเดตงาน $count รายการ',
+      one: 'อัปเดตงาน 1 รายการ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'แก้คำสะกด $count คำ',
+      one: 'แก้คำสะกด 1 คำ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'อัปเดตบทสนทนา $count รายการ',
+      one: 'อัปเดตบทสนทนา 1 รายการ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ทำการเปลี่ยนแปลง $count รายการ',
+      one: 'ทำการเปลี่ยนแปลง 1 รายการ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'การบันทึก · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream จัดระเบียบบุคคล $count คน',
+      one: 'Dream จัดระเบียบบุคคล 1 คน',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream ทำการเปลี่ยนแปลง $count รายการ',
+      one: 'Dream ทำการเปลี่ยนแปลง 1 รายการ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'การบันทึก $count รายการอยู่ในโทรศัพท์เครื่องนี้เท่านั้น',
+      one: 'การบันทึก 1 รายการอยู่ในโทรศัพท์เครื่องนี้เท่านั้น',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'ส่งก่อน $date';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'แตะเพื่อลองอีกครั้ง';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'หยุดบันทึกชั่วคราว';
+
+  @override
+  String get phoneOnlySheetTitle => 'มีเฉพาะในโทรศัพท์เครื่องนี้';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi สามารถถอดความเสียงที่มีอายุไม่เกิน 60 วันได้';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'เหลืออีก $count วัน',
+      one: 'เหลืออีก 1 วัน',
+      zero: 'วันสุดท้าย',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'ถอดความทั้งหมด';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'ถอดความทั้งสองรายการ';
+
+  @override
+  String get phoneOnlyRemindLater => 'เตือนฉันในอีก 3 วัน';
+
+  @override
+  String get phoneOnlySaveAudio => 'บันทึกเสียง';
+
+  @override
+  String get phoneOnlySaveAll => 'บันทึกทั้งหมด';
+
+  @override
+  String get phoneOnlySaveFailed => 'บันทึกเสียงไม่สำเร็จ';
+
+  @override
+  String get phoneOnlyTooOld => 'เก่าเกินกว่าจะถอดเสียงได้';
+
+  @override
+  String get yourDaysAskWeekDraft => 'สรุปสัปดาห์นี้';
+
+  @override
+  String get yourDaysAskDaysDraft => 'สรุปวันเหล่านี้';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+อีก $count',
+      one: '+อีก 1',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'เชื่อมต่อ Omi กับเอเจนต์ AI ของคุณ';
 
   @override

@@ -4060,6 +4060,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           claimLiveCapture: claimLiveCapture,
           geolocation: batchWals.first.geolocation,
           telemetrySource: _uploadTelemetrySource(batchWals),
+          heldForUser: batchWals.any((wal) => wal.holdForUser),
         );
 
         _observeNativeUpload(batchWals);
@@ -4463,6 +4464,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         claimLiveCapture: claimLiveCapture,
         geolocation: walToSync.geolocation,
         telemetrySource: _uploadTelemetrySource([walToSync]),
+        heldForUser: walToSync.holdForUser,
       );
       // The server took it: a later retry of this file starts a fresh trace.
       UploadTrace.instance.accepted(walToSync.id);

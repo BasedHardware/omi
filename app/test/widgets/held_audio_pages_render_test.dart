@@ -15,7 +15,6 @@ import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart' show BleAudioCodec;
 import 'package:omi/backend/schema/conversation.dart';
-import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/review.dart';
 import 'package:omi/env/env.dart';
@@ -24,8 +23,7 @@ import 'package:omi/models/subscription.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/models/transcription_allowance.dart';
 import 'package:omi/models/user_usage.dart';
-import 'package:omi/pages/activity/activity_page.dart';
-import 'package:omi/pages/activity/activity_seen.dart';
+import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
@@ -396,34 +394,16 @@ void main() {
             _conversation('held-dec-2', DateTime.utc(2026, 12, 2, 8, 5), '', '🎙️', held: true),
             _conversation('done', DateTime.utc(2026, 12, 1, 11), 'Weekly planning', '🗓️'),
           ];
-        var seenAt = _s(_now) * 1000;
         addTearDown(() {
           store.dispose();
           conversations.dispose();
           usage.dispose();
         });
-        DailySummary recap(String id, DateTime at, String headline, String emoji) => DailySummary(
-              id: id,
-              date: at.toIso8601String().substring(0, 10),
-              createdAt: at,
-              headline: headline,
-              overview: '',
-              dayEmoji: emoji,
-              stats: DayStats(totalConversations: 6, actionItemsCount: 3),
-            );
         await _pumpPage(
             tester,
-            ActivityPage(
+            ActivityLogPage(
               pendingWork: store,
-              seen: ActivitySeen(read: () => seenAt, write: (v) => seenAt = v),
               probeDreamReport: () async => false,
-              loadRecaps: () async => (
-                items: [
-                  recap('r1', DateTime.utc(2026, 12, 1, 21), 'Shipped the onboarding draft', '🚀'),
-                  recap('r2', DateTime.utc(2026, 11, 30, 21), 'Quiet Sunday, two long calls', '☕'),
-                ],
-                ok: true
-              ),
               loadChanges: ({cursor}) async => const ApiSuccess(ReviewChangesPage(changes: [])),
             ),
             dark: dark,

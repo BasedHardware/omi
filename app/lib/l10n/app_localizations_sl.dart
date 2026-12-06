@@ -16694,6 +16694,267 @@ class AppLocalizationsSl extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'Približajte ga ali preverite, ali je napolnjen';
 
   @override
+  String get yourDaysTitle => 'Vaši dnevi';
+
+  @override
+  String get yourDaysPreviousWeek => 'Prejšnji teden';
+
+  @override
+  String get yourDaysNextWeek => 'Naslednji teden';
+
+  @override
+  String get yourDaysPreviousMonth => 'Prejšnji mesec';
+
+  @override
+  String get yourDaysNextMonth => 'Naslednji mesec';
+
+  @override
+  String get yourDaysLoadFailed => 'Vaših dni ni bilo mogoče naložiti';
+
+  @override
+  String get yourDaysCountsPartial => 'Nekateri pogovori morda manjkajo v teh številkah';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Vprašaj o tem tednu';
+
+  @override
+  String get yourDaysTodaySoFar => 'Danes za zdaj';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'povzetek danes zvečer ob $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Še brez povzetka';
+
+  @override
+  String get yourDaysWriteRecap => 'Napiši povzetek';
+
+  @override
+  String get yourDaysWriting => 'Pisanje…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Nič ni posneto';
+
+  @override
+  String get yourDaysLight => 'Malo';
+
+  @override
+  String get yourDaysBusy => 'Veliko';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dni: $count',
+      one: '1 dan',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Povzemi te dneve';
+
+  @override
+  String get yourDaysAsk => 'Vprašaj o njih';
+
+  @override
+  String get yourDaysSeeConversations => 'Poglej pogovore';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Povzemi moje dneve ($range): kaj se je zgodilo, katere odločitve so padle in kaj je še odprto.';
+  }
+
+  @override
+  String get activityLogTitle => 'Dnevnik aktivnosti';
+
+  @override
+  String get activityLogChangesTitle => 'Spremembe, ki jih je naredil Omi';
+
+  @override
+  String get activityLogHistoryTitle => 'Zgodovina obdelave';
+
+  @override
+  String get activityLogHistoryEmpty => 'Nič za prikaz';
+
+  @override
+  String get activityLogAllChanges => 'Vse spremembe';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Počiščene osebe: $count',
+      one: 'Počiščena 1 oseba',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Posodobljeni spomini: $count',
+      one: 'Posodobljen 1 spomin',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Posodobljene naloge: $count',
+      one: 'Posodobljena 1 naloga',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Popravljena črkovanja: $count',
+      one: 'Popravljeno 1 črkovanje',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Posodobljeni pogovori: $count',
+      one: 'Posodobljen 1 pogovor',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Narejene spremembe: $count',
+      one: 'Narejena 1 sprememba',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Snemanje · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream je počistil osebe: $count',
+      one: 'Dream je počistil 1 osebo',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream je naredil spremembe: $count',
+      one: 'Dream je naredil 1 spremembo',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Posnetki samo na tem telefonu: $count',
+      one: 'Samo 1 posnetek na tem telefonu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'Pošlji pred $date';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Tapnite za ponoven poskus';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Snemanje v premoru';
+
+  @override
+  String get phoneOnlySheetTitle => 'Samo na tem telefonu';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi lahko prepiše zvok, star do 60 dni.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Preostalih dni: $count',
+      one: 'Še 1 dan',
+      zero: 'Zadnji dan',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Prepiši vse';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'Prepiši oba';
+
+  @override
+  String get phoneOnlyRemindLater => 'Opomni me čez 3 dneve';
+
+  @override
+  String get phoneOnlySaveAudio => 'Shrani zvok';
+
+  @override
+  String get phoneOnlySaveAll => 'Shrani vse';
+
+  @override
+  String get phoneOnlySaveFailed => 'Shranjevanje zvoka ni uspelo.';
+
+  @override
+  String get phoneOnlyTooOld => 'Prestar za prepis';
+
+  @override
+  String get yourDaysAskWeekDraft => 'Povzemi ta teden';
+
+  @override
+  String get yourDaysAskDaysDraft => 'Povzemi te dneve';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'še $count',
+      one: 'še 1',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'Povežite Omi s svojimi agenti umetne inteligence';
 
   @override
