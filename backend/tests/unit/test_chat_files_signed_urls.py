@@ -27,7 +27,7 @@ def _setup_signing_mocks(
     monkeypatch.setattr(storage, 'chat_files_bucket', '39o4cj6tj7rcgcoy_chat_files')
     monkeypatch.setattr(storage, '_get_storage_client', lambda: client)
     monkeypatch.setattr(
-        chat_file_thumbnails,
+        storage,
         'iam_signing_kwargs',
         lambda _c: {'service_account_email': 'sa@proj', 'access_token': 'tok'},
     )
@@ -35,9 +35,9 @@ def _setup_signing_mocks(
     get_ttl = MagicMock(return_value=cached_ttl)
     set_cache = MagicMock()
     del_cache = MagicMock()
-    monkeypatch.setattr(chat_file_thumbnails, 'get_cached_signed_url', get_cache)
-    monkeypatch.setattr(chat_file_thumbnails, 'get_cached_signed_url_ttl', get_ttl)
-    monkeypatch.setattr(chat_file_thumbnails, 'cache_signed_url', set_cache)
+    monkeypatch.setattr(storage, 'get_cached_signed_url', get_cache)
+    monkeypatch.setattr(storage, 'get_cached_signed_url_ttl', get_ttl)
+    monkeypatch.setattr(storage, 'cache_signed_url', set_cache)
     monkeypatch.setattr(storage, 'delete_cached_signed_url', del_cache)
     monkeypatch.delenv('CHAT_FILES_SIGNED_URLS_ENABLED', raising=False)
 
@@ -196,7 +196,7 @@ class TestSignChatFileThumbnail:
     def test_kill_switch_off_returns_public_url_without_signing(self, monkeypatch):
         blob, _, _, _, _, _ = _setup_signing_mocks(monkeypatch)
         monkeypatch.setenv('CHAT_FILES_SIGNED_URLS_ENABLED', 'false')
-        monkeypatch.setattr(chat_file_thumbnails, 'local_public_url', lambda *_args: None)
+        monkeypatch.setattr(storage, 'local_public_url', lambda *_args: None)
 
         url = chat_file_thumbnails.sign_chat_file_thumbnail('user-1', 'user-1/a_thumb.jpg')
 
@@ -207,10 +207,8 @@ class TestSignChatFileThumbnail:
         blob, _, _, _, _, _ = _setup_signing_mocks(monkeypatch, signed_url='https://fresh.example/v4')
         fallback_spy = MagicMock()
         monkeypatch.setattr(chat_file_thumbnails, 'record_fallback', fallback_spy)
-        monkeypatch.setattr(
-            chat_file_thumbnails, 'get_cached_signed_url', MagicMock(side_effect=RuntimeError('redis down'))
-        )
-        monkeypatch.setattr(chat_file_thumbnails, 'cache_signed_url', MagicMock(side_effect=RuntimeError('redis down')))
+        monkeypatch.setattr(storage, 'get_cached_signed_url', MagicMock(side_effect=RuntimeError('redis down')))
+        monkeypatch.setattr(storage, 'cache_signed_url', MagicMock(side_effect=RuntimeError('redis down')))
 
         url = chat_file_thumbnails.sign_chat_file_thumbnail('user-1', 'user-1/a_thumb.jpg')
 

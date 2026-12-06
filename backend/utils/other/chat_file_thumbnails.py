@@ -14,14 +14,8 @@ import os
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import quote, unquote, urlsplit
 
-from database.redis_db import (
-    cache_signed_url,
-    get_cached_signed_url,
-    get_cached_signed_url_ttl,
-)
 from utils.observability.fallback import record_fallback
 from utils.other import storage
-from utils.other.local_storage import iam_signing_kwargs, local_public_url
 
 logger = logging.getLogger(__name__)
 
@@ -124,14 +118,14 @@ def sign_chat_file_thumbnail(uid: str, raw_thumbnail: Optional[str]) -> str:
 
     blob_path = target
     if not _chat_files_signed_urls_enabled():
-        return local_public_url(bucket_name, blob_path) or (
+        return storage.local_public_url(bucket_name, blob_path) or (
             f'https://storage.googleapis.com/{bucket_name}/{quote(blob_path, safe="/")}'
         )
 
     cache_key = _chat_files_cache_key(bucket_name, blob_path)
     try:
-        cached = get_cached_signed_url(cache_key)
-        remaining = get_cached_signed_url_ttl(cache_key) if cached else 0
+        cached = storage.get_cached_signed_url(cache_key)
+        remaining = storage.get_cached_signed_url_ttl(cache_key) if cached else 0
         if cached and remaining >= CHAT_FILES_SIGNED_URL_MIN_REUSE_SECONDS:
             return cached
     except Exception as e:
@@ -148,7 +142,7 @@ def sign_chat_file_thumbnail(uid: str, raw_thumbnail: Optional[str]) -> str:
     try:
         bucket = storage.get_chat_files_bucket(bucket_name)
         blob = bucket.blob(blob_path)
-        signer = iam_signing_kwargs(getattr(blob, 'client', None))
+        signer = storage.iam_signing_kwargs(getattr(blob, 'client', None))
         lifetime = datetime.timedelta(minutes=CHAT_FILES_SIGNED_URL_MINUTES)
         signed_url: str = blob.generate_signed_url(version='v4', expiration=lifetime, method='GET', **signer)
     except Exception as e:
@@ -164,7 +158,7 @@ def sign_chat_file_thumbnail(uid: str, raw_thumbnail: Optional[str]) -> str:
         return ''
 
     try:
-        cache_signed_url(cache_key, signed_url, CHAT_FILES_SIGNED_URL_MINUTES * 60)
+        storage.cache_signed_url(cache_key, signed_url, CHAT_FILES_SIGNED_URL_MINUTES * 60)
     except Exception as e:
         logger.warning('chat_files signed URL cache write failed: %s', type(e).__name__)
         record_fallback(
