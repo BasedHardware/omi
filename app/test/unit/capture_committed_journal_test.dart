@@ -141,6 +141,25 @@ class _SpyFile implements File {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+Future<T> _runWithFileSpy<T>(
+  Future<T> Function() action, {
+  required File Function(String path, File real) wrap,
+}) {
+  final outer = Zone.current;
+  return IOOverrides.runZoned(
+    action,
+    createDirectory: (path) => outer.run(() => Directory(path)),
+    createFile: (path) {
+      final real = outer.run(() => File(path));
+      return wrap(path, real);
+    },
+    stat: (path) => outer.run(() => FileStat.stat(path)),
+    statSync: (path) => outer.run(() => FileStat.statSync(path)),
+    fseGetType: (path, followLinks) => outer.run(() => FileSystemEntity.type(path, followLinks: followLinks)),
+    fseGetTypeSync: (path, followLinks) => outer.run(() => FileSystemEntity.typeSync(path, followLinks: followLinks)),
+  );
+}
+
 void main() {
   late Directory directory;
   late File localFile;
@@ -376,10 +395,9 @@ void main() {
     var tmpExistsCalls = 0;
     var readCalls = 0;
 
-    Future<T> traceJournalIo<T>(Future<T> Function() action) => IOOverrides.runZoned(
+    Future<T> traceJournalIo<T>(Future<T> Function() action) => _runWithFileSpy(
           action,
-          createFile: (path) {
-            final real = Zone.root.run(() => File(path));
+          wrap: (path, real) {
             if (path != journalPath && path != tmpPath) return real;
             return _SpyFile(
               real,
@@ -468,10 +486,12 @@ void main() {
       var tmpExistsCalls = 0;
       var readCalls = 0;
       final batchJournal = restart();
-      final actual = await IOOverrides.runZoned(
-        () => batchJournal.evaluateBatch(_owner, wals, shadow: shadow),
-        createFile: (path) {
-          final real = Zone.root.run(() => File(path));
+      final actual = await _runWithFileSpy(
+        () async {
+          expect(await FileSystemEntity.type(matchingFile.path, followLinks: false), FileSystemEntityType.file);
+          return batchJournal.evaluateBatch(_owner, wals, shadow: shadow);
+        },
+        wrap: (path, real) {
           if (path != journalPath && path != tmpPath) return real;
           return _SpyFile(
             real,
@@ -553,10 +573,9 @@ void main() {
 
     // Immediate cancellation performs zero journal stats.
     var statCalls = 0;
-    final cancelledBeforeStart = await IOOverrides.runZoned(
+    final cancelledBeforeStart = await _runWithFileSpy(
       () => journal.evaluateBatch(_owner, wals, shouldContinue: () => false),
-      createFile: (path) {
-        final real = Zone.root.run(() => File(path));
+      wrap: (path, real) {
         if (path != '$journalStem.jsonl') return real;
         return _SpyFile(real, onStat: (_) => statCalls++);
       },
@@ -567,10 +586,9 @@ void main() {
     // Mid-batch cancellation after auditing 2 WALs stops before touching WALs 2..4.
     var active = true;
     final opened = <String>[];
-    final partial = await IOOverrides.runZoned(
+    final partial = await _runWithFileSpy(
       () => journal.evaluateBatch(_owner, wals, shouldContinue: () => active),
-      createFile: (path) {
-        final real = Zone.root.run(() => File(path));
+      wrap: (path, real) {
         if (!path.endsWith('.bin')) return real;
         return _SpyFile(
           real,
@@ -595,10 +613,9 @@ void main() {
     }
 
     final opened = <String>[];
-    final decisions = await IOOverrides.runZoned(
+    final decisions = await _runWithFileSpy(
       () => journal.evaluateBatch(_owner, wals),
-      createFile: (path) {
-        final real = Zone.root.run(() => File(path));
+      wrap: (path, real) {
         if (!path.endsWith('.bin')) return real;
         return _SpyFile(
           real,
