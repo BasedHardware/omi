@@ -129,6 +129,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   List<Wal>? _sortedCache;
   List<Wal>? _sortedSource;
   List<(Wal, int)>? _sortedInput;
+  ({List<(Wal, String, WalStorage, int, int)> input, int count})? _backlogGroupCache;
 
   // Transfer callbacks can arrive once per flash page/chunk. Keep the state
   // current, but bound background inventory reads and scalar UI publications.
@@ -465,6 +466,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     _sortedCache = null;
     _sortedSource = null;
     _sortedInput = null;
+    _backlogGroupCache = null;
     _totalWalsToProcess = 0;
     _walsProcessedCount = 0;
     notifyListeners();
@@ -834,13 +836,13 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       // cloud drain — counting them would light a stall that no upload can
       // clear — and only forward-moving (upload-eligible) work proves a stall.
       // Sort only missing candidates, never the retained synced history.
-      final uploadEligible = [...derivedWals.missing.where(_isUploadStallCandidate)]
-        ..sort((a, b) => b.timerStart.compareTo(a.timerStart));
-      DateTime? oldestPendingAt;
-      if (uploadEligible.isNotEmpty) {
-        final oldestSeconds = uploadEligible.map((wal) => wal.timerStart).reduce((a, b) => a < b ? a : b);
-        oldestPendingAt = DateTime.fromMillisecondsSinceEpoch(oldestSeconds * 1000);
-      }
+      final uploadEligible = [
+        for (final wal in derivedWals.missing)
+          if (_isUploadStallCandidate(wal)) wal,
+      ];
+      if (uploadEligible.isNotEmpty) uploadEligible.sort((a, b) => b.timerStart.compareTo(a.timerStart));
+      final oldestPendingAt =
+          uploadEligible.isEmpty ? null : DateTime.fromMillisecondsSinceEpoch(uploadEligible.last.timerStart * 1000);
       // Fragment durations still sum across the same upload-eligible set: the
       // row reports the kept audio this stall holds, and a fragment that
       // already uploaded contributes none of its length to what waits.
@@ -848,7 +850,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       // them must not read as audio waiting on this upload.
       final pendingSeconds = uploadEligible.fold<int>(0, (sum, wal) => sum + (wal.seconds > 0 ? wal.seconds : 0));
       _captureWedgeMonitor.observeWalBacklog(
-        pendingCount: groupRecordingBlocks(uploadEligible).length,
+        pendingCount: uploadEligible.isEmpty ? 0 : _cachedBacklogBlockCount(uploadEligible),
         oldestPendingAt: oldestPendingAt,
         pendingSeconds: pendingSeconds,
       );
@@ -879,6 +881,20 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     } finally {
       lagWork.end(work);
     }
+  }
+
+  int _cachedBacklogBlockCount(List<Wal> uploadEligible) {
+    final prev = _backlogGroupCache;
+    if (prev != null && prev.input.length == uploadEligible.length) {
+      var same = true;
+      for (var i = 0; i < uploadEligible.length && same; i++) {
+        final w = uploadEligible[i], p = prev.input[i];
+        same = identical(p.$1, w) && p.$2 == w.device && p.$3 == w.storage && p.$4 == w.timerStart && p.$5 == w.seconds;
+      }
+      if (same) return prev.count;
+    }
+    final input = [for (final w in uploadEligible) (w, w.device, w.storage, w.timerStart, w.seconds)];
+    return (_backlogGroupCache = (input: input, count: groupRecordingBlocks(uploadEligible).length)).count;
   }
 
   /// Post-refresh publication for sync completions, once per coalesced refresh
