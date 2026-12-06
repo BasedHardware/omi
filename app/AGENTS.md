@@ -20,6 +20,9 @@ GREEN gate (13:15 UTC) → train: iOS phased 100% after 12h; Android 1%→10%→
 ### Generated Files (never edit)
 envied, json_serializable, pigeon (`lib/pigeon_interfaces.dart` → `lib/gen/` + iOS/Android stubs), and flutter_gen: `flutter pub run build_runner build`. ARB → `flutter gen-l10n` (`lib/l10n/app_localizations*.dart`). Never edit `*.g.dart` / `*.gen.dart`.
 
+For direct prod builds, run `bash scripts/verify_prod_env.sh` from `app/` after code generation and before native build steps, as Codemagic does.
+If the generated URL is null, set `API_BASE_URL` in `.env`, run `dart run build_runner clean`, then regenerate. Envied can reuse cached output after `.env` changes.
+
 ### Setup Sequence
 ```bash
 bash setup.sh ios    # or: bash setup.sh android
@@ -131,7 +134,7 @@ Gated features show read-only on TestFlight by default; never money, entitlement
 
 ### API Base URLs
 - Dev: configured in `.dev.env` → `Env.apiBaseUrl`
-- Prod: configured in `.prod.env` → `Env.apiBaseUrl`
+- Prod: configured in `.env` → `Env.apiBaseUrl`
 
 ## App Flows & E2E
 
