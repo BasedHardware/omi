@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-capture-start-bypasses-user-off-setting",
+  "family": "state-single-owner",
+  "violated_contract": "The user's screen-capture setting (screenAnalysisEnabled, with screenAnalysisHeldOffByUser) is the single owner of whether the macOS app captures the screen. ProactiveAssistantsPlugin.startMonitoring never reads it, and two callers started capture without it: the screen-capture consent notification click started monitoring without recording the user's intent, so capture ran while Settings showed it off, and the unlock and wake handlers resumed capture whenever it had been running before the lock or sleep even if the setting was turned off in between.",
+  "canonical_prevention": "Every non-UI path that starts capture either records the user's intent through setUserScreenAnalysisEnabled first (an explicit user click) or checks screenAnalysisEnabled before starting or resuming (unlock, wake and other automatic restarts), stopping monitoring that is still on when the setting is off; tests drive the unlock and wake decisions with the setting off and the notification resume ordering through injected seams.",
+  "canonical_prevention_artifact": [
+    "desktop/macos/Desktop/Tests/CaptureHonorsOffSettingTests.swift"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "desktop/macos/Desktop/Sources/ProactiveAssistants/ProactiveAssistantsPlugin.swift",
+    "desktop/macos/Desktop/Sources/ProactiveAssistants/Services/NotificationService.swift"
+  ],
+  "status": "open"
+}
