@@ -214,4 +214,20 @@ void main() {
     expect(prompt(r: true), HomePrompt.review);
     expect(prompt(), isNull);
   });
+
+  test('a locked row in Today outranks Review and the empty-slot rows, not money or setup prompts', () {
+    HomePrompt? prompt({bool p = false, bool m = false, bool o = false, bool r = false}) => homePrompt(
+        paymentIssue: p,
+        firmwareUpdate: false,
+        voiceProfileMissing: false,
+        freeMinutesWarning: m,
+        newOwnerReminder: o,
+        lockedToday: true,
+        reviewWaiting: r);
+    expect(prompt(), HomePrompt.lockedRow);
+    expect(prompt(r: true), HomePrompt.lockedRow);
+    expect(prompt(m: true, r: true), HomePrompt.freeMinutes);
+    expect(prompt(o: true), HomePrompt.newOwnerOffer);
+    expect(prompt(p: true), HomePrompt.payment);
+  });
 }

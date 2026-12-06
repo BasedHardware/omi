@@ -989,7 +989,10 @@ class _ConversationsPageState extends State<ConversationsPage>
                   HomePromptHeading(
                     key: const ValueKey('today_prompt'),
                     heading: todayLead.isEmpty ? DateListItem(date: homeDay(now), isFirst: true) : null,
-                    child: const HomePromptSlot(),
+                    child: HomePromptSlot(
+                      lockedToday:
+                          model.days.any((d) => d.date == homeDay(now) && d.rows.any((r) => r is HomeLockedRow)),
+                    ),
                   ),
                 ]),
               ),
