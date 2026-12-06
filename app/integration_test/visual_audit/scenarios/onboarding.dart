@@ -107,8 +107,8 @@ final onboardingScenarios = <AuditScenario>[
         'OnboardingProvider with no discovered devices and pairing instructions enabled; BLE scan and speaker-profile check are no-ops',
     run: (a) async {
       await a.pump(
-        OnboardingStepShell(child: FindDevicesPage(goNext: () {}, includeSkip: true, isFromOnboarding: true)),
-        scaffold: false,
+        FindDevicesPage(goNext: () {}, includeSkip: true, isFromOnboarding: true),
+        scaffold: true,
         providers: [
           ChangeNotifierProvider<OnboardingProvider>.value(value: _NoDevicesOnboardingProvider()),
           ChangeNotifierProvider<HomeProvider>(create: (_) => _NoSpeakerCheckHomeProvider()),
@@ -185,8 +185,8 @@ final onboardingScenarios = <AuditScenario>[
     state: 'Before the scan starts',
     run: (a) async {
       await a.pump(
-        OnboardingStepShell(child: PocketWakeStep(onNext: () {}, onSkip: () {})),
-        scaffold: false,
+        PocketWakeStep(onNext: () {}, onSkip: () {}),
+        scaffold: true,
       );
       await a.shot('Wake: press loop, Continue, Having trouble?, Not now');
     },
@@ -199,27 +199,23 @@ final onboardingScenarios = <AuditScenario>[
     run: (a) async {
       final pending = Completer<AccessoryPick>();
       await a.pump(
-        OnboardingStepShell(
-          child: AccessoryPairingStep(
-            key: const ValueKey('picking'),
-            onConnected: () {},
-            onSkip: () {},
-            pick: () => pending.future,
-          ),
+        AccessoryPairingStep(
+          key: const ValueKey('picking'),
+          onConnected: () {},
+          onSkip: () {},
+          pick: () => pending.future,
         ),
-        scaffold: false,
+        scaffold: true,
       );
       await a.shot('Hold close: looking for your Omi while the sheet is up', step: 'picking');
       await a.pump(
-        OnboardingStepShell(
-          child: AccessoryPairingStep(
-            key: const ValueKey('cancelled'),
-            onConnected: () {},
-            onSkip: () {},
-            pick: () async => const AccessoryPick(AccessoryPickOutcome.cancelled),
-          ),
+        AccessoryPairingStep(
+          key: const ValueKey('cancelled'),
+          onConnected: () {},
+          onSkip: () {},
+          pick: () async => const AccessoryPick(AccessoryPickOutcome.cancelled),
         ),
-        scaffold: false,
+        scaffold: true,
       );
       expect(find.byKey(const Key('pairing_accessory_try_again')), findsOneWidget);
       await a.shot('Sheet closed: Try again, Having trouble?, Not now', step: 'closed');
