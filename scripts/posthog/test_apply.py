@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fixture tests for scripts/posthog/apply.py diff and patch logic. No network."""
 import contextlib
+import copy
 import io
 import json
 import os
@@ -93,6 +94,78 @@ class ApplyDiff(unittest.TestCase):
             'triggeringEvents': {'order': 2, 'value': 'Capture Wedge Detected,Local WAL Stuck'}}})
         self.assertEqual(bodies[('schema', 'raw')], {'should_sync': False})
         self.assertNotIn(('fn', 'keep'), bodies)
+
+    def test_hog_diff_and_patch_preserve_dynamic_canary_builds(self):
+        config = copy.deepcopy(CONFIG)
+        functions, listing, schemas = in_sync()
+        wedge = functions['wedge']
+        canaries = {'order': 3, 'value': 'ios:1700,android:1710', 'bytecode': ['_H']}
+        wedge['inputs']['canaryBuilds'] = canaries
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(apply, 'ROOT', Path(tmp)):
+            source = "return event"
+            (Path(tmp) / 'sampling.hog').write_text(source)
+            config['functions'][-1]['hog_file'] = 'sampling.hog'
+            wedge['hog'] = source
+            self.assertEqual(apply.diff(config, functions, listing, schemas), [])
+
+            # Whitespace is compared verbatim. A source-only update never sends inputs.
+            wedge['hog'] += '\n'
+            changes = apply.diff(config, functions, listing, schemas)
+            self.assertEqual(changes, [{'target': 'wedge', 'field': 'hog', 'live': source + '\n', 'desired': source}])
+            self.assertEqual(apply.patch_bodies(config, functions, changes), {('fn', 'wedge'): {'hog': source}})
+
+            wedge['inputs']['percentage']['value'] = 100
+            body = apply.patch_bodies(config, functions, apply.diff(config, functions, listing, schemas))[('fn', 'wedge')]
+            self.assertEqual(body['hog'], source)
+            self.assertEqual(body['inputs']['percentage']['value'], 10)
+            self.assertEqual(body['inputs']['canaryBuilds'], canaries)
+
+    def test_live_canary_samplers_use_os_name_fallback(self):
+        ids = {
+            '01a147fe-0748-0000-6dd2-c23e39cf9a3a',
+            '01a1727c-015e-0000-4cf8-a02a1c045fba',
+            '01a14997-d076-0000-366b-5533e678e2c9',
+        }
+        functions = {fn['id']: fn for fn in json.loads(apply.SOURCE.read_text())['functions']}
+        for fid in ids:
+            with self.subTest(fid=fid):
+                self.assertNotEqual(functions[fid]['kind'], 'unmanaged')
+                hog = (apply.ROOT / functions[fid]['hog_file']).read_text()
+                self.assertRegex(hog, r"let osBuild := [^\n]*event\.properties\['\$os'\] \?\? event\.properties\['\$os_name'\] \?\? ''")
+
+    def test_apply_refreshes_dynamic_canary_builds_before_patching_inputs(self):
+        config = copy.deepcopy(CONFIG)
+        config['functions'][-1]['hog_file'] = 'sampling.hog'
+        functions, listing, schemas = in_sync()
+        wedge = functions['wedge']
+        wedge['hog'] = 'return null'
+        wedge['inputs']['percentage']['value'] = 100
+        wedge['inputs']['canaryBuilds'] = {'value': 'ios:1700'}
+        latest = copy.deepcopy(wedge)
+        latest['inputs']['canaryBuilds'] = {'value': 'ios:1701,android:1710'}
+        reconciled = copy.deepcopy(functions)
+        reconciled['wedge'] = copy.deepcopy(latest)
+        reconciled['wedge']['hog'] = 'return event'
+        reconciled['wedge']['inputs']['percentage']['value'] = 10
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = Path(tmp) / 'posthog.json'
+            config_path.write_text(json.dumps(config))
+            (Path(tmp) / 'sampling.hog').write_text('return event')
+            with mock.patch.dict(os.environ, {'POSTHOG_PERSONAL_API_KEY': 'fixture'}), \
+                    mock.patch.object(apply, 'ROOT', Path(tmp)), \
+                    mock.patch.object(apply, 'Client') as client, \
+                    mock.patch.object(apply, 'fetch', side_effect=[(functions, listing, schemas), (reconciled, listing, schemas)]), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                client.return_value.get.return_value = latest
+                self.assertEqual(apply.main(['apply', '--config', str(config_path), '--snapshot-dir', tmp]), 0)
+            path = '/api/projects/302298/hog_functions/wedge/'
+            client.return_value.get.assert_called_once_with(path)
+            client.return_value.patch.assert_called_once()
+            target, body = client.return_value.patch.call_args.args
+            self.assertEqual(target, path)
+            self.assertEqual(body['hog'], 'return event')
+            self.assertEqual(body['inputs']['canaryBuilds'], latest['inputs']['canaryBuilds'])
 
     def test_apply_snapshots_before_patching_and_never_prints_key(self):
         functions, listing, schemas = in_sync()
