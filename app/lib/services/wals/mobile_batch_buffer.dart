@@ -139,42 +139,31 @@ class MobileBatchBuffer {
   /// delete). Later calls skip full-directory rescans while usage is below half
   /// of both budget limits or within [rescanMinInterval] of the last completed
   /// rescan, and coalesce overlapping rescans so at most one worker enumerates
-  /// Documents at a time. A budget refusal inline-refreshes once via
-  /// [_refreshIfRefused] so skipped or in-flight rescans never cause a false
-  /// refusal after external deletions.
+  /// Documents at a time. A budget refusal refreshes inline once per
+  /// [rescanMinInterval] (or once during an in-flight rescan) via
+  /// [_refreshIfRefused] so skipped or throttled rescans never leave the buffer
+  /// permanently stuck at budget after external deletions.
   Future<void> initialize({DateTime? now}) async {
+    final timestamp = now ?? _now();
     if (!_scanned) {
       await directory.create(recursive: true);
       _setUsage(_retainedBatchAudioUsage(directory.path));
       _scanned = true;
+      _lastRefusalRefreshAt = timestamp;
       return;
     }
-    final timestamp = now ?? _now();
     final elapsed = _lastRescanCompletedAt == null ? null : timestamp.difference(_lastRescanCompletedAt!);
     final throttled = elapsed != null && !elapsed.isNegative && elapsed < rescanMinInterval;
     if (!_nearBudgetLimit || throttled) return;
     await _runCoalescedRescan(timestamp);
   }
 
-  /// Adjusts retained batch usage when a retained batch audio file (or `.torn`
-  /// original) is removed outside [MobileBatchBuffer], such as after upload or
-  /// deletion purge. Clamps at zero and invalidates any in-flight rescan so a
-  /// stale directory listing cannot restore freed capacity.
-  void recordDeleted({required String filePath, int bytes = 0}) {
-    if (!_scanned || !_isRetainedBatchAudio(filePath)) return;
-    if (_files > 0) _files--;
-    if (bytes > 0) {
-      _bytes = _bytes > bytes ? _bytes - bytes : 0;
-    }
-    _usageVersion++;
-  }
-
   bool _scanned = false;
   int _pendingRescans = 0;
   int _rescanGeneration = 0;
   bool _inlineRefreshed = false;
-  bool _writesSinceLastScan = false;
   DateTime? _lastRescanCompletedAt;
+  DateTime? _lastRefusalRefreshAt;
   Future<void>? _activeRescan;
   Future<void>? _queuedRescan;
   DateTime? _queuedRescanTimestamp;
@@ -229,10 +218,10 @@ class MobileBatchBuffer {
         size: 1, threshold: 0, debugName: 'mobile_batch_buffer_usage');
     if (generation == _rescanGeneration) {
       _lastRescanCompletedAt = timestamp;
+      _lastRefusalRefreshAt = timestamp;
       if (_usageVersion == version) {
         _files = usage.files;
         _bytes = usage.bytes;
-        _writesSinceLastScan = false;
       }
     }
   }
@@ -240,31 +229,33 @@ class MobileBatchBuffer {
   void _setUsage(({int files, int bytes}) usage) {
     _files = usage.files;
     _bytes = usage.bytes;
-    _writesSinceLastScan = false;
     _usageVersion++;
   }
 
-  /// A budget refusal while a re-scan is pending, or after writes since the
-  /// last scan, may come from counts the uploader has since shrunk: re-read
-  /// them inline once before refusing.
+  /// A budget refusal while a re-scan is pending, or once [rescanMinInterval]
+  /// has elapsed since the last scan/refresh, may come from counts the uploader
+  /// has since shrunk: re-read them inline at most once per interval before
+  /// refusing so the buffer never stays permanently stuck at budget.
   void _refreshIfRefused(bool Function() refused) {
     final pendingRefresh = _pendingRescans > 0 && !_inlineRefreshed;
-    final staleWritesRefresh = _scanned && _writesSinceLastScan;
-    if ((!pendingRefresh && !staleWritesRefresh) || !refused()) return;
+    final timestamp = _now();
+    final elapsed = _lastRefusalRefreshAt == null ? null : timestamp.difference(_lastRefusalRefreshAt!);
+    final intervalRefresh = _scanned && (elapsed == null || elapsed.isNegative || elapsed >= rescanMinInterval);
+    if ((!pendingRefresh && !intervalRefresh) || !refused()) return;
     if (_pendingRescans > 0) _inlineRefreshed = true;
-    _writesSinceLastScan = false;
+    _lastRefusalRefreshAt = timestamp;
     try {
       _setUsage(_retainedBatchAudioUsage(directory.path));
     } on FileSystemException {
       // A file the uploader deleted mid-scan, or no directory: keep the counts. The refusal
-      // leaves the audio on the caller's live/WAL path, and the pending scan corrects them.
+      // leaves the audio on the caller's live/WAL path, and a later scan corrects them.
     }
   }
 
   static ({int files, int bytes}) _retainedBatchAudioUsage(String path) {
     var files = 0, bytes = 0;
     final prefixEnd = path.endsWith('/') ? path.length : path.length + 1;
-    // omi-perf-allow: sync-file-io -- Once per buffer inline (readiness contract); every re-scan runs in offUiIsolate.
+    // omi-perf-allow: sync-file-io -- Cold-start inline (readiness contract) and bounded budget-refusal recovery (at most once per rescanMinInterval); background re-scans run in offUiIsolate.
     for (final entry in Directory(path).listSync(followLinks: false)) {
       if (entry is! File) continue;
       final entryPath = entry.path;
@@ -354,7 +345,6 @@ class MobileBatchBuffer {
         _journal!.writeAsStringSync(jsonEncode(wal.toJson()), flush: true);
         _writer = _openWriter(File('${directory.path}/$name'));
         _files++;
-        _writesSinceLastScan = true;
         _usageVersion++;
         _wal = wal;
         _chunkFrames = 0;
@@ -366,7 +356,6 @@ class MobileBatchBuffer {
       // OS-visible writes survive process kill; periodic fsync also bounds
       // power-loss exposure to one second. Seal always fsyncs before publish.
       _bytes += bytes.length;
-      _writesSinceLastScan = true;
       _usageVersion++;
       _chunkFrames++;
       _wal!.totalFrames = _chunkFrames;

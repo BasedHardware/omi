@@ -189,71 +189,48 @@ void main() {
         reason: 'coalesced trailing scan observes the deletion');
   });
 
-  test('recordDeleted decrements files and bytes incrementally, clamps at zero, and ignores non-batch files', () async {
-    final published = <Wal>[];
-    final buffer = MobileBatchBuffer(
-      directory: directory,
-      maxFiles: 1,
-      maxBytes: 10,
-      now: () => clock,
-      publish: (wal) async => published.add(wal),
-    );
-    addTearDown(buffer.close);
-    await buffer.initialize();
-
-    // Write one 5-byte frame (4-byte length header + 1-byte payload) -> fills maxFiles=1.
-    expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue);
-    buffer.seal();
-    await buffer.pending;
-    final wal = published.single;
-    expect(buffer.append([2], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse,
-        reason: 'file still on disk fills the 1-file budget');
-
-    // Non-batch files and journals must not alter batch usage accounting.
-    buffer.recordDeleted(filePath: '${directory.path}/audio_omi_opus_16000_1_fs160_100.bin', bytes: 100);
-    buffer.recordDeleted(filePath: '${directory.path}/${wal.filePath}.batch-journal', bytes: 100);
-    expect(buffer.append([2], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse);
-
-    // Deleting the actual batch file and calling recordDeleted frees capacity without any rescan.
-    File('${directory.path}/${wal.filePath}').deleteSync();
-    final workersBefore = offUiIsolateWorkerCompletions;
-    buffer.recordDeleted(filePath: '${directory.path}/${wal.filePath}', bytes: wal.storageTotalBytes);
-    // Extra deletion clamps cleanly at zero.
-    buffer.recordDeleted(filePath: 'audio_omimobilebatch_extra.bin.torn', bytes: 999);
-    expect(buffer.append([3], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue,
-        reason: 'incremental deletion frees capacity immediately without scanning');
-    expect(offUiIsolateWorkerCompletions, workersBefore);
-  });
-
-  test('recordDeleted invalidates an in-flight rescan so a stale listing cannot restore freed capacity', () async {
+  test('budget refusal recovers after throttled initialize and external deletion with zero writes', () async {
     final retained = File('${directory.path}/audio_omimobilebatch_opus_16000_1_fs320_100.bin')
       ..writeAsBytesSync(List.filled(10, 1));
     final buffer = MobileBatchBuffer(
       directory: directory,
       maxFiles: 1,
-      maxBytes: 10,
+      maxBytes: 100,
+      rescanMinInterval: const Duration(minutes: 2),
       now: () => clock,
       publish: (_) async {},
     );
     addTearDown(buffer.close);
+
+    // Cold-start scan sees 1 file (at capacity); first worker rescan completes at t=0.
     await buffer.initialize();
-    expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse);
+    await buffer.initialize();
 
-    final rescan = buffer.initialize();
+    // Retry inside rescanMinInterval is throttled and returns without scanning.
+    clock = clock.add(const Duration(seconds: 30));
+    await buffer.initialize();
+
+    // External uploader deletes the file with zero writes since the last scan and no further initialize().
     retained.deleteSync();
-    buffer.recordDeleted(filePath: retained.path, bytes: 10);
-    await rescan;
 
-    expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue,
-        reason: 'usage version bump from recordDeleted drops any stale worker listing');
+    // Inside rescanMinInterval, refusal remains bounded without running inline directory scans.
+    clock = clock.add(const Duration(seconds: 30));
+    expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse,
+        reason: 'inline refusal scan stays bounded inside rescanMinInterval');
+
+    // Once rescanMinInterval elapses, append refreshes inline once and recovers without needing initialize().
+    clock = clock.add(const Duration(seconds: 60));
+    expect(buffer.append([2], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue,
+        reason: 'bounded interval refusal refresh prevents permanent at-budget lockup');
   });
 
-  test('budget refusal recovers inline after writes when external uploader deletes files without rescan', () async {
+  test('budget refusal after writes is bounded to once per rescanMinInterval and recovers when elapsed', () async {
     final published = <Wal>[];
     final buffer = MobileBatchBuffer(
       directory: directory,
       maxFiles: 2,
       maxBytes: 1024,
+      rescanMinInterval: const Duration(minutes: 2),
       now: () => clock,
       publish: (wal) async => published.add(wal),
     );
@@ -270,26 +247,18 @@ void main() {
     // While files remain on disk, budget limit is strictly enforced.
     expect(buffer.append([3], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse);
 
-    // Now write nothing, delete externally (simulating uploader removing files after a skipped rescan):
-    // Next append after a write that hits capacity refreshes inline once and recovers.
+    // Delete the files externally WITHOUT calling initialize().
     for (final wal in published) {
       File('${directory.path}/${wal.filePath}').deleteSync();
     }
-    // Trigger recovery via initialize() (which is at capacity, so it runs on a worker).
-    await buffer.initialize();
-    expect(buffer.append([4], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue);
-    buffer.seal();
-    expect(buffer.append([5], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue);
-    buffer.seal();
-    await buffer.pending;
+    // Within rescanMinInterval of cold start, refusal does not spam synchronous UI-isolate scans.
+    clock = clock.add(const Duration(seconds: 60));
+    expect(buffer.append([4], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse);
 
-    // Delete the newly written files externally WITHOUT calling initialize() or recordDeleted():
-    // _writesSinceLastScan allows a single inline refresh on refusal to recover freed space.
-    for (final wal in published.skip(2)) {
-      File('${directory.path}/${wal.filePath}').deleteSync();
-    }
-    expect(buffer.append([6], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue,
-        reason: 'inline refusal refresh recovers capacity freed by external deletion');
+    // Once rescanMinInterval elapses, a single bounded inline refresh recovers freed space.
+    clock = clock.add(const Duration(seconds: 60));
+    expect(buffer.append([5], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue,
+        reason: 'inline refusal refresh recovers capacity freed by external deletion once interval elapses');
   });
 
   test('cold-start scan counts only retained batch .bin and .bin.torn files', () async {
