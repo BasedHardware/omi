@@ -140,8 +140,9 @@ enum CaptureListeningLogic {
       effects.requestMicrophonePermission(appState)
     case .apply(let mode):
       isTogglingListening.wrappedValue = true
-      audioRecordingModeRaw.wrappedValue = mode.rawValue
+      // Persist first so the setting can remember the previous active mode before AppStorage changes it.
       effects.persist(mode)
+      audioRecordingModeRaw.wrappedValue = mode.rawValue
       effects.track(mode)
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
         isTogglingListening.wrappedValue = false
