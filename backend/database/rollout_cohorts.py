@@ -76,6 +76,7 @@ def read_cohort_members(name: str, *, firestore_client: Any | None = None) -> tu
 RAMP_DOC_ID = '_ramp'
 RAMP_HISTORY_COLLECTION = 'history'
 RAMP_SCHEMA_VERSION = 1
+GO_FINALIZATION_BUCKET_PERCENT = 'go-finalization-bucket-percent'
 # A reader older than a name rejects the whole document (it serves last-known-good), so a new
 # name is written only after every `_ramp` reader runs a build that knows it.
 RAMP_NAMES = (
@@ -87,6 +88,7 @@ RAMP_NAMES = (
     'new-owner-cell1',
     # Strict switch for Go finalization (utils/rollout/go_finalization_admission.py): open only at 100.
     'go-finalization',
+    GO_FINALIZATION_BUCKET_PERCENT,
 )
 # Names whose percent is a subset of the batch-pipeline bucket (same empty salt).
 BATCH_NESTED_RAMP_NAMES = ('batch-live-stt-retire', 'batch-vendor-routing')
@@ -124,6 +126,13 @@ def _percent_value(value: Any) -> float:
     return value
 
 
+def read_go_finalization_bucket_percent(value: object) -> float:
+    """An invalid bucket only removes the bucket grant, leaving the kill switch readable."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 100:
+        return float(value)
+    return 0.0
+
+
 def _optional_str(value: Any, field: str, limit: int = 128) -> str | None:
     if value is None:
         return None
@@ -156,7 +165,14 @@ def normalize_ramp_env(raw: Any) -> dict[str, Any]:
     if legacy_sync not in LEGACY_SYNC_MODES:
         raise RampDocumentError('ramp legacy_sync malformed')
     return {
-        'percents': {name: _percent_value(value) for name, value in percents_raw.items()},
+        'percents': {
+            name: (
+                read_go_finalization_bucket_percent(value)
+                if name == GO_FINALIZATION_BUCKET_PERCENT
+                else _percent_value(value)
+            )
+            for name, value in percents_raw.items()
+        },
         'legacy_sync': legacy_sync,
         'locked_by': _optional_str(raw.get('locked_by'), 'locked_by'),
         'updated_at': _optional_str(raw.get('updated_at'), 'updated_at', 40),

@@ -26,7 +26,7 @@ func (e timeoutNetError) Error() string { return e.text }
 func (timeoutNetError) Timeout() bool   { return true }
 func (timeoutNetError) Temporary() bool { return true }
 
-func TestConfirmNotesV2CancelIsNotTransient(t *testing.T) {
+func TestLookupNotesV2CancelIsNotTransient(t *testing.T) {
 	t.Parallel()
 	started := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -39,7 +39,7 @@ func TestConfirmNotesV2CancelIsNotTransient(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := client.ConfirmNotesV2(ctx, queue.AdmittingForTest(t, "owner"), uuid.NewString())
+		_, err := client.LookupNotesV2(ctx, queue.AdmittingForTest(t, "owner"), uuid.NewString())
 		done <- err
 	}()
 	select {
@@ -87,7 +87,7 @@ func TestHeaderStallReturnsBeforeReplayHorizon(t *testing.T) {
 		t.Fatalf("ResponseHeaderTimeout = %s", transport.ResponseHeaderTimeout)
 	}
 	started := time.Now()
-	_, err = gateway.ConfirmNotesV2(t.Context(), queue.AdmittingForTest(t, "owner"), uuid.NewString())
+	_, err = gateway.LookupNotesV2(t.Context(), queue.AdmittingForTest(t, "owner"), uuid.NewString())
 	if time.Since(started) > 2*time.Second {
 		t.Fatalf("hanging confirm waited %s; client timeout must win over the 29-day replay horizon", time.Since(started))
 	}
@@ -114,7 +114,7 @@ func TestTransportTimeoutIsTransientWithoutDialText(t *testing.T) {
 	c.http.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
 		return nil, timeoutNetError{text: "dial " + leaked + ": i/o timeout"}
 	})
-	_, err = gateway.ConfirmNotesV2(t.Context(), queue.AdmittingForTest(t, "owner"), uuid.NewString())
+	_, err = gateway.LookupNotesV2(t.Context(), queue.AdmittingForTest(t, "owner"), uuid.NewString())
 	call, ok := errors.AsType[*CallError](err)
 	if !ok || call.Cause != CauseTransient || call.Transport != "timeout" {
 		t.Fatalf("transport timeout = %v", err)

@@ -643,11 +643,7 @@ def test_campaign_off_flag_off_writer_keeps_subscription_payload_unchanged(monke
 def test_conversation_codec_uses_stored_creation_time_for_the_window(monkeypatch):
     _clear(monkeypatch)
     monkeypatch.setenv(guarantee.FIRST_WEEK_ENABLED_ENV, 'true')
-    monkeypatch.setattr(
-        conversations_db,
-        'first_week_open',
-        lambda row, now=None: guarantee.first_week_open(row, now=PAID + 2 * HOUR),
-    )
+    monkeypatch.setattr(conversations_db, 'time', lambda: PAID + 2 * HOUR)
     monkeypatch.setattr(
         users_db,
         'first_week_stamp_for',
@@ -703,20 +699,29 @@ def test_conversation_codec_uses_stored_creation_time_for_the_window(monkeypatch
 def test_conversation_codec_does_not_create_a_closed_window_stamp(monkeypatch):
     _clear(monkeypatch)
     monkeypatch.setenv(guarantee.FIRST_WEEK_ENABLED_ENV, 'true')
-    monkeypatch.setattr(
-        conversations_db,
-        'first_week_open',
-        lambda row, now=None: guarantee.first_week_open(row, now=PAID + 8 * 24 * HOUR),
-    )
-    monkeypatch.setattr(
-        users_db,
-        'first_week_stamp_for',
-        lambda _uid, created_at, **kwargs: guarantee.first_week_stamp(PAID, created_at, interval='monthly'),
-    )
+    monkeypatch.setattr(conversations_db, 'time', lambda: PAID + 7 * 24 * HOUR)
+    lookup = Mock(side_effect=lambda _uid, created_at: guarantee.first_week_stamp(PAID, created_at, interval='monthly'))
+    monkeypatch.setattr(users_db, 'first_week_stamp_for', lookup)
     write = conversations_db.encode_conversation_for_write(
-        'uid', {'id': 'closed-window', 'structured': {}, 'created_at': PAID + HOUR}
+        'uid', {'id': 'could-still-qualify', 'structured': {}, 'created_at': PAID + HOUR}
     )
     assert 'first_week_summary' not in write
+    lookup.assert_called_once_with('uid', PAID + HOUR)
+
+
+def test_conversation_codec_skips_subscription_read_when_latest_possible_window_is_closed(monkeypatch):
+    _clear(monkeypatch)
+    monkeypatch.setenv(guarantee.FIRST_WEEK_WINDOW_ENV, '48')
+    monkeypatch.setattr(conversations_db, 'time', lambda: PAID + 48 * HOUR)
+    lookup = Mock()
+    monkeypatch.setattr(users_db, 'first_week_stamp_for', lookup)
+    write = conversations_db.encode_conversation_for_write(
+        'uid',
+        {'id': 'closed-window', 'structured': {}, 'created_at': PAID + HOUR},
+        conversation_state={'created_at': PAID},
+    )
+    assert 'first_week_summary' not in write
+    lookup.assert_not_called()
 
 
 def test_processing_merge_preserves_closed_first_week_receipts():
@@ -777,20 +782,22 @@ def test_outbox_mark_uses_the_stored_stamp_or_original_creation_time(monkeypatch
     monkeypatch.setenv('ENRICHMENT_TASKS_HANDLER_URL', 'https://worker.example/v2/enrichment/run')
     monkeypatch.setenv('ENRICHMENT_TASKS_OIDC_AUDIENCE', 'https://worker.example/v2/enrichment/run')
     monkeypatch.setenv('ENRICHMENT_TASKS_INVOKER_SA', 'worker@example.iam.gserviceaccount.com')
-    monkeypatch.setattr(
-        users_db,
-        'first_week_stamp_for',
-        lambda _uid, created_at, **kwargs: guarantee.first_week_stamp(PAID, created_at, interval='monthly'),
+    lookup = Mock(
+        side_effect=lambda _uid, created_at, **kwargs: guarantee.first_week_stamp(PAID, created_at, interval='monthly'),
     )
+    monkeypatch.setattr(users_db, 'first_week_stamp_for', lookup)
+    stored = guarantee.first_week_stamp(PAID, PAID + HOUR, interval='monthly')
     metadata = {
         'new': {'created_at': PAID + HOUR},
         'old': {'created_at': PAID - 1},
         'historical': {'created_at': PAID + HOUR, 'processing_tier': 'historical'},
+        'closed': {'created_at': PAID + HOUR},
+        'stored': {'created_at': PAID + HOUR, 'first_week_summary': stored},
     }
     monkeypatch.setattr(outbox, '_conversation_scheduling_metadata', lambda _uid, cid: metadata[cid])
     rows = {}
 
-    def mutate(document_id, update):
+    def mutate(document_id, update, **_kwargs):
         _persisted, (result, coalesced) = update(None)
         rows[document_id] = result
         return result, coalesced
@@ -800,10 +807,16 @@ def test_outbox_mark_uses_the_stored_stamp_or_original_creation_time(monkeypatch
     outbox.mark('uid', 'new', 'en', now=PAID + HOUR)
     outbox.mark('uid', 'old', 'en', now=PAID + HOUR)
     outbox.mark('uid', 'historical', 'en', now=PAID + HOUR)
+    after_window = PAID + HOUR + guarantee.first_week_window_seconds()
+    outbox.mark('uid', 'closed', 'en', now=after_window)
+    outbox.mark('uid', 'stored', 'en', now=after_window)
 
     assert rows[outbox.key('uid', 'new')]['first_week_summary']['paid_since'] == PAID
     assert 'first_week_summary' not in rows[outbox.key('uid', 'old')]
     assert 'first_week_summary' not in rows[outbox.key('uid', 'historical')]
+    assert 'first_week_summary' not in rows[outbox.key('uid', 'closed')]
+    assert rows[outbox.key('uid', 'stored')]['first_week_summary'] == stored
+    assert [call.args for call in lookup.call_args_list] == [('uid', PAID + HOUR), ('uid', PAID - 1)]
 
 
 def test_outbox_mark_retries_when_required_metadata_is_unavailable(monkeypatch):

@@ -47,13 +47,6 @@ def _rate_limit_stubs():
     firebase_auth.InvalidIdTokenError = type("InvalidIdTokenError", (Exception,), {})
     firebase_auth.RevokedIdTokenError = type("RevokedIdTokenError", (Exception,), {})
 
-    # Stub only the Firestore leaf modules. Replacing the parent ``google`` namespace
-    # hides real siblings such as ``google.auth`` that ``google.api_core`` imports.
-    firestore_stub = ModuleType("google.cloud.firestore")
-    firestore_stub.FieldFilter = MagicMock()
-    fv1_stub = ModuleType("google.cloud.firestore_v1")
-    fv1_stub.FieldFilter = MagicMock()
-
     redis_pkg = ModuleType("redis")
     redis_pkg.Redis = MagicMock
     redis_pkg.RedisError = _RedisError
@@ -84,8 +77,6 @@ def _rate_limit_stubs():
     fakes = {
         "firebase_admin": firebase_admin,
         "firebase_admin.auth": firebase_auth,
-        "google.cloud.firestore": firestore_stub,
-        "google.cloud.firestore_v1": fv1_stub,
         "redis": redis_pkg,
         "redis.exceptions": redis_exceptions,
         "database.redis_db": redis_db_stub,

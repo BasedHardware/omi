@@ -68,3 +68,27 @@ func TestF28SummaryRepairBlocksBYOKAndParksExpiredDebt(t *testing.T) {
 		t.Fatalf("expired work: %v %v", got, err)
 	}
 }
+
+func TestF28SummaryRepairKeepsAcceptedHeldOutboxAnchor(t *testing.T) {
+	t.Parallel()
+	store, bench, ref, path := summaryFixture(t)
+	const accepted = 1850.25 // The conversation carries older debt from 1800.
+	put(t, bench, path, document{
+		"uid": ref.Owner, "conversation_id": ref.ID, "sync_hold": true,
+		"first_pending_at": accepted, "summary_deadline_at": int64(1900),
+		"summary_expected_revision": int64(4), "task_token": "existing",
+	})
+	a := queue.AdmittingForTest(t, ref.Owner)
+	for range 2 {
+		got, err := store.RepairSummary(t.Context(), a, ref, 0)
+		if err != nil || got != rules.SummaryWake {
+			t.Fatalf("repair: %v %v", got, err)
+		}
+		conversation, outbox := read(t, bench, conversationPath), read(t, bench, path)
+		if conversation["summary_first_pending_at"] != int64(1800) || outbox["first_pending_at"] != accepted ||
+			conversation["summary_due_at"] != int64(2000) || outbox["summary_deadline_at"] != float64(1900) ||
+			outbox["task_token"] != "existing" {
+			t.Fatalf("repair changed the accepted anchor or wake: conversation=%v outbox=%v", conversation, outbox)
+		}
+	}
+}

@@ -80,6 +80,19 @@ registry still requires the complete set of serving ports.
 
 ## Ordinary sync finalization status
 
+Fresh ordinary sync admission uses the Python rollout cohort and its durable
+pending pin. The worker registers `POST /internal/finalization/sync-admission`
+when the serving reference is configured and the deployment supplies
+`WORKER_SYNC_FINALIZATION_CONTROL_AUDIENCE` and
+`WORKER_SYNC_FINALIZATION_ADMISSION_CALLER`. The Python producer uses the same
+audience and `WORKER_SYNC_FINALIZATION_CONTROL_ORIGIN`.
+
+An operator deployment can supply `WORKER_SYNC_FINALIZATION_OPERATOR_CALLER`
+instead of the admission caller. The handback route requires the exact parked
+queue epoch for interrupted notes. Workerd looks up the committed v2 gateway
+receipt before advancing the owner epoch. Python resumes from the original job
+and source revision using the existing sync outbox.
+
 Set `WORKER_FINALIZATION_STATUS_AUDIENCE` on both workerd and the Python API,
 `WORKER_FINALIZATION_STATUS_CALLER` on workerd to the Python service account email,
 and `WORKER_FINALIZATION_STATUS_ORIGIN` on the Python API to the private HTTPS

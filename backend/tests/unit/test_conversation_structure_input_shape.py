@@ -161,18 +161,34 @@ def _blank_capture(stack):
     )
 
 
-def test_empty_capture_is_rule_discarded_before_the_notes_model(stack, processing, monkeypatch):
+@pytest.mark.parametrize(
+    'trigger_name, icon',
+    [
+        ('CAPTURE_END', {}),
+        ('SYNC_UPDATE', {}),
+        ('SYNC_UPDATE', {'emoji': '🎙️'}),
+    ],
+    ids=['capture-end', 'sync-default-icon', 'sync-stored-icon'],
+)
+def test_empty_capture_is_rule_discarded_before_the_notes_model(stack, processing, monkeypatch, trigger_name, icon):
     from unittest.mock import Mock
 
+    from models import conversation_emoji
+    from routers.sync_finalization_reference import _empty_discard_home
     from utils.conversations import transcript_for_llm
     from utils.conversations.relevance import decide_relevance
+    from utils.home_feed import projection
+
+    choose = Mock(side_effect=['🧠', '🎉'])
+    monkeypatch.setattr(conversation_emoji, 'choice', choose)
+    monkeypatch.setattr(projection, 'seal_display', lambda _uid, card: card)
 
     conversation = stack.models.Conversation(
         id='empty-capture',
         created_at=datetime(2026, 10, 1, tzinfo=timezone.utc),
         started_at=datetime(2026, 10, 1, tzinfo=timezone.utc),
         finished_at=datetime(2026, 10, 1, tzinfo=timezone.utc),
-        structured=stack.structured.Structured(),
+        structured=stack.structured.Structured(**icon),
         transcript_segments=[],
         source='omi',
         status='processing',
@@ -183,11 +199,19 @@ def test_empty_capture_is_rule_discarded_before_the_notes_model(stack, processin
     notes = Mock(side_effect=AssertionError('empty capture reached the notes model'))
     monkeypatch.setattr(processing, 'get_conversation_notes', notes)
     decisions = []
-    _structured, discarded = processing._get_structured(
-        'synthetic-uid', 'en', conversation, relevance_observer=decisions.append
+    structured, discarded = processing._get_structured(
+        'synthetic-uid',
+        'en',
+        conversation,
+        trigger=getattr(processing.ProcessingTrigger, trigger_name),
+        relevance_observer=decisions.append,
     )
 
     assert discarded is True
+    emoji, home = _empty_discard_home('synthetic-uid', conversation.model_dump(), {'recorded_start': None})
+    assert [set(call.args[0]) for call in choose.call_args_list] == [{'🧠', '🎉'}, {'🧠', '🎉'}]
+    assert structured.emoji == '🧠'
+    assert emoji == home['home_display']['emoji'] == '🎉'
     notes.assert_not_called()
     assert [(d.verdict, d.decided_by, d.reason) for d in decisions] == [('discard', 'rule', 'empty_transcript')]
 
