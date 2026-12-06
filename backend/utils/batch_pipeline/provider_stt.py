@@ -181,6 +181,7 @@ def bounding_attempts(attempts: list[VendorAttempt]) -> list[VendorAttempt]:
         len(attempts) >= contracts.MAX_ATTEMPT_RECORDS
         and attempts[-1].settled_at is not None
         and attempts[-1].outcome in contracts.UNBILLED_OUTCOMES
+        and attempts[-1].outcome is not VendorAttemptOutcome.PAYLOAD_TOO_LARGE
     ):
         return attempts[:-1]
     return attempts
@@ -566,6 +567,7 @@ _MODULATE_OUTCOMES = {
     'breaker_open': VendorAttemptOutcome.RATE_LIMITED,
     'credit_refusal': VendorAttemptOutcome.CREDIT_REFUSAL,
     'rate_limited': VendorAttemptOutcome.RATE_LIMITED,
+    'payload_too_large': VendorAttemptOutcome.PAYLOAD_TOO_LARGE,
     'error_5xx': VendorAttemptOutcome.ERROR_5XX,
     'timeout': VendorAttemptOutcome.TIMEOUT,
     'invalid_response': VendorAttemptOutcome.INVALID_RESPONSE,

@@ -23,9 +23,16 @@ from utils.stt.vendor_guard import (
     record_breaker_quota_error,
     record_breaker_success,
     record_vendor_burn,
+    release_breaker_trial,
 )
 
 MODULATE_TIMEOUT = httpx.Timeout(connect=10.0, read=300.0, write=30.0, pool=10.0)
+# Modulate Velma-2 batch rejects uploads over 100 MB with HTTP 429 ("The uploaded file is too large").
+MODULATE_BATCH_MAX_BYTES = 100_000_000
+MODULATE_PAYLOAD_TOO_LARGE_MARKERS = (
+    'file is too large',
+    'payload too large',
+)
 
 
 def wav_duration_seconds(audio_bytes: bytes) -> float:
@@ -54,12 +61,35 @@ def modulate_budget_refusal(status_code: int, body: str) -> bool:
 
     if status_code == 402:
         return True
-    return status_code == 429 and any(marker in body.lower() for marker in MODULATE_BUDGET_MARKERS)
+    return status_code == 429 and any(marker in (body or '').lower() for marker in MODULATE_BUDGET_MARKERS)
+
+
+def modulate_payload_too_large(status_code: int, body: str) -> bool:
+    """True when Velma's batch answer rejects an oversize upload.
+
+    Velma-2 batch rejects files over 100 MB with HTTP 429 and body
+    "The uploaded file is too large" (confirmed by Modulate support, 2026-12-02)
+    as well as standard 413 responses. Deterministic and non-retryable; the
+    body is matched, never logged or labeled.
+    """
+
+    if status_code == 413:
+        return True
+    return status_code == 429 and any(marker in (body or '').lower() for marker in MODULATE_PAYLOAD_TOO_LARGE_MARKERS)
 
 
 MODULATE_BATCH_URL = 'https://modulate-developer-apis.com/api/velma-2-stt-batch'
 MODULATE_BATCH_ERROR_KINDS = frozenset(
-    {'error', 'breaker_open', 'credit_refusal', 'rate_limited', 'error_5xx', 'timeout', 'invalid_response'}
+    {
+        'error',
+        'breaker_open',
+        'credit_refusal',
+        'rate_limited',
+        'payload_too_large',
+        'error_5xx',
+        'timeout',
+        'invalid_response',
+    }
 )
 
 
@@ -96,6 +126,8 @@ async def modulate_batch_async(
     from utils.stt.pre_recorded import modulate_batch_words
 
     require_provider_environment(PrerecordedSTTService.MODULATE)
+    if len(audio_bytes) > MODULATE_BATCH_MAX_BYTES:
+        raise ModulateBatchError('payload_too_large', posted=False)
     api_key = os.environ['MODULATE_API_KEY']
     fail_fast = vendor_fail_fast_enabled()
     if fail_fast and not breaker_allows(ENDPOINT_STT):
@@ -129,6 +161,12 @@ async def modulate_batch_async(
             if fail_fast:
                 record_breaker_quota_error(ENDPOINT_STT, budget=budget)
             raise ModulateBatchError('credit_refusal', posted=True)
+        if modulate_payload_too_large(status, response.text):
+            # Deterministic payload-size rejection: not rate limiting and never trips the breaker;
+            # release any acquired half-open trial so recovery probes are not wedged.
+            if fail_fast:
+                release_breaker_trial(ENDPOINT_STT)
+            raise ModulateBatchError('payload_too_large', posted=True)
         if fail_fast:
             record_breaker_other_failure(ENDPOINT_STT)
         if status == 429:

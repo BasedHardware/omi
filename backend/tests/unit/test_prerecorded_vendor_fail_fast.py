@@ -175,6 +175,92 @@ def test_plain_429_rate_limit_is_transient_and_bounded_to_two_posts(monkeypatch)
     assert breaker_gauge('stt') == 0
 
 
+def test_oversize_payload_boundary_rejected_before_upload_without_retry_or_breaker(monkeypatch):
+    payload = wav_bytes(2)
+    breaker_calls = []
+    monkeypatch.setattr(stt, 'record_breaker_other_failure', lambda *a, **kw: breaker_calls.append(a))
+    client = install_http(monkeypatch, stt, post=stt_reply(200))
+
+    # Exact boundary is admitted and posted once.
+    monkeypatch.setattr(stt, 'MODULATE_BATCH_MAX_BYTES', len(payload))
+    stt.modulate_prerecorded_from_bytes(payload)
+    assert client.post.call_count == 1
+
+    # Limit + 1 byte is rejected locally without posting or touching the breaker.
+    monkeypatch.setattr(stt, 'MODULATE_BATCH_MAX_BYTES', len(payload) - 1)
+    before = burn('stt', 'error')
+    with pytest.raises(stt.ModulatePayloadTooLargeError) as exc_info:
+        stt.modulate_prerecorded_from_bytes(payload)
+    assert exc_info.value.retryable is False
+    assert client.post.call_count == 1
+    assert burn('stt', 'error') == before
+    assert breaker_calls == []
+    assert breaker_gauge('stt') == 0
+
+
+@pytest.mark.parametrize('status,body', [(429, 'The uploaded file is too large'), (413, 'Payload Too Large')])
+def test_429_or_413_too_large_is_not_retried_and_releases_half_open_trial(monkeypatch, status, body):
+    now = [1000.0]
+    monkeypatch.setattr(vendor_guard, '_clock', lambda: now[0])
+    for _ in range(vendor_guard.BREAKER_FAILURE_THRESHOLD):
+        vendor_guard.record_breaker_quota_error(vendor_guard.ENDPOINT_STT, budget=False)
+    now[0] += vendor_guard.BREAKER_OPEN_SECONDS + 1.0
+
+    client = install_http(monkeypatch, stt, post=stt_reply(status, text=body))
+    no_retry_sleep(monkeypatch)
+    with pytest.raises(stt.ModulatePayloadTooLargeError) as exc_info:
+        stt.modulate_prerecorded_from_bytes(wav_bytes(2))
+    assert exc_info.value.retryable is False
+    assert client.post.call_count == 1
+    assert vendor_guard.breaker_allows(vendor_guard.ENDPOINT_STT) is True
+
+
+def test_oversize_payload_fails_over_to_soniox_when_enabled(monkeypatch):
+    monkeypatch.setattr(stt, 'MODULATE_BATCH_MAX_BYTES', 1024)
+    monkeypatch.setenv('SONIOX_API_KEY', 'synthetic-key')
+    monkeypatch.setattr(stt, 'soniox_failover_enabled', lambda: True)
+    client = install_http(monkeypatch, stt, post=stt_reply(200))
+    soniox_calls = []
+    fallbacks = []
+    monkeypatch.setattr(stt, 'record_fallback', lambda **kw: fallbacks.append((kw['reason'], kw['outcome'])))
+
+    def fake_soniox(audio_bytes, duration, **kwargs):
+        soniox_calls.append((len(audio_bytes), kwargs.get('failover')))
+        return ([{'text': 'hello', 'timestamp': [0.0, 0.5], 'speaker': 'SPEAKER_00'}], 'en')
+
+    monkeypatch.setattr(stt, 'soniox_transcribe', fake_soniox)
+    served = []
+    words = stt.modulate_prerecorded_from_bytes_with_soniox(wav_bytes(2), provider_served=served.append)
+    assert client.post.call_count == 0
+    assert len(soniox_calls) == 1 and soniox_calls[0][1] is True
+    assert served == ['soniox']
+    assert fallbacks == [('payload_too_large', 'recovered')]
+    assert words[0]['text'] == 'hello'
+
+
+def test_oversize_payload_without_soniox_or_on_soniox_failure_reraises_without_retry(monkeypatch):
+    monkeypatch.setattr(stt, 'MODULATE_BATCH_MAX_BYTES', 1024)
+    client = install_http(monkeypatch, stt, post=stt_reply(200))
+
+    # Failover disabled -> immediate terminal ModulatePayloadTooLargeError, 0 POSTs.
+    monkeypatch.setattr(stt, 'soniox_failover_enabled', lambda: False)
+    with pytest.raises(stt.ModulatePayloadTooLargeError):
+        stt.modulate_prerecorded_from_bytes_with_soniox(wav_bytes(2))
+    assert client.post.call_count == 0
+
+    # Failover enabled but Soniox fails -> emits exhausted fallback and re-raises original error.
+    monkeypatch.setattr(stt, 'soniox_failover_enabled', lambda: True)
+    fallbacks = []
+    monkeypatch.setattr(stt, 'record_fallback', lambda **kw: fallbacks.append((kw['reason'], kw['outcome'])))
+    monkeypatch.setattr(
+        stt, 'soniox_transcribe', lambda *a, **kw: (_ for _ in ()).throw(stt.SonioxBatchError('rate_limited'))
+    )
+    with pytest.raises(stt.ModulatePayloadTooLargeError):
+        stt.modulate_prerecorded_from_bytes_with_soniox(wav_bytes(2))
+    assert client.post.call_count == 0
+    assert fallbacks == [('payload_too_large', 'exhausted')]
+
+
 def test_5xx_retries_once_then_raises_runtime_error(monkeypatch):
     client = install_http(monkeypatch, stt, post=[stt_reply(503), stt_reply(503)])
     sleeps = no_retry_sleep(monkeypatch)

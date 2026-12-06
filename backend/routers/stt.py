@@ -230,6 +230,10 @@ async def stt_transcribe(
                     content_type=file.content_type or 'audio/wav',
                 )
             except ModulateBatchError as error:
+                if error.kind == 'payload_too_large':
+                    raise HTTPException(
+                        status_code=413, detail='Audio payload too large for transcription upstream'
+                    ) from None
                 status = 503 if error.kind in {'credit_refusal', 'rate_limited', 'breaker_open', 'timeout'} else 502
                 raise HTTPException(status_code=status, detail='Transcription upstream unavailable') from None
             finally:

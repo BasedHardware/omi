@@ -286,6 +286,12 @@ def test_retired_gpu_proxy_does_not_retry_or_charge_vendor_failure(monkeypatch, 
     vendor.assert_awaited_once()
     record.assert_not_called()
 
+    oversize_vendor = AsyncMock(side_effect=stt_router.ModulateBatchError('payload_too_large'))
+    monkeypatch.setattr(stt_router, 'vendor_proxy_payload', oversize_vendor)
+    assert _upload(client).status_code == 413
+    oversize_vendor.assert_awaited_once()
+    record.assert_not_called()
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('diarize', [True, False])
