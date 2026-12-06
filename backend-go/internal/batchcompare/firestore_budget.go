@@ -36,10 +36,10 @@ func exceedsFirestoreBudget(reference, candidate uint64) bool {
 }
 
 func firestoreEvidence(value any) *FirestoreOperations {
-	if !shape(value, "reads writes") {
+	evidence, ok := value.(map[string]any)
+	if !ok || len(evidence) != 2 {
 		return nil
 	}
-	evidence, _ := value.(map[string]any)
 	reads, readsOK := firestoreCounter(evidence["reads"])
 	writes, writesOK := firestoreCounter(evidence["writes"])
 	if !readsOK || !writesOK {
