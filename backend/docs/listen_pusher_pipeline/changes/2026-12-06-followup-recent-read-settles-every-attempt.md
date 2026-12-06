@@ -86,6 +86,17 @@ This rerun also corrects two statements of the earlier note:
   about a third, not about 70 %, because the precheck for discovered attempts (2026-12-05) already made arm
   A's follow-up step cheaper.
 
+Short whole-chain run with this fix (arms C and D, time compressed five-fold, the claim's lease 60 s; it
+checks the driver and is not a measurement): every phase passed, text stored exactly once for every closed
+unit, nothing left unclosed. In arm C's two kill-inside-attempt phases the source rows a duplicate waits on
+got the read's next offer 62 to 65 s after the kill, right after the dead claim ended, and closed on it. The
+pushed attempts on those rows had answered `claim_busy` until about 35 s, and each of those answers now moves
+the read's next offer. In the follower phase of the short run before the fix those rows got one attempt from
+the read and closed at 81 s. The plain rows, which get no pushes, closed on the read's third offer at 81 s, as
+before.
+
+The full study at real durations was not rerun with the fix.
+
 ## Rollout
 
 Nothing to switch. The fix takes effect wherever `batch_followup_recent_read` is on, which at the time of
