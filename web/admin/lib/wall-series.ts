@@ -1697,7 +1697,9 @@ export function headlineFrames(
         )
       : [];
   } else {
-    frames.fixedCloud = [];
+    // Legacy rollback mode (OMI_TV_COST_SOURCE=legacy): feed Health's cost stat
+    // and delta strip from netCost so rollback retains the legacy All-in/day figure.
+    frames.fixedCloud = frames.netCost ?? [];
   }
   // Money: the live book is the stat; the delta is the same-source FinOps
   // 7-day change, so the known FinOps gaps do not show up as growth.

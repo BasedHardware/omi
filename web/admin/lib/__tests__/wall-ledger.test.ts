@@ -945,4 +945,19 @@ describe("Option A: fixedCloud guardrail and trial-adjusted variable margin", ()
       dayTrialAdjustedMarginPct: 44,
     });
   });
+
+  it("excludes saas_* when falling back without margin_daily.fixed_cloud_usd", () => {
+    const day = "2026-11-26";
+    // dayLines has 120 gcp:app_engine + 30 infra_non_gcp (= 150) plus 50 saas_* (= 200 total fixed)
+    const ledger: LedgerHistory = {
+      lines: dayLines(day),
+      margin: [marginDay(day, { variableUsd: 300, allInUsd: 500 })],
+    };
+    const now = new Date("2026-11-28T12:00:00Z");
+    const headline = headlineFrames({ ledger }, null, now);
+    // Fallback sums only fixed non-SaaS lines (150), never saas_* (50).
+    expect(headline.fixedCloud).toEqual([
+      { date: "2026-11-26T00:00:00Z", value: 150 },
+    ]);
+  });
 });

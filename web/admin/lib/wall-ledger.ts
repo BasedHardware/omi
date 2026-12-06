@@ -259,21 +259,28 @@ export function ledgerAllInByDay(ledger: LedgerHistory | undefined) {
 }
 
 /** Option A Prod Fixed Cloud USD/day per renderable day (gap days absent, never 0).
- * Reads `margin_daily.fixed_cloud_usd`, falling back to `allInUsd - variableUsd`
- * on fixtures/views that do not carry the explicit column yet. */
+ * Reads `margin_daily.fixed_cloud_usd`. When the explicit column is absent on an
+ * older view, sums only fixed non-SaaS lines (based-hardware fixed GCP +
+ * infra_non_gcp), never counting `saas_*` toward the Prod Fixed Cloud guardrail. */
 export function ledgerFixedCloudByDay(ledger: LedgerHistory | undefined) {
   ledger = usableLedger(ledger);
   const lines = linesByDay(ledger);
   const out = new Map<string, number>();
   for (const m of ledger?.margin ?? []) {
-    if (ledgerDayGap(m, lines.get(m.day) ?? []) != null) continue;
-    const fc =
-      m.fixedCloudUsd != null
-        ? m.fixedCloudUsd
-        : m.allInUsd != null && m.variableUsd != null
-        ? m.allInUsd - m.variableUsd
-        : null;
-    if (fc != null) out.set(m.day, fc);
+    const dayLines = lines.get(m.day) ?? [];
+    if (ledgerDayGap(m, dayLines) != null) continue;
+    if (m.fixedCloudUsd != null) {
+      out.set(m.day, m.fixedCloudUsd);
+      continue;
+    }
+    const nonSaasFixed = dayLines.reduce(
+      (sum, l) =>
+        lineClass(l) === "fixed" && !l.line.startsWith("saas_")
+          ? sum + l.usd
+          : sum,
+      0
+    );
+    out.set(m.day, nonSaasFixed);
   }
   return out;
 }
