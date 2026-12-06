@@ -577,10 +577,11 @@ def test_verify_only_selects_read_only_job_and_shares_dispatch_config():
     assert verify['environment'] == 'prod'
     deploy_steps = {step.get('name'): step for step in jobs['deploy']['steps']}
     verify_steps = {step['name']: step for step in verify['steps']}
-    assert (
-        verify_steps['Compare stored Helm and dispatch ConfigMap to live Pusher']['env']
-        == deploy_steps['Apply non-secret pusher runtime config']['env']
-    )
+    compare_step = verify_steps['Compare stored Helm and dispatch ConfigMap to live Pusher']
+    bind_lease_inputs = 'Bind shared record token lease rollout inputs'
+    assert verify_steps[bind_lease_inputs] == deploy_steps[bind_lease_inputs]
+    assert verify['steps'].index(verify_steps[bind_lease_inputs]) < verify['steps'].index(compare_step)
+    assert compare_step['env'] == deploy_steps['Apply non-secret pusher runtime config']['env']
     assert (
         verify_steps['Resolve production pusher runtime targets']['run']
         == deploy_steps['Resolve production pusher runtime targets']['run']
@@ -588,12 +589,13 @@ def test_verify_only_selects_read_only_job_and_shares_dispatch_config():
     assert verify_steps['Google Auth (prod WIF)']['with'] == deploy_steps['Google Auth (prod WIF)']['with']
 
 
-def test_verify_only_reports_hashes_and_keys_without_values(monkeypatch, capsys):
+@pytest.mark.parametrize('drift', [None, 'template', 'monitor', 'bulk_monitor', 'config'])
+def test_verify_only_reports_hashes_and_keys_without_values(monkeypatch, capsys, drift):
     monkeypatch.syspath_prepend(str(ROOT / 'backend/scripts'))
     import verify_pusher_helm_baseline as verifier
 
-    def template(value):
-        env = [{'name': 'MEMORY_ENABLED', 'value': 'on'}, {'name': 'FLAG', 'value': value}]
+    def template(flag):
+        env = [{'name': 'MEMORY_ENABLED', 'value': 'on'}, {'name': 'FLAG', 'value': flag}]
         return {'spec': {'containers': [{'name': 'pusher', 'env': env}]}}
 
     stored = [
@@ -620,20 +622,42 @@ def test_verify_only_reports_hashes_and_keys_without_values(monkeypatch, capsys)
     live = {
         ('deployment', verifier.RELEASE): {
             'metadata': {'generation': 3400, 'annotations': {'deployment.kubernetes.io/revision': '270'}},
-            'spec': {'template': template('live-value')},
+            'spec': {'template': template('stored-value')},
         },
         ('configmap', verifier.CONFIG): config,
         **{('podmonitoring', monitor): {'spec': {'private': 'monitor-value'}} for monitor in verifier.MONITORS},
     }
+    if drift == 'template':
+        live_template = template('live-value')
+        live_template['spec']['nodeSelector'] = {'pool': 'private-pool'}
+        live['deployment', verifier.RELEASE]['spec']['template'] = live_template
+    elif drift in ('monitor', 'bulk_monitor'):
+        monitor = verifier.MONITORS[drift == 'bulk_monitor']
+        live['podmonitoring', monitor]['spec']['private'] = 'live-monitor-value'
+    elif drift == 'config':
+        live['configmap', verifier.CONFIG] = {**config, 'data': {'KEY': 'live-config-value'}}
+
     monkeypatch.setattr(verifier, 'read', lambda _label, *command: commands[command])
     monkeypatch.setattr(verifier, 'live_json', lambda kind, name: live[kind, name])
     monkeypatch.setenv('ENVIRONMENT', 'prod')
     monkeypatch.setenv('HELM_REVISION', '207')
-    assert verifier.main() == 0
+    assert verifier.main() == int(drift is not None)
     output = capsys.readouterr().out
     report = json.loads(output)
     assert report['helm_revision'] == 207
     assert report['deployment_revision'] == '270'
-    assert report['pod_template']['env']['changed'] == ['FLAG']
-    assert report['config_map']['dispatch_sha256'] == report['config_map']['live_sha256']
-    assert all(value not in output for value in ('stored-value', 'live-value', 'monitor-value', 'config-value'))
+    template_evidence = report['pod_template']
+    assert (template_evidence['stored_sha256'] != template_evidence['live_sha256']) == (drift == 'template')
+    assert template_evidence['env']['changed'] == (['FLAG'] if drift == 'template' else [])
+    if drift == 'template':
+        assert 'differing pod fields: nodeSelector' in template_evidence['semantic_difference']
+    for name, monitor_drift in zip(verifier.MONITORS, ('monitor', 'bulk_monitor')):
+        spec = report['pod_monitoring'][name]
+        assert (spec['stored_spec_sha256'] != spec['live_spec_sha256']) == (drift == monitor_drift)
+        assert spec['changed'] == (['private'] if drift == monitor_drift else [])
+    config_evidence = report['config_map']
+    assert (config_evidence['dispatch_sha256'] != config_evidence['live_sha256']) == (drift == 'config')
+    assert config_evidence['changed'] == (['KEY'] if drift == 'config' else [])
+    assert all(
+        value not in output for value in ('stored-value', 'live-value', 'monitor-value', 'config-value', 'private-pool')
+    )

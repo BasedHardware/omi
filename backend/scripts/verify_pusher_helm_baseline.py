@@ -12,7 +12,12 @@ import sys
 
 import yaml
 
-from pusher_release_receipt import _canonical_sha256, config_fingerprint, pod_template_semantic_projection
+from pusher_release_receipt import (
+    _canonical_sha256,
+    config_fingerprint,
+    pod_template_semantic_difference,
+    pod_template_semantic_projection,
+)
 
 NAMESPACE = 'prod-omi-backend'
 RELEASE = 'prod-omi-pusher'
@@ -70,9 +75,12 @@ def compare(revision: str) -> dict:
     live_template = pod_template_semantic_projection(deployment['spec']['template'])
     monitors = {}
     for name in MONITORS:
+        stored_spec = stored['PodMonitoring', name]['spec']
+        live_spec = live_json('podmonitoring', name)['spec']
         monitors[name] = {
-            'stored_spec_sha256': _canonical_sha256(stored['PodMonitoring', name]['spec']),
-            'live_spec_sha256': _canonical_sha256(live_json('podmonitoring', name)['spec']),
+            'stored_spec_sha256': _canonical_sha256(stored_spec),
+            'live_spec_sha256': _canonical_sha256(live_spec),
+            **compare_keys(stored_spec, live_spec),
         }
 
     config_live = live_json('configmap', CONFIG)
@@ -89,6 +97,7 @@ def compare(revision: str) -> dict:
             'stored_sha256': _canonical_sha256(stored_template),
             'live_sha256': _canonical_sha256(live_template),
             'env': compare_keys(environments(stored_template), environments(live_template)),
+            'semantic_difference': pod_template_semantic_difference(stored_template, live_template),
         },
         'pod_monitoring': monitors,
         'config_map': {
@@ -108,7 +117,15 @@ def main() -> int:
         return 1
     print(json.dumps(evidence, sort_keys=True))
     config = evidence['config_map']
-    return int(config['dispatch_sha256'] != config['live_sha256'])
+    template = evidence['pod_template']
+    return int(
+        config['dispatch_sha256'] != config['live_sha256']
+        or template['stored_sha256'] != template['live_sha256']
+        or any(
+            monitor['stored_spec_sha256'] != monitor['live_spec_sha256']
+            for monitor in evidence['pod_monitoring'].values()
+        )
+    )
 
 
 if __name__ == '__main__':
