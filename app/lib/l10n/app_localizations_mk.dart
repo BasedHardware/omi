@@ -225,34 +225,34 @@ class AppLocalizationsMk extends AppLocalizations {
   String get tapSyncToStart => 'Допрете синхронизирај за почеток';
 
   @override
-  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+  String get pendantStopQuestionTitle => 'Зошто престанавте да го носите привесокот?';
 
   @override
-  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+  String get pendantStopReasonUncomfortable => 'Незгодно за носење';
 
   @override
-  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+  String get pendantStopReasonHabit => 'Заборавав или никогаш не навикнав да го носам';
 
   @override
-  String get pendantStopReasonCharging => 'Charging is a hassle';
+  String get pendantStopReasonCharging => 'Полнењето е мачно';
 
   @override
-  String get pendantStopReasonValue => 'Not useful enough';
+  String get pendantStopReasonValue => 'Недоволно корисен';
 
   @override
-  String get pendantStopReasonDevice => 'A device problem';
+  String get pendantStopReasonDevice => 'Проблем со уредот';
 
   @override
-  String get pendantStopReasonOther => 'Other';
+  String get pendantStopReasonOther => 'Друго';
 
   @override
-  String get pendantStopOptionalNote => 'Add a note (optional)';
+  String get pendantStopOptionalNote => 'Додади белешка (опционално)';
 
   @override
-  String get pendantStopSendNote => 'Send note';
+  String get pendantStopSendNote => 'Испрати белешка';
 
   @override
-  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+  String get pendantStopQuestionThanks => 'Благодариме што ја споделивте вашата повратна информација';
 
   @override
   String get pendantNotConnected => 'Привесокот не е поврзан. Поврзете се за синхронизирање.';
@@ -1464,9 +1464,6 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'Бесплатно во Omi. Директно му плаќате на вашиот добавувач за транскрипција.';
-
-  @override
-  String get freeMinutesMonth => '300 слободни минути/месец вклучени. Неограничено со ';
 
   @override
   String get omiUnlimited => 'Omi Unlimited';
@@ -12016,6 +12013,19 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Ажурирај го Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Верзијата $version е подготвена';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version е подготвен';
+  }
+
+  @override
   String get updateAvailableTitle => 'Достапно е ажурирање';
 
   @override
@@ -13400,9 +13410,6 @@ class AppLocalizationsMk extends AppLocalizations {
   String get connectAnAgent => 'Поврзете агент';
 
   @override
-  String get connectAnAgentSubtitle => 'Добијте упатство за поставување за Claude, ChatGPT, Codex или кој било агент';
-
-  @override
   String syncCardSyncingAmount(String amount) {
     return 'Синхронизирање на $amount аудио';
   }
@@ -13637,28 +13644,6 @@ class AppLocalizationsMk extends AppLocalizations {
   String get activityAttentionSemantics => 'Активност, бара внимание';
 
   @override
-  String get connectAgentHeadline => 'Користете ја вашата Omi меморија во ChatGPT и вашите AI агенти';
-
-  @override
-  String get connectAgentIntro => 'Поврзете се еднаш. Потоа прашајте ги за вашите разговори, спомени и задачи.';
-
-  @override
-  String get connectAgentOneTap => 'Со еден допир';
-
-  @override
-  String get connectAgentComputerAgents => 'Агенти со сопствен компјутер';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'Muse се најавува. Другите добиваат еден промпт со клуч само за нив, испратен безбедно.';
-
-  @override
-  String get connectAgentOtherAgent => 'Друг агент';
-
-  @override
-  String get connectAgentKeyActive => 'Клучот е активен';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'Последно користен: $time';
   }
@@ -13676,26 +13661,13 @@ class AppLocalizationsMk extends AppLocalizations {
   String get connectChatGptTitle => 'Поврзи ChatGPT';
 
   @override
-  String get connectChatGptSubtitle =>
-      'Трае околу 30 секунди. Го одобрувате во ChatGPT и работи на вашиот телефон и компјутер.';
-
-  @override
   String get connectChatGptStepOpen => 'Го отвораме Omi во ChatGPT';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPT се отвора директно на страницата на апликацијата Omi.';
 
   @override
   String get connectChatGptStepApprove => 'Допрете „Поврзи“, потоа најавете се во Omi';
 
   @override
-  String get connectChatGptStepApproveBody => 'Користете ја истата сметка што ја користите тука.';
-
-  @override
   String get connectChatGptStepReturn => 'Вратете се во Omi';
-
-  @override
-  String get connectChatGptStepReturnBody => 'Врската ја проверуваме автоматски.';
 
   @override
   String get openChatGpt => 'Отвори ChatGPT';
@@ -13734,25 +13706,9 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'Залепете еден промпт. $name го поставува Omi на својот компјутер.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle =>
-      'Залепете еден промпт. Вашиот агент го поставува Omi на својот компјутер.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return 'Клучот „$name“ е создаден';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'Промптот содржи врска за еднократна употреба, а не самиот клуч. Се отвора еднаш и истекува за 1 час. Клучот можете да го одозовете тука во секое време.';
-
-  @override
-  String get connectAgentPreparing => 'Создаваме клуч и безбедна врска…';
 
   @override
   String get connectAgentPrepareFailed => 'Клучот не можеше да се создаде. Проверете ја врската и обидете се повторно.';
@@ -13761,16 +13717,8 @@ class AppLocalizationsMk extends AppLocalizations {
   String get copyPrompt => 'Копирај промпт';
 
   @override
-  String get connectAgentNewLink => 'Врската истече? Создајте нова';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name е поврзан';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$name има Omi клуч. Одозовете го за да го прекинете пристапот. Можете повторно да се поврзете во секое време.';
   }
 
   @override
@@ -13784,41 +13732,10 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'Прашај за овој разговор';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'Го отвора ChatGPT со подготвено прашање. Го наоѓа разговорот преку Omi, па не мора да го залепувате транскриптот.';
-
-  @override
-  String get askYourQuestion => 'Вашето прашање';
-
-  @override
-  String get askSuggestFollowUp => 'Подготви нацрт на следбена е-порака врз основа на овој разговор.';
-
-  @override
-  String get askSuggestCommitments => 'Што ветив во овој разговор?';
-
-  @override
-  String get askSuggestDoc => 'Претвори го овој разговор во краток документ.';
-
-  @override
-  String get askInChatGpt => 'Прашај го ChatGPT';
-
-  @override
-  String get copyForAnyApp => 'Копирај за која било апликација';
-
-  @override
-  String get askConnectChatGptFirst => 'Поврзете го ChatGPT еднаш за да го прашувате за вашите разговори.';
-
-  @override
   String get reconnect => 'Поврзи повторно';
 
   @override
   String get chatGptNeedsReconnect => 'Потребен е повеќе пристап. Поврзи повторно за да поправиш.';
-
-  @override
-  String get connectAgentWaiting => 'Се чека агентот да го употреби својот клуч';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -16277,28 +16194,13 @@ class AppLocalizationsMk extends AppLocalizations {
   String get connectClaudeTitle => 'Поврзи Claude';
 
   @override
-  String get connectClaudeSubtitle =>
-      'Трае околу една минута. Додајте го Omi во Claude еднаш и ќе работи на телефонот и компјутерот.';
-
-  @override
   String get connectClaudeStepCopy => 'Ја копираме серверската врска на Omi';
-
-  @override
-  String get connectClaudeStepCopyBody => 'Врската ќе биде во таблата со исечоци кога ќе се отвори Claude.';
 
   @override
   String get connectClaudeStepAdd => 'Залепете ја во приспособен конектор';
 
   @override
-  String get connectClaudeStepAddBody =>
-      'Во Claude ќе се отвори формуларот за додавање приспособен конектор. Наречете го Omi и залепете ја врската.';
-
-  @override
   String get connectClaudeStepApprove => 'Допрете Додај, потоа Поврзи и најавете се во Omi';
-
-  @override
-  String get connectClaudeStepApproveBody =>
-      'Користете ја истата сметка како овде, па вратете се. Автоматски ќе ја провериме врската.';
 
   @override
   String get connectClaudeOpen => 'Копирај врска и отвори Claude';
@@ -16314,32 +16216,9 @@ class AppLocalizationsMk extends AppLocalizations {
       'Claude повеќе нема да може да ги чита вашите Omi спомени, разговори или задачи.';
 
   @override
-  String get connectAiPromptTitle => 'Внесете го Omi во AI што веќе го користите';
-
-  @override
-  String get connectAiPromptSubtitle => 'Поврзете еднаш, а потоа прашувајте за вашите разговори, спомени и задачи.';
-
-  @override
-  String get connectAiPromptChatGptDetail => 'Еден допир';
-
-  @override
-  String get connectAiPromptClaudeDetail => 'Околу една минута';
-
-  @override
-  String get connectAiPromptNoAiTools => 'Не користам AI алатки';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'Ако Claude побара OAuth Client ID, внесете $clientId и оставете го клиентскиот таен клуч празен.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return 'Може да се поврзете во секое време во Поставки › $destination.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor и други';
 
   @override
   String get connectAiPromptGearHint => 'Поврзете ChatGPT, Claude или вашите агенти во Поставки во секое време.';
@@ -16768,10 +16647,6 @@ class AppLocalizationsMk extends AppLocalizations {
   String get connectAgentAddTitle => 'Додади агент';
 
   @override
-  String get connectAgentAddBody =>
-      'Дадете име на агентот што сакате да го поврзете. Тој добива свој клуч, па можете да видите кога последно го користел Omi и да го повлечете посебно.';
-
-  @override
   String get connectAgentAddHint => 'Claude Code, Codex, мојот асистент…';
 
   @override
@@ -16789,12 +16664,6 @@ class AppLocalizationsMk extends AppLocalizations {
   String connectAgentAddNameTaken(String name) {
     return 'Веќе сте поврзале агент по име $name. Наместо тоа, отворете го од листата.';
   }
-
-  @override
-  String get connectAgentCopyKeyInstead => 'Не можете да отворите линкови? Копирајте клуч';
-
-  @override
-  String get connectAgentCopyKeyHint => 'За агентите што тајните ги чуваат само во трезор што вие го пополнувате.';
 
   @override
   String get connectAgentKeyCopiedNote =>
@@ -16815,22 +16684,7 @@ class AppLocalizationsMk extends AppLocalizations {
   String get connectAgentKeyWhat => 'Клуч';
 
   @override
-  String get connectAgentReconnect => 'Поврзете се повторно со нов линк';
-
-  @override
-  String get connectAgentSignInSubtitle => 'Се поврзува со најава на Omi';
-
-  @override
-  String connectAgentUsesConnection(String app) {
-    return 'Ја користи вашата врска со $app';
-  }
-
-  @override
   String get connectAgentYourAgents => 'Други агенти';
-
-  @override
-  String get connectAgentYourAgentsSubtitle =>
-      'Агенти за кодирање и секој агент што поддржува MCP. Додајте колку сакате.';
 
   @override
   String disconnectAgentQuestion(String name) {
@@ -16838,28 +16692,13 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
-  String get connectMuseSubtitle => 'Muse се најавува на Omi. Нема клуч за копирање.';
-
-  @override
   String get connectMuseStepPrompt => 'Залепете го промптот во Muse';
-
-  @override
-  String get connectMuseStepPromptBody => 'Muse го поставува поврзувањето со Omi и од вас бара клиентски ID.';
 
   @override
   String get connectMuseStepClientId => 'Внесете го клиентскиот ID на Omi';
 
   @override
-  String connectMuseStepClientIdBody(String clientId) {
-    return 'Кога Muse ќе праша, впишете $clientId, а клиентската тајна оставете ја празна.';
-  }
-
-  @override
   String get connectMuseStepApprove => 'Отворете го линкот и најавете се на Omi';
-
-  @override
-  String get connectMuseStepApproveBody =>
-      'Muse ќе ви прати линк за најава. Одобрете го Omi со истата сметка што ја користите тука, па вратете се назад.';
 
   @override
   String get connectMuseCopyClientId => 'Копирај клиентски ID';
@@ -16871,33 +16710,10 @@ class AppLocalizationsMk extends AppLocalizations {
   String get homeAgentCardTitle => 'Поврзи ги AI алатките што веќе ги користиш со Omi';
 
   @override
-  String get homeAgentCardBody =>
-      'Поврзете ChatGPT, Claude или вашиот агент за да може да одговара врз основа на вашите разговори и спомени.';
-
-  @override
   String get onboardingAiToolsTitle => 'Кој AI користите?';
 
   @override
-  String get onboardingAiToolsSubtitle =>
-      'Omi може да им ги даде вашите спомени и разговори. Одберете ги сите што важат.';
-
-  @override
-  String get onboardingAiToolsCoding => 'Агенти за кодирање';
-
-  @override
-  String get onboardingAiToolsPersonal => 'Лични агенти';
-
-  @override
-  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
-
-  @override
   String get onboardingAiToolsOther => 'Друго';
-
-  @override
-  String get onboardingAiToolsConnect => 'Поврзете сега';
-
-  @override
-  String get onboardingAiToolsLater => 'Подоцна';
 
   @override
   String get connectAgentAgents => 'Агенти';
@@ -16937,27 +16753,148 @@ class AppLocalizationsMk extends AppLocalizations {
   String get connectAgentIntroTitle => 'Поврзете го Omi со вашите агенти со ВИ';
 
   @override
-  String get connectAgentExampleNotifications => 'Примери за известувања';
+  String get onboardingAiToolsMemoryTitle => 'Дајте ѝ меморија на вашата ВИ';
 
   @override
-  String get connectAgentPricingExample => 'Алекс праша за цените за време на разговорот. Да му пишам за тоа?';
+  String get onboardingAgentExample1 => 'Прија ја побара фактурата за Халворсен до четврток. Да ја подготвам?';
 
   @override
-  String get connectAgentGiftExample => 'Споменавте Steam Deck за Сем. Да ги споредам моделите?';
+  String get onboardingAgentExample2 => 'Маркус сака разговор за цените во вторник во 10. Да пратам покана?';
 
   @override
-  String get connectAgentChoose => 'Изберете агент';
+  String get onboardingAgentExample3 => 'Дана вели дека обновата зависи од поправката на воведот. Да пишам одговор?';
 
   @override
-  String get updateOmi => 'Ажурирај го Omi';
+  String get onboardingAgentExample4 => 'Лена рече дека тимскиот собир е преместен во Ешвил. Да го сменам хотелот?';
 
   @override
-  String updateVersionReady(String version) {
-    return 'Верзијата $version е подготвена';
-  }
+  String get onboardingAgentExample5 => 'На Џун му треба безбедносниот прашалник пред повикот со Акме. Да почнам?';
 
   @override
-  String updateReadyToast(String version) {
-    return 'Omi $version е подготвен';
-  }
+  String get onboardingAgentExample6 => 'Одборот бара бројки за изгубени клиенти, не за приходи. Да сменам извештај?';
+
+  @override
+  String get onboardingAgentExample7 => 'Том ја премести вашата средба за среда. Дотогаш го бара нацрт-планот.';
+
+  @override
+  String get onboardingAgentExample8 => 'Кенџи сака 5 кандидати за интервју до 14-ти. Да ги одберам?';
+
+  @override
+  String get onboardingAgentExample9 => 'Му ветивте на Бен одговор за цената на пилотот по повикот. Да го подготвам?';
+
+  @override
+  String get onboardingAgentExample10 =>
+      'На тимот на Роса му треба писмен план за миграција до прегледот во понеделник.';
+
+  @override
+  String get onboardingAgentExample11 => 'На Миа ѝ е роденден во сабота. Спомна сина јакна. Да ја побарам?';
+
+  @override
+  String get onboardingAgentExample12 => 'Баба ви полни 90 во јуни. Да ве потсетам да ѝ се јавите таа недела?';
+
+  @override
+  String get onboardingAgentExample13 => 'Јона сака комплет за црвен робот за роденден. Да побарам?';
+
+  @override
+  String get onboardingAgentExample14 => 'Кеико настапува во четврток во 18 ч. Да ви го преместам повикот?';
+
+  @override
+  String get onboardingAgentExample15 => 'Сестрата на Рави доаѓа во петок. Сакате идеи за вечера за четворица?';
+
+  @override
+  String get onboardingAgentExample16 => 'Годишнината ви е на 14-ти, а спомнавте дека Марен сака грамофон.';
+
+  @override
+  String get onboardingAgentExample17 => 'Хана ви побара рецепт за стартер за кисело тесто. Да ѝ го пратам?';
+
+  @override
+  String get onboardingAgentExample18 => 'Мајка ви полни 60 во април. Да почнам да планирам патување во Кјото?';
+
+  @override
+  String get onboardingAgentExample19 => 'На Нур ѝ ги ветивте фотографиите од Бајрам. Да ги пратам сега?';
+
+  @override
+  String get onboardingAgentExample20 => 'Дев слетува в петок во 9:40. Рековте дека ќе го пречекате. Да го запишам?';
+
+  @override
+  String get onboardingAgentExample21 => 'Водоводџијата доаѓа во вторник од 8 до 12. Да ви го резервирам утрото?';
+
+  @override
+  String get onboardingAgentExample22 => 'Сопирачките чинат 640 \$ и треба да се сменат до март. Да ве потсетам?';
+
+  @override
+  String get onboardingAgentExample23 => 'Г-ѓа Окафор рече дека формуларот за излет е до понеделник. Да ве потсетам?';
+
+  @override
+  String get onboardingAgentExample24 => 'Киријата се качува на 1.850 \$ од 1 февруари. Да проверам кога ве известиле?';
+
+  @override
+  String get onboardingAgentExample25 => 'Рековте дека снемало јајца и овесно млеко. Да ги додадам на списокот?';
+
+  @override
+  String get onboardingAgentExample26 => 'Пасошот ви истекува во мај. Да почнам со обновата?';
+
+  @override
+  String get onboardingAgentExample27 => 'Пијано е во четврток во 16:15. Да го сменам терминот за земање на Маја?';
+
+  @override
+  String get onboardingAgentExample28 => 'Ветеринарот рече дека Бисквит треба да се вакцинира на 3 март. Да закажам?';
+
+  @override
+  String get onboardingAgentExample29 => 'Службата за дозволи затвора во 16 ч. во петок. Да одите во четврток?';
+
+  @override
+  String get onboardingAgentExample30 => 'Сметководителот ги бара сметките до 31 јануари. Да отворам папка?';
+
+  @override
+  String get onboardingAgentExample31 => 'Спомнавте дека сакате да учите португалски. По 10 минути дневно?';
+
+  @override
+  String get onboardingAgentExample32 => 'Рековте дека локалот за рамен на Петтата е најдобар во градот. Го зачував.';
+
+  @override
+  String get onboardingAgentExample33 => 'Трипати неделава го спомнавте маратонот. Сакате план за тренинг?';
+
+  @override
+  String get onboardingAgentExample34 =>
+      'Тројца ја препорачаа истата книга за Кјото. Ја додадов на списокот за читање.';
+
+  @override
+  String get onboardingAgentExample35 => 'Рековте дека ќе му се јавите на татко ви. Да одвојам 20 минути во недела?';
+
+  @override
+  String get onboardingAgentExample36 => 'Ја зачував идејата од патот до дома – мала библиотека во фоајето.';
+
+  @override
+  String get onboardingAgentExample37 => 'Сакате да ја прашате Маја за работата во четврток. Да подготвам белешки?';
+
+  @override
+  String get onboardingAgentExample38 => 'Во резимето на предавањето се 3 главни идеи и вашето прашање. Да го покажам?';
+
+  @override
+  String get onboardingAgentExample39 => 'На вечера рековте дека Лисабон беше во 2019, не во 2018. Да проверам?';
+
+  @override
+  String get onboardingAgentExample40 => 'На прошетка ѝ ветивте на Џен дека ќе ѝ го пратите рецептот. Да го пратам?';
+
+  @override
+  String get onboardingAgentExample41 => 'Ќерка ви трипати праша за Месечината. Да подготвам одговор за деца?';
+
+  @override
+  String get onboardingAgentExample42 => 'Мајсторот го нарековте „типот со комбето“. Да го најдам бројот?';
+
+  @override
+  String get onboardingAgentExample43 => 'Во ходникот рековте „пак за буџетот во четврток“. Да го ставам во календар?';
+
+  @override
+  String get onboardingAgentExample44 => 'Рековте дека ќе трчате 5 км во сабота. Уште важи? Да ве потсетам во 6:30?';
+
+  @override
+  String get onboardingAgentExample45 => 'На Ана ѝ рековте дека нема да одите во Берлин. Да го откажам хотелот?';
+
+  @override
+  String get onboardingAgentExample46 => 'Тајландскиот ресторан затвора во 22 ч. Сега е 21:40. Да се јавам однапред?';
+
+  @override
+  String get onboardingAgentExample47 => 'Рековте дека босилекот венее. Да ве потсетам да го полеете?';
 }

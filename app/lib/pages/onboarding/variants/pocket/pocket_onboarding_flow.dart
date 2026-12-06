@@ -29,7 +29,7 @@ import 'package:omi/utils/platform/platform_manager.dart';
 /// instead through [afterPairing]): one screen per permission, language
 /// (before pairing, so the first conversation is transcribed in it), pairing, "Omi is already
 /// listening" (the reader's first real conversation and their voice profile), the device walkthrough
-/// when an Omi CV1 connected, how did you find us, and examples of what a connected agent can do. The name comes first, and only when sign-in
+/// when an Omi CV1 connected, how did you find us, and which AI they use, with live examples of what a connected one can do. The name comes first, and only when sign-in
 /// did not provide one, so every later step (Omi's spoken greeting included) already uses it. The
 /// wrapper still owns completion through [onComplete].
 class PocketOnboardingFlow extends StatefulWidget {

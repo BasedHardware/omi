@@ -298,44 +298,34 @@
     "pendantStopSendNote": "Send note",
     "pendantStopQuestionThanks": "Thanks for sharing your feedback",
     "@pendantStopQuestionTitle": {
-        "description": "Title of a one-time survey for someone who stopped wearing their Omi pendant. A pendant is the wearable device.",
-        "allowEnglishFallback": true
+        "description": "Title of a one-time survey for someone who stopped wearing their Omi pendant. A pendant is the wearable device."
     },
     "@pendantStopReasonUncomfortable": {
-        "description": "Survey answer. The pendant was physically uncomfortable to wear.",
-        "allowEnglishFallback": true
+        "description": "Survey answer. The pendant was physically uncomfortable to wear."
     },
     "@pendantStopReasonHabit": {
-        "description": "Survey answer. The person forgot to wear the pendant or never made it a habit.",
-        "allowEnglishFallback": true
+        "description": "Survey answer. The person forgot to wear the pendant or never made it a habit."
     },
     "@pendantStopReasonCharging": {
-        "description": "Survey answer. The person found charging the pendant inconvenient.",
-        "allowEnglishFallback": true
+        "description": "Survey answer. The person found charging the pendant inconvenient."
     },
     "@pendantStopReasonValue": {
-        "description": "Survey answer. The person did not find the pendant useful enough to keep wearing it.",
-        "allowEnglishFallback": true
+        "description": "Survey answer. The person did not find the pendant useful enough to keep wearing it."
     },
     "@pendantStopReasonDevice": {
-        "description": "Survey answer. There was a problem with the pendant device.",
-        "allowEnglishFallback": true
+        "description": "Survey answer. There was a problem with the pendant device."
     },
     "@pendantStopReasonOther": {
-        "description": "Survey answer. The person stopped wearing the pendant for another reason.",
-        "allowEnglishFallback": true
+        "description": "Survey answer. The person stopped wearing the pendant for another reason."
     },
     "@pendantStopOptionalNote": {
-        "description": "Placeholder in the optional free-text feedback field after the survey answer.",
-        "allowEnglishFallback": true
+        "description": "Placeholder in the optional free-text feedback field after the survey answer."
     },
     "@pendantStopSendNote": {
-        "description": "Button that sends the optional written survey feedback.",
-        "allowEnglishFallback": true
+        "description": "Button that sends the optional written survey feedback."
     },
     "@pendantStopQuestionThanks": {
-        "description": "Confirmation text after the person selects an answer to the survey.",
-        "allowEnglishFallback": true
+        "description": "Confirmation text after the person selects an answer to the survey."
     },
     "pendantNotConnected": "Pendant not connected. Connect to sync.",
     "@pendantNotConnected": {
@@ -1516,7 +1506,6 @@
     "exportConfiguration": "Export configuration",
     "bringYourOwn": "Bring your own",
     "payYourSttProvider": "Free in Omi. You pay your transcription provider directly.",
-    "freeMinutesMonth": "300 free minutes/month included. Unlimited with ",
     "omiUnlimited": "Omi Unlimited",
     "hostRequired": "Host is required",
     "validPortRequired": "Valid port is required",
@@ -14371,6 +14360,28 @@
             }
         }
     },
+    "updateOmi": "Update Omi",
+    "@updateOmi": {
+        "description": "Title of a row at the top of the Settings screen, shown only when a newer version of the Omi app is in the App Store or Play Store. Tapping it opens the store. Imperative verb + app name; keep 'Omi' untranslated."
+    },
+    "updateVersionReady": "Version {version} is ready",
+    "@updateVersionReady": {
+        "description": "Subtitle under the 'Update Omi' Settings row: a newer app version is available in the store. {version} is a version number like '1.0.605'.",
+        "placeholders": {
+            "version": {
+                "type": "String"
+            }
+        }
+    },
+    "updateReadyToast": "Omi {version} is ready",
+    "@updateReadyToast": {
+        "description": "Short toast at the bottom of the home screen, next to an 'Update' button, when the user has been on an old app version for a few days. {version} is a version number like '1.0.605'. Keep 'Omi' untranslated; keep it short.",
+        "placeholders": {
+            "version": {
+                "type": "String"
+            }
+        }
+    },
     "updateAvailableTitle": "Update available",
     "@updateAvailableTitle": {
         "description": "Title of the pop-up that offers a newer version of the app"
@@ -16147,10 +16158,6 @@
     "@connectAnAgent": {
         "description": "Settings row that opens the web developer home, where users get copy-paste setup prompts and keys for AI agents (Claude, ChatGPT, Codex, ...)"
     },
-    "connectAnAgentSubtitle": "Get a setup prompt for Claude, ChatGPT, Codex, or any agent",
-    "@connectAnAgentSubtitle": {
-        "description": "Subtitle of the Connect an Agent settings row"
-    },
     "syncCardSyncingAmount": "Syncing {amount} of audio",
     "@syncCardSyncingAmount": {
         "description": "Offline Sync status card title while a sync runs; amount is a compact audio length like 18m.",
@@ -16471,34 +16478,6 @@
     "@activityAttentionSemantics": {
         "description": "Bell accessibility label when its warning dot is lit for attention items"
     },
-    "connectAgentHeadline": "Use your Omi memory in ChatGPT and your AI agents",
-    "@connectAgentHeadline": {
-        "description": "Headline at the top of the Connect an Agent screen"
-    },
-    "connectAgentIntro": "Connect once. Then ask them about your conversations, memories, and tasks.",
-    "@connectAgentIntro": {
-        "description": "Intro under the Connect an Agent headline"
-    },
-    "connectAgentOneTap": "One Tap",
-    "@connectAgentOneTap": {
-        "description": "Section header for apps that connect with one tap (ChatGPT)"
-    },
-    "connectAgentComputerAgents": "Agents With Their Own Computer",
-    "@connectAgentComputerAgents": {
-        "description": "Section header for AI agents that run on their own computer (Grok Bot, Muse, Instinct)"
-    },
-    "connectAgentComputerAgentsSubtitle": "Muse signs in. The others get one prompt with a key just for them, sent securely.",
-    "@connectAgentComputerAgentsSubtitle": {
-        "description": "Subtitle of the Connect an Agent group for agents with their own computer."
-    },
-    "connectAgentOtherAgent": "Other Agent",
-    "@connectAgentOtherAgent": {
-        "description": "Row for any other AI agent not listed by name"
-    },
-    "connectAgentKeyActive": "Key active",
-    "@connectAgentKeyActive": {
-        "description": "Status under an agent that holds an Omi key"
-    },
     "connectAgentLastUsed": "Last used {time}",
     "@connectAgentLastUsed": {
         "description": "When an agent last used its Omi key; time is a localized timestamp",
@@ -16524,33 +16503,17 @@
     "@connectChatGptTitle": {
         "description": "Title of the sheet that connects ChatGPT to Omi"
     },
-    "connectChatGptSubtitle": "Takes about 30 seconds. You approve it inside ChatGPT, and it works on your phone and computer.",
-    "@connectChatGptSubtitle": {
-        "description": "Subtitle of the Connect ChatGPT sheet"
-    },
     "connectChatGptStepOpen": "We open Omi in ChatGPT",
     "@connectChatGptStepOpen": {
         "description": "Step 1 title in the Connect ChatGPT sheet"
-    },
-    "connectChatGptStepOpenBody": "ChatGPT opens straight to the Omi app page.",
-    "@connectChatGptStepOpenBody": {
-        "description": "Step 1 detail in the Connect ChatGPT sheet"
     },
     "connectChatGptStepApprove": "Tap Connect, then sign in to Omi",
     "@connectChatGptStepApprove": {
         "description": "Step 2 title in the Connect ChatGPT sheet"
     },
-    "connectChatGptStepApproveBody": "Use the same account you use here.",
-    "@connectChatGptStepApproveBody": {
-        "description": "Step 2 detail in the Connect ChatGPT sheet"
-    },
     "connectChatGptStepReturn": "Come back to Omi",
     "@connectChatGptStepReturn": {
         "description": "Step 3 title in the Connect ChatGPT sheet"
-    },
-    "connectChatGptStepReturnBody": "We check the connection automatically.",
-    "@connectChatGptStepReturnBody": {
-        "description": "Step 3 detail in the Connect ChatGPT sheet"
     },
     "openChatGpt": "Open ChatGPT",
     "@openChatGpt": {
@@ -16601,19 +16564,6 @@
             }
         }
     },
-    "connectAgentPromptSubtitle": "Paste one prompt. {name} sets up Omi on its own computer.",
-    "@connectAgentPromptSubtitle": {
-        "description": "Subtitle of the sheet that connects an AI agent; name is the agent's product name",
-        "placeholders": {
-            "name": {
-                "type": "String"
-            }
-        }
-    },
-    "connectAgentGenericPromptSubtitle": "Paste one prompt. Your agent sets up Omi on its own computer.",
-    "@connectAgentGenericPromptSubtitle": {
-        "description": "Subtitle of the sheet that connects an unnamed AI agent"
-    },
     "connectAgentKeyCreated": "Key “{name}” created",
     "@connectAgentKeyCreated": {
         "description": "Notice that an Omi key was created for an agent; name is the key's name",
@@ -16623,14 +16573,6 @@
             }
         }
     },
-    "connectAgentKeyCreatedBody": "The prompt has a one-time link, not the key itself. It opens once and expires in 1 hour. Revoke the key here anytime.",
-    "@connectAgentKeyCreatedBody": {
-        "description": "Explains the one-time secure link in the prompt"
-    },
-    "connectAgentPreparing": "Making a key and a secure link…",
-    "@connectAgentPreparing": {
-        "description": "Shown while the app creates a key and a one-time link"
-    },
     "connectAgentPrepareFailed": "Couldn't make the key. Check your connection and try again.",
     "@connectAgentPrepareFailed": {
         "description": "Error when the key or the one-time link cannot be created"
@@ -16639,22 +16581,9 @@
     "@copyPrompt": {
         "description": "Button that copies the setup prompt for an AI agent"
     },
-    "connectAgentNewLink": "Link Expired? Make a New One",
-    "@connectAgentNewLink": {
-        "description": "Button that creates a fresh key and one-time link"
-    },
     "connectAgentActiveTitle": "{name} Is Connected",
     "@connectAgentActiveTitle": {
         "description": "Sheet title for an agent that holds an Omi key; name is the agent's product name",
-        "placeholders": {
-            "name": {
-                "type": "String"
-            }
-        }
-    },
-    "connectAgentActiveBody": "{name} holds an Omi key. Revoke it to cut off access. You can connect again anytime.",
-    "@connectAgentActiveBody": {
-        "description": "Explains an agent's active key and how to remove it",
         "placeholders": {
             "name": {
                 "type": "String"
@@ -16679,42 +16608,6 @@
             }
         }
     },
-    "askAboutConversation": "Ask About This Conversation",
-    "@askAboutConversation": {
-        "description": "Menu item and sheet title for asking ChatGPT about a conversation"
-    },
-    "askAboutConversationSubtitle": "Opens ChatGPT with your question ready. It looks the conversation up through Omi, so you don't paste the transcript.",
-    "@askAboutConversationSubtitle": {
-        "description": "Explains the ask-about-this-conversation sheet"
-    },
-    "askYourQuestion": "Your question",
-    "@askYourQuestion": {
-        "description": "Label of the question field in the ask sheet"
-    },
-    "askSuggestFollowUp": "Draft a follow-up email from this conversation.",
-    "@askSuggestFollowUp": {
-        "description": "Suggested question about a conversation"
-    },
-    "askSuggestCommitments": "What did I commit to in this conversation?",
-    "@askSuggestCommitments": {
-        "description": "Suggested question about a conversation"
-    },
-    "askSuggestDoc": "Turn this conversation into a short doc.",
-    "@askSuggestDoc": {
-        "description": "Suggested question about a conversation"
-    },
-    "askInChatGpt": "Ask ChatGPT",
-    "@askInChatGpt": {
-        "description": "Button that opens ChatGPT with the question"
-    },
-    "copyForAnyApp": "Copy for Any App",
-    "@copyForAnyApp": {
-        "description": "Button that copies the question so it can be pasted into any AI app"
-    },
-    "askConnectChatGptFirst": "Connect ChatGPT once to ask it about your conversations.",
-    "@askConnectChatGptFirst": {
-        "description": "Shown in the ask sheet when ChatGPT is not connected yet"
-    },
     "reconnect": "Reconnect",
     "@reconnect": {
         "description": "Button that connects an app (ChatGPT) again so it gets the access it is missing"
@@ -16722,10 +16615,6 @@
     "chatGptNeedsReconnect": "Needs more access. Reconnect to fix.",
     "@chatGptNeedsReconnect": {
         "description": "Status under ChatGPT when it is connected but was approved without access to some Omi data"
-    },
-    "connectAgentWaiting": "Waiting for the agent to use its key",
-    "@connectAgentWaiting": {
-        "description": "Status under an AI agent whose Omi key was made but has not been used yet (the prompt was not pasted or not run)"
     },
     "connectAgentWaitingTitle": "{name} Hasn't Connected Yet",
     "@connectAgentWaitingTitle": {
@@ -19962,33 +19851,17 @@
     "@connectClaudeTitle": {
         "description": "Title of the sheet that walks the user through adding Omi to Claude (the AI assistant)."
     },
-    "connectClaudeSubtitle": "Takes about a minute. You add Omi once in Claude, and it works on your phone and computer.",
-    "@connectClaudeSubtitle": {
-        "description": "Subtitle under 'Connect Claude' in the setup sheet."
-    },
     "connectClaudeStepCopy": "We copy Omi's server link",
     "@connectClaudeStepCopy": {
         "description": "Claude setup sheet, step 1 title: the app copies Omi's MCP server URL to the clipboard."
-    },
-    "connectClaudeStepCopyBody": "It's on your clipboard when Claude opens.",
-    "@connectClaudeStepCopyBody": {
-        "description": "Claude setup sheet, step 1 body."
     },
     "connectClaudeStepAdd": "Paste it into a custom connector",
     "@connectClaudeStepAdd": {
         "description": "Claude setup sheet, step 2 title: in Claude, the user adds a custom connector and pastes the link."
     },
-    "connectClaudeStepAddBody": "Claude opens to Add custom connector. Name it Omi and paste the link.",
-    "@connectClaudeStepAddBody": {
-        "description": "Claude setup sheet, step 2 body. 'Add custom connector' is the name of Claude's own form."
-    },
     "connectClaudeStepApprove": "Tap Add, then Connect, and sign in to Omi",
     "@connectClaudeStepApprove": {
         "description": "Claude setup sheet, step 3 title. 'Add' and 'Connect' are Claude's button labels."
-    },
-    "connectClaudeStepApproveBody": "Use the same account you use here, then come back. We check the connection automatically.",
-    "@connectClaudeStepApproveBody": {
-        "description": "Claude setup sheet, step 3 body."
     },
     "connectClaudeOpen": "Copy Link and Open Claude",
     "@connectClaudeOpen": {
@@ -20006,26 +19879,6 @@
     "@disconnectClaudeMessage": {
         "description": "Body of the confirmation before disconnecting Claude."
     },
-    "connectAiPromptTitle": "Bring Omi into the AI you already use",
-    "@connectAiPromptTitle": {
-        "description": "Title of a one-time full-screen page shown on Home after the first day, inviting the user to connect Omi to ChatGPT, Claude or another AI agent."
-    },
-    "connectAiPromptSubtitle": "Connect once, then ask about your conversations, memories, and tasks.",
-    "@connectAiPromptSubtitle": {
-        "description": "Subtitle under 'Bring Omi into the AI you already use'."
-    },
-    "connectAiPromptChatGptDetail": "One tap",
-    "@connectAiPromptChatGptDetail": {
-        "description": "Detail line under the ChatGPT row on the connect page: how long connecting takes."
-    },
-    "connectAiPromptClaudeDetail": "About a minute",
-    "@connectAiPromptClaudeDetail": {
-        "description": "Detail line under the Claude row on the connect page: how long connecting takes."
-    },
-    "connectAiPromptNoAiTools": "I Don't Use AI Tools",
-    "@connectAiPromptNoAiTools": {
-        "description": "Button at the bottom of the connect page for users who do not use AI tools; closes the page."
-    },
     "connectClaudeClientIdHint": "If Claude asks for an OAuth Client ID, enter {clientId} and leave the client secret blank.",
     "@connectClaudeClientIdHint": {
         "description": "Small note in the Claude setup sheet. {clientId} is a technical identifier like 'omi-claude-prod'.",
@@ -20034,19 +19887,6 @@
                 "type": "String"
             }
         }
-    },
-    "connectAiPromptSettingsHint": "You can connect anytime in Settings › {destination}.",
-    "@connectAiPromptSettingsHint": {
-        "description": "Toast after the user closes the connect page with the X. {destination} is the Settings row name 'Connect an Agent'.",
-        "placeholders": {
-            "destination": {
-                "type": "String"
-            }
-        }
-    },
-    "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor, and more",
-    "@connectAgentOtherAgentDetail": {
-        "description": "Subtitle under the 'Other Agent' row in the list of AI agents: examples of agents it covers (product names, keep as is)."
     },
     "connectAiPromptGearHint": "Connect ChatGPT, Claude, or your agents anytime in Settings.",
     "@connectAiPromptGearHint": {
@@ -20707,10 +20547,6 @@
     "@connectAgentAddTitle": {
         "description": "Title of the sheet that asks for the name of an AI agent to connect."
     },
-    "connectAgentAddBody": "Name the agent you want to connect. It gets its own key, so you can see when it last used Omi and revoke it on its own.",
-    "@connectAgentAddBody": {
-        "description": "Body of the Add an Agent sheet, above the name field."
-    },
     "connectAgentAddHint": "Claude Code, Codex, my assistant…",
     "@connectAgentAddHint": {
         "description": "Placeholder in the agent name field: example agent names. Product names stay in English."
@@ -20741,14 +20577,6 @@
             }
         }
     },
-    "connectAgentCopyKeyInstead": "Can't Open Links? Copy Key Instead",
-    "@connectAgentCopyKeyInstead": {
-        "description": "Button on an agent's connect sheet that copies the raw secret key instead of a prompt, for agents that cannot open a one-time link."
-    },
-    "connectAgentCopyKeyHint": "For agents that keep secrets only in a vault you fill in yourself.",
-    "@connectAgentCopyKeyHint": {
-        "description": "Small note under the Copy Key Instead button."
-    },
     "connectAgentKeyCopiedNote": "Key copied. Paste it only into your agent's secret vault, then clear your clipboard.",
     "@connectAgentKeyCopiedNote": {
         "description": "Small note under the Copy Key Instead button after the key was copied."
@@ -20774,30 +20602,9 @@
     "@connectAgentKeyWhat": {
         "description": "What was copied, shown in the copied confirmation (like 'Key copied'). One word."
     },
-    "connectAgentReconnect": "Reconnect With a New Link",
-    "@connectAgentReconnect": {
-        "description": "Button on a connected agent's sheet that makes a new one-time link for it; the old key keeps working until the agent uses the new one."
-    },
-    "connectAgentSignInSubtitle": "Connects with Omi sign-in",
-    "@connectAgentSignInSubtitle": {
-        "description": "Subtitle under an agent row (Muse) that connects by signing in to Omi rather than with a key."
-    },
-    "connectAgentUsesConnection": "Uses your {app} connection",
-    "@connectAgentUsesConnection": {
-        "description": "Subtitle under an agent row that reaches Omi through another app's connection. {app} is a product name like ChatGPT or Claude.",
-        "placeholders": {
-            "app": {
-                "type": "String"
-            }
-        }
-    },
     "connectAgentYourAgents": "Other Agents",
     "@connectAgentYourAgents": {
         "description": "Header of the Connect an Agent group for agents the person added by name."
-    },
-    "connectAgentYourAgentsSubtitle": "Coding agents and any agent that speaks MCP. Add as many as you like.",
-    "@connectAgentYourAgentsSubtitle": {
-        "description": "Subtitle of the Other Agents group."
     },
     "disconnectAgentQuestion": "Disconnect {name}?",
     "@disconnectAgentQuestion": {
@@ -20808,38 +20615,17 @@
             }
         }
     },
-    "connectMuseSubtitle": "Muse signs in to Omi. No key to copy.",
-    "@connectMuseSubtitle": {
-        "description": "Subtitle on the Muse connect sheet."
-    },
     "connectMuseStepPrompt": "Paste the prompt into Muse",
     "@connectMuseStepPrompt": {
         "description": "Step 1 title on the Muse connect sheet."
-    },
-    "connectMuseStepPromptBody": "Muse sets up the Omi connection and asks you for a client ID.",
-    "@connectMuseStepPromptBody": {
-        "description": "Step 1 body on the Muse connect sheet."
     },
     "connectMuseStepClientId": "Enter Omi's client ID",
     "@connectMuseStepClientId": {
         "description": "Step 2 title on the Muse connect sheet."
     },
-    "connectMuseStepClientIdBody": "Type {clientId} when Muse asks, and leave the client secret empty.",
-    "@connectMuseStepClientIdBody": {
-        "description": "Step 2 body on the Muse connect sheet. {clientId} is a code like meta-muse; keep it unchanged.",
-        "placeholders": {
-            "clientId": {
-                "type": "String"
-            }
-        }
-    },
     "connectMuseStepApprove": "Open the link and sign in to Omi",
     "@connectMuseStepApprove": {
         "description": "Step 3 title on the Muse connect sheet."
-    },
-    "connectMuseStepApproveBody": "Muse sends you a sign-in link. Approve Omi with the same account you use here, then come back.",
-    "@connectMuseStepApproveBody": {
-        "description": "Step 3 body on the Muse connect sheet."
     },
     "connectMuseCopyClientId": "Copy Client ID",
     "@connectMuseCopyClientId": {
@@ -20853,41 +20639,13 @@
     "@homeAgentCardTitle": {
         "description": "Home screen card title next to a Connect button; shows the logos of ChatGPT, Claude and AI agents"
     },
-    "homeAgentCardBody": "Connect ChatGPT, Claude, or your own agent so it can answer from your conversations and memories.",
-    "@homeAgentCardBody": {
-        "description": "Body of the Home card that offers connecting an AI. Product names stay in English."
-    },
     "onboardingAiToolsTitle": "Which AI do you use?",
     "@onboardingAiToolsTitle": {
         "description": "Title of the onboarding step that asks which AI tools the person uses."
     },
-    "onboardingAiToolsSubtitle": "Omi can give them your memories and conversations. Pick all that apply.",
-    "@onboardingAiToolsSubtitle": {
-        "description": "Subtitle of the onboarding AI tools step."
-    },
-    "onboardingAiToolsCoding": "Coding agents",
-    "@onboardingAiToolsCoding": {
-        "description": "Option in the onboarding AI tools step: AI coding agents."
-    },
-    "onboardingAiToolsPersonal": "Personal agents",
-    "@onboardingAiToolsPersonal": {
-        "description": "Option in the onboarding AI tools step: personal AI agents with their own computer."
-    },
-    "onboardingAiToolsPersonalDetail": "Grok Bot, Muse, Instinct, Hermes, OpenClaw",
-    "@onboardingAiToolsPersonalDetail": {
-        "description": "Examples under the Personal agents option. Product names; keep them unchanged."
-    },
     "onboardingAiToolsOther": "Other",
     "@onboardingAiToolsOther": {
         "description": "Onboarding 'Which AI do you use?': grid tile for any other AI tool or agent; opens the full list of ways to connect. Keep very short (one word)"
-    },
-    "onboardingAiToolsConnect": "Connect Now",
-    "@onboardingAiToolsConnect": {
-        "description": "Primary button on the onboarding AI tools step when the person picked a tool: opens the connect screen."
-    },
-    "onboardingAiToolsLater": "Later",
-    "@onboardingAiToolsLater": {
-        "description": "Secondary button on the onboarding AI tools step: finish without connecting now."
     },
     "connectAgentAgents": "Agents",
     "@connectAgentAgents": {
@@ -20943,42 +20701,196 @@
     "@connectAgentIntroTitle": {
         "description": "Onboarding heading introducing the option to connect Omi with a personal AI agent."
     },
-    "connectAgentExampleNotifications": "Example notifications",
-    "@connectAgentExampleNotifications": {
-        "description": "Heading above two illustrative, non-interactive notifications."
+    "onboardingAiToolsMemoryTitle": "Give your AI a memory",
+    "@onboardingAiToolsMemoryTitle": {
+        "description": "Title of the onboarding step that asks which AI app the person uses, above example notifications and a grid of AI app icons. Means: connect your AI to Omi so it remembers what happened in your day."
     },
-    "connectAgentPricingExample": "Alex asked for pricing on your call. Want me to send him a follow-up?",
-    "@connectAgentPricingExample": {
-        "description": "Example notification from Claude offering to follow up on a client call about pricing."
+    "onboardingAgentExample1": "Priya asked for the Halvorsen invoice by Thursday. Want me to draft it?",
+    "@onboardingAgentExample1": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
     },
-    "connectAgentGiftExample": "You mentioned a Steam Deck for Sam. Want me to compare models?",
-    "@connectAgentGiftExample": {
-        "description": "Example notification from Muse offering to compare Steam Deck models for a gift. Steam Deck is a product name."
+    "onboardingAgentExample2": "Marcus wants the pricing call on Tuesday at 10. Send an invite?",
+    "@onboardingAgentExample2": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
     },
-    "connectAgentChoose": "Choose an agent",
-    "@connectAgentChoose": {
-        "description": "Button opening the agent selection page in onboarding."
+    "onboardingAgentExample3": "Dana said the renewal hinges on the onboarding fix. Want a reply drafted?",
+    "@onboardingAgentExample3": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
     },
-    "updateOmi": "Update Omi",
-    "@updateOmi": {
-        "description": "Title of a row at the top of the Settings screen, shown only when a newer version of the Omi app is in the App Store or Play Store. Tapping it opens the store. Imperative verb + app name; keep 'Omi' untranslated."
+    "onboardingAgentExample4": "Lena said the offsite moved to Asheville. Want me to rebook the hotel?",
+    "@onboardingAgentExample4": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
     },
-    "updateVersionReady": "Version {version} is ready",
-    "@updateVersionReady": {
-        "description": "Subtitle under the 'Update Omi' Settings row: a newer app version is available in the store. {version} is a version number like '1.0.605'.",
-        "placeholders": {
-            "version": {
-                "type": "String"
-            }
-        }
+    "onboardingAgentExample5": "Joon needs the security questionnaire before the Acme call. Start it?",
+    "@onboardingAgentExample5": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
     },
-    "updateReadyToast": "Omi {version} is ready",
-    "@updateReadyToast": {
-        "description": "Short toast at the bottom of the home screen, next to an 'Update' button, when the user has been on an old app version for a few days. {version} is a version number like '1.0.605'. Keep 'Omi' untranslated; keep it short.",
-        "placeholders": {
-            "version": {
-                "type": "String"
-            }
-        }
+    "onboardingAgentExample6": "Ines said the board wants churn numbers, not revenue. Redo the cut?",
+    "@onboardingAgentExample6": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample7": "Tom moved your 1:1 to Wednesday and asked for the roadmap draft first.",
+    "@onboardingAgentExample7": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample8": "Kenji wants the interview list down to five by the 14th. Shortlist it?",
+    "@onboardingAgentExample8": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample9": "You promised Ben a reply on pilot pricing after the call. Want a draft?",
+    "@onboardingAgentExample9": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample10": "Rosa’s team needs the migration plan in writing before Monday’s review.",
+    "@onboardingAgentExample10": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample11": "Mia’s birthday is Saturday, and she mentioned a blue jacket. Find it?",
+    "@onboardingAgentExample11": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample12": "Grandma’s 90th is in June. Want a reminder to call her that week?",
+    "@onboardingAgentExample12": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample13": "Jonah wants the red robot kit for his birthday. Want me to hunt one down?",
+    "@onboardingAgentExample13": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample14": "Keiko’s recital is Thursday at 6. Should I move your 6 PM call?",
+    "@onboardingAgentExample14": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample15": "Ravi’s sister visits Friday. Want dinner ideas for four?",
+    "@onboardingAgentExample15": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample16": "Your anniversary is the 14th, and you said Maren wants a record player.",
+    "@onboardingAgentExample16": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample17": "Hana asked for your sourdough starter recipe. Want me to send it?",
+    "@onboardingAgentExample17": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample18": "Your mom turns 60 in April. Want me to start a Kyoto trip plan?",
+    "@onboardingAgentExample18": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample19": "You promised Noor the Eid photos. Want me to share them now?",
+    "@onboardingAgentExample19": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample20": "Dev lands at 9:40 Friday, and you said you’d pick him up. Add it?",
+    "@onboardingAgentExample20": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample21": "The plumber comes Tuesday, 8 to 12. Want that morning blocked?",
+    "@onboardingAgentExample21": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample22": "The mechanic said the brakes are $640 and due by March. Add a reminder?",
+    "@onboardingAgentExample22": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample23": "Ms. Okafor said the field trip form is due Monday. Want a reminder?",
+    "@onboardingAgentExample23": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample24": "Your landlord said rent goes to $1,850 on Feb 1. Check the notice date?",
+    "@onboardingAgentExample24": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample25": "You said you’re out of eggs and oat milk. Add both to the list?",
+    "@onboardingAgentExample25": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample26": "The clerk said your passport expires in May. Start the renewal?",
+    "@onboardingAgentExample26": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample27": "Piano moves to Thursdays at 4:15. Want me to shift Maya’s pickups?",
+    "@onboardingAgentExample27": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample28": "The vet said Biscuit’s vaccine is due March 3. Should I book it?",
+    "@onboardingAgentExample28": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample29": "The permit office closes at 4 on Fridays. Go Thursday instead?",
+    "@onboardingAgentExample29": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample30": "Your accountant wants receipts by January 31. Want me to start a folder?",
+    "@onboardingAgentExample30": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample31": "You mentioned wanting to learn Portuguese. Want 10 minutes a day?",
+    "@onboardingAgentExample31": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample32": "You said the ramen place on 5th was the best in town. I saved it.",
+    "@onboardingAgentExample32": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample33": "You’ve mentioned the marathon three times this week. Want a training plan?",
+    "@onboardingAgentExample33": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample34": "Three people recommended the same Kyoto book. It’s on your reading list.",
+    "@onboardingAgentExample34": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample35": "You said you’d call your dad back. Want me to block 20 minutes Sunday?",
+    "@onboardingAgentExample35": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample36": "I saved your idea from the walk home: a tiny library for the lobby.",
+    "@onboardingAgentExample36": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample37": "You want to ask Maya about the job on Thursday. Want prep notes?",
+    "@onboardingAgentExample37": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample38": "Your lecture recap: three big ideas, plus the question you asked. Want it?",
+    "@onboardingAgentExample38": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample39": "At dinner you said Lisbon was 2019, not 2018. Want me to settle it?",
+    "@onboardingAgentExample39": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample40": "On your walk you told Jen you’d send her the recipe. Send it now?",
+    "@onboardingAgentExample40": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample41": "Your daughter asked three times about the moon. Want a kid-sized answer?",
+    "@onboardingAgentExample41": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample42": "You called the contractor “the guy with the van.” Want his number?",
+    "@onboardingAgentExample42": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample43": "In the hallway you said “let’s revisit the budget Thursday.” Calendar it?",
+    "@onboardingAgentExample43": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample44": "You said you’d run the 5k Saturday. Still on? Want a 6:30 reminder?",
+    "@onboardingAgentExample44": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample45": "You told Ana the Berlin trip was off. Want me to release the hotel hold?",
+    "@onboardingAgentExample45": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample46": "You said the Thai place closes at ten. It’s 9:40. Want me to call ahead?",
+    "@onboardingAgentExample46": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "onboardingAgentExample47": "You said the basil was wilting. Want a watering reminder?",
+    "@onboardingAgentExample47": {
+        "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
     }
 }

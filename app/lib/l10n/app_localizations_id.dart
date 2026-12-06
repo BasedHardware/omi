@@ -225,34 +225,34 @@ class AppLocalizationsId extends AppLocalizations {
   String get tapSyncToStart => 'Ketuk Sinkronkan untuk memulai';
 
   @override
-  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+  String get pendantStopQuestionTitle => 'Mengapa Anda berhenti mengenakan Pendant?';
 
   @override
-  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+  String get pendantStopReasonUncomfortable => 'Tidak nyaman dipakai';
 
   @override
-  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+  String get pendantStopReasonHabit => 'Saya sering lupa atau tidak pernah terbiasa';
 
   @override
-  String get pendantStopReasonCharging => 'Charging is a hassle';
+  String get pendantStopReasonCharging => 'Pengisian dayanya merepotkan';
 
   @override
-  String get pendantStopReasonValue => 'Not useful enough';
+  String get pendantStopReasonValue => 'Kurang bermanfaat';
 
   @override
-  String get pendantStopReasonDevice => 'A device problem';
+  String get pendantStopReasonDevice => 'Ada masalah dengan perangkat';
 
   @override
-  String get pendantStopReasonOther => 'Other';
+  String get pendantStopReasonOther => 'Lainnya';
 
   @override
-  String get pendantStopOptionalNote => 'Add a note (optional)';
+  String get pendantStopOptionalNote => 'Tambahkan catatan (opsional)';
 
   @override
-  String get pendantStopSendNote => 'Send note';
+  String get pendantStopSendNote => 'Kirim catatan';
 
   @override
-  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+  String get pendantStopQuestionThanks => 'Terima kasih telah membagikan masukan Anda';
 
   @override
   String get pendantNotConnected => 'Pendant tidak terhubung. Hubungkan untuk menyinkronkan.';
@@ -1465,9 +1465,6 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'Gratis di Omi. Kamu membayar penyedia transkripsi secara langsung.';
-
-  @override
-  String get freeMinutesMonth => '300 menit gratis/bulan termasuk. Tanpa batas dengan ';
 
   @override
   String get omiUnlimited => 'Omi Unlimited';
@@ -11963,6 +11960,19 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Perbarui Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Versi $version siap';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version siap';
+  }
+
+  @override
   String get updateAvailableTitle => 'Pembaruan tersedia';
 
   @override
@@ -13350,9 +13360,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get connectAnAgent => 'Hubungkan Agen';
 
   @override
-  String get connectAnAgentSubtitle => 'Dapatkan prompt penyiapan untuk Claude, ChatGPT, Codex, atau agen apa pun';
-
-  @override
   String syncCardSyncingAmount(String amount) {
     return 'Menyinkronkan $amount audio';
   }
@@ -13587,29 +13594,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get activityAttentionSemantics => 'Aktivitas, perlu perhatian';
 
   @override
-  String get connectAgentHeadline => 'Gunakan memori Omi Anda di ChatGPT dan agen AI Anda';
-
-  @override
-  String get connectAgentIntro =>
-      'Hubungkan sekali. Lalu tanyakan kepada mereka tentang percakapan, kenangan, dan tugas Anda.';
-
-  @override
-  String get connectAgentOneTap => 'Sekali Ketuk';
-
-  @override
-  String get connectAgentComputerAgents => 'Agen dengan Komputer Sendiri';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'Muse masuk dengan login. Yang lain mendapat satu prompt dengan kunci khusus untuk mereka, dikirim dengan aman.';
-
-  @override
-  String get connectAgentOtherAgent => 'Agen Lain';
-
-  @override
-  String get connectAgentKeyActive => 'Kunci aktif';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'Terakhir digunakan $time';
   }
@@ -13627,26 +13611,13 @@ class AppLocalizationsId extends AppLocalizations {
   String get connectChatGptTitle => 'Hubungkan ChatGPT';
 
   @override
-  String get connectChatGptSubtitle =>
-      'Hanya sekitar 30 detik. Anda menyetujuinya di dalam ChatGPT, dan langsung berfungsi di ponsel serta komputer Anda.';
-
-  @override
   String get connectChatGptStepOpen => 'Kami membuka Omi di ChatGPT';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPT langsung terbuka di halaman aplikasi Omi.';
 
   @override
   String get connectChatGptStepApprove => 'Ketuk \"Hubungkan\", lalu masuk ke Omi';
 
   @override
-  String get connectChatGptStepApproveBody => 'Gunakan akun yang sama dengan yang Anda gunakan di sini.';
-
-  @override
   String get connectChatGptStepReturn => 'Kembali ke Omi';
-
-  @override
-  String get connectChatGptStepReturnBody => 'Kami memeriksa koneksi secara otomatis.';
 
   @override
   String get openChatGpt => 'Buka ChatGPT';
@@ -13685,25 +13656,9 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'Tempel satu prompt. $name menyiapkan Omi di komputernya sendiri.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle =>
-      'Tempel satu prompt. Agen Anda menyiapkan Omi di komputernya sendiri.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return 'Kunci “$name” dibuat';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'Prompt berisi tautan sekali pakai, bukan kuncinya. Tautan hanya bisa dibuka sekali dan kedaluwarsa dalam 1 jam. Cabut kunci di sini kapan saja.';
-
-  @override
-  String get connectAgentPreparing => 'Membuat kunci dan tautan aman…';
 
   @override
   String get connectAgentPrepareFailed => 'Tidak dapat membuat kunci. Periksa koneksi Anda dan coba lagi.';
@@ -13712,16 +13667,8 @@ class AppLocalizationsId extends AppLocalizations {
   String get copyPrompt => 'Salin Prompt';
 
   @override
-  String get connectAgentNewLink => 'Tautan Kedaluwarsa? Buat yang Baru';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name Terhubung';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$name memegang kunci Omi. Cabut kunci untuk memutus akses. Anda bisa menghubungkan lagi kapan saja.';
   }
 
   @override
@@ -13735,41 +13682,10 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'Tanyakan Percakapan Ini';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'Membuka ChatGPT dengan pertanyaan Anda yang sudah siap. ChatGPT mencari percakapan melalui Omi, jadi Anda tidak perlu menempelkan transkrip.';
-
-  @override
-  String get askYourQuestion => 'Pertanyaan Anda';
-
-  @override
-  String get askSuggestFollowUp => 'Buat draf email tindak lanjut dari percakapan ini.';
-
-  @override
-  String get askSuggestCommitments => 'Apa yang saya janjikan dalam percakapan ini?';
-
-  @override
-  String get askSuggestDoc => 'Ubah percakapan ini menjadi dokumen singkat.';
-
-  @override
-  String get askInChatGpt => 'Tanya ChatGPT';
-
-  @override
-  String get copyForAnyApp => 'Salin untuk Aplikasi Apa Pun';
-
-  @override
-  String get askConnectChatGptFirst => 'Hubungkan ChatGPT sekali untuk bertanya tentang percakapan Anda.';
-
-  @override
   String get reconnect => 'Hubungkan ulang';
 
   @override
   String get chatGptNeedsReconnect => 'Perlu akses tambahan. Hubungkan ulang untuk memperbaiki.';
-
-  @override
-  String get connectAgentWaiting => 'Menunggu agen menggunakan kuncinya';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -16226,28 +16142,13 @@ class AppLocalizationsId extends AppLocalizations {
   String get connectClaudeTitle => 'Hubungkan Claude';
 
   @override
-  String get connectClaudeSubtitle =>
-      'Perlu sekitar satu menit. Tambahkan Omi sekali di Claude, lalu Omi bisa digunakan di ponsel dan komputer Anda.';
-
-  @override
   String get connectClaudeStepCopy => 'Kami menyalin tautan server Omi';
-
-  @override
-  String get connectClaudeStepCopyBody => 'Tautan ada di papan klip saat Claude terbuka.';
 
   @override
   String get connectClaudeStepAdd => 'Tempelkan ke konektor kustom';
 
   @override
-  String get connectClaudeStepAddBody =>
-      'Claude akan membuka formulir Tambahkan konektor kustom. Beri nama Omi, lalu tempelkan tautannya.';
-
-  @override
   String get connectClaudeStepApprove => 'Ketuk Tambahkan, lalu Hubungkan, dan masuk ke Omi';
-
-  @override
-  String get connectClaudeStepApproveBody =>
-      'Gunakan akun yang sama seperti yang Anda gunakan di sini, lalu kembali. Kami akan memeriksa koneksi secara otomatis.';
 
   @override
   String get connectClaudeOpen => 'Salin Tautan dan Buka Claude';
@@ -16262,32 +16163,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get disconnectClaudeMessage => 'Claude tidak lagi dapat membaca memori, percakapan, atau tugas Omi Anda.';
 
   @override
-  String get connectAiPromptTitle => 'Gunakan Omi di AI yang sudah Anda pakai';
-
-  @override
-  String get connectAiPromptSubtitle => 'Hubungkan sekali, lalu tanyakan tentang percakapan, memori, dan tugas Anda.';
-
-  @override
-  String get connectAiPromptChatGptDetail => 'Sekali ketuk';
-
-  @override
-  String get connectAiPromptClaudeDetail => 'Sekitar satu menit';
-
-  @override
-  String get connectAiPromptNoAiTools => 'Saya Tidak Menggunakan Alat AI';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'Jika Claude meminta OAuth Client ID, masukkan $clientId dan biarkan client secret kosong.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return 'Anda dapat menghubungkan kapan saja di Pengaturan › $destination.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor, dan lainnya';
 
   @override
   String get connectAiPromptGearHint => 'Hubungkan ChatGPT, Claude, atau agen Anda kapan saja di Pengaturan.';
@@ -16716,10 +16594,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get connectAgentAddTitle => 'Tambah Agen';
 
   @override
-  String get connectAgentAddBody =>
-      'Beri nama agen yang ingin kamu hubungkan. Ia mendapat kuncinya sendiri, jadi kamu bisa melihat kapan terakhir ia memakai Omi dan mencabutnya secara terpisah.';
-
-  @override
   String get connectAgentAddHint => 'Claude Code, Codex, asisten saya…';
 
   @override
@@ -16737,12 +16611,6 @@ class AppLocalizationsId extends AppLocalizations {
   String connectAgentAddNameTaken(String name) {
     return 'Kamu sudah menghubungkan agen bernama $name. Buka dari daftar saja.';
   }
-
-  @override
-  String get connectAgentCopyKeyInstead => 'Tautan tidak bisa dibuka? Salin kunci saja';
-
-  @override
-  String get connectAgentCopyKeyHint => 'Untuk agen yang hanya menyimpan rahasia di brankas yang kamu isi sendiri.';
 
   @override
   String get connectAgentKeyCopiedNote =>
@@ -16763,22 +16631,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get connectAgentKeyWhat => 'Kunci';
 
   @override
-  String get connectAgentReconnect => 'Hubungkan ulang dengan tautan baru';
-
-  @override
-  String get connectAgentSignInSubtitle => 'Terhubung dengan login Omi';
-
-  @override
-  String connectAgentUsesConnection(String app) {
-    return 'Menggunakan koneksi $app kamu';
-  }
-
-  @override
   String get connectAgentYourAgents => 'Agen Lain';
-
-  @override
-  String get connectAgentYourAgentsSubtitle =>
-      'Agen coding dan agen apa pun yang mendukung MCP. Tambahkan sebanyak yang kamu mau.';
 
   @override
   String disconnectAgentQuestion(String name) {
@@ -16786,28 +16639,13 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
-  String get connectMuseSubtitle => 'Muse masuk ke Omi. Tidak ada kunci untuk disalin.';
-
-  @override
   String get connectMuseStepPrompt => 'Tempel prompt ke Muse';
-
-  @override
-  String get connectMuseStepPromptBody => 'Muse menyiapkan koneksi Omi dan meminta ID klien darimu.';
 
   @override
   String get connectMuseStepClientId => 'Masukkan ID klien Omi';
 
   @override
-  String connectMuseStepClientIdBody(String clientId) {
-    return 'Ketik $clientId saat Muse meminta, dan biarkan rahasia klien kosong.';
-  }
-
-  @override
   String get connectMuseStepApprove => 'Buka tautan dan masuk ke Omi';
-
-  @override
-  String get connectMuseStepApproveBody =>
-      'Muse mengirimkan tautan masuk. Setujui Omi dengan akun yang sama yang kamu pakai di sini, lalu kembali.';
 
   @override
   String get connectMuseCopyClientId => 'Salin ID klien';
@@ -16819,33 +16657,10 @@ class AppLocalizationsId extends AppLocalizations {
   String get homeAgentCardTitle => 'Hubungkan alat AI yang sudah Anda gunakan ke Omi';
 
   @override
-  String get homeAgentCardBody =>
-      'Hubungkan ChatGPT, Claude, atau agenmu sendiri agar bisa menjawab dari percakapan dan kenanganmu.';
-
-  @override
   String get onboardingAiToolsTitle => 'AI apa yang kamu gunakan?';
 
   @override
-  String get onboardingAiToolsSubtitle =>
-      'Omi bisa memberikan kenangan dan percakapanmu kepada mereka. Pilih semua yang sesuai.';
-
-  @override
-  String get onboardingAiToolsCoding => 'Agen coding';
-
-  @override
-  String get onboardingAiToolsPersonal => 'Agen pribadi';
-
-  @override
-  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
-
-  @override
   String get onboardingAiToolsOther => 'Lainnya';
-
-  @override
-  String get onboardingAiToolsConnect => 'Hubungkan sekarang';
-
-  @override
-  String get onboardingAiToolsLater => 'Nanti';
 
   @override
   String get connectAgentAgents => 'Agen';
@@ -16885,28 +16700,152 @@ class AppLocalizationsId extends AppLocalizations {
   String get connectAgentIntroTitle => 'Hubungkan Omi ke agen AI Anda';
 
   @override
-  String get connectAgentExampleNotifications => 'Contoh notifikasi';
+  String get onboardingAiToolsMemoryTitle => 'Beri AI Anda ingatan';
 
   @override
-  String get connectAgentPricingExample =>
-      'Alex menanyakan harga saat Anda menelepon. Mau saya kirimi dia pesan tindak lanjut?';
+  String get onboardingAgentExample1 => 'Priya minta faktur Halvorsen paling lambat Kamis. Buat drafnya?';
 
   @override
-  String get connectAgentGiftExample => 'Anda sempat menyebut Steam Deck untuk Sam. Mau saya bandingkan modelnya?';
+  String get onboardingAgentExample2 => 'Marcus mau bahas harga Selasa pukul 10. Kirim undangan?';
 
   @override
-  String get connectAgentChoose => 'Pilih agen';
+  String get onboardingAgentExample3 =>
+      'Kata Dana, perpanjangan bergantung pada perbaikan onboarding. Buat draf balasan?';
 
   @override
-  String get updateOmi => 'Perbarui Omi';
+  String get onboardingAgentExample4 => 'Kata Lena, acara tim pindah ke Asheville. Ubah reservasi hotel?';
 
   @override
-  String updateVersionReady(String version) {
-    return 'Versi $version siap';
-  }
+  String get onboardingAgentExample5 => 'Joon perlu kuesioner keamanan sebelum telepon dengan Acme. Mulai isi?';
 
   @override
-  String updateReadyToast(String version) {
-    return 'Omi $version siap';
-  }
+  String get onboardingAgentExample6 => 'Kata Ines, direksi mau data pelanggan yang berhenti, bukan omzet. Buat ulang?';
+
+  @override
+  String get onboardingAgentExample7 => 'Tom geser rapat 1:1 ke Rabu dan minta draf peta jalan sebelumnya.';
+
+  @override
+  String get onboardingAgentExample8 =>
+      'Kenji ingin daftar kandidat wawancara dipangkas menjadi lima paling lambat tanggal 14. Saya pilihkan?';
+
+  @override
+  String get onboardingAgentExample9 => 'Anda janji membalas Ben soal harga uji coba usai telepon. Buat draf?';
+
+  @override
+  String get onboardingAgentExample10 => 'Tim Rosa perlu rencana migrasi tertulis sebelum rapat tinjauan Senin.';
+
+  @override
+  String get onboardingAgentExample11 => 'Mia ulang tahun Sabtu. Dia sempat menyebut jaket biru. Carikan?';
+
+  @override
+  String get onboardingAgentExample12 => 'Nenek genap 90 tahun di bulan Juni. Ingatkan untuk meneleponnya pekan itu?';
+
+  @override
+  String get onboardingAgentExample13 => 'Jonah mau kit robot merah untuk ulang tahunnya. Carikan?';
+
+  @override
+  String get onboardingAgentExample14 => 'Resital Keiko Kamis pukul 18. Geser jadwal telepon Anda di jam yang sama?';
+
+  @override
+  String get onboardingAgentExample15 => 'Saudari Ravi datang Jumat. Mau ide makan malam untuk empat orang?';
+
+  @override
+  String get onboardingAgentExample16 => 'Hari jadi Anda tanggal 14. Anda bilang Maren mau pemutar piringan hitam.';
+
+  @override
+  String get onboardingAgentExample17 => 'Hana minta resep biang sourdough Anda. Kirimkan?';
+
+  @override
+  String get onboardingAgentExample18 => 'Ibu Anda genap 60 tahun di bulan April. Mulai susun rencana ke Kyoto?';
+
+  @override
+  String get onboardingAgentExample19 => 'Anda janji kirim foto Lebaran ke Noor. Bagikan sekarang?';
+
+  @override
+  String get onboardingAgentExample20 => 'Dev mendarat Jumat pukul 09.40. Anda bilang akan menjemputnya. Catat?';
+
+  @override
+  String get onboardingAgentExample21 => 'Tukang ledeng datang Selasa pukul 8–12. Kosongkan jadwal pagi itu?';
+
+  @override
+  String get onboardingAgentExample22 =>
+      'Kata montir, rem perlu diganti paling lambat Maret, biayanya US\$640. Ingatkan?';
+
+  @override
+  String get onboardingAgentExample23 => 'Bu Okafor bilang formulir karyawisata paling lambat Senin. Ingatkan?';
+
+  @override
+  String get onboardingAgentExample24 =>
+      'Kata pemilik, sewa naik jadi US\$1.850 per 1 Feb. Cek tanggal pemberitahuannya?';
+
+  @override
+  String get onboardingAgentExample25 => 'Anda bilang telur dan susu oat habis. Masukkan keduanya ke daftar?';
+
+  @override
+  String get onboardingAgentExample26 => 'Kata petugas, paspor Anda kedaluwarsa Mei. Mulai urus perpanjangannya?';
+
+  @override
+  String get onboardingAgentExample27 => 'Les piano pindah ke Kamis pukul 16.15. Geser jadwal jemput Maya?';
+
+  @override
+  String get onboardingAgentExample28 => 'Kata dokter hewan, Biscuit perlu vaksin 3 Maret. Buat janji?';
+
+  @override
+  String get onboardingAgentExample29 => 'Kantor perizinan tutup pukul 16 setiap Jumat. Datang Kamis saja?';
+
+  @override
+  String get onboardingAgentExample30 => 'Akuntan Anda perlu kuitansi paling lambat 31 Jan. Buatkan folder?';
+
+  @override
+  String get onboardingAgentExample31 => 'Anda ingin belajar bahasa Portugis. Jadwalkan 10 menit sehari?';
+
+  @override
+  String get onboardingAgentExample32 => 'Katanya ramen di Jalan Kelima paling enak di kota. Sudah saya simpan.';
+
+  @override
+  String get onboardingAgentExample33 => 'Anda menyebut maraton tiga kali pekan ini. Buatkan rencana latihan?';
+
+  @override
+  String get onboardingAgentExample34 =>
+      'Tiga orang rekomendasikan buku Kyoto yang sama. Sudah masuk daftar bacaan Anda.';
+
+  @override
+  String get onboardingAgentExample35 => 'Anda bilang akan menelepon balik ayah. Sisihkan 20 menit hari Minggu?';
+
+  @override
+  String get onboardingAgentExample36 => 'Saya simpan ide Anda saat jalan pulang, perpustakaan kecil di lobi.';
+
+  @override
+  String get onboardingAgentExample37 => 'Anda mau tanya Maya soal pekerjaan hari Kamis. Siapkan catatan?';
+
+  @override
+  String get onboardingAgentExample38 => 'Ringkasan kuliah memuat tiga gagasan utama dan pertanyaan Anda. Mau lihat?';
+
+  @override
+  String get onboardingAgentExample39 =>
+      'Saat makan malam, Anda bilang perjalanan ke Lisboa itu pada 2019, bukan 2018. Saya cek?';
+
+  @override
+  String get onboardingAgentExample40 => 'Saat jalan kaki, Anda janji kirim resep ke Jen. Kirim sekarang?';
+
+  @override
+  String get onboardingAgentExample41 => 'Putri Anda tiga kali bertanya soal bulan. Mau jawaban yang mudah dia pahami?';
+
+  @override
+  String get onboardingAgentExample42 => 'Anda menyebut kontraktor itu “pria yang bawa van”. Mau nomor teleponnya?';
+
+  @override
+  String get onboardingAgentExample43 => 'Di lorong Anda bilang, “Bahas lagi anggarannya Kamis.” Masukkan ke kalender?';
+
+  @override
+  String get onboardingAgentExample44 => 'Lari 5 km hari Sabtu masih jadi? Mau diingatkan pukul 06.30?';
+
+  @override
+  String get onboardingAgentExample45 => 'Anda bilang ke Ana perjalanan ke Berlin batal. Batalkan reservasi hotel?';
+
+  @override
+  String get onboardingAgentExample46 => 'Katanya resto Thailand tutup pukul 10. Sekarang 9.40. Telepon dulu?';
+
+  @override
+  String get onboardingAgentExample47 => 'Anda bilang kemangi mulai layu. Ingatkan untuk menyiramnya?';
 }

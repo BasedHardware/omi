@@ -253,6 +253,21 @@ class CaptureController extends ChangeNotifier
   int? _lastPendantPacket;
   int _endAudioRevision = 0;
   DateTime? _lastPendantPacketAt;
+  int? _lastPendantPacketUs;
+
+  /// Production clock for side effects that do not need a sample per packet.
+  /// Virtual tests inject [_nowOverride] and still observe every packet.
+  final Stopwatch _packetSideEffectClock = Stopwatch()..start();
+  int _custodySampleAtMs = -1000;
+  int _syncActivityAtMs = -60000;
+  DateTime? _batchSilenceNowCached;
+  int _batchSilenceNowAtMs = -1000;
+  bool _socketHealthSawForeground = false;
+  String? _socketHealthSampledId;
+
+  static const int _custodySampleIntervalMs = 1000;
+  static const int _syncActivityIntervalMs = 60000;
+  static const int _batchSilenceIntervalMs = 1000;
   EndCheckpoint? _pendingEnd;
   int _endCaptureGeneration = 0;
 
@@ -430,8 +445,16 @@ class CaptureController extends ChangeNotifier
   void addCaptureFrameListener(void Function(List<int>) listener) => _captureFrameListeners.add(listener);
   void removeCaptureFrameListener(void Function(List<int>) listener) => _captureFrameListeners.remove(listener);
   final _deviceAudioListeners = AudioTapListeners();
-  void addDeviceAudioListener(void Function(List<int> packet) listener) => _deviceAudioListeners.add(listener);
-  void removeDeviceAudioListener(void Function(List<int> packet) listener) => _deviceAudioListeners.remove(listener);
+  final List<void Function(List<int> packet)> _deviceAudioListenerRegistry = [];
+  void addDeviceAudioListener(void Function(List<int> packet) listener) {
+    _deviceAudioListenerRegistry.add(listener);
+    _deviceAudioListeners.add(listener);
+  }
+
+  void removeDeviceAudioListener(void Function(List<int> packet) listener) {
+    if (!_deviceAudioListenerRegistry.remove(listener)) return;
+    _deviceAudioListeners.remove(listener);
+  }
 
   /// Set by a first-run step that explains a short capture itself: holds the generic notice.
   bool suppressShortCaptureNotice = false;
@@ -1075,6 +1098,57 @@ class CaptureController extends ChangeNotifier
     }
   }
 
+  /// Background gap accounting is per packet (sub-second gaps count). Foreground
+  /// packets only clear that clock, so one sample per foreground stretch is enough.
+  void _sampleBackgroundSocketHealth(TranscriptSegmentSocketService? socket, String id) {
+    final background = _socketHealthBackground;
+    if (!background && _socketHealthSawForeground && _socketHealthSampledId == id) return;
+    final payload = _backgroundSocketHealth.frame(
+      _preferences.uid,
+      id,
+      background: background,
+      connected: socket?.state == SocketServiceState.connected,
+    );
+    if (socket != null) _sendBackgroundSocketHealth(socket, payload);
+    _socketHealthSampledId = id;
+    _socketHealthSawForeground = !background;
+  }
+
+  /// Packet index advances every frame. Freshness, custody, and sync-activity
+  /// stamps do not: at 100 pkt/s they were a DateTime each, and none of them
+  /// decides whether the audio is kept.
+  void _noteLivePendantPacket(int packetIndex) {
+    _lastPendantPacket = packetIndex;
+    _endAudioRevision++;
+    if (_nowOverride != null) {
+      _lastPendantPacketAt = _now();
+      CaptureContinuityMonitor.instance.onFrameInCustody();
+      SyncHealthWatchdog.instance.recordSyncActivity(source: 'ble_audio');
+      return;
+    }
+    _lastPendantPacketUs = _packetSideEffectClock.elapsedMicroseconds;
+    final elapsed = _packetSideEffectClock.elapsedMilliseconds;
+    if (elapsed - _custodySampleAtMs >= _custodySampleIntervalMs) {
+      _custodySampleAtMs = elapsed;
+      CaptureContinuityMonitor.instance.onFrameInCustody();
+    }
+    if (elapsed - _syncActivityAtMs >= _syncActivityIntervalMs) {
+      _syncActivityAtMs = elapsed;
+      SyncHealthWatchdog.instance.recordSyncActivity(source: 'ble_audio');
+    }
+  }
+
+  /// Silence-end resolution is seconds. A one-second production stamp cannot
+  /// fire the backstop early; virtual clocks keep [DateTime.now] per packet.
+  DateTime _batchSilenceNow() {
+    if (_nowOverride != null) return DateTime.now();
+    final elapsed = _packetSideEffectClock.elapsedMilliseconds;
+    final cached = _batchSilenceNowCached;
+    if (cached != null && elapsed - _batchSilenceNowAtMs < _batchSilenceIntervalMs) return cached;
+    _batchSilenceNowAtMs = elapsed;
+    return _batchSilenceNowCached = DateTime.now();
+  }
+
   bool _sessionTransportInterrupted = false;
   bool _socketCloseQueued = false;
 
@@ -1464,6 +1538,7 @@ class CaptureController extends ChangeNotifier
     _unansweredEndCheckpoint = null;
     _lastPendantPacket = null;
     _lastPendantPacketAt = null;
+    _lastPendantPacketUs = null;
     _liveSocketIdentity = null;
     _mobileStandardBatchAllowed = false;
     _mobileStandardBatch?.authorize(false);
@@ -2399,29 +2474,42 @@ class CaptureController extends ChangeNotifier
             _recordingDevice?.id != deviceId) {
           return;
         }
-        final snapshot = List<int>.from(value);
-        if (snapshot.isEmpty || snapshot.length < 3) return;
+        // One compact copy. The transport may reuse [value] after this callback.
+        final snapshot = BleDeviceSource.ownPacket(value);
+        if (snapshot.length < BleDeviceSource.headerSize) return;
         final packetIndex = snapshot[0] | (snapshot[1] << 8);
-        _lastPendantPacket = packetIndex;
-        _endAudioRevision++;
-        _lastPendantPacketAt = _now();
-        _deviceAudioListeners.emit(snapshot, deviceAudioTap);
-        CaptureContinuityMonitor.instance.onFrameInCustody();
+        _noteLivePendantPacket(packetIndex);
+        // Home recording has no device-audio tap. Skip the empty listener copy.
+        if (deviceAudioTap != null || _deviceAudioListenerRegistry.isNotEmpty) {
+          _deviceAudioListeners.emit(snapshot, deviceAudioTap);
+        }
 
         _metrics.addBleBytes(snapshot.length);
         _recordingTelemetry.observeAudio(snapshot.length);
-        // Pendant audio arriving on the phone is sync-activity evidence for
-        // the stall watchdog: the bytes are now on this phone's WAL (#15501).
-        SyncHealthWatchdog.instance.recordSyncActivity(source: 'ble_audio');
 
         final source = _activeSource;
-        final frames = source?.processBytes(snapshot) ?? [];
-        // A BLE packet has one headerless payload. WAL, upload and command
-        // buffering can share these owned bytes without another full copy.
-        final blePayload = source is BleDeviceSource && frames.length == 1 ? frames.single.payload : null;
+        final List<WalFrame> frames;
+        final List<int>? blePayload;
+        if (source is BleDeviceSource) {
+          final frame = BleDeviceSource.frameFor(snapshot);
+          if (frame == null) {
+            frames = const [];
+            blePayload = null;
+          } else {
+            // WAL, upload, and command audio share this view. It aliases
+            // [snapshot], which capture does not mutate.
+            frames = <WalFrame>[frame];
+            blePayload = frame.payload;
+          }
+        } else {
+          frames = source?.processBytes(snapshot) ?? const [];
+          blePayload = null;
+        }
 
         // Preserve preview for legacy device adapters that only expose their raw packet.
-        if (blePayload == null && snapshot.length > 3) _captureFrameListeners.emit(snapshot.sublist(3), null);
+        if (blePayload == null && snapshot.length > BleDeviceSource.headerSize) {
+          _captureFrameListeners.emit(Uint8List.sublistView(snapshot, BleDeviceSource.headerSize), null);
+        }
         bool voiceCommandSupported = _recordingDevice != null
             ? (_recordingDevice?.type == DeviceType.omi || _recordingDevice?.type == DeviceType.openglass)
             : false;
@@ -2430,27 +2518,21 @@ class CaptureController extends ChangeNotifier
         // frames that would be submitted later. Interactive onboarding still
         // receives command audio (its step-1 session runs while disabled).
         final collectCommandAudio = !_omiButtonActionsDisabled || deviceOnboardingProvider?.isOnboardingActive == true;
+        final routedPayload = blePayload ?? source?.getSocketPayload(snapshot) ?? snapshot;
         if (_voiceCommandSession != null && voiceCommandSupported && collectCommandAudio) {
-          final payload = blePayload ?? source?.getSocketPayload(snapshot) ?? snapshot.sublist(3);
-          _commandBytes.add(payload);
+          _commandBytes.add(routedPayload);
         }
 
         final socket = _socket;
         if (_socketHealthRecordingId case final id? when frames.isNotEmpty) {
-          final payload = _backgroundSocketHealth.frame(
-            _preferences.uid,
-            id,
-            background: _socketHealthBackground,
-            connected: socket?.state == SocketServiceState.connected,
-          );
-          if (socket != null) _sendBackgroundSocketHealth(socket, payload);
+          _sampleBackgroundSocketHealth(socket, id);
         }
 
         _consumeCaptureFrames(
           deviceId: deviceId,
           codec: codec,
           frames: frames,
-          payload: blePayload ?? source?.getSocketPayload(snapshot) ?? snapshot,
+          payload: routedPayload,
           journalEligible: blePayload != null,
           packetIndex: packetIndex,
           fragmentIndex: snapshot[2],
@@ -2533,8 +2615,14 @@ class CaptureController extends ChangeNotifier
 
   /// Pendant audio is arriving now (not a stale index from an earlier session).
   int? get _livePendantPacket {
-    final at = _lastPendantPacketAt;
-    if (_recordingDevice == null || at == null || _now().difference(at) > const Duration(seconds: 2)) return null;
+    if (_recordingDevice == null) return null;
+    if (_nowOverride != null) {
+      final at = _lastPendantPacketAt;
+      if (at == null || _now().difference(at) > const Duration(seconds: 2)) return null;
+      return _lastPendantPacket;
+    }
+    final us = _lastPendantPacketUs;
+    if (us == null || _packetSideEffectClock.elapsedMicroseconds - us > 2000000) return null;
     return _lastPendantPacket;
   }
 

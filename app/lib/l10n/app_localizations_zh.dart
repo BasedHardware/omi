@@ -223,34 +223,34 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tapSyncToStart => '点击同步以开始';
 
   @override
-  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+  String get pendantStopQuestionTitle => '您为什么停止佩戴吊坠？';
 
   @override
-  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+  String get pendantStopReasonUncomfortable => '佩戴不舒适';
 
   @override
-  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+  String get pendantStopReasonHabit => '忘记佩戴，或一直没养成习惯';
 
   @override
-  String get pendantStopReasonCharging => 'Charging is a hassle';
+  String get pendantStopReasonCharging => '充电很麻烦';
 
   @override
-  String get pendantStopReasonValue => 'Not useful enough';
+  String get pendantStopReasonValue => '不够实用';
 
   @override
-  String get pendantStopReasonDevice => 'A device problem';
+  String get pendantStopReasonDevice => '设备问题';
 
   @override
-  String get pendantStopReasonOther => 'Other';
+  String get pendantStopReasonOther => '其他';
 
   @override
-  String get pendantStopOptionalNote => 'Add a note (optional)';
+  String get pendantStopOptionalNote => '添加备注（可选）';
 
   @override
-  String get pendantStopSendNote => 'Send note';
+  String get pendantStopSendNote => '发送备注';
 
   @override
-  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+  String get pendantStopQuestionThanks => '感谢您分享反馈';
 
   @override
   String get pendantNotConnected => '设备未连接。连接以同步。';
@@ -1442,9 +1442,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get payYourSttProvider => '在 Omi 中免费。你直接向转录服务商付费。';
-
-  @override
-  String get freeMinutesMonth => '包含 300 免费分钟/月。';
 
   @override
   String get omiUnlimited => 'Omi 无限版';
@@ -11763,6 +11760,19 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => '更新 Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return '版本 $version 已就绪';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version 已就绪';
+  }
+
+  @override
   String get updateAvailableTitle => '有可用更新';
 
   @override
@@ -13133,9 +13143,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connectAnAgent => '连接智能体';
 
   @override
-  String get connectAnAgentSubtitle => '获取适用于 Claude、ChatGPT、Codex 或任何智能体的设置提示词';
-
-  @override
   String syncCardSyncingAmount(String amount) {
     return '正在同步 $amount 的音频';
   }
@@ -13368,27 +13375,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get activityAttentionSemantics => '活动，需要关注';
 
   @override
-  String get connectAgentHeadline => '在 ChatGPT 和你的 AI 智能体中使用 Omi 记忆';
-
-  @override
-  String get connectAgentIntro => '只需连接一次，之后就能向它们询问你的对话、回忆和任务。';
-
-  @override
-  String get connectAgentOneTap => '一键连接';
-
-  @override
-  String get connectAgentComputerAgents => '拥有自己电脑的智能体';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle => 'Muse 通过登录连接。其他智能体会收到一条专属的提示词和密钥，并以安全方式发送。';
-
-  @override
-  String get connectAgentOtherAgent => '其他智能体';
-
-  @override
-  String get connectAgentKeyActive => '密钥有效';
-
-  @override
   String connectAgentLastUsed(String time) {
     return '上次使用：$time';
   }
@@ -13406,25 +13392,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connectChatGptTitle => '连接 ChatGPT';
 
   @override
-  String get connectChatGptSubtitle => '大约需要 30 秒。你在 ChatGPT 中批准后，手机和电脑上都能使用。';
-
-  @override
   String get connectChatGptStepOpen => '我们会在 ChatGPT 中打开 Omi';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPT 会直接打开 Omi 应用页面。';
 
   @override
   String get connectChatGptStepApprove => '点按“连接”，然后登录 Omi';
 
   @override
-  String get connectChatGptStepApproveBody => '请使用与此处相同的账号。';
-
-  @override
   String get connectChatGptStepReturn => '返回 Omi';
-
-  @override
-  String get connectChatGptStepReturnBody => '我们会自动检查连接。';
 
   @override
   String get openChatGpt => '打开 ChatGPT';
@@ -13462,23 +13436,9 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return '粘贴一条提示词，$name 会在自己的电脑上设置好 Omi。';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle => '粘贴一条提示词，你的智能体会在自己的电脑上设置好 Omi。';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return '已创建密钥“$name”';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody => '提示词里是一次性链接，而不是密钥本身。链接只能打开一次，1 小时后失效。你可以随时在这里撤销密钥。';
-
-  @override
-  String get connectAgentPreparing => '正在生成密钥和安全链接…';
 
   @override
   String get connectAgentPrepareFailed => '无法生成密钥。请检查网络连接后重试。';
@@ -13487,16 +13447,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get copyPrompt => '复制提示词';
 
   @override
-  String get connectAgentNewLink => '链接已过期？重新生成';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name 已连接';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$name 持有一个 Omi 密钥。撤销它即可切断访问，之后随时可以重新连接。';
   }
 
   @override
@@ -13510,40 +13462,10 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => '询问这段对话';
-
-  @override
-  String get askAboutConversationSubtitle => '打开 ChatGPT 并填好你的问题。它会通过 Omi 查找这段对话，无需粘贴转录内容。';
-
-  @override
-  String get askYourQuestion => '你的问题';
-
-  @override
-  String get askSuggestFollowUp => '根据这段对话起草一封跟进邮件。';
-
-  @override
-  String get askSuggestCommitments => '我在这段对话中承诺了什么？';
-
-  @override
-  String get askSuggestDoc => '把这段对话整理成一份简短文档。';
-
-  @override
-  String get askInChatGpt => '问 ChatGPT';
-
-  @override
-  String get copyForAnyApp => '复制到任意应用';
-
-  @override
-  String get askConnectChatGptFirst => '只需连接一次 ChatGPT，即可询问你的对话。';
-
-  @override
   String get reconnect => '重新连接';
 
   @override
   String get chatGptNeedsReconnect => '需要更多权限。重新连接以修复。';
-
-  @override
-  String get connectAgentWaiting => '正在等待 Agent 使用其密钥';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -15938,25 +15860,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connectClaudeTitle => '连接 Claude';
 
   @override
-  String get connectClaudeSubtitle => '大约需要一分钟。只需在 Claude 中添加一次 Omi，就能在手机和电脑上使用。';
-
-  @override
   String get connectClaudeStepCopy => '我们会复制 Omi 的服务器链接';
-
-  @override
-  String get connectClaudeStepCopyBody => '打开 Claude 时，链接已在剪贴板中。';
 
   @override
   String get connectClaudeStepAdd => '将链接粘贴到自定义连接器中';
 
   @override
-  String get connectClaudeStepAddBody => 'Claude 会打开“Add custom connector”表单。将其命名为 Omi，然后粘贴链接。';
-
-  @override
   String get connectClaudeStepApprove => '点击 Add，再点击 Connect，然后登录 Omi';
-
-  @override
-  String get connectClaudeStepApproveBody => '使用你在此处使用的同一账号，然后返回。我们会自动检查连接。';
 
   @override
   String get connectClaudeOpen => '复制链接并打开 Claude';
@@ -15971,32 +15881,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get disconnectClaudeMessage => 'Claude 将无法再读取你的 Omi 记忆、对话或任务。';
 
   @override
-  String get connectAiPromptTitle => '将 Omi 接入你正在使用的 AI';
-
-  @override
-  String get connectAiPromptSubtitle => '连接一次，即可询问有关对话、记忆和任务的内容。';
-
-  @override
-  String get connectAiPromptChatGptDetail => '一键即可';
-
-  @override
-  String get connectAiPromptClaudeDetail => '大约一分钟';
-
-  @override
-  String get connectAiPromptNoAiTools => '我不使用 AI 工具';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return '如果 Claude 要求填写 OAuth Client ID，请输入 $clientId，并将 client secret 留空。';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return '你可以随时在“设置”›“$destination”中连接。';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code、Codex、Cursor 等';
 
   @override
   String get connectAiPromptGearHint => '你可以随时在“设置”中连接 ChatGPT、Claude 或你的智能体。';
@@ -16413,9 +16300,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connectAgentAddTitle => '添加智能体';
 
   @override
-  String get connectAgentAddBody => '为想连接的智能体命名。它会有自己的密钥，因此你可以查看它上次使用 Omi 的时间，并单独撤销。';
-
-  @override
   String get connectAgentAddHint => 'Claude Code、Codex、我的助手…';
 
   @override
@@ -16435,12 +16319,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get connectAgentCopyKeyInstead => '无法打开链接？改为复制密钥';
-
-  @override
-  String get connectAgentCopyKeyHint => '适用于只把机密保存在你手动填写的保管库中的智能体。';
-
-  @override
   String get connectAgentKeyCopiedNote => '密钥已复制。请仅将其粘贴到智能体的机密保管库中，然后清空剪贴板。';
 
   @override
@@ -16458,21 +16336,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connectAgentKeyWhat => '密钥';
 
   @override
-  String get connectAgentReconnect => '使用新链接重新连接';
-
-  @override
-  String get connectAgentSignInSubtitle => '通过 Omi 登录连接';
-
-  @override
-  String connectAgentUsesConnection(String app) {
-    return '使用你的 $app 连接';
-  }
-
-  @override
   String get connectAgentYourAgents => '其他智能体';
-
-  @override
-  String get connectAgentYourAgentsSubtitle => '支持编程智能体以及任何支持 MCP 的智能体，想加多少就加多少。';
 
   @override
   String disconnectAgentQuestion(String name) {
@@ -16480,27 +16344,13 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get connectMuseSubtitle => 'Muse 通过登录连接 Omi，无需复制密钥。';
-
-  @override
   String get connectMuseStepPrompt => '将提示词粘贴到 Muse';
-
-  @override
-  String get connectMuseStepPromptBody => 'Muse 会设置 Omi 连接，并要求你提供客户端 ID。';
 
   @override
   String get connectMuseStepClientId => '输入 Omi 的客户端 ID';
 
   @override
-  String connectMuseStepClientIdBody(String clientId) {
-    return '在 Muse 询问时输入 $clientId，并将客户端密钥留空。';
-  }
-
-  @override
   String get connectMuseStepApprove => '打开链接并登录 Omi';
-
-  @override
-  String get connectMuseStepApproveBody => 'Muse 会向你发送登录链接。请使用你在此处使用的同一账号授权 Omi，然后返回。';
 
   @override
   String get connectMuseCopyClientId => '复制客户端 ID';
@@ -16512,31 +16362,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get homeAgentCardTitle => '将您已在使用的 AI 工具连接到 Omi';
 
   @override
-  String get homeAgentCardBody => '连接 ChatGPT、Claude 或你自己的智能体，让它能基于你的对话和记忆作答。';
-
-  @override
   String get onboardingAiToolsTitle => '你在使用哪款 AI？';
 
   @override
-  String get onboardingAiToolsSubtitle => 'Omi 可以将你的记忆和对话提供给它们。请选择所有适用项。';
-
-  @override
-  String get onboardingAiToolsCoding => '编程智能体';
-
-  @override
-  String get onboardingAiToolsPersonal => '个人智能体';
-
-  @override
-  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
-
-  @override
   String get onboardingAiToolsOther => '其他';
-
-  @override
-  String get onboardingAiToolsConnect => '立即连接';
-
-  @override
-  String get onboardingAiToolsLater => '稍后';
 
   @override
   String get connectAgentAgents => '智能体';
@@ -16576,27 +16405,146 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connectAgentIntroTitle => '将 Omi 连接到你的 AI 智能体';
 
   @override
-  String get connectAgentExampleNotifications => '通知示例';
+  String get onboardingAiToolsMemoryTitle => '让你的 AI 拥有记忆';
 
   @override
-  String get connectAgentPricingExample => 'Alex 在通话中问到了价格。要我给他发条消息跟进吗？';
+  String get onboardingAgentExample1 => '普里娅想在周四前收到 Halvorsen 的发票。要我拟一份吗？';
 
   @override
-  String get connectAgentGiftExample => '你提到想送 Sam 一台 Steam Deck。要我比较一下各款机型吗？';
+  String get onboardingAgentExample2 => '马库斯想周二 10 点开电话会谈定价。要发邀请吗？';
 
   @override
-  String get connectAgentChoose => '选择智能体';
+  String get onboardingAgentExample3 => '达娜说，能否续约就看新手引导能不能修好。要我起草回复吗？';
 
   @override
-  String get updateOmi => '更新 Omi';
+  String get onboardingAgentExample4 => '莉娜说，团队外出活动改到阿什维尔了。要重新订酒店吗？';
 
   @override
-  String updateVersionReady(String version) {
-    return '版本 $version 已就绪';
-  }
+  String get onboardingAgentExample5 => '俊需要在和 Acme 通话前拿到安全问卷。要开始填吗？';
 
   @override
-  String updateReadyToast(String version) {
-    return 'Omi $version 已就绪';
-  }
+  String get onboardingAgentExample6 => '伊内斯说董事会要看客户流失数据，不是营收。要重做报表吗？';
+
+  @override
+  String get onboardingAgentExample7 => '汤姆把你们的一对一会议改到周三，想先看路线图草案。';
+
+  @override
+  String get onboardingAgentExample8 => '健二想最迟 14 日把面试名单缩到 5 人。要我筛选吗？';
+
+  @override
+  String get onboardingAgentExample9 => '你答应通话后给本回复试点报价。要我起草吗？';
+
+  @override
+  String get onboardingAgentExample10 => '罗莎的团队需要在周一评审前拿到书面迁移方案。';
+
+  @override
+  String get onboardingAgentExample11 => '米娅周六过生日，她提到过一件蓝色夹克。要我找找吗？';
+
+  @override
+  String get onboardingAgentExample12 => '奶奶 6 月满 90 岁。要我提醒你在生日那周给她打电话吗？';
+
+  @override
+  String get onboardingAgentExample13 => '乔纳想要一套红色机器人组装套件当生日礼物。要我找找吗？';
+
+  @override
+  String get onboardingAgentExample14 => '惠子周四晚上 6 点演出。要把你晚上 6 点的通话改个时间吗？';
+
+  @override
+  String get onboardingAgentExample15 => '拉维的姐妹周五来访。要我推荐几道适合四人吃的晚餐菜吗？';
+
+  @override
+  String get onboardingAgentExample16 => '你们的纪念日是 14 号。你说玛伦想要一台唱片机。';
+
+  @override
+  String get onboardingAgentExample17 => '哈娜想要你的酸种酵头配方。要我发给她吗？';
+
+  @override
+  String get onboardingAgentExample18 => '你妈妈 4 月满 60 岁。要我开始计划京都之旅吗？';
+
+  @override
+  String get onboardingAgentExample19 => '你答应给努尔发开斋节的照片。现在发吗？';
+
+  @override
+  String get onboardingAgentExample20 => '德夫周五 9:40 落地，你说要去接机。要加到日历吗？';
+
+  @override
+  String get onboardingAgentExample21 => '水管工周二上午 8 点到 12 点之间来。要把那天上午留出来吗？';
+
+  @override
+  String get onboardingAgentExample22 => '修车师傅说刹车得在 3 月前修好，费用是 640 美元。要设提醒吗？';
+
+  @override
+  String get onboardingAgentExample23 => '奥卡福老师说，校外活动表最迟周一交。要设提醒吗？';
+
+  @override
+  String get onboardingAgentExample24 => '房东说 2 月 1 日起房租涨到 1,850 美元。要查一下通知日期吗？';
+
+  @override
+  String get onboardingAgentExample25 => '你说鸡蛋和燕麦奶都没了。要把这两样加到购物清单吗？';
+
+  @override
+  String get onboardingAgentExample26 => '办事员说你的护照 5 月到期。要开始办换发手续吗？';
+
+  @override
+  String get onboardingAgentExample27 => '钢琴课改到每周四下午 4:15。要调整接玛雅的时间吗？';
+
+  @override
+  String get onboardingAgentExample28 => '兽医说饼干 3 月 3 日该打疫苗了。要预约吗？';
+
+  @override
+  String get onboardingAgentExample29 => '许可证办理处周五下午 4 点关门。改周四去吗？';
+
+  @override
+  String get onboardingAgentExample30 => '会计最迟 1 月 31 日要收到收据。要建个文件夹吗？';
+
+  @override
+  String get onboardingAgentExample31 => '你说想学葡萄牙语。要每天留出 10 分钟吗？';
+
+  @override
+  String get onboardingAgentExample32 => '你说第五大道那家拉面店是全城最好吃的。我已经存好了。';
+
+  @override
+  String get onboardingAgentExample33 => '你这周提了三次马拉松。要我做个训练计划吗？';
+
+  @override
+  String get onboardingAgentExample34 => '三个人推荐了同一本讲京都的书。我已把它加到你的书单。';
+
+  @override
+  String get onboardingAgentExample35 => '你说要给爸爸回电话。要在周日留出 20 分钟吗？';
+
+  @override
+  String get onboardingAgentExample36 => '我保存了你走路回家时的点子：在大堂设个迷你图书馆。';
+
+  @override
+  String get onboardingAgentExample37 => '你想周四问玛雅那份工作的事。要我准备点笔记吗？';
+
+  @override
+  String get onboardingAgentExample38 => '讲座摘要里有三个要点，还有你问的问题。要看看吗？';
+
+  @override
+  String get onboardingAgentExample39 => '你吃晚饭时说，去里斯本是 2019 年，不是 2018 年。要我查证吗？';
+
+  @override
+  String get onboardingAgentExample40 => '散步时你答应把食谱发给珍。现在发吗？';
+
+  @override
+  String get onboardingAgentExample41 => '你女儿问了三次关于月亮的事。要我写个孩子能懂的答案吗？';
+
+  @override
+  String get onboardingAgentExample42 => '你管那位承包商叫“开面包车的那个人”。要他的号码吗？';
+
+  @override
+  String get onboardingAgentExample43 => '你在走廊说：“周四再聊预算吧。”要加到日历吗？';
+
+  @override
+  String get onboardingAgentExample44 => '你说周六要跑 5 公里。还跑吗？要设个 6:30 的提醒吗？';
+
+  @override
+  String get onboardingAgentExample45 => '你跟安娜说柏林之行取消了。要取消酒店预留吗？';
+
+  @override
+  String get onboardingAgentExample46 => '你说那家泰餐馆晚上 10 点关门。现在 9:40，要先打个电话吗？';
+
+  @override
+  String get onboardingAgentExample47 => '你说罗勒蔫了。要我提醒你浇水吗？';
 }
