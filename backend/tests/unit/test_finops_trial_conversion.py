@@ -282,3 +282,24 @@ def test_preserve_existing_plan_trials_keeps_prior_values_on_skipped_pull():
     assert merged[0]['trial_conversion_rate'] == pytest.approx(0.53)
     assert merged[0]['trial_credit_usd_day'] == pytest.approx(275.25)
     assert merged[0]['mrr_usd'] == 50000.0
+
+
+def test_preserve_existing_plan_trials_fails_closed_on_query_error():
+    loader = load('load_bigquery')
+    plan_rows = [
+        {
+            'date': '2026-11-10',
+            'plan': 'unlimited_v2',
+            'mrr_usd': 50000.0,
+            'standard_trialing_subs': None,
+            'long_trialing_subs': None,
+            'trial_conversion_rate': None,
+            'trial_credit_usd_day': None,
+        }
+    ]
+
+    def boom(args, stdin=None):
+        raise SystemExit('bq query failed')
+
+    with pytest.raises(SystemExit, match='bq query failed'):
+        loader.preserve_existing_plan_trials(plan_rows, ['2026-11-10'], boom)

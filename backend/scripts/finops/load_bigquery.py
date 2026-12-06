@@ -935,11 +935,8 @@ def preserve_existing_plan_trials(plan_rows: list[dict], dates: list[str], bq_fn
         "WHERE date IN ({in_list}) "
         "GROUP BY date"
     ).format(p=PROJECT, ds=DATASET, in_list=in_list)
-    try:
-        raw_json = bq_fn(["query", "--use_legacy_sql=false", "--format=json"], stdin=sql)
-        prior = {row["date"]: row for row in json.loads(raw_json or "[]") if row.get("date")}
-    except (SystemExit, ValueError):
-        return plan_rows
+    raw_json = bq_fn(["query", "--use_legacy_sql=false", "--format=json"], stdin=sql)
+    prior = {row["date"]: row for row in json.loads(raw_json or "[]") if row.get("date")}
     if not prior:
         return plan_rows
     out = []
