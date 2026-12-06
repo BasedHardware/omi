@@ -343,8 +343,7 @@ final captureScenarios = <AuditScenario>[
     id: 'home-capture-link-stall',
     title: 'Pendant recording, link stalled',
     page: _home,
-    state: 'The pendant streams, but the BLE link stalled: Home shows no banner; the bell\'s amber '
-        'dot is the only signal, and Activity lists the stall',
+    state: 'The pendant streams, but the BLE link stalled: Home shows no banner; Activity in Settings lists the stall',
     run: (a) {
       _seedVisibleWedgeEpisode();
       return _runHome(a, AuditLive.pendant, pendantConnected: true);
@@ -416,7 +415,7 @@ final captureScenarios = <AuditScenario>[
       expect(find.byKey(const Key('activity_attention_capture_link')), findsOneWidget);
       expect(find.byKey(const Key('activity_attention_storage')), findsOneWidget);
       expect(find.byKey(const Key('activity_attention_upload_stalled')), findsOneWidget);
-      await a.shot('Open the bell: capture problems sit under Needs attention');
+      await a.shot('Open Activity: capture problems sit under Needs attention');
     },
   ),
   AuditScenario(
@@ -455,7 +454,7 @@ final captureScenarios = <AuditScenario>[
       expect(find.text("Omi isn't syncing"), findsOneWidget);
       // The only capture problem: no other attention row shares the section.
       expect(find.byKey(const Key('activity_attention_upload_stalled')), findsNothing);
-      await a.shot('Open the bell: the sustained sync stall sits under Needs attention');
+      await a.shot('Open Activity: the sustained sync stall sits under Needs attention');
     },
   ),
   AuditScenario(

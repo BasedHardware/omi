@@ -16889,4 +16889,19 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get deviceLinkNotNearbyHint => 'Padėkite arčiau arba patikrinkite, ar jis įkrautas';
+
+  @override
+  String get connectAgentIntroTitle => 'Prijunkite Omi prie savo DI agentų';
+
+  @override
+  String get connectAgentExampleNotifications => 'Pranešimų pavyzdžiai';
+
+  @override
+  String get connectAgentPricingExample => 'Per pokalbį Aleksas klausė apie kainas. Ar parašyti jam apie tai?';
+
+  @override
+  String get connectAgentGiftExample => 'Minėjote Steam Deck dovaną Semui. Ar palyginti modelius?';
+
+  @override
+  String get connectAgentChoose => 'Pasirinkti agentą';
 }

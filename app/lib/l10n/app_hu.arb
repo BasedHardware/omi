@@ -5160,5 +5160,10 @@
     "deviceLinkNotConnected": "Nincs csatlakoztatva",
     "deviceLinkNotConnectedSince": "{time} óta nincs csatlakoztatva",
     "deviceLinkNotNearby": "{device} nincs a közelben",
-    "deviceLinkNotNearbyHint": "Hozd közelebb, vagy ellenőrizd, hogy fel van-e töltve"
+    "deviceLinkNotNearbyHint": "Hozd közelebb, vagy ellenőrizd, hogy fel van-e töltve",
+    "connectAgentIntroTitle": "Kapcsold össze az Omit az AI-ügynökeiddel",
+    "connectAgentExampleNotifications": "Példák értesítésekre",
+    "connectAgentPricingExample": "Alex az árakról kérdezett a hívásotok során. Írjak neki erről?",
+    "connectAgentGiftExample": "Említetted, hogy Samnek Steam Decket vennél. Összehasonlítsam a modelleket?",
+    "connectAgentChoose": "Válassz ügynököt"
 }

@@ -16875,4 +16875,20 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get deviceLinkNotNearbyHint => 'اسے قریب لائیں، یا چیک کریں کہ یہ چارج ہے';
+
+  @override
+  String get connectAgentIntroTitle => 'Omi کو اپنے AI ایجنٹس سے جوڑیں';
+
+  @override
+  String get connectAgentExampleNotifications => 'اطلاعات کی مثالیں';
+
+  @override
+  String get connectAgentPricingExample =>
+      'ایلکس نے کال پر قیمتوں کے بارے میں پوچھا تھا۔ کیا میں اس بارے میں انہیں پیغام بھیج دوں؟';
+
+  @override
+  String get connectAgentGiftExample => 'آپ نے سیم کے لیے Steam Deck کا ذکر کیا تھا۔ کیا میں ماڈلز کا موازنہ کروں؟';
+
+  @override
+  String get connectAgentChoose => 'ایک ایجنٹ منتخب کریں';
 }

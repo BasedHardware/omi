@@ -16981,4 +16981,20 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get deviceLinkNotNearbyHint => 'Φέρτε το κοντά ή ελέγξτε αν είναι φορτισμένο';
+
+  @override
+  String get connectAgentIntroTitle => 'Συνδέστε το Omi με τους πράκτορες τεχνητής νοημοσύνης σας';
+
+  @override
+  String get connectAgentExampleNotifications => 'Παραδείγματα ειδοποιήσεων';
+
+  @override
+  String get connectAgentPricingExample =>
+      'Ο Άλεξ ρώτησε για τις τιμές στην κλήση σας. Να του στείλω μήνυμα σχετικά με αυτό;';
+
+  @override
+  String get connectAgentGiftExample => 'Αναφέρατε ένα Steam Deck για τον Σαμ. Να συγκρίνω τα μοντέλα;';
+
+  @override
+  String get connectAgentChoose => 'Επιλέξτε πράκτορα';
 }

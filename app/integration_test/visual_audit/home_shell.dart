@@ -7,8 +7,6 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
-import 'package:omi/pages/activity/activity_bell_button.dart';
-import 'package:omi/pages/activity/activity_seen.dart';
 import 'package:omi/pages/home/home_content.dart';
 import 'package:omi/pages/home/widgets/battery_info_widget.dart';
 import 'package:omi/pages/home/widgets/home_tab_switcher.dart';
@@ -56,22 +54,18 @@ ConversationProvider seededHomeConversationProvider({List<ServerConversation>? i
     ..groupConversationsByDate();
 }
 
-/// Home as HomePage lays it out: header (device chip, calendar, search, bell, Settings gear),
+/// Home as HomePage lays it out: header (device chip, calendar, search, Settings gear),
 /// Home | Tasks switcher, real [HomeContentPage] (including [HomePromptSlot] and the conversation
 /// list), and the floating Ask Omi bar.
 class HomeRenderShell extends StatefulWidget {
   const HomeRenderShell({
     super.key,
     this.tasks,
-    this.activitySeen,
     this.requestInitialLoad = true,
   });
 
   /// The Tasks page to show instead of Home (no Ask Omi bar there).
   final Widget? tasks;
-
-  /// The activity bell's seen state; null uses the app's default.
-  final ActivitySeen? activitySeen;
 
   /// Mirrors [HomeContentPage.requestInitialLoad]. Callers that seed [ConversationProvider]
   /// directly pass false; visual audit scenarios backed by the loopback fixture server keep true.
@@ -124,7 +118,6 @@ class _HomeRenderShellState extends State<HomeRenderShell> {
               onTap: () {},
               icon: Icon(Icons.search, size: 20, color: OmiColors.textSecondary),
             ),
-            ActivityBellButton(seen: widget.activitySeen),
             HeaderCircleButton(
               key: _settingsGearKey,
               semanticLabel: 'Settings',

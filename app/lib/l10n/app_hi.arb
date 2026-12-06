@@ -5064,5 +5064,10 @@
     "deviceLinkNotConnected": "कनेक्ट नहीं है",
     "deviceLinkNotConnectedSince": "{time} से कनेक्ट नहीं है",
     "deviceLinkNotNearby": "{device} आस-पास नहीं है",
-    "deviceLinkNotNearbyHint": "इसे पास लाएँ या जांचें कि यह चार्ज है"
+    "deviceLinkNotNearbyHint": "इसे पास लाएँ या जांचें कि यह चार्ज है",
+    "connectAgentIntroTitle": "Omi को अपने AI एजेंटों से जोड़ें",
+    "connectAgentExampleNotifications": "सूचनाओं के उदाहरण",
+    "connectAgentPricingExample": "कॉल पर एलेक्स ने कीमतों के बारे में पूछा था। क्या मैं उन्हें इस बारे में एक संदेश भेजूँ?",
+    "connectAgentGiftExample": "आपने सैम के लिए Steam Deck का ज़िक्र किया था। क्या मैं अलग-अलग मॉडल की तुलना करूँ?",
+    "connectAgentChoose": "एक एजेंट चुनें"
 }

@@ -3,11 +3,14 @@
 import asyncio
 import hashlib
 import struct
+from dataclasses import replace
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 from tests.unit.test_audio_durable_outbox import host, remote
+from utils import omi_flags
 from utils.capture import shared_receipts as receipts
 from utils.other.live_audio_archive import LiveAudioArchive
 
@@ -16,8 +19,14 @@ ROOT = 'a510fb4e-c653-4be0-87b6-a70aca0bd699'
 
 @pytest.mark.parametrize('codec', ['opus', 'pcm16'])
 def test_commits_partial_ranges_and_recovers_the_exact_wal(remote, monkeypatch, codec):
-    monkeypatch.setenv('AUDIO_CUSTODY_FRAMED_PERCENT', '100')
-    monkeypatch.setattr(receipts, 'check_read', lambda uid, conversation: True)
+    monkeypatch.setenv('AUDIO_CUSTODY_FRAMED_PERCENT', '0')
+    key = 'shared_capture_receipts'
+    rule = omi_flags.FlagRule(key=key, active=True, allow_uids=frozenset({'owner'}), surfaces=('mobile',))
+    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(1, {key: rule}))
+    monkeypatch.setattr(receipts.users, 'get_user_private_cloud_sync_enabled', lambda uid: True)
+    monkeypatch.setattr(receipts, 'get_firestore_client', lambda: None)
+    fence = Mock()
+    monkeypatch.setattr(receipts, 'assert_batch_write_allowed', fence)
     listener = host()
     listener.request.codec = codec
     listener.request.websocket.query_params['capture_receipts'] = '1'
@@ -45,7 +54,9 @@ def test_commits_partial_ranges_and_recovers_the_exact_wal(remote, monkeypatch, 
 
     q = receipts.ReceiptQuery(conversation='conversation', root=ROOT, epoch=1, first=0, count=len(frames), hour=0)
     assert receipts.probe('owner', q) == [[0, 150]]
+    fence.assert_called_once_with(None, None, 'owner', conversation_ids=('conversation',), allow_token_mint=False)
     assert receipts.probe('other', q) == []
+    assert fence.call_count == 1
     assert receipts.probe('owner', q.model_copy(update={'epoch': 2})) == []
     original = wire(frames)
     sparse = wire([b''] * 150 + frames[150:])
@@ -60,6 +71,30 @@ def test_commits_partial_ranges_and_recovers_the_exact_wal(remote, monkeypatch, 
     media.data = b'corrupt'
     with pytest.raises(ValueError, match='media checksum'):
         receipts.recover('owner', q, sparse, digest)
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        dict(active=False),
+        dict(deny_uids={'owner'}),
+        dict(allow_uids=set(), rollout_percentage=100),
+        dict(surfaces=('web-app',)),
+        dict(platforms=('ios',)),
+    ],
+)
+def test_server_receipt_pilot_requires_explicit_mobile_admission(monkeypatch, change):
+    key = 'shared_capture_receipts'
+    rule = omi_flags.FlagRule(key=key, active=True, allow_uids=frozenset({'owner'}), surfaces=('mobile',))
+    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(1, {key: replace(rule, **change)}))
+    assert not omi_flags.admits_shared_capture_receipts('owner')
+
+
+def test_receipt_opt_out_stops_sync_before_any_media_read(monkeypatch):
+    monkeypatch.setenv('AUDIO_CUSTODY_FRAMED_PERCENT', '0')
+    monkeypatch.setattr(omi_flags, 'admits_shared_capture_receipts', lambda uid: True)
+    monkeypatch.setattr(receipts.users, 'get_user_private_cloud_sync_enabled', lambda uid: False)
+    assert not receipts.check_read('owner', 'conversation')
 
 
 def test_mixed_epochs_or_missing_source_do_not_publish_a_contiguous_pack():

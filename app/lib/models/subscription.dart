@@ -158,6 +158,8 @@ class Subscription {
   final PlanType plan;
   final SubscriptionStatus status;
   final int? currentPeriodEnd;
+  final int? trialStart;
+  final int? trialEnd;
   final String? stripeSubscriptionId;
   final String? currentPriceId;
   final List<String> features;
@@ -176,6 +178,8 @@ class Subscription {
     required this.plan,
     required this.status,
     this.currentPeriodEnd,
+    this.trialStart,
+    this.trialEnd,
     this.stripeSubscriptionId,
     this.currentPriceId,
     this.features = const [],
@@ -186,6 +190,27 @@ class Subscription {
     this.provider,
     this.prepaid = false,
   }) : limits = limits ?? PlanLimits();
+
+  /// Stable key for this trial while the Home guide can be shown.
+  DateTime? get homeGuideTrialStartedAt => homeGuideTrialStartedAtOn(DateTime.now());
+
+  DateTime? homeGuideTrialStartedAtOn(DateTime now) {
+    final start = trialStart;
+    final end = trialEnd;
+    final seconds = now.millisecondsSinceEpoch ~/ 1000;
+    if (status != SubscriptionStatus.active ||
+        !plan.isPaid ||
+        prepaid ||
+        start == null ||
+        end == null ||
+        start <= 0 ||
+        seconds < start ||
+        seconds >= end ||
+        seconds - start >= const Duration(hours: 72).inSeconds) {
+      return null;
+    }
+    return DateTime.fromMillisecondsSinceEpoch(start * 1000, isUtc: true);
+  }
 
   bool get billedByPlay => provider == 'play';
 
@@ -198,6 +223,8 @@ class Subscription {
       plan: _planTypeFromWire(generated.plan),
       status: _subscriptionStatusFromWire(generated.status),
       currentPeriodEnd: generated.currentPeriodEnd,
+      trialStart: generated.trialStart,
+      trialEnd: generated.trialEnd,
       stripeSubscriptionId: generated.stripeSubscriptionId,
       currentPriceId: generated.currentPriceId,
       features: generated.features,
@@ -215,6 +242,8 @@ class Subscription {
       plan: plan.wireName,
       status: status.name,
       currentPeriodEnd: currentPeriodEnd,
+      trialStart: trialStart,
+      trialEnd: trialEnd,
       stripeSubscriptionId: stripeSubscriptionId,
       currentPriceId: currentPriceId,
       features: features,

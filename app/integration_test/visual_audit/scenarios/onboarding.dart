@@ -59,12 +59,12 @@ final onboardingScenarios = <AuditScenario>[
   ),
   AuditScenario(
     id: 'onboarding-ai-tools',
-    title: '"Which AI do you use?" step',
+    title: 'Agent notification examples step',
     page: 'lib/pages/onboarding/ai_tools/ai_tools_step.dart (AiToolsStep)',
     state: 'First-run Pocket onboarding step over the real onboarding backdrop',
     run: (a) async {
       await a.pump(
-        OnboardingStepShell(child: AiToolsStep(goNext: () {}, openConnect: (_, __) async {})),
+        OnboardingStepShell(child: AiToolsStep(goNext: () {})),
         scaffold: false,
       );
       await a.shot('Onboarding AI tools step over the real onboarding backdrop');

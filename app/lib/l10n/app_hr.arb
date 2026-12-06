@@ -12570,5 +12570,10 @@
     "deviceLinkNotConnected": "Nije spojeno",
     "deviceLinkNotConnectedSince": "Nije spojeno od {time}",
     "deviceLinkNotNearby": "{device} nije u blizini",
-    "deviceLinkNotNearbyHint": "Približi ga ili provjeri je li napunjen"
+    "deviceLinkNotNearbyHint": "Približi ga ili provjeri je li napunjen",
+    "connectAgentIntroTitle": "Povežite Omi sa svojim AI agentima",
+    "connectAgentExampleNotifications": "Primjeri obavijesti",
+    "connectAgentPricingExample": "Alex je tijekom poziva pitao za cijene. Želite li da mu se javim u vezi s tim?",
+    "connectAgentGiftExample": "Spomenuli ste Steam Deck za Sama. Želite li da usporedim modele?",
+    "connectAgentChoose": "Odaberite agenta"
 }

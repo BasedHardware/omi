@@ -831,6 +831,13 @@ void main() {
   testWidgets('v3: one flat list, the conversation in progress on top, tiles show the pipeline', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       final home = await _pumpHome(tester, v3: true);
+      final heading = tester.getRect(find.byType(DateListItem).first);
+      final live = tester.getRect(find.byKey(const ValueKey('live-1')));
+      final prompt = tester.getRect(find.byKey(const ValueKey('today_prompt')));
+      final firstSaved = tester.getRect(find.byKey(const ValueKey('c-call')));
+      expect(heading.bottom, lessThanOrEqualTo(live.top));
+      expect(live.bottom, lessThanOrEqualTo(prompt.top));
+      expect(prompt.bottom, lessThanOrEqualTo(firstSaved.top));
       expect(home.conversationsV3.v3, isTrue);
       expect(home.liveReads, greaterThanOrEqualTo(1));
 
@@ -2897,7 +2904,6 @@ void main() {
           expect(v3.finishRow, isNull);
           expect(find.byKey(const Key('home_finishing')), findsNothing);
           expect(find.byType(SnackBar), findsNothing);
-          expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);
           // A failed result is in Activity, not on Home (SCA-5226); neither is the fixture's own failure.
           expect(find.byKey(const Key('conversation_summary_failed_indicator')), findsNothing);
           expect(find.byKey(const ValueKey('live-1')), resultAfterTimeout ? findsOneWidget : findsNothing);

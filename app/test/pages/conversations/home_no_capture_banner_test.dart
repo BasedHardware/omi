@@ -69,7 +69,7 @@ void main() {
     final monitor = swapInMonitor();
     final conversations = await seedConversations();
     // Three zero-byte capture sessions: the acute link failure that used to keep a
-    // Home banner. It now reaches a Home reader through the bell's dot instead.
+    // Home banner. It now lights the Activity row in Settings instead.
     for (var i = 0; i < 3; i++) {
       final handle = monitor.onCaptureSessionConnected(deviceId: 'dev-a', source: 'omi');
       monitor.onCaptureSessionEnded(handle, binaryBytesSent: 0);

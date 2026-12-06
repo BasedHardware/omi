@@ -5099,5 +5099,10 @@
     "deviceLinkNotConnected": "Bağlı değil",
     "deviceLinkNotConnectedSince": "{time} itibarıyla bağlı değil",
     "deviceLinkNotNearby": "{device} yakında değil",
-    "deviceLinkNotNearbyHint": "Yakınına getirin veya şarjlı olduğunu kontrol edin"
+    "deviceLinkNotNearbyHint": "Yakınına getirin veya şarjlı olduğunu kontrol edin",
+    "connectAgentIntroTitle": "Omi’yi yapay zekâ ajanlarına bağla",
+    "connectAgentExampleNotifications": "Örnek bildirimler",
+    "connectAgentPricingExample": "Alex görüşmenizde fiyatları sordu. Ona bu konuda bir mesaj göndermemi ister misin?",
+    "connectAgentGiftExample": "Sam için bir Steam Deck’ten bahsetmiştin. Modelleri karşılaştırmamı ister misin?",
+    "connectAgentChoose": "Bir ajan seç"
 }

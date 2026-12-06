@@ -90,6 +90,13 @@ run_proof "destructive gate contention (same-kind block / stale takeover fence)"
 # Purge fixtures deliberately refuse cloud fallback. Make a wrong proof host a
 # failure here, rather than recording a successful invocation of skipped tests.
 if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" == localhost:* ]]; then
+  # Three accounts in one database, one admitted to end_lock_priority: a user's End arrives while a background
+  # builder pass holds the account's lock in a row of outline model calls (a stand-in model, one second a call).
+  # The baseline is answered busy and retried on the queue's backoff; the experiment's End waits, the background
+  # pass stops before its next call, and the account ends with the documents main writes when the End's pass
+  # plans the same recordings itself. No stretch is put to the model twice. About 25 s.
+  run_proof "v3 user End against a background pass on the builder lock, with the baseline (lease, wait, yield, same documents)" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_end_lock_priority_firestore.py
   # The quiet replay proof clears its jobs between scenarios.
   run_proof "quiet replay (durable successor, stale wake and retirement)" \
     env GOOGLE_CLOUD_PROJECT=demo-quiet-replay GCLOUD_PROJECT=demo-quiet-replay FIREBASE_PROJECT_ID=demo-quiet-replay \

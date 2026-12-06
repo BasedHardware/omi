@@ -5064,5 +5064,10 @@
     "deviceLinkNotConnected": "Neprisijungęs",
     "deviceLinkNotConnectedSince": "Neprisijungęs nuo {time}",
     "deviceLinkNotNearby": "{device} nėra netoliese",
-    "deviceLinkNotNearbyHint": "Padėkite arčiau arba patikrinkite, ar jis įkrautas"
+    "deviceLinkNotNearbyHint": "Padėkite arčiau arba patikrinkite, ar jis įkrautas",
+    "connectAgentIntroTitle": "Prijunkite Omi prie savo DI agentų",
+    "connectAgentExampleNotifications": "Pranešimų pavyzdžiai",
+    "connectAgentPricingExample": "Per pokalbį Aleksas klausė apie kainas. Ar parašyti jam apie tai?",
+    "connectAgentGiftExample": "Minėjote Steam Deck dovaną Semui. Ar palyginti modelius?",
+    "connectAgentChoose": "Pasirinkti agentą"
 }

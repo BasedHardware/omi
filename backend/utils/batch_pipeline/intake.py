@@ -82,7 +82,7 @@ from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.owner_cancel import cancelled_status
 from database.outbox import OutboxKind, outbox_for
-from utils.batch_pipeline import fresh_class, gpu_overflow
+from utils.batch_pipeline import fresh_class, gpu_overflow, live_receipt_overlap
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue, resolve_route
 from utils.batch_pipeline.route_selection import overflow_language as route_overflow_language, select_route
 from utils.sync import lanes, legacy_dark
@@ -1321,6 +1321,25 @@ async def accept_upload(
         )
         intake_refusal = await _probe_upload_allowance(store, uid, policy, lane, items, source_aliases)
         accepted_at = time.time()
+        live_receipt_proof = None
+        if (
+            live_receipt_overlap.enabled()
+            and client_platform == 'ios'
+            and client_device_id
+            and upload_capture_trust(intake_context) == 'untrusted'
+            and not (intake_context or {}).get('capture_source_conversation_id')
+            and not (conversation_id or decode is not None or repair_job_id or _coalescing_group or source_aliases)
+        ):
+            items, live_receipt_proof = await run_blocking(
+                storage_executor,
+                live_receipt_overlap.prepare,
+                store,
+                artifacts,
+                items,
+                binding,
+                accepted_at,
+                kind='receipt',
+            )
         packing_observations = packing.observations(
             subscription=user.get('subscription'),
             protection=context,
@@ -1387,6 +1406,7 @@ async def accept_upload(
             coalescing_group=_coalescing_group,
             source_aliases=source_aliases,
             packing_observations=packing_observations,
+            **({'live_receipt_proof': live_receipt_proof} if live_receipt_proof is not None else {}),
             intake_refusal=intake_refusal,
             tail_capture_received_at=(
                 tail_capture_received_at

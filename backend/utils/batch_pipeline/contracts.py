@@ -108,6 +108,7 @@ class WorkItem:
     source_alias_of: str | None = None
     source_conversation_ids: tuple[str, ...] = ()
     receipt_clock_group: str | None = None  # Relative Home placement within a single estimated-time upload.
+    live_receipt_overlap_samples: tuple[int, ...] = ()  # Flat [start, end) pairs, on the original sample clock.
 
     @classmethod
     def from_dict(cls, value: dict) -> 'WorkItem':
@@ -133,6 +134,10 @@ class WorkItem:
             value.pop('source_alias_of')
         if not self.source_conversation_ids:
             value.pop('source_conversation_ids')
+        if self.live_receipt_overlap_samples:
+            value['live_receipt_overlap_samples'] = list(self.live_receipt_overlap_samples)
+        else:
+            value.pop('live_receipt_overlap_samples')
         return value
 
     def __post_init__(self):

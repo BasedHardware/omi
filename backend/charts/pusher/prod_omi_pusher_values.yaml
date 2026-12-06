@@ -115,6 +115,9 @@ envFrom:
 runtimeConfigMapName: prod-omi-backend-config
 
 env:
+  # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
+  - name: FIRESTORE_DATABASE_ID
+    value: "omi-uc1"
   # SCA-2304: preserve the rollback after the pusher latency breaches.
   # Compression stays off until requalified (2026-11-15 pusher codec latency budget).
   - name: AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED

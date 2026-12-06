@@ -30,6 +30,9 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   @override
   BtDevice? get pairedDevice => null;
   @override
+  bool get supportsInteractiveTutorial => false;
+
+  @override
   BtDevice? get connectedDevice => null;
   @override
   bool get isConnected => false;

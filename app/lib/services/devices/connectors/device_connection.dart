@@ -728,6 +728,10 @@ abstract class DeviceConnection {
 
   Future<int> performGetFeatures();
 
+  /// Whether this device implements hardware capture mute (`OmiFeatures.captureMute`).
+  /// Defaults to true so unknown or non-Omi devices never drop ring audio.
+  Future<bool> supportsCaptureMute() async => true;
+
   Future<void> setLedDimRatio(int ratio) async {
     if (await isConnected()) {
       return await performSetLedDimRatio(ratio);
