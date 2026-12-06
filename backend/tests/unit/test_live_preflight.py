@@ -288,35 +288,62 @@ class LivePreflightTest(unittest.TestCase):
         )
         self.serving = fresh
 
+    READERS = frozenset({'backend/routers/reader.py', 'backend/diarizer/new_reader.py'})
+
+    def exclusion(self, runtimes, readers=READERS):
+        return {'readers': readers, 'runtimes': {name: 'never evaluates' for name in runtimes}}
+
     def test_reviewed_roster_exclusion_skips_only_the_named_runtimes(self):
         self._stale_worker()
         self.assertEqual(self.check()[1], 'not_live')
-        exclusions = {'feature': {'batch-pipeline-worker': 'never evaluates', 'record-seal-worker': 'never evaluates'}}
+        exclusion = self.exclusion(('batch-pipeline-worker', 'record-seal-worker'))
         output = io.StringIO()
-        with patch.dict(lp.ROSTER_EXCLUSIONS, exclusions), redirect_stdout(output):
+        with patch.dict(lp.ROSTER_EXCLUSIONS, {'feature': exclusion}), redirect_stdout(output):
             ok, token, _ = self.check()
         self.assertTrue(ok, token)
         self.assertIn(
             'RAMP_PREFLIGHT NOTE roster_excluded key=feature runtime=batch-pipeline-worker', output.getvalue()
         )
         # Another key keeps the full roster.
-        with patch.dict(lp.ROSTER_EXCLUSIONS, {'other': exclusions['feature']}):
+        with patch.dict(lp.ROSTER_EXCLUSIONS, {'other': exclusion}):
             self.assertEqual(self.check()[1], 'not_live')
 
-    def test_stale_roster_exclusion_fails_closed(self):
+    def test_new_reader_voids_the_roster_exclusion(self):
+        self._stale_worker()
+        reviewed = self.READERS - {'backend/diarizer/new_reader.py'}
+        exclusion = self.exclusion(('batch-pipeline-worker', 'record-seal-worker'), readers=reviewed)
         output = io.StringIO()
-        with patch.dict(lp.ROSTER_EXCLUSIONS, {'feature': {'retired-runtime': 'gone'}}), redirect_stdout(output):
+        with patch.dict(lp.ROSTER_EXCLUSIONS, {'feature': exclusion}), redirect_stdout(output):
+            result = self.check()
+        self.assertEqual(result[1], 'not_live')
+        self.assertEqual(result[2]['runtime'], 'gke/batch-pipeline-worker')
+        self.assertIn('RAMP_PREFLIGHT NOTE roster_exclusion_void key=feature reason=readers_changed', output.getvalue())
+
+    def test_stale_roster_exclusion_fails_closed(self):
+        exclusion = self.exclusion(('retired-runtime',), readers=frozenset({'backend/utils/reader.py'}))
+        output = io.StringIO()
+        with patch.dict(lp.ROSTER_EXCLUSIONS, {'feature': exclusion}), redirect_stdout(output):
             self.assertEqual(lp.report(self.check()), 4)
         self.assertIn('UNREAD roster_exclusion reason=stale:retired-runtime', output.getvalue())
 
     def test_speech_first_lid_exclusions_name_real_runtimes_and_keep_the_serving_loop(self):
+        exclusion = lp.ROSTER_EXCLUSIONS['speech_first_lid']
         inventory = json.loads((Path(lp.ROOT) / 'backend/runtime_images.json').read_text())
-        roster = {r['name'] for r in lp.runtime_roster(['backend/utils/batch_pipeline/record_language.py'], inventory)}
-        excluded = set(lp.ROSTER_EXCLUSIONS['speech_first_lid'])
+        roster = {r['name'] for r in lp.runtime_roster(sorted(exclusion['readers']), inventory)}
+        excluded = set(exclusion['runtimes'])
         self.assertLessEqual(excluded, roster)
         # The batch serving loop evaluates the rule; it must never be excluded.
         self.assertNotIn('backend-integration', excluded)
         self.assertIn('backend-integration', roster - excluded)
+        # The reviewed reader set is the tree's actual set of runtime reading files.
+        sites = subprocess.run(
+            ['git', 'grep', '-l', '-w', '-F', 'speech_first_lid', '--', 'backend/'],
+            cwd=lp.ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.split()
+        self.assertEqual(lp.runtime_readers(sites), exclusion['readers'])
 
     def test_fetch_failure_is_unread_and_bounded_before_any_evidence(self):
         for failure in ('exit', 'timeout', 'oserror'):
