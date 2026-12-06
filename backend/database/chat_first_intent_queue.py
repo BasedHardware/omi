@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Iterable, List, Sequence, TypeVar
 
-from database.durable_queue import ProcessOutcome, drain_isolated, ready_sort_key
+from database.durable_queue import IsolatedResult, ProcessOutcome, drain_isolated, ready_sort_key
 
 T = TypeVar('T')
 
@@ -31,5 +31,5 @@ def sort_ready_intents(
 def drain_intent_batch(
     items: Iterable[T],
     process_one: Callable[[T], ProcessOutcome],
-) -> None:
-    drain_isolated(items, process_one)
+) -> List[IsolatedResult[T]]:
+    return drain_isolated(items, process_one)
