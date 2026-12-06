@@ -43,9 +43,9 @@ final class OmiBleCaptureSession {
             timer = nil
         } else if timer == nil {
             let timer = Timer.scheduledTimer(
-                withTimeInterval: OmiBleEnergyPolicy.captureHealthTickInterval, repeats: true
+                withTimeInterval: 5.0, repeats: true
             ) { [weak self] _ in self?.tick() }
-            timer.tolerance = OmiBleEnergyPolicy.captureHealthTickTolerance
+            timer.tolerance = 1.0
             self.timer = timer
         }
         emit()

@@ -22,10 +22,10 @@ class IosWakePolicyTest < Minitest::Test
   end
 
   def test_audio_frames_stay_on_the_delivery_path
-    policy = File.read(File.join(IOS_ROOT, 'Runner/Ble/OmiBleEnergyPolicy.swift'))
+    policy = File.read(File.join(IOS_ROOT, 'Runner/Ble/OmiBleEnergyPolicy.swift'), encoding: 'UTF-8')
     deliver = policy.split('private func deliver').last
     assert_includes deliver, 'send(uuid, stream, batch.values)'
-    manager = File.read(File.join(IOS_ROOT, 'Runner/Ble/OmiBleManager.swift'))
+    manager = File.read(File.join(IOS_ROOT, 'Runner/Ble/OmiBleManager.swift'), encoding: 'UTF-8')
     callback = manager.split('func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor').last
     assert_includes callback, 'audioBatches.append'
     # Accounting returns before the batch append. It must not unsubscribe or drop the value.
@@ -33,9 +33,9 @@ class IosWakePolicyTest < Minitest::Test
   end
 
   def test_wake_fixes_are_wired
-    capture = File.read(File.join(IOS_ROOT, 'Runner/Ble/OmiBleCaptureSession.swift'))
-    assert_includes capture, 'timer.tolerance = OmiBleEnergyPolicy.captureHealthTickTolerance'
-    delegate = File.read(File.join(IOS_ROOT, 'Runner/AppDelegate.swift'))
+    capture = File.read(File.join(IOS_ROOT, 'Runner/Ble/OmiBleCaptureSession.swift'), encoding: 'UTF-8')
+    assert_includes capture, 'timer.tolerance = 1.0'
+    delegate = File.read(File.join(IOS_ROOT, 'Runner/AppDelegate.swift'), encoding: 'UTF-8')
     refute_includes delegate, 'reloadAllTimelines'
     assert_includes delegate, 'OmiWidgetReloadPolicy.shouldWrite'
     assert_includes delegate, 'OmiWidgetReloadPolicy.batteryWidgetKind'
