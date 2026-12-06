@@ -276,8 +276,8 @@ def callback_source(
             engine = None
         if engine == 'pending':
             # The claim already verified privacy for this source. Workerd
-            # checks the live pin before taking custody. A definitive refusal
-            # still needs a fresh read before Python can process anything.
+            # uses the stored pin and checks live erasure before taking custody.
+            # A definitive refusal still needs a fresh read before Python runs.
             release_for_python(uid, conversation_id, snapshot.to_dict())
             snapshot = None
     kwargs: dict[str, Any] = {'source_snapshot': snapshot} if snapshot is not None else {}

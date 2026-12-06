@@ -66,7 +66,7 @@ func (s Store) AdmitFoldedSync(ctx context.Context, a queue.Admitting, req final
 	err := s.foldedAdmissionTxn(ctx, a, ref, "admission", admit)
 	if writeWithSnapshot && wakeVersionConflict(err) {
 		// The commit was rejected atomically. Keep the SQL reservation tied
-		// to the same intent and recheck the source, authority and live wake.
+		// to the same intent and recheck the source and live wake.
 		req.OutboxSnapshot = finalization.OutboxSnapshot{}
 		err = s.foldedAdmissionTxn(ctx, a, ref, "admission", admit)
 	}
@@ -93,12 +93,8 @@ func (s Store) checkPendingBind(tx *docstore.Tx, req finalization.AdmissionReque
 	if req.ExpectedSourceRevision > 0 && req.ExpectedSourceRevision != intent.SourceRevision {
 		return nil, finalization.ErrSourceChanged
 	}
-	match, purge, err := syncPinAuthority(tx, intent.Ref.Owner, row)
-	if err != nil {
-		return nil, err
-	}
-	if !match {
-		return nil, releaseSyncPin(tx, intent, path, req.OutboxWake, purge)
+	if !hasSyncPinAuthority(row) {
+		return nil, releaseSyncPin(tx, intent, path)
 	}
 	return s.prepareSyncBind(tx, intent, path, row, version, req)
 }
