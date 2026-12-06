@@ -16413,4 +16413,19 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get deviceLinkNotNearbyHint => '近くに置くか、充電を確認してください';
+
+  @override
+  String get connectAgentIntroTitle => 'OmiをAIエージェントに接続';
+
+  @override
+  String get connectAgentExampleNotifications => '通知の例';
+
+  @override
+  String get connectAgentPricingExample => '通話でアレックスが料金について尋ねていました。フォローアップのメッセージを送りましょうか？';
+
+  @override
+  String get connectAgentGiftExample => 'サムにSteam Deckを贈る話をしていましたね。モデルを比較しましょうか？';
+
+  @override
+  String get connectAgentChoose => 'エージェントを選ぶ';
 }

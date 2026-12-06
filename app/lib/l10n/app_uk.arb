@@ -5016,5 +5016,10 @@
     "pendantStopReasonOther": "Інше",
     "pendantStopOptionalNote": "Додати нотатку (необов'язково)",
     "pendantStopSendNote": "Надіслати нотатку",
-    "pendantStopQuestionThanks": "Дякуємо, що поділилися своїм відгуком"
+    "pendantStopQuestionThanks": "Дякуємо, що поділилися своїм відгуком",
+    "connectAgentIntroTitle": "Підключіть Omi до своїх ШІ-агентів",
+    "connectAgentExampleNotifications": "Приклади сповіщень",
+    "connectAgentPricingExample": "Під час дзвінка Алекс запитав про ціни. Написати йому про це?",
+    "connectAgentGiftExample": "Ви згадували Steam Deck для Сема. Порівняти моделі?",
+    "connectAgentChoose": "Вибрати агента"
 }

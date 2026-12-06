@@ -226,6 +226,7 @@ def test_active_purchase_acknowledges_binds_and_grants_omi_pro(env):
     assert (row.plan, row.status, row.provider) == (PlanType.unlimited_v2, SubscriptionStatus.active, 'play')
     assert row.current_period_end == NOW + 30 * DAY and row.cancel_at_period_end is False
     assert row.stripe_subscription_id is None
+    assert row.trial_start is None and row.trial_end is None
     # The configured trial offer is an active entitlement, not proof of a first charge.
     assert env.users.writes[-1][1]['_first_week_payment_status'] == 'trialing'
     # Same side effects as a Stripe Omi Pro upgrade.
@@ -260,6 +261,8 @@ def test_play_trial_conversion_requires_a_successful_paid_phase(env):
     play_billing._grant(UID, trial, play_db.token_key(TOKEN))
     assert env.users.writes[-1][1]['_first_week_payment_status'] == 'trialing'
 
+    assert (_row(env).trial_start, _row(env).trial_end) == (NOW - DAY, NOW + 7 * DAY)
+
     converted_resource = resource(expiry=NOW + 37 * DAY)
     converted_resource['lineItems'][0]['offerPhase'] = {'basePrice': {}}
     converted_resource['lineItems'][0]['latestSuccessfulOrderId'] = 'GPA.1234-5678-9012-34567'
@@ -267,6 +270,7 @@ def test_play_trial_conversion_requires_a_successful_paid_phase(env):
     play_billing._grant(UID, converted, play_db.token_key(TOKEN))
     written = env.users.writes[-1][1]
     assert written['_first_week_payment_status'] == 'active'
+    assert 'trial_start' not in written and 'trial_end' not in written
     # With no paid phase/order, the still-trialing marker is not cleared into a false payment.
     converted_resource['lineItems'][0]['latestSuccessfulOrderId'] = None
     unconfirmed = play_billing._first_week_payment_context(play_billing.read_state(converted_resource))

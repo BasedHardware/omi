@@ -5016,5 +5016,10 @@
     "pendantStopReasonOther": "その他",
     "pendantStopOptionalNote": "メモを追加（任意）",
     "pendantStopSendNote": "メモを送信",
-    "pendantStopQuestionThanks": "フィードバックをご共有いただきありがとうございます"
+    "pendantStopQuestionThanks": "フィードバックをご共有いただきありがとうございます",
+    "connectAgentIntroTitle": "OmiをAIエージェントに接続",
+    "connectAgentExampleNotifications": "通知の例",
+    "connectAgentPricingExample": "通話でアレックスが料金について尋ねていました。フォローアップのメッセージを送りましょうか？",
+    "connectAgentGiftExample": "サムにSteam Deckを贈る話をしていましたね。モデルを比較しましょうか？",
+    "connectAgentChoose": "エージェントを選ぶ"
 }

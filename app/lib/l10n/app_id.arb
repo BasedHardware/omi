@@ -5051,5 +5051,10 @@
     "pendantStopReasonOther": "Lainnya",
     "pendantStopOptionalNote": "Tambahkan catatan (opsional)",
     "pendantStopSendNote": "Kirim catatan",
-    "pendantStopQuestionThanks": "Terima kasih telah membagikan masukan Anda"
+    "pendantStopQuestionThanks": "Terima kasih telah membagikan masukan Anda",
+    "connectAgentIntroTitle": "Hubungkan Omi ke agen AI Anda",
+    "connectAgentExampleNotifications": "Contoh notifikasi",
+    "connectAgentPricingExample": "Alex menanyakan harga saat Anda menelepon. Mau saya kirimi dia pesan tindak lanjut?",
+    "connectAgentGiftExample": "Anda sempat menyebut Steam Deck untuk Sam. Mau saya bandingkan modelnya?",
+    "connectAgentChoose": "Pilih agen"
 }

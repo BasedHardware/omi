@@ -16688,4 +16688,20 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get deviceLinkNotNearbyHint => 'Približite ga ili provjerite je li napunjen';
+
+  @override
+  String get connectAgentIntroTitle => 'Povežite Omi sa svojim AI agentima';
+
+  @override
+  String get connectAgentExampleNotifications => 'Primjeri obavijesti';
+
+  @override
+  String get connectAgentPricingExample =>
+      'Alex je tokom poziva pitao za cijene. Želite li da mu se javim u vezi s tim?';
+
+  @override
+  String get connectAgentGiftExample => 'Spomenuli ste Steam Deck za Sama. Želite li da uporedim modele?';
+
+  @override
+  String get connectAgentChoose => 'Odaberite agenta';
 }

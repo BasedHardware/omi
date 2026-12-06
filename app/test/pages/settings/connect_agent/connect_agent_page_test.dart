@@ -46,12 +46,9 @@ void main() {
     expect(find.text('Connect'), findsNWidgets(6));
   });
 
-  testWidgets('a start opens that setup once the list has loaded', (tester) async {
-    useTallViewport(tester);
-    final backend = FakeAgentBackend();
-    await tester.pumpWidget(connectAgentHost(
-      ConnectAgentPage(service: backend.service(), start: ConnectAgentStart.instinct),
-    ));
+  testWidgets('choosing Instinct opens its setup and closing it returns to the picker', (tester) async {
+    await pumpPage(tester, FakeAgentBackend());
+    await tester.tap(find.byKey(const ValueKey('connect_agent_instinct')));
     await settle(tester);
     expect(find.text('Connect Instinct'), findsOneWidget);
     expect(find.byKey(const ValueKey('agent_key_copy_prompt')), findsOneWidget);

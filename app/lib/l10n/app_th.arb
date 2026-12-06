@@ -5016,5 +5016,10 @@
     "pendantStopReasonOther": "อื่น ๆ",
     "pendantStopOptionalNote": "เพิ่มบันทึก (ไม่บังคับ)",
     "pendantStopSendNote": "ส่งบันทึก",
-    "pendantStopQuestionThanks": "ขอบคุณที่แบ่งปันคำติชม"
+    "pendantStopQuestionThanks": "ขอบคุณที่แบ่งปันคำติชม",
+    "connectAgentIntroTitle": "เชื่อมต่อ Omi กับเอเจนต์ AI ของคุณ",
+    "connectAgentExampleNotifications": "ตัวอย่างการแจ้งเตือน",
+    "connectAgentPricingExample": "อเล็กซ์ถามเรื่องราคาตอนที่คุณคุยกัน ให้ฉันส่งข้อความไปติดตามเรื่องนี้ไหม",
+    "connectAgentGiftExample": "คุณพูดถึง Steam Deck สำหรับแซม ให้ฉันเปรียบเทียบแต่ละรุ่นไหม",
+    "connectAgentChoose": "เลือกเอเจนต์"
 }

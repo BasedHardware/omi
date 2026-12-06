@@ -190,17 +190,16 @@ void main() {
     await settle(tester);
   });
 
-  testWidgets('O1 onboarding: which AI do you use', (tester) async {
-    await pump(tester, FakeAgentBackend(),
-        home: Scaffold(body: AiToolsStep(goNext: () {}, openConnect: (_, __) async {})));
+  testWidgets('O1 onboarding: agent notification examples', (tester) async {
+    await pump(tester, FakeAgentBackend(), home: Scaffold(body: AiToolsStep(goNext: () {})));
     await shoot(tester, 'o1-onboarding-ai-tools');
   });
 
-  testWidgets('O1L onboarding: which AI do you use, light', (tester) async {
+  testWidgets('O1L onboarding: agent notification examples, light', (tester) async {
     await pump(
       tester,
       FakeAgentBackend(),
-      home: Scaffold(body: AiToolsStep(goNext: () {}, openConnect: (_, __) async {})),
+      home: Scaffold(body: AiToolsStep(goNext: () {})),
       brightness: Brightness.light,
     );
     await shoot(tester, 'o1l-onboarding-ai-tools-light');

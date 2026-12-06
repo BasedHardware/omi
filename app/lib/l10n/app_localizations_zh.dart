@@ -16387,4 +16387,19 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get deviceLinkNotNearbyHint => '请将设备靠近，或检查其是否已充电';
+
+  @override
+  String get connectAgentIntroTitle => '将 Omi 连接到你的 AI 智能体';
+
+  @override
+  String get connectAgentExampleNotifications => '通知示例';
+
+  @override
+  String get connectAgentPricingExample => 'Alex 在通话中问到了价格。要我给他发条消息跟进吗？';
+
+  @override
+  String get connectAgentGiftExample => '你提到想送 Sam 一台 Steam Deck。要我比较一下各款机型吗？';
+
+  @override
+  String get connectAgentChoose => '选择智能体';
 }

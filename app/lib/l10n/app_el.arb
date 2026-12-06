@@ -5016,5 +5016,10 @@
     "pendantStopReasonOther": "Άλλο",
     "pendantStopOptionalNote": "Προσθέστε μια σημείωση (προαιρετικό)",
     "pendantStopSendNote": "Αποστολή σημείωσης",
-    "pendantStopQuestionThanks": "Ευχαριστούμε που μοιραστήκατε τα σχόλιά σας"
+    "pendantStopQuestionThanks": "Ευχαριστούμε που μοιραστήκατε τα σχόλιά σας",
+    "connectAgentIntroTitle": "Συνδέστε το Omi με τους πράκτορες τεχνητής νοημοσύνης σας",
+    "connectAgentExampleNotifications": "Παραδείγματα ειδοποιήσεων",
+    "connectAgentPricingExample": "Ο Άλεξ ρώτησε για τις τιμές στην κλήση σας. Να του στείλω μήνυμα σχετικά με αυτό;",
+    "connectAgentGiftExample": "Αναφέρατε ένα Steam Deck για τον Σαμ. Να συγκρίνω τα μοντέλα;",
+    "connectAgentChoose": "Επιλέξτε πράκτορα"
 }

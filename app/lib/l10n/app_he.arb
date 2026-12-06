@@ -12522,5 +12522,10 @@
     "pendantStopReasonOther": "אחר",
     "pendantStopOptionalNote": "הוסף הערה (אופציונלי)",
     "pendantStopSendNote": "שלח הערה",
-    "pendantStopQuestionThanks": "תודה ששיתפת את המשוב שלך"
+    "pendantStopQuestionThanks": "תודה ששיתפת את המשוב שלך",
+    "connectAgentIntroTitle": "חיבור Omi לסוכני ה-AI שלך",
+    "connectAgentExampleNotifications": "התראות לדוגמה",
+    "connectAgentPricingExample": "אלכס שאל על המחירים בשיחה שלך. לשלוח לו הודעת המשך?",
+    "connectAgentGiftExample": "הזכרת Steam Deck בשביל סם. להשוות בין הדגמים?",
+    "connectAgentChoose": "בחר סוכן"
 }

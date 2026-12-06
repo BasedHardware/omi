@@ -5016,5 +5016,10 @@
     "pendantStopReasonOther": "Muu",
     "pendantStopOptionalNote": "Lisa märkus (valikuline)",
     "pendantStopSendNote": "Saada märkus",
-    "pendantStopQuestionThanks": "Täname, et jagasite tagasisidet"
+    "pendantStopQuestionThanks": "Täname, et jagasite tagasisidet",
+    "connectAgentIntroTitle": "Ühenda Omi oma tehisintellektiagentidega",
+    "connectAgentExampleNotifications": "Teavituste näited",
+    "connectAgentPricingExample": "Alex küsis teie kõne ajal hindu. Kas kirjutan talle sel teemal?",
+    "connectAgentGiftExample": "Mainisid Samile Steam Decki ostmist. Kas võrdlen mudeleid?",
+    "connectAgentChoose": "Vali agent"
 }

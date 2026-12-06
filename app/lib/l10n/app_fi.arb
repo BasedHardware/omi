@@ -5016,5 +5016,10 @@
     "pendantStopReasonOther": "Muu",
     "pendantStopOptionalNote": "Lisää muistiinpano (valinnainen)",
     "pendantStopSendNote": "Lähetä muistiinpano",
-    "pendantStopQuestionThanks": "Kiitos palautteen jakamisesta"
+    "pendantStopQuestionThanks": "Kiitos palautteen jakamisesta",
+    "connectAgentIntroTitle": "Yhdistä Omi tekoälyagentteihisi",
+    "connectAgentExampleNotifications": "Esimerkki-ilmoituksia",
+    "connectAgentPricingExample": "Alex kysyi puhelussasi hinnoista. Lähetänkö hänelle aiheesta viestin?",
+    "connectAgentGiftExample": "Mainitsit Steam Deckin Samille. Vertailenko malleja?",
+    "connectAgentChoose": "Valitse agentti"
 }

@@ -5016,5 +5016,10 @@
     "pendantStopReasonOther": "Otro",
     "pendantStopOptionalNote": "Agrega una nota (opcional)",
     "pendantStopSendNote": "Enviar nota",
-    "pendantStopQuestionThanks": "Gracias por compartir tus comentarios"
+    "pendantStopQuestionThanks": "Gracias por compartir tus comentarios",
+    "connectAgentIntroTitle": "Conecta Omi con tus agentes de IA",
+    "connectAgentExampleNotifications": "Ejemplos de notificaciones",
+    "connectAgentPricingExample": "Alex te preguntó por los precios en la llamada. ¿Quieres que le escriba para darle seguimiento?",
+    "connectAgentGiftExample": "Mencionaste una Steam Deck para Sam. ¿Quieres que compare los modelos?",
+    "connectAgentChoose": "Elige un agente"
 }

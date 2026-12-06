@@ -16738,4 +16738,20 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get deviceLinkNotNearbyHint => 'Adu-l mai aproape sau verifică dacă este încărcat';
+
+  @override
+  String get connectAgentIntroTitle => 'Conectează Omi la agenții tăi AI';
+
+  @override
+  String get connectAgentExampleNotifications => 'Exemple de notificări';
+
+  @override
+  String get connectAgentPricingExample =>
+      'Alex a întrebat despre prețuri în timpul apelului. Vrei să-i trimit un mesaj pe tema asta?';
+
+  @override
+  String get connectAgentGiftExample => 'Ai menționat un Steam Deck pentru Sam. Vrei să compar modelele?';
+
+  @override
+  String get connectAgentChoose => 'Alege un agent';
 }

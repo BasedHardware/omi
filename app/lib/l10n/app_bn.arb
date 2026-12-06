@@ -12522,5 +12522,10 @@
     "pendantStopReasonOther": "অন্য",
     "pendantStopOptionalNote": "একটি নোট যোগ করুন (ঐচ্ছিক)",
     "pendantStopSendNote": "নোট পাঠান",
-    "pendantStopQuestionThanks": "আপনার প্রতিক্রিয়া শেয়ার করার জন্য ধন্যবাদ"
+    "pendantStopQuestionThanks": "আপনার প্রতিক্রিয়া শেয়ার করার জন্য ধন্যবাদ",
+    "connectAgentIntroTitle": "আপনার AI এজেন্টগুলোর সঙ্গে Omi যুক্ত করুন",
+    "connectAgentExampleNotifications": "বিজ্ঞপ্তির উদাহরণ",
+    "connectAgentPricingExample": "কলে অ্যালেক্স দাম জানতে চেয়েছিলেন। আমি কি তাঁকে এ নিয়ে একটি বার্তা পাঠাব?",
+    "connectAgentGiftExample": "আপনি স্যামের জন্য Steam Deck-এর কথা বলেছিলেন। আমি কি মডেলগুলোর তুলনা করব?",
+    "connectAgentChoose": "একজন এজেন্ট বেছে নিন"
 }

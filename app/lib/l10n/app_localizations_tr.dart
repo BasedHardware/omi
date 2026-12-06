@@ -16677,4 +16677,21 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get deviceLinkNotNearbyHint => 'Yakınına getirin veya şarjlı olduğunu kontrol edin';
+
+  @override
+  String get connectAgentIntroTitle => 'Omi’yi yapay zekâ ajanlarına bağla';
+
+  @override
+  String get connectAgentExampleNotifications => 'Örnek bildirimler';
+
+  @override
+  String get connectAgentPricingExample =>
+      'Alex görüşmenizde fiyatları sordu. Ona bu konuda bir mesaj göndermemi ister misin?';
+
+  @override
+  String get connectAgentGiftExample =>
+      'Sam için bir Steam Deck’ten bahsetmiştin. Modelleri karşılaştırmamı ister misin?';
+
+  @override
+  String get connectAgentChoose => 'Bir ajan seç';
 }

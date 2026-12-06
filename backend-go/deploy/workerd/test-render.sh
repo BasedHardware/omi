@@ -18,10 +18,11 @@ for fragment in 'kind: Job'; do
   fi
 done
 
-# SCA-6184: the database switch renders only when set, and only in prod.
-[[ "$disabled" != *FIRESTORE_DATABASE_ID* ]] || { echo 'an unset firestoreDatabaseId rendered FIRESTORE_DATABASE_ID' >&2; exit 1; }
-[[ "$(render --set-string firestoreDatabaseId=omi-uc1)" == *'{name: FIRESTORE_DATABASE_ID, value: "omi-uc1"}'* ]] ||
-  { echo 'firestoreDatabaseId did not render FIRESTORE_DATABASE_ID' >&2; exit 1; }
+# SCA-6184: the database switch renders only when set, and only in prod. Prod values select omi-uc1.
+[[ "$(render --set-string firestoreDatabaseId=)" != *FIRESTORE_DATABASE_ID* ]] ||
+  { echo 'an unset firestoreDatabaseId rendered FIRESTORE_DATABASE_ID' >&2; exit 1; }
+[[ "$disabled" == *'{name: FIRESTORE_DATABASE_ID, value: "omi-uc1"}'* ]] ||
+  { echo 'prod values did not render FIRESTORE_DATABASE_ID=omi-uc1' >&2; exit 1; }
 if helm template dev-omi-workerd "$chart" --namespace dev-omi-backend --set-string "image.digest=$digest" \
     --set-string firestoreDatabaseId=omi-uc1 >/dev/null 2>&1; then
   echo 'firestoreDatabaseId rendered outside prod' >&2; exit 1

@@ -5016,5 +5016,10 @@
     "pendantStopReasonOther": "أخرى",
     "pendantStopOptionalNote": "أضف ملاحظة (اختياري)",
     "pendantStopSendNote": "إرسال الملاحظة",
-    "pendantStopQuestionThanks": "شكراً لمشاركة ملاحظاتك"
+    "pendantStopQuestionThanks": "شكراً لمشاركة ملاحظاتك",
+    "connectAgentIntroTitle": "اربط Omi بوكلاء الذكاء الاصطناعي لديك",
+    "connectAgentExampleNotifications": "أمثلة على الإشعارات",
+    "connectAgentPricingExample": "سألك أليكس عن الأسعار أثناء المكالمة. هل تريد أن أرسل له رسالة متابعة؟",
+    "connectAgentGiftExample": "ذكرت جهاز Steam Deck هديةً لسام. هل تريد أن أقارن بين الطرازات؟",
+    "connectAgentChoose": "اختر وكيلاً"
 }

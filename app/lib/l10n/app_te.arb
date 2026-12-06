@@ -12522,5 +12522,10 @@
     "pendantStopReasonOther": "ఇతర",
     "pendantStopOptionalNote": "నోట్ జోడించండి (ఐచ్ఛికం)",
     "pendantStopSendNote": "నోట్ పంపండి",
-    "pendantStopQuestionThanks": "మీ ఫీడ్‌బ్యాక్‌ను పంచినందుకు ధన్యవాదాలు"
+    "pendantStopQuestionThanks": "మీ ఫీడ్‌బ్యాక్‌ను పంచినందుకు ధన్యవాదాలు",
+    "connectAgentIntroTitle": "మీ AI ఏజెంట్లకు Omiని కనెక్ట్ చేయండి",
+    "connectAgentExampleNotifications": "నోటిఫికేషన్ల ఉదాహరణలు",
+    "connectAgentPricingExample": "కాల్‌లో అలెక్స్ ధరల గురించి అడిగారు. దాని గురించి ఆయనకు మెసేజ్ పంపనా?",
+    "connectAgentGiftExample": "సామ్ కోసం Steam Deck గురించి చెప్పారు. మోడళ్లను పోల్చి చూడనా?",
+    "connectAgentChoose": "ఏజెంట్‌ను ఎంచుకోండి"
 }

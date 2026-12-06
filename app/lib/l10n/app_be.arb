@@ -12522,5 +12522,10 @@
     "pendantStopReasonOther": "Іншае",
     "pendantStopOptionalNote": "Дадайце заўвагу (неабавязкова)",
     "pendantStopSendNote": "Даслаць заўвагу",
-    "pendantStopQuestionThanks": "Дзякуй, што падзяліліся сваім водгукам"
+    "pendantStopQuestionThanks": "Дзякуй, што падзяліліся сваім водгукам",
+    "connectAgentIntroTitle": "Падключыце Omi да сваіх ШІ-агентаў",
+    "connectAgentExampleNotifications": "Прыклады апавяшчэнняў",
+    "connectAgentPricingExample": "Падчас размовы Алекс спытаў пра цэны. Напісаць яму наконт гэтага?",
+    "connectAgentGiftExample": "Вы згадвалі Steam Deck для Сэма. Параўнаць мадэлі?",
+    "connectAgentChoose": "Выбраць агента"
 }

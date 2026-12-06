@@ -5058,5 +5058,10 @@
     "pendantStopReasonOther": "Andet",
     "pendantStopOptionalNote": "Tilføj en note (valgfrit)",
     "pendantStopSendNote": "Send note",
-    "pendantStopQuestionThanks": "Tak for at dele din feedback"
+    "pendantStopQuestionThanks": "Tak for at dele din feedback",
+    "connectAgentIntroTitle": "Forbind Omi med dine AI-agenter",
+    "connectAgentExampleNotifications": "Eksempler på notifikationer",
+    "connectAgentPricingExample": "Alex spurgte om priser under jeres opkald. Skal jeg følge op med en besked?",
+    "connectAgentGiftExample": "Du nævnte en Steam Deck til Sam. Skal jeg sammenligne modellerne?",
+    "connectAgentChoose": "Vælg en agent"
 }

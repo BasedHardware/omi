@@ -12522,5 +12522,10 @@
     "pendantStopReasonOther": "इतर",
     "pendantStopOptionalNote": "टीप जोडा (ऐच्छिक)",
     "pendantStopSendNote": "टीप पाठवा",
-    "pendantStopQuestionThanks": "तुमची प्रतिक्रिया सामायिक केल्याबद्दल धन्यवाद"
+    "pendantStopQuestionThanks": "तुमची प्रतिक्रिया सामायिक केल्याबद्दल धन्यवाद",
+    "connectAgentIntroTitle": "Omi तुमच्या AI एजंटशी जोडा",
+    "connectAgentExampleNotifications": "सूचनांची उदाहरणे",
+    "connectAgentPricingExample": "कॉलवर ॲलेक्सने किमतींबद्दल विचारलं होतं. त्याला याबद्दल संदेश पाठवू का?",
+    "connectAgentGiftExample": "तुम्ही सॅमसाठी Steam Deck चा उल्लेख केला होता. मॉडेल्सची तुलना करू का?",
+    "connectAgentChoose": "एजंट निवडा"
 }

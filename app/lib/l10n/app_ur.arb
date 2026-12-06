@@ -12522,5 +12522,10 @@
     "pendantStopReasonOther": "دیگر",
     "pendantStopOptionalNote": "نوٹ شامل کریں (اختیاری)",
     "pendantStopSendNote": "نوٹ بھیجیں",
-    "pendantStopQuestionThanks": "اپنے فیڈبیک شیئر کرنے کا شکریہ"
+    "pendantStopQuestionThanks": "اپنے فیڈبیک شیئر کرنے کا شکریہ",
+    "connectAgentIntroTitle": "Omi کو اپنے AI ایجنٹس سے جوڑیں",
+    "connectAgentExampleNotifications": "اطلاعات کی مثالیں",
+    "connectAgentPricingExample": "ایلکس نے کال پر قیمتوں کے بارے میں پوچھا تھا۔ کیا میں اس بارے میں انہیں پیغام بھیج دوں؟",
+    "connectAgentGiftExample": "آپ نے سیم کے لیے Steam Deck کا ذکر کیا تھا۔ کیا میں ماڈلز کا موازنہ کروں؟",
+    "connectAgentChoose": "ایک ایجنٹ منتخب کریں"
 }

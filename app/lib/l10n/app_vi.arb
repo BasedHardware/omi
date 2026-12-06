@@ -5016,5 +5016,10 @@
     "pendantStopReasonOther": "Khác",
     "pendantStopOptionalNote": "Thêm ghi chú (không bắt buộc)",
     "pendantStopSendNote": "Gửi ghi chú",
-    "pendantStopQuestionThanks": "Cảm ơn bạn đã chia sẻ phản hồi"
+    "pendantStopQuestionThanks": "Cảm ơn bạn đã chia sẻ phản hồi",
+    "connectAgentIntroTitle": "Kết nối Omi với các agent AI của bạn",
+    "connectAgentExampleNotifications": "Thông báo ví dụ",
+    "connectAgentPricingExample": "Alex đã hỏi về giá trong cuộc gọi. Bạn muốn tôi nhắn lại cho anh ấy về việc này không?",
+    "connectAgentGiftExample": "Bạn có nhắc đến một chiếc Steam Deck cho Sam. Bạn muốn tôi so sánh các mẫu không?",
+    "connectAgentChoose": "Chọn agent"
 }

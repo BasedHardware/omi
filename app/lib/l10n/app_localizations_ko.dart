@@ -16422,4 +16422,19 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get deviceLinkNotNearbyHint => '가까이 가져오거나 충전 상태를 확인해 주세요';
+
+  @override
+  String get connectAgentIntroTitle => 'Omi를 내 AI 에이전트에 연결하기';
+
+  @override
+  String get connectAgentExampleNotifications => '알림 예시';
+
+  @override
+  String get connectAgentPricingExample => '통화 중에 알렉스가 가격을 물어봤어요. 관련 내용을 메시지로 보내 드릴까요?';
+
+  @override
+  String get connectAgentGiftExample => '샘에게 줄 Steam Deck을 말씀하셨죠. 모델별로 비교해 드릴까요?';
+
+  @override
+  String get connectAgentChoose => '에이전트 선택';
 }

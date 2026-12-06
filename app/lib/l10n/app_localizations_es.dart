@@ -16714,4 +16714,20 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get deviceLinkNotNearbyHint => 'Acércalo o revisa que esté cargado';
+
+  @override
+  String get connectAgentIntroTitle => 'Conecta Omi con tus agentes de IA';
+
+  @override
+  String get connectAgentExampleNotifications => 'Ejemplos de notificaciones';
+
+  @override
+  String get connectAgentPricingExample =>
+      'Alex te preguntó por los precios en la llamada. ¿Quieres que le escriba para darle seguimiento?';
+
+  @override
+  String get connectAgentGiftExample => 'Mencionaste una Steam Deck para Sam. ¿Quieres que compare los modelos?';
+
+  @override
+  String get connectAgentChoose => 'Elige un agente';
 }

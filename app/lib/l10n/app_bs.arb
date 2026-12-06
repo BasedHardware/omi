@@ -12522,5 +12522,10 @@
     "pendantStopReasonOther": "Ostalo",
     "pendantStopOptionalNote": "Dodajte napomenu (neobavezno)",
     "pendantStopSendNote": "Pošalji napomenu",
-    "pendantStopQuestionThanks": "Hvala što ste podijelili povratnu informaciju"
+    "pendantStopQuestionThanks": "Hvala što ste podijelili povratnu informaciju",
+    "connectAgentIntroTitle": "Povežite Omi sa svojim AI agentima",
+    "connectAgentExampleNotifications": "Primjeri obavijesti",
+    "connectAgentPricingExample": "Alex je tokom poziva pitao za cijene. Želite li da mu se javim u vezi s tim?",
+    "connectAgentGiftExample": "Spomenuli ste Steam Deck za Sama. Želite li da uporedim modele?",
+    "connectAgentChoose": "Odaberite agenta"
 }

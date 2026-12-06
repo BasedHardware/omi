@@ -16682,4 +16682,20 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get deviceLinkNotNearbyHint => 'Dekatkan perangkat, atau pastikan baterainya terisi';
+
+  @override
+  String get connectAgentIntroTitle => 'Hubungkan Omi ke agen AI Anda';
+
+  @override
+  String get connectAgentExampleNotifications => 'Contoh notifikasi';
+
+  @override
+  String get connectAgentPricingExample =>
+      'Alex menanyakan harga saat Anda menelepon. Mau saya kirimi dia pesan tindak lanjut?';
+
+  @override
+  String get connectAgentGiftExample => 'Anda sempat menyebut Steam Deck untuk Sam. Mau saya bandingkan modelnya?';
+
+  @override
+  String get connectAgentChoose => 'Pilih agen';
 }

@@ -14,7 +14,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/l10n/app_localizations.dart';
-import 'package:omi/pages/activity/activity_bell_button.dart';
+import 'package:omi/pages/activity/activity_settings_row.dart';
 import 'package:omi/pages/activity/past_processing_section.dart';
 import 'package:omi/pages/conversation_detail/conversation_live_guard.dart';
 import 'package:omi/pages/conversations/home/home_model.dart' show listedOnHome;
@@ -163,17 +163,17 @@ void main() {
         final conversations = ConversationProvider(isSignedIn: () => false)..conversations = [_decoded(tile)];
         final store = _store();
         await tester.pumpWidget(_app(
-          Scaffold(body: Center(child: ActivityBellButton(pendingWork: store))),
+          Scaffold(body: Center(child: ActivitySettingsRow(pendingWork: store))),
           providers: [
             ChangeNotifierProvider<ConversationProvider>.value(value: conversations),
             ChangeNotifierProvider<ConversationsV3Provider>.value(value: _v3(true)),
           ],
         ));
-        expect(find.byKey(const ValueKey('home_activity_attention_dot')), activity ? findsOneWidget : findsNothing,
+        expect(find.byKey(const ValueKey('activity_attention_dot')), activity ? findsOneWidget : findsNothing,
             reason: '$tile dot');
         store.markFailedConversationsSeen(['c1']);
         await tester.pump();
-        expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing, reason: '$tile seen');
+        expect(find.byKey(const ValueKey('activity_attention_dot')), findsNothing, reason: '$tile seen');
         await tester.pumpWidget(const SizedBox());
         conversations.dispose();
       }
@@ -201,12 +201,12 @@ void main() {
     );
     await store.refresh();
     await tester.pumpWidget(_app(
-      Scaffold(body: Center(child: ActivityBellButton(pendingWork: store))),
+      Scaffold(body: Center(child: ActivitySettingsRow(pendingWork: store))),
     ));
-    expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsOneWidget);
+    expect(find.byKey(const ValueKey('activity_attention_dot')), findsOneWidget);
     await store.dismiss(store.attention.single);
     await tester.pump();
-    expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);
+    expect(find.byKey(const ValueKey('activity_attention_dot')), findsNothing);
     await tester.pumpWidget(const SizedBox());
     store.dispose();
   });

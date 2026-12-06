@@ -16674,4 +16674,19 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get deviceLinkNotNearbyHint => 'Приблизите га или проверите да ли је напуњен';
+
+  @override
+  String get connectAgentIntroTitle => 'Повежите Omi са својим AI агентима';
+
+  @override
+  String get connectAgentExampleNotifications => 'Примери обавештења';
+
+  @override
+  String get connectAgentPricingExample => 'Алекс је током позива питао за цене. Да му пишем у вези с тим?';
+
+  @override
+  String get connectAgentGiftExample => 'Поменули сте Steam Deck за Сема. Да упоредим моделе?';
+
+  @override
+  String get connectAgentChoose => 'Изаберите агента';
 }

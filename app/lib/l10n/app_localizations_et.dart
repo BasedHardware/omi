@@ -16657,4 +16657,19 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get deviceLinkNotNearbyHint => 'Too see lähemale või kontrolli, kas see on laetud';
+
+  @override
+  String get connectAgentIntroTitle => 'Ühenda Omi oma tehisintellektiagentidega';
+
+  @override
+  String get connectAgentExampleNotifications => 'Teavituste näited';
+
+  @override
+  String get connectAgentPricingExample => 'Alex küsis teie kõne ajal hindu. Kas kirjutan talle sel teemal?';
+
+  @override
+  String get connectAgentGiftExample => 'Mainisid Samile Steam Decki ostmist. Kas võrdlen mudeleid?';
+
+  @override
+  String get connectAgentChoose => 'Vali agent';
 }

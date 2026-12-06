@@ -5016,5 +5016,10 @@
     "pendantStopReasonOther": "Jiné",
     "pendantStopOptionalNote": "Přidejte poznámku (nepovinné)",
     "pendantStopSendNote": "Odeslat poznámku",
-    "pendantStopQuestionThanks": "Děkujeme, že jste sdíleli svou zpětnou vazbu"
+    "pendantStopQuestionThanks": "Děkujeme, že jste sdíleli svou zpětnou vazbu",
+    "connectAgentIntroTitle": "Propojte Omi se svými AI agenty",
+    "connectAgentExampleNotifications": "Příklady oznámení",
+    "connectAgentPricingExample": "Alex se během hovoru ptal na ceny. Mám mu k tomu napsat?",
+    "connectAgentGiftExample": "Mluvili jste o Steam Decku pro Sama. Mám porovnat modely?",
+    "connectAgentChoose": "Vybrat agenta"
 }

@@ -12522,5 +12522,10 @@
     "pendantStopReasonOther": "Друго",
     "pendantStopOptionalNote": "Додади белешка (опционално)",
     "pendantStopSendNote": "Испрати белешка",
-    "pendantStopQuestionThanks": "Благодариме што ја споделивте вашата повратна информација"
+    "pendantStopQuestionThanks": "Благодариме што ја споделивте вашата повратна информација",
+    "connectAgentIntroTitle": "Поврзете го Omi со вашите агенти со ВИ",
+    "connectAgentExampleNotifications": "Примери за известувања",
+    "connectAgentPricingExample": "Алекс праша за цените за време на разговорот. Да му пишам за тоа?",
+    "connectAgentGiftExample": "Споменавте Steam Deck за Сем. Да ги споредам моделите?",
+    "connectAgentChoose": "Изберете агент"
 }

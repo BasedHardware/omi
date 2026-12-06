@@ -12522,5 +12522,10 @@
     "pendantStopReasonOther": "ಇತರೆ",
     "pendantStopOptionalNote": "ಟಿಪ್ಪಣಿ ಸೇರಿಸಿ (ಐಚ್ಛಿಕ)",
     "pendantStopSendNote": "ಟಿಪ್ಪಣಿ ಕಳುಹಿಸಿ",
-    "pendantStopQuestionThanks": "ನಿಮ್ಮ ಅಭಿಪ್ರಾಯವನ್ನು ಹಂಚಿಕೊಂಡಿದ್ದಕ್ಕೆ ಧನ್ಯವಾದ"
+    "pendantStopQuestionThanks": "ನಿಮ್ಮ ಅಭಿಪ್ರಾಯವನ್ನು ಹಂಚಿಕೊಂಡಿದ್ದಕ್ಕೆ ಧನ್ಯವಾದ",
+    "connectAgentIntroTitle": "ನಿಮ್ಮ AI ಏಜೆಂಟ್‌ಗಳಿಗೆ Omi ಅನ್ನು ಸಂಪರ್ಕಿಸಿ",
+    "connectAgentExampleNotifications": "ಅಧಿಸೂಚನೆಗಳ ಉದಾಹರಣೆಗಳು",
+    "connectAgentPricingExample": "ಕರೆಯಲ್ಲಿ ಅಲೆಕ್ಸ್ ಬೆಲೆಗಳ ಬಗ್ಗೆ ಕೇಳಿದರು. ಆ ಬಗ್ಗೆ ಅವರಿಗೆ ಸಂದೇಶ ಕಳುಹಿಸಲೇ?",
+    "connectAgentGiftExample": "ಸ್ಯಾಮ್‌ಗಾಗಿ Steam Deck ಬಗ್ಗೆ ಹೇಳಿದ್ದಿರಿ. ಮಾಡೆಲ್‌ಗಳನ್ನು ಹೋಲಿಸಲೇ?",
+    "connectAgentChoose": "ಏಜೆಂಟ್ ಆಯ್ಕೆಮಾಡಿ"
 }

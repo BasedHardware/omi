@@ -5016,5 +5016,10 @@
     "pendantStopReasonOther": "Cits",
     "pendantStopOptionalNote": "Pievienot piezīmi (neobligāti)",
     "pendantStopSendNote": "Nosūtīt piezīmi",
-    "pendantStopQuestionThanks": "Paldies, ka dalījāties ar savu atsauksmi"
+    "pendantStopQuestionThanks": "Paldies, ka dalījāties ar savu atsauksmi",
+    "connectAgentIntroTitle": "Savienojiet Omi ar saviem MI aģentiem",
+    "connectAgentExampleNotifications": "Paziņojumu piemēri",
+    "connectAgentPricingExample": "Sarunas laikā Alekss jautāja par cenām. Vai uzrakstīt viņam par to?",
+    "connectAgentGiftExample": "Jūs minējāt Steam Deck kā dāvanu Semam. Vai salīdzināt modeļus?",
+    "connectAgentChoose": "Izvēlēties aģentu"
 }

@@ -5051,5 +5051,10 @@
     "pendantStopReasonOther": "Diğer",
     "pendantStopOptionalNote": "Not ekle (isteğe bağlı)",
     "pendantStopSendNote": "Notu gönder",
-    "pendantStopQuestionThanks": "Geri bildiriminizi paylaştığınız için teşekkürler"
+    "pendantStopQuestionThanks": "Geri bildiriminizi paylaştığınız için teşekkürler",
+    "connectAgentIntroTitle": "Omi’yi yapay zekâ ajanlarına bağla",
+    "connectAgentExampleNotifications": "Örnek bildirimler",
+    "connectAgentPricingExample": "Alex görüşmenizde fiyatları sordu. Ona bu konuda bir mesaj göndermemi ister misin?",
+    "connectAgentGiftExample": "Sam için bir Steam Deck’ten bahsetmiştin. Modelleri karşılaştırmamı ister misin?",
+    "connectAgentChoose": "Bir ajan seç"
 }
