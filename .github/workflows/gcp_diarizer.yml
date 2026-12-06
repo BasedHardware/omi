@@ -344,6 +344,7 @@ jobs:
             .github/actions/firestore-readiness
             backend/scripts
             backend/database
+            backend/deploy
 
       - name: Checkout immutable worker image-only control
         if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true
