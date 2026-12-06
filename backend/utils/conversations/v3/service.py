@@ -22,7 +22,7 @@ from collections.abc import Collection
 import logging
 import re
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from functools import partial, wraps
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
@@ -77,7 +77,7 @@ from utils.conversations.v3 import (
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
-from utils.conversations.v3 import capture_device
+from utils.conversations.v3 import capture_device, capture_timezone
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -308,6 +308,7 @@ async def _derive_outline(
     preview_key,
     flex_owner_deadline,
     end_watch=None,
+    tz: tzinfo = timezone.utc,
 ):
     keyed = {'key': key} if key != 'builder' else {}
     background_attempt = False
@@ -338,7 +339,7 @@ async def _derive_outline(
         if outline_cache_prefix_enabled():
             # Keep the existing result-cache key across prompt and transport experiments.
             messages = (
-                outline.messages(group, timezone.utc, cohesion=cohesion, silence_gap=silence_gap, cache_prefix=True)
+                outline.messages(group, tz, cohesion=cohesion, silence_gap=silence_gap, cache_prefix=True)
                 + messages[2:]
             )
         content = None
@@ -681,9 +682,10 @@ async def _reconcile_outlines(
     # While every stored row carries a lines key, a stretch no row matches by lines cannot match by fingerprint.
     every_row_keyed = on_demand and len(by_lines) == len(cached)
     sources = None if on_demand else await run_blocking(db_executor, context.outline_sources, uid, groups)
+    tz = await capture_timezone.outline_timezone(uid) if groups else timezone.utc
     for group in groups:
         await _renew_lease(uid, key, token, clock)
-        messages = outline.messages(group, timezone.utc, cohesion=cohesion, silence_gap=silence_gap)
+        messages = outline.messages(group, tz, cohesion=cohesion, silence_gap=silence_gap)
         previous = outlines[-1][-1] if outlines else None
         # Resume evidence is part of the cache key too.
         preceding = (
@@ -733,6 +735,7 @@ async def _reconcile_outlines(
                     preview_key=preview_key,
                     flex_owner_deadline=flex_owner_deadline,
                     end_watch=end_watch,
+                    tz=tz,
                 )
         else:
             # First speech is visible before either the title preview or the outline is ready.

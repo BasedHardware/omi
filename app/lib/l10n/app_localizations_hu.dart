@@ -12002,6 +12002,19 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Omi frissítése';
+
+  @override
+  String updateVersionReady(String version) {
+    return '$version verzió készen áll';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version készen áll';
+  }
+
+  @override
   String get updateAvailableTitle => 'Frissítés érhető el';
 
   @override
@@ -16990,14 +17003,150 @@ class AppLocalizationsHu extends AppLocalizations {
   String get connectAgentIntroTitle => 'Kapcsold össze az Omit az AI-ügynökeiddel';
 
   @override
-  String get connectAgentExampleNotifications => 'Példák értesítésekre';
+  String get onboardingAiToolsMemoryTitle => 'Adj memóriát az AI-dnak';
 
   @override
-  String get connectAgentPricingExample => 'Alex az árakról kérdezett a hívásotok során. Írjak neki erről?';
+  String get onboardingAgentExample1 => 'Priya csütörtökig kéri a Halvorsen-számlát. Előkészítsem?';
 
   @override
-  String get connectAgentGiftExample => 'Említetted, hogy Samnek Steam Decket vennél. Összehasonlítsam a modelleket?';
+  String get onboardingAgentExample2 => 'Marcus kedd 10-re kéri az árazási hívást. Küldjek meghívót?';
 
   @override
-  String get connectAgentChoose => 'Válassz ügynököt';
+  String get onboardingAgentExample3 => 'Dana szerint a hosszabbítás a bevezetés javításán múlik. Írjak választ?';
+
+  @override
+  String get onboardingAgentExample4 => 'Lena szerint Asheville-ben lesz a csapatprogram. Átfoglaljam a szállást?';
+
+  @override
+  String get onboardingAgentExample5 => 'Joonnak az Acme-hívás előtt kell a biztonsági kérdőív. Nekilássak?';
+
+  @override
+  String get onboardingAgentExample6 =>
+      'Ines szerint a vezetőség bevétel helyett lemorzsolódási adatokat kér. Átdolgozzam?';
+
+  @override
+  String get onboardingAgentExample7 => 'Tom szerdára tette a négyszemköztit. Előtte kéri az ütemterv vázlatát.';
+
+  @override
+  String get onboardingAgentExample8 => 'Kenji 14-éig öt jelöltre szűkítené az interjúlistát. Állítsam össze?';
+
+  @override
+  String get onboardingAgentExample9 => 'A hívás utánra ígértél választ Bennek a próba árazásáról. Írjak vázlatot?';
+
+  @override
+  String get onboardingAgentExample10 => 'Rosa csapata a hétfői egyeztetés előtt írásban kéri az átállási tervet.';
+
+  @override
+  String get onboardingAgentExample11 => 'Mia szülinapja szombaton lesz. Említett egy kék dzsekit. Megkeressem?';
+
+  @override
+  String get onboardingAgentExample12 => 'A nagyi júniusban lesz 90. Emlékeztesselek, hogy azon a héten felhívd?';
+
+  @override
+  String get onboardingAgentExample13 => 'Jonah a piros robotépítő készletet kéri szülinapjára. Keressek egyet?';
+
+  @override
+  String get onboardingAgentExample14 => 'Keiko fellépése csütörtökön 18-kor lesz. Áttegyem a 18 órás hívásod?';
+
+  @override
+  String get onboardingAgentExample15 => 'Ravi testvére pénteken jön. Adjak vacsoraötleteket négy főre?';
+
+  @override
+  String get onboardingAgentExample16 => '14-én lesz az évfordulótok. Mondtad, hogy Maren lemezjátszót szeretne.';
+
+  @override
+  String get onboardingAgentExample17 => 'Hana elkérte a kovászod receptjét. Elküldjem neki?';
+
+  @override
+  String get onboardingAgentExample18 => 'Anyukád áprilisban lesz 60. Elkezdjem tervezni a kiotói utat?';
+
+  @override
+  String get onboardingAgentExample19 => 'Megígérted Noornak az íd ünnepi fotókat. Megosszam őket most?';
+
+  @override
+  String get onboardingAgentExample20 => 'Dev pénteken 9:40-kor száll le. Mondtad, hogy érte mész. Beírjam?';
+
+  @override
+  String get onboardingAgentExample21 => 'A vízszerelő kedden 8 és 12 között jön. Foglaljam le a délelőttöt?';
+
+  @override
+  String get onboardingAgentExample22 => 'A szerelő szerint a fék márciusig esedékes, 640 dollárért. Emlékeztesselek?';
+
+  @override
+  String get onboardingAgentExample23 =>
+      'Okafor tanárnő szerint hétfőig kell leadni a kirándulási lapot. Emlékeztesselek?';
+
+  @override
+  String get onboardingAgentExample24 => 'A bérbeadó febr. 1-től 1850 dollárt kér. Megnézzem az értesítés dátumát?';
+
+  @override
+  String get onboardingAgentExample25 => 'Mondtad, hogy elfogyott a tojás és a zabtej. Felírjam mindkettőt?';
+
+  @override
+  String get onboardingAgentExample26 => 'Az ügyintéző szerint májusban lejár az útleveled. Indítsam a megújítást?';
+
+  @override
+  String get onboardingAgentExample27 =>
+      'A zongoraóra csütörtökönként 16:15-re kerül. Igazítsam hozzá, mikor mész Mayáért?';
+
+  @override
+  String get onboardingAgentExample28 =>
+      'Az állatorvos szerint Biscuit oltása márc. 3-án esedékes. Foglaljak időpontot?';
+
+  @override
+  String get onboardingAgentExample29 => 'Az engedélyiroda péntekenként 16-kor zár. Inkább csütörtökön mennél?';
+
+  @override
+  String get onboardingAgentExample30 => 'A könyvelőd jan. 31-ig kéri a bizonylatokat. Hozzak létre nekik mappát?';
+
+  @override
+  String get onboardingAgentExample31 => 'Mondtad, hogy portugálul tanulnál. Szánjunk rá napi 10 percet?';
+
+  @override
+  String get onboardingAgentExample32 => 'A Fifth Avenue-i ramenéttermet tartod a legjobbnak a városban. Elmentettem.';
+
+  @override
+  String get onboardingAgentExample33 => 'Ezen a héten háromszor említetted a maratont. Készítsek edzéstervet?';
+
+  @override
+  String get onboardingAgentExample34 => 'Hárman ajánlották ugyanazt a könyvet Kiotóról. Az olvasólistádra tettem.';
+
+  @override
+  String get onboardingAgentExample35 => 'Mondtad, hogy visszahívod apukádat. Foglaljak rá vasárnap 20 percet?';
+
+  @override
+  String get onboardingAgentExample36 => 'Elmentettem a hazafelé kitalált ötletedet egy kis könyvtárról az előtérben.';
+
+  @override
+  String get onboardingAgentExample37 => 'Csütörtökön kérdeznéd Mayát az állásról. Írjak hozzá jegyzetet?';
+
+  @override
+  String get onboardingAgentExample38 => 'Az előadásból kiemeltem három fő gondolatot és a kérdésedet. Küldjem?';
+
+  @override
+  String get onboardingAgentExample39 => 'Vacsoránál azt mondtad, Lisszabon 2019-ben volt, nem 2018-ban. Utánanézzek?';
+
+  @override
+  String get onboardingAgentExample40 => 'Séta közben megígérted Jennek a receptet. Elküldjem most?';
+
+  @override
+  String get onboardingAgentExample41 => 'A lányod háromszor kérdezett a Holdról. Írjak neki egyszerű választ?';
+
+  @override
+  String get onboardingAgentExample42 => 'A kivitelezőt úgy hívtad: „a furgonos fickó”. Kéred a számát?';
+
+  @override
+  String get onboardingAgentExample43 => 'A folyosón mondtad: „Csütörtökön nézzük át újra a keretet.” Beírjam?';
+
+  @override
+  String get onboardingAgentExample44 => 'Úgy volt, szombaton futsz 5 km-t. Még áll? Emlékeztesselek 6:30-kor?';
+
+  @override
+  String get onboardingAgentExample45 => 'Anának mondtad, hogy elmarad a berlini út. Lemondjam a szállásfoglalást?';
+
+  @override
+  String get onboardingAgentExample46 => 'Mondtad, hogy 10-kor zár a thai étterem. 9:40 van. Odaszóljak?';
+
+  @override
+  String get onboardingAgentExample47 => 'Mondtad, hogy hervad a bazsalikom. Emlékeztesselek a locsolásra?';
 }

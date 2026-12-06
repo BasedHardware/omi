@@ -115,15 +115,26 @@ class WalCoverageWaits {
   static int _nextRecovery(Map<dynamic, dynamic> value) =>
       value['nextRecovery'] is int ? value['nextRecovery'] as int : 0;
 
-  bool hasTrackedName(String owner, String name) => _load(owner).files.containsKey(_nameKey(name));
+  bool hasTrackedName(String owner, String name) {
+    if (owner.isEmpty) return false;
+    final files = _load(owner).files;
+    if (files.isEmpty) return false;
+    return files.containsKey(_nameKey(name));
+  }
 
   bool recoveryDue(String owner, String name) {
-    final wait = _load(owner).files[_nameKey(name)]?.wait;
+    if (owner.isEmpty) return false;
+    final files = _load(owner).files;
+    if (files.isEmpty) return false;
+    final wait = files[_nameKey(name)]?.wait;
     return wait != null && _nowMs >= recoveryAt(name, wait.firstMs);
   }
 
   bool isPaced(String owner, String name) {
-    final wait = _load(owner).files[_nameKey(name)]?.wait;
+    if (owner.isEmpty) return false;
+    final files = _load(owner).files;
+    if (files.isEmpty) return false;
+    final wait = files[_nameKey(name)]?.wait;
     if (wait == null) return false;
     final now = _nowMs;
     if (now < recoveryAt(name, wait.firstMs)) {
@@ -132,10 +143,18 @@ class WalCoverageWaits {
     return wait.retain || (now < wait.nextRecoveryMs && wait.nextRecoveryMs <= now + recoveryAfter.inMilliseconds);
   }
 
-  CoverageWait? waitFor(String owner, Map<String, String> claim) => _load(owner).waitFor(claim);
+  CoverageWait? waitFor(String owner, Map<String, String> claim) {
+    if (owner.isEmpty) return null;
+    final index = _load(owner);
+    if (index.files.isEmpty) return null;
+    return index.waitFor(claim);
+  }
 
   String? ticketFor(String owner, String key) {
-    final ticket = _load(owner).tickets[key];
+    if (owner.isEmpty) return null;
+    final tickets = _load(owner).tickets;
+    if (tickets.isEmpty) return null;
+    final ticket = tickets[key];
     return validTicket(ticket) ? ticket : null;
   }
 
@@ -190,6 +209,7 @@ class WalCoverageWaits {
   }
 
   Future<void> retainLocally(String owner, Map<String, String> claim) async {
+    if (owner.isEmpty) return;
     final index = _load(owner);
     final wait = index.waitFor(claim);
     if (wait == null) return;
@@ -245,7 +265,9 @@ class _CoverageIndex {
   final Map<String, String> tickets;
 
   CoverageWait? waitFor(Map<String, String> claim) {
+    if (files.isEmpty) return null;
     final state = files[WalCoverageWaits._nameKey(claim['name']!)];
-    return state?.id == WalCoverageWaits._fileKey(claim) ? state?.wait : null;
+    if (state == null) return null;
+    return state.id == WalCoverageWaits._fileKey(claim) ? state.wait : null;
   }
 }

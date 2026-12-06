@@ -9,7 +9,7 @@ import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/users.dart';
@@ -87,7 +87,7 @@ Map<DateTime, List<ServerConversation>> groupSearchResultsPreservingRank(Iterabl
   return grouped;
 }
 
-class ConversationProvider extends ChangeNotifier {
+class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   List<ServerConversation> conversations = [];
   List<ServerConversation> searchedConversations = [];
   Map<DateTime, List<ServerConversation>> groupedConversations = {};
@@ -132,6 +132,13 @@ class ConversationProvider extends ChangeNotifier {
   Timer? _refreshDebounceTimer;
   DateTime? _lastRefreshTime;
   static const Duration _refreshCooldown = Duration(seconds: 60); // Minimum time between refreshes
+  bool Function()? _foregroundProbe;
+  bool _pollLifecycleObserved = false;
+  bool _resumeProcessingPoll = false;
+  bool _resumeInitialFetchRetry = false;
+  bool _resumeDebouncedRefresh = false;
+  Future<dynamic>? _listRefreshFlight;
+  String? _listRefreshKey;
 
   List<ServerConversation> processingConversations = [];
   final Set<String> _failedHomeProcessingIds = {};
@@ -294,6 +301,7 @@ class ConversationProvider extends ChangeNotifier {
     ConversationApi? conversationApi,
     ConversationCacheLoader? conversationCacheLoader,
     MergeConversationFetcher? mergeConversationFetcher,
+    bool Function()? foreground,
   })  : _mergeConversationFetcher = mergeConversationFetcher ??
             (conversationApi?.byId ?? (id) => ConversationApi(baseUrl: Env.apiBaseUrl!).byId(id)),
         _conversationListFetcher = conversationListFetcher,
@@ -325,6 +333,7 @@ class ConversationProvider extends ChangeNotifier {
         _isSignedIn = isSignedIn ?? AuthService.instance.isSignedIn,
         _conversationCacheLoader = conversationCacheLoader ?? (() => SharedPreferencesUtil().loadCachedConversations()),
         _conversationApi = conversationApi {
+    _foregroundProbe = foreground;
     _setupMergeListener();
     _loadSettings();
     _confirmedDeleteSubscription = _confirmedDeletes.stream.listen((id) {
@@ -823,9 +832,18 @@ class ConversationProvider extends ChangeNotifier {
 
     // Cancel any pending refresh
     _refreshDebounceTimer?.cancel();
+    _ensurePollLifecycle();
+    if (!_foregroundPollsAllowed) {
+      _resumeDebouncedRefresh = true;
+      return;
+    }
 
     // Set debounce timer
     _refreshDebounceTimer = Timer(const Duration(milliseconds: 500), () {
+      if (!_foregroundPollsAllowed) {
+        _resumeDebouncedRefresh = true;
+        return;
+      }
       _lastRefreshTime = DateTime.now();
       _fetchNewConversations();
     });
@@ -851,7 +869,32 @@ class ConversationProvider extends ChangeNotifier {
     await _fetchNewConversations(restoreMergeWatches: false, since: since);
   }
 
+  /// Identical in-flight list reads share one GET. A second caller used to bump
+  /// [_conversationFetchRevision] and discard the first response after both had already
+  /// woken the radio.
   Future _fetchNewConversations(
+      {bool restoreMergeWatches = true, bool reconcileHeldRecordings = false, DateTime? since}) {
+    final key = '$restoreMergeWatches|$reconcileHeldRecordings|${since?.millisecondsSinceEpoch}';
+    final inflight = _listRefreshFlight;
+    if (inflight != null && _listRefreshKey == key) return inflight;
+    final flight = _fetchNewConversationsBody(
+      restoreMergeWatches: restoreMergeWatches,
+      reconcileHeldRecordings: reconcileHeldRecordings,
+      since: since,
+    );
+    late final Future<dynamic> tracked;
+    tracked = flight.whenComplete(() {
+      if (identical(_listRefreshFlight, tracked)) {
+        _listRefreshFlight = null;
+        _listRefreshKey = null;
+      }
+    });
+    _listRefreshKey = key;
+    _listRefreshFlight = tracked;
+    return tracked;
+  }
+
+  Future _fetchNewConversationsBody(
       {bool restoreMergeWatches = true, bool reconcileHeldRecordings = false, DateTime? since}) async {
     if (!_isSignedIn()) return;
     final olderPage = _loadMoreToSettle();
@@ -1264,6 +1307,14 @@ class ConversationProvider extends ChangeNotifier {
       _cancelInitialFetchRetry();
       return;
     }
+    _ensurePollLifecycle();
+    // Pausing must not burn a backoff step: the shimmer is not on screen.
+    if (!_foregroundPollsAllowed) {
+      _initialFetchRetryTimer?.cancel();
+      _initialFetchRetryTimer = null;
+      _resumeInitialFetchRetry = true;
+      return;
+    }
     _initialFetchRetryTimer?.cancel();
     final int delaySeconds;
     if (_initialFetchRetryCount < _maxInitialFetchRetries) {
@@ -1277,6 +1328,10 @@ class ConversationProvider extends ChangeNotifier {
       delaySeconds = _slowFetchRetryIntervalSeconds;
     }
     _initialFetchRetryTimer = Timer(Duration(seconds: delaySeconds), () {
+      if (!_foregroundPollsAllowed) {
+        _resumeInitialFetchRetry = true;
+        return;
+      }
       if (conversationsLoadFailed && _isSignedIn()) fetchConversations();
     });
   }
@@ -1974,8 +2029,73 @@ class ConversationProvider extends ChangeNotifier {
     await _restoreDeletedConversation(conversation);
   }
 
+  /// Foreground-only list maintenance. Null and `resumed` fetch; `inactive` is already
+  /// the locked phone, so a 15s reconcile must not keep the radio up.
+  bool get _foregroundPollsAllowed {
+    final probe = _foregroundProbe;
+    if (probe != null) return probe();
+    final state = WidgetsBinding.instance.lifecycleState;
+    return state == null || state == AppLifecycleState.resumed;
+  }
+
+  void _ensurePollLifecycle() {
+    if (_foregroundProbe != null || _pollLifecycleObserved || _disposedSessionGeneration != null) return;
+    _pollLifecycleObserved = true;
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _applyPollForeground(state == AppLifecycleState.resumed);
+  }
+
+  @visibleForTesting
+  void debugApplyPollForeground() => _applyPollForeground(_foregroundPollsAllowed);
+
+  void _applyPollForeground(bool foreground) {
+    if (_disposedSessionGeneration != null) return;
+    if (!foreground) {
+      if (_processingReconcileTimer != null || processingConversations.isNotEmpty) {
+        _processingReconcileTimer?.cancel();
+        _processingReconcileTimer = null;
+        if (processingConversations.isNotEmpty) _resumeProcessingPoll = true;
+      }
+      if (_initialFetchRetryTimer != null) {
+        _initialFetchRetryTimer?.cancel();
+        _initialFetchRetryTimer = null;
+        if (conversationsLoadFailed) _resumeInitialFetchRetry = true;
+      }
+      if (_refreshDebounceTimer != null) {
+        _refreshDebounceTimer?.cancel();
+        _refreshDebounceTimer = null;
+        _resumeDebouncedRefresh = true;
+      }
+      return;
+    }
+    if (_resumeProcessingPoll || processingConversations.isNotEmpty) {
+      _resumeProcessingPoll = false;
+      unawaited(() async {
+        await _refreshProcessingLifecycle();
+        if (_disposedSessionGeneration != null || !_foregroundPollsAllowed) return;
+        _syncProcessingReconcileTimer();
+      }());
+    }
+    if (_resumeInitialFetchRetry) {
+      _resumeInitialFetchRetry = false;
+      _scheduleInitialFetchRetry();
+    }
+    if (_resumeDebouncedRefresh) {
+      _resumeDebouncedRefresh = false;
+      unawaited(refreshConversations());
+    }
+  }
+
   @override
   void dispose() {
+    if (_pollLifecycleObserved) {
+      WidgetsBinding.instance.removeObserver(this);
+      _pollLifecycleObserved = false;
+    }
     _confirmedDeleteSubscription.cancel();
     _cancelProcessingPlaceholderTimers();
     _processingReconcileTimer?.cancel();

@@ -1,5 +1,6 @@
 from utils.daily_summary_read_contract import screen_observation_by_hour, screen_observation_minutes
 from utils.conversations.relevance_content import exclude_from_derived
+from utils.conversations.v3 import daily_synthesis
 from utils.mcp_data import action_item_source
 import database.screen_activity as screen_activity_db
 from utils.generated_compute import require_generated_compute
@@ -560,6 +561,39 @@ def generate_comprehensive_daily_summary(
         f"{stats_start_date_utc.astimezone(user_tz).strftime('%a %b %d %H:%M')} to "
         f"{stats_end_date_utc.astimezone(user_tz).strftime('%a %b %d %H:%M')} ({user_tz_str})"
     )
+
+    # CONVERSATIONS_DAILY_SYNTHESIS_V2 (default on): one admitted-only synthesis call on the same daily_summary model.
+    # None (off, nothing admitted, unusable reply) falls through to the legacy prompt below. The saved depth holds:
+    # brief and normal pass their overview length; deep keeps the deep-reflection prompt (prior recaps and goals).
+    synthesized = (
+        daily_synthesis.summary_fields(
+            uid,
+            non_discarded,
+            tz=user_tz,
+            start=stats_start_date_utc,
+            end=stats_end_date_utc,
+            language_rule=language_rule,
+            depth_rule=f'DETAIL LEVEL: {depth}. day_narrative: {overview_copy}',
+            owner_name=user_name,
+        )
+        if depth != 'deep'
+        else None
+    )
+    if synthesized is not None:
+        return {
+            "id": str(uuid.uuid4()),
+            "date": date_str,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            **synthesized,
+            "stats": stats.model_dump(),
+            "action_items": actual_action_items,
+            "memories_learned": learned_refs,
+            "locations": locations,
+            "read_contract_version": 2,
+            "memories_learned_coverage": "bounded_review_selection_max_3_from_600_newest_updated; not all stored memories",
+            "action_items_coverage": "created_in_window",
+            "conversation_refs": conversation_refs,
+        }
 
     # Build conversation ID mapping for the LLM
     convo_id_map = {i + 1: c.id for i, c in enumerate(non_discarded)}

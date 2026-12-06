@@ -11760,6 +11760,19 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => '更新 Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return '版本 $version 已就绪';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version 已就绪';
+  }
+
+  @override
   String get updateAvailableTitle => '有可用更新';
 
   @override
@@ -16653,14 +16666,146 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connectAgentIntroTitle => '将 Omi 连接到你的 AI 智能体';
 
   @override
-  String get connectAgentExampleNotifications => '通知示例';
+  String get onboardingAiToolsMemoryTitle => '让你的 AI 拥有记忆';
 
   @override
-  String get connectAgentPricingExample => 'Alex 在通话中问到了价格。要我给他发条消息跟进吗？';
+  String get onboardingAgentExample1 => '普里娅想在周四前收到 Halvorsen 的发票。要我拟一份吗？';
 
   @override
-  String get connectAgentGiftExample => '你提到想送 Sam 一台 Steam Deck。要我比较一下各款机型吗？';
+  String get onboardingAgentExample2 => '马库斯想周二 10 点开电话会谈定价。要发邀请吗？';
 
   @override
-  String get connectAgentChoose => '选择智能体';
+  String get onboardingAgentExample3 => '达娜说，能否续约就看新手引导能不能修好。要我起草回复吗？';
+
+  @override
+  String get onboardingAgentExample4 => '莉娜说，团队外出活动改到阿什维尔了。要重新订酒店吗？';
+
+  @override
+  String get onboardingAgentExample5 => '俊需要在和 Acme 通话前拿到安全问卷。要开始填吗？';
+
+  @override
+  String get onboardingAgentExample6 => '伊内斯说董事会要看客户流失数据，不是营收。要重做报表吗？';
+
+  @override
+  String get onboardingAgentExample7 => '汤姆把你们的一对一会议改到周三，想先看路线图草案。';
+
+  @override
+  String get onboardingAgentExample8 => '健二想最迟 14 日把面试名单缩到 5 人。要我筛选吗？';
+
+  @override
+  String get onboardingAgentExample9 => '你答应通话后给本回复试点报价。要我起草吗？';
+
+  @override
+  String get onboardingAgentExample10 => '罗莎的团队需要在周一评审前拿到书面迁移方案。';
+
+  @override
+  String get onboardingAgentExample11 => '米娅周六过生日，她提到过一件蓝色夹克。要我找找吗？';
+
+  @override
+  String get onboardingAgentExample12 => '奶奶 6 月满 90 岁。要我提醒你在生日那周给她打电话吗？';
+
+  @override
+  String get onboardingAgentExample13 => '乔纳想要一套红色机器人组装套件当生日礼物。要我找找吗？';
+
+  @override
+  String get onboardingAgentExample14 => '惠子周四晚上 6 点演出。要把你晚上 6 点的通话改个时间吗？';
+
+  @override
+  String get onboardingAgentExample15 => '拉维的姐妹周五来访。要我推荐几道适合四人吃的晚餐菜吗？';
+
+  @override
+  String get onboardingAgentExample16 => '你们的纪念日是 14 号。你说玛伦想要一台唱片机。';
+
+  @override
+  String get onboardingAgentExample17 => '哈娜想要你的酸种酵头配方。要我发给她吗？';
+
+  @override
+  String get onboardingAgentExample18 => '你妈妈 4 月满 60 岁。要我开始计划京都之旅吗？';
+
+  @override
+  String get onboardingAgentExample19 => '你答应给努尔发开斋节的照片。现在发吗？';
+
+  @override
+  String get onboardingAgentExample20 => '德夫周五 9:40 落地，你说要去接机。要加到日历吗？';
+
+  @override
+  String get onboardingAgentExample21 => '水管工周二上午 8 点到 12 点之间来。要把那天上午留出来吗？';
+
+  @override
+  String get onboardingAgentExample22 => '修车师傅说刹车得在 3 月前修好，费用是 640 美元。要设提醒吗？';
+
+  @override
+  String get onboardingAgentExample23 => '奥卡福老师说，校外活动表最迟周一交。要设提醒吗？';
+
+  @override
+  String get onboardingAgentExample24 => '房东说 2 月 1 日起房租涨到 1,850 美元。要查一下通知日期吗？';
+
+  @override
+  String get onboardingAgentExample25 => '你说鸡蛋和燕麦奶都没了。要把这两样加到购物清单吗？';
+
+  @override
+  String get onboardingAgentExample26 => '办事员说你的护照 5 月到期。要开始办换发手续吗？';
+
+  @override
+  String get onboardingAgentExample27 => '钢琴课改到每周四下午 4:15。要调整接玛雅的时间吗？';
+
+  @override
+  String get onboardingAgentExample28 => '兽医说饼干 3 月 3 日该打疫苗了。要预约吗？';
+
+  @override
+  String get onboardingAgentExample29 => '许可证办理处周五下午 4 点关门。改周四去吗？';
+
+  @override
+  String get onboardingAgentExample30 => '会计最迟 1 月 31 日要收到收据。要建个文件夹吗？';
+
+  @override
+  String get onboardingAgentExample31 => '你说想学葡萄牙语。要每天留出 10 分钟吗？';
+
+  @override
+  String get onboardingAgentExample32 => '你说第五大道那家拉面店是全城最好吃的。我已经存好了。';
+
+  @override
+  String get onboardingAgentExample33 => '你这周提了三次马拉松。要我做个训练计划吗？';
+
+  @override
+  String get onboardingAgentExample34 => '三个人推荐了同一本讲京都的书。我已把它加到你的书单。';
+
+  @override
+  String get onboardingAgentExample35 => '你说要给爸爸回电话。要在周日留出 20 分钟吗？';
+
+  @override
+  String get onboardingAgentExample36 => '我保存了你走路回家时的点子：在大堂设个迷你图书馆。';
+
+  @override
+  String get onboardingAgentExample37 => '你想周四问玛雅那份工作的事。要我准备点笔记吗？';
+
+  @override
+  String get onboardingAgentExample38 => '讲座摘要里有三个要点，还有你问的问题。要看看吗？';
+
+  @override
+  String get onboardingAgentExample39 => '你吃晚饭时说，去里斯本是 2019 年，不是 2018 年。要我查证吗？';
+
+  @override
+  String get onboardingAgentExample40 => '散步时你答应把食谱发给珍。现在发吗？';
+
+  @override
+  String get onboardingAgentExample41 => '你女儿问了三次关于月亮的事。要我写个孩子能懂的答案吗？';
+
+  @override
+  String get onboardingAgentExample42 => '你管那位承包商叫“开面包车的那个人”。要他的号码吗？';
+
+  @override
+  String get onboardingAgentExample43 => '你在走廊说：“周四再聊预算吧。”要加到日历吗？';
+
+  @override
+  String get onboardingAgentExample44 => '你说周六要跑 5 公里。还跑吗？要设个 6:30 的提醒吗？';
+
+  @override
+  String get onboardingAgentExample45 => '你跟安娜说柏林之行取消了。要取消酒店预留吗？';
+
+  @override
+  String get onboardingAgentExample46 => '你说那家泰餐馆晚上 10 点关门。现在 9:40，要先打个电话吗？';
+
+  @override
+  String get onboardingAgentExample47 => '你说罗勒蔫了。要我提醒你浇水吗？';
 }

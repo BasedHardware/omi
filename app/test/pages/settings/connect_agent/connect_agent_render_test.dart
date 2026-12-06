@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -190,18 +191,27 @@ void main() {
     await settle(tester);
   });
 
-  testWidgets('O1 onboarding: agent notification examples', (tester) async {
-    await pump(tester, FakeAgentBackend(), home: Scaffold(body: AiToolsStep(goNext: () {})));
+  testWidgets('O1 onboarding: example stack over the app grid', (tester) async {
+    await pump(tester, FakeAgentBackend(), home: Scaffold(body: AiToolsStep(goNext: () {}, random: math.Random(3))));
+    // Let three examples land so the stack shows cards behind the top one.
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(agentExampleMaxGap);
+    }
+    await settle(tester);
     await shoot(tester, 'o1-onboarding-ai-tools');
   });
 
-  testWidgets('O1L onboarding: agent notification examples, light', (tester) async {
+  testWidgets('O1L onboarding: example stack over the app grid, light', (tester) async {
     await pump(
       tester,
       FakeAgentBackend(),
-      home: Scaffold(body: AiToolsStep(goNext: () {})),
+      home: Scaffold(body: AiToolsStep(goNext: () {}, random: math.Random(3))),
       brightness: Brightness.light,
     );
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(agentExampleMaxGap);
+    }
+    await settle(tester);
     await shoot(tester, 'o1l-onboarding-ai-tools-light');
   });
 

@@ -11942,6 +11942,19 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Opdater Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Version $version er klar';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version er klar';
+  }
+
+  @override
   String get updateAvailableTitle => 'Opdatering tilgængelig';
 
   @override
@@ -16923,15 +16936,153 @@ class AppLocalizationsDa extends AppLocalizations {
   String get connectAgentIntroTitle => 'Forbind Omi med dine AI-agenter';
 
   @override
-  String get connectAgentExampleNotifications => 'Eksempler på notifikationer';
+  String get onboardingAiToolsMemoryTitle => 'Giv din AI en hukommelse';
 
   @override
-  String get connectAgentPricingExample =>
-      'Alex spurgte om priser under jeres opkald. Skal jeg følge op med en besked?';
+  String get onboardingAgentExample1 => 'Priya vil have Halvorsen-fakturaen senest torsdag. Skal jeg lave et udkast?';
 
   @override
-  String get connectAgentGiftExample => 'Du nævnte en Steam Deck til Sam. Skal jeg sammenligne modellerne?';
+  String get onboardingAgentExample2 => 'Marcus vil tale om priser tirsdag kl. 10. Skal jeg sende en invitation?';
 
   @override
-  String get connectAgentChoose => 'Vælg en agent';
+  String get onboardingAgentExample3 => 'Dana siger, at fornyelsen kræver bedre onboarding. Skal jeg skrive et svar?';
+
+  @override
+  String get onboardingAgentExample4 => 'Lena siger, at teamturen er flyttet til Asheville. Skal jeg ombooke hotellet?';
+
+  @override
+  String get onboardingAgentExample5 => 'Joon skal bruge sikkerhedsskemaet før opkaldet med Acme. Skal jeg gå i gang?';
+
+  @override
+  String get onboardingAgentExample6 => 'Ines: Bestyrelsen vil se kundefrafald, ikke omsætning. Lav en ny opgørelse?';
+
+  @override
+  String get onboardingAgentExample7 =>
+      'Tom flyttede jeres 1:1 til onsdag og bad om et udkast til udviklingsplanen først.';
+
+  @override
+  String get onboardingAgentExample8 => 'Kenji vil have fem kandidater tilbage senest den 14. Skal jeg vælge dem?';
+
+  @override
+  String get onboardingAgentExample9 => 'Du lovede Ben svar om pilotprisen efter opkaldet. Skal jeg lave et udkast?';
+
+  @override
+  String get onboardingAgentExample10 => 'Rosas team skal have migrationsplanen på skrift før mandagens gennemgang.';
+
+  @override
+  String get onboardingAgentExample11 => 'Mia har fødselsdag lørdag og nævnte en blå jakke. Skal jeg finde den?';
+
+  @override
+  String get onboardingAgentExample12 =>
+      'Bedstemor fylder 90 i juni. Skal jeg minde dig om at ringe til hende den uge?';
+
+  @override
+  String get onboardingAgentExample13 => 'Jonah ønsker sig det røde robotbyggesæt. Skal jeg finde et til fødselsdagen?';
+
+  @override
+  String get onboardingAgentExample14 => 'Keiko giver koncert torsdag kl. 18. Skal jeg flytte dit opkald kl. 18?';
+
+  @override
+  String get onboardingAgentExample15 => 'Ravis søster kommer på fredag. Vil du have idéer til aftensmad for fire?';
+
+  @override
+  String get onboardingAgentExample16 => 'I har årsdag den 14., og du sagde, at Maren ønsker sig en pladespiller.';
+
+  @override
+  String get onboardingAgentExample17 => 'Hana bad om din opskrift på surdej. Skal jeg sende den?';
+
+  @override
+  String get onboardingAgentExample18 => 'Din mor fylder 60 i april. Skal jeg begynde at planlægge en tur til Kyoto?';
+
+  @override
+  String get onboardingAgentExample19 => 'Du lovede Noor billederne fra eid. Skal jeg dele dem nu?';
+
+  @override
+  String get onboardingAgentExample20 =>
+      'Dev lander fredag kl. 9.40, og du vil hente ham. Skal jeg sætte det i kalenderen?';
+
+  @override
+  String get onboardingAgentExample21 => 'VVS’eren kommer tirsdag mellem 8 og 12. Skal jeg reservere formiddagen?';
+
+  @override
+  String get onboardingAgentExample22 =>
+      'Bremserne koster 640 \$ og skal skiftes inden marts. Skal jeg minde dig om det?';
+
+  @override
+  String get onboardingAgentExample23 => 'Frk. Okafor siger, at turblanketten skal afleveres mandag. En påmindelse?';
+
+  @override
+  String get onboardingAgentExample24 =>
+      'Udlejer hæver lejen til 1.850 \$ fra 1. feb. Skal jeg tjekke datoen for varslet?';
+
+  @override
+  String get onboardingAgentExample25 => 'Du er løbet tør for æg og havremælk. Skal jeg sætte begge dele på listen?';
+
+  @override
+  String get onboardingAgentExample26 => 'Du fik at vide, at passet udløber i maj. Skal jeg starte fornyelsen?';
+
+  @override
+  String get onboardingAgentExample27 =>
+      'Klaverundervisningen flyttes til torsdage kl. 16.15. Skal jeg ændre Mayas afhentningstider?';
+
+  @override
+  String get onboardingAgentExample28 => 'Biscuit skal vaccineres 3. marts, siger dyrlægen. Skal jeg bestille tid?';
+
+  @override
+  String get onboardingAgentExample29 =>
+      'Tilladelseskontoret lukker kl. 16 om fredagen. Tage af sted torsdag i stedet?';
+
+  @override
+  String get onboardingAgentExample30 => 'Din revisor vil have bilagene senest 31. januar. Skal jeg oprette en mappe?';
+
+  @override
+  String get onboardingAgentExample31 => 'Du nævnte, at du vil lære portugisisk. Hvad med 10 minutter om dagen?';
+
+  @override
+  String get onboardingAgentExample32 => 'Du sagde, at ramenstedet på 5th var byens bedste. Jeg har gemt det.';
+
+  @override
+  String get onboardingAgentExample33 => 'Du har nævnt maraton tre gange i denne uge. Vil du have en træningsplan?';
+
+  @override
+  String get onboardingAgentExample34 => 'Tre har anbefalet den samme Kyoto-bog. Den er på din læseliste.';
+
+  @override
+  String get onboardingAgentExample35 => 'Du ville ringe tilbage til din far. Skal jeg sætte 20 minutter af på søndag?';
+
+  @override
+  String get onboardingAgentExample36 => 'Jeg gemte din idé fra gåturen hjem: et lille bibliotek i foyeren.';
+
+  @override
+  String get onboardingAgentExample37 => 'Du vil spørge Maya om jobbet på torsdag. Skal jeg lave nogle noter til dig?';
+
+  @override
+  String get onboardingAgentExample38 => 'Tre hovedpointer fra forelæsningen og dit spørgsmål. Vil du have resuméet?';
+
+  @override
+  String get onboardingAgentExample39 => 'Ved middagen sagde du Lissabon i 2019, ikke 2018. Skal jeg tjekke det?';
+
+  @override
+  String get onboardingAgentExample40 => 'På gåturen lovede du Jen opskriften. Skal jeg sende den nu?';
+
+  @override
+  String get onboardingAgentExample41 => 'Din datter spurgte tre gange om månen. Vil du have et svar i børnehøjde?';
+
+  @override
+  String get onboardingAgentExample42 => 'Du kaldte håndværkeren »ham med varevognen«. Vil du have hans nummer?';
+
+  @override
+  String get onboardingAgentExample43 => 'På gangen sagde du »vi ser på budgettet igen torsdag«. Sæt det i kalenderen?';
+
+  @override
+  String get onboardingAgentExample44 => 'Løber du stadig 5 km på lørdag? Skal jeg minde dig om det kl. 6.30?';
+
+  @override
+  String get onboardingAgentExample45 => 'Du sagde til Ana, at Berlin-turen er aflyst. Skal jeg frigive hotelværelset?';
+
+  @override
+  String get onboardingAgentExample46 => 'Thai-stedet lukker kl. 22, sagde du. Klokken er 21.40. Skal jeg ringe først?';
+
+  @override
+  String get onboardingAgentExample47 => 'Du sagde, at basilikummen visner. Skal jeg minde dig om at vande den?';
 }

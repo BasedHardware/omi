@@ -146,6 +146,9 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isStateError);
     service.updateShortcuts(context);
+    service.updateShortcuts(context);
+    expect(native.publications, hasLength(6));
+    await tester.pump(const Duration(seconds: 5));
     expect(native.publications, hasLength(7));
     await tester.pumpWidget(const SizedBox());
     device.dispose();
@@ -176,8 +179,9 @@ void main() {
     service.initialize(context);
     expect(native.publications, hasLength(1));
 
-    // The platform rejects the first changed publication; the failure clears
-    // the dedupe cache and schedules the bounded retry.
+    // The platform rejects the first changed publication. The dedupe cache
+    // stays, so a later unchanged update does not republish, and a bounded
+    // retry still runs.
     final failure = Completer<void>();
     native.nextCompletion = failure;
     device.connected = true;
@@ -186,8 +190,9 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isStateError);
     expect(native.publications, hasLength(2));
+    service.updateShortcuts(context);
+    expect(native.publications, hasLength(2));
 
-    // The retry must run even though the failed attempt cleared the cache.
     await tester.pump(const Duration(seconds: 5));
     expect(native.publications, hasLength(3), reason: 'the scheduled retry must republish the failed projection');
 

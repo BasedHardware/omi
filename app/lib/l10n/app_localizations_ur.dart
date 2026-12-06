@@ -11970,6 +11970,19 @@ class AppLocalizationsUr extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Omi اپڈیٹ کریں';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'ورژن $version تیار ہے';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version تیار ہے';
+  }
+
+  @override
   String get updateAvailableTitle => 'اپ ڈیٹ دستیاب ہے';
 
   @override
@@ -16944,15 +16957,150 @@ class AppLocalizationsUr extends AppLocalizations {
   String get connectAgentIntroTitle => 'Omi کو اپنے AI ایجنٹس سے جوڑیں';
 
   @override
-  String get connectAgentExampleNotifications => 'اطلاعات کی مثالیں';
+  String get onboardingAiToolsMemoryTitle => 'اپنے اے آئی کو یادداشت دیں';
 
   @override
-  String get connectAgentPricingExample =>
-      'ایلکس نے کال پر قیمتوں کے بارے میں پوچھا تھا۔ کیا میں اس بارے میں انہیں پیغام بھیج دوں؟';
+  String get onboardingAgentExample1 => 'پریا کو جمعرات تک ہالورسن کا بل چاہیے۔ مسودہ بنا دوں؟';
 
   @override
-  String get connectAgentGiftExample => 'آپ نے سیم کے لیے Steam Deck کا ذکر کیا تھا۔ کیا میں ماڈلز کا موازنہ کروں؟';
+  String get onboardingAgentExample2 => 'مارکس قیمتوں پر منگل کو 10 بجے بات کرنا چاہتے ہیں۔ دعوت بھیج دوں؟';
 
   @override
-  String get connectAgentChoose => 'ایک ایجنٹ منتخب کریں';
+  String get onboardingAgentExample3 =>
+      'ڈینا کے مطابق تجدید کا دارومدار آن بورڈنگ کی خرابی دور کرنے پر ہے۔ جواب لکھ دوں؟';
+
+  @override
+  String get onboardingAgentExample4 => 'لینا نے کہا، ٹیم کی ملاقات اب ایش ویل میں ہے۔ ہوٹل دوبارہ بک کر دوں؟';
+
+  @override
+  String get onboardingAgentExample5 => 'جون کو ایکمی کی کال سے پہلے سیکیورٹی سوالنامہ چاہیے۔ شروع کر دوں؟';
+
+  @override
+  String get onboardingAgentExample6 => 'انیس کے مطابق بورڈ کو آمدنی نہیں، گاہک چھوڑنے کی شرح چاہیے۔ رپورٹ بدل دوں؟';
+
+  @override
+  String get onboardingAgentExample7 => 'ٹام نے آپ کی ون آن ون ملاقات بدھ کو کر دی۔ پہلے روڈ میپ کا مسودہ چاہیے۔';
+
+  @override
+  String get onboardingAgentExample8 => 'کینجی کو 14 تاریخ تک انٹرویو کے لیے صرف پانچ نام چاہییں۔ چن دوں؟';
+
+  @override
+  String get onboardingAgentExample9 => 'آپ نے بین کو کال کے بعد پائلٹ کی قیمت بتانے کا وعدہ کیا تھا۔ مسودہ بنا دوں؟';
+
+  @override
+  String get onboardingAgentExample10 => 'روزا کی ٹیم کو پیر کے جائزے سے پہلے منتقلی کا تحریری منصوبہ چاہیے۔';
+
+  @override
+  String get onboardingAgentExample11 => 'میا کی سالگرہ ہفتے کو ہے۔ اس نے نیلی جیکٹ کا ذکر کیا تھا۔ ڈھونڈ دوں؟';
+
+  @override
+  String get onboardingAgentExample12 => 'دادی جون میں 90 سال کی ہو جائیں گی۔ اسی ہفتے انہیں فون کرنا یاد دلا دوں؟';
+
+  @override
+  String get onboardingAgentExample13 => 'جونا کو سالگرہ پر سرخ روبوٹ کِٹ چاہیے۔ ڈھونڈ دوں؟';
+
+  @override
+  String get onboardingAgentExample14 => 'کیکو کی پرفارمنس جمعرات شام 6 بجے ہے۔ آپ کی 6 بجے کی کال کا وقت بدل دوں؟';
+
+  @override
+  String get onboardingAgentExample15 => 'روی کی بہن جمعے کو آ رہی ہیں۔ چار لوگوں کے کھانے کی تجاویز دوں؟';
+
+  @override
+  String get onboardingAgentExample16 => 'آپ کی سالگرۂ شادی 14 تاریخ کو ہے۔ آپ نے کہا تھا مارن کو ریکارڈ پلیئر چاہیے۔';
+
+  @override
+  String get onboardingAgentExample17 => 'ہانا نے آپ سے ساورڈو اسٹارٹر بنانے کی ترکیب مانگی ہے۔ بھیج دوں؟';
+
+  @override
+  String get onboardingAgentExample18 =>
+      'آپ کی امی اپریل میں 60 سال کی ہو جائیں گی۔ کیوٹو کے سفر کی منصوبہ بندی شروع کروں؟';
+
+  @override
+  String get onboardingAgentExample19 => 'آپ نے نور کو عید کی تصویریں بھیجنے کا وعدہ کیا تھا۔ ابھی بھیج دوں؟';
+
+  @override
+  String get onboardingAgentExample20 => 'دیو جمعے کو 9:40 پر پہنچیں گے۔ آپ انہیں لینے والے تھے۔ کیلنڈر میں ڈال دوں؟';
+
+  @override
+  String get onboardingAgentExample21 => 'پلمبر منگل کو 8 سے 12 کے بیچ آئے گا۔ وہ صبح خالی رکھ دوں؟';
+
+  @override
+  String get onboardingAgentExample22 => 'مکینک کے مطابق بریک مارچ تک بنوانے ہیں، خرچ 640 ڈالر ہے۔ یاد دلا دوں؟';
+
+  @override
+  String get onboardingAgentExample23 => 'مس اوکافور نے کہا، سیر کا فارم پیر تک جمع کرانا ہے۔ یاد دلا دوں؟';
+
+  @override
+  String get onboardingAgentExample24 => 'مالک مکان کے مطابق یکم فروری سے کرایہ 1,850 ڈالر ہوگا۔ نوٹس کی تاریخ دیکھوں؟';
+
+  @override
+  String get onboardingAgentExample25 => 'آپ نے کہا انڈے اور اوٹ ملک ختم ہیں۔ دونوں فہرست میں ڈال دوں؟';
+
+  @override
+  String get onboardingAgentExample26 => 'کلرک نے کہا، پاسپورٹ مئی میں ختم ہو رہا ہے۔ تجدید شروع کروں؟';
+
+  @override
+  String get onboardingAgentExample27 => 'پیانو کی کلاس اب ہر جمعرات 4:15 پر ہے۔ مایا کو لینے کا وقت بدل دوں؟';
+
+  @override
+  String get onboardingAgentExample28 => 'ویٹ نے کہا بسکٹ کو 3 مارچ کو ویکسین لگنی ہے۔ وقت لے لوں؟';
+
+  @override
+  String get onboardingAgentExample29 => 'پرمٹ کا دفتر جمعے کو 4 بجے بند ہو جاتا ہے۔ جمعرات کو جائیں؟';
+
+  @override
+  String get onboardingAgentExample30 => 'اکاؤنٹنٹ کو 31 جنوری تک رسیدیں چاہییں۔ فولڈر بنا دوں؟';
+
+  @override
+  String get onboardingAgentExample31 => 'آپ پرتگالی سیکھنا چاہتے تھے۔ روزانہ 10 منٹ رکھ دوں؟';
+
+  @override
+  String get onboardingAgentExample32 => 'آپ نے ففتھ ایونیو کے رامن کو شہر کا سب سے اچھا کہا تھا۔ جگہ محفوظ کر لی۔';
+
+  @override
+  String get onboardingAgentExample33 => 'آپ نے اس ہفتے میراتھن کا تین بار ذکر کیا۔ تربیت کا پلان بنا دوں؟';
+
+  @override
+  String get onboardingAgentExample34 =>
+      'تین لوگوں نے کیوٹو پر ایک ہی کتاب بتائی۔ اسے آپ کی پڑھنے کی فہرست میں ڈال دیا۔';
+
+  @override
+  String get onboardingAgentExample35 => 'آپ ابو کو واپس فون کرنے والے تھے۔ اتوار کو 20 منٹ رکھ دوں؟';
+
+  @override
+  String get onboardingAgentExample36 => 'گھر جاتے ہوئے آپ کا خیال محفوظ کر لیا: لابی میں ایک چھوٹی سی لائبریری۔';
+
+  @override
+  String get onboardingAgentExample37 =>
+      'آپ جمعرات کو مایا سے نوکری کے بارے میں پوچھنا چاہتے تھے۔ تیاری کے نوٹس بنا دوں؟';
+
+  @override
+  String get onboardingAgentExample38 => 'لیکچر کا خلاصہ: تین اہم باتیں اور آپ کا سوال۔ دکھا دوں؟';
+
+  @override
+  String get onboardingAgentExample39 => 'کھانے پر آپ نے کہا لزبن کا سفر 2018 میں نہیں، 2019 میں تھا۔ تصدیق کر لوں؟';
+
+  @override
+  String get onboardingAgentExample40 => 'چہل قدمی پر آپ نے جین کو ترکیب بھیجنے کا کہا تھا۔ ابھی بھیج دوں؟';
+
+  @override
+  String get onboardingAgentExample41 => 'آپ کی بیٹی نے چاند کے بارے میں تین بار پوچھا۔ بچوں کے لیے آسان جواب لکھ دوں؟';
+
+  @override
+  String get onboardingAgentExample42 => 'آپ نے ٹھیکیدار کو ”وین والا آدمی“ کہا تھا۔ اس کا نمبر دکھا دوں؟';
+
+  @override
+  String get onboardingAgentExample43 => 'راہداری میں آپ نے کہا ”جمعرات کو بجٹ پھر دیکھتے ہیں۔“ کیلنڈر میں ڈال دوں؟';
+
+  @override
+  String get onboardingAgentExample44 => 'آپ نے ہفتے کو 5 کلومیٹر دوڑنا تھا۔ ارادہ اب بھی ہے؟ 6:30 پر یاد دلا دوں؟';
+
+  @override
+  String get onboardingAgentExample45 => 'آپ نے آنا سے کہا برلن کا سفر منسوخ ہے۔ ہوٹل کی بکنگ ختم کر دوں؟';
+
+  @override
+  String get onboardingAgentExample46 => 'آپ نے کہا تھائی ریسٹورنٹ 10 بجے بند ہوتا ہے۔ 9:40 ہو گئے۔ فون کر لوں؟';
+
+  @override
+  String get onboardingAgentExample47 => 'آپ نے کہا تلسی مرجھا رہی ہے۔ پانی دینا یاد دلا دوں؟';
 }

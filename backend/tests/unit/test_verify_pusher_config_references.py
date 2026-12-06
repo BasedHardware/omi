@@ -319,6 +319,8 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
         "MEETING_NOTES_EVIDENCE_WAIT_SECONDS": "25",
         "MEMORY_ENABLED": "on",
         "OMI_CUSTOMER_DATA_PROJECT": "based-hardware",
+        # SCA-6184: dev Pusher reads the single-region Firestore data plane (#27379).
+        "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID": "omi-uc1",
         "OMI_ENV_STAGE": "dev",
         "OMI_LLM_CHAT_AGENT_ROUTE": "gateway",
         "OMI_LLM_GATEWAY_ALLOW_DIRECT_MODEL_EXCEPTION": "false",

@@ -580,6 +580,8 @@ class MessagingStore:
                 current = ref.get(transaction=tx).to_dict()
                 if not current:
                     raise PermissionError('Session removed')
+                if current.get('channel_events_migrated'):
+                    return
                 self.assert_session_link(tx, uid, current)
                 tx.set(fence, {'created_at': datetime.now(timezone.utc)})
                 tx.update(document.reference, {'sequence': sequence})
@@ -587,7 +589,18 @@ class MessagingStore:
             run_with_transaction_contention_retry(
                 self.db.transaction, apply, operation_name='messaging_fence_migration'
             )
-        ref.update({'channel_events_migrated': True, 'channel_event_sequence': sequence})
+
+        @firestore.transactional
+        def finish(tx):
+            current = ref.get(transaction=tx).to_dict()
+            if not current:
+                raise PermissionError('Session removed')
+            # A concurrent turn may have finished migration and appended new events.
+            if not current.get('channel_events_migrated'):
+                self.assert_session_link(tx, uid, current)
+                tx.update(ref, {'channel_events_migrated': True, 'channel_event_sequence': sequence})
+
+        run_with_transaction_contention_retry(self.db.transaction, finish, operation_name='messaging_fence_migration')
 
     def has_event(self, uid, session_id, event_ids):
         self.migrate_event_fences(uid, session_id)

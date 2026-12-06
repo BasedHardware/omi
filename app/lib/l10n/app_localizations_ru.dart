@@ -11996,6 +11996,19 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Обновить Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Версия $version готова';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version готов';
+  }
+
+  @override
   String get updateAvailableTitle => 'Доступно обновление';
 
   @override
@@ -16983,14 +16996,147 @@ class AppLocalizationsRu extends AppLocalizations {
   String get connectAgentIntroTitle => 'Подключите Omi к своим ИИ-агентам';
 
   @override
-  String get connectAgentExampleNotifications => 'Примеры уведомлений';
+  String get onboardingAiToolsMemoryTitle => 'Дайте своему ИИ память';
 
   @override
-  String get connectAgentPricingExample => 'Во время звонка Алекс спросил о ценах. Написать ему об этом?';
+  String get onboardingAgentExample1 => 'Прия просит счёт для Халворсена к четвергу. Подготовить черновик?';
 
   @override
-  String get connectAgentGiftExample => 'Вы упоминали Steam Deck для Сэма. Сравнить модели?';
+  String get onboardingAgentExample2 => 'Маркус хочет обсудить цены во вторник в 10:00. Отправить приглашение?';
 
   @override
-  String get connectAgentChoose => 'Выбрать агента';
+  String get onboardingAgentExample3 => 'По словам Даны, продление зависит от доработки онбординга. Составить ответ?';
+
+  @override
+  String get onboardingAgentExample4 => 'Лена сказала, что выезд перенесли в Эшвилл. Перебронировать отель?';
+
+  @override
+  String get onboardingAgentExample5 => 'Джуну нужна анкета по безопасности до звонка с Acme. Начать заполнять?';
+
+  @override
+  String get onboardingAgentExample6 => 'Инес говорит, что совету нужны данные об оттоке, а не о выручке. Переделать?';
+
+  @override
+  String get onboardingAgentExample7 => 'Том перенёс встречу 1:1 на среду и просит заранее прислать черновик плана.';
+
+  @override
+  String get onboardingAgentExample8 => 'Кэндзи хочет оставить в списке пять кандидатов к 14-му. Отобрать их?';
+
+  @override
+  String get onboardingAgentExample9 => 'Вы обещали Бену ответ о цене пилота после звонка. Подготовить черновик?';
+
+  @override
+  String get onboardingAgentExample10 => 'Команде Розы нужен письменный план миграции к обсуждению в понедельник.';
+
+  @override
+  String get onboardingAgentExample11 => 'У Мии день рождения в субботу. Она упомянула синюю куртку. Найти её?';
+
+  @override
+  String get onboardingAgentExample12 => 'Бабушке в июне исполнится 90. Напомнить позвонить ей на той неделе?';
+
+  @override
+  String get onboardingAgentExample13 => 'Джона хочет на день рождения набор для сборки красного робота. Поискать?';
+
+  @override
+  String get onboardingAgentExample14 => 'Кэйко выступает в четверг в 18:00. Перенести ваш звонок на другое время?';
+
+  @override
+  String get onboardingAgentExample15 => 'Сестра Рави приезжает в пятницу. Предложить идеи ужина на четверых?';
+
+  @override
+  String get onboardingAgentExample16 => 'У вас годовщина 14-го. Вы говорили, что Марен хочет проигрыватель винила.';
+
+  @override
+  String get onboardingAgentExample17 => 'Хана попросила ваш рецепт хлебной закваски. Отправить ей?';
+
+  @override
+  String get onboardingAgentExample18 => 'Вашей маме в апреле исполняется 60. Начать планировать поездку в Киото?';
+
+  @override
+  String get onboardingAgentExample19 => 'Вы обещали Нур фото с праздника Ид. Поделиться ими сейчас?';
+
+  @override
+  String get onboardingAgentExample20 =>
+      'Дев прилетает в пятницу в 9:40. Вы обещали его встретить. Внести в календарь?';
+
+  @override
+  String get onboardingAgentExample21 => 'Сантехник придёт во вторник с 8 до 12. Занять это время в календаре?';
+
+  @override
+  String get onboardingAgentExample22 => 'Механик оценил ремонт тормозов в 640 USD, срок до марта. Напомнить?';
+
+  @override
+  String get onboardingAgentExample23 => 'Г-жа Окафор ждёт бланк для экскурсии к понедельнику. Напомнить?';
+
+  @override
+  String get onboardingAgentExample24 => 'С 1 февраля арендная плата вырастет до 1850 USD. Проверить дату уведомления?';
+
+  @override
+  String get onboardingAgentExample25 => 'У вас кончились яйца и овсяное молоко. Добавить их в список?';
+
+  @override
+  String get onboardingAgentExample26 => 'Вам сказали, что паспорт истекает в мае. Начать оформление нового?';
+
+  @override
+  String get onboardingAgentExample27 => 'Фортепиано теперь по четвергам в 16:15. Сдвинуть время, когда забирать Майю?';
+
+  @override
+  String get onboardingAgentExample28 => 'Ветеринар сказал, что Бисквиту нужна прививка 3 марта. Записать его?';
+
+  @override
+  String get onboardingAgentExample29 => 'Отдел разрешений по пятницам закрывается в 16:00. Сходить в четверг?';
+
+  @override
+  String get onboardingAgentExample30 => 'Бухгалтер просит чеки к 31 января. Создать папку?';
+
+  @override
+  String get onboardingAgentExample31 => 'Вы хотели учить португальский. Выделить 10 минут в день?';
+
+  @override
+  String get onboardingAgentExample32 => 'По-вашему, на Пятой авеню лучший рамен в городе. Место сохранено.';
+
+  @override
+  String get onboardingAgentExample33 => 'Вы трижды упоминали марафон на этой неделе. Составить план тренировок?';
+
+  @override
+  String get onboardingAgentExample34 => 'Трое посоветовали одну и ту же книгу о Киото. Она уже в вашем списке чтения.';
+
+  @override
+  String get onboardingAgentExample35 => 'Вы собирались перезвонить папе. Выделить 20 минут в воскресенье?';
+
+  @override
+  String get onboardingAgentExample36 => 'Ваша идея по пути домой сохранена: устроить мини-библиотеку в холле.';
+
+  @override
+  String get onboardingAgentExample37 => 'В четверг вы хотите спросить Майю о работе. Подготовить заметки к разговору?';
+
+  @override
+  String get onboardingAgentExample38 => 'В конспекте лекции три главные мысли и ваш вопрос. Показать?';
+
+  @override
+  String get onboardingAgentExample39 => 'За ужином вы сказали, что Лиссабон был в 2019-м, а не в 2018-м. Проверить?';
+
+  @override
+  String get onboardingAgentExample40 => 'На прогулке вы обещали отправить Джен рецепт. Отправить сейчас?';
+
+  @override
+  String get onboardingAgentExample41 => 'Дочь трижды спрашивала про Луну. Подготовить ответ простыми словами?';
+
+  @override
+  String get onboardingAgentExample42 => 'Вы назвали мастера «парнем с фургоном». Показать его номер?';
+
+  @override
+  String get onboardingAgentExample43 => 'В коридоре вы сказали «вернёмся к бюджету в четверг». Внести в календарь?';
+
+  @override
+  String get onboardingAgentExample44 => 'Забег на 5 км в субботу в силе? Напомнить в 6:30?';
+
+  @override
+  String get onboardingAgentExample45 => 'Вы сказали Ане, что поездка в Берлин отменяется. Снять бронь отеля?';
+
+  @override
+  String get onboardingAgentExample46 => 'Вы сказали, что тайское кафе закрывается в 22:00. Сейчас 21:40. Позвонить?';
+
+  @override
+  String get onboardingAgentExample47 => 'Вы сказали, что базилик вянет. Напомнить о поливе?';
 }

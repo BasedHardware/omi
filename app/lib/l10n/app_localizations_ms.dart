@@ -11980,6 +11980,19 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Kemas kini Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Versi $version sudah sedia';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version sudah sedia';
+  }
+
+  @override
   String get updateAvailableTitle => 'Kemas kini tersedia';
 
   @override
@@ -16971,15 +16984,150 @@ class AppLocalizationsMs extends AppLocalizations {
   String get connectAgentIntroTitle => 'Sambungkan Omi kepada ejen AI anda';
 
   @override
-  String get connectAgentExampleNotifications => 'Contoh pemberitahuan';
+  String get onboardingAiToolsMemoryTitle => 'Berikan AI anda ingatan';
 
   @override
-  String get connectAgentPricingExample =>
-      'Alex bertanya tentang harga semasa panggilan anda. Mahu saya hantar mesej susulan kepadanya?';
+  String get onboardingAgentExample1 => 'Priya minta invois Halvorsen sebelum Khamis. Nak saya drafkan?';
 
   @override
-  String get connectAgentGiftExample => 'Anda ada menyebut Steam Deck untuk Sam. Mahu saya bandingkan modelnya?';
+  String get onboardingAgentExample2 => 'Marcus nak bincang harga Selasa pukul 10. Nak saya hantar jemputan?';
 
   @override
-  String get connectAgentChoose => 'Pilih ejen';
+  String get onboardingAgentExample3 =>
+      'Dana kata pembaharuan bergantung pada baik pulih proses orientasi. Draf balasan?';
+
+  @override
+  String get onboardingAgentExample4 => 'Lena kata acara pasukan dipindah ke Asheville. Nak saya tukar tempahan hotel?';
+
+  @override
+  String get onboardingAgentExample5 => 'Joon perlukan soal selidik keselamatan sebelum panggilan Acme. Mula isi?';
+
+  @override
+  String get onboardingAgentExample6 => 'Lembaga mahu angka pelanggan yang berhenti, bukan hasil. Ubah laporan?';
+
+  @override
+  String get onboardingAgentExample7 => 'Tom alih sesi berdua ke Rabu. Dia nak draf pelan sebelum sesi itu.';
+
+  @override
+  String get onboardingAgentExample8 => 'Kenji nak 5 calon temu duga menjelang 14 haribulan. Nak saya senarai pendek?';
+
+  @override
+  String get onboardingAgentExample9 => 'Anda janji nak jawab Ben tentang harga rintis selepas panggilan. Drafkan?';
+
+  @override
+  String get onboardingAgentExample10 => 'Pasukan Rosa perlukan pelan migrasi bertulis sebelum semakan Isnin.';
+
+  @override
+  String get onboardingAgentExample11 => 'Hari jadi Mia Sabtu ini. Dia ada sebut jaket biru. Nak saya carikan?';
+
+  @override
+  String get onboardingAgentExample12 => 'Nenek genap 90 tahun pada Jun. Nak saya ingatkan untuk telefon minggu itu?';
+
+  @override
+  String get onboardingAgentExample13 => 'Jonah nak kit robot merah untuk hari jadinya. Nak saya carikan?';
+
+  @override
+  String get onboardingAgentExample14 => 'Keiko buat persembahan Khamis pukul 6 petang. Alihkan panggilan anda?';
+
+  @override
+  String get onboardingAgentExample15 =>
+      'Saudara perempuan Ravi datang pada hari Jumaat. Nak idea makan malam untuk empat orang?';
+
+  @override
+  String get onboardingAgentExample16 => 'Ulang tahun anda pada 14 haribulan. Anda kata Maren nak pemain piring hitam.';
+
+  @override
+  String get onboardingAgentExample17 => 'Hana minta resipi ragi roti masam anda. Nak saya hantar?';
+
+  @override
+  String get onboardingAgentExample18 => 'Ibu anda genap 60 tahun pada April. Nak saya mula rancang trip ke Kyoto?';
+
+  @override
+  String get onboardingAgentExample19 => 'Anda janji nak beri Noor gambar Raya. Nak saya kongsi sekarang?';
+
+  @override
+  String get onboardingAgentExample20 => 'Dev mendarat Jumaat 9.40. Anda kata nak jemput dia. Masukkan dalam kalendar?';
+
+  @override
+  String get onboardingAgentExample21 => 'Tukang paip datang Selasa, 8 pagi hingga 12 tengah hari. Kosongkan pagi itu?';
+
+  @override
+  String get onboardingAgentExample22 => 'Mekanik kata brek perlu ditukar menjelang Mac, kos \$640. Tambah peringatan?';
+
+  @override
+  String get onboardingAgentExample23 => 'Cikgu Okafor kata borang lawatan perlu dihantar selewatnya Isnin. Ingatkan?';
+
+  @override
+  String get onboardingAgentExample24 => 'Sewa naik ke \$1,850 mulai 1 Februari. Nak saya semak tarikh notis?';
+
+  @override
+  String get onboardingAgentExample25 => 'Anda kata telur dan susu oat dah habis. Masukkan kedua-duanya dalam senarai?';
+
+  @override
+  String get onboardingAgentExample26 => 'Pasport anda tamat tempoh pada Mei. Nak saya mulakan proses pembaharuan?';
+
+  @override
+  String get onboardingAgentExample27 => 'Kelas piano beralih ke Khamis, 4.15 petang. Ubah waktu ambil Maya?';
+
+  @override
+  String get onboardingAgentExample28 => 'Doktor haiwan kata Biscuit perlu divaksin pada 3 Mac. Buat janji temu?';
+
+  @override
+  String get onboardingAgentExample29 => 'Pejabat permit tutup pukul 4 petang pada hari Jumaat. Pergi Khamis saja?';
+
+  @override
+  String get onboardingAgentExample30 => 'Akauntan anda nak resit selewatnya 31 Januari. Nak saya buat folder?';
+
+  @override
+  String get onboardingAgentExample31 => 'Anda ada sebut nak belajar bahasa Portugis. Nak 10 minit sehari?';
+
+  @override
+  String get onboardingAgentExample32 => 'Kedai ramen di Jalan Ke-5 itu yang terbaik, kata anda. Saya dah simpan.';
+
+  @override
+  String get onboardingAgentExample33 => 'Anda sebut maraton tiga kali minggu ini. Nak pelan latihan?';
+
+  @override
+  String get onboardingAgentExample34 =>
+      'Tiga orang syorkan buku Kyoto yang sama. Dah masuk dalam senarai bacaan anda.';
+
+  @override
+  String get onboardingAgentExample35 => 'Anda kata nak telefon semula ayah. Nak saya luangkan 20 minit Ahad ini?';
+
+  @override
+  String get onboardingAgentExample36 => 'Idea masa jalan pulang tadi dah disimpan, perpustakaan kecil di lobi.';
+
+  @override
+  String get onboardingAgentExample37 => 'Anda nak tanya Maya tentang kerja itu hari Khamis. Nak nota persediaan?';
+
+  @override
+  String get onboardingAgentExample38 => 'Ringkasan kuliah anda ada tiga idea utama dan soalan anda. Nak lihat?';
+
+  @override
+  String get onboardingAgentExample39 => 'Masa makan malam anda kata ke Lisbon pada 2019, bukan 2018. Nak saya semak?';
+
+  @override
+  String get onboardingAgentExample40 => 'Masa berjalan tadi, anda janji nak hantar resipi pada Jen. Hantar sekarang?';
+
+  @override
+  String get onboardingAgentExample41 =>
+      'Anak perempuan anda tanya tentang bulan tiga kali. Nak jawapan mudah untuknya?';
+
+  @override
+  String get onboardingAgentExample42 => 'Anda panggil kontraktor itu “lelaki yang bawa van”. Nak nombor dia?';
+
+  @override
+  String get onboardingAgentExample43 => 'Di koridor anda kata “bincang semula bajet Khamis”. Masukkan dalam kalendar?';
+
+  @override
+  String get onboardingAgentExample44 => 'Anda nak lari 5 km Sabtu ini. Masih jadi? Nak peringatan pukul 6.30?';
+
+  @override
+  String get onboardingAgentExample45 => 'Anda beritahu Ana trip ke Berlin batal. Nak saya batalkan tempahan hotel?';
+
+  @override
+  String get onboardingAgentExample46 => 'Kedai Thai tutup pukul 10. Sekarang 9.40 malam. Nak saya telefon dulu?';
+
+  @override
+  String get onboardingAgentExample47 => 'Anda kata selasih dah layu. Nak saya ingatkan untuk siram?';
 }

@@ -12040,6 +12040,19 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Omiயை புதுப்பிக்க';
+
+  @override
+  String updateVersionReady(String version) {
+    return '$version பதிப்பு தயாராக உள்ளது';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version தயாராக உள்ளது';
+  }
+
+  @override
   String get updateAvailableTitle => 'புதுப்பிப்பு கிடைக்கிறது';
 
   @override
@@ -17059,16 +17072,159 @@ class AppLocalizationsTa extends AppLocalizations {
   String get connectAgentIntroTitle => 'உங்கள் AI ஏஜென்ட்களுடன் Omi-ஐ இணைக்கவும்';
 
   @override
-  String get connectAgentExampleNotifications => 'அறிவிப்பு எடுத்துக்காட்டுகள்';
+  String get onboardingAiToolsMemoryTitle => 'உங்கள் AIக்கு நினைவாற்றல் கொடுங்கள்';
 
   @override
-  String get connectAgentPricingExample =>
-      'அழைப்பில் அலெக்ஸ் விலைகளைப் பற்றிக் கேட்டார். அது குறித்து அவருக்குச் செய்தி அனுப்பவா?';
+  String get onboardingAgentExample1 => 'ஹால்வோர்சன் பில் வியாழனுக்குள் வேண்டும் என்கிறார் பிரியா. தயாரிக்கவா?';
 
   @override
-  String get connectAgentGiftExample =>
-      'சாமுக்கு Steam Deck வாங்குவது பற்றிச் சொன்னீர்கள். மாடல்களை ஒப்பிட்டுப் பார்க்கவா?';
+  String get onboardingAgentExample2 => 'செவ்வாய் 10க்கு விலை பற்றிப் பேச மார்கஸ் விரும்புகிறார். அழைப்பு அனுப்பவா?';
 
   @override
-  String get connectAgentChoose => 'ஓர் ஏஜென்ட்டைத் தேர்ந்தெடுக்கவும்';
+  String get onboardingAgentExample3 =>
+      'பயனர் அறிமுகத்தைச் சரிசெய்தால்தான் புதுப்பிப்பாம் என்கிறார் டானா. பதில் எழுதவா?';
+
+  @override
+  String get onboardingAgentExample4 => 'குழுச் சந்திப்பு ஆஷ்வில்லுக்கு மாறியதாம். ஹோட்டல் முன்பதிவை மாற்றவா?';
+
+  @override
+  String get onboardingAgentExample5 =>
+      'ஆக்மி அழைப்புக்கு முன் ஜூனுக்குப் பாதுகாப்புப் படிவம் தேவை. நிரப்பத் தொடங்கவா?';
+
+  @override
+  String get onboardingAgentExample6 =>
+      'வருவாய்க்குப் பதில் எத்தனை வாடிக்கையாளர்கள் விலகினர் எனக் குழு கேட்கிறதாம். மாற்றவா?';
+
+  @override
+  String get onboardingAgentExample7 => 'தனிச் சந்திப்பைப் புதனுக்கு மாற்றிய டாம், அதற்கு முன் திட்ட வரைவு கேட்டார்.';
+
+  @override
+  String get onboardingAgentExample8 => '14க்குள் நேர்காணலுக்கு ஐந்து பேர் போதும் என்கிறார் கென்ஜி. தேர்வு செய்யவா?';
+
+  @override
+  String get onboardingAgentExample9 => 'அழைப்புக்குப் பின் சோதனைத் திட்ட விலை பற்றி பென்னுக்குப் பதில் எழுதவா?';
+
+  @override
+  String get onboardingAgentExample10 =>
+      'திங்கள் மதிப்பாய்வுக்கு முன் ரோசா குழுவுக்கு எழுத்தில் இடமாற்றத் திட்டம் தேவை.';
+
+  @override
+  String get onboardingAgentExample11 => 'மியாவின் பிறந்தநாள் சனி. அவர் சொன்ன நீல ஜாக்கெட்டைத் தேடவா?';
+
+  @override
+  String get onboardingAgentExample12 => 'ஜூனில் பாட்டிக்கு 90 வயதாகிறது. அந்த வாரம் அவரை அழைக்க நினைவூட்டவா?';
+
+  @override
+  String get onboardingAgentExample13 => 'பிறந்தநாளுக்கு சிவப்பு ரோபோ செய்யும் கிட் கேட்டார் ஜோனா. தேடவா?';
+
+  @override
+  String get onboardingAgentExample14 =>
+      'கெய்கோ நிகழ்ச்சி வியாழன் மாலை 6க்கு. உங்கள் அழைப்பை வேறு நேரத்துக்கு மாற்றவா?';
+
+  @override
+  String get onboardingAgentExample15 => 'ரவியின் சகோதரி வெள்ளி வருகிறார். நால்வருக்கான இரவு உணவு யோசனைகள் வேண்டுமா?';
+
+  @override
+  String get onboardingAgentExample16 => 'உங்கள் ஆண்டு நிறைவு 14ஆம் தேதி. மாரெனுக்கு இசைத்தட்டு பிளேயர் வேண்டுமாம்.';
+
+  @override
+  String get onboardingAgentExample17 => 'புளிப்பு மாவுக்கான ஸ்டார்டர் செய்முறையை ஹனா கேட்டார். அனுப்பவா?';
+
+  @override
+  String get onboardingAgentExample18 => 'ஏப்ரலில் அம்மாவுக்கு 60 வயதாகிறது. கியோட்டோ பயணத்தைத் திட்டமிடவா?';
+
+  @override
+  String get onboardingAgentExample19 => 'ஈத் படங்களை நூருக்கு அனுப்புவதாகச் சொன்னீர்கள். இப்போது பகிரவா?';
+
+  @override
+  String get onboardingAgentExample20 => 'தேவ் வெள்ளி 9:40க்கு விமானத்தில் வருகிறார். அழைத்து வருவதைப் பதிவு செய்யவா?';
+
+  @override
+  String get onboardingAgentExample21 => 'குழாய்ப் பணியாளர் செவ்வாய் 8–12க்குள் வருவார். அந்த நேரத்தை ஒதுக்கவா?';
+
+  @override
+  String get onboardingAgentExample22 =>
+      'மார்ச்சுக்குள் பிரேக் வேலை செய்யணும், செலவு \$640 என்கிறார் மெக்கானிக். நினைவூட்டவா?';
+
+  @override
+  String get onboardingAgentExample23 => 'சுற்றுலாப் படிவத்தைத் திங்களுக்குள் தரச் சொன்னார் ஓகாஃபர். நினைவூட்டவா?';
+
+  @override
+  String get onboardingAgentExample24 => 'பிப். 1 முதல் வாடகை \$1,850 ஆகிறது. அறிவிப்பு தேதியைச் சரிபார்க்கவா?';
+
+  @override
+  String get onboardingAgentExample25 => 'முட்டையும் ஓட்ஸ் பாலும் தீர்ந்துவிட்டன. இரண்டையும் பட்டியலில் சேர்க்கவா?';
+
+  @override
+  String get onboardingAgentExample26 => 'மே மாதம் உங்கள் பாஸ்போர்ட் காலாவதியாகிறது. புதுப்பிக்கத் தொடங்கவா?';
+
+  @override
+  String get onboardingAgentExample27 => 'பியானோ வகுப்பு இனி வியாழன் 4:15க்கு. மாயாவை அழைத்து வரும் நேரத்தை மாற்றவா?';
+
+  @override
+  String get onboardingAgentExample28 => 'பிஸ்கட்டுக்கு மார்ச் 3 அன்று தடுப்பூசி போடணும். நேரம் பதிவு செய்யவா?';
+
+  @override
+  String get onboardingAgentExample29 => 'அனுமதி அலுவலகம் வெள்ளியன்று 4க்கு மூடும். வியாழனே போகலாமா?';
+
+  @override
+  String get onboardingAgentExample30 => 'ஜன. 31க்குள் கணக்காளருக்கு ரசீதுகள் தேவை. ஒரு கோப்புறை உருவாக்கவா?';
+
+  @override
+  String get onboardingAgentExample31 => 'போர்ச்சுகீசியம் கற்க விரும்பினீர்கள். தினம் 10 நிமிடம் ஒதுக்கவா?';
+
+  @override
+  String get onboardingAgentExample32 => '5ஆம் தெரு ராமென்தான் ஊரிலேயே சிறந்தது என்றீர்கள். இடத்தைச் சேமித்தேன்.';
+
+  @override
+  String get onboardingAgentExample33 =>
+      'இந்த வாரம் மூன்று முறை மாரத்தான் பற்றிப் பேசினீர்கள். பயிற்சித் திட்டம் வேண்டுமா?';
+
+  @override
+  String get onboardingAgentExample34 =>
+      'மூவர் ஒரே கியோட்டோ புத்தகத்தைப் பரிந்துரைத்தனர். வாசிப்புப் பட்டியலில் சேர்த்தேன்.';
+
+  @override
+  String get onboardingAgentExample35 => 'அப்பாவைத் திரும்ப அழைப்பதாகச் சொன்னீர்கள். ஞாயிறு 20 நிமிடம் ஒதுக்கவா?';
+
+  @override
+  String get onboardingAgentExample36 =>
+      'வீடு திரும்பும் வழியில் சொன்ன யோசனையைச் சேமித்தேன்: முகப்பில் ஒரு குட்டி நூலகம்.';
+
+  @override
+  String get onboardingAgentExample37 =>
+      'வியாழன் மாயாவிடம் வேலை பற்றிக் கேட்க விரும்பினீர்கள். குறிப்புகள் தயாரிக்கவா?';
+
+  @override
+  String get onboardingAgentExample38 =>
+      'வகுப்புச் சுருக்கத்தில் 3 முக்கியக் கருத்துகளும் உங்கள் கேள்வியும் உள்ளன. வேண்டுமா?';
+
+  @override
+  String get onboardingAgentExample39 => 'இரவு உணவின்போது லிஸ்பன் பயணம் 2018 அல்ல, 2019 என்றீர்கள். சரிபார்க்கவா?';
+
+  @override
+  String get onboardingAgentExample40 =>
+      'நடைப்பயிற்சியில் ஜெனுக்குச் செய்முறையை அனுப்புவதாகச் சொன்னீர்கள். இப்போதே அனுப்பவா?';
+
+  @override
+  String get onboardingAgentExample41 => 'உங்கள் மகள் நிலாவைப் பற்றி மூன்று முறை கேட்டார். எளிய பதில் வேண்டுமா?';
+
+  @override
+  String get onboardingAgentExample42 => 'ஒப்பந்ததாரரை “வேன் வைத்திருப்பவர்” என்றீர்கள். அவர் எண் வேண்டுமா?';
+
+  @override
+  String get onboardingAgentExample43 =>
+      'நடைக்கூடத்தில் “வியாழன் பட்ஜெட்டை மீண்டும் பார்ப்போம்” என்றீர்கள். சேர்க்கவா?';
+
+  @override
+  String get onboardingAgentExample44 => 'சனிக்கிழமை 5 கி.மீ. ஓட்டம் இன்னும் உண்டா? 6:30க்கு நினைவூட்டவா?';
+
+  @override
+  String get onboardingAgentExample45 => 'பெர்லின் பயணம் ரத்து என்று அனாவிடம் சொன்னீர்கள். ஹோட்டலையும் ரத்து செய்யவா?';
+
+  @override
+  String get onboardingAgentExample46 => 'தாய் உணவகம் இரவு 10க்கு மூடும் என்றீர்கள். இப்போது 9:40. அழைத்துப் பேசவா?';
+
+  @override
+  String get onboardingAgentExample47 => 'துளசி வாடுவதாகச் சொன்னீர்கள். தண்ணீர் ஊற்ற நினைவூட்டவா?';
 }

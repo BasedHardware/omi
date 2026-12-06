@@ -151,14 +151,13 @@ class _PhoneMicSheetState extends State<PhoneMicSheet> {
       _attempting = true;
       _notNearby = false;
     });
-    final started = DateTime.now();
     // Success is read from the device, not from the attempt: a failed or timed-out attempt simply
-    // ends, and the card below says not nearby. The reconnect owner logs the cause.
-    await Future.sync(widget.onReconnect)
-        .timeout(PhoneMicSheet.attemptTimeout)
-        .then<void>((_) {}, onError: (Object _) {});
-    final waited = DateTime.now().difference(started);
-    if (waited < PhoneMicSheet.minimumWait) await Future<void>.delayed(PhoneMicSheet.minimumWait - waited);
+    // ends, and the card below says not nearby. The reconnect owner logs the cause. The minimum wait
+    // runs alongside the attempt on one timer, never measured against the wall clock.
+    await Future.wait([
+      Future.sync(widget.onReconnect).timeout(PhoneMicSheet.attemptTimeout).then<void>((_) {}, onError: (Object _) {}),
+      Future<void>.delayed(PhoneMicSheet.minimumWait),
+    ]);
     if (!mounted) return;
     final connected = context.read<DeviceProvider?>()?.connectedDevice != null;
     setState(() {
