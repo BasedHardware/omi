@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-free-cap-sheet-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Free-cap sheet at 100% of free minutes, light. Main (left): no price. This change (right): US$269.91/year under Upgrade.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-free-cap-sheet-dark-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Same sheet in dark. Main (left) and this change (right).",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-free-cap-sheet-xxxl.png",
+      "platform": "mobile-ios",
+      "description": "Largest text size. Main, this change, and this change scrolled to Upgrade with the price under it.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-free-cap-sheet-no-price.png",
+      "platform": "mobile-ios",
+      "description": "Prices could not load (Stripe stub stopped): no price line, light, dark and largest text; Upgrade and the phone row stay where they are.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-free-cap-upgrade-target.png",
+      "platform": "mobile-ios",
+      "description": "The sheet's US$269.91/year and the paywall Upgrade opens, yearly selected: 7 days free, then US$269.91/year.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-ios-free-cap-sheet-locales.png",
+      "platform": "mobile-ios",
+      "description": "German, Japanese and Spanish: US$269.91/Jahr, US$269.91/年, US$269.91/año.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

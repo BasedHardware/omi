@@ -10,6 +10,7 @@ import 'package:omi/models/subscription.dart';
 import 'package:omi/models/transcription_allowance.dart';
 import 'package:omi/pages/on_device/free_cap_sheet.dart';
 import 'package:omi/pages/on_device/on_phone_banner.dart';
+import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/phone_transcription_choice.dart';
 import 'package:omi/services/capture/stt_mode_resolver.dart';
@@ -30,6 +31,16 @@ UsageProvider _usage({PlanType plan = PlanType.basic, TranscriptionAllowanceSnap
         insightsGainedLimit: 0,
         transcriptionAllowance: allowance));
 }
+
+Map<String, dynamic> _catalog({String currency = 'usd', bool yearly = true, String tier = 'unlimited_v2'}) => {
+      'plans': [
+        {'id': 'price_month', 'plan_id': tier, 'interval': 'month', 'unit_amount': 2999, 'currency': currency},
+        if (yearly)
+          {'id': 'price_year', 'plan_id': tier, 'interval': 'year', 'unit_amount': 26991, 'currency': currency},
+      ],
+    };
+
+const _yearly = PaywallPrice(priceId: 'price_year', interval: 'year', amountMinor: 26991, currency: 'usd');
 
 Widget _app(Widget child) => MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -53,6 +64,56 @@ void main() {
       await tester.tap(find.byKey(const Key('free_cap_upgrade')));
       await tester.tap(find.byKey(const Key('free_cap_phone')));
       expect(choices, [FreeCapChoice.upgrade, FreeCapChoice.transcribeOnPhone]);
+    });
+
+    testWidgets('the price of the plan Upgrade opens sits under it', (tester) async {
+      await tester.pumpWidget(_app(FreeCapSheet(capMinutes: 300, price: _yearly, onChoice: (_) {})));
+      final price = find.byKey(const Key('free_cap_price'));
+      expect(find.text('US\$269.91/year'), findsOneWidget);
+      expect(
+          tester.getTopLeft(price).dy, greaterThan(tester.getBottomLeft(find.byKey(const Key('free_cap_upgrade'))).dy));
+      expect(tester.getBottomLeft(price).dy, lessThan(tester.getTopLeft(find.byKey(const Key('free_cap_phone'))).dy));
+    });
+
+    testWidgets('no price loaded: nothing shown, and nothing moves when it arrives', (tester) async {
+      await tester.pumpWidget(_app(FreeCapSheet(capMinutes: 300, onChoice: (_) {})));
+      expect(find.textContaining(r'$'), findsNothing);
+      final upgrade = tester.getRect(find.byKey(const Key('free_cap_upgrade')));
+      final phone = tester.getRect(find.byKey(const Key('free_cap_phone')));
+      await tester.pumpWidget(_app(FreeCapSheet(capMinutes: 300, price: _yearly, onChoice: (_) {})));
+      expect(tester.getRect(find.byKey(const Key('free_cap_upgrade'))), upgrade);
+      expect(tester.getRect(find.byKey(const Key('free_cap_phone'))), phone);
+    });
+
+    test('Upgrade shows the yearly price the paywall starts on, from the loaded catalog only', () {
+      final usage = _usage();
+      expect(freeCapUpgradePrice(usage), isNull);
+      usage.debugSetAvailablePlans(_catalog());
+      expect(freeCapUpgradePrice(usage)?.priceId, 'price_year');
+      expect(freeCapUpgradePrice(usage)?.formatted, 'US\$269.91');
+      usage.debugSetAvailablePlans(_catalog(yearly: false));
+      expect(freeCapUpgradePrice(usage)?.priceId, 'price_month');
+      usage.debugSetAvailablePlans(_catalog(currency: 'EUR'));
+      expect(freeCapUpgradePrice(usage)?.formatted, '€269.91');
+      usage.debugSetAvailablePlans(_catalog(tier: 'unlimited'));
+      expect(freeCapUpgradePrice(usage), isNull);
+    });
+
+    testWidgets('the opened sheet shows the price once the plans arrive', (tester) async {
+      final usage = _usage();
+      await tester.pumpWidget(_app(Builder(
+        builder: (context) => TextButton(
+          onPressed: () => showFreeCapSheet(context, capMinutes: 300, usage: usage),
+          child: const Text('open'),
+        ),
+      )));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('free_cap_upgrade')), findsOneWidget);
+      expect(find.textContaining(r'$'), findsNothing);
+      usage.debugSetAvailablePlans(_catalog());
+      await tester.pump();
+      expect(find.text('US\$269.91/year'), findsOneWidget);
     });
 
     test('only a free plan at the cap is eligible', () {
