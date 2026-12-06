@@ -38,6 +38,18 @@ TEST_SOURCE_RE = re.compile(r"(?:^|/)__tests__/|\.(?:test|spec)\.(?:tsx|jsx|ts|j
 # Any other Dart file under app/lib is UI when it declares a widget, a painter or a route, or opens a dialog or sheet
 # (app/lib/main.dart and a dozen files under startup/, utils/ and services/ do). Read from the pushed commit.
 DART_SOURCE_RE = re.compile(r"app/lib/.+\.dart")
+DART_ANALYTICS_PATH_RE = re.compile(r"app/lib/pages/.*_(?:analytics|telemetry)\.dart")
+DART_ANALYTICS_UI_IMPORT_RE = re.compile(
+    r"^\s*(?:import|part|export)\s+['\"](?:package:flutter/"
+    r"(?:material|cupertino|widgets|rendering|painting|gestures|animation|semantics|scheduler|physics)\.dart"
+    r"|dart:ui|package:omi/(?:pages|widgets|ui|l10n)/|\.)",
+    re.M,
+)
+DART_ANALYTICS_UI_SYMBOL_RE = re.compile(
+    r"\b(?:Widget|BuildContext|StatelessWidget|StatefulWidget|InheritedWidget|RenderObjectWidget"
+    r"|CustomPainter|Color|Colors|TextStyle|ThemeData|SnackBar|ScaffoldMessenger|Navigator"
+    r"|showDialog|showModalBottomSheet|showCupertinoDialog|showCupertinoModalPopup)\b"
+)
 DART_UI_RE = re.compile(
     r"\bextends\s+(?:\w+\.)?(?:StatelessWidget|StatefulWidget|State<|HookWidget|ConsumerWidget|ConsumerStatefulWidget"
     r"|InheritedWidget|RenderObjectWidget|CustomPainter|CustomClipper|PageRoute|ModalRoute|PopupRoute|\w*Widget\b)"
@@ -113,6 +125,12 @@ def is_ui_source(relative: str, source: str | None = None) -> bool:
     if relative in GENERATED_API_FILES or TEST_SOURCE_RE.search(relative):
         return False
     if UI_PATH_RE.fullmatch(relative):
+        if DART_ANALYTICS_PATH_RE.fullmatch(relative):
+            return (
+                source is None
+                or DART_ANALYTICS_UI_IMPORT_RE.search(source) is not None
+                or DART_ANALYTICS_UI_SYMBOL_RE.search(source) is not None
+            )
         return True
     if relative.startswith(UI_ASSET_ROOTS) and relative.endswith(UI_ASSET_SUFFIXES):
         return True
@@ -124,8 +142,12 @@ def is_ui_source(relative: str, source: str | None = None) -> bool:
 
 
 def content_source(root: Path, head: str, relative: str) -> str | None:
-    """The text of a Swift or Dart client file that no path rule places, or None (which counts as UI)."""
-    if UI_PATH_RE.fullmatch(relative) or not (SWIFT_SOURCE_RE.fullmatch(relative) or DART_SOURCE_RE.fullmatch(relative)):
+    """The text of a Swift or Dart client file that content rules classify, or None (which counts as UI)."""
+    needs_content = DART_ANALYTICS_PATH_RE.fullmatch(relative) or (
+        not UI_PATH_RE.fullmatch(relative)
+        and (SWIFT_SOURCE_RE.fullmatch(relative) or DART_SOURCE_RE.fullmatch(relative))
+    )
+    if not needs_content:
         return None
     try:
         return git(root, "show", f"{head}:{relative}")

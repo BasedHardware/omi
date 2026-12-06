@@ -150,6 +150,7 @@ func New(cfg Config, c clock.Clock) (Replayable, error) {
 				MaxIdleConnsPerHost:   idle,
 				IdleConnTimeout:       90 * time.Second,
 				TLSHandshakeTimeout:   10 * time.Second,
+				ResponseHeaderTimeout: 30 * time.Second,
 				ExpectContinueTimeout: time.Second,
 			},
 			CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -256,6 +257,9 @@ func (c *client) lookupNotesV2(ctx context.Context, scope notesScope, operationI
 	result, err := c.send(scope, req, operationID, true)
 	if scopeErr := scope.Err(); scopeErr != nil {
 		return "", scopeErr
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", ctxErr
 	}
 	return result, err
 }

@@ -235,11 +235,11 @@ describe("ledger → TV groups", () => {
       "saas_posthog",
       "saas_new_class",
     ])
-      expect(g(saas, "fixed")).toBe("saasInfra");
+      expect(g(saas, "fixed")).toBe("otherFixed");
     expect(g("saas_company_overhead", "memo")).toBeNull();
     expect(g("saas_one_time", "memo")).toBeNull();
     // A removed line is unknown now: its flags place it.
-    expect(g("saas_tooling", "fixed")).toBe("saasInfra");
+    expect(g("saas_tooling", "fixed")).toBe("otherFixed");
     expect(g("gcp_dev", "memo")).toBeNull();
     // Unknown lines are never dropped: their flags place them.
     expect(g("new_vendor", "variable")).toBe("otherVariable");
@@ -277,8 +277,8 @@ describe("ledger → TV groups", () => {
       feesPinecone: 35,
       otherVariable: 7,
       gcpFixed: 120,
-      saasInfra: 80,
-      otherFixed: null,
+      saasInfra: 30,
+      otherFixed: 50,
       variableTotal: 307,
       allInTotal: 507,
       total: 507,
@@ -904,5 +904,76 @@ describe("settled plan allocation", () => {
         settledLedgerPlans({ ...ledger, plans: bad }, settled).has(day)
       ).toBe(false);
     }
+  });
+});
+
+describe("Option A: fixedCloud guardrail and trial-adjusted variable margin", () => {
+  it("exposes fixedCloud in headline and trialAdjustedMarginPct in variableMargin", () => {
+    const d1 = "2026-11-25";
+    const d2 = "2026-11-26";
+    const ledger: LedgerHistory = {
+      lines: [...dayLines(d1), ...dayLines(d2)],
+      margin: [
+        marginDay(d1, {
+          variableUsd: 300,
+          allInUsd: 500,
+          fixedCloudUsd: 200,
+          variableMarginPct7d: 35.0,
+          trialAdjustedVariableMarginPct7d: 42.5,
+          trialAdjustedVariableMarginPct: 41.2,
+        }),
+        marginDay(d2, {
+          variableUsd: 300,
+          allInUsd: 500,
+          fixedCloudUsd: 200,
+          variableMarginPct7d: 36.0,
+          trialAdjustedVariableMarginPct7d: 43.8,
+          trialAdjustedVariableMarginPct: 44.0,
+        }),
+      ],
+    };
+    const now = new Date("2026-11-28T12:00:00Z");
+    const headline = headlineFrames({ ledger }, null, now);
+    expect(headline.fixedCloud).toEqual([
+      { date: "2026-11-25T00:00:00Z", value: 200 },
+      { date: "2026-11-26T00:00:00Z", value: 200 },
+    ]);
+    const health = healthFrames({ ledger }, null, now);
+    expect(health.variableMargin.at(-1)).toMatchObject({
+      marginPct: 36,
+      trialAdjustedMarginPct: 43.8,
+      dayTrialAdjustedMarginPct: 44,
+    });
+  });
+
+  it("excludes saas_* when falling back without margin_daily.fixed_cloud_usd", () => {
+    const day = "2026-11-26";
+    // dayLines has 120 gcp:app_engine + 30 infra_non_gcp (= 150) plus 50 saas_* (= 200 total fixed)
+    const ledger: LedgerHistory = {
+      lines: dayLines(day),
+      margin: [marginDay(day, { variableUsd: 300, allInUsd: 500 })],
+    };
+    const now = new Date("2026-11-28T12:00:00Z");
+    const headline = headlineFrames({ ledger }, null, now);
+    // Fallback sums only permitted fixed cloud lines (150), never saas_* (50).
+    expect(headline.fixedCloud).toEqual([
+      { date: "2026-11-26T00:00:00Z", value: 150 },
+    ]);
+  });
+
+  it("leaves fixedCloud unavailable (never $0) when fixed_cloud_usd is absent and no permitted lines exist", () => {
+    const day = "2026-11-26";
+    const ledger: LedgerHistory = {
+      lines: [
+        line(day, "llm_openai", 300, "variable"),
+        line(day, "saas_product_runtime", 200, "fixed"),
+      ],
+      margin: [marginDay(day, { variableUsd: 300, allInUsd: 500 })],
+    };
+    const now = new Date("2026-11-28T12:00:00Z");
+    const headline = headlineFrames({ ledger }, null, now);
+    expect(headline.fixedCloud).toEqual([
+      { date: "2026-11-27T00:00:00Z", value: null },
+    ]);
   });
 });

@@ -169,7 +169,7 @@ class PlayVitalsTests(unittest.TestCase):
         )
         admit_clean = health.check_play_vitals("1696", stage="admit", client=clean_client)
         self.assertEqual(admit_clean.action, "proceed")
-        self.assertIn("admitted for 1% rollout", admit_clean.reason)
+        self.assertIn("admitted for initial rollout", admit_clean.reason)
         # Thin sample ALREADY crashing above floor must HALT even on stage="admit" (F10)!
         bad_client = FakePlayVitalsClient(
             daily_crash_rows=[_vitals_row("1500", "userPerceivedCrashRate", 0.012, 500)],
@@ -240,6 +240,44 @@ class PlayVitalsTests(unittest.TestCase):
 
 
 class CaptureHealthThinSampleTests(unittest.TestCase):
+    def test_evaluate_build_warns_for_sampled_canary_on_admit_and_hop(self):
+        runner = FakePostHog(
+            pendant=[["iOS", "1695", "1.0.606", 125, 27, 2]],
+            wedges=[["iOS", "1695", 50.0, 1, 1]],
+        )
+        for stage in ("admit", "hop"):
+            with self.subTest(stage=stage), self.assertLogs(health.LOGGER, level="WARNING") as logs:
+                verdict = health.evaluate_build("ios", "1695", stage=stage, env={}, posthog_runner=runner)
+                capture = next(check for check in verdict.checks if check.name == "capture_health")
+                self.assertEqual(capture.action, "proceed")
+                self.assertEqual(capture.details["sampled_events"], 3)
+                warning = capture.details["warning"]
+                self.assertIn(f"CANARY_SAMPLING_DRIFT iOS build 1695 ({stage})", warning)
+                self.assertIn(warning, logs.output[0])
+
+    def test_sampled_wedge_warns_even_without_a_pendant_denominator(self):
+        runner = FakePostHog(pendant=[], wedges=[["iOS", "1695", 50.0, 1, 1]])
+        with self.assertLogs(health.LOGGER, level="WARNING"):
+            result = health.check_capture_health("ios", "1695", stage="hop", runner=runner)
+        self.assertEqual(result.action, "hold")
+        self.assertEqual(result.details["sampled_events"], 1)
+        self.assertIn("CANARY_SAMPLING_DRIFT", result.details["warning"])
+
+    def test_sampled_baseline_and_other_platform_do_not_warn_for_unsampled_canary(self):
+        runner = FakePostHog(
+            pendant=[
+                ["iOS", "1695", "1.0.606", 30, 30, 0],
+                ["iOS", "1690", "1.0.605", 1000, 20, 20],
+                ["Android", "1695", "1.0.606", 50, 1, 1],
+            ],
+            wedges=[["iOS", "1695", 1.0, 1, 0]],
+        )
+        with self.assertNoLogs(health.LOGGER, level="WARNING"):
+            verdict = health.evaluate_build("ios", "1695", stage="admit", env={}, posthog_runner=runner)
+        capture = next(check for check in verdict.checks if check.name == "capture_health")
+        self.assertEqual(capture.details["sampled_events"], 0)
+        self.assertNotIn("warning", capture.details)
+
     def test_admit_passes_with_zero_pendant_users(self):
         runner = FakePostHog(
             pendant=[["Android", "1500", "1.0.573", 500.0, 10]],
@@ -449,14 +487,14 @@ class PostHogCanarySyncTests(unittest.TestCase):
         ok, reason = health.sync_posthog_canary_builds(["1695"], platform="ios", http_request=self.request)
         self.assertFalse(ok)
         self.assertIn("missing from schema", reason)
-        self.assertEqual(len(self.patches), 2)
+        self.assertEqual(len(self.patches), len(health.POSTHOG_CANARY_HOG_FUNCTIONS) - 1)
 
     def test_patch_success_with_partial_readback_holds(self):
         self.unwritable = health.POSTHOG_CANARY_HOG_FUNCTIONS[-1]
         ok, reason = health.sync_posthog_canary_builds(["1695"], platform="ios", http_request=self.request)
         self.assertFalse(ok)
         self.assertIn("readback differs", reason)
-        self.assertEqual(len(self.patches), 3)
+        self.assertEqual(len(self.patches), len(health.POSTHOG_CANARY_HOG_FUNCTIONS))
 
     def test_verified_sync_preserves_other_platform_and_unrelated_inputs(self):
         kwargs = {"platform": "ios", "http_request": self.request}
@@ -465,7 +503,7 @@ class PostHogCanarySyncTests(unittest.TestCase):
         for inputs in self.patches:
             self.assertEqual(inputs["canaryBuilds"], {"value": "android:1696,ios:1695"})
             self.assertEqual(inputs["keep"], {"value": ["A"], "bytecode": ["x"]})
-        self.assertEqual(len(self.patches), 3)
+        self.assertEqual(len(self.patches), len(health.POSTHOG_CANARY_HOG_FUNCTIONS))
         self.patches.clear()
         ok, _ = health.sync_posthog_canary_builds(["1695"], **kwargs)
         self.assertTrue(ok)
@@ -482,6 +520,40 @@ class PostHogCanarySyncTests(unittest.TestCase):
             inputs["canaryBuilds"]["value"] = 7
         ok, _ = health.sync_posthog_canary_builds(["1695"], platform="ios", read_only=True, http_request=self.request)
         self.assertFalse(ok)
+        self.assertEqual(self.patches, [])
+
+    def test_prune_warning_counts_each_platform_separately_after_sync(self):
+        ios = {f"ios:{build}" for build in range(1690, 1696)}
+        android = {f"android:{build}" for build in range(1690, 1696)}
+        for inputs in self.inputs.values():
+            inputs["canaryBuilds"]["value"] = ",".join(sorted(ios | android))
+
+        kwargs = {"platform": "ios", "http_request": self.request}
+        with self.assertNoLogs(health.LOGGER, level="WARNING"):
+            ok, _ = health.sync_posthog_canary_builds(["1695"], preserve_existing=True, **kwargs)
+        self.assertTrue(ok)
+
+        with self.assertLogs(health.LOGGER, level="WARNING") as logs:
+            ok, _ = health.sync_posthog_canary_builds(["1696"], preserve_existing=True, **kwargs)
+        self.assertTrue(ok)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("CANARY_PRUNE_DRIFT ios canaryBuilds retains 7 entries", logs.output[0])
+
+        with self.assertNoLogs(health.LOGGER, level="WARNING"):
+            ok, _ = health.sync_posthog_canary_builds(["1696"], **kwargs)
+        self.assertTrue(ok)
+
+    def test_dry_run_warns_when_retaining_too_many_builds_including_unprefixed_entries(self):
+        for inputs in self.inputs.values():
+            # The unprefixed entry exempts both platforms. It is the same build as ios:1690.
+            inputs["canaryBuilds"]["value"] = "1690," + ",".join(f"ios:{build}" for build in range(1690, 1696))
+        with self.assertLogs(health.LOGGER, level="WARNING") as logs:
+            ok, _ = health.sync_posthog_canary_builds(
+                ["1696"], platform="ios", preserve_existing=True, read_only=True, http_request=self.request
+            )
+        self.assertTrue(ok)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("CANARY_PRUNE_DRIFT ios canaryBuilds would retain 7 entries", logs.output[0])
         self.assertEqual(self.patches, [])
 
 

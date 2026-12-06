@@ -16743,6 +16743,267 @@ class AppLocalizationsTe extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'దీన్ని సమీపంలోకి తీసుకురండి లేదా ఛార్జ్ అయి ఉందో తనిఖీ చేయండి';
 
   @override
+  String get yourDaysTitle => 'మీ రోజులు';
+
+  @override
+  String get yourDaysPreviousWeek => 'గత వారం';
+
+  @override
+  String get yourDaysNextWeek => 'తర్వాతి వారం';
+
+  @override
+  String get yourDaysPreviousMonth => 'గత నెల';
+
+  @override
+  String get yourDaysNextMonth => 'తర్వాతి నెల';
+
+  @override
+  String get yourDaysLoadFailed => 'మీ రోజులను లోడ్ చేయడం సాధ్యం కాలేదు';
+
+  @override
+  String get yourDaysCountsPartial => 'ఈ లెక్కల్లో కొన్ని సంభాషణలు లేకపోవచ్చు';
+
+  @override
+  String get yourDaysAskAboutWeek => 'ఈ వారం గురించి అడగండి';
+
+  @override
+  String get yourDaysTodaySoFar => 'ఈరోజు ఇప్పటి వరకు';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'ఈ రాత్రి $timeకి సారాంశం';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'ఇంకా సారాంశం లేదు';
+
+  @override
+  String get yourDaysWriteRecap => 'సారాంశం రాయండి';
+
+  @override
+  String get yourDaysWriting => 'రాస్తోంది…';
+
+  @override
+  String get yourDaysNothingRecorded => 'ఏమీ రికార్డ్ చేయబడలేదు';
+
+  @override
+  String get yourDaysLight => 'తక్కువ';
+
+  @override
+  String get yourDaysBusy => 'ఎక్కువ';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count రోజులు',
+      one: '1 రోజు',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'ఈ రోజులను సారాంశీకరించండి';
+
+  @override
+  String get yourDaysAsk => 'వాటి గురించి అడగండి';
+
+  @override
+  String get yourDaysSeeConversations => 'సంభాషణలను చూడండి';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'నా రోజుల సారాంశం ($range): ఏమి జరిగింది, నేను ఏమి నిర్ణయించుకున్నాను, ఇంకా ఏమి బాకీ ఉంది.';
+  }
+
+  @override
+  String get activityLogTitle => 'యాక్టివిటీ లాగ్';
+
+  @override
+  String get activityLogChangesTitle => 'Omi చేసిన మార్పులు';
+
+  @override
+  String get activityLogHistoryTitle => 'ప్రక్రియ చరిత్ర';
+
+  @override
+  String get activityLogHistoryEmpty => 'చూపించడానికి ఏమీ లేదు';
+
+  @override
+  String get activityLogAllChanges => 'అన్ని మార్పులు';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count మంది వ్యక్తులను క్రమబద్ధీకరించింది',
+      one: '1 వ్యక్తిని క్రమబద్ధీకరించింది',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count జ్ఞాపకాలను అప్‌డేట్ చేసింది',
+      one: '1 జ్ఞాపకాన్ని అప్‌డేట్ చేసింది',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count పనులను అప్‌డేట్ చేసింది',
+      one: '1 పనిని అప్‌డేట్ చేసింది',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count స్పెల్లింగ్‌లు సరిచేసింది',
+      one: '1 స్పెల్లింగ్ సరిచేసింది',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count సంభాషణలను అప్‌డేట్ చేసింది',
+      one: '1 సంభాషణను అప్‌డేట్ చేసింది',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count మార్పులు చేసింది',
+      one: '1 మార్పు చేసింది',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'రికార్డింగ్ · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream $count మంది వ్యక్తులను క్రమబద్ధీకరించింది',
+      one: 'Dream 1 వ్యక్తిని క్రమబద్ధీకరించింది',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream $count మార్పులు చేసింది',
+      one: 'Dream 1 మార్పు చేసింది',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ఈ ఫోన్‌లో మాత్రమే $count రికార్డింగ్‌లు',
+      one: 'ఈ ఫోన్‌లో మాత్రమే 1 రికార్డింగ్',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return '$date లోపు పంపండి';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'మళ్లీ ప్రయత్నించడానికి నొక్కండి';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'రికార్డింగ్ పాజ్ అయింది';
+
+  @override
+  String get phoneOnlySheetTitle => 'ఈ ఫోన్‌లో మాత్రమే';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi 60 రోజుల వరకు పాత ఆడియోను ట్రాన్స్‌క్రైబ్ చేయగలదు.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count రోజులు మిగిలాయి',
+      one: '1 రోజు మిగిలింది',
+      zero: 'చివరి రోజు',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'అన్నింటినీ ట్రాన్స్‌క్రైబ్ చేయండి';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'రెండింటినీ ట్రాన్స్‌క్రైబ్ చేయండి';
+
+  @override
+  String get phoneOnlyRemindLater => '3 రోజుల తర్వాత గుర్తు చేయండి';
+
+  @override
+  String get phoneOnlySaveAudio => 'ఆడియోను సేవ్ చేయండి';
+
+  @override
+  String get phoneOnlySaveAll => 'అన్నీ సేవ్ చేయండి';
+
+  @override
+  String get phoneOnlySaveFailed => 'ఆడియోను సేవ్ చేయడానికి విఫలమైంది.';
+
+  @override
+  String get phoneOnlyTooOld => 'ట్రాన్‌స్క్రిప్ట్ చేయడానికి చాలా పాతది';
+
+  @override
+  String get yourDaysAskWeekDraft => 'ఈ వారాన్ని సంగ్రహించండి';
+
+  @override
+  String get yourDaysAskDaysDraft => 'ఈ రోజులను సంగ్రహించండి';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+ఇంకా $count',
+      one: '+ఇంకా 1',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'మీ AI ఏజెంట్లకు Omiని కనెక్ట్ చేయండి';
 
   @override

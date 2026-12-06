@@ -1394,7 +1394,7 @@ class WorkflowTests(unittest.TestCase):
         ("worker-env-rehearsal", 2, "google-github-actions/auth@v3"): "fdb0ab63e80305f3db43f54439d92eaeb648463deee32dc76e4e759e228c40c2",
         ("worker-env-rehearsal", 3, "google-github-actions/get-gke-credentials@v3"): "c1dc1460c63d046f396131565e5bed86793d6ebd77cdd0e0c60dc5ec979b4eb7",
         ("deploy", 2, "actions/checkout@v7"): "4fb614bb7e46760136a1991dd31d5e0934afebee07489e943bb30fa4bb1a189f",
-        ("deploy", 4, "actions/checkout@v7"): "283f9e569234e2552922cc61ee534f04186e382ef036b83d200b7cd66723c841",
+        ("deploy", 4, "actions/checkout@v7"): "916d1ded8ce1eb439bca8f087ad3a66e64824ff9b75fed95ce43fd08140f601a",
         ("deploy", 5, "actions/checkout@v7"): "8c9eab6928e5655a728362466db709d227f3660e503754eb317b62c158fc065a",
         ("deploy", 6, "./.github/firestore-workflow/.github/actions/firestore-readiness"): "6058fce7403b5bd8dcff6c85324f01eaa8d2c8159e2680b17aeb952fee1f3cd6",
         ("deploy", 8, "google-github-actions/auth@v3"): "3286efbdc0d1bd5adf1bf9c3afe2c88d539cd036e9aa5a42b0edb88fd9a62f40",

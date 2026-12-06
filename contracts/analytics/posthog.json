@@ -139,6 +139,14 @@
   },
   {
    "id": "01a147fe-0748-0000-6dd2-c23e39cf9a3a",
+   "hog_file": "contracts/analytics/posthog/keep-list.hog",
+   "hog_sha256": "f69d47652a039a42569308ef1fb750fa099e281004b001fee49ef9ef84a91723",
+   "hog_cost_basis": "2026-12-06 SCA-6956: exact live source readback. This capture changes no live keep-list, default sampling rate or canary exemption.",
+   "hog_canary_exempt": true,
+   "hog_canary_events": [
+    "Device Session Ended",
+    "Recording Started"
+   ],
    "name": "Keep-list sampling: listed events pass, rest 2% (contracts/analytics/posthog.json)",
    "execution_order": 5,
    "enabled": true,
@@ -386,6 +394,9 @@
   },
   {
    "id": "01a14997-d076-0000-366b-5533e678e2c9",
+   "hog_file": "contracts/analytics/posthog/wal-custody-audit.hog",
+   "hog_sha256": "ceb38a443995487e48f046628897eaef039ce172ffc353f08a1cdd1e354f29ff",
+   "hog_cost_basis": "2026-12-06 SCA-6956: removed unintended canaryBuilds bypass so WAL Custody Audit stays strictly at David's 2026-12-05 0.1% rate (mobile release gate does not read WAL Custody Audit; saves ~27k wasted events/day on canary builds).",
    "name": "Sample WAL Custody Audit at 0.1% (SCA-3665, David 2026-12-05)",
    "execution_order": 8,
    "enabled": true,
@@ -398,6 +409,10 @@
   },
   {
    "id": "01a1727c-015e-0000-4cf8-a02a1c045fba",
+   "hog_file": "contracts/analytics/posthog/mobile-health.hog",
+   "hog_sha256": "80bece401b6bcb4b679b61b9b50aaafbc823d5c861249db0b041c3e7558ebded",
+   "hog_cost_basis": "2026-12-06 SCA-6956: exact live source readback. The live 2% setting and canary exemption for the listed mobile capture events predate this capture.",
+   "hog_canary_exempt": true,
    "name": "Sample Capture Wedge Detected, Local WAL Stuck, Recording Start/Upload Failed at 2% (SCA-3665)",
    "execution_order": 9,
    "enabled": true,

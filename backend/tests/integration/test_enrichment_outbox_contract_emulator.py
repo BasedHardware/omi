@@ -34,6 +34,7 @@ from unittest.mock import Mock
 import pytest
 
 from database import batch_pipeline_privacy
+from database.enrichment_outbox_schema import RECEIPT_OWNER_FIELD, receipt_owner_key
 from tests.integration.test_sync_reprocess_emulator import loopback_only_network, store  # noqa: F401
 from utils import cloud_tasks
 from utils.batch_pipeline import enrichment
@@ -142,6 +143,7 @@ def test_first_summary_wake_is_scheduled_within_120s_of_acceptance(
     process.assert_called_once_with(uid, 'c', 'en')
     receipt = row(client, uid, 'c')
     assert receipt['summary_seen'] and receipt['dormant'] and receipt['uid'] is None
+    assert receipt[RECEIPT_OWNER_FIELD] == receipt_owner_key(uid)
 
 
 def test_appends_never_extend_the_first_summary_deadline(outbox, first_summary):
@@ -321,6 +323,71 @@ def test_redirect_transfers_custody_without_extending_the_deadline(outbox, first
 
 
 # 6. Privacy fence ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize('interrupt', [False, True], ids=['complete-wipe', 'rootless-retry'])
+def test_account_erasure_removes_detached_receipts_and_active_obligations(
+    outbox, first_summary, monkeypatch, interrupt
+):
+    from database import user_data_deletion
+    from database._client import delete_collection_recursive
+
+    client, uid, _ = outbox
+    owner = client.collection('users').document(uid)
+    collection = client.collection(reprocess.COLLECTION)
+    # A current receipt whose source has already gone, produced by the real worker.
+    current_id = reprocess.key(uid, 'a')
+    reprocess.mark(uid, 'a', 'en', now=0)
+    token = row(client, uid, 'a')['task_token']
+    assert reprocess.run(current_id, token, Mock(return_value=SUMMARY), now=120) == 'processed'
+    assert row(client, uid, 'a')[RECEIPT_OWNER_FIELD] == receipt_owner_key(uid)
+
+    # Legacy receipts can be located through either a conversation or its deletion tombstone.
+    owner.collection('conversations').document('b').set({'id': 'b'})
+    owner.collection('deleted_conversations').document('c').set({'id': 'c'})
+    legacy = {'uid': None, 'dormant': True, 'summary_seen': True}
+    collection.document(reprocess.key(uid, 'b')).set(legacy)
+    collection.document(reprocess.key(uid, 'c')).set(legacy)
+    reprocess.mark(uid, 'active', 'en', now=0, effects_only=True)
+    active_id = reprocess.key(uid, 'active\0effects')
+
+    historical = collection.document(reprocess.key(uid, 'untraceable'))
+    other_uid = 'other-' + uid
+    other = collection.document(reprocess.key(other_uid, 'b'))
+    historical.set(legacy)
+    other.set({**legacy, RECEIPT_OWNER_FIELD: receipt_owner_key(other_uid)})
+
+    monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda _uid: None)
+    monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: client)
+    monkeypatch.setattr(user_data_deletion, 'account_authority_writer_enabled', lambda: False)
+    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda *a, **kw: [])
+    monkeypatch.setattr(user_data_deletion, 'delete_generic_cache', lambda *a: None)
+    real_purge = user_data_deletion.purge_finalization_jobs
+
+    def interrupt_after_subtree(*args):
+        assert not owner.get().exists
+        assert not list(owner.collection('conversations').list_documents())
+        raise RuntimeError('interrupted after subtree deletion')
+
+    try:
+        if interrupt:
+            monkeypatch.setattr(user_data_deletion, 'purge_finalization_jobs', interrupt_after_subtree)
+            with pytest.raises(RuntimeError, match='interrupted after subtree deletion'):
+                user_data_deletion.purge_user_subtree(uid, client, delete_collection_recursive)
+            assert row(client, uid, 'b') is None and row(client, uid, 'c') is None
+            assert collection.document(current_id).get().exists
+            monkeypatch.setattr(user_data_deletion, 'purge_finalization_jobs', real_purge)
+
+        for _ in range(2):
+            assert user_data_deletion.purge_user_subtree(uid, client, delete_collection_recursive)['status'] == 'ok'
+            for document_id in (current_id, active_id, reprocess.key(uid, 'b'), reprocess.key(uid, 'c')):
+                assert not collection.document(document_id).get().exists
+            assert other.get().exists and historical.get().exists
+    finally:
+        owner.collection('deleted_conversations').document('c').delete()
+        collection.document(active_id).delete()
+        historical.delete()
+        other.delete()
 
 
 def _blocked_by_user_deletion(client, uid):

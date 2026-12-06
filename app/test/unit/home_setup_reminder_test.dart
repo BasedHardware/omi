@@ -19,15 +19,10 @@ void main() {
     owner.beginVisit(day);
   });
 
-  test('one slot chooses payment, firmware, voice, then the device guide', () {
-    HomePrompt? pick({bool payment = false, bool firmware = false, bool missing = false}) => homePrompt(
-        paymentIssue: payment,
-        firmwareUpdate: firmware,
-        voiceProfileMissing: missing,
-        deviceGuideDue: true,
-        reviewWaiting: true);
-    expect(pick(payment: true, firmware: true, missing: true), HomePrompt.payment);
-    expect(pick(firmware: true, missing: true), HomePrompt.firmware);
+  test('one slot chooses payment, voice, then the device guide', () {
+    HomePrompt? pick({bool payment = false, bool missing = false}) =>
+        homePrompt(paymentIssue: payment, voiceProfileMissing: missing, deviceGuideDue: true, reviewWaiting: true);
+    expect(pick(payment: true, missing: true), HomePrompt.payment);
     expect(pick(missing: true), HomePrompt.voiceProfile);
     expect(pick(), HomePrompt.deviceGuide);
   });

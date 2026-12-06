@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+
+import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/models/local_recording.dart';
@@ -177,13 +179,22 @@ class _RecordingDetailSheetState extends State<_RecordingDetailSheet> {
                     ],
                   ),
                   const SizedBox(height: 32),
-                  OmiButton.secondary(
-                    label: rec.isBusy ? l10n.syncStatusUploaded : l10n.processNow,
-                    icon: Icons.cloud_upload_outlined,
-                    isLoading: rec.isBusy,
-                    expand: true,
-                    onPressed: rec.isBusy ? null : () => _handleTranscribe(provider, rec),
-                  ),
+                  // Past the server's age limit it can only be played, shared or deleted.
+                  if (phoneOnlyTooOld(rec, clock.now()))
+                    Text(
+                      l10n.phoneOnlyTooOld,
+                      key: const ValueKey('recording_detail_too_old'),
+                      textAlign: TextAlign.center,
+                      style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+                    )
+                  else
+                    OmiButton.secondary(
+                      label: rec.isBusy ? l10n.syncStatusUploaded : l10n.processNow,
+                      icon: Icons.cloud_upload_outlined,
+                      isLoading: rec.isBusy,
+                      expand: true,
+                      onPressed: rec.isBusy ? null : () => _handleTranscribe(provider, rec),
+                    ),
                   const SizedBox(height: OmiSpacing.lg),
                 ],
               ),

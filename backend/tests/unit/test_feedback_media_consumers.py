@@ -96,6 +96,7 @@ def client_for(monkeypatch, rows):
 @pytest.mark.parametrize('kind', ['media', 'noise'])
 def test_required_memory_media_is_independent_of_speaker_mode(monkeypatch, speaker_mode, media_mode, blocked, kind):
     monkeypatch.setenv(FLAG, media_mode)
+    monkeypatch.setenv('CONVERSATIONS_R20261026_02_V3_GATE', 'off')  # MEDIA_NOISE_MODE alone; the gate blocks always
     monkeypatch.setenv('SPEAKER_EVIDENCE_MODE', speaker_mode)
     row = source(kind)
     before = deepcopy(row)
@@ -254,6 +255,7 @@ def test_unsampled_shadow_sources_read_nothing(monkeypatch):
 
 @pytest.mark.parametrize('consumer', ['memories', 'daily_summary', 'recap', 'action_items'])
 def test_consumer_shadow_observes_and_serving_cohort_matches_producer(monkeypatch, caplog, consumer):
+    monkeypatch.setenv('CONVERSATIONS_R20261026_02_V3_GATE', 'off')  # MEDIA_NOISE_MODE alone; the gate blocks always
     row = source('media')
     with caplog.at_level(logging.INFO):
         assert not media_consumers.is_excluded(UID, row, consumer=consumer)
@@ -267,6 +269,7 @@ def test_consumer_shadow_observes_and_serving_cohort_matches_producer(monkeypatc
 
 
 def test_summary_and_action_write_entrypoints_share_gate(monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_R20261026_02_V3_GATE', 'off')  # MEDIA_NOISE_MODE alone; the gate blocks always
     from utils.conversations.action_item_extraction import action_items_for_write
 
     row = SimpleNamespace(**source('media'))

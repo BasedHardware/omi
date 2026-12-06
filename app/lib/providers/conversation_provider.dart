@@ -331,7 +331,11 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
                     );
                   }),
         _isSignedIn = isSignedIn ?? AuthService.instance.isSignedIn,
-        _conversationCacheLoader = conversationCacheLoader ?? (() => SharedPreferencesUtil().loadCachedConversations()),
+        _conversationCacheLoader = conversationCacheLoader ??
+            (() {
+              final prefs = SharedPreferencesUtil();
+              return prefs.loadCachedConversations(expectedOwnerUid: prefs.uid);
+            }),
         _conversationApi = conversationApi {
     _foregroundProbe = foreground;
     _setupMergeListener();
@@ -1351,6 +1355,63 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     if (checkDailySummaries) await checkHasDailySummaries();
   }
 
+  /// Whether [showCachedConversations] has rows to put up: the empty, unfiltered list of a signed-in
+  /// account that cached some. Known without reading them, so Home can hold its skeleton from its
+  /// first frame on.
+  bool get hasCachedRowsToShow =>
+      _isSignedIn() &&
+      showsDefaultHome &&
+      conversations.isEmpty &&
+      SharedPreferencesUtil().hasCachedConversationsFor(SharedPreferencesUtil().uid);
+
+  /// Puts last session's rows on Home before the first page is read, and reports whether it did.
+  ///
+  /// Only the empty, unfiltered list of a signed-in account takes them, and only rows the current
+  /// account cached. The fences of a failed page's fallback apply (a sign-out, an owner change, a
+  /// newer read), and one more: no fetch may start while the rows are being read. A fetch tells a
+  /// live update from a stale page object by identity against the list it started with, so a row
+  /// that arrived meanwhile would pass for one and shadow the page's own copy. Await this before
+  /// [getInitialConversations]; that page then replaces these rows in place.
+  Future<bool> showCachedConversations() async {
+    if (!hasCachedRowsToShow) return false;
+    final ownerUid = SharedPreferencesUtil().uid;
+    final generation = _sessionGeneration;
+    final fetchRevision = _conversationFetchRevision;
+    final cached = await _conversationCacheLoader();
+    if (generation != _sessionGeneration ||
+        fetchRevision != _conversationFetchRevision ||
+        !_isSignedIn() ||
+        SharedPreferencesUtil().uid != ownerUid ||
+        !SharedPreferencesUtil().hasCachedConversationsFor(ownerUid)) {
+      return false;
+    }
+    // Only rows Home lists: none a confirmed delete or a merge took, none that processing owns.
+    // Rows delivered during the read (a local phone row) win over an older cached object with that ID.
+    final processingIds = processingConversations
+        .where((conversation) => _isActiveProcessingStatus(conversation.status))
+        .map((conversation) => conversation.id)
+        .toSet();
+    bool shown(ServerConversation conversation) =>
+        _isHomeListRow(conversation) &&
+        !processingIds.contains(conversation.id) &&
+        _matchesActiveConversationFilters(conversation);
+    final restored = <String, ServerConversation>{
+      for (final conversation in _filterPendingDeletes(cached))
+        if (shown(conversation)) conversation.id: conversation,
+      for (final conversation in conversations)
+        if (shown(conversation)) conversation.id: conversation,
+      for (final conversation in _phoneOnlyConversations.values)
+        if (shown(conversation)) conversation.id: conversation,
+    };
+    if (restored.isEmpty) return false;
+    conversations = restored.values.map(_restoreHomeProcessingProjection).toList()
+      ..sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
+    if (searchedConversations.isEmpty) searchedConversations = conversations;
+    _groupConversationsByDateWithoutNotify();
+    notifyListeners();
+    return true;
+  }
+
   List<ServerConversation> _filterOutConvos(List<ServerConversation> convos) {
     return convos.where((convo) {
       if (_isHiddenByDelete(convo.id)) return false;
@@ -1575,6 +1636,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       var storageCount = 0;
       var page = const ConversationPageHeaders();
       final fetched = await getConversationsResult(
+        acceptHomeListTranscriptEvidence: true,
         heldHomeEpisodes: _homeEpisodeAcknowledgements,
         onStorageCount: (count) => storageCount = count,
         onPageHeaders: (headers) => page = headers,

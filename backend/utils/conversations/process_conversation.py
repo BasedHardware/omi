@@ -100,7 +100,7 @@ from utils.conversations.relevance import content_minimum
 from utils.conversations.relevance_salience import finish_home_salience
 from utils.conversations.relevance_content import exclude_from_derived, noise_hidden_from_home
 from utils.conversations.relevance_media_metrics import observe_owner_memory_admission
-from utils.conversations import l1_admission
+from utils.conversations import admission as life_graph_admission, l1_admission
 from utils.llm.finalization_notes_operation import interrupted_notes_active, notes_input_revision
 from utils.llm.notes_short_clip import quiet_minimum, has_explicit_reminder
 from utils.llm.notes_short_clip_policy import english_word_floor, selected_summary_app
@@ -3210,6 +3210,7 @@ def _process_conversation_steps(
         user_kept=user_kept,
     )
     _attach_client_projection(conversation, client_projection)
+    life_graph_admission.apply_at_write(conversation, trigger, user_kept=user_kept)  # ruling: R-20261026-02
     relevance = final_relevance(decisions[0] if decisions else None, discarded=conversation.discarded)
     explicit_recovery_discard = verified_recovery_discard(
         conversation.discarded, relevance.as_record() if relevance is not None else None

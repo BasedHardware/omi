@@ -23,7 +23,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/models/subscription.dart';
-import 'package:omi/pages/activity/activity_page.dart';
+import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/conversations/home/home_live_rows.dart';
 import 'package:omi/pages/conversations/home/home_locked_row.dart';
 import 'package:omi/pages/conversations/home/home_model.dart';
@@ -57,7 +57,6 @@ import 'package:omi/services/live_preview/speech_after_end.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
-import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/local_day_rollover.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/reliability_experiments.dart';
@@ -196,6 +195,8 @@ class _ConversationsPageState extends State<ConversationsPage>
   String? _loadMoreFilterKey;
   String? _lastLoadMoreRequestKey;
   bool _isBootstrapping = true;
+  bool _cacheReadPending = false;
+  bool _cachedRowsPainted = false;
   bool _homeTabActive = true;
   bool _wasBackgrounded = false;
 
@@ -415,6 +416,12 @@ class _ConversationsPageState extends State<ConversationsPage>
       setState(() {});
     });
     unawaited(_pendingWork.refresh());
+    // v3 Home knows its mode from the first frame, so a cache this account wrote holds the skeleton
+    // from then on. The other Homes learn theirs from a read, and keep the skeleton.
+    final conversations = context.read<ConversationProvider>();
+    _cacheReadPending = widget.requestInitialLoad &&
+        context.read<ConversationsV3Provider?>()?.v3 == true &&
+        conversations.hasCachedRowsToShow;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       _v3 = context.read<ConversationsV3Provider?>();
@@ -422,8 +429,23 @@ class _ConversationsPageState extends State<ConversationsPage>
       final conversationProvider = context.read<ConversationProvider>();
       try {
         if (widget.requestInitialLoad) {
+          // v3 Home: last session's rows go up first, and the page replaces them in place (SCA-5606).
+          await _paintCachedRows(conversationProvider);
+          if (!mounted) return;
           await conversationProvider.getInitialConversations(checkDailySummaries: false);
           if (!mounted) return;
+          // The reader opened Home rather than pulling it: the rows stay, and one quiet line says
+          // they may be stale. (A pull reports its own failure below.)
+          if (_cachedRowsPainted &&
+              conversationProvider.conversationsLoadFailed &&
+              conversationProvider.conversations.isNotEmpty) {
+            OmiFeedback.error(
+              context,
+              context.l10n.couldNotRefreshConversations,
+              actionLabel: context.l10n.tryAgain,
+              onAction: () => unawaited(conversationProvider.getInitialConversations()),
+            );
+          }
           _scheduleDeferred(conversationProvider.checkHasDailySummaries);
         }
       } catch (error, stack) {
@@ -445,6 +467,28 @@ class _ConversationsPageState extends State<ConversationsPage>
         }
       }
     });
+  }
+
+  /// v3 Home's stand-in for the skeleton (SCA-5606): last session's rows, when this account cached
+  /// any, read before the first page is asked for. A read that fails or finds nothing costs the
+  /// reader nothing: the skeleton stays until the page lands, which reports its own result.
+  Future<void> _paintCachedRows(ConversationProvider provider) async {
+    var painted = false;
+    try {
+      if (_v3?.v3 == true) {
+        painted = await provider.showCachedConversations().onError((error, stack) {
+          Logger.error('Reading the cached conversations failed: $error\n$stack');
+          return false;
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _cacheReadPending = false;
+          _cachedRowsPainted = painted;
+        });
+      }
+    }
   }
 
   /// Deferred work still waiting to start; cancelled on dispose so Home leaves no timer behind.
@@ -704,7 +748,7 @@ class _ConversationsPageState extends State<ConversationsPage>
   Set<String> _shownConversationIds = const {};
   Set<String> _shownSavedIds = const {};
 
-  /// A row the reader could see failed and moved to Activity (SCA-5226): one short toast with View,
+  /// A row the reader could see failed and moved to the Activity log (SCA-5226): one short toast with View,
   /// only while Home is the page on screen. A row that leaves for any other reason (deleted, done,
   /// filtered out) says nothing.
   void _announceRowsLeaving(HomeModel model, Iterable<ServerConversation> known, List<LocalRecording> recordings) {
@@ -741,7 +785,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       OmiFeedback.error(context, message,
-          actionLabel: l10n.view, onAction: () => routeToPage(context, const ActivityPage()));
+          actionLabel: l10n.view, onAction: () => openActivityLog(context, source: 'home_toast'));
     });
   }
 
@@ -774,7 +818,7 @@ class _ConversationsPageState extends State<ConversationsPage>
             convoProvider.memoriesToDelete.containsKey(live.id) ||
             SharedPreferencesUtil().isConversationDeleteConfirmed(live.id));
 
-    // The finish row after End, until the server's own row for it is listed or it settles.
+    // The finish row after End, until the server's own row for it is visible on Home or it settles.
     final manualFinish = v3?.finishRow;
     if (v3 != null && v3.takeHomeReconcile()) {
       // An accepted finish reached its deadline: read the list once, wherever the reader is.
@@ -792,7 +836,10 @@ class _ConversationsPageState extends State<ConversationsPage>
             .where((c) => !finishFeedback || c.id != OptimisticProcessingPlaceholder.id)
         : const <ServerConversation>[];
     final terminalFinish = manualFinish == null ? null : v3!.finishTerminalMatch(convoProvider.conversations);
-    final finishHandedOff = manualFinish != null && v3!.finishHasSuccessor(listedNow.where(listedOnHome));
+    // The server's row takes over as soon as Home shows it, from the list or the processing rows the
+    // list has not caught up with: it says its own step, and Finishing up… never sits beside it.
+    final finishHandedOff =
+        manualFinish != null && v3!.finishHasSuccessor([...listedNow, ...processing].where(listedOnHome));
     final finishSettled = finishHandedOff || terminalFinish != null;
     final showFinish = defaultView && manualFinish != null && !finishSettled;
     if (manualFinish != null && finishSettled) {
@@ -805,7 +852,8 @@ class _ConversationsPageState extends State<ConversationsPage>
           PhoneCallState.active || PhoneCallState.connecting || PhoneCallState.ringing => true,
           _ => false,
         });
-    final usage = context.watch<UsageProvider?>()?.subscription;
+    final usageProvider = context.watch<UsageProvider?>();
+    final usage = usageProvider?.subscription;
     final held =
         defaultView ? lockedHeldRecordings(usage?.heldAudio, usage?.processingBacklog) : const <HeldAudioRecording>[];
     final heldMore = defaultView ? lockedHeldMore(usage?.heldAudio, usage?.processingBacklog) : 0;
@@ -854,7 +902,9 @@ class _ConversationsPageState extends State<ConversationsPage>
 
     if (defaultView) HomeRowsHealth.note(model.rows.length);
 
-    if (allowanceExhaustionReason(usage) == null || !model.rows.any((row) => row is HomeLockedRow)) {
+    if (usageProvider?.showSubscriptionUI != true ||
+        allowanceExhaustionReason(usage) == null ||
+        !model.rows.any((row) => row is HomeLockedRow)) {
       _heldAllowancePresentation = null;
     } else {
       _heldAllowancePresentation ??= AllowanceBlockPresentation();
@@ -898,7 +948,9 @@ class _ConversationsPageState extends State<ConversationsPage>
     }
 
     final Widget body;
-    if (_isBootstrapping && !hasListRows) {
+    if (_cacheReadPending && !hasListRows) {
+      body = const SliverToBoxAdapter(child: SizedBox.shrink());
+    } else if (_isBootstrapping && !hasListRows) {
       body = _buildLoadingShimmer();
     } else if (!hasListRows &&
         showTypedStatus &&
@@ -948,7 +1000,8 @@ class _ConversationsPageState extends State<ConversationsPage>
       body = SliverList(
         delegate: SliverChildBuilderDelegate(childCount: items.length + 1, (context, index) {
           if (index < items.length) return items[index];
-          if (convoProvider.isLoadingConversations) return _buildLoadMoreShimmer();
+          final replacingCache = _cachedRowsPainted && (_isBootstrapping || convoProvider.conversationsLoadFailed);
+          if (convoProvider.isLoadingConversations && !replacingCache) return _buildLoadMoreShimmer();
           // A failed older page ends the list with one quiet line, not silence (X6); scrolling does
           // not retry it on its own.
           if (convoProvider.loadMoreFailed) {
