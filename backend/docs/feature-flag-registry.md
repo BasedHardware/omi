@@ -1804,6 +1804,8 @@ admission.
 
 | Key | Retired | Reason |
 | --- | --- | --- |
+| `OMI_LIST_PROJECTION_WRITER_ENABLED` | 2026-11-22 | SCA-3695 removed the disabled list projection writer in #26022. |
+| `OMI_LIST_VERSION_EPOCH` | 2026-11-22 | SCA-3695 removed the unused list version epoch in #26022. |
 | `ACTION_ITEMS_V2_MODE` | 2026-12-01 | David ruled retire on 2026-11-17 and 2026-11-28 (card prod-shadows-settled-retire-the-dead). Default off since 2026-11-28; no production runtime ever set the mode or a serve cohort key, so every account got the legacy extractor. Code path deleted. |
 | `ACTION_ITEMS_V2_MODE_SERVE_PERCENT` | 2026-12-01 | David ruled retire on 2026-11-17 and 2026-11-28 (card prod-shadows-settled-retire-the-dead). Default off since 2026-11-28; no production runtime ever set the mode or a serve cohort key, so every account got the legacy extractor. Code path deleted. |
 | `ACTION_ITEMS_V2_MODE_SERVE_UID_SHA256S` | 2026-12-01 | David ruled retire on 2026-11-17 and 2026-11-28 (card prod-shadows-settled-retire-the-dead). Default off since 2026-11-28; no production runtime ever set the mode or a serve cohort key, so every account got the legacy extractor. Code path deleted. |
