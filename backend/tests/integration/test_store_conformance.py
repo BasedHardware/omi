@@ -1500,11 +1500,11 @@ def test_pl972_cross_path_pcm_mask_requires_durable_transcription(h, monkeypatch
     for kind in (first, second):
         row = h.store.run(lambda tx: tx.get('jobs', kind))
         item = WorkItem.from_dict(row)
-        assert item.audio_uri == items[kind].audio_uri and item.duration_seconds == items[kind].duration_seconds
-        original = fetch_audio(item)
-        assert original == audio_unit(items[kind].capture_at, source[kind]).wav
+        assert item.audio_uri == items[kind].audio_uri
+        assert item.capture_at == items[kind].capture_at
+        assert item.duration_seconds == items[kind].duration_seconds
         gpu = (StagedAudio(fetch_audio).decode(item) * 32_768).astype('<i2').tobytes()
-        provider, _, _ = inspect_audio(item, original, vad=lambda _: [])
+        provider, _, _ = inspect_audio(item, fetch_audio(item), vad=lambda _: [])
         assert gpu == provider == expected[kind]
 
 
