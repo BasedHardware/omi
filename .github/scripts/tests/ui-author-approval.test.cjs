@@ -1341,3 +1341,80 @@ test('truncated Compare API patches on l10n tables carry via immutable source di
     extraFiles: [{filename: 'app/lib/pages/home/page.dart', status: 'modified'}],
   }), 'failure');
 });
+
+test('code UI files carry across neighboring context drift from main, and refuse moved or edited hunks (#26700)', async () => {
+  const enc = s => ({data: {encoding: 'base64', size: Buffer.byteLength(s), content: Buffer.from(s).toString('base64')}});
+  const path = 'app/lib/pages/conversations/conversations_page.dart';
+  const m1 = [
+    'void init() {',
+    '  if (mounted) setState(() {});',
+    '  });',
+    '  unawaited(refresh());',
+    '  postFrame();',
+    '}',
+    'void other() {',
+    '  otherBody();',
+    '}',
+  ].join('\n') + '\n';
+  const m2 = m1.replace('  if (mounted) setState(() {});', '  if (!mounted) return;\n  setState(() {});');
+  const headClean = m2.replace('  unawaited(refresh());\n', '  unawaited(refresh());\n  _cacheReadPending = true;\n');
+  const headEdited = m2.replace('  unawaited(refresh());\n', '  unawaited(refresh());\n  _cacheReadPending = false;\n');
+  const headMoved = m2.replace('  otherBody();\n', '  otherBody();\n  _cacheReadPending = true;\n');
+  // Conflict: main edited the exact boundary line right above the insertion.
+  const m2Conflict = m1.replace('  unawaited(refresh());', '  unawaited(refreshNow());');
+  const headConflict = m2Conflict.replace('  unawaited(refreshNow());\n', '  unawaited(refreshNow());\n  _cacheReadPending = true;\n');
+
+  const patchBefore = [
+    '@@ -2,5 +2,6 @@ void init() {',
+    '   if (mounted) setState(() {});',
+    '   });',
+    '   unawaited(refresh());',
+    '+  _cacheReadPending = true;',
+    '   postFrame();',
+    ' }',
+  ].join('\n');
+  const patchAfterClean = [
+    '@@ -3,5 +3,6 @@ void init() {',
+    '   setState(() {});',
+    '   });',
+    '   unawaited(refresh());',
+    '+  _cacheReadPending = true;',
+    '   postFrame();',
+    ' }',
+  ].join('\n');
+  const patchAfterMoved = [
+    '@@ -7,4 +7,5 @@ void other() {',
+    '   otherBody();',
+    '+  _cacheReadPending = true;',
+    ' }',
+  ].join('\n');
+
+  const runCodeCarry = async (srcM1, srcM2, srcHead, afterPatch, sameBase = false) => {
+    const f = contentFixture({
+      approvedFiles: [{filename: path, status: 'modified', patch: patchBefore}],
+      headFiles: [{filename: path, status: 'modified', patch: afterPatch}],
+    });
+    const base1 = '1'.repeat(40), base2 = sameBase ? base1 : '2'.repeat(40);
+    const origCompare = f.github.rest.repos.compareCommitsWithBasehead;
+    f.github.rest.repos.compareCommitsWithBasehead = async args => {
+      const res = await origCompare(args);
+      if (args.basehead.endsWith(f.approved)) res.data.merge_base_commit = {sha: base1};
+      if (args.basehead.endsWith(f.p.head.sha)) res.data.merge_base_commit = {sha: base2};
+      return res;
+    };
+    const blobs = {[base1]: srcM1, [base2]: srcM2, [f.p.head.sha]: srcHead};
+    f.github.rest.repos.getContent = async ({ref}) => {
+      if (!(ref in blobs)) { const err = new Error('404'); err.status = 404; throw err; }
+      return enc(blobs[ref]);
+    };
+    await run(f);
+    return f.statuses.at(-1).state;
+  };
+
+  assert.equal(await runCodeCarry(m1, m2, headClean, patchAfterClean), 'success');
+  assert.equal(await runCodeCarry(m1, m2, headEdited, patchAfterClean.replace('true', 'false')), 'failure');
+  assert.equal(await runCodeCarry(m1, m2, headMoved, patchAfterMoved), 'failure');
+  assert.equal(await runCodeCarry(m1, m2Conflict, headConflict, patchAfterClean.replace('refresh()', 'refreshNow()')), 'failure');
+  // Without a merge-base move, context drift still refuses carry.
+  assert.equal(await runCodeCarry(m1, m2, headClean, patchAfterClean, true), 'failure');
+});
