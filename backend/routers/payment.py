@@ -226,6 +226,7 @@ class AppSubscriptionDetails(BaseModel):
 
 class AppSubscriptionResponse(BaseModel):
     subscription: Optional[AppSubscriptionDetails] = None
+    has_cancellable_subscription: Optional[bool] = None
 
 
 class AppSubscriptionCancelResponse(BaseModel):
@@ -540,11 +541,20 @@ def _try_reactivate_subscription(uid: str, target_price_id: str) -> dict | None:
             # If resubscribing to the same plan, just remove cancellation
             current_interval = stripe_sub_dict['items']['data'][0]['price'].get('recurring', {}).get('interval')
             if price_ids_match_plan_and_interval(current_price_id, target_price_id, current_interval):
-                stripe.Subscription.modify(current_subscription.stripe_subscription_id, cancel_at_period_end=False)
-
-                # Update our database
-                current_subscription.cancel_at_period_end = False
-                users_db.update_user_subscription(uid, current_subscription.model_dump())
+                resumed = stripe.Subscription.modify(
+                    current_subscription.stripe_subscription_id, cancel_at_period_end=False
+                )
+                if resumed.get('status') != 'active' or resumed.get('cancel_at_period_end') is not False:
+                    raise HTTPException(status_code=503, detail="Could not confirm subscription reactivation.")
+                if recovered_from_stripe:
+                    current_subscription.cancel_at_period_end = False
+                    users_db.update_user_subscription(uid, current_subscription.model_dump())
+                if not users_db.set_stripe_renewal_state(
+                    uid, current_subscription.stripe_subscription_id, cancel_at_period_end=False
+                ):
+                    raise HTTPException(
+                        status_code=409, detail="Your subscription changed. Refresh your plan and try again."
+                    )
                 set_credits_invalidation_signal(uid)
                 if recovered_from_stripe:
                     record_fallback(
@@ -1376,6 +1386,8 @@ def cancel_subscription_endpoint(
 
     stripe_status = 'unknown'
     try:
+        renewal_state = users_db.stripe_renewal_state(uid)
+        renewal_revision = renewal_state.get('revision')
         try:
             stripe_sub = stripe.Subscription.retrieve(subscription.stripe_subscription_id)
         except stripe.InvalidRequestError as e:
@@ -1388,35 +1400,30 @@ def cancel_subscription_endpoint(
             raise HTTPException(status_code=409, detail=PREPAID_PLAN_DETAIL)
 
         stripe_status = stripe_sub.get('status') or 'unknown'
-        cancel_at_period_end = True
-        if stripe_status not in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
+        if not stripe_utils.cancellation_confirmed(stripe_sub):
             customer_id = stripe_sub.get('customer')
             if not customer_id:
                 raise HTTPException(status_code=400, detail="No customer ID found for subscription.")
             if stripe_status == 'unknown':
                 raise ValueError('Missing Stripe subscription status')
 
-            schedules = stripe.SubscriptionSchedule.list(customer=customer_id, limit=10)
-            for schedule in schedules.data:
-                if schedule.status in ['active', 'not_started'] and (
-                    getattr(schedule, 'subscription', None) == subscription.stripe_subscription_id
-                ):
-                    # Release the schedule so the subscription can be updated directly.
-                    stripe.SubscriptionSchedule.release(schedule.id)
-                    break
+            schedule = stripe_sub.get('schedule')
+            if schedule:
+                # Stripe identifies the schedule attached to this exact subscription.
+                stripe.SubscriptionSchedule.release(schedule if isinstance(schedule, str) else schedule['id'])
 
-            updated_sub = stripe_utils.cancel_subscription(subscription.stripe_subscription_id)
-            if updated_sub is None:
-                stripe_status = 'canceled'
-            else:
-                stripe_status = updated_sub.status
-                cancel_at_period_end = (
-                    stripe_status in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES or updated_sub.cancel_at_period_end
-                )
+            stripe_sub = stripe_utils.cancel_subscription(subscription.stripe_subscription_id)
+            stripe_status = stripe_sub.get('status') or 'unknown'
 
-        users_db.update_user_subscription(
-            uid, {**subscription.model_dump(), 'cancel_at_period_end': cancel_at_period_end}
-        )
+        if stripe_status in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
+            users_db.clear_stripe_renewal_state(uid, subscription.stripe_subscription_id)
+        elif not users_db.set_stripe_renewal_state(
+            uid,
+            subscription.stripe_subscription_id,
+            cancel_at_period_end=True,
+            expected_revision=renewal_revision,
+        ):
+            raise HTTPException(status_code=409, detail="Your subscription changed. Refresh your plan and try again.")
         if request.reason:
             users_db.set_user_cancellation_feedback(uid, request.reason, request.reason_details)
 
@@ -1429,6 +1436,11 @@ def cancel_subscription_endpoint(
         return {"status": "ok", "message": message}
     except HTTPException:
         raise
+    except stripe_utils.CancellationUnconfirmed as e:
+        logger.warning('Subscription cancellation unconfirmed: stripe_status=%s', stripe_status)
+        raise HTTPException(
+            status_code=503, detail="Could not confirm cancellation with Stripe. Please try again."
+        ) from e
     except stripe.error.StripeError as e:
         logger.error('Error canceling subscription: stripe_status=%s', stripe_status)
         raise HTTPException(
@@ -1906,6 +1918,24 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
         if uid:
             if await _deletion_webhook_blocks_entitlement(uid, subscription_obj.get('id')):
                 return {"status": "success", "message": "Account deletion is in progress."}
+            previous = event['data'].get('previous_attributes') or {}
+            if 'cancel_at_period_end' in previous and subscription_obj.get('status') in ('active', 'trialing'):
+                # A portal edit can change renewal, but the event may be delayed.
+                # Reread Stripe against a local revision before changing the display fence.
+                renewal = await run_blocking(db_executor, users_db.stripe_renewal_state, uid)
+                event_subscription_id = subscription_obj.get('id')
+                if renewal.get('revision') and renewal.get('subscription_id') == event_subscription_id:
+                    live = await run_blocking(stripe_executor, stripe.Subscription.retrieve, event_subscription_id)
+                    live_flag = live.get('cancel_at_period_end')
+                    if live.get('status') in ('active', 'trialing') and isinstance(live_flag, bool):
+                        await run_blocking(
+                            db_executor,
+                            users_db.set_stripe_renewal_state,
+                            uid,
+                            event_subscription_id,
+                            cancel_at_period_end=live_flag,
+                            expected_revision=renewal['revision'],
+                        )
             now = int(time.time())
             period_paid = _cancel_grace_window_open(subscription_obj, now) and await run_blocking(
                 stripe_executor, _cancel_grace_period_paid, subscription_obj
@@ -2044,6 +2074,16 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             event.get('data', {}).get('previous_attributes'),
                         ),
                     )
+                    event_subscription_id = subscription_obj.get('id')
+                    if subscription_obj.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES and isinstance(
+                        event_subscription_id, str
+                    ):
+                        await run_blocking(
+                            db_executor,
+                            users_db.clear_stripe_renewal_state,
+                            uid,
+                            event_subscription_id,
+                        )
                     await _schedule_payment_recovery_notification(
                         background_tasks,
                         uid,
@@ -2565,11 +2605,46 @@ def set_default_payment_method_endpoint(
 def get_app_subscription(app_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Get user's subscription for a specific app"""
     try:
-
         latest_subscription = find_app_subscription(app_id, uid, status_filter='all')
+        subscription_ids = []
+        if latest_subscription and latest_subscription.get('id'):
+            subscription_ids.append(latest_subscription['id'])
+        try:
+            subscription_ids.extend(apps_db.get_paid_app_subscription_ids(uid, app_id))
+        except Exception as error:
+            logger.warning('App subscription receipts unavailable: %s', type(error).__name__)
+        try:
+            subscription_ids.extend(stripe_utils.find_app_subscription_ids(app_id, uid))
+        except Exception as error:
+            logger.warning('App subscription search unavailable: %s', type(error).__name__)
+
+        has_cancellable_subscription = False
+        for subscription_id in dict.fromkeys(subscription_ids):
+            try:
+                candidate = (
+                    latest_subscription
+                    if latest_subscription and latest_subscription.get('id') == subscription_id
+                    else stripe.Subscription.retrieve(subscription_id)
+                )
+            except stripe.InvalidRequestError as error:
+                if error.code == 'resource_missing' or error.http_status == 404:
+                    continue
+                logger.warning('App subscription status unavailable: %s', type(error).__name__)
+                has_cancellable_subscription = True
+                break
+            except stripe.error.StripeError as error:
+                logger.warning('App subscription status unavailable: %s', type(error).__name__)
+                has_cancellable_subscription = True
+                break
+            if candidate.get('status') in stripe_utils.CANCELABLE_APP_SUBSCRIPTION_STATUSES and not candidate.get(
+                'cancel_at_period_end'
+            ):
+                has_cancellable_subscription = True
+                break
 
         if latest_subscription:
             return {
+                "has_cancellable_subscription": has_cancellable_subscription,
                 "subscription": {
                     "id": latest_subscription.get('id'),
                     "status": latest_subscription.get('status'),
@@ -2581,10 +2656,10 @@ def get_app_subscription(app_id: str, uid: str = Depends(auth.get_current_user_u
                         else None
                     ),
                     "customer_id": latest_subscription.get('customer'),
-                }
+                },
             }
 
-        return {"subscription": None}
+        return {"subscription": None, "has_cancellable_subscription": has_cancellable_subscription}
     except Exception as e:
         logger.error(f"Error getting app subscription: {e}")
         raise HTTPException(status_code=500, detail="Could not retrieve subscription information")
@@ -2618,34 +2693,55 @@ def cancel_app_subscription(app_id: str, uid: str = Depends(auth.get_current_use
             discovery_incomplete = True
             logger.warning('Legacy app subscription search unavailable: %s', type(error).__name__)
 
-        # Cancel at period end; attempt all before surfacing the first failure.
-        # The response describes the first one cancelled (the primary lookup's when it found one).
-        updated_sub = None
-        failure_detail = None
+        # Finish every known purchase before reporting partial progress.
+        confirmed = False
+        scheduled = False
+        paid_through = None
+        unconfirmed = discovery_incomplete
         for sub_id in subscription_ids:
             try:
-                if sub_id in recorded_ids and not stripe_utils.app_subscription_is_cancelable(sub_id):
+                current = stripe.Subscription.retrieve(sub_id)
+                metadata = current.get('metadata') or {}
+                if (
+                    (metadata.get('uid') and metadata['uid'] != uid)
+                    or (metadata.get('app_id') and metadata['app_id'] != app_id)
+                    or (sub_id not in recorded_ids and (metadata.get('uid') != uid or metadata.get('app_id') != app_id))
+                ):
+                    unconfirmed = True
                     continue
-                updated = stripe_utils.modify_subscription(sub_id, cancel_at_period_end=True)
-                updated_sub = updated_sub or updated
-            except stripe.error.StripeError as e:
-                logger.error(f"Stripe error canceling app subscription: {sanitize(str(e))}")
-                if failure_detail is None:
-                    failure_detail = _stripe_client_error_detail(e, "Could not cancel subscription. Please try again.")
-        if failure_detail:
-            raise HTTPException(status_code=400, detail=failure_detail)
-        if discovery_incomplete:
-            raise HTTPException(status_code=503, detail="Could not verify all app subscriptions. Please try again.")
-        if updated_sub is None:
+                status = current.get('status')
+                if status in {'incomplete', 'paused'}:
+                    continue
+                if not stripe_utils.cancellation_confirmed(current):
+                    if status not in stripe_utils.CANCELABLE_APP_SUBSCRIPTION_STATUSES:
+                        raise stripe_utils.CancellationUnconfirmed
+                    current = stripe_utils.cancel_subscription(sub_id)
+                confirmed = True
+                if current.get('status') not in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
+                    scheduled = True
+                    period_end = current.get('current_period_end')
+                    if isinstance(period_end, int):
+                        paid_through = max(paid_through or period_end, period_end)
+            except (stripe.error.StripeError, stripe_utils.CancellationUnconfirmed):
+                unconfirmed = True
+        if unconfirmed:
+            logger.warning('App subscription cancellation unconfirmed')
+            raise HTTPException(
+                status_code=503, detail="Could not confirm cancellation for all purchases. Please try again."
+            )
+        if not confirmed:
             raise HTTPException(status_code=404, detail="Active subscription not found for this app")
 
-        updated_sub_dict = updated_sub.to_dict()
-
+        logger.info('App subscription cancellation recorded')
         return {
             "status": "success",
-            "message": "Subscription scheduled for cancellation at the end of the current billing period",
-            "cancel_at_period_end": updated_sub_dict.get('cancel_at_period_end'),
-            "current_period_end": updated_sub_dict.get('current_period_end'),
+            "message": (
+                "Subscription scheduled for cancellation at the end of the current billing period"
+                if scheduled
+                else "Subscription already ended."
+            ),
+            "cancel_at_period_end": scheduled,
+            "current_period_end": paid_through,
         }
     except HTTPException:
         raise
@@ -2656,5 +2752,5 @@ def cancel_app_subscription(app_id: str, uid: str = Depends(auth.get_current_use
             detail=_stripe_client_error_detail(e, "Could not cancel subscription. Please try again."),
         )
     except Exception as e:
-        logger.error(f"Error canceling app subscription: {e}")
+        logger.error('App subscription cancellation failed: %s', type(e).__name__)
         raise HTTPException(status_code=500, detail="Could not cancel subscription")
