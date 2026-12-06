@@ -70,6 +70,14 @@ void main() {
       expect((await _upgrader(testFlight: true, minVersion: '1.0.605')).shouldDisplayUpgrade(), isTrue);
     });
 
+    test('a required update is never snoozed: the sheet returns on the next launch', () async {
+      final first = await _upgrader(minVersion: '1.0.605');
+      await first.saveLastAlerted();
+      final nextLaunch = await _upgrader(minVersion: '1.0.605');
+      expect(nextLaunch.isTooSoon(), isTrue);
+      expect(nextLaunch.shouldDisplayUpgrade(), isTrue);
+    });
+
     test('a fresh update is quiet; two days behind it earns the toast', () async {
       final now = DateTime(2026, 12, 5, 12);
       expect(await (await _upgrader()).nudge(now: now), UpdateNudge.quiet);
@@ -168,6 +176,10 @@ void main() {
       expect(find.text('Update required'), findsOneWidget);
       expect(find.byKey(const ValueKey('update_not_now')), findsNothing);
       expect(find.byType(SnackBar), findsNothing);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('lastTimeAlerted'), isNotNull, reason: 'the shown sheet stamps upgrader\'s alert time');
+      expect((await _upgrader(minVersion: '1.0.606')).shouldDisplayUpgrade(), isTrue,
+          reason: 'and the stamp never hides a required update');
     });
   });
 }

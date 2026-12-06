@@ -175,7 +175,7 @@ One policy, and never neither:
 | error | `OmiFeedback.error(context, msg, actionLabel: l10n.tryAgain, onAction:)` | 8 s, with close | a failure; offer Try Again when retrying can help |
 | undo | `final undone = await OmiFeedback.undo(context, msg, onUndo:, icon:)` | 5 s, no close | deferred deletes (§4) and other deferred commits (a voice-card answer, with its own `icon`); commit when it resolves `false` |
 | progress | `OmiFeedback.progress(context, msg)` | until replaced (≤ 1 min) | ongoing work, replaced by its result |
-| offer | `final taken = await OmiFeedback.offer(context, msg, actionLabel:, onAction:, icon:)` | 6 s, no close | an unrequested offer worth one tap now (a new app version, §14); never repeated on a timer |
+| offer | `final taken = await OmiFeedback.offer(context, msg, actionLabel:, onAction:, icon:)` | 6 s, no close | an unrequested offer worth one tap now (a new app version, §14); repeats only on its owner's schedule (§14 for updates) |
 
 - Neutral surface with a small coloured status icon; never a red or green slab (white on red fails
   contrast). Floating, above the root screen's bottom controls (Home's chat bar, the sign-in buttons;
