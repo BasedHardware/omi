@@ -1,0 +1,3 @@
+{
+  "change": "When an Omi agent starts a background task for you and you named the coding agent to use (Claude Code or Hermes), the task runs on that agent instead of the default, and a task with no agent named stays on the agent you picked as your default. If the agent you named isn't connected or can't do the task, or you rule out every agent that could, the agent working for you is told why instead of the task quietly running somewhere else. If a task's agent fails, the task is retried on another connected agent of the same kind, so a local agent never falls back to Omi cloud."
+}

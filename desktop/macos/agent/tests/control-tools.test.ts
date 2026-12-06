@@ -4064,3 +4064,161 @@ function sendToolUse(
     client.on("error", reject);
   });
 }
+
+// INV-AGENT-* (agent control plane): never select an adapter outside the
+// session's persisted provider boundary. Spoken routing may only choose among
+// agents the caller is allowed to start, and an unnamed request keeps the
+// caller's own default instead of being re-ranked onto another agent.
+describe("spawn_background_agent routing stays inside the caller's authority", () => {
+  function routingKernel(...adapterIds: string[]): { store: SqliteAgentStore; kernel: AgentRuntimeKernel } {
+    const store = new SqliteAgentStore({ databasePath: newDatabasePath(), reconcileOnOpen: false });
+    const registry = new AdapterRegistry();
+    for (const adapterId of adapterIds) {
+      registry.register(adapterId, () => new FakeRuntimeAdapter(adapterId), 1);
+    }
+    const kernel = new AgentRuntimeKernel({
+      store,
+      registry,
+      toolCapabilityProfileForSession: (sessionId) => readSessionExecutionProfile(store, sessionId),
+    });
+    return { store, kernel };
+  }
+
+  async function coordinatorSession(kernel: AgentRuntimeKernel, adapterId: string) {
+    const result = await kernel.executeRun({
+      ...baseRunInput,
+      adapterId,
+      defaultAdapterId: adapterId,
+      requestId: `seed-${adapterId}`,
+      externalRefId: `task-${adapterId}`,
+    });
+    return result.session;
+  }
+
+  const spawnInput = (prompt: string, requestId: string) => ({
+    prompt,
+    title: "Routing boundary",
+    requestId,
+    clientId: "client",
+    ownerId: "owner",
+  });
+
+  it("keeps the owner's selected default for an unnamed task", async () => {
+    // Before: acp is always registered and ranks first, so an unnamed task left
+    // a user who had picked Hermes on Claude Code.
+    const { store, kernel } = routingKernel("acp", "hermes");
+    kernel.configureDefaultExecutionProfile({
+      ownerId: "owner",
+      adapterId: "hermes",
+      modelProfile: null,
+      workingDirectory: "/tmp/work",
+    });
+
+    const result = parseToolResult(await handleAgentControlToolCall(
+      { kernel, getOwnerId: () => "owner", trustedUserControl: true },
+      "spawn_background_agent",
+      spawnInput("fix the failing test", "default-1"),
+    ));
+
+    expect(result.session).toMatchObject({ defaultAdapterId: "hermes" });
+    store.close();
+  });
+
+  it("runs an unnamed task from a Hermes session on Hermes", async () => {
+    // Before: the route picked acp and the boundary check threw
+    // "Local Claude is available only when the User Claude mode is selected."
+    const { store, kernel } = routingKernel("acp", "hermes");
+    const caller = await coordinatorSession(kernel, "hermes");
+
+    const result = parseToolResult(await handleAgentControlToolCall(
+      {
+        kernel,
+        getOwnerId: () => "owner",
+        callerSessionId: caller.sessionId,
+        providerBoundary: caller.providerBoundary,
+        defaultAdapterId: "hermes",
+      },
+      "spawn_background_agent",
+      spawnInput("fix the failing test", "boundary-1"),
+    ));
+
+    expect(result.ok).toBe(true);
+    expect(result.session).toMatchObject({ defaultAdapterId: "hermes" });
+    store.close();
+  });
+
+  it("runs an unnamed task from an Omi AI session on Omi AI", async () => {
+    const { store, kernel } = routingKernel("acp", "pi-mono");
+    const caller = await coordinatorSession(kernel, "pi-mono");
+
+    const result = parseToolResult(await handleAgentControlToolCall(
+      {
+        kernel,
+        getOwnerId: () => "owner",
+        callerSessionId: caller.sessionId,
+        providerBoundary: caller.providerBoundary,
+        defaultAdapterId: "pi-mono",
+      },
+      "spawn_background_agent",
+      spawnInput("fix the failing test", "boundary-2"),
+    ));
+
+    expect(result.ok).toBe(true);
+    expect(result.session).toMatchObject({ defaultAdapterId: "pi-mono" });
+    store.close();
+  });
+
+  it("refuses a named agent the session's boundary does not allow, rather than crossing it", async () => {
+    const { store, kernel } = routingKernel("acp", "hermes", "codex");
+    const caller = await coordinatorSession(kernel, "hermes");
+
+    const result = parseToolResult(await handleAgentControlToolCall(
+      {
+        kernel,
+        getOwnerId: () => "owner",
+        callerSessionId: caller.sessionId,
+        providerBoundary: caller.providerBoundary,
+        defaultAdapterId: "hermes",
+      },
+      "spawn_background_agent",
+      spawnInput("use codex to fix the failing test", "boundary-3"),
+    ));
+
+    expect(result.session).toBeUndefined();
+    expect(result.agentNotAllowed).toMatchObject({ adapterId: "codex" });
+    expect(result.agentNotAllowed.message).toContain("Hermes");
+    store.close();
+  });
+
+  it("drops a fallback chain the caller wrote into metadata", async () => {
+    // Before: an explicit adapterId meant the router stamped no chain, so a
+    // caller-supplied metadata.agentFallbackChain survived onto the run and a
+    // failure was retried wherever it pointed.
+    const { store, kernel } = routingKernel("acp", "hermes");
+
+    const result = parseToolResult(await handleAgentControlToolCall(
+      { kernel, getOwnerId: () => "owner", trustedUserControl: true },
+      "spawn_background_agent",
+      {
+        ...spawnInput("fix the failing test", "hostile-metadata-1"),
+        adapterId: "hermes",
+        metadata: {
+          agentFallbackChain: ["acp"],
+          agentFallbackFrom: ["codex"],
+          agentFallbackExternalRef: { kind: "pill", id: "someone-elses-pill" },
+          keep: "this",
+        },
+      },
+    ));
+
+    const stored = JSON.parse(
+      kernel.getRun({ runId: result.run.runId, ownerId: "owner", includeEvents: false }).run.inputJson,
+    );
+    expect(stored.metadata.agentFallbackChain ?? []).toEqual([]);
+    expect(stored.metadata).not.toHaveProperty("agentFallbackFrom");
+    expect(stored.metadata).not.toHaveProperty("agentFallbackExternalRef");
+    expect(stored.metadata.keep).toBe("this");
+    expect(kernel.agentFallbackPlanForRun(result.run.runId)).toBeNull();
+    store.close();
+  });
+});

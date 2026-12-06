@@ -305,6 +305,10 @@ export class KernelRuns extends KernelCore {
       },
       admittedContextSnapshot: input.admittedContextSnapshot,
       authoritySignal: input.authoritySignal,
+      // A child of a caller session is pinned to that session's adapter, so it
+      // never carries a retry stamp: a retry on another agent would escape the
+      // pin (INV-AGENT-*).
+      ...(input.agentFallback && !owningSession ? { agentFallback: input.agentFallback } : {}),
     };
     const accepted = this.createAcceptedRun(runInput);
     const producerJournal = ensureAgentSpawnJournalIfPresent(this.store, {
