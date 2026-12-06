@@ -36,9 +36,9 @@ TAXONOMY = {
     'stripe_fees_other': (False, False, None),
     'pinecone': (True, True, 'pinecone'),
     'saas_product_runtime': (True, False, None),
-    'saas_engineering_tooling': (True, False, None),
+    'saas_engineering_tooling': (False, False, None),  # David 2026-12-06 Split A cleanup (R&D OpEx memo)
     'saas_coding_plans': (False, False, None),
-    'saas_unknown': (True, False, None),
+    'saas_unknown': (False, False, None),  # David 2026-12-06 Split A cleanup (unclassified OpEx memo)
     'saas_posthog': (True, False, None),
     'saas_company_overhead': (False, False, None),  # ruling 18 class memo
     'saas_one_time': (False, False, None),  # ruling 18: one-time software is a memo
