@@ -1,4 +1,4 @@
-// Only enroll accounts that explicitly volunteered for account-linked release measurements.
+// Account targeting for release measurements under the existing product analytics preference.
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
 abstract final class ResourceReleaseSampleGate {
