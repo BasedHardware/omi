@@ -332,22 +332,48 @@ def test_index_gates_and_reconcilers_follow_the_database_variable():
         if '/actions/firestore-readiness' not in text:  # parse only the gate workflows (CPU-time guard)
             continue
         for job in (yaml.load(text, Loader=loader).get('jobs') or {}).values():
-            for step in job.get('steps') or []:
+            steps = job.get('steps') or []
+            for idx, step in enumerate(steps):
                 if str(step.get('uses', '')).endswith('/actions/firestore-readiness'):
                     gates += 1
                     assert step['with'].get('database') == _DATABASE_VARIABLE, (path.name, step.get('name'))
+                    # Ensure the workflow sparse-checkout staging .github/firestore-workflow includes runtime_env.yaml
+                    # so expected_prod_manifest_database() reads the real prod manifest instead of failing closed.
+                    checkout_steps = [
+                        s
+                        for s in steps[:idx]
+                        if str(s.get('uses', '')).startswith('actions/checkout@')
+                        and (s.get('with') or {}).get('path') == '.github/firestore-workflow'
+                    ]
+                    assert checkout_steps, (path.name, step.get('name'), 'missing .github/firestore-workflow checkout')
+                    sparse = str((checkout_steps[-1].get('with') or {}).get('sparse-checkout', ''))
+                    cone_mode = (checkout_steps[-1].get('with') or {}).get('sparse-checkout-cone-mode', True)
+                    entries = [line.strip() for line in sparse.splitlines() if line.strip()]
+                    assert 'backend/deploy' in entries, (
+                        path.name,
+                        step.get('name'),
+                        'sparse-checkout missing cone-compatible backend/deploy directory',
+                    )
+                    if cone_mode is not False:
+                        assert all(not entry.endswith(('.yaml', '.yml', '.py', '.json')) for entry in entries), (
+                            path.name,
+                            step.get('name'),
+                            'cone-mode sparse-checkout entries must be directories, not file paths',
+                        )
     assert gates >= 16
     indexes = (workflows / 'gcp_firestore_indexes.yml').read_text()
     project_args = indexes.count('--project "${{ vars.RUNTIME_GCP_PROJECT_ID }}"')
     assert project_args and indexes.count(f'--database "{_DATABASE_VARIABLE}"') == project_args
 
 
-def test_reconcilers_fail_closed_when_prod_database_disagrees_with_manifest(monkeypatch):
+def test_reconcilers_fail_closed_when_prod_database_disagrees_with_manifest(monkeypatch, tmp_path):
     """SCA-6184 (panel F2): prod index gates and reconcilers refuse '(default)' when manifest targets omi-uc1."""
     from scripts import reconcile_firestore_field_exemptions as field_reconciler
     from scripts import reconcile_firestore_indexes as index_reconciler
 
     assert index_reconciler.expected_prod_manifest_database() == TARGET
+    with pytest.raises(FileNotFoundError, match='backend/deploy'):
+        index_reconciler.expected_prod_manifest_database(tmp_path / 'missing-runtime-env.yaml')
     index_reconciler.validate_database_against_prod_manifest('based-hardware', TARGET)
     with pytest.raises(ValueError, match='does not match prod manifest'):
         index_reconciler.validate_database_against_prod_manifest('based-hardware', '(default)')

@@ -45,15 +45,6 @@ class AdvanceDispatchTests(unittest.TestCase):
                     },
                 )
 
-    def test_ios_canary_pin_and_canary_only_flag_travel_when_supplied(self):
-        variables = dispatcher.build_payload(
-            "app-1", dry_run=False, platform="ios", ios_pin="1.0.605/1695", canary_only=True
-        )["environment"]["variables"]
-        self.assertEqual(variables["TRAIN_IOS_CANARY_PIN"], "1.0.605/1695")
-        self.assertEqual(variables["TRAIN_IOS_CANARY_ONLY"], "true")
-        with self.assertRaises(dispatcher.DispatchError):
-            dispatcher.build_payload("app-1", dry_run=False, ios_pin="bad")
-
     def test_dispatch_requires_a_build_id(self):
         with patch.object(dispatcher, "_api_post", return_value={"buildId": "b-9"}) as post:
             self.assertEqual(dispatcher.dispatch("app-1", "token", dry_run=False), "b-9")
@@ -70,7 +61,7 @@ class AdvanceDispatchTests(unittest.TestCase):
         )
         with patch.dict(os.environ, {"CODEMAGIC_API_TOKEN": "t"}), patch.object(
             dispatcher, "_api_post", return_value={"buildId": "b-1"}
-        ) as post:
+        ) as post, patch.object(dispatcher, "wait_for_build", return_value=0) as wait:
             self.assertEqual(
                 dispatcher.main(
                     ["--app-id", "app-1", "--platform", "android", "--capture-health-override", "why"]
@@ -81,21 +72,19 @@ class AdvanceDispatchTests(unittest.TestCase):
         self.assertEqual(variables["TRAIN_PLATFORM"], "android")
         self.assertEqual(variables["TRAIN_PIN_IOS"], "skip")
         self.assertEqual(variables["TRAIN_CAPTURE_HEALTH_OVERRIDE"], "why")
+        wait.assert_called_once_with("b-1", "t", step_name=dispatcher.WATCH_STEP, timeout_minutes=25)
 
     def test_main_fails_without_a_token_and_before_any_codemagic_request(self):
         with patch.dict(os.environ, {"CODEMAGIC_API_TOKEN": ""}), patch.object(dispatcher, "_api_post") as post:
             self.assertEqual(dispatcher.main(["--app-id", "app-1"]), 1)
         post.assert_not_called()
 
-    def test_best_effort_ios_canary_pin_recovery_never_freezes_watch(self):
+    def test_default_watch_reports_failure_and_injects_no_canary_pin(self):
         with patch.dict(os.environ, {"CODEMAGIC_API_TOKEN": "t"}), patch.object(
-            dispatcher, "latest_ios_canary_pin", return_value="1.0.605/1695"
-        ), patch.object(dispatcher, "_api_post", return_value={"buildId": "b-2"}) as post:
-            self.assertEqual(dispatcher.main(["--app-id", "app-1"]), 0)
-        self.assertEqual(post.call_args.args[2]["environment"]["variables"]["TRAIN_IOS_CANARY_PIN"], "1.0.605/1695")
-        # GitHub lookup error falls back to empty pin without blocking dispatch
-        with patch.object(dispatcher.subprocess, "run", side_effect=OSError("gh down")):
-            self.assertEqual(dispatcher.latest_ios_canary_pin(), "")
+            dispatcher, "_api_post", return_value={"buildId": "b-2"}
+        ) as post, patch.object(dispatcher, "wait_for_build", return_value=1):
+            self.assertEqual(dispatcher.main(["--app-id", "app-1"]), 1)
+        self.assertNotIn("TRAIN_IOS_CANARY_PIN", post.call_args.args[2]["environment"]["variables"])
 
 
 if __name__ == "__main__":

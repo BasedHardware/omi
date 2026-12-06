@@ -2351,6 +2351,7 @@ def test_firestore_gate_checkouts_are_sparse():
         '            .github/actions/firestore-readiness\n'
         '            backend/scripts\n'
         '            backend/database\n'
+        '            backend/deploy\n'  # trusted runtime_env.yaml names the production data plane
     )
     gated = 0
     for path in (repo / '.github/workflows').glob('*.yml'):

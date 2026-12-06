@@ -302,6 +302,11 @@ func (s *Store) intent(job Job, action rules.Claim) (*Cause, bool) {
 	return nil, false
 }
 
+// renew extends this claim's lease. Ownership is the fence: the token proves the claim was
+// never taken over, so a heartbeat that arrives after the deadline still extends its own,
+// unclaimed lease. That is what keeps one delayed tick (a stalled scheduler or database)
+// from ending the heartbeat and costing the handler the work it is still holding. A claim
+// that does take the job over issues a new token, so the old holder cannot renew or write.
 func (s *Store) renew(ctx context.Context, held lease) error {
 	if s.renewHook != nil {
 		if err := s.renewHook(ctx, held); err != nil {
@@ -310,7 +315,7 @@ func (s *Store) renew(ctx context.Context, held lease) error {
 	}
 	tag, err := s.heartbeat.Exec(ctx, `UPDATE queue_jobs SET
 lease_until=clock_timestamp()+$3*interval '1 microsecond',ready_at=clock_timestamp()+$3*interval '1 microsecond'
-WHERE job_key=$1 AND lease_token=$2 AND state='leased' AND lease_until > clock_timestamp()`,
+WHERE job_key=$1 AND lease_token=$2 AND state='leased'`,
 		held.key, held.token, s.cfg.Lease.Microseconds())
 	if err != nil {
 		return fmt.Errorf("renew lease: %w", err)
