@@ -308,8 +308,11 @@ on:
       - 'backend/utils/translation_core/**'
       - 'backend/utils/workers/**'
 
+  merge_group:
+    types: [checks_requested]
+
 concurrency:
-  group: backend-emulator-proofs-${{ github.ref }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
+  group: backend-emulator-proofs-${{ github.event_name == 'merge_group' && github.event.merge_group.head_sha || github.ref }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
   cancel-in-progress: true
 
 # Checks only read the repository; declare that instead of inheriting the
@@ -340,12 +343,47 @@ jobs:
             contracts
             scripts
 
+      - id: merge-group-diff
+        if: github.event_name == 'merge_group'
+        name: Read merge-group changed paths
+        timeout-minutes: 3
+        env:
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$MERGE_GROUP_BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$MERGE_GROUP_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::merge-group base/head must be full commit SHAs"
+            exit 1
+          fi
+          if [[ "$(git rev-parse HEAD)" != "$MERGE_GROUP_HEAD_SHA" ]]; then
+            echo "::error::checkout does not match the merge-group head SHA"
+            exit 1
+          fi
+          git fetch --depth=1 --filter=blob:none --no-tags origin "$MERGE_GROUP_BASE_SHA"
+          changed_files="$RUNNER_TEMP/backend-emulator-merge-group-files.nul"
+          scripts/changed-files --null "$MERGE_GROUP_BASE_SHA" "$MERGE_GROUP_HEAD_SHA" > "$changed_files"
+          printf 'changed_files_file=%s\n' "$changed_files" >> "$GITHUB_OUTPUT"
+      - id: merge-group-scope
+        if: github.event_name == 'merge_group'
+        name: Decide whether the emulator proofs apply
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CHANGED_FILES_FILE: ${{ steps.merge-group-diff.outputs.changed_files_file }}
+        run: |
+          python3 .github/actions/ci-tier/backend_unit_scope.py \
+            --workflow .github/workflows/backend-emulator-proofs.yml --merge-group-filter pull_request
+
+      # Keep this job successful for out-of-scope groups so its check reports
+      # even when all setup and proof steps are skipped.
       - name: Set up Python
+        if: steps.merge-group-scope.outputs.applies != 'false'
         uses: actions/setup-python@v6
         with:
           python-version-file: backend/.python-version
 
       - name: Set up uv
+        if: steps.merge-group-scope.outputs.applies != 'false'
         uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
           # v7.4 resolves an exact version offline; 7.5 and later fetch the
@@ -358,12 +396,14 @@ jobs:
       # The Firestore emulator is a Java process. The runner's default JDK is
       # not guaranteed, so pin one rather than inherit whatever the image ships.
       - name: Set up Java
+        if: steps.merge-group-scope.outputs.applies != 'false'
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Install backend dependencies
+        if: steps.merge-group-scope.outputs.applies != 'false'
         working-directory: backend
         run: |
           uv venv .venv
@@ -371,16 +411,19 @@ jobs:
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Identify runner audio package cache
+        if: steps.merge-group-scope.outputs.applies != 'false'
         id: lifecycle-image
         run: echo "imageos=${ImageOS:?}" >> "$GITHUB_OUTPUT"
 
       - name: Restore native audio replay packages
+        if: steps.merge-group-scope.outputs.applies != 'false'
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/native-audio-apt/*.deb
           key: native-audio-apt-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.lifecycle-image.outputs.imageos }}-ffmpeg-libopus0
 
       - name: Provision from existing package indexes
+        if: steps.merge-group-scope.outputs.applies != 'false'
         id: lifecycle-warm
         timeout-minutes: 3
         run: |
@@ -409,7 +452,7 @@ jobs:
           fi
 
       - name: Refresh lifecycle package indexes
-        if: steps.lifecycle-warm.outputs.installed != 'true'
+        if: steps.merge-group-scope.outputs.applies != 'false' && steps.lifecycle-warm.outputs.installed != 'true'
         timeout-minutes: 2
         # Run 44575827290 stalled downloading FFmpeg dependencies from the
         # runner's regional EC2 mirror. Use the signed Ubuntu HTTPS archives,
@@ -438,31 +481,34 @@ jobs:
           sudo apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Update::Error-Mode=any update
 
       - name: Download lifecycle packages
-        if: steps.lifecycle-warm.outputs.installed != 'true'
+        if: steps.merge-group-scope.outputs.applies != 'false' && steps.lifecycle-warm.outputs.installed != 'true'
         timeout-minutes: 4
         run: |
           sudo apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install --download-only -y redis-server ffmpeg libopus0
 
       - name: Install lifecycle local services
-        if: steps.lifecycle-warm.outputs.installed != 'true'
+        if: steps.merge-group-scope.outputs.applies != 'false' && steps.lifecycle-warm.outputs.installed != 'true'
         timeout-minutes: 2
         run: |
           sudo env DEBIAN_FRONTEND=noninteractive \
             apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install --no-download -y redis-server ffmpeg libopus0
 
       - name: Verify lifecycle dependencies
+        if: steps.merge-group-scope.outputs.applies != 'false'
         run: |
           redis-server --version
           ffmpeg -version >/dev/null
           python -c 'from ctypes import CDLL; CDLL("libopus.so.0")'
 
       - name: Install firebase-tools
+        if: steps.merge-group-scope.outputs.applies != 'false'
         run: npm install -g firebase-tools@15
 
       # emulators:exec starts the emulator, exports FIRESTORE_EMULATOR_HOST from
       # firebase.json (127.0.0.1:8085), runs the command, and shuts down -- so a
       # failing proof cannot leave a stray emulator holding the port.
       - name: Run emulator proofs
+        if: steps.merge-group-scope.outputs.applies != 'false'
         run: |
           firebase emulators:exec \
             --only firestore \

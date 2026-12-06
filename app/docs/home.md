@@ -11,7 +11,7 @@ recordings saved on this phone, held audio and pending deletes. The page turns e
 | Row | Widget | Shown when |
 | --- | --- | --- |
 | Live | `HomeLiveRowView` | Anything is capturing. At most one, first in Today. The server's conversation in progress is drawn as its own `ConversationListItem` (live tile, "Listening" until titled, its length, no snippet); a call, Transcribe Later or a capture the server has not named yet get their own row. |
-| Finishing up… | `HomeFinishingRowView` | After End, until the server's row for it is listed or the finish settles. Follows the live row. Tapping opens the conversation once it exists, and says it will otherwise. |
+| Finishing up… | `HomeFinishingRowView` | After End, until the server's row for it is on Home (listed, or in the processing rows the list has not caught up with) or the finish settles. Follows the live row. Shows only the length and claims no step: the server's row, once there, says its own step in its place. Tapping says it opens when ready. |
 | Conversation | `ConversationListItem` | A listed conversation that is done, transcribing or writing. |
 | Saved recording | `RecordingListItem` | A recording from this phone while it is being sent or the server is processing it. |
 | Locked | `HomeLockedRowView` | A day's conversations and held audio over the plan's limit, as one row with their count and Unlock. |

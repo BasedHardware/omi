@@ -15,7 +15,7 @@ from google.cloud import firestore
 
 from database._client import firestore_failure_reason, is_retryable_firestore_transaction_error, run_transactional
 from models.finalization_owner import python_owns_finalization
-from utils.enrichment.receipts import first_summary_receipt_expiry
+from database.enrichment_outbox_schema import summary_receipt_fields
 from utils.conversations.summary_delivery import (
     PROCESS_CONTEXT,
     MAX_EMPTY_REARMS,
@@ -151,17 +151,7 @@ def record_empty_failure(
             if enriched:
                 # The conversation already owns the banked summary. Keep the
                 # same content-free coalescing receipt as a normal completion.
-                updates.update(
-                    expires_at=first_summary_receipt_expiry(time.time()),
-                    uid=None,
-                    conversation_id=None,
-                    language=None,
-                    dispatch=None,
-                    summary_repair=False,
-                    summary_expected_revision=None,
-                )
-                if 'record_notes_producers' in old:
-                    updates['record_notes_producers'] = {}
+                updates.update(summary_receipt_fields(old, time.time()))
             stage_queue_rows(transaction, 'enrichment_outbox', 'done' if enriched else 'parked')
             if not enriched and conversation.get('summary_due_at') is not None:
                 stage_queue_rows(transaction, 'summary_debt', 'parked')
