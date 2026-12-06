@@ -390,8 +390,8 @@
   {
    "id": "01a14997-d076-0000-366b-5533e678e2c9",
    "hog_file": "contracts/analytics/posthog/wal-custody-audit.hog",
-   "hog_sha256": "80bece401b6bcb4b679b61b9b50aaafbc823d5c861249db0b041c3e7558ebded",
-   "hog_cost_basis": "2026-12-06 SCA-6956: exact live source readback. The live 0.1% WAL Custody Audit setting and its canary exemption predate this capture.",
+   "hog_sha256": "ceb38a443995487e48f046628897eaef039ce172ffc353f08a1cdd1e354f29ff",
+   "hog_cost_basis": "2026-12-06 SCA-6956: removed unintended canaryBuilds bypass so WAL Custody Audit stays strictly at David's 2026-12-05 0.1% rate (mobile release gate does not read WAL Custody Audit; saves ~27k wasted events/day on canary builds).",
    "name": "Sample WAL Custody Audit at 0.1% (SCA-3665, David 2026-12-05)",
    "execution_order": 8,
    "enabled": true,

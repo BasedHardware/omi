@@ -13,20 +13,6 @@ if (not applies) {
     return event
 }
 
-// SCA-6956: Keep 100% of mobile health failure events for active Beta/<100% canary builds.
-if (not empty(trim(inputs.canaryBuilds))) {
-    let buildStr := toString(event.properties['$app_build'] ?? '')
-    let osBuild := concat(lower(toString(event.properties['$os'] ?? event.properties['$os_name'] ?? '')), ':', buildStr)
-    if (not empty(buildStr)) {
-        for (let entry in splitByString(',', inputs.canaryBuilds)) {
-            let clean := lower(trim(entry))
-            if (clean == buildStr or clean == osBuild) {
-                return event
-            }
-        }
-    }
-}
-
 
 // Handle the boundaries directly so 0 drops every event and 100 keeps every event in both modes,
 // and an out-of-range percentage cannot keep or drop more than intended.

@@ -101,7 +101,6 @@ CRASHLYTICS_CRASH_RATE_MULTIPLE = 2.0
 POSTHOG_CANARY_HOG_FUNCTIONS = (
     "01a147fe-0748-0000-6dd2-c23e39cf9a3a",  # Keep-list sampling (Device Session Ended / Recording Started)
     "01a1727c-015e-0000-4cf8-a02a1c045fba",  # Capture Wedge Detected, Local WAL Stuck, Recording Start/Upload Failed
-    "01a14997-d076-0000-366b-5533e678e2c9",  # WAL Custody Audit
 )
 POSTHOG_CANARY_INPUT_KEY = "canaryBuilds"
 POSTHOG_CANARY_BUILD_WARNING_LIMIT = 6

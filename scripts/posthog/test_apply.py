@@ -127,7 +127,6 @@ class ApplyDiff(unittest.TestCase):
         ids = {
             '01a147fe-0748-0000-6dd2-c23e39cf9a3a',
             '01a1727c-015e-0000-4cf8-a02a1c045fba',
-            '01a14997-d076-0000-366b-5533e678e2c9',
         }
         functions = {fn['id']: fn for fn in json.loads(apply.SOURCE.read_text())['functions']}
         for fid in ids:
@@ -135,6 +134,9 @@ class ApplyDiff(unittest.TestCase):
                 self.assertNotEqual(functions[fid]['kind'], 'unmanaged')
                 hog = (apply.ROOT / functions[fid]['hog_file']).read_text()
                 self.assertRegex(hog, r"let osBuild := [^\n]*event\.properties\['\$os'\] \?\? event\.properties\['\$os_name'\] \?\? ''")
+
+        wal_hog = (apply.ROOT / functions['01a14997-d076-0000-366b-5533e678e2c9']['hog_file']).read_text()
+        self.assertNotIn('canaryBuilds', wal_hog)
 
     def test_hog_source_changes_need_updated_digest_and_cost_basis(self):
         with tempfile.TemporaryDirectory() as tmp:

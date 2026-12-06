@@ -487,14 +487,14 @@ class PostHogCanarySyncTests(unittest.TestCase):
         ok, reason = health.sync_posthog_canary_builds(["1695"], platform="ios", http_request=self.request)
         self.assertFalse(ok)
         self.assertIn("missing from schema", reason)
-        self.assertEqual(len(self.patches), 2)
+        self.assertEqual(len(self.patches), len(health.POSTHOG_CANARY_HOG_FUNCTIONS) - 1)
 
     def test_patch_success_with_partial_readback_holds(self):
         self.unwritable = health.POSTHOG_CANARY_HOG_FUNCTIONS[-1]
         ok, reason = health.sync_posthog_canary_builds(["1695"], platform="ios", http_request=self.request)
         self.assertFalse(ok)
         self.assertIn("readback differs", reason)
-        self.assertEqual(len(self.patches), 3)
+        self.assertEqual(len(self.patches), len(health.POSTHOG_CANARY_HOG_FUNCTIONS))
 
     def test_verified_sync_preserves_other_platform_and_unrelated_inputs(self):
         kwargs = {"platform": "ios", "http_request": self.request}
@@ -503,7 +503,7 @@ class PostHogCanarySyncTests(unittest.TestCase):
         for inputs in self.patches:
             self.assertEqual(inputs["canaryBuilds"], {"value": "android:1696,ios:1695"})
             self.assertEqual(inputs["keep"], {"value": ["A"], "bytecode": ["x"]})
-        self.assertEqual(len(self.patches), 3)
+        self.assertEqual(len(self.patches), len(health.POSTHOG_CANARY_HOG_FUNCTIONS))
         self.patches.clear()
         ok, _ = health.sync_posthog_canary_builds(["1695"], **kwargs)
         self.assertTrue(ok)
