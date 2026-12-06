@@ -105,6 +105,7 @@ def tile_definitions(manifest, args):
                     id=args.dashboard,
                     type="text",
                     body=substitute(tile["body"], bindings),
+                    **({"agent_context": tile["agent_context"]} if "agent_context" in tile else {}),
                     layouts={"sm": tile["layout"]},
                 ),
             )
