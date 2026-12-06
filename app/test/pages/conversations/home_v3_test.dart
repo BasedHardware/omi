@@ -32,6 +32,7 @@ import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/review.dart' show ReviewChangesPage;
 import 'package:omi/pages/activity/activity_page.dart';
+import 'package:omi/pages/conversations/home/home_prompt_slot.dart';
 import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/backend/schema/structured.dart';
@@ -3324,6 +3325,43 @@ void main() {
         await _dispose(tester, home);
         debugDefaultTargetPlatformOverride = null;
       });
+    });
+  });
+
+  group('prompt slot yields to a locked row only when it is today\'s', () {
+    ServerConversation locked(String id, DateTime at) => ServerConversation(
+          id: id,
+          createdAt: at,
+          startedAt: at,
+          finishedAt: at.add(const Duration(minutes: 12)),
+          structured: Structured('Locked $id', ''),
+          isLocked: true,
+          v3: _done,
+        );
+
+    Future<bool> slotLockedToday(WidgetTester tester, DateTime lockedAt) async {
+      late bool value;
+      await withClock(Clock.fixed(_now), () async {
+        final home = await _pumpHome(tester,
+            v3: true,
+            prepare: (h) => h.conversations
+              ..conversations = [
+                _conversation('done', DateTime(2026, 11, 16, 9, 0), 'Standup', v3: _done),
+                locked('locked', lockedAt),
+              ]
+              ..groupConversationsByDate());
+        value = tester.widget<HomePromptSlot>(find.byType(HomePromptSlot)).lockedToday;
+        await _dispose(tester, home);
+      });
+      return value;
+    }
+
+    testWidgets('locked row today', (tester) async {
+      expect(await slotLockedToday(tester, DateTime(2026, 11, 16, 8, 10)), isTrue);
+    });
+
+    testWidgets('locked row only yesterday', (tester) async {
+      expect(await slotLockedToday(tester, DateTime(2026, 11, 15, 8, 10)), isFalse);
     });
   });
 }
