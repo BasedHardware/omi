@@ -15,9 +15,15 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import quote, unquote, urlsplit
 
 from utils.observability.fallback import record_fallback
-from utils.other import storage
 
 logger = logging.getLogger(__name__)
+
+
+def _storage() -> Any:
+    from utils.other import storage
+
+    return storage
+
 
 CHAT_FILES_SIGNED_URL_MINUTES = 6 * 24 * 60
 # Reuse a cached signed URL only while it still has at least 48 h left so
@@ -31,7 +37,7 @@ def _chat_files_signed_urls_enabled() -> bool:
 
 
 def _chat_files_cache_key(bucket_name: str, blob_path: str) -> str:
-    return f'{storage.CHAT_FILES_CACHE_PREFIX}/{bucket_name}/{blob_path}'
+    return f'{_storage().CHAT_FILES_CACHE_PREFIX}/{bucket_name}/{blob_path}'
 
 
 def _is_valid_chat_file_owner(uid: str) -> bool:
@@ -77,7 +83,7 @@ def _classify_chat_file_thumbnail(uid: str, raw_thumbnail: str) -> Tuple[str, Op
     if parsed.scheme.lower() not in {'http', 'https'}:
         return 'passthrough', value
 
-    bucket_name = (storage.chat_files_bucket or '').strip()
+    bucket_name = (_storage().chat_files_bucket or '').strip()
     if not bucket_name:
         return 'passthrough', value
 
@@ -112,6 +118,7 @@ def sign_chat_file_thumbnail(uid: str, raw_thumbnail: Optional[str]) -> str:
             logger.warning('chat_files thumbnail rejected by owner/path check')
         return ''
 
+    storage = _storage()
     bucket_name = (storage.chat_files_bucket or '').strip()
     if not bucket_name:
         return ''
