@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from google.api_core.exceptions import Aborted, DeadlineExceeded, InvalidArgument, ServiceUnavailable
+from google.api_core.exceptions import Aborted, DeadlineExceeded, InvalidArgument, NotFound, ServiceUnavailable
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 import database.calendar_meetings as calendar_db
@@ -34,6 +34,14 @@ class StoreMeetingRequest(BaseModel):
     participants: List[MeetingParticipant] = Field(default_factory=list, description="Meeting participants")
     notes: Optional[str] = Field(default=None, description="Meeting notes/description")
     participant_sources: Optional[MeetingParticipantSources] = None
+
+    @field_validator('calendar_event_id', 'calendar_source', 'title')
+    @classmethod
+    def validate_non_empty_strings(cls, v: str) -> str:
+        s = v.strip()
+        if not s:
+            raise ValueError("Must not be empty or whitespace-only")
+        return s
 
     @field_validator('participant_sources', mode='before')
     @classmethod
@@ -81,10 +89,16 @@ def store_calendar_meeting(
             uid, request.calendar_event_id, request.calendar_source
         )
         if existing_meeting_id:
-            calendar_db.update_meeting(uid, existing_meeting_id, meeting_dict)
-            meeting_id = existing_meeting_id
+            try:
+                calendar_db.update_meeting(uid, existing_meeting_id, meeting_dict)
+                meeting_id = existing_meeting_id
+            except NotFound:
+                # Document was deleted concurrently between lookup and update; recreate via full transaction
+                meeting_id = calendar_db.create_meeting(uid, meeting_dict)
         else:
             meeting_id = calendar_db.create_meeting(uid, meeting_dict)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except (Aborted, DeadlineExceeded, FirestoreContentionExhausted, InvalidArgument, ServiceUnavailable) as exc:
         if isinstance(exc, InvalidArgument) and not is_expired_transaction(exc):
             raise
@@ -102,7 +116,14 @@ def get_calendar_meeting(
     uid: str = Depends(auth.get_current_user_uid),
 ):
     """Get a calendar meeting by its Firestore document ID"""
-    meeting = calendar_db.get_meeting(uid, meeting_id)
+    clean_meeting_id = meeting_id.strip()
+    if not clean_meeting_id or '/' in clean_meeting_id or '\\' in clean_meeting_id or '\x00' in clean_meeting_id:
+        raise HTTPException(status_code=400, detail="Invalid meeting ID format")
+
+    try:
+        meeting = calendar_db.get_meeting(uid, clean_meeting_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     if not meeting:
         raise HTTPException(status_code=404, detail="Meeting not found")
