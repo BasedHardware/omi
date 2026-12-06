@@ -32,9 +32,8 @@ import 'package:omi/backend/schema/folder.dart';
 import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/review.dart' show ReviewChangesPage;
-import 'package:omi/pages/activity/activity_page.dart';
+import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/conversations/home/home_prompt_slot.dart';
-import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
@@ -396,10 +395,12 @@ ServerConversation _conversation(String id, DateTime start, String title,
         ConversationStatus status = ConversationStatus.completed,
         Duration length = const Duration(minutes: 25),
         DateTime? lastSpeech,
-        List<TranscriptSegment> segments = const []}) =>
+        List<TranscriptSegment> segments = const [],
+        bool summaryRetryable = false}) =>
     ServerConversation(
       id: id,
       status: status,
+      summaryRetryable: summaryRetryable,
       speakerResolution: const ConversationSpeakers(status: 'resolved', participantSpeakerIds: [0]),
       createdAt: start,
       startedAt: start,
@@ -821,6 +822,8 @@ void _galleryRows(_Home home) {
       _conversation('g-failed', DateTime(2026, 11, 16, 10, 0), 'Vendor call',
           v3: const ConversationV3Fields(kind: 'conversation', tileState: ConversationTileState.failed)),
       _conversation('g-done', DateTime(2026, 11, 16, 9, 0), 'Standup', v3: _done),
+      // Its summary failed: a plain row on Home; Try Again is in the Activity log (David, 2026-12-06).
+      _conversation('g-summary-failed', DateTime(2026, 11, 16, 8, 45), 'Weekly 1:1', v3: _done, summaryRetryable: true),
       locked('g-locked-1', DateTime(2026, 11, 16, 8, 10)),
       locked('g-locked-2', DateTime(2026, 11, 16, 7, 30)),
       _conversation('g-yesterday', DateTime(2026, 11, 15, 15, 0), 'Design review', v3: _done),
@@ -3258,6 +3261,8 @@ void main() {
           expect(find.text('2 recordings waiting'), findsOneWidget);
           // Anything that needs the reader is in Activity (SCA-5226).
           expect(find.text('Vendor call'), findsNothing);
+          expect(find.text('Weekly 1:1'), findsOneWidget, reason: 'a failed summary stays on Home as a plain row');
+          expect(find.text('Summary failed'), findsNothing, reason: 'its Try Again is in the Activity log');
           expect(
               find.byWidgetPredicate((w) => w is RecordingListItem && w.recording.id != 's-processing'), findsNothing);
           expect(find.byWidgetPredicate((w) => w is RecordingListItem && w.recording.id == 's-processing'),
@@ -3280,8 +3285,7 @@ void main() {
       });
     }
 
-    testWidgets('Activity holds what needs the reader: the failed conversation and recordings on this phone',
-        (tester) async {
+    testWidgets('the Activity log holds the failed conversation and recordings on this phone', (tester) async {
       await withClock(Clock.fixed(_now), () async {
         final home = await pumpGallery(tester, Brightness.dark, size: const Size(393, 852));
         final store = PendingWorkStore(
@@ -3289,10 +3293,9 @@ void main() {
           loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
         );
         unawaited(Navigator.of(tester.element(find.byType(ConversationsPage))).push(MaterialPageRoute<void>(
-            builder: (_) => ActivityPage(
+            builder: (_) => ActivityLogPage(
                   pendingWork: store,
                   probeDreamReport: () async => false,
-                  loadRecaps: () async => (items: <DailySummary>[], ok: true),
                   loadChanges: ({cursor}) async => const ApiSuccess(ReviewChangesPage(changes: [])),
                 ))));
         for (var i = 0; i < 6; i++) {
