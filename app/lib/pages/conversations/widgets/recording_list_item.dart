@@ -1,14 +1,13 @@
 import 'package:flutter/material.dart';
 
-import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/models/local_recording.dart';
-import 'package:omi/pages/conversations/home/home_model.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/home/home_swipe_delete.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
 import 'package:omi/pages/conversations/recording_detail/recording_detail_sheet.dart';
+import 'package:omi/pages/conversations/widgets/quiet_status_marks.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/app_review_service.dart';
@@ -44,8 +43,6 @@ class _RecordingListItemState extends State<RecordingListItem> {
       case LocalRecordingState.uploading:
         return (null, l.syncStatusBackingUp);
       case LocalRecordingState.processing:
-        // Past its deadline the row stops claiming all is well.
-        if (savedProcessingOverdue(recording, clock.now())) return (OmiColors.warning, l.homeTakingLonger);
         return (null, l.syncStatusUploaded);
       case LocalRecordingState.failed:
         return (OmiColors.danger, l.failedStatus);
@@ -113,7 +110,7 @@ class _RecordingListItemState extends State<RecordingListItem> {
             tile: HomeRowTile(
               child: busy
                   // The same spinner and failure mark a conversation's tile shows.
-                  ? const OmiSpinner(size: OmiSpinnerSize.small)
+                  ? const QuietSpinner(size: OmiSpinnerSize.small)
                   : failed
                       ? Icon(Icons.error_outline_rounded, size: 20, color: OmiColors.danger)
                       : Icon(Icons.graphic_eq, color: OmiColors.textTertiary, size: 20),

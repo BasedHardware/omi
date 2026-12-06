@@ -1,6 +1,6 @@
 -- Omi GCP unit-cost component classifier.
--- Source: `based-hardware.gcp_billing_export.gcp_billing_export_resource_v1_01B287_9348DC_02D256`
--- (the 01B896_918303_539138 account is the PREDECESSOR account; it has no data after 2026-07-01.)
+-- Source: configured at runtime via FINOPS_GCP_BILLING_TABLE / gcp_billing.json
+-- (never sum any predecessor billing-account export table).
 --
 -- Requires these expressions in scope (define in a WITH or repeat inline):
 --   node_pool  = (SELECT l.value FROM UNNEST(labels) l WHERE l.key='goog-k8s-node-pool-name' LIMIT 1)
@@ -29,7 +29,7 @@ CASE
     OR service.description = 'Cloud Firestore'                     THEN 'firestore_other'
 
   ---------------------------------------------------------------- model serving
-  -- 5-GSU gemini-flash flat reservation, ~$298/day net, unit = seconds
+  -- Vertex AI Provisioned Throughput flat reservation (unit = seconds)
   WHEN sku.description LIKE 'Vertex AI: Provisioned Throughput%'   THEN 'vertex_pt_reservation'
   WHEN LOWER(sku.description) LIKE '%embedding%'
     OR LOWER(sku.description) LIKE '%embedcontent%'                THEN 'embeddings'

@@ -1,9 +1,7 @@
 """Admin endpoints for fair-use management."""
 
 import hashlib
-import hmac
 import logging
-import os
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
@@ -13,6 +11,7 @@ from models.shared import StatusResponse
 
 import database.fair_use as fair_use_db
 from database.serving_query_reads import find_fair_use_case_snapshots
+from utils.admin_key import has_valid_admin_key
 from utils.other.endpoints import get_current_user_uid, rate_limit_dependency
 from utils.fair_use import (
     get_rolling_speech_ms,
@@ -30,8 +29,6 @@ from utils.fair_use import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-
-ADMIN_KEY = os.getenv('ADMIN_KEY', '')
 
 
 class FairUseLimitsResponse(BaseModel):
@@ -117,7 +114,7 @@ def _verify_admin_key(x_admin_key: str = Header(..., alias='X-Admin-Key')) -> st
 
     Returns a short hash of the key for audit logging (not the key itself).
     """
-    if not ADMIN_KEY or not hmac.compare_digest(x_admin_key, ADMIN_KEY):
+    if not has_valid_admin_key(x_admin_key):
         raise HTTPException(status_code=403, detail='Invalid admin key')
     return f'admin:{hashlib.sha256(x_admin_key.encode()).hexdigest()[:8]}'
 

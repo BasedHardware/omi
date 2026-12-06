@@ -167,6 +167,7 @@ from utils.transcribe_decisions import (
 )
 from utils.log_sanitizer import sanitize
 from utils.listen_audio import ChannelConfig, mix_n_channel_buffers, resample_pcm
+from utils.observability.background_transport import observe_client_report as observe_background_transport
 from utils.observability.fallback import record_fallback
 from utils.observability.listen_close import note_ws_close
 from utils.observability.listen_loop import FrameTimer
@@ -928,6 +929,9 @@ class ListenReceiver(ReplayFilterMixin):
             return
 
         self.host.state.first_audio_byte_timestamp = now
+        rollout = getattr(self.host, 'rollout_socket', None)
+        if rollout is not None:
+            rollout.first_audio()
         self.host.state.last_usage_record_timestamp = now
         record_listen_audio_outcome(
             source=getattr(self.host.request, 'source', None),
@@ -1001,6 +1005,9 @@ class ListenReceiver(ReplayFilterMixin):
     ) -> Any:
         if batch_only_live_path(self.host):
             return None  # Includes failover, reconnect and idle-reopen callers.
+        rollout = getattr(self.host, 'rollout_socket', None)
+        if rollout is not None:
+            rollout.dispatch = 'attempted'
         if managed_chain_enabled(self.host):
             from utils.stt.live_session import LiveChainSession
 
@@ -1834,7 +1841,7 @@ class ListenReceiver(ReplayFilterMixin):
             except ProviderChainUnavailable as error:
                 if managed_chain_enabled(self.host):
                     self.host.stt_service, self.host.stt_language, self.host.stt_model = previous_selection
-                hop.note_failure(None)
+                hop.note_never_dialed()
                 await terminate_live_stt_backoff(
                     self.host.request.websocket,
                     self.host.state,
@@ -1856,7 +1863,7 @@ class ListenReceiver(ReplayFilterMixin):
                 if managed_chain_enabled(self.host):
                     self.host.stt_service, self.host.stt_language, self.host.stt_model = previous_selection
                 logger.error('STT failover chain exhausted (%s)', error)
-                hop.note_failure(None)
+                hop.note_never_dialed()
                 settle_terminal_socket(self.stt_socket, self._serving_provider(), 'connection_lost')
                 self.recovery.exhaust()
                 return False
@@ -2429,6 +2436,8 @@ class ListenReceiver(ReplayFilterMixin):
                 attach_watched_stream(self)
         elif kind == 'speaker_assigned':
             await self._handle_speaker_assigned(payload)
+        elif kind == 'background_socket_health':
+            observe_background_transport(self, payload)
         elif kind == 'client_state':
             from config.demand_processing import enabled as demand_enabled, surface_reporting_enabled
 

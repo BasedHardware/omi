@@ -25,15 +25,18 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/pages/payments/payment_method_provider.dart';
 import 'package:omi/services/home_widgets_service.dart';
+import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/l10n_extensions.dart';
 
 /// Wipes in-memory user-scoped state from every provider so a subsequent
 /// login (different account) doesn't briefly render the previous user's
 /// conversations, memories, messages, action items, etc.
-void clearAllUserState(BuildContext context) {
+Future<void> clearAllUserState(BuildContext context, {Future<bool>? captureRetirement}) async {
+  final sync = context.read<SyncProvider>();
   context.read<ConversationProvider>().clearUserData();
   context.read<MessageProvider>().clearUserData();
   context.read<MemoriesProvider>().clearUserData();
-  context.read<CaptureProvider>().clearUserData();
+  final retiringCapture = captureRetirement ?? context.read<CaptureProvider>().clearUserData();
   context.read<AppProvider>().clearUserData();
   context.read<PeopleProvider>().clearUserData();
   context.read<SpeakerTagPromptsProvider>().clearUserData();
@@ -44,7 +47,6 @@ void clearAllUserState(BuildContext context) {
   context.read<HomeProvider>().clearUserData();
   context.read<GoalsProvider>().clearUserData();
   context.read<PhoneCallProvider>().clearUserData();
-  context.read<SyncProvider>().clearUserData();
   context.read<LocalRecordingsProvider>().clearUserData();
   context.read<DeviceProvider>().clearUserData();
   context.read<TaskIntegrationProvider>().clearUserData();
@@ -53,4 +55,9 @@ void clearAllUserState(BuildContext context) {
   context.read<PaymentMethodProvider>().clearUserData();
   // No tasks or conversation titles stay on the Home Screen after signing out.
   unawaited(HomeWidgetsService.instance.clear());
+  // Keep the retiring generation alive until its accepted microphone tail is sealed.
+  final indexed = await retiringCapture;
+  // A failed seal parked its accepted WAL rows under the old owner for the next flush.
+  sync.clearUserData();
+  if (!indexed && context.mounted) OmiFeedback.error(context, context.l10n.homeRowCouldNotFinishUntitled);
 }

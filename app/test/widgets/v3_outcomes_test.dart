@@ -14,7 +14,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/l10n/app_localizations.dart';
-import 'package:omi/pages/activity/activity_bell_button.dart';
+import 'package:omi/pages/activity/activity_settings_row.dart';
 import 'package:omi/pages/activity/past_processing_section.dart';
 import 'package:omi/pages/conversation_detail/conversation_live_guard.dart';
 import 'package:omi/pages/conversations/home/home_model.dart' show listedOnHome;
@@ -163,17 +163,17 @@ void main() {
         final conversations = ConversationProvider(isSignedIn: () => false)..conversations = [_decoded(tile)];
         final store = _store();
         await tester.pumpWidget(_app(
-          Scaffold(body: Center(child: ActivityBellButton(pendingWork: store))),
+          Scaffold(body: Center(child: ActivitySettingsRow(pendingWork: store))),
           providers: [
             ChangeNotifierProvider<ConversationProvider>.value(value: conversations),
             ChangeNotifierProvider<ConversationsV3Provider>.value(value: _v3(true)),
           ],
         ));
-        expect(find.byKey(const ValueKey('home_activity_attention_dot')), activity ? findsOneWidget : findsNothing,
+        expect(find.byKey(const ValueKey('activity_attention_dot')), activity ? findsOneWidget : findsNothing,
             reason: '$tile dot');
         store.markFailedConversationsSeen(['c1']);
         await tester.pump();
-        expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing, reason: '$tile seen');
+        expect(find.byKey(const ValueKey('activity_attention_dot')), findsNothing, reason: '$tile seen');
         await tester.pumpWidget(const SizedBox());
         conversations.dispose();
       }
@@ -201,12 +201,12 @@ void main() {
     );
     await store.refresh();
     await tester.pumpWidget(_app(
-      Scaffold(body: Center(child: ActivityBellButton(pendingWork: store))),
+      Scaffold(body: Center(child: ActivitySettingsRow(pendingWork: store))),
     ));
-    expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsOneWidget);
+    expect(find.byKey(const ValueKey('activity_attention_dot')), findsOneWidget);
     await store.dismiss(store.attention.single);
     await tester.pump();
-    expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);
+    expect(find.byKey(const ValueKey('activity_attention_dot')), findsNothing);
     await tester.pumpWidget(const SizedBox());
     store.dispose();
   });
@@ -465,10 +465,16 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('a step past its deadline says it is taking longer, never failed', (tester) async {
-      await pumpRow(tester, _decoded('transcribing'));
-      expect(find.text('Taking longer than usual'), findsOneWidget);
-      expect(find.text('Transcribing…'), findsNothing);
+    testWidgets('a long-running step on Home still says its step, never a warning', (tester) async {
+      // A rewrite that begins an hour after the conversation ended (late batch audio) is not late.
+      final hourAgo = {'finished_at': DateTime.now().toUtc().subtract(const Duration(hours: 1)).toIso8601String()};
+      await pumpRow(tester, _decoded('transcribing', extra: hourAgo));
+      expect(find.text('Transcribing…'), findsOneWidget);
+      expect(find.text('Taking longer than usual'), findsNothing);
+      await pumpRow(tester, _decoded('writing', extra: hourAgo));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Writing summary…'), findsOneWidget);
+      expect(find.text('Taking longer than usual'), findsNothing);
       expect(find.textContaining('Failed'), findsNothing);
       expect(find.byType(OmiButton), findsNothing);
       await tester.pumpWidget(const SizedBox());

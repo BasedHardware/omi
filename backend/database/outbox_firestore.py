@@ -17,6 +17,8 @@ Wakes (lead ruling 10-19): this implementation creates Cloud Tasks itself throug
 
 from __future__ import annotations
 
+from utils.observability.queue_flow import record_queue_rows
+from utils.observability.queue_flow_transaction import stage_queue_rows
 import json
 import re
 import uuid
@@ -329,8 +331,12 @@ class FirestoreEnrichmentOutbox:
         ref = client.collection(outbox.COLLECTION).document(document_id)
         snapshot = ref.get(transaction=transaction)
         old = snapshot.to_dict() if snapshot.exists else None
+        before = outbox.flow_state(old)
         new, result = update(old)
         if new != old:
+            event = outbox.flow_event(before, new)
+            if event is not None:
+                stage_queue_rows(transaction, 'enrichment_outbox', event)
             if pending_writes is None:
                 transaction.set(ref, new)
             else:
@@ -411,6 +417,8 @@ class FirestoreEnrichmentOutbox:
             return row, (None, row)
 
         outcome, row = self._mutate(row_id, claim)
+        if outcome in (Outcome.BUSY, Outcome.DEFERRED):
+            record_queue_rows('enrichment_outbox', 'noop')
         outbox.record_summary_stamps(stamps)
         if expired_sources:
             record_notes_hold.record_timeout(self._client(), claim_owner[0], expired_sources, now=now)
@@ -500,6 +508,7 @@ class FirestoreEnrichmentOutbox:
                     settled = dict(old)
                     settled.update(
                         summary_seen=True,
+                        expires_at=outbox.first_summary_receipt_expiry(now),
                         dormant=True,
                         due_at=None,
                         lease_until=0,

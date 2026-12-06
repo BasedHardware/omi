@@ -52,6 +52,8 @@ class GeneratedSubscription {
   final String? provider;
   final String status;
   final String? stripeSubscriptionId;
+  final int? trialEnd;
+  final int? trialStart;
 
   GeneratedSubscription({
     this.cancelAtPeriodEnd = false,
@@ -67,6 +69,8 @@ class GeneratedSubscription {
     this.provider,
     this.status = "active",
     this.stripeSubscriptionId,
+    this.trialEnd,
+    this.trialStart,
   }) :
        limits = limits ?? GeneratedPlanLimits.fromJson(const {});
 
@@ -85,6 +89,8 @@ class GeneratedSubscription {
       provider: _readFieldValue<String>(_readField(json, const ["provider"]), "provider", _readString, requiredField: false, nullable: true),
       status: _required(_readFieldValue<String>(_readField(json, const ["status"]), "status", _readString, requiredField: false, nullable: false, defaultValue: "active"), "status"),
       stripeSubscriptionId: _readFieldValue<String>(_readField(json, const ["stripe_subscription_id"]), "stripe_subscription_id", _readString, requiredField: false, nullable: true),
+      trialEnd: _readFieldValue<int>(_readField(json, const ["trial_end"]), "trial_end", _readInt, requiredField: false, nullable: true),
+      trialStart: _readFieldValue<int>(_readField(json, const ["trial_start"]), "trial_start", _readInt, requiredField: false, nullable: true),
     );
   }
 
@@ -103,6 +109,8 @@ class GeneratedSubscription {
       'provider': provider,
       'status': status,
       'stripe_subscription_id': stripeSubscriptionId,
+      'trial_end': trialEnd,
+      'trial_start': trialStart,
     };
   }
 }

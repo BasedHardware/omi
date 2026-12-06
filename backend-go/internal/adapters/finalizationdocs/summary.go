@@ -175,6 +175,7 @@ func updateSummary(outbox, row document, ref finalization.Ref, id string, action
 	outbox["summary_deadline_at"] = unix(earliest(seconds(outbox, "summary_deadline_at"), due))
 	outbox["due_at"], outbox["task_due_at"] = unix(earliest(seconds(outbox, "due_at"), due)), unix(now)
 	outbox["version"], outbox["wake_generation"], outbox["summary_expected_revision"] = version+1, generation+1, revision
+	delete(outbox, "expires_at")
 	outbox["summary_repair"], outbox["dormant"], outbox["effects_only"] = true, false, false
 	if field[string](outbox, "summary_blocked_reason") == "empty_output_exhausted" {
 		outbox["summary_blocked_reason"], outbox["summary_empty_failures"] = nil, int64(0)

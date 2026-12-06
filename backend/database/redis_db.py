@@ -173,12 +173,18 @@ def delete_generic_cache(path: str) -> None:
 # ******************************************************
 
 
+# Readers and invalidators share these keys. Version 2 skips unprojected app records.
+PUBLIC_APPROVED_APPS_CACHE_KEY = 'get_public_approved_apps_data:v2'
+POPULAR_APPS_CACHE_KEY = 'get_popular_apps_data:v2'
+_APP_PROJECTION_CACHE_PREFIX = 'apps:projection:v2:'
+
+
 def set_app_cache_by_id(app_id: str, app: Dict[str, Any]) -> None:
-    _cache_set_fail_open(f'apps:{app_id}', json.dumps(app, default=str), 60 * 10)  # 10 minutes cached
+    _cache_set_fail_open(f'{_APP_PROJECTION_CACHE_PREFIX}{app_id}', json.dumps(app, default=str), 60 * 10)
 
 
 def get_app_cache_by_id(app_id: str) -> Optional[Dict[str, Any]]:
-    raw = r.get(f'apps:{app_id}')
+    raw = r.get(f'{_APP_PROJECTION_CACHE_PREFIX}{app_id}')
     if not raw:
         return None
     loaded: object = json.loads(raw)
@@ -186,7 +192,7 @@ def get_app_cache_by_id(app_id: str) -> Optional[Dict[str, Any]]:
 
 
 def delete_app_cache_by_id(app_id: str) -> None:
-    r.delete(f'apps:{app_id}')
+    r.delete(f'{_APP_PROJECTION_CACHE_PREFIX}{app_id}')
 
 
 # ******************************************************
@@ -800,6 +806,20 @@ def cache_mcp_api_key(hashed_key: str, user_id: str, ttl: int = 3600) -> None:
     api_key_cache.fill_if_active(r, "mcp", hashed_key, [(f'mcp_api_key:{hashed_key}', user_id)], ttl)
 
 
+def claim_mcp_key_first_use(key_id: str, ttl: int = 7 * 24 * 60 * 60) -> bool:
+    """True for the first caller to report this MCP key's first use (telemetry only).
+
+    Concurrent first requests on a new key all read an empty ``last_used_at``;
+    this keeps ``MCP Key First Used`` to one row. Fails open: a Redis error
+    reports the use rather than losing it.
+    """
+    try:
+        return bool(r.set(f'mcp:key:first_use:{key_id}', '1', ex=ttl, nx=True))
+    except Exception as exc:  # noqa: BLE001 - telemetry dedupe must never fail auth
+        logger.warning('mcp key first-use claim failed error=%s', type(exc).__name__)
+        return True
+
+
 @try_catch_decorator
 def cache_mcp_api_key_auth_context(
     hashed_key: str,
@@ -810,8 +830,12 @@ def cache_mcp_api_key_auth_context(
     memory_grant_seeded: bool = True,
     auth_context_version: int = MCP_API_KEY_AUTH_CONTEXT_VERSION,
     ttl: int = 3600,
+    agent: Optional[str] = None,
 ) -> bool:
-    """Caches the user_id, key identity, and scopes for a given MCP API key."""
+    """Caches the user_id, key identity, and scopes for a given MCP API key.
+
+    ``agent`` is a telemetry label (config.mcp_agents); it never affects auth.
+    """
     cache_data = {
         "user_id": user_id,
         "scopes": scopes,
@@ -820,6 +844,8 @@ def cache_mcp_api_key_auth_context(
         "memory_grant_seeded": memory_grant_seeded,
         "auth_context_version": auth_context_version,
     }
+    if agent:
+        cache_data["agent"] = agent
     return api_key_cache.fill_if_active(
         r,
         "mcp",
@@ -1532,6 +1558,20 @@ def try_acquire_daily_wear_lock(uid: str, date: str, ttl: int = 60 * 60 * 24) ->
     """At most one wear FCM per uid per UTC day. True iff this caller may send."""
     result = r.set(f'users:{uid}:daily_wear_lock:{date}', '1', ex=ttl, nx=True)
     return result is not None
+
+
+def try_mark_capture_day(uid: str, day: str, ttl: int = 8 * 24 * 60 * 60) -> bool:
+    """First completed conversation for this uid and captured UTC day. True iff this caller is first.
+
+    Runs on the conversation persist path, so it uses the client with bounded waits.
+    """
+    result = _REQUEST_DEADLINE_REDIS_CLIENT.set(f'users:{uid}:capture_day:{day}', '1', ex=ttl, nx=True)
+    return result is not None
+
+
+def release_capture_day(uid: str, day: str) -> None:
+    """Give the day back when its mark was not accepted, so a later conversation sends it."""
+    _REQUEST_DEADLINE_REDIS_CLIENT.delete(f'users:{uid}:capture_day:{day}')
 
 
 def release_daily_summary_lock(uid: str, date: str) -> None:

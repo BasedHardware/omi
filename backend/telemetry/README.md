@@ -201,3 +201,59 @@ URL against the dev service. A shared-UID 429 fails acceptance without retrying.
 Test authenticated summaries only locally/dev; an unauthenticated fleet POST may check 401 in prod.
 Rollback uses the recorded four-service traffic snapshot via the existing
 release workflow/runbook, preserving the previous images and collector config.
+
+### Mobile recording resource observations
+
+The phone samples process CPU time, resident memory and whole-phone battery on
+capture transitions and eligible app wakes during active recording or upload
+(15-minute target). A sampled maximum is a lower bound on peak RSS. Intervals
+over 20 minutes, crossing a process restart, or with inconsistent clocks have
+no coverage. Battery endpoints can miss a charger between readings. WAL bytes
+cover instrumented Dart writes. Batch bytes are attempted HTTP body sizes,
+including repeats. WebSocket and BLE count application bytes. These quantities
+have different meanings from OS-wide traffic and physical disk writes.
+
+Consenting phones in the sync backlog pilot can attach one aggregate for the
+previous completed UTC half-day to an existing hourly fleet request. Compare
+CPU seconds, endpoint battery points and MiB per observed hour along with the
+observed seconds histogram. Battery needs at least one hour of eligible
+intervals. Valid coverage is best effort; the phone keeps up to 128 intervals
+from the last day. Labels follow the existing platform/channel/build bands.
+The eight optional amounts add up to 1,248 possible bucket/count series per
+instance, bringing the fleet ceiling to 8,906. The daily logical file-size
+snapshot covers the application's documents, application support and cache
+roots. Files outside these roots and the installed binary are outside its scope.
+
+The separate opted-in chunk support report carries intervals on page zero only.
+Screen visits may repeat an interval: deduplicate its stable, installation-keyed
+interval_id across reports before comparing snapshots. Uploads retain only bounded
+numeric fields and enumerated modes, network and lifecycle states. The storage
+walk is budgeted to five seconds and 10,000 entries. Missing or incomplete sizes
+are omitted. An incomplete scan can retry on a foreground wake after an hour.
+A successful inventory has a separate delivery marker so a later hourly beacon
+can include it even after the half-day CPU and memory summary was sent. Deploy the accepting backend schema before piloting a mobile build.
+
+### Mobile recording resource release pilot
+
+The mobile flag `mobile-resource-release-samples` selects accounts for release
+measurements using the app's existing product analytics preference. An
+analytics opt-out stops sampling. Before each send, the app refreshes the
+authenticated flag and checks that the same analytics identity and consent are
+still current. Samples contain recording CPU time, sampled resident memory,
+unplugged battery change and transfer/WAL byte counts under that identity.
+
+For the first iOS run, select up to five active accounts with the WAL journal on
+and five with it off on the same instrumented build. Match device class and
+recording mode. The flag alone does not enable fleet snapshots or support
+reports. At most one release sample is attempted per observed process-hour.
+Group `Mobile Recording Resource Sample` by `observation_build` and
+`wal_journal_setting`. Compare on/off within each build and report people and
+observed hours for each arm. Exclude mixed journal settings. Normalize CPU and
+unplugged endpoint battery drop by the sum of durations with each metric
+present. Report the higher sampled endpoint RSS per interval in MiB. A missing
+reading supplies no coverage for its metric, and battery change covers the phone
+as a whole. Use the existing
+`Phone Battery Sample` app counters and iOS `MetricKit Daily Power` for
+app-attributed measurements. Keep native BLE/sync changes common to both arms
+and exclude MetricKit days spanning a journal switch. Older builds cannot supply
+these release events.

@@ -26,6 +26,7 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import Any, List, Mapping, Optional
 
+from config.mcp_agents import bounded_agent
 import database.redis_db as redis_db
 from utils import mcp_daily_rollup
 from utils.executors import postprocess_executor, submit_with_context
@@ -38,6 +39,7 @@ logger = logging.getLogger(__name__)
 
 MCP_TOOL_CALL = "MCP Tool Call"
 MCP_ACTIVE = "MCP Active"
+
 MCP_ANONYMOUS_DISTINCT_ID = "mcp-anonymous"
 
 MCP_REQUEST_LOG_MESSAGE = "mcp_request"
@@ -410,7 +412,9 @@ def mcp_success_op_type(tool_name: str) -> str:
     return "other"
 
 
-def schedule_mcp_tool_use_succeeded(*, uid: str, tool_name: Any, client_name: Any, initiator: str = "unknown") -> None:
+def schedule_mcp_tool_use_succeeded(
+    *, uid: str, tool_name: Any, client_name: Any, initiator: str = "unknown", agent: Any = "unknown"
+) -> None:
     """Enqueue every application success directly onto the family's SDK queue.
 
     No current transport signal verifies initiation; never infer it from OAuth,
@@ -428,12 +432,23 @@ def schedule_mcp_tool_use_succeeded(*, uid: str, tool_name: Any, client_name: An
         occurred_at=occurred_at,
     )
     schedule_mcp_daily_rollup(
-        uid=uid, tool_name=tool_name, client_name=client_name, initiator=initiator, occurred_at=occurred_at
+        uid=uid,
+        tool_name=tool_name,
+        client_name=client_name,
+        initiator=initiator,
+        occurred_at=occurred_at,
+        agent=agent,
     )
 
 
 def schedule_mcp_daily_rollup(
-    *, uid: str, tool_name: Any, client_name: Any, initiator: str, occurred_at: Optional[datetime] = None
+    *,
+    uid: str,
+    tool_name: Any,
+    client_name: Any,
+    initiator: str,
+    occurred_at: Optional[datetime] = None,
+    agent: Any = "unknown",
 ) -> None:
     """Queue the Redis accumulation for the ``MCP Daily Activity`` snapshot off the request path.
 
@@ -450,6 +465,7 @@ def schedule_mcp_daily_rollup(
             tool=tool,
             initiator=initiator if initiator in {"user", "scheduled_agent", "unknown"} else "unknown",
             now=occurred_at or datetime.now(timezone.utc),
+            agent=bounded_agent(agent),
         )
     except Exception:  # noqa: BLE001 - optional telemetry must fail open
         mcp_daily_rollup.record_rollup_degradation('executor_submit', 'skip', 'enqueue_failed')
@@ -496,6 +512,7 @@ def schedule_mcp_tool_call(
     client_name: Any = "unknown",
     in_batch: bool = False,
     write_operation: Any = "none",
+    agent: Any = "unknown",
 ) -> None:
     """Queue optional analytics without delaying or changing the MCP response."""
     rate = tool_call_user_sample_rate()
@@ -520,6 +537,7 @@ def schedule_mcp_tool_call(
             in_batch=in_batch,
             write_operation=write_operation,
             user_sample_rate=rate,
+            agent=agent,
         )
     except Exception as exc:  # noqa: BLE001 - optional telemetry must fail open
         logger.warning("mcp analytics scheduling failed error=%s", type(exc).__name__)
@@ -542,12 +560,14 @@ def emit_mcp_tool_call(
     in_batch: bool = False,
     write_operation: Any = "none",
     user_sample_rate: float = MCP_TOOL_CALL_USER_SAMPLE_RATE_DEFAULT,
+    agent: Any = "unknown",
 ) -> None:
     """Emit the shared PostHog event using only bounded, allowlisted values."""
     properties = {
         "tool": _normalize_tool(tool_name),
         "operation": _normalize_operation(tool_name),
         "client": _normalize_client(auth_type, client_id),
+        "agent": bounded_agent(agent),
         "transport": _normalize_transport(auth_type),
         "outcome": outcome if outcome in {"success", "error"} else "error",
         "authorization_outcome": (

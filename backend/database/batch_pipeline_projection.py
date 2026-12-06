@@ -13,6 +13,9 @@ import logging
 from time import time
 from typing import Any
 
+from database import batch_pipeline_queue_flow as flow
+from database.conversation_queue_flow import stage_conversation_flow
+from utils.observability.queue_flow_transaction import track_queue_transaction
 from google.cloud import firestore
 
 from config.batch_pipeline import projection_followup_page_enabled, projection_source_deleted_enabled
@@ -39,6 +42,7 @@ from database.fsr_read_cache import writing
 from database.monthly_usage_totals import queue_increment
 from database.batch_pipeline_store import FirestoreStore
 from database import batch_pipeline_coalescing_completion as coalescing_completion
+from database import batch_pipeline_projection_outbox as outbox
 from database import sync_jobs
 from database.batch_pipeline_projection_finish import (
     PROJECTION_FINISH_ASYNC_CLOCK,
@@ -50,6 +54,7 @@ from database.batch_pipeline_projection_finish import (
 )
 from database.batch_pipeline_privacy import assert_batch_write_allowed, BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_projection_privacy import HOLD_REASONS
+from database.batch_pipeline_projection_hold import hold_fields
 from database.batch_pipeline_artifact_missing import artifact_missing, REASON_CODE as ARTIFACT_MISSING_REASON
 from database.sync_ledger_ownership import batch_projection_ledger_owner_matches
 from database.sync_ledger import (
@@ -140,7 +145,7 @@ class ProjectionStore:
     def _wake_receipt_waiters(binding: ProjectionBinding, members: list[tuple[str, str]]) -> None:
         """Publish the completed upload's job id, and each coalesced member's own handle.
 
-        Best-effort: the ledger is authoritative and a waiter rechecks on expiry, so a
+        Best-effort: the ledger is authoritative and the phone polls as a backstop, so a
         Redis fault must neither fail nor undo a completion that already committed.
         """
         for job_id in (binding.job_id, *(member for _, member in members)):
@@ -243,7 +248,7 @@ class ProjectionStore:
 
         policy = policy or self.policy(segment_id)
 
-        @firestore.transactional
+        @track_queue_transaction(firestore.transactional)
         def commit(transaction):
             session = self.session(segment_id, binding, now, part_index=part_index, policy=policy)
             session.prepare(transaction, replay=False)
@@ -293,7 +298,7 @@ class ProjectionStore:
             return
         policy = policy or self.policy(segment_id)
 
-        @firestore.transactional
+        @track_queue_transaction(firestore.transactional)
         def commit(transaction):
             session = self.session(segment_id, binding, now, part_index=part_index, policy=policy)
             session.prepare(transaction, replay=False)
@@ -386,7 +391,7 @@ class ProjectionStore:
         policy = policy or self.policy(segment_id)
         first_applied = False
 
-        @firestore.transactional
+        @track_queue_transaction(firestore.transactional)
         def commit(transaction):
             nonlocal first_applied
             session = self.session(segment_id, binding, now, policy=policy)
@@ -394,14 +399,14 @@ class ProjectionStore:
             if session.ledger.get('status') != 'completed':
                 raise ProjectionBlocked('client publication preceded durable completion')
             first_applied = session.entry.get('projection_state') != 'completed'
+            flow.stage_projection(transaction, session.entry, 'completed')
             delivered_at, delivered_in_target = delivery_stamp(session.job, now)
-            transaction.update(
-                session.result_ref,
-                {
-                    'projection_state': 'completed',
-                    **projection_finish_state_fields('completed', now),
-                },
-            )
+            completion = {'projection_state': 'completed', **projection_finish_state_fields('completed', now)}
+            # The wake or legacy sweep can finish before the outbox reader claims this row.
+            # Retire the due entry in the same write. An in-flight dispatcher settles its own token.
+            if session.entry.get(outbox.TOKEN_FIELD) is None and outbox.due_obligation(segment_id, session.entry):
+                completion.update(outbox.metadata(None, None, 'completed'))
+            transaction.update(session.result_ref, completion)
             # The delivered-share sampler reads jobs, not results: a unit whose
             # projection never completes still has an admission row there.
             transaction.update(
@@ -529,7 +534,7 @@ class ProjectionStore:
             return result, finished, sibling_held
 
         while True:
-            committed = self.run(firestore.transactional(commit), policy=policy)
+            committed = self.run(track_queue_transaction(firestore.transactional)(commit), policy=policy)
             if committed is None:
                 break
             result, finished, sibling_held = committed
@@ -591,7 +596,7 @@ class ProjectionStore:
         outbox = FirestoreEnrichmentOutbox(self.client)
         notes_wakes: list[tuple[str, str]] = []
 
-        @firestore.transactional
+        @track_queue_transaction(firestore.transactional)
         def commit(transaction):
             notes_wakes.clear()
             session = self.session(segment_id, binding, now, policy=policy)
@@ -683,11 +688,9 @@ class ProjectionStore:
                 field_diffs: dict[str, int] = {}
                 rows = ready if group_ready else [(session.result_ref, policy, session.entry)]
                 for ref, ready_policy, before in rows:
-                    fields = {
-                        'projection_state': 'ready',
-                        **projection_finish_state_fields('ready', now, async_projection=ready_policy.async_projection),
-                    }
-                    transaction.update(ref, fields)
+                    fields = hold_fields(before, now, async_projection=ready_policy.async_projection)
+                    if fields:  # An unchanged ready row keeps its due clock (#27410).
+                        transaction.update(ref, fields)
                     count_hold_field_changes(field_diffs, before, fields)
                 return held, field_diffs
             return held, {}
@@ -858,7 +861,7 @@ class ProjectionStore:
         finish_resolution: list[tuple[str, str]] = []
         finish_receipt = committed_transaction = None
 
-        @firestore.transactional
+        @track_queue_transaction(firestore.transactional)
         def commit(transaction):
             nonlocal completion_accounting, finish_receipt, committed_transaction
             finish_receipt = committed_transaction = None
@@ -1117,6 +1120,7 @@ class ProjectionStore:
             silent = silent_count == len(binding.segment_ids) or result['outcome'] == 'expected_silence'
             recording_ref = None
             finish_update = {}
+            finish_prior = {}
             finish_outcome = 'whole_record_resolved_empty'
             if (
                 cid
@@ -1132,8 +1136,12 @@ class ProjectionStore:
                     row = conversation_rows.get(cid)
                     if row is None:
                         row = (
-                            recording_ref.get(transaction=transaction, field_paths=FINISH_SOURCE_FIELDS).to_dict() or {}
+                            recording_ref.get(
+                                transaction=transaction, field_paths=[*FINISH_SOURCE_FIELDS, 'v3_pending']
+                            ).to_dict()
+                            or {}
                         )
+                    finish_prior = row
                     if silent or len(binding.segment_ids) > 1 or row.get(FINISH_RECORDING_FIELD):
                         finish_update = native_finish.requested_finish_patch(
                             transaction, collection, cid, row, silent, session, now
@@ -1324,6 +1332,7 @@ class ProjectionStore:
                         .collection('conversations')
                         .document(target)
                     )
+                    stage_conversation_flow(transaction, conversation_rows.get(target) or {}, ready_patch)
                     transaction.update(ready_ref, ready_patch)
                     native_manual_wakes.append((target, upload_revision))
             if prepared_finish is not None:
@@ -1331,6 +1340,7 @@ class ProjectionStore:
                 transaction.update(ref, {native_finish_transcript.FIELD: finish_receipt})
                 committed_transaction = transaction
             if finish_update and recording_ref is not None:
+                stage_conversation_flow(transaction, finish_prior, finish_update)
                 transaction.update(recording_ref, finish_update)
                 finish_resolution.append((recording_ref.id, finish_outcome))
             if not source_deleted:

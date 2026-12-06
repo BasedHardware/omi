@@ -1,0 +1,87 @@
+{
+  "display": "ActionsStackedBar",
+  "chartSettings": {
+    "xAxis": {
+      "column": "period"
+    },
+    "yAxis": [
+      {
+        "column": "admitted_seconds",
+        "settings": {
+          "display": {
+            "color": "#d8a24c",
+            "label": "Last speech → admission"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " s",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "recognized_seconds",
+        "settings": {
+          "display": {
+            "color": "#8b66bb",
+            "label": "Admission → recognition"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " s",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "ordered_seconds",
+        "settings": {
+          "display": {
+            "color": "#328cb6",
+            "label": "Recognition → ordered commit"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " s",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "written_seconds",
+        "settings": {
+          "display": {
+            "color": "#465fa5",
+            "label": "Commit → transcript write"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " s",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "record_tail_seconds",
+        "settings": {
+          "display": {
+            "color": "#14865c",
+            "label": "Transcript ready → both ready"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " s",
+            "decimalPlaces": 1
+          }
+        }
+      }
+    ],
+    "showLegend": true,
+    "stackBars100": false,
+    "legendPosition": "top",
+    "leftYAxisSettings": {
+      "label": "Mean seconds per traced conversation",
+      "startAtZero": true
+    }
+  }
+}

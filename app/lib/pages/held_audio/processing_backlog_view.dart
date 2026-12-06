@@ -32,9 +32,9 @@ class ProcessingBacklogChoiceCard extends StatelessWidget {
 
   Future<void> _confirm(BuildContext context) async {
     final usage = context.read<UsageProvider>();
-    final session = usage.backlogDecisionSession;
+    final session = usage.accountSession;
     bool isCurrent() =>
-        context.mounted && identical(context.read<UsageProvider?>(), usage) && usage.backlogDecisionSession == session;
+        context.mounted && identical(context.read<UsageProvider?>(), usage) && usage.accountSession == session;
     final l10n = context.l10n;
     final hours = NumberFormat.decimalPattern(
       Localizations.localeOf(context).toLanguageTag(),

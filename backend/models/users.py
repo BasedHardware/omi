@@ -140,6 +140,9 @@ class Subscription(BaseModel):
     # have None until their first post-deploy webhook fires (renewal/cancel/etc.)
     # and are treated as pre-cutoff (grandfathered) until then.
     current_period_start: Optional[int] = None
+    # Provider-confirmed trial interval (Unix seconds); display metadata only.
+    trial_start: Optional[int] = None
+    trial_end: Optional[int] = None
     stripe_subscription_id: Optional[str] = None
     current_price_id: Optional[str] = None
     features: List[str] = []
@@ -159,6 +162,9 @@ class Subscription(BaseModel):
             data.pop('provider', None)
         if isinstance(data, dict) and data.get('prepaid') is None:
             data.pop('prepaid', None)
+        for key in ('trial_start', 'trial_end'):
+            if data.get(key) is None:
+                data.pop(key, None)
         return data
 
 

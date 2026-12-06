@@ -1,7 +1,76 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('Pigeon expands an audio batch before the disconnect callback', () async {
+    final bridge = BleBridge.instance;
+    final events = <Object>[];
+    final release = bridge.registerPeripheral(
+      peripheralUuid: 'DEVICE',
+      onCharacteristicValue: (service, characteristic, bytes) {
+        expect(service, 'service');
+        expect(characteristic, 'audio');
+        events.add(bytes.toList());
+      },
+      onConnectionState: (connected, error) => events.add('disconnect'),
+    );
+    addTearDown(release);
+    BleFlutterApi.setUp(bridge);
+    addTearDown(() => BleFlutterApi.setUp(null));
+
+    Future<void> send(String method, List<Object?> arguments) async {
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final ByteData? data = BleFlutterApi.pigeonChannelCodec.encodeMessage(arguments);
+      await messenger.handlePlatformMessage('dev.flutter.pigeon.omi_pigeon.BleFlutterApi.$method', data, null);
+    }
+
+    final batch = send('onCharacteristicValuesBatched', [
+      'device',
+      'service',
+      'audio',
+      [
+        Uint8List.fromList([1, 2]),
+        Uint8List(0),
+        Uint8List.fromList([3])
+      ],
+    ]);
+    final disconnect = send('onPeripheralDisconnected', ['device', 'remote_device_terminated']);
+    await Future.wait([batch, disconnect]);
+    expect(events, [
+      [1, 2],
+      <int>[],
+      [3],
+      'disconnect',
+    ]);
+  });
+
+  test('an owner replaced during a batch does not receive its trailing frames', () {
+    final bridge = BleBridge.instance;
+    final received = <int>[];
+    addTearDown(() => bridge.clearPeripheralForTesting('device'));
+    bridge.registerPeripheral(
+      peripheralUuid: 'device',
+      onCharacteristicValue: (service, characteristic, bytes) {
+        received.add(bytes.single);
+        bridge.registerPeripheral(
+          peripheralUuid: 'device',
+          onCharacteristicValue: (service, characteristic, bytes) => received.add(bytes.single),
+        );
+      },
+    );
+    bridge.onCharacteristicValuesBatched('device', 'service', 'audio', [
+      Uint8List.fromList([1]),
+      Uint8List.fromList([2]),
+    ]);
+    bridge.onCharacteristicValueUpdated('device', 'service', 'audio', Uint8List.fromList([3]));
+    expect(received, [1, 3]);
+  });
+
   test('recording reconnect classification is exact, device scoped and cleared on readiness', () {
     final bridge = BleBridge.instance;
     addTearDown(() => bridge.clearPeripheralForTesting('device'));
