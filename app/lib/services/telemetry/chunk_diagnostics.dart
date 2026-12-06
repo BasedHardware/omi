@@ -14,6 +14,7 @@ import 'package:omi/env/environment_profile.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/experiments/chunk_diagnostics_gate.dart';
+import 'package:omi/services/telemetry/foreground_poll.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/sync_upload_batch.dart';
@@ -94,7 +95,10 @@ class ChunkDiagnostics with WidgetsBindingObserver {
   static final instance = ChunkDiagnostics();
   final _prefs = SharedPreferencesUtil();
   LocalWalSyncImpl? _phone;
-  Timer? _timer;
+  late final ForegroundPoll _poll = ForegroundPoll(
+    const Duration(minutes: 10),
+    () => unawaited(sendIfDue()),
+  );
   http.Client? _client;
   bool _busy = false;
   bool _runAgain = false;
@@ -149,8 +153,10 @@ class ChunkDiagnostics with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     AnalyticsManager.trackingConsent.addListener(_cancel);
     AnalyticsManager.settledIdentity.addListener(_identityChanged);
-    _timer = Timer.periodic(const Duration(minutes: 10), (_) => unawaited(sendIfDue()));
-    unawaited(sendIfDue());
+    _poll.start();
+    if (!ForegroundPoll.suppressed(WidgetsBinding.instance.lifecycleState)) {
+      unawaited(sendIfDue());
+    }
   }
 
   void _identityChanged() {
@@ -184,9 +190,8 @@ class ChunkDiagnostics with WidgetsBindingObserver {
   }
 
   void stop() {
-    if (_timer == null) return;
-    _timer?.cancel();
-    _timer = null;
+    if (!_poll.active) return;
+    _poll.stop();
     WidgetsBinding.instance.removeObserver(this);
     AnalyticsManager.trackingConsent.removeListener(_cancel);
     AnalyticsManager.settledIdentity.removeListener(_identityChanged);
@@ -197,11 +202,15 @@ class ChunkDiagnostics with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_poll.active) return;
+    _poll.onLifecycle(state);
     if (state == AppLifecycleState.resumed) unawaited(sendIfDue());
   }
 
   Future<void> sendIfDue() async {
-    unawaited(PhoneResourceObservations.instance.sample());
+    if (!ForegroundPoll.suppressed(WidgetsBinding.instance.lifecycleState)) {
+      unawaited(PhoneResourceObservations.instance.sample());
+    }
     final phone = _phone;
     if (_busy || phone == null || !phone.fleetInventoryReady || !AnalyticsManager.trackingEnabled) return;
     _busy = true;

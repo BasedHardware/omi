@@ -44,6 +44,7 @@ import 'package:omi/services/services.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/telemetry/client_telemetry.dart';
+import 'package:omi/services/telemetry/foreground_poll.dart';
 import 'package:omi/services/battery_widget_service.dart';
 import 'package:omi/services/wals/wal_syncs.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
@@ -231,7 +232,14 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   Map<String, dynamic> _latestOmiGlassFirmwareDetails = {};
   Map<String, dynamic> get latestOmiGlassFirmwareDetails => _latestOmiGlassFirmwareDetails;
 
-  Timer? _discoveryTimer;
+  bool _discoveryWanted = false;
+  bool _discoveryObserving = false;
+  _DiscoveryLifecycleObserver? _discoveryObserver;
+  late final ForegroundPoll _discoveryPoll = ForegroundPoll(
+    const Duration(seconds: 10),
+    _onDiscoveryTick,
+    tickOnArm: true,
+  );
   Timer? _disconnectRescanTimer;
   Timer? _firmwarePromptTimer;
   Timer? _deviceHealthTimer;
@@ -361,8 +369,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     _deviceHealthTimer = null;
     _admittedConnectGeneration = -1;
     _fullyChargedAlert.reset();
-    _discoveryTimer?.cancel();
-    _discoveryTimer = null;
+    stopDiscoveryScanning();
     _disconnectDebouncer.cancel();
     _connectDebouncer.cancel();
     _findDeviceRequest = null;
@@ -385,7 +392,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   void _handlePairingLost() {
     final generation = _sessionGeneration;
     ServiceManager.instance().device.requireStaleBondRecovery();
-    _discoveryTimer?.cancel();
+    stopDiscoveryScanning();
     updateConnectingStatus(false);
     final pairedDeviceId = SharedPreferencesUtil().btDevice.id;
     if (pairedDeviceId.isNotEmpty) {
@@ -1152,27 +1159,72 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     }
   }
 
+  bool get _discoveryScanBlocked =>
+      _isDisposed ||
+      isConnected ||
+      connectedDevice != null ||
+      (pairedDevice?.id.isNotEmpty ?? false) ||
+      SharedPreferencesUtil().btDevice.id.isNotEmpty;
+
   void _startDiscoveryScanning() {
-    if (_isDisposed) return;
-    _discoveryTimer?.cancel();
-    _runDiscoveryScan();
-    _discoveryTimer = Timer.periodic(const Duration(seconds: 10), (_) => _runDiscoveryScan());
+    if (_discoveryScanBlocked) {
+      stopDiscoveryScanning();
+      return;
+    }
+    _discoveryWanted = true;
+    _discoveryObserver ??= _DiscoveryLifecycleObserver(_onDiscoveryLifecycle);
+    if (!_discoveryObserving) {
+      WidgetsBinding.instance.addObserver(_discoveryObserver!);
+      _discoveryObserving = true;
+    }
+    if (!_discoveryPoll.active) {
+      _discoveryPoll.start();
+    } else {
+      _discoveryPoll.arm();
+    }
+  }
+
+  void _onDiscoveryLifecycle(AppLifecycleState state) {
+    if (!_discoveryWanted) return;
+    if (state != AppLifecycleState.resumed) {
+      _discoveryPoll.onLifecycle(state);
+      return;
+    }
+    if (_discoveryScanBlocked) {
+      stopDiscoveryScanning();
+      return;
+    }
+    _discoveryPoll.onLifecycle(state);
+  }
+
+  void _onDiscoveryTick() {
+    if (!_discoveryWanted || _discoveryScanBlocked) {
+      stopDiscoveryScanning();
+      return;
+    }
+    unawaited(_runDiscoveryScan());
   }
 
   void stopDiscoveryScanning() {
-    _discoveryTimer?.cancel();
-    _discoveryTimer = null;
+    _discoveryWanted = false;
+    _discoveryPoll.stop();
+    final observer = _discoveryObserver;
+    if (observer != null && _discoveryObserving) {
+      WidgetsBinding.instance.removeObserver(observer);
+    }
+    _discoveryObserving = false;
+    _discoveryObserver = null;
   }
 
   @visibleForTesting
   void startDiscoveryScanningForTesting() => _startDiscoveryScanning();
 
   @visibleForTesting
-  bool get hasActiveDiscoveryTimer => _discoveryTimer?.isActive ?? false;
+  bool get hasActiveDiscoveryTimer => _discoveryPoll.isTicking;
 
   Future<void> _runDiscoveryScan() async {
-    if (SharedPreferencesUtil().btDevice.id.isNotEmpty || isConnected) {
-      _discoveryTimer?.cancel();
+    if (_discoveryScanBlocked) {
+      stopDiscoveryScanning();
       return;
     }
     final deviceService = ServiceManager.instance().device;
@@ -1250,7 +1302,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       _resetOfflineStorageCapability();
     }
     if (isConnected) {
-      _discoveryTimer?.cancel();
+      stopDiscoveryScanning();
     }
     notifyListeners();
   }
@@ -1274,7 +1326,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     _clearFirstChargeCheck();
     _batteryDisplayTimer?.cancel();
     _fullyChargedAlert.dispose();
-    _discoveryTimer?.cancel();
+    stopDiscoveryScanning();
     _disconnectRescanTimer?.cancel();
     _firmwarePromptTimer?.cancel();
     _deviceHealthTimer?.cancel();
@@ -2047,4 +2099,13 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     }
     notifyListeners();
   }
+}
+
+class _DiscoveryLifecycleObserver with WidgetsBindingObserver {
+  _DiscoveryLifecycleObserver(this._onState);
+
+  final void Function(AppLifecycleState state) _onState;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _onState(state);
 }
