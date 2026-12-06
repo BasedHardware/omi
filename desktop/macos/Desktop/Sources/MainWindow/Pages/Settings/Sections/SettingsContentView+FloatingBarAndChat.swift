@@ -94,6 +94,40 @@ extension SettingsContentView {
       // }
       // }
 
+      settingsCard(settingId: "floatingbar.openonclick") {
+        HStack(spacing: OmiSpacing.lg) {
+          VStack(alignment: .leading, spacing: OmiSpacing.xxs) {
+            Text("Open Notch on Click")
+              .scaledFont(size: OmiType.subheading, weight: .semibold)
+              .foregroundColor(Ink.primary)
+            Text("Hovering the notch only peeks it open. Click to expand it.")
+              .scaledFont(size: OmiType.body)
+              .foregroundColor(Ink.secondary)
+          }
+          Spacer()
+          Toggle("Open Notch on Click", isOn: $shortcutSettings.notchOpensOnClick)
+            .toggleStyle(OmiToggleStyle())
+            .labelsHidden()
+        }
+      }
+
+      settingsCard(settingId: "floatingbar.compactpanel") {
+        HStack(spacing: OmiSpacing.lg) {
+          VStack(alignment: .leading, spacing: OmiSpacing.xxs) {
+            Text("Compact notch panel")
+              .scaledFont(size: OmiType.subheading, weight: .semibold)
+              .foregroundColor(Ink.primary)
+            Text("The open notch shows what Omi is hearing and your next tasks.")
+              .scaledFont(size: OmiType.body)
+              .foregroundColor(Ink.secondary)
+          }
+          Spacer()
+          Toggle("Compact notch panel", isOn: $shortcutSettings.notchCompactPanel)
+            .toggleStyle(OmiToggleStyle())
+            .labelsHidden()
+        }
+      }
+
       settingsCard(settingId: "floatingbar.typedvoiceanswers") {
         HStack(spacing: OmiSpacing.lg) {
           VStack(alignment: .leading, spacing: OmiSpacing.xxs) {
