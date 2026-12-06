@@ -8,6 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from database import summary_processing
+from database.enrichment_outbox_schema import RECEIPT_OWNER_FIELD, receipt_owner_key
 from services import summary_debt_repair as repair
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_sync_cross_job_assignment import chunk, intake
@@ -277,6 +278,7 @@ def test_lost_ack_preserves_a_banked_summary_despite_owner_change(store, monkeyp
     assert store.rows[CONVERSATION] == before
     receipt = store.rows[OUTBOX]
     assert outbox.flow_state(receipt) == 'receipt'
+    assert receipt[RECEIPT_OWNER_FIELD] == receipt_owner_key('u')
     assert receipt['record_notes_producers'] == {}
     assert receipt['expires_at'] == datetime.fromtimestamp(1000, timezone.utc) + timedelta(days=30)
 
