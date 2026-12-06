@@ -16798,20 +16798,6 @@ class AppLocalizationsTa extends AppLocalizations {
   String get connectAgentIntroTitle => 'உங்கள் AI ஏஜென்ட்களுடன் Omi-ஐ இணைக்கவும்';
 
   @override
-  String get connectAgentExampleNotifications => 'அறிவிப்பு எடுத்துக்காட்டுகள்';
-
-  @override
-  String get connectAgentPricingExample =>
-      'அழைப்பில் அலெக்ஸ் விலைகளைப் பற்றிக் கேட்டார். அது குறித்து அவருக்குச் செய்தி அனுப்பவா?';
-
-  @override
-  String get connectAgentGiftExample =>
-      'சாமுக்கு Steam Deck வாங்குவது பற்றிச் சொன்னீர்கள். மாடல்களை ஒப்பிட்டுப் பார்க்கவா?';
-
-  @override
-  String get connectAgentChoose => 'ஓர் ஏஜென்ட்டைத் தேர்ந்தெடுக்கவும்';
-
-  @override
   String get onboardingAiToolsMemoryTitle => 'உங்கள் AIக்கு நினைவாற்றல் கொடுங்கள்';
 
   @override

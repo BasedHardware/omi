@@ -16697,18 +16697,6 @@ class AppLocalizationsSl extends AppLocalizations {
   String get connectAgentIntroTitle => 'Povežite Omi s svojimi agenti umetne inteligence';
 
   @override
-  String get connectAgentExampleNotifications => 'Primeri obvestil';
-
-  @override
-  String get connectAgentPricingExample => 'Alex je med klicem vprašal za cene. Želite, da mu pišem o tem?';
-
-  @override
-  String get connectAgentGiftExample => 'Omenili ste Steam Deck za Sama. Želite, da primerjam modele?';
-
-  @override
-  String get connectAgentChoose => 'Izberite agenta';
-
-  @override
   String get onboardingAiToolsMemoryTitle => 'Dajte svoji umetni inteligenci spomin';
 
   @override

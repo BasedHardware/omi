@@ -16722,18 +16722,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get connectAgentIntroTitle => 'Подключите Omi к своим ИИ-агентам';
 
   @override
-  String get connectAgentExampleNotifications => 'Примеры уведомлений';
-
-  @override
-  String get connectAgentPricingExample => 'Во время звонка Алекс спросил о ценах. Написать ему об этом?';
-
-  @override
-  String get connectAgentGiftExample => 'Вы упоминали Steam Deck для Сэма. Сравнить модели?';
-
-  @override
-  String get connectAgentChoose => 'Выбрать агента';
-
-  @override
   String get onboardingAiToolsMemoryTitle => 'Дайте своему ИИ память';
 
   @override

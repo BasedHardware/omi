@@ -16721,18 +16721,6 @@ class AppLocalizationsKn extends AppLocalizations {
   String get connectAgentIntroTitle => 'ನಿಮ್ಮ AI ಏಜೆಂಟ್‌ಗಳಿಗೆ Omi ಅನ್ನು ಸಂಪರ್ಕಿಸಿ';
 
   @override
-  String get connectAgentExampleNotifications => 'ಅಧಿಸೂಚನೆಗಳ ಉದಾಹರಣೆಗಳು';
-
-  @override
-  String get connectAgentPricingExample => 'ಕರೆಯಲ್ಲಿ ಅಲೆಕ್ಸ್ ಬೆಲೆಗಳ ಬಗ್ಗೆ ಕೇಳಿದರು. ಆ ಬಗ್ಗೆ ಅವರಿಗೆ ಸಂದೇಶ ಕಳುಹಿಸಲೇ?';
-
-  @override
-  String get connectAgentGiftExample => 'ಸ್ಯಾಮ್‌ಗಾಗಿ Steam Deck ಬಗ್ಗೆ ಹೇಳಿದ್ದಿರಿ. ಮಾಡೆಲ್‌ಗಳನ್ನು ಹೋಲಿಸಲೇ?';
-
-  @override
-  String get connectAgentChoose => 'ಏಜೆಂಟ್ ಆಯ್ಕೆಮಾಡಿ';
-
-  @override
   String get onboardingAiToolsMemoryTitle => 'ನಿಮ್ಮ AIಗೂ ನೆನಪಿನ ಶಕ್ತಿ ನೀಡಿ';
 
   @override

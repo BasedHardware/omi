@@ -16743,19 +16743,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get connectAgentIntroTitle => 'Conectează Omi la agenții tăi AI';
 
   @override
-  String get connectAgentExampleNotifications => 'Exemple de notificări';
-
-  @override
-  String get connectAgentPricingExample =>
-      'Alex a întrebat despre prețuri în timpul apelului. Vrei să-i trimit un mesaj pe tema asta?';
-
-  @override
-  String get connectAgentGiftExample => 'Ai menționat un Steam Deck pentru Sam. Vrei să compar modelele?';
-
-  @override
-  String get connectAgentChoose => 'Alege un agent';
-
-  @override
   String get onboardingAiToolsMemoryTitle => 'Dă-i asistentului tău AI o memorie';
 
   @override

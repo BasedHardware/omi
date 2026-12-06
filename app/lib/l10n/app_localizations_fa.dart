@@ -16665,18 +16665,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get connectAgentIntroTitle => 'Omi را به عامل‌های هوش مصنوعی خود وصل کنید';
 
   @override
-  String get connectAgentExampleNotifications => 'نمونه اعلان‌ها';
-
-  @override
-  String get connectAgentPricingExample => 'الکس در تماس دربارهٔ قیمت‌ها پرسید. برای پیگیری به او پیام بدهم؟';
-
-  @override
-  String get connectAgentGiftExample => 'برای سم از Steam Deck صحبت کردید. مدل‌ها را مقایسه کنم؟';
-
-  @override
-  String get connectAgentChoose => 'یک عامل انتخاب کنید';
-
-  @override
   String get onboardingAiToolsMemoryTitle => 'به هوش مصنوعی‌تان حافظه بدهید';
 
   @override

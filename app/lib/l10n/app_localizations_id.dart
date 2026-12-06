@@ -16687,19 +16687,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get connectAgentIntroTitle => 'Hubungkan Omi ke agen AI Anda';
 
   @override
-  String get connectAgentExampleNotifications => 'Contoh notifikasi';
-
-  @override
-  String get connectAgentPricingExample =>
-      'Alex menanyakan harga saat Anda menelepon. Mau saya kirimi dia pesan tindak lanjut?';
-
-  @override
-  String get connectAgentGiftExample => 'Anda sempat menyebut Steam Deck untuk Sam. Mau saya bandingkan modelnya?';
-
-  @override
-  String get connectAgentChoose => 'Pilih agen';
-
-  @override
   String get onboardingAiToolsMemoryTitle => 'Beri AI Anda ingatan';
 
   @override

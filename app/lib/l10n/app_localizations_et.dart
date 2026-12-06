@@ -16662,18 +16662,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get connectAgentIntroTitle => 'Ühenda Omi oma tehisintellektiagentidega';
 
   @override
-  String get connectAgentExampleNotifications => 'Teavituste näited';
-
-  @override
-  String get connectAgentPricingExample => 'Alex küsis teie kõne ajal hindu. Kas kirjutan talle sel teemal?';
-
-  @override
-  String get connectAgentGiftExample => 'Mainisid Samile Steam Decki ostmist. Kas võrdlen mudeleid?';
-
-  @override
-  String get connectAgentChoose => 'Vali agent';
-
-  @override
   String get onboardingAiToolsMemoryTitle => 'Andke oma tehisarule mälu';
 
   @override

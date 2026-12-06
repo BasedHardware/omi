@@ -16804,20 +16804,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String get connectAgentIntroTitle => 'Ikonekta ang Omi sa mga AI agent mo';
 
   @override
-  String get connectAgentExampleNotifications => 'Mga halimbawang notification';
-
-  @override
-  String get connectAgentPricingExample =>
-      'Nagtanong si Alex tungkol sa presyo noong magkausap kayo. Gusto mo bang padalhan ko siya ng follow-up?';
-
-  @override
-  String get connectAgentGiftExample =>
-      'Nabanggit mo ang Steam Deck para kay Sam. Gusto mo bang ihambing ko ang mga modelo?';
-
-  @override
-  String get connectAgentChoose => 'Pumili ng agent';
-
-  @override
   String get onboardingAiToolsMemoryTitle => 'Bigyan ng memorya ang AI mo';
 
   @override

@@ -16678,19 +16678,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get connectAgentIntroTitle => 'Anslut Omi till dina AI-agenter';
 
   @override
-  String get connectAgentExampleNotifications => 'Exempel på notiser';
-
-  @override
-  String get connectAgentPricingExample =>
-      'Alex frågade om priser under ditt samtal. Ska jag följa upp med ett meddelande?';
-
-  @override
-  String get connectAgentGiftExample => 'Du nämnde en Steam Deck till Sam. Ska jag jämföra modellerna?';
-
-  @override
-  String get connectAgentChoose => 'Välj en agent';
-
-  @override
   String get onboardingAiToolsMemoryTitle => 'Ge din AI ett minne';
 
   @override

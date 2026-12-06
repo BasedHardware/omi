@@ -16652,20 +16652,6 @@ class AppLocalizationsHi extends AppLocalizations {
   String get connectAgentIntroTitle => 'Omi को अपने AI एजेंटों से जोड़ें';
 
   @override
-  String get connectAgentExampleNotifications => 'सूचनाओं के उदाहरण';
-
-  @override
-  String get connectAgentPricingExample =>
-      'कॉल पर एलेक्स ने कीमतों के बारे में पूछा था। क्या मैं उन्हें इस बारे में एक संदेश भेजूँ?';
-
-  @override
-  String get connectAgentGiftExample =>
-      'आपने सैम के लिए Steam Deck का ज़िक्र किया था। क्या मैं अलग-अलग मॉडल की तुलना करूँ?';
-
-  @override
-  String get connectAgentChoose => 'एक एजेंट चुनें';
-
-  @override
   String get onboardingAiToolsMemoryTitle => 'अपने AI को याद रखने की क्षमता दें';
 
   @override

@@ -16694,18 +16694,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get connectAgentIntroTitle => 'Prijunkite Omi prie savo DI agentų';
 
   @override
-  String get connectAgentExampleNotifications => 'Pranešimų pavyzdžiai';
-
-  @override
-  String get connectAgentPricingExample => 'Per pokalbį Aleksas klausė apie kainas. Ar parašyti jam apie tai?';
-
-  @override
-  String get connectAgentGiftExample => 'Minėjote Steam Deck dovaną Semui. Ar palyginti modelius?';
-
-  @override
-  String get connectAgentChoose => 'Pasirinkti agentą';
-
-  @override
   String get onboardingAiToolsMemoryTitle => 'Suteikite savo DI atmintį';
 
   @override

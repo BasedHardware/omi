@@ -16667,18 +16667,6 @@ class AppLocalizationsCs extends AppLocalizations {
   String get connectAgentIntroTitle => 'Propojte Omi se svými AI agenty';
 
   @override
-  String get connectAgentExampleNotifications => 'Příklady oznámení';
-
-  @override
-  String get connectAgentPricingExample => 'Alex se během hovoru ptal na ceny. Mám mu k tomu napsat?';
-
-  @override
-  String get connectAgentGiftExample => 'Mluvili jste o Steam Decku pro Sama. Mám porovnat modely?';
-
-  @override
-  String get connectAgentChoose => 'Vybrat agenta';
-
-  @override
   String get onboardingAiToolsMemoryTitle => 'Dejte své AI paměť';
 
   @override

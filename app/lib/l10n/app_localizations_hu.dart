@@ -16729,18 +16729,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get connectAgentIntroTitle => 'Kapcsold össze az Omit az AI-ügynökeiddel';
 
   @override
-  String get connectAgentExampleNotifications => 'Példák értesítésekre';
-
-  @override
-  String get connectAgentPricingExample => 'Alex az árakról kérdezett a hívásotok során. Írjak neki erről?';
-
-  @override
-  String get connectAgentGiftExample => 'Említetted, hogy Samnek Steam Decket vennél. Összehasonlítsam a modelleket?';
-
-  @override
-  String get connectAgentChoose => 'Válassz ügynököt';
-
-  @override
   String get onboardingAiToolsMemoryTitle => 'Adj memóriát az AI-dnak';
 
   @override

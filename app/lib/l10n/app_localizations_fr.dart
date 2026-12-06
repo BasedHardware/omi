@@ -16812,20 +16812,6 @@ class AppLocalizationsFr extends AppLocalizations {
   String get connectAgentIntroTitle => 'Connectez Omi à vos agents IA';
 
   @override
-  String get connectAgentExampleNotifications => 'Exemples de notifications';
-
-  @override
-  String get connectAgentPricingExample =>
-      'Alex vous a demandé les tarifs pendant votre appel. Voulez-vous que je lui écrive à ce sujet ?';
-
-  @override
-  String get connectAgentGiftExample =>
-      'Vous avez parlé d’un Steam Deck pour Sam. Voulez-vous que je compare les modèles ?';
-
-  @override
-  String get connectAgentChoose => 'Choisir un agent';
-
-  @override
   String get onboardingAiToolsMemoryTitle => 'Donnez de la mémoire à votre IA';
 
   @override

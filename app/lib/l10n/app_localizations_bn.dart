@@ -16661,19 +16661,6 @@ class AppLocalizationsBn extends AppLocalizations {
   String get connectAgentIntroTitle => 'আপনার AI এজেন্টগুলোর সঙ্গে Omi যুক্ত করুন';
 
   @override
-  String get connectAgentExampleNotifications => 'বিজ্ঞপ্তির উদাহরণ';
-
-  @override
-  String get connectAgentPricingExample =>
-      'কলে অ্যালেক্স দাম জানতে চেয়েছিলেন। আমি কি তাঁকে এ নিয়ে একটি বার্তা পাঠাব?';
-
-  @override
-  String get connectAgentGiftExample => 'আপনি স্যামের জন্য Steam Deck-এর কথা বলেছিলেন। আমি কি মডেলগুলোর তুলনা করব?';
-
-  @override
-  String get connectAgentChoose => 'একজন এজেন্ট বেছে নিন';
-
-  @override
   String get onboardingAiToolsMemoryTitle => 'আপনার এআইকে স্মৃতি দিন';
 
   @override

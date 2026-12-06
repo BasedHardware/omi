@@ -29295,30 +29295,6 @@ abstract class AppLocalizations {
   /// **'Connect Omi to your AI agents'**
   String get connectAgentIntroTitle;
 
-  /// Heading above two illustrative, non-interactive notifications.
-  ///
-  /// In en, this message translates to:
-  /// **'Example notifications'**
-  String get connectAgentExampleNotifications;
-
-  /// Example notification from Claude offering to follow up on a client call about pricing.
-  ///
-  /// In en, this message translates to:
-  /// **'Alex asked for pricing on your call. Want me to send him a follow-up?'**
-  String get connectAgentPricingExample;
-
-  /// Example notification from Muse offering to compare Steam Deck models for a gift. Steam Deck is a product name.
-  ///
-  /// In en, this message translates to:
-  /// **'You mentioned a Steam Deck for Sam. Want me to compare models?'**
-  String get connectAgentGiftExample;
-
-  /// Button opening the agent selection page in onboarding.
-  ///
-  /// In en, this message translates to:
-  /// **'Choose an agent'**
-  String get connectAgentChoose;
-
   /// Title of the onboarding step that asks which AI app the person uses, above example notifications and a grid of AI app icons. Means: connect your AI to Omi so it remembers what happened in your day.
   ///
   /// In en, this message translates to:

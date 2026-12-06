@@ -16710,18 +16710,6 @@ class AppLocalizationsBe extends AppLocalizations {
   String get connectAgentIntroTitle => 'Падключыце Omi да сваіх ШІ-агентаў';
 
   @override
-  String get connectAgentExampleNotifications => 'Прыклады апавяшчэнняў';
-
-  @override
-  String get connectAgentPricingExample => 'Падчас размовы Алекс спытаў пра цэны. Напісаць яму наконт гэтага?';
-
-  @override
-  String get connectAgentGiftExample => 'Вы згадвалі Steam Deck для Сэма. Параўнаць мадэлі?';
-
-  @override
-  String get connectAgentChoose => 'Выбраць агента';
-
-  @override
   String get onboardingAiToolsMemoryTitle => 'Дайце свайму ШІ памяць';
 
   @override
