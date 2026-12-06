@@ -863,6 +863,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     // Flatten the model into list items: a header per day, then its rows.
     final todayLead = <Widget>[];
     final items = <Widget>[];
+    var lockedToday = false;
     for (final (dayIndex, day) in model.days.indexed) {
       final isFirst = dayIndex == 0;
       final isToday = day.date == homeDay(now);
@@ -877,6 +878,7 @@ class _ConversationsPageState extends State<ConversationsPage>
           : DateListItem(key: ValueKey('date_${day.date.toIso8601String()}'), date: day.date, isFirst: isFirst));
       for (final row in day.rows) {
         final child = _rowWidget(row, day.date);
+        if (todaySection && row is HomeLockedRow) lockedToday = true;
         if (todaySection && (row is HomeLiveRow || row is HomeFinishingRow)) {
           todayLead.add(child);
           continue;
@@ -989,7 +991,7 @@ class _ConversationsPageState extends State<ConversationsPage>
                   HomePromptHeading(
                     key: const ValueKey('today_prompt'),
                     heading: todayLead.isEmpty ? DateListItem(date: homeDay(now), isFirst: true) : null,
-                    child: const HomePromptSlot(),
+                    child: lockedToday ? const HomePromptSlot(lockedToday: true) : const HomePromptSlot(),
                   ),
                 ]),
               ),
