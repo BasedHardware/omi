@@ -407,7 +407,12 @@ class _ConversationsPageState extends State<ConversationsPage>
     _wasBackgrounded = lifecycle == AppLifecycleState.paused || lifecycle == AppLifecycleState.hidden;
     _scheduleDayRollover();
     _deadlineTicker = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (mounted && TickerMode.valuesOf(context).enabled) setState(() {});
+      if (!mounted || !TickerMode.valuesOf(context).enabled) return;
+      final life = WidgetsBinding.instance.lifecycleState;
+      if (life == AppLifecycleState.paused || life == AppLifecycleState.hidden || life == AppLifecycleState.detached) {
+        return;
+      }
+      setState(() {});
     });
     unawaited(_pendingWork.refresh());
     WidgetsBinding.instance.addPostFrameCallback((_) async {
