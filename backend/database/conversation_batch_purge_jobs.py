@@ -26,6 +26,7 @@ import logging
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from typing import Any, Callable, Iterable, Iterator
 from uuid import uuid4
 
@@ -162,7 +163,7 @@ def _scheduled_at(row: dict) -> datetime | None:
 
 
 def _in_transaction(client: Any, body: Callable[[Any], Any]) -> Any:
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def run(transaction):
         return body(transaction)
 
@@ -383,17 +384,28 @@ def finish_run(
             )
             return False
         release = {'run_token': None, 'lease_generation': None, 'lease_until': None, 'last_outcome': outcome}
+        queue = 'conversation_batch_purge' if collection == COLLECTION else 'conversation_erasure'
         if outcome == 'completed':
             if erased_audio_source_ids is not None and (row.get('audio_source_ids') or []) != erased_audio_source_ids:
                 # A late hold recorded more merge donors after this run claimed the job.
                 transaction.update(ref, {**release, 'due_at': current, 'last_outcome': 'rearmed'})
                 return False
+            if not row.get('post_window'):
+                stage_queue_rows(
+                    transaction,
+                    queue,
+                    'done',
+                    accepted_at=getattr(snapshot, 'create_time', None),
+                    disposition='deleted',
+                )
             transaction.delete(ref)
             return True
         if outcome == 'checkpointed':
             # Progress was made: hand off at once and restart the lost-task backoff.
             transaction.update(ref, {**release, **_schedule(row, current), 'attempts': 0})
             return False
+        if not row.get('post_window'):
+            stage_queue_rows(transaction, queue, 'noop')
         if outcome in {'busy', 'artifact_pending'}:
             wait = BUSY_RETRY_SECONDS if outcome == 'busy' else ARTIFACT_RETRY_SECONDS
             transaction.update(ref, {**release, **_schedule(row, current + timedelta(seconds=wait)), 'attempts': 0})

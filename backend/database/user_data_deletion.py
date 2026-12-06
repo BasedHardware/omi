@@ -25,6 +25,7 @@ from database.enrichment_outbox_schema import (
 )
 from database._client import get_data_plane_firestore_client, run_transactional
 from database.batch_account_authority import account_authority_writer_enabled, mutate_account_authority
+from database.llm_gateway_accounting import ATTEMPTS_COLLECTION
 from database.memory_collections import RELEASED_MEMORY_CHANGE_HEAD
 from database.people_generation import generation_ref
 from database import transcript_multipart
@@ -90,6 +91,21 @@ def _purge_legacy_enrichment_receipts(owner, collection, client: Any) -> None:
                 for ref in existing:
                     batch.delete(ref)
                 batch.commit()
+
+
+def purge_keyed_notes_attempts(uid: str, firestore_client: Any) -> None:
+    """Erase root-level v2 receipts and claims, including on a retry after root deletion."""
+    query = (
+        firestore_client.collection(ATTEMPTS_COLLECTION)
+        .where(filter=FieldFilter('keyed_notes_owner', '==', uid))
+        .select([])
+        .limit(450)
+    )
+    while page := list(query.stream()):
+        batch = firestore_client.batch()
+        for row in page:
+            batch.delete(row.reference)
+        batch.commit()
 
 
 @invalidate_around_write
@@ -176,6 +192,7 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
     # scan is still findable by its owner handle, even on a rootless retry.
     _purge_outbox_matches(enrichment_outbox, data_plane, 'uid', uid)
     _purge_outbox_matches(enrichment_outbox, data_plane, RECEIPT_OWNER_FIELD, receipt_owner_key(uid))
+    purge_keyed_notes_attempts(uid, data_plane)
     return {'status': 'ok', 'message': 'Account deleted successfully'}
 
 

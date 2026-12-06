@@ -34,7 +34,8 @@ enum WalWriteReceiptResult {
   budgetExhausted("budget_exhausted"),
   scanUnavailable("scan_unavailable"),
   indexUnavailable("index_unavailable"),
-  publishFailed("publish_failed");
+  publishFailed("publish_failed"),
+  directorySyncFailed("directory_sync_failed");
   const WalWriteReceiptResult(this.wireName);
   final String wireName;
 }
@@ -1816,14 +1817,16 @@ enum ProductValueEventSurface {
 }
 
 final class ProductValueEvent extends RegisteredEvent {
-  const ProductValueEvent({required this.kind, required this.surface, this.objectId});
+  const ProductValueEvent({required this.kind, required this.surface, this.objectId, this.homePassageMs, this.homePassageReadyMs});
   final ProductValueEventKind kind;
   final ProductValueEventSurface surface;
   final RecordReference? objectId;
+  final int? homePassageMs;
+  final int? homePassageReadyMs;
   @override
   String get wireName => "Product Value";
   @override
-  Map<String, Object> get properties => {"kind": kind.wireName, "surface": surface.wireName, if (objectId != null) "object_id": objectId!.value};
+  Map<String, Object> get properties => {"kind": kind.wireName, "surface": surface.wireName, if (objectId != null) "object_id": objectId!.value, if (homePassageMs != null) "home_passage_ms": homePassageMs!, if (homePassageReadyMs != null) "home_passage_ready_ms": homePassageReadyMs!};
 }
 
 enum ConversationActionAction {
@@ -2709,6 +2712,123 @@ final class UpgradePlanSelected extends RegisteredEvent {
   String get wireName => "Upgrade Plan Selected";
   @override
   Map<String, Object> get properties => {"plan": plan.wireName, "billing_interval": billingInterval.wireName, "source": source.wireName};
+}
+
+enum CheckoutOpenedPlan {
+  basic("basic"),
+  plus("plus"),
+  unlimited("unlimited"),
+  unlimitedV2("unlimited_v2"),
+  operator("operator"),
+  architect("architect"),
+  unknown("unknown");
+  const CheckoutOpenedPlan(this.wireName);
+  final String wireName;
+}
+
+enum CheckoutOpenedBillingInterval {
+  month("month"),
+  year("year"),
+  unknown("unknown");
+  const CheckoutOpenedBillingInterval(this.wireName);
+  final String wireName;
+}
+
+enum CheckoutOpenedSource {
+  chatQuotaExceeded("chat_quota_exceeded"),
+  freemiumSwitch("freemium_switch"),
+  lockedConversation("locked_conversation"),
+  lockedMemory("locked_memory"),
+  chatApps("chat_apps"),
+  usagePage("usage_page"),
+  transcriptionSettings("transcription_settings"),
+  unlimitedDeeplink("unlimited_deeplink"),
+  macosBilling("macos_billing"),
+  macosUsageLimit("macos_usage_limit"),
+  macosChatQuotaBanner("macos_chat_quota_banner"),
+  windowsBilling("windows_billing"),
+  windowsUsageLimit("windows_usage_limit"),
+  webPlans("web_plans"),
+  macosSettingsView("macos_settings_view"),
+  windowsSettingsView("windows_settings_view"),
+  unknown("unknown"),
+  budget100Percent("budget_100_percent"),
+  proactiveAgentGate("proactive_agent_gate"),
+  screenContextGate("screen_context_gate"),
+  mcpDailyCap("mcp_daily_cap"),
+  budget80("budget_80"),
+  onboarding("onboarding"),
+  ahaFirstSummary("aha_first_summary"),
+  freeCap("free_cap"),
+  onPhoneBanner("on_phone_banner"),
+  heldRecording("held_recording"),
+  heldRecordingDetail("held_recording_detail"),
+  heldAudio("held_audio"),
+  onDeviceAtCap("on_device_at_cap"),
+  macosChat("macos_chat"),
+  mobileMcpCap("mobile_mcp_cap"),
+  freeMinutesWarning("free_minutes_warning");
+  const CheckoutOpenedSource(this.wireName);
+  final String wireName;
+}
+
+enum CheckoutOpenedProvider {
+  stripe("stripe"),
+  play("play");
+  const CheckoutOpenedProvider(this.wireName);
+  final String wireName;
+}
+
+final class CheckoutOpened extends RegisteredEvent {
+  const CheckoutOpened({required this.plan, required this.billingInterval, required this.source, required this.provider});
+  final CheckoutOpenedPlan plan;
+  final CheckoutOpenedBillingInterval billingInterval;
+  final CheckoutOpenedSource source;
+  final CheckoutOpenedProvider provider;
+  @override
+  String get wireName => "Checkout Opened";
+  @override
+  Map<String, Object> get properties => {"plan": plan.wireName, "billing_interval": billingInterval.wireName, "source": source.wireName, "provider": provider.wireName};
+}
+
+enum AllowanceBlockShownSource {
+  freeCap("free_cap"),
+  heldRecording("held_recording"),
+  heldRecordingDetail("held_recording_detail"),
+  onDeviceAtCap("on_device_at_cap"),
+  heldAudio("held_audio");
+  const AllowanceBlockShownSource(this.wireName);
+  final String wireName;
+}
+
+enum AllowanceBlockShownCurrentPlan {
+  basic("basic"),
+  plus("plus"),
+  unlimited("unlimited"),
+  unlimitedV2("unlimited_v2"),
+  operator("operator"),
+  architect("architect"),
+  unknown("unknown");
+  const AllowanceBlockShownCurrentPlan(this.wireName);
+  final String wireName;
+}
+
+enum AllowanceBlockShownReason {
+  planAllowanceExhausted("plan_allowance_exhausted"),
+  usageBudgetExhausted("usage_budget_exhausted");
+  const AllowanceBlockShownReason(this.wireName);
+  final String wireName;
+}
+
+final class AllowanceBlockShown extends RegisteredEvent {
+  const AllowanceBlockShown({required this.source, required this.currentPlan, required this.reason});
+  final AllowanceBlockShownSource source;
+  final AllowanceBlockShownCurrentPlan currentPlan;
+  final AllowanceBlockShownReason reason;
+  @override
+  String get wireName => "Allowance Block Shown";
+  @override
+  Map<String, Object> get properties => {"source": source.wireName, "current_plan": currentPlan.wireName, "reason": reason.wireName};
 }
 
 enum UpgradeSucceededAttributedPlan {
@@ -3623,6 +3743,28 @@ final class LivePreviewNotes extends RegisteredEvent {
   Map<String, Object> get properties => {"engine": engine.wireName, "outcome": outcome.wireName, "latency_ms": latencyMs, "bullet_count": bulletCount};
 }
 
+enum WalReceiptRecoveryOutcome {
+  exactRetry("exact_retry"),
+  overlapOnly("overlap_only"),
+  lookup("lookup"),
+  hit("hit"),
+  miss("miss"),
+  error("error"),
+  fallback("fallback");
+  const WalReceiptRecoveryOutcome(this.wireName);
+  final String wireName;
+}
+
+final class WalReceiptRecovery extends RegisteredEvent {
+  const WalReceiptRecovery({required this.outcome, required this.bytesAvoided});
+  final WalReceiptRecoveryOutcome outcome;
+  final int bytesAvoided;
+  @override
+  String get wireName => "WAL Receipt Recovery";
+  @override
+  Map<String, Object> get properties => {"outcome": outcome.wireName, "bytes_avoided": bytesAvoided};
+}
+
 enum WalUploadRefusedReason {
   invalidCaptureTime("invalid_capture_time"),
   tooLarge("too_large"),
@@ -3878,6 +4020,189 @@ final class OrphanAudioReclaim extends RegisteredEvent {
   String get wireName => "Orphan Audio Reclaim";
   @override
   Map<String, Object> get properties => {"deleted_files": deletedFiles, "deleted_bytes": deletedBytes, "working": working, "unknown_capture_time": unknownCaptureTime, "capture_too_young": captureTooYoung, "mtime_too_young": mtimeTooYoung, "outside_documents": outsideDocuments, "pass_cap": passCap, "sources_changed": sourcesChanged, "referenced": referenced, "file_changed": fileChanged, "sidecar_type": sidecarType, "duration_ms": durationMs, "result": result.wireName, "census_complete": censusComplete};
+}
+
+enum OrphanAudioReceiptlessPhase {
+  recovery("recovery"),
+  reclaim("reclaim");
+  const OrphanAudioReceiptlessPhase(this.wireName);
+  final String wireName;
+}
+
+final class OrphanAudioReceiptless extends RegisteredEvent {
+  const OrphanAudioReceiptless({required this.phase, required this.receiptlessManagedCount, required this.receiptlessManagedBytes, required this.managedReceiptMissingSkipCount, required this.receiptScanTruncated, required this.censusComplete});
+  final OrphanAudioReceiptlessPhase phase;
+  final int receiptlessManagedCount;
+  final int receiptlessManagedBytes;
+  final int managedReceiptMissingSkipCount;
+  final bool receiptScanTruncated;
+  final bool censusComplete;
+  @override
+  String get wireName => "Orphan Audio Receiptless Custody";
+  @override
+  Map<String, Object> get properties => {"phase": phase.wireName, "receiptless_managed_count": receiptlessManagedCount, "receiptless_managed_bytes": receiptlessManagedBytes, "managed_receipt_missing_skip_count": managedReceiptMissingSkipCount, "receipt_scan_truncated": receiptScanTruncated, "census_complete": censusComplete};
+}
+
+final class OrphanReclaimDryRun extends RegisteredEvent {
+  const OrphanReclaimDryRun({required this.audioFiles, required this.logicalBytes, required this.allocatedBytes, required this.unknownAllocationFiles, required this.candidateFiles, required this.candidateLogicalBytes, required this.candidateAllocatedBytes, required this.wallMs, required this.cpuMs, required this.freeBytes, required this.priorIncompletePasses, required this.reclaimOff, required this.completed, required this.priorInterrupted, required this.serverProofKnown, required this.predicateReferencedFiles, required this.predicateReferencedLogicalBytes, required this.predicateReferencedAllocatedBytes, required this.predicateCandidateFiles, required this.predicateCandidateLogicalBytes, required this.predicateCandidateAllocatedBytes, required this.predicateManagedReceiptFiles, required this.predicateManagedReceiptLogicalBytes, required this.predicateManagedReceiptAllocatedBytes, required this.predicateOutsideDocumentsFiles, required this.predicateOutsideDocumentsLogicalBytes, required this.predicateOutsideDocumentsAllocatedBytes, required this.predicateWorkingFiles, required this.predicateWorkingLogicalBytes, required this.predicateWorkingAllocatedBytes, required this.predicateUnknownCaptureTimeFiles, required this.predicateUnknownCaptureTimeLogicalBytes, required this.predicateUnknownCaptureTimeAllocatedBytes, required this.predicateCaptureTooYoungFiles, required this.predicateCaptureTooYoungLogicalBytes, required this.predicateCaptureTooYoungAllocatedBytes, required this.predicateMtimeTooYoungFiles, required this.predicateMtimeTooYoungLogicalBytes, required this.predicateMtimeTooYoungAllocatedBytes, required this.predicatePassCapFiles, required this.predicatePassCapLogicalBytes, required this.predicatePassCapAllocatedBytes, required this.predicateFileChangedFiles, required this.predicateFileChangedLogicalBytes, required this.predicateFileChangedAllocatedBytes, required this.predicateSidecarTypeFiles, required this.predicateSidecarTypeLogicalBytes, required this.predicateSidecarTypeAllocatedBytes, required this.sourceLiveReceiptFiles, required this.sourceLiveReceiptLogicalBytes, required this.sourceLiveReceiptAllocatedBytes, required this.sourceLimitlessFiles, required this.sourceLimitlessLogicalBytes, required this.sourceLimitlessAllocatedBytes, required this.sourceMobileBatchFiles, required this.sourceMobileBatchLogicalBytes, required this.sourceMobileBatchAllocatedBytes, required this.sourceNativeBatchFiles, required this.sourceNativeBatchLogicalBytes, required this.sourceNativeBatchAllocatedBytes, required this.sourceFramedRecordingFiles, required this.sourceFramedRecordingLogicalBytes, required this.sourceFramedRecordingAllocatedBytes, required this.sourceOtherAudioFiles, required this.sourceOtherAudioLogicalBytes, required this.sourceOtherAudioAllocatedBytes, required this.age07Files, required this.age07LogicalBytes, required this.age07AllocatedBytes, required this.age828Files, required this.age828LogicalBytes, required this.age828AllocatedBytes, required this.age2967Files, required this.age2967LogicalBytes, required this.age2967AllocatedBytes, required this.ageOver67Files, required this.ageOver67LogicalBytes, required this.ageOver67AllocatedBytes, required this.ageUnknownFiles, required this.ageUnknownLogicalBytes, required this.ageUnknownAllocatedBytes, required this.proofOutsideOrphanScopeFiles, required this.proofOutsideOrphanScopeLogicalBytes, required this.proofOutsideOrphanScopeAllocatedBytes, required this.proofServerConfirmationUnknownFiles, required this.proofServerConfirmationUnknownLogicalBytes, required this.proofServerConfirmationUnknownAllocatedBytes, required this.gateReclaimOffFiles, required this.gateReclaimOffLogicalBytes, required this.gateReclaimOffAllocatedBytes, required this.gateJournalUnavailableFiles, required this.gateJournalUnavailableLogicalBytes, required this.gateJournalUnavailableAllocatedBytes, required this.gateSourcesChangedFiles, required this.gateSourcesChangedLogicalBytes, required this.gateSourcesChangedAllocatedBytes, required this.gateMemoryUnavailableFiles, required this.gateMemoryUnavailableLogicalBytes, required this.gateMemoryUnavailableAllocatedBytes, required this.evidenceUnreadableMetadata, required this.priorUnreadableMetadata, required this.evidenceChangedMetadata, required this.priorChangedMetadata, required this.evidenceInvalidRows, required this.priorInvalidRows, required this.evidenceMissingReferenceIdentity, required this.priorMissingReferenceIdentity, required this.evidenceMissingFileReferences, required this.priorMissingFileReferences, required this.evidenceStatErrors, required this.priorStatErrors, required this.evidenceLinksSkipped, required this.priorLinksSkipped, required this.evidenceUnreadableDirectories, required this.priorUnreadableDirectories, required this.evidenceIncompletePreferences, required this.priorIncompletePreferences, required this.snapshotGateOpen, required this.journalReadable, required this.sourcesStable});
+  final int audioFiles;
+  final int logicalBytes;
+  final int allocatedBytes;
+  final int unknownAllocationFiles;
+  final int candidateFiles;
+  final int candidateLogicalBytes;
+  final int candidateAllocatedBytes;
+  final int wallMs;
+  final int cpuMs;
+  final int freeBytes;
+  final int priorIncompletePasses;
+  final bool reclaimOff;
+  final bool completed;
+  final bool priorInterrupted;
+  final bool serverProofKnown;
+  final int predicateReferencedFiles;
+  final int predicateReferencedLogicalBytes;
+  final int predicateReferencedAllocatedBytes;
+  final int predicateCandidateFiles;
+  final int predicateCandidateLogicalBytes;
+  final int predicateCandidateAllocatedBytes;
+  final int predicateManagedReceiptFiles;
+  final int predicateManagedReceiptLogicalBytes;
+  final int predicateManagedReceiptAllocatedBytes;
+  final int predicateOutsideDocumentsFiles;
+  final int predicateOutsideDocumentsLogicalBytes;
+  final int predicateOutsideDocumentsAllocatedBytes;
+  final int predicateWorkingFiles;
+  final int predicateWorkingLogicalBytes;
+  final int predicateWorkingAllocatedBytes;
+  final int predicateUnknownCaptureTimeFiles;
+  final int predicateUnknownCaptureTimeLogicalBytes;
+  final int predicateUnknownCaptureTimeAllocatedBytes;
+  final int predicateCaptureTooYoungFiles;
+  final int predicateCaptureTooYoungLogicalBytes;
+  final int predicateCaptureTooYoungAllocatedBytes;
+  final int predicateMtimeTooYoungFiles;
+  final int predicateMtimeTooYoungLogicalBytes;
+  final int predicateMtimeTooYoungAllocatedBytes;
+  final int predicatePassCapFiles;
+  final int predicatePassCapLogicalBytes;
+  final int predicatePassCapAllocatedBytes;
+  final int predicateFileChangedFiles;
+  final int predicateFileChangedLogicalBytes;
+  final int predicateFileChangedAllocatedBytes;
+  final int predicateSidecarTypeFiles;
+  final int predicateSidecarTypeLogicalBytes;
+  final int predicateSidecarTypeAllocatedBytes;
+  final int sourceLiveReceiptFiles;
+  final int sourceLiveReceiptLogicalBytes;
+  final int sourceLiveReceiptAllocatedBytes;
+  final int sourceLimitlessFiles;
+  final int sourceLimitlessLogicalBytes;
+  final int sourceLimitlessAllocatedBytes;
+  final int sourceMobileBatchFiles;
+  final int sourceMobileBatchLogicalBytes;
+  final int sourceMobileBatchAllocatedBytes;
+  final int sourceNativeBatchFiles;
+  final int sourceNativeBatchLogicalBytes;
+  final int sourceNativeBatchAllocatedBytes;
+  final int sourceFramedRecordingFiles;
+  final int sourceFramedRecordingLogicalBytes;
+  final int sourceFramedRecordingAllocatedBytes;
+  final int sourceOtherAudioFiles;
+  final int sourceOtherAudioLogicalBytes;
+  final int sourceOtherAudioAllocatedBytes;
+  final int age07Files;
+  final int age07LogicalBytes;
+  final int age07AllocatedBytes;
+  final int age828Files;
+  final int age828LogicalBytes;
+  final int age828AllocatedBytes;
+  final int age2967Files;
+  final int age2967LogicalBytes;
+  final int age2967AllocatedBytes;
+  final int ageOver67Files;
+  final int ageOver67LogicalBytes;
+  final int ageOver67AllocatedBytes;
+  final int ageUnknownFiles;
+  final int ageUnknownLogicalBytes;
+  final int ageUnknownAllocatedBytes;
+  final int proofOutsideOrphanScopeFiles;
+  final int proofOutsideOrphanScopeLogicalBytes;
+  final int proofOutsideOrphanScopeAllocatedBytes;
+  final int proofServerConfirmationUnknownFiles;
+  final int proofServerConfirmationUnknownLogicalBytes;
+  final int proofServerConfirmationUnknownAllocatedBytes;
+  final int gateReclaimOffFiles;
+  final int gateReclaimOffLogicalBytes;
+  final int gateReclaimOffAllocatedBytes;
+  final int gateJournalUnavailableFiles;
+  final int gateJournalUnavailableLogicalBytes;
+  final int gateJournalUnavailableAllocatedBytes;
+  final int gateSourcesChangedFiles;
+  final int gateSourcesChangedLogicalBytes;
+  final int gateSourcesChangedAllocatedBytes;
+  final int gateMemoryUnavailableFiles;
+  final int gateMemoryUnavailableLogicalBytes;
+  final int gateMemoryUnavailableAllocatedBytes;
+  final int evidenceUnreadableMetadata;
+  final int priorUnreadableMetadata;
+  final int evidenceChangedMetadata;
+  final int priorChangedMetadata;
+  final int evidenceInvalidRows;
+  final int priorInvalidRows;
+  final int evidenceMissingReferenceIdentity;
+  final int priorMissingReferenceIdentity;
+  final int evidenceMissingFileReferences;
+  final int priorMissingFileReferences;
+  final int evidenceStatErrors;
+  final int priorStatErrors;
+  final int evidenceLinksSkipped;
+  final int priorLinksSkipped;
+  final int evidenceUnreadableDirectories;
+  final int priorUnreadableDirectories;
+  final int evidenceIncompletePreferences;
+  final int priorIncompletePreferences;
+  final bool snapshotGateOpen;
+  final bool journalReadable;
+  final bool sourcesStable;
+  @override
+  String get wireName => "Orphan Reclaim Dry Run";
+  @override
+  Map<String, Object> get properties => {"audio_files": audioFiles, "logical_bytes": logicalBytes, "allocated_bytes": allocatedBytes, "unknown_allocation_files": unknownAllocationFiles, "candidate_files": candidateFiles, "candidate_logical_bytes": candidateLogicalBytes, "candidate_allocated_bytes": candidateAllocatedBytes, "wall_ms": wallMs, "cpu_ms": cpuMs, "free_bytes": freeBytes, "prior_incomplete_passes": priorIncompletePasses, "reclaim_off": reclaimOff, "completed": completed, "prior_interrupted": priorInterrupted, "server_proof_known": serverProofKnown, "predicate_referenced_files": predicateReferencedFiles, "predicate_referenced_logical_bytes": predicateReferencedLogicalBytes, "predicate_referenced_allocated_bytes": predicateReferencedAllocatedBytes, "predicate_candidate_files": predicateCandidateFiles, "predicate_candidate_logical_bytes": predicateCandidateLogicalBytes, "predicate_candidate_allocated_bytes": predicateCandidateAllocatedBytes, "predicate_managed_receipt_files": predicateManagedReceiptFiles, "predicate_managed_receipt_logical_bytes": predicateManagedReceiptLogicalBytes, "predicate_managed_receipt_allocated_bytes": predicateManagedReceiptAllocatedBytes, "predicate_outside_documents_files": predicateOutsideDocumentsFiles, "predicate_outside_documents_logical_bytes": predicateOutsideDocumentsLogicalBytes, "predicate_outside_documents_allocated_bytes": predicateOutsideDocumentsAllocatedBytes, "predicate_working_files": predicateWorkingFiles, "predicate_working_logical_bytes": predicateWorkingLogicalBytes, "predicate_working_allocated_bytes": predicateWorkingAllocatedBytes, "predicate_unknown_capture_time_files": predicateUnknownCaptureTimeFiles, "predicate_unknown_capture_time_logical_bytes": predicateUnknownCaptureTimeLogicalBytes, "predicate_unknown_capture_time_allocated_bytes": predicateUnknownCaptureTimeAllocatedBytes, "predicate_capture_too_young_files": predicateCaptureTooYoungFiles, "predicate_capture_too_young_logical_bytes": predicateCaptureTooYoungLogicalBytes, "predicate_capture_too_young_allocated_bytes": predicateCaptureTooYoungAllocatedBytes, "predicate_mtime_too_young_files": predicateMtimeTooYoungFiles, "predicate_mtime_too_young_logical_bytes": predicateMtimeTooYoungLogicalBytes, "predicate_mtime_too_young_allocated_bytes": predicateMtimeTooYoungAllocatedBytes, "predicate_pass_cap_files": predicatePassCapFiles, "predicate_pass_cap_logical_bytes": predicatePassCapLogicalBytes, "predicate_pass_cap_allocated_bytes": predicatePassCapAllocatedBytes, "predicate_file_changed_files": predicateFileChangedFiles, "predicate_file_changed_logical_bytes": predicateFileChangedLogicalBytes, "predicate_file_changed_allocated_bytes": predicateFileChangedAllocatedBytes, "predicate_sidecar_type_files": predicateSidecarTypeFiles, "predicate_sidecar_type_logical_bytes": predicateSidecarTypeLogicalBytes, "predicate_sidecar_type_allocated_bytes": predicateSidecarTypeAllocatedBytes, "source_live_receipt_files": sourceLiveReceiptFiles, "source_live_receipt_logical_bytes": sourceLiveReceiptLogicalBytes, "source_live_receipt_allocated_bytes": sourceLiveReceiptAllocatedBytes, "source_limitless_files": sourceLimitlessFiles, "source_limitless_logical_bytes": sourceLimitlessLogicalBytes, "source_limitless_allocated_bytes": sourceLimitlessAllocatedBytes, "source_mobile_batch_files": sourceMobileBatchFiles, "source_mobile_batch_logical_bytes": sourceMobileBatchLogicalBytes, "source_mobile_batch_allocated_bytes": sourceMobileBatchAllocatedBytes, "source_native_batch_files": sourceNativeBatchFiles, "source_native_batch_logical_bytes": sourceNativeBatchLogicalBytes, "source_native_batch_allocated_bytes": sourceNativeBatchAllocatedBytes, "source_framed_recording_files": sourceFramedRecordingFiles, "source_framed_recording_logical_bytes": sourceFramedRecordingLogicalBytes, "source_framed_recording_allocated_bytes": sourceFramedRecordingAllocatedBytes, "source_other_audio_files": sourceOtherAudioFiles, "source_other_audio_logical_bytes": sourceOtherAudioLogicalBytes, "source_other_audio_allocated_bytes": sourceOtherAudioAllocatedBytes, "age_0_7_files": age07Files, "age_0_7_logical_bytes": age07LogicalBytes, "age_0_7_allocated_bytes": age07AllocatedBytes, "age_8_28_files": age828Files, "age_8_28_logical_bytes": age828LogicalBytes, "age_8_28_allocated_bytes": age828AllocatedBytes, "age_29_67_files": age2967Files, "age_29_67_logical_bytes": age2967LogicalBytes, "age_29_67_allocated_bytes": age2967AllocatedBytes, "age_over_67_files": ageOver67Files, "age_over_67_logical_bytes": ageOver67LogicalBytes, "age_over_67_allocated_bytes": ageOver67AllocatedBytes, "age_unknown_files": ageUnknownFiles, "age_unknown_logical_bytes": ageUnknownLogicalBytes, "age_unknown_allocated_bytes": ageUnknownAllocatedBytes, "proof_outside_orphan_scope_files": proofOutsideOrphanScopeFiles, "proof_outside_orphan_scope_logical_bytes": proofOutsideOrphanScopeLogicalBytes, "proof_outside_orphan_scope_allocated_bytes": proofOutsideOrphanScopeAllocatedBytes, "proof_server_confirmation_unknown_files": proofServerConfirmationUnknownFiles, "proof_server_confirmation_unknown_logical_bytes": proofServerConfirmationUnknownLogicalBytes, "proof_server_confirmation_unknown_allocated_bytes": proofServerConfirmationUnknownAllocatedBytes, "gate_reclaim_off_files": gateReclaimOffFiles, "gate_reclaim_off_logical_bytes": gateReclaimOffLogicalBytes, "gate_reclaim_off_allocated_bytes": gateReclaimOffAllocatedBytes, "gate_journal_unavailable_files": gateJournalUnavailableFiles, "gate_journal_unavailable_logical_bytes": gateJournalUnavailableLogicalBytes, "gate_journal_unavailable_allocated_bytes": gateJournalUnavailableAllocatedBytes, "gate_sources_changed_files": gateSourcesChangedFiles, "gate_sources_changed_logical_bytes": gateSourcesChangedLogicalBytes, "gate_sources_changed_allocated_bytes": gateSourcesChangedAllocatedBytes, "gate_memory_unavailable_files": gateMemoryUnavailableFiles, "gate_memory_unavailable_logical_bytes": gateMemoryUnavailableLogicalBytes, "gate_memory_unavailable_allocated_bytes": gateMemoryUnavailableAllocatedBytes, "evidence_unreadable_metadata": evidenceUnreadableMetadata, "prior_unreadable_metadata": priorUnreadableMetadata, "evidence_changed_metadata": evidenceChangedMetadata, "prior_changed_metadata": priorChangedMetadata, "evidence_invalid_rows": evidenceInvalidRows, "prior_invalid_rows": priorInvalidRows, "evidence_missing_reference_identity": evidenceMissingReferenceIdentity, "prior_missing_reference_identity": priorMissingReferenceIdentity, "evidence_missing_file_references": evidenceMissingFileReferences, "prior_missing_file_references": priorMissingFileReferences, "evidence_stat_errors": evidenceStatErrors, "prior_stat_errors": priorStatErrors, "evidence_links_skipped": evidenceLinksSkipped, "prior_links_skipped": priorLinksSkipped, "evidence_unreadable_directories": evidenceUnreadableDirectories, "prior_unreadable_directories": priorUnreadableDirectories, "evidence_incomplete_preferences": evidenceIncompletePreferences, "prior_incomplete_preferences": priorIncompletePreferences, "snapshot_gate_open": snapshotGateOpen, "journal_readable": journalReadable, "sources_stable": sourcesStable};
+}
+
+final class WalIndexMix extends RegisteredEvent {
+  const WalIndexMix({required this.rows, required this.encodedBytes, required this.invalidRows, required this.invalidBytes, required this.notDiskRows, required this.notDiskBytes, required this.playbackCopyRows, required this.playbackCopyBytes, required this.emptyRingMarkerRows, required this.emptyRingMarkerBytes, required this.protectedRows, required this.protectedBytes, required this.pendingRows, required this.pendingBytes, required this.syncedUnconfirmedRows, required this.syncedUnconfirmedBytes, required this.syncedRecentRows, required this.syncedRecentBytes, required this.syncedOldRows, required this.syncedOldBytes, required this.duplicateGroups, required this.duplicateExtraRows, required this.duplicateExtraBytes, required this.duplicateFileMissingRows, required this.samePathVariantRows, required this.censusComplete});
+  final int rows;
+  final int encodedBytes;
+  final int invalidRows;
+  final int invalidBytes;
+  final int notDiskRows;
+  final int notDiskBytes;
+  final int playbackCopyRows;
+  final int playbackCopyBytes;
+  final int emptyRingMarkerRows;
+  final int emptyRingMarkerBytes;
+  final int protectedRows;
+  final int protectedBytes;
+  final int pendingRows;
+  final int pendingBytes;
+  final int syncedUnconfirmedRows;
+  final int syncedUnconfirmedBytes;
+  final int syncedRecentRows;
+  final int syncedRecentBytes;
+  final int syncedOldRows;
+  final int syncedOldBytes;
+  final int duplicateGroups;
+  final int duplicateExtraRows;
+  final int duplicateExtraBytes;
+  final int duplicateFileMissingRows;
+  final int samePathVariantRows;
+  final bool censusComplete;
+  @override
+  String get wireName => "WAL Index Mix";
+  @override
+  Map<String, Object> get properties => {"rows": rows, "encoded_bytes": encodedBytes, "invalid_rows": invalidRows, "invalid_bytes": invalidBytes, "not_disk_rows": notDiskRows, "not_disk_bytes": notDiskBytes, "playback_copy_rows": playbackCopyRows, "playback_copy_bytes": playbackCopyBytes, "empty_ring_marker_rows": emptyRingMarkerRows, "empty_ring_marker_bytes": emptyRingMarkerBytes, "protected_rows": protectedRows, "protected_bytes": protectedBytes, "pending_rows": pendingRows, "pending_bytes": pendingBytes, "synced_unconfirmed_rows": syncedUnconfirmedRows, "synced_unconfirmed_bytes": syncedUnconfirmedBytes, "synced_recent_rows": syncedRecentRows, "synced_recent_bytes": syncedRecentBytes, "synced_old_rows": syncedOldRows, "synced_old_bytes": syncedOldBytes, "duplicate_groups": duplicateGroups, "duplicate_extra_rows": duplicateExtraRows, "duplicate_extra_bytes": duplicateExtraBytes, "duplicate_file_missing_rows": duplicateFileMissingRows, "same_path_variant_rows": samePathVariantRows, "census_complete": censusComplete};
 }
 
 final class WalCustodyAudit extends RegisteredEvent {
@@ -4139,4 +4464,191 @@ final class HomeRowCompletedVisible extends RegisteredEvent {
   String get wireName => "home_row_completed_visible";
   @override
   Map<String, Object> get properties => {"correlation_id": correlationId.value, "journey": journey.wireName, "start_app_state": surface.wireName, "hold_arm": holdArm.wireName, "elapsed_ms": elapsedMs};
+}
+
+final class PendantStopQuestionShown extends RegisteredEvent {
+  const PendantStopQuestionShown();
+  @override
+  String get wireName => "Pendant Stop Question Shown";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+enum PendantStopQuestionAnsweredReason {
+  uncomfortableToWear("uncomfortable_to_wear"),
+  forgotOrNoHabit("forgot_or_no_habit"),
+  chargingIsAHassle("charging_is_a_hassle"),
+  notUsefulEnough("not_useful_enough"),
+  deviceProblem("device_problem"),
+  other("other"),
+  noteOnly("note_only");
+  const PendantStopQuestionAnsweredReason(this.wireName);
+  final String wireName;
+}
+
+enum PendantStopQuestionAnsweredPlan {
+  paid("paid"),
+  free("free"),
+  unknown("unknown");
+  const PendantStopQuestionAnsweredPlan(this.wireName);
+  final String wireName;
+}
+
+final class PendantStopQuestionAnswered extends RegisteredEvent {
+  const PendantStopQuestionAnswered({required this.reason, required this.daysWithoutConnection, required this.noteProvided, required this.plan});
+  final PendantStopQuestionAnsweredReason reason;
+  final int daysWithoutConnection;
+  final bool noteProvided;
+  final PendantStopQuestionAnsweredPlan plan;
+  @override
+  String get wireName => "Pendant Stop Question Answered";
+  @override
+  Map<String, Object> get properties => {"reason": reason.wireName, "days_without_connection": daysWithoutConnection, "note_provided": noteProvided, "plan": plan.wireName};
+}
+
+final class PendantStopQuestionDismissed extends RegisteredEvent {
+  const PendantStopQuestionDismissed();
+  @override
+  String get wireName => "Pendant Stop Question Dismissed";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+enum CaptureStallEpisodeTransition {
+  entered("entered"),
+  cleared("cleared");
+  const CaptureStallEpisodeTransition(this.wireName);
+  final String wireName;
+}
+
+enum CaptureStallEpisodeCondition {
+  phoneQueue("phone_queue"),
+  deviceAudio("device_audio");
+  const CaptureStallEpisodeCondition(this.wireName);
+  final String wireName;
+}
+
+enum CaptureStallEpisodePendingSecondsBucket {
+  to15Min("to_15_min"),
+  to30Min("to_30_min"),
+  to60Min("to_60_min"),
+  to120Min("to_120_min"),
+  to240Min("to_240_min"),
+  to480Min("to_480_min"),
+  over480Min("over_480_min");
+  const CaptureStallEpisodePendingSecondsBucket(this.wireName);
+  final String wireName;
+}
+
+final class CaptureStallEpisode extends RegisteredEvent {
+  const CaptureStallEpisode({required this.transition, required this.condition, required this.pendingSecondsBucket, required this.stalledHours, required this.networkUp, required this.deviceConnected});
+  final CaptureStallEpisodeTransition transition;
+  final CaptureStallEpisodeCondition condition;
+  final CaptureStallEpisodePendingSecondsBucket pendingSecondsBucket;
+  final int stalledHours;
+  final bool networkUp;
+  final bool deviceConnected;
+  @override
+  String get wireName => "Capture Stall Episode";
+  @override
+  Map<String, Object> get properties => {"transition": transition.wireName, "condition": condition.wireName, "pending_seconds_bucket": pendingSecondsBucket.wireName, "stalled_hours": stalledHours, "network_up": networkUp, "device_connected": deviceConnected};
+}
+
+enum AgentConnectOptionTappedSurface {
+  settings("settings"),
+  homeCard("home_card"),
+  onboarding("onboarding");
+  const AgentConnectOptionTappedSurface(this.wireName);
+  final String wireName;
+}
+
+enum AgentConnectOptionTappedOption {
+  chatgpt("chatgpt"),
+  claude("claude"),
+  dot("dot"),
+  duet("duet"),
+  muse("muse"),
+  grokBot("grok_bot"),
+  instinct("instinct"),
+  hermes("hermes"),
+  openclaw("openclaw"),
+  custom("custom"),
+  addAgent("add_agent");
+  const AgentConnectOptionTappedOption(this.wireName);
+  final String wireName;
+}
+
+final class AgentConnectOptionTapped extends RegisteredEvent {
+  const AgentConnectOptionTapped({required this.surface, required this.option});
+  final AgentConnectOptionTappedSurface surface;
+  final AgentConnectOptionTappedOption option;
+  @override
+  String get wireName => "Agent Connect Option Tapped";
+  @override
+  Map<String, Object> get properties => {"surface": surface.wireName, "option": option.wireName};
+}
+
+enum AgentKeyCreatedAgent {
+  grokBot("grok_bot"),
+  instinct("instinct"),
+  hermes("hermes"),
+  openclaw("openclaw"),
+  custom("custom");
+  const AgentKeyCreatedAgent(this.wireName);
+  final String wireName;
+}
+
+enum AgentKeyCreatedMethod {
+  prompt("prompt"),
+  key("key");
+  const AgentKeyCreatedMethod(this.wireName);
+  final String wireName;
+}
+
+final class AgentKeyCreated extends RegisteredEvent {
+  const AgentKeyCreated({required this.agent, required this.method});
+  final AgentKeyCreatedAgent agent;
+  final AgentKeyCreatedMethod method;
+  @override
+  String get wireName => "Agent Key Created";
+  @override
+  Map<String, Object> get properties => {"agent": agent.wireName, "method": method.wireName};
+}
+
+final class OnboardingAiToolsAnswered extends RegisteredEvent {
+  const OnboardingAiToolsAnswered({required this.chatgpt, required this.claude, required this.codingAgents, required this.personalAgents, required this.other, required this.none});
+  final bool chatgpt;
+  final bool claude;
+  final bool codingAgents;
+  final bool personalAgents;
+  final bool other;
+  final bool none;
+  @override
+  String get wireName => "Onboarding AI Tools Answered";
+  @override
+  Map<String, Object> get properties => {"chatgpt": chatgpt, "claude": claude, "coding_agents": codingAgents, "personal_agents": personalAgents, "other": other, "none": none};
+}
+
+final class HomeAgentCardShown extends RegisteredEvent {
+  const HomeAgentCardShown();
+  @override
+  String get wireName => "Home Agent Card Shown";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+final class HomeAgentCardTapped extends RegisteredEvent {
+  const HomeAgentCardTapped();
+  @override
+  String get wireName => "Home Agent Card Tapped";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+final class HomeAgentCardDismissed extends RegisteredEvent {
+  const HomeAgentCardDismissed();
+  @override
+  String get wireName => "Home Agent Card Dismissed";
+  @override
+  Map<String, Object> get properties => {};
 }

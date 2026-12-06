@@ -3,7 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/daily_summary.dart';
 
-/// Whether Activity holds something worth a dot on Home's bell.
+/// Whether Activity holds something worth a dot on the Activity row.
 ///
 /// Only delight lights the bell: a new daily recap. Changes Omi made on its own
 /// (memories, people, tasks) are listed in Activity but never light it, so the

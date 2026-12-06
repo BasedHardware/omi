@@ -62,7 +62,7 @@ Every Flutter mobile event is stamped centrally with closed `app_platform` (`ios
 | `Guided Intro Voice Enrollment` | Flutter mobile guided introduction (removed) | **Deprecated (2026-11-28).** No current build emits it: the guided introduction (`SpeechProfileWidget` / `GuidedVoiceController`) was removed when the app moved to one voice-teaching experience. Older installed builds still send it. Was: once per voice enrollment attempt after the attempt reaches validation or the upload boundary: `GuidedVoiceController._saveVoice`. | `session_id`, `source`, `variant`, closed `result=success|failure|short|unavailable`, non-negative `duration_ms`, and bounded `attempt`. | Historical analysis only; no current consumer. |
 | `Guided Intro Content Save` | Flutter mobile guided introduction (removed) | **Deprecated (2026-11-28).** No current build emits it: the guided introduction (`SpeechProfileWidget` / `GuidedVoiceController`) was removed when the app moved to one voice-teaching experience. Older installed builds still send it. Was: after each memory/goal save pass: `GuidedVoiceController._saveMemories`. | `session_id`, `source`, `variant`, memory attempted/saved/failed counts, closed `goal_result=not_selected|attempted|saved|failed`, and bounded `attempt`. | Historical analysis only; no current consumer. |
 | `Guided Intro Completed` | Flutter mobile guided introduction (removed) | **Deprecated (2026-11-28).** No current build emits it: the guided introduction (`SpeechProfileWidget` / `GuidedVoiceController`) was removed when the app moved to one voice-teaching experience. Older installed builds still send it. Was: once when the user saves successfully, explicitly skips, or the flow is disposed before completion: `GuidedVoiceController`. | `session_id`, `source`, `variant`, closed `completion_mode=saved|skipped|abandoned`, `voice_result`, `memory_saved`, `goal_result`, and non-negative `elapsed_ms`. | Not alerted. Older builds only: still counted by the admin mobile funnel's speech step (saved, first run), see [`mobile-onboarding-funnel.ts`](../lib/mobile-onboarding-funnel.ts). |
-| `Onboarding First Memory Started` / `Onboarding First Memory Completed` / `Onboarding First Memory Skipped` | Flutter mobile first run (Pocket and `control` arms) | The voice step "Tell Omi about your week": Started once per page when the capture first answers, Completed on Continue (after at least 15 heard words), Skipped on Skip: [`TeachVoiceView`](../../../app/lib/pages/voice_profile/teach_voice_view.dart) with `TeachVoiceEvents.onboarding`, hosted by [`FirstMemoryStep`](../../../app/lib/pages/onboarding/first_memory/first_memory_step.dart). Continue is not voice enrollment: only the upload receipt fires `Speech Profile Upload Succeeded`. | Started: closed `result=listening|needsMicrophone|failed` and `source=device|phone`. Completed: non-negative `words` (a count, never the words) and `source`. Skipped: closed `phase`. | Not alerted. Completed counts toward the admin mobile funnel's speech step. |
+| `Onboarding First Memory Started` / `Onboarding First Memory Completed` / `Onboarding First Memory Skipped` | Flutter mobile first run (Pocket and `control` arms) | The voice step "Tell Omi about your week": Started once per page when the capture first answers, Completed on Continue (after at least 15 heard words), Skipped on Skip: [`TeachVoiceView`](../../../app/lib/pages/voice_profile/teach_voice_view.dart) with `TeachVoiceEvents.onboarding`, hosted by [`FirstMemoryStep`](../../../app/lib/pages/onboarding/first_memory/first_memory_step.dart). First run shows the step only when an Omi is connected as the step opens (after any post-pairing offer), so a run without one sends none of the three. Continue is not voice enrollment: only the upload receipt fires `Speech Profile Upload Succeeded`. | Started: closed `result=listening|needsMicrophone|failed` and `source=device|phone`. Completed: non-negative `words` (a count, never the words) and `source`. Skipped: closed `phase`. | Not alerted. Completed counts toward the admin mobile funnel's speech step. |
 | `Onboarding Step Speech Profile Continued` / `Speech Profile Skipped` | Flutter mobile first run (`control` arm) | Continue or Skip on the same voice step in the native wizard: [`OnboardingWrapper`](../../../app/lib/pages/onboarding/wrapper.dart). Fires alongside `Onboarding First Memory Completed`/`Skipped`; not enrollment success. | No event properties. | Not alerted. Continued counts toward the admin mobile funnel's speech step. |
 | `Voice Profile Capture Started` / `Voice Profile Capture Completed` / `Voice Profile Capture Skipped` | Flutter mobile voice profile page (Home "Teach Omi your voice" card, Settings > Voice Profile) | The same view and boundaries as the first-run events, under their own names so the page never counts as onboarding: [`VoiceProfilePage`](../../../app/lib/pages/voice_profile/voice_profile_page.dart) with `TeachVoiceEvents.voiceProfile`. | The first-run properties plus closed `entry=home|settings`. Started `result` can also be `busy`: the reader already had a recording running, so the page did not start. | Not alerted; not part of the onboarding funnel. |
 | `Hardware Purchased` | External order-fulfilment system (not present in this repository) | **Not emitted today.** Emit only after fulfilment and email/order identity has been authoritatively reconciled to an Omi `uid`, using the backend's fail-open [`emit_posthog_event`](../../../backend/utils/integration_telemetry.py). Checkout intent or a client redirect is not fulfilment. | Planned event: `order_id`, normalized `sku`, `device_vendor=omi`, normalized `channel`, ISO country; `distinct_id=uid`. No person properties. | Not alerted until a real fulfilment emitter exists and has two completed weeks. |
@@ -161,7 +161,7 @@ David Zhang, 2026-11-23 (SCA-3665); budget under $500 a month.
 
 The ingestion config lives in
 [`contracts/analytics/posthog.json`](../../../contracts/analytics/posthog.json):
-the ordered Hog transformations (project `302298`), the keep-list, the 2%
+the ordered Hog transformations, the keep-list, the 2%
 default, warehouse syncs, the budget and price tiers, and one entry per event
 with its measured `est_events_per_day`, `identified`, `purpose` and `reader`.
 It is the source of truth; this page does not repeat its rates.
@@ -250,6 +250,22 @@ keep-list and take the 2% default, like the rest of the recording journey
 `Device Connected`), on the same `distinct_id` hash. Readers that count them
 weight by `omi_sample_pct`:
 
+Per-account capture frequency does not survive this sampling: reweighting
+restores counts, not which days one account captured. The server's
+`Capture Day Marked` (`backend/docs/server-product-telemetry.md`) exists for
+that: one row per account per captured UTC day. Readers that need "captured on
+N days" use it; readers that count captures keep the weights below. The
+keep-list lists it, so it is kept for every account from the apply that follows
+its PR.
+
+The new-account MCP set-up funnel (opened set-up, connected a client, retrieved)
+reads the mobile `Add MCP Server Opened`, `MCP Active` and `MCP Daily Activity`.
+`Add MCP Server Opened` is kept in full from the same apply. `MCP Active` (one
+row per account and client per UTC day) is kept in full from the apply that
+follows its own change. Before that apply it took the 2% default (since
+2026-10-17), so earlier account counts need the `omi_sample_pct` weight and the
+funnel's "connected" step reads low for earlier sign-up weeks.
+
 - Omi TV qualified actors (`activityQuery`, `mauOffsetsQuery` in
   `lib/wall-posthog.ts`): an actor seen only through saved captures counts
   100/pct; one with foreground or MCP activity counts once. Saved creators,
@@ -259,8 +275,12 @@ weight by `omi_sample_pct`:
   and each conversation creator once per day at their highest saved-row rate.
 - Omi TV weekly growth population uses the same weights as the activity
   snapshot. Weeks touching November 23, 2026 UTC or later omit growth
-  transitions, quick ratio, stickiness and the L1–L7 distribution because the
-  sampled capture stream lacks the days and transitions needed for those measures.
+  transitions, quick ratio and stickiness because the sampled capture stream
+  lacks the days and transitions needed for those measures. The L1–L7 (Power
+  users) distribution counts foreground-or-MCP days (`__fgdays_` rows), which
+  are never sampled, so it is shown for every week; capture-only days are left
+  out on both sides of the cutover. The BigQuery rollup emits only `__days_`
+  rows, so with the rollup on, a week it serves has no Power users bar.
 - BigQuery's `daily-1` Omi TV reader serves historical windows ending at or
   before November 23, 2026 00:00 UTC. Later windows use HogQL, even if BigQuery
   reports full coverage. The writer skips scheduled dates and rejects
@@ -292,10 +312,11 @@ After step A, drift against the checked-in file should show only this event's
 keep-list and drop-stage input changes. At step B, plan and apply the
 checked-in file after the first full UTC day matches the raw-row reader.
 
-For the $660 waiver (David, 2026-11-23: `/flags` traffic from old builds such
-as Android 1.0.573 cannot be cut without user-visible flag fallbacks), four
-events with only presence checks or long-unviewed insights as readers also take
-the 2% default: `Rewind Screenshot Viewed`, `Battery Indicator Clicked`,
+The waiver cap is tracked in `contracts/analytics/posthog.json` (`budget.waiver`): it
+covers residual `/flags` requests from older mobile builds and returns to the target
+budget once those builds upgrade (see `budget.waiver.reason`). Separately, four events with only presence
+checks or long-unviewed insights as readers also take the 2% default:
+`Rewind Screenshot Viewed`, `Battery Indicator Clicked`,
 `Apple Reminders Sync Completed` and `Action Items Page Opened`.
 
 ### Sampled windows on 2026-10-17

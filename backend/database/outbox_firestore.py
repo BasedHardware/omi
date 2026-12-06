@@ -17,6 +17,8 @@ Wakes (lead ruling 10-19): this implementation creates Cloud Tasks itself throug
 
 from __future__ import annotations
 
+from utils.observability.queue_flow import record_queue_rows
+from utils.observability.queue_flow_transaction import stage_queue_rows
 import json
 import re
 import uuid
@@ -26,7 +28,7 @@ import dataclasses
 import functools
 import logging
 
-from database.enrichment_outbox_schema import settled_summary_receipt
+from database.enrichment_outbox_schema import summary_receipt_fields
 from database.outbox import Claim, EnqueueResult, Outbox, OutboxKind, Outcome, SweepCounts
 from config.record_latency import record_notes_eager_enabled
 from config.summary_guarantee import first_week_enabled
@@ -330,8 +332,12 @@ class FirestoreEnrichmentOutbox:
         ref = client.collection(outbox.COLLECTION).document(document_id)
         snapshot = ref.get(transaction=transaction)
         old = snapshot.to_dict() if snapshot.exists else None
+        before = outbox.flow_state(old)
         new, result = update(old)
         if new != old:
+            event = outbox.flow_event(before, new)
+            if event is not None:
+                stage_queue_rows(transaction, 'enrichment_outbox', event)
             if pending_writes is None:
                 transaction.set(ref, new)
             else:
@@ -412,6 +418,8 @@ class FirestoreEnrichmentOutbox:
             return row, (None, row)
 
         outcome, row = self._mutate(row_id, claim)
+        if outcome in (Outcome.BUSY, Outcome.DEFERRED):
+            record_queue_rows('enrichment_outbox', 'noop')
         outbox.record_summary_stamps(stamps)
         if expired_sources:
             record_notes_hold.record_timeout(self._client(), claim_owner[0], expired_sources, now=now)
@@ -498,7 +506,7 @@ class FirestoreEnrichmentOutbox:
                     )
                     return old, (True, None)
                 if summary_seen:
-                    settled = settled_summary_receipt(old)
+                    settled = {**old, **summary_receipt_fields(old, now)}
                     settled.pop('summary_seen_by', None)
                     settled.pop(SUPERSEDE_STREAK_FIELD, None)  # a dormant receipt ends the episode
                     return settled, (True, None)

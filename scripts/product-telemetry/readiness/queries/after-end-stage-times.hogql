@@ -1,0 +1,9 @@
+SELECT toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')) AS period,
+    greatest(round(p50_seconds / 60.0, 3), 0.001) AS p50_time,
+    greatest(round(p90_seconds / 60.0, 3), 0.001) AS p90_time,
+    greatest(round(p95_seconds / 60.0, 3), 0.001) AS p95_time,
+    greatest(round(p99_seconds / 60.0, 3), 0.001) AS p99_time,
+    greatest(round(mean_seconds / 60.0, 3), 0.001) AS mean_time
+FROM conversation_user_end_latency
+WHERE window_kind = @@timeline_grain@@ AND stage_order = @@stage@@ AND observed > 0 AND {filters(toDateTime(start_epoch) AS timestamp)}
+ORDER BY period LIMIT 1000

@@ -15,6 +15,7 @@ from prometheus_client import Gauge
 
 from database._client import get_firestore_client
 from database.sync_ledger import is_valid_completed_sync_content_result, sync_content_reference
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from utils.sync.redrive_policy import enabled as enabled, legacy_convergence_enabled as legacy_convergence_enabled
 
 COLLECTION = 'sync_redrive_required'
@@ -27,10 +28,8 @@ UNKNOWN_DEADLINE = Gauge('sync_redrive_unknown_deadline', 'Obligations without a
 def prepare(transaction: Any, client: Any, uid: str, job_id: str, payload: dict, accepted_at: datetime) -> dict:
     """Read all custody/stat documents before caller starts any writes.
 
-    The stats document counts unresolved handoffs, not process-local events.
-    Source deadline is exact only when supplied by custody metadata. Otherwise
-    accepted_at is a conservative attention deadline: source creation predates
-    acceptance and the one-day lifecycle is not a guaranteed recovery window.
+    Stats count unresolved handoffs. Without an explicit custody deadline, accepted_at
+    flags the source for attention because its one-day lifecycle began before acceptance.
     """
     ref = client.collection(COLLECTION).document(job_id)
     stats_ref = client.collection(STATS_COLLECTION).document('backlog')
@@ -68,6 +67,7 @@ def retain(transaction: Any, prepared: dict) -> None:
     """Write the handoff atomically with caller's scheduling changes."""
     if not prepared['existing']:
         transaction.set(prepared['ref'], prepared['row'])
+        stage_queue_rows(transaction, 'sync_redrive_required', 'in')
         transaction.set(prepared['stats_ref'], prepared['stats'])
 
 
@@ -75,7 +75,7 @@ def preserve_missing_job(uid: str, job_id: str, payload: dict, *, firestore_clie
     """Under the worker run-lock, retain its exact request before ACK; never delete bytes."""
     client = firestore_client or get_firestore_client()
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(transaction: Any) -> str:
         content_id = payload.get('content_id')
         if isinstance(content_id, str) and content_id and '/' not in content_id:

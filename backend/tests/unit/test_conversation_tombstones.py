@@ -99,6 +99,7 @@ class Ref:
         return [self.collection(n) for n in names]
 
     def where(self, *, filter):
+        assert filter.field_path in {'uid', 'keyed_notes_owner', 'receipt_owner_key'}
         assert filter.op_string == '=='
         return EqualityQuery(self, filter.field_path, filter.value)
 
@@ -347,6 +348,8 @@ def test_account_wipe_enumerates_tombstones_even_without_root(store, monkeypatch
     data_plane.rows['rollout_cohorts/u'] = {'cohorts': {'dev': {'batch-pipeline': True}}}
     monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: data_plane)
+    data_plane.rows['llm_gateway_attempts/own'] = {'keyed_notes_owner': 'u'}
+    data_plane.rows['llm_gateway_attempts/other'] = {'keyed_notes_owner': 'other'}
     job_path = 'conversation_finalization_jobs'
     store.rows[f'{job_path}/ordinary'] = {'uid': 'u', 'conversation_id': 'c', 'status': 'pending'}
     store.rows[f'{job_path}/quiet'] = {'uid': 'u', 'kind': 'listen_quiet_check'}
@@ -371,7 +374,7 @@ def test_account_wipe_enumerates_tombstones_even_without_root(store, monkeypatch
         },
     )
     assert wipe('u')['status'] == 'ok'
-    assert data_plane.rows == {}
+    assert data_plane.rows == {'llm_gateway_attempts/other': {'keyed_notes_owner': 'other'}}
     assert store.rows == {other_job: {'uid': 'other', 'conversation_id': 'c'}}
     assert not tombstones.is_deleted('u', 'c')
 

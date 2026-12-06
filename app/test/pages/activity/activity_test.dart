@@ -15,7 +15,7 @@ import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
-import 'package:omi/pages/activity/activity_bell_button.dart';
+import 'package:omi/pages/activity/activity_settings_row.dart';
 import 'package:omi/pages/activity/activity_page.dart';
 import 'package:omi/pages/activity/activity_seen.dart';
 import 'package:omi/providers/conversation_provider.dart';
@@ -148,18 +148,18 @@ void main() {
     expect(stores['a'], yesterday.millisecondsSinceEpoch);
   });
 
-  group('ActivityBellButton', () {
+  group('ActivitySettingsRow', () {
     testWidgets('is always there, with a dot only when something is new', (tester) async {
       final (seen, _) = _seen(yesterday.millisecondsSinceEpoch);
       await tester
-          .pumpWidget(_app(Scaffold(body: Center(child: ActivityBellButton(pendingWork: _noWork(), seen: seen)))));
-      expect(find.byKey(const ValueKey('home_activity_button')), findsOneWidget);
-      expect(find.byKey(const ValueKey('home_activity_dot')), findsNothing);
+          .pumpWidget(_app(Scaffold(body: Center(child: ActivitySettingsRow(pendingWork: _noWork(), seen: seen)))));
+      expect(find.byKey(const ValueKey('settings_row_activity')), findsOneWidget);
+      expect(find.byKey(const ValueKey('activity_unread_dot')), findsNothing);
       expect(find.bySemanticsLabel('Activity'), findsOneWidget);
 
       seen.observe([anHourAgo]);
       await tester.pump();
-      expect(find.byKey(const ValueKey('home_activity_dot')), findsOneWidget);
+      expect(find.byKey(const ValueKey('activity_unread_dot')), findsOneWidget);
       expect(find.bySemanticsLabel('Activity, new items'), findsOneWidget);
     });
 
@@ -176,12 +176,12 @@ void main() {
             value: usage,
             child: _app(
               Scaffold(
-                body: ActivityBellButton(pendingWork: store, seen: seen),
+                body: ActivitySettingsRow(pendingWork: store, seen: seen),
               ),
             ),
           ),
         );
-        final dot = find.byKey(const ValueKey('home_activity_attention_dot'));
+        final dot = find.byKey(const ValueKey('activity_attention_dot'));
         expect(dot, findsNothing);
         usage.debugSetSubscription(_backlogSubscription('waiting_choice'));
         await tester.pump();

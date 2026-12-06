@@ -20,7 +20,7 @@ from google.cloud import firestore
 from config.batch_language_recovery import language_guarded, words_repair_eligible, REPAIR_EPOCH, REPAIR_PROVIDER
 from config.firestore_read_levers import lever_enabled
 from config.policy import RecoveryPolicy
-from config.record_wal_storage import private_archive_bucket
+from config.record_wal_storage import canonical_archive_buckets
 from database import rpc_deadline
 from database import batch_pipeline_privacy_queries as queries
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed, privacy_owner_key
@@ -43,7 +43,7 @@ BATCH_OBJECT_BUCKET_ENV = ('BUCKET_BATCH_PIPELINE', 'BUCKET_TEMPORAL_SYNC_LOCAL'
 def batch_object_address(uid: str, uri: str, allowed_buckets: set[str]) -> tuple[str, str, int | None]:
     parsed = urlsplit(uri)
     bucket_name, path = parsed.netloc, parsed.path.lstrip('/')
-    wal_original = bucket_name == private_archive_bucket() and path.startswith(f'record-wal/{uid}/')
+    wal_original = bucket_name in canonical_archive_buckets() and path.startswith(f'record-wal/{uid}/')
     if (
         parsed.scheme != 'gs'
         or (bucket_name not in allowed_buckets and not wal_original)
@@ -210,8 +210,8 @@ def _register_batch_artifact(
 
         disposition_write = (
             empty_asr_disposition_enabled()
-            and job.get('state') == 'quarantined'
-            and job.get('recovery_state') == 'failed_held'
+            and job.get('state') in {'quarantined', 'quarantine_parked'}
+            and job.get('recovery_state') in {'held', 'failed_held', 'parked'}
             and disposition.get('state') == 'prepared'
             and disposition.get('privacy_generation') == expected_generation
             and bool(disposition.get('token'))

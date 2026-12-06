@@ -187,7 +187,7 @@ def resolve_user_timezone(uid: str) -> str:
     return "UTC"
 
 
-def sync_user_time_zone_from_client(uid: str, request_tz: Optional[str]) -> str:
+def sync_user_time_zone_from_client(uid: str, request_tz: Optional[str], *, strict: bool = False) -> str:
     """Persist a client-reported IANA timezone when it changes and return the resolved zone."""
     if not request_tz:
         return resolve_user_timezone(uid)
@@ -203,6 +203,9 @@ def sync_user_time_zone_from_client(uid: str, request_tz: Optional[str]) -> str:
                 "sync_user_time_zone_from_client - failed to persist time_zone uid=%s",
                 uid,
             )
+            # The time-zone route reports the failure so the phone retries; chat keeps going.
+            if strict:
+                raise
     return request_tz
 
 

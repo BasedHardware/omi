@@ -320,7 +320,7 @@ async def test_actual_app_and_developer_webhook_payloads_are_public(monkeypatch,
         triggers_realtime=lambda: True,
         external_integration=SimpleNamespace(webhook_url='https://synthetic.example/hook'),
     )
-    monkeypatch.setattr(apps, 'get_available_apps', lambda _: [app])
+    monkeypatch.setattr(apps, 'get_available_apps', lambda _uid, **_kwargs: [app])
     monkeypatch.setattr(apps, 'is_app_webhook_disabled', lambda _: False)
     monkeypatch.setattr(apps, 'record_app_webhook_success', lambda _: None)
     monkeypatch.setattr(apps, 'safe_request_target', lambda url: (url, {'headers': {}, 'extensions': {}}))

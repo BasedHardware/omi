@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 import 'package:omi/backend/http/api/episodes.dart' as api;
 import 'package:omi/backend/http/api_result.dart';
@@ -20,7 +21,7 @@ typedef EpisodeDismissCall = Future<ApiResult<Episode>> Function(String episodeI
 ///
 /// [enabled] is the server capability. It starts false and stays false on a 404 or an
 /// `enabled: false` answer, so an older or switched-off server keeps today's per-conversation UI.
-class EpisodeProvider extends ChangeNotifier {
+class EpisodeProvider extends ChangeNotifier with WidgetsBindingObserver {
   EpisodeProvider({
     EpisodeLiveFetcher? fetchLive,
     Future<ApiResult<EpisodePageRead>> Function(DateTime, DateTime, {String? cursor})? fetchPage,
@@ -29,13 +30,15 @@ class EpisodeProvider extends ChangeNotifier {
     EpisodeWrapUpCall? wrapUp,
     EpisodeDismissCall? dismiss,
     DateTime Function()? clock,
+    bool Function()? foreground,
   })  : _fetchLive = fetchLive ?? api.getLiveEpisode,
         _fetchPage = fetchPage ?? api.getEpisodes,
         _lookup = lookup ?? api.getEpisodeForConversation,
         _detail = detail ?? api.getEpisode,
         _wrapUp = wrapUp ?? api.wrapUpEpisode,
         _dismiss = dismiss ?? api.dismissEpisodeItem,
-        _clock = clock ?? DateTime.now;
+        _clock = clock ?? DateTime.now,
+        _foregroundProbe = foreground;
 
   final Future<ApiResult<EpisodePageRead>> Function(DateTime, DateTime, {String? cursor}) _fetchPage;
   List<Episode> _homeEpisodes = const [];
@@ -265,7 +268,21 @@ class EpisodeProvider extends ChangeNotifier {
         : Duration(seconds: seconds > homeHoldMaxDelay.inSeconds ? homeHoldMaxDelay.inSeconds : seconds);
     _homeHoldAttempts++;
     final ids = eligible.map((e) => e.id).toSet();
+    final hold = _PausedHomeHold(from, to, key, generation, ids);
+    _ensureLifecycle();
+    // Nobody is looking at Home. Keep the attempt budget, but don't arm a timer that would
+    // wake the radio to re-read a page the lock screen cannot show.
+    if (!_inForeground) {
+      _pausedHold = hold;
+      _armedHold = null;
+      _homeHold?.cancel();
+      _homeHold = null;
+      return;
+    }
+    _pausedHold = null;
+    _armedHold = hold;
     _homeHold = Timer(delay, () {
+      _armedHold = null;
       _ensureOwner();
       if (key == _homeKey && generation == _homeGeneration) {
         unawaited(_refreshHome(from, to, force: true, bootstrap: false, heldIds: ids));
@@ -514,6 +531,95 @@ class EpisodeProvider extends ChangeNotifier {
   int _generation = 0;
   bool _wrappingUp = false;
   bool get wrappingUp => _wrappingUp;
+  final bool Function()? _foregroundProbe;
+  bool _observingLifecycle = false;
+  bool _refreshLiveOnResume = false;
+  Future<void>? _liveRead;
+  _PausedHomeHold? _armedHold;
+  _PausedHomeHold? _pausedHold;
+  Completer<void>? _foregroundWait;
+
+  bool get _inForeground {
+    final probe = _foregroundProbe;
+    if (probe != null) return probe();
+    final state = WidgetsBinding.instance.lifecycleState;
+    return state == null || state == AppLifecycleState.resumed;
+  }
+
+  void _ensureLifecycle() {
+    if (_foregroundProbe != null || _observingLifecycle || _disposed) return;
+    _observingLifecycle = true;
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _onForeground(state == AppLifecycleState.resumed);
+  }
+
+  @visibleForTesting
+  void debugApplyPollForeground() => _onForeground(_inForeground);
+
+  void _onForeground(bool foreground) {
+    if (_disposed) return;
+    if (!foreground) {
+      final wasPolling = _poll != null;
+      _poll?.cancel();
+      _poll = null;
+      _scheduled = null;
+      if (wasPolling || _watchers > 0) _refreshLiveOnResume = true;
+      _pauseHomeHold();
+      return;
+    }
+    _releaseForegroundWaiters();
+    _resumeHomeHold();
+    if (_watchers > 0) {
+      _refreshLiveOnResume = false;
+      _restartPoll();
+      unawaited(refreshLive());
+      return;
+    }
+    if (_refreshLiveOnResume) {
+      _refreshLiveOnResume = false;
+      unawaited(refreshLive());
+    }
+  }
+
+  void _restartPoll() {
+    if (_disposed || _watchers == 0 || !_inForeground) return;
+    _poll?.cancel();
+    _scheduled = _interval;
+    _poll = Timer.periodic(_interval, (_) => unawaited(refreshLive()));
+  }
+
+  void _pauseHomeHold() {
+    _homeHold?.cancel();
+    _homeHold = null;
+    if (_armedHold != null) {
+      _pausedHold = _armedHold;
+      _armedHold = null;
+    }
+  }
+
+  void _resumeHomeHold() {
+    final paused = _pausedHold;
+    if (paused == null) return;
+    _pausedHold = null;
+    _armedHold = null;
+    if (paused.key != _homeKey || paused.generation != _homeGeneration) return;
+    unawaited(_refreshHome(paused.from, paused.to, force: true, bootstrap: false, heldIds: paused.ids));
+  }
+
+  Future<void> _waitUntilForeground() {
+    if (_inForeground || _disposed) return Future.value();
+    return (_foregroundWait ??= Completer<void>()).future;
+  }
+
+  void _releaseForegroundWaiters() {
+    final waiter = _foregroundWait;
+    _foregroundWait = null;
+    if (waiter != null && !waiter.isCompleted) waiter.complete();
+  }
 
   /// Episodes the person ended. Until the server closes one at once, it can still read as live for
   /// a few minutes; it must never come back as the live row.
@@ -522,7 +628,10 @@ class EpisodeProvider extends ChangeNotifier {
   DateTime now() => _clock();
 
   /// Re-reads the live episode. A failed read keeps what was shown; a 404 means no episodes here.
-  Future<void> refreshLive() async {
+  ///
+  /// Overlapping callers share one GET. A background caller does not start one: the live row is
+  /// covered, and the next visible frame reads once.
+  Future<void> refreshLive() {
     _ensureOwner();
     if (_off) {
       // Episodes are retired for this account (or the switch has not answered yet): drop anything an
@@ -534,8 +643,28 @@ class EpisodeProvider extends ChangeNotifier {
         invalidateHome();
         notifyListeners();
       }
-      return;
+      return Future.value();
     }
+    if (!_inForeground) {
+      _ensureLifecycle();
+      if (_watchers > 0) _refreshLiveOnResume = true;
+      _poll?.cancel();
+      _poll = null;
+      _scheduled = null;
+      return _liveRead ?? Future.value();
+    }
+    final pending = _liveRead;
+    if (pending != null) return pending;
+    final read = _readLive();
+    late final Future<void> tracked;
+    tracked = read.whenComplete(() {
+      if (identical(_liveRead, tracked)) _liveRead = null;
+    });
+    _liveRead = tracked;
+    return tracked;
+  }
+
+  Future<void> _readLive() async {
     final uid = _ownerUid;
     final generation = ++_generation;
     final result = await _fetchLive();
@@ -571,7 +700,15 @@ class EpisodeProvider extends ChangeNotifier {
   Duration? _scheduled;
 
   void _reschedule() {
-    if (_disposed || _watchers == 0 || _scheduled == _interval) return;
+    if (_disposed || _watchers == 0) return;
+    if (!_inForeground) {
+      _poll?.cancel();
+      _poll = null;
+      _scheduled = null;
+      _refreshLiveOnResume = true;
+      return;
+    }
+    if (_scheduled == _interval) return;
     _poll?.cancel();
     _scheduled = _interval;
     _poll = Timer.periodic(_interval, (_) => unawaited(refreshLive()));
@@ -649,6 +786,11 @@ class EpisodeProvider extends ChangeNotifier {
     final deadline = _clock().add(const Duration(seconds: 45));
     Episode? episode;
     for (var attempt = 0; attempt <= openComposePolls && active(); attempt++) {
+      if (!_inForeground) {
+        _ensureLifecycle();
+        await _waitUntilForeground();
+        if (!active()) return null;
+      }
       if (attempt > 0) {
         await Future<void>.delayed(openComposePollInterval);
         if (!active() || !_clock().isBefore(deadline)) break;
@@ -705,6 +847,14 @@ class EpisodeProvider extends ChangeNotifier {
   /// Starts polling while at least one live surface is on screen.
   void watch() {
     _watchers++;
+    _ensureLifecycle();
+    if (!_inForeground) {
+      _refreshLiveOnResume = true;
+      _poll?.cancel();
+      _poll = null;
+      _scheduled = null;
+      return;
+    }
     if (_watchers == 1) {
       unawaited(refreshLive());
       _scheduled = _interval;
@@ -719,6 +869,7 @@ class EpisodeProvider extends ChangeNotifier {
       _poll?.cancel();
       _poll = null;
       _scheduled = null;
+      _refreshLiveOnResume = false;
     }
   }
 
@@ -804,8 +955,22 @@ class EpisodeProvider extends ChangeNotifier {
   void dispose() {
     _homeHold?.cancel();
     _disposed = true;
+    _releaseForegroundWaiters();
+    if (_observingLifecycle) {
+      WidgetsBinding.instance.removeObserver(this);
+      _observingLifecycle = false;
+    }
     _homeConversations?.removeListener(_syncHomeVisibility);
     _poll?.cancel();
     super.dispose();
   }
+}
+
+class _PausedHomeHold {
+  const _PausedHomeHold(this.from, this.to, this.key, this.generation, this.ids);
+  final DateTime from;
+  final DateTime to;
+  final String key;
+  final int generation;
+  final Set<String> ids;
 }

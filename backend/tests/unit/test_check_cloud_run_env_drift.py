@@ -64,6 +64,7 @@ def test_drift_check_separates_allowlisted_keys_on_prod_manifest(checker, prod_d
             'backend-sync': {
                 'env': [
                     *({'name': k, 'value': 'v'} for k in sorted(prod_declared['backend-sync'])),
+                    {'name': 'OMI_BACKEND_SYNC_WORKERS', 'value': '2'},
                     {'name': 'FAIR_USE_EXEMPT_UIDS', 'value': 'sensitive-uid-123'},
                     {'name': 'SYNC_BACKFILL_ORDER_UID_ALLOWLIST', 'value': 'sensitive-uid-123'},
                     {'name': 'SYNC_DURABLE_REDRIVE_GUARD', 'value': 'true'},
@@ -101,6 +102,7 @@ def test_drift_check_separates_allowlisted_keys_on_prod_manifest(checker, prod_d
     assert by_service['backend'].unallowlisted_live_only == ()
     assert by_service['backend-sync'].allowlisted_live_only == (
         'FAIR_USE_EXEMPT_UIDS',
+        'OMI_BACKEND_SYNC_WORKERS',
         'SYNC_BACKFILL_ORDER_UID_ALLOWLIST',
     )
     assert by_service['backend-sync'].unallowlisted_live_only == ()

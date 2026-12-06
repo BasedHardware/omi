@@ -496,13 +496,27 @@ def run_closing_fails(stack: Stack, timing: Timing) -> dict:
     read, as before. The pace is carried by the rule's payload."""
     cells = [('clean', True, 2), ('clean', True, 2), ('clean', False, 2), ('clean', False, 2)]
     plan = small_plan(stack.run, timing, cells, spacing=3.0)
+    discovery_unit = plan['units'][0]['sid']
     pace = timing.stock_interval if timing.tick else STARTING_PACE_SECONDS
     backoff = COMPRESSED_BACKOFF_SECONDS if timing.tick else BACKOFF_SECONDS
-    fault = {'fail_first_close': True, **({'backoff_base': backoff} if timing.tick else {})}
+    fault = {
+        'fail_first_close': True,
+        'discover_first_close': discovery_unit,
+        **({'backoff_base': backoff} if timing.tick else {}),
+    }
     world = boot(stack, 'closingfails', timing, plan, faults=(fault,), pace_seconds=pace)
     started = world.go()
     seen = wait_units(world, plan, scenario_budget(timing), every=poll_every(timing))
-    return finish(world, plan, timing, progress=seen, started=started, pace_seconds=pace, backoff_seconds=backoff)
+    return finish(
+        world,
+        plan,
+        timing,
+        progress=seen,
+        started=started,
+        pace_seconds=pace,
+        backoff_seconds=backoff,
+        discovery_unit=discovery_unit,
+    )
 
 
 SCENARIOS = {

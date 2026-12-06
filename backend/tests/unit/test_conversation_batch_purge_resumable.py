@@ -268,6 +268,52 @@ def test_crash_between_dependents_and_bindings_resumes_from_the_segment_records(
     assert _obligation(tombstone_db, 'c1') is None
 
 
+def test_shared_intake_survives_a_partial_purge_without_the_purged_unit(
+    owner, tombstone_db, armed, dispatch, fast_clock
+):
+    """(a) A capture_span intake shared with another conversation keeps that conversation's unit."""
+    plane = owner.plane()
+    plane.add('jobs', 'a', conversation_id='c1', priority=1, duration_seconds=40)
+    plane.add('results', 'a', conversation_id='c1', segment_id='a')
+    plane.add('jobs', 'b', conversation_id='c2', priority=1, duration_seconds=30)
+    plane.add(
+        'intakes',
+        'i1',
+        conversation_id=None,
+        content_id='content',
+        lane='backfill',
+        segment_ids=['a', 'b'],
+        total_audio_seconds=70,
+        repair_languages={'a': {'stt_language': 'de'}, 'b': {'stt_language': 'en'}},
+        frame_outcome_text_v1={'a': {'0': {'of': 1, 'uri': 'gs://bucket/owners/result-a', 'spans': [0, 1]}}},
+    )
+    deletion_batch_purge.reconcile_conversation_batch_purges()
+    assert _run(armed, 1) == 'purged'
+    intake = plane.doc('intakes', 'i1')
+    assert intake is not None
+    assert intake['segment_ids'] == ['b'] and intake['total_audio_seconds'] == 30
+    assert intake['repair_languages'] == {'b': {'stt_language': 'en'}}
+    assert 'frame_outcome_text_v1' not in intake
+    assert intake['content_id'] == 'content' and intake['lane'] == 'backfill'
+    assert plane.doc('jobs', 'a') is None and plane.doc('jobs', 'b') is not None
+    assert ('jobs', 'b') not in plane.erased and ('jobs', 'a') in plane.erased
+    # A trimmed intake deletes no object: its upload-level references are shared with the survivor.
+    assert plane.objects == []
+    assert _segments(tombstone_db, armed, NS) == [] and _obligation(tombstone_db, 'c1') is None
+
+
+def test_intake_whose_units_are_all_purged_is_still_deleted(owner, tombstone_db, armed, dispatch, fast_clock):
+    """(b) Every unit of the intake belongs to the purged conversation: the row is deleted as before."""
+    plane = owner.plane()
+    plane.add('jobs', 'a', conversation_id='c1', priority=1, duration_seconds=40)
+    plane.add('jobs', 'b', conversation_id='c1', priority=1, duration_seconds=30)
+    plane.add('intakes', 'i1', conversation_id=None, segment_ids=['a', 'b'], total_audio_seconds=70)
+    deletion_batch_purge.reconcile_conversation_batch_purges()
+    assert _run(armed, 1) == 'purged'
+    assert plane.doc('intakes', 'i1') is None
+    assert plane.doc('jobs', 'a') is None and plane.doc('jobs', 'b') is None
+
+
 def test_completion_is_refused_while_segment_work_is_still_recorded(monkeypatch, tombstone_db, armed, dispatch):
     monkeypatch.setattr(purge_jobs, 'assert_account_deletion_permitted', lambda *a, **k: None)
     monkeypatch.setattr(purge, 'purge_conversation', lambda *a, **k: 0)

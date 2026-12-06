@@ -12,7 +12,7 @@
 /// | A text action | `OmiButton` (`.secondary`, `.destructive`, `.tertiary`; `size: OmiButtonSize.compact`) |
 /// | An icon-only action | `OmiIconButton(icon:, label:, onPressed:)` / `OmiIconButton.filled` |
 /// | A spinner | `OmiSpinner` |
-/// | Live / background-work state on a glyph | `OmiLiveDot` (green only while live), `OmiActivityRing` (sync ring, no text) |
+/// | Live / background-work state on a glyph | `OmiLiveDot` (green only while live), `OmiActivityRing` (activity ring, no text; never around a device image) |
 /// | Empty / failed / first-load page body | `OmiEmptyState`, `OmiErrorState`, `OmiLoadingState` |
 /// | Settings | `OmiSettingsGroup` of `OmiSettingsRow` / `OmiSettingsRow.toggle`, `OmiSectionHeader`, `OmiSwitch` |
 /// | Search | `OmiSearchField(placeholder:)` |

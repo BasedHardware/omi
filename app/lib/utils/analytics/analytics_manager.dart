@@ -12,6 +12,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import 'package:omi/backend/http/api/flags.dart';
@@ -39,11 +40,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import 'package:omi/utils/debugging/crashlytics_manager.dart';
 import 'package:omi/services/telemetry/client_telemetry.dart';
+import 'package:omi/services/telemetry/client_telemetry_flags.dart';
 import 'package:omi/utils/analytics/background_checkpoint_store.dart';
 
 part 'analytics_flag_reader.dart';
 
 enum ProductErrorKind { flutterFramework, uncaughtDart, startup }
+
+/// Forwards only a real resume. An injected foreground override owns the tests, so a
+/// binding event must not flush a queue the test is holding.
+class _AnalyticsForegroundObserver with WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (AnalyticsManager._foregroundOverride != null) return;
+    if (state == AppLifecycleState.resumed) AnalyticsManager._onAnalyticsForeground();
+  }
+}
 
 class AnalyticsManager {
   static final AnalyticsManager _instance = AnalyticsManager._internal();
@@ -63,6 +75,17 @@ class AnalyticsManager {
   static bool _flushScheduled = false;
   static bool _flushInProgress = false;
   static Timer? _retryTimer;
+  static Timer? _backgroundFlushTimer;
+  static bool? _foregroundOverride;
+  static bool _analyticsLifecycleObserved = false;
+  static final WidgetsBindingObserver _analyticsLifecycleObserver = _AnalyticsForegroundObserver();
+
+  /// One safety delivery while the app stays backgrounded in profile/release. Debug and tests
+  /// hold the queue with no timer: a real [Timer] fails widget tests that pause the binding.
+  /// The phone's radio tail is about 12s, so a per-event flush during capture keeps it awake.
+  @visibleForTesting
+  static const Duration backgroundFlushDelay = Duration(minutes: 2);
+
   static int _droppedEvents = 0;
   static Map<String, Object> _globalEventProperties = {'app_platform': _mobilePlatformName};
 
@@ -337,6 +360,19 @@ class AnalyticsManager {
   @visibleForTesting
   static Duration retryDelayForTesting(int attempts) => _retryDelayForAttempt(attempts);
 
+  /// `null` clears the override and follows the binding again. `false` holds delivery until
+  /// the next `true`, without dropping the queued events.
+  @visibleForTesting
+  static void debugSetForeground(bool? foreground) {
+    final wasForeground = _analyticsInForeground;
+    _foregroundOverride = foreground;
+    if (_analyticsInForeground == wasForeground) return;
+    if (_analyticsInForeground) _onAnalyticsForeground();
+  }
+
+  @visibleForTesting
+  static bool get debugBackgroundFlushArmed => _backgroundFlushTimer?.isActive ?? false;
+
   @visibleForTesting
   static void resetForTesting() {
     _adapter = null;
@@ -349,6 +385,13 @@ class AnalyticsManager {
     _flushInProgress = false;
     _retryTimer?.cancel();
     _retryTimer = null;
+    _backgroundFlushTimer?.cancel();
+    _backgroundFlushTimer = null;
+    _foregroundOverride = null;
+    if (_analyticsLifecycleObserved) {
+      WidgetsBinding.instance.removeObserver(_analyticsLifecycleObserver);
+      _analyticsLifecycleObserved = false;
+    }
     _droppedEvents = 0;
     _globalEventProperties = {'app_platform': _mobilePlatformName};
     _analyticsReady = false;
@@ -411,6 +454,8 @@ class AnalyticsManager {
       'Calendar Enabled': _preferences.calendarEnabled,
       'Primary Language': _preferences.userPrimaryLanguage,
       'Authorized Storing Recordings': _preferences.permissionStoreRecordingsEnabled,
+      if (PlatformService.isIOS || PlatformService.isAndroid)
+        'auto_sync_offline_recordings': _preferences.autoSyncOfflineRecordings,
     });
   }
 
@@ -525,11 +570,12 @@ class AnalyticsManager {
     });
   }
 
-  void optOutTracking() {
+  Future<void> optOutTracking() async {
     _consentRevision++;
     _trackingEnabled = false;
+    final revokeTiming = _preferences.saveInt('chunk_diagnostics_revoked_at', DateTime.now().millisecondsSinceEpoch);
     _trackingConsent.value = false;
-    unawaited(_persistTrackingPreference(false));
+    final persistConsent = _persistTrackingPreference(false);
     _identityEpoch++;
     unawaited(_preferences.saveInt('device_health_identity_epoch', _identityEpoch));
     unawaited(DeviceHealthTelemetry.syncPolicy(enabled: false, retire: true));
@@ -546,6 +592,7 @@ class AnalyticsManager {
       } catch (_) {}
       unawaited(_clearPersonPropertyCache());
     });
+    await Future.wait([revokeTiming, persistConsent]);
   }
 
   void identify({String? authMethod, DateTime? userCreatedAt, String userRole = 'member'}) {
@@ -652,11 +699,24 @@ class AnalyticsManager {
     return true;
   }
 
+  static bool get deviceSignalTrackingEnabled =>
+      ClientTelemetryFlags.migrationEnabled &&
+      PlatformService.isAnalyticsSupported &&
+      _trackingEnabled &&
+      (_consentRevision != 0 || _preferences.getBool('product_analytics_enabled', defaultValue: true));
+
+  static void mirrorDeviceSignal(String eventName, Map<String, dynamic>? properties) {
+    if (!deviceSignalTrackingEnabled) return;
+    ClientTelemetry.instance.observeDeviceSignal(eventName, properties);
+  }
+
   void track(String eventName, {Map<String, dynamic>? properties}) => _track(eventName, properties);
   void _track(String eventName, Map<String, dynamic>? properties, [DateTime? occurredAt]) =>
       PlatformService.executeIfSupported(PlatformService.isAnalyticsSupported, () {
         final adapter = _adapter;
-        if (adapter == null || !_trackingEnabled) return;
+        if (!_trackingEnabled) return;
+        mirrorDeviceSignal(eventName, properties);
+        if (adapter == null) return;
         final props = <String, Object>{};
         final ownedKeys = properties?.keys.toSet() ?? <String>{};
         if (properties != null) {
@@ -704,7 +764,57 @@ class AnalyticsManager {
     _scheduleFlush();
   }
 
+  static bool get _analyticsInForeground {
+    final override = _foregroundOverride;
+    if (override != null) return override;
+    final state = _bindingLifecycle();
+    return state == null || state == AppLifecycleState.resumed;
+  }
+
+  static AppLifecycleState? _bindingLifecycle() {
+    try {
+      return WidgetsBinding.instance.lifecycleState;
+    } on Object {
+      // No binding yet (early startup, a bare unit test): deliver, matching a visible app.
+      return null;
+    }
+  }
+
+  static void _ensureAnalyticsLifecycle() {
+    if (_analyticsLifecycleObserved) return;
+    try {
+      WidgetsBinding.instance.addObserver(_analyticsLifecycleObserver);
+      _analyticsLifecycleObserved = true;
+    } on Object {
+      // Delivery still follows [_analyticsInForeground] when there is no binding.
+    }
+  }
+
+  static void _onAnalyticsForeground() {
+    _backgroundFlushTimer?.cancel();
+    _backgroundFlushTimer = null;
+    if (_queuedEvents.isNotEmpty) _scheduleFlush();
+  }
+
+  static void _armBackgroundSafetyFlush() {
+    // flutter test runs in debug. A two-minute timer there is a pending-timer failure.
+    if (kDebugMode) return;
+    if (_backgroundFlushTimer?.isActive ?? false) return;
+    if (_queuedEvents.isEmpty) return;
+    _backgroundFlushTimer = Timer(backgroundFlushDelay, () {
+      _backgroundFlushTimer = null;
+      unawaited(_flushQueuedEvents());
+    });
+  }
+
   static void _scheduleFlush() {
+    _ensureAnalyticsLifecycle();
+    if (!_analyticsInForeground) {
+      _armBackgroundSafetyFlush();
+      return;
+    }
+    _backgroundFlushTimer?.cancel();
+    _backgroundFlushTimer = null;
     if (_flushScheduled || _flushInProgress || (_retryTimer?.isActive ?? false)) return;
     _flushScheduled = true;
     unawaited(
@@ -720,6 +830,8 @@ class AnalyticsManager {
     if (force) {
       _retryTimer?.cancel();
       _retryTimer = null;
+      _backgroundFlushTimer?.cancel();
+      _backgroundFlushTimer = null;
     } else if (_retryTimer?.isActive ?? false) {
       return;
     }
@@ -1694,6 +1806,51 @@ class AnalyticsManager {
           ),
         ),
       );
+
+  void checkoutOpened(
+          {required String plan,
+          required String billingInterval,
+          required String source,
+          required CheckoutOpenedProvider provider}) =>
+      const TypedEvents().emit(
+        CheckoutOpened(
+          provider: provider,
+          plan: _closedEnum(
+            CheckoutOpenedPlan.values,
+            _planWire(plan),
+            CheckoutOpenedPlan.unknown,
+            (value) => value.wireName,
+          ),
+          billingInterval: _closedEnum(
+            CheckoutOpenedBillingInterval.values,
+            _intervalWire(billingInterval),
+            CheckoutOpenedBillingInterval.unknown,
+            (value) => value.wireName,
+          ),
+          source: _closedEnum(
+            CheckoutOpenedSource.values,
+            source,
+            CheckoutOpenedSource.unknown,
+            (value) => value.wireName,
+          ),
+        ),
+      );
+
+  void allowanceBlockShown({
+    required AllowanceBlockShownSource source,
+    required String currentPlan,
+    required AllowanceBlockShownReason reason,
+  }) =>
+      const TypedEvents().emit(AllowanceBlockShown(
+        source: source,
+        currentPlan: _closedEnum(
+          AllowanceBlockShownCurrentPlan.values,
+          _planWire(currentPlan),
+          AllowanceBlockShownCurrentPlan.unknown,
+          (value) => value.wireName,
+        ),
+        reason: reason,
+      ));
 
   void upgradeSucceeded({required String previousPlan, required String newPlan, required String billingInterval}) {
     const TypedEvents().emit(
