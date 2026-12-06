@@ -4,16 +4,18 @@ from functools import partial
 
 from fastapi.responses import JSONResponse
 
+from config.batch_pipeline import known_unsupported_batch_language
 from config.batch_pipeline_vendor_overflow import overflow_enabled, overflow_priorities
 from config.policy import BatchUnitPolicy
 from database.batch_pipeline_store import FirestoreStore
 from utils.batch_pipeline import gpu_overflow
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.batch_pipeline.future_capture_decode import decode_future_units
-from utils.batch_pipeline.provider_stt_admission import SttRoute
+from utils.batch_pipeline.provider_stt_admission import SttRoute, resolve_route
 from utils.batch_pipeline.route_selection import overflow_language as route_overflow_language, select_route
+from utils.sync.clock_run import ESTIMATED_POLICY
 from utils.sync.legacy_dark import LegacySyncMode
-from utils.sync.receipt_clock import POLICY as FUTURE_CLOCK_POLICY, ESTIMATED_POLICY
+from utils.sync.receipt_clock import POLICY as FUTURE_CLOCK_POLICY
 
 
 def start_response(status: dict) -> JSONResponse:
@@ -77,6 +79,7 @@ def select_intake_route(
     store: FirestoreStore,
     priority: int,
     sync_predecessor: bool,
+    batch_owned: bool = False,
 ) -> tuple[SttRoute, bool, str | None]:
     """Restore immediate overflow at the backend-sync upload boundary only."""
     saturated = (
@@ -92,6 +95,10 @@ def select_intake_route(
         vendor_eligible=vendor_table and mode is not LegacySyncMode.ON,
         immediate_gpu_overflow=saturated,
     )
+    if known_unsupported_batch_language(language):
+        route = decision.route if decision.route.stt_route == 'provider' else resolve_route(language, byok=byok)
+        if route.stt_route == 'provider' and (mode is not LegacySyncMode.ON or batch_owned):
+            return route, True, None
     provider = mode is not LegacySyncMode.ON and decision.route.stt_route == 'provider'
     deferred = (
         None

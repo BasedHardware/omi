@@ -22,6 +22,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 # Variable-margin goal, shared with lib/wall-cost.ts (VARIABLE_MARGIN_TARGET).
 MARGIN_GOAL_PCT = json.loads((HERE.parent / "lib/omi-tv-goals.json").read_text())["variableMarginTargetPct"]
+# Prod Fixed Cloud guardrail target (Option A, David 2026-12-06, anx event:ev-aab136ddcc16006be237).
+FIXED_CLOUD_GOAL_USD = 500
 GOAL_COST = f"{MARGIN_GOAL_PCT:g}% target cost"
 DS = {"type": "yesoreyeram-infinity-datasource", "uid": "omi-admin-api"}
 BASE = "http://127.0.0.1:8899/api/omi/stats/wall/series"
@@ -426,10 +428,23 @@ def columns():
         (1, margin_source_line()),
         (8, margin_by_plan()),
     ]
+    health_stat = stat(
+        "Health",
+        "${healthHelp}",
+        [("headline", "fixedCloud", "Fixed cloud", "currencyUSD", 0),
+         ("uptime", "headline", "Uptime", "percent", 1)],
+    )
+    # Mode-aware displayName: "Fixed cloud" in ledger mode, "All-in/day" in legacy rollback mode.
+    health_stat["fieldConfig"]["overrides"][0]["properties"][0] = {"id": "displayName", "value": "${costLabel}"}
+    health_stat["fieldConfig"]["overrides"][0]["properties"].extend([
+        {"id": "color", "value": {"mode": "thresholds"}},
+        {"id": "thresholds", "value": {"mode": "absolute", "steps": [
+            {"color": STATUS_GOOD, "value": None},
+            {"color": STATUS_BAD, "value": FIXED_CLOUD_GOAL_USD},
+        ]}},
+    ])
     health = [
-        stat("Health", "${healthHelp}",
-             [("headline", "netCost", "All-in/day", "currencyUSD", 2),
-              ("uptime", "headline", "Uptime", "percent", 1)]),
+        health_stat,
         (12, cost_vs_revenue()),
         (10, chart("Uptime by journey",
                    UPTIME + "One point per UTC day (that day's settled attempts); the white line is all journeys "
@@ -500,16 +515,17 @@ def tooltip_only(name):
                 ("custom.hideFrom", {"legend": True, "tooltip": False, "viz": False}))
 
 
-VARIABLE_MARGIN = (f"Variable margin, reported (basis {LEDGER_BASIS}, ruling 2026-11-28): (revenue − variable cost) ÷ "
-                   "revenue over the trailing 7 days, from omi_finops.margin_daily, which reads the one ledger "
+VARIABLE_MARGIN = (f"Variable margin & Trial-adjusted variable margin (basis {LEDGER_BASIS}, Option A ruling 2026-12-06): "
+                   "(revenue − variable cost) ÷ revenue over the trailing 7 days, from omi_finops.margin_daily, which reads the one ledger "
                    "omi_finops.spend_daily. Variable cost = GCP usage (Firestore, Cloud Storage, Cloud Run, Compute), "
                    "pay-go Vertex/Gemini, OpenAI, Anthropic API, OpenRouter, Soniox, Deepgram, Modulate, Stripe fees on "
-                   "subscription charges and Pinecone. Fixed cost (the rest of GCP, product and engineering SaaS, "
-                   "non-GCP infra) is in the all-in margin, not here. Memo lines are never in either: Vertex "
-                   "provisioned throughput (PT), the development project's GCP, developer/agent tooling and "
-                   "company-overhead or one-time SaaS. Revenue = cash MRR, the Stripe "
-                   "plan book (margin_daily mrr_usd ÷ 30.44 a day); a trial-adjusted margin is only ever a labelled "
-                   "forecast, never this number. The big number is always the latest usable ledger day's 7-day "
+                   "subscription charges and Pinecone. Fixed cloud cost (the rest of prod GCP and Cloudflare/Hetzner) is tracked on "
+                   "the Health Fixed cloud/day guardrail (<$500/day). Memo lines are never in either: Vertex "
+                   "provisioned throughput (PT), the development project's GCP, developer/agent tooling and all SaaS "
+                   "lines (reviewed monthly in P&L). Variable uses cash MRR (margin_daily mrr_usd ÷ 30.44 a day); "
+                   "Trial-adj sits beside it crediting standard <=31d trialing subscriptions at rolling 60d cohort conversion rates "
+                   "(from 2026-11-08; trial-adjusted margin is only ever a labelled forecast beside cash MRR). "
+                   "The big number is always the latest usable ledger day's 7-day "
                    "margin. A day is usable when it is on the current basis, complete, its cost stack reconciles with "
                    "margin_daily within $0.01 (the rule that gaps Cost vs revenue) and its 7-day window is complete. "
                    "The line below says Settled and that date; a newer day that is not usable is named there as a "
@@ -518,7 +534,7 @@ VARIABLE_MARGIN = (f"Variable margin, reported (basis {LEDGER_BASIS}, ruling 202
                    "says Ledger unavailable. The hourly margin meter is not used. The sparkline is the daily 7-day "
                    f"series over 60 days, gapped on days that are not usable. Goal {MARGIN_GOAL_PCT:g}%: green at or "
                    "above, red below. The all-in 7-day margin and each day's own margin ride in the API "
-                   "(variableMargin allInMarginPct, dayMarginPct; variableMarginStatus).")
+                   "(variableMargin allInMarginPct, dayMarginPct, trialAdjustedMarginPct; variableMarginStatus).")
 
 # The pre-ledger definition, verbatim (what the tile shows under OMI_TV_COST_SOURCE=legacy).
 LEGACY_VARIABLE_MARGIN = ("Variable margin (approved 2026-10-24, definition 2026-10-23): (MRR − real monthly cost) ÷ MRR. "
@@ -542,13 +558,17 @@ LEGACY_VARIABLE_MARGIN = ("Variable margin (approved 2026-10-24, definition 2026
 
 
 def variable_margin_stat():
-    """The tile's big number: the latest margin % with the 60-day sparkline
-    behind it (Grafana draws the series history in the stat's background).
+    """The 2-stat Option A tile: Variable margin (cash MRR) and Trial-adjusted
+    variable margin side-by-side, each with its 60-day sparkline behind it.
     The reducer is `last`, NOT `lastNotNull`: a day without an MRR book
     snapshot nulls that day's margin, and the headline must show that absence
     (the explicit no-value marker) rather than an older non-null margin."""
     panel = {"type": "stat", "title": "Variable margin", "description": "${marginHelp}", "datasource": DS,
-             "targets": [target("health", "variableMargin", [("marginPct", "Variable margin", "number")])],
+             "targets": [target("health", "variableMargin", [
+                 ("marginPct", "Variable", "number"),
+                 ("trialAdjustedMarginPct", "Trial-adj", "number"),
+             ])],
+             "transformations": [organize(["Variable", "Trial-adj"])],
              "fieldConfig": {"defaults": {"unit": "percent", "decimals": 1, "noValue": "no margin",
                                           # Below the goal is red; at/above is green.
                                           "color": {"mode": "thresholds"},
@@ -557,8 +577,8 @@ def variable_margin_stat():
                                               {"color": STATUS_GOOD, "value": MARGIN_GOAL_PCT}]}},
                              "overrides": []},
              "options": {"reduceOptions": {"calcs": ["last"], "fields": "", "values": False},
-                         "textMode": "value", "colorMode": "value", "graphMode": "area",
-                         "justifyMode": "center", "orientation": "vertical", "wideLayout": False,
+                         "textMode": "value_and_name", "colorMode": "value", "graphMode": "area",
+                         "justifyMode": "center", "orientation": "horizontal", "wideLayout": False,
                          "showPercentChange": False,
                          "text": {"titleSize": STAT_LABEL_SIZE, "valueSize": STAT_VALUE_SIZE}},
              "timeFrom": "62d", "hideTimeOverride": True}
@@ -685,12 +705,13 @@ def variable_line():
     return o
 
 
-LEDGER_COST = ("Bars: the all-in cost of each settled ledger day, stacked variable first (GCP usage, LLM, STT, "
-               "Fees & Pinecone, then GCP fixed, SaaS & infra); a line the ledger cannot place by name stacks as "
-               "Other variable or Other fixed by its flags, never dropped. A day whose stack does not add up to "
+LEDGER_COST = ("Bars: the prod cloud cost of each settled ledger day (Option A, 2026-12-06), stacked variable first "
+               "(GCP usage, LLM, STT, Fees & Pinecone, then GCP fixed and Non-GCP infra Cloudflare/Hetzner); all SaaS "
+               "lines are memo (monthly P&L) and sit in Memo (not in totals). A line the ledger cannot place by name "
+               "stacks as Other variable or Other fixed by its flags, never dropped. A day whose stack does not add up to "
                "margin_daily's totals within $0.01 is a gap. White dashed line: variable cost. Violet line: "
                "revenue = margin_daily MRR (cash, the Stripe plan book) ÷ 30.44. Vendor detail, the memo lines "
-               "(PT, dev GCP, tooling) and the cross-check are in the tooltip only. An empty day is a gap: old "
+               "(PT, dev GCP, SaaS) and the cross-check are in the tooltip only. An empty day is a gap: old "
                "method, incomplete, unreconciled, or no 7-day margin yet (a day in its window is missing). This is "
                "the same usable-day rule as the Variable margin tile, so the chart and the tile never disagree "
                "about a day. When the ledger cannot be read or margin_daily returns no rows, the chart is empty "
@@ -714,8 +735,12 @@ def cost_vs_revenue():
     # (LLM, OpenAI, Anthropic, Revenue, All-in total) keep the legacy ones.
     legacy_names = {c["text"] for c in legacy["columns"]}
     panel["fieldConfig"]["overrides"] += [
-        o for o in [*[color(n, h) for _, n, h in COST_VARIABLE + COST_FIXED], variable_line(),
-                    *[cost_tooltip_detail(n) for _, n in COST_DETAIL + COST_MEMO]]
+        (prop("SaaS & infra", ("displayName", "Non-GCP infra"), ("color", {"mode": "fixed", "fixedColor": h}))
+         if n == "SaaS & infra" else color(n, h))
+        for _, n, h in COST_VARIABLE + COST_FIXED
+        if n not in legacy_names
+    ] + [
+        o for o in [variable_line(), *[cost_tooltip_detail(n) for _, n in COST_DETAIL + COST_MEMO]]
         if o["matcher"]["options"] not in legacy_names]
     # Organize does not order fields across two frames; merging first leaves
     # one frame (the inactive target has no fields), and the legacy render is
@@ -732,8 +757,9 @@ def cost_vs_revenue():
 # variable that picks the ledger text when the health series carries the
 # ledger-only `costSource` frame and the pre-ledger text, verbatim, otherwise.
 # The legacy API payload is unchanged (it never carries `costSource`).
-HEALTH_ALL_IN_DAY = ("All-in/day: the newest usable ledger day (the last bar of Cost vs revenue), variable + fixed; "
-                     "change vs the day before, relative %, up is bad. ")
+HEALTH_ALL_IN_DAY = (f"Fixed cloud/day (Option A guardrail, target <${FIXED_CLOUD_GOAL_USD}/d): the newest usable ledger "
+                     "day's prod fixed cloud spend (based-hardware fixed GCP + Cloudflare/Hetzner, zero Mercury SaaS); "
+                     "green under $500/day, red at or above; change vs the day before, relative %, up is bad. ")
 LEGACY_HEALTH_ALL_IN_DAY = ("All-in/day: the settled day D−2, every line of the all-in stack above (it excludes the "
                             "margin-only lines OpenRouter and Pinecone); relative % change, up is bad. ")
 
@@ -873,6 +899,15 @@ def funnel_row():
     return [(11, funnel), (7, weekly), (6, platforms)]
 
 
+def cost_label_variable():
+    """Mode-aware Health cost stat label: 'Fixed cloud' in ledger mode, 'All-in/day' in legacy rollback."""
+    return health_text_variable(
+        "costLabel",
+        help_selector("Fixed cloud", "All-in/day"),
+        "Health cost stat label for the serving cost model",
+    )
+
+
 def build_wall_board():
     panels = []
     for name, items in columns().items():
@@ -892,7 +927,8 @@ def build_wall_board():
         assert y == WALL_H, (name, y)  # every column fills the TV exactly, no scroll
     return _board("omi-tv-v2", "Omi TV · v3", panels,
                   "Growth → Activation → Retention → Revenue → Health. Stats above native charts; v2 metric definitions via /api/omi/stats/wall/series. Every chart's latest point is the stat above it. The data-through day is the line under Health.",
-                  [cost_title_variable(), *[help_variable(name, *texts) for name, texts in help_texts().items()]])
+                  [cost_title_variable(), cost_label_variable(),
+                   *[help_variable(name, *texts) for name, texts in help_texts().items()]])
 
 
 def build_funnel_board():

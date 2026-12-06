@@ -636,6 +636,7 @@ surfaces:
   - utils/llm/external_integrations.py::feature:external_structure
   - utils/llm/external_integrations.py::feature:daily_summary_simple
   - utils/llm/external_integrations.py::feature:daily_summary
+  - utils/conversations/v3/daily_synthesis.py::feature:daily_summary
   current_provider_model: get_llm('external_structure') / daily_summary*
   request_shape: parser chain and plain chat
   gateway_lane_capability_needed: generated omi:auto:external-structure lane

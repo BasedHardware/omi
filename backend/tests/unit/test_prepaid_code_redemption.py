@@ -506,6 +506,7 @@ def payment_router(monkeypatch):
         current_period_end=NOW + 30 * DAY,
     )
     monkeypatch.setattr(payment.users_db, 'get_user_subscription', lambda uid, **kwargs: row)
+    monkeypatch.setattr(payment.users_db, 'stripe_renewal_state', lambda uid: {})
     monkeypatch.setattr(payment.users_db, 'set_user_cancellation_feedback', lambda *a: pytest.fail('stored'))
     modified = []
 

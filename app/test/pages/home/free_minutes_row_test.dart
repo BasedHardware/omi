@@ -32,6 +32,7 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import '../../support/surface_render.dart';
 
 import '../../spine/c7_registry_test.dart' show RecordingAdapter;
 
@@ -166,8 +167,14 @@ ServerConversation _conversation(ConversationSource source) => ServerConversatio
     );
 
 final _row = find.byKey(const ValueKey('free_minutes_row'));
-final _upgrade = find.byKey(const ValueKey('free_minutes_upgrade'));
-final _dismiss = find.byKey(const ValueKey('free_minutes_dismiss'));
+final _upgrade = _row;
+
+/// Swipes the row away, toward the start, as a reader dismisses it.
+Future<void> _swipeAway(WidgetTester tester) async {
+  await tester.drag(_row, const Offset(-600, 0));
+  await tester.pumpAndSettle();
+}
+
 const _half = '150 of 300 free minutes used';
 const _most = '210 of 300 free minutes used';
 
@@ -287,6 +294,7 @@ Future<_Home> _pump(
 }
 
 void main() {
+  setUpAll(loadSurfaceRenderFonts);
   late RecordingAdapter analytics;
   late _Store store;
 
@@ -747,17 +755,15 @@ void main() {
     expect(find.text(_half), findsOneWidget);
     // The month ends at a UTC midnight; the row shows the day that is on this phone.
     expect(find.text('Resets ${DateFormat.MMMd('en').format(DateTime.utc(2027, 1, 1).toLocal())}'), findsOneWidget);
-    expect(tester.widget<OmiButton>(_upgrade).variant, OmiButtonVariant.secondary);
-    expect(tester.widget<OmiButton>(_upgrade).size, OmiButtonSize.compact);
-    expect(tester.getSize(_dismiss).shortestSide, greaterThanOrEqualTo(44));
-    expect(tester.widget<Text>(find.text(_half)).style?.fontSize, OmiType.body.fontSize);
-    // An ambient row: no card, tile or border of its own behind the text.
-    expect(
-        find.ancestor(of: find.text(_half), matching: find.byType(DecoratedBox)).evaluate().where((e) {
-          final decoration = (e.widget as DecoratedBox).decoration;
-          return decoration is BoxDecoration && decoration.color == OmiColors.surface1;
-        }),
-        isEmpty);
+    // A Home row: the month's use as a bar, a chevron, the whole row opens the plans.
+    expect(find.byType(OmiButton), findsNothing);
+    expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget);
+    expect(tester.widget<LinearProgressIndicator>(find.byKey(const ValueKey('free_minutes_bar'))).value, 0.5);
+    tester.view.physicalSize = const Size(402, 300);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pump();
+    await writeSurfaceRender(tester, 'home-row-free-minutes-light');
   });
 
   at('70% shows the row again with its own numbers; the limit shows nothing', (tester) async {
@@ -934,12 +940,9 @@ void main() {
     });
   }
 
-  at('the X opens nothing; Dismissed is counted once the row has left; 70% and next month return', (tester) async {
+  at('swiping it away opens nothing; Dismissed is counted once it has left; 70% and next month return', (tester) async {
     final home = await _pump(tester);
-    await tester.tap(_dismiss);
-    expect((await events(tester)).map((e) => e.$1), isNot(contains('Plan Minutes Warning Dismissed')),
-        reason: 'the row is still on screen');
-    await tester.pump();
+    await _swipeAway(tester);
 
     expect(_row, findsNothing);
     expect(home.opened, isEmpty);
@@ -952,8 +955,7 @@ void main() {
     home.usage.debugSetSubscription(_response(percent: 70));
     await tester.pump();
     expect(find.text(_most), findsOneWidget);
-    await tester.tap(_dismiss);
-    await tester.pump();
+    await _swipeAway(tester);
     expect(_row, findsNothing);
     expect((await events(tester)).where((e) => e.$1.endsWith('Dismissed')), [
       ('Plan Minutes Warning Dismissed', 50),
@@ -1008,8 +1010,7 @@ void main() {
 
   at('a December answer on hand in January is not shown, and a December dismissal does not carry over', (tester) async {
     final home = await _pump(tester);
-    await tester.tap(_dismiss);
-    await tester.pump();
+    await _swipeAway(tester);
     expect(_row, findsNothing);
 
     // The app comes back in January with the December answer still on hand.
@@ -1056,7 +1057,7 @@ void main() {
     expect(await events(tester), isEmpty);
   });
 
-  at('largest text stacks Upgrade under the copy, on screen, in light and dark', (tester) async {
+  at('largest text keeps the row on screen, in light and dark', (tester) async {
     tester.view.physicalSize = const Size(402, 874);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -1064,37 +1065,8 @@ void main() {
     for (final brightness in Brightness.values) {
       await _pump(tester, textScale: 3.2, brightness: brightness);
       expect(tester.takeException(), isNull);
-      final title = tester.getRect(find.text(_half));
-      final upgrade = tester.getRect(_upgrade);
-      expect(upgrade.top, greaterThanOrEqualTo(title.bottom));
-      expect(upgrade.right, lessThanOrEqualTo(402));
-      expect(tester.getRect(_dismiss).right, lessThanOrEqualTo(402));
+      expect(tester.getRect(_row).right, lessThanOrEqualTo(402));
     }
-  });
-
-  at('Upgrade sits beside the copy while the sentence fits in two lines, and under it when it does not', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    // The test font is one em a letter: the English sentence needs a wide row to stay in two lines.
-    tester.view.physicalSize = const Size(900, 874);
-    await _pump(tester);
-    var title = tester.getRect(find.text(_half)), upgrade = tester.getRect(_upgrade);
-    expect(upgrade.left, greaterThanOrEqualTo(title.right));
-    expect(upgrade.center.dy, inInclusiveRange(title.top, tester.getRect(_row).bottom));
-    expect(title.height, lessThan(OmiType.body.fontSize! * 3), reason: 'two lines at most');
-
-    // The same sentence at phone width would take more lines beside the button than under it.
-    tester.view.physicalSize = const Size(402, 874);
-    await _pump(tester);
-    expect(tester.takeException(), isNull);
-    title = tester.getRect(find.text(_half));
-    upgrade = tester.getRect(_upgrade);
-    expect(upgrade.top, greaterThanOrEqualTo(title.bottom));
-    expect(title.right, greaterThan(upgrade.left), reason: 'the copy has the row to itself');
-    expect(tester.getRect(_dismiss).size, const Size(44, 44));
   });
 
   at('long locales wrap without overflow at phone width, and Arabic mirrors the row', (tester) async {
@@ -1106,8 +1078,9 @@ void main() {
       await _pump(tester, locale: locale, response: _response(percent: 70));
       expect(tester.takeException(), isNull, reason: locale.languageCode);
       expect(_row, findsOneWidget);
-      final close = tester.getCenter(_dismiss).dx, action = tester.getCenter(_upgrade).dx;
-      expect(close < action, locale.languageCode == 'ar', reason: 'the X is at the end of the row');
+      final chevron = tester.getCenter(find.byIcon(Icons.chevron_right_rounded)).dx;
+      final title = tester.getCenter(find.byKey(const ValueKey('free_minutes_bar'))).dx;
+      expect(chevron < title, locale.languageCode == 'ar', reason: 'the chevron is at the end of the row');
     }
   });
 }

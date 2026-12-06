@@ -1,15 +1,12 @@
-"""Experiment ``receipt_finished_note`` (with ``receipt_long_poll``): the wait reads only finished jobs.
-
-Off (``receipt_long_poll`` alone) a finished job leaves no note and the wait re-reads every listed
-job when it starts, on each wake and when it expires. On, a finished job leaves a note before its
-wake, and the wait reads job state only for a job that a note or a wake names.
-"""
+"""Completion notes and paced recovery under the single receipt_long_poll rollout."""
 
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from fastapi import HTTPException
+from redis import exceptions as redis_errors
 
 from config import reliability_experiments
 from database import redis_db, sync_jobs
@@ -30,25 +27,21 @@ def select(monkeypatch, *names):
         monkeypatch.delenv(reliability_experiments.ENV, raising=False)
 
 
-def test_experiment_is_registered():
-    assert EXPERIMENT in reliability_experiments.EXPERIMENTS
-    assert LONG_POLL in reliability_experiments.EXPERIMENTS[EXPERIMENT]
-
-
 @pytest.mark.parametrize('on', [False, True])
 def test_finished_legacy_job_leaves_a_note_before_its_wake_only_with_the_experiment(monkeypatch, on):
-    select(monkeypatch, LONG_POLL, *([EXPERIMENT] if on else []))
+    select(monkeypatch, LONG_POLL if on else EXPERIMENT)
     redis = Mock()
     monkeypatch.setattr(sync_jobs, 'r', redis)
     sync_jobs._cleanup_terminal_segments('job-1', {'status': 'completed', 'uid': OWNER})
-    redis.publish.assert_called_once_with(sync_jobs.receipt_channel(OWNER), 'job-1')
     if on:
+        redis.publish.assert_called_once_with(sync_jobs.receipt_channel(OWNER), 'job-1')
         redis.set.assert_called_once_with(
             sync_jobs.receipt_note_key(OWNER, 'job-1'), '1', ex=sync_jobs.RECEIPT_NOTE_TTL_SECONDS
         )
         names = [call[0] for call in redis.method_calls]
         assert names.index('set') < names.index('publish')
     else:
+        redis.publish.assert_not_called()
         redis.set.assert_not_called()
 
 
@@ -61,9 +54,8 @@ def test_note_alone_changes_nothing_without_the_long_poll(monkeypatch):
     redis.publish.assert_not_called()
 
 
-@pytest.mark.parametrize('on', [False, True])
-def test_batch_completion_leaves_a_note_for_the_upload_and_each_coalesced_member(monkeypatch, on):
-    select(monkeypatch, LONG_POLL, *([EXPERIMENT] if on else []))
+def test_batch_completion_leaves_a_note_for_the_upload_and_each_coalesced_member(monkeypatch):
+    select(monkeypatch, LONG_POLL)
     redis = Mock()
     monkeypatch.setattr(sync_jobs, 'r', redis)
     binding = ProjectionBinding(OWNER, 'bp_target', 'content', ('segment',))
@@ -72,11 +64,11 @@ def test_batch_completion_leaves_a_note_for_the_upload_and_each_coalesced_member
     assert [call.args for call in redis.publish.call_args_list] == [(channel, 'bp_target'), (channel, 'bp_member')]
     noted = [call.args[0] for call in redis.set.call_args_list]
     expected = [sync_jobs.receipt_note_key(OWNER, 'bp_target'), sync_jobs.receipt_note_key(OWNER, 'bp_member')]
-    assert noted == (expected if on else [])
+    assert noted == expected
 
 
 def test_a_failed_note_does_not_fail_the_completion(monkeypatch):
-    select(monkeypatch, LONG_POLL, EXPERIMENT)
+    select(monkeypatch, LONG_POLL)
     redis = Mock()
     redis.set.side_effect = RuntimeError('synthetic redis outage')
     monkeypatch.setattr(sync_jobs, 'r', redis)
@@ -87,7 +79,7 @@ def test_a_failed_note_does_not_fail_the_completion(monkeypatch):
 class Wait:
     """The wait endpoint against a scripted Redis and a recording job-state reader."""
 
-    def __init__(self, monkeypatch, states, notes=()):
+    def __init__(self, monkeypatch, states, notes=(), *, fail_at=None, error=None):
         self.states, self.notes, self.reads = dict(states), set(notes), []
         self.listening, self.messages, self.note_checks = asyncio.Event(), asyncio.Queue(), []
         harness = self
@@ -104,6 +96,8 @@ class Wait:
                 harness.messages.put_nowait({'type': 'subscribe'})
 
             async def get_message(self, ignore_subscribe_messages=False, timeout=None):
+                if fail_at == 'wake' and ignore_subscribe_messages:
+                    raise error
                 if ignore_subscribe_messages:
                     harness.listening.set()
                 try:
@@ -115,6 +109,8 @@ class Wait:
             pubsub = Subscription
 
             async def mget(self, keys):
+                if fail_at == 'mget':
+                    raise error
                 harness.note_checks.append(list(keys))
                 wanted = {sync_jobs.receipt_note_key(OWNER, job) for job in harness.notes}
                 return ['1' if key in wanted else None for key in keys]
@@ -136,19 +132,23 @@ class Wait:
         monkeypatch.setattr(sync, 'run_blocking', run)
         monkeypatch.setattr(sync, 'account_deletion_blocks_user_work', lambda uid, fresh=False: False)
 
-    def start(self, *jobs):
+    def start(self, *jobs, version='1.0.601', polls_waiting_jobs=False):
         class Request:
+            headers = {'x-app-version': version} if version else {}
+
             async def is_disconnected(self):
                 return False
 
         return asyncio.create_task(
-            sync.wait_for_sync_receipts(SyncReceiptsWaitRequest(job_ids=list(jobs)), Request(), OWNER)
+            sync.wait_for_sync_receipts(
+                SyncReceiptsWaitRequest(job_ids=list(jobs), polls_waiting_jobs=polls_waiting_jobs), Request(), OWNER
+            )
         )
 
 
 @pytest.mark.asyncio
 async def test_start_reads_only_noted_jobs_and_a_wake_reads_only_the_job_it_names(monkeypatch):
-    select(monkeypatch, LONG_POLL, EXPERIMENT)
+    select(monkeypatch, LONG_POLL)
     wait = Wait(monkeypatch, {'a': 'queued', 'b': 'queued', 'c': 'queued'})
     waiter = wait.start('a', 'b', 'c')
     await asyncio.wait_for(wait.listening.wait(), 2)
@@ -165,7 +165,7 @@ async def test_start_reads_only_noted_jobs_and_a_wake_reads_only_the_job_it_name
 
 @pytest.mark.asyncio
 async def test_a_job_that_finished_before_the_wait_is_found_by_its_note(monkeypatch):
-    select(monkeypatch, LONG_POLL, EXPERIMENT)
+    select(monkeypatch, LONG_POLL)
     wait = Wait(monkeypatch, {'a': 'queued', 'b': 'completed', 'c': 'failed'}, notes={'b', 'c'})
     result = await asyncio.wait_for(wait.start('a', 'b', 'c'), 2)
     assert sorted(wait.reads) == ['b', 'c']
@@ -173,8 +173,18 @@ async def test_a_job_that_finished_before_the_wait_is_found_by_its_note(monkeypa
 
 
 @pytest.mark.asyncio
+async def test_unresolved_legacy_handle_hands_off_even_when_another_job_finishes(monkeypatch):
+    select(monkeypatch, LONG_POLL)
+    wait = Wait(monkeypatch, {'finished': 'completed', 'silent': 'processing'}, notes={'finished'})
+    result = await wait.start('silent', 'finished', version='1.0.600')
+    assert [receipt['job_id'] for receipt in result['receipts']] == ['finished']
+    assert result['fallback'] == ['silent']
+    assert wait.reads == ['finished']
+
+
+@pytest.mark.asyncio
 async def test_a_noted_job_whose_state_is_not_final_goes_to_the_paced_path(monkeypatch):
-    select(monkeypatch, LONG_POLL, EXPERIMENT)
+    select(monkeypatch, LONG_POLL)
     wait = Wait(monkeypatch, {'a': 'queued', 'b': 'processing'}, notes={'b'})
     result = await asyncio.wait_for(wait.start('a', 'b'), 2)
     assert wait.reads == ['b']
@@ -182,26 +192,90 @@ async def test_a_noted_job_whose_state_is_not_final_goes_to_the_paced_path(monke
 
 
 @pytest.mark.asyncio
-async def test_an_expired_wait_answers_empty_without_reading_job_state(monkeypatch):
-    select(monkeypatch, LONG_POLL, EXPERIMENT)
+@pytest.mark.parametrize(
+    ('version', 'declared_backstop', 'fallback'),
+    [
+        ('1.0.600', False, ['a', 'b']),
+        ('1.0.600+1634', False, ['a', 'b']),
+        ('1.0.601+1638', False, []),
+        ('1.0.601+unknown', False, ['a', 'b']),
+        (None, False, ['a', 'b']),
+        ('unknown', False, ['a', 'b']),
+        ('1.0.601', False, []),
+        ('1.1.0', False, []),
+        (None, True, []),
+    ],
+)
+async def test_expired_wait_returns_jobs_to_phones_without_a_backstop(
+    monkeypatch, version, declared_backstop, fallback
+):
+    select(monkeypatch, LONG_POLL)
     wait = Wait(monkeypatch, {'a': 'queued', 'b': 'queued'})
     clock = iter([0.0, 100.0])
     monkeypatch.setattr(sync, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
-    result = await asyncio.wait_for(wait.start('a', 'b'), 2)
-    assert result == {'receipts': [], 'fallback': []}
+    fence = Mock(return_value=False)
+    monkeypatch.setattr(sync, 'account_deletion_blocks_user_work', fence)
+    result = await asyncio.wait_for(wait.start('a', 'b', version=version, polls_waiting_jobs=declared_backstop), 2)
+    assert result == {'receipts': [], 'fallback': fallback}
+    assert fence.call_count == bool(fallback)
     assert wait.reads == []
 
 
+@pytest.mark.parametrize(
+    ('site', 'error'),
+    [
+        ('mget', RuntimeError('unable to perform operation on <TCPTransport closed=True>; the handler is closed')),
+        ('wake', redis_errors.ConnectionError('Connection reset by peer')),
+        ('mget', redis_errors.TimeoutError('Redis read timed out')),
+    ],
+)
+@pytest.mark.parametrize('fence', ['active', 'deleting', 'unavailable'])
 @pytest.mark.asyncio
-async def test_without_the_experiment_every_start_wake_and_expiry_reads_every_job(monkeypatch):
+async def test_transport_error_hands_off_requested_jobs_after_deletion_check(monkeypatch, site, error, fence):
     select(monkeypatch, LONG_POLL)
-    wait = Wait(monkeypatch, {'a': 'queued', 'b': 'queued'}, notes={'a', 'b'})
-    clock = iter([0.0, 1.0, 100.0])
-    monkeypatch.setattr(sync, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
-    waiter = wait.start('a', 'b')
-    await asyncio.wait_for(wait.listening.wait(), 2)
-    wait.messages.put_nowait({'type': 'message', 'data': 'a'})
-    result = await asyncio.wait_for(waiter, 2)
-    # Start, wake and expiry: three full reads of both jobs, and the notes are never consulted.
-    assert sorted(wait.reads) == ['a', 'a', 'a', 'b', 'b', 'b']
-    assert wait.note_checks == [] and result == {'receipts': [], 'fallback': []}
+    wait = Wait(monkeypatch, {}, fail_at=site, error=error)
+    check_deletion = Mock(
+        return_value=fence == 'deleting', side_effect=TimeoutError() if fence == 'unavailable' else None
+    )
+    monkeypatch.setattr(sync, 'account_deletion_blocks_user_work', check_deletion)
+    metric = Mock()
+    monkeypatch.setattr(sync, 'record_fallback', metric)
+    requested = [f'job-{i:02d}' for i in range(16)]
+    if fence == 'unavailable':
+        with pytest.raises(HTTPException) as exc:
+            await wait.start(*requested)
+        assert exc.value.status_code == 503
+    elif fence == 'deleting':
+        result = await wait.start(*requested)
+        assert result.status_code == 503 and b'job-' not in result.body
+    else:
+        assert await wait.start(*requested) == {'receipts': [], 'fallback': requested}
+        metric.assert_called_once_with(
+            component='sync_dispatch',
+            from_mode='receipt_wait',
+            to_mode='status_poll',
+            reason='timeout' if isinstance(error, redis_errors.TimeoutError) else 'connection_error',
+            outcome='degraded',
+        )
+    if fence != 'active':
+        metric.assert_not_called()
+    check_deletion.assert_called_once_with(OWNER, fresh=True)
+    assert wait.reads == []
+
+
+@pytest.mark.parametrize(
+    'kind',
+    [
+        RuntimeError,
+        redis_errors.AuthenticationError,
+        redis_errors.AuthorizationError,
+        redis_errors.BusyLoadingError,
+        redis_errors.MaxConnectionsError,
+    ],
+)
+@pytest.mark.asyncio
+async def test_non_transport_errors_are_reported(monkeypatch, kind):
+    select(monkeypatch, LONG_POLL)
+    wait = Wait(monkeypatch, {}, fail_at='mget', error=kind('unrelated failure'))
+    with pytest.raises(kind, match='unrelated failure'):
+        await wait.start('a')

@@ -103,6 +103,17 @@ def test_classify_byok_llm_error_ignores_transient_rate_limit():
     assert classify_byok_llm_error(_HTTPError("rate limit reached, retry later", 429)) is None
 
 
+@pytest.mark.parametrize(
+    ('failure_class', 'status_code'),
+    [('provider_402_omi_paid', 400), ('provider_429_omi_paid', 502)],
+)
+def test_classify_gateway_paid_quota_failure_classes(failure_class, status_code):
+    from utils.llm.byok_errors import classify_byok_llm_error
+
+    error = _HTTPError(f"provider request failed: {failure_class}", status_code)
+    assert classify_byok_llm_error(error) == 'quota'
+
+
 @patch('utils.llm.byok_errors.get_byok_uid', return_value='user-1')
 @patch('utils.llm.byok_errors.get_byok_key', return_value='sk-user')
 @patch('utils.llm.byok_errors._send_byok_llm_error_notification')

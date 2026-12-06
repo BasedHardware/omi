@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-update-gear-dot.png",
+      "platform": "mobile-ios",
+      "description": "Home header: the Settings gear carries an accent dot while a store update waits (header shown in isolation)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-update-settings-row.png",
+      "platform": "mobile-ios",
+      "description": "Settings (dark): Update Omi row at the top, 'Version 1.0.605 is ready', opens the store",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-update-settings-row-light.png",
+      "platform": "mobile-ios",
+      "description": "Settings (light): the same Update Omi row",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-update-toast.png",
+      "platform": "mobile-ios",
+      "description": "After two days or two versions behind: one offer toast, 'Omi 1.0.605 is ready' with Update, auto-hides after 6 s",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-update-required-sheet.png",
+      "platform": "mobile-ios",
+      "description": "A required update keeps the existing blocking sheet (unchanged)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

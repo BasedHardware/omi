@@ -132,7 +132,14 @@ def test_success_path_queues_rollup_without_blocking_raw_event(monkeypatch):
     fn, kwargs = queued[0]
     occurred_at = capture.call_args.kwargs['timestamp']
     assert fn is rollup.record_success
-    assert kwargs == {'uid': 'u', 'client': 'codex', 'tool': 'get_memories', 'initiator': 'user', 'now': kwargs['now']}
+    assert kwargs == {
+        'uid': 'u',
+        'client': 'codex',
+        'tool': 'get_memories',
+        'initiator': 'user',
+        'now': kwargs['now'],
+        'agent': 'unknown',
+    }
     # The UTC day comes from the success time, not from when the queued task runs.
     assert kwargs['now'].tzinfo is not None and kwargs['now'] == occurred_at
     monkeypatch.setenv(rollup.ENABLED_ENV, 'false')
@@ -232,3 +239,39 @@ async def test_sweeper_offloads_work_and_cancels(monkeypatch):
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
+
+
+def test_snapshot_reports_dominant_agent_without_changing_the_key(redis):
+    for at, agent in ((0, 'muse'), (60, 'muse'), (120, 'custom')):
+        assert rollup.record_success(
+            uid='u1',
+            client='unknown',
+            tool='get_memories',
+            initiator='user',
+            now=DAY + timedelta(seconds=at),
+            redis=redis,
+            clock_s=T0 + at,
+            agent=agent,
+        )
+    count, emitted = flush(redis, DAY + timedelta(days=1))
+    assert count == 1
+    props = emitted[0]['properties']
+    assert props['agent'] == 'muse' and props['agent_count'] == 2
+    assert props['raw_calls'] == 3 and props['schema_version'] == rollup.ROLLUP_SCHEMA_VERSION
+
+
+def test_snapshot_without_agent_labels_reads_unknown(redis):
+    assert record(redis, 0)
+    _, emitted = flush(redis, DAY + timedelta(days=1))
+    assert emitted[0]['properties']['agent'] == 'unknown'
+    assert emitted[0]['properties']['agent_count'] == 0
+
+
+def test_success_path_passes_a_bounded_agent_to_the_rollup(monkeypatch):
+    queued = []
+    monkeypatch.setattr(analytics, 'emit_product_event', Mock(return_value=True))
+    monkeypatch.setattr(analytics, 'submit_with_context', lambda executor, fn, **kw: queued.append(kw))
+    monkeypatch.delenv(rollup.ENABLED_ENV, raising=False)
+    analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex', agent='muse')
+    analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex', agent='Muse!')
+    assert [kw['agent'] for kw in queued] == ['muse', 'unknown']

@@ -90,7 +90,7 @@ It measures reaching Continue on the voice step, not a saved voice profile.
 | `Desktop Recording Stopped` | macOS desktop capture | Once when desktop transcription stops: [`PostHogManager.transcriptionStopped`](../../../desktop/macos/Desktop/Sources/PostHogManager.swift) | Closed `platform=macos` and non-negative `word_count`. A positive word count is a successful transcribed-speech output proxy; `Desktop Recording Started` alone is only an attempt. | Not alerted; successful capture-output numerator for the Omi TV usage panel. |
 | `Recording Completed` | Flutter mobile capture | Exactly once when a started phone-mic or pendant capture stops, including controller disposal: [`RecordingLifecycleTelemetry`](../../../app/lib/services/capture/recording_lifecycle_telemetry.dart) | Start-event fields plus non-negative `duration_seconds` and closed `reason=user_stopped|user_discarded|device_disconnected|mode_changed|pipeline_closed|unknown` (`user_discarded`: Undo on Home's recording bar). | Not alerted; terminal completion joined by `recording_id`. |
 | `Recording Start Failed` | Flutter mobile capture | Exactly once when an ID was prepared but capture could not start; no `Recording Started` event is emitted for that attempt: [`RecordingLifecycleTelemetry`](../../../app/lib/services/capture/recording_lifecycle_telemetry.dart) | `recording_id`, `recording_source`, and closed `failure_class=permission_denied|capture_unavailable|pipeline_unavailable|pipeline_closed|user_discarded|unknown`. No raw errors. | Not alerted; start-failure numerator joined by `recording_id`. |
-| `Recording Upload Started` | Flutter mobile offline-audio queue (iOS/Android) | Once after account-cutover and rate-limit admission, immediately before every `/v2/sync-local-files` request: [`SyncUploadGate.upload`](../../../app/lib/services/wals/sync_upload_gate.dart) | Opaque `upload_attempt_id`; `recording_id` when the WAL is already bound to a conversation; `file_count`, `total_bytes`, boolean `claims_live_capture`, and closed `upload_source=offline_audio_queue`. No filenames or paths. | Not alerted; denominator for upload completion/failure rate and latency. |
+| `Recording Upload Started` | Flutter mobile offline-audio queue (iOS/Android) | Once after account-cutover and rate-limit admission, immediately before every `/v2/sync-local-files` request: [`SyncUploadGate.upload`](../../../app/lib/services/wals/sync_upload_gate.dart) | Opaque `upload_attempt_id`; `recording_id` when the WAL is already bound to a conversation; `file_count`, `total_bytes`, boolean `claims_live_capture`, boolean `held_for_user` (a Transcribe Later recording the person sent, as opposed to automatic sync), and closed `upload_source=offline_audio_queue`. No filenames or paths. | Not alerted; denominator for upload completion/failure rate and latency. |
 | `Recording Upload Completed` | Flutter mobile offline-audio queue (iOS/Android) | Exactly once when an admitted upload request returns HTTP 200 (completed) or 202 (accepted): [`SyncUploadGate.upload`](../../../app/lib/services/wals/sync_upload_gate.dart) | Start-event fields plus `duration_seconds` and closed `result=accepted|completed`. | Not alerted; terminal success numerator joined by `upload_attempt_id`. |
 | `Recording Upload Failed` | Flutter mobile offline-audio queue (iOS/Android) | Exactly once when an admitted upload request throws; admission blocks do not masquerade as network attempts: [`SyncUploadGate.upload`](../../../app/lib/services/wals/sync_upload_gate.dart) | Start-event fields plus `duration_seconds` and closed `failure_class=rate_limited|timeout|network|authentication|server|unknown`. Never includes raw errors. | Not alerted; terminal failure numerator joined by `upload_attempt_id`. |
 | `Transcript Started` | Backend `/v4/listen` provider lane | Once, when an Omi-owned live STT attempt receives its first nontrivial audio frame: [`LiveSTTAttempt`](../../../backend/utils/observability/transcription.py) | `recording_id`, `conversation_id` when allocated, closed `transcription_source`, bounded `stt_provider`, configured `stt_model`, `transcript_language`, and bounded `app_platform`. `uid` is only the PostHog `distinct_id`. No transcript content. | Not alerted; live transcription denominator. |
@@ -161,7 +161,7 @@ David Zhang, 2026-11-23 (SCA-3665); budget under $500 a month.
 
 The ingestion config lives in
 [`contracts/analytics/posthog.json`](../../../contracts/analytics/posthog.json):
-the ordered Hog transformations (project `302298`), the keep-list, the 2%
+the ordered Hog transformations, the keep-list, the 2%
 default, warehouse syncs, the budget and price tiers, and one entry per event
 with its measured `est_events_per_day`, `identified`, `purpose` and `reader`.
 It is the source of truth; this page does not repeat its rates.
@@ -250,6 +250,22 @@ keep-list and take the 2% default, like the rest of the recording journey
 `Device Connected`), on the same `distinct_id` hash. Readers that count them
 weight by `omi_sample_pct`:
 
+Per-account capture frequency does not survive this sampling: reweighting
+restores counts, not which days one account captured. The server's
+`Capture Day Marked` (`backend/docs/server-product-telemetry.md`) exists for
+that: one row per account per captured UTC day. Readers that need "captured on
+N days" use it; readers that count captures keep the weights below. The
+keep-list lists it, so it is kept for every account from the apply that follows
+its PR.
+
+The new-account MCP set-up funnel (opened set-up, connected a client, retrieved)
+reads the mobile `Add MCP Server Opened`, `MCP Active` and `MCP Daily Activity`.
+`Add MCP Server Opened` is kept in full from the same apply. `MCP Active` (one
+row per account and client per UTC day) is kept in full from the apply that
+follows its own change. Before that apply it took the 2% default (since
+2026-10-17), so earlier account counts need the `omi_sample_pct` weight and the
+funnel's "connected" step reads low for earlier sign-up weeks.
+
 - Omi TV qualified actors (`activityQuery`, `mauOffsetsQuery` in
   `lib/wall-posthog.ts`): an actor seen only through saved captures counts
   100/pct; one with foreground or MCP activity counts once. Saved creators,
@@ -296,10 +312,11 @@ After step A, drift against the checked-in file should show only this event's
 keep-list and drop-stage input changes. At step B, plan and apply the
 checked-in file after the first full UTC day matches the raw-row reader.
 
-For the $660 waiver (David, 2026-11-23: `/flags` traffic from old builds such
-as Android 1.0.573 cannot be cut without user-visible flag fallbacks), four
-events with only presence checks or long-unviewed insights as readers also take
-the 2% default: `Rewind Screenshot Viewed`, `Battery Indicator Clicked`,
+The waiver cap is tracked in `contracts/analytics/posthog.json` (`budget.waiver`): it
+covers residual `/flags` requests from older mobile builds and returns to the target
+budget once those builds upgrade (see `budget.waiver.reason`). Separately, four events with only presence
+checks or long-unviewed insights as readers also take the 2% default:
+`Rewind Screenshot Viewed`, `Battery Indicator Clicked`,
 `Apple Reminders Sync Completed` and `Action Items Page Opened`.
 
 ### Sampled windows on 2026-10-17

@@ -532,6 +532,43 @@ def test_assigned_target_deletion_erases_jobs_artifacts_and_intake_mapping(state
     )
 
 
+def test_partial_conversation_purge_trims_a_shared_capture_span_intake(state):
+    """One upload's intake shared by two conversations' units: only the deleted conversation's unit leaves it."""
+    store, uid, user, purge, erased = state
+    queue = Scheduler(store)
+    queue.enqueue(work(uid, 'a', conversation='source'), 0)
+    queue.enqueue(replace(work(uid, 'b', conversation='kept'), duration_seconds=25), 0)
+    intake = store.client.collection(f'{store.namespace}_intakes').document('bp_shared')
+    intake.set(
+        {
+            'owner_key': privacy_owner_key(uid),
+            'owner_id': uid,
+            'content_id': 'content',
+            'conversation_id': None,
+            'segment_ids': ['a', 'b'],
+            'total_audio_seconds': 55,
+            'lane': 'backfill',
+            'repair_languages': {'a': {'stt_language': 'de'}, 'b': {'stt_language': 'en'}},
+            'frame_outcome_text_v1': {'a': {'0': {'of': 1, 'uri': 'gs://synthetic/result-a', 'spans': [0, 1]}}},
+        }
+    )
+    delete_source(user)
+    purge('source')
+    assert not store.client.collection(f'{store.namespace}_jobs').document('a').get().exists
+    assert store.client.collection(f'{store.namespace}_jobs').document('b').get().exists
+    row = intake.get().to_dict()
+    assert row['segment_ids'] == ['b'] and row['total_audio_seconds'] == 25
+    assert row['repair_languages'] == {'b': {'stt_language': 'en'}}
+    assert 'frame_outcome_text_v1' not in row
+    assert row['content_id'] == 'content' and row['lane'] == 'backfill'
+    # Replaying the purge is a no-op for the trimmed row.
+    purge('source')
+    assert intake.get().to_dict() == row
+    # An owner purge still deletes the row with every unit.
+    purge(reason='deleted')
+    assert not intake.get().exists
+
+
 def test_owner_purge_pages_past_one_hundred_references(state):
     store, uid, _, purge, erased = state
     batch = store.client.batch()

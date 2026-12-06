@@ -95,6 +95,33 @@ def test_historical_customer_without_current_entitlement_is_eligible():
         assert billing.guard(OWNER, CUSTOMER, SUBSCRIPTION, SINCE, NOW) is None
 
 
+def test_fully_refunded_invoice_does_not_preserve_stale_paid_entitlement():
+    overrides = {
+        ('invoices', None): [
+            {
+                'amount_paid': 50,
+                'charge': 'ch_refunded',
+                'status_transitions': {'paid_at': 160},
+                'lines': {'has_more': False, 'data': [{'type': 'subscription', 'period': {'end': 330}}]},
+            }
+        ],
+        ('charges', None): [
+            {
+                'id': 'ch_refunded',
+                'paid': True,
+                'captured': True,
+                'status': 'succeeded',
+                'amount': 50,
+                'amount_refunded': 50,
+                'created': 170,
+                'balance_transaction': {'created': 170},
+            }
+        ],
+    }
+    with stripe_fixture(overrides) as billing:
+        assert billing.guard(OWNER, CUSTOMER, SUBSCRIPTION, SINCE, NOW) is None
+
+
 @pytest.mark.parametrize(
     ('override', 'reason'),
     [

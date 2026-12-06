@@ -42,7 +42,7 @@ func (s *Store) LeaseExternal(ctx context.Context, kinds []string, n int) ([]Lea
 	return leased, nil
 }
 
-// RenewExternal extends an external claim only while its token is current and unexpired.
+// RenewExternal extends an external claim while its token still owns the job.
 func (s *Store) RenewExternal(ctx context.Context, key string, token int64) error {
 	return s.renew(ctx, lease{key: key, token: token})
 }
@@ -51,7 +51,7 @@ func (s *Store) RenewExternal(ctx context.Context, key string, token int64) erro
 // queue's normal Park resolution. A tenant-wide Hold requires a local handler.
 func (s *Store) SettleExternal(ctx context.Context, key string, token int64, o Outcome) error {
 	job, err := scan(s.pool.QueryRow(ctx, "SELECT "+columns+` FROM queue_jobs j
-WHERE j.job_key=$1 AND j.lease_token=$2 AND j.state='leased' AND j.lease_until > clock_timestamp()`, key, token))
+WHERE j.job_key=$1 AND j.lease_token=$2 AND j.state='leased'`, key, token))
 	if errors.Is(err, ErrAbsent) {
 		return ErrLease
 	}

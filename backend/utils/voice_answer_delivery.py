@@ -5,14 +5,13 @@ import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable
 
 import anyio
-from starlette.responses import StreamingResponse
+from utils.closing_streaming_response import ClosingStreamingResponse
 from starlette.types import Receive, Scope, Send
 
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 VOICE_ANSWER_NOTIFICATION_TIMEOUT_SECONDS = 2.0
-VOICE_STREAM_CLOSE_TIMEOUT_SECONDS = 2.0
 NotificationSend = Callable[[], Awaitable[int]]
 
 
@@ -50,12 +49,11 @@ class VoiceAnswerDelivery:
             record_fallback(component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded')
 
 
-class VoiceAnswerStreamingResponse(StreamingResponse):
+class VoiceAnswerStreamingResponse(ClosingStreamingResponse):
     """Finish the response-owned push even when ASGI disconnect skips BackgroundTask."""
 
     def __init__(self, content: AsyncGenerator[str, None], delivery: VoiceAnswerDelivery) -> None:
         super().__init__(content, media_type='text/event-stream')
-        self._content = content
         self._delivery = delivery
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -64,16 +62,3 @@ class VoiceAnswerStreamingResponse(StreamingResponse):
         finally:
             with anyio.CancelScope(shield=True):
                 await self._delivery.dispatch()
-
-    async def stream_response(self, send: Send) -> None:
-        try:
-            await super().stream_response(send)
-        finally:
-            # Close in the iteration task: ASGI 2.0–2.3 uses an AnyIO child task,
-            # and nested generators may own ContextVar tokens from that task.
-            with anyio.CancelScope(shield=True):
-                try:
-                    async with asyncio.timeout(VOICE_STREAM_CLOSE_TIMEOUT_SECONDS):
-                        await self._content.aclose()
-                except Exception as error:
-                    logger.warning('voice stream close error_type=%s', type(error).__name__[:64])
