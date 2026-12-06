@@ -235,15 +235,15 @@ can include it even after the half-day CPU and memory summary was sent. Deploy t
 
 ### Mobile recording resource release pilot
 
-The mobile flag `mobile-resource-release-samples` admits account-linked product
-analytics. Enroll only volunteers who agreed to measurements of recording CPU
-time, sampled resident memory, unplugged battery change and transfer/WAL byte
-counts under their analytics identity. Remove withdrawn volunteers from the
-allowlist. The client rechecks authenticated admission before each send and
-discards the sample after an identity or consent change.
+The mobile flag `mobile-resource-release-samples` selects accounts for release
+measurements using the app's existing product analytics preference. An
+analytics opt-out stops sampling. Before each send, the app refreshes the
+authenticated flag and checks that the same analytics identity and consent are
+still current. Samples contain recording CPU time, sampled resident memory,
+unplugged battery change and transfer/WAL byte counts under that identity.
 
-For the first iOS run, select up to five consenting accounts with the WAL journal
-on and five with it off on the same instrumented build. Match device class and
+For the first iOS run, select up to five active accounts with the WAL journal on
+and five with it off on the same instrumented build. Match device class and
 recording mode. The flag alone does not enable fleet snapshots or support
 reports. At most one release sample is attempted per observed process-hour.
 Group `Mobile Recording Resource Sample` by `observation_build` and
