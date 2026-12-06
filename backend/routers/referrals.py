@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 import firebase_admin.auth
+from google.api_core import exceptions as google_exceptions
 from pydantic import BaseModel
 
 from database.referrals import claim_referral_trial
@@ -98,11 +99,16 @@ def claim_referral(
 
     user = firebase_admin.auth.get_user(uid)
     creation_timestamp = getattr(getattr(user, 'user_metadata', None), 'creation_timestamp', None)
-    claimed, reason = claim_referral_trial(
-        uid,
-        referrer_uid,
-        is_new_user=is_new_referral_account(creation_timestamp),
-    )
+    try:
+        claimed, reason = claim_referral_trial(
+            uid,
+            referrer_uid,
+            is_new_user=is_new_referral_account(creation_timestamp),
+        )
+    except google_exceptions.GoogleAPIError as error:
+        # A transient Firestore failure is retryable: answer 503 instead of
+        # reporting the grant as silently not claimed.
+        raise HTTPException(status_code=503, detail='referral_claim_unavailable') from error
     emit_posthog_event(
         uid,
         'Referral Claimed',

@@ -5,6 +5,7 @@ from typing import Iterator
 
 import pytest
 from fastapi import HTTPException
+from google.api_core.exceptions import ServiceUnavailable
 
 from routers import auth, referrals as referrals_router
 from utils.referrals import (
@@ -373,3 +374,170 @@ async def test_existing_user_auth_does_not_redeem_referral(monkeypatch):
     await auth._generate_custom_token('google', 'provider-token', referral_code=referral_code)
 
     assert claims == []
+
+
+class _FakeSnapshot:
+    def __init__(self, data=None):
+        self._data = data
+        self.exists = data is not None
+
+    def to_dict(self):
+        return self._data
+
+
+class _FakeTransaction:
+    """Stands in for google.cloud.firestore_v1.transaction.Transaction."""
+
+    _read_only = False
+    _max_attempts = 5
+
+    def __init__(self, *, set_error=None):
+        self._id = b'fake-transaction'
+        self.sets = []
+        self.committed = False
+        self.rolled_back = False
+        self._set_error = set_error
+
+    def _clean_up(self):
+        pass
+
+    def _begin(self, retry_id=None):
+        self._id = retry_id or b'fake-transaction'
+
+    def set(self, ref, data, merge=False):
+        if self._set_error is not None:
+            raise self._set_error
+        self.sets.append((ref, data, merge))
+
+    def _commit(self):
+        self.committed = True
+
+    def _rollback(self):
+        self.rolled_back = True
+
+
+class _FakeDocumentReference:
+    def __init__(self, path, data=None):
+        self.path = path
+        self._data = data
+
+    def get(self, transaction=None):
+        return _FakeSnapshot(self._data)
+
+
+class _FakeCollection:
+    def __init__(self, docs):
+        self._docs = docs
+
+    def document(self, doc_id):
+        return _FakeDocumentReference(f'users/{doc_id}', self._docs.get(doc_id))
+
+
+class _FakeFirestoreClient:
+    def __init__(self, docs=None, *, set_error=None):
+        self._docs = docs or {}
+        self.transaction_obj = _FakeTransaction(set_error=set_error)
+
+    def collection(self, _name):
+        return _FakeCollection(self._docs)
+
+    def transaction(self):
+        return self.transaction_obj
+
+
+def test_claim_referral_trial_rejects_bad_uids():
+    from database.referrals import claim_referral_trial
+
+    cases = [
+        ('', 'referrer-123', 'invalid_referred_uid'),
+        ('   ', 'referrer-123', 'invalid_referred_uid'),
+        ('referred-123 ', 'referrer-123', 'invalid_referred_uid'),
+        (' referred-123', 'referrer-123', 'invalid_referred_uid'),
+        (None, 'referrer-123', 'invalid_referred_uid'),
+        ('referred-123', '', 'invalid_referrer_uid'),
+        ('referred-123', '  ', 'invalid_referrer_uid'),
+        ('referred-123', 'referrer-123 ', 'invalid_referrer_uid'),
+        ('referred-123', None, 'invalid_referrer_uid'),
+    ]
+    for referred_uid, referrer_uid, reason in cases:
+        success, actual = claim_referral_trial(referred_uid, referrer_uid, is_new_user=True)
+        assert success is False
+        assert actual == reason
+
+
+def test_claim_referral_trial_grants_trial_inside_a_transaction():
+    from database.referrals import claim_referral_trial
+
+    client = _FakeFirestoreClient()
+    success, reason = claim_referral_trial('new-user', 'referrer-123', is_new_user=True, firestore_client=client)
+
+    assert success is True
+    assert reason == 'granted'
+    assert len(client.transaction_obj.sets) == 1
+    ref, patch, merge = client.transaction_obj.sets[0]
+    assert ref.path == 'users/new-user'
+    assert merge is True
+    assert patch['subscription']['plan'] == 'unlimited_v2'
+    assert patch['referral']['referrer_uid'] == 'referrer-123'
+    assert client.transaction_obj.committed is True
+    assert client.transaction_obj.rolled_back is False
+
+
+def test_claim_referral_trial_propagates_a_failure_inside_the_transaction(caplog):
+    from database.referrals import claim_referral_trial
+
+    client = _FakeFirestoreClient(set_error=ServiceUnavailable('Firestore unavailable'))
+    with pytest.raises(ServiceUnavailable):
+        claim_referral_trial('new-user', 'referrer-123', is_new_user=True, firestore_client=client)
+
+    assert client.transaction_obj.sets == []
+    assert client.transaction_obj.rolled_back is True
+    assert client.transaction_obj.committed is False
+    assert 'Traceback' in caplog.text
+
+
+def test_claim_referral_trial_propagates_a_firestore_failure_before_the_transaction():
+    from database.referrals import claim_referral_trial
+
+    class UnavailableClient:
+        def collection(self, _name):
+            raise ServiceUnavailable('Firestore unavailable')
+
+    with pytest.raises(ServiceUnavailable):
+        claim_referral_trial('user-1', 'referrer-1', is_new_user=True, firestore_client=UnavailableClient())
+
+
+def test_claim_referral_trial_does_not_mask_programming_errors():
+    from database.referrals import claim_referral_trial
+
+    class BrokenClient:
+        def collection(self, _name):
+            raise RuntimeError('bug in client construction')
+
+    with pytest.raises(RuntimeError, match='bug in client construction'):
+        claim_referral_trial('user-1', 'referrer-1', is_new_user=True, firestore_client=BrokenClient())
+
+
+def test_referral_claim_answers_503_when_firestore_is_unavailable(monkeypatch):
+    monkeypatch.setenv('ENCRYPTION_SECRET', TEST_SECRET.decode())
+    code = create_referral_code('referrer-123')
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+
+    with _loaded_referrals_router() as referrals:
+        monkeypatch.setattr(
+            referrals.firebase_admin.auth,
+            'get_user',
+            lambda _uid: SimpleNamespace(user_metadata=SimpleNamespace(creation_timestamp=now_ms)),
+        )
+
+        def failing_claim(*_args, **_kwargs):
+            raise ServiceUnavailable('Firestore unavailable')
+
+        monkeypatch.setattr(referrals, 'claim_referral_trial', failing_claim)
+        monkeypatch.setattr(referrals, 'emit_posthog_event', lambda *event: None)
+
+        with pytest.raises(HTTPException) as error:
+            referrals.claim_referral(referrals.ReferralClaimRequest(code=code), 'new-user')
+
+    assert error.value.status_code == 503
+    assert error.value.detail == 'referral_claim_unavailable'
