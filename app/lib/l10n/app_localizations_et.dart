@@ -225,34 +225,34 @@ class AppLocalizationsEt extends AppLocalizations {
   String get tapSyncToStart => 'Alustamiseks vajutage Sünkrooni';
 
   @override
-  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+  String get pendantStopQuestionTitle => 'Miks te enam ripatsit ei kanna?';
 
   @override
-  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+  String get pendantStopReasonUncomfortable => 'Ebamugav kanda';
 
   @override
-  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+  String get pendantStopReasonHabit => 'Unustasin selle või mul ei kujunenud harjumust';
 
   @override
-  String get pendantStopReasonCharging => 'Charging is a hassle';
+  String get pendantStopReasonCharging => 'Laadimine on tüütu';
 
   @override
-  String get pendantStopReasonValue => 'Not useful enough';
+  String get pendantStopReasonValue => 'Pole piisavalt kasulik';
 
   @override
-  String get pendantStopReasonDevice => 'A device problem';
+  String get pendantStopReasonDevice => 'Probleem seadmega';
 
   @override
-  String get pendantStopReasonOther => 'Other';
+  String get pendantStopReasonOther => 'Muu';
 
   @override
-  String get pendantStopOptionalNote => 'Add a note (optional)';
+  String get pendantStopOptionalNote => 'Lisa märkus (valikuline)';
 
   @override
-  String get pendantStopSendNote => 'Send note';
+  String get pendantStopSendNote => 'Saada märkus';
 
   @override
-  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+  String get pendantStopQuestionThanks => 'Täname, et jagasite tagasisidet';
 
   @override
   String get pendantNotConnected => 'Ripats pole ühendatud. Sünkroonimiseks ühendage see.';
@@ -1458,9 +1458,6 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'Omis on tasuta. Transkriptsiooni pakkujale maksad otse.';
-
-  @override
-  String get freeMinutesMonth => '300 tasuta minutit kuus kaasa arvatud. Piiramatu koos ';
 
   @override
   String get omiUnlimited => 'Omi Unlimited';
@@ -13334,9 +13331,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get connectAnAgent => 'Ühenda agent';
 
   @override
-  String get connectAnAgentSubtitle => 'Hangi seadistusjuhis Claude\'i, ChatGPT, Codexi või mõne muu agendi jaoks';
-
-  @override
   String syncCardSyncingAmount(String amount) {
     return 'Sünkroonin $amount heli';
   }
@@ -13571,28 +13565,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get activityAttentionSemantics => 'Tegevus, vajab tähelepanu';
 
   @override
-  String get connectAgentHeadline => 'Kasuta oma Omi mälu ChatGPT-s ja oma tehisintellekti agentides';
-
-  @override
-  String get connectAgentIntro => 'Ühenda üks kord. Seejärel küsi neilt oma vestluste, mälestuste ja ülesannete kohta.';
-
-  @override
-  String get connectAgentOneTap => 'Ühe puudutusega';
-
-  @override
-  String get connectAgentComputerAgents => 'Oma arvutiga agendid';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'Muse logib sisse. Teised saavad turvaliselt ühe käsu koos võtmega, mis on mõeldud ainult neile.';
-
-  @override
-  String get connectAgentOtherAgent => 'Muu agent';
-
-  @override
-  String get connectAgentKeyActive => 'Võti on aktiivne';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'Viimati kasutatud $time';
   }
@@ -13610,26 +13582,13 @@ class AppLocalizationsEt extends AppLocalizations {
   String get connectChatGptTitle => 'Ühenda ChatGPT';
 
   @override
-  String get connectChatGptSubtitle =>
-      'Võtab umbes 30 sekundit. Kinnitad selle ChatGPT-s ja see töötab nii telefonis kui ka arvutis.';
-
-  @override
   String get connectChatGptStepOpen => 'Avame Omi ChatGPT-s';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPT avaneb otse Omi rakenduse lehel.';
 
   @override
   String get connectChatGptStepApprove => 'Puuduta „Ühenda“ ja logi seejärel Omisse sisse';
 
   @override
-  String get connectChatGptStepApproveBody => 'Kasuta sama kontot, mida kasutad siin.';
-
-  @override
   String get connectChatGptStepReturn => 'Tule tagasi Omisse';
-
-  @override
-  String get connectChatGptStepReturnBody => 'Kontrollime ühendust automaatselt.';
 
   @override
   String get openChatGpt => 'Ava ChatGPT';
@@ -13667,24 +13626,9 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'Kleebi üks viip. $name seadistab Omi oma arvutis.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle => 'Kleebi üks viip. Sinu agent seadistab Omi oma arvutis.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return 'Võti „$name“ on loodud';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'Viip sisaldab ühekordset linki, mitte võtit ennast. See avaneb üks kord ja aegub 1 tunni pärast. Võtme saad siin igal ajal tühistada.';
-
-  @override
-  String get connectAgentPreparing => 'Loome võtit ja turvalist linki…';
 
   @override
   String get connectAgentPrepareFailed => 'Võtit ei õnnestunud luua. Kontrolli ühendust ja proovi uuesti.';
@@ -13693,16 +13637,8 @@ class AppLocalizationsEt extends AppLocalizations {
   String get copyPrompt => 'Kopeeri viip';
 
   @override
-  String get connectAgentNewLink => 'Link aegus? Loo uus';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name on ühendatud';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$name kasutab Omi võtit. Tühista see, et ligipääs katkestada. Saad igal ajal uuesti ühendada.';
   }
 
   @override
@@ -13716,41 +13652,10 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'Küsi selle vestluse kohta';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'Avab ChatGPT valmis küsimusega. See leiab vestluse Omi kaudu, nii et transkriptsiooni pole vaja kleepida.';
-
-  @override
-  String get askYourQuestion => 'Sinu küsimus';
-
-  @override
-  String get askSuggestFollowUp => 'Koosta selle vestluse põhjal järelkiri.';
-
-  @override
-  String get askSuggestCommitments => 'Mida ma selles vestluses lubasin?';
-
-  @override
-  String get askSuggestDoc => 'Tee sellest vestlusest lühike dokument.';
-
-  @override
-  String get askInChatGpt => 'Küsi ChatGPT-lt';
-
-  @override
-  String get copyForAnyApp => 'Kopeeri mis tahes rakenduse jaoks';
-
-  @override
-  String get askConnectChatGptFirst => 'Ühenda ChatGPT üks kord, et küsida temalt oma vestluste kohta.';
-
-  @override
   String get reconnect => 'Ühenda uuesti';
 
   @override
   String get chatGptNeedsReconnect => 'Vajab rohkem juurdepääsu. Paranda uuesti ühendamisega.';
-
-  @override
-  String get connectAgentWaiting => 'Ootame, kuni agent kasutab oma võtit';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -16202,28 +16107,13 @@ class AppLocalizationsEt extends AppLocalizations {
   String get connectClaudeTitle => 'Ühenda Claude';
 
   @override
-  String get connectClaudeSubtitle =>
-      'See võtab umbes minuti. Lisa Omi üks kord Claude\'i ja see töötab nii telefonis kui ka arvutis.';
-
-  @override
   String get connectClaudeStepCopy => 'Kopeerime Omi serverilingi';
-
-  @override
-  String get connectClaudeStepCopyBody => 'Link on lõikelaual, kui Claude avaneb.';
 
   @override
   String get connectClaudeStepAdd => 'Kleebi see kohandatud konnektorisse';
 
   @override
-  String get connectClaudeStepAddBody =>
-      'Claude avaneb vormil „Lisa kohandatud konnektor“. Pane nimeks Omi ja kleebi link.';
-
-  @override
   String get connectClaudeStepApprove => 'Puuduta „Lisa“, seejärel „Ühenda“ ja logi Omi sisse';
-
-  @override
-  String get connectClaudeStepApproveBody =>
-      'Kasuta sama kontot mis siin ja naase siis siia. Kontrollime ühendust automaatselt.';
 
   @override
   String get connectClaudeOpen => 'Kopeeri link ja ava Claude';
@@ -16238,33 +16128,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String get disconnectClaudeMessage => 'Claude ei saa enam lugeda sinu Omi mälestusi, vestlusi ega ülesandeid.';
 
   @override
-  String get connectAiPromptTitle => 'Too Omi tehisintellekti juurde, mida juba kasutad';
-
-  @override
-  String get connectAiPromptSubtitle =>
-      'Ühenda üks kord ja küsi seejärel oma vestluste, mälestuste ja ülesannete kohta.';
-
-  @override
-  String get connectAiPromptChatGptDetail => 'Ühe puudutusega';
-
-  @override
-  String get connectAiPromptClaudeDetail => 'Umbes minut';
-
-  @override
-  String get connectAiPromptNoAiTools => 'Ma ei kasuta tehisintellekti tööriistu';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'Kui Claude küsib OAuthi kliendi ID-d, sisesta $clientId ja jäta kliendi saladus tühjaks.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return 'Saad ühenduse luua igal ajal: Seaded › $destination.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor ja muud';
 
   @override
   String get connectAiPromptGearHint => 'Ühenda ChatGPT, Claude või oma agendid igal ajal seadetes.';
@@ -16690,10 +16556,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get connectAgentAddTitle => 'Lisa agent';
 
   @override
-  String get connectAgentAddBody =>
-      'Nimetage agent, kelle soovite ühendada. Tal on oma võti, nii et näete, millal ta Omi viimati kasutas, ja saate selle eraldi tühistada.';
-
-  @override
   String get connectAgentAddHint => 'Claude Code, Codex, minu assistent…';
 
   @override
@@ -16711,12 +16573,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String connectAgentAddNameTaken(String name) {
     return 'Te olete juba ühendanud agendi nimega $name. Avage see hoopis loendist.';
   }
-
-  @override
-  String get connectAgentCopyKeyInstead => 'Kas lingid ei avane? Kopeerige hoopis võti';
-
-  @override
-  String get connectAgentCopyKeyHint => 'Agentidele, kes hoiavad saladusi ainult hoidlas, mille täidate ise.';
 
   @override
   String get connectAgentKeyCopiedNote =>
@@ -16737,22 +16593,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get connectAgentKeyWhat => 'Võti';
 
   @override
-  String get connectAgentReconnect => 'Taasühenda uue lingiga';
-
-  @override
-  String get connectAgentSignInSubtitle => 'Ühendub Omi sisselogimisega';
-
-  @override
-  String connectAgentUsesConnection(String app) {
-    return 'Kasutab teie $app ühendust';
-  }
-
-  @override
   String get connectAgentYourAgents => 'Muud agendid';
-
-  @override
-  String get connectAgentYourAgentsSubtitle =>
-      'Koodiagendid ja mis tahes agent, mis räägib MCP-d. Lisage neid nii palju, kui soovite.';
 
   @override
   String disconnectAgentQuestion(String name) {
@@ -16760,28 +16601,13 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String get connectMuseSubtitle => 'Muse logib Omi sisse. Kopeeritavat võtit pole.';
-
-  @override
   String get connectMuseStepPrompt => 'Kleepige käsk Musesse';
-
-  @override
-  String get connectMuseStepPromptBody => 'Muse seadistab Omi ühenduse ja küsib teilt kliendi ID-d.';
 
   @override
   String get connectMuseStepClientId => 'Sisestage Omi kliendi ID';
 
   @override
-  String connectMuseStepClientIdBody(String clientId) {
-    return 'Kui Muse küsib, sisestage $clientId ja jätke kliendi saladus tühjaks.';
-  }
-
-  @override
   String get connectMuseStepApprove => 'Avage link ja logige Omi sisse';
-
-  @override
-  String get connectMuseStepApproveBody =>
-      'Muse saadab teile sisselogimislingi. Kinnitage Omi sama kontoga, mida siin kasutate, ja tulge seejärel tagasi.';
 
   @override
   String get connectMuseCopyClientId => 'Kopeeri kliendi ID';
@@ -16793,32 +16619,10 @@ class AppLocalizationsEt extends AppLocalizations {
   String get homeAgentCardTitle => 'Ühendage Omiga AI-tööriistad, mida juba kasutate';
 
   @override
-  String get homeAgentCardBody =>
-      'Ühendage ChatGPT, Claude või oma agent, et see saaks vastata teie vestluste ja mälestuste põhjal.';
-
-  @override
   String get onboardingAiToolsTitle => 'Millist AI-d te kasutate?';
 
   @override
-  String get onboardingAiToolsSubtitle => 'Omi saab neile edastada teie mälestused ja vestlused. Valige kõik sobivad.';
-
-  @override
-  String get onboardingAiToolsCoding => 'Koodiagendid';
-
-  @override
-  String get onboardingAiToolsPersonal => 'Isiklikud agendid';
-
-  @override
-  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
-
-  @override
   String get onboardingAiToolsOther => 'Muu';
-
-  @override
-  String get onboardingAiToolsConnect => 'Ühenda kohe';
-
-  @override
-  String get onboardingAiToolsLater => 'Hiljem';
 
   @override
   String get connectAgentAgents => 'Agentid';

@@ -225,34 +225,34 @@ class AppLocalizationsCs extends AppLocalizations {
   String get tapSyncToStart => 'Klepněte na Synchronizovat';
 
   @override
-  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+  String get pendantStopQuestionTitle => 'Proč jste přestali nosit svůj přívěsek?';
 
   @override
-  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+  String get pendantStopReasonUncomfortable => 'Nepohodlné na nošení';
 
   @override
-  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+  String get pendantStopReasonHabit => 'Zapomínal(a) jsem nebo jsem si na to nikdy nezvykl(a)';
 
   @override
-  String get pendantStopReasonCharging => 'Charging is a hassle';
+  String get pendantStopReasonCharging => 'Nabíjení je otravné';
 
   @override
-  String get pendantStopReasonValue => 'Not useful enough';
+  String get pendantStopReasonValue => 'Není dost užitečný';
 
   @override
-  String get pendantStopReasonDevice => 'A device problem';
+  String get pendantStopReasonDevice => 'Problém se zařízením';
 
   @override
-  String get pendantStopReasonOther => 'Other';
+  String get pendantStopReasonOther => 'Jiné';
 
   @override
-  String get pendantStopOptionalNote => 'Add a note (optional)';
+  String get pendantStopOptionalNote => 'Přidejte poznámku (nepovinné)';
 
   @override
-  String get pendantStopSendNote => 'Send note';
+  String get pendantStopSendNote => 'Odeslat poznámku';
 
   @override
-  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+  String get pendantStopQuestionThanks => 'Děkujeme, že jste sdíleli svou zpětnou vazbu';
 
   @override
   String get pendantNotConnected => 'Přívěsek není připojen. Připojte jej pro synchronizaci.';
@@ -1462,9 +1462,6 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'V Omi zdarma. Poskytovateli přepisu platíte přímo.';
-
-  @override
-  String get freeMinutesMonth => '300 bezplatných minut měsíčně. Neomezené s ';
 
   @override
   String get omiUnlimited => 'Omi Unlimited';
@@ -13342,9 +13339,6 @@ class AppLocalizationsCs extends AppLocalizations {
   String get connectAnAgent => 'Připojit agenta';
 
   @override
-  String get connectAnAgentSubtitle => 'Získejte instrukce k nastavení pro Claude, ChatGPT, Codex nebo jiného agenta';
-
-  @override
   String syncCardSyncingAmount(String amount) {
     return 'Synchronizace $amount zvuku';
   }
@@ -13579,28 +13573,6 @@ class AppLocalizationsCs extends AppLocalizations {
   String get activityAttentionSemantics => 'Aktivita, vyžaduje pozornost';
 
   @override
-  String get connectAgentHeadline => 'Používejte svou paměť Omi v ChatGPT a svých AI agentech';
-
-  @override
-  String get connectAgentIntro => 'Připojte se jednou. Pak se jich ptejte na své konverzace, vzpomínky a úkoly.';
-
-  @override
-  String get connectAgentOneTap => 'Jedním klepnutím';
-
-  @override
-  String get connectAgentComputerAgents => 'Agenti s vlastním počítačem';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'Muse se přihlásí. Ostatní dostanou jednu výzvu s klíčem jen pro sebe, poslanou bezpečně.';
-
-  @override
-  String get connectAgentOtherAgent => 'Jiný agent';
-
-  @override
-  String get connectAgentKeyActive => 'Klíč je aktivní';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'Naposledy použito $time';
   }
@@ -13618,26 +13590,13 @@ class AppLocalizationsCs extends AppLocalizations {
   String get connectChatGptTitle => 'Připojit ChatGPT';
 
   @override
-  String get connectChatGptSubtitle =>
-      'Trvá to asi 30 sekund. Schválíte to přímo v ChatGPT a funguje to v telefonu i počítači.';
-
-  @override
   String get connectChatGptStepOpen => 'Otevřeme Omi v ChatGPT';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPT se otevře přímo na stránce aplikace Omi.';
 
   @override
   String get connectChatGptStepApprove => 'Klepněte na „Připojit“ a přihlaste se do Omi';
 
   @override
-  String get connectChatGptStepApproveBody => 'Použijte stejný účet jako tady.';
-
-  @override
   String get connectChatGptStepReturn => 'Vraťte se do Omi';
-
-  @override
-  String get connectChatGptStepReturnBody => 'Připojení zkontrolujeme automaticky.';
 
   @override
   String get openChatGpt => 'Otevřít ChatGPT';
@@ -13675,24 +13634,9 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'Vložte jeden prompt. $name si Omi nastaví na svém počítači.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle => 'Vložte jeden prompt. Váš agent si Omi nastaví na svém počítači.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return 'Klíč „$name“ byl vytvořen';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'Prompt obsahuje jednorázový odkaz, ne samotný klíč. Otevře se jen jednou a vyprší za 1 hodinu. Klíč tu můžete kdykoli odvolat.';
-
-  @override
-  String get connectAgentPreparing => 'Vytváříme klíč a zabezpečený odkaz…';
 
   @override
   String get connectAgentPrepareFailed => 'Klíč se nepodařilo vytvořit. Zkontrolujte připojení a zkuste to znovu.';
@@ -13701,16 +13645,8 @@ class AppLocalizationsCs extends AppLocalizations {
   String get copyPrompt => 'Kopírovat prompt';
 
   @override
-  String get connectAgentNewLink => 'Odkaz vypršel? Vytvořte nový';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name je připojen';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$name má klíč Omi. Odvolejte ho, abyste zrušili přístup. Znovu se můžete připojit kdykoli.';
   }
 
   @override
@@ -13724,41 +13660,10 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'Zeptat se na tuto konverzaci';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'Otevře ChatGPT s připravenou otázkou. Konverzaci si vyhledá přes Omi, takže nemusíte vkládat přepis.';
-
-  @override
-  String get askYourQuestion => 'Vaše otázka';
-
-  @override
-  String get askSuggestFollowUp => 'Napiš návrh navazujícího e-mailu z této konverzace.';
-
-  @override
-  String get askSuggestCommitments => 'K čemu jsem se v této konverzaci zavázal?';
-
-  @override
-  String get askSuggestDoc => 'Udělej z této konverzace krátký dokument.';
-
-  @override
-  String get askInChatGpt => 'Zeptat se ChatGPT';
-
-  @override
-  String get copyForAnyApp => 'Kopírovat pro libovolnou aplikaci';
-
-  @override
-  String get askConnectChatGptFirst => 'Jednou připojte ChatGPT a ptejte se ho na své konverzace.';
-
-  @override
   String get reconnect => 'Znovu připojit';
 
   @override
   String get chatGptNeedsReconnect => 'Potřebuje větší přístup. Připojte znovu a opravte to.';
-
-  @override
-  String get connectAgentWaiting => 'Čekání, až agent použije svůj klíč';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -16206,28 +16111,13 @@ class AppLocalizationsCs extends AppLocalizations {
   String get connectClaudeTitle => 'Připojit Claude';
 
   @override
-  String get connectClaudeSubtitle =>
-      'Zabere to asi minutu. Přidejte Omi do Claude jen jednou a bude fungovat v telefonu i počítači.';
-
-  @override
   String get connectClaudeStepCopy => 'Zkopírujeme odkaz na server Omi';
-
-  @override
-  String get connectClaudeStepCopyBody => 'Až se otevře Claude, odkaz už bude ve schránce.';
 
   @override
   String get connectClaudeStepAdd => 'Vložte ho do vlastního konektoru';
 
   @override
-  String get connectClaudeStepAddBody =>
-      'Claude otevře formulář „Přidat vlastní konektor“. Pojmenujte ho Omi a vložte odkaz.';
-
-  @override
   String get connectClaudeStepApprove => 'Klepněte na „Přidat“, potom na „Připojit“ a přihlaste se do Omi';
-
-  @override
-  String get connectClaudeStepApproveBody =>
-      'Použijte stejný účet jako tady a pak se vraťte. Připojení ověříme automaticky.';
 
   @override
   String get connectClaudeOpen => 'Zkopírovat odkaz a otevřít Claude';
@@ -16242,32 +16132,9 @@ class AppLocalizationsCs extends AppLocalizations {
   String get disconnectClaudeMessage => 'Claude už nebude moct číst vaše vzpomínky, konverzace ani úkoly v Omi.';
 
   @override
-  String get connectAiPromptTitle => 'Připojte Omi k AI, kterou už používáte';
-
-  @override
-  String get connectAiPromptSubtitle => 'Připojte ji jednou a pak se ptejte na své konverzace, vzpomínky a úkoly.';
-
-  @override
-  String get connectAiPromptChatGptDetail => 'Jedním klepnutím';
-
-  @override
-  String get connectAiPromptClaudeDetail => 'Asi minuta';
-
-  @override
-  String get connectAiPromptNoAiTools => 'Nepoužívám nástroje AI';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'Pokud Claude požádá o OAuth Client ID, zadejte $clientId a tajný klíč klienta nechte prázdný.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return 'Připojit se můžete kdykoli v Nastavení › $destination.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor a další';
 
   @override
   String get connectAiPromptGearHint => 'ChatGPT, Claude nebo své agenty můžete připojit kdykoli v Nastavení.';
@@ -16694,10 +16561,6 @@ class AppLocalizationsCs extends AppLocalizations {
   String get connectAgentAddTitle => 'Přidat agenta';
 
   @override
-  String get connectAgentAddBody =>
-      'Pojmenujte agenta, kterého chcete připojit. Získá vlastní klíč, takže uvidíte, kdy naposledy používal Omi, a odvolat ho můžete samostatně.';
-
-  @override
   String get connectAgentAddHint => 'Claude Code, Codex, můj asistent…';
 
   @override
@@ -16715,12 +16578,6 @@ class AppLocalizationsCs extends AppLocalizations {
   String connectAgentAddNameTaken(String name) {
     return 'Agenta s názvem $name už máte připojeného. Otevřete ho raději ze seznamu.';
   }
-
-  @override
-  String get connectAgentCopyKeyInstead => 'Nemůžete otevřít odkazy? Zkopírujte místo toho klíč';
-
-  @override
-  String get connectAgentCopyKeyHint => 'Pro agenty, které ukládají tajné údaje jen do trezoru, který vyplňujete sami.';
 
   @override
   String get connectAgentKeyCopiedNote =>
@@ -16741,22 +16598,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get connectAgentKeyWhat => 'Klíč';
 
   @override
-  String get connectAgentReconnect => 'Znovu připojit pomocí nového odkazu';
-
-  @override
-  String get connectAgentSignInSubtitle => 'Připojuje se přihlášením do Omi';
-
-  @override
-  String connectAgentUsesConnection(String app) {
-    return 'Využívá vaše připojení k $app';
-  }
-
-  @override
   String get connectAgentYourAgents => 'Další agenti';
-
-  @override
-  String get connectAgentYourAgentsSubtitle =>
-      'Programovací agenti a jakýkoli agent, který rozumí MCP. Přidejte jich, kolik chcete.';
 
   @override
   String disconnectAgentQuestion(String name) {
@@ -16764,28 +16606,13 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
-  String get connectMuseSubtitle => 'Muse se přihlašuje do Omi. Žádný klíč ke kopírování.';
-
-  @override
   String get connectMuseStepPrompt => 'Vložte výzvu do Muse';
-
-  @override
-  String get connectMuseStepPromptBody => 'Muse nastaví připojení k Omi a požádá vás o ID klienta.';
 
   @override
   String get connectMuseStepClientId => 'Zadejte ID klienta Omi';
 
   @override
-  String connectMuseStepClientIdBody(String clientId) {
-    return 'Zadejte $clientId, když se Muse zeptá, a tajemství klienta nechte prázdné.';
-  }
-
-  @override
   String get connectMuseStepApprove => 'Otevřete odkaz a přihlaste se do Omi';
-
-  @override
-  String get connectMuseStepApproveBody =>
-      'Muse vám pošle odkaz k přihlášení. Povolte Omi se stejným účtem, jaký používáte tady, a pak se vraťte.';
 
   @override
   String get connectMuseCopyClientId => 'Kopírovat ID klienta';
@@ -16797,33 +16624,10 @@ class AppLocalizationsCs extends AppLocalizations {
   String get homeAgentCardTitle => 'Připojit k Omi AI nástroje, které už používáte';
 
   @override
-  String get homeAgentCardBody =>
-      'Připojte ChatGPT, Claude nebo vlastního agenta, aby mohl odpovídat na základě vašich konverzací a vzpomínek.';
-
-  @override
   String get onboardingAiToolsTitle => 'Jakou AI používáte?';
 
   @override
-  String get onboardingAiToolsSubtitle =>
-      'Omi jim může dát vaše vzpomínky a konverzace. Vyberte všechny, které odpovídají.';
-
-  @override
-  String get onboardingAiToolsCoding => 'Programovací agenti';
-
-  @override
-  String get onboardingAiToolsPersonal => 'Osobní agenti';
-
-  @override
-  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
-
-  @override
   String get onboardingAiToolsOther => 'Jiné';
-
-  @override
-  String get onboardingAiToolsConnect => 'Připojit nyní';
-
-  @override
-  String get onboardingAiToolsLater => 'Později';
 
   @override
   String get connectAgentAgents => 'Agenti';

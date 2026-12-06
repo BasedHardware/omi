@@ -225,34 +225,34 @@ class AppLocalizationsNo extends AppLocalizations {
   String get tapSyncToStart => 'Trykk Synkroniser for å starte';
 
   @override
-  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+  String get pendantStopQuestionTitle => 'Hvorfor sluttet du å bruke anhenget ditt?';
 
   @override
-  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+  String get pendantStopReasonUncomfortable => 'Ubehagelig å ha på';
 
   @override
-  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+  String get pendantStopReasonHabit => 'Jeg glemte det, eller det ble aldri en vane';
 
   @override
-  String get pendantStopReasonCharging => 'Charging is a hassle';
+  String get pendantStopReasonCharging => 'Lading er et styr';
 
   @override
-  String get pendantStopReasonValue => 'Not useful enough';
+  String get pendantStopReasonValue => 'Ikke nyttig nok';
 
   @override
-  String get pendantStopReasonDevice => 'A device problem';
+  String get pendantStopReasonDevice => 'Et problem med enheten';
 
   @override
-  String get pendantStopReasonOther => 'Other';
+  String get pendantStopReasonOther => 'Annet';
 
   @override
-  String get pendantStopOptionalNote => 'Add a note (optional)';
+  String get pendantStopOptionalNote => 'Legg til et notat (valgfritt)';
 
   @override
-  String get pendantStopSendNote => 'Send note';
+  String get pendantStopSendNote => 'Send notat';
 
   @override
-  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+  String get pendantStopQuestionThanks => 'Takk for at du deler tilbakemeldingen din';
 
   @override
   String get pendantNotConnected => 'Anheng ikke tilkoblet. Koble til for å synkronisere.';
@@ -1461,9 +1461,6 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'Gratis i Omi. Du betaler transkripsjonstjenesten direkte.';
-
-  @override
-  String get freeMinutesMonth => '300 gratis minutter/måned inkludert. Ubegrenset med ';
 
   @override
   String get omiUnlimited => 'Omi Ubegrenset';
@@ -13340,10 +13337,6 @@ class AppLocalizationsNo extends AppLocalizations {
   String get connectAnAgent => 'Koble til en agent';
 
   @override
-  String get connectAnAgentSubtitle =>
-      'Få en oppsettsprompt for Claude, ChatGPT, Codex eller en hvilken som helst agent';
-
-  @override
   String syncCardSyncingAmount(String amount) {
     return 'Synkroniserer $amount lyd';
   }
@@ -13578,28 +13571,6 @@ class AppLocalizationsNo extends AppLocalizations {
   String get activityAttentionSemantics => 'Aktivitet, krever oppmerksomhet';
 
   @override
-  String get connectAgentHeadline => 'Bruk Omi-minnet ditt i ChatGPT og AI-agentene dine';
-
-  @override
-  String get connectAgentIntro => 'Koble til én gang. Spør dem deretter om samtalene, minnene og oppgavene dine.';
-
-  @override
-  String get connectAgentOneTap => 'Med ett trykk';
-
-  @override
-  String get connectAgentComputerAgents => 'Agenter med egen datamaskin';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'Muse logger på. De andre får én prompt med en nøkkel som bare gjelder dem, sendt på en sikker måte.';
-
-  @override
-  String get connectAgentOtherAgent => 'Annen agent';
-
-  @override
-  String get connectAgentKeyActive => 'Nøkkel aktiv';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'Sist brukt $time';
   }
@@ -13617,26 +13588,13 @@ class AppLocalizationsNo extends AppLocalizations {
   String get connectChatGptTitle => 'Koble til ChatGPT';
 
   @override
-  String get connectChatGptSubtitle =>
-      'Tar omtrent 30 sekunder. Du godkjenner det i ChatGPT, og det fungerer på telefonen og datamaskinen din.';
-
-  @override
   String get connectChatGptStepOpen => 'Vi åpner Omi i ChatGPT';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPT åpner rett på Omi-appens side.';
 
   @override
   String get connectChatGptStepApprove => 'Trykk på «Koble til», og logg deretter på Omi';
 
   @override
-  String get connectChatGptStepApproveBody => 'Bruk den samme kontoen som du bruker her.';
-
-  @override
   String get connectChatGptStepReturn => 'Gå tilbake til Omi';
-
-  @override
-  String get connectChatGptStepReturnBody => 'Vi sjekker tilkoblingen automatisk.';
 
   @override
   String get openChatGpt => 'Åpne ChatGPT';
@@ -13675,25 +13633,9 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'Lim inn én ledetekst. $name setter opp Omi på sin egen datamaskin.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle =>
-      'Lim inn én ledetekst. Agenten din setter opp Omi på sin egen datamaskin.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return 'Nøkkelen «$name» er opprettet';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'Ledeteksten inneholder en engangslenke, ikke selve nøkkelen. Den åpnes én gang og utløper etter 1 time. Du kan tilbakekalle nøkkelen her når som helst.';
-
-  @override
-  String get connectAgentPreparing => 'Lager en nøkkel og en sikker lenke…';
 
   @override
   String get connectAgentPrepareFailed => 'Kunne ikke lage nøkkelen. Sjekk tilkoblingen og prøv igjen.';
@@ -13702,16 +13644,8 @@ class AppLocalizationsNo extends AppLocalizations {
   String get copyPrompt => 'Kopier ledetekst';
 
   @override
-  String get connectAgentNewLink => 'Har lenken utløpt? Lag en ny';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name er tilkoblet';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$name har en Omi-nøkkel. Tilbakekall den for å stenge tilgangen. Du kan koble til igjen når som helst.';
   }
 
   @override
@@ -13725,41 +13659,10 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'Spør om denne samtalen';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'Åpner ChatGPT med spørsmålet klart. Den slår opp samtalen via Omi, så du slipper å lime inn transkripsjonen.';
-
-  @override
-  String get askYourQuestion => 'Spørsmålet ditt';
-
-  @override
-  String get askSuggestFollowUp => 'Skriv et utkast til en oppfølgings-e-post fra denne samtalen.';
-
-  @override
-  String get askSuggestCommitments => 'Hva lovet jeg i denne samtalen?';
-
-  @override
-  String get askSuggestDoc => 'Gjør denne samtalen om til et kort dokument.';
-
-  @override
-  String get askInChatGpt => 'Spør ChatGPT';
-
-  @override
-  String get copyForAnyApp => 'Kopier for hvilken som helst app';
-
-  @override
-  String get askConnectChatGptFirst => 'Koble til ChatGPT én gang for å spørre den om samtalene dine.';
-
-  @override
   String get reconnect => 'Koble til på nytt';
 
   @override
   String get chatGptNeedsReconnect => 'Trenger mer tilgang. Koble til på nytt for å fikse det.';
-
-  @override
-  String get connectAgentWaiting => 'Venter på at agenten bruker nøkkelen sin';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -16212,28 +16115,13 @@ class AppLocalizationsNo extends AppLocalizations {
   String get connectClaudeTitle => 'Koble til Claude';
 
   @override
-  String get connectClaudeSubtitle =>
-      'Tar omtrent ett minutt. Du legger til Omi én gang i Claude, så fungerer det på telefonen og datamaskinen din.';
-
-  @override
   String get connectClaudeStepCopy => 'Vi kopierer serverlenken til Omi';
-
-  @override
-  String get connectClaudeStepCopyBody => 'Den ligger på utklippstavlen når Claude åpnes.';
 
   @override
   String get connectClaudeStepAdd => 'Lim den inn i en egendefinert tilkobling';
 
   @override
-  String get connectClaudeStepAddBody =>
-      'Claude åpnes på «Legg til egendefinert tilkobling». Gi den navnet Omi og lim inn lenken.';
-
-  @override
   String get connectClaudeStepApprove => 'Trykk på Legg til, deretter Koble til, og logg inn på Omi';
-
-  @override
-  String get connectClaudeStepApproveBody =>
-      'Bruk samme konto som du bruker her, og gå deretter tilbake. Vi sjekker tilkoblingen automatisk.';
 
   @override
   String get connectClaudeOpen => 'Kopier lenken og åpne Claude';
@@ -16249,32 +16137,9 @@ class AppLocalizationsNo extends AppLocalizations {
       'Claude får ikke lenger tilgang til Omi-minnene, samtalene eller oppgavene dine.';
 
   @override
-  String get connectAiPromptTitle => 'Bruk Omi med AI-en du allerede bruker';
-
-  @override
-  String get connectAiPromptSubtitle => 'Koble til én gang, og spør deretter om samtalene, minnene og oppgavene dine.';
-
-  @override
-  String get connectAiPromptChatGptDetail => 'Ett trykk';
-
-  @override
-  String get connectAiPromptClaudeDetail => 'Omtrent ett minutt';
-
-  @override
-  String get connectAiPromptNoAiTools => 'Jeg bruker ikke AI-verktøy';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'Hvis Claude ber om en OAuth Client ID, skriver du inn $clientId og lar klienthemmeligheten stå tom.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return 'Du kan koble til når som helst i Innstillinger › $destination.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor og flere';
 
   @override
   String get connectAiPromptGearHint => 'Koble til ChatGPT, Claude eller agentene dine når som helst i Innstillinger.';
@@ -16701,10 +16566,6 @@ class AppLocalizationsNo extends AppLocalizations {
   String get connectAgentAddTitle => 'Legg til en agent';
 
   @override
-  String get connectAgentAddBody =>
-      'Gi agenten du vil koble til, et navn. Den får sin egen nøkkel, slik at du kan se når den sist brukte Omi og tilbakekalle den på egen hånd.';
-
-  @override
   String get connectAgentAddHint => 'Claude Code, Codex, assistenten min…';
 
   @override
@@ -16722,12 +16583,6 @@ class AppLocalizationsNo extends AppLocalizations {
   String connectAgentAddNameTaken(String name) {
     return 'Du har allerede koblet til en agent som heter $name. Åpne den heller fra listen.';
   }
-
-  @override
-  String get connectAgentCopyKeyInstead => 'Kan ikke åpne lenker? Kopier nøkkelen i stedet';
-
-  @override
-  String get connectAgentCopyKeyHint => 'For agenter som bare oppbevarer hemmeligheter i et hvelv du fyller ut selv.';
 
   @override
   String get connectAgentKeyCopiedNote =>
@@ -16748,21 +16603,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get connectAgentKeyWhat => 'Nøkkel';
 
   @override
-  String get connectAgentReconnect => 'Koble til på nytt med en ny lenke';
-
-  @override
-  String get connectAgentSignInSubtitle => 'Kobles til med Omi-pålogging';
-
-  @override
-  String connectAgentUsesConnection(String app) {
-    return 'Bruker $app-tilkoblingen din';
-  }
-
-  @override
   String get connectAgentYourAgents => 'Andre agenter';
-
-  @override
-  String get connectAgentYourAgentsSubtitle => 'Kodeagenter og alle agenter som støtter MCP. Legg til så mange du vil.';
 
   @override
   String disconnectAgentQuestion(String name) {
@@ -16770,28 +16611,13 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
-  String get connectMuseSubtitle => 'Muse logger på Omi. Ingen nøkkel å kopiere.';
-
-  @override
   String get connectMuseStepPrompt => 'Lim inn prompten i Muse';
-
-  @override
-  String get connectMuseStepPromptBody => 'Muse setter opp Omi-tilkoblingen og ber deg om en klient-ID.';
 
   @override
   String get connectMuseStepClientId => 'Skriv inn Omis klient-ID';
 
   @override
-  String connectMuseStepClientIdBody(String clientId) {
-    return 'Skriv $clientId når Muse spør, og la klienthemmeligheten stå tom.';
-  }
-
-  @override
   String get connectMuseStepApprove => 'Åpne lenken og logg på Omi';
-
-  @override
-  String get connectMuseStepApproveBody =>
-      'Muse sender deg en påloggingslenke. Godkjenn Omi med samme konto som du bruker her, og kom tilbake etterpå.';
 
   @override
   String get connectMuseCopyClientId => 'Kopier klient-ID';
@@ -16803,32 +16629,10 @@ class AppLocalizationsNo extends AppLocalizations {
   String get homeAgentCardTitle => 'Koble AI-verktøyene du allerede bruker, til Omi';
 
   @override
-  String get homeAgentCardBody =>
-      'Koble til ChatGPT, Claude eller din egen agent, slik at den kan svare ut fra samtalene og minnene dine.';
-
-  @override
   String get onboardingAiToolsTitle => 'Hvilken AI bruker du?';
 
   @override
-  String get onboardingAiToolsSubtitle => 'Omi kan gi dem minnene og samtalene dine. Velg alle som passer.';
-
-  @override
-  String get onboardingAiToolsCoding => 'Kodeagenter';
-
-  @override
-  String get onboardingAiToolsPersonal => 'Personlige agenter';
-
-  @override
-  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
-
-  @override
   String get onboardingAiToolsOther => 'Annet';
-
-  @override
-  String get onboardingAiToolsConnect => 'Koble til nå';
-
-  @override
-  String get onboardingAiToolsLater => 'Senere';
 
   @override
   String get connectAgentAgents => 'Agenter';
