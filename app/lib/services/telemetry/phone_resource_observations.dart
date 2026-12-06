@@ -12,6 +12,7 @@ import 'package:omi/services/connectivity_service.dart';
 import 'package:omi/services/experiments/chunk_diagnostics_gate.dart';
 import 'package:omi/services/experiments/resource_release_sample_gate.dart';
 import 'package:omi/services/experiments/sync_backlog_fleet_gate.dart';
+import 'package:omi/services/telemetry/foreground_poll.dart';
 import 'package:omi/services/telemetry/resource_release_sample.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -234,6 +235,7 @@ class PhoneResourceObservations {
   }
 
   Future<void> sample({bool boundary = false, String? precedingMode}) async {
+    if (ForegroundPoll.suppressed(WidgetsBinding.instance.lifecycleState)) return;
     bool canSample() => _eligible || (_observing && ResourceReleaseSampleGate.cached);
     if (!canSample()) {
       _previous = null;
