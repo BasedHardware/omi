@@ -408,15 +408,15 @@ def enrich(report: dict, *, paired_lifecycle: bool = False) -> dict:
             difference['family'] = family
             pass3_group = pass3_go_gap_group(path, case.get('name', ''), pass3_groups)
             assigned_from_pass3 = False
-            if difference.get('failure_reason') == 'home_dirty_receipt_missing':
+            if case.get('outcome_equivalence'):
+                reason = difference.get('reason')
+                label = f'by_design:{reason}' if reason else None
+            elif difference.get('failure_reason') == 'home_dirty_receipt_missing':
                 label = None
                 home_receipt_rows += 1
                 side = path.split('/', 1)[0]
                 if side in {'python', 'go'}:
                     home_receipt_side_traces[(case.get('name'), side)] = case['home_dirty_receipt_trace'][side]
-            elif case.get('outcome_equivalence'):
-                reason = difference.get('reason')
-                label = f'by_design:{reason}' if reason else None
             elif difference.get('label'):
                 label = validate_label(difference['label'], difference.get('reason'))
                 if label.startswith('python_bug:'):

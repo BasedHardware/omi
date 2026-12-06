@@ -9,6 +9,7 @@ const outcomeMetadataReason = "SCA-6041: internal metadata outside the outcome-e
 
 func applyOutcomeGate(entry *caseReport, python, goRun *observation) {
 	addProviderOutcomeDifferences(&entry.Differences, python, goRun)
+	validateOutcomeCustody(&entry.Differences, goRun)
 	validateOutcomeFanout(&entry.Differences, "python", python)
 	validateOutcomeFanout(&entry.Differences, "go", goRun)
 	validateErasureActivity(&entry.Differences, goRun)
@@ -63,7 +64,7 @@ func outcomePath(diff difference) bool {
 			return true
 		}
 		switch parts[1] {
-		case "admitted", "before_erasure", "post_erasure", "webhooks":
+		case "admitted", "before_erasure", "custody", "post_erasure", "webhooks":
 			return true
 		case "conversation":
 			return len(parts) >= 3 && slices.Contains([]string{
@@ -103,6 +104,22 @@ func refusedProviderWork(run *observation) bool {
 		(run.Status == "bypassed" && run.Admitted == nil)
 }
 
+func validateOutcomeCustody(diffs *[]difference, run *observation) {
+	if run.Admitted == nil || run.Admitted.Engine != "go" ||
+		(run.Status != "completed" && run.Status != "discarded") {
+		return
+	}
+	view := *run
+	if run.BeforeErasure != nil {
+		view.Document = run.BeforeErasure.Document
+	}
+	custody := documentField(&view, "go_finalization_custody")
+	if !completedFoldedStatusBinds(&view) || objectField(custody, "terminal_outcome") != "success" ||
+		objectField(custody, "fanout_status") != "completed" {
+		addDifference(diffs, "/go/custody", "invalid_binding")
+	}
+}
+
 func validateOutcomeFanout(diffs *[]difference, side string, run *observation) {
 	seen := make(map[string]bool)
 	for _, webhook := range run.Webhooks {
@@ -119,7 +136,7 @@ func validateOutcomeFanout(diffs *[]difference, side string, run *observation) {
 }
 
 func validateErasureActivity(diffs *[]difference, run *observation) {
-	if run.BeforeErasure == nil {
+	if run.BeforeErasure == nil && run.Status != "erased" {
 		return
 	}
 	evidence := run.GoEvidence["post_erasure"]
