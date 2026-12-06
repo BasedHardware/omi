@@ -24,6 +24,7 @@ This contract keeps the install step in every Android Gradle job and keeps the
 rewrite complete, so a new Gradle job cannot silently reintroduce the flake.
 """
 
+import re
 import unittest
 from pathlib import Path
 
@@ -35,7 +36,36 @@ INIT_SCRIPT = ROOT / ".github/scripts/maven-central-mirror.init.gradle"
 MOBILE_WORKFLOW = ROOT / ".github/workflows/mobile-app-checks.yml"
 MIRROR_URL = "https://maven-central.storage-download.googleapis.com/maven2/"
 INSTALL_STEP = "Route Maven Central through its mirror"
-GRADLE_INVOCATIONS = ("./gradlew", "flutter build apk")
+# Every Android job that configures Gradle must install the init script. Pinned
+# as an exact set: a new Android Gradle job fails this check until it installs
+# the mirror, instead of silently going unmirrored.
+EXPECTED_JOBS = frozenset(
+    {
+        "android-compile-smoke",
+        "android-unit-tests",
+        "android-emulator-checks",
+        "android-compile-smoke-merge-group",
+        "android-unit-tests-merge-group",
+        "android-emulator-checks-merge-group",
+    }
+)
+# Gradle can be invoked through the wrapper, the Flutter SDK, or the emulator
+# probe's own `gradle` argument, so detect it by shape rather than one command.
+# The lookbehind keeps a filename such as `maven-central-mirror.init.gradle`
+# from counting as an invocation.
+GRADLE_PATTERNS = (
+    re.compile(r"\./gradlew\b"),
+    re.compile(r"(?<![\w.])gradle\s"),
+    re.compile(r"\bflutter\s+build\b"),
+    re.compile(r"--gradle\b"),
+)
+
+
+def _step_text(step: dict) -> str:
+    run = str(step.get("run", ""))
+    with_ = step.get("with")
+    script = str(with_.get("script", "")) if isinstance(with_, dict) else ""
+    return f"{run}\n{script}"
 
 
 class AndroidMavenMirrorTests(unittest.TestCase):
@@ -79,20 +109,25 @@ class AndroidMavenMirrorTests(unittest.TestCase):
 
     def test_every_android_gradle_job_installs_the_init_script_first(self) -> None:
         jobs = yaml.safe_load(MOBILE_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
-        checked = 0
-        for job_id, job in jobs.items():
-            if not str(job.get("name", "")).startswith("Android "):
-                continue
-            steps = job["steps"]
+        selected = {
+            job_id
+            for job_id, job in jobs.items()
+            if "NDK_VERSION" in (job.get("env") or {})
+            or any(str(step.get("uses", "")).startswith("gradle/actions/setup-gradle") for step in job.get("steps", []))
+        }
+        self.assertEqual(
+            EXPECTED_JOBS,
+            selected,
+            "the Android Gradle job set changed: add the Route Maven Central step to "
+            "the new job, then update EXPECTED_JOBS",
+        )
+        for job_id in sorted(EXPECTED_JOBS):
+            steps = jobs[job_id]["steps"]
             gradle_indexes = [
-                index
-                for index, step in enumerate(steps)
-                if any(token in str(step.get("run", "")) for token in GRADLE_INVOCATIONS)
+                index for index, step in enumerate(steps) if any(pattern.search(_step_text(step)) for pattern in GRADLE_PATTERNS)
             ]
-            if not gradle_indexes:
-                continue
-            checked += 1
             with self.subTest(job=job_id):
+                self.assertTrue(gradle_indexes, f"{job_id}: expected a Gradle invocation")
                 install_indexes = [
                     index for index, step in enumerate(steps) if step.get("name") == INSTALL_STEP
                 ]
@@ -111,7 +146,6 @@ class AndroidMavenMirrorTests(unittest.TestCase):
                     f"{job_id}: the init script must be installed before the first "
                     "Gradle invocation",
                 )
-        self.assertGreaterEqual(checked, 3, "expected the three Android Gradle jobs (and their merge-group variants)")
 
 
 if __name__ == "__main__":

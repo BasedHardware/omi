@@ -37,7 +37,7 @@ def routeCentralToMirror = { repositories ->
     repositories.withType(MavenArtifactRepository).all { repository ->
         def host = repository.url?.host
         if (host in centralHosts) {
-            logger.info("[maven-central-mirror] ${repository.name}: ${repository.url} -> ${mirrorUrl}")
+            logger.lifecycle("[maven-central-mirror] ${repository.name}: ${repository.url} -> ${mirrorUrl}")
             repository.url = mirrorUrl
         }
     }
@@ -55,7 +55,7 @@ beforeSettings { settings ->
             url = mirrorUrl
         }
         settings.pluginManagement.repositories.gradlePluginPortal()
-        logger.info("[maven-central-mirror] ${settings.settingsDir}: included build reads plugins through ${mirrorUrl}")
+        logger.lifecycle("[maven-central-mirror] ${settings.settingsDir}: included build reads plugins through ${mirrorUrl}")
     }
     routeCentralToMirror(settings.pluginManagement.repositories)
     routeCentralToMirror(settings.dependencyResolutionManagement.repositories)
