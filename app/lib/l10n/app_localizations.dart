@@ -2895,12 +2895,6 @@ abstract class AppLocalizations {
   /// **'Free in Omi. You pay your transcription provider directly.'**
   String get payYourSttProvider;
 
-  /// No description provided for @freeMinutesMonth.
-  ///
-  /// In en, this message translates to:
-  /// **'300 free minutes/month included. Unlimited with '**
-  String get freeMinutesMonth;
-
   /// No description provided for @omiUnlimited.
   ///
   /// In en, this message translates to:
@@ -23865,12 +23859,6 @@ abstract class AppLocalizations {
   /// **'Connect an Agent'**
   String get connectAnAgent;
 
-  /// Subtitle of the Connect an Agent settings row
-  ///
-  /// In en, this message translates to:
-  /// **'Get a setup prompt for Claude, ChatGPT, Codex, or any agent'**
-  String get connectAnAgentSubtitle;
-
   /// Offline Sync status card title while a sync runs; amount is a compact audio length like 18m.
   ///
   /// In en, this message translates to:
@@ -24279,48 +24267,6 @@ abstract class AppLocalizations {
   /// **'Activity, needs attention'**
   String get activityAttentionSemantics;
 
-  /// Headline at the top of the Connect an Agent screen
-  ///
-  /// In en, this message translates to:
-  /// **'Use your Omi memory in ChatGPT and your AI agents'**
-  String get connectAgentHeadline;
-
-  /// Intro under the Connect an Agent headline
-  ///
-  /// In en, this message translates to:
-  /// **'Connect once. Then ask them about your conversations, memories, and tasks.'**
-  String get connectAgentIntro;
-
-  /// Section header for apps that connect with one tap (ChatGPT)
-  ///
-  /// In en, this message translates to:
-  /// **'One Tap'**
-  String get connectAgentOneTap;
-
-  /// Section header for AI agents that run on their own computer (Grok Bot, Muse, Instinct)
-  ///
-  /// In en, this message translates to:
-  /// **'Agents With Their Own Computer'**
-  String get connectAgentComputerAgents;
-
-  /// Subtitle of the Connect an Agent group for agents with their own computer.
-  ///
-  /// In en, this message translates to:
-  /// **'Muse signs in. The others get one prompt with a key just for them, sent securely.'**
-  String get connectAgentComputerAgentsSubtitle;
-
-  /// Row for any other AI agent not listed by name
-  ///
-  /// In en, this message translates to:
-  /// **'Other Agent'**
-  String get connectAgentOtherAgent;
-
-  /// Status under an agent that holds an Omi key
-  ///
-  /// In en, this message translates to:
-  /// **'Key active'**
-  String get connectAgentKeyActive;
-
   /// When an agent last used its Omi key; time is a localized timestamp
   ///
   /// In en, this message translates to:
@@ -24351,23 +24297,11 @@ abstract class AppLocalizations {
   /// **'Connect ChatGPT'**
   String get connectChatGptTitle;
 
-  /// Subtitle of the Connect ChatGPT sheet
-  ///
-  /// In en, this message translates to:
-  /// **'Takes about 30 seconds. You approve it inside ChatGPT, and it works on your phone and computer.'**
-  String get connectChatGptSubtitle;
-
   /// Step 1 title in the Connect ChatGPT sheet
   ///
   /// In en, this message translates to:
   /// **'We open Omi in ChatGPT'**
   String get connectChatGptStepOpen;
-
-  /// Step 1 detail in the Connect ChatGPT sheet
-  ///
-  /// In en, this message translates to:
-  /// **'ChatGPT opens straight to the Omi app page.'**
-  String get connectChatGptStepOpenBody;
 
   /// Step 2 title in the Connect ChatGPT sheet
   ///
@@ -24375,23 +24309,11 @@ abstract class AppLocalizations {
   /// **'Tap Connect, then sign in to Omi'**
   String get connectChatGptStepApprove;
 
-  /// Step 2 detail in the Connect ChatGPT sheet
-  ///
-  /// In en, this message translates to:
-  /// **'Use the same account you use here.'**
-  String get connectChatGptStepApproveBody;
-
   /// Step 3 title in the Connect ChatGPT sheet
   ///
   /// In en, this message translates to:
   /// **'Come back to Omi'**
   String get connectChatGptStepReturn;
-
-  /// Step 3 detail in the Connect ChatGPT sheet
-  ///
-  /// In en, this message translates to:
-  /// **'We check the connection automatically.'**
-  String get connectChatGptStepReturnBody;
 
   /// Button that opens ChatGPT
   ///
@@ -24459,35 +24381,11 @@ abstract class AppLocalizations {
   /// **'Connect {name}'**
   String connectAgentNamed(String name);
 
-  /// Subtitle of the sheet that connects an AI agent; name is the agent's product name
-  ///
-  /// In en, this message translates to:
-  /// **'Paste one prompt. {name} sets up Omi on its own computer.'**
-  String connectAgentPromptSubtitle(String name);
-
-  /// Subtitle of the sheet that connects an unnamed AI agent
-  ///
-  /// In en, this message translates to:
-  /// **'Paste one prompt. Your agent sets up Omi on its own computer.'**
-  String get connectAgentGenericPromptSubtitle;
-
   /// Notice that an Omi key was created for an agent; name is the key's name
   ///
   /// In en, this message translates to:
   /// **'Key “{name}” created'**
   String connectAgentKeyCreated(String name);
-
-  /// Explains the one-time secure link in the prompt
-  ///
-  /// In en, this message translates to:
-  /// **'The prompt has a one-time link, not the key itself. It opens once and expires in 1 hour. Revoke the key here anytime.'**
-  String get connectAgentKeyCreatedBody;
-
-  /// Shown while the app creates a key and a one-time link
-  ///
-  /// In en, this message translates to:
-  /// **'Making a key and a secure link…'**
-  String get connectAgentPreparing;
 
   /// Error when the key or the one-time link cannot be created
   ///
@@ -24501,23 +24399,11 @@ abstract class AppLocalizations {
   /// **'Copy Prompt'**
   String get copyPrompt;
 
-  /// Button that creates a fresh key and one-time link
-  ///
-  /// In en, this message translates to:
-  /// **'Link Expired? Make a New One'**
-  String get connectAgentNewLink;
-
   /// Sheet title for an agent that holds an Omi key; name is the agent's product name
   ///
   /// In en, this message translates to:
   /// **'{name} Is Connected'**
   String connectAgentActiveTitle(String name);
-
-  /// Explains an agent's active key and how to remove it
-  ///
-  /// In en, this message translates to:
-  /// **'{name} holds an Omi key. Revoke it to cut off access. You can connect again anytime.'**
-  String connectAgentActiveBody(String name);
 
   /// Confirm dialog title before deleting an agent's Omi key
   ///
@@ -24531,60 +24417,6 @@ abstract class AppLocalizations {
   /// **'{name} loses access to your Omi memory right away.'**
   String revokeAgentKeyMessage(String name);
 
-  /// Menu item and sheet title for asking ChatGPT about a conversation
-  ///
-  /// In en, this message translates to:
-  /// **'Ask About This Conversation'**
-  String get askAboutConversation;
-
-  /// Explains the ask-about-this-conversation sheet
-  ///
-  /// In en, this message translates to:
-  /// **'Opens ChatGPT with your question ready. It looks the conversation up through Omi, so you don\'t paste the transcript.'**
-  String get askAboutConversationSubtitle;
-
-  /// Label of the question field in the ask sheet
-  ///
-  /// In en, this message translates to:
-  /// **'Your question'**
-  String get askYourQuestion;
-
-  /// Suggested question about a conversation
-  ///
-  /// In en, this message translates to:
-  /// **'Draft a follow-up email from this conversation.'**
-  String get askSuggestFollowUp;
-
-  /// Suggested question about a conversation
-  ///
-  /// In en, this message translates to:
-  /// **'What did I commit to in this conversation?'**
-  String get askSuggestCommitments;
-
-  /// Suggested question about a conversation
-  ///
-  /// In en, this message translates to:
-  /// **'Turn this conversation into a short doc.'**
-  String get askSuggestDoc;
-
-  /// Button that opens ChatGPT with the question
-  ///
-  /// In en, this message translates to:
-  /// **'Ask ChatGPT'**
-  String get askInChatGpt;
-
-  /// Button that copies the question so it can be pasted into any AI app
-  ///
-  /// In en, this message translates to:
-  /// **'Copy for Any App'**
-  String get copyForAnyApp;
-
-  /// Shown in the ask sheet when ChatGPT is not connected yet
-  ///
-  /// In en, this message translates to:
-  /// **'Connect ChatGPT once to ask it about your conversations.'**
-  String get askConnectChatGptFirst;
-
   /// Button that connects an app (ChatGPT) again so it gets the access it is missing
   ///
   /// In en, this message translates to:
@@ -24596,12 +24428,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Needs more access. Reconnect to fix.'**
   String get chatGptNeedsReconnect;
-
-  /// Status under an AI agent whose Omi key was made but has not been used yet (the prompt was not pasted or not run)
-  ///
-  /// In en, this message translates to:
-  /// **'Waiting for the agent to use its key'**
-  String get connectAgentWaiting;
 
   /// Sheet title for an agent whose Omi key has never been used; name is the agent's product name such as Muse
   ///
@@ -28539,23 +28365,11 @@ abstract class AppLocalizations {
   /// **'Connect Claude'**
   String get connectClaudeTitle;
 
-  /// Subtitle under 'Connect Claude' in the setup sheet.
-  ///
-  /// In en, this message translates to:
-  /// **'Takes about a minute. You add Omi once in Claude, and it works on your phone and computer.'**
-  String get connectClaudeSubtitle;
-
   /// Claude setup sheet, step 1 title: the app copies Omi's MCP server URL to the clipboard.
   ///
   /// In en, this message translates to:
   /// **'We copy Omi\'s server link'**
   String get connectClaudeStepCopy;
-
-  /// Claude setup sheet, step 1 body.
-  ///
-  /// In en, this message translates to:
-  /// **'It\'s on your clipboard when Claude opens.'**
-  String get connectClaudeStepCopyBody;
 
   /// Claude setup sheet, step 2 title: in Claude, the user adds a custom connector and pastes the link.
   ///
@@ -28563,23 +28377,11 @@ abstract class AppLocalizations {
   /// **'Paste it into a custom connector'**
   String get connectClaudeStepAdd;
 
-  /// Claude setup sheet, step 2 body. 'Add custom connector' is the name of Claude's own form.
-  ///
-  /// In en, this message translates to:
-  /// **'Claude opens to Add custom connector. Name it Omi and paste the link.'**
-  String get connectClaudeStepAddBody;
-
   /// Claude setup sheet, step 3 title. 'Add' and 'Connect' are Claude's button labels.
   ///
   /// In en, this message translates to:
   /// **'Tap Add, then Connect, and sign in to Omi'**
   String get connectClaudeStepApprove;
-
-  /// Claude setup sheet, step 3 body.
-  ///
-  /// In en, this message translates to:
-  /// **'Use the same account you use here, then come back. We check the connection automatically.'**
-  String get connectClaudeStepApproveBody;
 
   /// Primary button in the Claude setup sheet: copies the server link and opens Claude.
   ///
@@ -28605,53 +28407,11 @@ abstract class AppLocalizations {
   /// **'Claude will no longer be able to read your Omi memories, conversations, or tasks.'**
   String get disconnectClaudeMessage;
 
-  /// Title of a one-time full-screen page shown on Home after the first day, inviting the user to connect Omi to ChatGPT, Claude or another AI agent.
-  ///
-  /// In en, this message translates to:
-  /// **'Bring Omi into the AI you already use'**
-  String get connectAiPromptTitle;
-
-  /// Subtitle under 'Bring Omi into the AI you already use'.
-  ///
-  /// In en, this message translates to:
-  /// **'Connect once, then ask about your conversations, memories, and tasks.'**
-  String get connectAiPromptSubtitle;
-
-  /// Detail line under the ChatGPT row on the connect page: how long connecting takes.
-  ///
-  /// In en, this message translates to:
-  /// **'One tap'**
-  String get connectAiPromptChatGptDetail;
-
-  /// Detail line under the Claude row on the connect page: how long connecting takes.
-  ///
-  /// In en, this message translates to:
-  /// **'About a minute'**
-  String get connectAiPromptClaudeDetail;
-
-  /// Button at the bottom of the connect page for users who do not use AI tools; closes the page.
-  ///
-  /// In en, this message translates to:
-  /// **'I Don\'t Use AI Tools'**
-  String get connectAiPromptNoAiTools;
-
   /// Small note in the Claude setup sheet. {clientId} is a technical identifier like 'omi-claude-prod'.
   ///
   /// In en, this message translates to:
   /// **'If Claude asks for an OAuth Client ID, enter {clientId} and leave the client secret blank.'**
   String connectClaudeClientIdHint(String clientId);
-
-  /// Toast after the user closes the connect page with the X. {destination} is the Settings row name 'Connect an Agent'.
-  ///
-  /// In en, this message translates to:
-  /// **'You can connect anytime in Settings › {destination}.'**
-  String connectAiPromptSettingsHint(String destination);
-
-  /// Subtitle under the 'Other Agent' row in the list of AI agents: examples of agents it covers (product names, keep as is).
-  ///
-  /// In en, this message translates to:
-  /// **'Claude Code, Codex, Cursor, and more'**
-  String get connectAgentOtherAgentDetail;
 
   /// Callout pointing at the Settings gear on Home, shown after the user closes the 'connect your AI' page. Product names, keep as is.
   ///
@@ -29349,12 +29109,6 @@ abstract class AppLocalizations {
   /// **'Add an Agent'**
   String get connectAgentAddTitle;
 
-  /// Body of the Add an Agent sheet, above the name field.
-  ///
-  /// In en, this message translates to:
-  /// **'Name the agent you want to connect. It gets its own key, so you can see when it last used Omi and revoke it on its own.'**
-  String get connectAgentAddBody;
-
   /// Placeholder in the agent name field: example agent names. Product names stay in English.
   ///
   /// In en, this message translates to:
@@ -29384,18 +29138,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'You already connected an agent called {name}. Open it from the list instead.'**
   String connectAgentAddNameTaken(String name);
-
-  /// Button on an agent's connect sheet that copies the raw secret key instead of a prompt, for agents that cannot open a one-time link.
-  ///
-  /// In en, this message translates to:
-  /// **'Can\'t Open Links? Copy Key Instead'**
-  String get connectAgentCopyKeyInstead;
-
-  /// Small note under the Copy Key Instead button.
-  ///
-  /// In en, this message translates to:
-  /// **'For agents that keep secrets only in a vault you fill in yourself.'**
-  String get connectAgentCopyKeyHint;
 
   /// Small note under the Copy Key Instead button after the key was copied.
   ///
@@ -29427,35 +29169,11 @@ abstract class AppLocalizations {
   /// **'Key'**
   String get connectAgentKeyWhat;
 
-  /// Button on a connected agent's sheet that makes a new one-time link for it; the old key keeps working until the agent uses the new one.
-  ///
-  /// In en, this message translates to:
-  /// **'Reconnect With a New Link'**
-  String get connectAgentReconnect;
-
-  /// Subtitle under an agent row (Muse) that connects by signing in to Omi rather than with a key.
-  ///
-  /// In en, this message translates to:
-  /// **'Connects with Omi sign-in'**
-  String get connectAgentSignInSubtitle;
-
-  /// Subtitle under an agent row that reaches Omi through another app's connection. {app} is a product name like ChatGPT or Claude.
-  ///
-  /// In en, this message translates to:
-  /// **'Uses your {app} connection'**
-  String connectAgentUsesConnection(String app);
-
   /// Header of the Connect an Agent group for agents the person added by name.
   ///
   /// In en, this message translates to:
   /// **'Other Agents'**
   String get connectAgentYourAgents;
-
-  /// Subtitle of the Other Agents group.
-  ///
-  /// In en, this message translates to:
-  /// **'Coding agents and any agent that speaks MCP. Add as many as you like.'**
-  String get connectAgentYourAgentsSubtitle;
 
   /// Title of a confirmation before disconnecting an agent. {name} is the agent's name.
   ///
@@ -29463,23 +29181,11 @@ abstract class AppLocalizations {
   /// **'Disconnect {name}?'**
   String disconnectAgentQuestion(String name);
 
-  /// Subtitle on the Muse connect sheet.
-  ///
-  /// In en, this message translates to:
-  /// **'Muse signs in to Omi. No key to copy.'**
-  String get connectMuseSubtitle;
-
   /// Step 1 title on the Muse connect sheet.
   ///
   /// In en, this message translates to:
   /// **'Paste the prompt into Muse'**
   String get connectMuseStepPrompt;
-
-  /// Step 1 body on the Muse connect sheet.
-  ///
-  /// In en, this message translates to:
-  /// **'Muse sets up the Omi connection and asks you for a client ID.'**
-  String get connectMuseStepPromptBody;
 
   /// Step 2 title on the Muse connect sheet.
   ///
@@ -29487,23 +29193,11 @@ abstract class AppLocalizations {
   /// **'Enter Omi\'s client ID'**
   String get connectMuseStepClientId;
 
-  /// Step 2 body on the Muse connect sheet. {clientId} is a code like meta-muse; keep it unchanged.
-  ///
-  /// In en, this message translates to:
-  /// **'Type {clientId} when Muse asks, and leave the client secret empty.'**
-  String connectMuseStepClientIdBody(String clientId);
-
   /// Step 3 title on the Muse connect sheet.
   ///
   /// In en, this message translates to:
   /// **'Open the link and sign in to Omi'**
   String get connectMuseStepApprove;
-
-  /// Step 3 body on the Muse connect sheet.
-  ///
-  /// In en, this message translates to:
-  /// **'Muse sends you a sign-in link. Approve Omi with the same account you use here, then come back.'**
-  String get connectMuseStepApproveBody;
 
   /// Button on the Muse connect sheet that copies the client ID.
   ///
@@ -29523,59 +29217,17 @@ abstract class AppLocalizations {
   /// **'Connect the AI tools you already use to Omi'**
   String get homeAgentCardTitle;
 
-  /// Body of the Home card that offers connecting an AI. Product names stay in English.
-  ///
-  /// In en, this message translates to:
-  /// **'Connect ChatGPT, Claude, or your own agent so it can answer from your conversations and memories.'**
-  String get homeAgentCardBody;
-
   /// Title of the onboarding step that asks which AI tools the person uses.
   ///
   /// In en, this message translates to:
   /// **'Which AI do you use?'**
   String get onboardingAiToolsTitle;
 
-  /// Subtitle of the onboarding AI tools step.
-  ///
-  /// In en, this message translates to:
-  /// **'Omi can give them your memories and conversations. Pick all that apply.'**
-  String get onboardingAiToolsSubtitle;
-
-  /// Option in the onboarding AI tools step: AI coding agents.
-  ///
-  /// In en, this message translates to:
-  /// **'Coding agents'**
-  String get onboardingAiToolsCoding;
-
-  /// Option in the onboarding AI tools step: personal AI agents with their own computer.
-  ///
-  /// In en, this message translates to:
-  /// **'Personal agents'**
-  String get onboardingAiToolsPersonal;
-
-  /// Examples under the Personal agents option. Product names; keep them unchanged.
-  ///
-  /// In en, this message translates to:
-  /// **'Grok Bot, Muse, Instinct, Hermes, OpenClaw'**
-  String get onboardingAiToolsPersonalDetail;
-
   /// Onboarding 'Which AI do you use?': grid tile for any other AI tool or agent; opens the full list of ways to connect. Keep very short (one word)
   ///
   /// In en, this message translates to:
   /// **'Other'**
   String get onboardingAiToolsOther;
-
-  /// Primary button on the onboarding AI tools step when the person picked a tool: opens the connect screen.
-  ///
-  /// In en, this message translates to:
-  /// **'Connect Now'**
-  String get onboardingAiToolsConnect;
-
-  /// Secondary button on the onboarding AI tools step: finish without connecting now.
-  ///
-  /// In en, this message translates to:
-  /// **'Later'**
-  String get onboardingAiToolsLater;
 
   /// Connect an Agent: header of the group listing agents such as Muse, Grok Bot, Instinct, Hermes, OpenClaw
   ///

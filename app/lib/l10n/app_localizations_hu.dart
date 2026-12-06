@@ -226,34 +226,34 @@ class AppLocalizationsHu extends AppLocalizations {
   String get tapSyncToStart => 'Érintsd meg a Szinkronizálást az indításhoz';
 
   @override
-  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+  String get pendantStopQuestionTitle => 'Miért hagytad abba a medál viselését?';
 
   @override
-  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+  String get pendantStopReasonUncomfortable => 'Kényelmetlen viselni';
 
   @override
-  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+  String get pendantStopReasonHabit => 'Elfelejtettem, vagy sosem vált szokássá';
 
   @override
-  String get pendantStopReasonCharging => 'Charging is a hassle';
+  String get pendantStopReasonCharging => 'A töltés macerás';
 
   @override
-  String get pendantStopReasonValue => 'Not useful enough';
+  String get pendantStopReasonValue => 'Nem elég hasznos';
 
   @override
-  String get pendantStopReasonDevice => 'A device problem';
+  String get pendantStopReasonDevice => 'Probléma az eszközzel';
 
   @override
-  String get pendantStopReasonOther => 'Other';
+  String get pendantStopReasonOther => 'Egyéb';
 
   @override
-  String get pendantStopOptionalNote => 'Add a note (optional)';
+  String get pendantStopOptionalNote => 'Megjegyzés hozzáadása (nem kötelező)';
 
   @override
-  String get pendantStopSendNote => 'Send note';
+  String get pendantStopSendNote => 'Megjegyzés elküldése';
 
   @override
-  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+  String get pendantStopQuestionThanks => 'Köszönjük, hogy megosztottad a visszajelzésedet';
 
   @override
   String get pendantNotConnected => 'A medál nincs csatlakoztatva. Csatlakoztasd a szinkronizáláshoz.';
@@ -1472,9 +1472,6 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'Az Omi-ban ingyenes. Az átíró szolgáltatódnak közvetlenül fizetsz.';
-
-  @override
-  String get freeMinutesMonth => '300 ingyenes perc/hónap tartalmazza. Korlátlan a következővel: ';
 
   @override
   String get omiUnlimited => 'Omi Unlimited';
@@ -13391,9 +13388,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get connectAnAgent => 'Ügynök csatlakoztatása';
 
   @override
-  String get connectAnAgentSubtitle => 'Beállítási prompt Claude-hoz, ChatGPT-hez, Codexhez vagy bármely ügynökhöz';
-
-  @override
   String syncCardSyncingAmount(String amount) {
     return '$amount hang szinkronizálása';
   }
@@ -13628,29 +13622,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get activityAttentionSemantics => 'Tevékenység, figyelmet igényel';
 
   @override
-  String get connectAgentHeadline => 'Használd az Omi-memóriádat a ChatGPT-ben és az AI-ügynökeidben';
-
-  @override
-  String get connectAgentIntro =>
-      'Csatlakoztasd egyszer. Utána kérdezd őket a beszélgetéseidről, emlékeidről és feladataidról.';
-
-  @override
-  String get connectAgentOneTap => 'Egy koppintással';
-
-  @override
-  String get connectAgentComputerAgents => 'Saját számítógéppel rendelkező ügynökök';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'A Muse bejelentkezik. A többiek egyetlen promptot kapnak, egy csak nekik szóló kulccsal, biztonságosan elküldve.';
-
-  @override
-  String get connectAgentOtherAgent => 'Másik ügynök';
-
-  @override
-  String get connectAgentKeyActive => 'Kulcs aktív';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'Utoljára használva: $time';
   }
@@ -13668,26 +13639,13 @@ class AppLocalizationsHu extends AppLocalizations {
   String get connectChatGptTitle => 'ChatGPT csatlakoztatása';
 
   @override
-  String get connectChatGptSubtitle =>
-      'Körülbelül 30 másodperc. A ChatGPT-ben hagyod jóvá, és a telefonodon és a számítógépeden is működik.';
-
-  @override
   String get connectChatGptStepOpen => 'Megnyitjuk az Omit a ChatGPT-ben';
-
-  @override
-  String get connectChatGptStepOpenBody => 'A ChatGPT közvetlenül az Omi alkalmazás oldalán nyílik meg.';
 
   @override
   String get connectChatGptStepApprove => 'Koppints a „Csatlakozás” gombra, majd jelentkezz be az Omiba';
 
   @override
-  String get connectChatGptStepApproveBody => 'Ugyanazt a fiókot használd, mint itt.';
-
-  @override
   String get connectChatGptStepReturn => 'Térj vissza az Omiba';
-
-  @override
-  String get connectChatGptStepReturnBody => 'A kapcsolatot automatikusan ellenőrizzük.';
 
   @override
   String get openChatGpt => 'ChatGPT megnyitása';
@@ -13726,25 +13684,9 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'Illessz be egy promptot. A(z) $name beállítja az Omit a saját számítógépén.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle =>
-      'Illessz be egy promptot. Az ügynököd beállítja az Omit a saját számítógépén.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return '„$name” kulcs létrehozva';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'A prompt egy egyszer használatos linket tartalmaz, nem magát a kulcsot. Csak egyszer nyílik meg, és 1 óra múlva lejár. A kulcsot itt bármikor visszavonhatod.';
-
-  @override
-  String get connectAgentPreparing => 'Kulcs és biztonságos link készítése…';
 
   @override
   String get connectAgentPrepareFailed =>
@@ -13754,16 +13696,8 @@ class AppLocalizationsHu extends AppLocalizations {
   String get copyPrompt => 'Prompt másolása';
 
   @override
-  String get connectAgentNewLink => 'Lejárt a link? Készíts újat';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name csatlakoztatva';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return 'A(z) $name Omi-kulccsal rendelkezik. Vond vissza a hozzáférés megszüntetéséhez. Bármikor újra csatlakoztathatod.';
   }
 
   @override
@@ -13777,41 +13711,10 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'Kérdezz erről a beszélgetésről';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'Megnyitja a ChatGPT-t a kész kérdéseddel. A beszélgetést az Omin keresztül keresi meg, így nem kell beillesztened az átiratot.';
-
-  @override
-  String get askYourQuestion => 'A kérdésed';
-
-  @override
-  String get askSuggestFollowUp => 'Írj egy követő e-mail-tervezetet ebből a beszélgetésből.';
-
-  @override
-  String get askSuggestCommitments => 'Mit vállaltam ebben a beszélgetésben?';
-
-  @override
-  String get askSuggestDoc => 'Készíts ebből a beszélgetésből egy rövid dokumentumot.';
-
-  @override
-  String get askInChatGpt => 'Kérdezd a ChatGPT-t';
-
-  @override
-  String get copyForAnyApp => 'Másolás bármely alkalmazáshoz';
-
-  @override
-  String get askConnectChatGptFirst => 'Csatlakoztasd egyszer a ChatGPT-t, hogy a beszélgetéseidről kérdezhesd.';
-
-  @override
   String get reconnect => 'Újracsatlakozás';
 
   @override
   String get chatGptNeedsReconnect => 'Több hozzáférésre van szükség. Csatlakoztasd újra a javításhoz.';
-
-  @override
-  String get connectAgentWaiting => 'Várakozás, hogy az ügynök használja a kulcsát';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -16267,28 +16170,13 @@ class AppLocalizationsHu extends AppLocalizations {
   String get connectClaudeTitle => 'Claude csatlakoztatása';
 
   @override
-  String get connectClaudeSubtitle =>
-      'Körülbelül egy percet vesz igénybe. Add hozzá egyszer az Omit a Claude-hoz, és működni fog a telefonodon és a számítógépeden.';
-
-  @override
   String get connectClaudeStepCopy => 'Lemásoljuk az Omi szerverhivatkozását';
-
-  @override
-  String get connectClaudeStepCopyBody => 'A Claude megnyitásakor a vágólapon lesz.';
 
   @override
   String get connectClaudeStepAdd => 'Illeszd be egy egyéni csatlakozóba';
 
   @override
-  String get connectClaudeStepAddBody =>
-      'A Claude megnyitja az „Egyéni csatlakozó hozzáadása” űrlapot. Nevezd el Ominak, majd illeszd be a hivatkozást.';
-
-  @override
   String get connectClaudeStepApprove => 'Koppints a Hozzáadás, majd a Csatlakozás gombra, és jelentkezz be az Omiba';
-
-  @override
-  String get connectClaudeStepApproveBody =>
-      'Használd ugyanazt a fiókot, mint itt az Omiban, majd térj vissza. A kapcsolatot automatikusan ellenőrizzük.';
 
   @override
   String get connectClaudeOpen => 'Hivatkozás másolása és Claude megnyitása';
@@ -16304,33 +16192,9 @@ class AppLocalizationsHu extends AppLocalizations {
       'A Claude ezután nem fér hozzá az Omi-emlékeidhez, beszélgetéseidhez és feladataidhoz.';
 
   @override
-  String get connectAiPromptTitle => 'Vidd be az Omit a már használt MI-be';
-
-  @override
-  String get connectAiPromptSubtitle =>
-      'Csatlakozz egyszer, aztán kérdezz a beszélgetéseidről, emlékeidről és feladataidról.';
-
-  @override
-  String get connectAiPromptChatGptDetail => 'Egy koppintás';
-
-  @override
-  String get connectAiPromptClaudeDetail => 'Kb. egy perc';
-
-  @override
-  String get connectAiPromptNoAiTools => 'Nem használok MI-eszközöket';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'Ha a Claude OAuth Client ID-t kér, add meg ezt: $clientId, a Client Secret mezőt pedig hagyd üresen.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return 'Bármikor csatlakozhatsz a Beállítások › $destination menüpontban.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor és még sok más';
 
   @override
   String get connectAiPromptGearHint =>
@@ -16759,10 +16623,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get connectAgentAddTitle => 'Ügynök hozzáadása';
 
   @override
-  String get connectAgentAddBody =>
-      'Adj nevet a csatlakoztatni kívánt ügynöknek. Saját kulcsot kap, így láthatod, mikor használta utoljára az Omit, és külön is visszavonhatod.';
-
-  @override
   String get connectAgentAddHint => 'Claude Code, Codex, a segédem…';
 
   @override
@@ -16780,13 +16640,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String connectAgentAddNameTaken(String name) {
     return 'Már csatlakoztattál egy $name nevű ügynököt. Inkább nyisd meg a listáról.';
   }
-
-  @override
-  String get connectAgentCopyKeyInstead => 'Nem nyílnak meg a linkek? Inkább másold ki a kulcsot';
-
-  @override
-  String get connectAgentCopyKeyHint =>
-      'Olyan ügynököknek, amelyek a titkokat csak olyan széfben tárolják, amelyet te töltesz ki.';
 
   @override
   String get connectAgentKeyCopiedNote =>
@@ -16807,22 +16660,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get connectAgentKeyWhat => 'Kulcs';
 
   @override
-  String get connectAgentReconnect => 'Újracsatlakozás új linkkel';
-
-  @override
-  String get connectAgentSignInSubtitle => 'Omi-bejelentkezéssel csatlakozik';
-
-  @override
-  String connectAgentUsesConnection(String app) {
-    return 'A(z) $app kapcsolatot használja';
-  }
-
-  @override
   String get connectAgentYourAgents => 'Egyéb ügynökök';
-
-  @override
-  String get connectAgentYourAgentsSubtitle =>
-      'Kódolási ügynökök és minden ügynök, amely támogatja az MCP-t. Adj hozzá annyit, amennyit csak szeretnél.';
 
   @override
   String disconnectAgentQuestion(String name) {
@@ -16830,28 +16668,13 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String get connectMuseSubtitle => 'A Muse bejelentkezik az Omiba. Nincs másolandó kulcs.';
-
-  @override
   String get connectMuseStepPrompt => 'Illeszd be a promptot a Muse-ba';
-
-  @override
-  String get connectMuseStepPromptBody => 'A Muse beállítja az Omi-kapcsolatot, és ügyfélazonosítót kér tőled.';
 
   @override
   String get connectMuseStepClientId => 'Add meg az Omi ügyfélazonosítóját';
 
   @override
-  String connectMuseStepClientIdBody(String clientId) {
-    return 'Írd be a(z) $clientId azonosítót, amikor a Muse kéri, és hagyd üresen a client secret mezőt.';
-  }
-
-  @override
   String get connectMuseStepApprove => 'Nyisd meg a linket és jelentkezz be az Omiba';
-
-  @override
-  String get connectMuseStepApproveBody =>
-      'A Muse bejelentkezési linket küld neked. Erősítsd meg az Omi hozzáférését ugyanazzal a fiókkal, amelyet itt használsz, majd térj vissza.';
 
   @override
   String get connectMuseCopyClientId => 'Ügyfélazonosító másolása';
@@ -16863,33 +16686,10 @@ class AppLocalizationsHu extends AppLocalizations {
   String get homeAgentCardTitle => 'Csatlakoztasd a már használt AI-eszközeidet az Omihoz';
 
   @override
-  String get homeAgentCardBody =>
-      'Csatlakoztasd a ChatGPT-t, a Claude-ot vagy a saját ügynöködet, hogy a beszélgetéseid és emlékeid alapján tudjon válaszolni.';
-
-  @override
   String get onboardingAiToolsTitle => 'Melyik MI-t használod?';
 
   @override
-  String get onboardingAiToolsSubtitle =>
-      'Az Omi odaadhatja nekik az emlékeidet és beszélgetéseidet. Jelöld be az összes vonatkozót.';
-
-  @override
-  String get onboardingAiToolsCoding => 'Kódolási ügynökök';
-
-  @override
-  String get onboardingAiToolsPersonal => 'Személyes ügynökök';
-
-  @override
-  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
-
-  @override
   String get onboardingAiToolsOther => 'Egyéb';
-
-  @override
-  String get onboardingAiToolsConnect => 'Kapcsolódás most';
-
-  @override
-  String get onboardingAiToolsLater => 'Később';
 
   @override
   String get connectAgentAgents => 'Ügynökök';

@@ -226,34 +226,34 @@ class AppLocalizationsEl extends AppLocalizations {
   String get tapSyncToStart => 'Πατήστε Συγχρονισμός για έναρξη';
 
   @override
-  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+  String get pendantStopQuestionTitle => 'Γιατί σταματήσατε να φοράτε το περιδέραιό σας;';
 
   @override
-  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+  String get pendantStopReasonUncomfortable => 'Άβολο όταν το φοράω';
 
   @override
-  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+  String get pendantStopReasonHabit => 'Το ξεχνάω ή δεν έγινε ποτέ συνήθεια';
 
   @override
-  String get pendantStopReasonCharging => 'Charging is a hassle';
+  String get pendantStopReasonCharging => 'Η φόρτιση είναι μπελάς';
 
   @override
-  String get pendantStopReasonValue => 'Not useful enough';
+  String get pendantStopReasonValue => 'Δεν είναι αρκετά χρήσιμο';
 
   @override
-  String get pendantStopReasonDevice => 'A device problem';
+  String get pendantStopReasonDevice => 'Πρόβλημα με τη συσκευή';
 
   @override
-  String get pendantStopReasonOther => 'Other';
+  String get pendantStopReasonOther => 'Άλλο';
 
   @override
-  String get pendantStopOptionalNote => 'Add a note (optional)';
+  String get pendantStopOptionalNote => 'Προσθέστε μια σημείωση (προαιρετικό)';
 
   @override
-  String get pendantStopSendNote => 'Send note';
+  String get pendantStopSendNote => 'Αποστολή σημείωσης';
 
   @override
-  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+  String get pendantStopQuestionThanks => 'Ευχαριστούμε που μοιραστήκατε τα σχόλιά σας';
 
   @override
   String get pendantNotConnected => 'Το περιδέραιο δεν είναι συνδεδεμένο. Συνδεθείτε για συγχρονισμό.';
@@ -1471,9 +1471,6 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'Δωρεάν στο Omi. Πληρώνετε απευθείας τον πάροχο μεταγραφής σας.';
-
-  @override
-  String get freeMinutesMonth => '300 δωρεάν λεπτά/μήνα συμπεριλαμβάνονται. Απεριόριστο με ';
 
   @override
   String get omiUnlimited => 'Omi Απεριόριστο';
@@ -13425,9 +13422,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get connectAnAgent => 'Σύνδεση πράκτορα';
 
   @override
-  String get connectAnAgentSubtitle => 'Λάβετε οδηγίες ρύθμισης για Claude, ChatGPT, Codex ή οποιονδήποτε πράκτορα';
-
-  @override
   String syncCardSyncingAmount(String amount) {
     return 'Συγχρονισμός $amount ήχου';
   }
@@ -13663,29 +13657,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get activityAttentionSemantics => 'Δραστηριότητα, απαιτεί προσοχή';
 
   @override
-  String get connectAgentHeadline => 'Χρησιμοποιήστε τη μνήμη του Omi στο ChatGPT και στους πράκτορες AI σας';
-
-  @override
-  String get connectAgentIntro =>
-      'Συνδεθείτε μία φορά. Στη συνέχεια ρωτήστε τους για τις συνομιλίες, τις αναμνήσεις και τις εργασίες σας.';
-
-  @override
-  String get connectAgentOneTap => 'Με ένα πάτημα';
-
-  @override
-  String get connectAgentComputerAgents => 'Πράκτορες με δικό τους υπολογιστή';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'Το Muse συνδέεται. Οι υπόλοιποι λαμβάνουν μία εντολή με κλειδί μόνο για αυτούς, που αποστέλλεται με ασφάλεια.';
-
-  @override
-  String get connectAgentOtherAgent => 'Άλλος πράκτορας';
-
-  @override
-  String get connectAgentKeyActive => 'Κλειδί ενεργό';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'Τελευταία χρήση $time';
   }
@@ -13703,26 +13674,13 @@ class AppLocalizationsEl extends AppLocalizations {
   String get connectChatGptTitle => 'Σύνδεση ChatGPT';
 
   @override
-  String get connectChatGptSubtitle =>
-      'Διαρκεί περίπου 30 δευτερόλεπτα. Το εγκρίνετε μέσα στο ChatGPT και λειτουργεί στο τηλέφωνο και στον υπολογιστή σας.';
-
-  @override
   String get connectChatGptStepOpen => 'Ανοίγουμε το Omi στο ChatGPT';
-
-  @override
-  String get connectChatGptStepOpenBody => 'Το ChatGPT ανοίγει απευθείας στη σελίδα της εφαρμογής Omi.';
 
   @override
   String get connectChatGptStepApprove => 'Πατήστε «Σύνδεση» και μετά συνδεθείτε στο Omi';
 
   @override
-  String get connectChatGptStepApproveBody => 'Χρησιμοποιήστε τον ίδιο λογαριασμό που χρησιμοποιείτε εδώ.';
-
-  @override
   String get connectChatGptStepReturn => 'Επιστρέψτε στο Omi';
-
-  @override
-  String get connectChatGptStepReturnBody => 'Ελέγχουμε τη σύνδεση αυτόματα.';
 
   @override
   String get openChatGpt => 'Άνοιγμα ChatGPT';
@@ -13761,25 +13719,9 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'Επικολλήστε ένα prompt. Το $name ρυθμίζει το Omi στον δικό του υπολογιστή.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle =>
-      'Επικολλήστε ένα prompt. Ο πράκτοράς σας ρυθμίζει το Omi στον δικό του υπολογιστή.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return 'Το κλειδί «$name» δημιουργήθηκε';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'Το prompt περιέχει σύνδεσμο μίας χρήσης, όχι το ίδιο το κλειδί. Ανοίγει μία φορά και λήγει σε 1 ώρα. Μπορείτε να ανακαλέσετε το κλειδί εδώ ανά πάσα στιγμή.';
-
-  @override
-  String get connectAgentPreparing => 'Δημιουργία κλειδιού και ασφαλούς συνδέσμου…';
 
   @override
   String get connectAgentPrepareFailed =>
@@ -13789,16 +13731,8 @@ class AppLocalizationsEl extends AppLocalizations {
   String get copyPrompt => 'Αντιγραφή prompt';
 
   @override
-  String get connectAgentNewLink => 'Έληξε ο σύνδεσμος; Δημιουργήστε νέο';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return 'Το $name είναι συνδεδεμένο';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return 'Το $name έχει κλειδί Omi. Ανακαλέστε το για να διακόψετε την πρόσβαση. Μπορείτε να συνδεθείτε ξανά ανά πάσα στιγμή.';
   }
 
   @override
@@ -13812,41 +13746,10 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'Ερώτηση για αυτή τη συνομιλία';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'Ανοίγει το ChatGPT με την ερώτησή σας έτοιμη. Βρίσκει τη συνομιλία μέσω του Omi, οπότε δεν χρειάζεται να επικολλήσετε την απομαγνητοφώνηση.';
-
-  @override
-  String get askYourQuestion => 'Η ερώτησή σας';
-
-  @override
-  String get askSuggestFollowUp => 'Γράψε ένα πρόχειρο email παρακολούθησης από αυτή τη συνομιλία.';
-
-  @override
-  String get askSuggestCommitments => 'Τι δεσμεύτηκα να κάνω σε αυτή τη συνομιλία;';
-
-  @override
-  String get askSuggestDoc => 'Μετάτρεψε αυτή τη συνομιλία σε ένα σύντομο έγγραφο.';
-
-  @override
-  String get askInChatGpt => 'Ρωτήστε το ChatGPT';
-
-  @override
-  String get copyForAnyApp => 'Αντιγραφή για οποιαδήποτε εφαρμογή';
-
-  @override
-  String get askConnectChatGptFirst => 'Συνδέστε το ChatGPT μία φορά για να το ρωτάτε για τις συνομιλίες σας.';
-
-  @override
   String get reconnect => 'Επανασύνδεση';
 
   @override
   String get chatGptNeedsReconnect => 'Χρειάζεται περισσότερη πρόσβαση. Επανασυνδέστε για διόρθωση.';
-
-  @override
-  String get connectAgentWaiting => 'Αναμονή για να χρησιμοποιήσει ο πράκτορας το κλειδί του';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -16323,28 +16226,13 @@ class AppLocalizationsEl extends AppLocalizations {
   String get connectClaudeTitle => 'Σύνδεση Claude';
 
   @override
-  String get connectClaudeSubtitle =>
-      'Θα χρειαστεί περίπου ένα λεπτό. Προσθέστε το Omi στο Claude μία φορά και θα λειτουργεί στο κινητό και στον υπολογιστή σας.';
-
-  @override
   String get connectClaudeStepCopy => 'Αντιγράφουμε τον σύνδεσμο διακομιστή του Omi';
-
-  @override
-  String get connectClaudeStepCopyBody => 'Ο σύνδεσμος θα βρίσκεται στο πρόχειρο όταν ανοίξει το Claude.';
 
   @override
   String get connectClaudeStepAdd => 'Επικολλήστε τον σε έναν προσαρμοσμένο κονέκτορα';
 
   @override
-  String get connectClaudeStepAddBody =>
-      'Το Claude ανοίγει τη φόρμα «Προσθήκη προσαρμοσμένου κονέκτορα». Ονομάστε τον Omi και επικολλήστε τον σύνδεσμο.';
-
-  @override
   String get connectClaudeStepApprove => 'Πατήστε «Προσθήκη» και μετά «Σύνδεση» και συνδεθείτε στο Omi';
-
-  @override
-  String get connectClaudeStepApproveBody =>
-      'Χρησιμοποιήστε τον ίδιο λογαριασμό που χρησιμοποιείτε εδώ και επιστρέψτε. Θα ελέγξουμε αυτόματα τη σύνδεση.';
 
   @override
   String get connectClaudeOpen => 'Αντιγραφή συνδέσμου και άνοιγμα Claude';
@@ -16360,33 +16248,9 @@ class AppLocalizationsEl extends AppLocalizations {
       'Το Claude δεν θα μπορεί πλέον να διαβάζει τις αναμνήσεις, τις συνομιλίες ή τις εργασίες σας στο Omi.';
 
   @override
-  String get connectAiPromptTitle => 'Συνδέστε το Omi με την AI που ήδη χρησιμοποιείτε';
-
-  @override
-  String get connectAiPromptSubtitle =>
-      'Συνδεθείτε μία φορά και μετά ρωτήστε για τις συνομιλίες, τις αναμνήσεις και τις εργασίες σας.';
-
-  @override
-  String get connectAiPromptChatGptDetail => 'Με ένα πάτημα';
-
-  @override
-  String get connectAiPromptClaudeDetail => 'Περίπου ένα λεπτό';
-
-  @override
-  String get connectAiPromptNoAiTools => 'Δεν χρησιμοποιώ εργαλεία AI';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'Αν το Claude ζητήσει OAuth Client ID, εισαγάγετε $clientId και αφήστε το client secret κενό.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return 'Μπορείτε να συνδεθείτε ανά πάσα στιγμή από τις Ρυθμίσεις › $destination.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor και άλλα';
 
   @override
   String get connectAiPromptGearHint =>
@@ -16816,10 +16680,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get connectAgentAddTitle => 'Προσθήκη πράκτορα';
 
   @override
-  String get connectAgentAddBody =>
-      'Δώστε όνομα στον πράκτορα που θέλετε να συνδέσετε. Έχει το δικό του κλειδί, ώστε να βλέπετε πότε χρησιμοποίησε το Omi για τελευταία φορά και να το ανακαλείτε ξεχωριστά.';
-
-  @override
   String get connectAgentAddHint => 'Claude Code, Codex, ο βοηθός μου…';
 
   @override
@@ -16837,13 +16697,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String connectAgentAddNameTaken(String name) {
     return 'Έχετε ήδη συνδέσει πράκτορα με όνομα $name. Ανοίξτε τον από τη λίστα.';
   }
-
-  @override
-  String get connectAgentCopyKeyInstead => 'Δεν μπορείτε να ανοίξετε συνδέσμους; Αντιγράψτε το κλειδί';
-
-  @override
-  String get connectAgentCopyKeyHint =>
-      'Για πράκτορες που κρατούν τα μυστικά μόνο σε μια κρύπτη που συμπληρώνετε μόνοι σας.';
 
   @override
   String get connectAgentKeyCopiedNote =>
@@ -16864,22 +16717,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get connectAgentKeyWhat => 'Κλειδί';
 
   @override
-  String get connectAgentReconnect => 'Επανασύνδεση με νέο σύνδεσμο';
-
-  @override
-  String get connectAgentSignInSubtitle => 'Συνδέεται με σύνδεση στο Omi';
-
-  @override
-  String connectAgentUsesConnection(String app) {
-    return 'Χρησιμοποιεί τη σύνδεσή σας με το $app';
-  }
-
-  @override
   String get connectAgentYourAgents => 'Άλλοι πράκτορες';
-
-  @override
-  String get connectAgentYourAgentsSubtitle =>
-      'Πράκτορες προγραμματισμού και οποιοσδήποτε πράκτορας υποστηρίζει MCP. Προσθέστε όσους θέλετε.';
 
   @override
   String disconnectAgentQuestion(String name) {
@@ -16887,28 +16725,13 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String get connectMuseSubtitle => 'Το Muse συνδέεται στο Omi. Κανένα κλειδί προς αντιγραφή.';
-
-  @override
   String get connectMuseStepPrompt => 'Επικολλήστε την εντολή στο Muse';
-
-  @override
-  String get connectMuseStepPromptBody => 'Το Muse ρυθμίζει τη σύνδεση με το Omi και σας ζητά ένα ID πελάτη.';
 
   @override
   String get connectMuseStepClientId => 'Εισάγετε το ID πελάτη του Omi';
 
   @override
-  String connectMuseStepClientIdBody(String clientId) {
-    return 'Πληκτρολογήστε $clientId όταν σας το ζητήσει το Muse και αφήστε το μυστικό πελάτη κενό.';
-  }
-
-  @override
   String get connectMuseStepApprove => 'Ανοίξτε τον σύνδεσμο και συνδεθείτε στο Omi';
-
-  @override
-  String get connectMuseStepApproveBody =>
-      'Το Muse σας στέλνει σύνδεσμο σύνδεσης. Εγκρίνετε το Omi με τον ίδιο λογαριασμό που χρησιμοποιείτε εδώ και μετά επιστρέψτε.';
 
   @override
   String get connectMuseCopyClientId => 'Αντιγραφή ID πελάτη';
@@ -16920,33 +16743,10 @@ class AppLocalizationsEl extends AppLocalizations {
   String get homeAgentCardTitle => 'Συνδέστε τα εργαλεία AI που ήδη χρησιμοποιείτε με το Omi';
 
   @override
-  String get homeAgentCardBody =>
-      'Συνδέστε το ChatGPT, το Claude ή τον δικό σας πράκτορα ώστε να απαντά βάσει των συνομιλιών και των αναμνήσεών σας.';
-
-  @override
   String get onboardingAiToolsTitle => 'Ποια AI χρησιμοποιείτε;';
 
   @override
-  String get onboardingAiToolsSubtitle =>
-      'Το Omi μπορεί να τους δώσει τις αναμνήσεις και τις συνομιλίες σας. Επιλέξτε όλα όσα ισχύουν.';
-
-  @override
-  String get onboardingAiToolsCoding => 'Πράκτορες προγραμματισμού';
-
-  @override
-  String get onboardingAiToolsPersonal => 'Προσωπικοί πράκτορες';
-
-  @override
-  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
-
-  @override
   String get onboardingAiToolsOther => 'Άλλο';
-
-  @override
-  String get onboardingAiToolsConnect => 'Σύνδεση τώρα';
-
-  @override
-  String get onboardingAiToolsLater => 'Αργότερα';
 
   @override
   String get connectAgentAgents => 'Πράκτορες';
