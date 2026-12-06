@@ -88,7 +88,7 @@ extension _CaptureFrameRouting on CaptureController {
     if (_lockedPark.parked && frames.isNotEmpty) {
       _checkParkedCustody(walAccepted, payload);
     } else if (!walAccepted &&
-        _lockedPark.hasRefusedFrames &&
+        _lockedPark.awaitingReconnect &&
         frames.isNotEmpty &&
         _socket?.state != SocketServiceState.connected) {
       _lockedPark.holdRefusedFrame(payload);

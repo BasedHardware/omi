@@ -7,6 +7,7 @@
 // network outage; only the uplink is deferred. The controller-side effects live in
 // capture_uplink_policy.dart; this file is the pure decision and its timers.
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/utils/logger.dart';
@@ -125,8 +126,9 @@ class LockedUplinkPark {
   /// The longest an End waits for the parked tail to be sealed, flushed and offered for upload.
   static const endTailTimeout = Duration(seconds: 10);
 
-  /// Bounded replay queue for WAL-refused frames during the unpark-to-reconnect gap (~5 s Opus).
-  static const maxRefusedFrames = 250;
+  /// Memory ceiling for WAL-refused frames held across an unpark-to-reconnect gap
+  /// (~1 hour of 16-32 kbps Opus audio, while preventing jetsam on multi-hour offline outages).
+  static const maxRefusedBytes = 16 * 1024 * 1024;
 
   final CaptureScheduling _scheduling;
   final DateTime Function() _now;
@@ -141,37 +143,51 @@ class LockedUplinkPark {
   DateTime? _pausedSince;
   bool _parked = false;
   bool _closed = false;
+  bool _awaitingReconnect = false;
   Timer? _recheck;
   Timer? _burst;
   Future<void>? _tail;
-  final List<List<int>> _refusedFrames = [];
+  final ListQueue<List<int>> _refusedFrames = ListQueue<List<int>>();
+  int _refusedBytes = 0;
 
   bool get parked => _parked;
   bool get hasRefusedFrames => _refusedFrames.isNotEmpty;
+  bool get awaitingReconnect => _awaitingReconnect;
 
-  /// Holds a WAL-refused frame while the uplink recovers after an emergency unpark.
+  /// Holds a WAL-refused frame while the uplink recovers after leaving the park.
   void holdRefusedFrame(List<int> payload) {
     if (_closed) return;
-    if (_refusedFrames.length >= maxRefusedFrames) _refusedFrames.removeAt(0);
-    _refusedFrames.add(List<int>.of(payload));
+    final copy = List<int>.of(payload);
+    while (_refusedFrames.isNotEmpty && _refusedBytes + copy.length > maxRefusedBytes) {
+      _refusedBytes -= _refusedFrames.removeFirst().length;
+    }
+    _refusedFrames.addLast(copy);
+    _refusedBytes += copy.length;
   }
 
-  /// Replays any held refused frames onto the reconnected live socket in FIFO order.
+  /// Marks the live socket reconnected and replays any held refused frames in FIFO order.
   void drainRefusedFrames(void Function(List<int>) send) {
+    _awaitingReconnect = false;
     if (_refusedFrames.isEmpty) return;
-    final pending = List<List<int>>.of(_refusedFrames);
+    final pending = _refusedFrames.toList(growable: false);
     _refusedFrames.clear();
+    _refusedBytes = 0;
     for (final frame in pending) {
       send(frame);
     }
   }
 
-  void clearRefusedFrames() => _refusedFrames.clear();
+  void clearRefusedFrames() {
+    _awaitingReconnect = false;
+    _refusedFrames.clear();
+    _refusedBytes = 0;
+  }
 
   /// Why the uplink may not park right now; null means it may.
   LockedUplinkParkBlocker? get blocker {
     final pausedSince = _pausedSince;
     if (pausedSince == null) return LockedUplinkParkBlocker.appInFront;
+    if (_refusedFrames.isNotEmpty) return LockedUplinkParkBlocker.walRefused;
     final rule = lockedUplinkParkBlocker(_inputs());
     if (rule == LockedUplinkParkBlocker.experimentOff) return rule;
     if (_now().difference(pausedSince) < debounce) return LockedUplinkParkBlocker.debounce;
@@ -224,6 +240,7 @@ class LockedUplinkPark {
   void unpark(String reason) {
     if (!_parked) return;
     _parked = false;
+    _awaitingReconnect = true;
     _burst?.cancel();
     _burst = null;
     Logger.debug('[Capture] locked_uplink_park: unparked ($reason)');
@@ -276,7 +293,9 @@ class LockedUplinkPark {
   void close() {
     _closed = true;
     _parked = false;
+    _awaitingReconnect = false;
     _refusedFrames.clear();
+    _refusedBytes = 0;
     _recheck?.cancel();
     _burst?.cancel();
     _recheck = _burst = null;

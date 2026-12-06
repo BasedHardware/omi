@@ -630,18 +630,45 @@ void main() {
       expect(world.controller.lockedUplinkParkForTesting.parked, isFalse);
     });
 
-    test('F1: WAL refusal while parked holds the refused frame and replays it once the socket reconnects', () async {
+    test('F1: sustained WAL refusals across a long (>5 s) reconnect replay every frame in FIFO order', () async {
       await lockAndPark();
       final park = world.controller.lockedUplinkParkForTesting;
-      final refusedPayload = <int>[1, 2, 3, 99, 88, 77];
-      park.holdRefusedFrame(refusedPayload);
-      expect(park.hasRefusedFrames, isTrue);
-      park.unpark('wal_refused');
-      // Advance virtual time so recovery reconnects a fresh socket.
-      await world.elapse(const Duration(seconds: 15));
-      await world.settle();
-      expect(park.hasRefusedFrames, isFalse);
-      expect(world.sockets.last.transport.sentBinary, contains(equals(refusedPayload)));
+      final walPhone = phone();
+      // Hold the reconnect socket open until 600 refused frames (~12 s of Opus, well past 250) arrive.
+      final reconnectGate = Completer<BleAudioCodec>();
+      world.audioCodecRead = (_) => reconnectGate.future;
+      walPhone.debugRefusePendantFrames = true;
+      try {
+        final expectedPayloads = <List<int>>[];
+        for (var i = 0; i < 600; i++) {
+          final counter = nextSeq++;
+          final packet = <int>[counter & 0xff, (counter >> 8) & 0xff, 0, 0xaa, i & 0xff, (i >> 8) & 0xff];
+          expectedPayloads.add(packet.sublist(3));
+          link.emitRawAudio(packet);
+        }
+        await world.settle();
+        expect(park.parked, isFalse);
+        expect(park.hasRefusedFrames, isTrue);
+        expect(park.awaitingReconnect, isTrue);
+        // Even if WAL accepts again before the socket returns, park must not re-engage with queued refusals.
+        walPhone.debugRefusePendantFrames = false;
+        emitSequentialAudio(1);
+        await world.elapse(LockedUplinkPark.debounce * 2);
+        expect(park.parked, isFalse);
+        expect(park.blocker, LockedUplinkParkBlocker.walRefused);
+
+        // Allow the reconnecting socket to finish opening; all 600 refused frames must replay in FIFO order.
+        reconnectGate.complete(BleAudioCodec.opus);
+        await world.elapse(const Duration(seconds: 30));
+        await world.settle();
+        expect(park.hasRefusedFrames, isFalse);
+        expect(park.awaitingReconnect, isFalse);
+        final sent = world.sockets.last.transport.sentBinary;
+        expect(sent.length, greaterThanOrEqualTo(expectedPayloads.length));
+        expect(sent.sublist(0, expectedPayloads.length), equals(expectedPayloads));
+      } finally {
+        walPhone.debugRefusePendantFrames = false;
+      }
     });
 
     test('F2: in-flight socket open completing after park is discarded without replacing socket', () async {
