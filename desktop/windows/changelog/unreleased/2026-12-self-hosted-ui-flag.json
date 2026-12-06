@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Self-hosted builds (VITE_SELF_HOSTED=1) now hide the surfaces that can only work against Omi's cloud — the Plan & Usage tab, the app marketplace, the X / Google Calendar / Gmail connectors, the hosted-MCP export destinations and the developer BYOK keys — instead of leaving them to fail, and the Account tab shows the signed-in identity from the ID token when the profile fields are empty."
+  ]
+}

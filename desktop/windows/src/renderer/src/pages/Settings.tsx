@@ -5,7 +5,7 @@ import { SettingsSearchProvider } from '../components/settings/SettingsSearchPro
 import { useSettingsSearch } from '../components/settings/searchContext'
 import { SettingsTabRail } from '../components/settings/SettingsTabRail'
 import { SettingsTabPanel } from '../components/settings/SettingsTabPanel'
-import { SETTINGS_TABS, type SettingsTabId } from '../components/settings/tabs'
+import { getSettingsTabs, type SettingsTabId } from '../components/settings/tabs'
 import { GeneralTab } from '../components/settings/tabs/GeneralTab'
 import { RewindTab } from '../components/settings/tabs/RewindTab'
 import { NotificationsTab } from '../components/settings/tabs/NotificationsTab'
@@ -94,7 +94,7 @@ function SettingsInner(): React.JSX.Element {
           <div className="mx-auto max-w-2xl">
             {/* All panels stay mounted (so search can see every row); each shows when
                 it's the active tab, or when a search matches one of its rows. */}
-            {SETTINGS_TABS.map(({ id, label }) => {
+            {getSettingsTabs().map(({ id, label }) => {
               const Comp = TAB_COMPONENTS[id]
               if (!Comp) return null // memories has no panel — rendered full-page above
               return (

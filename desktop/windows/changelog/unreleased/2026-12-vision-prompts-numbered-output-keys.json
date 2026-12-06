@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "The screen assistants (focus analysis, screen memory extraction, and screen task extraction) now spell out their required JSON keys as a numbered list inside the prompt itself. Small and self-hosted vision models follow only the first instruction of a multi-question prompt and silently drop the rest, so their structured answers came back unparseable and every verdict was discarded; with the numbered keys the expected JSON comes back."
+  ]
+}

@@ -260,6 +260,7 @@ export type BarChatSurfaceProps = {
   /** Send the typed draft (typed turn — spoken=false). Resolves to the
    *  usage-limit notice when the send was REFUSED, else null. */
   onSubmit: (text: string) => Promise<string | null>
+  onRetry?: (text: string) => Promise<string | null>
   /** The chat usage limit refused the last send — show the line inline, above the
    *  input (Mac drops the same copy into the bar as a local assistant message).
    *  The main window raises the shared upgrade modal in parallel. */
@@ -290,6 +291,10 @@ export function BarChatSurface(props: BarChatSurfaceProps): React.JSX.Element {
   // Monotonic submit id — a refused send may only restore its text if it is still
   // the last thing the user asked (see submit()).
   const submitSeq = useRef(0)
+  const retryLastMessage = useCallback(() => {
+    const lastUserMessage = [...chat.messages].reverse().find((m) => m.role === 'user')
+    if (lastUserMessage) void (props.onRetry ?? props.onSubmit)(lastUserMessage.content)
+  }, [chat.messages, props.onRetry, props.onSubmit])
   // Latest-ref so the composer handlers below can be STABLE (memoized once) yet
   // always read current props — that stability is what lets the memoized
   // ChatComposer skip the projected-chat ticks that re-render this parent.
@@ -499,7 +504,12 @@ export function BarChatSurface(props: BarChatSurfaceProps): React.JSX.Element {
           className="min-h-0 overflow-y-auto px-3 pb-1 pr-1.5"
         >
           <div ref={messagesRef} className="space-y-2 py-1">
-            <ChatMessages messages={chat.messages} sending={chat.sending} variant="overlay" />
+            <ChatMessages
+              messages={chat.messages}
+              sending={chat.sending}
+              variant="overlay"
+              onRetry={props.onRetry ? retryLastMessage : undefined}
+            />
           </div>
         </div>
       ) : (

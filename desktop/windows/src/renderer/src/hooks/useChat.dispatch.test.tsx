@@ -66,6 +66,9 @@ const mainChatSend = vi.fn((args: MainChatSendArgs) => {
 })
 // automation confirm/run — the sink for a planned action.
 const automationConfirmRun = vi.fn(async (_plan: unknown) => ({ ok: true, canceled: false }))
+// local-conversation persist sink — spied so tests can assert what a branch
+// persisted (or must never persist).
+const insertLocalConversation = vi.fn(async (_c: { messages?: ChatMessage[] }) => {})
 // legacy /v2/messages harness (attachment fallthrough).
 let fetchUrls: string[] = []
 
@@ -105,7 +108,7 @@ beforeEach(() => {
     automationEnabled: true,
     chatGetEngine: async () => 'pi_mono',
     getLocalConversation: async () => null,
-    insertLocalConversation: async (_c: { messages?: ChatMessage[] }) => {},
+    insertLocalConversation,
     notifyConversationsChanged: vi.fn(),
     automationTargetWindow: async () => ({ id: 1 }),
     automationSnapshot: async () => ({}),
@@ -120,7 +123,10 @@ beforeEach(() => {
     mainChatCancel: vi.fn(async () => true)
   }
 })
-afterEach(() => cleanup())
+afterEach(() => {
+  cleanup()
+  vi.unstubAllEnvs()
+})
 
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
 
@@ -203,5 +209,78 @@ describe('useChat — send() dispatch order (pi_mono default)', () => {
     expect(mainChatSend).not.toHaveBeenCalled()
     expect(fetchUrls.length).toBe(1)
     expect(fetchUrls[0]).toContain('/v2/messages')
+  })
+})
+
+// Planner-error verdict: a self-hosted build drives the planner with small
+// local models that fail to produce a valid plan far more often than Omi's
+// cloud, so 'error' must degrade to a normal chat answer there instead of the
+// "I couldn't turn that into an action…" dead-end. Stock builds keep the
+// dedicated error reply (a stock planner failure may be a 429/snapshot issue
+// the user should hear about, and chat would answer an action request wrongly).
+const PLANNER_ERROR_COPY = /couldn't turn that into an action/i
+const plannerError = { ok: false, kind: 'error', reason: 'planner returned an invalid plan' }
+const persistedBubbles = (): string =>
+  JSON.stringify(insertLocalConversation.mock.calls.map((c) => c[0]))
+
+describe('useChat — planner error verdict vs VITE_SELF_HOSTED', () => {
+  it('self-hosted: falls through to the pi_mono kernel; never shows or persists the error copy', async () => {
+    vi.stubEnv('VITE_SELF_HOSTED', '1')
+    planMocks.looksLikeAction.mockReturnValue(true)
+    planMocks.planActions.mockResolvedValue(plannerError)
+
+    const { result } = renderHook(() => useChat())
+    await act(async () => {
+      await flush()
+      void result.current.send('reply with exactly these five words: LOCAL CHAIN WORKS FINE')
+      for (let k = 0; k < 20 && !sendArgs; k++) await flush()
+    })
+
+    // Exactly the 'chat'-verdict outcome: the kernel answered…
+    expect(mainChatSend).toHaveBeenCalledTimes(1)
+    expect(sendArgs).toMatchObject({
+      cleanUserText: 'reply with exactly these five words: LOCAL CHAIN WORKS FINE'
+    })
+    expect(automationConfirmRun).not.toHaveBeenCalled()
+    expect(fetchUrls).toEqual([])
+    // …and no planner-error bubble was rendered…
+    expect(result.current.history.some((m) => PLANNER_ERROR_COPY.test(m.content))).toBe(false)
+
+    await act(async () => {
+      sendResolve?.({
+        runId: 'r',
+        requestId: sendArgs!.requestId,
+        ok: true,
+        text: 'LOCAL CHAIN WORKS FINE',
+        terminalStatus: 'succeeded'
+      })
+      await flush()
+    })
+
+    // …or persisted: the stored thread carries the chat answer, never the error.
+    expect(PLANNER_ERROR_COPY.test(persistedBubbles())).toBe(false)
+    expect(persistedBubbles()).toContain('LOCAL CHAIN WORKS FINE')
+  })
+
+  it('stock: keeps the dedicated error reply (behavior unchanged)', async () => {
+    vi.stubEnv('VITE_SELF_HOSTED', '')
+    planMocks.looksLikeAction.mockReturnValue(true)
+    planMocks.planActions.mockResolvedValue(plannerError)
+
+    const { result } = renderHook(() => useChat())
+    await act(async () => {
+      await flush()
+      await result.current.send('open settings and turn on dark mode')
+      for (let k = 0; k < 20; k++) await flush()
+    })
+
+    // Neither the kernel nor the legacy path ran — the error branch owned it.
+    expect(mainChatSend).not.toHaveBeenCalled()
+    expect(automationConfirmRun).not.toHaveBeenCalled()
+    expect(fetchUrls).toEqual([])
+    const last = result.current.history[result.current.history.length - 1]
+    expect(last.role).toBe('assistant')
+    expect(last.content).toMatch(PLANNER_ERROR_COPY)
+    expect(PLANNER_ERROR_COPY.test(persistedBubbles())).toBe(true)
   })
 })

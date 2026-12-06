@@ -8,7 +8,10 @@
          — only the CaptureApp host tree (mic, VAD, PTT, screen, rewind), NOT the
          full app bundle (React app UI graph, three.js orb). Capture still needs
          onnxruntime (VAD), so its bundle stays larger than glow/toast — the win is
-         dropping the main-window UI graph + three.js. See perf/win-slim-aux-windows. -->
+         dropping the main-window UI graph + three.js. See perf/win-slim-aux-windows.
+         %VITE_CONNECT_SRC_EXTRA% is the self-hosted-build hook: Vite substitutes
+         the private backend's origins there (space-separated), and leaves nothing
+         behind in a production build, so the directive is unchanged upstream. -->
     <meta
       http-equiv="Content-Security-Policy"
       content="
@@ -36,7 +39,8 @@
           wss://api.deepgram.com
           https://accounts.google.com
           https://us.i.posthog.com
-          https://cdn.jsdelivr.net;
+          https://cdn.jsdelivr.net
+          %VITE_CONNECT_SRC_EXTRA%;
         frame-src 'self';
         worker-src 'self' blob:;
       "

@@ -139,12 +139,21 @@ export function installUpdateNow(): boolean {
   })
   return true
 }
+/** False on a build that opted out of the auto-updater (MAIN_VITE_OMI_UPDATER_DISABLED=1).
+ *  About reads it to hide the update controls instead of promising an update that cannot come. */
+export function updatesEnabled(): boolean {
+  return import.meta.env.MAIN_VITE_OMI_UPDATER_DISABLED !== '1'
+}
 
 export function initAutoUpdater(
   getMainWindow: () => BrowserWindow | null,
   platform: NodeJS.Platform = process.platform
 ): void {
   if (started || platform !== 'win32') return
+  // Private/self-hosted builds point VITE_OMI_DESKTOP_API_BASE at their own
+  // inference router; an auto-update from Omi's feed would replace that build
+  // with the stock app. Setting MAIN_VITE_OMI_UPDATER_DISABLED=1 at build time opts out.
+  if (import.meta.env.MAIN_VITE_OMI_UPDATER_DISABLED === '1') return
   const devForced = process.env.OMI_UPDATER_DEV === '1'
   if (!app.isPackaged && !devForced) return
   started = true

@@ -176,6 +176,14 @@ describe('screen-task gateway requests', () => {
     expect(body.generationConfig.maxOutputTokens).toBe(2048)
     expect(body.generationConfig.thinkingConfig).toBeUndefined()
     expect(body.contents[0].parts[1].inlineData.mimeType).toBe('image/jpeg')
+    // The output contract rides in the prompt text too, numbered — small vision
+    // models drop the questions a compound sentence hides.
+    const systemPrompt = body.systemInstruction.parts[0].text as string
+    expect(systemPrompt).toContain('The JSON object has exactly these numbered parts:')
+    expect(systemPrompt).toContain('1) screen_kind:')
+    expect(systemPrompt).toContain('2) tasks:')
+    expect(systemPrompt).toContain('3) context_summary:')
+    expect(systemPrompt).toContain('4) current_activity:')
     expect(results).toHaveLength(1)
     expect(results[0]).toMatchObject({ title: 'Send Sarah the Q4 budget spreadsheet today', sourceApp: 'Slack' })
   })

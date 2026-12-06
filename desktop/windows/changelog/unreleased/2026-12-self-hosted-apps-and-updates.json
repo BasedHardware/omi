@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Self-hosted builds: the conversation page no longer shows the Try with Apps section, and the About tab hides its software-update controls when the auto-updater is disabled at build time (MAIN_VITE_OMI_UPDATER_DISABLED=1)."
+  ]
+}

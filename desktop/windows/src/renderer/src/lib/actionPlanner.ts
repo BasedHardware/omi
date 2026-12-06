@@ -11,7 +11,6 @@ const ACTION_KEYWORDS = [
   'open',
   'click',
   'type',
-  'reply',
   'create',
   'close',
   'fill',
@@ -19,6 +18,12 @@ const ACTION_KEYWORDS = [
   'search for',
   'navigate'
 ]
+
+// 'reply' counts as an action keyword only when it names a target ("reply to
+// John", "reply in Slack"). Bare "reply with …" tells Omi what to SAY — plain
+// chat, not a UI action — and previously sent it through a snapshot + LLM
+// planner round-trip that small local models regularly fail.
+const REPLY_ACTION = /\breply\s+(to|in|on)\b/i
 
 // Guidance QUESTIONS, not commands: the user is asking Omi where/what/how to act
 // ("where should I click?", "what do I type here?", "how do I send this?"), not
@@ -32,7 +37,7 @@ const GUIDANCE_QUESTION = /^\s*(where|what|which|how|why|when|who)\b|\b(should i
 export function looksLikeAction(text: string): boolean {
   const lower = text.toLowerCase()
   if (GUIDANCE_QUESTION.test(lower)) return false
-  return ACTION_KEYWORDS.some((k) => lower.includes(k))
+  return ACTION_KEYWORDS.some((k) => lower.includes(k)) || REPLY_ACTION.test(text)
 }
 
 // True when a chat reply is actually a raw automation-plan JSON leaking from the
@@ -126,6 +131,15 @@ export async function planActions(text: string, deps: PlannerDeps): Promise<Plan
   if (/^\s*CHAT\b/i.test(raw)) return { ok: false, kind: 'chat', reason: 'model declined (CHAT)' }
   const plan = parseAutomationPlan(raw)
   if (!plan) {
+    // Debug-level raw output: a model that emits malformed plan JSON (common
+    // with small local models) is otherwise impossible to diagnose.
+    console.debug('[actionPlanner] plan parse failed; raw output:', raw)
+    if (typeof window !== 'undefined') {
+      const chatPlannerDebug = (
+        window as unknown as { omi?: { chatPlannerDebug?: (message: string) => void } }
+      ).omi?.chatPlannerDebug
+      chatPlannerDebug?.(`plan parse failed; raw output: ${raw}`)
+    }
     // Distinguish a botched PLAN from a prose decline. Plan-shaped JSON (it has
     // "steps") that failed to validate is a failed action attempt → error: do
     // NOT fall through to chat, because the conversational backend answers an

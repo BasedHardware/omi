@@ -21,6 +21,11 @@ const SILENCE_MS = 30000
 // Below this word count a transcript is a trivial blip not worth its own
 // conversation — used both by finalize and by the reconnect-exhausted rescue.
 const MIN_WORDS = 5
+// A self-hosted build (its STT websocket is not Omi's) has no backend
+// finalizing a conversation from the audio stream, so "the backend stores it"
+// on finalize would silently drop the transcript. Persist locally and push it
+// through the from-segments outbox instead — the same path as rescue().
+const isSelfHosted = (): boolean => Boolean(import.meta.env.VITE_OMI_LISTEN_WS_BASE)
 
 export type LiveMicController = {
   /** Stop the session and tear everything down (call from effect cleanup). */
@@ -226,6 +231,7 @@ export function startLiveMicSession(): LiveMicController {
     }
     handle = null
     saveCurrent()
+    if (isSelfHosted()) rescue()
     startConversation() // fresh conversation: new resumable id, cleared retainer
   }
 

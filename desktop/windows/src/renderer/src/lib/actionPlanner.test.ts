@@ -45,6 +45,16 @@ describe('looksLikeAction', () => {
     expect(looksLikeAction('which button do I click to submit?')).toBe(false)
     expect(looksLikeAction('should I click save?')).toBe(false)
   })
+  it('treats "reply with …" as chat, but "reply to/in/on …" as an action', () => {
+    // Regression (self-hosted): the bare 'reply' keyword sent "Reply with
+    // exactly these five words: …" to the planner, whose failure dead-ended the
+    // chat instead of answering it.
+    expect(looksLikeAction('Reply with exactly these five words: LOCAL CHAIN WORKS FINE')).toBe(
+      false
+    )
+    expect(looksLikeAction('reply to John on Slack')).toBe(true)
+    expect(looksLikeAction('reply in the Slack window')).toBe(true)
+  })
 })
 
 describe('looksLikeRawPlan', () => {
@@ -62,6 +72,22 @@ describe('looksLikeRawPlan', () => {
 })
 
 describe('planActions', () => {
+  it('sends malformed planner output to the main-process debug log', async () => {
+    const raw = '{"steps":[broken'
+    const chatPlannerDebug = vi.fn()
+    vi.stubGlobal('window', { omi: { chatPlannerDebug } })
+    try {
+      const result = await planActions('open settings', {
+        getSnapshot: async () => snapshot,
+        callLLM: async () => raw
+      })
+      expect(result).toMatchObject({ ok: false, kind: 'error' })
+      expect(chatPlannerDebug).toHaveBeenCalledWith(`plan parse failed; raw output: ${raw}`)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('fetches a snapshot and returns the parsed plan in one LLM call', async () => {
     const getSnapshot = vi.fn().mockResolvedValue(snapshot)
     const llm = vi.fn().mockResolvedValue(
@@ -156,6 +182,20 @@ describe('planActions', () => {
       .mockResolvedValue('{"id":"x","summary":"s","targetWindow":"Notepad","steps":[{"type":"frobnicate"}]}')
     const result = await planActions('do it', { getSnapshot, callLLM: llm })
     expect(result.ok === false && result.kind).toBe('error')
+  })
+
+  it('logs the raw planner output at debug level when parsing fails', async () => {
+    const getSnapshot = vi.fn().mockResolvedValue(snapshot)
+    const malformed = '{"steps": [not json'
+    const llm = vi.fn().mockResolvedValue(malformed)
+    const dbg = vi.spyOn(console, 'debug').mockImplementation(() => {})
+    try {
+      const result = await planActions('do it', { getSnapshot, callLLM: llm })
+      expect(result.ok === false && result.kind).toBe('error')
+      expect(dbg).toHaveBeenCalledWith('[actionPlanner] plan parse failed; raw output:', malformed)
+    } finally {
+      dbg.mockRestore()
+    }
   })
 
   it('normalizes underscore-dropped step types into a valid plan', async () => {

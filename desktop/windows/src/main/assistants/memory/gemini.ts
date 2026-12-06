@@ -19,7 +19,7 @@ import {
 // the saturated Flash PT reservation), and measurably more prompt-compliant than Flash
 // on this lane (2026-08-17 overflow bakeoff). Mirrors Mac's ModelQoS.Gemini.lightweight.
 export const MODEL = 'gemini-2.5-flash-lite'
-const REQUEST_TIMEOUT_MS = 30_000
+export const REQUEST_TIMEOUT_MS = import.meta.env.MAIN_VITE_SELF_HOSTED === '1' ? 120_000 : 30_000
 /** 3 attempts total. Mac's backoff, exactly: 2s then 8s. */
 const RETRY_DELAYS_MS = [2_000, 8_000]
 

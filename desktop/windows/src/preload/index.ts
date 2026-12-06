@@ -379,6 +379,7 @@ const omi: OmiBridgeApi = {
   codingAgentCodexKeyStatus: () => ipcRenderer.invoke('codingAgent:codexKeyStatus'),
   codingAgentSetCodexKey: (key: string) => ipcRenderer.invoke('codingAgent:setCodexKey', key),
   chatGetEngine: () => ipcRenderer.invoke('chat:getEngine'),
+  chatPlannerDebug: (message: string) => ipcRenderer.send('chat:plannerDebug', message),
   mainChatSend: (args: MainChatSendArgs) => ipcRenderer.invoke('mainChat:send', args),
   mainChatCancel: (runId: string) => ipcRenderer.invoke('mainChat:cancel', runId),
   onMainChatEvent: (cb: (event: MainChatEvent) => void) => {
@@ -678,6 +679,7 @@ const omi: OmiBridgeApi = {
   setSummonHotkey: (accelerator: string) => ipcRenderer.invoke('shortcuts:set-summon', accelerator),
   getAppVersion: () => ipcRenderer.invoke('app:get-version'),
   checkForUpdates: () => ipcRenderer.invoke('update:check'),
+  updatesEnabled: () => ipcRenderer.invoke('update:enabled'),
   getBetaUpdatesOptIn: () => ipcRenderer.invoke('update:get-beta-optin'),
   setBetaUpdatesOptIn: (enabled: boolean) => ipcRenderer.invoke('update:set-beta-optin', enabled),
   getPendingUpdate: () => ipcRenderer.invoke('update:get-pending'),

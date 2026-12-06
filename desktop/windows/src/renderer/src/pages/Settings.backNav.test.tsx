@@ -18,7 +18,7 @@ vi.mock('../components/settings/SettingsSearchProvider', () => ({
 vi.mock('../components/settings/searchContext', () => ({
   useSettingsSearch: () => ({ query: '', setQuery: () => {} })
 }))
-vi.mock('../components/settings/tabs', () => ({ SETTINGS_TABS: [] }))
+vi.mock('../components/settings/tabs', () => ({ getSettingsTabs: () => [] }))
 vi.mock('../components/settings/tabs/GeneralTab', () => ({ GeneralTab: () => null }))
 vi.mock('../components/settings/tabs/RewindTab', () => ({ RewindTab: () => null }))
 vi.mock('../components/settings/tabs/PrivacyTab', () => ({ PrivacyTab: () => null }))
