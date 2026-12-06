@@ -495,10 +495,7 @@ def enrich(report: dict, *, paired_lifecycle: bool = False) -> dict:
         label_totals['go_gap:ops'] += len(operation_overages)
     totals['Firestore operation budget']['go_gap'] += len(operation_overages)
     totals['Firestore operation budget']['total'] += len(operation_overages)
-    normal_totals = {
-        side: sum(row[f'{side}_operations'] for row in normal_path_rows)
-        for side in ('python', 'go')
-    }
+    normal_totals = {side: sum(row[f'{side}_operations'] for row in normal_path_rows) for side in ('python', 'go')}
     over_budget = normal_totals['go'] > normal_totals['python'] if outcome_gate else bool(operation_overages)
     report['operation_table'] = operation_table
     report['diagnostic'] = {
@@ -517,7 +514,8 @@ def enrich(report: dict, *, paired_lifecycle: bool = False) -> dict:
             'over_budget_case_count': len(operation_overages),
             'over_budget_cases': operation_overages,
             'status': (
-                'invalid' if failed_cases or (outcome_gate and not normal_path_rows)
+                'invalid'
+                if failed_cases or (outcome_gate and not normal_path_rows)
                 else 'blocked' if over_budget else 'pass'
             ),
         },

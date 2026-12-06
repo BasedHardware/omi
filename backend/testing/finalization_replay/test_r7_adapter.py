@@ -291,7 +291,8 @@ def test_gateway_report_gates_aggregate_operations_and_per_case_provider_calls()
     def observation(writes, calls=1):
         return {
             'status': 'completed',
-            'gateway_r7': evidence | {
+            'gateway_r7': evidence
+            | {
                 'finalization_operations': {'reads': 0, 'writes': writes, 'deletes': 0},
                 'upstream_provider_calls': calls,
             },

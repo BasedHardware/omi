@@ -205,10 +205,11 @@ def gateway_report(observations, contract):
             )
             go_observation = case['go']
             erased = go_observation.get('before_erasure') is not None
-            refused = (
-                bool(row['go']['own_key_fixture'])
-                or go_observation.get('status') in {'fenced', 'refused', 'erased'}
-            )
+            refused = bool(row['go']['own_key_fixture']) or go_observation.get('status') in {
+                'fenced',
+                'refused',
+                'erased',
+            }
             happy = case['python'].get('status') == go_observation.get('status') == 'completed'
             row['included_in_operation_budget'] = (
                 not refused and not erased and go_observation.get('status') in {'completed', 'discarded'}
@@ -216,9 +217,7 @@ def gateway_report(observations, contract):
             provider_pass = (
                 row['go']['upstream_provider_calls'] == row['python']['upstream_provider_calls'] == 0
                 if refused
-                else row['go_provider_call_increase'] == 0
-                if happy
-                else row['go_provider_call_increase'] <= 0
+                else row['go_provider_call_increase'] == 0 if happy else row['go_provider_call_increase'] <= 0
             )
             if erased:
                 activity = (go_observation.get('go_evidence') or {}).get('post_erasure')
@@ -232,8 +231,7 @@ def gateway_report(observations, contract):
 
     budget_rows = [row for row in rows if row.get('included_in_operation_budget')]
     budget = {
-        side: sum(sum(row[side]['serving_operations'].values()) for row in budget_rows)
-        for side in ('python', 'go')
+        side: sum(sum(row[side]['serving_operations'].values()) for row in budget_rows) for side in ('python', 'go')
     }
     budget_exceeded = budget['go'] > budget['python']
     if not budget_rows:
