@@ -28,7 +28,10 @@ export interface AgentMention {
  * than an agent nobody can ask for by name.
  */
 const AGENT_ALIASES: Record<ProductionAdapterId, readonly string[]> = {
-  acp: ['claude code', 'claude-code', 'claudecode', 'claude'],
+  // No bare "claude": it is an ordinary word in prompts about this product, and a
+  // false match would move the task off the user's default agent. Only the
+  // product name or an explicit "@claude" counts. Mirrors macOS.
+  acp: ['claude code', 'claude-code', 'claudecode', '@claude'],
   'pi-mono': ['pi-mono', 'pi mono', 'pimono', 'omi ai'],
   hermes: ['hermes'],
   openclaw: ['openclaw', 'open claw', 'open-claw'],
@@ -77,7 +80,7 @@ interface CompiledAlias {
 
 /**
  * Longest-alias-first so a longer name consumes its own prefix: "claude code"
- * must not be reported as a bare "claude" mention.
+ * must not be reported as a shorter overlapping mention.
  */
 // Iterates the alias table, NOT `PRODUCTION_ADAPTER_IDS`: that list is the
 // user-selectable coding agents and deliberately omits `pi-mono`, so compiling
@@ -92,9 +95,10 @@ const COMPILED_ALIASES: readonly CompiledAlias[] = (
   .map(({ adapterId, alias }) => ({
     adapterId,
     alias,
-    // `\b` on both sides keeps "hermeneutics" from matching "hermes" and lets
-    // punctuation or an "@" prefix bound the name naturally.
-    pattern: new RegExp(`\\b${escapeRegExp(alias)}\\b`, 'gi')
+    // A word-character guard on both sides keeps "hermeneutics" from matching
+    // "hermes" and lets punctuation or an "@" prefix bound the name naturally.
+    // Unlike `\b`, it also works for "@claude" (and leaves "me@claude.ai" alone).
+    pattern: new RegExp(`(?<![A-Za-z0-9_])${escapeRegExp(alias)}(?![A-Za-z0-9_])`, 'gi')
   }))
 
 /**

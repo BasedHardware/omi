@@ -7,17 +7,31 @@
 // execution` in kernel-runs.ts) — so "the agent could not start" lands after
 // the caller already has its answer.
 //
-// The untried remainder of the chain therefore rides on the run's own metadata,
-// and this supervisor watches terminal run failures. When a failed run still
+// The untried remainder of the chain therefore rides on the run itself, and
+// this supervisor watches terminal run failures. When a failed run still
 // has agents left, it re-dispatches the same prompt to the next one. Each retry
 // carries a shorter chain, so the sequence always terminates.
 //
 // Kernel-side facts come from `agentFallbackPlanForRun`; the decision to retry
 // is made here, so the kernel keeps no retry policy of its own.
+//
+// The chain is not caller metadata. It travels as a kernel-owned stamp
+// (`AgentFallbackStamp`) recorded beside the run's metadata: callers cannot
+// write it through `metadata`, the kernel strips the fallback keys from any
+// metadata it is handed, and a child pinned to its coordinator's session never
+// gets a stamp at all. The keys below are written back into the run's metadata
+// only so surfaces can read them; nothing decides a retry from them.
 
 import type { AgentEvent } from "./types.js";
 
-/** Run-metadata key holding the untried remainder of the routing chain. */
+/**
+ * Run-input key, beside `metadata` rather than inside it, holding the
+ * kernel-owned retry stamp. Only `spawnBackgroundAgent` writes it, from its
+ * typed `agentFallback` input; `agentFallbackPlanForRun` reads only this.
+ */
+export const AGENT_FALLBACK_STAMP_KEY = "agentFallback";
+
+/** Run-metadata key showing the untried remainder of the routing chain. */
 export const AGENT_FALLBACK_CHAIN_KEY = "agentFallbackChain";
 
 /**
@@ -37,6 +51,60 @@ export const AGENT_FALLBACK_FROM_KEY = "agentFallbackFrom";
  * as one task.
  */
 export const AGENT_FALLBACK_EXTERNAL_REF_KEY = "agentFallbackExternalRef";
+
+/** Every metadata key a surface reads; none of them can be supplied by a caller. */
+const AGENT_FALLBACK_METADATA_KEYS = [
+  AGENT_FALLBACK_CHAIN_KEY,
+  AGENT_FALLBACK_FROM_KEY,
+  AGENT_FALLBACK_EXTERNAL_REF_KEY,
+] as const;
+
+/**
+ * What a run needs for a later failure to be retried, owned by the kernel.
+ *
+ * `allowedAdapterIds` is the originating caller's authority, persisted: every
+ * agent that caller was allowed to start when it spawned the task. Provider
+ * boundaries are per adapter, so a credential-scope check alone would let a
+ * Hermes task be retried on Claude Code; every hop is checked against this
+ * set instead, and it never grows.
+ */
+export interface AgentFallbackStamp {
+  /** Agents still untried, in order. */
+  readonly chain: readonly string[];
+  /** Every agent the originating caller was allowed to start. */
+  readonly allowedAdapterIds: readonly string[];
+  /** Agents that already failed this task, oldest first. */
+  readonly failedAdapterIds?: readonly string[];
+  /** The surface ref (usually a pill) the original task belonged to. */
+  readonly externalRef?: { readonly kind: string; readonly id: string };
+}
+
+/** Caller metadata with every fallback key removed: callers cannot set them. */
+export function withoutAgentFallbackMetadata(
+  metadata: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  const clean = { ...(metadata ?? {}) };
+  for (const key of AGENT_FALLBACK_METADATA_KEYS) delete clean[key];
+  return clean;
+}
+
+/**
+ * The metadata a run is stored with: the caller's, stripped of fallback keys,
+ * plus the read-only view of the kernel's stamp when there is one.
+ */
+export function runMetadataWithAgentFallback(
+  metadata: Record<string, unknown> | undefined,
+  stamp: AgentFallbackStamp | undefined,
+): Record<string, unknown> {
+  const clean = withoutAgentFallbackMetadata(metadata);
+  if (!stamp) return clean;
+  return {
+    ...clean,
+    [AGENT_FALLBACK_CHAIN_KEY]: [...stamp.chain],
+    ...(stamp.failedAdapterIds?.length ? { [AGENT_FALLBACK_FROM_KEY]: [...stamp.failedAdapterIds] } : {}),
+    ...(stamp.externalRef ? { [AGENT_FALLBACK_EXTERNAL_REF_KEY]: { ...stamp.externalRef } } : {}),
+  };
+}
 
 /** The one event that means an agent finished without doing the job. */
 const RUN_FAILED_EVENT = "run.failed";
@@ -69,8 +137,10 @@ export interface AgentFallbackPlan {
   readonly nextAdapterId: string;
   /** Agents still untried after this one. */
   readonly remainingChain: readonly string[];
-  /** Metadata for the retry, already carrying `remainingChain`. */
+  /** The caller's own metadata for the retry, with every fallback key removed. */
   readonly metadata: Record<string, unknown>;
+  /** The retry's stamp: `remainingChain`, the same allowed set, the failed trail. */
+  readonly agentFallback: AgentFallbackStamp;
 }
 
 export interface AgentFallbackSpawnInput {
@@ -85,7 +155,11 @@ export interface AgentFallbackSpawnInput {
   surfaceKind: string;
   title?: string;
   mcpServers?: Record<string, unknown>[];
+  /** The same retry budget and recovery hook a control-tool spawn of this agent gets. */
+  maxAttempts?: number;
+  recoverAfterError?: (error: unknown) => Promise<boolean>;
   metadata: Record<string, unknown>;
+  agentFallback: AgentFallbackStamp;
   trustedUserSpawn: true;
 }
 
@@ -111,7 +185,24 @@ export interface AgentFallbackSupervisorOptions {
    * retry gets its own, built for its own request id and agent.
    */
   buildMcpServers?: (input: AgentFallbackMcpServerInput) => Record<string, unknown>[] | undefined;
+  /**
+   * The recovery inputs a control-tool spawn of this agent gets
+   * (`controlRunRecovery`: `maxAttempts`, `recoverAfterError`), so a retry is
+   * not weaker than the run it replaces.
+   */
+  recoverRunInput?: (adapterId: string) => AgentFallbackRecoveryInput;
+  /**
+   * Whether this owner still holds the runtime. The caller's execution lease
+   * has ended by the time a run fails, so the retry cannot inherit it; instead
+   * a retry is never started for an owner who signed out or was replaced.
+   */
+  isOwnerActive?: (ownerId: string) => boolean;
   log?: (message: string) => void;
+}
+
+export interface AgentFallbackRecoveryInput {
+  maxAttempts?: number;
+  recoverAfterError?: (error: unknown) => Promise<boolean>;
 }
 
 /**
@@ -124,7 +215,7 @@ export interface AgentFallbackSupervisorOptions {
 export function createAgentFallbackSupervisor(
   options: AgentFallbackSupervisorOptions,
 ): (event: AgentEvent) => void {
-  const { planForRun, spawn, buildMcpServers, log } = options;
+  const { planForRun, spawn, buildMcpServers, recoverRunInput, isOwnerActive, log } = options;
   // A run reports terminal failure once, but a duplicate emit must not spawn
   // twice; ids are retained only while the process lives.
   const handledRunIds = new Set<string>();
@@ -135,6 +226,11 @@ export function createAgentFallbackSupervisor(
 
     const plan = planForRun(event.runId);
     if (!plan) return;
+
+    if (isOwnerActive && !isOwnerActive(plan.ownerId)) {
+      log?.(`agent_fallback_skipped run=${plan.failedRunId} reason=owner_inactive`);
+      return;
+    }
 
     const attempt = fallbackAttemptNumber(plan);
     if (attempt > MAX_FALLBACKS_PER_REQUEST) {
@@ -159,7 +255,9 @@ export function createAgentFallbackSupervisor(
       ...(plan.title !== undefined ? { title: plan.title } : {}),
     };
     let mcpServers: Record<string, unknown>[] | undefined;
+    let recovery: AgentFallbackRecoveryInput = {};
     try {
+      recovery = recoverRunInput?.(plan.nextAdapterId) ?? {};
       mcpServers = buildMcpServers?.({
         ownerId: plan.ownerId,
         clientId: plan.clientId,
@@ -186,9 +284,14 @@ export function createAgentFallbackSupervisor(
       cwd: plan.cwd,
       ...surface,
       ...(mcpServers ? { mcpServers } : {}),
+      ...(recovery.maxAttempts !== undefined ? { maxAttempts: recovery.maxAttempts } : {}),
+      ...(recovery.recoverAfterError ? { recoverAfterError: recovery.recoverAfterError } : {}),
       metadata: plan.metadata,
-      // The user already authorized this task; the retry is the daemon
-      // re-dispatching it, and has no caller session of its own.
+      agentFallback: plan.agentFallback,
+      // The retry runs on daemon authority, bounded by the originating caller's
+      // persisted allowed set (checked in agentFallbackPlanForRun) and by the
+      // owner still holding the runtime (checked above). It has no caller
+      // session or execution lease of its own: that caller's turn has ended.
       trustedUserSpawn: true,
     }).catch((error: unknown) => {
       log?.(

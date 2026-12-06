@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
-import { isProductionAdapterId } from "../adapters/interface.js";
+import { isProductionAdapterId, PRODUCTION_ADAPTER_IDS } from "../adapters/interface.js";
 import type {
   AgentArtifact,
   AgentDelegation,
@@ -15,7 +15,7 @@ import type {
   RunAttempt,
 } from "./types.js";
 import { AgentRuntimeKernel, type DesktopAwarenessSnapshot, type ExecuteAgentRunInput } from "./kernel.js";
-import { AGENT_FALLBACK_CHAIN_KEY } from "./agent-fallback.js";
+import { withoutAgentFallbackMetadata } from "./agent-fallback.js";
 import { agentSubstitutionNotice, sessionAgentExclusionNotice } from "./agent-routing.js";
 import { negatedAgentsFrom } from "./agent-mention.js";
 import { serializeArtifact } from "./artifact-serialization.js";
@@ -1100,9 +1100,13 @@ export async function handleAgentControlToolCall(
         const ownerId = effectiveControlToolOwnerId(context, parsed.ownerId);
         const targetPolicy = context.kernel.executionPolicyForOwnedSession(parsed.sessionId, ownerId);
         // A follow-up that names an agent this runtime doesn't have should say
-        // how to install it, exactly as the spawn path does — otherwise "now try
-        // it with codex" continues silently on the session's agent and the user
-        // never learns why nothing changed.
+        // how to install it — otherwise "now try it with codex" continues
+        // silently on the session's agent and the user never learns why nothing
+        // changed. Unlike a spawn, it is a notice beside the normal result, not
+        // a refusal: the follow-up still runs on the session's agent, because a
+        // passing mention ("like codex would") must not stop the task, and on
+        // macOS, where the app cannot connect Codex, a refusal would block every
+        // follow-up that mentions it.
         //
         // This reports only; it never reroutes. A session's adapter is fixed for
         // its lifetime (assertAdapterAllowedForDirectSessionContinuation resolves
@@ -1111,16 +1115,14 @@ export async function handleAgentControlToolCall(
         const namedRoute = parsed.adapterId
           ? null
           : context.kernel.resolveAgentRoute(parsed.prompt, { needsTools: true });
-        if (namedRoute?.kind === "install_required") {
-          return stringifyToolResult({
-            agentUnavailable: {
+        const agentUnavailable = namedRoute?.kind === "install_required"
+          ? {
               adapterId: namedRoute.adapterId,
               message: namedRoute.guidance.message,
               commands: namedRoute.guidance.commands,
               docsUrl: namedRoute.guidance.docsUrl,
-            },
-          });
-        }
+            }
+          : undefined;
         const adapterId = parsed.adapterId ?? targetPolicy.defaultAdapterId;
         const agentSubstituted = namedRoute ? agentSubstitutionNotice(namedRoute, adapterId) : undefined;
         const sessionAgentExcluded = parsed.adapterId
@@ -1164,6 +1166,7 @@ export async function handleAgentControlToolCall(
         ));
         const result = routed.result;
         return stringifyToolResult({
+          ...(agentUnavailable ? { agentUnavailable } : {}),
           ...(agentSubstituted ? { agentSubstituted } : {}),
           ...(sessionAgentExcluded ? { sessionAgentExcluded } : {}),
           routeDecision: routed.decision,
@@ -1244,13 +1247,14 @@ export async function handleAgentControlToolCall(
             && (utteranceRoute.explicit || utteranceRoute.requestedButIneligible || defaultRuledOut)
             ? utteranceRoute.adapterId
             : spawnProfile.adapterId);
-        // The agents ranked behind this one ride along on the run's metadata.
-        // A spawn returns before its adapter executes, so nothing here can see a
-        // failure; the fallback supervisor reads this chain off the terminal
-        // run event and retries on the next agent. A caller that named an
-        // adapter explicitly gets no chain — its choice is not substituted.
-        // The chain never leaves the credential scope of the agent that runs
-        // first: a local agent never falls back to Omi cloud, nor the reverse.
+        // The agents ranked behind this one ride along on the run, as the
+        // kernel-owned `agentFallback` stamp (never caller metadata). A spawn
+        // returns before its adapter executes, so nothing here can see a
+        // failure; the fallback supervisor reads the stamp off the terminal run
+        // event and retries on the next agent. A caller that named an adapter
+        // explicitly gets an empty chain — its choice is not substituted. The
+        // chain never leaves the credential scope of the agent that runs first:
+        // a local agent never falls back to Omi cloud, nor the reverse.
         const leadScope = credentialScopeForBoundary(providerBoundaryForAdapter(adapterId));
         const fallbackChain =
           !namedAdapterId && utteranceRoute?.kind === "route"
@@ -1260,6 +1264,10 @@ export async function handleAgentControlToolCall(
                   && credentialScopeForBoundary(providerBoundaryForAdapter(candidate)) === leadScope,
               )
             : [];
+        // This caller's authority, persisted with the chain: the plan checks
+        // every retry against it, so a retry can never start an agent the
+        // caller itself could not have started here.
+        const allowedAdapterIds = PRODUCTION_ADAPTER_IDS.filter(callerMayStart);
         const agentSubstituted = utteranceRoute ? agentSubstitutionNotice(utteranceRoute, adapterId) : undefined;
         const cwd = parsed.cwd ?? spawnProfile.workingDirectory;
         const model = parsed.model ?? spawnProfile.modelProfile ?? undefined;
@@ -1289,10 +1297,10 @@ export async function handleAgentControlToolCall(
             ownerId,
             requestId,
             surfaceKind: parsed.surfaceKind ?? "floating_bar",
-            metadata: {
-              ...(parsed.metadata ?? {}),
-              ...(fallbackChain.length ? { [AGENT_FALLBACK_CHAIN_KEY]: fallbackChain } : {}),
-            },
+            // Fallback keys a caller wrote are dropped here (and again by the
+            // kernel); the chain is always overwritten, empty when there is none.
+            metadata: withoutAgentFallbackMetadata(parsed.metadata),
+            agentFallback: { chain: fallbackChain, allowedAdapterIds },
             authoritySignal: context.executionLease?.signal,
             mcpServers: buildControlRunMcpServers(context, {
               mode: parsed.mode,

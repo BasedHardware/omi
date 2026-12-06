@@ -23,7 +23,10 @@ Routing runs in two control tools only:
 
 - `spawn_background_agent`, when the caller passes no `adapterId`.
 - `send_agent_message`, which only reports (install guidance, substitution,
-  exclusion notices) and never moves a session to another agent.
+  exclusion notices) beside its normal result and never moves a session to
+  another agent. A follow-up that mentions an agent this runtime lacks still
+  runs on the session's agent; only a new task (`spawn_background_agent`) is
+  refused when it names one.
 
 **`spawn_agent` is not routed.** That is the tool the Swift pill and realtime
 path call (`AgentPill.swift`, `DesktopCoordinatorService.swift`). On that path
@@ -54,9 +57,13 @@ these; a change that breaks one fails those suites rather than passing quietly.
 2. **An explicitly requested adapter is never substituted.** A caller that passes
    `adapterId` gets exactly that agent; only an unnamed task may be routed.
 3. **With no agent named, the caller's default runs the task.** The default is
-   the caller session's agent, or the owner's default execution profile, or
-   Claude Code when neither is set. Scoring only orders the fallbacks behind it,
-   so a user who picked Hermes, OpenClaw or Omi AI keeps that agent.
+   the caller session's agent; otherwise, for a signed desktop action, the
+   owner's default execution profile; otherwise the control context's own
+   default adapter (`context.defaultAdapterId`, the agent the daemon booted
+   with, which may be Omi AI), and Claude Code only when that is unset too
+   (`controlSpawnProfile` in `control-tools.ts`). Do not assume Claude Code is
+   the final default. Scoring only orders the fallbacks behind it, so a user who
+   picked Hermes, OpenClaw or Omi AI keeps that agent.
 4. **Routing never leaves the caller's provider boundary** (`INV-AGENT-*`:
    select no adapter outside the session's persisted provider boundary). The
    router only considers agents that `assertAdapterAllowedForTopLevelLocalProviderSpawn`
@@ -80,22 +87,44 @@ these; a change that breaks one fails those suites rather than passing quietly.
    the same credential scope.** `spawnBackgroundAgent` returns a receipt and runs
    the adapter asynchronously (`void execution` in `kernel-runs.ts`), so a
    spawn-time retry loop cannot observe the failure it is meant to recover from.
-   The untried chain rides on run metadata (`agentFallbackChain`) and
-   `agent-fallback.ts` subscribes to `run.failed`. `agentFallbackPlanForRun`
-   re-validates the chain on read: a retry may target only a registered
-   production adapter in the failed session's credential scope, so a local
-   agent's failure never re-sends the prompt and cwd to Omi cloud, nor the
-   reverse. The retry keeps the failed run's mode, admitted surface and title,
+   The untried chain rides on the run as a kernel-owned stamp
+   (`agentFallback`, stored beside the run's metadata, not in it) and
+   `agent-fallback.ts` subscribes to `run.failed`. Callers cannot write the
+   stamp through metadata: the kernel strips `agentFallbackChain`,
+   `agentFallbackFrom` and `agentFallbackExternalRef` from any metadata it is
+   handed and writes them back only as a read-only view of its own stamp. The
+   stamp also persists the originating caller's allowed adapter set (every agent
+   `assertAdapterAllowedForTopLevelLocalProviderSpawn` admitted for it), because
+   provider boundaries are per adapter and a scope check alone would let a
+   Hermes task be retried on Claude Code. `agentFallbackPlanForRun` re-validates
+   every hop: a registered production adapter, in that allowed set, in the
+   failed session's credential scope, so a local agent's failure never re-sends
+   the prompt and cwd to Omi cloud, nor the reverse. A child pinned to its
+   coordinator's session never carries a stamp, so it is never retried on
+   another agent. The retry keeps the failed run's mode, admitted surface and title,
    and gets MCP servers built for its own request id (they are request-scoped,
    so the failed run's cannot be reused). It cannot rejoin the failed task's
    pill, whose session is pinned to the agent that failed, so it records the
    pill in `agentFallbackExternalRef` and what it replaced in
    `agentFallbackFrom`. A retry fires on any terminal failure, including after
    partial work, and re-runs the whole prompt.
+
+   **The retry runs on daemon authority, by design.** It is spawned with
+   `trustedUserSpawn` straight from the supervisor, not through
+   `executeAuthorizedControlEffect`: the caller's execution lease has ended by
+   the time a run fails, so there is no lease to assert or retain. What bounds
+   it instead is the persisted allowed set above, a check that the task's owner
+   still holds the runtime (`isOwnerActive`; nothing is retried for an owner who
+   signed out or was replaced), and the same recovery inputs a control-tool
+   spawn of that agent gets (`controlRunRecovery`: `maxAttempts`,
+   `recoverAfterError`).
 7. **Alias and negation rules are a cross-platform contract.** They are
    implemented twice (macOS + Windows) and pinned by
    `contracts/parity/agent_routing.json`; change behaviour by editing the fixture,
-   and both conformance suites must pass. The fixture pins name matching, not
+   and both conformance suites must pass. Claude Code answers only to "claude code"
+   (and its spellings) or an explicit "@claude": a bare "claude" is an ordinary
+   word in prompts about this product, and a false match would move the task,
+   and its Claude billing, off the user's default. The fixture pins name matching, not
    eligibility: macOS requires tool support for every spoken task, so "use
    openclaw" never runs on OpenClaw there, while Windows has no capability check
    and does run it.

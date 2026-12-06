@@ -4189,4 +4189,36 @@ describe("spawn_background_agent routing stays inside the caller's authority", (
     expect(result.agentNotAllowed.message).toContain("Hermes");
     store.close();
   });
+
+  it("drops a fallback chain the caller wrote into metadata", async () => {
+    // Before: an explicit adapterId meant the router stamped no chain, so a
+    // caller-supplied metadata.agentFallbackChain survived onto the run and a
+    // failure was retried wherever it pointed.
+    const { store, kernel } = routingKernel("acp", "hermes");
+
+    const result = parseToolResult(await handleAgentControlToolCall(
+      { kernel, getOwnerId: () => "owner", trustedUserControl: true },
+      "spawn_background_agent",
+      {
+        ...spawnInput("fix the failing test", "hostile-metadata-1"),
+        adapterId: "hermes",
+        metadata: {
+          agentFallbackChain: ["acp"],
+          agentFallbackFrom: ["codex"],
+          agentFallbackExternalRef: { kind: "pill", id: "someone-elses-pill" },
+          keep: "this",
+        },
+      },
+    ));
+
+    const stored = JSON.parse(
+      kernel.getRun({ runId: result.run.runId, ownerId: "owner", includeEvents: false }).run.inputJson,
+    );
+    expect(stored.metadata.agentFallbackChain ?? []).toEqual([]);
+    expect(stored.metadata).not.toHaveProperty("agentFallbackFrom");
+    expect(stored.metadata).not.toHaveProperty("agentFallbackExternalRef");
+    expect(stored.metadata.keep).toBe("this");
+    expect(kernel.agentFallbackPlanForRun(result.run.runId)).toBeNull();
+    store.close();
+  });
 });

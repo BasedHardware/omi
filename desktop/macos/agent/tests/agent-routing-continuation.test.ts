@@ -120,6 +120,35 @@ describe("install guidance on the continuation path", () => {
     expect(replied.agentUnavailable.message).toContain("npm install -g openclaw@latest");
   });
 
+  it("still runs the follow-up on the session's agent, with the guidance as a notice", async () => {
+    // Before: the guidance returned before the session continued, so on macOS,
+    // where the app cannot connect Codex, any follow-up that merely mentioned
+    // codex was refused instead of run.
+    const { kernel, adapters } = harnessWith("acp", "hermes");
+    const spawned = await spawn(kernel, "start the task", "continue-notice-1");
+    const before = adapters.get("acp")!.executed.length;
+
+    const replied = await follow(
+      kernel,
+      spawned.session.sessionId,
+      "make the output match what codex would produce",
+    );
+
+    expect(replied.agentUnavailable).toMatchObject({ adapterId: "codex" });
+    expect(replied.session).toMatchObject({ sessionId: spawned.session.sessionId, defaultAdapterId: "acp" });
+    expect(replied.run).toBeDefined();
+    expect(adapters.get("acp")!.executed.length).toBeGreaterThan(before);
+  });
+
+  it("keeps the hard refusal for a new task naming an agent that is not connected", async () => {
+    const { kernel } = harnessWith("acp", "hermes");
+
+    const result = await spawn(kernel, "use codex to fix the failing test", "continue-notice-2");
+
+    expect(result.agentUnavailable).toMatchObject({ adapterId: "codex" });
+    expect(result.session).toBeUndefined();
+  });
+
   it("leaves an ordinary follow-up alone", async () => {
     const { kernel } = harnessWith("acp", "hermes");
     const spawned = await spawn(kernel, "start the task", "continue-2");
@@ -193,7 +222,7 @@ describe("the control tools report what the router decided", () => {
     // falling through to the profile default ran the excluded agent anyway.
     const { kernel, adapters } = harnessWith("acp");
 
-    const result = await spawn(kernel, "fix this, but don't use claude", "refuse-1");
+    const result = await spawn(kernel, "fix this, but don't use claude code", "refuse-1");
 
     expect(result.session).toBeUndefined();
     expect(result.noAgentAvailable.message).toContain("Claude Code");
@@ -231,7 +260,7 @@ describe("a follow-up that rules out the session's own agent", () => {
     const { kernel } = harnessWith("acp", "hermes");
     const spawned = await spawn(kernel, "start the task", "exclude-1");
 
-    const replied = await follow(kernel, spawned.session.sessionId, "keep going, but don't use claude");
+    const replied = await follow(kernel, spawned.session.sessionId, "keep going, but don't use claude code");
 
     expect(replied.run).toBeDefined();
     expect(replied.sessionAgentExcluded).toEqual({

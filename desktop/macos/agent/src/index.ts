@@ -1699,9 +1699,17 @@ async function main(): Promise<void> {
   // Cross-agent fallback. A spawn returns before its adapter runs, so the only
   // place a dead agent can be observed is the terminal run event; the supervisor
   // retries the task on the next agent the router ranked.
+  //
+  // The retry runs on daemon authority by design: the caller's execution lease
+  // has ended by the time a run fails. It is bounded instead by the originating
+  // caller's persisted allowed set (agentFallbackPlanForRun), by the owner still
+  // holding the runtime, and it gets the same recovery inputs a control-tool
+  // spawn of that agent would (controlRunRecovery).
   kernel.subscribe(createAgentFallbackSupervisor({
     planForRun: (runId) => kernel.agentFallbackPlanForRun(runId),
     spawn: (input) => kernel.spawnBackgroundAgent(input),
+    recoverRunInput,
+    isOwnerActive: (ownerId) => ownerId !== "" && establishedOwnerId() === ownerId,
     // Built when the retry fires, not now: the control context is assigned
     // further down, and the servers belong to the retry's own request id.
     buildMcpServers: (input) => agentControlToolContext

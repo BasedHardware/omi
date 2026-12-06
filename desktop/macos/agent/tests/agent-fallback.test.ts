@@ -6,6 +6,7 @@ import {
   AGENT_FALLBACK_CHAIN_KEY,
   AGENT_FALLBACK_EXTERNAL_REF_KEY,
   AGENT_FALLBACK_FROM_KEY,
+  AGENT_FALLBACK_STAMP_KEY,
   createAgentFallbackSupervisor,
   type AgentFallbackPlan,
   type AgentFallbackSpawnInput,
@@ -60,7 +61,8 @@ function planFor(overrides: Partial<AgentFallbackPlan> = {}): AgentFallbackPlan 
     failedAdapterId: "acp",
     nextAdapterId: "hermes",
     remainingChain: ["codex"],
-    metadata: { [AGENT_FALLBACK_CHAIN_KEY]: ["codex"] },
+    metadata: {},
+    agentFallback: { chain: ["codex"], allowedAdapterIds: ["acp", "hermes", "codex"], failedAdapterIds: ["acp"] },
     mode: "act",
     surfaceKind: "floating_bar",
     ...overrides,
@@ -74,7 +76,11 @@ interface Recorder {
 
 function supervisorWith(
   plan: AgentFallbackPlan | null,
-  options: { rejectSpawn?: boolean } = {},
+  options: {
+    rejectSpawn?: boolean;
+    recoverRunInput?: Parameters<typeof createAgentFallbackSupervisor>[0]["recoverRunInput"];
+    isOwnerActive?: (ownerId: string) => boolean;
+  } = {},
 ): { handle: (event: AgentEvent) => void; recorder: Recorder } {
   const recorder: Recorder = { spawns: [], logs: [] };
   const handle = createAgentFallbackSupervisor({
@@ -84,6 +90,8 @@ function supervisorWith(
       if (options.rejectSpawn) throw new Error("spawn refused");
       return {};
     },
+    recoverRunInput: options.recoverRunInput,
+    isOwnerActive: options.isOwnerActive,
     log: (message) => recorder.logs.push(message),
   });
   return { handle, recorder };
@@ -104,7 +112,36 @@ describe("agent fallback supervisor", () => {
       trustedUserSpawn: true,
     });
     // The retry carries the shortened chain, so the sequence terminates.
-    expect(recorder.spawns[0].metadata[AGENT_FALLBACK_CHAIN_KEY]).toEqual(["codex"]);
+    expect(recorder.spawns[0].agentFallback.chain).toEqual(["codex"]);
+  });
+
+  it("gives the retry the same recovery inputs a control-tool spawn of that agent gets", () => {
+    // Before: the retry skipped controlRunRecovery, so it ran without the
+    // agent's maxAttempts / recoverAfterError.
+    const recoverAfterError = async () => false;
+    const asked: string[] = [];
+    const { handle, recorder } = supervisorWith(planFor(), {
+      recoverRunInput: (adapterId) => {
+        asked.push(adapterId);
+        return { maxAttempts: 3, recoverAfterError };
+      },
+    });
+
+    handle(runFailedEvent("run-1"));
+
+    expect(asked).toEqual(["hermes"]);
+    expect(recorder.spawns[0]).toMatchObject({ maxAttempts: 3, recoverAfterError });
+  });
+
+  it("starts no retry once the task's owner no longer holds the runtime", () => {
+    // The caller's execution lease has ended by the time a run fails, so the
+    // retry cannot inherit it; it must at least not outlive the owner.
+    const { handle, recorder } = supervisorWith(planFor(), { isOwnerActive: () => false });
+
+    handle(runFailedEvent("run-1"));
+
+    expect(recorder.spawns).toHaveLength(0);
+    expect(recorder.logs.join(" ")).toContain("owner_inactive");
   });
 
   it("names the agent that failed, so the log is not just a mystery retry", () => {
@@ -280,13 +317,12 @@ describe("the fallback chain survives on the run", () => {
     const plan = kernel.agentFallbackPlanForRun(spawned.run.runId)!;
 
     expect(plan.failedAdapterId).toBe("acp");
-    expect(plan.metadata[AGENT_FALLBACK_FROM_KEY]).toEqual(["acp"]);
+    expect(plan.agentFallback.failedAdapterIds).toEqual(["acp"]);
   });
 
   it("ignores a hand-written chain naming something that is not an adapter", async () => {
-    // Run metadata is caller-supplied. An explicit adapterId means the control
-    // tool stamps no chain of its own, so this metadata reaches the kernel
-    // unchanged — and must still not be able to steer the retry.
+    // Run metadata is caller-supplied, so fallback keys in it are dropped:
+    // only the kernel's own stamp can steer a retry.
     const kernel = kernelWith("acp", "hermes");
     const spawned = await spawn(kernel, "fix the failing test", "hostile-1", {
       adapterId: "hermes",
@@ -345,7 +381,7 @@ describe("a retry is the same task, on the same kind of agent", () => {
     const plan = kernel.agentFallbackPlanForRun(spawned.run.runId)!;
 
     expect(plan).toMatchObject({ mode: "ask", surfaceKind: "floating_bar", title: "Fallback chain" });
-    expect(plan.metadata[AGENT_FALLBACK_EXTERNAL_REF_KEY]).toEqual({ kind: "pill", id: "pill-1" });
+    expect(plan.agentFallback.externalRef).toEqual({ kind: "pill", id: "pill-1" });
   });
 
   it("starts the retry with them and with MCP servers built for its own request", async () => {
@@ -384,9 +420,93 @@ describe("a retry is the same task, on the same kind of agent", () => {
     ]);
     expect(result.run.mode).toBe("ask");
     expect(result.session).toMatchObject({ defaultAdapterId: "hermes", title: "Fallback chain" });
-    expect(JSON.parse(result.run.inputJson).metadata[AGENT_FALLBACK_EXTERNAL_REF_KEY]).toEqual({
-      kind: "pill",
-      id: "pill-1",
+    const shown = JSON.parse(result.run.inputJson).metadata;
+    expect(shown[AGENT_FALLBACK_EXTERNAL_REF_KEY]).toEqual({ kind: "pill", id: "pill-1" });
+    // Surfaces read what the retry replaced from its metadata, written by the kernel.
+    expect(shown[AGENT_FALLBACK_FROM_KEY]).toEqual(["acp"]);
+  });
+});
+
+describe("a retry never starts an agent the original caller could not", () => {
+  it("never retries a child pinned to its coordinator's session, whatever it carries", async () => {
+    // Before: the plan checked credential scope only, and the retry spawns with
+    // trustedUserSpawn, so a Hermes session's child could be retried on Claude
+    // Code (also local), which resolveAdapterWithinBoundary would refuse.
+    const kernel = kernelWith("acp", "hermes");
+    const caller = await kernel.executeRun({
+      ownerId: "owner",
+      surfaceKind: "floating_bar",
+      clientId: "test-client",
+      requestId: "seed-hermes",
+      prompt: "seed",
+      adapterId: "hermes",
+      defaultAdapterId: "hermes",
+      externalRefKind: "pill",
+      externalRefId: "hermes-pill",
     });
+
+    // Through the control tool, from inside the Hermes session.
+    const viaTool = JSON.parse(await handleAgentControlToolCall(
+      {
+        kernel,
+        getOwnerId: () => "owner",
+        callerSessionId: caller.session.sessionId,
+        providerBoundary: caller.session.providerBoundary,
+        defaultAdapterId: "hermes",
+      },
+      "spawn_background_agent",
+      {
+        prompt: "fix the failing test",
+        originSurfaceKind: "floating_bar",
+        requestId: "pinned-1",
+        clientId: "test-client",
+        ownerId: "owner",
+        metadata: { [AGENT_FALLBACK_CHAIN_KEY]: ["acp"] },
+      },
+    ));
+    expect(viaTool.session.defaultAdapterId).toBe("hermes");
+    expect(kernel.agentFallbackPlanForRun(viaTool.run.runId)).toBeNull();
+
+    // And straight at the kernel, with a stamp that would allow acp.
+    const direct = await kernel.spawnBackgroundAgent({
+      ownerId: "owner",
+      clientId: "test-client",
+      requestId: "pinned-2",
+      prompt: "fix the failing test",
+      callerSessionId: caller.session.sessionId,
+      agentFallback: { chain: ["acp"], allowedAdapterIds: ["acp", "hermes"] },
+    });
+    expect(JSON.parse(direct.run.inputJson)).not.toHaveProperty(AGENT_FALLBACK_STAMP_KEY);
+    expect(kernel.agentFallbackPlanForRun(direct.run.runId)).toBeNull();
+  });
+
+  it("checks every hop against the caller's persisted allowed set, not just the scope", async () => {
+    // acp and hermes are both local, so a scope check alone would allow this.
+    const kernel = kernelWith("acp", "hermes");
+    const run = await kernel.spawnBackgroundAgent({
+      ownerId: "owner",
+      clientId: "test-client",
+      requestId: "allowed-1",
+      prompt: "fix the failing test",
+      adapterId: "hermes",
+      defaultAdapterId: "hermes",
+      trustedUserSpawn: true,
+      agentFallback: { chain: ["acp"], allowedAdapterIds: ["hermes"] },
+    });
+
+    expect(kernel.agentFallbackPlanForRun(run.run.runId)).toBeNull();
+  });
+
+  it("carries the allowed set to the retry unchanged, so it cannot widen hop by hop", async () => {
+    const kernel = kernelWith("acp", "hermes", "codex");
+    const spawned = await spawn(kernel, "fix the failing test", "allowed-2");
+
+    const plan = kernel.agentFallbackPlanForRun(spawned.run.runId)!;
+    const stored = JSON.parse(
+      kernel.getRun({ runId: spawned.run.runId, ownerId: "owner", includeEvents: false }).run.inputJson,
+    );
+
+    expect(plan.agentFallback.allowedAdapterIds).toEqual(stored[AGENT_FALLBACK_STAMP_KEY].allowedAdapterIds);
+    expect(plan.metadata).not.toHaveProperty(AGENT_FALLBACK_CHAIN_KEY);
   });
 });

@@ -10,10 +10,10 @@ import { routeAgentRequest, type AgentRoute, type AgentRouteRequest } from "./ag
 import { credentialScopeForBoundary, providerBoundaryForAdapter } from "./execution-policy.js";
 import type { AdapterCandidate, AgentTaskRequirements } from "./adapter-scoring.js";
 import {
-  AGENT_FALLBACK_CHAIN_KEY,
-  AGENT_FALLBACK_EXTERNAL_REF_KEY,
-  AGENT_FALLBACK_FROM_KEY,
+  AGENT_FALLBACK_STAMP_KEY,
+  withoutAgentFallbackMetadata,
   type AgentFallbackPlan,
+  type AgentFallbackStamp,
 } from "./agent-fallback.js";
 import type { OutboundMessage } from "../protocol.js";
 import { AdapterRegistry } from "./adapter-registry.js";
@@ -512,15 +512,12 @@ export class AgentRuntimeKernel extends KernelSessions {
       rawMetadata && typeof rawMetadata === "object" && !Array.isArray(rawMetadata)
         ? (rawMetadata as Record<string, unknown>)
         : {};
-    const chain = metadata[AGENT_FALLBACK_CHAIN_KEY];
-    if (!Array.isArray(chain)) return null;
+    // Only the kernel-owned stamp counts. It sits beside the run's metadata,
+    // written by spawnBackgroundAgent alone; fallback keys a caller put in
+    // `metadata` were stripped when the run was stored and are never read here.
+    const stamp = readAgentFallbackStamp(input[AGENT_FALLBACK_STAMP_KEY]);
+    if (!stamp) return null;
 
-    // Run metadata is caller-supplied, so the chain is re-validated on read
-    // rather than trusted. Only a real production adapter that is actually
-    // registered in this runtime can be retried, which makes explicit what was
-    // previously only implied by chains being built solely by
-    // `resolveAgentRoute`: a hand-written `agentFallbackChain` cannot point the
-    // retry at an arbitrary or unregistered provider.
     let session: AgentSession;
     try {
       session = this.readSession(run.sessionId);
@@ -528,16 +525,25 @@ export class AgentRuntimeKernel extends KernelSessions {
       return null;
     }
 
-    // A retry also stays inside the failed session's credential scope
-    // (INV-AGENT-*: never select outside the session's provider boundary). A
-    // local agent's failure must never re-send the prompt and cwd to Omi cloud,
-    // or a managed run's to a local agent, without the user choosing it.
+    // The session is pinned to the agent that ran, so its default adapter is
+    // the one that just failed.
+    const failedAdapterId = session.defaultAdapterId;
+    // Each candidate is re-validated on read (INV-AGENT-*: never select outside
+    // the session's provider boundary):
+    // - a real production adapter that is registered in this runtime;
+    // - one the originating caller was allowed to start, from its persisted
+    //   allowed set. Provider boundaries are per adapter, so this is what stops
+    //   a Hermes task being retried on Claude Code;
+    // - in the failed session's credential scope, so a local agent's failure
+    //   never re-sends the prompt and cwd to Omi cloud, nor the reverse.
+    const allowed = new Set(stamp.allowedAdapterIds);
     const scope = credentialScopeForBoundary(session.providerBoundary);
-    const untried = chain.filter(
-      (id): id is string =>
-        typeof id === "string"
+    const untried = stamp.chain.filter(
+      (id) =>
+        id !== failedAdapterId
         && isProductionAdapterId(id)
         && this.registry.has(id)
+        && allowed.has(id)
         && credentialScopeForBoundary(providerBoundaryForAdapter(id)) === scope,
     );
     if (untried.length === 0) return null;
@@ -546,28 +552,19 @@ export class AgentRuntimeKernel extends KernelSessions {
     if (!prompt) return null;
 
     const [nextAdapterId, ...remainingChain] = untried;
-    // The session is pinned to the agent that ran, so its default adapter is
-    // the one that just failed.
-    const failedAdapterId = session.defaultAdapterId;
-    const previouslyFailed = Array.isArray(metadata[AGENT_FALLBACK_FROM_KEY])
-      ? (metadata[AGENT_FALLBACK_FROM_KEY] as unknown[]).filter(
-          (id): id is string => typeof id === "string",
-        )
-      : [];
     // The remainder is carried forward so each retry shortens the chain and the
-    // sequence always terminates; the failed-agent trail grows alongside it so
-    // the surface can name every agent that was tried.
-    const nextMetadata = {
-      ...metadata,
-      [AGENT_FALLBACK_CHAIN_KEY]: remainingChain,
-      [AGENT_FALLBACK_FROM_KEY]: [...previouslyFailed, failedAdapterId],
-      // The pill stays with the failed run's session, which is pinned to the
-      // agent that failed; the retry links back to it instead.
-      ...(session.externalRefKind && session.externalRefId
-        ? { [AGENT_FALLBACK_EXTERNAL_REF_KEY]: { kind: session.externalRefKind, id: session.externalRefId } }
-        : metadata[AGENT_FALLBACK_EXTERNAL_REF_KEY] !== undefined
-          ? { [AGENT_FALLBACK_EXTERNAL_REF_KEY]: metadata[AGENT_FALLBACK_EXTERNAL_REF_KEY] }
-          : {}),
+    // sequence always terminates; the allowed set is carried unchanged, never
+    // widened; the failed-agent trail grows so a surface can name every agent
+    // that was tried. The pill stays with the failed run's session, which is
+    // pinned to the agent that failed, so the retry links back to it instead.
+    const externalRef = session.externalRefKind && session.externalRefId
+      ? { kind: session.externalRefKind, id: session.externalRefId }
+      : stamp.externalRef;
+    const agentFallback: AgentFallbackStamp = {
+      chain: remainingChain,
+      allowedAdapterIds: stamp.allowedAdapterIds,
+      failedAdapterIds: [...(stamp.failedAdapterIds ?? []), failedAdapterId],
+      ...(externalRef ? { externalRef } : {}),
     };
 
     // The retry is the same task, so it keeps how the failed run ran: its mode,
@@ -587,7 +584,8 @@ export class AgentRuntimeKernel extends KernelSessions {
       failedAdapterId,
       nextAdapterId,
       remainingChain,
-      metadata: nextMetadata,
+      metadata: withoutAgentFallbackMetadata(metadata),
+      agentFallback,
     };
   }
 
@@ -698,4 +696,21 @@ export class AgentRuntimeKernel extends KernelSessions {
       return { dispatch, grant, event };
     });
   }
+}
+
+/** The run's retry stamp, or null when it is missing or malformed. */
+function readAgentFallbackStamp(raw: unknown): AgentFallbackStamp | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const value = raw as Record<string, unknown>;
+  const strings = (list: unknown): string[] | null =>
+    Array.isArray(list) ? list.filter((item): item is string => typeof item === "string") : null;
+  const chain = strings(value.chain);
+  const allowedAdapterIds = strings(value.allowedAdapterIds);
+  if (!chain || !allowedAdapterIds) return null;
+  const failedAdapterIds = strings(value.failedAdapterIds) ?? [];
+  const ref = value.externalRef as Record<string, unknown> | undefined;
+  const externalRef = ref && typeof ref.kind === "string" && typeof ref.id === "string"
+    ? { kind: ref.kind, id: ref.id }
+    : undefined;
+  return { chain, allowedAdapterIds, failedAdapterIds, ...(externalRef ? { externalRef } : {}) };
 }

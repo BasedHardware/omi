@@ -37,10 +37,15 @@ export interface AgentMention {
 /**
  * Aliases per agent, lower-cased. Order within an agent does not matter —
  * matching always tries longer aliases first so "claude code" wins over
- * "claude".
+ * "@claude".
+ *
+ * There is deliberately no bare "claude": it is an ordinary word in prompts
+ * about this product ("ask claude to summarise this", "the claude integration"),
+ * and a false match would move the task, and its Claude billing, off the user's
+ * default agent. Only the product name or an explicit "@claude" counts.
  */
 const AGENT_ALIASES: Record<MentionableAgentId, readonly string[]> = {
-  acp: ["claude code", "claude-code", "claudecode", "claude"],
+  acp: ["claude code", "claude-code", "claudecode", "@claude"],
   "pi-mono": ["pi-mono", "pi mono", "pimono", "omi ai"],
   hermes: ["hermes"],
   openclaw: ["openclaw", "open claw", "open-claw"],
@@ -95,7 +100,7 @@ interface CompiledAlias {
 
 /**
  * Longest-alias-first so a longer name consumes its own prefix: "claude code"
- * must not be reported as a bare "claude" mention.
+ * must not be reported as a shorter overlapping mention.
  */
 const COMPILED_ALIASES: readonly CompiledAlias[] = Object.entries(AGENT_ALIASES)
   .flatMap(([adapterId, aliases]) =>
@@ -105,9 +110,12 @@ const COMPILED_ALIASES: readonly CompiledAlias[] = Object.entries(AGENT_ALIASES)
   .map(({ adapterId, alias }) => ({
     adapterId,
     alias,
-    // `\b` on both sides keeps "hermeneutics" from matching "hermes" and lets
-    // punctuation or an "@" prefix bound the name naturally.
-    pattern: new RegExp(`\\b${escapeRegExp(alias)}\\b`, "gi"),
+    // A word-character guard on both sides keeps "hermeneutics" from matching
+    // "hermes" and lets punctuation or an "@" prefix bound the name naturally.
+    // It behaves like `\b` for ordinary aliases, and also works for "@claude",
+    // where a `\b` before the "@" would demand a letter in front of it; an
+    // address such as "me@claude.ai" still does not match.
+    pattern: new RegExp(`(?<![A-Za-z0-9_])${escapeRegExp(alias)}(?![A-Za-z0-9_])`, "gi"),
   }));
 
 /**

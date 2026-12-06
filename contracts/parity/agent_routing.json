@@ -1,5 +1,5 @@
 {
-  "$comment": "Which coding agent a spoken task asks for. Omi lets a user name an agent out loud ('use codex to fix this'), and each desktop platform extracts that name with its own copy of one literal alias table: macOS `desktop/macos/agent/src/runtime/agent-mention.ts`, Windows `desktop/windows/src/main/codingAgent/agentMention.ts`. Two copies of a string-matching rule is exactly the divergence this directory exists to prevent — a negator scoping fix or a new alias applied on one platform and not the other silently changes which agent runs a user's task. Matching is word-boundary and case-insensitive, so 'hermeneutics' is not Hermes. Negation is scoped to the clause containing the mention (boundaries: , ; : . ! ? em/en dash, newline, and the word 'but'), looking back at most 4 words, so 'don't use codex, use hermes' rules out only codex. 'instead' negates rather than ending a clause, because 'use hermes instead of codex' rules codex out. An agent both ruled out and asked for counts as asked for. `expected_agent` is the first non-negated mention, or null when nobody was named; `expected_ruled_out` is the set of agents excluded, order-insensitive.",
+  "$comment": "Which coding agent a spoken task asks for. Omi lets a user name an agent out loud ('use codex to fix this'), and each desktop platform extracts that name with its own copy of one literal alias table: macOS `desktop/macos/agent/src/runtime/agent-mention.ts`, Windows `desktop/windows/src/main/codingAgent/agentMention.ts`. Two copies of a string-matching rule is exactly the divergence this directory exists to prevent — a negator scoping fix or a new alias applied on one platform and not the other silently changes which agent runs a user's task. Matching is word-boundary and case-insensitive, so 'hermeneutics' is not Hermes. Claude Code answers only to its product name or an explicit '@claude': a bare 'claude' is an ordinary word in prompts about this product, and matching it would move a task, and its billing, off the user's default agent. Negation is scoped to the clause containing the mention (boundaries: , ; : . ! ? em/en dash, newline, and the word 'but'), looking back at most 4 words, so 'don't use codex, use hermes' rules out only codex. 'instead' negates rather than ending a clause, because 'use hermes instead of codex' rules codex out. An agent both ruled out and asked for counts as asked for. `expected_agent` is the first non-negated mention, or null when nobody was named; `expected_ruled_out` is the set of agents excluded, order-insensitive.",
   "cases": [
     {
       "name": "plain_request",
@@ -59,6 +59,36 @@
       "name": "longer_alias_beats_its_own_prefix",
       "utterance": "send it to claude code",
       "expected_agent": "acp",
+      "expected_ruled_out": []
+    },
+    {
+      "name": "bare_claude_is_not_a_request",
+      "utterance": "ask claude to summarise this thread",
+      "expected_agent": null,
+      "expected_ruled_out": []
+    },
+    {
+      "name": "bare_claude_in_prose_is_not_a_request",
+      "utterance": "fix the claude integration test",
+      "expected_agent": null,
+      "expected_ruled_out": []
+    },
+    {
+      "name": "at_claude_is_a_request",
+      "utterance": "@claude fix the failing test",
+      "expected_agent": "acp",
+      "expected_ruled_out": []
+    },
+    {
+      "name": "email_address_is_not_at_claude",
+      "utterance": "mail the report to me@claude.ai",
+      "expected_agent": null,
+      "expected_ruled_out": []
+    },
+    {
+      "name": "bare_claude_negation_rules_nothing_out",
+      "utterance": "don't use claude, use hermes",
+      "expected_agent": "hermes",
       "expected_ruled_out": []
     },
     {

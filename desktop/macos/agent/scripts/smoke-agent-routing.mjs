@@ -238,7 +238,7 @@ if (connected.length !== 1 || connected[0] !== "acp") {
 } else {
   try {
     const result = JSON.parse(await handleAgentControlToolCall(context, "spawn_background_agent", {
-      prompt: "fix this, but don't use claude",
+      prompt: "fix this, but don't use claude code",
       title: "Agent routing smoke",
       externalRefKind: "pill",
       externalRefId: "smoke-pill-refusal",
