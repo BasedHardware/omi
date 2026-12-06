@@ -43,6 +43,7 @@ def compare(binary, directory, args):
     options.add_argument('-output', type=Path, required=True)
     options.add_argument('-commit', required=True)
     options.add_argument('-final', action='store_true')
+    options.add_argument('-require-firestore-budget', action='store_true')
     inputs = options.parse_args(args)
     if inputs.final:
         case = json.loads(inputs.go.read_bytes())['case']
