@@ -849,9 +849,9 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
 
     // A drop is routine (the pendant buffers audio through the gap, and a missing reconnect time
     // can just mean the app restarted), so only a failed connect keeps a status colour: red within
-    // the verdict's 24-hour window, amber before it.
+    // the verdict's 24-hour window, grey before it.
     final recentFail = isFail && event.timestamp >= clock.now().millisecondsSinceEpoch - 24 * 3600 * 1000;
-    final Color dot = recentFail ? OmiColors.danger : (isFail ? OmiColors.warning : OmiColors.textTertiary);
+    final Color dot = recentFail ? OmiColors.danger : OmiColors.textTertiary;
 
     final metaParts = <String>[];
     if (event.rssiTrend.isNotEmpty) metaParts.add(event.rssiTrend);
@@ -891,7 +891,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
             ),
           ),
           if (isFail)
-            _badge(l10n.diagnosticsFailBadge, OmiColors.warning, OmiColors.warning.withValues(alpha: 0.15))
+            _badge(l10n.diagnosticsFailBadge, OmiColors.textSecondary, OmiColors.surface2)
           else if (isManual)
             _badge(l10n.manual, OmiColors.textTertiary, OmiColors.surface2),
         ],
@@ -971,19 +971,17 @@ DiagnosticsSignal diagnosticsSignalFor(int rssi) {
   return DiagnosticsSignal.weak;
 }
 
-/// Excellent and Good are success, Fair is warning, Weak is danger.
+/// Neutral until critical: Weak is danger, every other level the primary text colour.
 @visibleForTesting
 Color diagnosticsSignalColor(int rssi) => switch (diagnosticsSignalFor(rssi)) {
-      DiagnosticsSignal.excellent || DiagnosticsSignal.good => OmiColors.success,
-      DiagnosticsSignal.fair => OmiColors.warning,
+      DiagnosticsSignal.excellent || DiagnosticsSignal.good || DiagnosticsSignal.fair => OmiColors.textPrimary,
       DiagnosticsSignal.weak => OmiColors.danger,
     };
 
-/// Success above 20%, warning at 11–20%, danger at 10% and below.
+/// Neutral above 10%, danger at 10% and below.
 @visibleForTesting
 Color diagnosticsBatteryColor(int level) {
-  if (level > 20) return OmiColors.success;
-  if (level > 10) return OmiColors.warning;
+  if (level > 10) return OmiColors.textPrimary;
   return OmiColors.danger;
 }
 

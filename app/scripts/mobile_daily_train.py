@@ -6,18 +6,17 @@ Self-driving posture (2026-10-14): releases proceed once the stores approve.
 iOS: the newest processed TestFlight build newer than the live App Store version
 is submitted for review with AFTER_APPROVAL and phased release after its exact
 Everyone (external TestFlight) beta soak and PostHog sampling are verified. The watch pauses on a
-confirmed health breach or an active phase on HOLD at or after 12 hours. Only
-operators resume. An approved version still pending release must pass the same
+confirmed health breach. A health HOLD skips the 12-hour jump and leaves Apple's
+native phased rollout active. Only operators resume a paused rollout. An approved version still pending release must pass the same
 admission gates before the worker attaches its phase and requests release.
 
 Android: the newest build on the Play internal/alpha tracks that is newer than the live
-production release is written to production as a staged rollout at 1% (haltable in Play
-Console). Advancement requires an explicit ceiling for the staged version code and moves
-at most one ladder hop per run (1% -> 10% -> 50% -> full). Every advancing action stamps a
+production release is written to production as a staged rollout at 10% (haltable in Play
+Console). Advancement moves at most one ladder hop per run (10% -> 50% -> full). Every advancing action stamps a
 minute-precision gate receipt into the release name so a retry inside the observation
 window cannot hop twice. Automatic Android review requires a matching TRAIN_PIN_ANDROID
 and checks Play publication before starting each observation window. If Play requires a held
-edit, a fresh 1% submission can fall back to held mode and any blocked hop parks.
+edit, a fresh 10% submission can fall back to held mode and any blocked hop parks.
 TRAIN_ANDROID_AUTO_SUBMIT=false restores the legacy held train, including its guarded
 same-fraction supersede for a strictly newer gate-pinned candidate.
 
@@ -39,20 +38,20 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import mobile_capture_health as capture_health  # noqa: E402
+import app_review_config_hook as review_config  # noqa: E402
 import mobile_release_health as release_health  # noqa: E402
 import mobile_store_promote as promote  # noqa: E402
 import mobile_testflight_canary as testflight  # noqa: E402
@@ -71,6 +70,9 @@ IN_FLIGHT_STATES = (
     "PENDING_APPLE_RELEASE",
     "PROCESSING_FOR_APP_STORE",
 )
+EDITABLE_IOS_STATES = (
+    "PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED", "INVALID_BINARY",
+)
 PENDING_STATE = "PENDING_DEVELOPER_RELEASE"
 LIVE_STATE = "READY_FOR_SALE"
 PLAY_SOURCE_TRACKS = ("internal", "alpha")
@@ -84,21 +86,11 @@ STATE_POLL_ATTEMPTS = 24
 # STAGED_ROLLOUT_FRACTION to None to restore the queue-for-human behavior.
 RELEASE_TYPE = "AFTER_APPROVAL"
 PHASED_RELEASE = True
-# Exposure profile agreed with the operator 2026-10-17: ~12 hours from first
-# exposure to 100% on both platforms. Apple's own schedule is fixed (1% day 1,
-# 100% day 7), so the IOS jump below is what delivers the 12-hour profile.
-STAGED_ROLLOUT_FRACTION = 0.01
-# Each gate-green run promotes the live staged release one hop (~4-hour audit
-# cadence -> 1% -> 10% -> 50% -> full in about 12 hours). A hop is skipped only
-# by HOLD, so a bad release can be halted in Play Console before the next hop;
-# a halted rollout always waits for a human. Setting STAGED_ROLLOUT_FRACTION to
-# None disables the ladder too (queue-for-human rollback parks any rollout
-# that is already in flight).
-STAGED_ROLLOUT_LADDER = (0.01, 0.10, 0.50, 1.0)
-# Add a code or raise its cap only in a reviewed PR citing David's explicit
-# Multica authorization for that exact code and fraction.
-# SCA-6424 authorizes Android 1.0.605 (1698) at 1% pending separate approval.
-ANDROID_ROLLOUT_CEILINGS = {1698: Decimal("0.01")}
+# Android starts at 10% and advances one step per four-hour observation
+# window. A halted rollout always waits for a human. Setting the initial
+# fraction to None parks any in-flight rollout for the queue-for-human rollback.
+STAGED_ROLLOUT_FRACTION = promote.ANDROID_INITIAL_ROLLOUT_FRACTION
+STAGED_ROLLOUT_LADDER = (0.10, 0.50, 1.0)
 # Apple's phased release starts at 1% and reaches 100% only on day 7, and its
 # schedule is not customizable. The train therefore releases to everyone once
 # the live rollout has been observable for this many hours: PATCH
@@ -150,29 +142,12 @@ class TrainError(Exception):
     pass
 
 
-def capture_health_hold(platform: str, *, build: str | None, allow_override: bool = True) -> str | None:
-    """Why a rollout hop must hold on capture health, or None to proceed.
-
-    Legacy capture-health check (mobile_capture_health.py), kept for backwards
-    compatibility and explicit tests. Unified rollout gating flows through
-    `evaluate_rollout_health`, which checks Play Vitals, Crashlytics BQ, and
-    reweighted capture health.
-    """
-    if allow_override:
-        verdict = capture_health.check_rollout(platform, build=build)
-    else:
-        env = dict(os.environ)
-        env.pop(capture_health.OVERRIDE_ENV, None)
-        verdict = capture_health.check_rollout(platform, build=build, env=env)
-    log(f"{platform} capture health: {verdict.reason}")
-    return verdict.reason if verdict.hold else None
-
-
 def evaluate_rollout_health(
     platform: str,
     *,
     build: str | None,
     stage: str = "hop",
+    allow_override: bool = True,
 ) -> release_health.HealthVerdict:
     """Evaluate unified release health (Play Vitals + Crashlytics BQ + capture health).
 
@@ -181,7 +156,12 @@ def evaluate_rollout_health(
     - hold:    unreadable API / missing telemetry; hold exposure, do not halt.
     - halt:    confirmed regression breach; block admission or auto-halt/pause.
     """
-    verdict = release_health.evaluate_build(platform, build, stage=stage)
+    env = None
+    if not allow_override:
+        env = dict(os.environ)
+        env.pop(release_health.CAPTURE_OVERRIDE_ENV, None)
+        env.pop(release_health.UNIFIED_OVERRIDE_ENV, None)
+    verdict = release_health.evaluate_build(platform, build, stage=stage, env=env)
     log(f"{platform} release health ({stage}): [{verdict.action.upper()}] {verdict.summary}")
     return verdict
 
@@ -208,6 +188,25 @@ def _sampling_ready(build: str, *, platform: str, dry_run: bool) -> bool:
 
 def log(message: str) -> None:
     print(f"[mobile-daily-train] {message}", flush=True)
+
+
+class _NoReviewReceiptRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def post_direct_review_receipts(receipt_path: Path) -> int:
+    """Send submitted versions to the production review service from GitHub Actions."""
+    endpoint = os.environ.get("APP_REVIEW_CONFIG_ENDPOINT") or review_config.DEFAULT_ENDPOINT
+    try:
+        url = urllib.parse.urlsplit(endpoint)
+    except ValueError:
+        url = None
+    if url is None or url.scheme != "https" or url.netloc != "api.omi.me":
+        log("app review config hook: expected an https://api.omi.me endpoint. Receipt withheld.")
+        return 0
+    opener = urllib.request.build_opener(_NoReviewReceiptRedirect())
+    return review_config.post_receipts(receipt_path, endpoint=endpoint, opener=opener.open)
 
 
 def strict_version(value: object) -> str | None:
@@ -350,22 +349,6 @@ def plan_ios(state: IOSState) -> IOSPlan:
     )
 
 
-def asc_json(*args: str, timeout: int = 180) -> object:
-    command = ["app-store-connect", *args, "--json"]
-    try:
-        result = subprocess.run(command, capture_output=True, text=True, check=True, timeout=timeout)
-    except subprocess.CalledProcessError as exc:
-        raise TrainError(f"App Store Connect command failed: {' '.join(args[:3])}\n{exc.stderr[-2000:]}") from exc
-    except (subprocess.TimeoutExpired, OSError) as exc:
-        raise TrainError(f"App Store Connect command did not complete: {' '.join(args[:3])}: {exc}") from exc
-    if not result.stdout.strip():
-        return None
-    try:
-        return json.loads(result.stdout)
-    except ValueError as exc:
-        raise TrainError(f"App Store Connect returned invalid JSON for {' '.join(args[:3])}") from exc
-
-
 def _attributes(resource: object) -> dict[str, object]:
     if not isinstance(resource, dict) or not isinstance(resource.get("attributes"), dict):
         raise TrainError("App Store Connect returned an invalid resource")
@@ -378,18 +361,41 @@ def _resource_id(resource: object) -> str:
     return resource["id"]
 
 
-def _resource_list(payload: object) -> list[object]:
-    if payload is None:
-        return []
-    if not isinstance(payload, list):
-        raise TrainError("App Store Connect returned a non-list result")
-    return payload
+ASCCall = Callable[..., tuple[int, dict]]
 
 
-def ios_versions_in_state(asc: Callable[..., object], state: str) -> list[IOSVersion]:
-    payload = asc("apps", "app-store-versions", APP_ID, "--platform", "IOS", "--state", state)
+def _asc_get(asc: ASCCall, path: str, *, optional: bool = False) -> object:
+    status, payload = asc("GET", path)
+    if optional and status == 404:
+        return None
+    if status != 200 or "data" not in payload:
+        raise TrainError(f"App Store Connect lookup failed for {path}: HTTP {status}")
+    return payload["data"]
+
+
+def _asc_list(asc: ASCCall, path: str, **params: str) -> list:
+    path = f"{path}?{urllib.parse.urlencode({'limit': '200', **params})}"
+    rows = []
+    for _ in range(10):
+        status, payload = asc("GET", path)
+        if status != 200 or not isinstance(payload.get("data"), list):
+            raise TrainError(f"App Store Connect list failed for {path}: HTTP {status}")
+        rows.extend(payload["data"])
+        path = (payload.get("links") or {}).get("next")
+        if not path:
+            return rows
+        if not isinstance(path, str) or not path.startswith("https://api.appstoreconnect.apple.com/v1/"):
+            raise TrainError("App Store Connect pagination link is not an ASC API URL")
+    raise TrainError("App Store Connect list exceeded ten pages")
+
+
+def ios_versions_in_state(asc: ASCCall, state: str) -> list[IOSVersion]:
+    payload = _asc_list(
+        asc, f"/v1/apps/{APP_ID}/appStoreVersions",
+        **{"filter[platform]": "IOS", "filter[appStoreState]": state},
+    )
     versions = []
-    for resource in _resource_list(payload):
+    for resource in payload:
         attrs = _attributes(resource)
         version = attrs.get("versionString")
         if not isinstance(version, str):
@@ -398,10 +404,10 @@ def ios_versions_in_state(asc: Callable[..., object], state: str) -> list[IOSVer
     return versions
 
 
-def ios_prerelease_versions(asc: Callable[..., object]) -> list[str]:
-    payload = asc("apps", "pre-release-versions", APP_ID)
+def ios_prerelease_versions(asc: ASCCall) -> list[str]:
+    payload = _asc_list(asc, "/v1/preReleaseVersions", **{"filter[app]": APP_ID, "filter[platform]": "IOS"})
     versions = []
-    for resource in _resource_list(payload):
+    for resource in payload:
         attrs = _attributes(resource)
         if attrs.get("platform") not in (None, "IOS"):
             continue
@@ -411,22 +417,19 @@ def ios_prerelease_versions(asc: Callable[..., object]) -> list[str]:
     return versions
 
 
-def ios_valid_builds(asc: Callable[..., object], version: str) -> list[tuple[int, str]]:
-    payload = asc(
-        "builds",
-        "list",
-        "--app-id",
-        APP_ID,
-        "--platform",
-        "IOS",
-        "--pre-release-version",
-        version,
-        "--processing-state",
-        "VALID",
-        "--not-expired",
+def ios_valid_builds(asc: ASCCall, version: str) -> list[tuple[int, str]]:
+    payload = _asc_list(
+        asc, "/v1/builds",
+        **{
+            "filter[app]": APP_ID,
+            "filter[preReleaseVersion.platform]": "IOS",
+            "filter[preReleaseVersion.version]": version,
+            "filter[processingState]": "VALID",
+            "filter[expired]": "false",
+        },
     )
     builds = []
-    for resource in _resource_list(payload):
+    for resource in payload:
         attrs = _attributes(resource)
         number = attrs.get("version")
         if not isinstance(number, str) or not promote.BUILD_RE.fullmatch(number):
@@ -438,7 +441,7 @@ def ios_valid_builds(asc: Callable[..., object], version: str) -> list[tuple[int
     return builds
 
 
-def ios_candidate(asc: Callable[..., object], live_version: str) -> IOSCandidate | None:
+def ios_candidate(asc: ASCCall, live_version: str) -> IOSCandidate | None:
     """Newest valid TestFlight build of the highest marketing version newer than the live one."""
     live = promote.version_parts(live_version)
     newer = sorted(
@@ -455,18 +458,15 @@ def ios_candidate(asc: Callable[..., object], live_version: str) -> IOSCandidate
     return None
 
 
-def ios_build_version_id(asc: Callable[..., object], build_id: str) -> str | None:
+def ios_build_version_id(asc: ASCCall, build_id: str) -> str | None:
     """App Store version the build is attached to, or None when it was never submitted."""
-    try:
-        payload = asc("builds", "app-store-version", build_id)
-    except TrainError:
-        return None
+    payload = _asc_get(asc, f"/v1/builds/{build_id}/appStoreVersion", optional=True)
     if payload is None:
         return None
     return _resource_id(payload)
 
 
-def fetch_ios_state(asc: Callable[..., object]) -> IOSState:
+def fetch_ios_state(asc: ASCCall) -> IOSState:
     live_versions = ios_versions_in_state(asc, LIVE_STATE)
     live_version = newest_version(v.version for v in live_versions)
     if live_version is None:
@@ -488,28 +488,13 @@ def ios_phased_release(live_version_id: str) -> dict[str, object] | None:
     which is how Apple actually answers for a version released without one. Any other lookup failure fails
     closed: a brake this train cannot read is a brake it must respect.
     """
-    token = _asc_rest_token()
-    url = (
-        "https://api.appstoreconnect.apple.com/v1/appStoreVersions/"
-        f"{live_version_id}/appStoreVersionPhasedRelease"
-    )
-    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            payload = json.load(response)
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            return None
-        raise TrainError(f"App Store Connect phased-release lookup failed for {live_version_id}: HTTP {exc.code}") from exc
-    except (urllib.error.URLError, ValueError) as exc:
+        data = _asc_get(_asc_rest_json, f"/v1/appStoreVersions/{live_version_id}/appStoreVersionPhasedRelease", optional=True)
+    except TrainError as exc:
         raise TrainError(f"App Store Connect phased-release lookup failed for {live_version_id}: {exc}") from exc
-    if isinstance(payload, dict) and "data" in payload and payload["data"] is None:
-        # Apple answers a to-one relationship with no phased release as 200 `"data": null`
-        # (seen live 2026-10-15 for 1.0.562, released MANUAL), not 404: no rollout, no pause.
-        return None
-    if not isinstance(payload, dict) or not isinstance(payload.get("data"), dict):
+    if data is not None and not isinstance(data, dict):
         raise TrainError(f"App Store Connect phased-release lookup returned an invalid resource for {live_version_id}")
-    return payload["data"]
+    return data
 
 
 def ios_version_build(version_id: str) -> dict[str, object] | None:
@@ -520,12 +505,7 @@ def ios_version_build(version_id: str) -> dict[str, object] | None:
     unreadable build returns None, and the hold then fails closed.
     """
     try:
-        token = _asc_rest_token()
-        url = f"https://api.appstoreconnect.apple.com/v1/appStoreVersions/{version_id}/build"
-        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
-        with urllib.request.urlopen(request, timeout=60) as response:
-            payload = json.load(response)
-        data = payload.get("data") if isinstance(payload, dict) else None
+        data = _asc_get(_asc_rest_json, f"/v1/appStoreVersions/{version_id}/build", optional=True)
         number = _attributes(data).get("version") if isinstance(data, dict) else None
     except Exception as exc:  # noqa: BLE001 - any failure, including a malformed body, means "unknown build", which holds
         log(f"App Store Connect build lookup failed for {version_id}: {exc}")
@@ -555,78 +535,26 @@ def _phased_started_at(phased: dict[str, object]) -> datetime:
     return datetime.strptime(started, "%Y-%m-%dT%H:%M:%S%z")
 
 
-def ios_phased_release_should_complete(live_version_id: str, *, now: datetime | None = None) -> tuple[bool, str]:
-    """Whether the live phased rollout should be released to everyone right now.
-
-    True after IOS_PHASED_JUMP_HOURS with the rollout still ACTIVE (COMPLETE is
-    Apple's "release to everyone"). A PAUSED rollout is the operator brake and
-    never jumps; any other state (COMPLETE, INACTIVE, or one Apple adds later)
-    is not a live rollout to advance. Anything unreadable fails closed (False
-    with the reason — never True on an error).
-    The jump also waits on capture health for the live version's exact build
-    (ios_version_build_number, capture_health_hold).
-    """
-    now = now or datetime.now(timezone.utc)
-    try:
-        phased = ios_phased_release(live_version_id)
-    except TrainError as exc:
-        return False, str(exc)
-    if phased is None:
-        return False, "no phased release"
-    attrs = _attributes(phased)
-    state = str(attrs.get("phasedReleaseState"))
-    if state == "PAUSED":
-        return False, "phased rollout is PAUSED — the operator brake"
-    if state != "ACTIVE":
-        return False, f"phased rollout is {state}, not ACTIVE"
-    try:
-        started = _phased_started_at(phased)
-    except TrainError as exc:
-        return False, str(exc)
-    age_hours = (now - started).total_seconds() / 3600
-    if age_hours < IOS_PHASED_JUMP_HOURS:
-        return False, f"phased rollout is {age_hours:.1f}h old (< {IOS_PHASED_JUMP_HOURS:g}h observation window)"
-    hold = capture_health_hold("ios", build=ios_version_build_number(live_version_id))
-    if hold:
-        return False, f"phased rollout is {age_hours:.1f}h old; held on capture health: {hold}"
-    return True, f"phased rollout is {age_hours:.1f}h old; releasing to everyone"
-
-
 def _patch_phased_release(live_version_id: str, target_state: str) -> None:
     """PATCH the live version's phased rollout to target_state (COMPLETE or PAUSED) and read back."""
     phased = ios_phased_release(live_version_id)
     if phased is None or not isinstance(phased.get("id"), str):
         raise TrainError(f"App Store Connect phased release for {live_version_id} has no readable id")
+    current = _attributes(phased).get("phasedReleaseState")
+    if current == target_state:
+        return
+    if current != "ACTIVE":
+        raise TrainError(f"phased rollout for {live_version_id} changed to {current}; leaving it in place")
     phased_id = phased["id"]
-    token = _asc_rest_token()
-    url = f"https://api.appstoreconnect.apple.com/v1/appStoreVersionPhasedReleases/{phased_id}"
-    body = json.dumps(
-        {
-            "data": {
-                "type": "appStoreVersionPhasedReleases",
-                "id": phased_id,
-                "attributes": {"phasedReleaseState": target_state},
-            }
-        }
-    ).encode()
-    request = urllib.request.Request(
-        url,
-        data=body,
-        method="PATCH",
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+    status, payload = _asc_rest_json(
+        "PATCH",
+        f"/v1/appStoreVersionPhasedReleases/{phased_id}",
+        {"data": {"type": "appStoreVersionPhasedReleases", "id": phased_id,
+                  "attributes": {"phasedReleaseState": target_state}}},
     )
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            payload = json.load(response)
-    except urllib.error.HTTPError as exc:
-        raise TrainError(
-            f"App Store Connect phased-release {target_state} failed for {live_version_id}: HTTP {exc.code}"
-        ) from exc
-    except (urllib.error.URLError, ValueError) as exc:
-        raise TrainError(
-            f"App Store Connect phased-release {target_state} failed for {live_version_id}: {exc}"
-        ) from exc
-    data = payload.get("data") if isinstance(payload, dict) else None
+    if status != 200:
+        raise TrainError(f"App Store Connect phased-release {target_state} failed for {live_version_id}: HTTP {status}")
+    data = payload.get("data")
     state = _attributes(data).get("phasedReleaseState") if isinstance(data, dict) else None
     if state != target_state:
         raise TrainError(
@@ -649,8 +577,8 @@ def ios_phased_release_action(
 ) -> tuple[str, str]:
     """Return (action, reason) for the live iOS phased rollout: complete | pause | hold | none.
 
-    A confirmed breach pauses immediately. A health HOLD pauses an active
-    rollout once its observation window has elapsed. Resumption is operator-owned.
+    A confirmed breach pauses immediately. A health HOLD at the jump window
+    leaves Apple's native phased rollout active. Resumption is operator-owned.
     """
     now = now or datetime.now(timezone.utc)
     try:
@@ -677,14 +605,19 @@ def ios_phased_release_action(
     if age_hours < IOS_PHASED_JUMP_HOURS:
         return "none", f"phased rollout is {age_hours:.1f}h old (< {IOS_PHASED_JUMP_HOURS:g}h observation window)"
     if verdict.should_hold:
-        return "pause", f"AUTO-PAUSE on health HOLD at {age_hours:.1f}h: {verdict.summary}"
+        return "hold", f"phased jump held at {age_hours:.1f}h: {verdict.summary}"
     return "complete", f"phased rollout is {age_hours:.1f}h old; releasing to everyone"
 
 
 def _asc_rest_json(method: str, path: str, body: dict[str, object] | None = None) -> tuple[int, dict[str, object]]:
     """Direct App Store Connect REST JSON helper using the signed ES256 JWT."""
     token = _asc_rest_token()
-    url = path if path.startswith("https://") else f"https://api.appstoreconnect.apple.com{path}"
+    if path.startswith("/v1/"):
+        url = f"https://api.appstoreconnect.apple.com{path}"
+    elif path.startswith("https://api.appstoreconnect.apple.com/v1/"):
+        url = path
+    else:
+        raise TrainError("App Store Connect request is outside the ASC API")
     data = json.dumps(body).encode() if body is not None else None
     headers = {"Authorization": f"Bearer {token}"}
     if body is not None:
@@ -693,19 +626,22 @@ def _asc_rest_json(method: str, path: str, body: dict[str, object] | None = None
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
             raw = response.read().decode("utf-8", errors="replace")
-            return response.status, (json.loads(raw) if raw.strip() else {})
+            payload = json.loads(raw) if raw.strip() else {}
+            if not isinstance(payload, dict):
+                raise TrainError(f"App Store Connect REST {method} {path} returned a non-object response")
+            return response.status, payload
     except urllib.error.HTTPError as exc:
-        raw = exc.read().decode("utf-8", errors="replace")
+        raw = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
         try:
             payload = json.loads(raw) if raw.strip() else {}
         except ValueError:
             payload = {"raw": raw[:300]}
-        return exc.code, payload
-    except (urllib.error.URLError, ValueError) as exc:
+        return exc.code, payload if isinstance(payload, dict) else {}
+    except (OSError, ValueError) as exc:
         raise TrainError(f"App Store Connect REST {method} {path} failed: {exc}") from exc
 
 
-def newest_ios_testflight_build(asc: Callable[..., object]) -> IOSCandidate | None:
+def newest_ios_testflight_build(asc: ASCCall) -> IOSCandidate | None:
     """Newest processed (VALID, not expired) TestFlight build across all pre-release versions."""
     versions = sorted(set(ios_prerelease_versions(asc)), key=promote.version_parts, reverse=True)
     for version in versions:
@@ -717,19 +653,14 @@ def newest_ios_testflight_build(asc: Callable[..., object]) -> IOSCandidate | No
 
 
 def ios_external_beta_group(rest_call, name: str) -> str:
-    status, payload = rest_call(
-        "GET",
-        f"/v1/betaGroups?filter%5Bapp%5D={APP_ID}&filter%5Bname%5D={urllib.parse.quote(name, safe='')}",
-    )
-    if status != 200:
-        raise TrainError(f"App Store Connect betaGroups lookup failed for {name!r}: HTTP {status}")
-    groups = [group for group in payload.get("data", []) if _attributes(group).get("name") == name]
+    rows = _asc_list(rest_call, "/v1/betaGroups", **{"filter[app]": APP_ID, "filter[name]": name})
+    groups = [group for group in rows if _attributes(group).get("name") == name]
     if len(groups) != 1 or _attributes(groups[0]).get("isInternalGroup") is not False:
         raise TrainError(f"expected exactly one external TestFlight group named {name!r}")
     return _resource_id(groups[0])
 
 
-def ios_beta_readback(rest_call, build_id: str, group_id: str) -> tuple[bool, bool, str]:
+def ios_beta_readback(rest_call, build_id: str, group_id: str) -> tuple[bool, bool, str, object]:
     status, payload = rest_call(
         "GET",
         f"/v1/builds/{urllib.parse.quote(build_id, safe='')}?include=betaGroups,buildBetaDetail&limit%5BbetaGroups%5D=50",
@@ -747,13 +678,13 @@ def ios_beta_readback(rest_call, build_id: str, group_id: str) -> tuple[bool, bo
     member = any(group["id"] == group_id for group in members)
     attrs = _attributes(build)
     if attrs.get("expired") is True or attrs.get("processingState") not in (None, "VALID"):
-        return member, False, "beta build is expired or unprocessed"
+        return member, False, "beta build is expired or unprocessed", None
     if not member:
         # A truncated relationship list cannot establish removal.
         total = (groups.get("meta") or {}).get("paging", {}).get("total", len(members))
         if (groups.get("links") or {}).get("next") or total > len(members) or len(members) >= 50:
             raise TrainError("App Store Connect beta group membership is incomplete")
-        return False, False, "exact build is absent from the external beta group"
+        return False, False, "exact build is absent from the external beta group", None
     detail_id = relationships["buildBetaDetail"]["data"]["id"]
     external_state = next(
         (
@@ -766,74 +697,18 @@ def ios_beta_readback(rest_call, build_id: str, group_id: str) -> tuple[bool, bo
     if not isinstance(external_state, str) or attrs.get("expired") is not False or attrs.get("processingState") != "VALID":
         raise TrainError("App Store Connect exact-build installability readback is incomplete")
     if external_state != "IN_BETA_TESTING":
-        return True, False, f"external beta state {external_state} is not installable"
-    return True, True, "external beta is installable"
+        return True, False, f"external beta state {external_state} is not installable", None
+    return True, True, "external beta is installable", attrs.get("uploadedDate")
 
 
-def ios_beta_soak_storage(build_id: str, group_id: str):
-    bucket = os.environ.get("TRAIN_IOS_BETA_SOAK_BUCKET", "").strip()
-    if not bucket:
-        raise TrainError("TRAIN_IOS_BETA_SOAK_BUCKET is not configured")
-    credentials = os.environ.get("TRAIN_IOS_BETA_SOAK_GCP_SERVICE_ACCOUNT_CREDENTIALS", "").strip()
-    if not credentials:
-        raise TrainError("TRAIN_IOS_BETA_SOAK_GCP_SERVICE_ACCOUNT_CREDENTIALS is not configured")
-    # Do not silently reuse the Play/BigQuery service account from Codemagic's
-    # shared environment groups; the soak receipt writer has its own IAM scope.
-    account = release_health.load_gcp_service_account({"GCLOUD_SERVICE_ACCOUNT_CREDENTIALS": credentials})
-    if account is None:
-        raise TrainError("iOS beta soak storage credentials are missing")
-    token = release_health.mint_gcp_access_token(account, ["https://www.googleapis.com/auth/devstorage.read_write"])
-    object_path = "/".join(urllib.parse.quote(part, safe="") for part in (APP_ID, group_id, build_id))
-    url = f"https://storage.googleapis.com/{urllib.parse.quote(bucket, safe='')}/ios-beta-soak/{object_path}"
-
-    def request(method: str, generation: str | None = None, observed_at: str = ""):
-        headers = {"Authorization": f"Bearer {token}"}
-        if generation is not None:
-            headers["x-goog-if-generation-match"] = generation
-        if method == "PUT":
-            # An ineligible observation replaces the old qualifying record with a tombstone.
-            headers["x-goog-meta-first-observed-at"] = observed_at
-        request = urllib.request.Request(url, data=b"" if method == "PUT" else None, method=method, headers=headers)
-        try:
-            with urllib.request.urlopen(request, timeout=20) as response:
-                return response.headers
-        except urllib.error.HTTPError as exc:
-            if method == "HEAD" and generation is None and exc.code == 404:
-                return {}
-            raise TrainError(f"iOS beta soak storage {method} returned HTTP {exc.code}") from exc
-
-    return request
-
-
-def observe_ios_beta(
-    build_id: str, group_id: str, *, dry_run: bool, rest_call, now: datetime | None = None,
-) -> tuple[bool, bool, str]:
-    storage = ios_beta_soak_storage(build_id, group_id)
-    receipt = storage("HEAD")
-    generation = receipt["x-goog-generation"] if receipt else "0"
-    member, installable, reason = ios_beta_readback(rest_call, build_id, group_id)
-    previous = receipt.get("x-goog-meta-first-observed-at", "")
-    if not installable:
-        if not dry_run and (previous or generation == "0"):
-            storage("PUT", generation, "")
-        return member, False, reason
-
-    now = now or datetime.now(timezone.utc)
+def _asc_timestamp(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
     try:
-        first = datetime.fromisoformat(previous)
+        timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
-        first = None
-    if first is None or first.utcoffset() != timedelta(0) or first > now:
-        if not dry_run:
-            storage("PUT", generation, now.isoformat())
-        return member, False, "no valid durable beta soak timestamp; requires a new 20h observation"
-    age = now - first
-    hours = age.total_seconds() / 3600
-    ready = age >= timedelta(hours=IOS_BETA_MIN_SOAK_HOURS)
-    if ready:
-        # Reject a receipt invalidated by another worker during the ASC readback.
-        storage("HEAD", generation)
-    return member, ready, f"external beta soak {hours:.1f}h / {IOS_BETA_MIN_SOAK_HOURS:g}h"
+        return None
+    return timestamp if timestamp.tzinfo is not None else None
 
 
 BETA_READBACK_ERRORS = (
@@ -842,13 +717,32 @@ BETA_READBACK_ERRORS = (
 )
 
 
-def ios_build_beta_soak_ready(build_id: str, *, dry_run: bool) -> tuple[bool, str]:
+def ios_build_beta_soak_ready(build_id: str, *, now: datetime | None = None) -> tuple[bool, str]:
+    now = now or datetime.now(timezone.utc)
     try:
         group_id = ios_external_beta_group(_asc_rest_json, IOS_PUBLIC_BETA_GROUP)
-        _, ready, reason = observe_ios_beta(build_id, group_id, dry_run=dry_run, rest_call=_asc_rest_json)
+        _, installable, reason, uploaded = ios_beta_readback(_asc_rest_json, build_id, group_id)
+        if not installable:
+            return False, reason
+        uploaded_at = _asc_timestamp(uploaded)
+        if uploaded_at is None:
+            return False, "missing or unreadable ASC uploadedDate"
+        review = _asc_get(_asc_rest_json, f"/v1/builds/{build_id}/betaAppReviewSubmission", optional=True)
+        start = uploaded_at
+        if review is not None:
+            submitted_at = _asc_timestamp(_attributes(review).get("submittedDate"))
+            if submitted_at is None:
+                return False, "missing or unreadable ASC Beta App Review submittedDate"
+            start = max(start, submitted_at)
+        age = now - start
+        if age < timedelta(0):
+            return False, "ASC beta timestamp is in the future"
+        hours = age.total_seconds() / 3600
+        return age >= timedelta(hours=IOS_BETA_MIN_SOAK_HOURS), (
+            f"ASC beta age {hours:.1f}h / {IOS_BETA_MIN_SOAK_HOURS:g}h"
+        )
     except BETA_READBACK_ERRORS as exc:
         return False, f"beta soak evidence unavailable: {exc}"
-    return ready, reason
 
 
 def ios_review_sampling_builds(rest_call) -> list[str]:
@@ -936,7 +830,7 @@ def promote_ios_beta(
     *,
     dry_run: bool,
     group_name: str | None = None,
-    asc: Callable[..., object] = asc_json,
+    asc: ASCCall = _asc_rest_json,
     rest_call: Callable[..., tuple[int, dict[str, object]]] = _asc_rest_json,
 ) -> str:
     """Auto-promote the exact newest processed iOS build NEWER than live to the external beta group.
@@ -948,9 +842,7 @@ def promote_ios_beta(
     target_group = (group_name or os.environ.get("TRAIN_IOS_BETA_GROUP") or IOS_PUBLIC_BETA_GROUP).strip()
     if not target_group:
         raise TrainError("iOS public beta group name is required")
-    for name in ("APP_STORE_CONNECT_ISSUER_ID", "APP_STORE_CONNECT_KEY_IDENTIFIER", "APP_STORE_CONNECT_PRIVATE_KEY"):
-        if not os.environ.get(name):
-            raise TrainError(f"missing App Store Connect credential: {name}")
+    _asc_credentials()
 
     live_versions = ios_versions_in_state(asc, LIVE_STATE)
     live_ver = newest_version(v.version for v in live_versions)
@@ -980,15 +872,15 @@ def promote_ios_beta(
     try:
         group_id = ios_external_beta_group(rest_call, target_group)
         canary_set.extend(ios_beta_group_sampling_builds(rest_call, group_id))
-        already, _, reason = observe_ios_beta(candidate.build_id, group_id, dry_run=dry_run, rest_call=rest_call)
+        already, installable, reason, _ = ios_beta_readback(rest_call, candidate.build_id, group_id)
     except BETA_READBACK_ERRORS as exc:
-        return f"ios-beta=hold (beta readback or soak record unavailable: {exc})"
+        return f"ios-beta=hold (beta readback unavailable: {exc})"
     log(f"iOS beta {candidate.build_number}: {reason}")
     canary_set.append(str(candidate.build_number))
     if not _sync_canary_builds(canary_set, platform="ios", dry_run=dry_run):
         return f"ios-beta=hold (unverified PostHog sampling for {candidate.build_number})"
     if already:
-        if not dry_run:
+        if not dry_run and not installable:
             # Retry Beta App Review submission in case a prior run assigned the group
             # but failed before the review submission succeeded (409 = already submitted).
             rev_status, rev_payload = rest_call(
@@ -1077,10 +969,10 @@ def promote_ios_beta(
         )
 
     try:
-        _, _, reason = observe_ios_beta(candidate.build_id, group_id, dry_run=False, rest_call=rest_call)
+        _, _, reason, _ = ios_beta_readback(rest_call, candidate.build_id, group_id)
         log(f"iOS beta {candidate.build_number}: {reason}")
     except BETA_READBACK_ERRORS as exc:
-        log(f"iOS beta {candidate.build_number}: soak evidence unavailable after promotion ({exc})")
+        log(f"iOS beta {candidate.build_number}: beta readback unavailable after promotion ({exc})")
     review_note = "submitted for Beta App Review" if rev_status in (200, 201) else "already in/past Beta App Review"
     log(f"promoted iOS {candidate.version} ({candidate.build_number}) to {target_group!r} ({review_note})")
     return f"ios-beta=promoted {candidate.version} ({candidate.build_number}) -> {target_group} ({review_note})"
@@ -1095,71 +987,30 @@ def _release_approved_version(version_id: str, version: str) -> None:
     irrevocable, so it is only called when the phased rollout is confirmed
     attached (day 1 = 1% exposure) — the brake stays available after release.
     """
-    token = _asc_rest_token()
-    url = "https://api.appstoreconnect.apple.com/v1/appStoreVersionReleaseRequests"
-    body = json.dumps(
-        {
-            "data": {
-                "type": "appStoreVersionReleaseRequests",
-                "relationships": {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": version_id}}},
-            }
-        }
-    ).encode()
-    request = urllib.request.Request(
-        url, data=body, method="POST", headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    status, _ = _asc_rest_json(
+        "POST", "/v1/appStoreVersionReleaseRequests",
+        {"data": {"type": "appStoreVersionReleaseRequests",
+                  "relationships": {"appStoreVersion": testflight.relationship("appStoreVersions", version_id)}}},
     )
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            if response.status != 201:
-                raise TrainError(f"release request for {version}: unexpected HTTP {response.status}")
-    except urllib.error.HTTPError as exc:
-        detail = ""
-        try:
-            payload = json.load(exc)
-            detail = str(payload.get("errors", [{}])[0].get("detail", ""))[:300]
-        except Exception:
-            pass
-        raise TrainError(f"App Store Connect release request failed for {version}: HTTP {exc.code} {detail}") from exc
-    except (urllib.error.URLError, ValueError) as exc:
-        raise TrainError(f"App Store Connect release request failed for {version}: {exc}") from exc
+    if status != 201:
+        raise TrainError(f"App Store Connect release request failed for {version}: HTTP {status}")
 
 
-def _attach_phased_release(version_id: str) -> None:
+def _attach_phased_release(version_id: str, *, asc: ASCCall = _asc_rest_json) -> None:
     """Enable the automatic phased rollout on a not-yet-released version (day 1 = 1%)."""
-    token = _asc_rest_token()
-    url = "https://api.appstoreconnect.apple.com/v1/appStoreVersionPhasedReleases"
-    body = json.dumps(
-        {
-            "data": {
-                "type": "appStoreVersionPhasedReleases",
-                "attributes": {"phasedReleaseState": "ACTIVE"},
-                "relationships": {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": version_id}}},
-            }
-        }
-    ).encode()
-    request = urllib.request.Request(
-        url, data=body, method="POST", headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    status, _ = asc(
+        "POST", "/v1/appStoreVersionPhasedReleases",
+        {"data": {"type": "appStoreVersionPhasedReleases",
+                  "relationships": {"appStoreVersion": testflight.relationship("appStoreVersions", version_id)}}},
     )
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            if response.status != 201:
-                raise TrainError(f"phased-release create for {version_id}: unexpected HTTP {response.status}")
-    except urllib.error.HTTPError as exc:
-        detail = ""
-        try:
-            payload = json.load(exc)
-            detail = str(payload.get("errors", [{}])[0].get("detail", ""))[:300]
-        except Exception:
-            pass
-        raise TrainError(f"App Store Connect phased-release create failed for {version_id}: HTTP {exc.code} {detail}") from exc
-    except (urllib.error.URLError, ValueError) as exc:
-        raise TrainError(f"App Store Connect phased-release create failed for {version_id}: {exc}") from exc
+    if status != 201:
+        raise TrainError(f"App Store Connect phased-release create failed for {version_id}: HTTP {status}")
 
 
-def ios_live_locales(asc: Callable[..., object], live_version_id: str) -> list[str]:
-    payload = asc("app-store-versions", "localizations", live_version_id)
+def ios_live_locales(asc: ASCCall, live_version_id: str) -> list[str]:
+    payload = _asc_list(asc, f"/v1/appStoreVersions/{live_version_id}/appStoreVersionLocalizations")
     locales = []
-    for resource in _resource_list(payload):
+    for resource in payload:
         locale = _attributes(resource).get("locale")
         if not isinstance(locale, str) or not locale:
             raise TrainError("App Store localization has no locale")
@@ -1198,7 +1049,7 @@ def _normalize_pem(raw: str) -> str:
     return f"-----BEGIN {label}-----\n" + "\n".join(lines) + f"\n-----END {label}-----\n"
 
 
-def _resolve_key_ref(raw: str) -> str:
+def _resolve_key_ref(raw: str, *, seen: frozenset[str] = frozenset()) -> str:
     """Follow a Codemagic CLI key reference to the key itself.
 
     The codemagic_v4 integration sets APP_STORE_CONNECT_PRIVATE_KEY to a
@@ -1212,14 +1063,16 @@ def _resolve_key_ref(raw: str) -> str:
         try:
             with open(path, encoding="utf-8") as handle:
                 return handle.read()
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             raise TrainError(f"App Store Connect key reference @file: is unreadable ({type(exc).__name__})") from exc
     if value.startswith("@env:"):
         name = value[len("@env:") :]
+        if name in seen:
+            raise TrainError("App Store Connect key reference @env: is cyclic")
         resolved = os.environ.get(name, "")
         if not resolved:
             raise TrainError(f"App Store Connect key reference @env:{name} is empty")
-        return _resolve_key_ref(resolved)
+        return _resolve_key_ref(resolved, seen=seen | {name})
     return raw
 
 
@@ -1236,67 +1089,41 @@ def _pem_shape(raw: str) -> str:
     )
 
 
-def _asc_rest_token() -> str:
-    """ES256 JWT for the App Store Connect REST API (kid must be a JWT header)."""
-    import base64
+def _asc_credentials() -> tuple[str, str, str]:
+    credential_names = (
+        "APP_STORE_CONNECT_ISSUER_ID", "APP_STORE_CONNECT_KEY_ID", "APP_STORE_CONNECT_PRIVATE_KEY",
+    )
+    issuer, key_id, pem = (os.environ.get(name, "") for name in credential_names)
+    key_id = key_id or os.environ.get("APP_STORE_CONNECT_KEY_IDENTIFIER", "")
+    for name, value in zip(credential_names, (issuer, key_id, pem)):
+        if not value:
+            raise TrainError(f"missing App Store Connect credential: {name}")
+    return issuer, key_id, pem
 
-    issuer = os.environ.get("APP_STORE_CONNECT_ISSUER_ID", "")
-    key_id = os.environ.get("APP_STORE_CONNECT_KEY_IDENTIFIER", "")
-    pem = os.environ.get("APP_STORE_CONNECT_PRIVATE_KEY", "")
-    if not (issuer and key_id and pem):
-        raise TrainError("missing App Store Connect credential for REST lookup")
-    log(f"App Store Connect key text: {_pem_shape(pem)}")
-    pem = _normalize_pem(_resolve_key_ref(pem))
-    header = {"alg": "ES256", "kid": key_id, "typ": "JWT"}
+
+def _asc_rest_token() -> str:
+    """ES256 JWT for the App Store Connect REST API using OpenSSL on either runner."""
+    issuer, key_id, raw_key = _asc_credentials()
+    pem = _normalize_pem(_resolve_key_ref(raw_key))
     now = int(time.time())
+    header = {"alg": "ES256", "kid": key_id, "typ": "JWT"}
     claims = {"iss": issuer, "iat": now, "exp": now + 1200, "aud": "appstoreconnect-v1"}
     encode = lambda obj: base64.urlsafe_b64encode(
         json.dumps(obj, separators=(",", ":")).encode()
     ).rstrip(b"=").decode()
     signing_input = f"{encode(header)}.{encode(claims)}"
-    der = None
-    # The cryptography path fails in more ways than ImportError: some CI
-    # OpenSSL builds deserialize the import and then reject Apple's p8 EC
-    # container at key-load time (unsupported key type / explicit EC
-    # parameters). Any failure there must fall through to the openssl CLI,
-    # which signs these keys fine — the Codemagic publishing steps use the
-    # same key material successfully on the same machine.
     try:
-        from cryptography.hazmat.primitives.serialization import load_pem_private_key
-
-        key = load_pem_private_key(pem.encode(), password=None)
-        from cryptography.hazmat.primitives.asymmetric import ec
-        from cryptography.hazmat.primitives import hashes
-
-        der = key.sign(signing_input.encode(), ec.ECDSA(hashes.SHA256()))
-    except Exception as exc:
-        log(f"cryptography could not load/sign the App Store Connect key ({type(exc).__name__}); falling back to openssl CLI")
-        import subprocess
-        import tempfile
-
-        with tempfile.NamedTemporaryFile("w", suffix=".pem", delete=False) as key_file:
-            key_file.write(pem)
-        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as data_file:
-            data_file.write(signing_input)
-        try:
+        with tempfile.TemporaryDirectory() as directory:
+            key_path = Path(directory) / "key.pem"
+            key_path.write_text(pem, encoding="ascii")
             result = subprocess.run(
-                ["openssl", "dgst", "-sha256", "-sign", key_file.name, data_file.name],
-                capture_output=True,
-                check=True,
-                timeout=30,
+                ["openssl", "dgst", "-sha256", "-sign", str(key_path)],
+                input=signing_input.encode(), capture_output=True, check=True, timeout=30,
             )
-            der = result.stdout
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as cli_exc:
-            stderr = getattr(cli_exc, "stderr", b"") or b""
-            detail = stderr.decode("utf-8", "replace").strip().splitlines()[:3] if isinstance(stderr, bytes) else []
-            raise TrainError(
-                f"could not sign the App Store Connect REST token (cryptography: {exc}; openssl: {cli_exc} {detail})"
-            ) from cli_exc
-        finally:
-            os.unlink(key_file.name)
-            os.unlink(data_file.name)
-    r, s = _der_ecdsa_sig_to_raw(der)
-    return f"{signing_input}.{base64.urlsafe_b64encode(r + s).rstrip(b'=').decode()}"
+    except (subprocess.SubprocessError, OSError) as exc:
+        raise TrainError(f"could not sign the App Store Connect REST token with openssl ({type(exc).__name__})") from exc
+    r, sig_s = _der_ecdsa_sig_to_raw(result.stdout)
+    return f"{signing_input}.{base64.urlsafe_b64encode(r + sig_s).rstrip(b'=').decode()}"
 
 
 def _der_ecdsa_sig_to_raw(der: bytes) -> tuple[bytes, bytes]:
@@ -1317,9 +1144,123 @@ def _der_ecdsa_sig_to_raw(der: bytes) -> tuple[bytes, bytes]:
     return r.rjust(32, b"\x00")[-32:], s.rjust(32, b"\x00")[-32:]
 
 
-def wait_for_version_state(asc: Callable[..., object], version_id: str, expected: str) -> None:
+def _asc_write(asc, method: str, kind: str, *, resource_id: str = "", **fields) -> object:
+    data = {"type": kind, **fields}
+    path = f"/v1/{kind}"
+    if resource_id:
+        path += f"/{resource_id}"
+        data["id"] = resource_id
+    status, response = asc(method, path, {"data": data})
+    expected = 201 if method == "POST" else 200
+    if status != expected:
+        codes = [
+            str(err.get("code")) for err in (response.get("errors") or [])
+            if isinstance(err, dict)
+        ]
+        raise TrainError(f"App Store Connect {method} {path}: HTTP {status} {', '.join(codes)}")
+    return response.get("data")
+
+
+def submit_ios_candidate(asc, candidate: IOSCandidate, notes: str, locales: Sequence[str]) -> str:
+    """Prepare the exact iOS version and its brake, then submit its own review item."""
+    relationship = testflight.relationship
+    versions = _asc_list(
+        asc, f"/v1/apps/{APP_ID}/appStoreVersions",
+        **{"filter[platform]": "IOS", "filter[versionString]": candidate.version},
+    )
+    if not versions:
+        # ASC has a single editable iOS version. The former CLI reused an
+        # older draft, which may be left behind by an interrupted submission.
+        versions = _asc_list(
+            asc, f"/v1/apps/{APP_ID}/appStoreVersions",
+            **{"filter[platform]": "IOS", "filter[appStoreState]": ",".join(EDITABLE_IOS_STATES)},
+        )
+    if len(versions) > 1:
+        raise TrainError("App Store Connect returned multiple possible iOS versions")
+    if versions:
+        version = versions[0]
+        current = _attributes(version)
+        version_string = strict_version(current.get("versionString"))
+        if (
+            version_string is None
+            or promote.version_parts(version_string) > promote.version_parts(candidate.version)
+            or current.get("appStoreState") not in EDITABLE_IOS_STATES
+        ):
+            raise TrainError(f"iOS {candidate.version} has no editable App Store version")
+        version_id = _resource_id(version)
+        attached = _asc_get(asc, f"/v1/appStoreVersions/{version_id}/build", optional=True)
+        if (
+            version_string != candidate.version
+            or current.get("releaseType") != RELEASE_TYPE
+            or attached is None
+            or _resource_id(attached) != candidate.build_id
+        ):
+            _asc_write(
+                asc, "PATCH", "appStoreVersions", resource_id=version_id,
+                attributes={"versionString": candidate.version, "releaseType": RELEASE_TYPE},
+                relationships={"build": relationship("builds", candidate.build_id)},
+            )
+    else:
+        version_id = _resource_id(_asc_write(
+            asc, "POST", "appStoreVersions",
+            attributes={"platform": "IOS", "versionString": candidate.version, "releaseType": RELEASE_TYPE},
+            relationships={"app": relationship("apps", APP_ID), "build": relationship("builds", candidate.build_id)},
+        ))
+
+    localization_path = f"/v1/appStoreVersions/{version_id}/appStoreVersionLocalizations"
+    existing = {_attributes(row).get("locale"): row for row in _asc_list(asc, localization_path)}
+    for locale in sorted(set(locales)):
+        row = existing.get(locale)
+        if row is None:
+            _asc_write(asc, "POST", "appStoreVersionLocalizations",
+                       attributes={"locale": locale, "whatsNew": notes},
+                       relationships={"appStoreVersion": relationship("appStoreVersions", version_id)})
+        elif _attributes(row).get("whatsNew") != notes:
+            _asc_write(asc, "PATCH", "appStoreVersionLocalizations",
+                       resource_id=_resource_id(row), attributes={"whatsNew": notes})
+
+    if PHASED_RELEASE:
+        phased = _asc_get(asc, f"/v1/appStoreVersions/{version_id}/appStoreVersionPhasedRelease", optional=True)
+        if phased is None:
+            _attach_phased_release(version_id, asc=asc)
+        elif _attributes(phased).get("phasedReleaseState") not in ("ACTIVE", "INACTIVE"):
+            raise TrainError(f"iOS {candidate.version} has a phased release that is not ready")
+
+    # Recover an interrupted submission, and never confirm a draft containing
+    # another version or app content the train did not admit.
+    drafts = _asc_list(
+        asc, f"/v1/apps/{APP_ID}/reviewSubmissions",
+        **{"filter[platform]": "IOS", "filter[state]": "READY_FOR_REVIEW"},
+    )
+    if len(drafts) > 1:
+        raise TrainError("App Store Connect returned multiple iOS review drafts")
+    if drafts:
+        submission_id = _resource_id(drafts[0])
+    else:
+        submission_id = _resource_id(_asc_write(
+            asc, "POST", "reviewSubmissions", attributes={"platform": "IOS"},
+            relationships={"app": relationship("apps", APP_ID)},
+        ))
+    items = _asc_list(asc, f"/v1/reviewSubmissions/{submission_id}/items", include="appStoreVersion")
+    if any(
+        (item.get("relationships") or {}).get("appStoreVersion", {}).get("data")
+        != {"type": "appStoreVersions", "id": version_id}
+        for item in items
+    ):
+        raise TrainError("App Store Connect iOS review draft contains unrelated items")
+    if not items:
+        _asc_write(asc, "POST", "reviewSubmissionItems",
+                   relationships={"reviewSubmission": relationship("reviewSubmissions", submission_id),
+                                  "appStoreVersion": relationship("appStoreVersions", version_id)})
+    if ios_build_version_id(asc, candidate.build_id) != version_id:
+        raise TrainError("the exact iOS candidate is no longer attached to its App Store version")
+    _asc_write(asc, "PATCH", "reviewSubmissions", resource_id=submission_id, attributes={"submitted": True})
+    return version_id
+
+
+def wait_for_version_state(asc: ASCCall, version_id: str, expected: str) -> None:
     for _ in range(STATE_POLL_ATTEMPTS):
-        state = str(_attributes(asc("app-store-versions", "get", version_id)).get("appStoreState"))
+        state = str(_attributes(_asc_get(asc, f"/v1/appStoreVersions/{version_id}")).get("appStoreState"))
         if state == expected:
             return
         log(f"version {version_id} is {state}; waiting for {expected}")
@@ -1354,15 +1295,21 @@ def ensure_release_notes(version: str, release_date: str, *, write: bool) -> Pat
     return release_path
 
 
-def _live_version_id(asc: Callable[..., object], state: IOSState) -> str:
+def _live_version_id(asc: ASCCall, state: IOSState) -> str:
     return next(v.id for v in ios_versions_in_state(asc, LIVE_STATE) if v.version == state.live_version)
+
+
+def _testflight_request(path: str, method: str = "GET", body: dict | None = None) -> dict:
+    status, payload = _asc_rest_json(method, f"/v1/{path}", body)
+    if status not in (200, 201, 204):
+        raise testflight.CanaryError(f"{method} {path.split('?')[0]} returned HTTP {status}")
+    return payload
 
 
 def check_ios_replacement(candidate: IOSCandidate) -> None:
     """Preserve the attached binary unless Release records the blocking fix."""
     try:
-        token = _asc_rest_token()
-        matches = list(testflight.versions(lambda path: testflight.asc_request(token, path), APP_ID, versionString=candidate.version))
+        matches = list(testflight.versions(_testflight_request, APP_ID, versionString=candidate.version))
         if len(matches) > 1:
             raise TrainError(f"multiple iOS App Store versions match {candidate.version}")
         prior = matches[0][1] if matches else None
@@ -1394,17 +1341,12 @@ def run_ios_canary(pin: StorePin, *, retry: bool = False) -> None:
         "external_state": None,
     }
     try:
-        token = _asc_rest_token()
-
-        def request(path, *args):
-            return testflight.asc_request(token, path, *args)
-
         if retry:
             # The initial operator audit already checked the exact candidate.
             # Scheduled retries refresh the existing per-build regression check.
-            hold = capture_health_hold("ios", build=pin.build, allow_override=False)
-            if hold:
-                receipt.update(outcome="hold", reason=hold)
+            verdict = evaluate_rollout_health("ios", build=pin.build, allow_override=False)
+            if verdict.should_hold or verdict.should_halt:
+                receipt.update(outcome="hold", reason=verdict.summary)
                 return
 
         def current_build():
@@ -1412,7 +1354,7 @@ def run_ios_canary(pin: StorePin, *, retry: bool = False) -> None:
             # as a single App Store Connect snapshot. An upload alone can
             # neither become a canary nor displace the pinned App Store build.
             states = (*IN_FLIGHT_STATES, PENDING_STATE, LIVE_STATE)
-            rows = list(testflight.versions(request, APP_ID, appStoreState=",".join(states)))
+            rows = list(testflight.versions(_testflight_request, APP_ID, appStoreState=",".join(states)))
             if not rows:
                 return None
             version, build = max(rows, key=lambda row: promote.version_parts(_attributes(row[0])["versionString"]))
@@ -1430,7 +1372,7 @@ def run_ios_canary(pin: StorePin, *, retry: bool = False) -> None:
             receipt.update(app_store_version_id=_resource_id(version), build_id=_resource_id(build))
             return build
 
-        outcome, member, external_state = testflight.reconcile(request, current_build)
+        outcome, member, external_state = testflight.reconcile(_testflight_request, current_build)
         receipt.update(outcome=outcome, member=member, external_state=external_state)
     except (TrainError, testflight.CanaryError, KeyError, TypeError, AttributeError, ValueError) as exc:
         receipt.update(outcome="error", reason=str(exc))
@@ -1444,13 +1386,11 @@ def run_ios(
     release_date: str,
     advance_only: bool = False,
     scoped_daily: bool = False,
-    asc: Callable[..., object] = asc_json,
+    asc: ASCCall = _asc_rest_json,
 ) -> str:
     pin = store_pin("TRAIN_PIN_IOS")
     scoped_pin = _scoped_candidate_pin("TRAIN_PIN_IOS", pin, dry_run=dry_run) if scoped_daily else None
-    for name in ("APP_STORE_CONNECT_ISSUER_ID", "APP_STORE_CONNECT_KEY_IDENTIFIER", "APP_STORE_CONNECT_PRIVATE_KEY"):
-        if not os.environ.get(name):
-            raise TrainError(f"missing App Store Connect credential: {name}")
+    _asc_credentials()
     state = fetch_ios_state(asc)
     if scoped_pin is not None:
         selected = (state.candidate.version, str(state.candidate.build_number)) if state.candidate is not None else None
@@ -1473,7 +1413,7 @@ def run_ios(
             msg = f"AUTO_PAUSED: ios {state.live_version} phased rollout paused ({jump_reason})"
             log(msg)
             raise TrainError(msg)
-        if phased_action == "hold":
+        if phased_action == "hold" and advance_only:
             return f"ios=hold ({jump_reason})"
         if phased_action == "complete":
             if dry_run:
@@ -1516,7 +1456,7 @@ def run_ios(
             if attached is None:
                 return f"ios=hold (exact approved build for {pending.version} is unreadable)"
             pending_build = str(_attributes(attached)["version"])
-            soak_ok, soak_reason = ios_build_beta_soak_ready(_resource_id(attached), dry_run=dry_run)
+            soak_ok, soak_reason = ios_build_beta_soak_ready(_resource_id(attached))
             if not soak_ok:
                 return f"ios=waiting-beta-soak {pending.version} ({pending_build}) ({soak_reason})"
             if not _sampling_ready(pending_build, platform="ios", dry_run=dry_run):
@@ -1566,7 +1506,7 @@ def run_ios(
             f"ios=hold (live {state.live_version} phased rollout is PAUSED — the operator brake; "
             f"resume it in App Store Connect to continue)"
         )
-    soak_ok, soak_reason = ios_build_beta_soak_ready(candidate.build_id, dry_run=dry_run)
+    soak_ok, soak_reason = ios_build_beta_soak_ready(candidate.build_id)
     if not soak_ok:
         return f"ios=waiting-beta-soak {candidate.version} ({candidate.build_number}) ({soak_reason})"
     if not _sampling_ready(str(candidate.build_number), platform="ios", dry_run=dry_run):
@@ -1584,28 +1524,10 @@ def run_ios(
     if dry_run:
         log(f"DRY RUN: would submit build {candidate.build_number} ({candidate.version}) with notes for {len(locales)} locales")
         return f"ios=dry-run:{plan.action} {candidate.version} ({candidate.build_number})"
-    build = promote.IOSBuild(candidate.build_id, candidate.version, str(candidate.build_number))
-    try:
-        promote.submit_ios(build, notes, locales=locales, release_type=RELEASE_TYPE, phased=PHASED_RELEASE)
-    except promote.PromotionError as exc:
-        raise TrainError(str(exc)) from exc
+    version_id = submit_ios_candidate(asc, candidate, notes, locales)
     promote.record_review_submission("ios", candidate.version)
-    version_id = ios_build_version_id(asc, candidate.build_id)
-    if version_id is None:
-        raise TrainError("submission returned but the build is not attached to an App Store version")
     wait_for_version_state(asc, version_id, "WAITING_FOR_REVIEW")
-    phased_note = ""
-    if PHASED_RELEASE:
-        try:
-            _attach_phased_release(version_id)
-        except TrainError as exc:
-            # The submission itself succeeded; a duplicate-phased rejection is
-            # fine as long as a phased rollout is really attached — the jump
-            # logic and the pause brake both depend on it existing.
-            if ios_phased_release(version_id) is None:
-                raise TrainError(f"phased rollout is not attached to {candidate.version}: {exc}") from exc
-            log("phased rollout already attached; the create was rejected as a duplicate")
-        phased_note = " (phased rollout attached; day 1 = 1%)"
+    phased_note = " (phased rollout attached; day 1 = 1%)" if PHASED_RELEASE else ""
     if scoped_pin is not None:
         run_ios_canary(scoped_pin)
     posture = RELEASE_TYPE + ("/phased" if PHASED_RELEASE else "")
@@ -1684,19 +1606,6 @@ def existing_production_staged(production: object) -> dict[str, object] | None:
         if release.get("status") in ("inProgress", "halted")
     ]
     return staged[0] if staged else None
-
-
-def _android_ceiling_hold(code: str, fraction: float, next_fraction: float) -> str | None:
-    if int(code) not in ANDROID_ROLLOUT_CEILINGS:
-        return "missing ceiling"
-    ceiling = ANDROID_ROLLOUT_CEILINGS[int(code)]
-    if not isinstance(ceiling, Decimal) or not ceiling.is_finite() or not 0 < ceiling <= 1:
-        return "invalid ceiling"
-    if Decimal(str(fraction)) > ceiling:
-        return f"current fraction exceeds ceiling {ceiling.normalize():%}"
-    if Decimal(str(next_fraction)) > ceiling:
-        return f"next fraction {Decimal(str(next_fraction)).normalize():%} exceeds ceiling {ceiling.normalize():%}"
-    return None
 
 
 @dataclass(frozen=True)
@@ -1873,6 +1782,20 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
         production = promote.play_track(client, edit_id, "production")
     except promote.PromotionError as exc:
         raise TrainError(str(exc)) from exc
+    staged = existing_production_staged(production)
+    current = None
+    codes = []
+    if staged is not None:
+        fraction = staged.get("userFraction")
+        current = float(fraction) if isinstance(fraction, (int, float)) else None
+        try:
+            codes = promote.release_codes(staged)
+        except promote.PromotionError:
+            pass
+        # Seed telemetry even when the rollout is parked. A PostHog failure
+        # is logged by the sync and must not stop the watch or the auto-brake.
+        if len(codes) == 1 and current is not None and 0 < current < 1:
+            _sync_canary_builds(codes, platform="android", dry_run=dry_run, preserve_existing=True)
     retained_base = ()
     if automatic_review:
         releases = _releases(production, "production")
@@ -1894,7 +1817,6 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
         except TrainError:
             promote.discard_play_edit(client, edit_id)
             raise
-    staged = existing_production_staged(production)
     if staged is None and not _sync_canary_builds([], platform="android", dry_run=dry_run):
         promote.discard_play_edit(client, edit_id)
         raise TrainError("PostHog could not verify pruning completed Android builds from canaryBuilds")
@@ -1911,12 +1833,6 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             else None
         )
         raw_codes = staged.get("versionCodes")
-        current = staged.get("userFraction")
-        current = float(current) if isinstance(current, (int, float)) else None
-        try:
-            codes = promote.release_codes(staged)
-        except promote.PromotionError:
-            codes = []
         if len(codes) != 1:
             fraction_text = f"{current:.2%}" if current is not None else "unknown"
             reason = f"codes {raw_codes!r} at {fraction_text}; ambiguous version codes"
@@ -1957,10 +1873,12 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             if lifecycle != PLAY_PUBLISHED:
                 promote.discard_play_edit(client, edit_id)
                 return f"android=staged {staged_version} {codes[0]} @{current:.0%} parked ({lifecycle or 'unverified review state'})"
-        # Evaluate auto-brake BEFORE ceiling hold and receipt stamping so even a
-        # ceiling-capped rollout (e.g. 1698 at 1%) is halted immediately on a
-        # confirmed Play Vitals or capture-health breach (F6).
-        hop_verdict = evaluate_rollout_health("android", build=codes[0], stage="hop")
+        # Brake immediately on a confirmed health breach, including before receipt stamping.
+        # Existing sub-10% releases get the same thin-sample gate as new
+        # admissions to 10%. Subsequent hops require the full sample floors.
+        hop = next((step for step in STAGED_ROLLOUT_LADDER if step > current + 1e-9), None)
+        stage = "admit" if hop == STAGED_ROLLOUT_FRACTION else "hop"
+        hop_verdict = evaluate_rollout_health("android", build=codes[0], stage=stage)
         if hop_verdict.should_halt:
             try:
                 notes = _staged_release_notes(staged) or promote.require_notes(
@@ -2009,14 +1927,6 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                 )
             log(msg)
             raise TrainError(msg)
-        # A publication stamp also writes the staged release. Hold before that
-        # write when the next ladder step has no authorization.
-        hop = next((step for step in STAGED_ROLLOUT_LADDER if step > current + 1e-9), None)
-        ceiling_hold = _android_ceiling_hold(codes[0], current, hop if hop is not None else current)
-        if ceiling_hold:
-            promote.discard_play_edit(client, edit_id)
-            log(f"Android rollout hold: code {codes[0]} at {current:.2%}; {ceiling_hold}")
-            return f"android=staged {staged_version} {codes[0]} @{current:.0%} held ({ceiling_hold})"
         if not automatic_review and promote.CHANGES_NOT_SENT_FOR_REVIEW:
             # Held-changes mode: every hop would commit held (queued in Play's
             # Publishing overview, invisible to this API), so the train cannot
@@ -2041,11 +1951,6 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             if plan.action == "refuse":
                 raise TrainError(plan.reason)
             if plan.action == "supersede":
-                ceiling_hold = _android_ceiling_hold(candidate.version_code, current, current)
-                if ceiling_hold:
-                    reason = f"replacement code {candidate.version_code} at {current:.2%}; {ceiling_hold}"
-                    log(f"Android rollout hold: {reason}")
-                    return f"android=staged {staged_version} {codes[0]} @{current:.0%} held ({reason})"
                 if not _sampling_ready(candidate.version_code, platform="android", dry_run=dry_run):
                     promote.discard_play_edit(client, edit_id)
                     return f"android=hold (unverified PostHog sampling for {candidate.version_code})"
@@ -2116,7 +2021,6 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                 f"android=staged {staged_version} {codes[0]} @{current:.0%} "
                 f"parked (held-changes mode; manual review submission)"
             )
-        # Evaluate auto-brake already ran above (before ceiling hold and receipt stamping).
         receipt = _gate_receipt_dt(str(staged.get("name") or ""))
         now = datetime.now(timezone.utc)
         awaiting_observation = automatic_review and staged_name.endswith(ANDROID_AUTO_REVIEW)
@@ -2263,14 +2167,13 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             return f"android=completed {staged_version} {codes[0]} 100%"
         if automatic_review:
             _observe_android_publication(client, next_name, codes, hop, staged_version, notes)
-        _sync_canary_builds([codes[0]], platform="android", dry_run=dry_run)
         log(f"Android production staged now {staged_version} {codes[0]} at {hop:.0%}")
         return f"android=staged {staged_version} {codes[0]} @{hop:.0%}"
     if advance_only:
         # The advance mode only moves a rollout that is already in flight.
         # Starting one from a candidate is the daily gate's audited job: with
         # no staged release, falling through would put an unaudited build at
-        # 1% of production (the watch passes no pin).
+        # production (the watch passes no candidate pin).
         waiting = f"; candidate {candidate.version} ({candidate.version_code}) waits for the gate" if candidate else ""
         log(f"Android live {live}; no staged rollout in flight{waiting}")
         return f"android=advance (no staged rollout in flight{waiting})"
@@ -2314,7 +2217,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             return f"android=leave draft {candidate.version} ({candidate.version_code})"
         # A legacy queue-for-human train left the selected code sitting in
         # a Play draft. In staged posture the same code converts straight
-        # into the 1% rollout (the track PUT replaces the draft) instead
+        # into the staged rollout (the track PUT replaces the draft) instead
         # of being idempotently re-left for a human on every run.
         log(
             f"Android production draft already carries {candidate.version} ({candidate.version_code}); "

@@ -3,7 +3,7 @@
 
 The self-driving posture (2026-10-14): iOS submits AFTER_APPROVAL with the
 phased-release brake (pausable in App Store Connect), Android writes a staged
-production rollout at 5% (haltable in Play Console). An approved but
+production rollout at 10% (haltable in Play Console). An approved but
 unreleased iOS version blocks the train for a human: Apple refuses to cancel
 its COMPLETE review submission.
 """
@@ -21,16 +21,15 @@ import unittest
 import unittest.mock
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
 from pathlib import Path
 from unittest.mock import Mock, call, patch
+from urllib.parse import parse_qs, urlsplit
 
 _SPEC = importlib.util.spec_from_file_location("mobile_daily_train", Path(__file__).with_name("mobile_daily_train.py"))
 train = importlib.util.module_from_spec(_SPEC)
 sys.modules[_SPEC.name] = train
 _SPEC.loader.exec_module(train)
 promote = train.promote
-_IOS_BETA_SOAK_STORAGE = train.ios_beta_soak_storage
 
 
 # Rollout hops call the read-only PostHog capture-health check, which fails
@@ -40,7 +39,6 @@ def _green_health(platform: str, *, build: str | None, stage: str = "hop"):
     return train.release_health.HealthVerdict(platform, str(build or ""), stage, "proceed", "ok", ())
 
 
-_CAPTURE_HEALTH_GREEN = patch.object(train, "capture_health_hold", return_value=None)
 _RELEASE_HEALTH_GREEN = patch.object(train, "evaluate_rollout_health", side_effect=_green_health)
 _BETA_SOAK_IMPLEMENTATION = train.ios_build_beta_soak_ready
 _BETA_SOAK_READY = patch.object(train, "ios_build_beta_soak_ready", return_value=(True, "soaked 24h"))
@@ -48,30 +46,20 @@ _CANARY_SYNC_NOOP = patch.object(train, "_sync_canary_builds", return_value=True
 _APPROVED_BUILD = patch.object(train, "ios_version_build", return_value={"id": "b1334", "attributes": {"version": "1334"}})
 _STORE_BUILD_LOOKUP = patch.object(train, "ios_version_build_number", return_value="1")
 _LEGACY_PLAY = patch.dict(train.os.environ, {"TRAIN_ANDROID_AUTO_SUBMIT": "false"})
-_TEST_CEILINGS = patch.dict(
-    train.ANDROID_ROLLOUT_CEILINGS,
-    dict.fromkeys((1340, 1522, 1527, 1530, 1605), Decimal("1")),
-)
-
-
 def setUpModule():
-    _CAPTURE_HEALTH_GREEN.start()
     _RELEASE_HEALTH_GREEN.start()
     _BETA_SOAK_READY.start()
     _CANARY_SYNC_NOOP.start()
     _STORE_BUILD_LOOKUP.start()
     _LEGACY_PLAY.start()
-    _TEST_CEILINGS.start()
 
 
 def tearDownModule():
-    _TEST_CEILINGS.stop()
     _LEGACY_PLAY.stop()
     _STORE_BUILD_LOOKUP.stop()
     _CANARY_SYNC_NOOP.stop()
     _BETA_SOAK_READY.stop()
     _RELEASE_HEALTH_GREEN.stop()
-    _CAPTURE_HEALTH_GREEN.stop()
 
 CREDENTIALS = {
     "APP_STORE_CONNECT_ISSUER_ID": "issuer",
@@ -92,49 +80,57 @@ def build(id_: str, number: str, state: str = "VALID", expired: bool = False) ->
 
 
 class FakeASC:
-    """Scripted app-store-connect responses keyed by (sub)command; records every call."""
+    """Scripted JSON:API responses keyed by HTTP method and resource path."""
 
-    def __init__(self, responses: dict[tuple[str, ...], object]):
+    def __init__(self, responses):
         self.responses = responses
-        self.calls: list[tuple[str, ...]] = []
+        self.calls = []
 
-    def __call__(self, *args: str) -> object:
-        self.calls.append(args)
-        for key, value in self.responses.items():
-            if args[: len(key)] == key and all(part in args for part in key):
-                if callable(value):
-                    return value(args)
-                return value
-        raise train.TrainError(f"unexpected app-store-connect call: {args}")
+    def __call__(self, method, path, body=None):
+        self.calls.append((method, path, body))
+        parsed = urlsplit(path)
+        key = (method, parsed.path)
+        if key not in self.responses:
+            raise AssertionError(f"unexpected App Store Connect call: {method} {path}")
+        value = self.responses[key]
+        if callable(value):
+            value = value(parse_qs(parsed.query))
+        return value if isinstance(value, tuple) else (200, {"data": value})
 
-    def mutations(self) -> list[tuple[str, ...]]:
-        return [c for c in self.calls if c[:2] in (("review-submissions", "cancel"), ("builds", "submit-to-app-store"))]
+    def mutations(self):
+        return [c for c in self.calls if c[0] != "GET"]
+
+
+VERSIONS_PATH = f"/v1/apps/{train.APP_ID}/appStoreVersions"
 
 
 def live_responses(**overrides: object) -> dict[tuple[str, ...], object]:
-    def versions_by_state(args: tuple[str, ...]) -> list:
-        state = args[args.index("--state") + 1]
+    def versions_by_state(query):
+        state = query["filter[appStoreState]"][0]
         return {
             "READY_FOR_SALE": [version("live", "1.0.553", "READY_FOR_SALE"), version("old", "1.0.552", "READY_FOR_SALE")],
             **overrides.get("states", {}),
         }.get(state, [])
 
-    def builds_by_version(args: tuple[str, ...]) -> list:
-        pre = args[args.index("--pre-release-version") + 1]
+    def builds_by_version(query):
+        pre = query["filter[preReleaseVersion.version]"][0]
         return overrides.get("builds", {"1.0.554": [build("b1334", "1334"), build("b1333", "1333")]}).get(pre, [])
 
-    responses: dict[tuple[str, ...], object] = {
-        ("apps", "app-store-versions"): versions_by_state,
-        ("apps", "pre-release-versions"): [
+    responses = {
+        ("GET", VERSIONS_PATH): versions_by_state,
+        ("GET", "/v1/preReleaseVersions"): [
             {"id": "p1", "attributes": {"platform": "IOS", "version": "1.0.554"}},
             {"id": "p2", "attributes": {"platform": "IOS", "version": "1.0.553"}},
             {"id": "p3", "attributes": {"platform": "IOS", "version": "1.0.555"}},
         ],
-        ("builds", "list"): builds_by_version,
-        ("app-store-versions", "localizations"): [
+        ("GET", "/v1/builds"): builds_by_version,
+        ("GET", "/v1/appStoreVersions/live/appStoreVersionLocalizations"): [
             {"id": "l1", "attributes": {"locale": "en-US"}},
             {"id": "l2", "attributes": {"locale": "fr-FR"}},
         ],
+        ("GET", "/v1/builds/b1334/appStoreVersion"): None,
+        ("GET", "/v1/builds/b1335/appStoreVersion"): None,
+        ("GET", "/v1/builds/b1340/appStoreVersion"): None,
     }
     responses.update(overrides.get("extra", {}))
     return responses
@@ -197,14 +193,14 @@ class StateFetchTests(unittest.TestCase):
         asc = FakeASC(live_responses(builds={"1.0.555": [build("x", "1340", "PROCESSING")], "1.0.554": [build("b1334", "1334"), build("b1333", "1333")]}))
         candidate = train.ios_candidate(asc, "1.0.553")
         self.assertEqual(candidate, train.IOSCandidate("b1334", "1.0.554", 1334))
-        listed = [c for c in asc.calls if c[:2] == ("builds", "list")]
-        self.assertEqual([c[c.index("--pre-release-version") + 1] for c in listed], ["1.0.555", "1.0.554"])
-        self.assertTrue(all("--not-expired" in c and "VALID" in c for c in listed))
+        listed = [parse_qs(urlsplit(c[1]).query) for c in asc.calls if urlsplit(c[1]).path == "/v1/builds"]
+        self.assertEqual([c["filter[preReleaseVersion.version]"][0] for c in listed], ["1.0.555", "1.0.554"])
+        self.assertTrue(all(c["filter[expired]"] == ["false"] and c["filter[processingState]"] == ["VALID"] for c in listed))
 
     def test_versions_are_read_per_state_because_the_unfiltered_listing_hides_them(self):
         asc = FakeASC(live_responses())
         state = train.fetch_ios_state(asc)
-        states = {c[c.index("--state") + 1] for c in asc.calls if c[:2] == ("apps", "app-store-versions")}
+        states = {parse_qs(urlsplit(c[1]).query)["filter[appStoreState]"][0] for c in asc.calls if urlsplit(c[1]).path == VERSIONS_PATH}
         self.assertEqual(states, {train.LIVE_STATE, train.PENDING_STATE, *train.IN_FLIGHT_STATES})
         self.assertEqual(state.live_version, "1.0.553")
         self.assertEqual(state.candidate.build_number, 1334)
@@ -215,141 +211,101 @@ class StateFetchTests(unittest.TestCase):
             train.fetch_ios_state(asc)
 
 
+class DirectReviewReceiptTests(unittest.TestCase):
+    def test_rejects_endpoints_outside_the_trusted_origin(self):
+        for endpoint in (
+            "https://example.com/submissions",
+            "http://api.omi.me/submissions",
+            "https://api.omi.me.example.com/submissions",
+            "https://api.omi.me@example.com/submissions",
+            "https://[invalid",
+        ):
+            with self.subTest(endpoint=endpoint), patch.dict(
+                os.environ, {"APP_REVIEW_CONFIG_ENDPOINT": endpoint}
+            ), patch.object(train.review_config, "post_receipts") as post:
+                self.assertEqual(train.post_direct_review_receipts(Path("receipt.json")), 0)
+            post.assert_not_called()
+
+    def test_default_and_trusted_endpoint_use_a_redirect_blocking_opener(self):
+        for endpoint in ("", "https://api.omi.me/v2/internal/app-review-config/submissions"):
+            with self.subTest(endpoint=endpoint), patch.dict(
+                os.environ, {"APP_REVIEW_CONFIG_ENDPOINT": endpoint}
+            ), patch.object(train.review_config, "post_receipts", return_value=0) as post:
+                self.assertEqual(train.post_direct_review_receipts(Path("receipt.json")), 0)
+            self.assertEqual(post.call_args.kwargs["endpoint"], endpoint or train.review_config.DEFAULT_ENDPOINT)
+            opener = post.call_args.kwargs["opener"].__self__
+            redirect = next(h for h in opener.handlers if isinstance(h, train.urllib.request.HTTPRedirectHandler))
+            self.assertIsNone(redirect.redirect_request(None, None, 302, "", {}, "https://example.com"))
+
+
 class IOSBetaSoakTests(unittest.TestCase):
     build_id = "build-1334"
-    group_id = "discord"
+    group_id = "everyone"
     now = datetime(2026, 12, 5, 13, 30, tzinfo=timezone.utc)
 
     def setUp(self):
-        self.receipt = {}
-        self.store = Mock(side_effect=self.storage)
-        self.readback = Mock(return_value=(200, {
-            "data": {
-                "id": self.build_id,
-                "attributes": {"processingState": "VALID", "expired": False, "uploadedDate": "2026-11-01T00:00:00Z"},
-                "relationships": {
-                    "betaGroups": {"data": [{"id": self.group_id}]},
-                    "buildBetaDetail": {"data": {"id": "exact-detail"}},
-                },
+        self.build = {
+            "id": self.build_id,
+            "attributes": {"processingState": "VALID", "expired": False, "uploadedDate": "2026-12-04T00:00:00Z"},
+            "relationships": {
+                "betaGroups": {"data": [{"id": self.group_id}]},
+                "buildBetaDetail": {"data": {"id": "exact"}},
             },
-            "included": [
-                {"type": "buildBetaDetails", "id": "other-detail", "attributes": {"externalBuildState": "IN_BETA_TESTING"}},
-                {"type": "buildBetaDetails", "id": "exact-detail", "attributes": {"externalBuildState": "IN_BETA_TESTING"}},
-            ],
-        }))
-        mocked_storage = patch.object(train, "ios_beta_soak_storage", return_value=self.store)
-        self.open_storage = mocked_storage.start()
-        self.addCleanup(mocked_storage.stop)
+        }
+        self.detail = {"externalBuildState": "IN_BETA_TESTING"}
+        self.asc = FakeASC({
+            ("GET", "/v1/betaGroups"): [{"id": self.group_id, "attributes": {"name": "Everyone", "isInternalGroup": False}}],
+            ("GET", f"/v1/builds/{self.build_id}"): (200, {
+                "data": self.build,
+                "included": [
+                    {"type": "buildBetaDetails", "id": "other", "attributes": {"externalBuildState": "IN_BETA_TESTING"}},
+                    {"type": "buildBetaDetails", "id": "exact", "attributes": self.detail},
+                ],
+            }),
+            ("GET", f"/v1/builds/{self.build_id}/betaAppReviewSubmission"): (404, {}),
+        })
+        rest = patch.object(train, "_asc_rest_json", self.asc)
+        rest.start()
+        self.addCleanup(rest.stop)
 
-    def storage(self, method, generation=None, observed_at=""):
-        if method == "HEAD":
-            return self.receipt.copy()
-        self.receipt = {"x-goog-generation": "1234", "x-goog-meta-first-observed-at": observed_at}
+    def ready(self):
+        ready, reason = _BETA_SOAK_IMPLEMENTATION(self.build_id, now=self.now)
+        self.assertEqual(self.asc.mutations(), [])
+        return ready, reason
 
-    def observe(self, *, now=None, dry_run=False):
-        return train.observe_ios_beta(
-            self.build_id, self.group_id, dry_run=dry_run, rest_call=self.readback, now=now or self.now
-        )
+    def test_uses_upload_age_when_there_is_no_beta_review(self):
+        self.assertTrue(self.ready()[0])
+        self.build["attributes"]["uploadedDate"] = "2026-12-05T08:00:00Z"
+        self.assertFalse(self.ready()[0])
 
-    def test_upload_age_cannot_substitute_for_the_first_durable_observation(self):
-        self.assertFalse(self.observe(dry_run=True)[1])
-        self.assertFalse(self.receipt)
-        self.assertFalse(self.observe()[1])
-        self.store.assert_called_with("PUT", "0", self.now.isoformat())
-        self.open_storage.assert_called_with(self.build_id, self.group_id)
-        self.assertFalse(self.observe(now=self.now + timedelta(hours=19, minutes=59))[1])
-        self.assertTrue(self.observe(now=self.now + timedelta(hours=20))[1])
-        self.store.assert_called_with("HEAD", "1234")
-
-    def test_removed_build_resets_an_aged_receipt_before_reassignment(self):
-        self.observe()
-        groups = self.readback.return_value[1]["data"]["relationships"]["betaGroups"]["data"]
-        groups.clear()
-        self.assertEqual(self.observe(now=self.now + timedelta(hours=23))[:2], (False, False))
-        self.store.assert_called_with("PUT", "1234", "")
-        groups.append({"id": self.group_id})
-        self.assertFalse(self.observe(now=self.now + timedelta(hours=24))[1])
-
-    def test_exact_beta_detail_must_be_installable_and_resets_an_aged_receipt(self):
-        self.observe()
-        self.readback.return_value[1]["included"][-1]["attributes"]["externalBuildState"] = "BETA_APPROVED"
-        self.assertFalse(self.observe(now=self.now + timedelta(hours=23))[1])
-        self.store.assert_called_with("PUT", "1234", "")
-
-    def test_unreadable_current_readback_holds_despite_old_receipt(self):
-        self.observe()
-        with patch.object(train, "ios_external_beta_group", return_value=self.group_id), patch.object(
-            train, "_asc_rest_json", return_value=(503, {})
-        ):
-            ready, reason = _BETA_SOAK_IMPLEMENTATION(self.build_id, dry_run=True)
-        self.assertFalse(ready)
-        self.assertIn("HTTP 503", reason)
-        self.assertTrue(self.receipt["x-goog-meta-first-observed-at"])
-
-    def test_naive_future_and_malformed_receipts_cannot_admit(self):
-        for timestamp in ("2026-12-01T00:00:00", "2027-01-01T00:00:00+00:00", "stale"):
+    def test_uses_later_review_submission_timestamp_and_exact_boundary(self):
+        path = ("GET", f"/v1/builds/{self.build_id}/betaAppReviewSubmission")
+        for timestamp, ready in (("2026-12-04T17:30:01Z", False), ("2026-12-04T18:30:00+01:00", True)):
             with self.subTest(timestamp=timestamp):
-                self.receipt = {"x-goog-generation": "1234", "x-goog-meta-first-observed-at": timestamp}
-                self.assertFalse(self.observe()[1])
-                self.store.assert_called_with("PUT", "1234", self.now.isoformat())
+                self.asc.responses[path] = {"attributes": {"submittedDate": timestamp}}
+                self.assertEqual(self.ready()[0], ready)
 
-    def test_missing_bucket_configuration_fails_closed(self):
-        with patch.dict(os.environ, {}, clear=True), patch.object(
-            train, "ios_external_beta_group", return_value=self.group_id
-        ), patch.object(train, "ios_beta_soak_storage", _IOS_BETA_SOAK_STORAGE):
-            ready, reason = _BETA_SOAK_IMPLEMENTATION(self.build_id, dry_run=False)
-        self.assertFalse(ready)
-        self.assertIn("TRAIN_IOS_BETA_SOAK_BUCKET is not configured", reason)
+    def test_requires_current_exact_group_installability(self):
+        self.detail["externalBuildState"] = "BETA_APPROVED"
+        self.assertIn("not installable", self.ready()[1])
+        self.detail["externalBuildState"] = "IN_BETA_TESTING"
+        self.build["relationships"]["betaGroups"]["data"].clear()
+        self.assertIn("absent", self.ready()[1])
 
-    def test_dedicated_receipt_credentials_are_required(self):
-        shared_credentials = json.dumps({"client_email": "play@example.iam.gserviceaccount.com", "private_key": "key"})
-        with patch.dict(
-            os.environ,
-            {"TRAIN_IOS_BETA_SOAK_BUCKET": "receipt-bucket", "GCLOUD_SERVICE_ACCOUNT_CREDENTIALS": shared_credentials},
-            clear=True,
-        ), patch.object(train, "ios_external_beta_group", return_value=self.group_id), patch.object(
-            train, "ios_beta_soak_storage", _IOS_BETA_SOAK_STORAGE
-        ):
-            ready, reason = _BETA_SOAK_IMPLEMENTATION(self.build_id, dry_run=False)
-        self.assertFalse(ready)
-        self.assertIn("TRAIN_IOS_BETA_SOAK_GCP_SERVICE_ACCOUNT_CREDENTIALS is not configured", reason)
+    def test_bad_upload_timestamps_fail_closed(self):
+        for timestamp in (None, "2026-12-04T00:00:00", "2027-01-01T00:00:00+00:00", "malformed"):
+            with self.subTest(timestamp=timestamp):
+                self.build["attributes"]["uploadedDate"] = timestamp
+                self.assertFalse(self.ready()[0])
 
-    def test_denied_create_and_tombstone_replacement_fail_closed(self):
-        cases = (
-            ({}, "IN_BETA_TESTING", "0"),
-            (
-                {"x-goog-generation": "1234", "x-goog-meta-first-observed-at": "2026-12-04T13:30:00+00:00"},
-                "BETA_APPROVED",
-                "1234",
-            ),
-        )
-        for receipt, external_state, expected_generation in cases:
-            with self.subTest(external_state=external_state):
-                payload = json.loads(json.dumps(self.readback.return_value[1]))
-                payload["included"][-1]["attributes"]["externalBuildState"] = external_state
-                attempts = []
-
-                def denied_write(method, generation=None, observed_at=""):
-                    if method == "HEAD":
-                        return receipt.copy()
-                    attempts.append((method, generation, observed_at))
-                    raise train.TrainError("iOS beta soak storage PUT returned HTTP 403")
-
-                with patch.object(train, "ios_external_beta_group", return_value=self.group_id), patch.object(
-                    train, "_asc_rest_json", return_value=(200, payload)
-                ), patch.object(train, "ios_beta_soak_storage", return_value=denied_write):
-                    ready, reason = _BETA_SOAK_IMPLEMENTATION(self.build_id, dry_run=False)
+    def test_failed_review_lookup_or_missing_submission_timestamp_holds(self):
+        path = ("GET", f"/v1/builds/{self.build_id}/betaAppReviewSubmission")
+        for response, reason in (((503, {}), "HTTP 503"), ({"attributes": {}}, "submittedDate")):
+            with self.subTest(response=response):
+                self.asc.responses[path] = response
+                ready, why = self.ready()
                 self.assertFalse(ready)
-                self.assertIn("HTTP 403", reason)
-                self.assertEqual(len(attempts), 1)
-                method, generation, observed_at = attempts[0]
-                self.assertEqual((method, generation), ("PUT", expected_generation))
-                if expected_generation == "0":
-                    parsed = datetime.fromisoformat(observed_at)
-                    self.assertEqual(parsed.utcoffset(), timedelta(0))
-                else:
-                    self.assertEqual(observed_at, "")
-
+                self.assertIn(reason, why)
 
 
 class RunIOSTests(unittest.TestCase):
@@ -372,10 +328,10 @@ class RunIOSTests(unittest.TestCase):
             train, "ios_phased_release_action", return_value=("none", "no phased release")
         ), patch.object(train, "ios_phased_release_paused", return_value=False), patch.object(
             train, "ios_build_beta_soak_ready", return_value=(False, "missing receipt")
-        ) as soak, patch.object(train, "_sampling_ready") as sampling, patch.object(promote, "submit_ios") as submit:
+        ) as soak, patch.object(train, "_sampling_ready") as sampling, patch.object(train, "submit_ios_candidate") as submit:
             result = train.run_ios(dry_run=False, release_date="2026-10-06", asc=FakeASC(live_responses()))
         self.assertIn("waiting-beta-soak", result)
-        soak.assert_called_once_with("b1334", dry_run=False)
+        soak.assert_called_once_with("b1334")
         sampling.assert_not_called()
         submit.assert_not_called()
 
@@ -384,34 +340,41 @@ class RunIOSTests(unittest.TestCase):
             train, "ios_phased_release_action", return_value=("none", "no phased release")
         ), patch.object(train, "ios_phased_release_paused", return_value=False), patch.object(
             train, "_sync_canary_builds", return_value=False
-        ) as sampling, patch.object(train, "evaluate_rollout_health") as health, patch.object(promote, "submit_ios") as submit:
+        ) as sampling, patch.object(train, "evaluate_rollout_health") as health, patch.object(train, "submit_ios_candidate") as submit:
             result = train.run_ios(dry_run=False, release_date="2026-10-06", asc=FakeASC(live_responses()))
         self.assertIn("unverified PostHog sampling", result)
         sampling.assert_called_once_with(["1334"], platform="ios", dry_run=False, preserve_existing=True)
         health.assert_not_called()
         submit.assert_not_called()
 
-    def test_watch_pauses_on_ios_hold_and_a_later_clean_run_leaves_it_paused(self):
+    def test_watch_leaves_ios_active_on_hold_and_completes_after_health_recovers(self):
         phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
         verdict = train.release_health.HealthVerdict("ios", "1333", "hop", "hold", "thin sample", ())
 
-        def pause_phase(_):
-            phased["attributes"]["phasedReleaseState"] = "PAUSED"
-
         with patch.object(train, "ios_phased_release", return_value=phased), patch.object(
             train, "evaluate_rollout_health", return_value=verdict
-        ) as health, patch.object(train, "_pause_phased_release", side_effect=pause_phase) as pause, patch.object(
+        ) as health, patch.object(train, "_pause_phased_release") as pause, patch.object(
             train, "_complete_phased_release"
         ) as complete:
-            with self.assertRaisesRegex(train.TrainError, "AUTO_PAUSED:.*AUTO-PAUSE on health HOLD.*thin sample"):
-                train.run_ios(dry_run=False, release_date="2026-10-06", advance_only=True, asc=FakeASC(live_responses()))
-            health.reset_mock()
+            result = train.run_ios(dry_run=False, release_date="2026-10-06", advance_only=True, asc=FakeASC(live_responses()))
+            self.assertIn("ios=hold", result)
+            self.assertIn("thin sample", result)
+            pause.assert_not_called()
+            complete.assert_not_called()
+
             health.return_value = _green_health("ios", build="1333")
             result = train.run_ios(dry_run=False, release_date="2026-10-06", advance_only=True, asc=FakeASC(live_responses()))
-        self.assertIn("PAUSED", result)
-        pause.assert_called_once_with("live")
-        complete.assert_not_called()
-        health.assert_not_called()
+        self.assertIn("released to everyone", result)
+        pause.assert_not_called()
+        complete.assert_called_once_with("live")
+
+    def test_live_phase_health_hold_allows_a_daily_candidate_to_be_evaluated(self):
+        with patch.object(train, "ios_phased_release_action", return_value=("hold", "thin sample")), patch.object(
+            train, "ios_phased_release_paused", return_value=False
+        ), patch.object(train, "ios_build_beta_soak_ready", return_value=(False, "missing receipt")) as soak:
+            result = train.run_ios(dry_run=False, release_date="2026-10-06", asc=FakeASC(live_responses()))
+        self.assertIn("waiting-beta-soak", result)
+        soak.assert_called_once_with("b1334")
 
     def test_dry_run_reads_everything_and_mutates_nothing(self):
         asc = FakeASC(live_responses())
@@ -447,36 +410,11 @@ class RunIOSTests(unittest.TestCase):
         run.assert_not_called()
         self.assertEqual(asc.mutations(), [])
 
-    def test_unpaused_phased_release_still_submits(self):
-        asc = FakeASC(
-            live_responses(
-                extra={
-                    ("builds", "app-store-version"): {"id": "new-version", "attributes": {"appStoreState": "WAITING_FOR_REVIEW"}},
-                    ("app-store-versions", "get"): {"id": "new-version", "attributes": {"appStoreState": "WAITING_FOR_REVIEW"}},
-                }
-            )
-        )
-
-        def fake_run(command, **kwargs):
-            return Mock(returncode=0)
-
-        with patch.object(train, "_asc_rest_token", return_value="faketoken"), patch.object(
-            train, "ios_phased_release_action", return_value=("none", "no phased release")
-        ), patch.object(
-            train, "ios_phased_release_paused", return_value=False
-        ), patch.object(train, "_attach_phased_release") as attach, patch.object(
-            promote.subprocess, "run", side_effect=fake_run
-        ), patch.object(train.time, "sleep"), patch.object(
-            promote, "require_notes", return_value="- New thing"
-        ):
-            summary = train.run_ios(dry_run=False, release_date="2026-10-06", asc=asc)
-        self.assertTrue(summary.startswith("ios=submit"))
-        self.assertTrue(summary.endswith("(phased rollout attached; day 1 = 1%)"))
-        attach.assert_called_once_with("new-version")
-
     def test_phased_release_lookup_reads_the_rest_resource(self):
         def rest_lookup(url, timeout=60):
             class Response:
+                status = 200
+
                 def __enter__(self):
                     return self
 
@@ -510,6 +448,8 @@ class RunIOSTests(unittest.TestCase):
     def test_phased_release_null_data_is_not_a_pause(self):
         # Apple's live answer for a version released without a phased rollout.
         class Response:
+            status = 200
+
             def __enter__(self):
                 return self
 
@@ -526,6 +466,8 @@ class RunIOSTests(unittest.TestCase):
 
     def test_phased_release_without_data_still_fails_closed(self):
         class Response:
+            status = 200
+
             def __enter__(self):
                 return self
 
@@ -538,7 +480,7 @@ class RunIOSTests(unittest.TestCase):
         with patch.object(train.urllib.request, "urlopen", return_value=Response()), patch.object(
             train, "_asc_rest_token", return_value="faketoken"
         ):
-            with self.assertRaisesRegex(train.TrainError, "invalid resource"):
+            with self.assertRaisesRegex(train.TrainError, "phased-release lookup failed"):
                 train.ios_phased_release_paused("live-version-id")
 
     def test_phased_release_lookup_failure_fails_closed(self):
@@ -554,43 +496,106 @@ class RunIOSTests(unittest.TestCase):
             with self.assertRaisesRegex(train.TrainError, "phased-release lookup failed"):
                 train.ios_phased_release_paused("live-version-id")
 
-    def test_submit_uses_manual_release_and_every_live_locale(self):
-        version_states = iter(["PREPARE_FOR_SUBMISSION", "WAITING_FOR_REVIEW"])
-        asc = FakeASC(
-            live_responses(
-                extra={
-                    ("builds", "app-store-version"): {"id": "new-version", "attributes": {"appStoreState": "WAITING_FOR_REVIEW"}},
-                    ("app-store-versions", "get"): lambda args: {"id": "new-version", "attributes": {"appStoreState": next(version_states)}},
-                }
-            )
-        )
-        captured = {}
+    def test_submission_attaches_exact_build_localizes_and_phases_before_review(self):
+        def versions_for_candidate(query):
+            if "filter[versionString]" in query:
+                self.assertEqual(query["filter[versionString]"], ["1.0.554"])
+                return []
+            return live_responses()[("GET", VERSIONS_PATH)](query)
 
-        def fake_run(command, **kwargs):
-            captured["command"] = command
-            path = next(a for a in command if a.startswith("@file:"))[len("@file:") :]
-            captured["localizations"] = json.loads(Path(path).read_text())
-            return Mock(returncode=0)
-
+        asc = FakeASC(live_responses(extra={
+            ("GET", VERSIONS_PATH): versions_for_candidate,
+            ("POST", "/v1/appStoreVersions"): (201, {"data": {"id": "new-version"}}),
+            ("GET", "/v1/appStoreVersions/new-version/appStoreVersionLocalizations"): [],
+            ("POST", "/v1/appStoreVersionLocalizations"): (201, {}),
+            ("GET", "/v1/appStoreVersions/new-version/appStoreVersionPhasedRelease"): None,
+            ("POST", "/v1/appStoreVersionPhasedReleases"): (201, {}),
+            ("GET", f"/v1/apps/{train.APP_ID}/reviewSubmissions"): [],
+            ("POST", "/v1/reviewSubmissions"): (201, {"data": {"id": "submission"}}),
+            ("GET", "/v1/reviewSubmissions/submission/items"): [],
+            ("POST", "/v1/reviewSubmissionItems"): (201, {}),
+            ("GET", "/v1/builds/b1334/appStoreVersion"): {"id": "new-version"},
+            ("PATCH", "/v1/reviewSubmissions/submission"): (200, {}),
+            ("GET", "/v1/appStoreVersions/new-version"): version("new-version", "1.0.554", "WAITING_FOR_REVIEW"),
+        }))
         with patch.object(train, "ios_phased_release_action", return_value=("none", "no phased release")), patch.object(
             train, "ios_phased_release_paused", return_value=False
-        ), patch.object(train, "_attach_phased_release") as attach, patch.object(
-            promote.subprocess, "run", side_effect=fake_run
-        ), patch.object(train.time, "sleep"), patch.object(
-            promote, "require_notes", return_value="- New thing"
-        ):
-            summary = train.run_ios(dry_run=False, release_date="2026-10-06", asc=asc)
-        attach.assert_called_once_with("new-version")
-        command = captured["command"]
-        self.assertEqual(command[:3], ["app-store-connect", "builds", "submit-to-app-store"])
-        self.assertEqual(command[command.index("--release-type") + 1], train.RELEASE_TYPE)
-        self.assertIn("--phased-release" if train.PHASED_RELEASE else "--no-phased-release", command)
-        self.assertNotIn("--cancel-previous-submissions", command)
-        self.assertNotIn("--whats-new", command)
-        self.assertEqual(command[-1], "b1334")
-        self.assertEqual(captured["localizations"], [{"locale": "en-US", "whats_new": "- New thing"}, {"locale": "fr-FR", "whats_new": "- New thing"}])
-        self.assertEqual(summary, f"ios=submit 1.0.554 (1334) WAITING_FOR_REVIEW ({train.RELEASE_TYPE}{'/phased' if train.PHASED_RELEASE else ''}) (phased rollout attached; day 1 = 1%)")
-        self.assertEqual([c for c in asc.calls if c[:2] == ("review-submissions", "cancel")], [])
+        ), patch.object(promote, "require_notes", return_value="- New thing"), patch.object(
+            train.subprocess, "run"
+        ) as process:
+            result = train.run_ios(dry_run=False, release_date="2026-10-06", asc=asc)
+        process.assert_not_called()
+        self.assertIn("WAITING_FOR_REVIEW (AFTER_APPROVAL/phased)", result)
+        writes = [(method, path, payload["data"]) for method, path, payload in asc.mutations()]
+        self.assertEqual([path for _, path, _ in writes], [
+            "/v1/appStoreVersions", "/v1/appStoreVersionLocalizations", "/v1/appStoreVersionLocalizations",
+            "/v1/appStoreVersionPhasedReleases", "/v1/reviewSubmissions", "/v1/reviewSubmissionItems",
+            "/v1/reviewSubmissions/submission",
+        ])
+        self.assertEqual(writes[0][2]["attributes"]["releaseType"], "AFTER_APPROVAL")
+        self.assertEqual(writes[0][2]["relationships"]["build"]["data"]["id"], "b1334")
+        self.assertEqual([write[2]["attributes"] for write in writes[1:3]], [
+            {"locale": "en-US", "whatsNew": "- New thing"}, {"locale": "fr-FR", "whatsNew": "- New thing"},
+        ])
+        self.assertEqual(writes[-1][2]["attributes"], {"submitted": True})
+
+    def test_submission_updates_an_older_editable_draft(self):
+        def find_version(query):
+            if "filter[versionString]" in query:
+                return []
+            self.assertIn("PREPARE_FOR_SUBMISSION", query["filter[appStoreState]"][0])
+            return [version("draft", "1.0.554", "PREPARE_FOR_SUBMISSION")]
+
+        asc = FakeASC({
+            ("GET", VERSIONS_PATH): find_version,
+            ("GET", "/v1/appStoreVersions/draft/build"): build("old", "1334"),
+            ("PATCH", "/v1/appStoreVersions/draft"): (200, {}),
+            ("GET", "/v1/appStoreVersions/draft/appStoreVersionLocalizations"): [],
+            ("POST", "/v1/appStoreVersionLocalizations"): (201, {}),
+            ("GET", "/v1/appStoreVersions/draft/appStoreVersionPhasedRelease"): None,
+            ("POST", "/v1/appStoreVersionPhasedReleases"): (201, {}),
+            ("GET", f"/v1/apps/{train.APP_ID}/reviewSubmissions"): [],
+            ("POST", "/v1/reviewSubmissions"): (201, {"data": {"id": "submission"}}),
+            ("GET", "/v1/reviewSubmissions/submission/items"): [],
+            ("POST", "/v1/reviewSubmissionItems"): (201, {}),
+            ("GET", "/v1/builds/b1335/appStoreVersion"): {"id": "draft"},
+            ("PATCH", "/v1/reviewSubmissions/submission"): (200, {}),
+        })
+        candidate = train.IOSCandidate("b1335", "1.0.555", 1335)
+
+        self.assertEqual(train.submit_ios_candidate(asc, candidate, "Changes", ["en-US"]), "draft")
+
+        method, path, patch_body = asc.mutations()[0]
+        self.assertEqual((method, path), ("PATCH", "/v1/appStoreVersions/draft"))
+        self.assertEqual(patch_body["data"]["attributes"]["versionString"], "1.0.555")
+        self.assertEqual(patch_body["data"]["relationships"]["build"]["data"]["id"], "b1335")
+
+    def test_submission_retry_reuses_exact_review_item_and_does_not_send_unrelated_items(self):
+        editable = version("new-version", "1.0.554", "PREPARE_FOR_SUBMISSION")
+        editable["attributes"]["releaseType"] = "AFTER_APPROVAL"
+        item = {"relationships": {"appStoreVersion": train.testflight.relationship("appStoreVersions", "new-version")}}
+        asc = FakeASC({
+            ("GET", VERSIONS_PATH): [editable],
+            ("GET", "/v1/appStoreVersions/new-version/build"): build("b1334", "1334"),
+            ("GET", "/v1/appStoreVersions/new-version/appStoreVersionLocalizations"): [
+                {"id": "locale", "attributes": {"locale": "en-US", "whatsNew": "Changes"}},
+            ],
+            ("GET", "/v1/appStoreVersions/new-version/appStoreVersionPhasedRelease"): {
+                "id": "phased", "attributes": {"phasedReleaseState": "INACTIVE"},
+            },
+            ("GET", f"/v1/apps/{train.APP_ID}/reviewSubmissions"): [{"id": "submission"}],
+            ("GET", "/v1/reviewSubmissions/submission/items"): [item],
+            ("GET", "/v1/builds/b1334/appStoreVersion"): editable,
+            ("PATCH", "/v1/reviewSubmissions/submission"): (200, {}),
+        })
+        candidate = train.IOSCandidate("b1334", "1.0.554", 1334)
+        self.assertEqual(train.submit_ios_candidate(asc, candidate, "Changes", ["en-US"]), "new-version")
+        self.assertEqual([call[:2] for call in asc.mutations()], [("PATCH", "/v1/reviewSubmissions/submission")])
+        asc.calls.clear()
+        asc.responses[("GET", "/v1/reviewSubmissions/submission/items")].append({"relationships": {}})
+        with self.assertRaisesRegex(train.TrainError, "unrelated items"):
+            train.submit_ios_candidate(asc, candidate, "Changes", ["en-US"])
+        self.assertEqual(asc.mutations(), [])
 
     def test_manual_release_type_and_no_phased_flag_stay_available(self):
         # The queue-for-human posture must remain one constant away: MANUAL +
@@ -622,7 +627,7 @@ class RunIOSTests(unittest.TestCase):
             live_responses(
                 states={"PENDING_DEVELOPER_RELEASE": [pending]},
                 builds={"1.0.554": [build("b1335", "1335"), build("b1334", "1334")]},
-                extra={("builds", "app-store-version"): None},
+                extra={("GET", "/v1/builds/b1334/appStoreVersion"): None},
             )
         )
         with patch.object(promote.subprocess, "run") as run, patch.object(
@@ -642,7 +647,7 @@ class RunIOSTests(unittest.TestCase):
             live_responses(
                 states={"PENDING_DEVELOPER_RELEASE": [pending]},
                 builds={"1.0.554": [build("b1335", "1335"), build("b1334", "1334")]},
-                extra={("builds", "app-store-version"): None},
+                extra={("GET", "/v1/builds/b1334/appStoreVersion"): None},
             )
         )
         with _APPROVED_BUILD, patch.object(promote.subprocess, "run") as run, patch.object(
@@ -655,7 +660,7 @@ class RunIOSTests(unittest.TestCase):
         attach.assert_called_once_with("pend")
         release.assert_called_once_with("pend", "1.0.554")
         self.assertEqual(summary, "ios=blocked: released approved 1.0.554 (phased rollout attached)")
-        self.assertEqual([c for c in asc.calls if c[:2] == ("review-submissions", "cancel")], [])
+        self.assertEqual([c for c in asc.mutations() if (c[2] or {}).get("data", {}).get("attributes", {}).get("canceled")], [])
 
     def _pending_asc(self):
         pending = version("pend", "1.0.554", "PENDING_DEVELOPER_RELEASE")
@@ -663,7 +668,7 @@ class RunIOSTests(unittest.TestCase):
             live_responses(
                 states={"PENDING_DEVELOPER_RELEASE": [pending]},
                 builds={"1.0.554": [build("b1335", "1335"), build("b1334", "1334")]},
-                extra={("builds", "app-store-version"): None},
+                extra={("GET", "/v1/builds/b1334/appStoreVersion"): None},
             )
         )
 
@@ -702,7 +707,7 @@ class RunIOSTests(unittest.TestCase):
             live_responses(
                 states={"PENDING_DEVELOPER_RELEASE": [pending]},
                 builds={"1.0.554": [build("b1335", "1335"), build("b1334", "1334")]},
-                extra={("builds", "app-store-version"): None},
+                extra={("GET", "/v1/builds/b1334/appStoreVersion"): None},
             )
         )
         with patch.object(promote.subprocess, "run") as run, patch.object(
@@ -723,7 +728,7 @@ class RunIOSTests(unittest.TestCase):
             summary = train.run_ios(dry_run=False, release_date="2026-10-06", advance_only=True, asc=asc)
         self.assertEqual(summary, "ios=advance (phased rollout is 5.0h old (< 12h observation window))")
         check.assert_called_once()
-        self.assertEqual([c for c in asc.calls if c[:2] == ("builds", "submit-to-app-store")], [])
+        self.assertEqual(asc.mutations(), [])
 
     def test_advance_mode_jumps_when_the_window_has_passed(self):
         asc = FakeASC(live_responses())
@@ -739,28 +744,28 @@ class RunIOSTests(unittest.TestCase):
         # never "complete" by the decision helper.
         phased = {"attributes": {"phasedReleaseState": "PAUSED", "startDate": "2026-01-01T00:00:00Z"}}
         with patch.object(train, "ios_phased_release", return_value=phased):
-            should, reason = train.ios_phased_release_should_complete(
+            action, reason = train.ios_phased_release_action(
                 "x", now=datetime(2026, 1, 20, tzinfo=timezone.utc)
             )
-        self.assertFalse(should)
+        self.assertNotEqual(action, "complete")
         self.assertIn("PAUSED", reason)
 
     def test_the_phased_jump_fires_after_the_observation_window(self):
         phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
         with patch.object(train, "ios_phased_release", return_value=phased):
-            should, reason = train.ios_phased_release_should_complete(
+            action, reason = train.ios_phased_release_action(
                 "x", now=datetime(2026, 1, 1, 13, tzinfo=timezone.utc)
             )
-        self.assertTrue(should)
+        self.assertEqual(action, "complete")
         self.assertIn("13.0h", reason)
 
     def test_the_phased_jump_waits_inside_the_observation_window(self):
         phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
         with patch.object(train, "ios_phased_release", return_value=phased):
-            should, reason = train.ios_phased_release_should_complete(
+            action, reason = train.ios_phased_release_action(
                 "x", now=datetime(2026, 1, 1, 11, 59, tzinfo=timezone.utc)
             )
-        self.assertFalse(should)
+        self.assertNotEqual(action, "complete")
         self.assertIn("12.0h", reason)
 
     def test_the_phased_jump_holds_for_any_state_but_active(self):
@@ -769,14 +774,16 @@ class RunIOSTests(unittest.TestCase):
         for state in ("COMPLETE", "INACTIVE", "SOMETHING_NEW"):
             phased = {"attributes": {"phasedReleaseState": state, "startDate": "2026-01-01T00:00:00Z"}}
             with patch.object(train, "ios_phased_release", return_value=phased):
-                should, reason = train.ios_phased_release_should_complete(
+                action, reason = train.ios_phased_release_action(
                     "x", now=datetime(2026, 1, 20, tzinfo=timezone.utc)
                 )
-            self.assertFalse(should, state)
+            self.assertEqual(action, "none", state)
             self.assertIn(state, reason)
 
     def _phased_response(self, state):
         class Response:
+            status = 200
+
             def __enter__(self):
                 return self
 
@@ -814,174 +821,9 @@ class RunIOSTests(unittest.TestCase):
 
     def test_phased_jump_decision_fails_closed_on_lookup_errors(self):
         with patch.object(train, "ios_phased_release", side_effect=train.TrainError("HTTP 500")):
-            should, reason = train.ios_phased_release_should_complete("x")
-        self.assertFalse(should)
+            action, reason = train.ios_phased_release_action("x")
+        self.assertNotEqual(action, "complete")
         self.assertIn("HTTP 500", reason)
-
-    def _generate_openssl_ec_pem(self) -> str:
-        result = subprocess.run(
-            ["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout"],
-            capture_output=True,
-            check=True,
-            timeout=30,
-        )
-        return result.stdout.decode()
-
-    DER_SIG = b"\x30\x44\x02\x20" + b"\x01" * 32 + b"\x02\x20" + b"\x02" * 32
-
-    def _install_fake_cryptography(self, load_behavior):
-        """Install a fake cryptography module tree so the signer's function-local
-        imports resolve without the real package (not installed everywhere)."""
-        import types
-
-        modules = {}
-        for name in (
-            "cryptography",
-            "cryptography.hazmat",
-            "cryptography.hazmat.primitives",
-            "cryptography.hazmat.primitives.serialization",
-            "cryptography.hazmat.primitives.asymmetric",
-            "cryptography.hazmat.primitives.hashes",
-        ):
-            modules[name] = types.ModuleType(name)
-        modules["cryptography.hazmat.primitives.serialization"].load_pem_private_key = load_behavior
-        modules["cryptography.hazmat.primitives"].serialization = modules[
-            "cryptography.hazmat.primitives.serialization"
-        ]
-        modules["cryptography.hazmat.primitives"].hashes = modules["cryptography.hazmat.primitives.hashes"]
-        modules["cryptography.hazmat.primitives"].asymmetric = modules["cryptography.hazmat.primitives.asymmetric"]
-        saved = {name: train.sys.modules.get(name) for name in modules}
-        train.sys.modules.update(modules)
-        return saved
-
-    def _restore_cryptography(self, saved):
-        for name, module in saved.items():
-            if module is None:
-                train.sys.modules.pop(name, None)
-            else:
-                train.sys.modules[name] = module
-
-    def test_rest_token_falls_back_to_openssl_when_cryptography_rejects_the_key(self):
-        # Some CI OpenSSL builds import fine and then raise at key-load time
-        # (unsupported key type / explicit EC parameters) — observed live on the
-        # Codemagic train 2026-10-15. The fallback must catch ANY cryptography
-        # failure, not only ImportError, or every REST read fails closed.
-        pem = self._generate_openssl_ec_pem()
-        real_run = subprocess.run
-
-        def reject(_data, password=None):
-            raise ValueError("Could not deserialize key data. The data may be in an incorrect format")
-
-        def reject_and_fall_back(command, **kwargs):
-            if command[:2] == ["openssl", "ecparam"]:
-                return real_run(command, **kwargs)
-            self.assertEqual(command[:3], ["openssl", "dgst", "-sha256"])
-            self.assertIn("-sign", command)
-            return Mock(returncode=0, stdout=self.DER_SIG)
-
-        saved = self._install_fake_cryptography(reject)
-        try:
-            with patch.dict(train.os.environ, {
-                "APP_STORE_CONNECT_ISSUER_ID": "iss",
-                "APP_STORE_CONNECT_KEY_IDENTIFIER": "kid",
-                "APP_STORE_CONNECT_PRIVATE_KEY": pem,
-            }), patch.object(train, "log"), patch.object(train.subprocess, "run", side_effect=reject_and_fall_back):
-                token = train._asc_rest_token()
-        finally:
-            self._restore_cryptography(saved)
-        import base64 as b64
-
-        header, _, signature = token.split(".")
-        self.assertEqual(json.loads(b64.urlsafe_b64decode(header + "=="))["kid"], "kid")
-        self.assertEqual(len(b64.urlsafe_b64decode(signature + "==")), 64)
-
-    def test_rest_token_uses_cryptography_directly_when_key_loads(self):
-        pem = self._generate_openssl_ec_pem()
-        openssl_calls = []
-
-        def record_non_ecparam(command, **kwargs):
-            if command[:2] == ["openssl", "ecparam"]:
-                return subprocess.run(command, **kwargs)
-            openssl_calls.append(list(command))
-            return Mock(returncode=0, stdout=b"")
-
-        fake_key = Mock()
-        fake_key.sign = Mock(return_value=self.DER_SIG)
-
-        def load_ok(_data, password=None):
-            return fake_key
-
-        modules_fake_ec = Mock()
-        modules_fake_hashes = Mock()
-
-        def make_fake_tree():
-            import types
-
-            tree = {}
-            for name in (
-                "cryptography",
-                "cryptography.hazmat",
-                "cryptography.hazmat.primitives",
-                "cryptography.hazmat.primitives.serialization",
-                "cryptography.hazmat.primitives.asymmetric",
-                "cryptography.hazmat.primitives.hashes",
-            ):
-                tree[name] = types.ModuleType(name)
-            tree["cryptography.hazmat.primitives.serialization"].load_pem_private_key = load_ok
-            tree["cryptography.hazmat.primitives"].serialization = tree[
-                "cryptography.hazmat.primitives.serialization"
-            ]
-            tree["cryptography.hazmat.primitives"].hashes = modules_fake_hashes
-            tree["cryptography.hazmat.primitives"].asymmetric = tree["cryptography.hazmat.primitives.asymmetric"]
-            tree["cryptography.hazmat.primitives.asymmetric"].ec = modules_fake_ec
-            tree["cryptography.hazmat.primitives.hashes"].SHA256 = Mock(return_value="sha256")
-            tree["cryptography.hazmat.primitives.asymmetric"].ECDSA = Mock(return_value="ecdsa")
-            return tree
-
-        tree = make_fake_tree()
-        saved = {name: train.sys.modules.get(name) for name in tree}
-        train.sys.modules.update(tree)
-        try:
-            with patch.dict(train.os.environ, {
-                "APP_STORE_CONNECT_ISSUER_ID": "iss",
-                "APP_STORE_CONNECT_KEY_IDENTIFIER": "kid",
-                "APP_STORE_CONNECT_PRIVATE_KEY": pem,
-            }), patch.object(train, "log"), patch.object(train.subprocess, "run", side_effect=record_non_ecparam):
-                token = train._asc_rest_token()
-        finally:
-            self._restore_cryptography(saved)
-        self.assertEqual(openssl_calls, [])  # cryptography path, no CLI fallback
-        fake_key.sign.assert_called_once()
-        import base64 as b64
-
-        header, _, signature = token.split(".")
-        self.assertEqual(json.loads(b64.urlsafe_b64decode(header + "=="))["alg"], "ES256")
-        self.assertEqual(len(b64.urlsafe_b64decode(signature + "==")), 64)
-
-    def test_rest_token_raises_when_both_cryptography_and_openssl_fail(self):
-        pem = self._generate_openssl_ec_pem()
-
-        def reject(_data, password=None):
-            raise ValueError("Could not deserialize key data")
-
-        def fail_cli(command, **kwargs):
-            if command[:2] == ["openssl", "ecparam"]:
-                return subprocess.run(command, **kwargs)
-            raise subprocess.CalledProcessError(1, "openssl")
-
-        saved = self._install_fake_cryptography(reject)
-        try:
-            with patch.dict(train.os.environ, {
-                "APP_STORE_CONNECT_ISSUER_ID": "iss",
-                "APP_STORE_CONNECT_KEY_IDENTIFIER": "kid",
-                "APP_STORE_CONNECT_PRIVATE_KEY": pem,
-            }), patch.object(train, "log"), patch.object(train.subprocess, "run", side_effect=fail_cli):
-                with self.assertRaises(train.TrainError) as ctx:
-                    train._asc_rest_token()
-        finally:
-            self._restore_cryptography(saved)
-        self.assertIn("cryptography", str(ctx.exception))
-        self.assertIn("openssl", str(ctx.exception))
 
     def test_missing_credentials_fail_before_any_store_call(self):
         asc = FakeASC({})
@@ -1017,31 +859,12 @@ class ReleaseNotesTests(unittest.TestCase):
         fake.collect.assert_not_called()
 
 
-class ExposureParityTests(unittest.TestCase):
-    """Android and iOS must reach full exposure on the same clock.
-
-    The two platforms ramp differently — Apple's phased release jumps once at
-    IOS_PHASED_JUMP_HOURS, Play takes a hop per ROLLOUT_HOP_MIN_HOURS — so the
-    parity is a numeric identity that nothing else in the train enforces. A
-    future edit to either constant would silently put Android on a different
-    schedule than iOS, which is exactly the drift an operator would only
-    notice days later in the store consoles.
-    """
-
-    def test_the_ladder_starts_at_the_staging_fraction_and_only_widens(self):
-        ladder = train.STAGED_ROLLOUT_LADDER
-        self.assertEqual(ladder[0], train.STAGED_ROLLOUT_FRACTION)
-        self.assertEqual(ladder[-1], 1.0)
-        self.assertEqual(list(ladder), sorted(ladder))
-        self.assertEqual(len(set(ladder)), len(ladder))
-
-    def test_android_reaches_full_exposure_on_the_ios_clock(self):
-        hops = len(train.STAGED_ROLLOUT_LADDER) - 1
-        self.assertEqual(
-            hops * train.ROLLOUT_HOP_MIN_HOURS,
-            train.IOS_PHASED_JUMP_HOURS,
-            "the Android ladder and the iOS phased jump must cover the same exposure window",
-        )
+class ReleaseExposureTests(unittest.TestCase):
+    def test_android_starts_at_ten_percent_and_takes_two_four_hour_hops(self):
+        self.assertEqual(train.STAGED_ROLLOUT_FRACTION, 0.10)
+        self.assertEqual(train.STAGED_ROLLOUT_LADDER, (0.10, 0.50, 1.0))
+        self.assertEqual(train.ROLLOUT_HOP_MIN_HOURS, 4)
+        self.assertEqual(train.IOS_PHASED_JUMP_HOURS, 12)
 
 
 class AndroidTests(unittest.TestCase):
@@ -1596,7 +1419,10 @@ class AndroidTests(unittest.TestCase):
             ), patch.object(train, "_sync_canary_builds", return_value=False) as sync:
                 with self.assertRaisesRegex(train.TrainError, "completed-build canary prune"):
                     train.run_android(dry_run=False, release_date="2026-10-06")
-        sync.assert_called_once_with([], platform="android", dry_run=False)
+        sync.assert_has_calls([
+            call(["1340"], platform="android", dry_run=False, preserve_existing=True),
+            call([], platform="android", dry_run=False),
+        ])
         client.edits().tracks().update.assert_called_once()
         client.edits().commit.assert_called_once()
 
@@ -2029,13 +1855,13 @@ class PinTests(unittest.TestCase):
         asc = FakeASC(
             live_responses(
                 extra={
-                    ("builds", "app-store-version"): {"id": "new-version", "attributes": {"appStoreState": "WAITING_FOR_REVIEW"}},
-                    ("app-store-versions", "get"): {"id": "new-version", "attributes": {"appStoreState": "WAITING_FOR_REVIEW"}},
+                    ("GET", "/v1/builds/b1334/appStoreVersion"): {"id": "new-version", "attributes": {"appStoreState": "WAITING_FOR_REVIEW"}},
+                    ("GET", "/v1/appStoreVersions/new-version"): {"id": "new-version", "attributes": {"appStoreState": "WAITING_FOR_REVIEW"}},
                 }
             )
         )
 
-        def beta_request(token, path, *args):
+        def beta_request(path, *args):
             if "versionString" in path:
                 return {"data": []}
             if path.startswith("apps/"):
@@ -2051,16 +1877,16 @@ class PinTests(unittest.TestCase):
         output = io.StringIO()
         with patch.dict(train.os.environ, CREDENTIALS | {"TRAIN_PIN_IOS": "1.0.554/1334"}), patch.object(
             train, "_asc_rest_token", return_value="faketoken"
-        ), patch.object(train.testflight, "asc_request", side_effect=beta_request), patch.object(
+        ), patch.object(train, "_testflight_request", side_effect=beta_request), patch.object(
             train, "ios_phased_release_action", return_value=("none", "no phased release")
         ), patch.object(train, "ios_phased_release_paused", return_value=False), patch.object(
             train, "_attach_phased_release"
-        ), patch.object(promote, "submit_ios") as submit, patch.object(
+        ), patch.object(train, "submit_ios_candidate", return_value="new-version") as submit, patch.object(
             promote, "require_notes", return_value="- New thing"
         ), patch.object(train, "ensure_release_notes"), redirect_stdout(output):
             summary = train.run_ios(dry_run=False, release_date="2026-10-06", scoped_daily=True, asc=asc)
         self.assertTrue(summary.startswith("ios=submit"))
-        self.assertEqual(submit.call_args.args[0], promote.IOSBuild("b1334", "1.0.554", "1334"))
+        self.assertEqual(submit.call_args.args[1], train.IOSCandidate("b1334", "1.0.554", 1334))
         receipt = json.loads(output.getvalue().split("IOS_TESTFLIGHT_CANARY ", 1)[1].splitlines()[0])
         self.assertEqual(receipt["outcome"], "waiting")
         self.assertEqual(receipt["pin"], "1.0.554/1334")
@@ -2073,7 +1899,7 @@ class PinTests(unittest.TestCase):
             train, "ios_phased_release_action", return_value=("none", "paused")
         ), patch.object(train, "ios_phased_release_paused", return_value=True), patch.object(
             train, "run_ios_canary"
-        ) as canary, patch.object(promote, "submit_ios") as submit:
+        ) as canary, patch.object(train, "submit_ios_candidate") as submit:
             summary = train.run_ios(dry_run=False, release_date="2026-10-06", scoped_daily=True, asc=asc)
         self.assertIn("PAUSED", summary)
         submit.assert_not_called()
@@ -2082,8 +1908,10 @@ class PinTests(unittest.TestCase):
     def test_concrete_capture_regression_holds_testflight_retry(self):
         output = io.StringIO()
         with patch.object(train, "_asc_rest_token", return_value="faketoken"), patch.object(
-            train, "capture_health_hold", return_value="56 wedge users/day, over the 50/day cap"
-        ) as health, patch.object(train.testflight, "asc_request") as request, redirect_stdout(output):
+            train, "evaluate_rollout_health", return_value=train.release_health.HealthVerdict(
+                "ios", "1334", "hop", "halt", "56 wedge users/day, over the 50/day cap", ()
+            )
+        ) as health, patch.object(train, "_testflight_request") as request, redirect_stdout(output):
             train.run_ios_canary(train.StorePin("1.0.554", "1334"), retry=True)
         request.assert_not_called()
         health.assert_called_once_with("ios", build="1334", allow_override=False)
@@ -2250,43 +2078,25 @@ class MainTests(unittest.TestCase):
 class CaptureHealthWiringTests(unittest.TestCase):
     """The two exposure-expanding hops wait on capture health (mobile_capture_health.py)."""
 
-    def test_the_ios_jump_holds_on_capture_health_for_the_exact_store_build(self):
+    def test_the_ios_jump_queries_unified_health_once_for_the_exact_build(self):
         phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
+        verdict = train.release_health.HealthVerdict("ios", "1360", "hop", "hold", "PostHog unavailable", ())
         with patch.object(train, "ios_phased_release", return_value=phased), patch.object(
             train, "ios_version_build_number", return_value="1360"
-        ) as lookup, patch.object(train, "capture_health_hold", return_value="more than 2x the previous build") as hold:
-            should, reason = train.ios_phased_release_should_complete(
+        ) as lookup, patch.object(train, "evaluate_rollout_health", return_value=verdict) as evaluate:
+            action, reason = train.ios_phased_release_action(
                 "live-id", now=datetime(2026, 1, 1, 13, tzinfo=timezone.utc)
             )
-        self.assertFalse(should)
-        self.assertIn("held on capture health: more than 2x the previous build", reason)
+        self.assertEqual(action, "hold")
+        self.assertIn("PostHog unavailable", reason)
         lookup.assert_called_once_with("live-id")
-        hold.assert_called_once_with("ios", build="1360")
-
-    def test_the_ios_jump_inside_its_window_never_queries_capture_health(self):
-        phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
-        with patch.object(train, "ios_phased_release", return_value=phased), patch.object(
-            train, "capture_health_hold"
-        ) as hold:
-            should, _ = train.ios_phased_release_should_complete(
-                "x", now=datetime(2026, 1, 1, 5, tzinfo=timezone.utc)
-            )
-        self.assertFalse(should)
-        hold.assert_not_called()
-
-    def test_an_unreadable_store_build_holds_the_jump(self):
-        phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
-        with patch.object(train, "ios_phased_release", return_value=phased), patch.object(
-            train, "ios_version_build_number", return_value=None
-        ), patch.object(train, "capture_health_hold", return_value="no readable build number") as hold:
-            should, _ = train.ios_phased_release_should_complete("x", now=datetime(2026, 1, 1, 13, tzinfo=timezone.utc))
-        self.assertFalse(should)
-        hold.assert_called_once_with("ios", build=None)
+        evaluate.assert_called_once_with("ios", build="1360", stage="hop")
 
     def test_the_store_build_lookup_reads_the_version_build_relationship(self):
         _STORE_BUILD_LOOKUP.stop()
         self.addCleanup(_STORE_BUILD_LOOKUP.start)
         response = io.BytesIO(json.dumps({"data": {"type": "builds", "id": "b", "attributes": {"version": "1417"}}}).encode())
+        response.status = 200
         with patch.object(train, "_asc_rest_token", return_value="jwt"), patch.object(
             train.urllib.request, "urlopen", return_value=response
         ) as urlopen:
@@ -2356,7 +2166,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
         self.assertEqual(action, "pause")
         self.assertIn("AUTO-PAUSE", reason)
 
-    def test_ios_phased_rollout_starts_pausing_for_health_hold_at_12_hours(self):
+    def test_ios_phased_rollout_holds_the_jump_on_health_hold_at_12_hours(self):
         phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
         hold_verdict = train.release_health.HealthVerdict("ios", "1360", "hop", "hold", "PostHog HTTP 503", ())
         with patch.object(train, "ios_phased_release", return_value=phased), patch.object(
@@ -2365,26 +2175,28 @@ class CaptureHealthWiringTests(unittest.TestCase):
             before, _ = train.ios_phased_release_action("live-id", now=datetime(2026, 1, 1, 11, 59, tzinfo=timezone.utc))
             action, reason = train.ios_phased_release_action("live-id", now=datetime(2026, 1, 1, 12, tzinfo=timezone.utc))
         self.assertEqual(before, "none")
-        self.assertEqual(action, "pause")
+        self.assertEqual(action, "hold")
         self.assertIn("PostHog HTTP 503", reason)
 
     def test_promote_ios_beta_assigns_newest_build_and_is_idempotent(self):
-        def fake_asc(*args):
-            if args[:2] == ("apps", "app-store-versions"):
+        def fake_asc(method, path):
+            self.assertEqual(method, "GET")
+            path = urlsplit(path).path
+            if path == VERSIONS_PATH:
                 return [version("live-604", "1.0.604", "READY_FOR_SALE")]
-            if args[:2] == ("apps", "pre-release-versions"):
+            if path == "/v1/preReleaseVersions":
                 return [
                     {"attributes": {"platform": "IOS", "version": "1.0.605"}},
                     {"attributes": {"platform": "IOS", "version": "1.0.604"}},
                 ]
             return [{"id": "build-1695", "attributes": {"version": "1695", "processingState": "VALID", "expired": False}}]
 
-        asc = Mock(side_effect=fake_asc)
+        asc = Mock(side_effect=lambda *args: (200, {"data": fake_asc(*args)}))
         rest_calls = []
 
         def fake_rest(method, path, body=None):
             rest_calls.append((method, path, body))
-            if method == "GET" and path.startswith("/v1/betaGroups?filter%5Bapp%5D="):
+            if method == "GET" and path.startswith("/v1/betaGroups?"):
                 return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Everyone", "isInternalGroup": False}}]}
             if method == "GET" and path.startswith("/v1/betaGroups/grp-discord/builds?"):
                 return 200, {"data": []}
@@ -2399,13 +2211,13 @@ class CaptureHealthWiringTests(unittest.TestCase):
         with patch.dict(os.environ, CREDENTIALS), patch.object(train, "ios_review_sampling_builds", return_value=[]), patch.object(
             train, "ios_phased_release", return_value=None
         ), patch.object(
-            train, "observe_ios_beta", side_effect=[(False, False, "not assigned"), (True, False, "awaiting review")]
+            train, "ios_beta_readback", side_effect=[(False, False, "not assigned", None), (True, False, "awaiting review", None)]
         ):
             result = train.promote_ios_beta(dry_run=False, asc=asc, rest_call=fake_rest)
         successful_rest_calls = rest_calls.copy()
         rest_calls.clear()
         with patch.dict(os.environ, CREDENTIALS), patch.object(
-            train, "observe_ios_beta", return_value=(False, False, "not assigned")
+            train, "ios_beta_readback", return_value=(False, False, "not assigned", None)
         ), patch.object(train, "ios_review_sampling_builds", return_value=[]), patch.object(
             train, "ios_phased_release", return_value=None
         ), patch.object(train, "_sync_canary_builds", return_value=False):
@@ -2418,7 +2230,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
 
         # Second run sees the build already assigned -> retries Beta App Review (409 OK), does not re-add to group
         def fake_rest_already(method, path, body=None):
-            if method == "GET" and path.startswith("/v1/betaGroups?filter%5Bapp%5D="):
+            if method == "GET" and path.startswith("/v1/betaGroups?"):
                 return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Everyone", "isInternalGroup": False}}]}
             if method == "GET" and path.startswith("/v1/betaGroups/grp-discord/builds?"):
                 return 200, {"data": []}
@@ -2429,16 +2241,18 @@ class CaptureHealthWiringTests(unittest.TestCase):
         with patch.dict(os.environ, CREDENTIALS), patch.object(train, "ios_review_sampling_builds", return_value=[]), patch.object(
             train, "ios_phased_release", return_value=None
         ), patch.object(
-            train, "observe_ios_beta", return_value=(True, True, "soaked")
+            train, "ios_beta_readback", return_value=(True, False, "awaiting review", None)
         ):
             result2 = train.promote_ios_beta(dry_run=False, asc=asc, rest_call=fake_rest_already)
         self.assertEqual(result2, "ios-beta=already-assigned 1.0.605 (1695) -> Everyone")
 
     def test_another_build_in_beta_review_is_a_wait_not_a_failure(self):
-        def fake_asc(*args):
-            if args[:2] == ("apps", "app-store-versions"):
+        def fake_asc(method, path):
+            self.assertEqual(method, "GET")
+            path = urlsplit(path).path
+            if path == VERSIONS_PATH:
                 return [version("live-604", "1.0.604", "READY_FOR_SALE")]
-            if args[:2] == ("apps", "pre-release-versions"):
+            if path == "/v1/preReleaseVersions":
                 return [{"attributes": {"platform": "IOS", "version": "1.0.606"}}]
             return [{"id": "build-1703", "attributes": {"version": "1703", "processingState": "VALID", "expired": False}}]
 
@@ -2448,7 +2262,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
 
         def fake_rest(method, path, body=None):
             calls.append((method, path))
-            if method == "GET" and path.startswith("/v1/betaGroups?filter%5Bapp%5D="):
+            if method == "GET" and path.startswith("/v1/betaGroups?"):
                 return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Everyone", "isInternalGroup": False}}]}
             if method == "GET" and path.startswith("/v1/betaGroups/grp-discord/builds?"):
                 return 200, {"data": []}
@@ -2466,9 +2280,9 @@ class CaptureHealthWiringTests(unittest.TestCase):
             with self.subTest(already=already), patch.dict(os.environ, CREDENTIALS), patch.object(
                 train, "ios_review_sampling_builds", return_value=[]
             ), patch.object(train, "ios_phased_release", return_value=None), patch.object(
-                train, "observe_ios_beta", return_value=(already, False, "awaiting review")
+                train, "ios_beta_readback", return_value=(already, False, "awaiting review", None)
             ), patch.object(train, "_sync_canary_builds", return_value=True):
-                result = train.promote_ios_beta(dry_run=False, asc=Mock(side_effect=fake_asc), rest_call=fake_rest)
+                result = train.promote_ios_beta(dry_run=False, asc=Mock(side_effect=lambda *args: (200, {"data": fake_asc(*args)})), rest_call=fake_rest)
             self.assertTrue(result.startswith("ios-beta=waiting-review 1.0.606 (1703) -> Everyone"), result)
             self.assertIn(("POST", "/v1/betaAppReviewSubmissions"), calls)
             calls.clear()
@@ -2479,23 +2293,25 @@ class CaptureHealthWiringTests(unittest.TestCase):
             with self.subTest(other_422_already=already), patch.dict(os.environ, CREDENTIALS), patch.object(
                 train, "ios_review_sampling_builds", return_value=[]
             ), patch.object(train, "ios_phased_release", return_value=None), patch.object(
-                train, "observe_ios_beta", return_value=(already, False, "x")
+                train, "ios_beta_readback", return_value=(already, False, "x", None)
             ), patch.object(train, "_sync_canary_builds", return_value=True):
                 with self.assertRaisesRegex(train.TrainError, "HTTP 422"):
-                    train.promote_ios_beta(dry_run=False, asc=Mock(side_effect=fake_asc), rest_call=fake_rest)
+                    train.promote_ios_beta(dry_run=False, asc=Mock(side_effect=lambda *args: (200, {"data": fake_asc(*args)})), rest_call=fake_rest)
 
     def test_submission_422_for_an_already_installable_build_is_success(self):
-        def fake_asc(*args):
-            if args[:2] == ("apps", "app-store-versions"):
+        def fake_asc(method, path):
+            self.assertEqual(method, "GET")
+            path = urlsplit(path).path
+            if path == VERSIONS_PATH:
                 return [version("live-605", "1.0.605", "READY_FOR_SALE")]
-            if args[:2] == ("apps", "pre-release-versions"):
+            if path == "/v1/preReleaseVersions":
                 return [{"attributes": {"platform": "IOS", "version": "1.0.606"}}]
             return [{"id": "build-1710", "attributes": {"version": "1710", "processingState": "VALID", "expired": False}}]
 
         state = {"value": "IN_BETA_TESTING"}
 
         def fake_rest(method, path, body=None):
-            if method == "GET" and path.startswith("/v1/betaGroups?filter%5Bapp%5D="):
+            if method == "GET" and path.startswith("/v1/betaGroups?"):
                 return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Everyone", "isInternalGroup": False}}]}
             if method == "GET" and path.startswith("/v1/betaGroups/grp-discord/builds?"):
                 return 200, {"data": []}
@@ -2512,10 +2328,10 @@ class CaptureHealthWiringTests(unittest.TestCase):
         def run(already):
             with patch.dict(os.environ, CREDENTIALS), patch.object(train, "ios_review_sampling_builds", return_value=[]), patch.object(
                 train, "ios_phased_release", return_value=None
-            ), patch.object(train, "observe_ios_beta", return_value=(already, True, "installable")), patch.object(
+            ), patch.object(train, "ios_beta_readback", return_value=(already, False, "awaiting review", None)), patch.object(
                 train, "_sync_canary_builds", return_value=True
             ):
-                return train.promote_ios_beta(dry_run=False, asc=Mock(side_effect=fake_asc), rest_call=fake_rest)
+                return train.promote_ios_beta(dry_run=False, asc=Mock(side_effect=lambda *args: (200, {"data": fake_asc(*args)})), rest_call=fake_rest)
 
         for settled in ("WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW", "BETA_APPROVED", "READY_FOR_BETA_TESTING", "IN_BETA_TESTING"):
             with self.subTest(settled=settled):
@@ -2529,10 +2345,12 @@ class CaptureHealthWiringTests(unittest.TestCase):
                 run(already)
 
     def test_promote_ios_beta_skips_live_build_and_prunes_canary_list(self):
-        def fake_asc(*args):
-            if args[:2] == ("apps", "app-store-versions"):
+        def fake_asc(method, path):
+            self.assertEqual(method, "GET")
+            path = urlsplit(path).path
+            if path == VERSIONS_PATH:
                 return [version("live-605", "1.0.605", "READY_FOR_SALE")]
-            if args[:2] == ("apps", "pre-release-versions"):
+            if path == "/v1/preReleaseVersions":
                 return [{"attributes": {"platform": "IOS", "version": "1.0.605"}}]
             return []
 
@@ -2543,15 +2361,17 @@ class CaptureHealthWiringTests(unittest.TestCase):
         ), patch.object(train, "ios_beta_group_sampling_builds", return_value=[]), patch.object(
             train, "_sync_canary_builds", return_value=True
         ) as sync:
-            result = train.promote_ios_beta(dry_run=False, asc=Mock(side_effect=fake_asc))
+            result = train.promote_ios_beta(dry_run=False, asc=Mock(side_effect=lambda *args: (200, {"data": fake_asc(*args)})))
         self.assertIn("ios-beta=nothing", result)
         sync.assert_called_once_with([], platform="ios", dry_run=False)
 
     def test_promoting_newer_beta_keeps_older_installable_group_builds_sampled(self):
-        def fake_asc(*args):
-            if args[:2] == ("apps", "app-store-versions"):
+        def fake_asc(method, path):
+            self.assertEqual(method, "GET")
+            path = urlsplit(path).path
+            if path == VERSIONS_PATH:
                 return [version("live-604", "1.0.604", "READY_FOR_SALE")]
-            if args[:2] == ("apps", "pre-release-versions"):
+            if path == "/v1/preReleaseVersions":
                 return [{"attributes": {"platform": "IOS", "version": "1.0.605"}}]
             return [{"id": "build-1695", "attributes": {"version": "1695", "processingState": "VALID", "expired": False}}]
 
@@ -2561,7 +2381,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
         ]}
 
         def fake_rest(method, path, body=None):
-            if method == "GET" and path.startswith("/v1/betaGroups?filter%5Bapp%5D="):
+            if method == "GET" and path.startswith("/v1/betaGroups?"):
                 return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Everyone", "isInternalGroup": False}}]}
             if method == "GET" and path.startswith("/v1/betaGroups/grp-discord/builds?"):
                 return 200, group_builds
@@ -2569,10 +2389,10 @@ class CaptureHealthWiringTests(unittest.TestCase):
 
         with patch.dict(os.environ, CREDENTIALS), patch.object(train, "ios_review_sampling_builds", return_value=["1680"]), patch.object(
             train, "ios_phased_release", return_value=None
-        ), patch.object(train, "observe_ios_beta", return_value=(False, False, "not assigned")), patch.object(
+        ), patch.object(train, "ios_beta_readback", return_value=(False, False, "not assigned", None)), patch.object(
             train, "_sync_canary_builds", return_value=True
         ) as sync:
-            result = train.promote_ios_beta(dry_run=True, asc=Mock(side_effect=fake_asc), rest_call=fake_rest)
+            result = train.promote_ios_beta(dry_run=True, asc=Mock(side_effect=lambda *args: (200, {"data": fake_asc(*args)})), rest_call=fake_rest)
         self.assertIn("ios-beta=dry-run:promote 1.0.605 (1695)", result)
         sync.assert_called_once_with(["1680", "1690", "1695"], platform="ios", dry_run=True)
 
@@ -2582,7 +2402,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
         group_builds["links"] = {"next": "https://api.appstoreconnect.apple.com/v1/next"}
 
         def paged_rest(method, path, body=None):
-            if path.startswith("/v1/betaGroups?filter%5Bapp%5D="):
+            if path.startswith("/v1/betaGroups?"):
                 return fake_rest(method, path, body)
             for prefix, payload in pages.items():
                 if path.startswith(prefix):
@@ -2591,10 +2411,10 @@ class CaptureHealthWiringTests(unittest.TestCase):
 
         with patch.dict(os.environ, CREDENTIALS), patch.object(train, "ios_review_sampling_builds", return_value=[]), patch.object(
             train, "ios_phased_release", return_value=None
-        ), patch.object(train, "observe_ios_beta", return_value=(False, False, "not assigned")), patch.object(
+        ), patch.object(train, "ios_beta_readback", return_value=(False, False, "not assigned", None)), patch.object(
             train, "_sync_canary_builds", return_value=True
         ) as sync:
-            train.promote_ios_beta(dry_run=True, asc=Mock(side_effect=fake_asc), rest_call=paged_rest)
+            train.promote_ios_beta(dry_run=True, asc=Mock(side_effect=lambda *args: (200, {"data": fake_asc(*args)})), rest_call=paged_rest)
         sync.assert_called_once_with(["1690", "1692", "1695"], platform="ios", dry_run=True)
 
         # An endless listing (beyond the page cap) holds.
@@ -2602,7 +2422,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
         with patch.dict(os.environ, CREDENTIALS), patch.object(train, "ios_review_sampling_builds", return_value=[]), patch.object(
             train, "ios_phased_release", return_value=None
         ), patch.object(train, "_sync_canary_builds", return_value=True) as sync:
-            held = train.promote_ios_beta(dry_run=True, asc=Mock(side_effect=fake_asc), rest_call=paged_rest)
+            held = train.promote_ios_beta(dry_run=True, asc=Mock(side_effect=lambda *args: (200, {"data": fake_asc(*args)})), rest_call=paged_rest)
         self.assertIn("ios-beta=hold", held)
         self.assertIn("exceeds", held)
         sync.assert_not_called()
@@ -2638,8 +2458,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
         self.assertEqual(submit.call_args.kwargs["status"], "halted")
         self.assertEqual(submit.call_args.args[4], "Bug fixes and improvements.")
 
-    @patch.dict(train.ANDROID_ROLLOUT_CEILINGS, {1698: Decimal("0.01")}, clear=True)
-    def test_ceiling_capped_android_rollout_still_auto_halts_on_health_breach(self):
+    def test_android_rollout_at_one_percent_auto_halts_on_health_breach(self):
         client = Mock()
         staged_name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_ROLLOUT
         staged = {"name": staged_name, "versionCodes": ["1698"], "status": "inProgress", "userFraction": 0.01}
@@ -2669,20 +2488,6 @@ class CaptureHealthWiringTests(unittest.TestCase):
         written = client.edits().tracks().update.call_args.kwargs["body"]["releases"][0]
         self.assertEqual(written["status"], "halted")
         self.assertEqual(written["versionCodes"], ["1698"])
-
-    def test_capture_health_hold_logs_and_returns_the_verdict(self):
-        verdict = train.capture_health.Verdict(True, "no PostHog key")
-        _CAPTURE_HEALTH_GREEN.stop()
-        try:
-            with patch.object(train.capture_health, "check_rollout", return_value=verdict), redirect_stdout(io.StringIO()) as out:
-                self.assertEqual(train.capture_health_hold("ios", build="1360"), "no PostHog key")
-            ok = train.capture_health.Verdict(False, "capture health ok")
-            with patch.object(train.capture_health, "check_rollout", return_value=ok), redirect_stdout(io.StringIO()):
-                self.assertIsNone(train.capture_health_hold("ios", build="1360"))
-        finally:
-            _CAPTURE_HEALTH_GREEN.start()
-        self.assertIn("ios capture health: no PostHog key", out.getvalue())
-
 
 class AscKeyNormalizationTest(unittest.TestCase):
     """The REST signer must read the integration key in every shape CI stores it in.
@@ -2746,6 +2551,28 @@ class AscKeyNormalizationTest(unittest.TestCase):
         finally:
             Path(key_file.name).unlink()
         self.assertEqual(train._resolve_key_ref(self.pem), self.pem)
+
+    def test_signer_accepts_pem_and_codemagic_references(self):
+        import base64
+
+        with tempfile.TemporaryDirectory() as directory:
+            key = Path(directory) / "AuthKey.p8"
+            key.write_text(self.pem)
+            for name, raw in (("KEY_ID", self.pem), ("KEY_IDENTIFIER", f"@file:{key}"),
+                              ("KEY_IDENTIFIER", "@env:CM_ASC_KEY")):
+                with self.subTest(name=name, reference=raw.startswith("@")), patch.dict(train.os.environ, {
+                    "APP_STORE_CONNECT_ISSUER_ID": "issuer",
+                    f"APP_STORE_CONNECT_{name}": "kid",
+                    "APP_STORE_CONNECT_PRIVATE_KEY": raw,
+                    "CM_ASC_KEY": f"@file:{key}",
+                }, clear=True):
+                    header, claims, signature = map(
+                        lambda part: base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)),
+                        train._asc_rest_token().split("."),
+                    )
+                    self.assertEqual(json.loads(header), {"alg": "ES256", "kid": "kid", "typ": "JWT"})
+                    self.assertEqual(json.loads(claims)["aud"], "appstoreconnect-v1")
+                    self.assertEqual(len(signature), 64)
 
     def test_unreadable_key_reference_fails_closed(self):
         with self.assertRaises(train.TrainError):
@@ -2813,14 +2640,13 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         }
 
     def test_default_submits_a_pinned_build_with_guard_and_preserves_public_base(self):
-        with patch.dict(train.ANDROID_ROLLOUT_CEILINGS, {1698: Decimal("0.01")}, clear=True):
-            self.assertIn("automatic review commit accepted", self.run_train())
+        self.assertIn("automatic review commit accepted", self.run_train())
         self.client.edits().commit.assert_called_once_with(
             packageName=promote.PACKAGE_NAME, editId="edit", changesInReviewBehavior="ERROR_IF_IN_REVIEW",
         )
         releases = self.client.edits().tracks().update.call_args.kwargs["body"]["releases"]
         self.assertTrue(releases[0]["name"].endswith(train.ANDROID_AUTO_REVIEW))
-        self.assertEqual(releases[0]["userFraction"], 0.01)
+        self.assertEqual(releases[0]["userFraction"], 0.10)
         self.assertEqual(releases[1], self.production["releases"][0])
 
     def test_self_gated_admission_without_pin_submits_when_health_passes_and_blocks_on_breach(self):
@@ -2861,57 +2687,24 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.assertIn("unverified review state", self.run_train())
         self.client.edits().tracks().update.assert_not_called()
 
-    def test_ceiling_blocks_eligible_hop_and_pending_stamp_on_both_entry_points(self):
-        for advance_only in (False, True):
-            for marker in (train.ANDROID_AUTO_ROLLOUT, train.ANDROID_AUTO_REVIEW):
-                name = STALE_RECEIPT_NAME.replace("1.0.554", "1.0.553") + marker
-                with self.subTest(advance_only=advance_only, marker=marker), redirect_stdout(io.StringIO()) as output:
-                    self.production["releases"] = self.production["releases"][:1]
-                    self.staged(name)
-                    self.production["releases"][-1]["versionCodes"] = ["1698"]
-                    self.lifecycle(name, train.PLAY_PUBLISHED, code=1698)
-                    self.assertIn(
-                        "1698 @1% held (next fraction 10% exceeds ceiling 1%)",
-                        train.run_android(
-                            dry_run=False, release_date="2026-10-06",
-                            advance_only=advance_only, scoped_daily=not advance_only,
-                        ),
-                    )
-                    self.assertIn("Android rollout hold: code 1698 at 1.00%", output.getvalue())
-        self.client.edits().tracks().update.assert_not_called()
-        self.client.edits().commit.assert_not_called()
+    def test_previously_capped_build_can_advance_to_fifty_and_full(self):
+        for current, next_fraction in ((0.10, 0.50), (0.50, 1.0)):
+            with self.subTest(current=current):
+                name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_ROLLOUT
+                self.production["releases"] = self.production["releases"][:1]
+                self.staged(name)
+                self.production["releases"][-1].update(versionCodes=["1698"], userFraction=current)
+                self.lifecycle(name, train.PLAY_PUBLISHED, code=1698)
+                self.assertIn(f"{next_fraction:.0%}", self.run_train())
+                written = self.client.edits().tracks().update.call_args.kwargs["body"]["releases"][0]
+                self.assertEqual(written.get("userFraction", 1.0), next_fraction)
 
-    def test_newer_code_missing_or_invalid_ceiling_holds_on_both_entry_points(self):
-        name = STALE_RECEIPT_NAME.replace("1.0.554", "1.0.553") + train.ANDROID_AUTO_REVIEW
-        self.staged(name)
-        self.production["releases"][-1]["versionCodes"] = ["1699"]
-        self.lifecycle(name, train.PLAY_PUBLISHED, code=1699)
-        for patch_values, reason in (
-            ({}, "missing ceiling"),
-            ({1699: "bad"}, "invalid ceiling"),
-            ({1699: Decimal("NaN")}, "invalid ceiling"),
-            ({1699: Decimal("1.01")}, "invalid ceiling"),
-        ):
-            for advance_only in (False, True):
-                with self.subTest(patch_values=patch_values, advance_only=advance_only), patch.dict(
-                    train.ANDROID_ROLLOUT_CEILINGS, patch_values
-                ):
-                    self.assertIn(
-                        f"1699 @1% held ({reason})",
-                        train.run_android(
-                            dry_run=False, release_date="2026-10-06",
-                            advance_only=advance_only, scoped_daily=not advance_only,
-                        ),
-                    )
-        self.client.edits().tracks().update.assert_not_called()
-        self.client.edits().commit.assert_not_called()
 
-    @patch.dict(train.ANDROID_ROLLOUT_CEILINGS, {1698: Decimal("0.01")}, clear=True)
     def test_shared_watcher_still_advances_ios_while_android_is_held(self):
         name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_REVIEW
         self.staged(name)
         self.production["releases"][-1]["versionCodes"] = ["1698"]
-        self.lifecycle(name, train.PLAY_PUBLISHED, 1698)
+        self.lifecycle(name, "RELEASE_LIFECYCLE_STATE_IN_REVIEW", 1698)
         run_ios = train.run_ios
         with (
             patch.dict(train.os.environ, CREDENTIALS | {
@@ -2925,7 +2718,7 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
             self.assertEqual(train.main([]), 0)
         complete.assert_called_once_with("live")
         self.assertIn("ios=advance (released to everyone (jump to 100%))", output.getvalue())
-        self.assertIn("1698 @1% held (next fraction 10% exceeds ceiling 1%)", output.getvalue())
+        self.assertIn("1698 @1% parked (RELEASE_LIFECYCLE_STATE_IN_REVIEW)", output.getvalue())
         self.client.edits().tracks().update.assert_not_called()
         self.client.edits().commit.assert_not_called()
 
@@ -2967,8 +2760,7 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_ROLLOUT
         self.staged(name)
         self.lifecycle(name, train.PLAY_PUBLISHED)
-        with patch.dict(train.ANDROID_ROLLOUT_CEILINGS, {1340: Decimal("0.10")}):
-            self.assertIn("@10%", self.run_train())
+        self.assertIn("@10%", self.run_train())
         release, base = self.client.edits().tracks().update.call_args.kwargs["body"]["releases"]
         self.assertEqual(release["userFraction"], 0.10)
         self.assertTrue(release["name"].endswith(train.ANDROID_AUTO_REVIEW))
@@ -2976,6 +2768,40 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.client.edits().commit.assert_called_once_with(
             packageName=promote.PACKAGE_NAME, editId="edit", changesInReviewBehavior="ERROR_IF_IN_REVIEW",
         )
+
+    def test_legacy_build_uses_thin_admission_then_requires_full_samples(self):
+        name = STALE_RECEIPT_NAME.replace("1.0.554", "1.0.605") + train.ANDROID_AUTO_ROLLOUT
+        self.staged(name)
+        staged = self.production["releases"][-1]
+        staged["versionCodes"] = ["1698"]
+        self.lifecycle(name, train.PLAY_PUBLISHED, 1698)
+
+        def health(platform, *, build, stage):
+            return train.release_health.HealthVerdict(
+                platform, build, stage, "proceed" if stage == "admit" else "hold", "thin sample", ()
+            )
+
+        with patch.object(train, "evaluate_rollout_health", side_effect=health) as gate, patch.object(
+            train, "_sync_canary_builds", return_value=False
+        ) as sync:
+            result = train.run_android(dry_run=False, release_date="2026-10-06", advance_only=True)
+            self.assertIn("1698 @10%", result)
+            gate.assert_called_once_with("android", build="1698", stage="admit")
+            sync.assert_called_once_with(["1698"], platform="android", dry_run=False, preserve_existing=True)
+            update = self.client.edits().tracks().update
+            self.assertEqual(update.call_args.kwargs["body"]["releases"][0]["userFraction"], 0.10)
+
+            for fraction in (0.10, 0.10 - 1e-10):
+                with self.subTest(fraction=fraction):
+                    staged["userFraction"] = fraction
+                    update.reset_mock()
+                    gate.reset_mock()
+                    sync.reset_mock()
+                    result = train.run_android(dry_run=False, release_date="2026-10-06", advance_only=True)
+                    self.assertIn("1698 @10% held on release health (thin sample)", result)
+                    gate.assert_called_once_with("android", build="1698", stage="hop")
+                    sync.assert_called_once_with(["1698"], platform="android", dry_run=False, preserve_existing=True)
+                    update.assert_not_called()
 
     def test_later_fraction_observes_a_full_window_after_delayed_publication(self):
         name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_REVIEW
@@ -2998,7 +2824,7 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.assertIn("window 4h", self.run_train())
         update.assert_not_called()
 
-    def test_prompt_publication_completes_the_ladder_in_three_watches(self):
+    def test_prompt_publication_completes_the_ladder_in_two_watches(self):
         first_tick = datetime(2026, 10, 6, tzinfo=timezone.utc)
         now = first_tick
 
@@ -3032,9 +2858,9 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
             patch.object(train.time, "sleep", side_effect=wait),
             patch.object(promote, "open_play_edit", return_value="fresh-edit"),
         ):
-            self.assertIn("@1%", self.run_train())
+            self.assertIn("@10%", self.run_train())
             self.assertTrue(self.production["releases"][0]["name"].endswith(train.ANDROID_AUTO_ROLLOUT))
-            for step, percentage in enumerate((10, 50, 100), start=1):
+            for step, percentage in enumerate((50, 100), start=1):
                 now = first_tick + timedelta(hours=4 * step, seconds=-5)
                 result = train.run_android(dry_run=False, release_date="2026-10-06", advance_only=True)
                 self.assertIn(f"{percentage}%", result)
@@ -3070,7 +2896,7 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.client.edits().tracks().update.assert_not_called()
         self.client.edits().commit.assert_not_called()
 
-    def test_explicit_held_error_falls_back_at_one_percent(self):
+    def test_explicit_held_error_falls_back_at_ten_percent(self):
         error = RuntimeError("Set the query parameter changesNotSentForReview to true.")
         error.resp = Mock(status=400)
         self.client.edits().commit().execute.side_effect = [error, {}]

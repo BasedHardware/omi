@@ -476,7 +476,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
     switch (job.status) {
       case ImportJobStatus.pending:
         statusIcon = FontAwesomeIcons.hourglass;
-        statusColor = OmiColors.warning;
+        statusColor = OmiColors.textSecondary;
         statusText = context.l10n.statusPending;
         break;
       case ImportJobStatus.processing:

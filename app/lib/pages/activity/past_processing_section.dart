@@ -104,13 +104,15 @@ List<ServerConversation> failedActivityConversations({
           (c.isTranscriptionAllowanceHeld ||
               (includeFailures &&
                   !c.isAdmittedForTranscription &&
-                  isFailedConversation(c) &&
-                  (!v3Only || c.v3?.tileState == ConversationTileState.failed))))
+                  // A finished conversation whose summary failed is listed here too: Home shows it as a
+                  // plain row (David, 2026-12-06), so this is where Try Again is.
+                  ((isFailedConversation(c) && (!v3Only || c.v3?.tileState == ConversationTileState.failed)) ||
+                      c.showsSummaryRetry))))
       .toList()
     ..sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
 }
 
-/// The bell's Activity page keeps older work reachable until it finishes.
+/// The Activity log keeps older work reachable until it finishes.
 class PastProcessingSection extends StatelessWidget {
   const PastProcessingSection({super.key, required this.conversations, this.openConversation});
 

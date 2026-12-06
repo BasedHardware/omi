@@ -23,7 +23,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/models/subscription.dart';
-import 'package:omi/pages/activity/activity_page.dart';
+import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/conversations/home/home_live_rows.dart';
 import 'package:omi/pages/conversations/home/home_locked_row.dart';
 import 'package:omi/pages/conversations/home/home_model.dart';
@@ -57,7 +57,6 @@ import 'package:omi/services/live_preview/speech_after_end.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
-import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/local_day_rollover.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/reliability_experiments.dart';
@@ -749,7 +748,7 @@ class _ConversationsPageState extends State<ConversationsPage>
   Set<String> _shownConversationIds = const {};
   Set<String> _shownSavedIds = const {};
 
-  /// A row the reader could see failed and moved to Activity (SCA-5226): one short toast with View,
+  /// A row the reader could see failed and moved to the Activity log (SCA-5226): one short toast with View,
   /// only while Home is the page on screen. A row that leaves for any other reason (deleted, done,
   /// filtered out) says nothing.
   void _announceRowsLeaving(HomeModel model, Iterable<ServerConversation> known, List<LocalRecording> recordings) {
@@ -786,7 +785,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       OmiFeedback.error(context, message,
-          actionLabel: l10n.view, onAction: () => routeToPage(context, const ActivityPage()));
+          actionLabel: l10n.view, onAction: () => openActivityLog(context, source: 'home_toast'));
     });
   }
 
@@ -853,7 +852,8 @@ class _ConversationsPageState extends State<ConversationsPage>
           PhoneCallState.active || PhoneCallState.connecting || PhoneCallState.ringing => true,
           _ => false,
         });
-    final usage = context.watch<UsageProvider?>()?.subscription;
+    final usageProvider = context.watch<UsageProvider?>();
+    final usage = usageProvider?.subscription;
     final held =
         defaultView ? lockedHeldRecordings(usage?.heldAudio, usage?.processingBacklog) : const <HeldAudioRecording>[];
     final heldMore = defaultView ? lockedHeldMore(usage?.heldAudio, usage?.processingBacklog) : 0;
@@ -902,7 +902,9 @@ class _ConversationsPageState extends State<ConversationsPage>
 
     if (defaultView) HomeRowsHealth.note(model.rows.length);
 
-    if (allowanceExhaustionReason(usage) == null || !model.rows.any((row) => row is HomeLockedRow)) {
+    if (usageProvider?.showSubscriptionUI != true ||
+        allowanceExhaustionReason(usage) == null ||
+        !model.rows.any((row) => row is HomeLockedRow)) {
       _heldAllowancePresentation = null;
     } else {
       _heldAllowancePresentation ??= AllowanceBlockPresentation();

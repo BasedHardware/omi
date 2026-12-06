@@ -580,7 +580,7 @@ class _ActionItemRow extends StatelessWidget {
       spans.add(TextSpan(
         text: text.substring(match.start, match.end),
         style: style.copyWith(
-          backgroundColor: matchBase + i == currentMatchInRow ? OmiColors.warning : OmiColors.textTertiary,
+          backgroundColor: matchBase + i == currentMatchInRow ? OmiColors.highlight : OmiColors.surface3,
           color: OmiColors.textPrimary,
         ),
       ));

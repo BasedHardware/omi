@@ -345,7 +345,7 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
           LeaveFlowNotice(
             icon: FontAwesomeIcons.circleInfo,
             text: context.l10n.cancelBillingPeriodInfo(renewalDate),
-            color: OmiColors.warning,
+            color: OmiColors.textPrimary,
           ),
           const SizedBox(height: OmiSpacing.md),
           Padding(

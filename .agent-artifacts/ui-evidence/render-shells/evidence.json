@@ -4,14 +4,14 @@
     {
       "file": "001-mobile-ios-home-agent-card-dark.png",
       "platform": "mobile-ios",
-      "description": "connect_agent_render_test H1 via pumpHomeShell (dark): Home/Tasks header, pendant battery pill, Connect an Agent card, sample conversations, Ask Omi bar",
+      "description": "connect_agent_render_test H1 via pumpHomeShell (dark): current Home/Tasks header and feed, pendant battery pill, calendar/search/settings controls, Connect an Agent card, sample conversations, Ask Omi bar",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
       "file": "002-mobile-ios-home-gear-callout-light.png",
       "platform": "mobile-ios",
-      "description": "connect_agent_render_test H2 via pumpHomeShell (light): Settings gear callout pointing at the real header gear over sample conversations",
+      "description": "connect_agent_render_test H2 via pumpHomeShell (light): Settings gear callout pointing at the real header gear over the current Home feed",
       "captured_by": "agent",
       "source": "visual-audit"
     },

@@ -406,6 +406,9 @@ class _WatchProbe extends StatelessWidget {
 
 class _FakeDevice extends ChangeNotifier implements DeviceProvider {
   @override
+  bool get havingNewFirmware => false;
+
+  @override
   bool isConnected = false;
 
   @override

@@ -16753,6 +16753,267 @@ class AppLocalizationsRo extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'Adu-l mai aproape sau verifică dacă este încărcat';
 
   @override
+  String get yourDaysTitle => 'Zilele tale';
+
+  @override
+  String get yourDaysPreviousWeek => 'Săptămâna precedentă';
+
+  @override
+  String get yourDaysNextWeek => 'Săptămâna următoare';
+
+  @override
+  String get yourDaysPreviousMonth => 'Luna precedentă';
+
+  @override
+  String get yourDaysNextMonth => 'Luna următoare';
+
+  @override
+  String get yourDaysLoadFailed => 'Nu s-au putut încărca zilele tale';
+
+  @override
+  String get yourDaysCountsPartial => 'Este posibil ca unele conversații să lipsească din aceste cifre';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Întreabă despre această săptămână';
+
+  @override
+  String get yourDaysTodaySoFar => 'Astăzi până acum';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'rezumat diseară la $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Încă fără rezumat';
+
+  @override
+  String get yourDaysWriteRecap => 'Scrie rezumatul';
+
+  @override
+  String get yourDaysWriting => 'Se scrie…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Nicio înregistrare';
+
+  @override
+  String get yourDaysLight => 'Puțin';
+
+  @override
+  String get yourDaysBusy => 'Mult';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count zile',
+      one: '1 zi',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Rezumă aceste zile';
+
+  @override
+  String get yourDaysAsk => 'Întreabă despre ele';
+
+  @override
+  String get yourDaysSeeConversations => 'Vezi conversațiile';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Rezumă zilele mele ($range): ce s-a întâmplat, ce am decis și ce rămâne încă deschis.';
+  }
+
+  @override
+  String get activityLogTitle => 'Jurnal de activitate';
+
+  @override
+  String get activityLogChangesTitle => 'Modificări făcute de Omi';
+
+  @override
+  String get activityLogHistoryTitle => 'Istoric de procesare';
+
+  @override
+  String get activityLogHistoryEmpty => 'Nimic de afișat';
+
+  @override
+  String get activityLogAllChanges => 'Toate modificările';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'A aranjat $count persoane',
+      one: 'A aranjat 1 persoană',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'A actualizat $count amintiri',
+      one: 'A actualizat 1 amintire',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'A actualizat $count sarcini',
+      one: 'A actualizat 1 sarcină',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'A corectat $count ortografii',
+      one: 'A corectat 1 ortografie',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'A actualizat $count conversații',
+      one: 'A actualizat 1 conversație',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'A făcut $count modificări',
+      one: 'A făcut 1 modificare',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Înregistrare · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream a aranjat $count persoane',
+      one: 'Dream a aranjat 1 persoană',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream a făcut $count modificări',
+      one: 'Dream a făcut 1 modificare',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Doar $count înregistrări pe acest telefon',
+      one: 'Doar 1 înregistrare pe acest telefon',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'Trimite înainte de $date';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Apasă pentru a încerca din nou';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Înregistrare în pauză';
+
+  @override
+  String get phoneOnlySheetTitle => 'Doar pe acest telefon';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi poate transcrie audio cu vechime de până la 60 de zile.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Mai sunt $count zile',
+      one: 'Mai este 1 zi',
+      zero: 'Ultima zi',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Transcrie tot';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'Transcrie ambele';
+
+  @override
+  String get phoneOnlyRemindLater => 'Amintește-mi în 3 zile';
+
+  @override
+  String get phoneOnlySaveAudio => 'Salvează audio';
+
+  @override
+  String get phoneOnlySaveAll => 'Salvează tot';
+
+  @override
+  String get phoneOnlySaveFailed => 'Nu s-a putut salva audio-ul.';
+
+  @override
+  String get phoneOnlyTooOld => 'Prea veche pentru transcriere';
+
+  @override
+  String get yourDaysAskWeekDraft => 'Rezumă săptămâna aceasta';
+
+  @override
+  String get yourDaysAskDaysDraft => 'Rezumă zilele acestea';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+$count în plus',
+      one: '+1 în plus',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'Conectează Omi la agenții tăi AI';
 
   @override

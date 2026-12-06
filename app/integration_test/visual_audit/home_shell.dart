@@ -158,7 +158,7 @@ class _HomeRenderShellState extends State<HomeRenderShell> {
             Row(
               children: [
                 HeaderCircleButton(
-                  semanticLabel: 'Filter by date',
+                  semanticLabel: 'Your days',
                   onTap: () {},
                   icon: FaIcon(
                     FontAwesomeIcons.calendar,
