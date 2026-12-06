@@ -53,9 +53,11 @@ void main() {
     const scenario = String.fromEnvironment('OMI_POWER_GYM_SCENARIO', defaultValue: 'pendant_recording_home_fg');
     const seconds = int.fromEnvironment('OMI_POWER_GYM_SECONDS', defaultValue: 120);
     const rate = int.fromEnvironment('OMI_POWER_GYM_RATE', defaultValue: 100);
+    const walHistory = int.fromEnvironment('OMI_POWER_GYM_WAL_HISTORY', defaultValue: 0);
     const proxy = String.fromEnvironment('OMI_POWER_RADIO_PROXY_URL');
     const port = int.fromEnvironment('OMI_POWER_GYM_FIXTURE_PORT');
-    expect(kDebugMode && scenarios.contains(scenario) && seconds >= 4, isTrue);
+    expect(
+        kDebugMode && scenarios.contains(scenario) && seconds >= 4 && walHistory >= 0 && walHistory <= 80000, isTrue);
     const background = scenario != 'pendant_recording_home_fg';
     const active = scenario != 'idle_connected_bg';
 
@@ -111,6 +113,15 @@ void main() {
     // Store only the virtual accessory. DeviceService reconnects it through the
     // ordinary saved-device lookup and factory without scanning.
     SharedPreferencesUtil().btDevice = device;
+    if (walHistory > 0) {
+      await seedPowerGymWalHistory(
+        syncedCount: walHistory,
+        ownerUid: heavyFixtureUid,
+        deviceId: device.id,
+        deviceModel: device.modelNumber,
+        referenceTime: DateTime.now(),
+      );
+    }
     PlatformManager.initializeForLocalHarness(deviceIdHash: 'power-gym-device');
     await ServiceManager.init();
     final services = ServiceManager.instance();
@@ -219,7 +230,7 @@ void main() {
       await Future<void>.delayed(midpoint);
       if (active) {
         await wal.syncs.phone.finalizeCurrentSession();
-        await sync.syncWals().timeout(const Duration(seconds: 15));
+        await sync.syncWals().timeout(const Duration(seconds: walHistory > 0 ? 45 : 15));
       }
       final remaining = const Duration(seconds: seconds) - wall.elapsed;
       if (remaining > Duration.zero) await Future<void>.delayed(remaining);
@@ -256,8 +267,10 @@ void main() {
         'bytes_ingested': pendant.audioBytesDelivered,
         'capture_received_bytes': PhoneWorkCounters.bleReceived - captureBytesAtStart,
         'upload_requests': uploadRequests,
-        'packets_per_second': rate
+        'packets_per_second': rate,
+        'wal_history_count': walHistory,
       },
+      'wal_history_count': walHistory,
     };
     binding.reportData = {'power_gym': bundle};
     await observation.report('OMI_POWER_SIM', bundle,

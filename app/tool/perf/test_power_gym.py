@@ -183,6 +183,121 @@ class GymTest(unittest.TestCase):
         self.assertEqual(gym.read_payload('flutter: OMI_POWER_VM {"uri":"test"} suffix', 'OMI_POWER_VM '),
                          {'uri': 'test'})
 
+    def test_wal_history_argument_defaults_and_bounds(self):
+        self.assertEqual(gym.parse_args(['bench', '--out', '/tmp/a']).wal_history, 0)
+        self.assertEqual(gym.parse_args(['bench', '--out', '/tmp/a', '--wal-history', '3000']).wal_history, 3000)
+        self.assertEqual(gym.parse_args(['sim', '--device', 'ios-1', '--out', '/tmp/a', '--wal-history', '3000']).wal_history, 3000)
+        for bad in ('-1', '80001'):
+            with self.assertRaises(SystemExit):
+                gym.parse_args(['bench', '--out', '/tmp/a', '--wal-history', bad])
+            with self.assertRaises(SystemExit):
+                gym.parse_args(['sim', '--device', 'ios-1', '--out', '/tmp/a', '--wal-history', bad])
+
+    def test_bench_passes_wal_history_define_and_records_protocol_metadata(self):
+        captured = {}
+
+        def fake_run_flutter(argv, *_args, **_kwargs):
+            captured['argv'] = argv
+            return ({
+                'codec': 'opus', 'packets_per_second': 100, 'wall_ms': 400, 'cpu_ms': 320,
+                'simulated_seconds': 10, 'bytes_written_disk': 250000, 'wal_history_count': 3000,
+            }, {'vm_available': False, 'functions': [], 'allocators': []})
+
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            args = gym.parse_args(['bench', '--out', str(out), '--seconds', '10', '--wal-history', '3000'])
+            with patch.object(gym, 'run_flutter', side_effect=fake_run_flutter):
+                gym.run_bench(args)
+            summary = json.loads((out / 'power_summary.json').read_text())
+        self.assertIn('--dart-define=OMI_POWER_GYM_WAL_HISTORY=3000', captured['argv'])
+        self.assertEqual(summary['wal_history_count'], 3000)
+        self.assertEqual(summary['gym_protocol']['wal_history_count'], 3000)
+
+    def test_sim_passes_wal_history_define_and_records_protocol_metadata(self):
+        captured = {}
+
+        @contextmanager
+        def fake_relay(*_args):
+            yield {'port': 43210, 'epoch': 100.0}
+
+        def fake_run_flutter(argv, *_args, **_kwargs):
+            captured['argv'] = argv
+            return ({
+                'label': 'sim', 'platform': 'ios', 'scenario': 'pendant_recording_home_fg',
+                'duration_s': 10, 'measurement_start_epoch_s': 101.0,
+                'cpu': {'source': 'totals', 'user_ms': 500, 'system_ms': 0},
+                'disk': {'source': 'totals', 'bytes_written': 1024},
+                'ble': {'bridge_crossings': 0, 'rssi_reads': 0},
+                'unavailable': ['ble', 'wake'],
+                'frames': {'redraw_fps': 12.0},
+                'process': {'cpu_ms': 500},
+                'pendant': {'upload_requests': 0, 'packets_per_second': 100, 'wal_history_count': 3000},
+                'wal_history_count': 3000,
+            }, {'vm_available': False, 'functions': [], 'allocators': []})
+
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            (out / 'radio.jsonl').write_text('')
+            args = gym.parse_args(['sim', '--device', 'sim-1', '--out', str(out), '--seconds', '10',
+                                   '--no-observe', '--wal-history', '3000'])
+            with patch.object(gym, 'flutter_target', return_value='ios'), \
+                 patch.object(gym, 'available_port', return_value=43211), \
+                 patch.object(gym, 'radio_relay', fake_relay), \
+                 patch.object(gym, 'run_flutter', side_effect=fake_run_flutter):
+                gym.run_sim(args)
+            summary = json.loads((out / 'power_summary.json').read_text())
+        self.assertIn('--dart-define=OMI_POWER_GYM_WAL_HISTORY=3000', captured['argv'])
+        self.assertEqual(summary['wal_history_count'], 3000)
+        self.assertEqual(summary['gym_protocol']['wal_history_count'], 3000)
+
+    def test_compare_rejects_mismatched_wal_history_counts_and_accepts_matching(self):
+        def make_summary(cpu_ms, history, *, legacy=False):
+            data = {'codec': 'opus', 'packets_per_second': 100, 'wall_ms': 300, 'cpu_ms': cpu_ms,
+                    'simulated_seconds': 60, 'bytes_written_disk': 384000}
+            summary = gym.bench_summary(data, f'h{history}')
+            protocol = {'observe': False, 'packets_per_second': 100, 'warmup_seconds': 10}
+            if not legacy:
+                protocol['wal_history_count'] = history
+                summary['wal_history_count'] = history
+            summary['gym_protocol'] = protocol
+            return summary
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, summary in (
+                ('zero1', make_summary(240, 0)),
+                ('zero2', make_summary(242, 0)),
+                ('legacy1', make_summary(240, 0, legacy=True)),
+                ('legacy2', make_summary(242, 0, legacy=True)),
+                ('hist1', make_summary(500, 3000)),
+                ('hist2', make_summary(504, 3000)),
+                ('hist_after1', make_summary(300, 3000)),
+                ('hist_after2', make_summary(302, 3000)),
+            ):
+                gym.save_results(root / name, summary, {'functions': [], 'allocators': []})
+
+            # 0 vs 3000 fails closed.
+            args = gym.parse_args(['compare', '--before', str(root / 'zero1'), str(root / 'zero2'),
+                                   '--after', str(root / 'hist1'), str(root / 'hist2')])
+            with self.assertRaisesRegex(ValueError, 'WAL history count'):
+                gym.run_compare(args)
+
+            # Legacy (no wal_history_count) vs 3000 fails closed.
+            args = gym.parse_args(['compare', '--before', str(root / 'legacy1'), str(root / 'legacy2'),
+                                   '--after', str(root / 'hist1'), str(root / 'hist2')])
+            with self.assertRaisesRegex(ValueError, 'WAL history count'):
+                gym.run_compare(args)
+
+            # Legacy (implicitly 0) vs explicit 0 stays comparable.
+            args = gym.parse_args(['compare', '--before', str(root / 'legacy1'), str(root / 'legacy2'),
+                                   '--after', str(root / 'zero1'), str(root / 'zero2')])
+            self.assertEqual(gym.run_compare(args), 0)
+
+            # Matching 3000 vs 3000 succeeds.
+            args = gym.parse_args(['compare', '--before', str(root / 'hist1'), str(root / 'hist2'),
+                                   '--after', str(root / 'hist_after1'), str(root / 'hist_after2')])
+            self.assertEqual(gym.run_compare(args), 0)
+
 
 if __name__ == '__main__':
     unittest.main()

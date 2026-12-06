@@ -151,7 +151,7 @@ removes every `interval_*` key and stops MetricKit draining; the v2 event is unc
 Use the headless pipeline to rank changes, run the full Flutter fixture to
 inspect Home redraws and background Dart work, then import a physical trace
 for a milestone. Compare runs from the same layer, platform, scenario,
-packet rate, duration, and profiling setting.
+packet rate, duration, WAL history size, and profiling setting.
 
 ### Layer 1A · Headless pipeline
 
@@ -161,6 +161,9 @@ Dart sources available:
 ```bash
 python3 app/tool/perf/power_gym.py bench --out /Volumes/Ephemeral/scratch/power/gym-a
 python3 app/tool/perf/power_gym.py bench --observe --out /Volumes/Ephemeral/scratch/power/gym-a-profile
+# Realistic long-lived account scale (3,000 historical synced WALs + pending backlog):
+python3 app/tool/perf/power_gym.py bench --observe --wal-history 3000 \
+  --out /Volumes/Ephemeral/scratch/power/gym-a-3k
 ```
 
 The default feeds 60 simulated seconds at 100 packets/s through the real Omi
@@ -170,6 +173,13 @@ byte counts against the input. A ten-second virtual warmup runs before
 measurement, in its own temporary directory. Every measured trial starts with
 fresh storage. `--warmup-seconds 0` measures a cold pipeline. Use
 `--rate 50` for 20 ms Opus payloads or `--codec pcm` for the headless PCM path.
+Pass `--wal-history N` (default `0`, e.g. `--wal-history 3000` for real-account
+scale) to seed `N` deterministic historical synced WAL rows (a mix of
+conversation/session-stamped pendant rows and id-less device/phone rows) plus a
+small pending backlog before warmup and measurement. That exercises
+`_countPendantBuffered`, `recordingGroupKeys`, `captureEvidenceWalClaimable`,
+`WalCoverageWaits`, `RecordingWaitDeferrals`, and `WalIndexWorker` against
+multi-thousand-row `wals.json` histories.
 The rate is a fixture parameter. The virtual pendant advertises Omi codec 20,
 whose production nominal timing is 100 frames/s.
 
@@ -199,6 +209,10 @@ mobile Runner projects.
 ```bash
 python3 app/tool/perf/power_gym.py sim --device <virtual-device-id> \
   --scenario pendant_recording_home_fg --seconds 120 --out /Volumes/Ephemeral/scratch/power/gym-fg
+# Reproduce real-account multi-MB wals.json saves and main-isolate stalls:
+python3 app/tool/perf/power_gym.py sim --device <virtual-device-id> \
+  --scenario pendant_recording_home_fg --seconds 120 --wal-history 3000 \
+  --out /Volumes/Ephemeral/scratch/power/gym-fg-3k
 ```
 
 - `pendant_recording_home_fg` renders Conversations on Home while Omi audio
@@ -240,6 +254,9 @@ python3 app/tool/perf/power_gym.py compare --before runs/a1 runs/a2 --after runs
 
 A hotspot missing from a top-ten list has no reported delta. The compare table
 also shows redraw FPS and radio burst changes when both arms measured them.
+`power_summary.json` records `wal_history_count` both at top level and inside
+`gym_protocol`, and `power_gym.py compare` refuses batches with mismatched
+`wal_history_count` values.
 
 ### Layer 2 · Import an offline iOS Power Profiler recording
 
