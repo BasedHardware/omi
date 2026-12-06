@@ -752,6 +752,68 @@
       "description": "Pooled durations for eventually listed automatic conversations. Creation uses Firestore createTime. Sampled writes show builder decisions and observed finished publication. Counts include every eligible card and show missing timing.",
       "sql": "automatic-card-builder-week",
       "visual": "automatic-card-builder-week"
+    },
+    {
+      "layout": {
+        "x": 0,
+        "y": 154,
+        "w": 12,
+        "h": 2
+      },
+      "body": "## New accounts: first week\n\nEach point groups accounts by their sign-up day in New York, from 30 days ago through today. Activity counts during the first seven UTC calendar days, including the sign-up day. Recent cohorts are still accumulating activity. Reading means opening a conversation in the mobile or Mac app. MCP retrieval means a successful call from a connected assistant.",
+      "agent_context": "Rebuild these four insights from scripts/product-telemetry/readiness/dashboard.json and its new-accounts queries and visuals. The denominator counts people with Account Created on each New York sign-up date. Each outcome uses the first seven UTC dates. Keep dates without sign-ups blank. Capture Day Marked, Add MCP Server Opened and MCP Active switched to full collection on Dec 6, 2026 at 05:02 UTC."
+    },
+    {
+      "layout": {
+        "x": 0,
+        "y": 156,
+        "w": 3,
+        "h": 5
+      },
+      "name": "New accounts · 2+ reading days in the first week",
+      "description": "Share of new accounts that opened a conversation on at least one or two distinct days in their first 7 UTC calendar days. Grouped by sign-up date in New York. Recent cohorts are still accumulating activity.",
+      "sql": "new-accounts-reading",
+      "visual": "new-accounts-reading",
+      "show_description": false
+    },
+    {
+      "layout": {
+        "x": 3,
+        "y": 156,
+        "w": 3,
+        "h": 5
+      },
+      "name": "New accounts · 3+ capture days in the first week",
+      "description": "Share of new accounts with capture marks on at least one or three of their first 7 UTC calendar days. Dates before Dec 5, 2026 are blank because capture tracking was incomplete. Dec 5–6 may undercount during the switch from sampled to full collection. Recent cohorts are still accumulating activity.",
+      "sql": "new-accounts-capture",
+      "visual": "new-accounts-capture",
+      "show_description": true
+    },
+    {
+      "layout": {
+        "x": 6,
+        "y": 156,
+        "w": 3,
+        "h": 5
+      },
+      "name": "New accounts · aha moments in the first week, by type",
+      "description": "Share of new accounts that reached each value moment in their first 7 UTC calendar days. Grouped by sign-up date in New York. Recent cohorts are still accumulating activity.",
+      "sql": "new-accounts-aha-moments",
+      "visual": "new-accounts-aha-moments",
+      "show_description": false
+    },
+    {
+      "layout": {
+        "x": 9,
+        "y": 156,
+        "w": 3,
+        "h": 5
+      },
+      "name": "New accounts · MCP set-up in the first week",
+      "description": "Share of new accounts that opened MCP set-up, connected a client or retrieved through MCP in their first 7 UTC calendar days. Earlier cohorts may undercount opens and connections because coverage became complete on Dec 6, 2026. Recent cohorts are still accumulating activity.",
+      "sql": "new-accounts-mcp-setup",
+      "visual": "new-accounts-mcp-setup",
+      "show_description": true
     }
   ]
 }
