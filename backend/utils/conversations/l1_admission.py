@@ -18,6 +18,7 @@ from prometheus_client import Counter
 from utils.observability.reasons import MemoryL1Reason, ReasonFamily, reason_label
 
 from config.memory_l1_admission import L1_MIN_OWNER_WORDS, noise_skip_enabled
+from utils.conversations.admission import excluded_by_r20261026_02
 from utils.conversations.minimum_derived import is_server_minimum
 from utils.conversations.owner_attribution import speaker_role_projection
 from utils.conversations.relevance_rules import transcript_word_count
@@ -85,7 +86,7 @@ def skip_reason(conversation: Any) -> str | None:
         return None
     if _curated(conversation):
         return None
-    if is_server_minimum(conversation):
+    if is_server_minimum(conversation) or excluded_by_r20261026_02(conversation, consumer='memories'):
         return NOISE
     if _value(_field(conversation, 'content_kind')) in ('media', 'noise'):
         return NOISE

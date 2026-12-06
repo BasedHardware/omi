@@ -154,6 +154,17 @@ LEGACY_TO_NEW_CATEGORY = {
 }
 
 
+def _extract_memories_prompt() -> Any:
+    """The guarded prompt while CONVERSATIONS_V3_QUALITY_GUARDS is on (default); main's prompt when off."""
+    from config.conversations_v3 import quality_guards_enabled
+
+    if not quality_guards_enabled():
+        return extract_memories_prompt
+    from utils.prompts import extract_memories_prompt_guarded
+
+    return extract_memories_prompt_guarded
+
+
 def extract_canonical_l1_memory_candidates(
     uid: str,
     source_id: str,
@@ -269,7 +280,7 @@ def new_memories_extractor(
         language_instruction = _get_language_instruction(uid, language)
         parser = PydanticOutputParser(pydantic_object=HighRecallMemories if high_recall else Memories)
         with track_usage(uid, Features.MEMORIES):
-            chain = extract_memories_prompt | get_llm('memories') | parser
+            chain = _extract_memories_prompt() | get_llm('memories') | parser
             response: Memories | HighRecallMemories = chain.invoke(
                 {
                     'user_name': user_name,

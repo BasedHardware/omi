@@ -351,6 +351,11 @@ def short_tasks(uid, conversation):
 
     if foreground():
         return conversation.structured
+    from utils.conversations.admission import blocks_personal_extraction
+
+    if blocks_personal_extraction(conversation, 'short_tasks'):
+        # R-20261026-02 or a conclusive zero-owner card: no task call (ruling: R-20261026-02).
+        return conversation.structured
     require_current_generated_compute('conv_action_items', uid=uid, provider='openai', allow_byok=False)
     # The short v3 lane's own 30 s window: name it so a refused write can say
     # whether this or the full notes fallback spent the request.

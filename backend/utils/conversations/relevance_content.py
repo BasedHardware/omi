@@ -185,7 +185,16 @@ def _protected_from_stored_media(conversation: Any) -> bool:
 
 
 def exclude_from_derived(uid: str, conversation: Any, *, consumer: str) -> bool:
-    """One check per consumer; both shadow and rollback preserve legacy behavior."""
+    """One check per consumer; both shadow and rollback preserve legacy behavior. Every consumer but notes also
+    asks the R-20261026-02 life-graph gate and, for memories and action items, the zero-owner guard
+    (``utils.conversations.admission``), independent of this mode."""
+    from utils.conversations.admission import blocks_personal_extraction
+
+    gated = consumer != 'notes' and blocks_personal_extraction(conversation, consumer)
+    return _media_noise_excluded(uid, conversation, consumer=consumer) or gated
+
+
+def _media_noise_excluded(uid: str, conversation: Any, *, consumer: str) -> bool:
     if not shadow_or_serve(FLAG):
         return False
     media = value(conversation, 'content_kind') in ('media', 'noise')
