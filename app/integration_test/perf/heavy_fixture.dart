@@ -127,9 +127,11 @@ Future<void> seedHeavyPreferences() async {
 
 /// Redirect every Dart documents/support/temp lookup before touching a WAL.
 /// A unique run directory keeps even an installed development app's audio safe.
-Future<Directory> isolateHeavyStorage() async {
+Future<Directory> isolateHeavyStorage({bool retainForInspection = true}) async {
   final root = await getTemporaryDirectory();
-  final directory = await HeavyStorageBudget(Directory('${root.path}/omi-heavy-perf-fixtures-v1')).reserve();
+  final directory = retainForInspection
+      ? await HeavyStorageBudget(Directory('${root.path}/omi-heavy-perf-fixtures-v1')).reserve()
+      : await root.createTemp('omi-power-gym-');
   PathProviderPlatform.instance = _HeavyPaths(directory.path);
   return directory;
 }
