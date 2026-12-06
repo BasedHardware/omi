@@ -23,6 +23,23 @@ import 'package:omi/utils/other/temp.dart';
 const dotBrandName = 'Dot';
 const duetBrandName = 'Duet';
 
+/// A setup Connect an Agent opens on arrival, for a caller that already knows what the person
+/// picked (onboarding's grid).
+enum ConnectAgentStart {
+  chatGpt,
+  claude,
+  muse,
+  grokBot(ComputerAgent.grokBot),
+  instinct(ComputerAgent.instinct),
+  hermes(ComputerAgent.hermes),
+  openClaw(ComputerAgent.openClaw);
+
+  const ConnectAgentStart([this.agent]);
+
+  /// The listed agent behind a key-prompt start; null for ChatGPT, Claude and Muse.
+  final ComputerAgent? agent;
+}
+
 /// Connect an Agent: ChatGPT in one tap, Claude and Muse through Omi's sign-in, and agents with
 /// their own computer through a copy-paste prompt that carries a one-time key link. Any number of
 /// agents that are not listed can be added by name. Reloads when the app returns to the
@@ -32,6 +49,7 @@ class ConnectAgentPage extends StatefulWidget {
     super.key,
     this.service,
     this.surface = AgentConnectOptionTappedSurface.settings,
+    this.start,
   });
 
   /// Test seam; production uses the live API.
@@ -39,6 +57,9 @@ class ConnectAgentPage extends StatefulWidget {
 
   /// Where the page was opened from, for analytics.
   final AgentConnectOptionTappedSurface surface;
+
+  /// The setup to open once the list has loaded; null shows the list only.
+  final ConnectAgentStart? start;
 
   @override
   State<ConnectAgentPage> createState() => _ConnectAgentPageState();
@@ -49,6 +70,7 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
   AgentConnections? _connections;
   bool _failed = false;
   int _loadGeneration = 0;
+  bool _started = false;
   bool _recordedOnboardingChoice = false;
 
   @override
@@ -83,6 +105,12 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
         _connections = connections;
         _failed = false;
       });
+      if (!_started && widget.start != null) {
+        _started = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _openStart(widget.start!);
+        });
+      }
     } catch (_) {
       if (!mounted || generation != _loadGeneration) return;
       if (_connections == null) {
@@ -93,6 +121,13 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
       }
     }
   }
+
+  Future<void> _openStart(ConnectAgentStart start) => switch (start) {
+        ConnectAgentStart.chatGpt => _openChatGpt(),
+        ConnectAgentStart.claude => _openClaude(),
+        ConnectAgentStart.muse => _openMuse(),
+        _ => _openAgent(KeyAgent.listed(start.agent!)),
+      };
 
   void _track(AgentConnectOptionTappedOption option, {bool tapped = true}) {
     if (tapped) const TypedEvents().emit(AgentConnectOptionTapped(surface: widget.surface, option: option));

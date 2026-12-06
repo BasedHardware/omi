@@ -202,6 +202,7 @@
     "Device Paired",
     "Device Pairing Blocked",
     "Device Scan Empty",
+    "Diagnostics Opened",
     "Disconnect Friend Clicked",
     "Export Tasks Banner Clicked",
     "Fact List Item Clicked",
@@ -1527,7 +1528,7 @@
     "Mvg5MnDK"
    ],
    "preserve_coverage": true,
-   "note": "Charts currently see opens from a 2% sample of distinct IDs; restore full capture for absolute counts when the project budget allows."
+   "note": "Dashboard 2448778 counts mobile screen opens and unique openers. The 2% distinct-ID sample introduced on 2026-11-28 undercounts both until full collection resumes."
   },
   "Diagnostics Send Failed": {
    "est_events_per_day": 7,

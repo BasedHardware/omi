@@ -303,6 +303,11 @@ func (s *Store) intent(job Job, action rules.Claim) (*Cause, bool) {
 }
 
 func (s *Store) renew(ctx context.Context, held lease) error {
+	if s.renewHook != nil {
+		if err := s.renewHook(ctx, held); err != nil {
+			return fmt.Errorf("renew lease: %w", err)
+		}
+	}
 	tag, err := s.heartbeat.Exec(ctx, `UPDATE queue_jobs SET
 lease_until=clock_timestamp()+$3*interval '1 microsecond',ready_at=clock_timestamp()+$3*interval '1 microsecond'
 WHERE job_key=$1 AND lease_token=$2 AND state='leased' AND lease_until > clock_timestamp()`,

@@ -36,6 +36,8 @@ def settle_older_owners(monkeypatch):
     hold mechanics are replayed with the sync window at the lock delay (#26771's wait); the 10-minute window is covered
     in test_conversations_v3_settle_sync_window.py."""
     monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '*')
+    # The allowlist is what these tests exercise: CONVERSATIONS_V3_SETTLE_OLDER_DEFAULT (on) would list everyone.
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_DEFAULT', 'off')
     monkeypatch.setattr(policy, 'SETTLE_OLDER_SYNC_WINDOW', LOCK)
 
 

@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from database._client import db
 from database.memory_vector_repair_outbox import write_vector_repair_purge_outbox_records
@@ -33,6 +33,13 @@ from utils.memory.vector_search_service import (
     fetch_default_vector_memory_search,
 )
 from utils.other import endpoints as auth
+from utils.other.list_budget import (
+    LIST_READ_DEFAULT_BUDGET_SECONDS,
+    ListReadBudget,
+    ListReadBudgetExhausted,
+    list_read_budget_for_request,
+    resolve_list_read_budget_seconds,
+)
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -98,8 +105,8 @@ def _global_read_gate_observability(gate) -> dict:
     }
 
 
-def _require_product_authorization(context: ProductAuthorizationContext):
-    decision = authorize_memory_product_memory_route(context, db_client=db)
+def _require_product_authorization(context: ProductAuthorizationContext, *, budget: Optional[ListReadBudget] = None):
+    decision = authorize_memory_product_memory_route(context, db_client=db, budget=budget)
     if not decision.allowed:
         raise HTTPException(status_code=decision.status_code, detail=decision.observability)
     return decision
@@ -113,6 +120,7 @@ def search_product_memory(
     view: Optional[str] = Query(None),
     as_of: Optional[datetime] = Query(None),
     uid: str = Depends(auth.get_current_user_uid),
+    request: Request = None,  # pyright: ignore[reportArgumentType]  # Direct callers can omit the request.
 ):
     """Search default-visible memory product memory for the authenticated user.
 
@@ -124,16 +132,22 @@ def search_product_memory(
     """
 
     _validate_search_pagination(limit, offset)
-    authz = _require_product_authorization(
-        ProductAuthorizationContext(uid=uid, consumer='omi_chat', surface='product_default_search')
+    budget = list_read_budget_for_request(
+        request,
+        route='/memory/search',
+        owner_uid=uid,
+        seconds=min(LIST_READ_DEFAULT_BUDGET_SECONDS, resolve_list_read_budget_seconds()),
     )
-    global_read_gate = _global_read_gate_observability(authz.global_gate)
-    rollout_observability = authz.observability
-    policy = authz.policy or _default_omi_chat_policy()
-    effective_view = 'released'
-    if as_of is not None and (as_of.tzinfo is None or as_of.utcoffset() is None):
-        raise HTTPException(status_code=400, detail='as_of must be timezone-aware')
     try:
+        authz = _require_product_authorization(
+            ProductAuthorizationContext(uid=uid, consumer='omi_chat', surface='product_default_search'),
+            budget=budget,
+        )
+        global_read_gate = _global_read_gate_observability(authz.global_gate)
+        rollout_observability = authz.observability
+        policy = authz.policy or _default_omi_chat_policy()
+        if as_of is not None and (as_of.tzinfo is None or as_of.utcoffset() is None):
+            raise HTTPException(status_code=400, detail='as_of must be timezone-aware')
         response = fetch_default_product_memory_search(
             uid=uid,
             query=query,
@@ -142,9 +156,12 @@ def search_product_memory(
             now=_current_time(),
             limit=limit,
             offset=offset,
-            view=effective_view,
-            as_of=as_of if effective_view != 'released' else None,
+            view='released',
+            budget=budget,
         )
+    except ListReadBudgetExhausted as exc:
+        budget.observe('exhausted')
+        raise HTTPException(status_code=503, detail='memory_search_busy', headers={'Retry-After': '1'}) from exc
     except ValueError as exc:
         raise _sanitize_search_error(exc, "Product memory search") from exc
 
@@ -152,6 +169,7 @@ def search_product_memory(
     response['global_read_gate'] = global_read_gate
     response['rollout'] = rollout_observability
     response['archive_default_visible'] = False
+    budget.observe('complete')
     return response
 
 

@@ -192,7 +192,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   }
 
   bool _pendingPhoneOnly = false;
-  List<WalFrame> _frames = [];
+  var _trackedFrames = _TrackedFrameList();
+  List<WalFrame> get _frames => _trackedFrames;
+  set _frames(List<WalFrame> value) => _trackedFrames = value is _TrackedFrameList ? value : _TrackedFrameList(value);
+
   String? _captureEvidenceRoot;
   int _captureEvidenceGeneration = 0;
   int _nextSourceFramePosition = 0;
@@ -214,10 +217,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   @visibleForTesting
   bool get orphanRecoveryDueNow => orphanRecoveryDue(
         now: _now(),
-        lastRun: _lastOrphanRecoveryWake,
+        lastRun: _effectiveOrphanRecoveryWake(),
         lastLiveFrame: _lastLiveFrameAt,
       );
-  Future<void>? _orphanRecoveryInFlight;
+  Future<RecordingOrphanCensus?>? _orphanRecoveryInFlight;
   Future<void>? _orphanReclaimInFlight;
   final Future<bool> Function()? _orphanReclaimOffOverride;
   final void Function()? _orphanReclaimAfterTombstone;
@@ -1763,7 +1766,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   Future<String> _uniqueStorageFileName(Wal wal, {String? writeId}) async {
     final claimable = captureEvidenceWalClaimable(wal);
     final planned = wal.filePath;
-    final name = claimable && planned != null && planned.isNotEmpty ? planned.split('/').last : wal.getFileName();
+    final name = claimable && planned != null && planned.isNotEmpty ? _walBasename(planned) : wal.getFileName();
     if (writeId != null) return LiveWalReceipt.uniqueName(name, writeId);
     for (;;) {
       // Receiptless live files still need a census-visible marker. Otherwise a
@@ -2034,9 +2037,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     onIndexSave?.call('index_save_started');
     final indexSaved = await _saveWalsToFile(generation);
     onIndexSave?.call('index_save_finished');
-    final hasPendingPendantStorageWrites = _wals.any(
-      (wal) => _isPendantWal(wal) && wal.storage == WalStorage.mem,
-    );
+    final hasPendingPendantStorageWrites = _memWals().any(_isPendantWal);
     if (indexSaved && _pendantBlockedByStorage && !hasPendingPendantStorageWrites) {
       _pendantBlockedByStorage = false;
       _setPendantStorageBackpressure(false);
@@ -3455,7 +3456,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     }
     if (LocalSttCustody.keepsPhoneAudio || OnDeviceTranscriptionController.instance.shouldKeepAudioLocal) {
       _pendingPhoneOnly = true;
-      for (final wal in _wals.where((w) => w.storage == WalStorage.mem)) {
+      for (final wal in _memWals()) {
         wal.onDeviceOnly = true;
         wal.capturedOnDeviceOnly = true;
       }
@@ -3698,7 +3699,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     final holdLabel =
         batchHold?.label ?? (MobileBatchUploadHoldGate.enabled() ? MobileBatchUploadHold.indexedLabel : null);
     final initialNowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
-    final eligibleWals = _wals
+    final eligibleWals = _autoUploadCandidateWals()
         .where(
           (wal) =>
               isAutoUploadEligible(wal, nowSeconds: initialNowSeconds) &&
@@ -3784,17 +3785,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       // Re-snapshot between batches so a newly captured WAL can preempt an
       // hours-long historical drain without waiting for the original list.
       final batchNowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
-      // Group keys come from the full WAL list so a run's key stays stable
-      // while its members upload (uploaded rows stay listed) and later passes
-      // key the same run identically; see [recordingGroupKeys].
-      final groupKeys = recordingGroupKeys(_wals);
-      final eligible = _wals
+      final eligible = _autoUploadCandidateWals()
           .where(
             (wal) =>
                 isAutoUploadEligible(wal, nowSeconds: batchNowSeconds) &&
                 !(batchHold?.isHeld(wal) ?? false) &&
                 !_isDiscardedRecording(wal) &&
-                !attemptedWalIds.contains(walAttemptKey(wal)) &&
+                (attemptedWalIds.isEmpty || !attemptedWalIds.contains(walAttemptKey(wal))) &&
                 !_isRecordingWaiting(wal) &&
                 (wal.status != WalStatus.uploadRejected || refusalRetries < walMaxRefusalRetriesPerDrain),
           )
@@ -3805,6 +3802,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           )
           .toList();
       if (pending.isEmpty) break;
+      // Preserve full-list device-run anchoring for id-less WALs without scanning unrelated history.
+      final groupKeys = recordingGroupKeysForTargets(_wals, pending);
       final clockRecoveryTurn = pending.any(
         (wal) =>
             walCaptureTimeClass(wal, batchNowSeconds) == WalCaptureTimeClass.unknown &&

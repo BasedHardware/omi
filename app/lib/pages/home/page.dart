@@ -46,6 +46,7 @@ import 'package:omi/pages/home/widgets/home_tab_switcher.dart';
 import 'package:omi/pages/home/widgets/pendant_stop_question.dart';
 import 'package:omi/pages/home/home_widgets_publisher.dart';
 import 'package:omi/pages/home/plan_refresh_on_resume.dart';
+import 'package:omi/pages/home/shortcut_refresh.dart';
 import 'package:omi/pages/phone_calls/active_call_banner.dart';
 import 'package:omi/pages/home/widgets/recap_notification_sheet.dart';
 import 'package:omi/pages/settings/connect_agent/settings_gear_hint.dart';
@@ -92,6 +93,7 @@ import 'package:omi/widgets/shimmer_with_timeout.dart';
 import 'package:omi/widgets/upgrade_alert.dart';
 import 'package:omi/widgets/home_bottom_bar.dart';
 import 'package:omi/widgets/calendar_date_picker_sheet.dart';
+import 'package:omi/services/app_update/app_update_notice.dart';
 import 'package:omi/widgets/header_circle_button.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
@@ -240,8 +242,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
   );
 
   CaptureProvider? _captureProvider;
-  DeviceProvider? _deviceProviderForQuickActions;
-  CaptureProvider? _captureProviderForQuickActions;
   late final VoidCallback _releaseFeedbackClearance;
   Timer? _announcementTimer;
 
@@ -860,16 +860,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       QuickActionsService.instance.initialize(context);
-      _deviceProviderForQuickActions = Provider.of<DeviceProvider>(context, listen: false);
-      _deviceProviderForQuickActions!.addListener(_onDeviceStateChangedForQuickActions);
-      _captureProviderForQuickActions = Provider.of<CaptureProvider>(context, listen: false);
-      _captureProviderForQuickActions!.addListener(_onDeviceStateChangedForQuickActions);
     });
-  }
-
-  void _onDeviceStateChangedForQuickActions() {
-    if (!mounted) return;
-    QuickActionsService.instance.updateShortcuts(context);
   }
 
   void _onDeviceConnectedForAnnouncements(BtDevice device) {
@@ -1108,7 +1099,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     // success. A later Home then truthfully classifies as cold_start.
     BackgroundInterruptProcessLaunch.mark();
     // One group for the page's frosted controls, top bar and footer: one read of the page for all.
-    return PlanRefreshOnResume(child: FooterGlassGroup(child: content));
+    return HomeShortcutListener(child: PlanRefreshOnResume(child: FooterGlassGroup(child: content)));
   }
 
   /// Chat opens as a sheet that rises over Home (see chat_route.dart); the mic opens it listening.
@@ -1225,16 +1216,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
               icon: Icon(Icons.search, size: 20, color: OmiColors.textSecondary),
               onTap: () => unawaited(_openSearch()),
             ),
-            // Settings button - always visible
-            HeaderCircleButton(
-              key: _settingsButtonKey,
-              color: fill,
-              semanticLabel: context.l10n.settings,
-              icon: FaIcon(FontAwesomeIcons.gear, size: 16, color: OmiColors.textSecondary),
-              onTap: () {
-                OmiHaptics.selection();
-                PlatformManager.instance.analytics.pageOpened('Settings');
-                unawaited(_openSettings());
+            // Settings button - always visible; a dot when a store update waits in Settings.
+            ListenableBuilder(
+              listenable: AppUpdateNotice.instance,
+              builder: (context, _) {
+                final update = AppUpdateNotice.instance.available;
+                return HeaderCircleButton(
+                  key: _settingsButtonKey,
+                  color: fill,
+                  semanticLabel:
+                      update ? '${context.l10n.settings}, ${context.l10n.updateAvailableTitle}' : context.l10n.settings,
+                  showDot: update,
+                  icon: FaIcon(FontAwesomeIcons.gear, size: 16, color: OmiColors.textSecondary),
+                  onTap: () {
+                    OmiHaptics.selection();
+                    PlatformManager.instance.analytics.pageOpened('Settings');
+                    unawaited(_openSettings());
+                  },
+                );
               },
             ),
           ]),
@@ -1284,10 +1283,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       deviceProvider.onDeviceConnected = null;
       deviceProvider.onOfflineDataDetected = null;
     } catch (_) {}
-    _deviceProviderForQuickActions?.removeListener(_onDeviceStateChangedForQuickActions);
-    _deviceProviderForQuickActions = null;
-    _captureProviderForQuickActions?.removeListener(_onDeviceStateChangedForQuickActions);
-    _captureProviderForQuickActions = null;
     QuickActionsService.instance.reset();
     _homeWidgets?.dispose();
     // Clean up freemium handler

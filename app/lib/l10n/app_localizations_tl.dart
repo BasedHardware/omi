@@ -225,34 +225,34 @@ class AppLocalizationsTl extends AppLocalizations {
   String get tapSyncToStart => 'I-tap ang Sync para magsimula';
 
   @override
-  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+  String get pendantStopQuestionTitle => 'Bakit mo itinigil ang pagsuot ng iyong pendant?';
 
   @override
-  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+  String get pendantStopReasonUncomfortable => 'Hindi komportableng isuot';
 
   @override
-  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+  String get pendantStopReasonHabit => 'Nakalimutan ko o hindi ako nasanay';
 
   @override
-  String get pendantStopReasonCharging => 'Charging is a hassle';
+  String get pendantStopReasonCharging => 'Mahirap i-charge';
 
   @override
-  String get pendantStopReasonValue => 'Not useful enough';
+  String get pendantStopReasonValue => 'Hindi gaano kapaki-pakinabang';
 
   @override
-  String get pendantStopReasonDevice => 'A device problem';
+  String get pendantStopReasonDevice => 'Problema sa device';
 
   @override
-  String get pendantStopReasonOther => 'Other';
+  String get pendantStopReasonOther => 'Iba pa';
 
   @override
-  String get pendantStopOptionalNote => 'Add a note (optional)';
+  String get pendantStopOptionalNote => 'Magdagdag ng tala (opsyonal)';
 
   @override
-  String get pendantStopSendNote => 'Send note';
+  String get pendantStopSendNote => 'Ipadala ang tala';
 
   @override
-  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+  String get pendantStopQuestionThanks => 'Salamat sa pagbabahagi ng iyong feedback';
 
   @override
   String get pendantNotConnected => 'Pendant ay hindi konektado. Ikonekta para mag-sync.';
@@ -1469,9 +1469,6 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'Libre sa Omi. Direkta mong binabayaran ang iyong transcription provider.';
-
-  @override
-  String get freeMinutesMonth => '300 libreng minuto/buwan kasama. Unlimited sa ';
 
   @override
   String get omiUnlimited => 'Omi Unlimited';
@@ -12059,6 +12056,19 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'I-update ang Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Handa na ang bersyon $version';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Handa na ang Omi $version';
+  }
+
+  @override
   String get updateAvailableTitle => 'May available na update';
 
   @override
@@ -13447,9 +13457,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String get connectAnAgent => 'Ikonekta ang isang Agent';
 
   @override
-  String get connectAnAgentSubtitle => 'Kumuha ng setup prompt para sa Claude, ChatGPT, Codex, o anumang agent';
-
-  @override
   String syncCardSyncingAmount(String amount) {
     return 'Sini-sync ang $amount ng audio';
   }
@@ -13684,29 +13691,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String get activityAttentionSemantics => 'Aktibidad, kailangan ng pansin';
 
   @override
-  String get connectAgentHeadline => 'Gamitin ang iyong Omi memory sa ChatGPT at sa iyong mga AI agent';
-
-  @override
-  String get connectAgentIntro =>
-      'Ikonekta nang isang beses. Pagkatapos, tanungin sila tungkol sa iyong mga usapan, alaala, at gawain.';
-
-  @override
-  String get connectAgentOneTap => 'Isang Tap';
-
-  @override
-  String get connectAgentComputerAgents => 'Mga Agent na May Sariling Computer';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'Nag-sign in ang Muse. Ang iba ay tatanggap ng isang prompt na may key na para lang sa kanila, na ipinapadala nang secure.';
-
-  @override
-  String get connectAgentOtherAgent => 'Ibang Agent';
-
-  @override
-  String get connectAgentKeyActive => 'Aktibo ang key';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'Huling ginamit $time';
   }
@@ -13724,26 +13708,13 @@ class AppLocalizationsTl extends AppLocalizations {
   String get connectChatGptTitle => 'Ikonekta ang ChatGPT';
 
   @override
-  String get connectChatGptSubtitle =>
-      'Mga 30 segundo lang. Aaprubahan mo ito sa loob ng ChatGPT, at gagana ito sa iyong phone at computer.';
-
-  @override
   String get connectChatGptStepOpen => 'Bubuksan namin ang Omi sa ChatGPT';
-
-  @override
-  String get connectChatGptStepOpenBody => 'Direktang magbubukas ang ChatGPT sa page ng Omi app.';
 
   @override
   String get connectChatGptStepApprove => 'I-tap ang \"Ikonekta\", pagkatapos ay mag-sign in sa Omi';
 
   @override
-  String get connectChatGptStepApproveBody => 'Gamitin ang parehong account na ginagamit mo rito.';
-
-  @override
   String get connectChatGptStepReturn => 'Bumalik sa Omi';
-
-  @override
-  String get connectChatGptStepReturnBody => 'Awtomatiko naming susuriin ang koneksyon.';
 
   @override
   String get openChatGpt => 'Buksan ang ChatGPT';
@@ -13781,25 +13752,9 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'Mag-paste ng isang prompt. Ise-set up ng $name ang Omi sa sarili nitong computer.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle =>
-      'Mag-paste ng isang prompt. Ise-set up ng iyong agent ang Omi sa sarili nitong computer.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return 'Nagawa ang key na “$name”';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'May one-time link ang prompt, hindi ang mismong key. Isang beses lang itong mabubuksan at mag-e-expire sa loob ng 1 oras. Puwede mong i-revoke ang key dito anumang oras.';
-
-  @override
-  String get connectAgentPreparing => 'Gumagawa ng key at secure na link…';
 
   @override
   String get connectAgentPrepareFailed => 'Hindi magawa ang key. Suriin ang iyong koneksyon at subukan muli.';
@@ -13808,16 +13763,8 @@ class AppLocalizationsTl extends AppLocalizations {
   String get copyPrompt => 'Kopyahin ang Prompt';
 
   @override
-  String get connectAgentNewLink => 'Expired na ang Link? Gumawa ng Bago';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return 'Nakakonekta ang $name';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return 'May Omi key ang $name. I-revoke ito para putulin ang access. Puwede kang kumonekta ulit anumang oras.';
   }
 
   @override
@@ -13831,42 +13778,10 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'Magtanong Tungkol sa Usapang Ito';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'Bubuksan ang ChatGPT na handa na ang tanong mo. Hahanapin nito ang usapan sa pamamagitan ng Omi, kaya hindi mo na kailangang i-paste ang transcript.';
-
-  @override
-  String get askYourQuestion => 'Ang iyong tanong';
-
-  @override
-  String get askSuggestFollowUp => 'Gumawa ng draft ng follow-up email mula sa usapang ito.';
-
-  @override
-  String get askSuggestCommitments => 'Ano ang mga ipinangako ko sa usapang ito?';
-
-  @override
-  String get askSuggestDoc => 'Gawing maikling dokumento ang usapang ito.';
-
-  @override
-  String get askInChatGpt => 'Tanungin ang ChatGPT';
-
-  @override
-  String get copyForAnyApp => 'Kopyahin para sa Kahit Anong App';
-
-  @override
-  String get askConnectChatGptFirst =>
-      'Ikonekta ang ChatGPT nang isang beses para matanong ito tungkol sa iyong mga usapan.';
-
-  @override
   String get reconnect => 'Muling ikonekta';
 
   @override
   String get chatGptNeedsReconnect => 'Kailangan ng mas maraming access. Muling ikonekta para ayusin.';
-
-  @override
-  String get connectAgentWaiting => 'Hinihintay na gamitin ng agent ang key nito';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -16344,28 +16259,13 @@ class AppLocalizationsTl extends AppLocalizations {
   String get connectClaudeTitle => 'Ikonekta ang Claude';
 
   @override
-  String get connectClaudeSubtitle =>
-      'Tumatagal nang halos isang minuto. Idagdag ang Omi nang isang beses sa Claude para magamit ito sa iyong telepono at computer.';
-
-  @override
   String get connectClaudeStepCopy => 'Kokopyahin namin ang server link ng Omi';
-
-  @override
-  String get connectClaudeStepCopyBody => 'Nasa clipboard mo na ito kapag binuksan ang Claude.';
 
   @override
   String get connectClaudeStepAdd => 'I-paste ito sa isang custom connector';
 
   @override
-  String get connectClaudeStepAddBody =>
-      'Bubuksan ng Claude ang form na “Add custom connector.” Pangalanan itong Omi at i-paste ang link.';
-
-  @override
   String get connectClaudeStepApprove => 'I-tap ang Add, pagkatapos ang Connect, at mag-sign in sa Omi';
-
-  @override
-  String get connectClaudeStepApproveBody =>
-      'Gamitin ang account na ginagamit mo rito, pagkatapos ay bumalik. Awtomatiko naming susuriin ang koneksyon.';
 
   @override
   String get connectClaudeOpen => 'Kopyahin ang Link at Buksan ang Claude';
@@ -16380,33 +16280,9 @@ class AppLocalizationsTl extends AppLocalizations {
   String get disconnectClaudeMessage => 'Hindi na mababasa ng Claude ang iyong mga alaala, usapan, o gawain sa Omi.';
 
   @override
-  String get connectAiPromptTitle => 'Dalhin ang Omi sa AI na ginagamit mo na';
-
-  @override
-  String get connectAiPromptSubtitle =>
-      'Kumonekta nang isang beses, pagkatapos ay magtanong tungkol sa iyong mga usapan, alaala, at gawain.';
-
-  @override
-  String get connectAiPromptChatGptDetail => 'Isang tap';
-
-  @override
-  String get connectAiPromptClaudeDetail => 'Halos isang minuto';
-
-  @override
-  String get connectAiPromptNoAiTools => 'Hindi Ako Gumagamit ng AI Tools';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'Kung hihingi ang Claude ng OAuth Client ID, ilagay ang $clientId at iwang blangko ang client secret.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return 'Maaari kang kumonekta anumang oras sa Mga Setting › $destination.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor, at iba pa';
 
   @override
   String get connectAiPromptGearHint => 'Ikonekta ang ChatGPT, Claude, o ang mga agent mo anumang oras sa Mga Setting.';
@@ -16835,10 +16711,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String get connectAgentAddTitle => 'Magdagdag ng Agent';
 
   @override
-  String get connectAgentAddBody =>
-      'Pangalanan ang agent na gusto mong ikonekta. May sarili itong key, kaya makikita mo kung kailan ito huling gumamit ng Omi at mababawi mo ito nang hiwalay.';
-
-  @override
   String get connectAgentAddHint => 'Claude Code, Codex, ang assistant ko…';
 
   @override
@@ -16856,13 +16728,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String connectAgentAddNameTaken(String name) {
     return 'May nakakonekta ka nang agent na may pangalang $name. Buksan na lang ito mula sa listahan.';
   }
-
-  @override
-  String get connectAgentCopyKeyInstead => 'Hindi Mabuksan ang mga Link? Kopyahin na Lang ang Key';
-
-  @override
-  String get connectAgentCopyKeyHint =>
-      'Para sa mga agent na nag-iimbak ng mga secret sa vault na ikaw lang ang nagpupuno.';
 
   @override
   String get connectAgentKeyCopiedNote =>
@@ -16883,22 +16748,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get connectAgentKeyWhat => 'Key';
 
   @override
-  String get connectAgentReconnect => 'Muling Kumonekta Gamit ang Bagong Link';
-
-  @override
-  String get connectAgentSignInSubtitle => 'Kumokonekta sa pamamagitan ng Omi sign-in';
-
-  @override
-  String connectAgentUsesConnection(String app) {
-    return 'Gumagamit ng koneksyon mo sa $app';
-  }
-
-  @override
   String get connectAgentYourAgents => 'Iba Pang Mga Agent';
-
-  @override
-  String get connectAgentYourAgentsSubtitle =>
-      'Mga coding agent at kahit anong agent na nakakaintindi ng MCP. Magdagdag ng hangga\'t gusto mo.';
 
   @override
   String disconnectAgentQuestion(String name) {
@@ -16906,28 +16756,13 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
-  String get connectMuseSubtitle => 'Nag-sign in ang Muse sa Omi. Walang key na kukopyahin.';
-
-  @override
   String get connectMuseStepPrompt => 'I-paste ang prompt sa Muse';
-
-  @override
-  String get connectMuseStepPromptBody => 'Ise-set up ng Muse ang Omi connection at hihingan ka ng client ID.';
 
   @override
   String get connectMuseStepClientId => 'Ilagay ang client ID ng Omi';
 
   @override
-  String connectMuseStepClientIdBody(String clientId) {
-    return 'I-type ang $clientId kapag nagtanong ang Muse, at iwanang blangko ang client secret.';
-  }
-
-  @override
   String get connectMuseStepApprove => 'Buksan ang link at mag-sign in sa Omi';
-
-  @override
-  String get connectMuseStepApproveBody =>
-      'Nagpapadala ang Muse ng sign-in link sa iyo. I-approve ang Omi gamit ang parehong account na ginagamit mo rito, pagkatapos ay bumalik.';
 
   @override
   String get connectMuseCopyClientId => 'Kopyahin ang Client ID';
@@ -16939,33 +16774,10 @@ class AppLocalizationsTl extends AppLocalizations {
   String get homeAgentCardTitle => 'Ikonekta sa Omi ang mga AI tool na ginagamit mo na';
 
   @override
-  String get homeAgentCardBody =>
-      'I-connect ang ChatGPT, Claude, o ang iyong sariling agent para makasagot ito batay sa iyong mga pag-uusap at alaala.';
-
-  @override
   String get onboardingAiToolsTitle => 'Anong AI ang ginagamit mo?';
 
   @override
-  String get onboardingAiToolsSubtitle =>
-      'Maaaring ibigay ng Omi sa mga ito ang iyong mga alaala at pag-uusap. Piliin ang lahat ng angkop.';
-
-  @override
-  String get onboardingAiToolsCoding => 'Mga Coding Agent';
-
-  @override
-  String get onboardingAiToolsPersonal => 'Mga Personal na Agent';
-
-  @override
-  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
-
-  @override
   String get onboardingAiToolsOther => 'Iba pa';
-
-  @override
-  String get onboardingAiToolsConnect => 'I-connect Na';
-
-  @override
-  String get onboardingAiToolsLater => 'Mamaya';
 
   @override
   String get connectAgentAgents => 'Mga Agent';
@@ -17005,16 +16817,157 @@ class AppLocalizationsTl extends AppLocalizations {
   String get connectAgentIntroTitle => 'Ikonekta ang Omi sa mga AI agent mo';
 
   @override
-  String get connectAgentExampleNotifications => 'Mga halimbawang notification';
+  String get onboardingAiToolsMemoryTitle => 'Bigyan ng memorya ang AI mo';
 
   @override
-  String get connectAgentPricingExample =>
-      'Nagtanong si Alex tungkol sa presyo noong magkausap kayo. Gusto mo bang padalhan ko siya ng follow-up?';
+  String get onboardingAgentExample1 => 'Kailangan ni Priya ang invoice ng Halvorsen sa Huwebes. Gawa ako ng draft?';
 
   @override
-  String get connectAgentGiftExample =>
-      'Nabanggit mo ang Steam Deck para kay Sam. Gusto mo bang ihambing ko ang mga modelo?';
+  String get onboardingAgentExample2 => 'Gusto ni Marcus ng call sa presyo sa Martes, alas-10. Magpadala ng invite?';
 
   @override
-  String get connectAgentChoose => 'Pumili ng agent';
+  String get onboardingAgentExample3 =>
+      'Sabi ni Dana, sa pag-ayos ng onboarding nakasalalay ang renewal. Gawa ng sagot?';
+
+  @override
+  String get onboardingAgentExample4 => 'Sabi ni Lena, sa Asheville na ang offsite. I-rebook ko ang hotel?';
+
+  @override
+  String get onboardingAgentExample5 => 'Kailangan ni Joon ang security form bago ang call sa Acme. Simulan ko na?';
+
+  @override
+  String get onboardingAgentExample6 => 'Sabi ni Ines, churn ang gusto ng board, hindi kita. Baguhin ang report?';
+
+  @override
+  String get onboardingAgentExample7 =>
+      'Nilipat ni Tom sa Miyerkules ang 1:1 ninyo. Hinihingi muna niya ang roadmap draft.';
+
+  @override
+  String get onboardingAgentExample8 => 'Gusto ni Kenji ng 5 sa listahan ng interview bago mag-14. Pumili na ako?';
+
+  @override
+  String get onboardingAgentExample9 =>
+      'Nangako kang sagutin si Ben sa presyo ng pilot pagkatapos ng call. Gawa ng draft?';
+
+  @override
+  String get onboardingAgentExample10 =>
+      'Kailangan ng team ni Rosa ang nakasulat na migration plan bago ang review sa Lunes.';
+
+  @override
+  String get onboardingAgentExample11 => 'Birthday ni Mia sa Sabado. Nabanggit niya ang asul na jacket. Hanapin ko?';
+
+  @override
+  String get onboardingAgentExample12 => 'Mag-90 si Lola sa Hunyo. Paalalahanan kitang tawagan siya sa linggong iyon?';
+
+  @override
+  String get onboardingAgentExample13 => 'Gusto ni Jonah ng pulang robot kit para sa birthday niya. Hanapan ko siya?';
+
+  @override
+  String get onboardingAgentExample14 => 'Recital ni Keiko sa Huwebes, alas-6. Ilipat ko ang call mo ng 6 PM?';
+
+  @override
+  String get onboardingAgentExample15 =>
+      'Bibisita sa Biyernes ang kapatid na babae ni Ravi. Mga ideya sa hapunan para sa apat?';
+
+  @override
+  String get onboardingAgentExample16 => 'Anniversary ninyo sa ika-14. Sabi mo, gusto ni Maren ng record player.';
+
+  @override
+  String get onboardingAgentExample17 => 'Hiningi ni Hana ang recipe mo sa sourdough starter. Ipadala ko?';
+
+  @override
+  String get onboardingAgentExample18 => 'Mag-60 si Mama mo sa Abril. Simulan ko ang plano sa pagbiyahe sa Kyoto?';
+
+  @override
+  String get onboardingAgentExample19 => 'Nangako kang ibigay kay Noor ang mga litrato ng Eid. I-share ko na?';
+
+  @override
+  String get onboardingAgentExample20 => 'Lalapag si Dev ng 9:40 sa Biyernes. Sabi mo susunduin mo siya. I-add ko?';
+
+  @override
+  String get onboardingAgentExample21 => 'Darating ang tubero sa Martes, 8–12. Ireserba ko ang umagang iyon?';
+
+  @override
+  String get onboardingAgentExample22 => 'Sabi ng mekaniko, \$640 ang preno at dapat maayos na sa Marso. I-remind ka?';
+
+  @override
+  String get onboardingAgentExample23 => 'Sabi ni Ms. Okafor, sa Lunes ang deadline ng field trip form. I-remind ka?';
+
+  @override
+  String get onboardingAgentExample24 =>
+      '\$1,850 na raw ang renta mula Peb. 1 sabi ng landlord. Tingnan ko ang petsa ng abiso?';
+
+  @override
+  String get onboardingAgentExample25 => 'Sabi mo ubos na ang itlog at oat milk. Ilagay ko pareho sa listahan?';
+
+  @override
+  String get onboardingAgentExample26 => 'Sabi ng clerk, sa Mayo mag-e-expire ang passport mo. Simulan ko ang renewal?';
+
+  @override
+  String get onboardingAgentExample27 => 'Piano tuwing Huwebes, 4:15 na. Baguhin ko ang oras ng pagsundo kay Maya?';
+
+  @override
+  String get onboardingAgentExample28 => 'Sabi ng vet, bakuna ni Biscuit sa Mar. 3. Magpa-book ako?';
+
+  @override
+  String get onboardingAgentExample29 => 'Hanggang alas-4 ang permit office tuwing Biyernes. Huwebes na lang?';
+
+  @override
+  String get onboardingAgentExample30 =>
+      'Hinihingi ng accountant mo ang mga resibo bago mag-Ene. 31. Gawa ako ng folder?';
+
+  @override
+  String get onboardingAgentExample31 => 'Sabi mo gusto mong matuto ng Portuguese. Maglaan ng 10 minuto bawat araw?';
+
+  @override
+  String get onboardingAgentExample32 => 'Sabi mo pinakamasarap sa bayan ang ramen sa 5th. Na-save ko na ang lugar.';
+
+  @override
+  String get onboardingAgentExample33 =>
+      'Tatlong beses mong nabanggit ang marathon ngayong linggo. Gawa ng training plan?';
+
+  @override
+  String get onboardingAgentExample34 =>
+      'Tatlo ang nagrekomenda ng parehong libro tungkol sa Kyoto. Nasa reading list mo na.';
+
+  @override
+  String get onboardingAgentExample35 => 'Sabi mo tatawagan mo ulit si Papa. Maglaan ako ng 20 minuto sa Linggo?';
+
+  @override
+  String get onboardingAgentExample36 => 'Na-save ko ang ideya mo habang naglalakad pauwi: munting library sa lobby.';
+
+  @override
+  String get onboardingAgentExample37 => 'Tatanungin mo si Maya sa Huwebes tungkol sa trabaho. Gawa ako ng notes?';
+
+  @override
+  String get onboardingAgentExample38 => 'Buod ng lecture mo: 3 pangunahing ideya at ang tanong mo. Gusto mo?';
+
+  @override
+  String get onboardingAgentExample39 => 'Sabi mo sa hapunan, 2019 ang Lisbon, hindi 2018. Kumpirmahin ko?';
+
+  @override
+  String get onboardingAgentExample40 => 'Habang naglalakad, sabi mo kay Jen ipapadala mo ang recipe. Ipadala ko na?';
+
+  @override
+  String get onboardingAgentExample41 =>
+      '3 beses nagtanong ang anak mong babae tungkol sa buwan. Gawa ng sagot na pambata?';
+
+  @override
+  String get onboardingAgentExample42 => 'Tinawag mong “lalaking may van” ang contractor. Gusto mo ang numero niya?';
+
+  @override
+  String get onboardingAgentExample43 => 'Sabi mo sa hallway, “Balikan natin ang budget sa Huwebes.” I-calendar ko?';
+
+  @override
+  String get onboardingAgentExample44 => 'Sabi mo tatakbo ka ng 5K sa Sabado. Tuloy pa? I-remind ka ng 6:30?';
+
+  @override
+  String get onboardingAgentExample45 =>
+      'Sabi mo kay Ana, kanselado ang Berlin trip. I-cancel ko ang reserba sa hotel?';
+
+  @override
+  String get onboardingAgentExample46 => 'Sabi mo hanggang alas-10 ang Thai resto. 9:40 na. Tawagan ko muna?';
+
+  @override
+  String get onboardingAgentExample47 => 'Sabi mo nalalanta ang basil. I-remind kitang diligan ito?';
 }

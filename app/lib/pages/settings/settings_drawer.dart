@@ -10,9 +10,11 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/pages/settings/widgets/plans/plan_display_name.dart';
 import 'package:omi/pages/settings/settings_search_index.dart';
 import 'package:omi/providers/device_provider.dart';
+import 'package:omi/services/app_update/app_update_notice.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_service.dart';
+import 'package:omi/widgets/header_circle_button.dart';
 
 /// The Settings sheet: Account, then eight groups (Device, Recording & Transcription, Voice,
 /// Notifications & Display, Integrations, Privacy & Data, Help & About, Developer Settings), plus
@@ -133,6 +135,7 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        const _UpdateRow(),
         OmiSettingsGroup(
           children: [
             _row(
@@ -363,6 +366,39 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Update Omi, first in Settings while a newer store version is out ([AppUpdateNotice]); opens the
+/// store listing. Nothing at all when there is no update.
+class _UpdateRow extends StatelessWidget {
+  const _UpdateRow();
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: AppUpdateNotice.instance,
+      builder: (context, _) {
+        final version = AppUpdateNotice.instance.version;
+        if (version == null) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(bottom: OmiSpacing.xl),
+          child: OmiSettingsGroup(
+            children: [
+              OmiSettingsRow(
+                key: const ValueKey('settings_row_update'),
+                leading: const Icon(Icons.system_update_rounded),
+                title: context.l10n.updateOmi,
+                subtitle: context.l10n.updateVersionReady(version),
+                trailing: const HeaderDot(),
+                showChevron: true,
+                onTap: AppUpdateNotice.instance.openStore,
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

@@ -22,6 +22,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 
@@ -456,6 +457,66 @@ def ios_trial(run, udid, seconds, label, scenario, allow_charging, out, impact_c
     return summary
 
 
+# -------------------------------------------------------------- offline iOS --
+
+def ios_import(args, run=None):
+    spec = importlib.util.spec_from_file_location('power_ios_import', _here / 'power_ios_import.py')
+    importer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(importer)
+    run = run or importer.local_command
+    out = args.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='ios-import-', dir=out) as temporary:
+        trace = importer.prepare_trace(args.input, Path(temporary), run)
+        rich = importer.read_trace(trace, args.process_name, args.pid, args.dsym_dir, run)
+    whole = rich['phases']['all']
+    value = whole.get('system_power', {}).get('pct_per_hr')
+    unit, source = 'pct_per_hr', 'SystemPowerLevel'
+    if value is None:
+        impacts = [metric for kind in whole.get('process_power_by_row_kind', {}).values()
+                   for name, metric in kind.items() if name.endswith('-impact') and metric is not None]
+        if impacts:
+            value, unit, source = sum(impacts), 'power_impact', 'ProcessSubsystemPowerImpact'
+    failure = ('charging' if rich['charging_intervals'] else 'charging_unverified') if not rich['verified_unplugged'] else None
+    if failure is None and value is None:
+        failure = 'no_hardware_headline'
+    if failure is None and args.scenario == 'pendant_fg_bg' and any(
+            rich['phases'][phase]['duration_s'] <= 0 for phase in ('foreground', 'background')):
+        failure = 'missing_lifecycle_phase'
+    rich.update(schema='omi.ios_power_import/v1', source=str(args.input.resolve()),
+                label=args.label, scenario=args.scenario, allow_charging_diagnostic=args.allow_charging_diagnostic)
+    qualify(rich, failure)
+    summary = scorer.score({'tier': 'device', 'platform': 'ios', 'scenario': args.scenario, 'label': args.label,
+                            'duration_s': rich['duration_s'], 'unavailable': list(scorer.BUDGETS)})
+    summary['measured'] = {'headline_value': value, 'headline_unit': unit if value is not None else None,
+                           'headline_source': source if value is not None else None,
+                           'scope': 'system' if unit == 'pct_per_hr' else 'process_power_impact'}
+    summary['verified_unplugged'] = rich['verified_unplugged']
+    qualify(summary, failure)
+    receipt = qualify({'schema': RECEIPT_SCHEMA, 'platform': 'ios', 'scenario': args.scenario,
+                       'verified_unplugged': rich['verified_unplugged'], 'trials': [summary]}, failure)
+    for name, data in [('ios_import_summary.json', rich), ('power_device_receipt.json', receipt)]:
+        path = out / name
+        pending = path.with_suffix('.json.pending')
+        pending.write_text(json.dumps(data, indent=2, sort_keys=True) + '\n')
+        pending.replace(path)
+    return rich
+
+
+def parse_import_args(argv):
+    parser = argparse.ArgumentParser(prog='power_device_run.py ios-import', description='Import an offline iOS trace')
+    parser.add_argument('--input', type=Path, required=True)
+    parser.add_argument('--label', required=True)
+    parser.add_argument('--scenario', required=True)
+    parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--process-name', default='Runner')
+    parser.add_argument('--pid', type=int, help='use the exact trace PID if the process name is ambiguous')
+    parser.add_argument('--dsym-dir', type=Path)
+    parser.add_argument('--allow-charging-diagnostic', action='store_true',
+                        help='acknowledge diagnostic evidence; charging traces remain ineligible for comparison')
+    return parser.parse_args(argv)
+
+
 # -------------------------------------------------------------------- batch --
 
 def trial_labels(order):
@@ -505,7 +566,8 @@ def run_batch(args, run=None, sleep=time.sleep):
 
 
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                     epilog='Offline iOS recordings: power_device_run.py ios-import --help')
     parser.add_argument('--platform', choices=('android', 'ios'), required=True)
     parser.add_argument('--device', required=True, help='Wi-Fi ADB serial (ip:port) or iPhone UDID')
     parser.add_argument('--package', default=ANDROID_DEV_PACKAGE, help='Android DEV package (only DEV is accepted)')
@@ -534,6 +596,17 @@ def parse_args(argv=None):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == 'ios-import':
+        args = parse_import_args(argv[1:])
+        rich = ios_import(args)
+        print(f"{rich['qualification']} verified_unplugged={str(rich['verified_unplugged']).lower()}"
+              f" -> {args.out / 'ios_import_summary.json'}")
+        for name, phase in rich['phases'].items():
+            power = phase.get('system_power', {}).get('pct_per_hr')
+            power_text = f'{power:.2f}%/hr' if power is not None else 'unavailable'
+            print(f"{name}: {phase['duration_s']:.2f}s, {power_text}, hangs={phase.get('hangs', {}).get('count')}")
+        return 0
     try:
         args = parse_args(argv)
         receipt = run_batch(args)
@@ -549,5 +622,5 @@ def main(argv=None):
 if __name__ == '__main__':
     try:
         raise SystemExit(main())
-    except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+    except (ValueError, RuntimeError, OSError, ET.ParseError, subprocess.TimeoutExpired) as error:
         raise SystemExit(f'power device run failed: {error}')

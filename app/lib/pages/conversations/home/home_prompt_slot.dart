@@ -1,5 +1,6 @@
 // Home shows one prompt. After payment and firmware come voice setup, the device guide,
-// the new-owner offer, free minutes and Review. Connect an Agent and the quiet-payer row fill an empty slot.
+// the new-owner offer, free minutes, a locked row in Today and Review. Connect an Agent and the quiet-payer
+// row fill an empty slot.
 
 import 'dart:async';
 
@@ -33,7 +34,8 @@ import 'package:omi/providers/review_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 
 /// What can ask for the reader's attention in Today, most important first.
-enum HomePrompt { payment, firmware, voiceProfile, deviceGuide, newOwnerOffer, freeMinutes, review }
+/// [lockedRow] leaves the slot empty: the locked row in Today's list is the prompt.
+enum HomePrompt { payment, firmware, voiceProfile, deviceGuide, newOwnerOffer, freeMinutes, lockedRow, review }
 
 /// The one prompt Home shows, or null. Pure, so the order is tested without widgets.
 HomePrompt? homePrompt({
@@ -43,6 +45,7 @@ HomePrompt? homePrompt({
   bool deviceGuideDue = false,
   bool freeMinutesWarning = false,
   bool newOwnerReminder = false,
+  bool lockedToday = false,
   required bool reviewWaiting,
 }) {
   if (paymentIssue) return HomePrompt.payment;
@@ -53,6 +56,8 @@ HomePrompt? homePrompt({
   if (newOwnerReminder) return HomePrompt.newOwnerOffer;
   // Dated and answered with one tap, so it goes before Review's standing queue.
   if (freeMinutesWarning) return HomePrompt.freeMinutes;
+  // Recordings over the limit today: their Unlock row comes first under Today, nothing above it.
+  if (lockedToday) return HomePrompt.lockedRow;
   if (reviewWaiting) return HomePrompt.review;
   return null;
 }
@@ -65,10 +70,13 @@ HomePrompt? homePrompt({
 /// profile need a connected Omi, so they never compete with it). Review questions are still fetched while another prompt shows,
 /// so they appear as soon as the slot frees up.
 class HomePromptSlot extends StatefulWidget {
-  const HomePromptSlot({super.key, this.openFreeMinutesPlans});
+  const HomePromptSlot({super.key, this.openFreeMinutesPlans, this.lockedToday = false});
 
   /// What the free-minutes row's Upgrade opens; tests swap in a fake. Defaults to the paywall.
   final Future<void> Function(BuildContext context)? openFreeMinutesPlans;
+
+  /// Today lists a locked row (recordings over the plan's limit).
+  final bool lockedToday;
 
   @override
   State<HomePromptSlot> createState() => _HomePromptSlotState();
@@ -195,6 +203,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
       deviceGuideDue: guide != null,
       freeMinutesWarning: minutes != null && minutes.due(ownsOmi: ownsOmi),
       newOwnerReminder: newOwner != null,
+      lockedToday: widget.lockedToday,
       reviewWaiting: review,
     );
     void answerVoice() {
@@ -251,6 +260,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
           onAnswered: () => setState(() {}),
           openPlans: widget.openFreeMinutesPlans,
         ),
+      HomePrompt.lockedRow => const SizedBox.shrink(),
       HomePrompt.review => const ReviewEntryCard(),
       null => const HomeAgentCard(fallback: QuietPayerRow()),
     };

@@ -225,34 +225,34 @@ class AppLocalizationsEs extends AppLocalizations {
   String get tapSyncToStart => 'Toca Sinc para empezar';
 
   @override
-  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+  String get pendantStopQuestionTitle => '¿Por qué dejaste de usar tu Pendant?';
 
   @override
-  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+  String get pendantStopReasonUncomfortable => 'Incómodo de llevar';
 
   @override
-  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+  String get pendantStopReasonHabit => 'Se me olvidaba o nunca me acostumbré';
 
   @override
-  String get pendantStopReasonCharging => 'Charging is a hassle';
+  String get pendantStopReasonCharging => 'Cargarlo es una molestia';
 
   @override
-  String get pendantStopReasonValue => 'Not useful enough';
+  String get pendantStopReasonValue => 'No es lo suficientemente útil';
 
   @override
-  String get pendantStopReasonDevice => 'A device problem';
+  String get pendantStopReasonDevice => 'Un problema con el dispositivo';
 
   @override
-  String get pendantStopReasonOther => 'Other';
+  String get pendantStopReasonOther => 'Otro';
 
   @override
-  String get pendantStopOptionalNote => 'Add a note (optional)';
+  String get pendantStopOptionalNote => 'Agrega una nota (opcional)';
 
   @override
-  String get pendantStopSendNote => 'Send note';
+  String get pendantStopSendNote => 'Enviar nota';
 
   @override
-  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+  String get pendantStopQuestionThanks => 'Gracias por compartir tus comentarios';
 
   @override
   String get pendantNotConnected => 'Pendant no conectado. Conecta para sincronizar.';
@@ -1459,9 +1459,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'Gratis en Omi. Pagas directamente a tu proveedor de transcripción.';
-
-  @override
-  String get freeMinutesMonth => '300 minutos gratis/mes incluidos.';
 
   @override
   String get omiUnlimited => 'Omi Ilimitado';
@@ -11996,6 +11993,19 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Actualizar Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'La versión $version está lista';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version está listo';
+  }
+
+  @override
   String get updateAvailableTitle => 'Actualización disponible';
 
   @override
@@ -13380,10 +13390,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get connectAnAgent => 'Conectar un agente';
 
   @override
-  String get connectAnAgentSubtitle =>
-      'Obtén una instrucción de configuración para Claude, ChatGPT, Codex o cualquier agente';
-
-  @override
   String syncCardSyncingAmount(String amount) {
     return 'Sincronizando $amount de audio';
   }
@@ -13618,28 +13624,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get activityAttentionSemantics => 'Actividad, requiere atención';
 
   @override
-  String get connectAgentHeadline => 'Usa tu memoria de Omi en ChatGPT y en tus agentes de IA';
-
-  @override
-  String get connectAgentIntro => 'Conéctalo una vez. Luego pregúntales sobre tus conversaciones, recuerdos y tareas.';
-
-  @override
-  String get connectAgentOneTap => 'Con un toque';
-
-  @override
-  String get connectAgentComputerAgents => 'Agentes con su propio ordenador';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'Muse inicia sesión. Los demás reciben un único prompt con una clave solo para ellos, enviado de forma segura.';
-
-  @override
-  String get connectAgentOtherAgent => 'Otro agente';
-
-  @override
-  String get connectAgentKeyActive => 'Clave activa';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'Último uso: $time';
   }
@@ -13657,26 +13641,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get connectChatGptTitle => 'Conectar ChatGPT';
 
   @override
-  String get connectChatGptSubtitle =>
-      'Tarda unos 30 segundos. Lo apruebas dentro de ChatGPT y funciona en tu teléfono y tu ordenador.';
-
-  @override
   String get connectChatGptStepOpen => 'Abrimos Omi en ChatGPT';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPT se abre directamente en la página de la app de Omi.';
 
   @override
   String get connectChatGptStepApprove => 'Toca «Conectar» y luego inicia sesión en Omi';
 
   @override
-  String get connectChatGptStepApproveBody => 'Usa la misma cuenta que usas aquí.';
-
-  @override
   String get connectChatGptStepReturn => 'Vuelve a Omi';
-
-  @override
-  String get connectChatGptStepReturnBody => 'Comprobamos la conexión automáticamente.';
 
   @override
   String get openChatGpt => 'Abrir ChatGPT';
@@ -13714,25 +13685,9 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'Pega una sola instrucción. $name configura Omi en su propio ordenador.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle =>
-      'Pega una sola instrucción. Tu agente configura Omi en su propio ordenador.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return 'Clave «$name» creada';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'La instrucción incluye un enlace de un solo uso, no la clave. Se abre una vez y caduca en 1 hora. Puedes revocar la clave aquí cuando quieras.';
-
-  @override
-  String get connectAgentPreparing => 'Creando una clave y un enlace seguro…';
 
   @override
   String get connectAgentPrepareFailed => 'No se pudo crear la clave. Revisa tu conexión e inténtalo de nuevo.';
@@ -13741,16 +13696,8 @@ class AppLocalizationsEs extends AppLocalizations {
   String get copyPrompt => 'Copiar instrucción';
 
   @override
-  String get connectAgentNewLink => '¿Caducó el enlace? Crea uno nuevo';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name está conectado';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$name tiene una clave de Omi. Revócala para cortar el acceso. Puedes volver a conectarlo cuando quieras.';
   }
 
   @override
@@ -13764,41 +13711,10 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'Preguntar sobre esta conversación';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'Abre ChatGPT con tu pregunta lista. Busca la conversación a través de Omi, así que no tienes que pegar la transcripción.';
-
-  @override
-  String get askYourQuestion => 'Tu pregunta';
-
-  @override
-  String get askSuggestFollowUp => 'Redacta un correo de seguimiento a partir de esta conversación.';
-
-  @override
-  String get askSuggestCommitments => '¿Con qué me comprometí en esta conversación?';
-
-  @override
-  String get askSuggestDoc => 'Convierte esta conversación en un documento breve.';
-
-  @override
-  String get askInChatGpt => 'Preguntar a ChatGPT';
-
-  @override
-  String get copyForAnyApp => 'Copiar para cualquier app';
-
-  @override
-  String get askConnectChatGptFirst => 'Conecta ChatGPT una vez para preguntarle sobre tus conversaciones.';
-
-  @override
   String get reconnect => 'Volver a conectar';
 
   @override
   String get chatGptNeedsReconnect => 'Necesita más acceso. Vuelve a conectar para solucionarlo.';
-
-  @override
-  String get connectAgentWaiting => 'Esperando a que el agente use su clave';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -16260,28 +16176,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get connectClaudeTitle => 'Conectar Claude';
 
   @override
-  String get connectClaudeSubtitle =>
-      'Tarda alrededor de un minuto. Añade Omi una sola vez en Claude y funcionará en tu teléfono y ordenador.';
-
-  @override
   String get connectClaudeStepCopy => 'Copiamos el enlace del servidor de Omi';
-
-  @override
-  String get connectClaudeStepCopyBody => 'Estará en el portapapeles cuando se abra Claude.';
 
   @override
   String get connectClaudeStepAdd => 'Pégalo en un conector personalizado';
 
   @override
-  String get connectClaudeStepAddBody =>
-      'Claude se abrirá en «Añadir conector personalizado». Ponle Omi como nombre y pega el enlace.';
-
-  @override
   String get connectClaudeStepApprove => 'Toca Añadir y luego Conectar, e inicia sesión en Omi';
-
-  @override
-  String get connectClaudeStepApproveBody =>
-      'Usa la misma cuenta que usas aquí y luego vuelve. Comprobaremos la conexión automáticamente.';
 
   @override
   String get connectClaudeOpen => 'Copiar enlace y abrir Claude';
@@ -16296,33 +16197,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get disconnectClaudeMessage => 'Claude ya no podrá leer tus recuerdos, conversaciones ni tareas de Omi.';
 
   @override
-  String get connectAiPromptTitle => 'Lleva Omi a la IA que ya usas';
-
-  @override
-  String get connectAiPromptSubtitle =>
-      'Conéctala una vez y luego pregunta por tus conversaciones, recuerdos y tareas.';
-
-  @override
-  String get connectAiPromptChatGptDetail => 'Un toque';
-
-  @override
-  String get connectAiPromptClaudeDetail => 'Aproximadamente un minuto';
-
-  @override
-  String get connectAiPromptNoAiTools => 'No uso herramientas de IA';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'Si Claude te pide un OAuth Client ID, introduce $clientId y deja el client secret en blanco.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return 'Puedes conectar cuando quieras en Configuración › $destination.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor y más';
 
   @override
   String get connectAiPromptGearHint => 'Conecta ChatGPT, Claude o tus agentes cuando quieras desde Configuración.';
@@ -16749,10 +16626,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get connectAgentAddTitle => 'Añadir un agente';
 
   @override
-  String get connectAgentAddBody =>
-      'Ponle un nombre al agente que quieres conectar. Tendrá su propia clave, así que podrás ver cuándo usó Omi por última vez y revocarla de forma independiente.';
-
-  @override
   String get connectAgentAddHint => 'Claude Code, Codex, mi asistente…';
 
   @override
@@ -16770,12 +16643,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String connectAgentAddNameTaken(String name) {
     return 'Ya has conectado un agente llamado $name. Ábrelo desde la lista.';
   }
-
-  @override
-  String get connectAgentCopyKeyInstead => '¿No puedes abrir enlaces? Copia la clave';
-
-  @override
-  String get connectAgentCopyKeyHint => 'Para agentes que guardan los secretos solo en una bóveda que rellenas tú.';
 
   @override
   String get connectAgentKeyCopiedNote =>
@@ -16796,22 +16663,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get connectAgentKeyWhat => 'Clave';
 
   @override
-  String get connectAgentReconnect => 'Reconectar con un nuevo enlace';
-
-  @override
-  String get connectAgentSignInSubtitle => 'Se conecta con el inicio de sesión de Omi';
-
-  @override
-  String connectAgentUsesConnection(String app) {
-    return 'Usa tu conexión de $app';
-  }
-
-  @override
   String get connectAgentYourAgents => 'Otros agentes';
-
-  @override
-  String get connectAgentYourAgentsSubtitle =>
-      'Agentes de programación y cualquier agente que hable MCP. Añade tantos como quieras.';
 
   @override
   String disconnectAgentQuestion(String name) {
@@ -16819,28 +16671,13 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get connectMuseSubtitle => 'Muse inicia sesión en Omi. No hay clave que copiar.';
-
-  @override
   String get connectMuseStepPrompt => 'Pega el prompt en Muse';
-
-  @override
-  String get connectMuseStepPromptBody => 'Muse configura la conexión con Omi y te pide un ID de cliente.';
 
   @override
   String get connectMuseStepClientId => 'Introduce el ID de cliente de Omi';
 
   @override
-  String connectMuseStepClientIdBody(String clientId) {
-    return 'Escribe $clientId cuando Muse lo pida y deja vacío el secreto del cliente.';
-  }
-
-  @override
   String get connectMuseStepApprove => 'Abre el enlace e inicia sesión en Omi';
-
-  @override
-  String get connectMuseStepApproveBody =>
-      'Muse te envía un enlace de inicio de sesión. Aprueba Omi con la misma cuenta que usas aquí y después vuelve.';
 
   @override
   String get connectMuseCopyClientId => 'Copiar ID de cliente';
@@ -16852,33 +16689,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get homeAgentCardTitle => 'Conecta a Omi las herramientas de IA que ya usas';
 
   @override
-  String get homeAgentCardBody =>
-      'Conecta ChatGPT, Claude o tu propio agente para que pueda responder a partir de tus conversaciones y recuerdos.';
-
-  @override
   String get onboardingAiToolsTitle => '¿Qué IA usas?';
 
   @override
-  String get onboardingAiToolsSubtitle =>
-      'Omi puede darles tus recuerdos y conversaciones. Selecciona todos los que correspondan.';
-
-  @override
-  String get onboardingAiToolsCoding => 'Agentes de programación';
-
-  @override
-  String get onboardingAiToolsPersonal => 'Agentes personales';
-
-  @override
-  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
-
-  @override
   String get onboardingAiToolsOther => 'Otro';
-
-  @override
-  String get onboardingAiToolsConnect => 'Conectar ahora';
-
-  @override
-  String get onboardingAiToolsLater => 'Más tarde';
 
   @override
   String get connectAgentAgents => 'Agentes';
@@ -16918,15 +16732,158 @@ class AppLocalizationsEs extends AppLocalizations {
   String get connectAgentIntroTitle => 'Conecta Omi con tus agentes de IA';
 
   @override
-  String get connectAgentExampleNotifications => 'Ejemplos de notificaciones';
+  String get onboardingAiToolsMemoryTitle => 'Dale memoria a tu IA';
 
   @override
-  String get connectAgentPricingExample =>
-      'Alex te preguntó por los precios en la llamada. ¿Quieres que le escriba para darle seguimiento?';
+  String get onboardingAgentExample1 => 'Priya pidió la factura de Halvorsen para el jueves. ¿La preparo?';
 
   @override
-  String get connectAgentGiftExample => 'Mencionaste una Steam Deck para Sam. ¿Quieres que compare los modelos?';
+  String get onboardingAgentExample2 => 'Marcus quiere hablar de precios el martes a las 10. ¿Envío una invitación?';
 
   @override
-  String get connectAgentChoose => 'Elige un agente';
+  String get onboardingAgentExample3 =>
+      'Dana: La renovación depende de arreglar el onboarding. ¿Redacto una respuesta?';
+
+  @override
+  String get onboardingAgentExample4 => 'Lena dijo que el retiro se mudó a Asheville. ¿Cambio la reserva del hotel?';
+
+  @override
+  String get onboardingAgentExample5 =>
+      'Joon necesita el formulario de seguridad antes de la llamada con Acme. ¿Empiezo?';
+
+  @override
+  String get onboardingAgentExample6 => 'Inés: La junta quiere datos de bajas, no de ingresos. ¿Rehago el informe?';
+
+  @override
+  String get onboardingAgentExample7 => 'Tom pasó su reunión a solas al miércoles y pidió antes el borrador del plan.';
+
+  @override
+  String get onboardingAgentExample8 =>
+      'Kenji quiere dejar 5 candidatos para entrevistar antes del día 14. ¿Los elijo?';
+
+  @override
+  String get onboardingAgentExample9 =>
+      'Le prometiste a Ben una respuesta tras la llamada sobre el precio del piloto. ¿La redacto?';
+
+  @override
+  String get onboardingAgentExample10 =>
+      'El equipo de Rosa necesita el plan de migración por escrito antes de la revisión del lunes.';
+
+  @override
+  String get onboardingAgentExample11 => 'Mia cumple años el sábado y mencionó una chaqueta azul. ¿La busco?';
+
+  @override
+  String get onboardingAgentExample12 => 'Tu abuela cumple 90 en junio. ¿Te recuerdo que la llames esa semana?';
+
+  @override
+  String get onboardingAgentExample13 => 'Jonah quiere el kit del robot rojo para su cumpleaños. ¿Lo busco?';
+
+  @override
+  String get onboardingAgentExample14 => 'Keiko toca el jueves a las 18:00. ¿Reprogramo tu llamada de esa hora?';
+
+  @override
+  String get onboardingAgentExample15 => 'La hermana de Ravi viene el viernes. ¿Quieres ideas para cenar entre cuatro?';
+
+  @override
+  String get onboardingAgentExample16 => 'Tu aniversario es el 14 y dijiste que Maren quiere un tocadiscos.';
+
+  @override
+  String get onboardingAgentExample17 => 'Hana pidió tu receta de masa madre. ¿Se la envío?';
+
+  @override
+  String get onboardingAgentExample18 => 'Tu mamá cumple 60 en abril. ¿Empiezo a planear un viaje a Kioto?';
+
+  @override
+  String get onboardingAgentExample19 => 'Le prometiste a Noor las fotos del Eid. ¿Las comparto ahora?';
+
+  @override
+  String get onboardingAgentExample20 => 'Dev aterriza el viernes a las 9:40 y vas a recogerlo. ¿Lo agendo?';
+
+  @override
+  String get onboardingAgentExample21 => 'El plomero viene el martes de 8 a 12. ¿Reservo esa mañana en tu agenda?';
+
+  @override
+  String get onboardingAgentExample22 =>
+      'El mecánico dijo que hay que cambiar los frenos antes de marzo. Son \$640. ¿Te aviso?';
+
+  @override
+  String get onboardingAgentExample23 =>
+      'La Sra. Okafor dijo que el formulario de la excursión vence el lunes. ¿Te lo recuerdo?';
+
+  @override
+  String get onboardingAgentExample24 =>
+      'Tu casero dijo que el alquiler sube a \$1.850 el 1 de febrero. ¿Reviso la fecha del aviso?';
+
+  @override
+  String get onboardingAgentExample25 =>
+      'Dijiste que te quedaste sin huevos ni leche de avena. ¿Los agrego a la lista?';
+
+  @override
+  String get onboardingAgentExample26 => 'Te dijeron que tu pasaporte vence en mayo. ¿Inicio la renovación?';
+
+  @override
+  String get onboardingAgentExample27 =>
+      'Piano pasa a los jueves a las 16:15. ¿Ajusto los horarios para recoger a Maya?';
+
+  @override
+  String get onboardingAgentExample28 =>
+      'El veterinario dijo que a Biscuit le toca la vacuna el 3 de marzo. ¿Pido cita?';
+
+  @override
+  String get onboardingAgentExample29 => 'La oficina de permisos cierra los viernes a las 16:00. ¿Vas el jueves?';
+
+  @override
+  String get onboardingAgentExample30 => 'Tu contador pidió los recibos para el 31 de enero. ¿Creo una carpeta?';
+
+  @override
+  String get onboardingAgentExample31 => 'Dijiste que quieres aprender portugués. ¿Qué tal 10 minutos al día?';
+
+  @override
+  String get onboardingAgentExample32 => 'Dijiste que el ramen de la Quinta es el mejor de la ciudad. Lo guardé.';
+
+  @override
+  String get onboardingAgentExample33 =>
+      'Mencionaste el maratón tres veces esta semana. ¿Quieres un plan de entrenamiento?';
+
+  @override
+  String get onboardingAgentExample34 => 'Tres personas recomendaron el mismo libro sobre Kioto. Ya está en tu lista.';
+
+  @override
+  String get onboardingAgentExample35 => 'Dijiste que le devolverías la llamada a tu papá. ¿Aparto 20 min el domingo?';
+
+  @override
+  String get onboardingAgentExample36 => 'Guardé tu idea de camino a casa: una mini biblioteca para el vestíbulo.';
+
+  @override
+  String get onboardingAgentExample37 => 'El jueves quieres preguntarle a Maya por el trabajo. ¿Te preparo unas notas?';
+
+  @override
+  String get onboardingAgentExample38 => 'Tengo tres ideas clave de la clase y tu pregunta. ¿Quieres el resumen?';
+
+  @override
+  String get onboardingAgentExample39 => 'En la cena dijiste que Lisboa fue en 2019, no en 2018. ¿Lo compruebo?';
+
+  @override
+  String get onboardingAgentExample40 => 'En el paseo le prometiste la receta a Jen. ¿Se la envío ahora?';
+
+  @override
+  String get onboardingAgentExample41 => 'Tu hija preguntó tres veces por la Luna. ¿Quieres una respuesta para ella?';
+
+  @override
+  String get onboardingAgentExample42 => 'Llamaste al contratista «el de la camioneta». ¿Quieres su número?';
+
+  @override
+  String get onboardingAgentExample43 => 'En el pasillo dijiste «veamos el presupuesto el jueves». ¿Lo agendo?';
+
+  @override
+  String get onboardingAgentExample44 => '¿Sigues con la carrera de 5 km el sábado? ¿Te aviso a las 6:30?';
+
+  @override
+  String get onboardingAgentExample45 => 'Le dijiste a Ana que no hay viaje a Berlín. ¿Libero la reserva del hotel?';
+
+  @override
+  String get onboardingAgentExample46 => 'Dijiste que el tailandés cierra a las 22:00. Son las 21:40. ¿Llamo antes?';
+
+  @override
+  String get onboardingAgentExample47 => 'Dijiste que la albahaca se marchita. ¿Te recuerdo regarla?';
 }

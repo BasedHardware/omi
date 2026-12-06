@@ -11,20 +11,33 @@ import 'package:omi/pages/home/home_content.dart';
 import 'package:omi/pages/home/widgets/battery_info_widget.dart';
 import 'package:omi/pages/home/widgets/home_tab_switcher.dart';
 import 'package:omi/pages/settings/connect_agent/settings_gear_hint.dart';
+import 'package:omi/services/app_update/app_update_notice.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/widgets/header_circle_button.dart';
 import 'package:omi/widgets/home_bottom_bar.dart';
 
 /// Sample Omi pendant for realistic Home header captures.
-final sampleRenderPendant = BtDevice(id: 'render-d1', name: 'Omi Device', type: DeviceType.omi, rssi: -40);
+final sampleRenderPendant = BtDevice(
+  id: 'render-d1',
+  name: 'Omi Device',
+  type: DeviceType.omi,
+  rssi: -40,
+);
 
 /// Five realistic dated conversations (Today, Yesterday, Last Week) so Home renders look like a
 /// populated user feed instead of an empty scaffold.
 List<ServerConversation> sampleHomeConversations([DateTime? now]) {
   final anchor = now ?? DateTime.now();
   final today = DateTime(anchor.year, anchor.month, anchor.day);
-  ServerConversation convo(String id, String title, String emoji, DateTime at, int minutes) => ServerConversation(
+  ServerConversation convo(
+    String id,
+    String title,
+    String emoji,
+    DateTime at,
+    int minutes,
+  ) =>
+      ServerConversation(
         id: id,
         createdAt: at,
         startedAt: at,
@@ -33,18 +46,49 @@ List<ServerConversation> sampleHomeConversations([DateTime? now]) {
         status: ConversationStatus.completed,
       );
   return [
-    convo('h1', 'Device Connection Troubleshooting', '🔧', today.add(const Duration(hours: 9, minutes: 12)), 2),
-    convo('h2', 'Trying to Identify a Place', '📍', today.subtract(const Duration(hours: 1, minutes: 42)), 3),
-    convo('h3', 'Dinner, a Mall Walk, and Plans for Tomorrow', '🍽️',
-        today.subtract(const Duration(hours: 2, minutes: 50)), 49),
-    convo('h4', 'Omi Reliability Talk on Stage', '🎤', today.subtract(const Duration(hours: 9)), 31),
-    convo('h5', 'Weekly Sync', '📅', today.subtract(const Duration(days: 6, hours: 7)), 32),
+    convo(
+      'h1',
+      'Device Connection Troubleshooting',
+      '🔧',
+      today.add(const Duration(hours: 9, minutes: 12)),
+      2,
+    ),
+    convo(
+      'h2',
+      'Trying to Identify a Place',
+      '📍',
+      today.subtract(const Duration(hours: 1, minutes: 42)),
+      3,
+    ),
+    convo(
+      'h3',
+      'Dinner, a Mall Walk, and Plans for Tomorrow',
+      '🍽️',
+      today.subtract(const Duration(hours: 2, minutes: 50)),
+      49,
+    ),
+    convo(
+      'h4',
+      'Omi Reliability Talk on Stage',
+      '🎤',
+      today.subtract(const Duration(hours: 9)),
+      31,
+    ),
+    convo(
+      'h5',
+      'Weekly Sync',
+      '📅',
+      today.subtract(const Duration(days: 6, hours: 7)),
+      32,
+    ),
   ];
 }
 
 /// A [ConversationProvider] pre-populated and date-grouped with [items] (defaults to
 /// [sampleHomeConversations]).
-ConversationProvider seededHomeConversationProvider({List<ServerConversation>? items}) {
+ConversationProvider seededHomeConversationProvider({
+  List<ServerConversation>? items,
+}) {
   final list = items ?? sampleHomeConversations();
   return ConversationProvider(
     conversationListFetcher: () async => (items: list, ok: true),
@@ -100,47 +144,80 @@ class _HomeRenderShellState extends State<HomeRenderShell> {
         automaticallyImplyLeading: false,
         backgroundColor: Theme.of(context).colorScheme.surface,
         titleSpacing: NavigationToolbar.kMiddleSpacing - (kMinTapTarget - kHeaderCircleDiameter) / 2,
-        title: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          const Flexible(
-            child: Padding(
-              padding: EdgeInsets.only(left: (kMinTapTarget - kHeaderCircleDiameter) / 2),
-              child: BatteryInfoWidget(),
+        title: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Flexible(
+              child: Padding(
+                padding: EdgeInsets.only(
+                  left: (kMinTapTarget - kHeaderCircleDiameter) / 2,
+                ),
+                child: BatteryInfoWidget(),
+              ),
             ),
-          ),
-          Row(children: [
-            HeaderCircleButton(
-              semanticLabel: 'Filter by date',
-              onTap: () {},
-              icon: FaIcon(FontAwesomeIcons.calendar, size: 16, color: OmiColors.textSecondary),
+            Row(
+              children: [
+                HeaderCircleButton(
+                  semanticLabel: 'Filter by date',
+                  onTap: () {},
+                  icon: FaIcon(
+                    FontAwesomeIcons.calendar,
+                    size: 16,
+                    color: OmiColors.textSecondary,
+                  ),
+                ),
+                HeaderCircleButton(
+                  semanticLabel: 'Search',
+                  onTap: () {},
+                  icon: Icon(
+                    Icons.search,
+                    size: 20,
+                    color: OmiColors.textSecondary,
+                  ),
+                ),
+                // As HomePage: a dot on the gear while a store update waits in Settings.
+                ListenableBuilder(
+                  listenable: AppUpdateNotice.instance,
+                  builder: (context, _) => HeaderCircleButton(
+                    key: _settingsGearKey,
+                    semanticLabel: 'Settings',
+                    showDot: AppUpdateNotice.instance.available,
+                    onTap: () {},
+                    icon: FaIcon(
+                      FontAwesomeIcons.gear,
+                      size: 16,
+                      color: OmiColors.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
             ),
-            HeaderCircleButton(
-              semanticLabel: 'Search',
-              onTap: () {},
-              icon: Icon(Icons.search, size: 20, color: OmiColors.textSecondary),
-            ),
-            HeaderCircleButton(
-              key: _settingsGearKey,
-              semanticLabel: 'Settings',
-              onTap: () {},
-              icon: FaIcon(FontAwesomeIcons.gear, size: 16, color: OmiColors.textSecondary),
-            ),
-          ]),
-        ]),
+          ],
+        ),
       ),
-      body: Stack(children: [
-        Column(children: [
-          HomeTabSwitcher(onTabTap: (_, __) {}),
-          Expanded(child: widget.tasks ?? HomeContentPage(requestInitialLoad: widget.requestInitialLoad)),
-        ]),
-        if (widget.tasks == null) const HomeChatBarBackdrop(),
-        if (widget.tasks == null)
-          Positioned(
-            left: 16,
-            right: 16,
-            bottom: homeChatBarOffset(context),
-            child: const HomeAskOmiButton(),
+      body: Stack(
+        children: [
+          Column(
+            children: [
+              HomeTabSwitcher(onTabTap: (_, __) {}),
+              Expanded(
+                child: widget.tasks ??
+                    HomeContentPage(
+                      requestInitialLoad: widget.requestInitialLoad,
+                    ),
+              ),
+            ],
           ),
-      ]),
+          if (widget.tasks == null) const HomeChatBarBackdrop(),
+          if (widget.tasks == null)
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: homeChatBarOffset(context),
+              child: const HomeAskOmiButton(),
+            ),
+        ],
+      ),
     );
   }
 }

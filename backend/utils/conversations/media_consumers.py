@@ -2,6 +2,7 @@
 
 from importlib import import_module
 from config.refactor_modes import shadow_or_serve
+from utils.conversations.admission import blocks_personal_extraction
 from utils.conversations.calls_metrics import observe
 
 
@@ -10,6 +11,9 @@ def _policy():
 
 
 def is_excluded(uid, conversation, *, consumer):
+    # R-20261026-02 (and, for personal consumers, the zero-owner guard) hold whatever MEDIA_NOISE_MODE says.
+    if blocks_personal_extraction(conversation, consumer):
+        return True
     if not shadow_or_serve('MEDIA_NOISE_MODE'):
         return False
     try:

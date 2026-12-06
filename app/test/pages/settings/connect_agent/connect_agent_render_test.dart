@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -50,7 +52,9 @@ void main() {
     await shoot(tester, 'h1-home-agent-card');
   });
 
-  testWidgets('H1L Home agent card, light, after answering Claude', (tester) async {
+  testWidgets('H1L Home agent card, light, after answering Claude', (
+    tester,
+  ) async {
     await pumpHomeShell(
       tester,
       brightness: Brightness.light,
@@ -61,9 +65,18 @@ void main() {
     await shoot(tester, 'h1l-home-agent-card-light');
   });
 
-  testWidgets('H2 gear callout after dismissing the card, light', (tester) async {
-    await pumpHomeShell(tester, brightness: Brightness.light, showAgentCard: true);
-    await tester.drag(find.byKey(const ValueKey('home_agent_card')), const Offset(-500, 0));
+  testWidgets('H2 gear callout after dismissing the card, light', (
+    tester,
+  ) async {
+    await pumpHomeShell(
+      tester,
+      brightness: Brightness.light,
+      showAgentCard: true,
+    );
+    await tester.drag(
+      find.byKey(const ValueKey('home_agent_card')),
+      const Offset(-500, 0),
+    );
     await settle(tester);
     expect(find.byKey(const ValueKey('home_agent_card')), findsNothing);
     await shoot(tester, 'h2-gear-callout-light');
@@ -72,16 +85,30 @@ void main() {
   });
 
   testWidgets('O1 onboarding: agent notification examples', (tester) async {
-    await pumpOnboardingShell(tester, AiToolsStep(goNext: () {}));
+    await pumpOnboardingShell(
+      tester,
+      AiToolsStep(goNext: () {}, random: math.Random(3)),
+    );
+    // Let three examples land so the stack shows cards behind the top one.
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(agentExampleMaxGap);
+    }
+    await settle(tester);
     await shoot(tester, 'o1-onboarding-ai-tools');
   });
 
-  testWidgets('O1L onboarding: agent notification examples, light', (tester) async {
+  testWidgets('O1L onboarding: agent notification examples, light', (
+    tester,
+  ) async {
     await pumpOnboardingShell(
       tester,
-      AiToolsStep(goNext: () {}),
+      AiToolsStep(goNext: () {}, random: math.Random(3)),
       brightness: Brightness.light,
     );
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(agentExampleMaxGap);
+    }
+    await settle(tester);
     await shoot(tester, 'o1l-onboarding-ai-tools-light');
   });
 
@@ -97,7 +124,10 @@ void main() {
       tester,
       (context) => showRecapNotificationSheet(
         context,
-        check: RecapNotificationCheck(recap: sampleRecap(), status: OmiPermissionStatus.askable),
+        check: RecapNotificationCheck(
+          recap: sampleRecap(),
+          status: OmiPermissionStatus.askable,
+        ),
         track: (_, __) {},
         request: () async => true,
         openSettings: () async => true,
@@ -129,7 +159,12 @@ void main() {
   testWidgets('1b hub scrolled to other agents', (tester) async {
     await pump(
       tester,
-      FakeAgentBackend(keys: {'Codex': DateTime.now().subtract(const Duration(hours: 5)), 'My Assistant': null}),
+      FakeAgentBackend(
+        keys: {
+          'Codex': DateTime.now().subtract(const Duration(hours: 5)),
+          'My Assistant': null,
+        },
+      ),
     );
     await tester.drag(find.byType(ListView), const Offset(0, -600));
     await settle(tester);
@@ -143,7 +178,10 @@ void main() {
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('connect_agent_add')));
     await settle(tester);
-    await tester.enterText(find.byKey(const ValueKey('add_agent_name')), 'Codex');
+    await tester.enterText(
+      find.byKey(const ValueKey('add_agent_name')),
+      'Codex',
+    );
     await settle(tester);
     await shoot(tester, '9-add-an-agent');
   });
@@ -169,17 +207,31 @@ void main() {
     await shoot(tester, '3-chatgpt-connected');
   });
 
-  testWidgets('3b partial ChatGPT grant: reconnect sheet offers Disconnect', (tester) async {
-    await pump(tester, FakeAgentBackend(chatGptConnected: true, chatGptScopes: ['memories.read']));
+  testWidgets('3b partial ChatGPT grant: reconnect sheet offers Disconnect', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      FakeAgentBackend(
+        chatGptConnected: true,
+        chatGptScopes: ['memories.read'],
+      ),
+    );
     await tester.tap(find.text('Reconnect'));
     await settle(tester);
-    expect(find.byKey(const ValueKey('connect_chatgpt_disconnect')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('connect_chatgpt_disconnect')),
+      findsOneWidget,
+    );
     await shoot(tester, '3b-chatgpt-reconnect-sheet-disconnect');
   });
 
   testWidgets('4 agent prompt before copy', (tester) async {
     await pump(tester, FakeAgentBackend());
-    await tester.scrollUntilVisible(find.byKey(const ValueKey('connect_agent_instinct')), 200);
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('connect_agent_instinct')),
+      200,
+    );
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('connect_agent_instinct')));
     await settle(tester);
@@ -189,7 +241,10 @@ void main() {
   testWidgets('5 agent prompt after copy', (tester) async {
     captureClipboard(tester);
     await pump(tester, FakeAgentBackend());
-    await tester.scrollUntilVisible(find.byKey(const ValueKey('connect_agent_instinct')), 200);
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('connect_agent_instinct')),
+      200,
+    );
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('connect_agent_instinct')));
     await settle(tester);
@@ -199,8 +254,16 @@ void main() {
   });
 
   testWidgets('6 active agent', (tester) async {
-    await pump(tester, FakeAgentBackend(keys: {'Instinct': DateTime.now().subtract(const Duration(hours: 2))}));
-    await tester.scrollUntilVisible(find.byKey(const ValueKey('connect_agent_instinct')), 200);
+    await pump(
+      tester,
+      FakeAgentBackend(
+        keys: {'Instinct': DateTime.now().subtract(const Duration(hours: 2))},
+      ),
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('connect_agent_instinct')),
+      200,
+    );
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('connect_agent_instinct')));
     await settle(tester);

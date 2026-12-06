@@ -2,60 +2,58 @@
   "display": "ActionsLineGraph",
   "chartSettings": {
     "xAxis": {
-      "column": "period"
+      "column": "signup_day"
     },
     "yAxis": [
       {
-        "column": "fresh",
+        "column": "pct_opened_setup",
         "settings": {
           "display": {
-            "color": "#2a78d6",
-            "label": "Fresh audio",
+            "label": "Opened the Add MCP Server screen",
             "displayType": "line"
           },
           "formatting": {
             "style": "number",
             "suffix": "%",
-            "decimalPlaces": 0
+            "decimalPlaces": 1
           }
         }
       },
       {
-        "column": "old_audio",
+        "column": "pct_connected",
         "settings": {
           "display": {
-            "color": "#eb6834",
-            "label": "Old audio",
+            "label": "Connected a client",
             "displayType": "line"
           },
           "formatting": {
             "style": "number",
             "suffix": "%",
-            "decimalPlaces": 0
+            "decimalPlaces": 1
           }
         }
       },
       {
-        "column": "all_audio",
+        "column": "pct_retrieved",
         "settings": {
           "display": {
-            "color": "#898781",
-            "label": "All audio",
+            "label": "Retrieved through MCP",
             "displayType": "line"
           },
           "formatting": {
             "style": "number",
             "suffix": "%",
-            "decimalPlaces": 0
+            "decimalPlaces": 1
           }
         }
       }
     ],
     "showLegend": true,
-    "legendPosition": "top",
+    "xAxisLabel": "Sign-up day (New York)",
     "showAnnotations": true,
+    "showNullsAsZero": false,
     "leftYAxisSettings": {
-      "label": "% of conversations",
+      "label": "% of new accounts",
       "startAtZero": true
     }
   }

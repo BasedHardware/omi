@@ -324,6 +324,14 @@ class UIEvidenceTests(unittest.TestCase):
         for path in ("backend/main.py", "app/test/home.dart", "desktop/windows/src/main.js", "web/admin/lib/api.ts", "desktop/windows/src/main.ts"):
             self.assertFalse(CHECK.is_ui_source(path), path)
 
+    def test_pure_dart_analytics_under_pages_needs_no_evidence(self) -> None:
+        path = "app/lib/pages/conversations/conversation_action_analytics.dart"
+        self.write(path, "import 'package:omi/utils/analytics/registry/events.g.dart';\nvoid track() {}\n")
+        self.commit()
+        self.assert_pass(self.run_check())
+        self.assertTrue(CHECK.is_ui_source(path))  # fail closed without source
+        self.assertTrue(CHECK.is_ui_source(path, "import 'package:flutter/material.dart';\nvoid track() {}\n"))
+
 
 if __name__ == "__main__":
     unittest.main()

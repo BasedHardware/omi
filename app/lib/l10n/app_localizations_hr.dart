@@ -225,34 +225,34 @@ class AppLocalizationsHr extends AppLocalizations {
   String get tapSyncToStart => 'Dodirnite Sinkroniziraj za početak';
 
   @override
-  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+  String get pendantStopQuestionTitle => 'Zašto više ne nosiš privjesak?';
 
   @override
-  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+  String get pendantStopReasonUncomfortable => 'Neugodno za nošenje';
 
   @override
-  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+  String get pendantStopReasonHabit => 'Zaboravljam ga ili se navika nikad nije razvila';
 
   @override
-  String get pendantStopReasonCharging => 'Charging is a hassle';
+  String get pendantStopReasonCharging => 'Punjenje je zamorno';
 
   @override
-  String get pendantStopReasonValue => 'Not useful enough';
+  String get pendantStopReasonValue => 'Nije dovoljno koristan';
 
   @override
-  String get pendantStopReasonDevice => 'A device problem';
+  String get pendantStopReasonDevice => 'Problem s uređajem';
 
   @override
-  String get pendantStopReasonOther => 'Other';
+  String get pendantStopReasonOther => 'Ostalo';
 
   @override
-  String get pendantStopOptionalNote => 'Add a note (optional)';
+  String get pendantStopOptionalNote => 'Dodaj bilješku (neobavezno)';
 
   @override
-  String get pendantStopSendNote => 'Send note';
+  String get pendantStopSendNote => 'Pošalji bilješku';
 
   @override
-  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+  String get pendantStopQuestionThanks => 'Hvala što dijeliš povratnu informaciju';
 
   @override
   String get pendantNotConnected => 'Privjesak nije spojen. Spoji se za sinkronizaciju.';
@@ -1463,9 +1463,6 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'Besplatno u Omi-ju. Pružatelju transkripcije plaćaš izravno.';
-
-  @override
-  String get freeMinutesMonth => '300 besplatnih minuta/mjesec uključeno. Neograničeno sa ';
 
   @override
   String get omiUnlimited => 'Omi Unlimited';
@@ -11992,6 +11989,19 @@ class AppLocalizationsHr extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Ažuriraj Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Verzija $version je spremna';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version je spreman';
+  }
+
+  @override
   String get updateAvailableTitle => 'Dostupno je ažuriranje';
 
   @override
@@ -13372,9 +13382,6 @@ class AppLocalizationsHr extends AppLocalizations {
   String get connectAnAgent => 'Povežite agenta';
 
   @override
-  String get connectAnAgentSubtitle => 'Preuzmite upit za postavljanje za Claude, ChatGPT, Codex ili bilo kojeg agenta';
-
-  @override
   String syncCardSyncingAmount(String amount) {
     return 'Sinkronizacija $amount zvuka';
   }
@@ -13609,28 +13616,6 @@ class AppLocalizationsHr extends AppLocalizations {
   String get activityAttentionSemantics => 'Aktivnost, zahtijeva pažnju';
 
   @override
-  String get connectAgentHeadline => 'Koristite svoju Omi memoriju u ChatGPT-u i svojim AI agentima';
-
-  @override
-  String get connectAgentIntro => 'Povežite se jednom. Zatim ih pitajte o svojim razgovorima, uspomenama i zadacima.';
-
-  @override
-  String get connectAgentOneTap => 'Jednim dodirom';
-
-  @override
-  String get connectAgentComputerAgents => 'Agenti s vlastitim računalom';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'Muse se prijavljuje. Ostali dobivaju jedan upit s ključem samo za sebe, koji se šalje sigurnosno.';
-
-  @override
-  String get connectAgentOtherAgent => 'Drugi agent';
-
-  @override
-  String get connectAgentKeyActive => 'Ključ je aktivan';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'Zadnja upotreba: $time';
   }
@@ -13648,26 +13633,13 @@ class AppLocalizationsHr extends AppLocalizations {
   String get connectChatGptTitle => 'Poveži ChatGPT';
 
   @override
-  String get connectChatGptSubtitle =>
-      'Traje oko 30 sekundi. Odobravate to u ChatGPT-u i radi na vašem telefonu i računalu.';
-
-  @override
   String get connectChatGptStepOpen => 'Otvaramo Omi u ChatGPT-u';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPT se otvara izravno na stranici aplikacije Omi.';
 
   @override
   String get connectChatGptStepApprove => 'Dodirnite „Spoji“, zatim se prijavite u Omi';
 
   @override
-  String get connectChatGptStepApproveBody => 'Koristite isti račun koji koristite ovdje.';
-
-  @override
   String get connectChatGptStepReturn => 'Vratite se u Omi';
-
-  @override
-  String get connectChatGptStepReturnBody => 'Vezu provjeravamo automatski.';
 
   @override
   String get openChatGpt => 'Otvori ChatGPT';
@@ -13705,25 +13677,9 @@ class AppLocalizationsHr extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'Zalijepite jedan prompt. $name postavlja Omi na vlastitom računalu.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle =>
-      'Zalijepite jedan prompt. Vaš agent postavlja Omi na vlastitom računalu.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return 'Ključ „$name” je izrađen';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'Prompt sadrži jednokratnu poveznicu, a ne sam ključ. Otvara se jednom i istječe za 1 sat. Ključ možete opozvati ovdje u bilo kojem trenutku.';
-
-  @override
-  String get connectAgentPreparing => 'Izrađujemo ključ i sigurnu poveznicu…';
 
   @override
   String get connectAgentPrepareFailed => 'Nije moguće izraditi ključ. Provjerite vezu i pokušajte ponovno.';
@@ -13732,16 +13688,8 @@ class AppLocalizationsHr extends AppLocalizations {
   String get copyPrompt => 'Kopiraj prompt';
 
   @override
-  String get connectAgentNewLink => 'Poveznica je istekla? Izradite novu';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name je povezan';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$name ima Omi ključ. Opozovite ga da prekinete pristup. Možete se ponovno povezati u bilo kojem trenutku.';
   }
 
   @override
@@ -13755,41 +13703,10 @@ class AppLocalizationsHr extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'Pitaj o ovom razgovoru';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'Otvara ChatGPT sa spremnim pitanjem. Razgovor pronalazi putem Omija, pa ne morate lijepiti transkript.';
-
-  @override
-  String get askYourQuestion => 'Vaše pitanje';
-
-  @override
-  String get askSuggestFollowUp => 'Napiši nacrt e-poruke za praćenje na temelju ovog razgovora.';
-
-  @override
-  String get askSuggestCommitments => 'Što sam obećao u ovom razgovoru?';
-
-  @override
-  String get askSuggestDoc => 'Pretvori ovaj razgovor u kratki dokument.';
-
-  @override
-  String get askInChatGpt => 'Pitaj ChatGPT';
-
-  @override
-  String get copyForAnyApp => 'Kopiraj za bilo koju aplikaciju';
-
-  @override
-  String get askConnectChatGptFirst => 'Povežite ChatGPT jednom kako biste ga pitali o svojim razgovorima.';
-
-  @override
   String get reconnect => 'Ponovno poveži';
 
   @override
   String get chatGptNeedsReconnect => 'Potreban je dodatni pristup. Ponovno poveži za ispravak.';
-
-  @override
-  String get connectAgentWaiting => 'Čeka se da agent upotrijebi svoj ključ';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -16247,28 +16164,13 @@ class AppLocalizationsHr extends AppLocalizations {
   String get connectClaudeTitle => 'Poveži Claude';
 
   @override
-  String get connectClaudeSubtitle =>
-      'Traje oko minutu. Dodaj Omi jednom u Claude i radit će na tvom telefonu i računalu.';
-
-  @override
   String get connectClaudeStepCopy => 'Kopiramo poveznicu Omi poslužitelja';
-
-  @override
-  String get connectClaudeStepCopyBody => 'Bit će u međuspremniku kad se Claude otvori.';
 
   @override
   String get connectClaudeStepAdd => 'Zalijepi je u prilagođeni poveznik';
 
   @override
-  String get connectClaudeStepAddBody =>
-      'Claude će otvoriti obrazac „Dodaj prilagođeni poveznik“. Nazovi ga Omi i zalijepi poveznicu.';
-
-  @override
   String get connectClaudeStepApprove => 'Dodirni „Dodaj“, zatim „Poveži“ i prijavi se u Omi';
-
-  @override
-  String get connectClaudeStepApproveBody =>
-      'Upotrijebi isti račun kao ovdje, pa se vrati. Vezu ćemo provjeriti automatski.';
 
   @override
   String get connectClaudeOpen => 'Kopiraj poveznicu i otvori Claude';
@@ -16283,32 +16185,9 @@ class AppLocalizationsHr extends AppLocalizations {
   String get disconnectClaudeMessage => 'Claude više neće moći čitati tvoje Omi uspomene, razgovore ni zadatke.';
 
   @override
-  String get connectAiPromptTitle => 'Dovedi Omi u AI koji već koristiš';
-
-  @override
-  String get connectAiPromptSubtitle => 'Poveži se jednom, a zatim pitaj o svojim razgovorima, uspomenama i zadacima.';
-
-  @override
-  String get connectAiPromptChatGptDetail => 'Jedan dodir';
-
-  @override
-  String get connectAiPromptClaudeDetail => 'Oko minutu';
-
-  @override
-  String get connectAiPromptNoAiTools => 'Ne koristim AI alate';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'Ako Claude zatraži OAuth Client ID, unesi $clientId i ostavi Client Secret praznim.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return 'Možeš se povezati bilo kada u Postavkama › $destination.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor i drugi';
 
   @override
   String get connectAiPromptGearHint => 'Poveži ChatGPT, Claude ili svoje agente bilo kada u Postavkama.';
@@ -16735,10 +16614,6 @@ class AppLocalizationsHr extends AppLocalizations {
   String get connectAgentAddTitle => 'Dodaj agenta';
 
   @override
-  String get connectAgentAddBody =>
-      'Dajte ime agentu kojeg želite povezati. Dobit će vlastiti ključ, pa možete vidjeti kada je zadnji put koristio Omi i taj ključ opozvati zasebno.';
-
-  @override
   String get connectAgentAddHint => 'Claude Code, Codex, moj asistent…';
 
   @override
@@ -16756,12 +16631,6 @@ class AppLocalizationsHr extends AppLocalizations {
   String connectAgentAddNameTaken(String name) {
     return 'Već ste povezali agenta pod nazivom $name. Umjesto toga otvorite ga s popisa.';
   }
-
-  @override
-  String get connectAgentCopyKeyInstead => 'Linkovi se ne otvaraju? Umjesto toga kopirajte ključ';
-
-  @override
-  String get connectAgentCopyKeyHint => 'Za agente koji tajne čuvaju samo u trezoru koji sami popunjavate.';
 
   @override
   String get connectAgentKeyCopiedNote =>
@@ -16782,22 +16651,7 @@ class AppLocalizationsHr extends AppLocalizations {
   String get connectAgentKeyWhat => 'Ključ';
 
   @override
-  String get connectAgentReconnect => 'Ponovno poveži putem novog linka';
-
-  @override
-  String get connectAgentSignInSubtitle => 'Povezuje se Omi prijavom';
-
-  @override
-  String connectAgentUsesConnection(String app) {
-    return 'Koristi vašu $app vezu';
-  }
-
-  @override
   String get connectAgentYourAgents => 'Ostali agenti';
-
-  @override
-  String get connectAgentYourAgentsSubtitle =>
-      'Agenti za kodiranje i svaki agent koji podržava MCP. Dodajte ih koliko želite.';
 
   @override
   String disconnectAgentQuestion(String name) {
@@ -16805,28 +16659,13 @@ class AppLocalizationsHr extends AppLocalizations {
   }
 
   @override
-  String get connectMuseSubtitle => 'Muse se prijavljuje u Omi. Nema ključa za kopiranje.';
-
-  @override
   String get connectMuseStepPrompt => 'Zalijepite upit u Muse';
-
-  @override
-  String get connectMuseStepPromptBody => 'Muse postavlja Omi vezu i traži od vas ID klijenta.';
 
   @override
   String get connectMuseStepClientId => 'Unesite ID klijenta za Omi';
 
   @override
-  String connectMuseStepClientIdBody(String clientId) {
-    return 'Kada Muse pita, upišite $clientId i ostavite klijentsku tajnu praznom.';
-  }
-
-  @override
   String get connectMuseStepApprove => 'Otvorite link i prijavite se u Omi';
-
-  @override
-  String get connectMuseStepApproveBody =>
-      'Muse će vam poslati link za prijavu. Odobrite Omi istim računom koji ovdje koristite, a zatim se vratite.';
 
   @override
   String get connectMuseCopyClientId => 'Kopiraj ID klijenta';
@@ -16838,33 +16677,10 @@ class AppLocalizationsHr extends AppLocalizations {
   String get homeAgentCardTitle => 'Poveži Omi s AI alatima koje već koristiš';
 
   @override
-  String get homeAgentCardBody =>
-      'Povežite ChatGPT, Claude ili vlastitog agenta da može odgovarati na temelju vaših razgovora i uspomena.';
-
-  @override
   String get onboardingAiToolsTitle => 'Koji AI koristite?';
 
   @override
-  String get onboardingAiToolsSubtitle =>
-      'Omi im može dati vaše uspomene i razgovore. Odaberite sve što se odnosi na vas.';
-
-  @override
-  String get onboardingAiToolsCoding => 'Agenti za kodiranje';
-
-  @override
-  String get onboardingAiToolsPersonal => 'Osobni agenti';
-
-  @override
-  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
-
-  @override
   String get onboardingAiToolsOther => 'Ostalo';
-
-  @override
-  String get onboardingAiToolsConnect => 'Poveži sada';
-
-  @override
-  String get onboardingAiToolsLater => 'Kasnije';
 
   @override
   String get connectAgentAgents => 'Agenti';
@@ -16904,15 +16720,159 @@ class AppLocalizationsHr extends AppLocalizations {
   String get connectAgentIntroTitle => 'Povežite Omi sa svojim AI agentima';
 
   @override
-  String get connectAgentExampleNotifications => 'Primjeri obavijesti';
+  String get onboardingAiToolsMemoryTitle => 'Daj svom AI asistentu pamćenje';
 
   @override
-  String get connectAgentPricingExample =>
-      'Alex je tijekom poziva pitao za cijene. Želite li da mu se javim u vezi s tim?';
+  String get onboardingAgentExample1 => 'Priya traži račun za Halvorsen do četvrtka. Da ga pripremim?';
 
   @override
-  String get connectAgentGiftExample => 'Spomenuli ste Steam Deck za Sama. Želite li da usporedim modele?';
+  String get onboardingAgentExample2 => 'Markus želi razgovor o cijenama u utorak u 10. Da pošaljem pozivnicu?';
 
   @override
-  String get connectAgentChoose => 'Odaberite agenta';
+  String get onboardingAgentExample3 => 'Dana kaže da obnova ovisi o popravku uvođenja korisnika. Da sastavim odgovor?';
+
+  @override
+  String get onboardingAgentExample4 =>
+      'Lena kaže da je timski susret premješten u Asheville. Da promijenim rezervaciju hotela?';
+
+  @override
+  String get onboardingAgentExample5 =>
+      'Joonu treba sigurnosni upitnik prije poziva s Acmeom. Da ga počnem ispunjavati?';
+
+  @override
+  String get onboardingAgentExample6 =>
+      'Ines kaže da uprava traži brojke o odlasku klijenata, a ne prihode. Da preradim izvještaj?';
+
+  @override
+  String get onboardingAgentExample7 =>
+      'Tom je pomaknuo vaš sastanak nasamo na srijedu i prvo traži nacrt plana razvoja.';
+
+  @override
+  String get onboardingAgentExample8 => 'Kenji želi pet kandidata za razgovor do 14. Da suzim popis?';
+
+  @override
+  String get onboardingAgentExample9 => 'Benu nakon poziva duguješ odgovor o cijeni pilot-projekta. Da ga sastavim?';
+
+  @override
+  String get onboardingAgentExample10 => 'Rosin tim treba pisani plan migracije prije pregleda u ponedjeljak.';
+
+  @override
+  String get onboardingAgentExample11 => 'Miji je rođendan u subotu. Spomenula je plavu jaknu. Da je potražim?';
+
+  @override
+  String get onboardingAgentExample12 => 'Baka u lipnju puni 90. Da te podsjetim da je nazoveš taj tjedan?';
+
+  @override
+  String get onboardingAgentExample13 => 'Jonah za rođendan želi set za slaganje crvenog robota. Da ga potražim?';
+
+  @override
+  String get onboardingAgentExample14 => 'Keiko nastupa u četvrtak u 18 h. Da pomaknem tvoj poziv u isto vrijeme?';
+
+  @override
+  String get onboardingAgentExample15 => 'Ravijeva sestra stiže u petak. Želiš ideje za večeru za četvero?';
+
+  @override
+  String get onboardingAgentExample16 => 'Godišnjica vam je 14., a rekli ste da Maren želi gramofon.';
+
+  @override
+  String get onboardingAgentExample17 =>
+      'Hana je tražila tvoj recept za starter za kiselo tijesto. Da joj ga pošaljem?';
+
+  @override
+  String get onboardingAgentExample18 => 'Mama ti u travnju puni 60. Da počnem planirati put u Kyoto?';
+
+  @override
+  String get onboardingAgentExample19 => 'Noor čeka slike s Bajrama koje si obećao poslati. Da ih pošaljem sad?';
+
+  @override
+  String get onboardingAgentExample20 => 'Dev slijeće u petak u 9:40. Dogovor je da ga pokupiš. Da dodam u kalendar?';
+
+  @override
+  String get onboardingAgentExample21 => 'Vodoinstalater dolazi u utorak od 8 do 12. Da ti rezerviram prijepodne?';
+
+  @override
+  String get onboardingAgentExample22 =>
+      'Mehaničar kaže da kočnice treba srediti do ožujka za 640 \$. Da te podsjetim?';
+
+  @override
+  String get onboardingAgentExample23 =>
+      'Gđa Okafor kaže da je rok za obrazac za izlet u ponedjeljak. Da te podsjetim?';
+
+  @override
+  String get onboardingAgentExample24 =>
+      'Najmodavac kaže da najamnina raste na 1.850 \$ od 1. 2. Da provjerim datum obavijesti?';
+
+  @override
+  String get onboardingAgentExample25 => 'Kažeš da nema više jaja ni zobenog mlijeka. Da oboje dodam na popis?';
+
+  @override
+  String get onboardingAgentExample26 => 'Službenik kaže da ti putovnica istječe u svibnju. Da pokrenem obnovu?';
+
+  @override
+  String get onboardingAgentExample27 =>
+      'Klavir se prebacuje na četvrtak u 16:15. Da pomaknem vrijeme kad ideš po Mayu?';
+
+  @override
+  String get onboardingAgentExample28 => 'Veterinar kaže da Biscuit treba cjepivo 3. ožujka. Da rezerviram termin?';
+
+  @override
+  String get onboardingAgentExample29 => 'Ured za dozvole petkom se zatvara u 16 h. Da odeš u četvrtak?';
+
+  @override
+  String get onboardingAgentExample30 => 'Računovođa traži račune do 31. siječnja. Da napravim mapu?';
+
+  @override
+  String get onboardingAgentExample31 => 'Želiš učiti portugalski. Da ti odvojim 10 minuta dnevno?';
+
+  @override
+  String get onboardingAgentExample32 =>
+      'Spremio sam ramen restoran na Petoj aveniji koji hvališ kao najbolji u gradu.';
+
+  @override
+  String get onboardingAgentExample33 => 'Maraton se ovaj tjedan spomenuo već tri puta. Želiš plan treninga?';
+
+  @override
+  String get onboardingAgentExample34 =>
+      'Troje ljudi preporučilo je istu knjigu o Kyotu. Na tvom je popisu za čitanje.';
+
+  @override
+  String get onboardingAgentExample35 => 'Trebaš uzvratiti poziv tati. Da ti odvojim 20 minuta u nedjelju?';
+
+  @override
+  String get onboardingAgentExample36 => 'Spremio sam tvoju ideju s puta kući: mala knjižnica u predvorju.';
+
+  @override
+  String get onboardingAgentExample37 => 'U četvrtak želiš pitati Mayu za posao. Da pripremim bilješke?';
+
+  @override
+  String get onboardingAgentExample38 => 'Sažetak predavanja sadrži tri glavne ideje i tvoje pitanje. Želiš ga?';
+
+  @override
+  String get onboardingAgentExample39 => 'Za večerom kažeš da je Lisabon bio 2019., a ne 2018. Da provjerim?';
+
+  @override
+  String get onboardingAgentExample40 => 'Jen u šetnji obećavaš recept. Da joj ga odmah pošaljem?';
+
+  @override
+  String get onboardingAgentExample41 => 'Kći te triput pitala za Mjesec. Da joj pripremim jednostavan odgovor?';
+
+  @override
+  String get onboardingAgentExample42 => 'Majstora zoveš „onaj s kombijem”. Želiš njegov broj?';
+
+  @override
+  String get onboardingAgentExample43 =>
+      'U hodniku je palo „pogledajmo opet proračun u četvrtak”. Da upišem u kalendar?';
+
+  @override
+  String get onboardingAgentExample44 => 'Trčiš li još onih 5 km u subotu? Da te podsjetim u 6:30?';
+
+  @override
+  String get onboardingAgentExample45 =>
+      'Rekli ste Ani da je put u Berlin otkazan. Da otkažem privremenu rezervaciju hotela?';
+
+  @override
+  String get onboardingAgentExample46 => 'Tajlandski restoran zatvara u 22 h, kažeš. Sad je 21:40. Da ih nazovem?';
+
+  @override
+  String get onboardingAgentExample47 => 'Kažeš da bosiljak vene. Da te podsjetim da ga zaliješ?';
 }

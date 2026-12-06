@@ -33,10 +33,16 @@ silence. Vendor origins require HTTPS, with HTTP allowed for literal loopback
 test addresses. Redirects and automatic POST replay are disabled. Records belong to the
 user subtree and must survive for as long as the operation can be replayed.
 
-If execution stops between reservation and result commit, the adapter cannot
-distinguish never sent from paid with a lost reply. It leaves the reservation in
-place and refuses another upload. Callers must keep the vendor route fixed for
-the operation. `Recover` reads successfully committed replies;
+A dial, DNS, or TLS handshake failure happens before any request body leaves
+the process. That reservation is marked retryable under `speech_not_sent`, and
+a later attempt may POST. Cancel or lease loss during `Do` leaves the
+reservation pending and does not spend a deterministic fail, because bytes may
+already have been written. Any other `Do` error, including a write or a read
+after the body started, stays `speech_unresolved` and must not upload again.
+At-most-once charging still applies once the request may have reached Modulate.
+The client uses a private transport with no environment proxy, so a customer
+upload cannot share `http.DefaultTransport`. Callers must keep the vendor route
+fixed for the operation. `Recover` reads successfully committed replies;
 otherwise it returns `ErrNotCommitted` for operator reconciliation. This policy
 favors at-most-once charging over guaranteed completion. The stored response
 and language fallback are capped at 700 KiB before encryption to fit one
@@ -56,7 +62,8 @@ hidden a budget marker.
 | `speech_owner_key`, `speech_owner_quota` | Missing or malformed owner key, or vendor auth, credit, or throttle refusal on the owner-key route |
 | `speech_managed_key`, `speech_provider_budget`, `speech_provider_rate_limit` | Managed key missing or refused, managed provider credits depleted, or managed provider throttling |
 | `speech_input`, `speech_invalid_reply` | Missing, oversized or vendor-rejected input, or a malformed or contradictory success response |
-| `speech_unresolved` | Reserved operation without a committed result, including transport loss, oversized replies, or uncertain vendor statuses |
+| `speech_not_sent` | Dial, DNS, or TLS handshake failed before the body left the process. The reservation is retryable |
+| `speech_unresolved` | Reserved operation without a committed result, including a lost reply, a write or read error, oversized replies, or uncertain vendor statuses |
 | `speech_store_unavailable`, `speech_store_rejected` | Transient or permanent operation-store failure |
 | `speech_owner_deleting` | The owner deletion fence blocks the call |
 

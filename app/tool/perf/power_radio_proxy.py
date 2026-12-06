@@ -12,6 +12,7 @@ touch production hosts. `--sink` accepts and discards without an upstream.
 import argparse
 import ipaddress
 import json
+from pathlib import Path
 import selectors
 import socket
 import threading
@@ -98,6 +99,7 @@ def main(argv=None):
     parser.add_argument('--sink', action='store_true', help='accept and discard; no upstream')
     parser.add_argument('--log', required=True, help='JSONL event log path (appended)')
     parser.add_argument('--duration', type=float, help='stop after this many seconds')
+    parser.add_argument('--clock-file', type=Path, help='write the event log origin in Unix seconds at bind')
     args = parser.parse_args(argv)
     if bool(args.upstream) == args.sink:
         parser.error('pass exactly one of --upstream or --sink')
@@ -107,11 +109,17 @@ def main(argv=None):
         timer = threading.Timer(args.duration, stop.set)
         timer.daemon = True
         timer.start()
-    with open(args.log, 'a', encoding='utf-8') as stream:
+    with open(args.log, 'w' if args.clock_file else 'a', encoding='utf-8') as stream:
         log = EventLog(stream)
+
+        def ready(bound):
+            if args.clock_file:
+                epoch = time.time() - (time.monotonic() - log._start)
+                args.clock_file.write_text(json.dumps({'epoch': epoch, 'port': bound}) + '\n')
+            print(f'power radio proxy listening on 127.0.0.1:{bound}', flush=True)
+
         try:
-            serve(args.listen_port, host, int(port) if port else None, log, stop=stop,
-                  ready=lambda bound: print(f'power radio proxy listening on 127.0.0.1:{bound}', flush=True))
+            serve(args.listen_port, host, int(port) if port else None, log, stop=stop, ready=ready)
         except KeyboardInterrupt:
             pass
         finally:
