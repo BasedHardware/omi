@@ -2767,7 +2767,10 @@ enum CheckoutOpenedSource {
   onDeviceAtCap("on_device_at_cap"),
   macosChat("macos_chat"),
   mobileMcpCap("mobile_mcp_cap"),
-  freeMinutesWarning("free_minutes_warning");
+  freeMinutesWarning("free_minutes_warning"),
+  settings("settings"),
+  mobileChat("mobile_chat"),
+  onDeviceOverflow("on_device_overflow");
   const CheckoutOpenedSource(this.wireName);
   final String wireName;
 }
