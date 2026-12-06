@@ -72,6 +72,10 @@ class TimelineTest(unittest.TestCase):
 
     def test_all_timeline_queries_bind_their_selectors(self):
         calls = self.render_tiles()
+        names = [payload["name"] for tool, payload in calls if tool == "insight-create"]
+        self.assertNotIn("Readiness by audio age", names)
+        for group in ("Fresh audio", "Old audio"):
+            self.assertEqual(names.count(f"{group} · Conversation readiness within 5 minutes"), 1)
         timelines = []
         for tool, payload in calls:
             if tool != "insight-create":
@@ -89,5 +93,5 @@ class TimelineTest(unittest.TestCase):
             if payload["name"].startswith("Home live transcript"):
                 self.assertIn("{filters.interval}", source["query"])
                 self.assertEqual(payload["query"]["tableSettings"]["columns"][0]["column"], "Period")
-        self.assertEqual(len(timelines), 42)
-        self.assertEqual(sum(t["query"]["chartSettings"]["xAxis"]["column"] == "period" for t in timelines), 39)
+        self.assertEqual(len(timelines), 41)
+        self.assertEqual(sum(t["query"]["chartSettings"]["xAxis"]["column"] == "period" for t in timelines), 38)
