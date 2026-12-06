@@ -55,6 +55,7 @@ import 'package:omi/pages/conversations/widgets/empty_conversations.dart';
 import 'package:omi/pages/conversations/home/home_live_rows.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/home/home_model.dart';
+import 'package:omi/pages/conversations/home/home_locked_row.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/pages/conversations/widgets/conversation_state_tile.dart';
@@ -87,13 +88,14 @@ import 'package:omi/services/conversation_summary_stream.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/services/wals/wal.dart' show Wal;
 import 'package:omi/services/wals/wal_interfaces.dart';
-import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart' show ConversationTab;
 
 import '../../helpers/sfpro_font_fixtures.dart';
+import '../../helpers/transcription_hold_wire.dart';
+import '../../support/recording_analytics.dart';
 
 // v3 Home (recordings and conversations), on the hermetic fixture of perf/scroll_home_notify_test.dart.
 
@@ -351,41 +353,6 @@ class _LiveCapture extends CaptureProvider {
     if (!keepVerifiedAfterClose) verifiedLiveServerRecordingId = null;
     notifyListeners();
   }
-}
-
-class _RecordingAdapter implements AnalyticsAdapter {
-  final events = <String>[];
-  bool initialized = false;
-
-  @override
-  bool get isInitialized => initialized;
-
-  @override
-  Future<void> init() async => initialized = true;
-
-  @override
-  void identify({required String userId, Map<String, Object>? userProperties}) {}
-
-  @override
-  void alias({required String newUserId}) {}
-
-  @override
-  void track({required String eventName, Map<String, Object>? properties}) => events.add(eventName);
-
-  @override
-  void setInteractionContext({String? screenName, required String target}) {}
-
-  @override
-  void registerSuperProperties(Map<String, Object> properties) {}
-
-  @override
-  void enable() {}
-
-  @override
-  void disable() {}
-
-  @override
-  void reset() {}
 }
 
 final _now = DateTime(2026, 11, 16, 12, 30);
@@ -840,6 +807,7 @@ final _gallerySaved = [
 ];
 
 void main() {
+  late RecordingAnalytics analytics;
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() async {
     AnalyticsManager.resetForTesting();
@@ -848,7 +816,8 @@ void main() {
     await SharedPreferencesUtil.init();
     PlatformManager.initializeForLocalHarness();
     VisibilityDetectorController.instance.updateInterval = Duration.zero;
-    AnalyticsManager.configure(_RecordingAdapter());
+    analytics = RecordingAnalytics();
+    AnalyticsManager.configure(analytics.adapter);
     await AnalyticsManager.init();
   });
   tearDown(() {
@@ -3572,6 +3541,43 @@ void main() {
       });
     });
   });
+
+  for (final showPlans in [true, false]) {
+    testWidgets('Home held-audio row emits only when it offers Unlock (plans=$showPlans)', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        final startedAt = _now.subtract(const Duration(hours: 2)).millisecondsSinceEpoch ~/ 1000;
+        final usage = UsageProvider()
+          ..debugSetSubscription(allowanceSubscription(showSubscriptionUi: showPlans, heldAudio: {
+            'state': 'paused',
+            'seconds': 500,
+            'count': 2,
+            'reset_at': startedAt + 100000,
+            'retain_live': true,
+            'recordings': [
+              {'id': 'held-1', 'started_at': startedAt, 'seconds': 300},
+              {'id': 'held-2', 'started_at': startedAt - 600, 'seconds': 200},
+            ],
+          }));
+        addTearDown(usage.dispose);
+        final home = await _pumpHome(tester, v3: true, usage: usage);
+        final row = find.byType(HomeLockedRowView);
+        expect(row, findsOneWidget);
+        await tester.ensureVisible(row);
+        await tester.pump();
+        expect(find.descendant(of: row, matching: find.text('Unlock')), showPlans ? findsOneWidget : findsNothing);
+        if (showPlans) {
+          analytics.expectSingle('Allowance Block Shown', {
+            'source': 'held_audio',
+            'current_plan': 'basic',
+            'reason': 'plan_allowance_exhausted',
+          });
+        } else {
+          expect(analytics.propertiesOf('Allowance Block Shown'), isEmpty);
+        }
+        await _dispose(tester, home);
+      });
+    });
+  }
 
   group('prompt slot yields to a locked row only when it is today\'s', () {
     ServerConversation locked(String id, DateTime at) => ServerConversation(
