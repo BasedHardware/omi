@@ -891,7 +891,11 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         None
         if hidden or not window['finished'] or window.get('_title_preview')
         else home_hide_reason(
-            title=title, words=own_words, seconds=(end - start).total_seconds(), manual_end=manual_end
+            title=title,
+            words=own_words,
+            seconds=(end - start).total_seconds(),
+            # A retained native-Finish card with a valid visibility receipt stays on Home like a manual end.
+            manual_end=manual_end or keeps_native_visibility,
         )
     )
     if quality_hide:  # written once, at build time: a Home list read never decodes a transcript to judge a row

@@ -563,9 +563,20 @@ def generate_comprehensive_daily_summary(
     )
 
     # CONVERSATIONS_DAILY_SYNTHESIS_V2 (default on): one admitted-only synthesis call on the same daily_summary model.
-    # None (off, nothing admitted, unusable reply) falls through to the legacy prompt below.
-    synthesized = daily_synthesis.summary_fields(
-        uid, non_discarded, tz=user_tz, start=stats_start_date_utc, end=stats_end_date_utc, language_rule=language_rule
+    # None (off, nothing admitted, unusable reply) falls through to the legacy prompt below. The saved depth holds:
+    # brief and normal pass their overview length; deep keeps the deep-reflection prompt (prior recaps and goals).
+    synthesized = (
+        daily_synthesis.summary_fields(
+            uid,
+            non_discarded,
+            tz=user_tz,
+            start=stats_start_date_utc,
+            end=stats_end_date_utc,
+            language_rule=language_rule,
+            depth_rule=f'DETAIL LEVEL: {depth}. day_narrative: {overview_copy}',
+        )
+        if depth != 'deep'
+        else None
     )
     if synthesized is not None:
         return {

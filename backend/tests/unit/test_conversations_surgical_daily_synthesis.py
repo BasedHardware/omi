@@ -534,3 +534,81 @@ def test_synthesis_meters_its_call_as_the_daily_summary_feature():
 
     source = inspect.getsource(daily_synthesis.default_invoke)
     assert 'track_usage(uid, Features.DAILY_SUMMARY)' in source and "get_llm('daily_summary'" in source
+
+
+def test_synthesis_failure_is_counted_as_a_fallback(monkeypatch):
+    calls = []
+    monkeypatch.setattr(daily_synthesis, 'record_fallback', lambda **kwargs: calls.append(kwargs))
+    end = START + timedelta(hours=12)
+
+    def timeout(prompt):
+        raise TimeoutError('synthetic')
+
+    for invoke in (lambda p: 'not json', timeout):
+        assert daily_synthesis.summary_fields('u', _day(), tz=timezone.utc, start=START, end=end, invoke=invoke) is None
+    assert [(c['component'], c['from_mode'], c['to_mode'], c['reason'], c['outcome']) for c in calls] == [
+        ('other', 'daily_synthesis_v2', 'legacy_daily_summary', 'malformed', 'degraded'),
+        ('other', 'daily_synthesis_v2', 'legacy_daily_summary', 'timeout', 'degraded'),
+    ]
+    calls.clear()
+    daily_synthesis.summary_fields(
+        'u', _day(), tz=timezone.utc, start=START, end=end, invoke=lambda p: json.dumps(REPLY)
+    )
+    assert calls == []  # a served synthesis is not a fallback
+
+
+def test_synthesis_overview_uses_the_canonical_summary_body():
+    app_only = _episode(1, minutes=0)
+    app_only.structured.overview = ''
+    app_only.apps_results = [SimpleNamespace(content='Synthetic app summary.', app_id=None)]
+    sections_only = _episode(2, minutes=10)
+    sections_only.structured.overview = ''
+    sections_only.structured.sections = [{'heading': 'Plan', 'body_markdown': 'Synthetic section body.'}]
+    body = json.loads(daily_synthesis.messages([app_only, sections_only], [], timezone.utc)[-1][1])
+    assert [row['overview'] for row in body['episodes']] == [
+        'Synthetic app summary.',
+        '## Plan\n\nSynthetic section body.',
+    ]
+
+
+def test_synthesis_keeps_carried_conversations_and_drops_only_future_skew():
+    end = START + timedelta(hours=12)
+    carried = _episode(1, minutes=-60 * 30)  # unfinished at the previous recap, carried by id into this window
+    future = _episode(2, minutes=60 * 17)  # more than four hours after the window ends
+    episodes, _ = daily_synthesis.select([carried, future], START, end)
+    assert [row.id for row in episodes] == ['synthetic-1']
+
+
+def test_synthesis_passes_the_depth_rule_as_its_own_system_message():
+    prompts = []
+    end = START + timedelta(hours=12)
+    daily_synthesis.summary_fields(
+        'u',
+        _day(),
+        tz=timezone.utc,
+        start=START,
+        end=end,
+        depth_rule='DETAIL LEVEL: normal. day_narrative: synthetic',
+        invoke=lambda p: prompts.append(p) or json.dumps(REPLY),
+    )
+    assert [role for role, _ in prompts[0]] == ['system', 'system', 'human']
+    assert prompts[0][1] == ('system', 'DETAIL LEVEL: normal. day_narrative: synthetic')
+
+
+def test_retained_native_finish_card_survives_the_quality_guard():
+    from tests.unit.test_conversations_v3_native_manual_planner import entry, group, line, recording
+    from utils.conversations.v3 import policy
+
+    capture = recording('recording', 7, 15)
+    recordings = {'recording': capture}
+    native_lines = [line('recording', 7, 15)]
+    (native_window,) = planner.windows([group(native_lines)], [[entry(1, title='Unclear speech')]])
+    prior = planner.build('owner', native_window, recordings)
+    receipt = policy.native_manual_notes_receipt(prior)
+    prior.update(status='completed', v3_notes_written=True, **{policy.NATIVE_MANUAL_NOTES_VISIBILITY: receipt})
+    capture['record_upload_revision'] = 8
+    (natural,) = planner.windows([group(native_lines, native=False)], [[entry(1, title='Unclear speech')]])
+    fresh = planner.build('owner', natural, recordings)
+    retained = planner.build('owner', natural, recordings, prior)
+    assert fresh['home_hidden']
+    assert retained['home_hidden'] is False and retained[policy.NATIVE_MANUAL_NOTES_VISIBILITY] == receipt

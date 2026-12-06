@@ -1,11 +1,12 @@
 """Admitted-only daily synthesis (``CONVERSATIONS_DAILY_SYNTHESIS_V2``, default on; ruling: R-20261026-02).
 
 The daily summary reads only episodes that pass ``admission.admit_to_life_graph`` (hidden, media, background,
-bystander and noise cards never arrive), drops clock-skewed anomalies (a start more than four hours outside the
-summary window), feeds voice work as compact titles only, and runs ``DAILY_SYNTHESIS_SYSTEM_PROMPT`` once on the
-existing ``daily_summary`` model: no extra hop. ``summary_fields`` maps the reply onto the stored DailySummary
+bystander and noise cards never arrive), drops future-skewed anomalies (a start more than four hours after the
+summary window ends), feeds voice work as compact titles only, and runs ``DAILY_SYNTHESIS_SYSTEM_PROMPT`` once on
+the existing ``daily_summary`` model: no extra hop. ``summary_fields`` maps the reply onto the stored DailySummary
 shape and validates it against ``DailySummaryResponse``; None (off, nothing admitted, an unusable reply or a
-provider error) sends the caller to the legacy generator. Over ``MAX_EPISODES``, the newest episodes are kept.
+provider error) sends the caller to the legacy generator, and a failure is counted as a fallback. Over
+``MAX_EPISODES``, the newest episodes are kept.
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ from typing import Any, Callable, Mapping, Sequence
 
 from config.conversations_v3 import daily_synthesis_enabled
 from utils.conversations import admission
+from utils.conversations.summary_selection import select_primary_summary
+from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -56,10 +59,15 @@ def _utc(value: Any) -> datetime | None:
 
 
 def clock_anomaly(conversation: Any, start: datetime | None, end: datetime | None) -> bool:
-    began, low, high = _utc(_field(conversation, 'started_at')), _utc(start), _utc(end)
-    if began is None or low is None or high is None:
+    """A start more than ``CLOCK_ANOMALY`` after the window ends (a future-skewed card).
+
+    There is no lower bound: callers read the window by ``started_at``, so the only rows that start before it are
+    the ones a since-last recap carried explicitly (still unfinished at the previous recap), and those belong here.
+    ``start`` is kept for the call shape."""
+    began, high = _utc(_field(conversation, 'started_at')), _utc(end)
+    if began is None or high is None:
         return False
-    return began < low - CLOCK_ANOMALY or began > high + CLOCK_ANOMALY
+    return began > high + CLOCK_ANOMALY
 
 
 def select(conversations: Sequence[Any], start: datetime | None, end: datetime | None) -> tuple[list[Any], list[Any]]:
@@ -82,7 +90,7 @@ def _structured(conversation: Any, name: str) -> Any:
 
 
 def messages(
-    episodes: Sequence[Any], voice_work: Sequence[Any], tz: tzinfo, *, language_rule: str = ''
+    episodes: Sequence[Any], voice_work: Sequence[Any], tz: tzinfo, *, language_rule: str = '', depth_rule: str = ''
 ) -> list[tuple[str, str]]:
     """The prompt. Episodes carry short positional ids ("1", "2", ...) that ``summary_fields`` maps back."""
 
@@ -98,15 +106,15 @@ def messages(
                 'id': str(number),
                 'local_time': local(row),
                 'title': str(_structured(row, 'title') or ''),
-                'overview': str(_structured(row, 'overview') or ''),
+                # The canonical body (app result, overview or sections), as ``conversations_to_string`` reads it.
+                'overview': select_primary_summary(row).content,
                 'action_items': [item for item in items if item],
             }
         )
     compact = [{'local_time': local(row), 'title': str(_structured(row, 'title') or '')} for row in voice_work]
     body = {'episodes': rows, 'voice_work_titles': compact}
     prompt = [('system', DAILY_SYNTHESIS_SYSTEM_PROMPT)]
-    if language_rule:
-        prompt.append(('system', language_rule))
+    prompt.extend(('system', rule) for rule in (language_rule, depth_rule) if rule)
     return prompt + [('human', json.dumps(body, ensure_ascii=False))]
 
 
@@ -188,6 +196,7 @@ def summary_fields(
     start: datetime | None,
     end: datetime | None,
     language_rule: str = '',
+    depth_rule: str = '',
     invoke: Callable[[Sequence[tuple[str, str]]], str] | None = None,
 ) -> dict[str, Any] | None:
     """The synthesized DailySummary fields, or None for the legacy generator (off, nothing admitted, a bad reply or
@@ -197,7 +206,7 @@ def summary_fields(
     episodes, voice_work = select(conversations, start, end)
     if not episodes and not voice_work:
         return None
-    prompt = messages(episodes, voice_work, tz, language_rule=language_rule)
+    prompt = messages(episodes, voice_work, tz, language_rule=language_rule, depth_rule=depth_rule)
     try:
         fields = to_summary_fields(parse((invoke or (lambda p: default_invoke(p, uid)))(prompt)), episodes)
         from models.daily_summary import DailySummaryResponse
@@ -205,6 +214,19 @@ def summary_fields(
         DailySummaryResponse.model_validate(fields)
     except Exception as error:  # noqa: BLE001 - every failure degrades to the legacy generator; type name only
         logger.warning('event=daily_synthesis outcome=legacy_fallback exception_type=%s', type(error).__name__)
+        record_fallback(
+            component='other',
+            from_mode='daily_synthesis_v2',
+            to_mode='legacy_daily_summary',
+            # JSON, shape and DailySummaryResponse failures are ValueErrors; anything else is the provider.
+            reason=(
+                'malformed'
+                if isinstance(error, ValueError)
+                else 'timeout' if isinstance(error, TimeoutError) else 'other'
+            ),
+            outcome='degraded',
+            log=logger,
+        )
         return None
     logger.info('event=daily_synthesis outcome=served episodes=%d voice_work=%d', len(episodes), len(voice_work))
     return fields
