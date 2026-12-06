@@ -16,6 +16,9 @@ import 'package:omi/services/quick_actions_service.dart';
 import 'package:omi/utils/enums.dart';
 
 class _Device extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+
   bool connected = false;
   @override
   bool get isConnected => connected;

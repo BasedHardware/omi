@@ -106,7 +106,8 @@ ThemeData _theme() {
 
 final _now = DateTime(2026, 12, 4, 15);
 
-ServerConversation _c(String id, DateTime at, String title, {int minutes = 20, bool failed = false}) =>
+ServerConversation _c(String id, DateTime at, String title,
+        {int minutes = 20, bool failed = false, bool summaryFailed = false}) =>
     ServerConversation(
       id: id,
       createdAt: at,
@@ -114,6 +115,7 @@ ServerConversation _c(String id, DateTime at, String title, {int minutes = 20, b
       finishedAt: at.add(Duration(minutes: minutes)),
       structured: Structured(title, ''),
       status: failed ? ConversationStatus.failed : ConversationStatus.completed,
+      summaryRetryable: summaryFailed,
     );
 
 final _conversations = [
@@ -424,7 +426,11 @@ void main() {
       );
       addTearDown(store.dispose);
       final conversations = ConversationProvider(isSignedIn: () => false)
-        ..conversations = [_c('failed-a', DateTime(2026, 12, 3, 14, 5), '', failed: true)];
+        ..conversations = [
+          _c('failed-a', DateTime(2026, 12, 3, 14, 5), '', failed: true),
+          // A failed summary left Home (David, 2026-12-06): it is listed here with Try Again.
+          _c('summary-a', DateTime(2026, 12, 3, 16, 40), 'Hiring sync', summaryFailed: true),
+        ];
       await pump(
         tester,
         ActivityLogPage(
@@ -473,6 +479,8 @@ void main() {
       );
       expect(find.text('Tidied up 24 people'), findsOneWidget);
       expect(find.text('+2 more'), findsOneWidget);
+      expect(find.text('Hiring sync'), findsOneWidget);
+      expect(find.textContaining('Summary failed'), findsOneWidget);
       await shoot(tester, '006-mobile-ios-activity-log');
       await tester.pumpWidget(const SizedBox());
     });

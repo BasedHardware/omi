@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:omi/backend/http/api/conversations.dart' show ReprocessResult;
+import 'package:omi/backend/http/api/conversations.dart' show ReprocessResult, ReprocessTranscriptionPending;
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/settings/day_page_sections.dart';
+import 'package:omi/providers/transcription_pending_conversations.dart';
 
 Widget _app(Widget child) => MaterialApp(
       locale: const Locale('en', 'US'),
@@ -53,6 +54,50 @@ void main() {
     await tester.pumpAndSettle();
     expect(retried, ['failed-1']);
     expect(reloads, 1);
+  });
+
+  // A failed summary left Home (David, 2026-12-06): the Day page labels it and offers Try Again, through
+  // the same retry as the Activity log.
+  ServerConversation summaryFailed() => ServerConversation(
+        id: 'summary-1',
+        createdAt: day.add(const Duration(hours: 9)),
+        startedAt: day.add(const Duration(hours: 9)),
+        structured: Structured('Standup', ''),
+        status: ConversationStatus.completed,
+        summaryRetryable: true,
+      );
+
+  testWidgets('a failed summary says Summary failed and Try Again redoes it', (tester) async {
+    final retried = <String>[];
+    await tester.pumpWidget(_app(DayConversationsSection(
+      title: const Text('Conversations'),
+      conversations: [summaryFailed()],
+      reprocess: (id) async {
+        retried.add(id);
+        return ReprocessResult.fromConversation(null);
+      },
+    )));
+    expect(find.text('Standup'), findsOneWidget);
+    expect(find.text('Summary failed'), findsOneWidget);
+    expect(find.text('Processing failed'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('day_conversation_retry_summary-1')));
+    await tester.pumpAndSettle();
+    expect(retried, ['summary-1']);
+  });
+
+  testWidgets('Try Again answered "not transcribed yet" marks the row waiting, not an error', (tester) async {
+    await tester.pumpWidget(_app(DayConversationsSection(
+      title: const Text('Conversations'),
+      conversations: [summaryFailed()],
+      reprocess: (id) async => const ReprocessTranscriptionPending(),
+    )));
+    await tester.tap(find.byKey(const ValueKey('day_conversation_retry_summary-1')));
+    await tester.pumpAndSettle();
+    expect(TranscriptionPendingConversations.contains('summary-1'), isTrue);
+    expect(find.text('Something went wrong'), findsNothing);
+    // The mark expires on a timer; clear it before the tree goes.
+    TranscriptionPendingConversations.reset();
+    await tester.pumpAndSettle();
   });
 
   testWidgets('Dream\'s note counts people first, then other changes, and opens Review', (tester) async {

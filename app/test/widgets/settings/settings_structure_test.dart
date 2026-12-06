@@ -28,6 +28,9 @@ import 'package:omi/utils/platform/platform_manager.dart';
 /// which rows each page draws. Depth = taps from the open sheet to see the row.
 
 class _Device extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+
   _Device({this.connected = true, this.paired, this.persistedPairing = false});
 
   final bool connected;

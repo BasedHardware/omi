@@ -291,7 +291,7 @@ bool _offersHeldRecordingUpgrade(ServerConversation conversation, UsageProvider?
 /// Whether [c] failed in a way Try Again can change: not waiting on the plan's allowance, not
 /// already admitted for transcription, and not already sent back for transcription from this phone.
 bool canRetryFailedConversation(ServerConversation c) =>
-    isFailedConversation(c) &&
+    (isFailedConversation(c) || c.showsSummaryRetry) &&
     !c.isTranscriptionAllowanceHeld &&
     !c.isAdmittedForTranscription &&
     !TranscriptionPendingConversations.contains(c.id);
@@ -384,6 +384,7 @@ class _FailedConversationRowState extends State<_FailedConversationRow> {
       (true, _, _) => heldRecordingStatus(l, dates.localeName, at, now),
       (_, true, _) => l.homeStepTranscribing,
       (_, _, true) => l.summaryTranscriptionPendingTitle,
+      _ when c.showsSummaryRetry => l.conversationSummaryFailed,
       _ => l.processingFailed,
     };
     final row = _AttentionRow(

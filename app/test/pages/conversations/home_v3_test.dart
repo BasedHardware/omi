@@ -394,10 +394,12 @@ ServerConversation _conversation(String id, DateTime start, String title,
         ConversationStatus status = ConversationStatus.completed,
         Duration length = const Duration(minutes: 25),
         DateTime? lastSpeech,
-        List<TranscriptSegment> segments = const []}) =>
+        List<TranscriptSegment> segments = const [],
+        bool summaryRetryable = false}) =>
     ServerConversation(
       id: id,
       status: status,
+      summaryRetryable: summaryRetryable,
       speakerResolution: const ConversationSpeakers(status: 'resolved', participantSpeakerIds: [0]),
       createdAt: start,
       startedAt: start,
@@ -780,6 +782,8 @@ void _galleryRows(_Home home) {
       _conversation('g-failed', DateTime(2026, 11, 16, 10, 0), 'Vendor call',
           v3: const ConversationV3Fields(kind: 'conversation', tileState: ConversationTileState.failed)),
       _conversation('g-done', DateTime(2026, 11, 16, 9, 0), 'Standup', v3: _done),
+      // Its summary failed: a plain row on Home; Try Again is in the Activity log (David, 2026-12-06).
+      _conversation('g-summary-failed', DateTime(2026, 11, 16, 8, 45), 'Weekly 1:1', v3: _done, summaryRetryable: true),
       locked('g-locked-1', DateTime(2026, 11, 16, 8, 10)),
       locked('g-locked-2', DateTime(2026, 11, 16, 7, 30)),
       _conversation('g-yesterday', DateTime(2026, 11, 15, 15, 0), 'Design review', v3: _done),
@@ -3179,6 +3183,8 @@ void main() {
           expect(find.text('2 recordings waiting'), findsOneWidget);
           // Anything that needs the reader is in Activity (SCA-5226).
           expect(find.text('Vendor call'), findsNothing);
+          expect(find.text('Weekly 1:1'), findsOneWidget, reason: 'a failed summary stays on Home as a plain row');
+          expect(find.text('Summary failed'), findsNothing, reason: 'its Try Again is in the Activity log');
           expect(
               find.byWidgetPredicate((w) => w is RecordingListItem && w.recording.id != 's-processing'), findsNothing);
           expect(find.byWidgetPredicate((w) => w is RecordingListItem && w.recording.id == 's-processing'),

@@ -94,15 +94,19 @@ class _DayConversationRowState extends State<_DayConversationRow> {
     final dates = OmiDateFormat.of(context);
     final at = (c.startedAt ?? c.createdAt).toLocal();
     final failed = isFailedConversation(c);
+    // Its summary failed: the conversation is there, and Try Again redoes the summary.
+    final summaryFailed = c.showsSummaryRetry;
     final title = c.isLocked ? '' : c.structured.title.trim();
     final seconds = c.getDurationInSeconds();
-    final subtitle = failed
-        ? l10n.processingFailed
-        : [
-            dates.time(at),
-            if (seconds > 0) OmiDuration.compact(seconds < 60 ? seconds : (seconds ~/ 60) * 60, l10n),
-          ].join(' · ');
-    final retry = failed && canRetryFailedConversation(c);
+    final subtitle = summaryFailed
+        ? l10n.conversationSummaryFailed
+        : failed
+            ? l10n.processingFailed
+            : [
+                dates.time(at),
+                if (seconds > 0) OmiDuration.compact(seconds < 60 ? seconds : (seconds ~/ 60) * 60, l10n),
+              ].join(' · ');
+    final retry = (failed || summaryFailed) && canRetryFailedConversation(c);
     return InkWell(
       onTap: () => routeToPage(context, ConversationDetailPage(conversation: c)),
       child: ConstrainedBox(
