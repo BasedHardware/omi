@@ -1,3 +1,5 @@
+// Owns parsed Android batch-audio config snapshots cached across BLE packets.
+// Constraint: preserve exact JSON field defaults and fail-closed parse handling.
 package com.friend.ios.batch
 
 import android.util.Log

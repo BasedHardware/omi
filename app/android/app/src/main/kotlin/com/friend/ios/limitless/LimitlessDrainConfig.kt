@@ -1,3 +1,5 @@
+// Owns parsed Limitless flash-drain config cached across BLE notifications.
+// Constraint: observe preference toggles on the next packet without prefs().all copies.
 package com.friend.ios.limitless
 
 import com.friend.ios.batch.SingleSlotCache
