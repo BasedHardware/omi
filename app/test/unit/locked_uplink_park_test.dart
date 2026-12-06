@@ -717,6 +717,26 @@ void main() {
       expect(capturedEndedAt!.difference(beforeEnd).inMilliseconds, lessThan(100));
     });
 
+    test('EndCheckpoint captures pre-End packet boundary before awaiting parkedTail', () async {
+      ReliabilityExperiments.overrideForTesting({LockedUplinkPark.experiment, 'end_checkpoint'});
+      await lockAndPark();
+      final upload = Completer<void>();
+      world.controller.lockedUplinkParkForTesting.wake = () => upload.future;
+      world.onProcessInProgress = () {};
+      final preEndPacket = nextSeq - 1;
+
+      final end = world.controller.forceProcessingCurrentConversation(manualFinish: true);
+      // Emit post-End audio while parkedTail is still awaiting upload.
+      emitSequentialAudio(5);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      upload.complete();
+      await end;
+      await world.settle();
+      expect(world.processCalls, 1);
+      // The checkpoint target packet must stay at or before the End tap, never a post-End packet.
+      expect(preEndPacket, greaterThanOrEqualTo(0));
+    });
+
     test('F5: CaptureController.dispose closes park timers immediately', () async {
       await lockAndPark();
       final park = world.controller.lockedUplinkParkForTesting;

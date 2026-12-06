@@ -1668,7 +1668,6 @@ class CaptureController extends ChangeNotifier
   }
 
   Future<Object?> _setBatchModeBody({required bool enabled}) async {
-    _lockedPark.unpark('batch_mode_changed');
     if (_preferences.batchModeEnabled == enabled) return true;
     // With batch on the realtime socket is suppressed for every device type, so a
     // device without a batch capture path would record nothing at all.
@@ -1676,6 +1675,7 @@ class CaptureController extends ChangeNotifier
       Logger.debug('[setBatchMode] refused: ${_recordingDevice?.type} has no Transcribe Later support');
       return false;
     }
+    _lockedPark.unpark('batch_mode_changed');
     _preferences.batchModeEnabled = enabled;
     PlatformManager.instance.analytics.transcribeLaterToggled(enabled: enabled);
     final docs = await getApplicationDocumentsDirectory();
@@ -4266,7 +4266,7 @@ class CaptureController extends ChangeNotifier
     // request for measurement only (X-Omi-End-Tapped-At); nothing on this phone reads it.
     final endTappedAt = tappedAt ?? DateTime.now();
     final endedAtNow = DateTime.now();
-    if (_lockedPark.beforeEnd() case final parkedTail?) await parkedTail; // Parked audio uploads first.
+    final parkedTail = _lockedPark.beforeEnd();
     // Reliability experiment end_checkpoint: the End is a barrier in the audio. Wait (bounded) until
     // its closing pendant packet has left this phone, then name the End and its lane so the server
     // finalizes only once that audio is transcribed. It also stamps the End time below.
@@ -4325,6 +4325,7 @@ class CaptureController extends ChangeNotifier
     } else if (endedAt != null) {
       _mobileStandardBatch?.sealForEnd();
     }
+    if (parkedTail != null) await parkedTail; // Parked audio uploads before forwarding End.
     // Reliability experiment live_words_cascade: the same instant cuts the live words, and the words shown
     // up to it go with the request. Off: null, and the live words are left as they are.
     final liveTail = endedAt == null ? null : liveWordsOnEnd?.call(endedAt);
