@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 
 from config.conversations_v3 import sitdown_at_default_enabled
-from utils.conversations.v3 import policy, sync_repeats
+from utils.conversations.v3 import policy, receipt_copy, sync_repeats
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH, FINISH_STAMP_FIELD
 from utils.speakers.display import outline_speaker_labels
 
@@ -183,8 +183,14 @@ HOLD_UNTIL = '_v3_hold_until'
 # Set by ``stretches`` on the sources of an older stretch it leaves out while that speech settles
 # (``_settle_older``): the commit keeps them pending until then (``preview_wakes``).
 SETTLE_UNTIL = '_v3_settle_until'
-# Set by the loader on a held device-sync source whose pending sibling it could not load or read this pass.
+# Set by ``_settle_older`` on the sources of a stretch whose landing stamp is stored but unreadable: no sync window
+# applies and the stretch keeps main's plan; the pass counts the fallback (``service.reconcile``).
+SETTLE_LANDING_UNREADABLE = '_v3_settle_landing_unreadable'
+# Set by the loader on a held device-sync source whose pending sibling it could not load or read this pass. Its value
+# is SIBLING_BY_WINDOW when only the sync window made the source a seed (no stored wait, past main's lock delay after
+# its landing): that defers a stretch only when the whole stretch waits the window (``_settle_older``).
 UNLOADED_PENDING_SIBLING = '_v3_unloaded_pending_sibling'
+SIBLING_BY_WINDOW = 'window'
 # Set only on the cutting recording: the source IDs whose landing can release the hold.
 HELD_TRANSCRIPTS = '_v3_held_transcripts'
 # Set by the loader on a source whose next capture may still carry the stretch's speech (a rotation, or a seal
@@ -310,6 +316,23 @@ def _held_cuts(members, lines, now, silence_gap, continuity):
     return held
 
 
+def _timed_lines(members):
+    """Recorded-time lines of every member, before duplicate and deletion rules, for receipt matching."""
+    lines = []
+    for row in members:
+        origin = utc(row.get('started_at')) or utc(row.get('recorded_start'))
+        if origin is None:
+            continue
+        for segment in row.get('transcript_segments') or []:
+            text = str(segment.get('text') or '').strip()
+            if text:
+                start = origin + timedelta(seconds=float(segment.get('start') or 0))
+                end = origin + timedelta(seconds=max(float(segment.get('end') or 0), float(segment.get('start') or 0)))
+                lines.append({'start': start, 'end': end, 'text': text, 'conversation_id': row['id']})
+    lines.sort(key=lambda line: (line['start'], line['conversation_id']))
+    return lines
+
+
 def stretches(
     members,
     now,
@@ -321,6 +344,7 @@ def stretches(
     manual_cuts=(),
     continuity=False,
     settle_older=False,
+    settle_now=None,
 ):
     """``manual_cuts`` are owner-level end instants (experiment ``end_open_conversation``); empty is the baseline.
 
@@ -335,13 +359,23 @@ def stretches(
 
     ``settle_older`` (live builder passes, with ``settle_on_landing``): an older stretch of one device's synced old
     speech that has just landed behind that device's newer speech, and that nothing has placed yet, is left out
-    while it settles (``_settle_older``).
+    while it settles (``_settle_older``). ``settle_now`` is the clock that decision reads: the instant the pass took
+    before it read its sources, so a file landing during the pass cannot be released on a deadline it has just moved
+    (default: ``now``).
     """
     lines = []
     seen = []
     starts = []
     covering, spent = [], []  # sync_repeats: lines that may hold a sync line's words; sync lines hidden here
     dedupe_sync_repeats = sync_repeats.enabled()
+    receipt_pairs = receipt_copy.paired_sources(members) if dedupe_sync_repeats else {}
+    unconfirmed = set()
+    if receipt_pairs:
+        # A receipt the matcher corroborates is trimmed word by word (receipt_copy.shown) and leaves the duplicate
+        # rule. An uncorroborated one is dropped only as an exact repeat: a near repeat may hold BLE-gap words.
+        matched = receipt_copy.matched_ids(_timed_lines(members), {row['id']: row for row in members})
+        unconfirmed = receipt_pairs.keys() - matched
+        receipt_pairs = {rid: live for rid, live in receipt_pairs.items() if rid in matched}
     for row in sorted(
         members, key=lambda r: (utc(r.get('started_at')) or utc(r.get('recorded_start')) or now, r['id'])
     ):
@@ -361,14 +395,16 @@ def stretches(
             offset = start - now
             left = bisect_left(starts, offset - timedelta(seconds=20))
             right = bisect_right(starts, offset + timedelta(seconds=20))
-            if any(
+            independent_copy = row['id'] in receipt_pairs
+            if not independent_copy and any(
                 rid != row['id']
                 and start <= o_end + DUPLICATE_OVERLAP_SLACK
                 and end >= o_start - DUPLICATE_OVERLAP_SLACK
                 and (
                     normalized == old
                     or (
-                        min(len(normalized.split()), len(old.split())) >= 6
+                        row['id'] not in unconfirmed
+                        and min(len(normalized.split()), len(old.split())) >= 6
                         and SequenceMatcher(None, normalized, old).ratio() >= 0.92
                     )
                 )
@@ -380,11 +416,12 @@ def stretches(
                     )
                 continue
             position = bisect_right(starts, offset, left, right)
-            starts.insert(position, offset)
-            seen.insert(position, (normalized, start, end, row['id']))
+            if not independent_copy:
+                starts.insert(position, offset)
+                seen.insert(position, (normalized, start, end, row['id']))
             # Only a line this rule kept covers: a live line dropped as another recording's duplicate must
             # not also hide the sync line that kept its speech. A deleted live line still covers its copy.
-            if dedupe_sync_repeats and sync_repeats.covers(segment):
+            if dedupe_sync_repeats and not independent_copy and sync_repeats.covers(segment):
                 covering.append((start, end, text))
             if any(start < utc(span['end']) and end > utc(span['start']) for span in row.get('deleted_spans') or []):
                 if dedupe_sync_repeats and sync_repeats.is_sync(segment):
@@ -410,7 +447,11 @@ def stretches(
     if dedupe_sync_repeats:
         # A device-sync copy re-transcribed with other line breaks: its repeat of these lines is marked hidden
         # (left out of the transcript only) or trimmed to the words only the copy holds.
-        lines = sync_repeats.hide(lines, (sync_repeats.Cover(*entry) for entry in covering), spent=spent)
+        copies = []
+        if receipt_pairs:
+            copies = [line for line in lines if line['conversation_id'] in receipt_pairs]
+            lines = [line for line in lines if line['conversation_id'] not in receipt_pairs]
+        lines = copies + sync_repeats.hide(lines, (sync_repeats.Cover(*entry) for entry in covering), spent=spent)
     lines.sort(key=lambda line: (line['start'], line['conversation_id']))
     groups = []
     native_cuts = {
@@ -477,6 +518,7 @@ def stretches(
     for row in members:
         row.pop(HOLD_UNTIL, None)
         row.pop(SETTLE_UNTIL, None)
+        row.pop(SETTLE_LANDING_UNREADABLE, None)
         row.pop(HELD_TRANSCRIPTS, None)
     held = _held_cuts(members, lines, now, silence_gap, continuity)
     # Experiment end_open_conversation: the End behind an owner-level cut is applied now, not held for a
@@ -650,7 +692,7 @@ def stretches(
             ).encode()
         ).hexdigest()
     if settle_older and settle_on_landing:
-        groups = _settle_older(groups, members, now, silence_gap, lock_delay)
+        groups = _settle_older(groups, members, settle_now or now, silence_gap, lock_delay)
     return groups
 
 
@@ -784,6 +826,19 @@ def _capture_instant(value):
     return clock if clock is not None and EARLIEST <= clock < LATEST else None
 
 
+def settle_older_due(rows, end, lock_delay):
+    """``(deadline, late)`` of a held older device-sync stretch of ``rows`` whose speech ends at ``end``: the one rule
+    the plan (``_settle_older``) and the loader's seed check (``conversations_v3._held_sync_clusters``) share.
+
+    ``late``: its latest valid landing came at least the lock delay after its speech ended (old speech that landed
+    late: a synced backlog). Only then does it wait ``policy.settle_older_wait`` after that landing. A stretch with no
+    valid landing, or one that landed while its speech was still fresh, waits the lock delay as on main. ``deadline``
+    is None when a clock cannot be placed (main's plan)."""
+    landings = [due for row in rows if (due := instant(row.get('v3_speech_landed_at'))) is not None]
+    late = bool(landings) and max(landings) - end >= lock_delay
+    return shifted(max([end, *landings]), policy.settle_older_wait(lock_delay) if late else lock_delay), late
+
+
 def _settle_older(groups, members, now, silence_gap, lock_delay):
     """The stretches to plan now: an older one of old speech that landed recently waits while it settles.
 
@@ -792,12 +847,14 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
     stretch then finished on arrival, and the next file of the same talk, landing a minute later, became a card of
     its own. A stretch of device-sync files from one device, followed by newer speech from that same device, that is
     old by its speech clock but not yet by its landing clock, and whose next silence gap of audio has not landed, is
-    left out until its own lock delay has passed after its last landing, as the newest stretch waits, with its
+    left out until ``policy.settle_older_wait`` (10 minutes, never less than its lock delay) has passed after its last
+    landing (``settle_older_due``; its lock delay when that landing is not late or cannot be read), with its
     sources pending until then (SETTLE_UNTIL); a file landing meanwhile joins it. The stored hold remembers this
     decision when the newer speech leaves the loaded page. A stretch with a pending sibling the loader could not
     load (UNLOADED_PENDING_SIBLING) also waits, bounded by ``policy.TRANSCRIPT_WAIT``, so a saturated page boundary
-    cannot split it. Any other stretch (a live or batch capture, another device's newer speech, a placed, shared,
-    manually ended or capped one) is planned as before.
+    cannot split it; a sibling found only through the sync window (SIBLING_BY_WINDOW) counts for a late stretch alone.
+    Any other stretch (a live or batch capture, another device's newer speech, a placed, shared, manually ended or
+    capped one) is planned as before.
     """
     by_id = {row['id']: row for row in members}
     stretch_of = {}
@@ -831,12 +888,12 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
         end = instant(group['end']) if eligible else None
         # The latest valid landing of its own sources: a stamp out of range is dropped before the maximum, so it
         # cannot hide a valid landing (main's settle_from keeps it).
-        landings = (
-            [due for rid in rids if (due := instant(by_id[rid].get('v3_speech_landed_at'))) is not None]
-            if eligible
-            else []
-        )
-        landing_deadline = shifted(max([end, *landings]), lock_delay) if end is not None else None
+        rows = [by_id[rid] for rid in rids]
+        landing_deadline, late = settle_older_due(rows, end, lock_delay) if end is not None else (None, False)
+        if end is not None and not late:
+            for row in rows:
+                if row.get('v3_speech_landed_at') is not None and instant(row['v3_speech_landed_at']) is None:
+                    row[SETTLE_LANDING_UNREADABLE] = True
         cover_until = shifted(end, silence_gap)
         if end is None or landing_deadline is None or cover_until is None or now - end < lock_delay:
             kept.append(group)
@@ -846,13 +903,17 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
         if (
             sibling_wait is not None
             and now < sibling_wait
-            and any(by_id[rid].get(UNLOADED_PENDING_SIBLING) for rid in rids)
+            # The loader judges each file by its own capture end; the window is the whole stretch's to wait.
+            and any(mark is True or (mark and late) for mark in (row.get(UNLOADED_PENDING_SIBLING) for row in rows))
         ):
             for rid in rids:
                 by_id[rid][SETTLE_UNTIL] = deadline
             continue
-        # Recorded silence after it proves it ended; audio not yet landed may still carry its speech.
-        if now < deadline and not _audio_covers(members, end, cover_until):
+        # Recorded silence after it proves it ended; audio not yet landed may still carry its speech. Its own
+        # recordings' extent past its lines is the next file still joining (its transcript not yet planned), never
+        # silence: only other recordings can cover the gap.
+        others = [row for row in members if row['id'] not in rids]
+        if now < deadline and not _audio_covers(others, end, cover_until):
             for rid in rids:
                 by_id[rid][SETTLE_UNTIL] = deadline
             continue

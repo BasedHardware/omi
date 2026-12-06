@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 from google.cloud import firestore
 import pytest
@@ -146,6 +146,7 @@ class _Redis:
         app_id=None,
         memory_grant_seeded=True,
         auth_context_version=mcp_api_key_db.MCP_API_KEY_AUTH_CONTEXT_VERSION,
+        agent=None,
     ):
         self.auth_context = {
             "user_id": user_id,
@@ -154,12 +155,21 @@ class _Redis:
             "app_id": app_id,
             "memory_grant_seeded": memory_grant_seeded,
             "auth_context_version": auth_context_version,
+            "agent": agent,
         }
         self.cached.append({"hashed_key": hashed_key, **self.auth_context})
         return True
 
     def delete_cached_mcp_api_key_strict(self, _hashed_key):
         self.auth_context = None
+        return True
+
+    def claim_mcp_key_first_use(self, key_id, ttl=None):
+        claimed = getattr(self, "_first_use_claims", set())
+        self._first_use_claims = claimed
+        if key_id in claimed:
+            return False
+        claimed.add(key_id)
         return True
 
 
@@ -242,6 +252,65 @@ def test_legacy_mcp_key_auth_repairs_identity_scopes_and_memory_grant(monkeypatc
     assert grant["write"] is True
     assert "memories.write" in grant["scopes"]
     assert redis.cached[0]["app_id"] == mcp_api_key_db.MCP_DEFAULT_APP_ID
+
+
+def test_first_key_auth_reports_agent_and_first_use_then_cache_keeps_agent(monkeypatch):
+    db = _DB()
+    created_at = datetime(2026, 12, 5, tzinfo=timezone.utc)
+    db.collection("mcp_api_keys").document("muse-key").set(
+        {
+            "id": "muse-key",
+            "user_id": "user-1",
+            "name": "Muse (Omi app)",
+            "hashed_key": "hashed",
+            "key_prefix": "omi_mcp",
+            "created_at": created_at,
+            "last_used_at": None,
+            "app_id": mcp_api_key_db.MCP_DEFAULT_APP_ID,
+            "scopes": ["memories.read"],
+        }
+    )
+    redis = _Redis()
+    monkeypatch.setattr(mcp_api_key_db, "get_firestore_client", lambda: db)
+    monkeypatch.setattr(mcp_api_key_db, "redis_db", redis)
+    monkeypatch.setattr(mcp_api_key_db, "hash_api_key", lambda _secret: "hashed")
+
+    first = mcp_api_key_db.get_user_and_scopes_by_api_key("omi_mcp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    assert first["agent"] == "muse"
+    assert first["first_use"] is True
+    assert first["key_created_at"] == created_at
+    assert redis.cached[0]["agent"] == "muse"
+
+    redis.auth_context = None  # force the Firestore path again: last_used_at is now set
+    second = mcp_api_key_db.get_user_and_scopes_by_api_key("omi_mcp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    assert second["first_use"] is False
+
+
+def test_concurrent_first_auths_report_first_use_once(monkeypatch):
+    db = _DB()
+    db.collection("mcp_api_keys").document("new-key").set(
+        {
+            "id": "new-key",
+            "user_id": "user-1",
+            "name": "Codex (Omi app)",
+            "hashed_key": "hashed",
+            "key_prefix": "omi_mcp",
+            "created_at": datetime(2026, 12, 5, tzinfo=timezone.utc),
+            "last_used_at": None,
+            "app_id": mcp_api_key_db.MCP_DEFAULT_APP_ID,
+            "scopes": ["memories.read"],
+        }
+    )
+    redis = _Redis()
+    monkeypatch.setattr(mcp_api_key_db, "get_firestore_client", lambda: db)
+    monkeypatch.setattr(mcp_api_key_db, "redis_db", redis)
+    monkeypatch.setattr(mcp_api_key_db, "hash_api_key", lambda _secret: "hashed")
+    # A second request that read the key before the first one stamped last_used_at.
+    redis.claim_mcp_key_first_use("new-key")
+
+    result = mcp_api_key_db.get_user_and_scopes_by_api_key("omi_mcp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    assert result["agent"] == "codex"
+    assert result["first_use"] is False
 
 
 def test_stale_cached_mcp_key_auth_repairs_once_and_rewrites_cache(monkeypatch):

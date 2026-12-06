@@ -100,7 +100,7 @@ class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
   @override
   BtDevice? get connectedDevice => null;
 
-  /// A paired wearable by default, so Home's connect-a-device prompt stays out of other layouts.
+  /// A paired wearable by default, so other layouts render with a device.
   BtDevice? paired = BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
 
   @override
@@ -258,8 +258,15 @@ class _LiveCapture extends CaptureProvider {
           localSegmentStore: LocalSegmentStore.disabled(),
         );
 
+  String source = 'omi';
   @override
-  String? get liveCaptureSource => streaming ? 'omi' : null;
+  String? get liveCaptureSource => streaming ? source : null;
+
+  @override
+  bool get showPhoneMicStart => canStartPhoneMic;
+
+  @override
+  bool get canStartPhoneMic => !streaming;
 
   bool streaming = true;
 
@@ -329,7 +336,7 @@ class _LiveCapture extends CaptureProvider {
 
   @override
   Future<void> forceProcessingCurrentConversation(
-      {bool manualFinish = false, String? liveConversationId, int? pendantEndPacket}) async {
+      {bool manualFinish = false, String? liveConversationId, int? pendantEndPacket, DateTime? tappedAt}) async {
     endCalls++;
     endedLiveId = liveConversationId;
     final row = manualFinish ? onManualEnd?.call(liveConversationId) : null;
@@ -743,7 +750,7 @@ LocalRecording _saved(String id, DateTime at, int seconds, LocalRecordingState s
     );
 
 /// Every Home row kind and state at once (SCA-5226): the live row, saved recordings in each state,
-/// conversations transcribing, writing, past their deadline, failed and done, a day's locked
+/// conversations transcribing, writing, still transcribing 90 minutes after they ended, failed and done, a day's locked
 /// conversations as one row, and yesterday. The failed conversation and the waiting and failed
 /// recordings are Activity's; Home shows the rest.
 void _galleryRows(_Home home) {
@@ -766,7 +773,7 @@ void _galleryRows(_Home home) {
           length: const Duration(minutes: 35),
           status: ConversationStatus.processing,
           v3: const ConversationV3Fields(kind: 'conversation', tileState: ConversationTileState.writing)),
-      _conversation('g-overdue', DateTime(2026, 11, 16, 10, 40), 'Budget walkthrough',
+      _conversation('g-long-step', DateTime(2026, 11, 16, 10, 40), 'Budget walkthrough',
           length: const Duration(minutes: 20),
           status: ConversationStatus.processing,
           v3: const ConversationV3Fields(kind: 'conversation', tileState: ConversationTileState.transcribing)),
@@ -784,7 +791,7 @@ void _galleryRows(_Home home) {
 final _gallerySaved = [
   _saved('s-pending', DateTime(2026, 11, 16, 12, 5), 140, LocalRecordingState.pending),
   _saved('s-processing', DateTime(2026, 11, 16, 11, 30), 95, LocalRecordingState.processing,
-      uploadedAt: DateTime(2026, 11, 16, 12, 25)),
+      uploadedAt: DateTime(2026, 11, 16, 11, 45)),
   _saved('s-failed', DateTime(2026, 11, 16, 10, 20), 62, LocalRecordingState.failed),
 ];
 
@@ -806,9 +813,31 @@ void main() {
     VisibilityDetectorController.instance.updateInterval = const Duration(milliseconds: 500);
   });
 
+  // The phone's Start is the device pill's sheet, gated only by the capture layer, so a stale server
+  // row cannot hide it; Home's list just has to hand the live slot to the local microphone.
+  testWidgets('a stale server row gives way to the local microphone, which can still Finish', (tester) async {
+    final home = await _pumpHome(tester, v3: true, prepare: (h) => h.capture.streaming = false);
+    expect(find.byKey(const Key('conversation_tile_live')), findsOneWidget);
+    home.capture
+      ..source = 'phone'
+      ..streaming = true
+      ..ping();
+    await tester.pump();
+    expect(_placeholder, findsOneWidget);
+    expect(find.byKey(const Key('conversation_tile_live')), findsNothing);
+    await _dispose(tester, home);
+  });
+
   testWidgets('v3: one flat list, the conversation in progress on top, tiles show the pipeline', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       final home = await _pumpHome(tester, v3: true);
+      final heading = tester.getRect(find.byType(DateListItem).first);
+      final live = tester.getRect(find.byKey(const ValueKey('live-1')));
+      final prompt = tester.getRect(find.byKey(const ValueKey('today_prompt')));
+      final firstSaved = tester.getRect(find.byKey(const ValueKey('c-call')));
+      expect(heading.bottom, lessThanOrEqualTo(live.top));
+      expect(live.bottom, lessThanOrEqualTo(prompt.top));
+      expect(prompt.bottom, lessThanOrEqualTo(firstSaved.top));
       expect(home.conversationsV3.v3, isTrue);
       expect(home.liveReads, greaterThanOrEqualTo(1));
 
@@ -1927,7 +1956,7 @@ void main() {
     });
   });
 
-  group('connect-a-device prompt', () {
+  group('no connect-a-device banner (the header Connect pill pairs)', () {
     const prompt = 'Pair your Omi and it captures your conversations hands-free, all day.';
     Future<void> pumpWith(WidgetTester tester, void Function(_StubDeviceProvider device) setUp) async {
       final home = await _pumpHome(tester, v3: true, prepare: (home) => setUp(home.device));
@@ -1937,7 +1966,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
     }
 
-    testWidgets('a cold start with a remembered pendant that is off shows no prompt', (tester) async {
+    testWidgets('a cold start with a remembered pendant that is off shows no banner', (tester) async {
       await withClock(Clock.fixed(_now), () async {
         await pumpWith(tester, (device) {
           device.paired = null;
@@ -1947,10 +1976,10 @@ void main() {
       });
     });
 
-    testWidgets('a forgotten device (empty pairing) shows the prompt', (tester) async {
+    testWidgets('a forgotten device (empty pairing) shows no banner either', (tester) async {
       await withClock(Clock.fixed(_now), () async {
         await pumpWith(tester, (device) => device.paired = BtDevice.empty());
-        expect(find.text(prompt), findsOneWidget);
+        expect(find.text(prompt), findsNothing);
       });
     });
   });
@@ -1982,7 +2011,7 @@ void main() {
       );
     }
 
-    testWidgets('Home explains that conversations require a recording device', (tester) async {
+    testWidgets('Home with no recording device shows no pairing banner', (tester) async {
       await withClock(Clock.fixed(_now), () async {
         final palette = OmiColors.active;
         addTearDown(() => OmiColors.active = palette);
@@ -2000,8 +2029,8 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
 
-        expect(find.text('Pair your Omi and it captures your conversations hands-free, all day.'), findsOneWidget);
-        expect(find.text('Connect Device'), findsOneWidget);
+        // No banner: pairing starts from the header's Connect pill.
+        expect(find.text('Pair your Omi and it captures your conversations hands-free, all day.'), findsNothing);
         expect(find.bySemanticsLabel('Start Recording'), findsNothing);
         await shoot(tester, '001-mobile-ios-connect-recording-device');
         await _dispose(tester, home);
@@ -2875,7 +2904,6 @@ void main() {
           expect(v3.finishRow, isNull);
           expect(find.byKey(const Key('home_finishing')), findsNothing);
           expect(find.byType(SnackBar), findsNothing);
-          expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);
           // A failed result is in Activity, not on Home (SCA-5226); neither is the fixture's own failure.
           expect(find.byKey(const Key('conversation_summary_failed_indicator')), findsNothing);
           expect(find.byKey(const ValueKey('live-1')), resultAfterTimeout ? findsOneWidget : findsNothing);
@@ -3145,7 +3173,9 @@ void main() {
         await withClock(Clock.fixed(_now), () async {
           final home = await pumpGallery(tester, brightness);
           expect(_rowIds(tester).first, 'live-1', reason: 'the live row leads Today');
-          expect(find.text('Taking longer than usual'), findsOneWidget);
+          expect(find.text('Taking longer than usual'), findsNothing, reason: 'Home never warns about a running step');
+          // s-processing was uploaded 45 minutes before the clock: past the old 30-minute warning.
+          expect(find.text('Uploaded · processing on Omi'), findsOneWidget);
           expect(find.text('2 recordings waiting'), findsOneWidget);
           // Anything that needs the reader is in Activity (SCA-5226).
           expect(find.text('Vendor call'), findsNothing);

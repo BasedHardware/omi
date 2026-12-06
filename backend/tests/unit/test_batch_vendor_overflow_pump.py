@@ -1,6 +1,7 @@
 """One overflow rule for every recording (SCA-5986): waited GPU units move, oldest first, into
 bounded vendor slots; the breaker reads latency against audio length (synthetic only)."""
 
+import asyncio
 import json
 
 import fakeredis
@@ -8,6 +9,7 @@ import pytest
 
 from config import batch_pipeline_vendor_health as health_config
 from database import batch_pipeline_intake
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_store import AGED_READY_SCAN_LIMIT
 from database import sync_ledger  # noqa: F401  # warm legacy_dark's lazy ledger import outside the call budget
 from testing.pipeline_sim.store import CustomerData, SimStore
@@ -264,7 +266,7 @@ def test_kill_switch_no_slots_or_no_vendor_reads_nothing(store, monkeypatch):
     gpu_unit(store, 'u', OWNERS[0], enqueued_at=NOW - ENTER - 100)
     assert run(store, Outbox(), health(limits={'modulate': 1, 'soniox': 1}), vendors=()).moved == 0
     full = health(limits={'modulate': 1, 'soniox': 1})
-    full.take_slot('modulate', 'other'), full.take_slot('soniox', 'other')
+    full.reserve_slot('modulate', 'other'), full.reserve_slot('soniox', 'other')
     assert run(store, Outbox(), full).scanned == 0  # no free slot: no Firestore read at all
     monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_ENABLED', 'false')
     assert run(store, Outbox(), health()).scanned == 0
@@ -280,7 +282,7 @@ def test_an_overlapping_pass_never_frees_the_slot_a_running_call_holds(store, mo
     h = health(shared=make(), limits={'modulate': 1})
     assert run(store, Outbox(), h, vendors=('modulate',)).moved == 1  # the winner moves u
     assert store.get('jobs', 'u')['state'] == PENDING
-    assert h.take_slot('modulate', 'u')  # the provider delivery adopts u's slot and starts its call
+    assert h.acquire_slot('modulate', 'u', adopt=True)  # the provider delivery adopts u's slot and starts its call
     monkeypatch.setattr(store, 'aged_ready', lambda now, limit: [dict(row) for row in stale])
     loser = run(store, Outbox(), h, vendors=('modulate',))  # the losing pass rolls back after that
     assert loser.moved == 0
@@ -304,7 +306,7 @@ def test_a_stale_rollback_never_deletes_a_successors_slot(store, monkeypatch, ma
         monkeypatch.setattr(store, 'run', real_run)
         clock.now = later  # A's reservation has lapsed
         assert run(store, Outbox(), h, now=later, vendors=('modulate',)).moved == 1  # B moves u
-        assert h.take_slot('modulate', 'u')  # the provider adopts B's slot and starts its call
+        assert h.acquire_slot('modulate', 'u', adopt=True)  # the provider adopts B's slot and starts its call
         return real_run(fn)  # A's move: u is no longer ready, so the CAS fails
 
     monkeypatch.setattr(store, 'run', stalled)
@@ -391,12 +393,14 @@ def test_a_moved_unit_runs_on_its_reserved_slot_and_gives_it_back(store):
 @pytest.mark.parametrize('make', [lambda: vh.MemoryStore(), lambda: vh.RedisStore(fakeredis.FakeRedis())])
 def test_slots_bound_renew_release_and_lapse(make):
     store = make()
-    assert store.take_slot('modulate', 'a', 100.0, 2) and store.take_slot('modulate', 'b', 100.0, 2)
+    assert store.take_slot('modulate', 'a', 100.0, 2)
+    b = store.take_slot('modulate', 'b', 100.0, 2)
+    assert b is not None
     assert not store.take_slot('modulate', 'c', 100.0, 2)
     assert store.take_slot('modulate', 'a', 101.0, 2)  # the holder renews; nothing is counted twice
     assert not store.take_slot('modulate', 'a', 101.0, 2, fresh=True)  # but a fresh take never adopts it
     assert store.slots_in_use('modulate', 101.0) == 2 and store.slots_in_use('soniox', 101.0) == 0
-    store.release_slot('modulate', 'b')
+    store.release_slot_if('modulate', 'b', b)
     assert store.take_slot('modulate', 'c', 102.0, 2)
     # A holder that died gives its slot back at the lease.
     later = 101.5 + vh.SLOT_LEASE_SECONDS  # a (renewed at 101) has lapsed; c (taken at 102) has not
@@ -407,7 +411,7 @@ def test_slots_bound_renew_release_and_lapse(make):
 def test_slots_are_fleet_wide_across_pods():
     server = fakeredis.FakeServer()
     pods = [health(shared=vh.RedisStore(fakeredis.FakeRedis(server=server)), limits={'soniox': 2}) for _ in range(3)]
-    taken = [pod.take_slot('soniox', f'unit-{i}') for i, pod in enumerate(pods)]
+    taken = [pod.reserve_slot('soniox', f'unit-{i}') is not None for i, pod in enumerate(pods)]
     assert taken == [True, True, False]
     assert [pod.free_slots('soniox') for pod in pods] == [0, 0, 0]
 
@@ -421,10 +425,10 @@ def test_slots_fail_closed_without_shared_state_and_open_with_the_kill_switch():
             raise ConnectionError('synthetic redis outage')
 
     broken = health(shared=Broken())
-    assert broken.take_slot('modulate', 'u') is False and broken.free_slots('modulate') == 0
+    assert broken.reserve_slot('modulate', 'u') is None and broken.free_slots('modulate') == 0
     off = health(shared=Broken(), enabled=False)
-    assert off.take_slot('modulate', 'u') is True and off.free_slots('modulate') == 0  # no pump when off
-    assert health().take_slot('gpu', 'u') is True
+    assert off.reserve_slot('modulate', 'u') == vh.NO_LEASE and off.free_slots('modulate') == 0  # no pump when off
+    assert health().reserve_slot('gpu', 'u') == vh.NO_LEASE
 
 
 def test_default_and_configured_limits(monkeypatch):
@@ -448,10 +452,10 @@ class SlotHealth:
     def allows(self, service):
         return True, VendorHealthReason.HEALTHY
 
-    def take_slot(self, service, member):
-        return service not in self.full
+    def acquire_slot(self, service, member, **kwargs):
+        return None if service in self.full else 1.0
 
-    def release_slot(self, service, member):
+    def release_reservation(self, service, member, lease):
         self.released.append(service)
 
     def reserve(self, service, seconds):
@@ -468,7 +472,7 @@ def test_all_vendors_full_waits_pending_without_hold_or_cap_spend(store):
     run(store, Outbox(), health())
     h = SlotHealth(full={'modulate', 'soniox'})
     job = store.get('jobs', 'u')
-    outcome = _stage(store, h)._healthy('u', job, ['modulate', 'soniox'])
+    outcome = _stage(store, h)._healthy('u', job, ['modulate', 'soniox'], {})
     assert (outcome.outcome, outcome.reason) == ('deferred', 'not_due')
     assert NOW + SLOT_RETRY_SECONDS <= outcome.available_at <= NOW + 2 * SLOT_RETRY_SECONDS
     assert h.reserved == [] and store.get('jobs', 'u')['state'] == PENDING  # never held, never capped
@@ -477,13 +481,173 @@ def test_all_vendors_full_waits_pending_without_hold_or_cap_spend(store):
 def test_a_full_vendor_passes_to_the_next_one_with_a_slot(store):
     gpu_unit(store, 'u', OWNERS[0], enqueued_at=NOW - ENTER - 100)
     h = SlotHealth(full={'modulate'})
-    assert _stage(store, h)._healthy('u', store.get('jobs', 'u'), ['modulate', 'soniox']) == 'soniox'
+    assert _stage(store, h)._healthy('u', store.get('jobs', 'u'), ['modulate', 'soniox'], {}) == 'soniox'
     assert h.reserved == ['soniox']
 
 
 class NoAudio:
     def fetch_audio(self, item):
         raise AssertionError('a unit waiting for a slot must not read its audio')
+
+
+class Audio:
+    def fetch_audio(self, item):
+        return b'synthetic'
+
+    def find_recovery_result(self, item, token):
+        return None
+
+
+def overflow_stage(store, clock, shared, artifacts, **kwargs):
+    gpu_unit(store, 'u', OWNERS[0], enqueued_at=NOW - ENTER - 100)
+    h = health(clock, shared=shared, limits={'modulate': 1})
+    assert run(store, Outbox(), h, vendors=('modulate',)).moved == 1
+    stage = ProviderSttStage(
+        store,
+        artifacts,
+        health=h,
+        allowed=lambda *_: True,
+        clock=clock,
+        armed=lambda: False,
+        inspect=lambda *_: (b'synthetic', 30.0, [{'start': 0.0, 'end': 20.0}]),
+        **kwargs,
+    )
+    return h, stage
+
+
+async def run_inline(fn, *args):
+    return fn(*args)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('driver', ['sync', 'async'])
+@pytest.mark.parametrize(
+    'reason,quarantine_fails,expected',
+    [
+        (BatchPrivacyReason.CONVERSATION_DELETED, False, ('discarded', 'privacy_blocked')),
+        (BatchPrivacyReason.CONVERSATION_REDIRECT_CYCLE, False, ('deferred', 'not_due')),
+        (BatchPrivacyReason.CONVERSATION_DELETED, True, ('retry', 'dependency_warming')),
+    ],
+)
+async def test_fetch_privacy_exit_releases_acquired_slot(
+    store, monkeypatch, driver, reason, quarantine_fails, expected
+):
+    fetched = []
+    calls = []
+
+    class FencedAudio:
+        def fetch_audio(self, item):
+            fetched.append(item.segment_id)
+            assert h.free_slots('modulate') == 0
+            raise BatchPrivacyBlocked(reason)
+
+    def quarantine(*_):
+        if quarantine_fails:
+            raise RuntimeError('synthetic quarantine failure')
+
+    monkeypatch.setattr(store, 'quarantine_fenced', quarantine)
+    h, stage = overflow_stage(store, Clock(), vh.MemoryStore(), FencedAudio(), stt=lambda *a, **k: calls.append(a))
+    outcome = stage.run('u') if driver == 'sync' else await stage.run_async('u', run_inline)
+    assert (outcome.outcome, outcome.reason) == expected
+    assert fetched == ['u'] and calls == []
+    assert 'provider_intent' not in store.get('jobs', 'u')
+    assert h.reserve_slot('modulate', 'next') is not None
+
+
+@pytest.mark.parametrize('make', [lambda: vh.MemoryStore(), lambda: vh.RedisStore(fakeredis.FakeRedis())])
+def test_late_prepare_cleanup_does_not_release_a_successor(store, make):
+    clock = Clock()
+
+    class FencedAudio:
+        def fetch_audio(self, item):
+            clock.now += vh.SLOT_LEASE_SECONDS + 1
+            assert h.reserve_slot('modulate', 'u') is not None
+            raise BatchPrivacyBlocked(BatchPrivacyReason.CONVERSATION_REDIRECT_CYCLE)
+
+    h, stage = overflow_stage(store, clock, make(), FencedAudio())
+    assert stage.run('u').outcome == 'deferred'
+    assert h.reserve_slot('modulate', 'next') is None
+
+
+@pytest.mark.parametrize('make', [lambda: vh.MemoryStore(), lambda: vh.RedisStore(fakeredis.FakeRedis())])
+def test_same_clock_adoption_and_renewal_fence_the_previous_owner(make):
+    h = health(shared=make(), limits={'modulate': 1})
+    pump_lease = h.reserve_slot('modulate', 'u')
+    provider_lease = h.acquire_slot('modulate', 'u', adopt=True)
+    assert pump_lease is not None and provider_lease is not None and pump_lease != provider_lease
+    assert h.acquire_slot('modulate', 'u', expected_lease=pump_lease) is None
+    renewed = h.acquire_slot('modulate', 'u', expected_lease=provider_lease)
+    assert renewed is not None and renewed != provider_lease
+    h.release_reservation('modulate', 'u', pump_lease)
+    h.release_reservation('modulate', 'u', provider_lease)
+    assert h.reserve_slot('modulate', 'next') is None
+    h.release_reservation('modulate', 'u', renewed)
+    assert h.reserve_slot('modulate', 'next') is not None
+
+
+@pytest.mark.asyncio
+async def test_cancelled_waiter_releases_plan_returned_by_executor(store):
+    prepared = asyncio.Event()
+    return_prepared = asyncio.Event()
+    releasing = asyncio.Event()
+    allow_release = asyncio.Event()
+    calls = []
+    h, stage = overflow_stage(store, Clock(), vh.MemoryStore(), Audio(), stt=lambda *a, **k: calls.append(a))
+
+    async def run_sync(fn, *args):
+        if fn == stage._release_call_slot:
+            releasing.set()
+            await allow_release.wait()
+        result = fn(*args)
+        if stage._prepare in args:
+            prepared.set()
+            await return_prepared.wait()
+        return result
+
+    delivery = asyncio.create_task(stage.run_async('u', run_sync))
+    try:
+        await asyncio.wait_for(prepared.wait(), timeout=5)
+        delivery.cancel()
+        return_prepared.set()
+        await asyncio.wait_for(releasing.wait(), timeout=5)
+        delivery.cancel()
+        await asyncio.sleep(0)
+        assert not delivery.done()
+        assert h.reserve_slot('modulate', 'next') is None
+    finally:
+        return_prepared.set()
+        allow_release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(delivery, timeout=5)
+    assert calls == [] and h.reserve_slot('modulate', 'next') is not None
+
+
+@pytest.mark.asyncio
+async def test_duplicate_and_cancellation_leave_slot_while_vendor_unwinds(store):
+    entered = asyncio.Event()
+    finish = asyncio.Event()
+    calls = []
+
+    async def vendor(*args, **kwargs):
+        calls.append(kwargs['service'])
+        entered.set()
+        await finish.wait()
+
+    h, stage = overflow_stage(store, Clock(), vh.MemoryStore(), Audio(), stt_async=vendor)
+    delivery = asyncio.create_task(stage.run_async('u', run_inline))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        duplicate = await stage.run_async('u', run_inline)
+        assert (duplicate.outcome, duplicate.reason) == ('deferred', 'lease_held')
+        delivery.cancel()
+        await asyncio.sleep(0)
+        assert not delivery.done()
+        assert calls == ['modulate'] and h.reserve_slot('modulate', 'next') is None
+    finally:
+        finish.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(delivery, timeout=5)
+    assert h.reserve_slot('modulate', 'next') is not None
 
 
 @pytest.mark.parametrize('armed', [True, False], ids=['armed', 'unarmed'])
@@ -493,8 +657,9 @@ def test_a_unit_with_no_free_slot_waits_before_reading_its_audio(store, armed):
     gpu_unit(store, 'u', OWNERS[0], enqueued_at=NOW - ENTER - 100)
     h = health(limits={'modulate': 1, 'soniox': 1})
     assert run(store, Outbox(), h, vendors=('modulate',)).moved == 1
-    h.release_slot('modulate', 'u')
-    assert h.take_slot('modulate', 'other') and h.take_slot('soniox', 'other')
+    # Let the pump lease expire, then occupy both slots with unrelated work.
+    h.clock.now += vh.SLOT_LEASE_SECONDS
+    assert h.reserve_slot('modulate', 'other') and h.reserve_slot('soniox', 'other')
     stage = ProviderSttStage(
         store, NoAudio(), allowed=lambda *_: True, health=h, clock=Clock(NOW + 5), armed=lambda: armed
     )
@@ -504,20 +669,22 @@ def test_a_unit_with_no_free_slot_waits_before_reading_its_audio(store, armed):
     assert store.get('jobs', 'u')['state'] == PENDING and 'provider_intent' not in store.get('jobs', 'u')
 
 
-def test_a_unit_that_left_the_stage_gives_its_slot_back(store):
+def test_a_unit_that_left_the_stage_leaves_unowned_reservation_to_expire(store):
     gpu_unit(store, 'u', OWNERS[0], enqueued_at=NOW - ENTER - 100)
     h = health(limits={'modulate': 1})
     assert run(store, Outbox(), h, vendors=('modulate',)).moved == 1 and h.free_slots('modulate') == 0
     store.run(lambda tx: tx.put('jobs', 'u', {**tx.get('jobs', 'u'), 'state': 'committed'}))  # purged or settled
     outcome = ProviderSttStage(store, NoAudio(), health=h, clock=Clock(NOW + 5)).run('u')
     assert (outcome.outcome, outcome.reason) == ('done', 'superseded')
+    assert h.free_slots('modulate') == 0
+    h.clock.now += vh.SLOT_LEASE_SECONDS
     assert h.free_slots('modulate') == 1
 
 
 def test_serving_slots_fail_closed_without_a_shared_store():
     serving = vh.VendorHealthService(shared=None, fleet_slots=True, background=False)
-    assert serving.take_slot('modulate', 'u') is False and serving.free_slots('modulate') == 0
-    assert vh.VendorHealthService(shared=None, background=False).take_slot('modulate', 'u') is True
+    assert serving.reserve_slot('modulate', 'u') is None and serving.free_slots('modulate') == 0
+    assert vh.VendorHealthService(shared=None, background=False).reserve_slot('modulate', 'u') is not None
 
 
 def test_a_serving_service_without_redis_grants_no_slot_or_pump_token(monkeypatch):
@@ -534,7 +701,7 @@ def test_a_serving_service_without_redis_grants_no_slot_or_pump_token(monkeypatc
         pods.append(vh.get_vendor_health())
     assert pods[0] is not pods[1] and all(pod.shared is None for pod in pods)
     for pod in pods:
-        assert pod.take_slot('modulate', 'u') is False and pod.free_slots('modulate') == 0
+        assert pod.reserve_slot('modulate', 'u') is None and pod.free_slots('modulate') == 0
         assert pod.try_overflow_pump(pump.PUMP_INTERVAL_SECONDS) is False
 
 
@@ -546,7 +713,7 @@ def test_a_cap_refusal_gives_the_slot_back(store):
     gpu_unit(store, 'u', OWNERS[0], enqueued_at=NOW - ENTER - 100)
     run(store, Outbox(), health())
     h = Capped()
-    outcome = _stage(store, h)._healthy('u', store.get('jobs', 'u'), ['modulate'])
+    outcome = _stage(store, h)._healthy('u', store.get('jobs', 'u'), ['modulate'], {})
     assert outcome.outcome == 'deferred' and store.get('jobs', 'u')['state'] == 'vendor_held'
     assert 'modulate' in h.released
 

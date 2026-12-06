@@ -90,12 +90,15 @@ class Instance:
     def metrics(self) -> dict:
         return get_json(self.port, '/harness/metrics')
 
-    def fault(self, name: str, on: bool) -> None:
+    def fault(self, name: str, on: bool, content: str = 'on') -> None:
         path = Path(self.faults[name])
         if on:
-            path.write_text('on')
+            path.write_text(content)
         else:
             path.unlink(missing_ok=True)
+
+    def attempts(self) -> dict:
+        return get_json(self.port, '/harness/attempts')
 
     def signal(self, number: int) -> None:
         os.kill(self.pid, number)
@@ -128,6 +131,8 @@ class World:
     # Rule batch_scan_pace: on for every account or off, and the pace an instance of this world uses.
     pace: bool = False
     pace_seconds: float | None = None
+    # Rule batch_followup_recent_read: on for every account or off.
+    recent: bool = False
 
     @property
     def spec(self) -> dict:
@@ -138,6 +143,7 @@ class World:
             'rules': list(self.rules),
             'pace': self.pace,
             'pace_seconds': self.pace_seconds,
+            'recent': self.recent,
             'settings': self.settings,
         }
 
@@ -145,7 +151,8 @@ class World:
         index = len(self.instances)
         name = f'instance-{index}'
         files = {
-            key: str(self.dir / f'{name}.fault-{key}') for key in ('newest_fail', 'stall_followups', 'pause_passes')
+            key: str(self.dir / f'{name}.fault-{key}')
+            for key in ('newest_fail', 'stall_followups', 'pause_passes', 'fail_first_close', 'stall_in_claim')
         }
         config = {
             'world': self.spec,
@@ -153,7 +160,15 @@ class World:
             'port': port or free_port(),
             'tick': self.tick,
             'out': str(self.dir / f'{name}.json'),
-            'faults': {**files, **{key: value for key, value in (faults or {}).items() if key == 'wake_settle'}},
+            'faults': {
+                **files,
+                **{
+                    key: value
+                    for key, value in (faults or {}).items()
+                    if key
+                    in ('wake_settle', 'backoff_base', 'discover_first_close', 'lease_ttl', 'time_scale', 'claim_lease')
+                },
+            },
         }
         for key in files:
             if (faults or {}).get(key):
@@ -236,6 +251,13 @@ class World:
             return os.path.exists(worker.config['ready'])
 
         wait_for(ready, seconds, f'{self.name}/{worker.name} to seed and start its pump')
+
+    def route_wakes(self, mode: str = 'random', ports: list[int] | None = None) -> None:
+        """From now on the worker sends its commit wakes this way (``worker.wake_sender``), until told otherwise."""
+        target = self.dir / 'go.wake'
+        scratch = self.dir / 'go.wake.tmp'
+        scratch.write_text(json.dumps({'mode': mode, 'ports': ports}))
+        scratch.replace(target)
 
     def go(self, gate: str = '') -> float:
         """Start the worker's admission plan (or its ``gate`` part). Returns the wall time it counts from, about."""
@@ -386,17 +408,23 @@ class Stack:
         rules=(),
         pace: bool = False,
         pace_seconds: float | None = None,
+        recent: bool = False,
         settings: dict | None = None,
         tick: float | None = None,
     ) -> World:
-        made = World(self, name, tuple(rules), dict(settings or {}), tick, pace=pace, pace_seconds=pace_seconds)
+        made = World(
+            self, name, tuple(rules), dict(settings or {}), tick, pace=pace, pace_seconds=pace_seconds, recent=recent
+        )
         made.project = f'demo-push-{name}-{self.run}'
         made.dir = self.root / name
         made.dir.mkdir(parents=True, exist_ok=True)
         for left in made.dir.iterdir():
-            # A reused ``PUSH_CHAIN_DIR``: no readiness, state, gate or fault file of an earlier run.
+            # A reused ``PUSH_CHAIN_DIR``: no readiness, state, gate or fault file of an earlier run,
+            # and no once-per-upload fault markers.
             if left.is_file():
                 left.unlink()
+            elif left.is_dir() and left.name.endswith('.d'):
+                shutil.rmtree(left, ignore_errors=True)
         with self._lock:
             made.redis_db = len(self.worlds) + 1
             self.worlds.append(made)

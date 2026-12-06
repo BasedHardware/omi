@@ -1,6 +1,6 @@
 {
   "name": "sync_files_after_newer_speech",
-  "description": "Device sync, synthetic. F1 lands at 5270 s while the newer conversation L is still unlocked. L locks at 5315 s and leaves the page. An empty sync wakes the builder at 5370 s, then a new capture lands before F2 at 5461 s. F1 must stay unplaced across those passes. F2 extends the deadline from 5570 s to 5761 s, when both files must appear in one conversation with notes.",
+  "description": "Device sync, synthetic. F1 lands at 5270 s while the newer conversation L is still unlocked. L locks at 5315 s and leaves the page. An empty sync wakes the builder at 5370 s, then a new capture lands before F2 at 5461 s. F1 must stay unplaced across those passes. F2 extends the deadline from 5870 s (F1's landing + the 10-minute sync window) to 6061 s, when both files must appear in one conversation with notes.",
   "env": {"CONVERSATIONS_V3_SETTLE_OLDER_OWNERS": "*"},
   "origins": [{"id": "O", "source": "omi"}, {"id": "Other", "source": "phone"}],
   "recordings": [
@@ -50,9 +50,9 @@
     {"at": 5371, "label": "no_partial_after_newer_locks", "conversation_of": "F1", "holders": 0},
     {"at": 5460, "label": "no_partial_after_next_capture", "conversation_of": "F1", "holders": 0},
     {"at": 5571, "label": "first_deadline_extended", "conversation_of": "F1", "holders": 0},
-    {"at": 5760, "label": "no_first_file_before_deadline", "conversation_of": "F1", "holders": 0},
-    {"at": 5760, "label": "no_second_file_before_deadline", "conversation_of": "F2", "holders": 0},
-    {"at": 5761.001, "label": "combined_card_at_deadline", "conversation_of": "F1", "recordings": ["F1", "F2"], "visible": true, "on_home": true, "has_notes": true, "holders": 1},
+    {"at": 6060, "label": "no_first_file_before_deadline", "conversation_of": "F1", "holders": 0},
+    {"at": 6060, "label": "no_second_file_before_deadline", "conversation_of": "F2", "holders": 0},
+    {"at": 6061.001, "label": "combined_card_at_deadline", "conversation_of": "F1", "recordings": ["F1", "F2"], "visible": true, "on_home": true, "has_notes": true, "holders": 1},
     {"label": "older_talk_one_conversation", "conversation_of": "F1", "recordings": ["F1", "F2"], "visible": true, "has_notes": true, "holders": 1},
     {"label": "newer_talk_apart", "conversation_of": "L", "recordings": ["L"], "visible": true, "holders": 1},
     {"no_hidden_with": "F2"}

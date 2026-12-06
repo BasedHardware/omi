@@ -16,24 +16,61 @@ recordings saved on this phone, held audio and pending deletes. The page turns e
 | Saved recording | `RecordingListItem` | A recording from this phone while it is being sent or the server is processing it. |
 | Locked | `HomeLockedRowView` | A day's conversations and held audio over the plan's limit, as one row with their count and Unlock. |
 
-One prompt sits above the list at most: payment, then firmware, then voice profile,
-then Review (`HomePromptSlot`). When none of those applies, the slot may hold the
-quiet-payer row ("No recordings in 5 days", `QuietPayerRow`), which decides for itself.
+Today holds at most one prompt after Live or Finishing and before saved conversations: payment, then firmware, then voice profile,
+then the device guide, new-owner reminder, free minutes running out, then Review (`HomePromptSlot`). When none of those applies,
+the slot can show Connect an Agent (`HomeAgentCard`), followed by "No recordings in 5 days" (`QuietPayerRow`) if the agent card is hidden.
+A visible prompt can open Today when there are no recordings today. An empty slot leaves no heading.
+
+The voice and device guide use the same dismissible setup row. Answering or closing voice setup frees the row for “How to Use Your Omi” when a supported pendant is connected. The guide appears during the first 72 hours of a confirmed trial, at most once per day, or once after more than 30 days away. Opening or closing it retires that reminder on this phone.
+
+The free-minutes row (`FreeMinutesRow`, "150 of 300 free minutes used") shows to a free Omi
+owner at 50% and again at 70% of the month's cloud minutes. It is a plain row on the page, not a
+card. The server decides who sees it and what it says: the subscription read carries an optional
+`free_minutes_warning` object (`backend/utils/free_minutes_warning.py`), and the row shows only
+from that object after a successful read. No object, an older server or a failed read: no row.
+
+- The server sends it only to a free owner with no billing relationship of any kind (no Stripe
+  customer, no Google Play purchase bound, granted, on hold or pending), no payment issue and
+  nothing held, on a plan allowance with minutes left.
+- `used_seconds` and `limit_seconds` are the seconds live and batch admission count. When the
+  response's own allowance says something else (the funded legacy speech figure), nothing is sent.
+- `period_end` is the usage month of that same usage read (the start of the next UTC month) and
+  `as_of` is the server's clock at the read. The row shows `period_end` as a local day and times
+  its end from the read (`period_end - as_of`), not from the phone's date. When it passes, the row
+  leaves and one read follows; a failed read shows nothing.
+- The phone adds only what the server cannot know: Google Play telling this phone the trial is
+  used, recordings waiting in the cloud (`cloud_held_audio`), and Omi ownership: an Omi among the
+  wearables saved on this phone, whichever is selected, or a conversation an Omi captured.
+
+Upgrade opens the native plans sheet directly, never an experiment's paywall page, because the
+sheet has a code entry right above its paid button ("Have a code?" with no card where the server
+offers it, the promo code field otherwise). Upgrade or the X puts that step away for the
+month, stored on this phone by account and usage month. Writes run one at a time per account and
+each stores the newest answer, so a slow or failed write never lowers a stored step. It never
+shows within `PaywallPacing.window` of a paywall, leaves when one appears, and waits while the
+automatic Home trial offer is pending. A surface that decides to open a paywall holds the screen
+until that paywall appears (`PaywallPacing.present`), so the row and an automatic offer
+(`ValueMomentPaywall`) never open in the same moment. Once the row has been seen, an automatic
+offer waits for a later session, except the offer at the cap. A checkout opened from it that the
+reader leaves, or that fails, closes the plans sheet back to Home
+(`PaywallCheckout.singleOfferSources`). At the limit the locked row and the cap offer take over.
 
 ## Rules
 
 - Days are newest first; rows within a day are newest first by start time.
-- A step that runs past its deadline says "Taking longer than usual", never "failed"
-  (`HomeDeadlines`: 15 minutes for a conversation step, measured from when it finished;
-  30 minutes for a saved recording the server accepted). Server work has no client timeout.
+- A row whose step is still running says that step ("Transcribing…", "Writing summary…",
+  "Uploaded") however long it takes, and never shows a warning (David, 2026-12-02): a slow step
+  gives the reader nothing to do, and a rewrite that starts when late audio lands is not late.
+  The same rows on the day, episode and tasks lists follow this rule too. Server work has no
+  client timeout; a step that fails leaves Home for Activity.
 - Home holds what is capturing, in progress, done or locked. Anything that needs the reader
   is in Activity instead (`ActivityPage`):
   - **Needs attention** lists a failed conversation with Try Again (`NeedsAttentionSection`).
   - **On this phone** lists recordings kept only on this phone, waiting to be transcribed or
     that could not be sent, in the same rows Home uses, with Transcribe all
     (`OnThisPhoneSection`).
-- The bell's warning dot lights for a failed conversation until Activity has shown it, and
-  for as long as any recording is only on this phone (it may be the only copy).
+- The Activity row in Settings → Notifications & Display shows a warning dot until Activity has shown a failed
+  conversation. The dot also stays lit while a recording exists only on this phone (it may be the only copy).
 - A row that fails while Home is on screen leaves with one toast, "Couldn't finish …", whose
   View opens Activity.
 - Live, Finishing up…, saved recordings and locked rows show only in Home's own view: no

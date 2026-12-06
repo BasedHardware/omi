@@ -584,3 +584,21 @@ def test_census_window_rejects_an_inverted_window():
         pass
     else:  # pragma: no cover - the assertion is the contract
         raise AssertionError('inverted window must be rejected')
+
+
+def test_queue_age_uses_latest_proven_reopen_and_skips_truncated_history():
+    from database.pipeline_ledger import _queue_admitted_at
+
+    assert _queue_admitted_at({'admitted_at': 100, 'entered_at': 190}) == 100
+    reopened = {
+        'admitted_at': 100,
+        'terminal_reason': 'failed:other',
+        'entered_at': 210,
+        'transitions': [
+            {'stage': 'failed:other', 'at': 150},
+            {'stage': 'sealed', 'at': 200},
+            {'stage': 'noted', 'at': 210},
+        ],
+    }
+    assert _queue_admitted_at(reopened) == 200
+    assert _queue_admitted_at({**reopened, 'transitions': reopened['transitions'][1:]}) is None

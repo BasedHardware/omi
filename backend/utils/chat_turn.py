@@ -5,11 +5,11 @@ from utils.messaging import app_awareness
 from utils.messaging.projection import surface_runtime
 from utils.messaging.contracts import ReentryEvent
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any, Mapping, cast
 import logging
 import asyncio
-import time
+from contextlib import aclosing
 import json
 import uuid
 import base64
@@ -19,8 +19,7 @@ from utils.executors import db_executor, llm_executor, run_blocking
 from utils.messaging.receipt_presentation import app_receipt_text
 from utils.chat_citations import resolve_conversation_citations
 from fastapi import HTTPException
-from fastapi.responses import StreamingResponse
-from starlette.concurrency import iterate_in_threadpool
+from utils.closing_streaming_response import ClosingStreamingResponse, closing_async_stream
 import database.chat as chat_db
 import database.notifications as notification_db
 from utils.chat_session_target import resolve_chat_target
@@ -68,14 +67,12 @@ class TurnOptions:
     app_id: str | None = None
     platform: str | None = None
     headers: Mapping[str, str] = field(default_factory=dict)
-    app_store: Any = None
-    app_lease: str | None = None
     request: Any = None  # Optional analytics context; never required by background callers.
 
 
 class MobileReplySink:
     def response(self, stream, *, media_type):
-        return StreamingResponse(stream, media_type=media_type)
+        return ClosingStreamingResponse(stream, media_type=media_type)
 
 
 def _mobile_chat_stream_succeeded(frame: str) -> bool:
@@ -254,11 +251,11 @@ def _required_chat_quota_provider() -> str | None:
     return 'anthropic' if get_chat_agent_route() == CHAT_AGENT_ROUTE_DIRECT else None
 
 
-def _run_chat_turn(uid, surface, session, message, reply_sink, *, principal, options=None):
+def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, options=None):
     """Shared turn preparation, quota, persistence and SSE producer; no Request required.
 
     Synchronous preparation must run on db_executor for background async callers.
-    The returned iterator must be consumed inside the caller's surface lease.
+    Channel workers consume the iterator inside their surface lease.
     """
     principal.authorize(uid)
     options = options or TurnOptions()
@@ -541,8 +538,9 @@ def _run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opt
             # Accept only once the response body is consumed, and pair every
             # accepted server journey even if stream setup fails before its body try.
             journey_attempt = JourneyAttempt('chat_response')
-            async for chunk in generate_stream_body(journey_attempt):
-                yield chunk
+            async with aclosing(generate_stream_body(journey_attempt)) as body:
+                async for chunk in body:
+                    yield chunk
         except (asyncio.CancelledError, GeneratorExit):
             if journey_attempt is not None and not journey_attempt.finished:
                 journey_attempt.finish('cancelled')
@@ -561,24 +559,13 @@ def _run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opt
 
     async def generate_stream_body(journey_attempt):
         callback_data = {}
-        app_context = None
-        app_store = None
-        if runtime is None and chat_session is not None and cohort_enabled(uid):
-            app_runtime, app_store, _ = await app_awareness.prepare(
-                uid, chat_session, messages, principal, store=options.app_store, token=options.app_lease
-            )
-            if app_runtime is not None:
-                app_context = surface_runtime.set(app_runtime)
         answered = False
         stream_exhausted = False
         streamed_terminal_error = False
         chat_tz = None
-        if data.time_zone:
-            chat_tz = await run_blocking(
-                db_executor, notification_db.sync_user_time_zone_from_client, uid, data.time_zone
-            )
-        # Set usage context for streaming (can't use 'with' across yields)
-        usage_token = set_usage_context(uid, Features.CHAT)
+        app_context = None
+        app_store = None
+        usage_token = None
 
         async def emit_done_frame(response: str) -> str:
             """Persist a terminal answer. Typed stream errors stay failed for journey/fallback SLIs.
@@ -649,7 +636,17 @@ def _run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opt
             return f"done: {encoded_response}\n\n"
 
         try:
-            async for chunk in execute_chat_stream(
+            if data.time_zone:
+                chat_tz = await run_blocking(
+                    db_executor, notification_db.sync_user_time_zone_from_client, uid, data.time_zone
+                )
+            if runtime is None and chat_session is not None and cohort_enabled(uid):
+                app_runtime, app_store = await app_awareness.prepare(uid, chat_session, principal)
+                if app_runtime is not None:
+                    app_context = surface_runtime.set(app_runtime)
+            # Set usage context for streaming (can't use 'with' across yields)
+            usage_token = set_usage_context(uid, Features.CHAT)
+            producer = execute_chat_stream(
                 uid,
                 messages,
                 app,
@@ -662,19 +659,21 @@ def _run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opt
                 client_tz=chat_tz,
                 device_tool_names=set(data.device_tools or ()),
                 shaped_invocation=True,
-            ):
-                if chunk:
-                    if chunk.startswith('error: '):
-                        streamed_terminal_error = True
-                    msg = chunk.replace("\n", "__CRLF__")
-                    yield f'{msg}\n\n'
-                else:
-                    response = callback_data.get('answer')
-                    if response:
-                        # This is the furthest server-observable client boundary:
-                        # a yielded terminal frame is not a client-render acknowledgement.
-                        yield await emit_done_frame(response)
-                        answered = True
+            )
+            async with closing_async_stream(producer):
+                async for chunk in producer:
+                    if chunk:
+                        if chunk.startswith('error: '):
+                            streamed_terminal_error = True
+                        msg = chunk.replace("\n", "__CRLF__")
+                        yield f'{msg}\n\n'
+                    else:
+                        response = callback_data.get('answer')
+                        if response:
+                            # This is the furthest server-observable client boundary:
+                            # a yielded terminal frame is not a client-render acknowledgement.
+                            yield await emit_done_frame(response)
+                            answered = True
 
             if not answered:
                 # Prefer a staged typed answer (timeout / gateway) even if the producer
@@ -721,7 +720,8 @@ def _run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opt
             await _release_chat_quota_question_best_effort(uid, idempotency_key=quota_idempotency_key)
             raise
         finally:
-            reset_usage_context(usage_token)
+            if usage_token is not None:
+                reset_usage_context(usage_token)
             if app_context is not None:
                 surface_runtime.reset(app_context)
             if not journey_attempt.finished:
@@ -772,72 +772,3 @@ def _assert_target_surface(surface, session, runtime):
         raise HTTPException(status_code=404, detail='Chat session not found')
     if runtime is not None and runtime.session_id and (not session or session['id'] != runtime.session_id):
         raise PermissionError('Turn targets a different surface session')
-
-
-class _LeasedReplySink:
-    def __init__(self, delegate, store, uid, token):
-        self.delegate, self.store, self.uid, self.token = delegate, store, uid, token
-
-    def release_after_interruption(self):
-        try:
-            self.store.release(self.uid, 'app', self.token)
-        except PermissionError:
-            logger.info('App turn lease already taken over during cleanup')
-        except Exception as error:
-            # Cleanup must preserve the preparation or streaming failure.
-            logger.warning('App turn lease cleanup failed error_type=%s', type(error).__name__)
-
-    def response(self, stream, *, media_type):
-        async def leased():
-            source = stream if hasattr(stream, '__aiter__') else iterate_in_threadpool(stream)
-            finished = False
-            try:
-                async for frame in source:
-                    yield frame
-                finished = True
-            finally:
-                if finished:
-                    await run_blocking(db_executor, self.store.release, self.uid, 'app', self.token)
-                else:
-                    # A stopped or failed reply (client Stop, or a new message replacing it) must
-                    # free the turn now, not when the lease goes stale. Submitted rather than
-                    # awaited: this runs while the stream is being cancelled.
-                    from utils.executors import submit_with_context  # lazy: tests stub utils.executors
-
-                    submit_with_context(db_executor, self.release_after_interruption)
-
-        return self.delegate.response(leased(), media_type=media_type)
-
-
-# A message sent right after Stop races the stopped turn's lease release, which runs
-# once the server notices the disconnect. Wait briefly before answering 409.
-APP_TURN_ACQUIRE_ATTEMPTS = 4
-APP_TURN_ACQUIRE_WAIT_SECONDS = 0.25
-
-
-def _acquire_app_turn(uid, sleep=time.sleep):
-    for attempt in range(APP_TURN_ACQUIRE_ATTEMPTS):
-        try:
-            return app_awareness.acquire(uid)
-        except RuntimeError:
-            if attempt + 1 == APP_TURN_ACQUIRE_ATTEMPTS:
-                raise HTTPException(status_code=409, detail='A chat turn is already running') from None
-            sleep(APP_TURN_ACQUIRE_WAIT_SECONDS)
-    raise AssertionError('unreachable')
-
-
-def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, options=None):
-    principal.authorize(uid)
-    options = options or TurnOptions()
-    if surface == 'app' and cohort_enabled(uid):
-        store, lease = _acquire_app_turn(uid)
-        if store is not None:
-            options = replace(options, app_store=store, app_lease=lease)
-            leased_sink = _LeasedReplySink(reply_sink, store, uid, lease)
-            try:
-                return _run_chat_turn(uid, surface, session, message, leased_sink, principal=principal, options=options)
-            except Exception:
-                # Preparation failed before the stream could own cleanup.
-                leased_sink.release_after_interruption()
-                raise
-    return _run_chat_turn(uid, surface, session, message, reply_sink, principal=principal, options=options)

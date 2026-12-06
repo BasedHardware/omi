@@ -44,7 +44,7 @@ WINDOW = timedelta(seconds=10)
 # to") seconds apart, while a re-transcribed copy repeats whole clauses.
 MIN_REPEAT_WORDS = 6
 MIN_KEPT_WORDS = 3
-_WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)*", re.UNICODE)
+WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)*", re.UNICODE)
 _CUT = ' … '
 
 
@@ -82,7 +82,7 @@ def _timed_phrases(start: datetime, end: datetime, tokens: list[str]) -> list[tu
 
 
 def _tokens(text: str) -> list[str]:
-    return [match.group().lower() for match in _WORD.finditer(text or '')]
+    return [match.group().lower() for match in WORD.finditer(text or '')]
 
 
 class Cover:
@@ -123,6 +123,11 @@ def _trimmed(line: dict, words: list[re.Match], kept: list[tuple[int, int]]) -> 
         pieces.append(text[left:right])
     shown = _CUT.join(pieces)
     return {**line, 'text': shown, 'segment': dict(line['segment'], text=shown)}
+
+
+def trim_to_words(line, words, kept):
+    runs = _runs(kept, True)
+    return _trimmed(line, words, runs) if runs else {**line, HIDDEN: True}
 
 
 class _Occurrence:
@@ -196,7 +201,7 @@ def _streams(lines: list[dict]) -> list[list[dict]]:
 
 def _repeated(stream: list[dict], index: _Index, quiet: bool) -> tuple[list[tuple[int, re.Match]], list[bool]]:
     """Per word of ``stream`` (its lines' words in order): whether it is part of a repeat; spends what it repeats."""
-    words = [(owner, match) for owner, line in enumerate(stream) for match in _WORD.finditer(line['text'])]
+    words = [(owner, match) for owner, line in enumerate(stream) for match in WORD.finditer(line['text'])]
     tokens = [match.group().lower() for _, match in words]
     times: list[float] = []
     for line in stream:

@@ -1,13 +1,8 @@
 import struct
-from typing import Any, List, Optional
+from importlib import import_module
+from typing import Any, List
 
-try:
-    import opuslib
-except Exception as e:
-    opuslib = None
-    _opus_import_error: Optional[Exception] = e
-else:
-    _opus_import_error = None
+opuslib: Any = None
 
 # Opus encoding constants
 OPUS_SAMPLE_RATE = 16000
@@ -17,11 +12,16 @@ OPUS_FRAME_SIZE = OPUS_SAMPLE_RATE * OPUS_FRAME_DURATION_MS // 1000  # 320 sampl
 
 
 def _get_opuslib() -> Any:
+    global opuslib
     if opuslib is None:
-        raise RuntimeError(
-            'Opus support requires opuslib and the native libopus library. '
-            'Install the OS-level Opus package before encoding or decoding .opus audio.'
-        ) from _opus_import_error
+        # Storage and packet inspection are shared by runtimes without native Opus.
+        try:
+            opuslib = import_module('opuslib')
+        except Exception as exc:
+            raise RuntimeError(
+                'Opus support requires opuslib and the native libopus library. '
+                'Install the OS-level Opus package before encoding or decoding .opus audio.'
+            ) from exc
     return opuslib
 
 

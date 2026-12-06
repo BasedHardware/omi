@@ -9,6 +9,13 @@ class AppLocalizationsSl extends AppLocalizations {
   AppLocalizationsSl([String locale = 'sl']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Deli poročila o zanesljivosti snemanja';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Podpori Omi pošljite čase snemanja, stanje nalaganja in stanje naprave, da lahko razišče manjkajoče posnetke. Poročila ne vsebujejo zvoka ali prepisov.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Seja je potekla — znova se prijavite.';
 
   @override
@@ -216,6 +223,36 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'Dotakni se sinhroniziranja za začetek';
+
+  @override
+  String get pendantStopQuestionTitle => 'Zakaj ste prenehali nositi obesek?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Neprijetno za nošenje';
+
+  @override
+  String get pendantStopReasonHabit => 'Pozabljam ga ali pa mi ni uspelo vzpostaviti navade';
+
+  @override
+  String get pendantStopReasonCharging => 'Polnjenje je neprijetno';
+
+  @override
+  String get pendantStopReasonValue => 'Ni dovolj uporaben';
+
+  @override
+  String get pendantStopReasonDevice => 'Težava z napravo';
+
+  @override
+  String get pendantStopReasonOther => 'Drugo';
+
+  @override
+  String get pendantStopOptionalNote => 'Dodaj opombo (neobvezno)';
+
+  @override
+  String get pendantStopSendNote => 'Pošlji opombo';
+
+  @override
+  String get pendantStopQuestionThanks => 'Hvala za vaše povratne informacije';
 
   @override
   String get pendantNotConnected => 'Obesek ni priključen. Povežite se za sinhroniziranje.';
@@ -1424,9 +1461,6 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'Omi je brezplačen. Ponudniku transkripcije plačate neposredno vi.';
-
-  @override
-  String get freeMinutesMonth => '300 brezplačnih minut/mesec vključenih. Neomejeno z ';
 
   @override
   String get omiUnlimited => 'Omi Unlimited';
@@ -9171,8 +9205,10 @@ class AppLocalizationsSl extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinhronizacija je za kratek čas ustavljena — samodejno se bo nadaljevala';
 
   @override
-  String get syncCardBackendBusy =>
-      'Strežniki Omi so obremenjeni — vaši posnetki se bodo sinhronizirali, ko se sprosti zmogljivost';
+  String get syncCardBackendBusy => 'Nalaganje je za zdaj zaustavljeno';
+
+  @override
+  String get syncCardPausedOnPhone => 'Vaš zvok je shranjen v tem telefonu.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Trenutne različice vdelane programske opreme ni mogoče določiti';
@@ -11749,12 +11785,6 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Izberi ljudi';
-
-  @override
-  String get cleanUpEllipsis => 'Počisti…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -11949,6 +11979,19 @@ class AppLocalizationsSl extends AppLocalizations {
   @override
   String siriShortcutsSearchHint(String searchPhrase) {
     return ' Lahko rečete tudi «$searchPhrase for what I did today».';
+  }
+
+  @override
+  String get updateOmi => 'Posodobi Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Različica $version je pripravljena';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version je pripravljen';
   }
 
   @override
@@ -13289,6 +13332,9 @@ class AppLocalizationsSl extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Najnovejši modeli umetne inteligence';
 
   @override
+  String get paywallTrialProofLabel => 'Kaj pravijo ljudje';
+
+  @override
   String get paywallTrialFeatureAsk => 'Neomejeno Ask Omi';
 
   @override
@@ -13329,10 +13375,6 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get connectAnAgent => 'Poveži agenta';
-
-  @override
-  String get connectAnAgentSubtitle =>
-      'Pridobite poziv za nastavitev za Claude, ChatGPT, Codex ali katerega koli agenta';
 
   @override
   String syncCardSyncingAmount(String amount) {
@@ -13382,7 +13424,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Zvočne datoteke';
 
   @override
-  String get syncDetailsServerJobs => 'Opravila strežnika (končana / skupaj)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Naložene datoteke, ki čakajo na rezultate';
 
   @override
   String get syncDetailsCopy => 'Kopiraj podrobnosti za podporo';
@@ -13569,28 +13611,6 @@ class AppLocalizationsSl extends AppLocalizations {
   String get activityAttentionSemantics => 'Dejavnost, zahteva pozornost';
 
   @override
-  String get connectAgentHeadline => 'Uporabljajte svoj spomin Omi v ChatGPT in svojih agentih UI';
-
-  @override
-  String get connectAgentIntro => 'Povežite se enkrat. Nato jih sprašujte o svojih pogovorih, spominih in nalogah.';
-
-  @override
-  String get connectAgentOneTap => 'Z enim dotikom';
-
-  @override
-  String get connectAgentComputerAgents => 'Agenti z lastnim računalnikom';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'Kopirajte en poziv. Omi ustvari ključ samo za tega agenta in ga varno pošlje.';
-
-  @override
-  String get connectAgentOtherAgent => 'Drug agent';
-
-  @override
-  String get connectAgentKeyActive => 'Ključ je aktiven';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'Nazadnje uporabljeno: $time';
   }
@@ -13608,26 +13628,13 @@ class AppLocalizationsSl extends AppLocalizations {
   String get connectChatGptTitle => 'Povežite ChatGPT';
 
   @override
-  String get connectChatGptSubtitle =>
-      'Traja približno 30 sekund. Odobrite v ChatGPT in deluje v telefonu in računalniku.';
-
-  @override
   String get connectChatGptStepOpen => 'Odpremo Omi v ChatGPT';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPT se odpre neposredno na strani aplikacije Omi.';
 
   @override
   String get connectChatGptStepApprove => 'Tapnite »Poveži«, nato se prijavite v Omi';
 
   @override
-  String get connectChatGptStepApproveBody => 'Uporabite isti račun kot tukaj.';
-
-  @override
   String get connectChatGptStepReturn => 'Vrnite se v Omi';
-
-  @override
-  String get connectChatGptStepReturnBody => 'Povezavo preverimo samodejno.';
 
   @override
   String get openChatGpt => 'Odpri ChatGPT';
@@ -13665,24 +13672,9 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'Prilepite en poziv. $name nastavi Omi na svojem računalniku.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle => 'Prilepite en poziv. Vaš agent nastavi Omi na svojem računalniku.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return 'Ključ »$name« je ustvarjen';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'Poziv vsebuje enkratno povezavo, ne samega ključa. Odpre se enkrat in poteče v 1 uri. Ključ lahko tukaj kadar koli prekličete.';
-
-  @override
-  String get connectAgentPreparing => 'Ustvarjanje ključa in varne povezave…';
 
   @override
   String get connectAgentPrepareFailed => 'Ključa ni bilo mogoče ustvariti. Preverite povezavo in poskusite znova.';
@@ -13691,16 +13683,8 @@ class AppLocalizationsSl extends AppLocalizations {
   String get copyPrompt => 'Kopiraj poziv';
 
   @override
-  String get connectAgentNewLink => 'Je povezava potekla? Ustvarite novo';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name je povezan';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$name ima ključ Omi. Prekličite ga, da prekinete dostop. Znova se lahko povežete kadar koli.';
   }
 
   @override
@@ -13714,41 +13698,10 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'Vprašaj o tem pogovoru';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'Odpre ChatGPT s pripravljenim vprašanjem. Pogovor poišče prek Omi, zato vam prepisa ni treba prilepiti.';
-
-  @override
-  String get askYourQuestion => 'Vaše vprašanje';
-
-  @override
-  String get askSuggestFollowUp => 'Pripravi osnutek nadaljnjega e-poštnega sporočila iz tega pogovora.';
-
-  @override
-  String get askSuggestCommitments => 'K čemu sem se zavezal v tem pogovoru?';
-
-  @override
-  String get askSuggestDoc => 'Spremeni ta pogovor v kratek dokument.';
-
-  @override
-  String get askInChatGpt => 'Vprašaj ChatGPT';
-
-  @override
-  String get copyForAnyApp => 'Kopiraj za katero koli aplikacijo';
-
-  @override
-  String get askConnectChatGptFirst => 'Enkrat povežite ChatGPT, da ga lahko sprašujete o svojih pogovorih.';
-
-  @override
   String get reconnect => 'Znova poveži';
 
   @override
   String get chatGptNeedsReconnect => 'Potreben je dodatni dostop. Znova poveži za popravilo.';
-
-  @override
-  String get connectAgentWaiting => 'Čakamo, da agent uporabi svoj ključ';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -15331,6 +15284,27 @@ class AppLocalizationsSl extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString brezplačnih minut',
+      one: '$limitString brezplačne minute',
+    );
+    return 'Porabljenih $usedString od $_temp0';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Ponastavitev $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'Porabili ste $minutes minut tega meseca';
   }
@@ -15678,6 +15652,24 @@ class AppLocalizationsSl extends AppLocalizations {
       'Nekateri posnetki so še na vaši napravi. Počakajte, da se dokonča sinhroniziranje s telefonom, nato pa začnite posodobitev.';
 
   @override
+  String get deleteFromServerTitle => 'Izbrišem povsod?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Ta posnetek je naložen, vendar še ni prepisan. Z brisanjem se trajno izbriše tudi kopija na Omijevih strežnikih, zato ne bo nikoli prepisan. Tega ni mogoče razveljaviti.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Že prepisano. Če ga želite odstraniti, izbrišite njegov pogovor.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Obdelava tega posnetka se bo nadaljevala. Pogovor lahko izbrišeš, ko se prikaže.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Brisanje tukaj odstrani kopijo s telefona. Pogovori že prepisanih posnetkov se ohranijo.';
+
+  @override
   String get batteryRestartToRefresh => 'Ponovno zaženite Omi, da osvežite podatke';
 
   @override
@@ -15718,17 +15710,6 @@ class AppLocalizationsSl extends AppLocalizations {
   String get storageNotUploadedTitle => 'Še ni naloženo';
 
   @override
-  String get storageOnThisPhone => 'Na tem telefonu';
-
-  @override
-  String get storageOnYourOmi => 'Na vašem Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Na tem telefonu $phone · Na vašem Omi $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Z brisanjem se ta zvok trajno izgubi.';
 
   @override
@@ -15742,11 +15723,6 @@ class AppLocalizationsSl extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Odstrani kopijo že prepisanega zvoka na tem telefonu. Vaši pogovori ostanejo ohranjeni.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Izbriši $duration zvoka?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16177,28 +16153,13 @@ class AppLocalizationsSl extends AppLocalizations {
   String get connectClaudeTitle => 'Poveži Claude';
 
   @override
-  String get connectClaudeSubtitle =>
-      'Traja približno minuto. Omi enkrat dodaš v Claude, nato pa deluje v telefonu in računalniku.';
-
-  @override
   String get connectClaudeStepCopy => 'Kopiramo povezavo do strežnika Omi';
-
-  @override
-  String get connectClaudeStepCopyBody => 'Povezava bo v odložišču, ko se odpre Claude.';
 
   @override
   String get connectClaudeStepAdd => 'Prilepi jo v povezovalnik po meri';
 
   @override
-  String get connectClaudeStepAddBody =>
-      'Claude odpre obrazec »Dodaj povezovalnik po meri«. Poimenuj ga Omi in prilepi povezavo.';
-
-  @override
   String get connectClaudeStepApprove => 'Tapni Dodaj, nato Poveži in se prijavi v Omi';
-
-  @override
-  String get connectClaudeStepApproveBody =>
-      'Uporabi isti račun kot tukaj, nato se vrni. Povezavo bomo preverili samodejno.';
 
   @override
   String get connectClaudeOpen => 'Kopiraj povezavo in odpri Claude';
@@ -16214,32 +16175,9 @@ class AppLocalizationsSl extends AppLocalizations {
       'Claude ne bo več mogel dostopati do tvojih spominov, pogovorov ali nalog v Omi.';
 
   @override
-  String get connectAiPromptTitle => 'Uporabljaj Omi z AI-jem, ki ga že uporabljaš';
-
-  @override
-  String get connectAiPromptSubtitle => 'Poveži enkrat, nato sprašuj o svojih pogovorih, spominih in nalogah.';
-
-  @override
-  String get connectAiPromptChatGptDetail => 'En dotik';
-
-  @override
-  String get connectAiPromptClaudeDetail => 'Približno minuta';
-
-  @override
-  String get connectAiPromptNoAiTools => 'Ne uporabljam orodij AI';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'Če Claude zahteva OAuth Client ID, vnesi $clientId, polje za skrivni ključ odjemalca pa pusti prazno.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return 'Povežeš se lahko kadar koli v Nastavitvah › $destination.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor in drugi';
 
   @override
   String get connectAiPromptGearHint => 'ChatGPT, Claude ali svoje agente lahko povežeš kadar koli v Nastavitvah.';
@@ -16261,4 +16199,659 @@ class AppLocalizationsSl extends AppLocalizations {
   String paywallTrialFirstChargeOn(String date) {
     return 'Če začnete danes, prva bremenitev okoli $date';
   }
+
+  @override
+  String get storageDeleteFromPhone => 'Izbriši s tega telefona';
+
+  @override
+  String get storageDeleteFromOmi => 'Izbriši z vašega Omi';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Izbriši $duration s tega telefona?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Izbriši $duration z vašega Omi?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Vaše naprave';
+
+  @override
+  String get pairingYourDevicesHint => 'Tapnite napravo, ki jo želite povezati.';
+
+  @override
+  String get pairingDeviceNearby => 'V bližini';
+
+  @override
+  String get pairingDeviceNotNearby => 'Ni v bližini';
+
+  @override
+  String get pairingDeviceChecking => 'Preverjanje…';
+
+  @override
+  String get pairingDeviceCurrent => 'Trenutna naprava';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Povezava ni uspela';
+
+  @override
+  String get pairingDeviceOptions => 'Možnosti naprave';
+
+  @override
+  String get pairingRemoveDevice => 'Odstrani iz Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Te naprave ni bilo mogoče odstraniti. Poskusite znova ali jo odstranite v Nastavitve > Omi > Dodatki.';
+
+  @override
+  String get pairingPairNewDevice => 'Seznani novo napravo';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Ni na seznamu? Vklopite jo, pridržite blizu telefona in jo nato seznanite kot novo napravo.';
+
+  @override
+  String get voiceSetupTitle => 'Naučite Omi prepoznavati glasove';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total končano';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Prepoznavanje glasu je vklopljeno';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Glasovi, ki jih Omi prepozna: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Vaš glas';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi prepozna vaš glas';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Tako vas Omi nikoli ne bo zamenjal za koga drugega';
+
+  @override
+  String get voiceSetupCloudAudio => 'Zvok v oblaku';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Posnetki se shranjujejo, da se Omi lahko uči iz njih';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi se glasove uči iz shranjenih posnetkov';
+
+  @override
+  String get voiceSetupRemember => 'Zapomnite si glasove oseb, ki jih označite';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi shrani kratek vzorec glasu vsake osebe, ki jo označite';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi shrani kratek vzorec glasu, ko nekoga označite';
+
+  @override
+  String get voiceSetupTurnOn => 'Vklopite';
+
+  @override
+  String get voiceSetupTeach => 'Naučite Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Vklopite shranjevanje glasov, da bo Omi naslednjič prepoznal osebo $name.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Zvok v oblaku je izklopljen';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi se glasove uči iz shranjenih posnetkov. Vklopite zvok v oblaku, da bo Omi prepoznal osebo $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Glas ni shranjen';
+
+  @override
+  String get personVoiceSection => 'Glas';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi prepozna glas osebe $name';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi se uči glasu osebe $name…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Še ni vzorca glasu';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Označite osebo $name v pogovoru in Omi bo shranil kratek vzorec njenega glasu.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Še približno $seconds s razločnega govora od $name bo dovolj.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi potrebuje tudi vzorec glasu osebe $name. Najprej dokončajte nastavitev glasu na strani Osebe.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi potrebuje tudi vzorec glasu osebe $name. Označite jo v pogovoru.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Vseh ni bilo mogoče izbrisati: izbrisanih $deleted/$total. Poskusite znova izbrisati preostale.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi trenutno snema pogovor. Končajte ga in Omi ga bo kot običajno shranil, nato pa prisluhnil vašemu glasu.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Končajte pogovor in naučite Omi';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Pogovora ni bilo mogoče končati. Poskusite znova.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'V pogovoru izgovorite ime nekoga in Omi se bo naučil prepoznati glas te osebe';
+
+  @override
+  String get storageOnThisPhone => 'Na tem telefonu';
+
+  @override
+  String get storageOnYourOmi => 'Na vašem Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Na tem telefonu $phone · Na vašem Omi $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Izbriši $duration zvoka?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration v telefonu';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Prekoračena je mesečna omejitev minut v oblaku. Telefon brezplačno prepiše posnetke med polnjenjem.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Prepisovanje v tem telefonu…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Pripravljanje prepisa v telefonu';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Povežite se z Wi-Fi, da nastavite prepisovanje v telefonu';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Ta telefon ne more prepisati posnetka. Uporabite minute za ta mesec ali nadgradite paket.';
+
+  @override
+  String get processOnPhoneNow => 'Obdelaj zdaj v telefonu';
+
+  @override
+  String get useThisMonthsMinutes => 'Uporabi minute za ta mesec';
+
+  @override
+  String get phoneKeptUploadStarted => 'Nalaganje z uporabo minut za ta mesec';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration čaka';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'Obdelava zdaj porabi minute za ta mesec, najprej najnovejše posnetke.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Obdelava';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Obdelava $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Obdelava $processed. Za $left je zmanjkalo minut za ta mesec.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Za ta mesec ni več minut';
+
+  @override
+  String get heldProcessNothingWaiting => 'Nič ne čaka na obdelavo';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Čakanje na obnovitev minut';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Brezplačna obdelava po obnovitvi minut $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Brezplačna obdelava po $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Brezplačna obdelava po obnovitvi minut $date. Posnetek obdelaj zdaj z minutami za ta mesec ali nadgradi paket.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Brezplačna obdelava po $date ali nadgradi paket za takojšnjo obdelavo';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'Prenesi samo med polnjenjem';
+
+  @override
+  String get onDeviceModelChoice => 'Model';
+
+  @override
+  String get onDeviceModelChoiceBody => 'Vsak model podpira različne jezike. Prenese se samo model, ki ga uporabljaš.';
+
+  @override
+  String get onDeviceModelAuto => 'Samodejno';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Samodejno ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Izbere model za jezik tvoje transkripcije. Uporabljaš $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 evropskih jezikov, vključno z angleščino, španščino, francoščino, nemščino, italijanščino, portugalščino, poljščino, nizozemščino, ruščino in ukrajinščino.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Kitajščina, kantonščina, japonščina, korejščina in angleščina.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Skoraj 100 jezikov. Uporabi ta model, če drugi ne podpirajo tvojega jezika.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Skoraj 100 jezikov. Manjši in hitrejši, vendar manj natančen.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Ta telefon ima manj kot 6 GB pomnilnika, zato uporablja Whisper base namesto večjih modelov.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Zamenjam govorni model?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Trenutni model bo izbrisan s tega telefona, prenesen pa bo $model ($size).';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Zamenjaj';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Za posodobitev postavite Omi na polnilnik. Podatek o bateriji je morda zastarel.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Povezovanje še poteka · držite napravo poleg telefona';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Tapnite za ponovni poskus';
+
+  @override
+  String get pairingStopConnecting => 'Ustavite povezovanje';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Ni v bližini ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Čas snemanja';
+
+  @override
+  String get recapRecordedExplainer => 'Govor, posnet v pogovorih tega povzetka.';
+
+  @override
+  String get recapScreenTimeTitle => 'Čas pred zaslonom';
+
+  @override
+  String get recapScreenTimeExplainer => 'Iz Omi za Mac. Premori, daljši od 5 minut, niso upoštevani.';
+
+  @override
+  String get recapNoMemories => 'V tem povzetku ni novih spominov.';
+
+  @override
+  String get recapNoTasks => 'V tem povzetku ni novih nalog.';
+
+  @override
+  String get newOwnerOfferTitle => 'Preden odideš';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Pridobi prvo leto Omi Pro po enkratni ceni za nove lastnike.';
+
+  @override
+  String get newOwnerOfferPeriod => 'za prvo leto';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Nato $regular/leto. Prekliči kadar koli.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Ponudba se konča $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Izkoristi ponudbo';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Danes bo bremenjeno $price. Naročnina se podaljša po $regular/leto, razen če prekličeš v »Nastavitve > Načrt in uporaba«.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Prvo leto Pro za $price do $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Zadnji dan cene za nove lastnike';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Cena $price za prvo leto Pro se konča $date';
+  }
+
+  @override
+  String get connectAgentAdd => 'Dodaj agenta';
+
+  @override
+  String get connectAgentAddTitle => 'Dodaj agenta';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, moj pomočnik …';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Vnesite ime za agenta.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Uporabite največ $max znakov.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Uporabite ime brez »(Omi app)«.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'Agent z imenom $name je že povezan. Raje ga odprite s seznama.';
+  }
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Ključ kopiran. Prilepite ga samo v skrivni trezor vašega agenta, nato pa počistite odložišče.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Kopirati sam ključ?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Kdokoli s tem ključem lahko bere vaše spomine in pogovore v Omi, dokler ga ne prekličete. Prilepite ga samo v skrivni trezor agenta $name, nikoli v pogovor.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Kopiraj ključ';
+
+  @override
+  String get connectAgentKeyWhat => 'Ključ';
+
+  @override
+  String get connectAgentYourAgents => 'Drugi agenti';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'Odklopiti $name?';
+  }
+
+  @override
+  String get connectMuseStepPrompt => 'Prilepite poziv v Muse';
+
+  @override
+  String get connectMuseStepClientId => 'Vnesite ID odjemalca Omi';
+
+  @override
+  String get connectMuseStepApprove => 'Odprite povezavo in se prijavite v Omi';
+
+  @override
+  String get connectMuseCopyClientId => 'Kopiraj ID odjemalca';
+
+  @override
+  String get connectMuseClientIdWhat => 'ID odjemalca';
+
+  @override
+  String get homeAgentCardTitle => 'Povežite z Omi orodja AI, ki jih že uporabljate';
+
+  @override
+  String get onboardingAiToolsTitle => 'Kateri AI uporabljate?';
+
+  @override
+  String get onboardingAiToolsOther => 'Drugo';
+
+  @override
+  String get connectAgentAgents => 'Agenti';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Čakanje na povezavo';
+
+  @override
+  String get connectAgentLinkOnce => 'Povezava deluje samo enkrat in poteče čez 1 uro.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Nova povezava';
+
+  @override
+  String get onboardingAiToolsNone => 'Ne uporabljam orodij AI';
+
+  @override
+  String get onboardingAiToolsPick => 'Izberite eno, da ga povežete z Omi.';
+
+  @override
+  String get deviceLinkNotConnected => 'Ni priključen';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Ni priključen od $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device ni v bližini';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Približajte ga ali preverite, ali je napolnjen';
+
+  @override
+  String get connectAgentIntroTitle => 'Povežite Omi s svojimi agenti umetne inteligence';
+
+  @override
+  String get onboardingAiToolsMemoryTitle => 'Dajte svoji umetni inteligenci spomin';
+
+  @override
+  String get onboardingAgentExample1 => 'Priya želi račun za Halvorsen do četrtka. Naj ga pripravim?';
+
+  @override
+  String get onboardingAgentExample2 => 'Marko želi v torek ob 10. govoriti o cenah. Pošljem vabilo?';
+
+  @override
+  String get onboardingAgentExample3 => 'Dana pravi, da je podaljšanje odvisno od popravka uvajanja. Sestavim odgovor?';
+
+  @override
+  String get onboardingAgentExample4 => 'Lena pravi, da bo srečanje ekipe v Ashevillu. Naj zamenjam hotel?';
+
+  @override
+  String get onboardingAgentExample5 => 'Joon rabi varnostni vprašalnik pred klicem z Acme. Ga začnem izpolnjevati?';
+
+  @override
+  String get onboardingAgentExample6 => 'Ines pravi, da uprava želi podatke o odhodih strank, ne prihodkih. Predelam?';
+
+  @override
+  String get onboardingAgentExample7 => 'Tom je vajin sestanek prestavil na sredo. Prej želi osnutek načrta.';
+
+  @override
+  String get onboardingAgentExample8 => 'Kenji želi do 14. na seznamu za razgovor le pet imen. Jih izberem?';
+
+  @override
+  String get onboardingAgentExample9 => 'Ben po klicu čaka na vaš odgovor o ceni pilotnega projekta. Ga sestavim?';
+
+  @override
+  String get onboardingAgentExample10 => 'Rosina ekipa pred ponedeljkovim pregledom rabi pisni načrt migracije.';
+
+  @override
+  String get onboardingAgentExample11 => 'Mia ima v soboto rojstni dan. Omenila je modro jakno. Jo poiščem?';
+
+  @override
+  String get onboardingAgentExample12 => 'Babica bo junija stara 90 let. Naj vas tisti teden spomnim na klic?';
+
+  @override
+  String get onboardingAgentExample13 => 'Jonah za rojstni dan želi komplet za izdelavo rdečega robota. Ga poiščem?';
+
+  @override
+  String get onboardingAgentExample14 => 'Keiko nastopa v četrtek ob 18. Naj prestavim vaš klic ob isti uri?';
+
+  @override
+  String get onboardingAgentExample15 => 'Ravijeva sestra pride v petek. Želite ideje za večerjo za štiri?';
+
+  @override
+  String get onboardingAgentExample16 => 'Obletnico imate 14. Omenili ste, da si Maren želi gramofon.';
+
+  @override
+  String get onboardingAgentExample17 => 'Hana želi vaš recept za droži. Ga pošljem?';
+
+  @override
+  String get onboardingAgentExample18 => 'Mama bo aprila stara 60 let. Naj začnem načrtovati pot v Kjoto?';
+
+  @override
+  String get onboardingAgentExample19 => 'Noor ste obljubili fotografije z bajrama. Jih pošljem zdaj?';
+
+  @override
+  String get onboardingAgentExample20 => 'Dev pristane v petek ob 9.40. Naj v koledar dodam, da ga greste iskat?';
+
+  @override
+  String get onboardingAgentExample21 => 'Vodovodar pride v torek med 8. in 12. Naj rezerviram dopoldne?';
+
+  @override
+  String get onboardingAgentExample22 =>
+      'Mehanik pravi, da bo menjava zavor stala 640 \$ in je rok marec. Vas spomnim?';
+
+  @override
+  String get onboardingAgentExample23 =>
+      'Ga. Okafor pravi, da je rok za oddajo obrazca za izlet v ponedeljek. Vas spomnim?';
+
+  @override
+  String get onboardingAgentExample24 => 'Najemnina s 1. 2. naraste na 1.850 \$. Preverim datum obvestila?';
+
+  @override
+  String get onboardingAgentExample25 => 'Zmanjkalo vam je jajc in ovsenega mleka. Oboje dodam na seznam?';
+
+  @override
+  String get onboardingAgentExample26 => 'Uradnik pravi, da vam potni list poteče maja. Začnem postopek za novega?';
+
+  @override
+  String get onboardingAgentExample27 => 'Ura klavirja bo odslej ob četrtkih ob 16.15. Prilagodim ure prevzemov Maye?';
+
+  @override
+  String get onboardingAgentExample28 => 'Biscuit mora na cepljenje 3. marca. Rezerviram termin?';
+
+  @override
+  String get onboardingAgentExample29 => 'Urad za dovoljenja se ob petkih zapre ob 16. Greste raje v četrtek?';
+
+  @override
+  String get onboardingAgentExample30 => 'Računovodja želi potrdila do 31. januarja. Ustvarim mapo?';
+
+  @override
+  String get onboardingAgentExample31 => 'Omenili ste učenje portugalščine. Bi ji namenili 10 minut na dan?';
+
+  @override
+  String get onboardingAgentExample32 => 'Ramen na Peti ulici je po vašem najboljši v mestu. Lokacija je shranjena.';
+
+  @override
+  String get onboardingAgentExample33 => 'Ta teden ste trikrat omenili maraton. Želite načrt treninga?';
+
+  @override
+  String get onboardingAgentExample34 => 'Trije so priporočili isto knjigo o Kjotu. Zdaj je na vašem bralnem seznamu.';
+
+  @override
+  String get onboardingAgentExample35 => 'Očeta morate poklicati nazaj. Rezerviram 20 minut v nedeljo?';
+
+  @override
+  String get onboardingAgentExample36 => 'Vaša ideja s poti domov je shranjena: majhna knjižnica v avli.';
+
+  @override
+  String get onboardingAgentExample37 => 'V četrtek želite Mayo vprašati o službi. Pripravim zapiske za pogovor?';
+
+  @override
+  String get onboardingAgentExample38 => 'Povzetek predavanja: tri glavne ideje in vaše vprašanje. Ga želite?';
+
+  @override
+  String get onboardingAgentExample39 => 'Pri večerji ste rekli, da je bila Lizbona leta 2019, ne 2018. Preverim?';
+
+  @override
+  String get onboardingAgentExample40 => 'Med sprehodom ste Jen obljubili recept. Ga pošljem zdaj?';
+
+  @override
+  String get onboardingAgentExample41 => 'Hči je trikrat vprašala o Luni. Želite odgovor, primeren zanjo?';
+
+  @override
+  String get onboardingAgentExample42 => 'Izvajalcu pravite »tisti s kombijem«. Želite njegovo številko?';
+
+  @override
+  String get onboardingAgentExample43 => 'Na hodniku ste rekli: »Proračun še enkrat v četrtek.« Dodam v koledar?';
+
+  @override
+  String get onboardingAgentExample44 => 'V soboto naj bi tekli 5 km. Še velja? Vas spomnim ob 6.30?';
+
+  @override
+  String get onboardingAgentExample45 => 'Ani ste povedali, da odpade pot v Berlin. Sprostim rezervacijo hotela?';
+
+  @override
+  String get onboardingAgentExample46 => 'Tajska restavracija se zapre ob 22. Zdaj je 21.40. Naj pokličem?';
+
+  @override
+  String get onboardingAgentExample47 => 'Omenili ste, da bazilika vene. Nastavim opomnik za zalivanje?';
 }

@@ -1,3 +1,5 @@
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_core_platform_interface/test.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -10,6 +12,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/activity/activity_page.dart';
 import 'package:omi/pages/settings/settings_drawer.dart';
 import 'package:omi/pages/settings/settings_search_index.dart';
 import 'package:omi/providers/capture_provider.dart';
@@ -194,6 +197,7 @@ void main() {
       'settings_group_privacy',
       'settings_row_memories',
       'settings_row_goals',
+      'settings_row_people',
       'settings_group_help',
       'settings_row_feedback', // where Intercom is supported (the host test is)
       'settings_group_developer',
@@ -213,6 +217,7 @@ void main() {
       en.dataAndPrivacy,
       en.memories,
       en.goals,
+      en.people,
       en.helpAndAbout,
       en.feedbackBug,
       en.developerSettings,
@@ -296,11 +301,15 @@ void main() {
       SettingsDestination.language,
       SettingsDestination.customVocabulary,
       SettingsDestination.voiceProfile,
-      SettingsDestination.people,
       SettingsDestination.deleteAccount,
     ];
     for (final destination in wasOnProfile) {
       expect(keyDepth['settings_row_${destination.name}'], 1, reason: '${destination.name} stays one tap deep');
+    }
+    // People was on Profile too, and moved up onto the sheet (2026-12-01); Recording keeps its row.
+    const promotedToSheet = {SettingsDestination.people: 'settings_row_people'};
+    for (final entry in promotedToSheet.entries) {
+      expect(keyDepth[entry.value], 0, reason: '${entry.key.name} is on the sheet');
     }
 
     // Every Profile row title, by its visible English text, is still one tap below the sheet.
@@ -322,9 +331,11 @@ void main() {
     // The rest of the old destinations are pages that did not move: Creator Payouts is inside
     // Developer Settings, still one tap below its (unchanged) top-level row.
     final covered = {
+      SettingsDestination.activity,
       ...wasOnSheet.keys,
       ...movedOffSheet,
       ...wasOnProfile,
+      ...promotedToSheet.keys,
       SettingsDestination.creatorPayouts,
       // New child of Integrations. task_delivery_test.dart verifies its localized
       // search destination and opens the real TaskIntegrationsPage with zero tasks.
@@ -366,7 +377,8 @@ void main() {
       en.voiceResponseMode,
       en.conversationTimeout,
     ]);
-    expect(pageTitles['settings_page_notifications'], [en.notifications, en.conversationDisplay, en.appearance]);
+    expect(pageTitles['settings_page_notifications'],
+        [en.activity, en.notifications, en.conversationDisplay, en.appearance]);
     expect(pageTitles['settings_page_privacy'], [en.dataProtection, en.exportAllData, en.importData]);
     expect(pageTitles['settings_page_help'], [en.helpCenter, en.whatsNew]);
   });
@@ -381,6 +393,38 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('settings_page_voice')), findsOneWidget);
   });
+
+  for (final viaSearch in [false, true]) {
+    testWidgets('Activity opens from ${viaSearch ? 'Settings search' : 'Notifications & Display'}', (tester) async {
+      setupFirebaseCoreMocks();
+      if (Firebase.apps.isEmpty) {
+        await Firebase.initializeApp(
+          options: const FirebaseOptions(
+            apiKey: 'fake',
+            appId: '1:1:ios:fake',
+            messagingSenderId: '1',
+            projectId: 'demo-omi-local',
+          ),
+        );
+      }
+      await pumpSheet(tester);
+      if (viaSearch) {
+        await tester.tap(find.bySemanticsLabel(en.search));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), en.activity);
+      } else {
+        await tester.tap(find.byKey(const ValueKey('settings_group_notifications')));
+      }
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(OmiSettingsRow, en.activity));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(ActivityPage), findsOneWidget);
+      await tester.tap(find.descendant(of: find.byType(ActivityPage), matching: find.byType(OmiBackButton)));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(OmiSettingsRow, en.activity), findsOneWidget);
+    });
+  }
 
   testWidgets('Device Settings stays reachable from the Device group after the pendant drops', (tester) async {
     // The flagged scenario: nothing is connected, but the app remembers the pendant, so the

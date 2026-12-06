@@ -374,7 +374,8 @@ def test_dead_and_quarantine_reasons_are_bounded():
 def test_memory_outbox_states_match_the_model():
     from models.memory_apply import MemoryOutboxStatus
 
-    assert states_for('memory_outbox') == {status.value for status in MemoryOutboxStatus}
+    assert states_for('memory_outbox') | {'delivered'} == {status.value for status in MemoryOutboxStatus}
+    assert 'memory_outbox:delivered' in batch_census.HISTORY_STOCKS
 
 
 def test_collection_names_match_code():
@@ -575,7 +576,13 @@ def test_conversations_and_cap_hold_indexes_stay_collection_scoped():
             'pipeline_ledger_group_stage_admitted_at',
         }
     ]
-    assert len(census) == 12
+    assert len(census) == 13
+    assert any(
+        requirement.identifier == 'prod_batch_census_compute_hold_admission_age'
+        and [field.field_path for field in requirement.fields]
+        == ['compute_decision.outcome', 'compute_decision.reason', 'enqueued_at', '__name__']
+        for requirement in census
+    )
     assert not {requirement.collection_group for requirement in census} & {'conversations', 'stt_cap_holds'}
     assert {requirement.collection_group for requirement in census} >= {
         'batch_pipeline_prod_jobs',

@@ -31,7 +31,9 @@ COUNTERS = frozenset(
         'privacy_memo_ineligible',
         'privacy_negative_lookup',
         'omi_batch_pipeline_privacy_owner_cache',
-        'omi_batch_pipeline_privacy_owner_shadow',
+        # SCA-3508 site census (the worker is the largest check origin).
+        'bpp_check',
+        'bpp_full_walk_reads',
     }
 )
 RUNTIME_GAUGES = frozenset(
@@ -40,6 +42,9 @@ RUNTIME_GAUGES = frozenset(
         'omi_runtime_percent_source',
         'omi_runtime_percent_read_error_seconds',
         'privacy_ttl_cache_disabled',
+        # SCA-3508 (c') drain: the executing child's epoch cache and open certificate attempts.
+        'bpp_global_epoch_seen',
+        'bpp_cert_inflight',
     }
 )
 

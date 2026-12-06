@@ -143,6 +143,8 @@ FirebaseOptions _firebaseOptionsForFlavor() => Env.profile == AppEnvironmentProf
 /// See [ensureFirebaseApp] for why `Firebase.apps.isEmpty` was never a valid
 /// guard and why `[core/duplicate-app]` must not kill startup.
 Future<FirebaseApp> _ensureFirebaseApp() {
+  // Background engines can enter here without running the foreground startup.
+  F.configureForStartup();
   final options = _firebaseOptionsForFlavor();
   return ensureFirebaseApp<FirebaseApp>(
     existingApp: () => Firebase.apps.isEmpty ? null : Firebase.app(),
@@ -464,8 +466,16 @@ Future _init() async {
 Future<void> _start({bool forceFull = false}) async {
   BootRecovery? recovery;
   try {
+    if (!PhysicalQualification.enabled) _startupErrorRouter.beginStartup();
+    try {
+      F.configureForStartup();
+    } on StateError catch (error) {
+      throw StartupConfigurationError(error);
+    }
+    // The seeded journey VM service extensions are only installed for eligible
+    // local-dev builds, after the build flavor has been validated.
+    if (kDebugMode) SemanticControls.instance.installIfEligible();
     if (!PhysicalQualification.enabled) {
-      _startupErrorRouter.beginStartup();
       recovery = BootRecovery(await SharedPreferences.getInstance());
       await recovery.countInterruptedBoot(BootJournal.instance);
       await BootJournal.instance.record('boot', 'begin');
@@ -552,11 +562,6 @@ void main() {
       // Ensure
       if (kDebugMode) {
         MarionetteBinding.ensureInitialized();
-        // Typed semantic controls for the seeded-journey lane: same debug VM
-        // service transport as Marionette, installed only in eligible
-        // local-dev test builds (inert everywhere else, including
-        // production-flavor debug builds).
-        SemanticControls.instance.installIfEligible();
       } else {
         WidgetsFlutterBinding.ensureInitialized();
       }
@@ -593,6 +598,7 @@ class MyApp extends StatefulWidget {
 }
 
 class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
+  Timer? _deviceSignalHeartbeat;
   final AppSessionTelemetry _appSessionTelemetry = AppSessionTelemetry();
   late final PhoneBatterySampleTelemetry _phoneBatteryTelemetry = PhoneBatterySampleTelemetry(
     captureContext: () {
@@ -628,7 +634,10 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       _performanceTelemetry.attach();
       unawaited(_phoneBatteryTelemetry.start());
       PlatformManager.instance.analytics.recordTelemetryHealth();
-      if (ClientTelemetryFlags.migrationEnabled) installClientTelemetryTransport();
+      if (ClientTelemetryFlags.migrationEnabled) {
+        installClientTelemetryTransport();
+        _startDeviceSignalHeartbeat();
+      }
     }
     if (SharedPreferencesUtil().devLogsToFileEnabled) {
       DebugLogManager.setEnabled(true);
@@ -639,6 +648,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _stopDeviceSignalHeartbeat();
     WidgetsBinding.instance.removeObserver(this);
     if (!PhysicalQualification.enabled) _performanceTelemetry.dispose();
     _phoneBatteryTelemetry.dispose();
@@ -673,11 +683,27 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     unawaited(SyncUploadGate.instance.reconcileFairUseStatus());
   }
 
+  void _startDeviceSignalHeartbeat() {
+    if (!ClientTelemetryFlags.migrationEnabled) return;
+    void report() {
+      if (AnalyticsManager.deviceSignalTrackingEnabled) ClientTelemetry.instance.observeDeviceHeartbeat();
+    }
+
+    report();
+    _deviceSignalHeartbeat ??= Timer.periodic(const Duration(minutes: 5), (_) => report());
+  }
+
+  void _stopDeviceSignalHeartbeat() {
+    _deviceSignalHeartbeat?.cancel();
+    _deviceSignalHeartbeat = null;
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
 
     if (state == AppLifecycleState.resumed) {
+      if (!PhysicalQualification.enabled) _startDeviceSignalHeartbeat();
       OnboardingSyncRuntime.setActive(true);
       unawaited(LivePreviewSetup.instance.resumePendingAsset());
       if (!PhysicalQualification.enabled) {
@@ -694,6 +720,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         _performanceTelemetry.onLifecycleState(state);
       }
     } else if (state == AppLifecycleState.paused) {
+      _stopDeviceSignalHeartbeat();
       OnboardingSyncRuntime.setActive(false);
       ClientTelemetry.instance.onBackground();
       if (!PhysicalQualification.enabled) {
@@ -703,6 +730,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       SyncReconciler.instance.onBackground();
       _onAppPaused();
     } else if (state == AppLifecycleState.detached) {
+      _stopDeviceSignalHeartbeat();
       ClientTelemetry.instance.onBackground();
       _deinit();
     }

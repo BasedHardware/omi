@@ -362,3 +362,29 @@ def test_pull_log_tail_is_what_cloud_logging_will_see(tmp_path, monkeypatch):
     log.write_text("provider pull failed: openai_admin.py\nHTTP 401\n")
     assert "HTTP 401" in mod.pull_log_tail(log)
     assert mod.pull_log_tail(tmp_path / "missing.log") == ""
+
+
+def test_deploy_workflow_updates_the_job_by_a_verified_full_sha_digest(cloudrun):
+    """SCA-6861: the job is updated only by a registry digest whose image records the
+    full source SHA; never by a mutable or short tag."""
+    import yaml
+
+    steps = yaml.safe_load(_WORKFLOW.read_text())["jobs"]["deploy"]["steps"]
+    by_name = {step["name"]: step for step in steps}
+    names = [step["name"] for step in steps]
+    build = by_name["Build runtime image"]["with"]
+    assert "org.opencontainers.image.revision=${{ steps.image-tag.outputs.full_sha }}" in build["labels"]
+    verify = by_name["Verify the pushed digest records the full source SHA"]
+    assert verify["id"] == "digest"
+    script = verify["run"]
+    for check in ("^[0-9a-f]{40}$", "git rev-parse HEAD", "image_summary.digest", 'docker pull -q "$REPO@$digest"'):
+        assert check in script
+    assert 'org.opencontainers.image.revision' in script and 'echo "image=$REPO@$digest"' in script
+    deploy = by_name["Deploy to Cloud Run Job"]["run"]
+    assert '--image="${{ steps.digest.outputs.image }}"' in deploy
+    assert "outputs.short_sha }}\" \\" not in deploy.split("--image=")[1].splitlines()[0]
+    assert (
+        names.index("Push verified runtime image")
+        < names.index(verify["name"])
+        < names.index("Deploy to Cloud Run Job")
+    )

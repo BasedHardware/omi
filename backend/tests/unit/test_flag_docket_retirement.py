@@ -62,8 +62,8 @@ def test_injected_cohorts_keep_member_admission_and_revocation(monkeypatch):
     from config import audio_archive
     from utils.sync.mobile_standard_batch import mobile_standard_batch_enabled
 
-    monkeypatch.setenv('AUDIO_ARCHIVE_SYNC_ENABLED', 'true')
-    monkeypatch.setenv('AUDIO_ARCHIVE_PERCENT', '0')
+    monkeypatch.setenv('AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED', 'true')
+    monkeypatch.setenv('AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT', '0')
     monkeypatch.setenv('MOBILE_STANDARD_BATCH_ENABLED', 'true')
     monkeypatch.setenv('MOBILE_STANDARD_BATCH_PERCENT', '0')
     members = {'audio-archive', 'mobile-standard-batch'}
@@ -72,10 +72,10 @@ def test_injected_cohorts_keep_member_admission_and_revocation(monkeypatch):
         '_membership_resolver',
         lambda uid, name, **kwargs: uid == 'synthetic-owner' and name in members,
     )
-    assert audio_archive.admitted('synthetic-owner', 'SYNC')
+    assert audio_archive.admitted('synthetic-owner', 'REGIONAL_CACHE')
     assert mobile_standard_batch_enabled('synthetic-owner')
-    assert not audio_archive.admitted('synthetic-nonmember', 'SYNC')
+    assert not audio_archive.admitted('synthetic-nonmember', 'REGIONAL_CACHE')
     assert not mobile_standard_batch_enabled('synthetic-nonmember')
     members.clear()
-    assert not audio_archive.admitted('synthetic-owner', 'SYNC')
+    assert not audio_archive.admitted('synthetic-owner', 'REGIONAL_CACHE')
     assert not mobile_standard_batch_enabled('synthetic-owner')

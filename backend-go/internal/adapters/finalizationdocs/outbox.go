@@ -19,6 +19,7 @@ import (
 )
 
 const jobs = "conversation_finalization_jobs"
+const terminalRetention = 90 * 24 * time.Hour
 
 const (
 	queued     = "queued"
@@ -35,6 +36,11 @@ type Store struct {
 	Clock           clock.Clock
 	Archive         ClosedArchive
 	MergeRetraction MergeRetraction
+	SyncOnly        bool
+	// ObserveFoldedAttempts receives attempt counts per transaction phase.
+	ObserveFoldedAttempts func(phase string, attempts int)
+	// StageSyncBind stages the owner bind and existing Home receipt writes.
+	StageSyncBind func(*docstore.Tx, finalization.Ref, docstore.Ref, map[string]any) error
 }
 
 // ErrUnsupported identifies admission paths needing recovery or backfill evidence
@@ -52,7 +58,8 @@ const (
 func classify(err error) error {
 	var fault *docstore.CallError
 	switch {
-	case err == nil, errors.Is(err, queue.ErrLease), errors.Is(err, context.Canceled), errors.Is(err, finalization.ErrStale):
+	case err == nil, errors.Is(err, queue.ErrLease), errors.Is(err, context.Canceled),
+		errors.Is(err, finalization.ErrStale), errors.Is(err, finalization.ErrFoldedUnbound):
 		return err
 	case errors.Is(err, docstore.ErrOwnerDeleting):
 		return queue.Classify(err, queue.Hold(CauseDeleting, time.Minute))
@@ -82,6 +89,10 @@ func field[T any](row document, key string) T {
 // Admit binds an ordinary capture intent and its deterministic job in one
 // transaction. The Firestore job exists before the service attempts SQL enqueue.
 func (s Store) Admit(ctx context.Context, a queue.Admitting, req finalization.AdmissionRequest, decide func(rules.AdmissionFacts) rules.AdmissionAction) (finalization.Intent, error) {
+	if s.SyncOnly {
+		// Producer admission and the handback protocol are wired separately.
+		return finalization.Intent{}, ErrUnsupported
+	}
 	if req.Trigger != rules.CaptureEnd && req.Trigger != rules.ClientFinalize && req.Trigger != rules.ServerRecovery {
 		return finalization.Intent{}, ErrUnsupported
 	}

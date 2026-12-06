@@ -164,7 +164,7 @@ def conversation_list_cursor_after(
 ) -> Optional[str]:
     """A list cursor that resumes right after ``row`` with the same filters.
 
-    Used when a transcript page stops before the end of its card page because of the
+    Used when a result stops before the end of its card page because of the
     response budget: the next call starts at the first card that was not returned.
     """
     if row.get("created_at") is None or row.get("id") is None:
@@ -308,14 +308,21 @@ def get_conversations(
     cards = [select_card_fields(conversation_card(conversation), arguments.get("fields")) for conversation in page]
     if transcript_filters is not None:
         cards, stopped_after = _attach_list_transcripts(uid, cards, transcript_filters, zone)
-        if stopped_after is not None:
-            next_cursor = conversation_list_cursor_after(
-                uid,
-                page[stopped_after],
-                cursor_kind="get_conversations",
-                start_dt=start_dt,
-                end_dt=end_dt,
-                categories=valid_categories,
+    else:
+        cards, stopped_after = _admit_list_cards(cards, zone)
+    if stopped_after is not None:
+        next_cursor = conversation_list_cursor_after(
+            uid,
+            page[stopped_after],
+            cursor_kind="get_conversations",
+            start_dt=start_dt,
+            end_dt=end_dt,
+            categories=valid_categories,
+        )
+        if next_cursor is None:
+            raise ToolExecutionError(
+                "The bounded conversation page cannot be resumed. Retry with a smaller limit or fewer fields.",
+                code=-32602,
             )
 
     result: Dict[str, Any] = {
@@ -326,13 +333,39 @@ def get_conversations(
     if next_cursor is not None:
         result["next_cursor"] = next_cursor
     result["timezone"] = str(zone)
-    return localize_timestamps(result, zone)
+    localized = localize_timestamps(result, zone)
+    if tool_response_serialized_chars(localized) > MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS:
+        raise ToolExecutionError(
+            "Conversation page exceeds the serialized response budget. Retry with a smaller limit or fewer fields.",
+            code=-32602,
+        )
+    return localized
 
 
 # Room for the list envelope (has_more, effective_limit, next_cursor, timezone) around the cards.
 _LIST_ENVELOPE_RESERVE = 2048
 # Transcript documents read per batch while admitting cards (default bounds admit about 4 per page).
 _LIST_TRANSCRIPT_READ_CHUNK = 5
+
+
+def _admit_list_cards(cards: List[Dict[str, Any]], zone: Any) -> tuple[List[Dict[str, Any]], Optional[int]]:
+    """Fit a prefix without serializing the whole requested page at once."""
+    empty_chars = tool_response_serialized_chars({"conversations": []})
+    remaining = MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS - _LIST_ENVELOPE_RESERVE - empty_chars
+    for index, card in enumerate(cards):
+        card_chars = tool_response_serialized_chars({"conversations": [localize_timestamps(card, zone)]}) - empty_chars
+        # Each extra item adds a comma in text and a comma plus space in structuredContent.
+        separator_chars = 3 if index else 0
+        remaining -= card_chars + separator_chars
+        if remaining < 0:
+            if index == 0:
+                raise ToolExecutionError(
+                    "Conversation card exceeds the 120000-character serialized response budget. "
+                    "Retry with fewer fields.",
+                    code=-32602,
+                )
+            return cards[:index], index - 1
+    return cards, None
 
 
 def _list_transcript_filters(arguments: Dict[str, Any]) -> Dict[str, Any]:

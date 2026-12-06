@@ -21,6 +21,10 @@ from google.api_core.exceptions import PreconditionFailed
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
+from itertools import chain
+
+from config.record_wal_storage import canonical_regional_bucket
+from utils.other.raw_live_source import regional_objects
 from config.refactor_modes import no_speech_terminal_enabled
 from config.no_speech_terminal import EXITS, OPERATION
 from database import no_speech_terminal as terminal_db
@@ -99,8 +103,13 @@ def _job_exists(store, uid, cid):
 def _raw_refs(storage_client, uid, cid):
     bucket = storage_client.bucket(private_cloud_sync_bucket)
     refs = []
-    for index, blob in enumerate(
-        bucket.list_blobs(prefix=f'raw-live/{uid}/{cid}/', page_size=200, timeout=30, retry=None)
+    legacy = bucket.list_blobs(prefix=f'raw-live/{uid}/{cid}/', page_size=200, timeout=30, retry=None)
+    regional = regional_objects(bucket, uid, cid, timeout=30, limit=MAX_RAW_OBJECTS)
+    for index, (source_bucket, blob) in enumerate(
+        chain(
+            ((private_cloud_sync_bucket, blob) for blob in legacy),
+            ((source.name, blob) for source, blob, _ in regional),
+        )
     ):
         if index >= MAX_RAW_OBJECTS:
             raise ValueError('raw object budget exceeded')
@@ -108,7 +117,7 @@ def _raw_refs(storage_client, uid, cid):
         refs.append(
             {
                 'path': blob.name,
-                'bucket': private_cloud_sync_bucket,
+                'bucket': source_bucket,
                 'generation': str(blob.generation),
                 'metadata': metadata,
                 'size': blob.size,
@@ -133,7 +142,14 @@ def _measure(storage_client, uid, cid, refs, row):
         ):
             raise CoverageIncomplete('coverage_incomplete')
         chunk = read_reference(
-            storage_client, ref, uid, cid, {private_cloud_sync_bucket}, key, source_metadata=True, listed_source=ref
+            storage_client,
+            ref,
+            uid,
+            cid,
+            {private_cloud_sync_bucket, canonical_regional_bucket()},
+            key,
+            source_metadata=True,
+            listed_source=ref,
         )
         if not chunk or len(chunk) % 2:
             raise ValueError('invalid retained PCM')

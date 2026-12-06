@@ -390,6 +390,34 @@ def test_empty_failure_never_clears_a_previously_committed_good_overview(debt_st
     assert outbox.get().to_dict()['due_at'] == 900  # Later revisions retain ordinary coalescing.
 
 
+def test_claim_defers_and_worker_parks_emit_distinct_visits(debt_store, monkeypatch):
+    from utils.sync import processing_hold
+
+    client, uid, _, _, _ = debt_store
+    reprocess.mark(uid, 'c', 'en', now=100)
+    key = reprocess.key(uid, 'c')
+    ref = client.collection(reprocess.COLLECTION).document(key)
+    events = []
+    monkeypatch.setattr(reprocess, 'record_queue_rows', lambda *args: events.append(args))
+
+    def fenced(*_):
+        raise processing_hold.finalization_owner_deferral()
+
+    row = ref.get().to_dict()
+    ref.update({'lease_until': row['due_at'] + 1})
+    assert reprocess.run(key, row['task_token'], fenced, now=row['due_at']) == 'busy'
+    assert events == [('enrichment_outbox', 'noop')]
+    events.clear()
+    ref.update({'lease_until': 0})
+    assert reprocess.run(key, row['task_token'], fenced, now=row['due_at'] - 1) == 'deferred'
+    assert events == [('enrichment_outbox', 'noop')]
+    events.clear()
+    row = ref.get().to_dict()
+    assert reprocess.run(key, row['task_token'], fenced, now=row['due_at']) == 'deferred'
+    assert ref.get().to_dict()['dormant']
+    assert events == [('enrichment_outbox', 'parked')]
+
+
 def test_empty_failure_from_replaced_owner_or_token_does_not_record_or_block(debt_store):
     from database.summary_processing import record_empty_failure, EmptyFailureOutcome
 

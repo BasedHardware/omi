@@ -33,7 +33,6 @@ VALUE_WEIGHTS = {
     'merge_conversations': 5,
     'merge_people': 4,
     'merge_memories': 4,
-    'resolve_required_memory': 4,
     'memory': 3,
     'retire_memory': 3,
     'supersede_memory': 3,

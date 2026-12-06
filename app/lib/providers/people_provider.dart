@@ -160,6 +160,16 @@ class PeopleProvider extends BaseProvider {
     return newPerson;
   }
 
+  /// Takes the voice-learning state from a fresher read of one person (a voice that finished
+  /// learning while its page was open).
+  void updateVoiceState(Person fresh) {
+    final index = people.indexWhere((p) => p.id == fresh.id);
+    if (index == -1) return;
+    people[index] = people[index].withVoiceOf(fresh);
+    SharedPreferencesUtil().replaceCachedPerson(people[index]);
+    notifyListeners();
+  }
+
   void addOptimisticPerson(Person person) {
     people.add(person);
     notifyListeners();

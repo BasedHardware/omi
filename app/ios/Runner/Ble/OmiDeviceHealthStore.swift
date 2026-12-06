@@ -4,7 +4,12 @@ import Foundation
 final class OmiDeviceHealthStore {
     private let defaults: UserDefaults
     private var live = Set<String>()
+    /// Bumps when the audio-outage keys may have changed. Packet accounting
+    /// reads those keys from UserDefaults only after a bump.
+    private(set) var outageRevision: Int = 0
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    private func bumpOutageRevision() { outageRevision &+= 1 }
     var enabled: Bool { defaults.bool(forKey: "ble_health_enabled") }
     var epoch: Int64 { Int64(defaults.integer(forKey: "ble_health_epoch")) }
     static var build: String {
@@ -12,6 +17,7 @@ final class OmiDeviceHealthStore {
         return "\(info["CFBundleShortVersionString"] as? String ?? "unknown")+\(info["CFBundleVersion"] as? String ?? "unknown")"
     }
     func setPolicy(enabled: Bool, epoch: Int64, retire: Bool) {
+        bumpOutageRevision()
         defaults.set(false, forKey: "ble_health_enabled")
         if retire || self.epoch != epoch {
             for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("ble_") || key.hasPrefix("battery_history_") {
@@ -55,6 +61,7 @@ final class OmiDeviceHealthStore {
     }
     func start(_ device: String, at: Int64) {
         guard enabled, !live.contains(device) else { return }
+        bumpOutageRevision()
         if let old = openSince(device) {
             try? SafeDefaults.store(.int64(epoch), forKey: "ble_audio_outage_epoch_\(device)", in: defaults)
             try? SafeDefaults.store(.int64(old), forKey: "ble_audio_outage_\(device)", in: defaults)
@@ -65,6 +72,7 @@ final class OmiDeviceHealthStore {
     }
     func end(_ device: String, at: Int64) {
         guard enabled else { return }
+        bumpOutageRevision()
         let start = openSince(device) ?? at
         try? SafeDefaults.store(.int64(epoch), forKey: "ble_audio_outage_epoch_\(device)", in: defaults)
         try? SafeDefaults.store(.int64(start), forKey: "ble_audio_outage_\(device)", in: defaults)

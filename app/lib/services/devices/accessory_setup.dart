@@ -100,6 +100,30 @@ class AccessoryPick {
   final bool known;
   final String? error;
 
+  // Keep channel exception descriptions and any future free-form reasons out of analytics.
+  static final _askError = RegExp(r'^ASErrorDomain:-?[0-9]{1,10}$');
+  static const _reasons = {
+    'busy_migrating',
+    'session_inactive',
+    'stale',
+    'superseded',
+    'no_id',
+    'unknown_descriptor',
+    'unsupported',
+    'channel_error',
+    'native_error',
+  };
+
+  Map<String, Object> get analyticsProperties {
+    final reason = error;
+    return {
+      'outcome': outcome.name,
+      if (device != null) 'device_type': device!.type.name,
+      'known': known,
+      if (reason != null) 'error': _reasons.contains(reason) || _askError.hasMatch(reason) ? reason : 'unknown_error',
+    };
+  }
+
   String? get bluetoothId => device?.id;
 
   /// Parses the native `pick` result. A picked accessory whose descriptor maps to no device type
@@ -129,7 +153,7 @@ class AccessoryPick {
           ),
         );
       case 'cancelled':
-        return const AccessoryPick(AccessoryPickOutcome.cancelled);
+        return AccessoryPick(AccessoryPickOutcome.cancelled, error: error);
       case 'failed':
         return AccessoryPick(AccessoryPickOutcome.failed, error: error);
       default:
@@ -247,15 +271,56 @@ class AccessorySetup {
     }
   }
 
+  /// Every device the session holds for this app and has finished authorizing, as connectable
+  /// devices (the same mapping a pick uses). An accessory whose descriptor maps to no device type is
+  /// left out rather than guessed.
+  Future<List<BtDevice>> authorizedDevices() async {
+    if (!await isActive()) return const [];
+    try {
+      final status = await _invoke('status');
+      final accessories = status is Map ? status['accessories'] : null;
+      if (accessories is! List) return const [];
+      final devices = <BtDevice>[];
+      final seen = <String>{};
+      for (final accessory in accessories) {
+        if (accessory is! Map || accessory['state'] != 'authorized') continue;
+        final pick = AccessoryPick.fromNative({...accessory, 'outcome': 'picked', 'known': true});
+        final device = pick.device;
+        if (device != null && seen.add(device.id)) devices.add(device);
+      }
+      return devices;
+    } catch (e) {
+      Logger.debug('AccessorySetup.status failed: $e');
+      return const [];
+    }
+  }
+
+  /// Which of [ids] are near the phone, with their signal strength (0 when the phone already holds a
+  /// link to it, which stops it advertising). Takes about [seconds]; empty when Bluetooth is off.
+  Future<Map<String, int>> nearby(List<String> ids, {double seconds = 3}) async {
+    if (ids.isEmpty || !await isActive()) return const {};
+    try {
+      final result = await _invoke('nearby', {'ids': ids, 'seconds': seconds});
+      if (result is! Map) return const {};
+      return {
+        for (final entry in result.entries)
+          if (entry.key is String && entry.value is num)
+            (entry.key as String).toUpperCase(): (entry.value as num).toInt(),
+      };
+    } catch (e) {
+      Logger.debug('AccessorySetup.nearby failed: $e');
+      return const {};
+    }
+  }
+
   /// Shows Apple's picker with every device type in [AccessoryCatalog].
   ///
   /// With [preferKnownExcluding], an authorized device already set up for this app and not in that
   /// list is handed back without the picker (the picker would hide it).
   ///
-  /// The first pick of an app run offers only devices right next to the phone, so the one the person
-  /// holds comes first among several identical pendants; a second pick widens to the normal range.
+  /// Every matching device in normal Bluetooth range is offered, not only the one touching the phone.
   Future<AccessoryPick> pick({List<String>? preferKnownExcluding}) async {
-    if (!await isActive()) return const AccessoryPick(AccessoryPickOutcome.unavailable);
+    if (!await isActive()) return const AccessoryPick(AccessoryPickOutcome.unavailable, error: 'unsupported');
     try {
       final result = await _invoke('pick', {
         if (preferKnownExcluding != null) 'preferKnownExcluding': preferKnownExcluding,
@@ -263,7 +328,7 @@ class AccessorySetup {
       return AccessoryPick.fromNative(result is Map ? result : null);
     } catch (e) {
       Logger.debug('AccessorySetup.pick failed: $e');
-      return AccessoryPick(AccessoryPickOutcome.unavailable, error: '$e');
+      return const AccessoryPick(AccessoryPickOutcome.unavailable, error: 'channel_error');
     }
   }
 

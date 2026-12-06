@@ -36,7 +36,7 @@ final class LimitlessFlashDrainEngine {
         let characteristicUuid: String
     }
 
-    private let queue = DispatchQueue(label: "com.omi.limitlessDrain")
+    private let queue = DispatchQueue(label: "com.omi.limitlessDrain", qos: .utility)
     private let writer = LimitlessBatchAudioWriter()
 
     // All fields below are queue-confined.
@@ -90,7 +90,8 @@ final class LimitlessFlashDrainEngine {
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
             timer.schedule(
                 deadline: .now() + .milliseconds(self.firstCycleDelayMs),
-                repeating: .milliseconds(self.cycleMs)
+                repeating: .milliseconds(self.cycleMs),
+                leeway: .seconds(15)
             )
             timer.setEventHandler { [weak self] in self?.runCycle() }
             timer.resume()
@@ -218,7 +219,8 @@ final class LimitlessFlashDrainEngine {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(
             deadline: .now() + .milliseconds(stallCheckMs),
-            repeating: .milliseconds(stallCheckMs)
+            repeating: .milliseconds(stallCheckMs),
+            leeway: .seconds(1)
         )
         timer.setEventHandler { [weak self] in
             guard let self = self else { return }

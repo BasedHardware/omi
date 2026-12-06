@@ -1,6 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/wals/recording_transfer_coordinator.dart';
+import 'package:omi/services/wals/sync_rate_limiter.dart';
+import 'package:omi/services/wals/sync_upload_gate.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/services/experiments/pendant_ring_drain_gate.dart';
 import 'package:omi/services/wals/ring_drain_policy.dart';
 import 'package:omi/services/wals/ring_storage_sync.dart';
@@ -64,6 +70,40 @@ class _RingSync extends RingStorageSyncImpl {
   Future<SyncLocalFilesResponse?> syncAll({IWalSyncProgressListener? progress, bool manual = false}) async {
     events.add(independentDiscovery ? 'independent-ring' : 'legacy-ring');
     pending.status = WalStatus.synced;
+    return null;
+  }
+}
+
+final _pendant = BtDevice(id: 'pendant', name: 'Omi', type: DeviceType.omi, rssi: -40);
+
+class _SpyStorage extends StorageSyncImpl {
+  _SpyStorage() : super(_Listener());
+
+  BtDevice? attached;
+  int refreshes = 0;
+  int reads = 0;
+  final pending = Wal(
+    timerStart: 1704067200,
+    codec: BleAudioCodec.opus,
+    seconds: 60,
+    status: WalStatus.miss,
+    storage: WalStorage.sdcard,
+    device: 'pendant',
+    fileNum: 1,
+  );
+
+  @override
+  void setDevice(BtDevice? device) => attached = device;
+
+  @override
+  Future<void> refreshWalsFromDevice() async => refreshes++;
+
+  @override
+  Future<List<Wal>> getMissingWals() async => attached == null ? [] : [pending];
+
+  @override
+  Future<SyncLocalFilesResponse?> syncAll({IWalSyncProgressListener? progress}) async {
+    reads++;
     return null;
   }
 }
@@ -148,6 +188,41 @@ class _SpySdcard extends SDCardWalSyncImpl {
   }
 }
 
+class _RejectingSdcard extends _SpySdcard {
+  bool rejected = false;
+  int commands = 0;
+
+  @override
+  bool get hasReadRejection => rejected;
+
+  @override
+  void prepareManualRetry() => rejected = false;
+
+  @override
+  Future<SyncLocalFilesResponse?> syncAll({IWalSyncProgressListener? progress}) async {
+    if (!rejected) commands++;
+    rejected = true;
+    throw StateError('${SDCardWalSyncImpl.readRejectionMessagePrefix}06');
+  }
+}
+
+class _WalService implements IWalService {
+  _WalService(this.syncs);
+  final WalSyncs syncs;
+
+  @override
+  WalSyncs getSyncs() => syncs;
+
+  @override
+  void subscribe(IWalServiceListener subscription, Object context) {}
+  @override
+  void unsubscribe(Object context) {}
+  @override
+  void start() {}
+  @override
+  Future<void> stop() => syncs.stop();
+}
+
 // Regression: background/auto-sync discovery read firmware off the raw connect
 // object, which is frequently 'Unknown'. isRingBufferFirmware('Unknown') is
 // false, so ring-buffer devices (fw >= 3.0.20 — current firmware) were routed
@@ -216,7 +291,8 @@ void main() {
       final events = <String>[];
       final settled = Completer<void>();
       final device = _SettlingStorage(events, settled.future);
-      final syncs = WalSyncs(_Listener(), phoneSync: _PhoneSync(events: events), storageSync: device);
+      final syncs = WalSyncs(_Listener(), phoneSync: _PhoneSync(events: events), storageSync: device)
+        ..setDevice(_pendant, firmwareVersion: '3.0.18');
       final pass = syncs.syncAll();
       final failure = expectLater(pass, throwsA(isA<TimeoutException>()));
       await device.started.future;
@@ -243,7 +319,8 @@ void main() {
       final events = <String>[];
       final settled = Completer<void>();
       final device = _SettlingStorage(events, settled.future)..fail = false;
-      final syncs = WalSyncs(_Listener(), phoneSync: _PhoneSync(events: events), storageSync: device);
+      final syncs = WalSyncs(_Listener(), phoneSync: _PhoneSync(events: events), storageSync: device)
+        ..setDevice(_pendant, firmwareVersion: '3.0.18');
       final pass = syncs.syncAll();
       await device.started.future;
       syncs.cancelSync();
@@ -254,15 +331,17 @@ void main() {
   });
 
   group('legacy SD isolation', () {
-    for (final firmware in [null, '', 'Unknown']) {
-      test('unknown firmware ($firmware) never attaches, lists, starts or reads legacy SD', () async {
+    for (final firmware in [null, '', 'Unknown', '3.0.bad', '3.1']) {
+      test('unknown firmware ($firmware) keeps the multi-file fallback and defers legacy SD', () async {
         final sdcard = _SpySdcard();
-        final syncs = WalSyncs(_Listener(), sdcardSync: sdcard, phoneSync: _PhoneSync());
+        final storage = _SpyStorage();
+        final syncs = WalSyncs(_Listener(), sdcardSync: sdcard, phoneSync: _PhoneSync(), storageSync: storage);
         final raw = BtDevice(id: 'pendant', name: 'Omi', type: DeviceType.omi, rssi: -40, firmwareRevision: firmware);
         syncs.setDevice(raw, firmwareVersion: firmware);
         expect(sdcard.attached, isNull);
-        expect(await syncs.getMissingWals(), isEmpty);
-        expect(await syncs.getAllWals(), isEmpty);
+        expect(storage.attached?.id, raw.id);
+        expect(await syncs.getMissingWals(), [storage.pending]);
+        expect(await syncs.getAllWals(), [storage.pending]);
         await expectLater(syncs.syncWal(wal: sdcard.phantom), throwsStateError);
         syncs.start();
         await syncs.syncAll();
@@ -270,6 +349,8 @@ void main() {
         expect(sdcard.syncAllCalls, 0);
         expect(sdcard.listings, 0);
         expect(sdcard.reads, 0);
+        expect(storage.refreshes, 1);
+        expect(storage.reads, 1);
       });
     }
 
@@ -298,6 +379,29 @@ void main() {
         syncs.setDevice(null);
         syncs.updateFirmwareVersion(raw.id, '3.0.10');
         expect(sdcard.attached, isNull, reason: 'a late retry cannot reattach after disconnect');
+      });
+    }
+
+    for (final firmware in ['3.0.17', '3.0.18', '3.0.19']) {
+      test('$firmware uses multi-file sync and never asks the legacy SD reader', () async {
+        final sdcard = _SpySdcard();
+        final storage = _SpyStorage();
+        final syncs = WalSyncs(_Listener(), sdcardSync: sdcard, phoneSync: _PhoneSync(), storageSync: storage);
+        syncs.setDevice(_pendant);
+        expect(storage.attached?.firmwareRevision, 'Unknown');
+        syncs.updateFirmwareVersion(_pendant.id, firmware);
+        expect(storage.attached?.firmwareRevision, firmware);
+        expect(sdcard.attached, isNull);
+        expect(await syncs.getAllWals(), [storage.pending]);
+        await expectLater(syncs.syncWal(wal: sdcard.phantom), throwsStateError);
+        syncs.start();
+        await syncs.syncAll();
+        expect(storage.refreshes, 1);
+        expect(storage.reads, 1);
+        expect(sdcard.starts, 0);
+        expect(sdcard.syncAllCalls, 0);
+        expect(sdcard.listings, 0);
+        expect(sdcard.reads, 0);
       });
     }
 
@@ -331,7 +435,7 @@ void main() {
       });
     }
 
-    for (final firmware in ['1.0.2', '3.0.10', '3.0.16', '3.0.19']) {
+    for (final firmware in ['1.0.2', '3.0.10', '3.0.16']) {
       test('$firmware keeps legacy attachment, listing and read routing', () async {
         final sdcard = _SpySdcard();
         final syncs = WalSyncs(_Listener(), sdcardSync: sdcard, phoneSync: _PhoneSync());
@@ -356,17 +460,61 @@ void main() {
       });
     }
 
-    test('switching from legacy to ring drops cached phantom inventory', () async {
+    test('switching from legacy to multi-file hides cached legacy inventory', () async {
       final sdcard = _SpySdcard();
       final syncs = WalSyncs(_Listener(), sdcardSync: sdcard, phoneSync: _PhoneSync());
       final device = BtDevice(id: 'pendant', name: 'Omi', type: DeviceType.omi, rssi: -40);
-      syncs.setDevice(device, firmwareVersion: '3.0.19');
+      syncs.setDevice(device, firmwareVersion: '3.0.16');
       expect(await syncs.getAllWals(), [sdcard.phantom]);
-      syncs.setDevice(device, firmwareVersion: '3.0.21');
+      syncs.updateFirmwareVersion(device.id, '3.0.18');
       expect(await syncs.getAllWals(), isEmpty);
       expect(sdcard.attached, isNull);
       expect(sdcard.listings, 1);
     });
+  });
+
+  test('Try Again retries a legacy rejection, and multi-file enrichment retires the error', () async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    final sdcard = _RejectingSdcard();
+    final storage = _SpyStorage();
+    final syncs = WalSyncs(_Listener(), sdcardSync: sdcard, phoneSync: _PhoneSync(), storageSync: storage)
+      ..setDevice(_pendant, firmwareVersion: '3.0.16');
+    final provider = SyncProvider(
+      walService: _WalService(syncs),
+      startBackgroundSync: false,
+      uploadGate: SyncUploadGate(
+        limiter: SyncRateLimiter.instance,
+        uploader: (_,
+                {onUploadProgress,
+                conversationId,
+                captureEvidence,
+                recordingSessionId,
+                audioStartSeconds,
+                audioEndSeconds,
+                claimLiveCapture = false,
+                geolocation}) async =>
+            throw StateError('unexpected upload'),
+        fairUseStatusLoader: () async => {'stage': 'none'},
+      ),
+    );
+    addTearDown(provider.dispose);
+    await provider.initialized;
+
+    await provider.syncWals(trigger: WakeTrigger.deviceConnected);
+    expect(sdcard.commands, 1);
+    expect(provider.syncError, contains('status=0x06'));
+    expect(provider.missingWals, [sdcard.phantom]);
+
+    await provider.syncWals(trigger: WakeTrigger.deviceConnected);
+    expect(sdcard.commands, 1);
+    await provider.retrySync();
+    expect(sdcard.commands, 2);
+
+    syncs.updateFirmwareVersion(_pendant.id, '3.0.18');
+    await provider.refreshWals();
+    expect(provider.syncState.hasError, isFalse);
+    expect(provider.missingWals, [storage.pending]);
   });
 
   group('resolveDiscoveryFirmware', () {

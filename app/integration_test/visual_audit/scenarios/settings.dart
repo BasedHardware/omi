@@ -7,6 +7,7 @@ import 'package:omi/pages/settings/profile.dart';
 import 'package:omi/pages/settings/settings_drawer.dart';
 import 'package:omi/pages/settings/settings_groups.dart';
 import 'package:omi/providers/device_provider.dart';
+import 'package:omi/services/app_update/app_update_notice.dart';
 
 import '../fakes.dart';
 import '../harness.dart';
@@ -24,6 +25,21 @@ final settingsScenarios = <AuditScenario>[
         ChangeNotifierProvider<DeviceProvider>.value(value: AuditDeviceProvider(connected: true)),
       ]);
       await a.scrollSeries('Open the Settings sheet');
+    },
+  ),
+  AuditScenario(
+    id: 'settings-sheet-update',
+    title: 'Settings sheet with a store update waiting',
+    page: 'lib/pages/settings/settings_drawer.dart (SettingsDrawer, Update Omi row)',
+    state: 'Signed-in fixture account; a device connected; store 1.0.605 is newer than the install',
+    run: (a) async {
+      AppUpdateNotice.instance.offer('1.0.605', openStore: () {});
+      addTearDown(AppUpdateNotice.instance.clear);
+      await a.pump(const SettingsDrawer(), providers: [
+        ChangeNotifierProvider<DeviceProvider>.value(value: AuditDeviceProvider(connected: true)),
+      ]);
+      expect(find.byKey(const ValueKey('settings_row_update')), findsOneWidget);
+      await a.shot('Open the Settings sheet with an update waiting');
     },
   ),
   AuditScenario(

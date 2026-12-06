@@ -335,7 +335,7 @@ def _overflow(readings, clock):
     """GpuOverflow whose sample returns the next (age, waiting) reading synchronously; age None: empty."""
     samples = []
 
-    def sample(now):
+    def sample(now, cap):
         samples.append(now)
         reading = readings.pop(0)
         if isinstance(reading, Exception):
@@ -363,6 +363,29 @@ def test_hysteresis_enters_at_enter_and_leaves_below_exit():
     overflow, _ = _overflow([(age, BUSY) for age in ages], clock)
     assert _answers(overflow, clock, 6) == [False, True, True, True, False, False]
     assert m.GPU_OVERFLOW_ACTIVE.labels(priority='fresh')._value.get() == 0
+
+
+@pytest.mark.parametrize(
+    'enter,answers',
+    [
+        # Backlog age at each 30 s sample: 500, 700, 1200, 500, 350, 299.
+        (None, [False, False, True, False, False, False]),  # default 1200: on at 1200, off below 600
+        ('600', [False, True, True, True, True, False]),  # served 600: on at 600, off below 300
+    ],
+    ids=['default-1200', 'served-600'],
+)
+def test_the_served_ten_minutes_also_moves_the_saturation_sampler(monkeypatch, enter, answers):
+    """The sampler behind the backend-sync FRESH-lane upload gate and the legacy capacity fallback
+    reads the same setting: at 600 a class reads saturated from a 10-minute backlog (20 before) and
+    stays so until the backlog is under 5 minutes (10 before). The 300-unit gate is unchanged."""
+    if enter is not None:
+        monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_ENTER_SECONDS', enter)
+    clock = Clock()
+    ages = [500.0, 700.0, 1200.0, 500.0, 350.0, 299.0]
+    overflow, _ = _overflow([(age, BUSY) for age in ages], clock)
+    assert _answers(overflow, clock, 6) == answers
+    quiet, _ = _overflow([(5000.0, 299)], Clock())  # fewer than 300 waiting: never saturated
+    assert quiet.saturated() is False
 
 
 def test_stuck_heads_are_not_a_backlog():
@@ -405,13 +428,13 @@ def test_an_unschedulable_read_answers_not_saturated():
     def refuse(fn):
         raise RuntimeError('executor shut down')
 
-    overflow = GpuOverflow(lambda now: (0.0, BUSY), submit=refuse)
+    overflow = GpuOverflow(lambda now, cap: (0.0, BUSY), submit=refuse)
     assert overflow.saturated() is False
 
 
 def test_cold_process_answers_not_saturated_until_the_read_lands():
     pending = []
-    overflow = GpuOverflow(lambda now: (now - 5000.0, BUSY), submit=pending.append)
+    overflow = GpuOverflow(lambda now, cap: (now - 5000.0, BUSY), submit=pending.append)
     assert overflow.saturated() is False
     assert overflow.saturated() is False and len(pending) == 1  # one read in flight, not two
     pending.pop()()
@@ -426,7 +449,7 @@ def test_store_binding_reads_the_fresh_priority_once_per_process(monkeypatch):
             asked.append(('oldest', priority))
             return now - 5000.0
 
-        def ready_for_capacity(self, priority, now):
+        def ready_for_capacity(self, priority, now, cap=None):
             asked.append(('count', priority))
             return BUSY
 
@@ -457,7 +480,7 @@ def test_priority_samplers_have_independent_refresh_hysteresis_and_failures(monk
                 raise reading
             return now - reading[0]
 
-        def ready_for_capacity(self, priority, now):
+        def ready_for_capacity(self, priority, now, cap=None):
             reads.append(('count', priority, now))
             return readings[priority][1]
 
