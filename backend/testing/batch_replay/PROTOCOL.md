@@ -4,6 +4,12 @@ Run **A/A** with `backend/testing/batch_replay/run.sh --aa --tier S`. Run the
 same pinned inputs against a candidate with
 `backend/testing/batch_replay/run.sh --candidate /path/to/batchreplayd --comparator /path/to/batchcompare --tier S`.
 
+For quiet final-state qualification, the driver checks both outcome equivalence
+and the Firestore budget. It compares read and write counts separately against
+105% of the Python reference on the same prepared inputs, without harness
+overhead. Missing cost evidence prevents a passing qualification. The
+standalone Go command compares outcomes and does not qualify costs on its own.
+
 The driver starts a fresh candidate for each case with
 `--listen 127.0.0.1:0`. The process binds only loopback and prints exactly
 one readiness line on stdout, `{"port":12345}`, after it starts serving.

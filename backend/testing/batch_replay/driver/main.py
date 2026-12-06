@@ -96,7 +96,7 @@ def main():
 
     from .candidate import run_candidate
     from ..emit.canonical import canonical
-    from .compare import aa_differences
+    from .compare import aa_differences, firestore_budget_overages
     from .final_state import snapshot
     from .python_side import PythonReplay
     from .scripted import case_limitation
@@ -116,6 +116,7 @@ def main():
             first = PythonReplay(case, sha, 11, 0, 1).run()
             if args.final:
                 left = canonical(snapshot(first))
+                python_cost = first.cost.report(first.emitter.records)
                 if args.aa:
                     second = PythonReplay(case, sha, 31, 3600, 3).run()
                     differences = int(left != canonical(snapshot(second)))
@@ -126,7 +127,10 @@ def main():
                     print(f'{name}: cost {json.dumps(checkpoints[-1], sort_keys=True)}', flush=True)
                     phase = 'comparator'
                     differences = compare_streams(comparator, left, right, json.loads(right)['impl_sha'], final=True)
-                print(f'{name}: Python cost {json.dumps(first.cost.report(first.emitter.records), sort_keys=True)}')
+                    for operation in firestore_budget_overages(python_cost, checkpoints[-1]):
+                        print(f'{name}: Firestore budget exceeded ({operation})', flush=True)
+                        differences += 1
+                print(f'{name}: Python cost {json.dumps(python_cost, sort_keys=True)}')
             elif args.aa:
                 second = PythonReplay(case, sha, 31, 3600, 3).run()
                 differences = 0

@@ -1,4 +1,4 @@
-"""A/A stream equality while the Go comparator is being integrated."""
+"""A/A stream equality and Firestore budget checks for paired replay."""
 
 from collections import defaultdict
 from copy import deepcopy
@@ -59,3 +59,24 @@ def normalized(records):
 def aa_differences(left, right):
     first, second = normalized(left), normalized(right)
     return sum(first.get(key) != second.get(key) for key in first.keys() | second.keys())
+
+
+def firestore_budget_overages(python_cost, go_checkpoint):
+    """Compare operations on the same input case, excluding harness overhead."""
+    if python_cost.get('kind') != 'counting_simulator':
+        raise ValueError('missing Python Firestore meter')
+    operations = ('reads', 'writes')
+    stages = [cost for name, cost in python_cost['stages'].items() if name != 'harness']
+    go_cost = go_checkpoint.get('firestore')
+    if not isinstance(go_cost, dict):
+        raise ValueError('missing Go Firestore meter')
+    overages = []
+    for operation in operations:
+        go_count = go_cost[operation]
+        python_counts = [stage[operation] for stage in stages]
+        if any(type(count) is not int or count < 0 for count in [go_count, *python_counts]):
+            raise ValueError('invalid Firestore count')
+        # Both sides use the same prepared inputs, so the denominator cancels.
+        if go_count * 100 > sum(python_counts) * 105:
+            overages.append(operation)
+    return overages
