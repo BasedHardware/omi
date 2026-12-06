@@ -609,6 +609,18 @@ jobs:
           cache-provider: basic
           cache-read-only: false
 
+      - name: Route Maven Central through its mirror
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
+        # Maven Central rate-limits shared runner egress with HTTP 429 (runs
+        # 47567234494/145821981299 and 47689365217/146209601359 both died
+        # resolving dependencies, then passed on a rerun of the same commit).
+        # The init script rewrites Central for the app build and Flutter's
+        # included build; local and Codemagic builds keep the canonical
+        # repositories.
+        run: |
+          install -D -m 0644 .github/scripts/maven-central-mirror.init.gradle \
+            "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/maven-central-mirror.init.gradle"
+
       - name: Restore pinned Android NDK
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         # Same corrupt-download flake as the emulator job hit (runs 39506049904,
@@ -758,7 +770,19 @@ jobs:
       # gradlew, gradle-wrapper.jar, and local.properties are gitignored.
       # On main they were created by the APK compile in the same job before
       # this Gradle task ran. The parallel job never compiles an APK, so
-      # generate those files only (`--config-only`).
+      # generate those files only (`--config-only`). Install the Maven Central
+      # mirror first: this Flutter invocation configures Gradle too.
+      - name: Route Maven Central through its mirror
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
+        # Maven Central answers shared runner egress with HTTP 429; run
+        # 47689365217/146209601359 died here downloading
+        # org.robolectric:nativeruntime-dist-compat and passed on a rerun. The
+        # init script routes the app and Flutter's included build through
+        # Google's mirror; local and Codemagic builds are untouched.
+        run: |
+          install -D -m 0644 .github/scripts/maven-central-mirror.init.gradle \
+            "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/maven-central-mirror.init.gradle"
+
       - name: Generate Android Gradle wrapper
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
@@ -851,6 +875,16 @@ jobs:
         with:
           gradle-version: '8.14.2'
           cache-read-only: true
+      - name: Route Maven Central through its mirror
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
+        # Maven Central answers shared runner egress with HTTP 429; run
+        # 47433285034/145393685834 died configuring Flutter's included build on
+        # Kotlin artifacts and passed on a rerun. The init script routes the app
+        # and Flutter's included build through Google's mirror; local and
+        # Codemagic builds are untouched.
+        run: |
+          install -D -m 0644 .github/scripts/maven-central-mirror.init.gradle \
+            "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/maven-central-mirror.init.gradle"
       - name: Install acceptance build tools
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         run: |

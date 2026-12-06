@@ -4161,7 +4161,10 @@
             "on_device_at_cap",
             "macos_chat",
             "mobile_mcp_cap",
-            "free_minutes_warning"
+            "free_minutes_warning",
+            "settings",
+            "mobile_chat",
+            "on_device_overflow"
           ]
         },
         "provider": {

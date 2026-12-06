@@ -43,7 +43,7 @@ class HomePromptCardRow extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (badge) ...[
-            Icon(Icons.fiber_manual_record, color: OmiColors.danger, size: 10),
+            Icon(Icons.fiber_manual_record, color: OmiColors.accent, size: 10),
             const SizedBox(width: OmiSpacing.xs),
           ],
           if (onDismiss == null)

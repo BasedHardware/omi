@@ -345,6 +345,21 @@ class LivePreflightTest(unittest.TestCase):
         ).stdout.split()
         self.assertEqual(lp.runtime_readers(sites), exclusion['readers'])
 
+    def test_gate_files_naming_the_key_do_not_become_the_reader_commit(self):
+        # A later gate commit that merely names the key (its own file, tests, runbook)
+        # must not become the introducing reader: every runtime serving the reader passes.
+        self.write('backend/scripts/rollout/gate_probe.py', 'KEY = "feature"\n')
+        self.write('backend/docs/gate_probe.md', 'feature\n')
+        self.write('backend/tests/unit/gate_probe.py', 'KEY = "feature"\n')
+        self.write('backend/testing/pipeline_lab/README.md', 'feature\n')
+        gate = self.commit('gate names the key')
+        self.git('update-ref', 'refs/heads/main', gate)
+        self.git('fetch', '--quiet', 'origin', 'main')
+        self.assertEqual(self.git('rev-parse', 'origin/main'), gate)
+        self.assertEqual(self.serving, self.b)
+        ok, token, detail = self.check()
+        self.assertTrue(ok, (token, detail))
+
     def test_fetch_failure_is_unread_and_bounded_before_any_evidence(self):
         for failure in ('exit', 'timeout', 'oserror'):
             with self.subTest(failure=failure):
