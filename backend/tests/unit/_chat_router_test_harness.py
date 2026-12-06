@@ -327,6 +327,9 @@ def wire_common_stubs(install) -> SimpleNamespace:
         return_value=('https://example.test/audio.wav', 'receipt')
     )
     storage.schedule_syncing_temporal_file_deletion = MagicMock()
+    chat_file_thumbnails = install('utils.other.chat_file_thumbnails', ModuleType('utils.other.chat_file_thumbnails'))
+    chat_file_thumbnails.sign_chat_file_dict = MagicMock(side_effect=lambda _uid, item: item)
+    chat_file_thumbnails.sign_message_chat_thumbnails = MagicMock(side_effect=lambda _uid, messages: messages)
     chat_file = install('utils.other.chat_file', ModuleType('utils.other.chat_file'))
     chat_file.FileChatTool = MagicMock()
     # routers.chat imports this name; these suites never exercise the file branch (their
